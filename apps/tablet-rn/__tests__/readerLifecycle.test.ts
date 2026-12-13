@@ -67,7 +67,6 @@ function rig() {
       if (p === '/tablet/role/book') return res({ ...id, roleId, chapters: [], sourcePageCount: 1, openedPages: 0, publicHandbookPageCount: 1 });
       if (p === '/tablet/public') return res({ generation, sessionId, messages: [], nextSequence: 0, host: {} });
       if (p === '/tablet/ui') return res({ sessionId, contentGeneration: generation, phaseIndex: 1, phaseCount: 1, phases: [] });
-      if (p === '/tablet/floor') return res({ generation, queue: [] });
       if (p === '/tablet/reader/manifest') return res({ ...id, roleId, items: [
         { path: page, version: roleId + host.version }, { path: common, version: 'shared' },
       ] }, host.manifest);

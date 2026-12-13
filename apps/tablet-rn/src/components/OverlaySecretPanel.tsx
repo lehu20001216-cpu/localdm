@@ -467,7 +467,7 @@ export function OverlaySecretPanel({
               </Text>
               <Text style={[styles.ovSealedSub, { color: palette.ink3, fontFamily: FONT.sans }]}>
                 {primary.submittedCount >= primary.requiredCount || primary.allCollected
-                  ? '全员已提交，等主持人揭晓'
+                  ? '已私密提交，只有主持人可见'
                   : '只有主持人看得到'}
               </Text>
             </View>

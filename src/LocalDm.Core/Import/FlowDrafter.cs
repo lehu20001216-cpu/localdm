@@ -259,7 +259,6 @@ public sealed class FlowDrafter
             VerbatimSpeech = string.IsNullOrWhiteSpace(step.VerbatimSpeech) ? null : step.VerbatimSpeech,
             ScriptedSequence = step.ScriptedSequence is { Count: > 0 } ? step.ScriptedSequence : null,
             ResidualPolicy = step.ResidualPolicy,
-            Storylets = step.Storylets is { Count: > 0 } ? step.Storylets : null,
         }).ToArray();
 
         var maxPage = input.OrganizerPages.Count == 0 ? 0 : input.OrganizerPages.Max(page => page.PageNumber);
@@ -426,6 +425,5 @@ public sealed class FlowDrafter
 
         public MaterialResidualPolicy? ResidualPolicy { get; set; }
 
-        public List<PhaseStorylet>? Storylets { get; set; }
     }
 }

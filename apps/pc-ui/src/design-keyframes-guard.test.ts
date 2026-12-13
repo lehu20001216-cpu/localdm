@@ -20,7 +20,7 @@ const LEGACY_ALLOW = new Set([
   'fyPairRing', 'fyPairScan', 'fyPreviewCardFlash',
   'fyReadingWave', 'fySeatPlus', 'fyShelfBookIn',
   'fySourcePopMove', 'fySourcePopOpacity', 'fySubExit', 'fyTruthEndIn',
-  'fyTruthShine', 'fyVoteDrop', 'fyVotePop', 'fyVoteRimGlow', 'fyVoteRipple',
+  'fyTruthShine',
   'p2Pulse', 'p3-book-enter', 'p3-current-pulse', 'p3-directory-open', 'p3-dot-draw',
   'p3-flow-pulse', 'p3-jump-in', 'p3-log-in', 'p3-model-open', 'p3-more-open', 'p3-ready-enter',
   'p3-rim-glow', 'p3-title-sweep', 'p4DictationToken',

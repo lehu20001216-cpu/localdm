@@ -11,7 +11,6 @@ public sealed class TabletEventStream(
     IPublicFeedSource source,
     TabletSpeechService speech,
     TabletSpikeState state,
-    TabletFloorQueue floor,
     IHostApplicationLifetime? lifetime = null) : BackgroundService
 {
     private readonly object _gate = new();
@@ -23,12 +22,10 @@ public sealed class TabletEventStream(
     private TaskCompletionSource _changed = NewSignal();
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private void OnSessionChanged() => Publish("state");
-    private void OnFloorChanged() => Publish("floor");
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {
         state.Changed += OnSessionChanged;
-        floor.Changed += OnFloorChanged;
         if (lifetime is not null)
         {
             _stoppingRegistration = lifetime.ApplicationStopping.Register(SignalShutdown);
@@ -39,7 +36,6 @@ public sealed class TabletEventStream(
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         state.Changed -= OnSessionChanged;
-        floor.Changed -= OnFloorChanged;
         _stoppingRegistration.Dispose();
         SignalShutdown();
         await base.StopAsync(cancellationToken);
@@ -245,17 +241,13 @@ public sealed class TabletEventStream(
                         projection.Revision,
                         projection.State,
                         projection.PhaseId,
-                        projection.BackfillableMaterialIds.Count,
-                        projection.HostAutonomyMode,
                         cursor?.PhaseId ?? string.Empty,
                         cursor?.CurrentIndex ?? -1,
                         cursor?.PlayheadStatus ?? CuePlayheadStatus.Standby,
-                        projection.VoteSummary?.TotalVotes ?? -1,
                         projection.HostActions?.ConfirmCorrection ?? false,
                         projection.HostActions?.CorrectionId ?? string.Empty);
                 }
                 if (current != last) { last = current; Publish("state"); }
-                floor.RemoveUnclaimed(state.ContentGeneration, state.ClaimedRoles);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception) { /* 下一次采样重试。 */ }

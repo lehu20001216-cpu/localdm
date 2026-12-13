@@ -213,110 +213,28 @@ public static class RehearsalProbe
         report.CheckMemo(DmMemoCheck.UnsupportedTerms(sample, conversation, package).Count == 0);
     }
 
-    /// <summary>1. 残余材料流转校验：验证 AutoDumpOnExit / CarryToBackfill / DiscardUnused 及 BackfillMaterials 命令语义。</summary>
+    /// <summary>Legacy residual policy fields must not affect publication on entry.</summary>
     public static ProbeCheckOutcome ResidualMaterialCheck(ScriptPackage package)
     {
         var total = 0;
         var failures = 0;
         void Check(bool ok) { total++; if (!ok) failures++; }
 
-        // a) 若剧本包自带 CarryToBackfill 阶段，验证其声明完整性；再用标准探针流程验证三种策略流转。
-        foreach (var phase in package.Phases)
-        {
-            if (phase.ResidualPolicy == MaterialResidualPolicy.CarryToBackfill && phase.RequiresAllMaterials)
-            {
-                Check(false);
-            }
-        }
-
         var probePkg = BuildProbePackageForChecks(package);
-        const int materialPhaseIndex = 0;
-
-        // b) CarryToBackfill：未发材料进入 BackfillableMaterialIds，补发后进入 ReleasedMaterialIds 且不可重复补发。
-        var targetMat = probePkg.Phases[materialPhaseIndex].MaterialIds[0];
-        var carryPkg = WithPhasePolicy(probePkg, materialPhaseIndex, MaterialResidualPolicy.CarryToBackfill, requiredCheckpoint: false);
-        var started = StartToPhaseIndex(carryPkg, materialPhaseIndex);
-        var leftCarry = GameEngine.Apply(
-            started,
-            carryPkg,
-            new GameCommand { SessionId = started.SessionId, OperationId = "probe-leave-carry", ExpectedRevision = started.Revision, Type = GameCommandType.Advance });
-        Check(!leftCarry.ReleasedMaterialIds.Contains(targetMat, StringComparer.Ordinal));
-        Check(leftCarry.BackfillableMaterialIds.Contains(targetMat, StringComparer.Ordinal));
-
-        var backfilled = GameEngine.Apply(
-            leftCarry,
-            carryPkg,
-            new GameCommand
+        foreach (var policy in Enum.GetValues<MaterialResidualPolicy>())
+        {
+            var pkg = WithPhasePolicy(probePkg, 0, policy, requiredCheckpoint: false);
+            var started = StartToPhaseIndex(pkg, 0);
+            Check(pkg.Phases[0].MaterialIds.All(id => started.ReleasedMaterialIds.Contains(id, StringComparer.Ordinal)));
+            Check(started.BackfillableMaterialIds.Count == 0);
+            var advanced = GameEngine.Apply(started, pkg, new GameCommand
             {
-                SessionId = leftCarry.SessionId,
-                OperationId = "probe-backfill",
-                ExpectedRevision = leftCarry.Revision,
-                Type = GameCommandType.BackfillMaterials,
-                MaterialIds = [targetMat],
+                SessionId = started.SessionId, OperationId = "probe-leave", ExpectedRevision = started.Revision,
+                Type = GameCommandType.Advance,
             });
-        Check(backfilled.ReleasedMaterialIds.Contains(targetMat, StringComparer.Ordinal));
-        Check(!backfilled.BackfillableMaterialIds.Contains(targetMat, StringComparer.Ordinal));
-
-        var dupBlocked = false;
-        try
-        {
-            GameEngine.Apply(
-                backfilled,
-                carryPkg,
-                new GameCommand
-                {
-                    SessionId = backfilled.SessionId,
-                    OperationId = "probe-backfill-dup",
-                    ExpectedRevision = backfilled.Revision,
-                    Type = GameCommandType.BackfillMaterials,
-                    MaterialIds = [targetMat],
-                });
+            Check(started.ReleasedMaterialIds.All(id => advanced.ReleasedMaterialIds.Contains(id, StringComparer.Ordinal)));
+            Check(advanced.BackfillableMaterialIds.Count == 0);
         }
-        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.INVALID_INPUT)
-        {
-            dupBlocked = true;
-        }
-        Check(dupBlocked);
-
-        // b) DiscardUnused：未发材料直接封存，不进 Released 也不进 Backfillable，且显式补发被拒绝。
-        var discardPkg = WithPhasePolicy(probePkg, materialPhaseIndex, MaterialResidualPolicy.DiscardUnused, requiredCheckpoint: false);
-        var startedDiscard = StartToPhaseIndex(discardPkg, materialPhaseIndex);
-        var leftDiscard = GameEngine.Apply(
-            startedDiscard,
-            discardPkg,
-            new GameCommand { SessionId = startedDiscard.SessionId, OperationId = "probe-leave-discard", ExpectedRevision = startedDiscard.Revision, Type = GameCommandType.Advance });
-        Check(!leftDiscard.ReleasedMaterialIds.Contains(targetMat, StringComparer.Ordinal));
-        Check(!leftDiscard.BackfillableMaterialIds.Contains(targetMat, StringComparer.Ordinal));
-        var discardBackfillBlocked = false;
-        try
-        {
-            GameEngine.Apply(
-                leftDiscard,
-                discardPkg,
-                new GameCommand
-                {
-                    SessionId = leftDiscard.SessionId,
-                    OperationId = "probe-backfill-discard",
-                    ExpectedRevision = leftDiscard.Revision,
-                    Type = GameCommandType.BackfillMaterials,
-                    MaterialIds = [targetMat],
-                });
-        }
-        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.INVALID_INPUT)
-        {
-            discardBackfillBlocked = true;
-        }
-        Check(discardBackfillBlocked);
-
-        // c) AutoDumpOnExit：未发材料自动全额转入 ReleasedMaterialIds。
-        var dumpPkg = WithPhasePolicy(probePkg, materialPhaseIndex, MaterialResidualPolicy.AutoDumpOnExit, requiredCheckpoint: false);
-        var startedDump = StartToPhaseIndex(dumpPkg, materialPhaseIndex);
-        var leftDump = GameEngine.Apply(
-            startedDump,
-            dumpPkg,
-            new GameCommand { SessionId = startedDump.SessionId, OperationId = "probe-leave-dump", ExpectedRevision = startedDump.Revision, Type = GameCommandType.Advance });
-        Check(leftDump.ReleasedMaterialIds.Contains(targetMat, StringComparer.Ordinal));
-        Check(leftDump.BackfillableMaterialIds.Count == 0);
 
         return new ProbeCheckOutcome(failures == 0, total, failures);
     }

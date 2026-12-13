@@ -17,13 +17,13 @@ namespace LocalDm.Infrastructure.Probe;
 
 public static class PlaytestProbe
 {
-    public sealed record PlayerMove(string To, string Text, bool Ready, string? Vote, bool Confused);
+    public sealed record PlayerMove(string To, string Text, bool Ready, bool Confused);
 
     public static PlayerMove ParseMove(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return new PlayerMove("pass", string.Empty, false, null, false);
+            return new PlayerMove("pass", string.Empty, false, false);
         }
 
         var trimmed = raw.Trim();
@@ -64,15 +64,9 @@ public static class PlaytestProbe
 
                 var ready = root.TryGetProperty("ready", out var readyProp) && readyProp.ValueKind == JsonValueKind.True;
 
-                string? vote = null;
-                if (root.TryGetProperty("vote", out var voteProp) && voteProp.ValueKind == JsonValueKind.String)
-                {
-                    vote = voteProp.GetString();
-                }
-
                 var confused = root.TryGetProperty("confused", out var confusedProp) && confusedProp.ValueKind == JsonValueKind.True;
 
-                return new PlayerMove(to, text, ready, vote, confused);
+                return new PlayerMove(to, text, ready, confused);
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
@@ -80,86 +74,7 @@ public static class PlaytestProbe
             }
         }
 
-        return new PlayerMove("table", trimmed, false, null, false);
-    }
-
-    public static string TallyVotes(IEnumerable<string?> votes, IReadOnlyList<string> roleIds, bool padToRoleCount = false)
-    {
-        if (roleIds.Count == 0)
-        {
-            return string.Empty;
-        }
-
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var r in roleIds)
-        {
-            counts[r] = 0;
-        }
-
-        var matchedTotal = 0;
-        foreach (var v in votes)
-        {
-            var matched = MatchRoleId(v, roleIds);
-            if (matched is not null)
-            {
-                counts[matched]++;
-                matchedTotal++;
-            }
-        }
-
-        if (matchedTotal == 0)
-        {
-            return padToRoleCount ? $"{roleIds[0]}={roleIds.Count}" : $"{roleIds[0]}=1";
-        }
-
-        if (padToRoleCount && matchedTotal < roleIds.Count)
-        {
-            var fallback = roleIds.OrderByDescending(r => counts[r]).First();
-            counts[fallback] += roleIds.Count - matchedTotal;
-        }
-
-        var parts = roleIds
-            .Where(r => counts[r] > 0)
-            .Select(r => $"{r}={counts[r]}")
-            .ToList();
-
-        return string.Join(", ", parts);
-    }
-
-    private static string? MatchRoleId(string? raw, IReadOnlyList<string> roleIds)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return null;
-        }
-
-        var trimmed = raw.Trim();
-        var exact = roleIds.FirstOrDefault(r => string.Equals(r, trimmed, StringComparison.Ordinal));
-        if (exact is not null)
-        {
-            return exact;
-        }
-
-        // 容错：同音错别字（如 2 字以上重合或编辑距离 <= 1）时匹配到唯一最接近的角色名。
-        string? best = null;
-        var bestScore = 0;
-        var tie = false;
-        foreach (var r in roleIds)
-        {
-            var overlap = r.Count(ch => trimmed.Contains(ch));
-            if (overlap > bestScore)
-            {
-                bestScore = overlap;
-                best = r;
-                tie = false;
-            }
-            else if (overlap == bestScore && overlap > 0)
-            {
-                tie = true;
-            }
-        }
-
-        return !tie && bestScore >= 2 ? best : null;
+        return new PlayerMove("table", trimmed, false, false);
     }
 
     public static async Task<int> RunAsync(string[] args)
@@ -254,7 +169,7 @@ public static class PlaytestProbe
 
         var publicLogs = new List<string>();
         var seen = host.Messages.Count;
-        await DmAcceptanceProbe.StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Start, null, null));
+        await DmAcceptanceProbe.StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Start));
         seen = AppendNewHostMessages(host, seen, publicLogs, transcript);
         await File.WriteAllTextAsync(transcriptPath, transcript.ToString(), Encoding.UTF8);
 
@@ -318,14 +233,14 @@ public static class PlaytestProbe
                     }
 
                     var playerLogPath = Path.Combine(playersDir, $"{roleId}.log");
-                    var logEntry = $"=== PROMPT ===\n{prompt}\n=== RAW REPLY ===\n{rawReply}\n=== PARSED ===\nTo={move.To}, Ready={move.Ready}, Vote={move.Vote}, Confused={move.Confused}\nText={move.Text}\n\n";
+                    var logEntry = $"=== PROMPT ===\n{prompt}\n=== RAW REPLY ===\n{rawReply}\n=== PARSED ===\nTo={move.To}, Ready={move.Ready}, Confused={move.Confused}\nText={move.Text}\n\n";
                     await File.AppendAllTextAsync(playerLogPath, logEntry, Encoding.UTF8);
 
                     var preview = move.Text.Length > 40 ? move.Text[..40] : move.Text;
                     Console.WriteLine($"[{phaseTitle} r{r} {roleId}] {move.To} {preview}");
 
                     transcript.AppendLine($"### {phaseTitle} · 第 {r} 轮 · {roleId}");
-                    transcript.AppendLine($"- **To**: {move.To} | **Ready**: {move.Ready} | **Vote**: {move.Vote ?? "null"} | **Confused**: {move.Confused}");
+                    transcript.AppendLine($"- **To**: {move.To} | **Ready**: {move.Ready} | **Confused**: {move.Confused}");
                     transcript.AppendLine($"- **Text**: {move.Text}");
 
                     if (move.To == "dm")
@@ -367,30 +282,12 @@ public static class PlaytestProbe
             }
 
             // 操作员动作
-            foreach (var material in host.Session.PendingMaterials.ToArray())
-            {
-                seen = host.Messages.Count;
-                await DmAcceptanceProbe.StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.ReleaseMaterials, [material], null));
-                seen = AppendNewHostMessages(host, seen, publicLogs, transcript);
-            }
-
-            if (host.Session.IsVotePhase && !host.Session.HasVoteSummary)
-            {
-                var tally = TallyVotes(package.Roles.Select(r => lastMoves.TryGetValue(r.RoleId, out var m) ? m.Vote : null), roleIds, padToRoleCount: true);
-                if (SessionViewModel.TryParseVotes(tally, out var voteSummary, out _))
-                {
-                    seen = host.Messages.Count;
-                    await DmAcceptanceProbe.StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.SubmitVoteSummary, null, voteSummary));
-                    seen = AppendNewHostMessages(host, seen, publicLogs, transcript);
-                }
-            }
-
             var allowed = host.Session.Projection?.CurrentPhase.AllowedActions ?? [];
             var revealedTexts = host.Session.Projection?.RevealedTexts ?? [];
             if (allowed.Contains(PublicAction.Reveal) && revealedTexts.Count == 0)
             {
                 seen = host.Messages.Count;
-                await DmAcceptanceProbe.StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Reveal, null, null));
+                await DmAcceptanceProbe.StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Reveal));
                 seen = AppendNewHostMessages(host, seen, publicLogs, transcript);
                 revealed = true;
 
@@ -430,14 +327,14 @@ public static class PlaytestProbe
                     }
 
                     var playerLogPath = Path.Combine(playersDir, $"{roleId}.log");
-                    var logEntry = $"=== PROMPT (REVEAL) ===\n{prompt}\n=== RAW REPLY ===\n{rawReply}\n=== PARSED ===\nTo={move.To}, Ready={move.Ready}, Vote={move.Vote}, Confused={move.Confused}\nText={move.Text}\n\n";
+                    var logEntry = $"=== PROMPT (REVEAL) ===\n{prompt}\n=== RAW REPLY ===\n{rawReply}\n=== PARSED ===\nTo={move.To}, Ready={move.Ready}, Confused={move.Confused}\nText={move.Text}\n\n";
                     await File.AppendAllTextAsync(playerLogPath, logEntry, Encoding.UTF8);
 
                     var preview = move.Text.Length > 40 ? move.Text[..40] : move.Text;
                     Console.WriteLine($"[{host.Session.PhaseTitle} 揭秘感言 {roleId}] {move.To} {preview}");
 
                     transcript.AppendLine($"### {host.Session.PhaseTitle} · 揭秘感言 · {roleId}");
-                    transcript.AppendLine($"- **To**: {move.To} | **Ready**: {move.Ready} | **Vote**: {move.Vote ?? "null"} | **Confused**: {move.Confused}");
+                    transcript.AppendLine($"- **To**: {move.To} | **Ready**: {move.Ready} | **Confused**: {move.Confused}");
                     transcript.AppendLine($"- **Text**: {move.Text}");
 
                     if (move.To == "dm")
@@ -479,7 +376,7 @@ public static class PlaytestProbe
             if (host.Session.CanAdvance)
             {
                 seen = host.Messages.Count;
-                await DmAcceptanceProbe.StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Advance, null, null));
+                await DmAcceptanceProbe.StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Advance));
                 seen = AppendNewHostMessages(host, seen, publicLogs, transcript);
             }
             else if (host.Session.SessionStateText == "Revealed")
@@ -546,7 +443,7 @@ public static class PlaytestProbe
     }
 
     /// <summary>
-    /// 玩家能看到的线索组：软件里已发放的，加上 DM 说话里点到名字的那组。
+    /// 玩家能看到的线索组：随环节已公开的，加上 DM 说话里点到名字的那组。
     /// 平板上全部线索卡都在列表里，玩家按 DM 的指引去翻；探针用「DM 点名」模拟这一步。
     /// shortcut: 按组编号做子串匹配，DM 提前顺口提到某组也会放出，要更准就让玩家显式翻卡。
     /// </summary>
@@ -634,9 +531,9 @@ public static class PlaytestProbe
     {
         var sb = new StringBuilder();
         sb.AppendLine($"你是剧本杀真人玩家，扮演【{roleId}】。");
-        sb.AppendLine("规则：只能根据自己的角色本和公开信息行动；想问主持人就 to=dm，想和其他玩家讨论就 to=table，跳过就 to=pass；本环节该做的都做完了就设 ready=true；投票环节在 vote 里填一个角色编号；如果上一次 DM 的回答没帮到自己或答非所问，设 confused=true。");
+        sb.AppendLine("规则：只能根据自己的角色本和公开信息行动；想问主持人就 to=dm，想和其他玩家讨论就 to=table，跳过就 to=pass；本环节该做的都做完了就设 ready=true；投票由玩家在线下完成；如果上一次 DM 的回答没帮到自己或答非所问，设 confused=true。");
         sb.AppendLine("注意：只输出一个 JSON，不要任何多余标记或解释，格式如下：");
-        sb.AppendLine("{\"to\":\"dm\"|\"table\"|\"pass\",\"text\":\"…\",\"ready\":true|false,\"vote\":\"<roleId>\"|null,\"confused\":true|false}");
+        sb.AppendLine("{\"to\":\"dm\"|\"table\"|\"pass\",\"text\":\"…\",\"ready\":true|false,\"confused\":true|false}");
         sb.AppendLine();
         sb.AppendLine($"角色列表：{string.Join(", ", roleIds)}");
         sb.AppendLine($"当前环节：{phaseTitle}");

@@ -165,8 +165,8 @@ public sealed class HostDeskVisualTests
                 var shell = await composition.CreateShellAsync(CancellationToken.None);
                 var host = shell.Host;
                 await host.LoadDemoAsync();
-                await host.Session.ExecuteAsync(GameCommandType.Start, null, null);
-                await host.Session.ExecuteAsync(GameCommandType.Advance, null, null);
+                await host.Session.ExecuteAsync(GameCommandType.Start);
+                await host.Session.ExecuteAsync(GameCommandType.Advance);
             }
 
             // 重启：同一份数据根目录
@@ -251,7 +251,7 @@ public sealed class HostDeskVisualTests
     /// 搜证环节：待发放的材料编号必须看得见，主持人要知道这一轮要发几堆。
     /// </summary>
     [Fact]
-    public async Task Pending_material_ids_are_visible_in_search_phase()
+    public async Task Materials_are_already_public_in_search_phase()
     {
         await WpfRunner.RunAsync(async () =>
         {
@@ -270,14 +270,12 @@ public sealed class HostDeskVisualTests
                 await host.LoadDemoAsync();
 
                 var session = host.Session;
-                await session.ExecuteAsync(GameCommandType.Start, null, null);
-                await session.ExecuteAsync(GameCommandType.Advance, null, null);
+                await session.ExecuteAsync(GameCommandType.Start);
+                await session.ExecuteAsync(GameCommandType.Advance);
 
                 Assert.Equal("搜证", session.PhaseTitle);
-                Assert.Equal(2, session.PendingMaterials.Count);
-                Assert.Contains("2", session.PendingMaterialSummary, StringComparison.Ordinal);
-                Assert.True(session.CanReleaseMaterials, "搜证阶段应当可以发牌。");
-                Assert.Equal("发放材料 线索包一", session.ReleaseLabel);
+                Assert.Equal(2, session.ReleasedMaterials.Count);
+                Assert.True(session.CanAdvance);
 
                 await WaitForRenderAsync();
                 Save(window, "hostdesk-search.png");
@@ -312,23 +310,18 @@ public sealed class HostDeskVisualTests
                 await host.LoadDemoAsync();
 
                 var session = host.Session;
-                await session.ExecuteAsync(GameCommandType.Start, null, null);
-                await session.ExecuteAsync(GameCommandType.Advance, null, null);
+                await session.ExecuteAsync(GameCommandType.Start);
+                await session.ExecuteAsync(GameCommandType.Advance);
 
                 // 本环节材料要逐个发完才能推进
-                await session.ExecuteAsync(GameCommandType.ReleaseMaterials, ["线索包一"], null);
-                await session.ExecuteAsync(GameCommandType.ReleaseMaterials, ["线索包二"], null);
-                await session.ExecuteAsync(GameCommandType.Advance, null, null);
-                await session.ExecuteAsync(GameCommandType.Advance, null, null);
+                await session.ExecuteAsync(GameCommandType.Advance);
+                await session.ExecuteAsync(GameCommandType.Advance);
                 Assert.Equal("投票", session.PhaseTitle);
 
-                // 投票：合法汇总直接生效，没有额外勾选
-                Assert.True(SessionViewModel.TryParseVotes("A=3, B=2", out var votes, out _));
-                await session.ExecuteAsync(GameCommandType.SubmitVoteSummary, null, votes);
-                await session.ExecuteAsync(GameCommandType.Advance, null, null);
+                await session.ExecuteAsync(GameCommandType.Advance);
 
                 Assert.True(session.IsRevealPhase, "此时应进入真相环节。");
-                await session.ExecuteAsync(GameCommandType.Reveal, null, null);
+                await session.ExecuteAsync(GameCommandType.Reveal);
 
                 await WaitForRenderAsync();
 

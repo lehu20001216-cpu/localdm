@@ -84,7 +84,7 @@ public sealed record ToolSettings
     /// <summary>主持自主模式：Manual（人工主导）/ Assisted（AI 提议确认）/ AutoPilot（安全动作自动）。</summary>
     public LocalDm.Core.Game.HostAutonomyMode HostAutonomyMode { get; init; } = LocalDm.Core.Game.HostAutonomyMode.Assisted;
 
-    /// <summary>AI 主动说话开关（默认关）；关掉时仅静默预判不开口，平板举手点名仍可用。</summary>
+    /// <summary>AI 主动说话开关（默认关）；关掉时仅静默预判不开口。</summary>
     public bool ProactiveSpeechEnabled { get; init; }
 
     /// <summary>平板「对话」仅在 @主持人 时回应（默认开）；关掉后每句都回应。</summary>

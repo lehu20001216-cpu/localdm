@@ -47,8 +47,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private string? _phaseAudioSessionId;
     private string? _phaseAudioPhaseId;
     private int _phaseAudioCueIndex;
-    private CancellationTokenSource? _releaseNarrationCts;
-    internal TimeSpan ReleaseNarrationDebounceDelay { get; set; } = TimeSpan.FromSeconds(3);
     private readonly IBackgroundMusicControl? _backgroundMusicControl;
     private readonly PhaseBgmController? _phaseBgmController;
     private readonly ScriptedCueRunner _scriptedCueRunner = new();
@@ -65,8 +63,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private readonly System.Threading.Timer? _proactiveTimer;
     private CancellationTokenSource? _proactiveRunCts;
     private DateTimeOffset? _proactiveRetryAfter;
-    private TabletRole? _pendingPrioritySpeaker;
-    private Func<TabletRole?>? _prioritySpeakerSource;
     private IPrivateWhisperPusher? _privateWhisperPusher;
     private Func<IPrivateWhisperPusher?>? _privateWhisperPusherSource;
     private Func<string, IReadOnlyList<string>>? _privateAudioPlayedRoles;
@@ -127,9 +123,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     public string PendingCorrectionText => _pendingProposal switch
     {
         { Kind: HostProposalKind.RevertPhase } => $"DM 提议：回到上一环节「{_session.PreviousPhaseTitle}」。",
-        { Kind: HostProposalKind.CorrectVote } => "DM 提议：重新录入这一轮票数。",
         { Kind: HostProposalKind.AdvancePhase } => "DM 提议：推进到下一环节。",
-        { Kind: HostProposalKind.ReleaseMaterial, MaterialId: { } id } => $"DM 提议：发放材料「{id}」。",
         { Kind: HostProposalKind.StartCountdown, Minutes: { } minutes } => $"DM 提议：开始 {minutes} 分钟倒计时。",
         { Kind: HostProposalKind.PlaySpoilerCue, CueId: { } cueId } => $"DM 提议：播放剧透音频「{cueId}」。",
         { Kind: HostProposalKind.SendPrivateCue, CueId: { } privateCue, RoleId: { } cueRole } => $"DM 提议：把音频「{privateCue}」私发给 {cueRole}。",
@@ -270,18 +264,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             // 阶段事件先落进对话：即使随后模型失败，玩家也看得见流程确实走了一步。
             AppendEvent(_session.Status);
 
-            if (type == GameCommandType.ReleaseMaterials)
-            {
-                ScheduleReleaseMaterialsNarration();
-                return;
-            }
-
-            if (type is GameCommandType.Start or GameCommandType.Advance or GameCommandType.RevertPhase
-                or GameCommandType.Pause or GameCommandType.Reveal or GameCommandType.Complete)
-            {
-                CancelPendingReleaseNarration();
-            }
-
             // 播报期间也占住忙碌闸：否则主持人可以在上一段还没念完时再点一次提交，
             // 于是模型请求与播音各跑一路，状态与日志互相覆盖。
             _session.SetNarrationBusy(true);
@@ -357,7 +339,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         ShowPublicHandbookCommand = new RelayCommand(() => { ShowMaterials = false; ShowPublicHandbook = true; return Task.CompletedTask; });
         ShowConversationCommand = new RelayCommand(() => { ShowMaterials = false; ShowPublicHandbook = false; return Task.CompletedTask; });
         CompactCommand = new RelayCommand(() => ManualCompactAsync(), () => CanCompact, allowReentry: true);
-        ConfirmCorrectionCommand = new RelayCommand(ConfirmCorrectionAsync, () => HasPendingCorrection && !_session.Busy);
+        ConfirmCorrectionCommand = new RelayCommand(ConfirmCorrectionAsync, CanConfirmProposal);
         DismissCorrectionCommand = new RelayCommand(() => { SetPendingProposal(null); return Task.CompletedTask; });
 
         // 公开消息：桌上每落一条消息就往存档写一条，平板按序号取。
@@ -1032,7 +1014,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _proactiveSpeechEnabled = enabled;
         if (!enabled)
         {
-            CancelProactiveAndYield(clearPrioritySpeaker: false);
+            CancelProactiveAndYield();
         }
 
         OnPropertyChanged(nameof(ProactiveSpeechEnabled));
@@ -1371,7 +1353,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         var system = HostNarration.BuildSystemPrompt(package);
-        var next = HostNarration.BuildAskUserMessage(package, session, string.Empty, _conversation.Memo);
+        var next = HostNarration.BuildAskUserMessage(package, WithAdmins(session), string.Empty, _conversation.Memo);
         return (ContextBudget.EstimateNextPromptTokens(_conversation, system, next), usable);
     }
 
@@ -1864,7 +1846,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _proactiveDirector?.Reset();
         StopPhaseAudio();
         _phaseAudioCueIndex = 0;
-        CancelPendingReleaseNarration();
 
         if (IsBusy)
         {
@@ -2154,7 +2135,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         await SendWithModelAsync(
-            "请向全桌自然播报当前环节已收齐的私密提交结果，按主持上下文里的角色提交逐项概括。不要提及服务端的密码标准答案；若有达成后可发的材料编号，请提醒主持人，但不要说软件已经发放。",
+            "请向全桌自然播报当前环节已收齐的私密提交结果，按主持上下文里的角色提交逐项概括。不要提及服务端的密码标准答案；不要披露任何角色的专属材料。",
             settings.ModelId,
             null);
     }
@@ -2537,7 +2518,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             var system = HostNarration.BuildSystemPrompt(package);
-            var messages = HostNarration.BuildHintMessages(package, session, selection, _conversation, settings.ModelId,
+            var messages = HostNarration.BuildHintMessages(package, WithAdmins(session), selection, _conversation, settings.ModelId,
                 progressMap, secretSubmissions, playerMemoryText, attachedCards);
             if (ContextBudget.UsageRatio(_conversation, system, messages[^1].Content, settings.ContextWindowTokens) >= ContextBudget.AutoCompactRatio)
             {
@@ -2549,7 +2530,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 session = _session.Session ?? session;
                 currentPhase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId) ?? currentPhase;
                 secretSubmissions = await ReadSubmissionRecordsAsync(session);
-                messages = HostNarration.BuildHintMessages(package, session, selection, _conversation, settings.ModelId,
+                messages = HostNarration.BuildHintMessages(package, WithAdmins(session), selection, _conversation, settings.ModelId,
                     progressMap, secretSubmissions, playerMemoryText, attachedCards);
                 IsGenerating = true;
                 _session.SetNarrationBusy(true);
@@ -2583,8 +2564,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     private void ClearPendingHintTopic() => _lastUnaddressedChat = null;
 
+    public Func<IReadOnlyList<string>>? AdminRoleNames { get; set; }
+    private Session WithAdmins(Session session) =>
+        session with { AdminRoleNames = AdminRoleNames?.Invoke() ?? [] };
+
     private void UpdateHintTopics(ScriptPhase? phase, IReadOnlyDictionary<string, CheckpointProgress>? progress)
     {
+        _session.SetCheckpointProgress(phase, progress);
         var next = phase is null ? [] : PhaseHintSelector.AvailableHintTopics(phase, progress);
         if (!_hintTopics.SequenceEqual(next, StringComparer.Ordinal))
         {
@@ -2767,7 +2753,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }));
         var messages = HostNarration.BuildPrivateWhisperMessages(
             package,
-            session,
+            WithAdmins(session),
             roleId,
             turns.Turns,
             userText,
@@ -3411,8 +3397,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private static string AudioCueBlockText(PhaseAudioCue cue) =>
         $"给你一段只有你能听到的音频：{(string.IsNullOrWhiteSpace(cue.TriggerNote) ? cue.CueId : cue.TriggerNote)}";
 
-    /// <summary>平板举手队首变更时优先邀请该角色发言。</summary>
-    public void SetPrioritySpeakerSource(Func<TabletRole?> source) => _prioritySpeakerSource = source;
 
     /// <summary>接上平板私聊实时推送；未接上时只落库，私聊历史照旧可拉。</summary>
     public void SetPrivateWhisperPusher(IPrivateWhisperPusher pusher) => _privateWhisperPusher = pusher;
@@ -3478,70 +3462,25 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         return true;
     }
 
-    public void OnPrioritySpeakerChanged(TabletRole? speaker) => DispatchToUi(() => UpdatePrioritySpeaker(speaker));
-
-    private void UpdatePrioritySpeaker(TabletRole? speaker)
-    {
-        if (_pendingPrioritySpeaker?.RoleId == speaker?.RoleId)
-        {
-            return;
-        }
-
-        CancelProactiveAndYield(clearPrioritySpeaker: false);
-        lock (_proactiveGate)
-        {
-            _pendingPrioritySpeaker = speaker;
-            _proactiveRetryAfter = null;
-        }
-        if (speaker is not null)
-        {
-            _ = RunProactiveTurnAsync(urgent: true, speaker);
-        }
-    }
-
-    private Task RunProactiveCheckAsync()
+    internal Task RunProactiveCheckAsync()
     {
         if (IsTabletRecording)
         {
             return Task.CompletedTask;
         }
 
-        if (_prioritySpeakerSource is { } source)
-        {
-            var currentSpeaker = source();
-            bool needsSync;
-            lock (_proactiveGate)
-            {
-                needsSync = _proactiveRunCts is null
-                    && _pendingPrioritySpeaker?.RoleId != currentSpeaker?.RoleId;
-            }
-
-            if (needsSync)
-            {
-                UpdatePrioritySpeaker(currentSpeaker);
-                return Task.CompletedTask;
-            }
-
-            if (currentSpeaker is not null)
-            {
-                return RunProactiveTurnAsync(urgent: true, currentSpeaker);
-            }
-        }
-
-        TabletRole? speaker;
-        lock (_proactiveGate) speaker = _pendingPrioritySpeaker;
-        return RunProactiveTurnAsync(speaker is not null, speaker);
+        return RunProactiveTurnAsync();
     }
 
-    private async Task RunProactiveTurnAsync(bool urgent, TabletRole? prioritySpeaker)
+    private async Task RunProactiveTurnAsync()
     {
         var proactiveDirector = _proactiveDirector;
         var package = _session.Package;
         var session = _session.Session;
         if (proactiveDirector is null || package is null || session is null
-            || (!ProactiveSpeechEnabled && prioritySpeaker is null)
+            || !ProactiveSpeechEnabled
             || IsTabletRecording || _session.Busy || IsBusy || IsListening || _dictationBusy || HasPendingCorrection
-            || !proactiveDirector.CanForecast(DateTimeOffset.UtcNow, urgent))
+            || !proactiveDirector.CanForecast(DateTimeOffset.UtcNow))
         {
             return;
         }
@@ -3558,8 +3497,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             if (IsTabletRecording
                 || (_proactiveRetryAfter is { } retryAfter && DateTimeOffset.UtcNow < retryAfter)
-                || _proactiveRunCts is not null
-                || (prioritySpeaker is not null && _pendingPrioritySpeaker?.RoleId != prioritySpeaker.RoleId))
+                || _proactiveRunCts is not null)
             {
                 return;
             }
@@ -3570,9 +3508,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         var revision = session.Revision;
         var released = false;
-        var prompt = prioritySpeaker is null
-            ? "【主动控场预判】结合完整主持资料、当前环节和本局对话，判断是否适合轻轻带节奏。适合时只写一句不超过60字的自然提示；无需插话时只输出「无需提示」。不要推进环节、判断玩家对错或提议修正。"
-            : $"【主动控场预判】举手队列当前队首是「{prioritySpeaker.DisplayName}」。请先点名并邀请该角色发言，只写一句不超过60字的话；不要推进环节或判断玩家对错。";
+        const string prompt = "【主动控场预判】结合完整主持资料、当前环节和本局对话，判断是否适合轻轻带节奏。适合时只写一句不超过60字的自然提示；无需插话时只输出「无需提示」。不要推进环节、判断玩家对错或提议修正。";
         MagpieCompletion? completion = null;
         try
         {
@@ -3586,7 +3522,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var messages = HostNarration.BuildAskMessages(package, session, prompt, _conversation, settings.ModelId,
+            var messages = HostNarration.BuildAskMessages(package, WithAdmins(session), prompt, _conversation, settings.ModelId,
                 checkpointProgress: progressMap, secretSubmissions: secretSubmissions);
             completion = await _thoughtReservoir.ForecastAsync(
                 token => _director.GenerateProactiveAsync(
@@ -3601,7 +3537,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            if (prioritySpeaker is null && string.Equals(completion.Content.Trim(), "无需提示", StringComparison.Ordinal))
+            if (string.Equals(completion.Content.Trim(), "无需提示", StringComparison.Ordinal))
             {
                 return;
             }
@@ -3622,8 +3558,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     || session.SessionId != currentSession.SessionId || currentSession.Revision != revision
                     || IsTabletRecording
                     || _session.Busy || IsBusy || IsListening || _dictationBusy
-                    || HasPendingCorrection || !string.IsNullOrWhiteSpace(InputText)
-                    || (prioritySpeaker is not null && _pendingPrioritySpeaker?.RoleId != prioritySpeaker.RoleId))
+                    || HasPendingCorrection || !string.IsNullOrWhiteSpace(InputText))
                 {
                     return;
                 }
@@ -3632,18 +3567,12 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 {
                     var release = proactiveDirector.TryRelease(
                         candidate,
-                        DateTimeOffset.UtcNow,
-                        urgent,
-                        prioritySpeaker?.DisplayName);
+                        DateTimeOffset.UtcNow);
                     if (!release.Allowed || string.IsNullOrWhiteSpace(release.Text)) return;
 
                     releaseText = release.Text;
                     _conversation.AppendAssistant(releaseText, completion.Usage);
                     message = AppendHost(releaseText);
-                    if (prioritySpeaker is not null && _pendingPrioritySpeaker?.RoleId == prioritySpeaker.RoleId)
-                    {
-                        _pendingPrioritySpeaker = null;
-                    }
                     released = true;
                 });
                 if (message is null) return;
@@ -3737,7 +3666,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void CancelProactiveAndYield(bool clearPrioritySpeaker = true)
+    private void CancelProactiveAndYield()
     {
         CancellationTokenSource? run;
         bool stopSpeech;
@@ -3748,10 +3677,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             stopSpeech = _proactiveSpeaking;
             _proactiveSpeaking = false;
             _proactiveRetryAfter = null;
-            if (clearPrioritySpeaker)
-            {
-                _pendingPrioritySpeaker = null;
-            }
         }
 
         _thoughtReservoir.Cancel();
@@ -3958,7 +3883,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _generation++;
         CancelScriptedSequence();
         StopPhaseAudio();
-        CancelPendingReleaseNarration();
         _director.Stop();
         CurrentSpeechSentence = null;
         _speakingMessage?.SetSpeech(ChatSpeechState.Stopped, "已跳过本幕直读");
@@ -4404,7 +4328,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (type is GameCommandType.Complete or GameCommandType.SubmitVoteSummary or GameCommandType.ReleaseMaterials)
+        if (type == GameCommandType.Complete)
         {
             return;
         }
@@ -4433,114 +4357,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             // 播报失败不改变已提交的进度
             Status = "播报未完成：" + ex.PublicReason;
-        }
-    }
-
-    private void ScheduleReleaseMaterialsNarration()
-    {
-        CancelPendingReleaseNarration();
-
-        var session = _session.Session;
-        if (session is null || session.State != SessionState.Playing)
-        {
-            return;
-        }
-
-        var cts = new CancellationTokenSource();
-        _releaseNarrationCts = cts;
-        var sessionId = session.SessionId;
-        var phaseId = session.CurrentPhaseId;
-        _ = RunDelayedReleaseNarrationAsync(cts, sessionId, phaseId);
-    }
-
-    private async Task RunDelayedReleaseNarrationAsync(
-        CancellationTokenSource cts,
-        string? sessionId,
-        string? phaseId)
-    {
-        try
-        {
-            await Task.Delay(ReleaseNarrationDebounceDelay, cts.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-
-        DispatchToUi(() => _ = ExecuteDelayedReleaseNarrationAsync(cts, sessionId, phaseId));
-    }
-
-    private async Task ExecuteDelayedReleaseNarrationAsync(
-        CancellationTokenSource cts,
-        string? sessionId,
-        string? phaseId)
-    {
-        if (!ReferenceEquals(_releaseNarrationCts, cts) || cts.IsCancellationRequested)
-        {
-            return;
-        }
-
-        _releaseNarrationCts = null;
-        cts.Dispose();
-
-        var session = _session.Session;
-        if (session is null
-            || session.State != SessionState.Playing
-            || !string.Equals(session.SessionId, sessionId, StringComparison.Ordinal)
-            || !string.Equals(session.CurrentPhaseId, phaseId, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        if (IsBusy || IsGenerating || IsSpeaking || (_tts?.IsSpeaking ?? false) || IsScriptedPerformanceActive)
-        {
-            return;
-        }
-
-        var settings = _settingsProvider();
-        if (string.IsNullOrWhiteSpace(settings.ModelId))
-        {
-            return;
-        }
-
-        _session.SetNarrationBusy(true);
-        try
-        {
-            await NarrateIntentAsync(HostNarrationIntent.ReleaseMaterials);
-        }
-        catch (DomainRuleException ex)
-        {
-            Status = "播报未完成：" + ex.PublicReason;
-        }
-        catch (Exception ex)
-        {
-            LocalDm.Core.Diagnostics.RunLog.Write("Host", "播报异常：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex)));
-            Status = "播报未完成，文字已保留。";
-        }
-        finally
-        {
-            if (!IsBusy)
-            {
-                _session.SetNarrationBusy(false);
-            }
-        }
-    }
-
-    private void CancelPendingReleaseNarration()
-    {
-        var cts = _releaseNarrationCts;
-        _releaseNarrationCts = null;
-        if (cts is not null)
-        {
-            try
-            {
-                cts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-
-            cts.Dispose();
         }
     }
 
@@ -4735,9 +4551,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             Session currentSession,
             IReadOnlyDictionary<string, CheckpointProgress>? currentProgress,
             IReadOnlyList<SecretSubmissionRecord> currentSubmissions) => intent is { } asked
-            ? HostNarration.BuildIntentUserMessage(package, currentSession, asked, _conversation.Memo,
+            ? HostNarration.BuildIntentUserMessage(package, WithAdmins(currentSession), asked, _conversation.Memo,
                 settings.ModelId, currentProgress, currentSubmissions)
-            : HostNarration.BuildAskUserMessage(package, currentSession, userText!, _conversation.Memo,
+            : HostNarration.BuildAskUserMessage(package, WithAdmins(currentSession), userText!, _conversation.Memo,
                 settings.ModelId, attachedCards, currentProgress, currentSubmissions);
 
         if (ContextBudget.UsageRatio(_conversation, system, NextUserMessage(session, progressMap, secretSubmissions), window) >= ContextBudget.AutoCompactRatio)
@@ -4757,8 +4573,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         return intent is { } asked
-            ? HostNarration.BuildMessages(package, session, asked, _conversation, settings.ModelId, progressMap, secretSubmissions)
-            : HostNarration.BuildAskMessages(package, session, userText!, _conversation, settings.ModelId,
+            ? HostNarration.BuildMessages(package, WithAdmins(session), asked, _conversation, settings.ModelId, progressMap, secretSubmissions)
+            : HostNarration.BuildAskMessages(package, WithAdmins(session), userText!, _conversation, settings.ModelId,
                 attachedCards, progressMap, secretSubmissions);
     }
 
@@ -4783,7 +4599,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         var settings = selectedSettings ?? _settingsProvider();
         var system = HostNarration.BuildSystemPrompt(package);
-        var next = HostNarration.BuildAskUserMessage(package, session, string.Empty, _conversation.Memo);
+        var next = HostNarration.BuildAskUserMessage(package, WithAdmins(session), string.Empty, _conversation.Memo);
         var token = ++_generation;
         await CompactAsync(package, system, next, settings.ContextWindowTokens, manual: true, token: token, selectedSettings: settings, reasoningEffort: reasoningEffort);
     }
@@ -5257,7 +5073,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        if (!CanApplyProposal(proposal))
+        // The reply itself holds the busy gate. Record a valid suggestion now;
+        // confirmation still requires an idle session and all mandatory checkpoints.
+        if (!CanOfferProposal(proposal))
         {
             SetPendingProposal(null);
             return false;
@@ -5268,14 +5086,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         return true;
     }
 
-    private bool CanApplyProposal(HostProposal proposal) => proposal.Kind switch
+    private bool CanConfirmProposal() =>
+        _pendingProposal is { } proposal && !_session.Busy
+        && (proposal.Kind != HostProposalKind.AdvancePhase || _session.CanAdvance);
+
+    private bool CanOfferProposal(HostProposal proposal) => proposal.Kind switch
     {
         HostProposalKind.RevertPhase => _session.SessionStateText == "Playing" && _session.PreviousPhaseTitle is not null,
-        HostProposalKind.CorrectVote => _session.IsVotePhase && _session.HasVoteSummary && _session.SessionStateText == "Playing",
-        HostProposalKind.AdvancePhase => _session.IsAdvanceVisible && !_session.IsBlockedByMaterials,
-        HostProposalKind.ReleaseMaterial => _session.IsReleaseVisible
-            && proposal.MaterialId is { } materialId
-            && _session.PendingMaterials.Any(pending => string.Equals(pending, materialId, StringComparison.Ordinal)),
+        HostProposalKind.AdvancePhase => _session.IsAdvanceVisible,
         HostProposalKind.StartCountdown => proposal.Minutes is >= 1 and <= 120,
         HostProposalKind.PlaySpoilerCue => _session.Session is not null
             && !string.IsNullOrWhiteSpace(proposal.CueId),
@@ -5295,7 +5113,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     private async Task ConfirmCorrectionAsync()
     {
-        if (_session.Busy || _pendingProposal is null)
+        if (_pendingProposal is null || !CanConfirmProposal())
         {
             return;
         }
@@ -5309,7 +5127,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         var proposal = _pendingProposal;
         SetPendingProposal(null);
-        if (!CanApplyProposal(proposal))
+        if (!CanOfferProposal(proposal))
         {
             return;
         }
@@ -5319,14 +5137,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             case HostProposalKind.RevertPhase:
                 await _session.RevertPhaseAsync();
                 break;
-            case HostProposalKind.CorrectVote:
-                _session.BeginVoteCorrection();
-                break;
             case HostProposalKind.AdvancePhase:
                 await _session.AdvanceAsync();
-                break;
-            case HostProposalKind.ReleaseMaterial when proposal.MaterialId is { } materialId:
-                await _session.ReleaseMaterialAsync(materialId);
                 break;
             case HostProposalKind.StartCountdown when proposal.Minutes is { } minutes:
                 StartCountdown(minutes);
@@ -5990,7 +5802,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             SyncPhaseAudioScope(_session.Session?.SessionId, _session.Session?.CurrentPhaseId, _session.Session?.State);
             if (_session.Session?.State != SessionState.Playing)
             {
-                CancelPendingReleaseNarration();
             }
             _ = RefreshHintTopicsAsync();
             CompactCommand.RaiseCanExecuteChanged();
@@ -6016,7 +5827,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(HasMaterialsTab));
             OnPropertyChanged(nameof(RevealedText));
         }
-        if (e.PropertyName == nameof(SessionViewModel.Busy)) { ConfirmCorrectionCommand.RaiseCanExecuteChanged(); }
+        if (e.PropertyName is nameof(SessionViewModel.Busy) or nameof(SessionViewModel.CanAdvance))
+        {
+            ConfirmCorrectionCommand.RaiseCanExecuteChanged();
+        }
         if (e.PropertyName == nameof(SessionViewModel.Revision) && _pendingProposal is not null && _session.Revision != _pendingRevision)
         {
             SetPendingProposal(null); // 手动推进、改票等让状态变了：旧提议不能再作用到新环节
@@ -6455,7 +6269,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _generation++;
         CancelScriptedSequence();
         StopPhaseAudio();
-        CancelPendingReleaseNarration();
         _director.Stop();
         _session.PropertyChanged -= OnSessionPropertyChanged;
         if (_store is ISecretSubmissionStore submissionStore)

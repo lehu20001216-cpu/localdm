@@ -38,12 +38,12 @@ public sealed class CorrectionProposalTests
     }
 
     [Fact]
-    public void Vote_tag_accepts_windows_newline_and_surrounding_whitespace()
+    public void Legacy_vote_tag_is_removed_without_creating_a_proposal()
     {
         var result = CorrectionProposal.Extract("票数我记下了。\r\n  〔提议：重新录入票数〕  ");
 
         Assert.Equal("票数我记下了。", result.Text);
-        Assert.Equal(CorrectionKind.CorrectVote, result.Kind);
+        Assert.Null(result.Kind);
     }
 
     [Fact]

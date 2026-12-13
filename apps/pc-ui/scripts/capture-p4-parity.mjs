@@ -86,16 +86,12 @@ async function advanceMotionAt(page, id, time) {
     await setFixtureSnapshot(page, { host: { isSpeaking: false } })
   } else if (id === 'p4s3' && time === 3200) {
     await page.getByRole('button', { name: '恢复本局' }).last().click()
-  } else if (id === 'p4s4' && time === 2000) {
-    await setFixtureSnapshot(page, { tablet: { floorQueue: ['一号位', '二号位', '三号位', '四号位'] } })
   } else if (id === 'p4s4' && time === 2800) {
     await page.locator('.fy-auth-sw').first().click()
-  } else if (id === 'p4s4' && time === 4000) {
-    await setFixtureSnapshot(page, { tablet: { floorQueue: ['二号位', '三号位', '四号位', '一号位'] } })
   } else if (id === 'p4s5' && time === 1600) {
     await page.getByRole('button', { name: '展开场控抽屉' }).click()
   } else if (id === 'p4s5' && time === 4800) {
-    await page.getByRole('button', { name: '发地点甲的卡' }).click()
+    await page.getByRole('button', { name: '收起', exact: true }).click()
     await page.waitForTimeout(300)
   } else if (id === 'p4s6' && time === 1200) {
     await setFixtureSnapshot(page, { session: { submissionProgress: [

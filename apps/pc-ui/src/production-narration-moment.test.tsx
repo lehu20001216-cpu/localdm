@@ -42,7 +42,7 @@ describe('主持人朗读的原位句级高亮与实时语音控制', () => {
         title: '示例剧目一', phaseTitle: '第一轮搜证', guidance: '', status: '', statusIsSuccess: true,
         phases: [{ number: 3, title: '第一轮搜证', isCurrent: true, isPast: false, status: '进行中' }],
         conditions: [], pendingMaterials: ['地点甲 · 3 张'], releasedMaterials: [], revealedText: null,
-        restartWarning: null, actions: [{ command: 'session.release', label: '发地点甲的卡', enabled: true }],
+        restartWarning: null, actions: [],
       },
       host: {
         isBusy: false, isGenerating: false, isSpeaking: true, canSend: true, dictationAvailable: false,

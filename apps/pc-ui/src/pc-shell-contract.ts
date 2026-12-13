@@ -1,10 +1,10 @@
 import type { PcPackageKey } from './webview2-adapter'
 export const emptyCommands=[
   'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.opening','host.toggle-bgm','host.toggle-bgm-play','host.toggle-phase-audio','host.replay-script','host.skip-script','host.compact',
-  'host.confirm-correction','host.dismiss-correction','host.load-earlier-messages','session.start','session.advance','session.revert','session.release','session.pause-resume',
+  'host.confirm-correction','host.dismiss-correction','host.load-earlier-messages','session.start','session.advance','session.revert','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','session.dispatch-private-audio','settings.refresh-models',
   'settings.check-voices','settings.check-updates','settings.cancel-update-check','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
-  'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open','tablet.floor-next',
+  'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open',
   'voice.toggle','voice.cancel','voice.stop-reading','voice.discard-clip','window.minimize','window.maximize','window.close','window.drag'
 ] as const
 export type EmptyCommand=typeof emptyCommands[number]
@@ -18,7 +18,7 @@ export type PcActionRequest=
   |{command:'host.set-checkpoint';payload:{index:number;topic:string;solved:boolean}}
   |{command:'host.set-proactive';payload:{enabled:boolean}}
   |{command:'host.set-mention-only';payload:{enabled:boolean}}
-  |{command:'host.replay'|'session.vote';payload:{text:string}}
+  |{command:'host.replay';payload:{text:string}}
   |{command:'host.select-bgm';payload:{trackId:string}}
   |{command:'host.set-bgm-volume';payload:{volume:number}}
   |{command:'session.reveal-submission';payload:{submissionId:string}}
@@ -29,7 +29,6 @@ export type PcActionRequest=
   |{command:'wizard.edit';payload:PcWizardEdit}
   |{command:'settings.preview-selected-voice';payload:{text:string}}
   |{command:'settings.toggle-mic-test';payload:{device:string}}
-  |{command:'tablet.floor-select';payload:{roleName:string}}
   |{command:'tablet.edit';payload:{operation:'address'|'release-role'|'admin'|'grant'|'clear-admins'|'device-admin';row:number;column:number;desired:boolean}}
 export type PcAction={command:string;label:string;enabled:boolean}
 export type PcPhase={number:number;title:string;isCurrent:boolean;isPast:boolean;status:string}
@@ -53,8 +52,8 @@ type PcWizardFlow={title:string;kind:string;hint:string;editable:boolean;conditi
 type PcCardGroup={name:string;requiresGrant:boolean;flipped:boolean;roles:string[];sheets:{name:string;rows:number;columns:number;mirrored:boolean;hasFace:boolean;cells:{label:string;present:boolean;recipient:string}[]}[]}
 export type PcWizardState={step:string;label:string;folderSelected:boolean;title:string;playerCount:number;status:string;progress:string;readiness:string;busy:boolean;groups:PcWizardGroup[];flow:PcWizardFlow[];actions:PcAction[];layers?:{label:string;value:string;options:string[]}[];draftPages?:PcCheckedRow[];cards?:PcCardGroup[];hasBlankFiles?:boolean;blankFilesConfirmed?:boolean;publicLayerReviewConfirmed?:boolean}
 export type PcTabletDevice={id:string;label:string;roleName:string;admin:boolean;online:boolean}
-export type PcSeat={roleId:string;name:string;image:string|null;joined:boolean;holding:boolean;device:string|null;admin:boolean;online:boolean}
-export type PcTabletState={seats?:PcSeat[]|null;running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;floorQueue?:string[];adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[]}
+export type PcSeat={roleId:string;name:string;image:string|null;joined:boolean;holding:boolean;device:string|null;deviceId?:string|null;admin:boolean;online:boolean}
+export type PcTabletState={seats?:PcSeat[]|null;running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[]}
 export type PcShellSnapshot={page:'library'|'host'|'settings'|'wizard';session:PcSessionState;host:PcHostState;setup:PcSetupState;wizard:PcWizardState|null;tablet:PcTabletState|null}
 export type PcCommandReceipt={accepted:true;command:string}
 type Validator=(value:unknown)=>boolean
@@ -149,7 +148,7 @@ const tabletExtendedFields={...tabletFields,addresses:array(str),selectedAddress
 const tabletDevice=object({id:str,label:str,roleName:str,admin:bool,online:bool})
 const seatImage:Validator=v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v)
 const seat=object({roleId:str,name:str,image:nullable(seatImage),joined:bool,holding:bool,device:nullable(str),admin:bool,online:bool})
-const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{floorQueue:nullable(array(str)),adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice),seats:nullable(array(seat))})(v)
+const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice),seats:nullable(array(seat))})(v)
 const snapshot=object({page:v=>v==='library'||v==='host'||v==='settings'||v==='wizard',session,host,setup,wizard:nullable(wizard),tablet:nullable(tablet)})
 export function isShellSnapshot(v:unknown):v is PcShellSnapshot{return snapshot(v)}
 export function isReceipt(v:unknown):v is PcCommandReceipt{return object({accepted:x=>x===true,command:str})(v)}

@@ -11,7 +11,7 @@ namespace LocalDm.Tests;
 /// 流程声明与冻结身份的契约。
 ///
 /// 这些用例来自一次独立验收：改流程后旧存档被新包接受、写错的引用被悄悄丢掉、
-/// 重复环节 ID 让推进原地打转、第二轮投票沿用第一轮票数。
+/// 重复环节 ID 让推进原地打转、线下投票与旧局兼容。
 /// 每一条都必须被规则核心或准备器挡住，而不是靠界面自觉。
 /// </summary>
 public sealed class FlowContractTests
@@ -210,10 +210,10 @@ public sealed class FlowContractTests
         Assert.Contains("FLOW_MATERIAL_REQUIREMENT_WITHOUT_MATERIALS:search", flow.ValidationIssues);
     }
 
-    // ===== 多轮投票：每一轮都要自己的汇总 =====
+    // 连续两轮线下投票也无需汇总。
 
     [Fact]
-    public void Second_vote_round_needs_its_own_summary()
+    public void Consecutive_offline_rounds_require_no_summary()
     {
         var package = TwoVotePackage();
         var session = Start(package);
@@ -221,61 +221,23 @@ public sealed class FlowContractTests
         session = Advance(session, package, "op-1");          // read → vote-one
         Assert.Equal("vote-one", session.CurrentPhaseId);
 
-        session = Submit(session, package, "op-v1", ("A", 3), ("B", 2));
-        Assert.Equal("vote-one", session.VoteSummaryPhaseId);
-
         session = Advance(session, package, "op-2");          // vote-one → vote-two
         Assert.Equal("vote-two", session.CurrentPhaseId);
 
         // 公开投影也不能把第一轮的票当成这一轮的：否则界面藏起录票入口，又推进不了
         Assert.Null(PublicSessionProjector.Project(package, session).VoteSummary);
 
-        // 第二轮还没投票：不能拿第一轮的汇总直接推进
-        var blocked = Assert.Throws<DomainRuleException>(() => GameEngine.Apply(
-            session, package, Command(GameCommandType.Advance, session.Revision, "op-3")));
-        Assert.Equal(DomainErrorCode.PHASE_CONDITION_UNMET, blocked.Code);
-        Assert.Contains("这一轮投票", blocked.PublicReason, StringComparison.Ordinal);
-
-        // 也不能跳过第二轮直接揭秘
-        var earlyReveal = Assert.Throws<DomainRuleException>(() => GameEngine.Apply(
-            session with { CurrentPhaseId = "reveal" }, package,
-            Command(GameCommandType.Reveal, session.Revision, "op-reveal-early")));
-        Assert.Equal(DomainErrorCode.VOTE_INVALID, earlyReveal.Code);
-
-        session = Submit(session, package, "op-v2", ("A", 5), ("B", 0));
-        Assert.Equal("vote-two", session.VoteSummaryPhaseId);
-        Assert.Equal(2, session.VoteHistory.Count);
-        Assert.Equal(["vote-one", "vote-two"], session.VoteHistory.Select(r => r.PhaseId).ToArray());
-
         session = Advance(session, package, "op-4");
         Assert.Equal("reveal", session.CurrentPhaseId);
 
-        // 两轮都投过了：揭秘放行（第一轮的记录仍在历史里）
+        Assert.Empty(session.VoteHistory);
         var revealed = GameEngine.Apply(
             session, package, Command(GameCommandType.Reveal, session.Revision, "op-reveal"));
         Assert.Equal(SessionState.Revealed, revealed.State);
     }
 
     [Fact]
-    public void Vote_history_survives_a_save_and_reload()
-    {
-        var package = TwoVotePackage();
-        var session = Start(package);
-        session = Advance(session, package, "op-1");
-        session = Submit(session, package, "op-v1", ("A", 3), ("B", 2));
-        session = Advance(session, package, "op-2");
-        session = Submit(session, package, "op-v2", ("A", 1), ("B", 4));
-
-        // 第二轮投票后再推进，第一轮的汇总不能因为「最新汇总变了」而丢掉
-        session = Advance(session, package, "op-3");
-        Assert.Equal(2, session.VoteHistory.Count);
-        Assert.True(
-            session.VoteHistory.Any(r => r.PhaseId == "vote-one"),
-            "第一轮汇总必须留在历史里，否则揭秘时会被判成「还有一轮没投」。");
-    }
-
-    [Fact]
-    public async Task Vote_history_round_trips_through_the_database()
+    public async Task Legacy_vote_history_survives_offline_progress_without_rewriting()
     {
         var package = TwoVotePackage();
         var root = Path.Combine(Path.GetTempPath(), "localdm-vote-store-" + Guid.NewGuid().ToString("N"));
@@ -287,8 +249,19 @@ public sealed class FlowContractTests
 
             var session = Start(package);
             session = Advance(session, package, "op-1");
-            session = Submit(session, package, "op-v1", ("A", 3), ("B", 2));
             await store.SaveSessionAsync(session, TestContext.Current.CancellationToken);
+            var unvoted = await store.LoadSessionAsync(session.SessionId, TestContext.Current.CancellationToken);
+            Assert.Null(unvoted!.VoteSummary);
+            Assert.Equal("vote-two", Advance(unvoted, package, "legacy-empty").CurrentPhaseId);
+            using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root, "sessions.db")}"))
+            {
+                await db.OpenAsync(TestContext.Current.CancellationToken);
+                await using var cmd = db.CreateCommand();
+                cmd.CommandText = "UPDATE sessions SET vote_summary = $summary";
+                cmd.Parameters.AddWithValue("$summary",
+                    """{"Records":[{"PhaseId":"vote-one","Counts":[{"Option":"A","Count":3},{"Option":"B","Count":2}]}]}""");
+                await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            }
 
             var loaded = await store.LoadSessionAsync(
                 session.SessionId,
@@ -301,13 +274,16 @@ public sealed class FlowContractTests
             Assert.Equal("vote-one", record.PhaseId);
             Assert.Equal(5, record.Summary.Total);
 
-            // 读回来之后还要能继续玩：第二轮投票仍然要重新提交
+            // 已有旧票不会阻止推进，也不会作为新一轮结果投影。
             var reloaded = await store.LoadSessionAsync(session.SessionId, TestContext.Current.CancellationToken);
             var next = Advance(reloaded!, package, "op-2");
             Assert.Equal("vote-two", next.CurrentPhaseId);
-            var blocked = Assert.Throws<DomainRuleException>(() => GameEngine.Apply(
-                next, package, Command(GameCommandType.Advance, next.Revision, "op-3")));
-            Assert.Equal(DomainErrorCode.PHASE_CONDITION_UNMET, blocked.Code);
+            Assert.Null(PublicSessionProjector.Project(package, next).VoteSummary);
+            var last = Advance(next, package, "op-3");
+            Assert.Equal("reveal", last.CurrentPhaseId);
+            await store.SaveSessionAsync(last with { VoteSummary = null, VoteHistory = [] }, TestContext.Current.CancellationToken);
+            var persisted = await store.LoadSessionAsync(session.SessionId, TestContext.Current.CancellationToken);
+            Assert.Equal("vote-one", Assert.Single(persisted!.VoteHistory).PhaseId);
         }
         finally
         {
@@ -631,37 +607,16 @@ public sealed class FlowContractTests
     private static Session Advance(Session session, ScriptPackage package, string operationId) =>
         GameEngine.Apply(session, package, Command(GameCommandType.Advance, session.Revision, operationId));
 
-    private static Session Submit(
-        Session session,
-        ScriptPackage package,
-        string operationId,
-        params (string Option, int Count)[] counts) =>
-        GameEngine.Apply(
-            session,
-            package,
-            Command(
-                GameCommandType.SubmitVoteSummary,
-                session.Revision,
-                operationId,
-                votes: new VoteSummary
-                {
-                    Counts = counts
-                        .Select(c => new VoteCount { Option = c.Option, Count = c.Count })
-                        .ToArray(),
-                }));
-
     private static GameCommand Command(
         GameCommandType type,
         int revision,
         string operationId,
-        VoteSummary? votes = null,
         IReadOnlyList<string>? materials = null) => new()
     {
         SessionId = "session-contract",
         OperationId = operationId,
         ExpectedRevision = revision,
         Type = type,
-        Votes = votes,
         MaterialIds = materials ?? [],
     };
 }

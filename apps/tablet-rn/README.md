@@ -73,7 +73,7 @@ python scripts/validate-tablet-ipa.py signed.ipa --build-record build-record.jso
 
 ## Expo Go 与正式打包的差异
 
-- **Expo Go 中可直接体验**：全部界面与玻璃质感（回落系统模糊 + 半透明渐变）、Reanimated 动效、触感反馈、二维码扫码、选角、角色本长按逐页拆封、手册与真相切换、线索墙与 3D 翻面、公开对话与举手队列、按住说话录音上传、环节投票与管理员控场、笔记、离线缓存。
+- **Expo Go 中可直接体验**：全部界面与玻璃质感（回落系统模糊 + 半透明渐变）、Reanimated 动效、触感反馈、二维码扫码、选角、角色本长按逐页拆封、手册与真相切换、线索墙与 3D 翻面、公开对话、按住说话录音上传、线下投票与管理员控场、笔记、离线缓存。
 - **需要正式 iOS 构建（Dev Client / 正式版）才可用**：
   - `modules/localdm-pencil-kit`：Apple Pencil 专用 `PKCanvasView` 与系统 `PKToolPicker` 笔盒（Expo Go 下自动降级提示）。
   - `modules/localdm-image-viewer`：基于 T3 `T3NativeImageViewer` 的原生渐进解码看图器（Expo Go 下自动回落为 RN 手势缩放看图器）。

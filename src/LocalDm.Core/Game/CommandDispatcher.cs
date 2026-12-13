@@ -48,7 +48,7 @@ public sealed class CommandDispatcher
             {
                 checkpointProgress = await _store.ReadCheckpointProgressAsync(command.SessionId, cancellationToken);
             }
-
+        current = GameEngine.RestoreMaterials(current, package);
             var next = GameEngine.Apply(current, package, command, DateTimeOffset.UtcNow, checkpointProgress, autonomyMode);
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var receipt = new OperationReceipt

@@ -113,7 +113,7 @@ public sealed class HostNarrationFullContextTests
         Assert.Contains("就照手册原文念，这不算暗示。一次只念一段", system, StringComparison.Ordinal);
         Assert.Contains("手册没写就如实说手册没写", system, StringComparison.Ordinal);
         Assert.Contains("不要把任何人角色本或私有卡里的内容说给全桌听", system, StringComparison.Ordinal);
-        Assert.Contains("请操作者去平板的线索列表或实体卡盒里核对", system, StringComparison.Ordinal);
+        Assert.Contains("请管理员去平板的线索列表或实体卡盒里核对", system, StringComparison.Ordinal);
         Assert.Contains("看哪里、为什么看它、看完能回答什么问题", system, StringComparison.Ordinal);
         Assert.Contains("不能只用反问代替回答", system, StringComparison.Ordinal);
         Assert.Contains("要直接看答案吗", system, StringComparison.Ordinal);
@@ -174,6 +174,7 @@ public sealed class HostNarrationFullContextTests
         var package = SyntheticPackage.Create();
         var session = PhaseFlowTests.Started() with
         {
+            AdminRoleNames = ["甲", "乙"],
             ReleasedMaterialIds = ["M1"],
             VoteSummary = new VoteSummary
             {
@@ -189,16 +190,18 @@ public sealed class HostNarrationFullContextTests
         // （固定提示词里提到「【当前局面】」只是引用那一段的名字，不是局面本身。）
         Assert.DoesNotContain("当前环节：", system, StringComparison.Ordinal);
         Assert.DoesNotContain("（当前）", system, StringComparison.Ordinal);
-        Assert.DoesNotContain("软件里标记发放的材料：", system, StringComparison.Ordinal);
+        Assert.DoesNotContain("已公开的材料组（不代表看过或获得专属授权）：", system, StringComparison.Ordinal);
         Assert.DoesNotContain("当前投票汇总：", system, StringComparison.Ordinal);
         Assert.DoesNotContain("真相状态：", system, StringComparison.Ordinal);
         Assert.DoesNotContain("软件配置的模型：", system, StringComparison.Ordinal);
         Assert.DoesNotContain("deepseek-chat", system, StringComparison.Ordinal);
 
         Assert.Contains("【当前局面】", last, StringComparison.Ordinal);
+        Assert.Contains("当前管理员：甲、乙", last, StringComparison.Ordinal);
+        Assert.DoesNotContain("当前管理员：", system, StringComparison.Ordinal);
         Assert.Contains("当前环节：", last, StringComparison.Ordinal);
-        Assert.Contains("软件里标记发放的材料：M1", last, StringComparison.Ordinal);
-        Assert.Contains("当前投票汇总：A 3 票", last, StringComparison.Ordinal);
+        Assert.Contains("已公开的材料组（不代表看过或获得专属授权）：M1", last, StringComparison.Ordinal);
+        Assert.DoesNotContain("当前投票汇总", last, StringComparison.Ordinal);
         Assert.Contains("deepseek-chat", last, StringComparison.Ordinal);
         Assert.Contains("【玩家刚才说】", last, StringComparison.Ordinal);
     }

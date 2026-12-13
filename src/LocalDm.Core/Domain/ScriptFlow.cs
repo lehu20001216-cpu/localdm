@@ -21,12 +21,6 @@ public sealed record ScriptFlow
     public ScriptLayering? Layering { get; init; }
 
     /// <summary>
-    /// 全局或跨阶段条件剧情单元（Storylets），由确定性求值器执行。
-    /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public IReadOnlyList<PhaseStorylet>? Storylets { get; init; }
-
-    /// <summary>
     /// 流程声明自身的问题：空环节、重复/空步骤 ID、自相矛盾的声明。
     ///
     /// 这些问题必须让整包待复核：重复 ID 会让「推进」永远停在同一个环节（引擎按 ID 找下一环），
@@ -105,41 +99,6 @@ public sealed record ScriptFlow
                             break;
                     }
                 }
-            }
-
-            var knownStepIds = Steps.Select(s => s.StepId).Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet(StringComparer.Ordinal);
-            var seenStorylets = new HashSet<string>(StringComparer.Ordinal);
-            void ValidateStoryletList(IReadOnlyList<PhaseStorylet>? storylets, string scope)
-            {
-                if (storylets is null) return;
-                foreach (var storylet in storylets)
-                {
-                    if (string.IsNullOrWhiteSpace(storylet.StoryletId))
-                    {
-                        issues.Add($"FLOW_EMPTY_STORYLET_ID:{scope}");
-                    }
-                    else if (!seenStorylets.Add(storylet.StoryletId))
-                    {
-                        issues.Add($"FLOW_DUPLICATE_STORYLET_ID:{storylet.StoryletId}");
-                    }
-
-                    if (storylet.Condition.ComputeDepth() > StoryletCondition.MaxDepth)
-                    {
-                        issues.Add($"FLOW_STORYLET_CONDITION_TOO_DEEP:{storylet.StoryletId}");
-                    }
-
-                    if (storylet.Effect is SelectPhaseTransitionEffect transition
-                        && !knownStepIds.Contains(transition.TargetPhaseId))
-                    {
-                        issues.Add($"FLOW_STORYLET_UNKNOWN_TARGET:{storylet.StoryletId}:{transition.TargetPhaseId}");
-                    }
-                }
-            }
-
-            ValidateStoryletList(Storylets, "global");
-            foreach (var step in Steps)
-            {
-                ValidateStoryletList(step.Storylets, step.StepId);
             }
 
             return issues;
@@ -306,9 +265,6 @@ public sealed record ScriptFlowStep
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MaterialResidualPolicy? ResidualPolicy { get; init; }
 
-    /// <summary>本环节绑定的条件剧情单元（Storylets）。</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public IReadOnlyList<PhaseStorylet>? Storylets { get; init; }
 
     /// <summary>本环节需要玩家在平板上秘密提交的题目；题目标题玩家可见，答案只进主持端。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

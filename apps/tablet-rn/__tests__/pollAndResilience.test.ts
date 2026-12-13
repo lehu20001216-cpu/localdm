@@ -46,6 +46,7 @@ class FakePc {
   catalogCalls = 0;
   publicCalls = 0;
   uiCalls = 0;
+  floorRequests = 0;
   reachable = true;
 
   say(text: string) {
@@ -61,6 +62,7 @@ class FakePc {
   handle: FetchLike = async (url, init) => {
     const u = new URL(url);
     const path = u.pathname;
+    if (path.startsWith('/tablet/floor')) this.floorRequests++;
     if (path === '/tablet/catalog') {
       this.catalogCalls++;
       if (!this.reachable) return jsonRes({ ok: false }, 503);
@@ -154,9 +156,6 @@ class FakePc {
         releasedMaterialCount: 0,
       });
     }
-    if (path === '/tablet/floor') {
-      return jsonRes({ generation: this.generation, version: 1, queue: [] });
-    }
     if (path === '/tablet/whisper') {
       return this.pendingWhisper ?? jsonRes({
         sessionId: this.sessionId,
@@ -210,6 +209,20 @@ describe('轮询容错与加载不卡死', () => {
     expect(await TabletApi.savedAddress()).toBe('192.168.1.20:5188');
     await TabletApi.clearAddress();
     expect(await TabletApi.savedAddress()).toBeNull();
+  });
+
+  test('同步桌面和消息时不再请求发言队列', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const state = await connectFake(pc);
+    try {
+      await state.poll();
+      expect(pc.uiCalls).toBe(2);
+      expect(pc.publicCalls).toBe(2);
+      expect(pc.floorRequests).toBe(0);
+    } finally {
+      state.dispose();
+    }
   });
 
   test('语音转写后的平板发言携带该次 recordingId 与 recordingSeq', async () => {

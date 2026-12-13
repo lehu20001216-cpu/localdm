@@ -63,7 +63,6 @@ describe('WhisperChannel 平板私聊', () => {
       if (url.pathname === '/tablet/ui') {
         return jsonResponse({ sessionId: 'synthetic-session', contentGeneration: 4, phaseId: 'synthetic-phase', revision: 1, phaseTitle: '合成环节', phases: [], controls: [] });
       }
-      if (url.pathname === '/tablet/floor') return jsonResponse({ generation: 4, version: 1, queue: [] });
       if (url.pathname === '/tablet/whisper' && method === 'GET') {
         return jsonResponse({ sessionId: 'synthetic-session', generation: 4, roleId: 'role-a', messages: history });
       }

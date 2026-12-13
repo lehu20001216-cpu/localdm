@@ -243,13 +243,9 @@ public sealed class ConversationVisualTests
 
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Start));
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Advance));
-                await StepAsync(host, () => session.ExecuteAsync(GameCommandType.ReleaseMaterials, ["线索包一"]));
-                await StepAsync(host, () => session.ExecuteAsync(GameCommandType.ReleaseMaterials, ["线索包二"]));
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Advance));
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Advance));
 
-                Assert.True(SessionViewModel.TryParseVotes("A=3, B=2", out var votes, out _));
-                await StepAsync(host, () => session.ExecuteAsync(GameCommandType.SubmitVoteSummary, null, votes));
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Advance));
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Reveal));
 
@@ -293,12 +289,8 @@ public sealed class ConversationVisualTests
 
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Start));
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Advance));
-                await StepAsync(host, () => session.ExecuteAsync(GameCommandType.ReleaseMaterials, ["线索包一"]));
-                await StepAsync(host, () => session.ExecuteAsync(GameCommandType.ReleaseMaterials, ["线索包二"]));
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Advance));
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Advance));
-                Assert.True(SessionViewModel.TryParseVotes("A=3, B=2", out var votes, out _));
-                await StepAsync(host, () => session.ExecuteAsync(GameCommandType.SubmitVoteSummary, null, votes));
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Advance));
                 Assert.Equal("真相", session.PhaseTitle);
 
@@ -396,15 +388,13 @@ public sealed class ConversationVisualTests
                 Assert.Equal("序章共读", host.Session.PhaseTitle);
                 Assert.Equal("1 / 6", host.Session.PhaseProgress);
                 Assert.Equal("进入第一轮搜证", host.Session.AdvanceLabel);
-                Assert.False(host.Session.IsVoteVisible, "这个流程没有投票。");
 
                 var session = host.Session;
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Start));
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Advance));
                 Assert.Equal("第一轮搜证", session.PhaseTitle);
-                Assert.Equal("发放材料 A01", session.ReleaseLabel);
+                Assert.Contains("A01", session.ReleasedMaterials);
 
-                await StepAsync(host, () => session.ExecuteAsync(GameCommandType.ReleaseMaterials, ["A01"]));
                 await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Advance));
                 await WaitForRenderAsync();
 
@@ -537,7 +527,6 @@ public sealed class ConversationVisualTests
         await WaitUntilAsync(() => !host.IsBusy);
 
         await StepAsync(host, () => session.ExecuteAsync(GameCommandType.Advance));
-        await StepAsync(host, () => session.ExecuteAsync(GameCommandType.ReleaseMaterials, ["线索包一"]));
     }
 
     private static async Task StepAsync(HostViewModel host, Func<Task> action)

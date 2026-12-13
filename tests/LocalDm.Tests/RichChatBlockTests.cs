@@ -188,6 +188,33 @@ public sealed class RichChatBlockTests : IDisposable
     }
 
     [Fact]
+    public void Automatic_publication_does_not_authorize_exclusive_cards_or_links_on_the_shared_screen()
+    {
+        var package = CreateRichPackage();
+        var prepared = StartedSession(package, []) with
+        {
+            CurrentPhaseId = package.Phases[0].PhaseId, Revision = 0, State = SessionState.Prepared,
+        };
+        var playing = GameEngine.Apply(prepared, package, SyntheticPackage.Command(
+            GameCommandType.Start, 0, "op-start", sessionId: prepared.SessionId));
+        var entered = GameEngine.Apply(playing, package, SyntheticPackage.Command(
+            GameCommandType.Advance, playing.Revision, "op-enter", sessionId: prepared.SessionId));
+        Assert.Contains("M1", entered.ReleasedMaterialIds);
+        var ids = new[] { "pub-m1", "priv-role-a-m1", "grant-only-m1" };
+        var blocks = ChatBlockSanitizer.Sanitize([
+            new ClueCardChatBlock { Cards = ids.Select(id => new ClueCardRef { CardId = id, Label = "引用" }).ToArray() },
+            .. ids.Select(id => new EntityLinkChatBlock { TargetType = "card", TargetId = id, Label = "引用" }),
+        ], new ChatBlockSanitizationContext
+        {
+            Content = new RichTestTabletContent(package), Package = package, Session = entered,
+            IsPrivate = false, HasCardGrant = (_, _) => true,
+        });
+        Assert.NotNull(blocks);
+        Assert.Equal("pub-m1", Assert.Single(Assert.Single(blocks.OfType<ClueCardChatBlock>()).Cards).CardId);
+        Assert.Equal("pub-m1", Assert.Single(blocks.OfType<EntityLinkChatBlock>()).TargetId);
+    }
+
+    [Fact]
     public void Block_sanitizer_drops_hallucinated_unreleased_and_unauthorized_exclusive_cards()
     {
         var package = CreateRichPackage();
@@ -301,7 +328,7 @@ public sealed class RichChatBlockTests : IDisposable
         fixture.Gateway.NextReply = "这张账本记录了昨晚九点的货物。\n〔展示线索：id=pub-m1〕";
         var okSay = await clientA.PostAsJsonAsync("/tablet/say", new
         {
-            text = "这张账本上的数字是什么意思？",
+            text = "@主持人 这张账本上的数字是什么意思？",
             attachedCardIds = new[] { "pub-m1" },
         }, ct);
         Assert.Equal(HttpStatusCode.Accepted, okSay.StatusCode);
@@ -862,6 +889,10 @@ public sealed class RichChatBlockTests : IDisposable
         var store = new SessionStore(Path.Combine(_root, "host-" + Guid.NewGuid().ToString("N") + ".db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
         var package = CreateRichPackage();
+        package = package with
+        {
+            Phases = [package.Phases[0], package.Phases[1] with { MaterialIds = releasedMaterials }, .. package.Phases.Skip(2)],
+        };
         var content = new RichTestTabletContent(package);
         var gateway = new RecordingGateway();
         var tts = new SilentTts();
@@ -883,8 +914,6 @@ public sealed class RichChatBlockTests : IDisposable
         if (releasedMaterials.Count > 0)
         {
             await host.Session.ExecuteAsync(GameCommandType.Advance);
-            await WaitUntilAsync(() => !host.IsBusy);
-            await host.Session.ExecuteAsync(GameCommandType.ReleaseMaterials, releasedMaterials);
             await WaitUntilAsync(() => !host.IsBusy);
         }
 

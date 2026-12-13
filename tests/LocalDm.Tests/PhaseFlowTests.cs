@@ -10,6 +10,41 @@ public sealed class PhaseFlowTests
 {
     private static readonly ScriptPackage Package = SyntheticPackage.Create();
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Offline_flow_advances_and_reveals_without_collecting_ballots(bool hasQuestions)
+    {
+        var vote = AdvancedTo(4);
+        Assert.Null(vote.VoteSummary);
+        var package = Package with
+        {
+            Phases = Package.Phases.Select(phase => phase.PhaseId == vote.CurrentPhaseId && hasQuestions
+                ? phase with { Submissions = [new PhaseSubmissionPrompt
+                    {
+                        SubmissionId = "optional",
+                        Title = "简答",
+                        Kind = PhaseSubmissionKind.SecretText,
+                    }] }
+                : phase).ToArray(),
+        };
+        var next = GameEngine.Apply(vote, package,
+            SyntheticPackage.Command(GameCommandType.Advance, vote.Revision, "offline-next"));
+        Assert.Equal("phase-reveal", next.CurrentPhaseId);
+        var revealed = GameEngine.Apply(next, package,
+            SyntheticPackage.Command(GameCommandType.Reveal, next.Revision, "offline-reveal"));
+        Assert.Equal(SessionState.Revealed, revealed.State);
+        Assert.Empty(revealed.VoteHistory);
+    }
+
+    [Fact]
+    public void Offline_flow_reveals_an_existing_save_with_no_summary()
+    {
+        var session = Started() with { CurrentPhaseId = "phase-reveal", Revision = 3 };
+        Assert.Equal(SessionState.Revealed, GameEngine.Apply(session, Package,
+            SyntheticPackage.Command(GameCommandType.Reveal, 3, "offline-old")).State);
+    }
+
     [Fact]
     public void RealScriptPackageBuilder_separates_roles_and_materials()
     {
@@ -174,8 +209,7 @@ public sealed class PhaseFlowTests
     [Fact]
     public void Advance_on_phase_without_advance_permission_is_rejected()
     {
-        // 投票阶段本身允许 Advance，但需要有合法汇总
-        var vote = AdvancedTo(4);
+        var vote = AdvancedTo(5);
 
         var ex = Assert.Throws<DomainRuleException>(() => GameEngine.Apply(
             vote,
@@ -213,84 +247,16 @@ public sealed class PhaseFlowTests
     }
 
     [Fact]
-    public void Reveal_without_vote_summary_is_rejected()
-    {
-        // 直接推进到揭秘阶段（绕过投票阶段的 Advance 校验），规则核心仍要拦得住。
-        var playing = Started();
-        var revealPhase = playing with { CurrentPhaseId = "phase-reveal", Revision = 3 };
-
-        var ex = Assert.Throws<DomainRuleException>(() => GameEngine.Apply(
-            revealPhase,
-            Package,
-            SyntheticPackage.Command(GameCommandType.Reveal, 3, "op-reveal")));
-
-        Assert.Equal(DomainErrorCode.VOTE_INVALID, ex.Code);
-    }
-
-    [Fact]
-    public void Vote_summary_needs_no_confirmation_but_total_must_match()
-    {
-        var votePhase = AdvancedTo(4);
-
-        // 票数不合法：仍然被拒（这是机器能验证的条件，不靠人再确认一次）。
-        var wrongTotal = Assert.Throws<DomainRuleException>(() => GameEngine.Apply(
-            votePhase,
-            Package,
-            SyntheticPackage.Command(
-                GameCommandType.SubmitVoteSummary,
-                votePhase.Revision,
-                "op-vote2",
-                votes: Votes(("A", 3), ("B", 1)))));
-        Assert.Equal(DomainErrorCode.VOTE_INVALID, wrongTotal.Code);
-
-        // 合法汇总：直接生效，没有额外的「已核对」勾选。
-        var ok = GameEngine.Apply(
-            votePhase,
-            Package,
-            SyntheticPackage.Command(
-                GameCommandType.SubmitVoteSummary,
-                votePhase.Revision,
-                "op-vote3",
-                votes: Votes(("A", 3), ("B", 2))));
-        Assert.Equal(5, ok.VoteSummary!.Total);
-    }
-
-    [Fact]
-    public void Negative_vote_count_is_rejected()
-    {
-        var votePhase = AdvancedTo(4);
-
-        var ex = Assert.Throws<DomainRuleException>(() => GameEngine.Apply(
-            votePhase,
-            Package,
-            SyntheticPackage.Command(
-                GameCommandType.SubmitVoteSummary,
-                votePhase.Revision,
-                "op-neg",
-                votes: Votes(("A", 6), ("B", -1)))));
-
-        Assert.Equal(DomainErrorCode.VOTE_INVALID, ex.Code);
-    }
-
-    [Fact]
-    public void Release_material_must_be_allowed_by_current_phase()
+    public void Entry_publishes_all_and_rejects_obsolete_explicit_release()
     {
         var search = AdvancedTo(2);
-        // 进入允许手动发放材料的搜证环节时，材料不会被自动释放
-        Assert.DoesNotContain("M1", search.ReleasedMaterialIds);
-        Assert.DoesNotContain("M2", search.ReleasedMaterialIds);
-
-        var ok = GameEngine.Apply(
-            search,
-            Package,
-            SyntheticPackage.Command(GameCommandType.ReleaseMaterials, search.Revision, "op-mat", materials: ["M1"]));
-        Assert.Contains("M1", ok.ReleasedMaterialIds);
-        Assert.DoesNotContain("M2", ok.ReleasedMaterialIds);
+        Assert.Contains("M1", search.ReleasedMaterialIds);
+        Assert.Contains("M2", search.ReleasedMaterialIds);
 
         var ex = Assert.Throws<DomainRuleException>(() => GameEngine.Apply(
             search,
             Package,
-            SyntheticPackage.Command(GameCommandType.ReleaseMaterials, search.Revision, "op-mat2", materials: ["M9"])));
+            SyntheticPackage.Command(GameCommandType.ReleaseMaterials, search.Revision, "op-mat2", materials: ["M1"])));
         Assert.Equal(DomainErrorCode.INVALID_INPUT, ex.Code);
     }
 
@@ -375,18 +341,6 @@ public sealed class PhaseFlowTests
         var session = Started();
         for (var i = 1; i < phaseIndex; i++)
         {
-            if (session.CurrentPhaseId == "phase-vote" && session.VoteSummary is null)
-            {
-                session = GameEngine.Apply(
-                    session,
-                    Package,
-                    SyntheticPackage.Command(
-                        GameCommandType.SubmitVoteSummary,
-                        session.Revision,
-                        $"op-vote-auto-{i}",
-                        votes: Votes(("A", 3), ("B", 2))));
-            }
-
             session = GameEngine.Apply(
                 session,
                 Package,
@@ -521,23 +475,16 @@ public sealed class PhaseFlowTests
     public void Grounding_text_lists_released_material_ids_only()
     {
         var search = AdvancedTo(2);
-        Assert.DoesNotContain("M1", HostNarration.BuildGroundingText(Package, search), StringComparison.Ordinal);
-
-        var released = GameEngine.Apply(
-            search, Package, SyntheticPackage.Command(GameCommandType.ReleaseMaterials, search.Revision, "op-mat", materials: ["M1"]));
-
-        var grounding = HostNarration.BuildGroundingText(Package, released);
+        var grounding = HostNarration.BuildGroundingText(Package, search);
         Assert.Contains("M1", grounding, StringComparison.Ordinal);
-        Assert.DoesNotContain("M2", grounding, StringComparison.Ordinal);
+        Assert.Contains("M2", grounding, StringComparison.Ordinal);
     }
 
     // ===== 阶段推进的材料规则 =====
 
     [Fact]
-    public void Advance_releases_materials_left_pending_in_the_phase_being_left()
+    public void Advance_retains_the_groups_published_on_entry()
     {
-        // 允许手动发放的阶段，进入时不整批并入；但离开时必须补齐，
-        // 否则主持人跳过环节后这些线索就永久无处可发。
         var afterSearch = AdvancedTo(3);
 
         Assert.Contains("M1", afterSearch.ReleasedMaterialIds);
@@ -654,7 +601,7 @@ public sealed class PhaseFlowTests
     public void RealScriptPackageBuilder_keeps_release_action_when_no_material_group_found()
     {
         // 一个线索组都没识别出来时，搜证阶段仍保留 ReleaseMaterials：
-        // 主持人按下只会看到「没有待发放的编号」，比悄悄拿掉动作更容易判断问题。
+        // 包中的旧动作保留用于哈希兼容，运行时不会下发这个操作。
         var pages = new[]
         {
             new RealScriptPackageBuilder.ExtractedPage
@@ -782,20 +729,4 @@ public sealed class PhaseFlowTests
         Assert.Equal(DomainErrorCode.PHASE_CONDITION_UNMET, ex.Code);
     }
 
-    [Fact]
-    public void Resubmitting_votes_in_the_same_phase_replaces_that_round()
-    {
-        var current = AdvancedTo(4);
-        current = GameEngine.Apply(current, Package,
-            SyntheticPackage.Command(GameCommandType.SubmitVoteSummary, current.Revision, "op-first-votes",
-                votes: Votes(("A", 3), ("B", 2))));
-        var corrected = GameEngine.Apply(current, Package,
-            SyntheticPackage.Command(GameCommandType.SubmitVoteSummary, current.Revision, "op-correct-votes",
-                votes: Votes(("A", 2), ("B", 3))));
-
-        var record = Assert.Single(corrected.VoteHistory);
-        Assert.Equal("phase-vote", record.PhaseId);
-        Assert.Equal(new[] { ("A", 2), ("B", 3) }, record.Summary.Counts.Select(c => (c.Option, c.Count)));
-        Assert.Equal(new[] { ("A", 2), ("B", 3) }, corrected.VoteSummary!.Counts.Select(c => (c.Option, c.Count)));
-    }
 }

@@ -188,7 +188,7 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
       container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
     ).map((b) => b.textContent);
     expect(buttonsBeforePopover.includes('按住选定，开始选角')).toBe(isAdmin);
-    if (!isAdmin) expect(container.textContent).toContain('等管理员选剧本');
+    if (!isAdmin) expect(container.textContent).toContain('请在电脑上选剧本');
 
     const devicesBtn = Array.from(
       container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
@@ -202,14 +202,8 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
     const grantBtn = Array.from(
       container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
     ).find((b) => b.textContent === '设为管理员');
-    expect(grantBtn !== undefined).toBe(isAdmin);
-
-    if (isAdmin && grantBtn) {
-      await act(async () => {
-        grantBtn.click();
-      });
-      expect(adminAction).toHaveBeenCalledWith('grant-admin', 'other', expect.any(Object));
-    }
+    expect(grantBtn).toBeUndefined();
+    expect(adminAction).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     mockApp = undefined;

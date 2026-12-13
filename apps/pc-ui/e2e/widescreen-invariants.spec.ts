@@ -884,7 +884,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await page.locator('[data-msg-id="m-now"] [data-testid="host-speech-wave"]').click()
     await expect.poll(() => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands().includes('voice.stop-reading'))).toBe(true)
 
-    // 2. 右侧抽屉与主舞台滚动条避让（正常 / 开日志 / 倒计时 / 举手 / 私密进度 / 音频进度，含 1920x1032 与 125%/150% 缩放有效宽度）
+    // 2. 右侧抽屉与主舞台滚动条避让（正常 / 开日志 / 倒计时 / 私密进度 / 音频进度，含 1920x1032 与 125%/150% 缩放有效宽度）
     const assertDrawerClearance = async (label: string) => {
       const geo = await page.evaluate(() => {
         const wrap = document.querySelector('.fy-stage-wrap')!
@@ -925,22 +925,11 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await expect(page.locator('.fy-host.has-countdown')).toBeVisible()
     await assertDrawerClearance('has-countdown@1920x1032')
 
-    // 举手发言队列
-    await page.evaluate(() => {
-      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
-      bridge.applyPatch({
-        host: { countdownStatus: '' },
-        tablet: { floorQueue: ['一号位', '二号位'] },
-      })
-    })
-    await expect(page.locator('.fy-host.has-speaker-queue')).toBeVisible()
-    await assertDrawerClearance('has-speaker-queue@1920x1032')
-
     // 私密提交进度
     await page.evaluate(() => {
       const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
       bridge.applyPatch({
-        tablet: { floorQueue: null },
+          host: { countdownStatus: '' },
         session: {
           submissionProgress: [
             {

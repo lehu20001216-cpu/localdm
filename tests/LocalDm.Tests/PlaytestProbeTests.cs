@@ -14,7 +14,6 @@ public sealed class PlaytestProbeTests
         Assert.Equal("dm", move.To);
         Assert.Equal("你好", move.Text);
         Assert.True(move.Ready);
-        Assert.Equal("r1", move.Vote);
         Assert.False(move.Confused);
     }
 
@@ -27,7 +26,6 @@ public sealed class PlaytestProbeTests
         Assert.Equal("table", move.To);
         Assert.Equal("大家商量一下", move.Text);
         Assert.False(move.Ready);
-        Assert.Null(move.Vote);
         Assert.True(move.Confused);
     }
 
@@ -40,7 +38,6 @@ public sealed class PlaytestProbeTests
         Assert.Equal("table", move.To);
         Assert.Equal("我觉得是他", move.Text);
         Assert.False(move.Ready);
-        Assert.Null(move.Vote);
         Assert.False(move.Confused);
     }
 
@@ -63,7 +60,6 @@ public sealed class PlaytestProbeTests
         Assert.Equal("table", move.To);
         Assert.Equal(raw, move.Text);
         Assert.False(move.Ready);
-        Assert.Null(move.Vote);
         Assert.False(move.Confused);
     }
 
@@ -75,40 +71,7 @@ public sealed class PlaytestProbeTests
         Assert.Equal("pass", move.To);
         Assert.Equal(string.Empty, move.Text);
         Assert.False(move.Ready);
-        Assert.Null(move.Vote);
         Assert.False(move.Confused);
     }
 
-    [Fact]
-    public void TallyVotes_WithVotesAndRoles_ReturnsOrderedCounts()
-    {
-        var votes = new string?[] { "r1", "r2", "r1", null, "x" };
-        var roles = new[] { "r1", "r2", "r3" };
-
-        var tally = PlaytestProbe.TallyVotes(votes, roles);
-
-        Assert.Equal("r1=2, r2=1", tally);
-    }
-
-    [Fact]
-    public void TallyVotes_AllNull_ReturnsFirstRoleWithOneVote()
-    {
-        var votes = new string?[] { null, null, null };
-        var roles = new[] { "r1", "r2", "r3" };
-
-        var tally = PlaytestProbe.TallyVotes(votes, roles);
-
-        Assert.Equal("r1=1", tally);
-    }
-
-    [Fact]
-    public void TallyVotes_FuzzyTypoAndPadToRoleCount_ReachesExpectedTotal()
-    {
-        var votes = new string?[] { "周霁如", "李秀秀", "1", null };
-        var roles = new[] { "周荠如", "李秀秀", "林阿珍", "陈家永" };
-
-        var tally = PlaytestProbe.TallyVotes(votes, roles, padToRoleCount: true);
-
-        Assert.Equal("周荠如=3, 李秀秀=1", tally);
-    }
 }

@@ -19,9 +19,9 @@ namespace LocalDm.Tests;
 /// </summary>
 public sealed partial class ConsumerContractGuardTests
 {
-    private static string FindRepoRoot()
+    private static string FindRepoRoot([System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "")
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        var dir = new FileInfo(sourceFile).Directory;
         while (dir is not null)
         {
             if (File.Exists(Path.Combine(dir.FullName, "LocalDm.slnx")))
@@ -71,7 +71,7 @@ public sealed partial class ConsumerContractGuardTests
         var protocolSrc = File.ReadAllText(Path.Combine(root, "src", "LocalDm.Core", "Hosting", "HostReplyProtocol.cs"));
         var hostVmSrc = File.ReadAllText(Path.Combine(root, "src", "LocalDm.App", "ViewModels", "HostViewModel.cs"));
 
-        foreach (var kind in Enum.GetValues<HostProposalKind>())
+        foreach (var kind in Enum.GetValues<HostProposalKind>().Where(k => k is not (HostProposalKind.CorrectVote or HostProposalKind.ReleaseMaterial)))
         {
             Assert.Contains($"HostProposalKind.{kind}", proposalSrc, StringComparison.Ordinal);
             Assert.Contains($"HostProposalKind.{kind}", protocolSrc, StringComparison.Ordinal);
@@ -80,9 +80,9 @@ public sealed partial class ConsumerContractGuardTests
 
         // 所有模型可输出的协议标签必须在 HostNarration 提示词中明确说明，防止隐性断层
         Assert.Contains("〔提议：回到上一环节〕", narrationSrc, StringComparison.Ordinal);
-        Assert.Contains("〔提议：重新录入票数〕", narrationSrc, StringComparison.Ordinal);
+        Assert.DoesNotContain("〔提议：重新录入票数〕", narrationSrc, StringComparison.Ordinal);
         Assert.Contains("〔提议：推进环节〕", narrationSrc, StringComparison.Ordinal);
-        Assert.Contains("〔提议：发放材料|id=", narrationSrc, StringComparison.Ordinal);
+        Assert.DoesNotContain("〔提议：发放材料|id=", narrationSrc, StringComparison.Ordinal);
         Assert.Contains("〔提议：倒计时|分钟=", narrationSrc, StringComparison.Ordinal);
         Assert.Contains("〔提议：播音频|id=", narrationSrc, StringComparison.Ordinal);
         Assert.Contains("〔提议：私发音频|角色=", narrationSrc, StringComparison.Ordinal);

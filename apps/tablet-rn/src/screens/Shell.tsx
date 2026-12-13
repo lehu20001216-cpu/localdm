@@ -140,16 +140,6 @@ export function Shell() {
   const [downloadDetailOpen, setDownloadDetailOpen] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
-  const [flyingBallotOrd, setFlyingBallotOrd] = useState<string | null>(null);
-  const ballotProgress = useSharedValue(0);
-  const ballotAnimStyle = useAnimatedStyle(() => ({
-    opacity: ballotProgress.value < 0.85 ? 1 : (1 - ballotProgress.value) / 0.15,
-    transform: [
-      { translateX: ballotProgress.value * -480 },
-      { translateY: ballotProgress.value * -560 },
-      { scale: 1 - ballotProgress.value * 0.78 },
-    ],
-  }));
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const isPortrait = winW < winH;
@@ -433,7 +423,7 @@ export function Shell() {
   // 设计稿 `#t6s1 .tpill.bump { animation: t6bump .8s cubic-bezier(.3,1.6,.5,1) }`：
   // 40% 时 scale(1.1) + `box-shadow: 0 0 0 8px color-mix(in srgb, var(--brass) 28%, transparent)`。
   // `box-shadow` 无法插值（第七轮裁决第 2 条）→ 「常驻外环 + 透明度关键帧」的等效层。
-  const [pillBump, setPillBump] = useState<{ name: 'b2tab_bump' | 't6bump' | 't7bump'; n: number }>({
+  const [pillBump, setPillBump] = useState<{ name: 'b2tab_bump' | 't6bump'; n: number }>({
     name: 't6bump',
     n: 0,
   });
@@ -465,8 +455,6 @@ export function Shell() {
             pillBump.name,
             pillBump.name === 't6bump'
               ? '#t6s1 .tpill.bump'
-              : pillBump.name === 't7bump'
-                ? '#t7s1 .tpill.bump'
                 : '#sL .tpill.bump',
             { reducedMotion },
           ),
@@ -620,7 +608,7 @@ export function Shell() {
               playSfx('tap');
               setDevicesOpen((v) => !v);
             }}
-            accessibilityLabel="管理平板权限"
+            accessibilityLabel="查看平板设备"
           >
             <GlassSurface
               borderRadius={999}
@@ -704,11 +692,6 @@ export function Shell() {
                     />
                   </MotionView>
                 )}
-                {app.hasVotedThisPhase && app.ui.voteProgress ? (
-                  <Text style={[styles.phaseVoteTag, { color: palette.brass, fontFamily: FONT.sans }, FONT.tabularNums]}>
-                    已投 {app.ui.voteProgress.submittedCount}/{app.ui.voteProgress.requiredCount}
-                  </Text>
-                ) : null}
               </View>
             </GlassSurface>
           </Pressable>
@@ -1076,15 +1059,6 @@ export function Shell() {
       />
       <PhaseSheet
         visible={app.phaseSheetOpen}
-        onVoteCastAnim={(ord) => {
-          setFlyingBallotOrd(ord);
-          ballotProgress.value = 0;
-          ballotProgress.value = withTiming(1, timing('common.settle700'));
-          if (!reducedMotion) {
-            setPillBump((prev) => ({ name: 't7bump', n: prev.n + 1 }));
-          }
-          setTimeout(() => setFlyingBallotOrd(null), 740);
-        }}
         onClose={() => {
           app.phaseSheetOpen = false;
           app.notify();
@@ -1110,26 +1084,6 @@ export function Shell() {
         topOffset={88}
       />
 
-      {flyingBallotOrd ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.flyBallot,
-            {
-              backgroundColor: palette.paper,
-              borderColor: palette.brass,
-            },
-            ballotAnimStyle,
-          ]}
-        >
-          <Text style={[styles.flyBallotOrd, { color: palette.paperInk, fontFamily: FONT.serif }]}>
-            {flyingBallotOrd}
-          </Text>
-          <Text style={[styles.flyBallotSub, { color: palette.paperInk, fontFamily: FONT.sans }]}>
-            匿名选票
-          </Text>
-        </Animated.View>
-      ) : null}
 
     </View>
   );
@@ -1387,36 +1341,6 @@ const styles = StyleSheet.create({
   phaseRailFill: {
     height: '100%',
     borderRadius: 2,
-  },
-  phaseVoteTag: {
-    fontSize: 12,
-    paddingLeft: 4,
-  },
-  flyBallot: {
-    position: 'absolute',
-    left: '50%',
-    marginLeft: 210,
-    bottom: 92,
-    width: 64,
-    height: 82,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    zIndex: 88,
-    shadowColor: APP_COLORS.black,
-    shadowOpacity: 0.45,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 10 },
-  },
-  flyBallotOrd: {
-    fontSize: 26,
-    fontWeight: '300',
-  },
-  flyBallotSub: {
-    fontSize: 11,
-    opacity: 0.75,
   },
   chipInnerAdmin: {
     flexDirection: 'row',

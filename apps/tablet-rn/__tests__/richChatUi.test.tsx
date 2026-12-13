@@ -184,7 +184,7 @@ jest.mock('react-native', () => {
     useWindowDimensions: () => ({ width: 1180, height: 820 }),
     Pressable: ({
       children,
-      onPress,
+      onPress, onPressIn, onPressOut,
       disabled,
       accessibilityLabel,
       accessibilityRole,
@@ -193,13 +193,15 @@ jest.mock('react-native', () => {
     }: {
       children: React.ReactNode;
       onPress?: () => void;
+      onPressIn?: () => void;
+      onPressOut?: () => void;
       disabled?: boolean;
       accessibilityLabel?: string;
       accessibilityRole?: string;
       hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number };
       testID?: string;
     }) => React.createElement('button', {
-      onClick: onPress,
+      onClick: onPress, onPointerDown:onPressIn, onPointerUp:onPressOut,
       disabled,
       role: accessibilityRole,
       'aria-label': accessibilityLabel,
@@ -960,6 +962,8 @@ describe('Rich Chat UI 组件与页面', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="跳转到私密提交"]')).toBeNull();
+    expect(container.textContent).toContain('有 1 道题，可以不答');
+    await act(async () => {container.querySelector<HTMLButtonElement>('[data-testid="secret-toggle"]')!.click();});
     expect(container.textContent).toContain('私密简答');
     expect(container.textContent).toContain('秘密回答');
   }));
@@ -1016,6 +1020,32 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(unClaimedHintBtn.disabled).toBe(true);
   }));
 
+  test('只有环节提示而无推进许可时不画推进卡', withDom(async (container, root) => {
+    const base = createAppMock();
+    mockApp = createAppMock({isAdmin:true, online:true,
+      ui: {...base.ui, hint: '本轮提示', controls: [], hostActions: null},
+    });
+    await act(async () => {root.render(<TalkScreen />);});
+    expect(container.querySelector('[data-testid="proposal-confirm-btn"]')).toBeNull();
+    expect(container.textContent).not.toContain('主持提议');
+  }));
+
+  test('离线或禁用时没有推进卡，旁观者只见管理员提示', withDom(async (container, root) => {
+    const base = createAppMock();
+    const ui = {...base.ui, hostActions:null, adminRoleNames:['甲'], canAdvanceNow:true,
+      controls:[{kind:'Advance', visible:true, enabled:true, label:'进入下一环节'}]};
+    mockApp = createAppMock({ui, isAdmin:false, online:true});
+    await act(async () => {root.render(<TalkScreen />);});
+    expect(container.textContent).toContain('等【甲】进入下一环节');
+    expect(container.querySelector('[data-testid="proposal-confirm-btn"]')).toBeNull();
+    mockApp = createAppMock({ui, isAdmin:true, online:false});
+    await act(async () => {root.render(<TalkScreen />);});
+    expect(container.querySelector('[data-testid="proposal-confirm-btn"]')).toBeNull();
+    mockApp = createAppMock({ui:{...ui,controls:[{...ui.controls[0],enabled:false}]}, isAdmin:true, online:true});
+    await act(async () => {root.render(<TalkScreen />);});
+    expect(container.querySelector('[data-testid="proposal-confirm-btn"]')).toBeNull();
+  }));
+
   test('UI-01 & UI-09：悬浮提议条真实调用 executeFlow 推进且失败不假跳；有 action_card/pendingCorrection 时隐藏', withDom(async (container, root) => {
     const base = createAppMock();
     const executeFlow = jest
@@ -1027,7 +1057,8 @@ describe('Rich Chat UI 组件与页面', () => {
       executeFlow,
       ui: {
         ...base.ui,
-        hint: '可以进入集中讨论了',
+        hint: '本轮提示',
+        controls: [{kind:'Advance', label:'可以进入集中讨论了', visible:true, enabled:true}],
         hostActions: {
           opening: false,
           askStatus: false,
@@ -1044,7 +1075,8 @@ describe('Rich Chat UI 组件与页面', () => {
       root.render(<TalkScreen />);
     });
 
-    expect(container.textContent).toContain('主持提议');
+    expect(container.textContent).not.toContain('主持提议');
+    expect(container.textContent).toContain('下一环节');
     expect(container.textContent).toContain('可以进入集中讨论了');
     const confirmBtn = container.querySelector<HTMLButtonElement>('[data-testid="proposal-confirm-btn"]')!;
     expect(confirmBtn).not.toBeNull();
@@ -1053,6 +1085,14 @@ describe('Rich Chat UI 组件与页面', () => {
     await act(async () => {
       confirmBtn.click();
     });
+    expect(executeFlow).not.toHaveBeenCalled();
+    jest.useFakeTimers();
+    try {
+      const touch = (type:string) => confirmBtn.dispatchEvent(new window.MouseEvent(type, {bubbles:true}));
+      await act(async () => { touch('pointerdown'); jest.advanceTimersByTime(600); touch('pointerup'); jest.advanceTimersByTime(500); });
+      expect(executeFlow).not.toHaveBeenCalled();
+      await act(async () => { touch('pointerdown'); jest.advanceTimersByTime(830); });
+    } finally { jest.useRealTimers(); }
     expect(executeFlow).toHaveBeenCalledTimes(1);
     expect(executeFlow).toHaveBeenCalledWith('Advance', {
       sessionId: 's1',
@@ -1063,6 +1103,12 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(mockApp.ui.phaseIndex).toBe(1);
     expect(container.textContent).toContain('状态冲突（409），请重试');
     expect(container.querySelector('[data-testid="proposal-confirm-btn"]')).not.toBeNull();
+    await act(async () => {
+      confirmBtn.dispatchEvent(new window.MouseEvent('pointerdown', {bubbles:true}));
+      await new Promise(resolve => setTimeout(resolve, 870));
+    });
+    expect(executeFlow).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-testid="proposal-confirm-btn"]')).toBeNull();
 
     // 存在 pendingCorrection 或 action_card 时隐藏悬浮提议条，避免双提议打架
     mockApp = createAppMock({

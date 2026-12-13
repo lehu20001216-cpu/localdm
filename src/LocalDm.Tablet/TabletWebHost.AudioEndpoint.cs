@@ -17,7 +17,7 @@ public static partial class TabletWebHost
         app.MapPost("/tablet/say/audio", async (
             HttpContext context,
             TabletSpikeState state,
-            TabletFloorQueue floor,
+            TabletRecordingGate recordingGate,
             TabletRecordingCache recordings,
             IPublicFeedSource source) =>
         {
@@ -41,7 +41,7 @@ public static partial class TabletWebHost
                 }
                 recordingSeq = parsedSequence;
             }
-            if (!whisperTranscription) floor.EndTabletRecording(device, identity.Generation, recordingId, recordingSeq);
+            if (!whisperTranscription) recordingGate.EndTabletRecording(device, identity.Generation, recordingId, recordingSeq);
             if (transcribe is null) return Results.Problem("电脑未配置语音识别。", statusCode: 503);
             const int maximumBytes = 16000 * 2 * 60;
             if (context.Request.ContentLength is > maximumBytes) return Results.StatusCode(413);

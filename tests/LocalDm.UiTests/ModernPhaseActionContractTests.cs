@@ -11,7 +11,7 @@ public sealed class ModernPhaseActionContractTests
     {
         var source0 = ModernSource.Read("src/LocalDm.App/MainWindow.xaml");
         Assert.Contains("Session.StartCommand", source0, StringComparison.Ordinal);
-        Assert.Contains("Session.SubmitVoteCommand", source0, StringComparison.Ordinal);
+        Assert.DoesNotContain("Session.SubmitVoteCommand", source0, StringComparison.Ordinal);
         Assert.Contains("Session.RevealCommand", source0, StringComparison.Ordinal);
         Assert.Contains("Session.RestartCommand", source0, StringComparison.Ordinal);
         Assert.Contains("ConfirmRestartCommand", source0, StringComparison.Ordinal);

@@ -148,10 +148,8 @@ function hasStageControlContent(state: PcShellSnapshot): boolean {
   if (!session.hasSession || session.state === 'Prepared') return false
   const actions = session.actions
   const hasAnyAction = actions.some(a =>
-    a.command === 'session.release' ||
     a.command === 'session.reveal' ||
     a.command === 'session.complete' ||
-    a.command === 'session.vote' ||
     a.command === 'session.dispatch-private-audio' ||
     a.command === 'host.toggle-phase-audio' ||
     a.command === 'session.restart'
@@ -162,7 +160,6 @@ function hasStageControlContent(state: PcShellSnapshot): boolean {
     !!state.host.currentBgmName ||
     !!state.host.canToggleBgmMute ||
     (session.submissionProgress?.length ?? 0) > 0 ||
-    session.pendingMaterials.length > 0 ||
     session.releasedMaterials.length > 0 ||
     !!session.guidance ||
     session.conditions.length > 0 ||
@@ -175,12 +172,8 @@ function hasStageControlContent(state: PcShellSnapshot): boolean {
 }
 
 const cnNumerals = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二']
-const cnUpperNumerals = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾', '拾壹', '拾贰']
 function toCnNum(n: number): string {
   return cnNumerals[n - 1] ?? String(n)
-}
-function toCnUpperNum(n: number): string {
-  return cnUpperNumerals[n - 1] ?? String(n)
 }
 
 // 设计稿 #p4s1 .wave-live 的 15 条声纹：--h 与 animation-delay 取自设计稿演示值（原文）。
@@ -352,7 +345,6 @@ function cnCount(value: number): string {
 }
 
 const BOOK_TONE_COUNT = 4
-const TABLET_DELIVERY_PHRASE = '线索卡马上出现在你的平板上'
 
 type NarrationSizeKey = 'compact' | 'standard' | 'comfort' | 'theater'
 const NARRATION_SIZE_STORAGE_KEY = 'localdm.pc.narrationSize'
@@ -405,36 +397,6 @@ function useNarrationSize(): [NarrationSizeKey, (next: NarrationSizeKey) => void
     writeNarrationSize(next)
   }, [])
   return [size, update]
-}
-
-type VoteCountRow = { option: string; count: number }
-type VoteRevealState = { counts: VoteCountRow[]; ballots: string[]; phaseTitle: string; phaseNumber: number }
-
-function parseVoteSummary(text: string): VoteCountRow[] | null {
-  const parts = text.split(/[,，;；]/).map(part => part.trim()).filter(Boolean)
-  if (!parts.length) return null
-  const counts = new Map<string, number>()
-  for (const part of parts) {
-    const pair = part.split(/[=:：]/)
-    const option = pair[0]?.trim()
-    const count = Number(pair[1]?.trim())
-    if (pair.length !== 2 || !option || !Number.isSafeInteger(count) || count < 0 || count > 6) return null
-    counts.set(option, (counts.get(option) ?? 0) + count)
-  }
-  const result = [...counts].map(([option, count]) => ({ option, count }))
-  const total = result.reduce((sum, row) => sum + row.count, 0)
-  return total > 0 && total <= 6 ? result : null
-}
-
-function anonymousBallots(counts: readonly VoteCountRow[]): string[] {
-  const ballots = counts.flatMap(row => Array.from({ length: row.count }, () => row.option))
-  let seed = 4
-  for (let index = ballots.length - 1; index > 0; index--) {
-    seed = (seed * 9301 + 49297) % 233280
-    const other = Math.floor(seed / 233280 * (index + 1))
-    ;[ballots[index], ballots[other]] = [ballots[other], ballots[index]]
-  }
-  return ballots
 }
 
 // 书封配色按架上位置循环，四档就是设计稿 sA 的四本书（红/紫/褐/绿，端色见生成变量）
@@ -559,147 +521,6 @@ function formatRoomCode(address: string | null | undefined): string | null {
 function financialSeatNumber(name: string) {
   const numeral = name.match(/[一二三四五六]/)?.[0]
   return ({ '一': '壹', '二': '贰', '三': '叁', '四': '肆', '五': '伍', '六': '陆' } as Record<string, string>)[numeral ?? ''] ?? '·'
-}
-
-function FloorQueue({ items, run }: { items: string[]; run: Run }) {
-  const [visibleItems, setVisibleItems] = useState(items)
-  const [index, setIndex] = useState(0)
-  const [animating, setAnimating] = useState(false)
-  const previousItems = useRef(items)
-  const latestItems = useRef(items)
-  const timerRef = useRef<number | null>(null)
-  latestItems.current = items
-
-  useEffect(() => {
-    const previous = previousItems.current
-    const changed = previous.length !== items.length || previous.some((item, itemIndex) => item !== items[itemIndex])
-    previousItems.current = items
-    if (!changed || animating) return
-    const nextIndex = items.length > 0 ? previous.indexOf(items[0]) : -1
-    if (nextIndex <= 0) {
-      setVisibleItems(items)
-      setIndex(0)
-      return
-    }
-    setVisibleItems(previous)
-    setIndex(nextIndex)
-    setAnimating(true)
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = window.setTimeout(() => {
-      const next = latestItems.current
-      const sameSet = next.length === previous.length && next.every(name => previous.includes(name))
-      if (sameSet && next[0]) {
-        const keptIndex = previous.indexOf(next[0])
-        if (keptIndex >= 0) setIndex(keptIndex)
-      } else {
-        setVisibleItems(next)
-        setIndex(0)
-      }
-      setAnimating(false)
-      timerRef.current = null
-    }, 550)
-  }, [items, animating])
-  useEffect(() => () => { if (timerRef.current !== null) window.clearTimeout(timerRef.current) }, [])
-
-  async function move(targetIndex: number, request: PcActionRequest) {
-    if (animating) return
-    const currentOrder = visibleItems
-    setIndex(targetIndex)
-    setAnimating(true)
-    const accepted = await run(request)
-    if (!accepted) {
-      setVisibleItems(latestItems.current)
-      setIndex(0)
-      setAnimating(false)
-      return
-    }
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = window.setTimeout(() => {
-      const next = latestItems.current
-      const sameSet = next.length === currentOrder.length && next.every(name => currentOrder.includes(name))
-      if (sameSet && next[0]) {
-        const keptIndex = currentOrder.indexOf(next[0])
-        if (keptIndex >= 0) setIndex(keptIndex)
-      } else {
-        setVisibleItems(next)
-        setIndex(0)
-      }
-      setAnimating(false)
-      timerRef.current = null
-    }, 550)
-  }
-
-  return (
-    <section className="q-panel" aria-label="发言队列">
-      <h5><span>发言队列</span><span className="q-cur">{visibleItems[index]}</span></h5>
-      <div className="q-wrap">
-        <div className="q-view">
-          <div className="q-track" style={{ '--idx': index } as CSSProperties}>
-            {visibleItems.map((name, itemIndex) => (
-              <div
-                key={`${name}-${itemIndex}`}
-                className={'q-av' + (itemIndex === index ? ' on' : '')}
-                role="button"
-                tabIndex={0}
-                aria-current={itemIndex === index ? 'true' : undefined}
-                aria-label={`${name}，设为当前发言人`}
-                onClick={() => { if (itemIndex !== index) void move(itemIndex, { command: 'tablet.floor-select', payload: { roleName: name } }) }}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    if (itemIndex !== index) void move(itemIndex, { command: 'tablet.floor-select', payload: { roleName: name } })
-                  }
-                }}
-              >
-                <span className="cir">{financialSeatNumber(name)}</span>
-                <svg className="q-ring" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19" /></svg>
-              </div>
-            ))}
-          </div>
-        </div>
-        <button
-          type="button"
-          className="ghost press q-next"
-          disabled={animating || items.length === 0}
-          onClick={() => void move(items.length > 1 ? 1 : 0, { command: 'tablet.floor-next', payload: {} })}
-        >下一位</button>
-      </div>
-    </section>
-  )
-}
-
-function CompactFloorQueue({ items, run }: { items: string[]; run: Run }) {
-  const active = items[0]
-  return (
-    <div>
-      <h5><span>发言队列</span><span>{active}</span></h5>
-      <div className="q-strip">
-        <div className="q-avs">
-          {items.map((name, index) => (
-            <span
-              key={`${name}-${index}`}
-              className={index === 0 ? 'on' : undefined}
-              role="button"
-              tabIndex={0}
-              aria-label={`${name}，设为当前发言人`}
-              aria-current={index === 0 ? 'true' : undefined}
-              onClick={() => { if (index > 0) void run({ command: 'tablet.floor-select', payload: { roleName: name } }) }}
-              onKeyDown={event => {
-                if (index > 0 && (event.key === 'Enter' || event.key === ' ')) {
-                  event.preventDefault()
-                  void run({ command: 'tablet.floor-select', payload: { roleName: name } })
-                }
-              }}
-            >{financialSeatNumber(name)}</span>
-          ))}
-        </div>
-        <button type="button" className="ghost press"
-          disabled={items.length === 0} onClick={() => void run({ command: 'tablet.floor-next', payload: {} })}>
-          下一位
-        </button>
-      </div>
-    </div>
-  )
 }
 
 function hasExclusiveCardsToGrant(tablet: PcShellSnapshot['tablet']): boolean {
@@ -1294,13 +1115,12 @@ function parsePrivateAudioProgress(text: string): PrivateAudioProgressCue[] {
   }, [])
 }
 
-function StageMaterials({ pending, released }: { pending: readonly string[]; released: readonly string[] }) {
-  if (pending.length === 0 && released.length === 0) return null
+function StageMaterials({ released }: { released: readonly string[] }) {
+  if (!released.length) return null
   return (
     <div className="mat-block">
       <h5><span>本环材料</span></h5>
-      {pending.map((material, index) => <div key={`p-${index}`} className="mat"><span>{material}</span><span className="st wait">待发</span></div>)}
-      {released.map((material, index) => <div key={`r-${index}`} className="mat"><span>{material}</span><span className="st sent">已发</span></div>)}
+      {released.map((material, index) => <div key={`r-${index}`} className="mat"><span>{material}</span><span className="st sent">已公开</span></div>)}
     </div>
   )
 }
@@ -1413,14 +1233,8 @@ function SubmissionProgressSection({
                   ))}
                 </div>
               )}
-              {item.revealed && item.unlockMaterialIds.length > 0 && (
-                <p className="fy-submission-materials">达成后可发：{item.unlockMaterialIds.join('、')}</p>
-              )}
               {item.revealed && item.choiceResults?.length === 0 && item.passcodes?.length === 0 && !item.textAnswers?.length && (
                 <p className="fy-submission-result" role="status">内容已揭晓</p>
-              )}
-              {item.allCollected && !item.revealed && item.unlockMaterialIds.length > 0 && (
-                <p className="fy-submission-materials">达成后可发：{item.unlockMaterialIds.join('、')}</p>
               )}
             </div>
           </section>
@@ -1942,68 +1756,41 @@ function BgmChannelStrip({
 }
 
 const StageControlBody = memo(function StageControlBody({
-  state, run, bgmRun, vote, setVote, releaseAction, revealAction, completeAction, voteAction, privateAudioAction, phaseAudioAction,
-  joinedRoles, totalSeats, unjoinedCount, autoDeliveredMaterial, deliveryFlash, deliveryPulse, reducedMotion, onVoteSubmit, onOpenQr, onReopenVoteBoard
+  state, run, bgmRun, revealAction, completeAction, privateAudioAction, phaseAudioAction,
+  joinedRoles, totalSeats, unjoinedCount, reducedMotion, onOpenQr
 }: {
   state: PcShellSnapshot
   run: Run
   bgmRun?: Run
-  vote: string
-  setVote: (v: string) => void
-  releaseAction?: PcAction
   revealAction?: PcAction
   completeAction?: PcAction
-  voteAction?: PcAction
   privateAudioAction?: PcAction
   phaseAudioAction?: PcAction
   joinedRoles: readonly string[]
   totalSeats: number
   unjoinedCount: number
-  autoDeliveredMaterial: string | null
-  deliveryFlash: boolean
-  deliveryPulse: boolean
   reducedMotion: boolean
-  onVoteSubmit: () => void
   onOpenQr?: () => void
-  onReopenVoteBoard?: () => void
 }) {
   const session = state.session
   const host = state.host
   const tablet = state.tablet
   const submissionProgress = session.submissionProgress ?? []
-  const floorQueue = tablet?.floorQueue ?? []
   const hasLongSeatName = joinedRoles.some(name => name.length > 4)
   const activeSpeakerRole = state.host.messages.find(message => message.author !== 'DM' && message.speechState === 'Speaking')?.author
-    ?? tablet?.floorQueue?.[0]
     ?? null
-  const deliveryTargetRole = deliveryPulse
-    ? (joinedRoles.find(role => autoDeliveredMaterial?.includes(role))
-      ?? (tablet?.floorQueue?.[0] && joinedRoles.includes(tablet.floorQueue[0]) ? tablet.floorQueue[0] : joinedRoles[0] ?? null))
-    : null
-  const deliveryCountMatch = autoDeliveredMaterial?.match(/(\d+)\s*张/)
-  const deliveryCount = deliveryCountMatch ? Number(deliveryCountMatch[1]) : 1
   const hasBgmSection = (host.bgmTracks?.length ?? 0) > 0 || Boolean(host.currentBgmName) || Boolean(host.canToggleBgmMute)
-  const hasMaterialsOrActions = session.pendingMaterials.length > 0
-    || session.releasedMaterials.length > 0
-    || Boolean(releaseAction)
+  const hasMaterialsOrActions = session.releasedMaterials.length > 0
     || Boolean(revealAction)
     || Boolean(completeAction)
     || Boolean(phaseAudioAction)
-    || Boolean(voteAction)
-    || Boolean(onReopenVoteBoard)
   const bgmMeta = host.bgmMuted ? '已静音' : host.bgmPaused ? '已暂停' : '播放中'
-  const materialsAllDone = session.pendingMaterials.length === 0
-    && session.releasedMaterials.length > 0
-    && !releaseAction
+  const materialsAllDone = session.releasedMaterials.length > 0
     && !revealAction
     && !completeAction
     && !phaseAudioAction
-    && !voteAction
-    && !onReopenVoteBoard
-  const materialsMeta = session.pendingMaterials.length > 0
-    ? `${session.pendingMaterials.length} 待发`
-    : session.releasedMaterials.length > 0
-      ? `${session.releasedMaterials.length} 已发`
+  const materialsMeta = session.releasedMaterials.length > 0
+    ? `${session.releasedMaterials.length} 已公开`
       : undefined
   const tabletMeta = tablet
     ? (totalSeats > 0 ? `${joinedRoles.length} / ${totalSeats}` : (tablet.running ? '已开启' : '未开启'))
@@ -2015,12 +1802,6 @@ const StageControlBody = memo(function StageControlBody({
         <p role="alert" className="error-text" style={{ fontSize: 'var(--fs-13)' }}>{session.status}</p>
       )}
       {tablet?.error && <p role="alert" className="error-text" style={{ fontSize: 'var(--fs-13)' }}>{tablet.error}</p>}
-
-      {floorQueue.length > 0 && (
-        <InspectorSection id="floor-queue" title="发言队列" meta={floorQueue[0]}>
-          <FloorQueue items={floorQueue} run={run} />
-        </InspectorSection>
-      )}
 
       {tablet && (
         <InspectorSection
@@ -2044,7 +1825,6 @@ const StageControlBody = memo(function StageControlBody({
                 <span key={i} className={'fy-seat' + (activeSpeakerRole === r ? ' talk' : '')} data-testid={`ctrl-seat-${i + 1}`}>
                   <i className="dot fy-seat-dot" aria-hidden="true" />
                   {r}
-                  {deliveryTargetRole === r && <span className="fy-seat-plus">+{deliveryCount}</span>}
                 </span>
               ))}
               {Array.from({ length: unjoinedCount }, (_, i) => (
@@ -2080,54 +1860,24 @@ const StageControlBody = memo(function StageControlBody({
           meta={materialsMeta}
           defaultOpen={!materialsAllDone}
         >
-          {session.pendingMaterials.map((m, i) => (
-            <div key={`p-${i}`} className={'fy-clue' + (m === autoDeliveredMaterial ? ' is-delivered' + (deliveryFlash ? ' is-flash' : '') : ' go')}>
-              <span>{m}</span>
-              <em>{m === autoDeliveredMaterial ? '已发' : '待发'}</em>
-            </div>
-          ))}
           {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
-          {releaseAction && (
-            <ActionButton
-              action={autoDeliveredMaterial ? { ...releaseAction, label: '发下一组' } : releaseAction}
-              run={run}
-              variant="default"
-              className="cta press"
-              testId="ctrl-cta"
-            />
-          )}
           {revealAction && <ActionButton action={revealAction} run={run} variant="default" className="fy-reveal-cta" />}
           {completeAction && <ActionButton action={completeAction} run={run} variant="default" testId="end-cta" />}
-          {voteAction && (
-            <div className="fy-vote-submit-row" style={{ display: 'flex', gap: 8 }}>
-              <Input aria-label="投票汇总" placeholder="记录投票结果" value={vote} onChange={e => setVote(e.target.value)} />
-              <Button
-                size="sm"
-                disabled={!voteAction.enabled || !vote.trim()}
-                onClick={onVoteSubmit}
-              >
-                {voteAction.label}
-              </Button>
-            </div>
-          )}
-          {onReopenVoteBoard && (
-            <Button variant="outline" size="sm" onClick={onReopenVoteBoard}>查看计票板</Button>
-          )}
           {session.releasedMaterials.length > 0 && (
             materialsAllDone ? (
               session.releasedMaterials.map((m, i) => (
                 <div key={`r-${i}`} className="fy-clue">
                   <span>{m}</span>
-                  <em>已发</em>
+                  <em>已公开</em>
                 </div>
               ))
             ) : (
               <details className="fy-released-details">
-                <summary><ChevronDown size={13} className="fy-inspector-chevron" aria-hidden="true" />已发材料</summary>
+                <summary><ChevronDown size={13} className="fy-inspector-chevron" aria-hidden="true" />已公开材料</summary>
                 {session.releasedMaterials.map((m, i) => (
                   <div key={`r-${i}`} className="fy-clue">
                     <span>{m}</span>
-                    <em>已发</em>
+                    <em>已公开</em>
                   </div>
                 ))}
               </details>
@@ -2170,28 +1920,20 @@ const StageControlBody = memo(function StageControlBody({
 })
 
 const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
-  state, run, bgmRun, vote, setVote, releaseAction, revealAction, completeAction, voteAction, privateAudioAction, phaseAudioAction,
-  reducedMotion, onVoteSubmit, onClose, voteControlPanel, onReopenVoteBoard
+  state, run, bgmRun, revealAction, completeAction, privateAudioAction, phaseAudioAction,
+  reducedMotion, onClose
 }: {
   state: PcShellSnapshot
   run: Run
   bgmRun?: Run
-  vote: string
-  setVote: (v: string) => void
-  releaseAction?: PcAction
   revealAction?: PcAction
   completeAction?: PcAction
-  voteAction?: PcAction
   privateAudioAction?: PcAction
   phaseAudioAction?: PcAction
   reducedMotion: boolean
-  onVoteSubmit: () => void
   onClose: () => void
-  voteControlPanel?: ReactNode
-  onReopenVoteBoard?: () => void
 }) {
   const tablet = state.tablet
-  const floorQueue = tablet?.floorQueue ?? []
   const session = state.session
   const host = state.host
   const submissionProgress = session.submissionProgress ?? []
@@ -2207,18 +1949,15 @@ const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
           </svg>
         </button>
       </h5>
-      {voteControlPanel ?? (
-        <>
           {!session.statusIsSuccess && session.status && (
             <p role="alert" className="error-text" style={{ fontSize: 'var(--fs-13)' }}>{session.status}</p>
           )}
-          {floorQueue.length > 0 && <CompactFloorQueue items={floorQueue} run={run} />}
           {hasBgmSection && (
             <InspectorSection id="narrow-bgm" title="背景音乐" meta={host.bgmMuted ? '已静音' : host.bgmPaused ? '已暂停' : (host.currentBgmName || '')}>
               <BgmChannelStrip host={host} run={bgmRun ?? run} />
             </InspectorSection>
           )}
-          <StageMaterials pending={session.pendingMaterials} released={session.releasedMaterials} />
+          <StageMaterials released={session.releasedMaterials} />
           <SubmissionProgressSection submissionProgress={submissionProgress} state={state} reducedMotion={reducedMotion} run={run} />
           {session.privateAudio && (
             <PrivateAudioSection privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run} />
@@ -2230,38 +1969,9 @@ const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
               <TabletGrants state={state} run={run} compact />
             </div>
           )}
-          {releaseAction && (
-            <button
-              type="button"
-              className="cta press"
-              disabled={!releaseAction.enabled}
-              onClick={() => {
-                if (isEmptyCommand(releaseAction.command)) {
-                  void run({ command: releaseAction.command, payload: {} }).then(accepted => { if (accepted) onClose() })
-                }
-              }}
-            >
-              {releaseAction.label}
-            </button>
-          )}
           {revealAction && <ActionButton action={revealAction} run={run} variant="default" className="fy-reveal-cta" />}
           {completeAction && <ActionButton action={completeAction} run={run} variant="default" testId="end-cta" />}
           {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
-          {voteAction && (
-            <div className="fy-vote-submit-row" style={{ display: 'flex', gap: 8 }}>
-              <Input aria-label="投票汇总" placeholder="记录投票结果" value={vote} onChange={e => setVote(e.target.value)} />
-              <Button
-                size="sm"
-                disabled={!voteAction.enabled || !vote.trim()}
-                onClick={onVoteSubmit}
-              >
-                {voteAction.label}
-              </Button>
-            </div>
-          )}
-          {onReopenVoteBoard && (
-            <Button variant="outline" size="sm" onClick={onReopenVoteBoard}>查看计票板</Button>
-          )}
           {session.guidance && (
             <div data-testid="guidance" style={{ fontSize: 'var(--fs-14)', lineHeight: 1.55, color: 'var(--ink2)' }}>
               {session.guidance}
@@ -2274,163 +1984,9 @@ const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
               ))}
             </div>
           )}
-        </>
-      )}
     </>
   )
 })
-
-const VoteControlPanel = memo(function VoteControlPanel({ total, arriving, submitted, ready, revealing, final, seatLabels = [], joinedRoles = [], onReveal, onClose }: {
-  total:number
-  arriving:number
-  submitted:number
-  ready:boolean
-  revealing:boolean
-  final:boolean
-  seatLabels?: readonly string[]
-  joinedRoles?: readonly string[]
-  onReveal:()=>void
-  onClose:()=>void
-}) {
-  const svgId = useId().replace(/:/g, '')
-  const beamRefs = useRef<Array<SVGLineElement | null>>([])
-  const prevArrivingRef = useRef(0)
-  const seatCount = seatLabels.length > 0 ? Math.max(seatLabels.length, total) : Math.max(total, 1)
-  const names = Array.from({ length: seatCount }, (_, index) => seatLabels[index] ?? `${toCnNum(index + 1)}号位`)
-  const baseOrder = [0, 2, 1, 5, 3, 4].filter(index => index < seatCount)
-  const order = [...baseOrder, ...Array.from({ length: seatCount }, (_, index) => index).filter(index => !baseOrder.includes(index))]
-  const seats=names.map((name,index)=>{
-    const angle=-Math.PI/2+(index*2*Math.PI)/seatCount
-    const x=132+Math.cos(angle)*116
-    const y=106+Math.sin(angle)*66
-    const depth=(Math.sin(angle)+1)/2
-    const scale=.82+depth*.3
-    const below=Math.sin(angle)>.2
-    const ty=below?y+20*scale:y-11*scale
-    const ord=order.indexOf(index)
-    const empty = seatLabels.length > 0 ? !joinedRoles.includes(name) : index >= total
-    return {name,index,x,y,ty,scale,length:Math.hypot(132-x,106-y),ord,lit:ord>=0&&ord<arriving,empty}
-  })
-  useLayoutEffect(() => {
-    const prev = prevArrivingRef.current
-    prevArrivingRef.current = arriving
-    if (arriving <= prev) return
-    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    for (let step = prev; step < arriving; step++) {
-      const seatIndex = order[step]
-      if (seatIndex === undefined || !seats[seatIndex]) continue
-      const el = beamRefs.current[seatIndex]
-      const len = Math.hypot(132 - seats[seatIndex].x, 106 - seats[seatIndex].y)
-      if (!el?.animate) continue
-      el.animate(
-        [{ strokeDashoffset: 26, opacity: 1 }, { strokeDashoffset: -len + 6, opacity: 1, offset: .85 }, { strokeDashoffset: -len + 6, opacity: 0 }],
-        { duration: reduced ? 1 : durationMs('--dur-700'), easing: designEase('--ease-0d5-0-0d3-1') }
-      )
-    }
-  })
-  const pool=total>0?Math.min(1,submitted/total):0
-  return (
-    <aside className={'fy-vote-control' + (ready ? ' is-full full' : '') + (revealing ? ' is-revealing' : '')} aria-label="投票匿名计票">
-      <h3><span>投票</span><span>匿名</span></h3>
-      <svg className="fy-vote-roundtable rt" viewBox="0 0 264 210" aria-label="投票进度">
-        <defs>
-          <radialGradient id={`${svgId}-surf`} cx="50%" cy="38%" r="70%"><stop offset="0" className="s1"/><stop offset="1" className="s2"/></radialGradient>
-          <radialGradient id={`${svgId}-poolg`} cx="50%" cy="50%" r="50%"><stop offset="0" className="p1"/><stop offset=".4" className="p2"/><stop offset="1" className="p3"/></radialGradient>
-          <linearGradient id={`${svgId}-edge`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" className="e1"/><stop offset="1" className="e2"/></linearGradient>
-          <filter id={`${svgId}-soft`} x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2"/></filter>
-          {seats.map(seat => (
-            <linearGradient key={`grad-${seat.index}`} id={`${svgId}-bg-${seat.index}`} gradientUnits="userSpaceOnUse" x1={seat.x} y1={seat.y} x2="132" y2="106">
-              <stop offset="0" className="b1"/><stop offset="1" className="b2"/>
-            </linearGradient>
-          ))}
-        </defs>
-        <ellipse className="fy-vote-thick" cx="132" cy="113" rx="88" ry="44" />
-        <ellipse className="fy-vote-surface" cx="132" cy="106" rx="88" ry="44" fill={`url(#${svgId}-surf)`} stroke={`url(#${svgId}-edge)`} strokeWidth="1" />
-        <ellipse className="fy-vote-inlay" cx="132" cy="106" rx="70" ry="33" />
-        <ellipse className="fy-vote-pool pool" cx="132" cy="106" rx="86" ry="42" fill={`url(#${svgId}-poolg)`} style={{ opacity: .25 + pool * .75, transform: `scale(${.3 + pool * .7})` }} />
-        <g className="fy-vote-beams beams">
-          {seats.map(seat=>(
-            <line
-              key={`beam-${seat.index}`}
-              ref={el => { beamRefs.current[seat.index] = el }}
-              className="fy-vote-beam beam"
-              x1={seat.x} y1={seat.y} x2="132" y2="106"
-              stroke={`url(#${svgId}-bg-${seat.index})`}
-              strokeDasharray={`26 ${seat.length + 40}`}
-              strokeDashoffset="26"
-            />
-          ))}
-        </g>
-        <g className="rseats">
-          {seats.map(seat=><g key={seat.name} className={'fy-vote-seat rseat' + (seat.empty?' is-empty empty':'') + (seat.lit?' is-lit on':'')}>
-            {seat.lit&&<circle className="fy-vote-ripple ripple go" cx={seat.x} cy={seat.y} r="5"/>}
-            <circle className="fy-vote-dot dot" cx={seat.x} cy={seat.y} r={4.6 * seat.scale}/>
-            <text x={seat.x} y={seat.ty} textAnchor="middle" style={{ fontSize: `calc(var(--fs-10d5) * ${seat.scale})` }}>{seat.empty?'空位':seat.name}</text>
-          </g>)}
-        </g>
-        <text className={'fy-vote-number num' + (submitted > 0 ? ' pop' : '')} x="132" y="112" textAnchor="middle" key={submitted}>{submitted}</text>
-        <text className="fy-vote-sub sub" x="132" y="126" textAnchor="middle">已投 · 共 {total}</text>
-        <ellipse className="fy-vote-rim rim" cx="132" cy="106" rx="88" ry="44" filter={`url(#${svgId}-soft)`}/>
-        <ellipse className="fy-vote-rim rim" cx="132" cy="106" rx="88" ry="44"/>
-      </svg>
-      <Button className={'fy-vote-reveal-button' + (ready&&!revealing?' is-ready':'')} disabled={!ready||revealing||final} onClick={onReveal}>
-        {final||revealing?'已揭晓':ready?'揭晓票型':`还差 ${Math.max(0, total - submitted)} 票`}
-      </Button>
-      <button type="button" className="ghost press fy-vote-close" onClick={onClose}>返回主持</button>
-    </aside>
-  )
-})
-
-function VoteRevealBoard({ votes, incoming, submitted, flipped, revealing, final, onClose }: {
-  votes:VoteRevealState
-  incoming:number
-  submitted:number
-  flipped:number
-  revealing:boolean
-  final:boolean
-  onClose:()=>void
-}) {
-  const total=votes.ballots.length
-  const revealed=votes.ballots.slice(0,flipped)
-  const seen=new Map<string,number>()
-  for(const option of revealed)seen.set(option,(seen.get(option)??0)+1)
-  const topCount=Math.max(0,...votes.counts.map(row=>row.count))
-  const winner=votes.counts.find(row=>row.count===topCount)?.option
-  const phaseNumber=votes.phaseNumber
-  return (
-    <section className={'fy-vote-board'+(revealing?' is-revealing':'')+(final?' is-final':'')} data-testid="vote-reveal" aria-label="匿名投票揭晓">
-      <header className="fy-vote-phase">
-        <div>第{toCnNum(phaseNumber)}环</div>
-        <h2>投票与指认</h2>
-        <button type="button" className="ghost press fy-vote-board-close" onClick={onClose}>收起计票板</button>
-      </header>
-      <div className="fy-vote-ballots ballots">
-        {votes.ballots.map((option,index)=>{
-          const flip=index<flipped
-          const optionNumber=Number(option.match(/\d+/)?.[0]??0)
-          const badge=optionNumber>0?toCnUpperNum(optionNumber):option.slice(0,1)
-          return <div key={index} className={'fy-vote-ballot bal'+(index<incoming?' in':'')+(flip?' flip':'')+(final&&option===winner?' win':'')}>
-            <div className="fy-vote-face back"><i aria-hidden="true"/></div>
-            <div className="fy-vote-face front"><b>{badge}</b><span data-testid={`ballot-${index + 1}`}>{option}</span></div>
-          </div>
-        })}
-      </div>
-      <div className="fy-vote-wait wait">{final?'票型已揭晓':`已投 ${submitted} / ${total}`}</div>
-      <div className={'fy-vote-tally tally'+(revealing?' is-visible':'')}>
-        {votes.counts.map(row=>{
-          const count=seen.get(row.option)??0
-          const isTop=final&&row.option===winner
-          return <div key={row.option} className={'fy-vote-tally-row'+(isTop?' top':'')+(final&&!isTop?' is-dim':'')}>
-            <span>{row.option}</span>
-            <div className="fy-vote-tally-bar bar"><i style={{width:`${total?count/total*100:0}%`}}/></div>
-            <em>{count}</em>
-          </div>
-        })}
-      </div>
-      {final&&winner&&<div className="fy-vote-verdict" data-testid="verdict-name"><small data-testid="verdict-label">多数指认</small>{winner}</div>}
-    </section>
-  )
-}
 
 const HostCountdownHero = memo(function HostCountdownHero({
   phaseNumber,
@@ -3858,16 +3414,6 @@ function ProductionHost({
   onNarrationSizeChange: (next: NarrationSizeKey) => void
 }) {
   const [isDictating, setIsDictating] = useState(false)
-  const [vote, setVote] = useState('')
-  const [pendingVoteReveal, setPendingVoteReveal] = useState<{ revision: number; sessionId: string | null; phaseTitle: string; phaseNumber: number; counts: VoteCountRow[] } | null>(null)
-  const [voteReveal, setVoteReveal] = useState<VoteRevealState | null>(null)
-  const [voteBoardDismissed, setVoteBoardDismissed] = useState(false)
-  const [voteIncomingCount, setVoteIncomingCount] = useState(0)
-  const [voteSubmittedCount, setVoteSubmittedCount] = useState(0)
-  const [voteFlippedCount, setVoteFlippedCount] = useState(0)
-  const [voteRevealStarted, setVoteRevealStarted] = useState(false)
-  const [voteFinal, setVoteFinal] = useState(false)
-  const voteAnimationTimersRef = useRef<number[]>([])
 
   // 设计稿 #p4s1 把「发出去的语音指令」画成 .script 里的 `p.plr.out-msg`（who=语音指令），`.now` 仍是主持人旁白。
   const [sentEcho, setSentEcho] = useState<{ text: string; voiceDisplay: boolean } | null>(null)
@@ -3977,31 +3523,8 @@ function ProductionHost({
   const narrationMessages = echoMsg ? hostMessages.slice(0, -1) : hostMessages
   const latestNarrationMsg = narrationMessages.at(-1) ?? null
   const replayableMessage = hostMessages.filter(message => message.canReplay).at(-1)
-  const [autoDeliveredMaterial, setAutoDeliveredMaterial] = useState<string | null>(null)
-  const [deliveryFlash, setDeliveryFlash] = useState(false)
-  const [deliveryPulse, setDeliveryPulse] = useState(false)
-  const deliveryKeyRef = useRef('')
-  const deliveryTimerRef = useRef<number | null>(null)
-  const deliveryFlashTimerRef = useRef<number | null>(null)
-  const deliveryPulseTimerRef = useRef<number | null>(null)
-  const pendingMaterialRef = useRef<string | null>(session.pendingMaterials[0] ?? null)
-  pendingMaterialRef.current = session.pendingMaterials[0] ?? null
   const prevHostMsg = narrationMessages.length > 1 ? narrationMessages[narrationMessages.length - 2] : null
 
-  useEffect(() => () => voteAnimationTimersRef.current.forEach(window.clearTimeout), [])
-  useEffect(() => {
-    if (!pendingVoteReveal || session.sessionId !== pendingVoteReveal.sessionId || session.revision <= pendingVoteReveal.revision) return
-    setVoteReveal({ counts: pendingVoteReveal.counts, ballots: anonymousBallots(pendingVoteReveal.counts), phaseTitle: pendingVoteReveal.phaseTitle, phaseNumber: pendingVoteReveal.phaseNumber })
-    setVoteBoardDismissed(false)
-    setPendingVoteReveal(null)
-    setVoteFinal(false)
-  }, [pendingVoteReveal, session.sessionId, session.revision])
-  useEffect(() => {
-    if (voteReveal && session.phaseTitle !== voteReveal.phaseTitle) {
-      setVoteReveal(null)
-      setVoteBoardDismissed(false)
-    }
-  }, [voteReveal, session.phaseTitle])
   useLayoutEffect(() => {
     if (host.pendingCorrection === previousCorrectionRef.current) return
     const previous = previousCorrectionRef.current
@@ -4023,29 +3546,6 @@ function ProductionHost({
   useEffect(() => () => {
     if (correctionLeaveTimerRef.current !== null) window.clearTimeout(correctionLeaveTimerRef.current)
   }, [])
-  useEffect(() => {
-    voteAnimationTimersRef.current.forEach(window.clearTimeout)
-    voteAnimationTimersRef.current = []
-    if (!voteReveal) return
-    setVoteIncomingCount(0)
-    setVoteSubmittedCount(0)
-    setVoteFlippedCount(0)
-    setVoteRevealStarted(false)
-    setVoteFinal(false)
-    if (reducedMotion) {
-      setVoteIncomingCount(voteReveal.ballots.length)
-      setVoteSubmittedCount(voteReveal.ballots.length)
-      return
-    }
-    voteReveal.ballots.forEach((_, index) => {
-      voteAnimationTimersRef.current.push(window.setTimeout(() => {
-        setVoteIncomingCount(index + 1)
-        playUiSound('land')
-      }, 500 + index * 600))
-      voteAnimationTimersRef.current.push(window.setTimeout(() => setVoteSubmittedCount(index + 1), 500 + index * 600 + 620))
-    })
-    return () => voteAnimationTimersRef.current.forEach(window.clearTimeout)
-  }, [voteReveal, reducedMotion])
   const latestPlayerMsg = useMemo(() => {
     for (let i = host.messages.length - 1; i >= 0; i--) {
       if (isPlayerAuthor(host.messages[i].author)) return host.messages[i]
@@ -4082,52 +3582,12 @@ function ProductionHost({
     return () => timers.forEach(window.clearTimeout)
   }, [revealText, revealLineCount, revealPhaseCount, reducedMotion])
 
-  useEffect(() => {
-    if (!host.isSpeaking) {
-
-      deliveryKeyRef.current = ''
-      return
-    }
-    const spoken = host.currentSpeechSentenceText ?? subtitleText
-    const material = pendingMaterialRef.current
-    if (!material || !spoken.includes(TABLET_DELIVERY_PHRASE)) return
-    const key = `${latestNarrationMsg?.id ?? ''}:${host.currentSpeechSentenceIndex ?? ''}:${host.currentSpeechSentenceStart ?? 0}`
-    if (deliveryKeyRef.current === key) return
-    deliveryKeyRef.current = key
-    const end = [...spoken.slice(0, spoken.indexOf(TABLET_DELIVERY_PHRASE) + TABLET_DELIVERY_PHRASE.length)].length
-    const timer = window.setTimeout(() => {
-      setAutoDeliveredMaterial(material)
-      setDeliveryFlash(true)
-      setDeliveryPulse(true)
-      playUiSound('land')
-      deliveryFlashTimerRef.current = window.setTimeout(() => setDeliveryFlash(false), 900)
-      deliveryPulseTimerRef.current = window.setTimeout(() => setDeliveryPulse(false), 1400)
-    }, 500 + end * 62)
-    deliveryTimerRef.current = timer
-    return () => {
-      window.clearTimeout(timer)
-      if (deliveryTimerRef.current === timer) deliveryTimerRef.current = null
-    }
-  }, [host.isSpeaking, host.currentSpeechSentenceIndex, host.currentSpeechSentenceText, host.currentSpeechSentenceStart, latestNarrationMsg?.id, subtitleText])
-
-  useEffect(() => {
-    if (autoDeliveredMaterial && session.releasedMaterials.includes(autoDeliveredMaterial)) setAutoDeliveredMaterial(null)
-  }, [autoDeliveredMaterial, session.releasedMaterials])
-
-  useEffect(() => () => {
-    if (deliveryTimerRef.current !== null) window.clearTimeout(deliveryTimerRef.current)
-    if (deliveryFlashTimerRef.current !== null) window.clearTimeout(deliveryFlashTimerRef.current)
-    if (deliveryPulseTimerRef.current !== null) window.clearTimeout(deliveryPulseTimerRef.current)
-  }, [])
-
 
   const startAction = session.actions.find(a => a.command === 'session.start')
   const advanceAction = session.actions.find(a => a.command === 'session.advance')
   const revertAction = session.actions.find(a => a.command === 'session.revert')
-  const releaseAction = session.actions.find(a => a.command === 'session.release')
   const revealAction = session.actions.find(a => a.command === 'session.reveal')
   const completeAction = session.actions.find(a => a.command === 'session.complete')
-  const voteAction = session.actions.find(a => a.command === 'session.vote')
   const restartAction = session.actions.find(a => a.command === 'session.restart')
   const privateAudioAction = session.actions.find(a => a.command === 'session.dispatch-private-audio')
   const phaseAudioAction = session.actions.find(a => a.command === 'host.toggle-phase-audio')
@@ -4146,42 +3606,6 @@ function ProductionHost({
   const compactAction = host.actions.find(a => a.command === 'host.compact')
   const openingAction = host.actions.find(a => a.command === 'host.opening')
 
-  function submitVoteSummary() {
-    if (!voteAction?.enabled) return
-    const counts = parseVoteSummary(vote)
-    if (!counts) {
-      void run({ command: 'session.vote', payload: { text: vote } })
-      return
-    }
-    const revision = session.revision
-    const sessionId = session.sessionId
-    void run({ command: 'session.vote', payload: { text: vote } }).then(accepted => {
-      if (accepted) setPendingVoteReveal({ revision, sessionId, phaseTitle: session.phaseTitle || currentPhase?.title || '', phaseNumber: currentPhase?.number ?? 6, counts })
-    })
-  }
-
-  function revealVoteResults() {
-    if (!voteReveal || voteSubmittedCount < voteReveal.ballots.length || voteRevealStarted || voteFinal) return
-    setVoteFlippedCount(0)
-    setVoteRevealStarted(true)
-    if (reducedMotion) {
-      setVoteFlippedCount(voteReveal.ballots.length)
-      setVoteFinal(true)
-      playUiSound('done')
-      return
-    }
-    voteReveal.ballots.forEach((_, index) => {
-      voteAnimationTimersRef.current.push(window.setTimeout(() => {
-        setVoteFlippedCount(index + 1)
-        playUiSound('tap')
-      }, index * 700))
-    })
-    voteAnimationTimersRef.current.push(window.setTimeout(() => {
-      setVoteFinal(true)
-      playUiSound('done')
-    }, voteReveal.ballots.length * 700 + 900))
-  }
-
   const joinedRoles = useMemo(() => tablet?.joinedRoles ?? [], [tablet?.joinedRoles])
   const totalSeats = tablet?.seats?.length || session.roleIds?.length || (tablet ? parseTotalSeats(tablet.summary, joinedRoles.length) : 0)
   const seatNames = useMemo(
@@ -4192,6 +3616,7 @@ function ProductionHost({
   const arrivalSeats = tablet?.seats?.length ? tablet.seats : seatNames.map((name,i) => ({
     roleId: String(i), name, joined: joinedRoles.includes(name), image: null, device: null, online:false, admin:false, holding:false,
   }))
+  const requiresAdmin = arrivalSeats.some(s => s.joined) && !arrivalSeats.some(s => s.joined && s.admin && s.online)
   const unjoinedCount = Math.max(0, totalSeats - joinedRoles.length)
   const hasControls = hasStageControlContent(state)
   const showInlineDrawer = !showLaunch && !narrowDrawer && hasControls
@@ -4235,11 +3660,7 @@ function ProductionHost({
     }
   }, [toastSourceText, session.sessionId])
 
-  const showVoteReveal = !!voteReveal && !voteBoardDismissed && session.phaseTitle === voteReveal.phaseTitle
-  const canReopenVoteBoard = !!voteReveal && voteBoardDismissed && session.phaseTitle === voteReveal.phaseTitle
-  const hostPanelLayout = (tablet?.floorQueue?.length ?? 0) > 0
-    ? ' has-speaker-queue'
-    : (session.submissionProgress?.length ?? 0) > 0
+  const hostPanelLayout = (session.submissionProgress?.length ?? 0) > 0
       ? ' has-private-progress'
       : session.privateAudio ? ' has-private-audio' : ''
   const narrowDrawerClasses = showEdgeHandle ? ` is-narrow-drawer${stageControlOpen ? ' drawer-open' : ''}` : ''
@@ -4269,50 +3690,26 @@ function ProductionHost({
     return accepted
   }, [run, showEdgeHandle, setStageControlOpen])
 
-  const voteControlElement = showVoteReveal && voteReveal ? (
-    <VoteControlPanel
-      total={voteReveal.ballots.length}
-      arriving={voteIncomingCount}
-      submitted={voteSubmittedCount}
-      ready={voteSubmittedCount >= voteReveal.ballots.length}
-      revealing={voteRevealStarted}
-      final={voteFinal}
-      seatLabels={seatNames}
-      joinedRoles={joinedRoles}
-      onReveal={revealVoteResults}
-      onClose={() => setVoteBoardDismissed(true)}
-    />
-  ) : null
-
-  const stageControlBody = voteControlElement ?? (
+  const stageControlBody = (
     <StageControlBody
       state={state}
       run={runControlAction}
       bgmRun={run}
-      vote={vote}
-      setVote={setVote}
-      releaseAction={releaseAction}
       revealAction={revealAction}
       privateAudioAction={privateAudioAction}
       phaseAudioAction={phaseAudioAction}
       completeAction={revealMode ? undefined : completeAction}
-      voteAction={voteAction}
       joinedRoles={joinedRoles}
       totalSeats={totalSeats}
       unjoinedCount={unjoinedCount}
-      autoDeliveredMaterial={autoDeliveredMaterial}
-      deliveryFlash={deliveryFlash}
-      deliveryPulse={deliveryPulse}
       reducedMotion={reducedMotion}
-      onVoteSubmit={submitVoteSummary}
       onOpenQr={onOpenQr}
-      onReopenVoteBoard={canReopenVoteBoard ? () => setVoteBoardDismissed(false) : undefined}
     />
   )
 
   return (
     <div
-      className={'fy-host dg dg-local dg-host' + (isDictating ? ' is-dictating' : '') + (logOpen ? ' has-log is-logged' : '') + (showInlineDrawer ? ' has-drawer' : '') + hostPanelLayout + narrowDrawerClasses + chatWidthClass + (showLaunch ? ' is-prepared' : '') + (session.hasSession && session.state !== 'Prepared' ? ' is-session-running' : '') + (hasCountdown ? ' has-countdown' : '') + (countdownWarn ? ' is-countdown-warn' : '') + (countdownEnded ? ' is-countdown-done' : '') + (host.bgmMuted ? ' is-bgm-muted' : '') + (revealMode ? ' is-reveal' : '') + (revealLit ? ' is-lit lit' : '') + (revealTitleFormed ? ' t1' : '') + (revealBeamOpen ? ' t2' : '') + (revealRecapVisible ? ' t3' : '') + (showVoteReveal ? ' is-voting' : '') + (isPaused || pauseRestoring ? ' is-paused' : '') + (pauseRestoring ? ' resumed is-resuming' : '')}
+      className={'fy-host dg dg-local dg-host' + (isDictating ? ' is-dictating' : '') + (logOpen ? ' has-log is-logged' : '') + (showInlineDrawer ? ' has-drawer' : '') + hostPanelLayout + narrowDrawerClasses + chatWidthClass + (showLaunch ? ' is-prepared' : '') + (session.hasSession && session.state !== 'Prepared' ? ' is-session-running' : '') + (hasCountdown ? ' has-countdown' : '') + (countdownWarn ? ' is-countdown-warn' : '') + (countdownEnded ? ' is-countdown-done' : '') + (host.bgmMuted ? ' is-bgm-muted' : '') + (revealMode ? ' is-reveal' : '') + (revealLit ? ' is-lit lit' : '') + (revealTitleFormed ? ' t1' : '') + (revealBeamOpen ? ' t2' : '') + (revealRecapVisible ? ' t3' : '') + (isPaused || pauseRestoring ? ' is-paused' : '') + (pauseRestoring ? ' resumed is-resuming' : '')}
       style={{ '--narration-fs': activeNarrationOption.cssVar } as CSSProperties}
     >
       <div className="main-wrap">
@@ -4391,12 +3788,23 @@ function ProductionHost({
                           )}
                         </span>
                       </div>
-                      <SeatArc key={session.sessionId} seats={arrivalSeats} active={prepReady && prepared} reducedMotion={reducedMotion} />
+                      <SeatArc key={session.sessionId} seats={arrivalSeats} active={prepReady && prepared} reducedMotion={reducedMotion}
+                        onAdmin={(seat, desired) => {
+                          const devices = tablet?.devices ?? []
+                          const matches = devices.filter(d => d.online && (seat.deviceId
+                            ? d.id === seat.deviceId
+                            : d.roleName === seat.name && d.label === seat.device))
+                          if (matches.length !== 1) return
+                          void run({ command: 'tablet.edit', payload: {
+                            operation: 'device-admin', row: devices.indexOf(matches[0]), column: 0, desired,
+                          } })
+                        }} />
                     </div>
                     <div className="p3-ready-foot">
-                      <span data-testid="prep-hint">{tablet?.running ? `${toCnNum(arrivalSeats.filter(s=>s.joined).length)}人已入座` : '等待平板接入'}，空位可开局后再入座</span>
+                      <span role="status" data-testid="prep-hint">{requiresAdmin ? '先点一个座位，选一位管理员' :
+                        (tablet?.running ? toCnNum(arrivalSeats.filter(s=>s.joined).length) + '人已入座' : '等待平板接入') + '，空位可开局后再入座'}</span>
                       {prepared && startAction
-                        ? <ActionButton action={startAction} run={run} variant="default" size="lg" testId="prep-start" />
+                        ? <ActionButton action={{...startAction, enabled:startAction.enabled && !requiresAdmin}} run={run} variant="default" size="lg" testId="prep-start" />
                         : session.hasSession ? <span className="p3-started-label">已开局</span> : <span>等待开局操作</span>}
                     </div>
                   </section>
@@ -4434,17 +3842,6 @@ function ProductionHost({
                 </div>
               )}
 
-              {showVoteReveal && voteReveal && (
-                <VoteRevealBoard
-                  votes={voteReveal}
-                  incoming={voteIncomingCount}
-                  submitted={voteSubmittedCount}
-                  flipped={voteFlippedCount}
-                  revealing={voteRevealStarted}
-                  final={voteFinal}
-                  onClose={() => setVoteBoardDismissed(true)}
-                />
-              )}
 
               {revealMode && (
                 <>
@@ -4616,19 +4013,12 @@ function ProductionHost({
               state={state}
               run={runControlAction}
               bgmRun={run}
-              vote={vote}
-              setVote={setVote}
-              releaseAction={releaseAction}
               revealAction={revealAction}
               completeAction={revealMode ? undefined : completeAction}
-              voteAction={voteAction}
               privateAudioAction={privateAudioAction}
               phaseAudioAction={phaseAudioAction}
               reducedMotion={reducedMotion}
-              onVoteSubmit={submitVoteSummary}
               onClose={handleCloseDrawer}
-              voteControlPanel={voteControlElement}
-              onReopenVoteBoard={canReopenVoteBoard ? () => setVoteBoardDismissed(false) : undefined}
             />
           </aside>
         </>
@@ -5542,7 +4932,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const dimPhase = state.session.phases.find(p => p.isCurrent) ?? state.session.phases[0]
   const dimTotalSeats = state.tablet ? parseTotalSeats(state.tablet.summary, state.tablet.joinedRoles.length) : 0
   const dimSeatNames = Array.from({ length: dimTotalSeats }, (_, index) => state.tablet?.roles?.[index]?.label ?? seatRoleName(index))
-  const dimRelease = state.session.actions.find(a => a.command === 'session.release')
 
   return (
     <OverlayRootProvider value={overlayHost}>
@@ -5616,15 +5005,12 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   <button
                     type="button"
                     className={'pill fy-pill' + (stageControlOpen ? ' on is-active' : '')}
-                    aria-label={state.session.pendingMaterials.length > 0 ? `场控（${state.session.pendingMaterials.length} 项待发）` : '场控'}
+                    aria-label="场控"
                     aria-expanded={stageControlOpen}
                     onClick={() => setStageControlOpen(v => !v)}
                   >
                     <SlidersHorizontal size={13} />
                     <span>场控</span>
-                    {state.session.pendingMaterials.length > 0 && (
-                      <span className="fy-pill-badge">{state.session.pendingMaterials.length}</span>
-                    )}
                   </button>
                 )}
                 {!launchScreen && pauseResumeAction && isEmptyCommand(pauseResumeAction.command) && (
@@ -5747,13 +5133,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                             })}
                           </div>
                           <h5><span>本环材料</span></h5>
-                          {state.session.pendingMaterials.map(item => (
-                            <div key={`dim-p-${item}`} className="mat"><span>{item}</span><span className="st wait">待发</span></div>
-                          ))}
                           {state.session.releasedMaterials.map(item => (
-                            <div key={`dim-r-${item}`} className="mat"><span>{item}</span><span className="st sent">已发</span></div>
+                            <div key={`dim-r-${item}`} className="mat"><span>{item}</span><span className="st sent">已公开</span></div>
                           ))}
-                          {dimRelease && <button type="button" className="cta press" disabled>{dimRelease.label}</button>}
                         </aside>
                       )}
                       <div className="fy-composer-dock">

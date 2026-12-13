@@ -11,7 +11,7 @@ public enum ChatAuthor
     /// <summary>玩家说出的话。</summary>
     Player = 1,
 
-    /// <summary>程序产生的阶段事件：进入某环节、发放材料、提交票数、公开结局。</summary>
+    /// <summary>程序产生的阶段事件：进入某环节、发放材料、公开结局。</summary>
     Event = 2,
 }
 

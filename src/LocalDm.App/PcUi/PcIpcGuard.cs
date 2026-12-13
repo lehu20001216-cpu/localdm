@@ -9,12 +9,12 @@ public enum PcCommand
 {
     LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibrarySelect, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
     HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostSetCheckpoint, HostSetProactive, HostSetMentionOnly, HostOpening, HostToggleBgm, HostToggleBgmPlay, HostTogglePhaseAudio, HostSelectBgm, HostSetBgmVolume, HostReplayScript, HostSkipScript, HostResumeScript, HostSkipOneScript, HostPauseScript, HostSetAutonomyMode, HostFlowState, HostCompact, HostReplay, HostLoadEarlierMessages,
-    SessionStart, SessionAdvance, SessionRevert, SessionRelease, SessionBackfillMaterials, SessionPauseResume, SessionReveal, SessionRevealSubmission, SessionComplete,
-    SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, SessionDispatchPrivateAudio, SessionSendPrivateClue, HostConfirmCorrection, HostDismissCorrection,
+    SessionStart, SessionAdvance, SessionRevert, SessionPauseResume = 40, SessionReveal, SessionRevealSubmission, SessionComplete,
+    SessionRestart = 45, SessionConfirmRestart, SessionCancelRestart, SessionDispatchPrivateAudio, SessionSendPrivateClue, HostConfirmCorrection, HostDismissCorrection,
     SettingsRefreshModels, SettingsSave, SettingsTheme, SettingsCheckVoices, SettingsCheckUpdates, SettingsCancelUpdateCheck, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
-    WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit, TabletFloorNext, TabletFloorSelect,
-    TabletToggle, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading, VoiceDiscardClip,
+    WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit,
+    TabletToggle = 82, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading, VoiceDiscardClip,
     WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
@@ -58,7 +58,7 @@ public sealed class PcIpcGuard
         ["host.load-earlier-messages"] = PcCommand.HostLoadEarlierMessages,
         ["session.start"] = PcCommand.SessionStart,
         ["session.revert"] = PcCommand.SessionRevert,
-        ["session.release"] = PcCommand.SessionRelease, ["session.pause-resume"] = PcCommand.SessionPauseResume,
+        ["session.pause-resume"] = PcCommand.SessionPauseResume,
         ["session.reveal"] = PcCommand.SessionReveal, ["session.complete"] = PcCommand.SessionComplete,
         ["session.restart"] = PcCommand.SessionRestart, ["session.confirm-restart"] = PcCommand.SessionConfirmRestart,
         ["session.cancel-restart"] = PcCommand.SessionCancelRestart,
@@ -77,7 +77,6 @@ public sealed class PcIpcGuard
         ["wizard.save-cards"] = PcCommand.WizardSaveCards,
         ["wizard.add-step"] = PcCommand.WizardAddStep, ["wizard.redraft"] = PcCommand.WizardRedraft,
         ["tablet.toggle"] = PcCommand.TabletToggle, ["tablet.copy"] = PcCommand.TabletCopy, ["tablet.open"] = PcCommand.TabletOpen,
-        ["tablet.floor-next"] = PcCommand.TabletFloorNext,
         ["voice.toggle"] = PcCommand.VoiceToggle, ["voice.cancel"] = PcCommand.VoiceCancel,
         ["voice.stop-reading"] = PcCommand.VoiceStopReading,
         ["voice.discard-clip"] = PcCommand.VoiceDiscardClip,
@@ -238,31 +237,15 @@ public sealed class PcIpcGuard
                     checkpointUpdate = new PcSetCheckpointInput(cpIndex, cpTopic, cpSolved);
                     break;
                 case "host.replay":
-                case "session.vote":
-                    command = root.GetProperty("command").GetString() == "host.replay" ? PcCommand.HostReplay : PcCommand.SessionVote;
+                command = PcCommand.HostReplay;
                     if (!ExactKeys(payload, "text") || !ReadText(payload.GetProperty("text"),
-                        command == PcCommand.HostReplay ? 128 : 4096, out text)) return false;
+                    128, out text)) return false;
                     break;
                 case "session.advance":
                     command = PcCommand.SessionAdvance;
                     if (!HasRequiredAndOptionalKeys(payload, [], ["overrideCheckpointGate"])) return false;
                     if (payload.TryGetProperty("overrideCheckpointGate", out var overrideProp)
                         && !ReadBool(overrideProp, out overrideCheckpointGate)) return false;
-                    break;
-                case "session.backfill-materials":
-                    command = PcCommand.SessionBackfillMaterials;
-                    if (!ExactKeys(payload, "materialIds")
-                        || payload.GetProperty("materialIds").ValueKind != JsonValueKind.Array) return false;
-                    var rawMaterials = payload.GetProperty("materialIds");
-                    var matCount = rawMaterials.GetArrayLength();
-                    if (matCount is < 1 or > 64) return false;
-                    var parsedMaterials = new List<string>(matCount);
-                    foreach (var item in rawMaterials.EnumerateArray())
-                    {
-                        if (!ReadText(item, 256, out var matId)) return false;
-                        parsedMaterials.Add(matId);
-                    }
-                    materialIds = parsedMaterials;
                     break;
                 case "host.set-autonomy-mode":
                     command = PcCommand.HostSetAutonomyMode;
@@ -343,10 +326,6 @@ public sealed class PcIpcGuard
                         !payload.GetProperty("column").TryGetInt32(out var tabletColumn) || tabletColumn is < 0 or > 100000 ||
                         !ReadBool(payload.GetProperty("desired"), out var desired)) return false;
                     tabletEdit = new(tabletOp, tabletRow, tabletColumn, desired);
-                    break;
-                case "tablet.floor-select":
-                    command = PcCommand.TabletFloorSelect;
-                    if (!ExactKeys(payload, "roleName") || !ReadText(payload.GetProperty("roleName"), 256, out text)) return false;
                     break;
                 case "settings.save":
                     command = PcCommand.SettingsSave;

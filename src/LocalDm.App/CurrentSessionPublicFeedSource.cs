@@ -27,7 +27,6 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
     private readonly SessionStore? _store;
     private readonly SemaphoreSlim _ledgerUpdateGate = new(1, 1);
 
-    public ITabletVoteStore? VoteStore => _store;
     internal SessionStore? Store => _store;
 
     /// <summary>

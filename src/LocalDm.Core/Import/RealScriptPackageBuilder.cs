@@ -332,7 +332,6 @@ public static class RealScriptPackageBuilder
             },
             Validation = PackageValidationState.NeedsReview,
             Tablet = tablet,
-            Storylets = flow?.Storylets,
         };
 
         var lintReport = PackageLinter.Lint(package);
@@ -465,12 +464,6 @@ public static class RealScriptPackageBuilder
                     .Append('\n');
             }
 
-            if (phase.Storylets is { Count: > 0 })
-            {
-                builder.Append("phase-storylets=")
-                    .Append(Sha256Text(JsonSerializer.Serialize(phase.Storylets)))
-                    .Append('\n');
-            }
         }
 
         if (tablet is not null)
@@ -742,7 +735,6 @@ public static class RealScriptPackageBuilder
                 VerbatimSpeech = step.VerbatimSpeech,
                 ScriptedSequence = step.ScriptedSequence,
                 ResidualPolicy = step.ResidualPolicy,
-                Storylets = step.Storylets,
                 Submissions = step.Submissions,
             });
         }

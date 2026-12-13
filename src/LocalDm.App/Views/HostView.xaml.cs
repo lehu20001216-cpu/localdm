@@ -53,13 +53,10 @@ public partial class HostView : UserControl
         Grid.SetColumnSpan(ComposerFooter, compact ? 2 : 1);
         ComposerFooter.Margin = compact ? new Thickness(0, 2, 0, 0) : new Thickness(12, 0, 4, 0);
 
-        foreach (var button in new[] { DockReleaseButton, DockAdvanceButton })
-        {
-            button.MinHeight = compact ? 24 : 36;
-            button.Padding = compact ? new Thickness(6, 2, 6, 2) : new Thickness(12, 5, 12, 5);
-            button.Margin = compact ? new Thickness(0, 0, 4, 0) : new Thickness(0, 0, 8, 0);
-            button.MaxWidth = compact ? 112 : double.PositiveInfinity;
-        }
+        DockAdvanceButton.MinHeight = compact ? 24 : 36;
+        DockAdvanceButton.Padding = compact ? new Thickness(6, 2, 6, 2) : new Thickness(12, 5, 12, 5);
+        DockAdvanceButton.Margin = compact ? new Thickness(0, 0, 4, 0) : new Thickness(0, 0, 8, 0);
+        DockAdvanceButton.MaxWidth = compact ? 112 : double.PositiveInfinity;
 
         foreach (var button in new[] { AskStatusButton, AskRulesButton, DockOpeningSpeechButton })
         {
@@ -81,7 +78,7 @@ public partial class HostView : UserControl
         CompactButton.Margin = compact ? new Thickness(0, 0, 4, 0) : new Thickness(0, 0, 6, 0);
         foreach (var button in new[] { DictationButton, StopButton, SendButton })
         {
-            button.Width = button.Height = compact ? 26 : 36;
+        button.Width = button.Height = compact ? 26 : 36;
             if (compact)
                 button.MinHeight = 26;
             else

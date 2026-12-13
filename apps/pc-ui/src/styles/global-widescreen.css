@@ -138,24 +138,6 @@ body,
   }
 }
 
-/* ---------- 4. 匿名投票揭晓板与票型计数居中 ---------- */
-.fy-host .fy-vote-tally {
-  left: 50%;
-  width: min(420px, calc(100% - 48px));
-  transform: translateX(-50%);
-}
-
-@media (min-width: 961px) {
-  .fy-host.is-voting .fy-vote-board {
-    left: max(0px, calc((100% - 352px - 800px) / 2));
-  }
-
-  .fy-host.is-voting.is-narrow-drawer .fy-vote-board,
-  .fy-host.is-voting:not(.has-drawer) .fy-vote-board {
-    left: max(0px, calc((100% - 800px) / 2));
-  }
-}
-
 /* ---------- 5. Live Show-Control Console：完整对话流、原位高亮、多分区 Inspector 与显眼退回按钮 ---------- */
 .dg-host.fy-host {
   --fy-drawer-width: clamp(276px, 22vw, 316px);
@@ -164,12 +146,12 @@ body,
   --fy-drawer-clearance: calc(var(--fy-drawer-right) + var(--fy-drawer-width) + var(--fy-drawer-gap));
 }
 
-.dg-host.fy-host.has-drawer:not(.is-narrow-drawer):not(.is-voting):not(.is-prepared) .fy-stage-wrap {
+.dg-host.fy-host.has-drawer:not(.is-narrow-drawer):not(.is-prepared) .fy-stage-wrap {
   padding-right: var(--fy-drawer-clearance);
 }
 
 @media (max-width: 960px) {
-  .dg-host.fy-host.has-drawer:not(.is-narrow-drawer):not(.is-voting):not(.is-prepared) .fy-stage-wrap {
+  .dg-host.fy-host.has-drawer:not(.is-narrow-drawer):not(.is-prepared) .fy-stage-wrap {
     padding-right: 0;
   }
 }

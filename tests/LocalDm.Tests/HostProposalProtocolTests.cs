@@ -16,9 +16,7 @@ public sealed class HostProposalProtocolTests
         var cases = new (string Tag, HostProposalKind Kind, string? MaterialId, int? Minutes)[]
         {
             ("〔提议：回到上一环节〕", HostProposalKind.RevertPhase, null, null),
-            ("〔提议：重新录入票数〕", HostProposalKind.CorrectVote, null, null),
             ("〔提议：推进环节〕", HostProposalKind.AdvancePhase, null, null),
-            ("〔提议：发放材料|id=clue-7〕", HostProposalKind.ReleaseMaterial, "clue-7", null),
             ("〔提议：倒计时|分钟=12〕", HostProposalKind.StartCountdown, null, 12),
         };
 
@@ -33,6 +31,14 @@ public sealed class HostProposalProtocolTests
         }
     }
 
+
+    [Fact]
+    public void Legacy_vote_proposal_is_stripped_and_never_actionable()
+    {
+        var result = HostProposal.Extract("正文\n〔提议：重新录入票数〕");
+        Assert.Equal("正文", result.Text);
+        Assert.Null(result.Proposal);
+    }
     [Fact]
     public void Inline_proposal_text_remains_normal_reply_text()
     {
@@ -139,6 +145,7 @@ public sealed class HostProposalProtocolTests
         var reply = host.Messages.Last(message => message.Author == ChatAuthor.Host && message.IsModelReply);
         Assert.Equal("已记下。", reply.Text);
         Assert.True(host.HasPendingCorrection);
+        Assert.True(host.ConfirmCorrectionCommand.CanExecute(null));
         Assert.Equal(revision, host.Session.Revision);
 
         host.ConfirmCorrectionCommand.Execute(null);
@@ -157,18 +164,18 @@ public sealed class HostProposalProtocolTests
         var host = fixture.Host;
         await ReachSearchPhaseAsync(host);
         var revision = host.Session.Revision;
-        var pendingBefore = host.Session.PendingMaterials.ToArray();
+        var pendingBefore = host.Session.ReleasedMaterials.ToArray();
 
         fixture.Gateway.NextReply = "可以发材料。\n〔提议：发放材料|id=not-in-this-session〕";
         await SendAndWaitAsync(host, "请发放材料");
 
         Assert.False(host.HasPendingCorrection);
         Assert.Equal(revision, host.Session.Revision);
-        Assert.Equal(pendingBefore, host.Session.PendingMaterials);
+        Assert.Equal(pendingBefore, host.Session.ReleasedMaterials);
     }
 
     [Fact]
-    public async Task Release_proposal_dispatches_only_the_selected_pending_material_after_confirmation()
+    public async Task Legacy_release_marker_is_hidden_and_never_actionable()
     {
         using var fixture = await CreateHostAsync();
         var host = fixture.Host;
@@ -178,17 +185,10 @@ public sealed class HostProposalProtocolTests
         fixture.Gateway.NextReply = "现在发放第二份。\n〔提议：发放材料|id=线索包二〕";
         await SendAndWaitAsync(host, "请发放第二份材料");
 
-        Assert.True(host.HasPendingCorrection);
+        Assert.False(host.HasPendingCorrection);
         Assert.Equal(revision, host.Session.Revision);
-        Assert.Contains("线索包二", host.Session.PendingMaterials);
-
-        host.ConfirmCorrectionCommand.Execute(null);
-        await WaitUntilAsync(() => host.Session.ReleasedMaterials.Contains("线索包二"));
-        await WaitUntilAsync(() => !host.IsBusy);
-
-        Assert.Contains("线索包一", host.Session.PendingMaterials);
-        Assert.DoesNotContain("线索包二", host.Session.PendingMaterials);
-        Assert.NotEqual(revision, host.Session.Revision);
+        Assert.Contains("线索包二", host.Session.ReleasedMaterials);
+        Assert.DoesNotContain(host.Messages, message => message.Text.Contains("〔提议：", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -197,8 +197,6 @@ public sealed class HostProposalProtocolTests
         using var fixture = await CreateHostAsync();
         var host = fixture.Host;
         await ReachSearchPhaseAsync(host);
-        await ExecuteAndWaitAsync(host, GameCommandType.ReleaseMaterials, ["线索包一"]);
-        await ExecuteAndWaitAsync(host, GameCommandType.ReleaseMaterials, ["线索包二"]);
         await ExecuteAndWaitAsync(host, GameCommandType.Advance);
         var revision = host.Session.Revision;
 
@@ -363,14 +361,8 @@ public sealed class HostProposalProtocolTests
     private static async Task ReachRevealStateAsync(HostViewModel host)
     {
         await ReachSearchPhaseAsync(host);
-        await ExecuteAndWaitAsync(host, GameCommandType.ReleaseMaterials, ["线索包一"]);
-        await ExecuteAndWaitAsync(host, GameCommandType.ReleaseMaterials, ["线索包二"]);
         await ExecuteAndWaitAsync(host, GameCommandType.Advance);
         await ExecuteAndWaitAsync(host, GameCommandType.Advance);
-        await ExecuteAndWaitAsync(
-            host,
-            GameCommandType.SubmitVoteSummary,
-            votes: new VoteSummary { Counts = [new VoteCount { Option = "A", Count = 5 }] });
         await ExecuteAndWaitAsync(host, GameCommandType.Advance);
         await ExecuteAndWaitAsync(host, GameCommandType.Reveal);
     }
@@ -396,11 +388,9 @@ public sealed class HostProposalProtocolTests
 
     private static async Task ExecuteAndWaitAsync(
         HostViewModel host,
-        GameCommandType type,
-        IReadOnlyList<string>? materials = null,
-        VoteSummary? votes = null)
+        GameCommandType type)
     {
-        await host.Session.ExecuteAsync(type, materials, votes);
+        await host.Session.ExecuteAsync(type);
         await WaitUntilAsync(() => !host.IsBusy);
     }
 

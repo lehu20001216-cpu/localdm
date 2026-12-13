@@ -63,15 +63,17 @@ public sealed class HybridFlowControlTests : IDisposable
             SyntheticPackage.Command(GameCommandType.Advance, session.Revision, "op-to-search"));
     }
 
-    // ── 1. MaterialResidualPolicy + BackfillMaterials ──────────────────────
+    // Legacy residual policies are accepted on import but impose no runtime gates.
 
     [Fact]
-    public void Residual_policy_null_and_auto_dump_preserve_legacy_dump_behavior()
+    public void Every_legacy_residual_policy_publishes_on_entry_and_reentry()
     {
-        foreach (MaterialResidualPolicy? policy in new MaterialResidualPolicy?[] { null, MaterialResidualPolicy.AutoDumpOnExit })
+        foreach (MaterialResidualPolicy? policy in new MaterialResidualPolicy?[] { null, MaterialResidualPolicy.AutoDumpOnExit, MaterialResidualPolicy.CarryToBackfill, MaterialResidualPolicy.DiscardUnused })
         {
             var pkg = PackageWithResidualPolicy(policy);
             var search = StartToSearch(pkg);
+            Assert.Equal(["M1", "M2"], search.ReleasedMaterialIds);
+            Assert.Empty(search.BackfillableMaterialIds);
             var afterSearch = GameEngine.Apply(
                 search,
                 pkg,
@@ -84,65 +86,31 @@ public sealed class HybridFlowControlTests : IDisposable
     }
 
     [Fact]
-    public void Carry_to_backfill_moves_pending_materials_to_backfill_pool_and_allows_explicit_backfill()
+    public async Task Old_pending_and_carried_materials_are_ready_at_load_and_survive_advancing()
     {
         var pkg = PackageWithResidualPolicy(MaterialResidualPolicy.CarryToBackfill);
-        var search = StartToSearch(pkg);
-        var partial = GameEngine.Apply(
-            search,
-            pkg,
-            SyntheticPackage.Command(GameCommandType.ReleaseMaterials, search.Revision, "op-rel-m1", materials: ["M1"]));
-
-        var afterSearch = GameEngine.Apply(
-            partial,
-            pkg,
-            SyntheticPackage.Command(GameCommandType.Advance, partial.Revision, "op-leave-search"));
-
-        Assert.Contains("M1", afterSearch.ReleasedMaterialIds);
-        Assert.DoesNotContain("M2", afterSearch.ReleasedMaterialIds);
-        Assert.Equal(["M2"], afterSearch.BackfillableMaterialIds);
-
-        // 显式补发 M2
-        var backfilled = GameEngine.Apply(
-            afterSearch,
-            pkg,
-            SyntheticPackage.Command(GameCommandType.BackfillMaterials, afterSearch.Revision, "op-backfill-m2", materials: ["M2"]));
-
-        Assert.Contains("M2", backfilled.ReleasedMaterialIds);
-        Assert.Empty(backfilled.BackfillableMaterialIds);
-
-        // 重复补发 M2 被拒绝
-        var dupEx = Assert.Throws<DomainRuleException>(() => GameEngine.Apply(
-            backfilled,
-            pkg,
-            SyntheticPackage.Command(GameCommandType.BackfillMaterials, backfilled.Revision, "op-dup-m2", materials: ["M2"])));
-        Assert.Equal(DomainErrorCode.INVALID_INPUT, dupEx.Code);
+        var old = StartToSearch(pkg) with { ReleasedMaterialIds = ["M1"], BackfillableMaterialIds = ["prior", "M1"] };
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new SessionStore(Path.Combine(_root, "legacy-materials.db"));
+        await store.InitializeAsync(ct);
+        await store.RegisterPackageAsync(pkg, ct);
+        await store.SaveSessionAsync(old, ct);
+        var view = new LocalDm.App.ViewModels.SessionViewModel(new CommandDispatcher(store));
+        view.Attach(pkg, (await store.LoadSessionAsync(old.SessionId, ct))!);
+        Assert.Equal(["M1", "prior", "M2"], view.ReleasedMaterials.ToArray());
+        Assert.True(view.CanAdvance);
+        await view.ExecuteAsync(GameCommandType.Advance);
+        var saved = (await store.LoadSessionAsync(old.SessionId, ct))!;
+        Assert.Equal(old.Revision + 1, saved.Revision);
+        Assert.Equal(["M1", "prior", "M2"], saved.ReleasedMaterialIds);
+        Assert.Empty(saved.BackfillableMaterialIds);
+        var reverted = GameEngine.Apply(saved with { ReleasedMaterialIds = [] }, pkg,
+            SyntheticPackage.Command(GameCommandType.RevertPhase, saved.Revision, "op-back"));
+        Assert.Equal(["M1", "M2"], reverted.ReleasedMaterialIds);
     }
 
     [Fact]
-    public void Discard_unused_seals_pending_materials_and_rejects_backfill()
-    {
-        var pkg = PackageWithResidualPolicy(MaterialResidualPolicy.DiscardUnused);
-        var search = StartToSearch(pkg);
-
-        var afterSearch = GameEngine.Apply(
-            search,
-            pkg,
-            SyntheticPackage.Command(GameCommandType.Advance, search.Revision, "op-leave-search"));
-
-        Assert.DoesNotContain("M1", afterSearch.ReleasedMaterialIds);
-        Assert.DoesNotContain("M2", afterSearch.ReleasedMaterialIds);
-        Assert.Empty(afterSearch.BackfillableMaterialIds);
-
-        var ex = Assert.Throws<DomainRuleException>(() => GameEngine.Apply(
-            afterSearch,
-            pkg,
-            SyntheticPackage.Command(GameCommandType.BackfillMaterials, afterSearch.Revision, "op-illegal-backfill", materials: ["M1"])));
-        Assert.Equal(DomainErrorCode.INVALID_INPUT, ex.Code);
-    }
-
-    [Fact]
-    public async Task Backfillable_materials_and_fired_storylets_roundtrip_in_session_store()
+    public async Task Legacy_material_ids_roundtrip_in_session_store()
     {
         var ct = TestContext.Current.CancellationToken;
         using var store = new SessionStore(Path.Combine(_root, "sessions.db"));
@@ -155,7 +123,6 @@ public sealed class HybridFlowControlTests : IDisposable
             Revision = 3,
             ReleasedMaterialIds = ["M1"],
             BackfillableMaterialIds = ["M2"],
-            FiredStoryletIds = ["st-1"],
         };
         await store.SaveSessionAsync(session, ct);
 
@@ -163,7 +130,6 @@ public sealed class HybridFlowControlTests : IDisposable
         Assert.NotNull(loaded);
         Assert.Equal(["M1"], loaded!.ReleasedMaterialIds);
         Assert.Equal(["M2"], loaded.BackfillableMaterialIds);
-        Assert.Equal(["st-1"], loaded.FiredStoryletIds);
     }
 
     // ── 2. HostAutonomyMode + AutonomyPolicy + OverrideCheckpointGate ──────
@@ -415,179 +381,6 @@ public sealed class HybridFlowControlTests : IDisposable
         Assert.Equal(CuePlayheadStatus.Faulted, loaded.PlayheadStatus);
         Assert.Equal([0, 2], loaded.CommittedSpeechIndices);
         Assert.Equal("TTS offline", loaded.LastError);
-    }
-
-    // ── 5. Storylets + StoryletEvaluator + FlowSpoilerCheck ────────────────
-
-    [Fact]
-    public void Storylet_evaluator_evaluates_all_conditions_respects_once_idempotency_and_clamps_autonomy()
-    {
-        var pkg = SyntheticPackage.Create();
-        var phaseWithFeatures = pkg.Phases[1] with
-        {
-            Submissions =
-            [
-                new PhaseSubmissionPrompt
-                {
-                    SubmissionId = "sub-lock",
-                    Title = "密码锁",
-                    Kind = PhaseSubmissionKind.Passcode,
-                    AcceptedAnswers = ["OPEN-42"],
-                },
-                new PhaseSubmissionPrompt
-                {
-                    SubmissionId = "sub-vote",
-                    Title = "暗投",
-                    Kind = PhaseSubmissionKind.SecretChoice,
-                    RequiredCount = 2,
-                    Options = ["A", "B"],
-                },
-            ],
-            AudioCues = [new PhaseAudioCue("cue-spoiler", "spoiler", "sp.wav")],
-            Storylets =
-            [
-                new PhaseStorylet
-                {
-                    StoryletId = "st-passcode",
-                    Title = "密码解锁分支",
-                    Trigger = StoryletTriggerKind.OnConditionMet,
-                    Priority = 10,
-                    Autonomy = StoryletAutonomy.Auto,
-                    Condition = new AllOfCondition
-                    {
-                        Conditions =
-                        [
-                            new SubmissionPasscodeAcceptedCondition { SubmissionId = "sub-lock" },
-                            new MaterialReleasedCondition { MaterialId = "M1" },
-                        ],
-                    },
-                    Effect = new ReleaseMaterialEffect { MaterialIds = ["M2"] },
-                },
-                new PhaseStorylet
-                {
-                    StoryletId = "st-combo",
-                    Title = "综合条件分支",
-                    Trigger = StoryletTriggerKind.OnConditionMet,
-                    Priority = 20,
-                    Autonomy = StoryletAutonomy.Auto,
-                    Condition = new AllOfCondition
-                    {
-                        Conditions =
-                        [
-                            new SubmissionCollectedCondition { SubmissionId = "sub-vote" },
-                            new CheckpointInStateCondition { CheckpointId = "cp-1", Status = CheckpointStatus.Solved },
-                            new AnyOfCondition
-                            {
-                                Conditions =
-                                [
-                                    new PhaseElapsedAtLeastCondition { Seconds = 60 },
-                                    new AllPlayersReadyCondition(),
-                                ],
-                            },
-                            new NotCondition { Condition = new MaterialReleasedCondition { MaterialId = "M99" } },
-                        ],
-                    },
-                    Effect = new EnqueueCueEffect { CueId = "cue-spoiler" },
-                },
-            ],
-        };
-        var fullPkg = pkg with { Phases = [pkg.Phases[0], phaseWithFeatures, .. pkg.Phases.Skip(2)] };
-        var session = StartToSearch(fullPkg) with { ReleasedMaterialIds = ["M1"] };
-
-        var ctx = new StoryletEvaluationContext
-        {
-            Package = fullPkg,
-            Session = session,
-            CurrentPhase = phaseWithFeatures,
-            Trigger = StoryletTriggerKind.OnConditionMet,
-            AutonomyMode = HostAutonomyMode.AutoPilot,
-            PhaseElapsedSeconds = 75,
-            AllPlayersReady = false,
-            Checkpoints =
-            [
-                new CheckpointProgress(phaseWithFeatures.PhaseId, "cp-1", CheckpointStatus.Solved, 0, DateTimeOffset.UtcNow),
-            ],
-            Submissions =
-            [
-                new SecretSubmissionRecord { SessionId = session.SessionId, PhaseId = phaseWithFeatures.PhaseId, SubmissionId = "sub-lock", RoleId = "r1", Values = ["open-42"], SubmittedAt = DateTimeOffset.UtcNow },
-                new SecretSubmissionRecord { SessionId = session.SessionId, PhaseId = phaseWithFeatures.PhaseId, SubmissionId = "sub-vote", RoleId = "r1", Values = ["A"], SubmittedAt = DateTimeOffset.UtcNow },
-                new SecretSubmissionRecord { SessionId = session.SessionId, PhaseId = phaseWithFeatures.PhaseId, SubmissionId = "sub-vote", RoleId = "r2", Values = ["B"], SubmittedAt = DateTimeOffset.UtcNow },
-            ],
-        };
-
-        var eval1 = StoryletEvaluator.Evaluate(ctx);
-        Assert.Equal(["st-combo", "st-passcode"], eval1.Matches.Select(m => m.Storylet.StoryletId).ToArray());
-        // st-combo 触发剧透 Cue，即便配置 Auto 也会被 AutonomyPolicy 钳位成 HumanOnly
-        Assert.Equal(AutonomyPermission.HumanOnly, eval1.Matches[0].EffectivePermission);
-        // st-passcode 在 AutoPilot 下密码解锁材料允许 Auto
-        Assert.Equal(AutonomyPermission.Auto, eval1.Matches[1].EffectivePermission);
-        Assert.Equal(["st-combo", "st-passcode"], eval1.NewlyFiredIds);
-
-        // 幂等二次求值：Once=true 不再重复命中
-        var sessionAfter = session with { FiredStoryletIds = eval1.UpdatedFiredStoryletIds };
-        var eval2 = StoryletEvaluator.Evaluate(ctx with { Session = sessionAfter });
-        Assert.Empty(eval2.Matches);
-        Assert.Empty(eval2.NewlyFiredIds);
-    }
-
-    [Fact]
-    public void Flow_spoiler_check_and_validation_cover_storylets()
-    {
-        const string truthPage = "真相：凶手在书房暗格里藏了半张烧焦的遗嘱。";
-        var storylet = new PhaseStorylet
-        {
-            StoryletId = "st-leak",
-            Title = "书房暗格里藏了半张烧焦的遗嘱",
-            Condition = new AllPlayersReadyCondition(),
-            Effect = new SelectPhaseTransitionEffect { TargetPhaseId = "missing-phase" },
-        };
-
-        var flow = new ScriptFlow
-        {
-            Steps =
-            [
-                new ScriptFlowStep
-                {
-                    StepId = "s1",
-                    Title = "开场",
-                    Kind = ScriptStepKind.Intro,
-                    SourceRef = "第 1 页",
-                    Storylets = [storylet],
-                },
-            ],
-            Storylets =
-            [
-                new PhaseStorylet
-                {
-                    StoryletId = "st-global-deep",
-                    Title = "全局安全标题",
-                    Condition = new AllOfCondition
-                    {
-                        Conditions =
-                        [
-                            new AllOfCondition
-                            {
-                                Conditions =
-                                [
-                                    new AllOfCondition
-                                    {
-                                        Conditions = [new AllPlayersReadyCondition()],
-                                    },
-                                ],
-                            },
-                        ],
-                    },
-                    Effect = new RevealSubmissionEffect { SubmissionId = "sub-1" },
-                },
-            ],
-        };
-
-        var hits = FlowSpoilerCheck.Check(flow, [truthPage]);
-        Assert.Contains(hits, h => h.Field.Contains("st-leak", StringComparison.Ordinal));
-
-        var issues = flow.ValidationIssues;
-        Assert.Contains(issues, i => i.StartsWith("FLOW_STORYLET_UNKNOWN_TARGET:st-leak:", StringComparison.Ordinal));
-        Assert.Contains(issues, i => i == "FLOW_STORYLET_CONDITION_TOO_DEEP:st-global-deep");
     }
 
     [Fact]

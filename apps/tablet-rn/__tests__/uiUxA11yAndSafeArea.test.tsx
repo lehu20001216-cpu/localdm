@@ -616,7 +616,7 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
 
     const ids = [
       'rset-close-btn',
-      'device-action-d2',
+      // 设备列表改成只读，设备行不再是按钮。
       'role-release-hold',
       'secret-opt-press-0',
       'secret-code',

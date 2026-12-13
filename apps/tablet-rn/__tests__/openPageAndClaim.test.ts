@@ -34,7 +34,7 @@ describe('认领角色与长按逐页拆封', () => {
       if (path === '/tablet/claim') { claimed.value = true; return res({ claimed: true }); }
       if (path === '/tablet/role/book') return res(claimed.value ? { roleId: 'r1', sourcePageCount: 3, openedPages: 0 } : {});
       if (path === '/tablet/public') { await publicGate; return res(table); }
-      if (path === '/tablet/ui' || path === '/tablet/floor') return res(table);
+      if (path === '/tablet/ui') return res(table);
       return res({}, 404);
     });
     state.api = api;

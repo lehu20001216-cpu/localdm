@@ -11,7 +11,7 @@ namespace LocalDm.App.ViewModels;
 /// 两条硬规则：
 /// 1) 阶段数量、顺序、标题、提示、动作名与材料全部来自剧本包，不按固定序号或中文标题判断；
 /// 2) 点击即确认 —— 界面上没有「大家准备好了」「已核对」这类勾选框，
-///    真正拦人的只有机器能验证的条件（阶段、票数、材料、版本），由规则核心裁决。
+///    真正拦人的只有机器能验证的条件（阶段、材料、版本），由规则核心裁决。
 /// </summary>
 public sealed class SessionViewModel : ObservableObject
 {
@@ -20,11 +20,9 @@ public sealed class SessionViewModel : ObservableObject
     private PublicSessionProjection? _projection;
     private string _status = string.Empty;
     private bool _statusIsSuccess;
-    private string _voteInput = string.Empty;
     private IReadOnlyList<PhaseSubmissionProgress> _submissionProgress = [];
     private bool _busy;
     private bool _narrationBusy;
-    private bool _correctingVote;
     private bool _checkpointGateBlocked;
     private EpistemicLedger _epistemicLedger = EpistemicLedger.Empty;
     private volatile SessionReadSnapshot _readSnapshot = SessionReadSnapshot.Empty;
@@ -68,9 +66,6 @@ public sealed class SessionViewModel : ObservableObject
         RevealCommand = new RelayCommand(() => ExecuteAsync(GameCommandType.Reveal));
         PauseResumeCommand = new RelayCommand(() => ExecuteAsync(IsPaused ? GameCommandType.Resume : GameCommandType.Pause));
         CompleteCommand = new RelayCommand(() => ExecuteAsync(GameCommandType.Complete));
-        SubmitVoteCommand = new RelayCommand(SubmitVoteAsync);
-        ReleaseMaterialsCommand = new RelayCommand(ReleaseMaterialsAsync);
-        BackfillMaterialsCommand = new RelayCommand(BackfillNextMaterialAsync);
         RestartCommand = new RelayCommand(() => { SetRestartConfirming(true); return Task.CompletedTask; });
         CancelRestartCommand = new RelayCommand(() => { SetRestartConfirming(false); return Task.CompletedTask; });
         ConfirmRestartCommand = new RelayCommand(() =>
@@ -111,15 +106,7 @@ public sealed class SessionViewModel : ObservableObject
 
     public ObservableCollection<string> PhaseConditions { get; } = [];
 
-    public ObservableCollection<string> PendingMaterials { get; } = [];
-
     public ObservableCollection<string> ReleasedMaterials { get; } = [];
-
-    public ObservableCollection<string> BackfillableMaterials { get; } = [];
-
-    public IReadOnlyList<string> BackfillableMaterialIds => _projection?.BackfillableMaterialIds ?? [];
-
-    public bool CanBackfillMaterials => !Busy && _projection is { BackfillableMaterialIds.Count: > 0 } && (IsPlaying || IsPaused || IsRevealed);
 
     public bool CheckpointGateBlocked
     {
@@ -182,19 +169,6 @@ public sealed class SessionViewModel : ObservableObject
 
     public int PlayerCount => _projection?.PlayerCount ?? 0;
 
-    public string VoteInput
-    {
-        get => _voteInput;
-        set
-        {
-            if (SetProperty(ref _voteInput, value))
-            {
-                OnPropertyChanged(nameof(VoteHint));
-                OnPropertyChanged(nameof(CanSubmitVote));
-            }
-        }
-    }
-
     public string Status
     {
         get => _status;
@@ -252,30 +226,7 @@ public sealed class SessionViewModel : ObservableObject
                 Revision = projection.Revision,
                 ElapsedActiveSeconds = projection.ElapsedActiveSeconds,
                 ActiveSinceUtc = projection.ActiveSinceUtc,
-                VoteRoundSequence = projection.VoteRoundSequence,
                 ReleasedMaterialIds = projection.ReleasedMaterialIds,
-                BackfillableMaterialIds = projection.BackfillableMaterialIds,
-                VoteSummaryPhaseId = projection.VoteSummaryPhaseId,
-                VoteSummary = projection.VoteSummary is { } summary
-                    ? new VoteSummary
-                    {
-                        Counts = summary.Counts.Select(c => new VoteCount
-                        {
-                            Option = c.Option, Count = c.Count,
-                        }).ToArray(),
-                    }
-                    : null,
-                VoteHistory = projection.VoteHistory.Select(record => new PhaseVoteRecord
-                {
-                    PhaseId = record.PhaseId,
-                    Summary = new VoteSummary
-                    {
-                        Counts = record.Summary.Counts.Select(c => new VoteCount
-                        {
-                            Option = c.Option, Count = c.Count,
-                        }).ToArray(),
-                    },
-                }).ToArray(),
                 EpistemicLedger = epistemicLedger,
                 // 投影里没有 ResumeState，但「投影里有真相」就等价于「已解锁」。
                 // 暂停态下必须把这件事带回去：否则真相会从提示词里消失，
@@ -333,11 +284,7 @@ public sealed class SessionViewModel : ObservableObject
         OnPropertyChanged(nameof(Busy));
         OnPropertyChanged(nameof(CanStart));
         OnPropertyChanged(nameof(CanAdvance));
-        OnPropertyChanged(nameof(IsBlockedByMaterials));
-        OnPropertyChanged(nameof(CanSubmitVote));
         OnPropertyChanged(nameof(CanReveal));
-        OnPropertyChanged(nameof(CanReleaseMaterials));
-        OnPropertyChanged(nameof(CanBackfillMaterials));
         OnPropertyChanged(nameof(CanPauseResume));
         OnPropertyChanged(nameof(CanComplete));
         OnPropertyChanged(nameof(CanRestart));
@@ -348,7 +295,13 @@ public sealed class SessionViewModel : ObservableObject
     /// <summary>只有 Prepared 才能开局；已开始的局再点开始没有意义。</summary>
     public bool IsStartVisible => IsPrepared;
 
-    public bool CanStart => !Busy && IsPrepared;
+    private Func<bool>? _canStartWithSeats;
+
+    public void SetSeatStartGuard(Func<bool> guard) => _canStartWithSeats = guard;
+
+    public void NotifySeatStartChanged() => OnPropertyChanged(nameof(CanStart));
+
+    public bool CanStart => !Busy && IsPrepared && (_canStartWithSeats?.Invoke() ?? true);
 
     public string StartLabel => "开始这一局";
 
@@ -356,22 +309,25 @@ public sealed class SessionViewModel : ObservableObject
 
     /// <summary>
     /// 推进按钮只在「点了真的能走」时出现：
-    /// 投票未汇总、真相未公开、已到最后一环节，都不给一个点了会报错的按钮。
+    /// 真相未公开、已到最后一环节，都不给一个点了会报错的按钮。
     /// </summary>
     public bool IsAdvanceVisible =>
         IsPlaying
         && Allows(PublicAction.Advance)
-        && !(IsCurrentPhaseVote && !HasVoteSummary)
         && !IsCurrentPhaseReveal;
 
-    public bool CanAdvance => !Busy && IsAdvanceVisible && !IsBlockedByMaterials;
+    public bool CanAdvance => !Busy && IsAdvanceVisible && !CheckpointGateBlocked;
+    public bool CanOverrideCheckpointGate => !Busy && IsAdvanceVisible && CheckpointGateBlocked;
 
-    /// <summary>
-    /// 剧本声明「本轮材料必须发完才能推进」时，按钮先灰掉：
-    /// 让人一眼看出还差材料，而不是点了才被规则核心拒绝。
-    /// </summary>
-    public bool IsBlockedByMaterials =>
-        _projection?.CurrentPhase.RequiresAllMaterials == true && PendingMaterials.Count > 0;
+    public void SetCheckpointProgress(ScriptPhase? phase, IReadOnlyDictionary<string, CheckpointProgress>? progress)
+    {
+        if (phase?.PhaseId != _projection?.CurrentPhase.PhaseId) return;
+        var blocked = phase is not null && GameEngine.RemainingRequired(phase, progress?.Values) > 0;
+        if (CheckpointGateBlocked == blocked) return;
+        CheckpointGateBlocked = blocked;
+        OnPropertyChanged(nameof(CanAdvance));
+        OnPropertyChanged(nameof(CanOverrideCheckpointGate));
+    }
 
     /// <summary>例如「进入第二轮搜证」；剧本没给下一环节时退回固定文案。</summary>
     public string AdvanceLabel =>
@@ -379,73 +335,7 @@ public sealed class SessionViewModel : ObservableObject
             ? "结束本局"
             : _projection!.CurrentPhase.AdvanceLabel!;
 
-    // ===== 材料 =====
-
-    public bool IsReleaseVisible => IsPlaying && Allows(PublicAction.ReleaseMaterials) && PendingMaterials.Count > 0;
-
-    public bool CanReleaseMaterials => !Busy && IsReleaseVisible;
-
-    /// <summary>逐个发放：按钮上直接写清这一次要发哪个编号。</summary>
-    public string ReleaseLabel => PendingMaterials.Count > 0
-        ? $"发放材料 {PendingMaterials[0]}"
-        : "发放材料";
-
-    /// <summary>本环节有没有材料编号可发。没有就不占位。</summary>
-    public bool HasMaterialSection => PendingMaterials.Count > 0 || ReleasedMaterials.Count > 0;
-
-    /// <summary>还有几个编号没发。主持人一眼知道这一轮要发几堆牌。</summary>
-    public string PendingMaterialSummary =>
-        PendingMaterials.Count == 0
-            ? string.Empty
-            : $"还有 {PendingMaterials.Count} 个编号未发放";
-
-    // ===== 投票 =====
-
-    /// <summary>只有投票环节、且还没汇总时才出现录入入口。</summary>
-    public bool IsVoteVisible => IsPlaying && IsCurrentPhaseVote && (!HasVoteSummary || _correctingVote);
-
-    public bool CanSubmitVote => !Busy && IsVoteVisible && TryParseVoteInput(out _, out _);
-
-    /// <summary>录入过程中的即时反馈：已录入多少票、还差几人。</summary>
-    public string VoteHint
-    {
-        get
-        {
-            if (!TryParseVoteInput(out var summary, out var error))
-            {
-                return error;
-            }
-
-            var total = summary.Total;
-            var players = PlayerCount;
-            return total == players
-                ? $"已录入 {total} / {players} 票，点击下方即确认提交。"
-                : $"已录入 {total} / {players} 票" + (total > players ? "，票数超过人数。" : "。");
-        }
-    }
-
-    /// <summary>票数汇总按钮：点击即确认，没有额外的「已核对」勾选。</summary>
-    public string SubmitVoteLabel => "确认提交汇总";
-
-    /// <summary>投票成功后公开生效的票数汇总展示；未录入前为 null。</summary>
-    public string? VoteSummaryDisplay => _projection?.VoteSummary is { Counts.Count: > 0 } vs
-        ? "已生效票数：" + string.Join("，", vs.Counts.Select(c => $"{c.Option}={c.Count}")) + $"（共 {vs.TotalVotes} 票）"
-        : null;
-
-    public bool HasVoteSummary => !string.IsNullOrEmpty(VoteSummaryDisplay);
-
-    /// <summary>改票（ADR 0010）：重新打开投票录入，预填当前生效的票数。</summary>
-    public void BeginVoteCorrection()
-    {
-        if (_projection?.VoteSummary is not { Counts.Count: > 0 } vs) return;
-        _correctingVote = true;
-        VoteInput = string.Join(", ", vs.Counts.Select(c => $"{c.Option}={c.Count}"));
-        OnPropertyChanged(nameof(IsVoteVisible));
-        OnPropertyChanged(nameof(CanSubmitVote));
-    }
-
-    /// <summary>这一轮是改票：提交后不再请 DM 重新组织投票。</summary>
-    public bool LastVoteWasCorrection { get; private set; }
+    public bool HasMaterialSection => ReleasedMaterials.Count > 0;
 
     public Task RevertPhaseAsync() => ExecuteAsync(GameCommandType.RevertPhase);
 
@@ -455,12 +345,6 @@ public sealed class SessionViewModel : ObservableObject
 
     /// <summary>由主持人确认后推进当前环节；不绕过规则核心或命令分发器。</summary>
     public Task AdvanceAsync() => CanAdvance ? ExecuteAsync(GameCommandType.Advance) : Task.CompletedTask;
-
-    /// <summary>由主持人确认后发放当前环节指定的待发材料。</summary>
-    public Task ReleaseMaterialAsync(string materialId) =>
-        CanReleaseMaterials && PendingMaterials.Any(pending => string.Equals(pending, materialId, StringComparison.Ordinal))
-            ? ExecuteAsync(GameCommandType.ReleaseMaterials, [materialId])
-            : Task.CompletedTask;
 
     /// <summary>上一环节的标题；第一个环节或没装载时为 null。</summary>
     public string? PreviousPhaseTitle
@@ -506,11 +390,6 @@ public sealed class SessionViewModel : ObservableObject
 
     public bool IsPausedNow => IsPaused;
 
-    /// <summary>
-    /// 当前是不是投票环节。决定左侧是否给出投票录入入口。
-    /// </summary>
-    public bool IsVotePhase => IsCurrentPhaseVote;
-
     /// <summary>当前是不是真相环节（或已经揭秘）。</summary>
     public bool IsRevealPhase => IsCurrentPhaseReveal || IsRevealed || IsCompleted;
 
@@ -539,20 +418,9 @@ public sealed class SessionViewModel : ObservableObject
                 return "公开内容已在大屏展开，点「进入复盘」一起回顾。";
             }
 
-            if (IsVoteVisible)
-            {
-                return $"汇总总票数应等于参与人数 {PlayerCount}。点击提交即确认。";
-            }
-
             if (IsRevealVisible)
             {
                 return "点击即向所有玩家公开结局，不再重复确认。";
-            }
-
-            if (PendingMaterials.Count > 0)
-            {
-                // 剩几份已写在发放按钮下面，这里只说为什么推进按钮是灰的
-                return "本环节待发放的材料发完后，才能进入下一步。";
             }
 
             return "完成当前步骤后，直接点击动作继续，不需要额外勾选。";
@@ -597,15 +465,6 @@ public sealed class SessionViewModel : ObservableObject
 
     public RelayCommand CompleteCommand { get; }
 
-    public RelayCommand SubmitVoteCommand { get; }
-
-    public RelayCommand ReleaseMaterialsCommand { get; }
-
-    public RelayCommand BackfillMaterialsCommand { get; }
-
-    private bool IsCurrentPhaseVote => _projection?.CurrentPhase.PhaseId is { } id
-                                       && _package?.Phases.FirstOrDefault(p => p.PhaseId == id)?.IsVotePhase == true;
-
     private bool IsCurrentPhaseReveal => _projection?.CurrentPhase.PhaseId is { } id
                                          && _package?.Phases.FirstOrDefault(p => p.PhaseId == id)?.IsRevealPhase == true;
 
@@ -615,16 +474,11 @@ public sealed class SessionViewModel : ObservableObject
         _projection = null;
         _submissionProgress = [];
         _epistemicLedger = EpistemicLedger.Empty;
-        _correctingVote = false;
         CheckpointGateBlocked = false;
         PublishReadSnapshot();
         PhaseRail.Clear();
         PhaseConditions.Clear();
-        PendingMaterials.Clear();
         ReleasedMaterials.Clear();
-        BackfillableMaterials.Clear();
-        OnPropertyChanged(nameof(BackfillableMaterialIds));
-        OnPropertyChanged(nameof(CanBackfillMaterials));
         SetRestartConfirming(false);
         RefreshTruthBlocks();
         OnPropertyChanged(nameof(Projection));
@@ -638,11 +492,10 @@ public sealed class SessionViewModel : ObservableObject
 
     public void Attach(ScriptPackage package, Session session)
     {
-        _correctingVote = false;
         CheckpointGateBlocked = false;
         _package = package;
         _epistemicLedger = session.EpistemicLedger;
-        _projection = PublicSessionProjector.Project(package, session);
+        _projection = PublicSessionProjector.Project(package, GameEngine.RestoreMaterials(session, package));
         PublishReadSnapshot();
         RefreshView(package, _projection);
     }
@@ -667,8 +520,6 @@ public sealed class SessionViewModel : ObservableObject
     /// </summary>
     public async Task ExecuteAsync(
         GameCommandType type,
-        IReadOnlyList<string>? materials = null,
-        VoteSummary? votes = null,
         bool overrideCheckpointGate = false)
     {
         if (Busy)
@@ -683,6 +534,11 @@ public sealed class SessionViewModel : ObservableObject
             Status = "当前没有可操作的一局。";
             return;
         }
+        if (type == GameCommandType.Start && _canStartWithSeats?.Invoke() == false)
+        {
+            Status = "先点一个座位，选一位管理员";
+            return;
+        }
 
         var command = new GameCommand
         {
@@ -690,8 +546,6 @@ public sealed class SessionViewModel : ObservableObject
             OperationId = Guid.NewGuid().ToString("N"),
             ExpectedRevision = _projection.Revision,
             Type = type,
-            MaterialIds = materials ?? [],
-            Votes = votes,
             OverrideCheckpointGate = overrideCheckpointGate,
             Actor = AutonomyActor.HumanOperator,
         };
@@ -706,10 +560,9 @@ public sealed class SessionViewModel : ObservableObject
                 case DispatchOutcome.Committed when result.Projection is not null:
                     _projection = result.Projection;
                     CheckpointGateBlocked = false;
-                    if (type != GameCommandType.SubmitVoteSummary) { _correctingVote = false; }
                     PublishReadSnapshot();
                     RefreshView(_package, _projection);
-                    Status = CommandStatus(type, _projection, materials);
+                    Status = CommandStatus(type, _projection);
                     StatusIsSuccess = true;
 
                     // 状态已由程序裁决；主持台据此写入阶段事件并请求播报措辞
@@ -736,36 +589,12 @@ public sealed class SessionViewModel : ObservableObject
     public Task AdvanceWithOverrideAsync() =>
         ExecuteAsync(GameCommandType.Advance, overrideCheckpointGate: true);
 
-    public Task BackfillMaterialAsync(string materialId) =>
-        BackfillMaterialsAsync([materialId]);
-
-    public Task BackfillMaterialsAsync(IReadOnlyList<string> materialIds) =>
-        ExecuteAsync(GameCommandType.BackfillMaterials, materials: materialIds);
-
-    private async Task BackfillNextMaterialAsync()
-    {
-        var material = BackfillableMaterialIds.FirstOrDefault();
-        if (material is null)
-        {
-            Status = "当前没有可补发的残余材料。";
-            return;
-        }
-
-        await BackfillMaterialsAsync([material]);
-    }
-
-    /// <summary>
-    /// 从平板端提交一次流程操作或匿名投票汇总。
-    /// 投票汇总允许在主持朗读（_narrationBusy）期间落库，避免朗读与全员投齐互相卡死。
-    /// </summary>
     public async Task<TabletFlowActionResult> ExecuteFromTabletAsync(
         TabletUiControlKind kind,
         TabletActionContext context,
-        IReadOnlyDictionary<string, int>? votes = null,
         CancellationToken cancellationToken = default)
     {
-        var allowDuringNarration = kind == TabletUiControlKind.SubmitVote;
-        if (_busy || (!allowDuringNarration && _narrationBusy))
+        if (_busy || _narrationBusy)
         {
             return new TabletFlowActionResult(false, "BUSY", "主持正在忙，请稍候。", 409);
         }
@@ -781,18 +610,19 @@ public sealed class SessionViewModel : ObservableObject
         {
             return new TabletFlowActionResult(false, "STALE_CONTEXT", "对局状态已变化，请刷新后再试。", 409);
         }
+        if (kind == TabletUiControlKind.Start && _canStartWithSeats?.Invoke() == false)
+        {
+            return new TabletFlowActionResult(false, "ADMIN_REQUIRED", "请在电脑上选一位管理员。", 409);
+        }
 
         GameCommandType? commandType = kind switch
         {
             TabletUiControlKind.Start => GameCommandType.Start,
             TabletUiControlKind.Advance => GameCommandType.Advance,
-            TabletUiControlKind.ReleaseMaterials => GameCommandType.ReleaseMaterials,
-            TabletUiControlKind.SubmitVote => GameCommandType.SubmitVoteSummary,
             TabletUiControlKind.Reveal => GameCommandType.Reveal,
             TabletUiControlKind.Complete => GameCommandType.Complete,
             TabletUiControlKind.PauseResume => IsPaused ? GameCommandType.Resume : GameCommandType.Pause,
             TabletUiControlKind.RevertPhase => GameCommandType.RevertPhase,
-            TabletUiControlKind.BackfillMaterials => GameCommandType.BackfillMaterials,
             _ => null,
         };
 
@@ -801,56 +631,12 @@ public sealed class SessionViewModel : ObservableObject
             return new TabletFlowActionResult(false, "INVALID_ACTION", "不支持的操作类型。", 400);
         }
 
-        IReadOnlyList<string> materials = [];
-        if (commandType == GameCommandType.ReleaseMaterials)
-        {
-            var nextMaterial = PendingMaterials.FirstOrDefault();
-            if (nextMaterial is null)
-            {
-                return new TabletFlowActionResult(false, "NO_PENDING_MATERIALS", "本环节材料已全部发完。", 409);
-            }
-
-            materials = [nextMaterial];
-        }
-        else if (commandType == GameCommandType.BackfillMaterials)
-        {
-            if (context.MaterialIds is { Count: > 0 } requested)
-            {
-                materials = requested.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
-            }
-            else if (BackfillableMaterialIds.Count > 0)
-            {
-                materials = [BackfillableMaterialIds[0]];
-            }
-
-            if (materials.Count == 0)
-            {
-                return new TabletFlowActionResult(false, "NO_BACKFILLABLE_MATERIALS", "当前没有可补发的残余材料。", 409);
-            }
-        }
-
-        VoteSummary? voteSummary = null;
-        if (commandType == GameCommandType.SubmitVoteSummary)
-        {
-            if (votes is null || votes.Count == 0)
-            {
-                return new TabletFlowActionResult(false, "INVALID_VOTE", "缺少投票汇总。", 400);
-            }
-
-            voteSummary = new VoteSummary
-            {
-                Counts = votes.Select(kv => new VoteCount { Option = kv.Key, Count = kv.Value }).ToArray(),
-            };
-        }
-
         var command = new GameCommand
         {
             SessionId = context.SessionId,
             OperationId = string.IsNullOrWhiteSpace(context.OperationId) ? Guid.NewGuid().ToString("N") : context.OperationId,
             ExpectedRevision = context.ExpectedRevision,
             Type = commandType.Value,
-            MaterialIds = materials,
-            Votes = voteSummary,
             OverrideCheckpointGate = context.OverrideCheckpointGate,
             Actor = AutonomyActor.HumanOperator,
         };
@@ -865,10 +651,9 @@ public sealed class SessionViewModel : ObservableObject
                 case DispatchOutcome.Committed when result.Projection is not null:
                     _projection = result.Projection;
                     CheckpointGateBlocked = false;
-                    if (commandType != GameCommandType.SubmitVoteSummary) { _correctingVote = false; }
                     PublishReadSnapshot();
                     RefreshView(_package, _projection);
-                    Status = CommandStatus(commandType.Value, _projection, materials);
+                    Status = CommandStatus(commandType.Value, _projection);
                     StatusIsSuccess = true;
                     Committed?.Invoke(this, commandType.Value);
                     return new TabletFlowActionResult(true, "COMMITTED", Status, 200);
@@ -894,18 +679,13 @@ public sealed class SessionViewModel : ObservableObject
     /// <summary>
     /// 提交后的公开结果文案。只写玩家需要知道的事，不出现 revision、回执或工具细节。
     /// </summary>
-    private string CommandStatus(GameCommandType type, PublicSessionProjection projection, IReadOnlyList<string>? materials = null)
+    private string CommandStatus(GameCommandType type, PublicSessionProjection projection)
     {
         var phase = projection.CurrentPhase.Title;
         return type switch
         {
             GameCommandType.Start => $"本局已开始。现在是「{phase}」。",
             GameCommandType.Advance => $"已进入「{phase}」。",
-            GameCommandType.ReleaseMaterials => materials is { Count: > 0 }
-                ? $"已发放：{string.Join("、", materials)}"
-                : "已发放材料。",
-            GameCommandType.BackfillMaterials => "已补发指定材料编号。",
-            GameCommandType.SubmitVoteSummary => "票数汇总已生效。",
             GameCommandType.Reveal => "结局已公开。",
             GameCommandType.Pause => "本局已暂停，进度已保存。",
             GameCommandType.Resume => $"已继续，仍停在「{phase}」。",
@@ -915,81 +695,10 @@ public sealed class SessionViewModel : ObservableObject
         };
     }
 
-    private async Task SubmitVoteAsync()
-    {
-        if (!TryParseVoteInput(out var votes, out var error))
-        {
-            Status = error;
-            return;
-        }
-
-        LastVoteWasCorrection = _correctingVote;
-        var before = Revision;
-        await ExecuteAsync(GameCommandType.SubmitVoteSummary, votes: votes);
-        if (Revision != before)
-        {
-            _correctingVote = false;
-            OnPropertyChanged(nameof(IsVoteVisible));
-        }
-    }
-
-    private async Task ReleaseMaterialsAsync()
-    {
-        var material = PendingMaterials.FirstOrDefault();
-        if (material is null)
-        {
-            Status = "当前阶段没有待发放的材料编号。";
-            return;
-        }
-
-        await ExecuteAsync(GameCommandType.ReleaseMaterials, materials: [material]);
-    }
-
-    private bool TryParseVoteInput(out VoteSummary summary, out string error) =>
-        TryParseVotes(VoteInput, out summary, out error);
-
-    /// <summary>解析「A=3, B=2」形式的纸笔汇总；负数、非整数、空选项都拒绝。</summary>
-    public static bool TryParseVotes(string text, out VoteSummary summary, out string error)
-    {
-        summary = new VoteSummary { Counts = [] };
-        error = string.Empty;
-        var parts = text.Split(',', '，', ';', '；')
-            .Select(p => p.Trim())
-            .Where(p => p.Length > 0)
-            .ToArray();
-        if (parts.Length == 0)
-        {
-            error = "请按「选项=票数」录入，例如 A=3, B=2。";
-            return false;
-        }
-
-        var counts = new List<VoteCount>();
-        foreach (var part in parts)
-        {
-            var kv = part.Split('=', ':', '：');
-            if (kv.Length != 2)
-            {
-                error = "票数格式不正确，请用 选项=票数。";
-                return false;
-            }
-
-            var option = kv[0].Trim();
-            if (option.Length == 0 || !int.TryParse(kv[1].Trim(), out var count) || count < 0)
-            {
-                error = "票数必须是非负整数，选项不能为空。";
-                return false;
-            }
-
-            counts.Add(new VoteCount { Option = option, Count = count });
-        }
-
-        summary = new VoteSummary { Counts = counts };
-        return true;
-    }
-
     private void RefreshView(ScriptPackage package, PublicSessionProjection projection)
     {
         var phase = package.Phases.FirstOrDefault(p => p.PhaseId == projection.CurrentPhase.PhaseId);
+        SetCheckpointProgress(phase, null);
 
         // 阶段章标：按剧本包给的阶段顺序，标出当前与已过
         var track = projection.PhaseTrack;
@@ -1015,29 +724,12 @@ public sealed class SessionViewModel : ObservableObject
             PhaseConditions.Add(condition);
         }
 
-        PendingMaterials.Clear();
-        foreach (var material in phase?.MaterialIds ?? [])
-        {
-            if (!projection.ReleasedMaterialIds.Contains(material, StringComparer.Ordinal))
-            {
-                PendingMaterials.Add(material);
-            }
-        }
-
         ReleasedMaterials.Clear();
         foreach (var material in projection.ReleasedMaterialIds)
         {
             ReleasedMaterials.Add(material);
         }
 
-        BackfillableMaterials.Clear();
-        foreach (var material in projection.BackfillableMaterialIds)
-        {
-            BackfillableMaterials.Add(material);
-        }
-
-        OnPropertyChanged(nameof(BackfillableMaterialIds));
-        OnPropertyChanged(nameof(CanBackfillMaterials));
 
         OnPropertyChanged(nameof(PhaseTitle));
         OnPropertyChanged(nameof(PhaseProgress));
@@ -1052,21 +744,12 @@ public sealed class SessionViewModel : ObservableObject
         OnPropertyChanged(nameof(RevealedText));
         OnPropertyChanged(nameof(RevealedTextClean));
         RefreshTruthBlocks();
-        OnPropertyChanged(nameof(VoteSummaryDisplay));
-        OnPropertyChanged(nameof(HasVoteSummary));
-        OnPropertyChanged(nameof(VoteHint));
         OnPropertyChanged(nameof(ActionHint));
         OnPropertyChanged(nameof(IsStartVisible));
         OnPropertyChanged(nameof(CanStart));
         OnPropertyChanged(nameof(IsAdvanceVisible));
         OnPropertyChanged(nameof(CanAdvance));
-        OnPropertyChanged(nameof(IsBlockedByMaterials));
         OnPropertyChanged(nameof(AdvanceLabel));
-        OnPropertyChanged(nameof(IsReleaseVisible));
-        OnPropertyChanged(nameof(CanReleaseMaterials));
-        OnPropertyChanged(nameof(ReleaseLabel));
-        OnPropertyChanged(nameof(IsVoteVisible));
-        OnPropertyChanged(nameof(CanSubmitVote));
         OnPropertyChanged(nameof(IsRevealVisible));
         OnPropertyChanged(nameof(CanReveal));
         OnPropertyChanged(nameof(RevealLabel));
@@ -1079,10 +762,8 @@ public sealed class SessionViewModel : ObservableObject
         OnPropertyChanged(nameof(IsPausedNow));
         OnPropertyChanged(nameof(IsRestartVisible));
         OnPropertyChanged(nameof(CanRestart));
-        OnPropertyChanged(nameof(IsVotePhase));
         OnPropertyChanged(nameof(IsRevealPhase));
         OnPropertyChanged(nameof(HasMaterialSection));
-        OnPropertyChanged(nameof(PendingMaterialSummary));
         OnPropertyChanged(nameof(Busy));
     }
 

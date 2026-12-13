@@ -529,7 +529,6 @@ test('p4s5 窄窗场控把手与抽屉沿设计稿几何开合', async ({ page }
         selectedAddress: null,
         roles: [],
         grantStatus: '',
-        floorQueue: ['一号位', '二号位'],
         adminCount: 0,
         qrCodeDataUrl: null,
         devices: []

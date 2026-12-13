@@ -1144,8 +1144,24 @@ public sealed class TabletSpikeState
     }
 
     /// <summary>
-    /// 电脑上释放某个角色：平板关了浏览器或换了 App 扫码后 Cookie 就丢了，
-    /// 旧会话还占着角色；释放后新设备能重新认领。
+    /// 若已有人入座，开局时必须有一台在线且已入座的管理员平板。已开始的对局不依赖在线状态。
+    /// </summary>
+    public bool CanStartWithSeats
+    {
+        get
+        {
+            lock (_claimGate)
+            {
+                var now = _timeProvider.GetUtcNow();
+                return !_sessions.Values.Any(s => s.RoleId is not null)
+                    || _sessions.Any(pair => pair.Value.RoleId is not null
+                        && now - pair.Value.LastSeen <= PresenceTimeout && IsAdmin(pair.Key));
+            }
+        }
+    }
+
+    /// <summary>
+    /// 已认领角色的管理员列表。
     /// </summary>
     public IReadOnlyList<string> AdminRoles
     {

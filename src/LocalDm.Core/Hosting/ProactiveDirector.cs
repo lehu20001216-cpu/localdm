@@ -77,11 +77,11 @@ public sealed class ProactiveDirector(ProactiveOptions? options = null)
         }
     }
 
-    public bool CanForecast(DateTimeOffset now, bool urgent = false)
+    public bool CanForecast(DateTimeOffset now)
     {
         lock (_gate)
         {
-            return (urgent || LocalGateOpen(now, out _))
+            return LocalGateOpen(now, out _)
                 && (_lastProactiveAt is not { } lastProactive || now - lastProactive >= _options.BoundedCooldown)
                 && _humanTurnCount - _humanTurnsAtLastProactive
                     >= Math.Max(4, _options.MinimumHumanTurnsBetweenProactive);
@@ -90,9 +90,7 @@ public sealed class ProactiveDirector(ProactiveOptions? options = null)
 
     public ProactiveRelease TryRelease(
         string? thought,
-        DateTimeOffset now,
-        bool urgent = false,
-        string? prioritySpeaker = null)
+        DateTimeOffset now)
     {
         lock (_gate)
         {
@@ -101,7 +99,7 @@ public sealed class ProactiveDirector(ProactiveOptions? options = null)
                 return Block(ProactiveBlockReason.EmptyThought);
             }
 
-            if (!urgent && !LocalGateOpen(now, out var localReason))
+            if (!LocalGateOpen(now, out var localReason))
             {
                 return Block(localReason);
             }
@@ -119,17 +117,6 @@ public sealed class ProactiveDirector(ProactiveOptions? options = null)
             }
 
             var text = thought.Trim().Replace('\n', ' ');
-            if (!string.IsNullOrWhiteSpace(prioritySpeaker)
-                && !text.StartsWith(prioritySpeaker, StringComparison.Ordinal))
-            {
-                text = $"{prioritySpeaker}，{text}";
-            }
-
-            if (text.Length > MaximumCharacters && !string.IsNullOrWhiteSpace(prioritySpeaker))
-            {
-                text = $"{prioritySpeaker}，你举手了，请先发言。";
-            }
-
             if (text.Length > MaximumCharacters)
             {
                 return Block(ProactiveBlockReason.TooLong);

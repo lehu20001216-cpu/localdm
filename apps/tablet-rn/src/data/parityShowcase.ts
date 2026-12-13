@@ -1466,31 +1466,10 @@ export function applyParitySceneQuery(
         phaseIndex: 3,
         phaseCount: 7,
         releasedMaterialCount: 2,
-        pendingMaterialCount: 2,
+        pendingMaterialCount: 0,
         phases: t7Phases,
-        voteProgress: {
-          canVote: true,
-          // 设计稿 t7s1 的列表里「弃票」自成一档（frags/t7.html L243）。
-          roles: ['role-1', 'role-2', 'role-4', 'role-5', 'role-6', '弃票'],
-          submittedCount: 3,
-          requiredCount: 6,
-        },
       };
-      // 母本取的是「点选合成角色 2 → 按住投出」之后的帧，所以这里给投票前状态；
-      // 真 app 投完票仍保留选中行（设计稿 `.cand.sel` + `voted`），所以交给交互自己走到那个态。
-      app.hasVotedThisPhase = false;
       app.phaseSheetOpen = settled;
-      app.submitVote = async () => {
-        app.hasVotedThisPhase = true;
-        if (app.ui.voteProgress) {
-          app.ui = {
-            ...app.ui,
-            voteProgress: { ...app.ui.voteProgress, submittedCount: 4 },
-          };
-        }
-        app.notify();
-        return { ok: true, message: '' };
-      };
       break;
     }
 
@@ -1532,33 +1511,18 @@ export function applyParitySceneQuery(
         phaseIndex: 3,
         phaseCount: 7,
         releasedMaterialCount: settled ? 4 : 2,
-        pendingMaterialCount: settled ? 0 : 2,
+        pendingMaterialCount: 0,
         phases: t7Phases,
         controls: [
           { kind: 'Advance', label: '进入下一环 · 集中讨论', visible: true, enabled: true },
-          { kind: 'ReleaseMaterials', label: '发材料', visible: true, enabled: true },
           { kind: 'RevertPhase', label: '退回上一环', visible: true, enabled: true },
           { kind: 'Reveal', label: '公开真相', visible: true, enabled: true },
           { kind: 'Complete', label: '结束推进 · 复盘', visible: true, enabled: true },
           { kind: 'PauseResume', label: '暂停', visible: true, enabled: true },
         ],
-        voteProgress: {
-          canVote: true,
-          roles: ['role-1', 'role-2'],
-          submittedCount: 1,
-          requiredCount: 6,
-        },
       };
       app.phaseSheetOpen = settled;
-      app.executeFlow = async (kind: string) => {
-        if (kind === 'ReleaseMaterials') {
-          app.ui = {
-            ...app.ui,
-            pendingMaterialCount: 0,
-            releasedMaterialCount: app.ui.releasedMaterialCount + 2,
-          };
-          app.notify();
-        }
+      app.executeFlow = async () => {
         return { ok: true, message: '' };
       };
       break;
@@ -1591,16 +1555,7 @@ export function applyParitySceneQuery(
         phaseIndex: 3,
         phaseCount: 7,
       };
-      app.adminAction = async (action, targetId) => {
-        if ((action === 'grant-admin' || action === 'revoke-admin') && targetId) {
-          app.catalog = {
-            ...app.catalog,
-            devices: app.catalog.devices?.map((d) =>
-              d.id === targetId ? { ...d, isAdmin: action === 'grant-admin' } : d,
-            ),
-          };
-          app.notify();
-        }
+      app.adminAction = async () => {
         return { ok: true, message: '' };
       };
       break;
@@ -1639,9 +1594,8 @@ export function applyParitySceneQuery(
         phaseIndex: 3,
         phaseCount: 7,
         releasedMaterialCount: 2,
-        pendingMaterialCount: 2,
+        pendingMaterialCount: 0,
         phases: t7Phases,
-        voteProgress: null,
       };
       app.phaseSheetOpen = settled;
       break;
@@ -1683,7 +1637,6 @@ export function applyParitySceneQuery(
         // 管理与场控入口来自真实快照：三种二次确认（推进 / 公开真相 / 暂停）都要能点到
         controls: [
           { kind: 'Advance', label: '进入下一环 · 集中讨论', visible: true, enabled: true },
-          { kind: 'ReleaseMaterials', label: '发材料', visible: true, enabled: true },
           { kind: 'RevertPhase', label: '退回上一环', visible: true, enabled: true },
           { kind: 'Reveal', label: '公开真相', visible: true, enabled: true },
           { kind: 'Complete', label: '结束推进 · 复盘', visible: true, enabled: true },

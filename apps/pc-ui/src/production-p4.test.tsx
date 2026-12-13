@@ -167,37 +167,35 @@ describe('主持台 p4 场景', () => {
     await waitFor(() => expect(sent.map(command => command.command)).toContain('session.pause-resume'))
   })
 
-  it('p4s4 将发言队列显示为序数头像并把下一位与授权开关接到宿主命令', async () => {
+  it('p4s4 没有发言队列，保留专属卡授权', async () => {
     setViewport(false)
     const snapshot = createSnapshot()
     snapshot.tablet = {
       running: true, summary: '5 / 6', status: '', error: null, localUrl: '', joinedRoles: ['一号位', '二号位'],
       addresses: [], selectedAddress: null,
       roles: [{ label: '二号位', admin: false, cards: [{ label: '专属卡', granted: false }] }],
-      grantStatus: '', floorQueue: ['二号位', '一号位'], adminCount: 0, qrCodeDataUrl: null,
+      grantStatus: '', adminCount: 0, qrCodeDataUrl: null,
       devices: [{ id: 'd2', label: '陈默的 iPad', roleName: '二号位', admin: false, online: true }],
     }
     const { sent } = renderHost(snapshot)
 
-    const queue = await screen.findByRole('region', { name: '发言队列' })
-    expect(within(queue).getAllByRole('button')).toHaveLength(3)
-    const next = within(queue).getByRole('button', { name: '下一位' })
-    expect(next).toBeEnabled()
-    fireEvent.click(next)
-    await waitFor(() => expect(sent.some(command => command.command === 'tablet.floor-next')).toBe(true))
+    const toggle = await screen.findByRole('switch', { name: '陈默的 iPad 专属卡授权' })
+    expect(screen.queryByRole('region', {name:'发言队列'})).toBeNull()
+    expect(screen.queryByTestId('inspector-sec-floor-queue')).toBeNull()
+    fireEvent.click(toggle)
+    await waitFor(() => expect(sent).toContainEqual(expect.objectContaining({
+      command: 'tablet.edit', payload: { operation: 'grant', row: 0, column: 0, desired: true },
+    })))
 
-    fireEvent.click(screen.getByRole('switch', { name: '陈默的 iPad 专属卡授权' }))
-    await waitFor(() => expect(sent.some(command => command.command === 'tablet.edit')).toBe(true))
   })
 
-  it('p4s5 窄窗口边缘把手打开设计稿场控抽屉并在发卡后滑回', async () => {
+  it('p4s5 窄窗口能查看已公开材料并收起抽屉', async () => {
     setViewport(true)
     const snapshot = createSnapshot()
-    snapshot.session.pendingMaterials = ['地点甲 · 3 张']
-    snapshot.session.actions = [{ command: 'session.release', label: '发地点甲的卡', enabled: true }]
+    snapshot.session.releasedMaterials = ['地点甲 · 3 张']
     snapshot.tablet = {
       running: true, summary: '5 / 6', status: '', error: null, localUrl: '', joinedRoles: ['一号位'],
-      addresses: [], selectedAddress: null, roles: [], grantStatus: '', floorQueue: ['一号位', '二号位'], adminCount: 0,
+      addresses: [], selectedAddress: null, roles: [], grantStatus: '', adminCount: 0,
       qrCodeDataUrl: null, devices: [],
     }
     renderHost(snapshot)
@@ -206,7 +204,8 @@ describe('主持台 p4 场景', () => {
     const drawer = await screen.findByRole('complementary', { name: '场控抽屉' })
     expect(drawer).toBeVisible()
     expect(drawer).toHaveClass('drawer')
-    fireEvent.click(screen.getByRole('button', { name: '发地点甲的卡' }))
+    expect(within(drawer).getByText('地点甲 · 3 张')).toBeVisible()
+    fireEvent.click(within(drawer).getByRole('button', { name: '收起' }))
     await waitFor(() => expect(drawer).toHaveAttribute('aria-hidden', 'true'))
   })
 

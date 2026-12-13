@@ -5,9 +5,6 @@ function makeSnapshot(id, lightTheme, stage) {
   const audioAction = stage === 'motion' && id === 'p4s7'
     ? [{ command: 'session.dispatch-private-audio', label: '分发私密音频', enabled: true }]
     : []
-  const releaseAction = id === 'p4s5'
-    ? [{ command: 'session.release', label: '发地点甲的卡', enabled: true }]
-    : []
   const submissionProgress = [
     { submissionId: 'secret-choice', title: '秘密抉择', submittedCount: isMotion ? 0 : 2, requiredCount: 2, allCollected: !isMotion, revealed: !isMotion, unlockMaterialIds: ['地点甲'] },
     { submissionId: 'secret-code', title: '暗号', submittedCount: isMotion ? 0 : 6, requiredCount: 6, allCollected: !isMotion, revealed: !isMotion, unlockMaterialIds: [] },
@@ -41,7 +38,6 @@ function makeSnapshot(id, lightTheme, stage) {
       { label: '六号位', admin: false, cards: [{ label: '专属卡', granted: false }] },
     ],
     grantStatus: '',
-    floorQueue: id === 'p4s4' || id === 'p4s5' ? ['三号位', '一号位', '二号位', '四号位'] : [],
     adminCount: 1,
     qrCodeDataUrl: null,
     devices: [
@@ -75,7 +71,6 @@ function makeSnapshot(id, lightTheme, stage) {
       actions: [
         { command: 'session.advance', label: '进入公开讨论', enabled: true },
         { command: 'session.pause-resume', label: id === 'p4s3' ? '恢复本局' : '暂停', enabled: true },
-        ...releaseAction,
         ...audioAction,
       ],
       ...(id === 'p4s6' ? { submissionProgress } : {}),

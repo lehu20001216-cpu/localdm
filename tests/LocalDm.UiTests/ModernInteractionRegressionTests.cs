@@ -13,12 +13,11 @@ public sealed class ModernInteractionRegressionTests
     {
         var host=View("Host");
         foreach(var (name,command) in new[] {
-            ("DockReleaseButton","Session.ReleaseMaterialsCommand"),("DockAdvanceButton","Session.AdvanceCommand"),
+            ("DockAdvanceButton","Session.AdvanceCommand"),
             ("SendButton","SendCommand"),("StopButton","StopCommand"),("DictationButton","ToggleDictationCommand"),
             ("AskStatusButton","AskStatusCommand"),("AskRulesButton","AskRulesCommand"),("CompactButton","CompactCommand")})
             Assert.Equal("{Binding "+command+"}",Attr(Named(host,name),"Command"));
         Assert.Equal("{Binding CanSend}",Attr(Named(host,"SendButton"),"IsEnabled"));
-        Assert.Equal("{Binding Session.CanReleaseMaterials}",Attr(Named(host,"DockReleaseButton"),"IsEnabled"));
         Assert.Equal("{Binding Session.CanAdvance}",Attr(Named(host,"DockAdvanceButton"),"IsEnabled"));
         Assert.Equal("{Binding SaveCommand}",Attr(Named(View("Setup"),"SaveButton"),"Command"));
         var library=View("Library");

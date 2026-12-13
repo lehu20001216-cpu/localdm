@@ -357,7 +357,7 @@ public sealed class UiScaleVisualTests
         {
             Shell.ShowHostCommand.Execute(null);
             await Shell.Host.LoadDemoAsync();
-            await Shell.Host.Session.ExecuteAsync(GameCommandType.Start, null, null);
+            await Shell.Host.Session.ExecuteAsync(GameCommandType.Start);
             await WaitUntilAsync(() => !Shell.Host.IsBusy);
 
             Shell.Host.InputText = "大家都拿到角色本了，接下来做什么？";

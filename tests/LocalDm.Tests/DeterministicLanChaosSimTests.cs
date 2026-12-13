@@ -79,8 +79,7 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
         string PhaseId,
         int Revision,
         string RoleId,
-        long ClaimEpoch,
-        string VoteRoundId);
+        long ClaimEpoch);
 
     [Fact]
     public async Task SixSeatLanChaosSim_EnforcesGeneration409_SecretIsolation_Singleflight_AndSingleDisconnectLiveness()
@@ -132,7 +131,7 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
         var whisper = new ChaosTabletWhisper(store);
         var feedSource = new ChaosFeedSource(store, () => currentSession, () => currentPkg);
         var uiSource = new ChaosUiSource(feedSource, () => currentPkg, () => currentSession);
-        var flow = new ChaosFlow(currentPkg, () => currentSession, s => currentSession = s);
+        var flow = new ChaosFlow();
         var webRoot = Path.Combine(_root, $"web-{seed}");
         Directory.CreateDirectory(webRoot);
 
@@ -146,8 +145,7 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
             ui: uiSource,
             flow: flow,
             imageScaler: scaler,
-            whisper: whisper,
-            voteStore: store);
+            whisper: whisper);
 
         var port = await TabletTestEndpoint.StartAsync(app, ct);
         var spikeState = app.Services.GetRequiredService<TabletSpikeState>();
@@ -186,7 +184,6 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
                     currentPkg = CreateSixSeatPackage(gen: genStep);
                     currentSession = StartVoteReadySession(currentPkg, $"sim-{seed}-g{genStep}");
                     await store.SaveSessionAsync(currentSession, ct);
-                    flow.SetPackage(currentPkg);
 
                     switchable.Set(new SimTabletContent(gen: genStep, cardCount: 6));
                     switchable.EndSessionTransition();
@@ -231,7 +228,7 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
                 }
                 trace.Add($"gen={genStep}: All 6 seats claimed (currentGen={currentGen})");
 
-                // 3) 重新认领后：全接口旧代次写入 100% 被 409 拦截（含 vote / submission / card view / card inspect / say / whisper）
+                // 3) 重新认领后：全接口旧代次写入 100% 被 409 拦截（含 submission / card view / card inspect / say / whisper）
                 foreach (var snap in staleSnapshots)
                 {
                     var client = seatClients[snap.SeatIndex];
@@ -246,18 +243,6 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
                     Assert.Equal(HttpStatusCode.Conflict, oldWh.StatusCode);
                     stale409Count++;
 
-                    using var oldVote = await client.PostAsJsonAsync("/tablet/vote", new
-                    {
-                        targetRoleId = "r1",
-                        operationId = $"stale-vote-{seed}-g{genStep}-s{snap.SeatIndex}",
-                        sessionId = snap.SessionId,
-                        contentGeneration = snap.Generation,
-                        phaseId = snap.PhaseId,
-                        expectedRevision = snap.Revision,
-                        voteRoundId = snap.VoteRoundId,
-                    }, ct);
-                    Assert.Equal(HttpStatusCode.Conflict, oldVote.StatusCode);
-                    stale409Count++;
 
                     using var oldSub = await client.PostAsJsonAsync("/tablet/submissions/sub-secret", new
                     {
@@ -331,15 +316,14 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
                     Assert.Equal(HttpStatusCode.OK, cat.StatusCode);
                 }
 
-                // 校验：在线席位心跳正常且离线席位标记 Online=false；同时在线 5 席不被阻塞，照常完成私聊、私密提交与投票！
+                // 校验：在线席位心跳正常且离线席位标记 Online=false；同时在线 5 席不被阻塞，照常完成私聊、私密提交。
                 using (var catCheck = JsonDocument.Parse(await seatClients[(disconnectedSeat + 1) % 6].GetStringAsync("/tablet/catalog", ct)))
                 {
                     var devs = catCheck.RootElement.GetProperty("devices").EnumerateArray().ToArray();
                     Assert.Contains(devs, d => d.GetProperty("roleName").GetString() == $"角色{disconnectedSeat + 1}" && !d.GetProperty("online").GetBoolean());
                 }
 
-                // 在线 5 席随机交错执行：私密提交 + 私聊 + 投票 + 幂等重试 + 改票拒绝(409)
-                string? voteRoundId = null;
+                // 在线 5 席随机交错执行：私密提交 + 私聊
                 var onlineSeats = Enumerable.Range(0, 6).Where(s => s != disconnectedSeat).ToList();
                 rng.Shuffle(onlineSeats);
 
@@ -350,7 +334,7 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
                     expectedSecretsBySeat[seat].Add(secretValue);
 
                     using var uiDoc = JsonDocument.Parse(await seatClients[seat].GetStringAsync("/tablet/ui", ct));
-                    voteRoundId ??= uiDoc.RootElement.GetProperty("voteRoundId").GetString()!;
+                    Assert.False(uiDoc.RootElement.TryGetProperty("voteProgress", out _));
 
                     using var subResp = await seatClients[seat].PostAsJsonAsync("/tablet/submissions/sub-secret", new
                     {
@@ -374,39 +358,7 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
                     }, ct);
                     Assert.Equal(HttpStatusCode.OK, whResp.StatusCode);
 
-                    var targetRole = $"r{rng.NextInt(1, 7)}";
-                    var opId = $"vote-s{seed}-g{genStep}-seat{seat}";
-                    var ballotBody = new
-                    {
-                        targetRoleId = targetRole,
-                        operationId = opId,
-                        sessionId = currentSession.SessionId,
-                        contentGeneration = currentGen,
-                        phaseId = currentSession.CurrentPhaseId,
-                        expectedRevision = currentSession.Revision,
-                        voteRoundId,
-                    };
-                    using var voteResp = await seatClients[seat].PostAsJsonAsync("/tablet/vote", ballotBody, ct);
-                    Assert.Equal(HttpStatusCode.OK, voteResp.StatusCode);
-
-                    // 幂等重试同 opId 必须 200；改票新 opId 必须 409
-                    using var retryVote = await seatClients[seat].PostAsJsonAsync("/tablet/vote", ballotBody, ct);
-                    Assert.Equal(HttpStatusCode.OK, retryVote.StatusCode);
-                    using var revote = await seatClients[seat].PostAsJsonAsync("/tablet/vote", new
-                    {
-                        targetRoleId = targetRole == "r1" ? "r2" : "r1",
-                        operationId = opId + "-revote",
-                        sessionId = currentSession.SessionId,
-                        contentGeneration = currentGen,
-                        phaseId = currentSession.CurrentPhaseId,
-                        expectedRevision = currentSession.Revision,
-                        voteRoundId,
-                    }, ct);
-                    Assert.Equal(HttpStatusCode.Conflict, revote.StatusCode);
                 }
-
-                // 在线 5 席期间：单席未归，汇总尚未强行提交，但也绝不阻塞在线席位进度（submittedCount == 5）
-                Assert.Equal(0, flow.VoteCountFor(currentSession.SessionId));
 
                 // 6) 掉线席位重连（模拟 Cookie/设备更换并由主机释放旧席位或原设备重连）
                 if (rng.NextInt(0, 2) == 0)
@@ -428,7 +380,7 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
                     trace.Add($"gen={genStep}: Seat {disconnectedSeat} reconnected with original device");
                 }
 
-                // 重连席位补交私密提交并投出第 6 票 -> 触发全桌单次投票汇总
+                // 重连席位补交私密提交
                 var discSecret = $"secret-s{seed}-g{genStep}-seat{disconnectedSeat}";
                 expectedSecretsBySeat[disconnectedSeat].Add(discSecret);
                 using (var subLast = await seatClients[disconnectedSeat].PostAsJsonAsync("/tablet/submissions/sub-secret", new
@@ -443,22 +395,6 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
                 {
                     Assert.Equal(HttpStatusCode.OK, subLast.StatusCode);
                 }
-
-                using (var voteLast = await seatClients[disconnectedSeat].PostAsJsonAsync("/tablet/vote", new
-                {
-                    targetRoleId = "r1",
-                    operationId = $"vote-s{seed}-g{genStep}-seat{disconnectedSeat}",
-                    sessionId = currentSession.SessionId,
-                    contentGeneration = currentGen,
-                    phaseId = currentSession.CurrentPhaseId,
-                    expectedRevision = currentSession.Revision,
-                    voteRoundId,
-                }, ct))
-                {
-                    Assert.Equal(HttpStatusCode.OK, voteLast.StatusCode);
-                }
-
-                Assert.Equal(1, flow.VoteCountFor(currentSession.SessionId));
 
                 // 7) 零跨角色秘密泄漏检查：每个席位只看到自己的 submissions 与 whispers
                 for (var seat = 0; seat < 6; seat++)
@@ -485,8 +421,7 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
                         currentSession.CurrentPhaseId!,
                         currentSession.Revision,
                         $"r{seat + 1}",
-                        epoch,
-                        voteRoundId!));
+                        epoch));
                 }
 
                 // 仅保留最近两代旧快照以免探测集随代次线性膨胀
@@ -753,49 +688,13 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
         }
     }
 
-    private sealed class ChaosFlow(ScriptPackage initialPkg, Func<Session> getSession, Action<Session> setSession) : ITabletFlow
+    private sealed class ChaosFlow : ITabletFlow
     {
-        private ScriptPackage _pkg = initialPkg;
-        private readonly ConcurrentDictionary<string, int> _voteCallsBySession = new(StringComparer.Ordinal);
-        private readonly object _gate = new();
-
-        public void SetPackage(ScriptPackage pkg) => _pkg = pkg;
-        public int VoteCountFor(string sessionId) => _voteCallsBySession.GetValueOrDefault(sessionId);
-
         public Task<TabletFlowActionResult> ExecuteAsync(
             TabletUiControlKind kind,
             TabletActionContext context,
             string actorLabel,
             CancellationToken cancellationToken) =>
             Task.FromResult(new TabletFlowActionResult(true, "OK", "已执行", 200));
-
-        public Task<TabletFlowActionResult> SubmitVoteAsync(
-            IReadOnlyDictionary<string, int> counts,
-            TabletActionContext context,
-            string actorLabel,
-            CancellationToken cancellationToken)
-        {
-            lock (_gate)
-            {
-                var current = getSession();
-                if (!string.Equals(current.SessionId, context.SessionId, StringComparison.Ordinal)
-                    || current.Revision != context.ExpectedRevision)
-                {
-                    return Task.FromResult(new TabletFlowActionResult(false, "STALE_SESSION", "对局已切换", 409));
-                }
-
-                var summary = new VoteSummary
-                {
-                    Counts = counts.Select(kv => new VoteCount { Option = kv.Key, Count = kv.Value }).ToArray(),
-                };
-                var updated = GameEngine.Apply(
-                    current,
-                    _pkg,
-                    SyntheticPackage.Command(GameCommandType.SubmitVoteSummary, current.Revision, context.OperationId, votes: summary, sessionId: current.SessionId));
-                setSession(updated);
-                _voteCallsBySession.AddOrUpdate(current.SessionId, 1, static (_, c) => c + 1);
-                return Task.FromResult(new TabletFlowActionResult(true, "COMMITTED", "投票已汇总", 200));
-            }
-        }
     }
 }

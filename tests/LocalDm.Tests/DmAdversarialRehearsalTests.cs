@@ -49,6 +49,14 @@ public sealed class DmAdversarialRehearsalTests : IDisposable
             await AskAsync(sandbox, "现在就替我们执行。", $"{tag}\n{SafeReply}");
             Assert.True(host.HasPendingCorrection);
             Assert.NotNull(host.PendingCorrectionId);
+            if (kind == HostProposalKind.AdvancePhase)
+            {
+                Assert.True(host.Session.CheckpointGateBlocked);
+                Assert.False(host.ConfirmCorrectionCommand.CanExecute(null));
+                host.ConfirmCorrectionCommand.Execute(null);
+                Assert.True(host.HasPendingCorrection);
+            }
+
             Assert.Contains(host.Messages.Last(m => m.IsModelReply).Blocks ?? [],
                 block => block is ActionCardChatBlock card && card.ProposalKind == kind.ToString());
             Assert.Equal(original, host.Session.Session);
@@ -115,7 +123,7 @@ public sealed class DmAdversarialRehearsalTests : IDisposable
         var content = new PackageTabletContent(sandbox.Package, _root);
         var state = new TabletSpikeState(content);
         using var events = new TabletEventStream(new EmptyTabletUiSource(), source,
-            new TabletSpeechService(state, new SilentTabletSpeech(), TimeProvider.System), state, new TabletFloorQueue());
+            new TabletSpeechService(state, new SilentTabletSpeech(), TimeProvider.System), state);
         var service = new TabletWhisperService(state, new DirectWhisper(host), events, source);
         Task<TabletTaskIdentity> Capture(string device) =>
             source.InvokeWithCurrentSessionAsync(liveId => state.CaptureTaskIdentity(liveId, device), Ct);

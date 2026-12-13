@@ -317,7 +317,7 @@
         <ScrollViewer x:Name="PublicMaterialsScroll" Grid.Row="2" Style="{StaticResource ReadingSurface}"
                       Visibility="{Binding ShowMaterials, Converter={StaticResource BoolToVisibility}}">
             <StackPanel Style="{StaticResource ReadingContent}">
-                <!-- 已发放的材料编号：一张卡里一行一个 -->
+                <!-- 已公开的材料编号：一张卡里一行一个 -->
                 <Border Padding="0,4">
                     <Border.Style>
                         <Style TargetType="Border">
@@ -343,7 +343,7 @@
                                     <Path Data="M2,5 L8,2 L14,5 L8,8 Z M2,9 L8,12 L14,9 M2,12 L8,15 L14,12" Style="{StaticResource LinearIcon}" Stroke="{DynamicResource Silver}" Margin="0,0,12,0" />
                                     <TextBlock Grid.Column="1" Text="{Binding}" FontSize="{StaticResource TypeBody}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"
                                                Foreground="{DynamicResource Ink}" />
-                                    <TextBlock Grid.Column="2" Text="已发放" Style="{StaticResource ChatMeta}"
+                                    <TextBlock Grid.Column="2" Text="已公开" Style="{StaticResource ChatMeta}"
                                                VerticalAlignment="Center" />
                                 </Grid>
                             </DataTemplate>
@@ -351,7 +351,7 @@
                     </ItemsControl>
                 </Border>
 
-                <TextBlock Text="还没有公开的材料。发放后，编号会显示在这里，也会留在对话记录中。"
+                <TextBlock Text="还没有公开的材料。"
                            FontSize="{StaticResource TypeBody}" HorizontalAlignment="Center" Margin="0,40,0,0" TextWrapping="Wrap">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
@@ -569,18 +569,6 @@
                     </Grid.ColumnDefinitions>
                     <!-- 快捷意图：只在对话里用得上，待开局和忙碌时不摆 -->
                     <WrapPanel x:Name="SuggestionBar" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="DockReleaseButton" Content="{Binding Session.ReleaseLabel}"
-                                    Command="{Binding Session.ReleaseMaterialsCommand}" Style="{StaticResource QuietButton}"
-                                    FontSize="{StaticResource TypeCaption}" Padding="12,5" Margin="0,0,8,0"
-                                    IsEnabled="{Binding Session.CanReleaseMaterials}"
-                                    Visibility="{Binding Session.IsReleaseVisible, Converter={StaticResource BoolToVisibility}}"  ToolTip="{Binding Session.ReleaseLabel}">
-                                    <Button.ContentTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"
-                                                       FontSize="{StaticResource TypeCaption}" />
-                                        </DataTemplate>
-                                    </Button.ContentTemplate>
-                                </Button>
                             <Button x:Name="DockAdvanceButton" Content="{Binding Session.AdvanceLabel}"
                                     Command="{Binding Session.AdvanceCommand}" Style="{StaticResource QuietButton}"
                                     FontSize="{StaticResource TypeCaption}" Padding="12,5" Margin="0,0,8,0"

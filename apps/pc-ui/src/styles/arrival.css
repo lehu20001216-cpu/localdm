@@ -112,7 +112,7 @@
 }
 .arrival-guest[data-state=lit] img { filter:none; opacity:1; }
 .arrival-name {
-  font-size:clamp(18px,2.1cqw,30px);
+  font-size:clamp(var(--fs-18),2.1cqw,var(--fs-30));
   padding-inline:6px;
   overflow-wrap:anywhere;
   color:var(--ink2);
@@ -128,7 +128,7 @@
 }
 .arrival-count {
   padding-top:clamp(6px,3vh,36px);
-  font-size:clamp(24px,3cqw,40px);
+  font-size:clamp(var(--fs-24),3cqw,var(--fs-40));
   color:var(--ink);
   letter-spacing:.18em;
 }
@@ -136,11 +136,11 @@
 .fy-pair-av img { width:100%;height:100%;border-radius:50%;object-fit:cover; }
 @media (prefers-reduced-motion:no-preference) {
   .arrival[data-still=false] .arrival-guest[data-state=charging] .arrival-rim::after {
-    animation:arrival-fill 910ms linear both;
+    animation:arrival-fill var(--dur-900) var(--ease-linear) both;
   }
   .arrival[data-still=false].gleam .arrival-track,
   .arrival[data-still=false].gleam .arrival-rim {
-    animation:arrival-beam var(--dur-900) ease-out;
+    animation:arrival-beam var(--dur-900) var(--ease-ease-out);
   }
 }
 @keyframes arrival-fill { from { transform:translateY(100%); } to { transform:translateY(0); } }
@@ -150,7 +150,7 @@
   display:-webkit-box;
   max-width:85%;
   max-height:72%;
-  font-size:clamp(12px,2.1cqw,26px);
+  font-size:clamp(var(--fs-12),2.1cqw,var(--fs-26));
   line-height:1.15;
   overflow-wrap:anywhere;
   -webkit-line-clamp:3;
@@ -159,3 +159,30 @@
 }
 .arrival-guest:not([data-state=lit]) .arrival-rim > span { opacity:.64; }
 .arrival-guest[data-state=lit] .arrival-rim > span { color:var(--brass); }
+
+.arrival-guest { position:relative; }
+.arrival-guest .arrival-admin {
+  position:absolute;
+  bottom:calc(1.3em + 10px);
+  left:50%;
+  transform:translateX(-50%);
+  min-height:32px;
+  min-width:68px;
+  padding:4px 7px;
+  border:1px solid var(--brass);
+  border-radius:12px;
+  font:500 var(--fs-12)/1.2 sans-serif;
+  color:var(--brass);
+  background:var(--deep);
+  white-space:nowrap;
+}
+.arrival-guest button.arrival-admin:not(:disabled) { cursor:pointer; }
+.arrival-guest button.arrival-admin:not(.is-admin)::before {
+  content:"";
+  position:absolute;
+  bottom:0;
+  left:50%;
+  width:var(--disk);
+  height:var(--disk);
+  transform:translateX(-50%);
+}

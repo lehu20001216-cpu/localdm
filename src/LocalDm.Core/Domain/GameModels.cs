@@ -9,6 +9,10 @@ namespace LocalDm.Core.Domain;
 /// </summary>
 public sealed record Session
 {
+    // Current device assignments are runtime prompt context, never part of a save or a package.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> AdminRoleNames { get; init; } = [];
+
     public required string SessionId { get; init; }
 
     public required string PackageId { get; init; }
@@ -34,9 +38,6 @@ public sealed record Session
 
     /// <summary>采用 CarryToBackfill 策略离开阶段后进入的可补发残余材料编号池。</summary>
     public IReadOnlyList<string> BackfillableMaterialIds { get; init; } = [];
-
-    /// <summary>已触发过的一次性 Storylet ID 集合，用于幂等防重。</summary>
-    public IReadOnlyList<string> FiredStoryletIds { get; init; } = [];
 
     /// <summary>
     /// 当前生效的票数汇总。它是<b>某个投票环节</b>的汇总，不是整局共用的一个数 ——

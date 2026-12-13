@@ -41,7 +41,7 @@ export function SecretSealedStrip({
       <View style={styles.textBox}>
         <Text style={[styles.title, { color: palette.ink }]}>已提交</Text>
         <Text style={[styles.sub, { color: palette.ink3 }]}>
-          {allCollected ? '全员已提交，等主持人揭晓' : '已私密提交，等待其他玩家'}
+          {allCollected ? '已私密提交' : '已私密提交，只有主持人可见'}
         </Text>
       </View>
       <View style={styles.ring}>

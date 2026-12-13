@@ -8,9 +8,9 @@ namespace LocalDm.Tests;
 /// </summary>
 public sealed partial class RepoGovernanceContractTests
 {
-    private static string FindRepoRoot()
+    private static string FindRepoRoot([System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "")
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        var dir = new FileInfo(sourceFile).Directory;
         while (dir is not null)
         {
             if (File.Exists(Path.Combine(dir.FullName, "LocalDm.slnx")))
@@ -121,13 +121,13 @@ public sealed partial class RepoGovernanceContractTests
     public void Server_recording_lease_exceeds_client_whisper_timeout()
     {
         var root = FindRepoRoot();
-        var serverSource = File.ReadAllText(Path.Combine(root, "src", "LocalDm.Tablet", "TabletFloorQueue.cs"));
+        var serverSource = File.ReadAllText(Path.Combine(root, "src", "LocalDm.Tablet", "TabletRecordingGate.cs"));
         var clientSource = File.ReadAllText(Path.Combine(root, "apps", "tablet-rn", "src", "data", "api.ts"));
 
         var serverMatch = ServerLeaseSecondsRegex().Match(serverSource);
         var clientMatch = ClientWhisperTimeoutMsRegex().Match(clientSource);
 
-        Assert.True(serverMatch.Success, "未找到 TabletFloorQueue.RecordingLease");
+        Assert.True(serverMatch.Success, "未找到 TabletRecordingGate.RecordingLease");
         Assert.True(clientMatch.Success, "未找到 api.ts /tablet/whisper timeoutMs");
 
         var serverMs = int.Parse(serverMatch.Groups[1].Value) * 1000;

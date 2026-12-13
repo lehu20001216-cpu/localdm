@@ -3,7 +3,7 @@ using LocalDm.Core.Domain;
 namespace LocalDm.Core.Game;
 
 /// <summary>
-/// 规则核心：阶段迁移、材料释放、票数汇总与揭秘。
+/// 规则核心：阶段迁移、材料释放与揭秘。
 /// 模型没有状态写权限；所有外部输入先验证再交这里。
 /// </summary>
 public static class GameEngine
@@ -43,9 +43,6 @@ public static class GameEngine
         {
             GameCommandType.Start => Start(current, package, now),
             GameCommandType.Advance => Advance(current, package, command, checkpointProgress),
-            GameCommandType.ReleaseMaterials => ReleaseMaterials(current, package, command),
-            GameCommandType.BackfillMaterials => BackfillMaterials(current, command),
-            GameCommandType.SubmitVoteSummary => SubmitVoteSummary(current, package, command),
             GameCommandType.Reveal => Reveal(current, package, now),
             GameCommandType.Pause => Pause(current, now),
             GameCommandType.Resume => Resume(current, package, now),
@@ -72,18 +69,23 @@ public static class GameEngine
 
         var first = package.Phases.FirstOrDefault()
                     ?? throw new DomainRuleException(DomainErrorCode.NOT_READY, "剧本包没有阶段。");
-        var released = ReleasePassiveMaterialsForEntry(first, current.ReleasedMaterialIds);
+        var released = PublicMaterialsOnEntry(first, current);
         return SessionClock.Start(current, now) with
         {
             State = SessionState.Playing,
             CurrentPhaseId = first.PhaseId,
             ReleasedMaterialIds = released,
-            BackfillableMaterialIds = current.BackfillableMaterialIds
-                .Where(id => !released.Contains(id, StringComparer.Ordinal))
-                .ToArray(),
+            BackfillableMaterialIds = [],
             ResumeState = null,
-            VoteRoundSequence = first.IsVotePhase ? current.VoteRoundSequence + 1 : current.VoteRoundSequence,
         };
+    }
+
+    public static int RemainingRequired(ScriptPhase phase, IEnumerable<CheckpointProgress>? progress)
+    {
+        if (phase.Checkpoints is not { Count: > 0 } checkpoints) return 0;
+        var solved = (progress ?? []).Where(p => p.PhaseId == phase.PhaseId && p.Status == CheckpointStatus.Solved)
+            .Select(p => p.CheckpointId).ToHashSet(StringComparer.Ordinal);
+        return checkpoints.Count(cp => cp.RequiredToAdvance && !solved.Contains(cp.CheckpointId));
     }
 
     private static Session Advance(
@@ -103,26 +105,12 @@ public static class GameEngine
             throw new DomainRuleException(DomainErrorCode.PHASE_CONDITION_UNMET, "原本条件不允许在此阶段推进。");
         }
 
-        // 投票环节必须提交「属于这一轮」的汇总：上一轮的汇总不能带过来。
-        if (phase.IsVotePhase && !HasSummaryFor(current, package, phase))
+        var unmetCount = RemainingRequired(phase, checkpointProgress);
+        if (unmetCount > 0 && !command.OverrideCheckpointGate)
         {
-            throw new DomainRuleException(DomainErrorCode.PHASE_CONDITION_UNMET, "这一轮投票还没有提交汇总。");
-        }
-
-        if (phase.Checkpoints is { Count: > 0 } checkpoints)
-        {
-            var progressById = (checkpointProgress ?? [])
-                .Where(p => string.Equals(p.PhaseId, phase.PhaseId, StringComparison.Ordinal))
-                .ToDictionary(p => p.CheckpointId, p => p.Status, StringComparer.Ordinal);
-            var unmetCount = checkpoints.Count(cp =>
-                cp.RequiredToAdvance
-                && (!progressById.TryGetValue(cp.CheckpointId, out var status) || status != CheckpointStatus.Solved));
-            if (unmetCount > 0 && !command.OverrideCheckpointGate)
-            {
-                throw new DomainRuleException(
-                    DomainErrorCode.CHECKPOINT_GATE_UNMET,
-                    $"本环节还有 {unmetCount} 个必过暗表卡点未解决。");
-            }
+            throw new DomainRuleException(
+                DomainErrorCode.CHECKPOINT_GATE_UNMET,
+                $"本环节还有 {unmetCount} 个必过暗表卡点未解决。");
         }
 
         var index = IndexOfPhase(package, phase.PhaseId);
@@ -132,73 +120,38 @@ public static class GameEngine
         }
 
         var next = package.Phases[index + 1];
-        var released = current.ReleasedMaterialIds;
-        var backfillable = current.BackfillableMaterialIds;
-
-        // 允许手动发放的阶段（真实剧本的搜证阶段）：材料不在「进入阶段时」整批并入，
-        // 否则主持人一进搜证就看到全部牌堆已发放，逐个发牌的按钮全程灰显。
-        // 改为由主持人在本阶段内按需发放。
-        if (phase.AllowedActions.Contains(PublicAction.ReleaseMaterials))
-        {
-            var pending = phase.MaterialIds
-                .Where(id => !released.Contains(id, StringComparer.Ordinal))
-                .ToArray();
-
-            // 剧本声明「本轮材料必须发完才能继续」时，这是机器条件：
-            // 少发一份就拒绝推进，而不是替主持人补发。
-            if (phase.RequiresAllMaterials && pending.Length > 0)
-            {
-                throw new DomainRuleException(
-                    DomainErrorCode.PHASE_CONDITION_UNMET,
-                    $"本环节还有 {pending.Length} 份材料没有发放。");
-            }
-
-            if (pending.Length > 0)
-            {
-                var policy = phase.ResidualPolicy ?? MaterialResidualPolicy.AutoDumpOnExit;
-                switch (policy)
-                {
-                    case MaterialResidualPolicy.AutoDumpOnExit:
-                        released = [.. released.Union(pending, StringComparer.Ordinal)];
-                        break;
-                    case MaterialResidualPolicy.CarryToBackfill:
-                        backfillable = [.. backfillable.Union(pending, StringComparer.Ordinal)];
-                        break;
-                    case MaterialResidualPolicy.DiscardUnused:
-                        break;
-                    default:
-                        throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "未知发牌残余策略。");
-                }
-            }
-        }
-
-        released = ReleasePassiveMaterialsForEntry(next, released);
-        backfillable = backfillable
-            .Where(id => !released.Contains(id, StringComparer.Ordinal))
-            .ToArray();
 
         return current with
         {
             CurrentPhaseId = next.PhaseId,
-            ReleasedMaterialIds = released,
-            BackfillableMaterialIds = backfillable,
-            VoteRoundSequence = next.IsVotePhase ? current.VoteRoundSequence + 1 : current.VoteRoundSequence,
+            ReleasedMaterialIds = PublicMaterialsOnEntry(next, current),
+            BackfillableMaterialIds = [],
         };
     }
 
-    private static IReadOnlyList<string> ReleasePassiveMaterialsForEntry(
-        ScriptPhase phase,
-        IReadOnlyList<string> released)
+    private static IReadOnlyList<string> PublicMaterialsOnEntry(ScriptPhase phase, Session current) =>
+        [.. current.ReleasedMaterialIds.Union(current.BackfillableMaterialIds, StringComparer.Ordinal)
+            .Union(phase.MaterialIds, StringComparer.Ordinal)];
+
+    // Apply legacy pending ids only where an old save is bound to its validated package.
+    // These ids are not card grants, audio cues, or evidence that a player opened anything.
+    public static Session RestoreMaterials(Session session, ScriptPackage package)
     {
-        // 无手动发放动作的阶段，其材料随进入阶段公开；手动发放阶段保留逐条发放。
-        return phase.MaterialIds.Count > 0 && !phase.AllowedActions.Contains(PublicAction.ReleaseMaterials)
-            ? [.. released.Union(phase.MaterialIds, StringComparer.Ordinal)]
-            : released;
+        if (session.State is SessionState.Prepared || session.CurrentPhaseId is null) return session;
+        var phase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId);
+        if (phase is null || (session.BackfillableMaterialIds.Count == 0
+            && phase.MaterialIds.All(id => session.ReleasedMaterialIds.Contains(id, StringComparer.Ordinal))))
+            return session;
+        return session with
+        {
+            ReleasedMaterialIds = PublicMaterialsOnEntry(phase, session),
+            BackfillableMaterialIds = [],
+        };
     }
 
     /// <summary>
     /// 退回上一环节（ADR 0010）：只在游戏中；已揭秘（Revealed/Completed）与暂停都不行。
-    /// 已发放的材料和票数记录不动：实体卡已经发到桌上了，票数改正另走重新提交。
+    /// 已公开的材料记录不动。
     /// </summary>
     private static Session RevertPhase(Session current, ScriptPackage package)
     {
@@ -217,145 +170,9 @@ public static class GameEngine
         return current with
         {
             CurrentPhaseId = prev.PhaseId,
-            VoteRoundSequence = prev.IsVotePhase ? current.VoteRoundSequence + 1 : current.VoteRoundSequence,
+            ReleasedMaterialIds = PublicMaterialsOnEntry(prev, current),
+            BackfillableMaterialIds = [],
         };
-    }
-
-    private static Session ReleaseMaterials(Session current, ScriptPackage package, GameCommand command)
-    {
-        if (current.State != SessionState.Playing)
-        {
-            throw new DomainRuleException(DomainErrorCode.PHASE_CONDITION_UNMET, "当前不在游戏中。");
-        }
-
-        var phase = CurrentPhase(current, package);
-        if (!phase.AllowedActions.Contains(PublicAction.ReleaseMaterials))
-        {
-            throw new DomainRuleException(DomainErrorCode.PHASE_CONDITION_UNMET, "本阶段原本不允许发放材料。");
-        }
-
-        if (command.MaterialIds.Count == 0)
-        {
-            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "未指定材料编号。");
-        }
-
-        foreach (var id in command.MaterialIds)
-        {
-            if (!phase.MaterialIds.Contains(id, StringComparer.Ordinal))
-            {
-                throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "材料编号不属于当前阶段。");
-            }
-        }
-
-        return current with
-        {
-            ReleasedMaterialIds = [.. current.ReleasedMaterialIds.Union(command.MaterialIds, StringComparer.Ordinal)],
-            BackfillableMaterialIds = current.BackfillableMaterialIds
-                .Where(id => !command.MaterialIds.Contains(id, StringComparer.Ordinal))
-                .ToArray(),
-        };
-    }
-
-    private static Session BackfillMaterials(Session current, GameCommand command)
-    {
-        if (current.State != SessionState.Playing)
-        {
-            throw new DomainRuleException(DomainErrorCode.PHASE_CONDITION_UNMET, "当前不在游戏中。");
-        }
-
-        if (command.MaterialIds.Count == 0)
-        {
-            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "未指定要补发的材料编号。");
-        }
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var id in command.MaterialIds)
-        {
-            if (string.IsNullOrWhiteSpace(id))
-            {
-                throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "补发材料编号不能为空。");
-            }
-
-            if (!seen.Add(id))
-            {
-                throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, $"不能重复指定补发材料「{id}」。");
-            }
-
-            if (current.ReleasedMaterialIds.Contains(id, StringComparer.Ordinal))
-            {
-                throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, $"材料「{id}」已发放，不能重复补发。");
-            }
-
-            if (!current.BackfillableMaterialIds.Contains(id, StringComparer.Ordinal))
-            {
-                throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, $"材料「{id}」不在可补发残余池中。");
-            }
-        }
-
-        return current with
-        {
-            ReleasedMaterialIds = [.. current.ReleasedMaterialIds.Union(command.MaterialIds, StringComparer.Ordinal)],
-            BackfillableMaterialIds = current.BackfillableMaterialIds
-                .Where(id => !seen.Contains(id))
-                .ToArray(),
-        };
-    }
-
-    private static Session SubmitVoteSummary(Session current, ScriptPackage package, GameCommand command)
-    {
-        if (current.State != SessionState.Playing)
-        {
-            throw new DomainRuleException(DomainErrorCode.PHASE_CONDITION_UNMET, "当前不在游戏中。");
-        }
-
-        var phase = CurrentPhase(current, package);
-        if (!phase.IsVotePhase)
-        {
-            throw new DomainRuleException(DomainErrorCode.PHASE_CONDITION_UNMET, "本阶段原本不包含投票。");
-        }
-
-        var votes = (command.Votes ?? throw new DomainRuleException(DomainErrorCode.VOTE_INVALID, "缺少票数。"))
-            .Validate(package.PlayerCount);
-
-        // 汇总绑定到这一轮：下一轮投票必须重新提交，历史按顺序留着。
-        var record = new PhaseVoteRecord { PhaseId = phase.PhaseId, Summary = votes };
-        var replaced = current.VoteHistory.Any(r => r.PhaseId == phase.PhaseId);
-        // 同一轮重新提交是改正：原位替换，历史里每一轮只留一条。
-        return current with
-        {
-            VoteSummary = votes,
-            VoteSummaryPhaseId = phase.PhaseId,
-            VoteHistory = replaced
-                ? [.. current.VoteHistory.Select(r => r.PhaseId == phase.PhaseId ? record : r)]
-                : [.. current.VoteHistory, record],
-        };
-    }
-
-    /// <summary>
-    /// 这个投票环节是否已经有属于它自己的合法汇总。
-    ///
-    /// 判据是历史里有没有这一轮的记录 —— 只看「最新汇总」会把第二轮顶掉第一轮，
-    /// 于是揭秘时第一轮看起来又没投过。
-    /// 旧存档没有历史（当时只支持单个投票环节）：那种剧本按「属于本轮」处理，不会卡死。
-    /// </summary>
-    internal static bool HasSummaryFor(Session session, ScriptPackage package, ScriptPhase phase)
-    {
-        if (session.VoteHistory.Any(r => string.Equals(r.PhaseId, phase.PhaseId, StringComparison.Ordinal)))
-        {
-            return true;
-        }
-
-        if (session.VoteSummary is null)
-        {
-            return false;
-        }
-
-        if (session.VoteSummaryPhaseId is not null)
-        {
-            return string.Equals(session.VoteSummaryPhaseId, phase.PhaseId, StringComparison.Ordinal);
-        }
-
-        return package.Phases.Count(p => p.IsVotePhase) == 1;
     }
 
     private static Session Reveal(Session current, ScriptPackage package, DateTimeOffset now)
@@ -369,17 +186,6 @@ public static class GameEngine
         if (!phase.IsRevealPhase)
         {
             throw new DomainRuleException(DomainErrorCode.PHASE_CONDITION_UNMET, "本阶段原本不允许揭秘。");
-        }
-
-        // 已经过去的每一轮投票都必须有自己的合法汇总，不能拿第一轮的票数顶第二轮。
-        var revealIndex = IndexOfPhase(package, phase.PhaseId);
-        for (var i = 0; i < revealIndex; i++)
-        {
-            var earlier = package.Phases[i];
-            if (earlier.IsVotePhase && !HasSummaryFor(current, package, earlier))
-            {
-                throw new DomainRuleException(DomainErrorCode.VOTE_INVALID, "还有一轮投票没有合法汇总，不能揭秘。");
-            }
         }
 
         return SessionClock.Stop(current, now) with { State = SessionState.Revealed, ResumeState = null };

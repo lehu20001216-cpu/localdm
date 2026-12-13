@@ -146,7 +146,7 @@ public sealed class IdempotencyTests : IDisposable
         var session = SyntheticPackage.NewSession();
         session = await CommitAsync(dispatcher, GameCommandType.Start, session.Revision, "op-1");
         session = await CommitAsync(dispatcher, GameCommandType.Advance, session.Revision, "op-2");
-        session = await CommitAsync(dispatcher, GameCommandType.ReleaseMaterials, session.Revision, "op-3", materials: ["M1"]);
+        session = await CommitAsync(dispatcher, GameCommandType.Advance, session.Revision, "op-3");
 
         var events = await store.ReadEventsAsync("session-1", TestContext.Current.CancellationToken);
         Assert.Equal([1, 2, 3], events.Select(e => e.Revision));

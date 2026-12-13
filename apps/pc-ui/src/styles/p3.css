@@ -429,30 +429,11 @@
   background: transparent;
   color: var(--ink2);
 }
-.fy-drawer .ui-button.button-primary:not(.fy-vote-submit-row > button) {
+.fy-drawer .ui-button.button-primary {
   width: 100%;
   margin-top: 12px;
   height: 38px;
   font-size: var(--fs-13);
-}
-.fy-vote-submit-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-}
-.fy-vote-submit-row > input {
-  flex: 1 1 auto;
-  width: auto;
-  min-width: 0;
-}
-.fy-drawer .fy-vote-submit-row > .ui-button.button-primary,
-.fy-vote-submit-row > button {
-  flex: none;
-  width: auto;
-  margin-top: 0;
-  height: 36px;
-  white-space: nowrap;
 }
 .fy-drawer .fy-fold {
   margin-top: 10px;
@@ -811,7 +792,7 @@
 .dg-host.fy-host.is-reveal .fy-stage-wrap {
   padding-bottom: 110px;
 }
-.dg-host.fy-host.has-drawer:not(.is-narrow-drawer):not(.is-voting):not(.is-prepared) .fy-stage-wrap {
+.dg-host.fy-host.has-drawer:not(.is-narrow-drawer):not(.is-prepared) .fy-stage-wrap {
   padding-right: var(--fy-drawer-clearance, calc(var(--fy-drawer-right, 20px) + var(--fy-drawer-width, clamp(276px, 22vw, 316px)) + var(--fy-drawer-gap, 16px)));
 }
 .dg-host.fy-host.has-log:not(.is-prepared) .fy-stage-wrap {

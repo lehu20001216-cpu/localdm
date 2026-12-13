@@ -12,7 +12,7 @@ namespace LocalDm.Infrastructure.Storage;
 /// 事务失败时三者均不改变。单进程串行处理写操作（同一 SemaphoreSlim）。
 /// </summary>
 public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMessageHistory, IPrivateMessageStore,
-    IPrivateAssetDispatchStore, ISecretSubmissionStore, ITabletVoteStore, IDisposable
+    IPrivateAssetDispatchStore, ISecretSubmissionStore, IDisposable
 {
     private readonly string _databasePath;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -106,148 +106,6 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         await wal.ExecuteNonQueryAsync(cancellationToken);
 
         _initialized = true;
-    }
-
-    public async Task<IReadOnlyList<TabletVoteBallot>> ReadTabletVoteBallotsAsync(
-        string sessionId,
-        string voteRoundId,
-        CancellationToken cancellationToken)
-    {
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
-        return await ReadTabletVoteBallotsAsync(connection, transaction: null, sessionId, voteRoundId, cancellationToken);
-    }
-
-    public async Task<TabletVoteBallotWriteResult> RecordTabletVoteBallotAsync(
-        TabletVoteBallot ballot,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(ballot);
-        if (string.IsNullOrWhiteSpace(ballot.SessionId)
-            || string.IsNullOrWhiteSpace(ballot.VoteRoundId)
-            || string.IsNullOrWhiteSpace(ballot.PhaseId)
-            || string.IsNullOrWhiteSpace(ballot.VoterRoleId)
-            || string.IsNullOrWhiteSpace(ballot.TargetRoleId)
-            || string.IsNullOrWhiteSpace(ballot.OperationId))
-        {
-            throw new ArgumentException("逐票记录缺少本局、轮次、角色或操作编号。", nameof(ballot));
-        }
-
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
-        try
-        {
-            await using var connection = await OpenAsync(cancellationToken);
-            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-            var status = await FindTabletVoteBallotStatusAsync(connection, transaction, ballot, cancellationToken);
-            if (status is null)
-            {
-                await using var insert = connection.CreateCommand();
-                insert.Transaction = transaction;
-                insert.CommandText =
-                    "INSERT INTO tablet_vote_ballots " +
-                    "(session_id, vote_round_id, phase_id, voter_role_id, target_role_id, operation_id, recorded_at) " +
-                    "VALUES ($session, $round, $phase, $voter, $target, $operation, $at)";
-                AddTabletVoteBallotParameters(insert, ballot);
-                insert.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-                await insert.ExecuteNonQueryAsync(cancellationToken);
-                status = TabletVoteBallotWriteStatus.Accepted;
-            }
-            else if (status == TabletVoteBallotWriteStatus.OperationConflict)
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                return new TabletVoteBallotWriteResult(status.Value, []);
-            }
-
-            var ballots = await ReadTabletVoteBallotsAsync(
-                connection, transaction, ballot.SessionId, ballot.VoteRoundId, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            return new TabletVoteBallotWriteResult(status.Value, ballots);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
-
-    private static async Task<TabletVoteBallotWriteStatus?> FindTabletVoteBallotStatusAsync(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        TabletVoteBallot ballot,
-        CancellationToken cancellationToken)
-    {
-        await using (var byOperation = connection.CreateCommand())
-        {
-            byOperation.Transaction = transaction;
-            byOperation.CommandText =
-                "SELECT phase_id, voter_role_id, target_role_id FROM tablet_vote_ballots " +
-                "WHERE session_id = $session AND vote_round_id = $round AND operation_id = $operation";
-            byOperation.Parameters.AddWithValue("$session", ballot.SessionId);
-            byOperation.Parameters.AddWithValue("$round", ballot.VoteRoundId);
-            byOperation.Parameters.AddWithValue("$operation", ballot.OperationId);
-            await using var reader = await byOperation.ExecuteReaderAsync(cancellationToken);
-            if (await reader.ReadAsync(cancellationToken))
-            {
-                var samePayload = string.Equals(reader.GetString(0), ballot.PhaseId, StringComparison.Ordinal)
-                    && string.Equals(reader.GetString(1), ballot.VoterRoleId, StringComparison.Ordinal)
-                    && string.Equals(reader.GetString(2), ballot.TargetRoleId, StringComparison.Ordinal);
-                return samePayload
-                    ? TabletVoteBallotWriteStatus.Duplicate
-                    : TabletVoteBallotWriteStatus.OperationConflict;
-            }
-        }
-
-        await using var byVoter = connection.CreateCommand();
-        byVoter.Transaction = transaction;
-        byVoter.CommandText =
-            "SELECT 1 FROM tablet_vote_ballots " +
-            "WHERE session_id = $session AND vote_round_id = $round AND voter_role_id = $voter";
-        byVoter.Parameters.AddWithValue("$session", ballot.SessionId);
-        byVoter.Parameters.AddWithValue("$round", ballot.VoteRoundId);
-        byVoter.Parameters.AddWithValue("$voter", ballot.VoterRoleId);
-        return await byVoter.ExecuteScalarAsync(cancellationToken) is null
-            ? null
-            : TabletVoteBallotWriteStatus.AlreadyVoted;
-    }
-
-    private static void AddTabletVoteBallotParameters(SqliteCommand command, TabletVoteBallot ballot)
-    {
-        command.Parameters.AddWithValue("$session", ballot.SessionId);
-        command.Parameters.AddWithValue("$round", ballot.VoteRoundId);
-        command.Parameters.AddWithValue("$phase", ballot.PhaseId);
-        command.Parameters.AddWithValue("$voter", ballot.VoterRoleId);
-        command.Parameters.AddWithValue("$target", ballot.TargetRoleId);
-        command.Parameters.AddWithValue("$operation", ballot.OperationId);
-    }
-
-    private static async Task<IReadOnlyList<TabletVoteBallot>> ReadTabletVoteBallotsAsync(
-        SqliteConnection connection,
-        SqliteTransaction? transaction,
-        string sessionId,
-        string voteRoundId,
-        CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText =
-            "SELECT phase_id, voter_role_id, target_role_id, operation_id FROM tablet_vote_ballots " +
-            "WHERE session_id = $session AND vote_round_id = $round ORDER BY voter_role_id";
-        command.Parameters.AddWithValue("$session", sessionId);
-        command.Parameters.AddWithValue("$round", voteRoundId);
-        var ballots = new List<TabletVoteBallot>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            ballots.Add(new TabletVoteBallot(
-                sessionId,
-                voteRoundId,
-                reader.GetString(0),
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.GetString(3)));
-        }
-
-        return ballots;
     }
 
     public async Task<Session?> LoadSessionAsync(string sessionId, CancellationToken cancellationToken)
@@ -465,7 +323,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         }
     }
 
-    /// <summary>只更新账本表；平板状态写入不覆盖同一会话的阶段与投票事务。</summary>
+    /// <summary>只更新账本表；平板状态写入不覆盖同一会话的阶段事务。</summary>
     public async Task<bool> UpdateEpistemicLedgerAsync(
         string sessionId,
         EpistemicLedger ledger,
@@ -1818,18 +1676,16 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         command.CommandText =
             "INSERT INTO sessions " +
             "(session_id, package_id, package_version, manifest_hash, state, current_phase_id, revision, " +
-            " released_materials, backfillable_materials, fired_storylets, vote_summary, resume_state, vote_round_sequence, " +
+            " released_materials, backfillable_materials, resume_state, " +
             " elapsed_active_seconds, active_since_utc, updated_at) " +
-            "VALUES ($id, $p, $v, $h, $st, $ph, $r, $rm, $bm, $fs, $vs, $rs, $vrs, $eas, $asu, $at) " +
+            "VALUES ($id, $p, $v, $h, $st, $ph, $r, $rm, $bm, $rs, $eas, $asu, $at) " +
             "ON CONFLICT (session_id) DO UPDATE SET " +
             " package_id = excluded.package_id, package_version = excluded.package_version, " +
             " manifest_hash = excluded.manifest_hash, state = excluded.state, " +
             " current_phase_id = excluded.current_phase_id, revision = excluded.revision, " +
             " released_materials = excluded.released_materials, " +
             " backfillable_materials = excluded.backfillable_materials, " +
-            " fired_storylets = excluded.fired_storylets, " +
-            " vote_summary = excluded.vote_summary, " +
-            " resume_state = excluded.resume_state, vote_round_sequence = excluded.vote_round_sequence, " +
+            " resume_state = excluded.resume_state, " +
             " elapsed_active_seconds = excluded.elapsed_active_seconds, active_since_utc = excluded.active_since_utc, " +
             " updated_at = excluded.updated_at";
         command.Parameters.AddWithValue("$id", session.SessionId);
@@ -1841,12 +1697,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         command.Parameters.AddWithValue("$r", session.Revision);
         command.Parameters.AddWithValue("$rm", JsonSerializer.Serialize(session.ReleasedMaterialIds));
         command.Parameters.AddWithValue("$bm", JsonSerializer.Serialize(session.BackfillableMaterialIds));
-        command.Parameters.AddWithValue("$fs", JsonSerializer.Serialize(session.FiredStoryletIds));
-        command.Parameters.AddWithValue("$vs", SerializeVotes(session));
         command.Parameters.AddWithValue(
             "$rs",
             session.ResumeState is null ? DBNull.Value : (int)session.ResumeState.Value);
-        command.Parameters.AddWithValue("$vrs", session.VoteRoundSequence);
         command.Parameters.AddWithValue("$eas", session.ElapsedActiveSeconds);
         command.Parameters.AddWithValue(
             "$asu",
@@ -1866,7 +1719,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
 
     private const string SelectSessionSql =
         "SELECT session_id, package_id, package_version, manifest_hash, state, current_phase_id, revision, " +
-        "released_materials, vote_summary, resume_state, vote_round_sequence, backfillable_materials, fired_storylets, " +
+        "released_materials, vote_summary, resume_state, vote_round_sequence, backfillable_materials, " +
         "elapsed_active_seconds, active_since_utc FROM sessions";
 
     private static bool IsMissingBlocksColumn(SqliteException ex) =>
@@ -1912,35 +1765,6 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             alter.CommandText = alterSql;
             await alter.ExecuteNonQueryAsync(cancellationToken);
         }
-    }
-
-    /// <summary>
-    /// 投票汇总落盘。
-    ///
-    /// 多轮投票时每一轮都要留档，所以新格式是「按环节的记录列表」：
-    /// <c>{"records":[{"phaseId":"…","counts":[{"Option":"A","Count":3}]}]}</c>。
-    /// 旧存档是裸数组（单个汇总、没有环节归属），原样写回旧格式，
-    /// 免得读到旧格式再保存时把它变成另一个形状、丢掉归属不明的历史。
-    /// </summary>
-    private static object SerializeVotes(Session session)
-    {
-        if (session.VoteSummary is null)
-        {
-            return DBNull.Value;
-        }
-
-        if (session.VoteHistory.Count == 0)
-        {
-            return JsonSerializer.Serialize(
-                session.VoteSummary.Counts.Select(c => new VoteCountDto(c.Option, c.Count)));
-        }
-
-        var records = session.VoteHistory
-            .Select(r => new PhaseVoteDto(
-                r.PhaseId,
-                r.Summary.Counts.Select(c => new VoteCountDto(c.Option, c.Count)).ToArray()))
-            .ToArray();
-        return JsonSerializer.Serialize(new VotePayloadDto(records));
     }
 
     private static Session ReadSession(SqliteDataReader reader)
@@ -1990,15 +1814,12 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         var backfillable = reader.FieldCount > 11 && !reader.IsDBNull(11)
             ? JsonSerializer.Deserialize<string[]>(reader.GetString(11)) ?? []
             : [];
-        var firedStorylets = reader.FieldCount > 12 && !reader.IsDBNull(12)
-            ? JsonSerializer.Deserialize<string[]>(reader.GetString(12)) ?? []
-            : [];
-        var elapsedActiveSeconds = reader.FieldCount > 13 && !reader.IsDBNull(13)
-            ? Math.Max(0, reader.GetInt64(13))
+        var elapsedActiveSeconds = reader.FieldCount > 12 && !reader.IsDBNull(12)
+            ? Math.Max(0, reader.GetInt64(12))
             : 0L;
-        DateTimeOffset? activeSinceUtc = reader.FieldCount > 14 && !reader.IsDBNull(14)
+        DateTimeOffset? activeSinceUtc = reader.FieldCount > 13 && !reader.IsDBNull(13)
             && DateTimeOffset.TryParse(
-                reader.GetString(14),
+                reader.GetString(13),
                 System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.RoundtripKind,
                 out var parsedActiveSince)
@@ -2018,7 +1839,6 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             ActiveSinceUtc = activeSinceUtc,
             ReleasedMaterialIds = released,
             BackfillableMaterialIds = backfillable,
-            FiredStoryletIds = firedStorylets,
             VoteSummary = votes,
             VoteSummaryPhaseId = votePhaseId,
             VoteHistory = history,

@@ -40,7 +40,6 @@ public sealed class ModernActionHierarchyTests
                 Assert.Equal(surface == "materials" ? 0 : 1, Count(host.ShowMaterialsCommand));
                 Assert.Equal(host.HasPublicHandbook && surface != "handbook" ? 1 : 0, Count(host.ShowPublicHandbookCommand));
                 Assert.Equal(surface == "chat" ? 0 : 1, Count(host.ShowConversationCommand));
-                Assert.Equal(host.Session.IsReleaseVisible ? 1 : 0, Count(host.Session.ReleaseMaterialsCommand));
                 Assert.Equal(host.Session.IsAdvanceVisible ? 1 : 0, Count(host.Session.AdvanceCommand));
                 Assert.All(buttons.Where(b => ReferenceEquals(b.Command, host.Session.AdvanceCommand)),
                     b => Assert.Equal(host.Session.CanAdvance, b.IsEnabled));

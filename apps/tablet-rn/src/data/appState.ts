@@ -183,6 +183,7 @@ function catalogEquals(a: Catalog, b: Catalog): boolean {
     a.sessionId !== b.sessionId ||
     a.mine !== b.mine ||
     a.isAdmin !== b.isAdmin ||
+    a.hasAdmin !== b.hasAdmin ||
     a.hasCardViews !== b.hasCardViews ||
     a.roles.length !== b.roles.length ||
     a.cards.length !== b.cards.length ||
@@ -273,11 +274,14 @@ function catalogEquals(a: Catalog, b: Catalog): boolean {
 function tableUiEquals(a: TableUi, b: TableUi): boolean {
   if (a === b) return true;
   if (
+    a.canAdvanceNow !== b.canAdvanceNow ||
+    a.canOverrideCheckpointGate !== b.canOverrideCheckpointGate ||
+    a.remainingCheckpoints !== b.remainingCheckpoints ||
+    JSON.stringify(a.adminRoleNames) !== JSON.stringify(b.adminRoleNames) ||
     a.sessionId !== b.sessionId ||
     a.contentGeneration !== b.contentGeneration ||
     a.phaseId !== b.phaseId ||
     a.revision !== b.revision ||
-    a.voteRoundId !== b.voteRoundId ||
     a.phaseTitle !== b.phaseTitle ||
     a.phaseIndex !== b.phaseIndex ||
     a.phaseCount !== b.phaseCount ||
@@ -305,22 +309,6 @@ function tableUiEquals(a: TableUi, b: TableUi): boolean {
       return false;
     }
   }
-  const va = a.voteProgress;
-  const vb = b.voteProgress;
-  if ((va === null) !== (vb === null)) return false;
-  if (va && vb) {
-    if (
-      va.submittedCount !== vb.submittedCount ||
-      va.requiredCount !== vb.requiredCount ||
-      va.canVote !== vb.canVote ||
-      va.roles.length !== vb.roles.length
-    ) {
-      return false;
-    }
-    for (let i = 0; i < va.roles.length; i++) {
-      if (va.roles[i] !== vb.roles[i]) return false;
-    }
-  }
   const ha = a.hostActions ?? null;
   const hb = b.hostActions ?? null;
   if ((ha === null) !== (hb === null)) return false;
@@ -343,16 +331,6 @@ function tableUiEquals(a: TableUi, b: TableUi): boolean {
   if (hta.length !== htb.length) return false;
   for (let i = 0; i < hta.length; i++) {
     if (hta[i] !== htb[i]) return false;
-  }
-  return true;
-}
-
-function floorQueueEquals(a: readonly Role[], b: readonly Role[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i]!.roleId !== b[i]!.roleId || a[i]!.displayName !== b[i]!.displayName) {
-      return false;
-    }
   }
   return true;
 }
@@ -453,8 +431,6 @@ export class AppState {
   viewingTruthInHandbook = false;
   truthPage = 1;
   isAdmin = false;
-  hasVotedThisPhase = false;
-  private lastVotePhaseKey: string | null = null;
 
   catalog: Catalog = emptyCatalog();
   book: RoleBook = emptyRoleBook();
@@ -469,7 +445,6 @@ export class AppState {
     createdAt: Date;
   } | null = null;
   streamingWhisper: { requestId: string; text: string } | null = null;
-  floorQueue: Role[] = [];
   readonly readerNotes = new ReaderNotes();
   readonly cardViews = new Map<string, CardViewState>();
   private readonly lastServerCardViews = new Map<string, CardViewState>();
@@ -1397,7 +1372,6 @@ export class AppState {
     for (const [k, v] of Object.entries(this.catalog.cardViews)) {
       this.cardViews.set(k, v);
     }
-    this.floorQueue = this.catalog.roles.slice(0, 3);
     this.notify();
   }
 
@@ -1924,7 +1898,6 @@ export class AppState {
     this.liveEvents = null;
     this.liveRefreshPending = false;
     this.sseConnected = false;
-    this.floorQueue = [];
     this.stopPolling();
     this.api?.close();
     this.api = null;
@@ -1940,8 +1913,6 @@ export class AppState {
     this.viewingTruthInHandbook = false;
     this.truthPage = 1;
     this.isAdmin = false;
-    this.hasVotedThisPhase = false;
-    this.lastVotePhaseKey = null;
     this.page = 1;
     this.handbookPage = 1;
     this.openedPages = 0;
@@ -2037,8 +2008,6 @@ export class AppState {
     this.viewingTruthInHandbook = false;
     this.truthPage = 1;
     this.isAdmin = false;
-    this.hasVotedThisPhase = false;
-    this.lastVotePhaseKey = null;
     this.openedPages = 0;
     this.page = 1;
     this.handbookPage = 1;
@@ -2116,21 +2085,19 @@ export class AppState {
         (await getPref('localdm.admittedSeat')) !== seatKey && this.passedSeatKey !== seatKey;
       if (!isTaskIdentityCurrent(this, identity)) return;
       const needsTable = !wait && incoming.storyState === 'Ready' && incomingRole !== null;
-      // 先收齐同一轮目录、消息、UI 和发言队列，再修改本地目录或消息游标。
+      // 先收齐同一轮目录、消息和 UI，再修改本地目录或消息游标。
       // 已换局时从零拉消息，不能把上一局游标传给新局。
       const after = incoming.sessionId === identity.sessionId && incoming.generation === identity.generation
         ? this.nextSequence : 0;
       const tableBatch = needsTable ? await Promise.all([
         api.jsonConditional<Record<string, unknown>>(`/tablet/public?after=${after}`),
         api.jsonConditional<Record<string, unknown>>('/tablet/ui'),
-        api.jsonConditional<Record<string, unknown>>('/tablet/floor').catch(() => null),
       ]) : null;
       if (!isTaskIdentityCurrent(this, identity)) return;
       let pubPayload: Record<string, unknown> | 'notModified' | null = null;
       let tablePayload: Record<string, unknown> | 'notModified' | null = null;
-      let floorPayload: Record<string, unknown> | 'notModified' | null = null;
       if (tableBatch) {
-        const [pubRes, tableRes, floorRes] = tableBatch;
+        const [pubRes, tableRes] = tableBatch;
         const matches = (data: Record<string, unknown>, generationKey: string) =>
           data.resyncRequired !== true && data.sessionId === incoming.sessionId &&
           data[generationKey] === incoming.generation;
@@ -2146,22 +2113,12 @@ export class AppState {
           this.requestTableResync();
           return;
         }
-        if (floorRes && floorRes.status === 'ok' && floorRes.data.generation !== incoming.generation) {
-          this.requestTableResync();
-          return;
-        }
         pubPayload = pubRes.status === 'notModified' ? 'notModified' : pubRes.data;
         tablePayload =
           tableRes.status === 'notModified'
             ? 'notModified'
             : tableRes.status === 'ok'
               ? tableRes.data
-              : null;
-        floorPayload =
-          floorRes?.status === 'notModified'
-            ? 'notModified'
-            : floorRes?.status === 'ok'
-              ? floorRes.data
               : null;
       }
       this.catalogConfirmedSinceConnect = true;
@@ -2245,7 +2202,6 @@ export class AppState {
         this.pendingWhisper = null;
         this.streamingWhisper = null;
         this.ui = waitingTableUi();
-        this.floorQueue = [];
         this.hostBusy = false;
         this.hostSpeaking = false;
         this.hostPaused = false;
@@ -2253,8 +2209,6 @@ export class AppState {
         this.nextSequence = 0;
         this.unreadTalk = 0;
         this.hasNewCards = false;
-        this.hasVotedThisPhase = false;
-        this.lastVotePhaseKey = null;
         if (this.catalog.sessionId != null) {
           this._sessionId = this.catalog.sessionId.length === 0 ? null : this.catalog.sessionId;
         }
@@ -2263,7 +2217,6 @@ export class AppState {
       } else if (this.syncSessionId(this.catalog.sessionId)) {
         api.clearEtags();
         this.ui = waitingTableUi();
-        this.floorQueue = [];
         this.hostBusy = false;
         this.hostSpeaking = false;
         this.hostPaused = false;
@@ -2341,7 +2294,7 @@ export class AppState {
           this.requestTableResync();
           return;
         }
-        if (this.applyTable(pubPayload, tablePayload, floorPayload)) {
+        if (this.applyTable(pubPayload, tablePayload)) {
           dirty = true;
         }
         void this.refreshWhispers(api);
@@ -2513,12 +2466,9 @@ export class AppState {
     this.unreadTalk = 0;
     this.unreadWhisper = 0;
     this.ui = waitingTableUi();
-    this.floorQueue = [];
     this.hostBusy = false;
     this.hostSpeaking = false;
     this.hostPaused = false;
-    this.hasVotedThisPhase = false;
-    this.lastVotePhaseKey = null;
     this.resetCardViews();
     this.resetReaderAuthorization(true);
     this._readerAuthorizationPending = true;
@@ -2530,23 +2480,8 @@ export class AppState {
   private applyTable(
     pub: Record<string, unknown> | 'notModified' | null,
     table: Record<string, unknown> | 'notModified' | null,
-    floor: Record<string, unknown> | 'notModified' | null,
   ): boolean {
     let changed = false;
-    if (floor && floor !== 'notModified' && Array.isArray(floor.queue)) {
-      const roleMap = new Map(this.catalog.roles.map((r) => [r.roleId, r]));
-      const nextQueue: Role[] = [];
-      for (const entry of floor.queue) {
-        const rid = (entry as { roleId?: unknown }).roleId;
-        if (typeof rid === 'string' && roleMap.has(rid)) {
-          nextQueue.push(roleMap.get(rid)!);
-        }
-      }
-      if (!floorQueueEquals(this.floorQueue, nextQueue)) {
-        this.floorQueue = nextQueue;
-        changed = true;
-      }
-    }
     if (pub && pub !== 'notModified') {
       // 目录与各响应已在提交之前完成身份校验，不允许消息反向改变本地身份。
       if (this.mergeCardViews(parseCardViews(pub.cardViews), Boolean(pub.cardViews && typeof pub.cardViews === 'object'))) {
@@ -2612,11 +2547,6 @@ export class AppState {
         this.ui = nextUi;
         changed = true;
       }
-    }
-    const voteKey = `${this.ui.contentGeneration}::${this.ui.sessionId}::${this.ui.voteRoundId ?? `${this.ui.phaseId}:${this.ui.revision}`}`;
-    if (this.lastVotePhaseKey !== voteKey && this.hasVotedThisPhase) {
-      this.hasVotedThisPhase = false;
-      changed = true;
     }
     if (this.ui.reviewUnlocked && !this.truthUnlocked && !this.bookReloadPending) {
       this.bookReloadPending = true;
@@ -3087,36 +3017,6 @@ export class AppState {
     }
   }
 
-  async changeFloor(action: 'raise' | 'lower' | 'skip' | 'clear'): Promise<void> {
-    const client = this.api;
-    if (!client) {
-      if (action === 'raise' && this.myRole) {
-        if (!this.floorQueue.some((r) => r.roleId === this.myRole!.roleId)) {
-          this.floorQueue = [...this.floorQueue, this.myRole];
-          this.notify();
-        }
-      } else if (action === 'lower' && this.myRoleId) {
-        this.floorQueue = this.floorQueue.filter((r) => r.roleId !== this.myRoleId);
-        this.notify();
-      } else if (action === 'skip') {
-        this.floorQueue = this.floorQueue.slice(1);
-        this.notify();
-      } else if (action === 'clear') {
-        this.floorQueue = [];
-        this.notify();
-      }
-      return;
-    }
-    try {
-      const res = await client.post(`/tablet/floor/${action}`);
-      if (res.status === 200) {
-        await this.refreshNow();
-      }
-    } catch {
-      // ignore
-    }
-  }
-
   async executeFlow(
     kind: string,
     overrides?: {
@@ -3124,6 +3024,7 @@ export class AppState {
       contentGeneration?: number;
       phaseId?: string;
       expectedRevision?: number;
+      overrideCheckpointGate?: boolean;
     },
   ): Promise<{ ok: boolean; message: string }> {
     const api = this.api;
@@ -3137,53 +3038,12 @@ export class AppState {
         contentGeneration: overrides?.contentGeneration ?? this.ui.contentGeneration,
         phaseId: overrides?.phaseId ?? this.ui.phaseId,
         expectedRevision: overrides?.expectedRevision ?? this.ui.revision,
+        ...(kind === 'Advance' && overrides?.overrideCheckpointGate ? {overrideCheckpointGate:true} : {}),
       });
       const j = JSON.parse(await response.text()) as Record<string, unknown>;
       const ok = j.ok === true;
       if (ok) await this.refreshNow();
       return { ok, message: typeof j.message === 'string' ? j.message : '操作失败' };
-    } catch {
-      return { ok: false, message: '没连上电脑，请稍后再试' };
-    }
-  }
-
-  async submitVote(targetRoleId: string): Promise<{ ok: boolean; message: string }> {
-    const api = this.api;
-    if (!api) {
-      this.hasVotedThisPhase = true;
-      this.notify();
-      return { ok: true, message: '已完成匿名投票' };
-    }
-    try {
-      const roundKey = `${this.ui.contentGeneration}::${this.ui.sessionId}::${this.ui.voteRoundId ?? `${this.ui.phaseId}:${this.ui.revision}`}`;
-      const opId = `vote-${this.myRoleId ?? 'me'}-${roundKey}-${Date.now()}`;
-      const body: Record<string, unknown> = {
-        targetRoleId,
-        operationId: opId,
-        sessionId: this.ui.sessionId,
-        contentGeneration: this.ui.contentGeneration,
-        phaseId: this.ui.phaseId,
-        expectedRevision: this.ui.revision,
-      };
-      if (this.ui.voteRoundId != null) {
-        body.voteRoundId = this.ui.voteRoundId;
-      }
-      const response = await api.post('/tablet/vote', body);
-      const j = JSON.parse(await response.text()) as Record<string, unknown>;
-      const ok = j.ok === true;
-      if (ok) {
-        this.hasVotedThisPhase = true;
-        this.lastVotePhaseKey = roundKey;
-        this.notify();
-        await this.refreshNow();
-        const sub = Number(j.submittedCount ?? 0);
-        const req = Number(j.requiredCount ?? 0);
-        return {
-          ok: true,
-          message: j.completed === true ? '全员已投完，正在汇总' : `已匿名投票（${sub}/${req}）`,
-        };
-      }
-      return { ok: false, message: typeof j.message === 'string' ? j.message : '投票失败' };
     } catch {
       return { ok: false, message: '没连上电脑，请稍后再试' };
     }
@@ -3241,9 +3101,7 @@ export class AppState {
       | 'ask-rules'
       | 'replay'
       | 'confirm-correction'
-      | 'dismiss-correction'
-      | 'grant-admin'
-      | 'revoke-admin',
+      | 'dismiss-correction',
     packageId?: string,
     captured: AdminActionContext = this.adminActionContext(),
   ): Promise<{ ok: boolean; message: string }> {
@@ -3256,8 +3114,7 @@ export class AppState {
         operationId: `admin-${newRandomHex32()}`,
       };
       if (packageId) {
-        if (action === 'grant-admin' || action === 'revoke-admin') body.targetDeviceId = packageId;
-        else body.packageId = packageId;
+        body.packageId = packageId;
       }
       const response = await api.post('/tablet/administration', body);
       const data = JSON.parse(await response.text()) as Record<string, unknown>;

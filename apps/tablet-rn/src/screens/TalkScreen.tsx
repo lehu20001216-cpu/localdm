@@ -57,6 +57,7 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { BackToLatest, useChatFollow, type ChatListProps } from '../components/ChatFollow';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { talkInputBottom } from '../components/androidLayout';
+import { HOLD_ACTION_MS, PhaseHoldFill, usePhaseHold } from '../components/usePhaseHold';
 import { useAppState } from '../data/AppStateContext';
 import { useAppSelector } from '../data/useAppSelector';
 import { nextRecordingSequence, type TabletApi } from '../data/api';
@@ -203,7 +204,6 @@ export function TalkScreen({
   const [gallerySide, setGallerySide] = useState<'front' | 'back'>('front');
   const [statusTip, setStatusTip] = useState<string | null>(null);
   const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const proposalFlyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
 
   const onSubmissionAvailabilityChange = useCallback((available: boolean) => {
@@ -223,7 +223,6 @@ export function TalkScreen({
   useEffect(() => () => {
     mountedRef.current = false;
     if (tipTimer.current) clearTimeout(tipTimer.current);
-    if (proposalFlyTimerRef.current) clearTimeout(proposalFlyTimerRef.current);
   }, []);
 
   const prevIdentityRef = useRef(`${app.sessionId}|${app.generation}|${app.myRoleId}`);
@@ -256,14 +255,9 @@ export function TalkScreen({
     });
   }, []);
 
-  const [proposalFlyOut, setProposalFlyOut] = useState(false);
+  const advanceKey = JSON.stringify([app.ui.sessionId, app.ui.contentGeneration, app.ui.phaseId, app.ui.revision, app.myRoleId]);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [proposalSubmitting, setProposalSubmitting] = useState(false);
-  const [localProposalDismissed, setLocalProposalDismissed] = useState(false);
-
-  useEffect(() => {
-    setLocalProposalDismissed(false);
-    setProposalFlyOut(false);
-  }, [app.ui.phaseId, app.ui.hint]);
 
   const hostActions = app.ui.hostActions;
   const hasPendingCorrection = Boolean(
@@ -277,26 +271,18 @@ export function TalkScreen({
     [app.messages],
   );
   const hasUnhandledActionCard = hasActionCard && (app.api == null || hasPendingCorrection);
+  const control = app.ui.controls?.find(c => c.kind === 'Advance' && c.visible && c.enabled);
   const hasProposalHint =
-    Boolean(app.ui.hint) &&
-    // 真相公开后已没有「推进」，下一步在环节面板的「进入复盘」。
-    !(app.ui.controls ?? []).some((c) => c.kind === 'Complete' && c.visible) &&
-    !(app.ui.phaseCount > 0 && app.ui.phaseIndex >= app.ui.phaseCount) &&
-    !localProposalDismissed &&
+    app.online && !app.hostBusy && (app.isAdmin ? !!control : app.ui.canAdvanceNow === true) &&
+    dismissedKey !== advanceKey &&
     !hasPendingCorrection &&
     !hasUnhandledActionCard;
   const activeProposal = hasProposalHint
     ? {
-        kicker: '主持提议',
-        label: app.ui.hint as string,
-        ctaLabel: '推进',
+        kicker: '下一环节',
+        label: app.isAdmin ? control!.label : '等【' + (app.ui.adminRoleNames?.join('、') || '管理员') + '】进入下一环节',
+        ctaLabel: '按住推进',
       }
-    : null;
-
-  const backDimStyle = hasPrivateSubmissions
-    ? Platform.OS === 'web'
-      ? ({ filter: 'blur(5px)', opacity: 0.42 } as unknown as Record<string, unknown>)
-      : { opacity: 0.42 }
     : null;
 
   const shownMessages = useMemo(() => mergeReleaseEvents(app.messages), [app.messages]);
@@ -356,9 +342,9 @@ export function TalkScreen({
 
   return (
     <View style={styles.root}>
-      {/* 消息流（居中宽度）；私密提交浮层出现时整层虚化（设计稿 .back） */}
-      <View style={[styles.mainWrap, hasPrivateSubmissions ? backDimStyle : null]}>
-        <Animated.View style={[styles.listTouchWrap, listLiftStyle]}>
+      {/* Reserve space above messages without blocking the composer or controls. */}
+      <View style={styles.mainWrap}>
+        <Animated.View style={[styles.listTouchWrap, listLiftStyle, hasPrivateSubmissions && { marginTop: 52 }]}>
           <TalkMessageList
             streamingMessage={app.streamingPublicMessage}
             messages={shownMessages}
@@ -403,27 +389,28 @@ export function TalkScreen({
           </Pressable>
         ) : null}
 
-        {/* 主持提议浮条 (.act / .act-ro) */}
+        {/* 普通推进只按本环节实时控件显示。 */}
         {activeProposal ? (
           <FloatingProposalBar
+            key={advanceKey}
             kicker={activeProposal.kicker}
             label={activeProposal.label}
             ctaLabel={activeProposal.ctaLabel}
-            readonlyTag={app.isAdmin ? undefined : '仅管理员可确认'}
             horizontalPad={horizontalPad}
             bottomOffset={proposalBottom}
             isAdmin={app.isAdmin}
             confirmDisabled={proposalSubmitting || !app.online || app.hostBusy}
-            flyingOut={proposalFlyOut}
+            flyingOut={false}
             flyDx={undefined}
             flyDy={undefined}
             reducedMotion={reducedMotion}
             onDismiss={() => {
               playSfx('tap');
-              setLocalProposalDismissed(true);
+              setDismissedKey(advanceKey);
             }}
             onConfirm={() => {
-              if (!app.isAdmin || proposalSubmitting) return;
+              if (!app.isAdmin || proposalSubmitting || !app.ui.controls?.some(c=>c.kind === 'Advance' && c.enabled && c.visible) ||
+                advanceKey !== JSON.stringify([app.ui.sessionId,app.ui.contentGeneration,app.ui.phaseId,app.ui.revision,app.myRoleId])) return;
               if (!app.online) {
                 showTip('当前离线，无法推进环节');
                 return;
@@ -433,7 +420,7 @@ export function TalkScreen({
                 return;
               }
               void (async () => {
-                playSfx('tap');
+                const requestKey = advanceKey;
                 setProposalSubmitting(true);
                 const res = await app.executeFlow('Advance', {
                   sessionId: app.ui.sessionId,
@@ -444,16 +431,8 @@ export function TalkScreen({
                 if (!mountedRef.current) return;
                 setProposalSubmitting(false);
                 if (res.ok) {
-                  playSfx('done');
-                  setProposalFlyOut(true);
-                  if (proposalFlyTimerRef.current) clearTimeout(proposalFlyTimerRef.current);
-                  proposalFlyTimerRef.current = setTimeout(() => {
-                    if (!mountedRef.current) return;
-                    setLocalProposalDismissed(true);
-                    setProposalFlyOut(false);
-                  }, reducedMotion ? 20 : 700);
+                  setDismissedKey(requestKey);
                 } else {
-                  setProposalFlyOut(false);
                   showTip(res.message || '推进失败，请稍后再试');
                 }
               })();
@@ -482,7 +461,7 @@ export function TalkScreen({
         />
       </View>
 
-      {/* 私密提交 / 简答：设计稿的全屏聚焦半屏浮层，常驻真实入口 */}
+      {/* Private submissions share a single collapsed row until explicitly opened. */}
       <SecretSubmissionCard
         key={JSON.stringify([app.ui.sessionId, app.ui.contentGeneration, app.ui.phaseId, app.myRoleId])}
         api={app.api}
@@ -2191,10 +2170,9 @@ function WaveBar({ peak, color }: { peak: number; delay?: number; color: string 
 }
 
 function FloatingProposalBar({
-  kicker = '主持提议',
+  kicker = '下一环节',
   label,
-  ctaLabel = '推进',
-  readonlyTag = '仅管理员可确认',
+  ctaLabel = '按住推进',
   horizontalPad,
   bottomOffset = 176,
   isAdmin,
@@ -2209,7 +2187,6 @@ function FloatingProposalBar({
   kicker?: string;
   label: string;
   ctaLabel?: string;
-  readonlyTag?: string;
   horizontalPad: number;
   bottomOffset?: number;
   isAdmin: boolean;
@@ -2222,6 +2199,9 @@ function FloatingProposalBar({
   onConfirm: () => void;
 }) {
   const palette = useTheme();
+  const hold = usePhaseHold(reducedMotion);
+  hold.isHoldValidRef.current = () => isAdmin && !confirmDisabled && !flyingOut;
+  if (hold.activeHoldKeyRef.current === 'advance') hold.holdCallbackRef.current = onConfirm;
   const enter = useSharedValue(reducedMotion ? 1 : 0);
   const fly = useSharedValue(0);
 
@@ -2282,7 +2262,7 @@ function FloatingProposalBar({
           ]}
         />
         <View style={styles.propText}>
-          <Text
+          {isAdmin && <Text
             style={[
               styles.propKicker,
               !isAdmin && { letterSpacing: 1.98 },
@@ -2290,7 +2270,7 @@ function FloatingProposalBar({
             ]}
           >
             {kicker}
-          </Text>
+          </Text>}
           <Text
             style={[
               styles.propTitle,
@@ -2325,7 +2305,8 @@ function FloatingProposalBar({
               accessibilityLabel={ctaLabel}
               hitSlop={{ top: 2, bottom: 2 }}
               disabled={confirmDisabled}
-              onPress={onConfirm}
+              onPressIn={() => hold.beginHold('advance', 'advance', HOLD_ACTION_MS, onConfirm)}
+              onPressOut={() => hold.clearHold(true)}
               style={[
                 styles.propCtaBtn,
                 {
@@ -2334,23 +2315,13 @@ function FloatingProposalBar({
                 },
               ]}
             >
+              <PhaseHoldFill progress={hold.holdProg} color={withAlpha(palette.ink, 0.22)} testID="proposal-fill" />
               <Text style={[styles.propCtaText, { color: palette.on, fontFamily: FONT.sans }]}>
                 {ctaLabel}
               </Text>
             </Pressable>
           </View>
-        ) : (
-          <View
-            style={[
-              styles.roTagPill,
-              { borderColor: withAlpha(palette.ink, 0.12) },
-            ]}
-          >
-            <Text style={[styles.roTagText, { color: palette.ink3, fontFamily: FONT.sans }]}>
-              {readonlyTag}
-            </Text>
-          </View>
-        )}
+        ) : null}
       </GlassSurface>
     </Animated.View>
   );
@@ -2920,6 +2891,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   propCtaBtn: {
+    overflow: 'hidden',
     height: 44,
     paddingHorizontal: 22,
     borderRadius: 999,

@@ -66,7 +66,7 @@ function renderHost(snapshot: PcShellSnapshot) {
 }
 
 describe('生产主持台 P3', () => {
-  it('准备开局页用真实平板连接数绘制圆桌', () => {
+  it('准备开局页用真实入座数绘制可操作座位', () => {
     const snapshot = makeSnapshot()
     snapshot.session.state = 'Prepared'
     snapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
@@ -78,7 +78,7 @@ describe('生产主持台 P3', () => {
     renderHost(snapshot)
 
     expect(screen.getByRole('region', { name: '开局准备' })).toBeVisible()
-    expect(screen.getByRole('img', { name: '已连接 5 台平板，共 6 个座位' })).toBeVisible()
+    expect(screen.getByRole('group', { name: '已入座 5 人，共 6 个座位' })).toBeVisible()
     expect(screen.getByRole('button', { name: '开始本局' })).toBeVisible()
   })
 
@@ -663,8 +663,8 @@ describe('生产主持台 P3', () => {
       speechNote: '',
       canReplay: index % 2 === 0,
     }))
-    snapshot.session.pendingMaterials = ['线索卡 A']
-    snapshot.session.actions = [{ command: 'session.release', label: '发线索卡 A', enabled: true }]
+    snapshot.session.releasedMaterials = ['线索卡 A']
+    snapshot.session.actions = [{ command: 'session.reveal', label: '公开真相', enabled: true }]
     snapshot.session.privateAudio = '只给一号位的录音：已送达 · 已听完 0/1'
     snapshot.tablet = {
       running: true,
@@ -673,7 +673,6 @@ describe('生产主持台 P3', () => {
       error: null,
       localUrl: 'http://127.0.0.1:5188',
       joinedRoles: ['一号位', '二号位'],
-      floorQueue: ['二号位', '一号位'],
     }
     const { sent } = renderHost(snapshot)
 
@@ -696,14 +695,14 @@ describe('生产主持台 P3', () => {
     expect(chatScroll.scrollTop).toBe(1200)
     expect(screen.queryByTestId('scroll-to-bottom')).toBeNull()
 
-    // 3. 右侧多区 Inspector 即使同时存在发言队列和私密音频，也绝不隐藏发牌按钮；各区可独立折叠
+    // Retain independent folding of simultaneous sections.
     const inspector = screen.getByTestId('stage-inspector')
-    expect(within(inspector).getByRole('button', { name: '发线索卡 A' })).toBeVisible()
-    const floorSec = screen.getByTestId('inspector-sec-floor-queue')
-    const floorToggle = within(floorSec).getByRole('button', { name: /发言队列/ })
-    expect(floorToggle).toHaveAttribute('aria-expanded', 'true')
-    fireEvent.click(floorToggle)
-    expect(floorToggle).toHaveAttribute('aria-expanded', 'false')
-    expect(within(inspector).getByRole('button', { name: '发线索卡 A' })).toBeVisible()
+    expect(screen.queryByTestId('inspector-sec-floor-queue')).toBeNull()
+    const toggle = within(screen.getByTestId('inspector-sec-materials')).getByRole('button', { name: /本环材料/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    expect(within(inspector).getByRole('button', { name: '公开真相' })).toBeVisible()
   })
 })

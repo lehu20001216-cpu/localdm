@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import {
   Platform,
   Pressable,
@@ -11,7 +11,6 @@ import { GlassSurface } from './GlassSurface';
 import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/fonts';
-import { playSfx } from '../utils/sfx';
 import { COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 
@@ -24,8 +23,6 @@ export interface DevicesPopoverProps {
 }
 
 /**
- * 平板列表与协管授权浮层（1:1 对齐 t1s4 & t7s3 改造稿）：
- * 去掉旧版对号，改用金色圆点与序号胶囊；大厅支持「设为管理员 / 撤销」，局内支持「设为管理员 / 按住撤销」。
  */
 export function DevicesPopover({
   visible,
@@ -36,80 +33,10 @@ export function DevicesPopover({
   const app = useAppState();
   const palette = useTheme();
   const isWeb = Platform?.OS === 'web';
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [holdId, setHoldId] = useState<string | null>(null);
-  const [holdProg, setHoldProg] = useState(0);
-  const rafRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (rafRef.current !== null && typeof cancelAnimationFrame !== 'undefined') {
-        cancelAnimationFrame(rafRef.current);
-      }
-    };
-  }, []);
-
   if (!visible) return null;
 
   const devices = app.catalog.devices ?? [];
   const onlineCount = devices.filter((d) => d.online !== false).length;
-
-  const toggleAdmin = async (id: string, currentlyAdmin: boolean) => {
-    if (!app.isAdmin || busyId !== null) return;
-    setBusyId(id);
-    setFeedback(null);
-    playSfx('done');
-    const context = app.adminActionContext();
-    const res = await app.adminAction(
-      currentlyAdmin ? 'revoke-admin' : 'grant-admin',
-      id,
-      context,
-    );
-    setBusyId(null);
-    if (!res.ok) {
-      setFeedback(res.message);
-    }
-  };
-
-  const startHoldRevoke = (id: string) => {
-    if (!app.isAdmin || busyId !== null) return;
-    if (rafRef.current !== null && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(rafRef.current);
-    }
-    setHoldId(id);
-    setHoldProg(0);
-    playSfx('down');
-    const t0 = Date.now();
-    const tick = () => {
-      const p = Math.min(1, (Date.now() - t0) / 1000);
-      setHoldProg(p);
-      if (p >= 1) {
-        rafRef.current = null;
-        setHoldId(null);
-        setHoldProg(0);
-        void toggleAdmin(id, true);
-        return;
-      }
-      if (typeof requestAnimationFrame !== 'undefined') {
-        rafRef.current = requestAnimationFrame(tick);
-      }
-    };
-    if (typeof requestAnimationFrame !== 'undefined') {
-      rafRef.current = requestAnimationFrame(tick);
-    } else {
-      void toggleAdmin(id, true);
-    }
-  };
-
-  const cancelHoldRevoke = () => {
-    if (rafRef.current !== null && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    setHoldId(null);
-    setHoldProg(0);
-  };
 
   const isInGame = anchor === 'left';
   const popWidth = isInGame ? 470 : 368;
@@ -174,7 +101,7 @@ export function DevicesPopover({
               已连 · {onlineCount} 台平板
             </Text>
             <Text style={[styles.headerHint, { color: palette.ink3, fontFamily: FONT?.sans }]}>
-              {app.isAdmin ? '可协同控场' : '仅管理员可调整'}
+              管理员由电脑指定
             </Text>
           </View>
 
@@ -190,8 +117,6 @@ export function DevicesPopover({
 
             {devices.map((d, idx) => {
               const online = d.online !== false;
-              const rowBusy = busyId === d.id;
-              const canOperate = app.isAdmin && online && !d.isSelf;
               const seatBadge =
                 isInGame && d.roleName
                   ? d.roleName.trim().slice(-1)
@@ -208,8 +133,6 @@ export function DevicesPopover({
                     ? '本机'
                     : d.roleName || '已连线';
 
-              const useHoldRevoke = isInGame && d.isAdmin;
-              const holdingThis = holdId === d.id;
 
               return (
                 <View
@@ -351,87 +274,11 @@ export function DevicesPopover({
                     </Text>
                   ) : null}
 
-                  {canOperate ? (
-                    useHoldRevoke ? (
-                      <Pressable
-                        testID={`device-action-${d.id}`}
-                        accessibilityRole="button"
-                        accessibilityLabel={`按住撤销 ${d.label} 管理员权限`}
-                        accessibilityState={{ disabled: busyId !== null }}
-                        hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-                        disabled={busyId !== null}
-                        onPressIn={() => startHoldRevoke(d.id)}
-                        onPressOut={cancelHoldRevoke}
-                        style={[
-                          styles.dbtn,
-                          isInGame ? styles.dbtnGame : null,
-                          {
-                            borderColor: `${palette.warn}6B`,
-                            backgroundColor: isDark
-                              ? designAlpha(COLORS.night.warn, 0.10)
-                              : designAlpha(COLORS.day.warn, 0.10),
-                            overflow: 'hidden',
-                          },
-                        ]}
-                      >
-                        <View
-                          pointerEvents="none"
-                          style={[
-                            styles.holdFill,
-                            {
-                              width: `${Math.round((holdingThis ? holdProg : 0) * 100)}%`,
-                              backgroundColor: `${palette.warn}73`,
-                            },
-                          ]}
-                        />
-                        <Text
-                          style={[
-                            isInGame ? styles.dbtnGameText : styles.dbtnText,
-                            { color: palette.warn, fontFamily: FONT?.sans },
-                          ]}
-                        >
-                          {rowBusy ? '…' : '按住撤销'}
-                        </Text>
-                      </Pressable>
-                    ) : (
-                      <Pressable
-                        testID={`device-action-${d.id}`}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${d.isAdmin ? '撤销' : '设为管理员'} ${d.label}`}
-                        accessibilityState={{ disabled: busyId !== null }}
-                        hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-                        disabled={busyId !== null}
-                        onPress={() => void toggleAdmin(d.id, d.isAdmin)}
-                        style={[
-                          styles.dbtn,
-                          isInGame ? styles.dbtnGame : null,
-                          {
-                            borderColor: lineBorder,
-                            backgroundColor: 'transparent',
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            isInGame ? styles.dbtnGameText : styles.dbtnText,
-                            { color: palette.ink2, fontFamily: FONT?.sans },
-                          ]}
-                        >
-                          {rowBusy ? '…' : d.isAdmin ? '撤销' : '设为管理员'}
-                        </Text>
-                      </Pressable>
-                    )
-                  ) : null}
                 </View>
               );
             })}
           </ScrollView>
 
-          {feedback ? (
-            <Text style={[styles.feedbackText, { color: palette.warn, fontFamily: FONT.sans }]}>
-              {feedback}
-            </Text>
-          ) : null}
         </GlassSurface>
       </View>
     </View>
@@ -579,37 +426,5 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: 4,
     marginRight: 6,
-  },
-  dbtn: {
-    height: 28,
-    paddingHorizontal: 11,
-    borderRadius: 999,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  dbtnGame: {
-    height: 32,
-    paddingHorizontal: 14,
-  },
-  holdFill: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-  },
-  dbtnText: {
-    fontSize: 11,
-    fontWeight: '500',
-  },
-  dbtnGameText: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  feedbackText: {
-    fontSize: 12,
-    marginTop: 8,
-    textAlign: 'right',
   },
 });

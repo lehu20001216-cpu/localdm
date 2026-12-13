@@ -161,7 +161,6 @@ try {
         selectedAddress: 'http://192.168.1.20:5188/',
         roles: [{ label: '沈知微', admin: true, cards: [{ label: '加密信件', granted: true }] }],
         grantStatus: '',
-        floorQueue: ['沈知微'],
         adminCount: 2,
         qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
         devices: [

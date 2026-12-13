@@ -311,38 +311,6 @@
                                 IsEnabled="{Binding Session.CanStart}"
                                 Visibility="{Binding Session.IsStartVisible, Converter={StaticResource BoolToVisibility}}" />
 
-                        <!-- 发材料排在进入下一环之前：按做事的先后，从上往下点 -->
-                        <Button x:Name="ReleaseButton" Content="{Binding Session.ReleaseLabel}"
-                                Command="{Binding Session.ReleaseMaterialsCommand}"
-                                Padding="{StaticResource PadButtonLarge}" Margin="0,0,0,8"
-                                IsEnabled="{Binding Session.CanReleaseMaterials}">
-                            <Button.Style>
-                                <Style TargetType="Button" BasedOn="{StaticResource QuietButton}">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <MultiDataTrigger><MultiDataTrigger.Conditions>
-                                            <Condition Binding="{Binding Session.IsReleaseVisible}" Value="True" />
-                                            <Condition Binding="{Binding ShowConversation}" Value="False" />
-                                        </MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Button.Style>
-                        </Button>
-
-                        <TextBlock Text="{Binding Session.PendingMaterialSummary}">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
-                                    <Setter Property="Foreground" Value="{DynamicResource Seal}" />
-                                    <Setter Property="Margin" Value="2,0,0,10" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Session.PendingMaterialSummary}" Value="">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-
                         <Button x:Name="AdvanceButton" Content="{Binding Session.AdvanceLabel}"
                                 Command="{Binding Session.AdvanceCommand}"
                                  Padding="{StaticResource PadButtonLarge}" Margin="0,0,0,8"
@@ -359,27 +327,6 @@
                                 </Style>
                             </Button.Style>
                         </Button>
-
-                        <!-- 投票：只有剧本有投票时才出现；点提交即确认，不再勾选 -->
-                        <StackPanel Margin="0,0,0,8"
-                                    Visibility="{Binding Session.IsVoteVisible, Converter={StaticResource BoolToVisibility}}">
-                            <TextBlock Text="纸笔投票汇总 · 格式 A=3, B=2" Style="{StaticResource RailLabel}" Margin="2,0,0,6" />
-                            <TextBox x:Name="VoteBox"
-                                     AutomationProperties.AutomationId="VoteBox"
-                                     Text="{Binding Session.VoteInput, UpdateSourceTrigger=PropertyChanged}"
-                                     Margin="0,0,0,6" />
-                            <TextBlock Text="{Binding Session.VoteHint}" Style="{StaticResource ChatMeta}" Margin="2,0,0,6" />
-                            <Button x:Name="VoteButton" Content="{Binding Session.SubmitVoteLabel}"
-                                    Command="{Binding Session.SubmitVoteCommand}"
-                                    Style="{StaticResource QuietButton}" Padding="{StaticResource PadButtonLarge}"
-                                    IsEnabled="{Binding Session.CanSubmitVote}" />
-                        </StackPanel>
-
-                        <Border Background="{DynamicResource PaperDim}" BorderThickness="0"
-                                CornerRadius="10" Padding="12,8" Margin="0,0,0,8"
-                                Visibility="{Binding Session.HasVoteSummary, Converter={StaticResource BoolToVisibility}}">
-                            <TextBlock Text="{Binding Session.VoteSummaryDisplay}" Style="{StaticResource ChatMeta}" />
-                        </Border>
 
                         <!-- 揭秘：按钮旁直接说清后果（点击即确认，见 SessionViewModel.RevealWarning） -->
                         <StackPanel Margin="0,0,0,8"

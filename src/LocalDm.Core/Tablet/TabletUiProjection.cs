@@ -7,8 +7,6 @@ public enum TabletUiPhaseStatus { Done = 0, Current = 1, Upcoming = 2 }
 
 public enum TabletUiControlKind { Start = 0, Advance = 1, ReleaseMaterials = 2, SubmitVote = 3, Reveal = 4, Complete = 5, PauseResume = 6, RevertPhase = 7, BackfillMaterials = 8 }
 
-public sealed record TabletVoteProgress(int SubmittedCount, int RequiredCount, bool CanVote, IReadOnlyList<string> Roles);
-
 public sealed record TabletUiPhaseItem
 {
     public required string PhaseId { get; init; }
@@ -41,11 +39,11 @@ public sealed record TabletUiProjection
     public required IReadOnlyList<TabletUiPhaseItem> Phases { get; init; }
     public required IReadOnlyList<TabletUiControl> Controls { get; init; }
     public required string ControlsNote { get; init; }
-    public required int PendingMaterialCount { get; init; }
+    public int RemainingCheckpoints { get; init; }
+    public bool CanOverrideCheckpointGate { get; init; }
+    public bool CanAdvanceNow { get; init; }
+    public IReadOnlyList<string> AdminRoleNames { get; init; } = [];
     public required int ReleasedMaterialCount { get; init; }
-    public PublicVoteSummaryView? VoteSummary { get; init; }
-    public TabletVoteProgress? VoteProgress { get; init; }
-    public string? VoteRoundId { get; init; }
     public int ContentGeneration { get; init; }
     public string? PreviousPhaseTitle { get; init; }
     public int PublicGuideCount { get; init; }
@@ -58,7 +56,6 @@ public sealed record TabletUiProjection
     public required bool HostSpeaking { get; init; }
     public bool HostPaused { get; init; }
     public TabletHostActions? HostActions { get; init; }
-    public IReadOnlyList<string> BackfillableMaterialIds { get; init; } = [];
     public HostAutonomyMode HostAutonomyMode { get; init; } = HostAutonomyMode.Assisted;
     public CuePlaybackCursor? CuePlaybackCursor { get; init; }
     public IReadOnlyList<string> HintTopics { get; init; } = [];

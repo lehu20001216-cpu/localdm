@@ -92,7 +92,6 @@ function snapshotFor(scene, theme, emptyStart = false) {
   const correction = scene === 'p3s4' ? '请把「第一轮搜证」调整为「公开讨论」。' : null
   const pendingMaterials = scene === 'p3s1' || scene === 'p3s2' ? [] : ['地点甲 · 3 张']
   const releasedMaterials = scene === 'p3s1' ? [] : scene === 'p3s2' ? ['开场角色本'] : ['地点乙 · 2 张']
-  const releaseLabel = scene === 'p3s2' ? '发下一组材料' : '发地点甲的卡'
   return {
     page: 'host',
     session: {
@@ -116,9 +115,6 @@ function snapshotFor(scene, theme, emptyStart = false) {
         ...(scene === 'p3s1' && !isReady ? [{ command: 'session.start', label: '开始本局', enabled: true }] : []),
         { command: 'session.advance', label: advanceLabelFor(scene), enabled: true },
         { command: 'session.pause-resume', label: '暂停', enabled: true },
-        ...(scene === 'p3s2' || scene === 'p3s3' || scene === 'p3s5' || scene === 'p3s6'
-          ? [{ command: 'session.release', label: releaseLabel, enabled: true }]
-          : []),
       ],
     },
     host: {

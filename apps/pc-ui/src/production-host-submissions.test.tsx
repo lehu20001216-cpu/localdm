@@ -24,7 +24,7 @@ function renderHost(snapshot: PcShellSnapshot) {
 }
 
 describe('主持台私密提交进度', () => {
-  it('显示匿名人数、待发材料，并在收齐后让 DM 播报', () => {
+  it('显示匿名人数，不提示发材料，收齐后让主持播报', () => {
     const snapshot: PcShellSnapshot = {
       page: 'host',
       session: {
@@ -55,7 +55,7 @@ describe('主持台私密提交进度', () => {
     expect(screen.getByText('秘密抉择')).toBeVisible()
     expect(screen.getByRole('group', { name: '秘密抉择，已提交 2 / 2 人' })).toBeVisible()
     expect(screen.getAllByTestId('submission-dot').filter(el => el.classList.contains('on'))).toHaveLength(2)
-    expect(screen.getByText('达成后可发：M1')).toBeInTheDocument()
+    expect(screen.queryByText(/达成后可发/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '揭晓' }))
     expect(sent).toContainEqual({
       command: 'session.reveal-submission',

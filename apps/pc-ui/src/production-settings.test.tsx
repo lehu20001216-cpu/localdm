@@ -92,7 +92,6 @@ describe('生产设置页即时生效与二维码展示', () => {
       selectedAddress: 'http://192.168.1.101:5188/',
       roles: [],
       grantStatus: '',
-      floorQueue: [],
       adminCount: 0,
       qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
     }
@@ -181,7 +180,6 @@ describe('生产设置页即时生效与二维码展示', () => {
       joinedRoles: [],
       roles: [],
       grantStatus: '',
-      floorQueue: [],
       adminCount: 0,
       devices: [{ id: 'd1', label: '待授权平板', roleName: '还没选角色', admin: false, online: true }],
     }
@@ -218,7 +216,6 @@ describe('生产设置页即时生效与二维码展示', () => {
       selectedAddress: 'http://192.168.1.101:5188/',
       roles: [{ label: '沈知微', admin: true, cards: [] }],
       grantStatus: '',
-      floorQueue: [],
       adminCount: 2,
       qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
       devices: [
@@ -460,7 +457,6 @@ describe('生产设置页即时生效与二维码展示', () => {
       joinedRoles: ['沈知微'],
       roles: [{ label: '沈知微', admin: true, cards: [] }],
       grantStatus: '',
-      floorQueue: [],
       adminCount: 1,
       devices: [{ id: 'd1', label: '平板 A', roleName: '沈知微', admin: true, online: true }],
     }

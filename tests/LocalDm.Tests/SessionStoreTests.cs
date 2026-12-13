@@ -190,15 +190,28 @@ public sealed class SessionStoreTests : IDisposable
         foreach (var id in new[] { "s1", "s2" })
         {
             await store.SaveSessionAsync(NewSession(id), ct);
+            using var db = new SqliteConnection($"Data Source={Path.Combine(_root, "sessions.db")}");
+            await db.OpenAsync(ct);
             for (var i = 0; i < count; i++)
-                await store.RecordTabletVoteBallotAsync(new TabletVoteBallot(
-                    id, "round", "vote", $"voter-{i}", "target", $"op-{i}"), ct);
+            {
+                await using var insert = db.CreateCommand();
+                insert.CommandText = "INSERT INTO tablet_vote_ballots VALUES ($id, 'round', 'vote', $voter, 'target', $op, 0)";
+                insert.Parameters.AddWithValue("$id", id);
+                insert.Parameters.AddWithValue("$voter", $"voter-{i}");
+                insert.Parameters.AddWithValue("$op", $"op-{i}");
+                await insert.ExecuteNonQueryAsync(ct);
+            }
         }
 
         await store.DeleteSessionAsync("s1", ct);
         await store.SaveSessionAsync(NewSession("s1"), ct);
-        Assert.Empty(await store.ReadTabletVoteBallotsAsync("s1", "round", ct));
-        Assert.Equal(count, (await store.ReadTabletVoteBallotsAsync("s2", "round", ct)).Count);
+        using var check = new SqliteConnection($"Data Source={Path.Combine(_root, "sessions.db")}");
+        await check.OpenAsync(ct);
+        await using var tally = check.CreateCommand();
+        tally.CommandText = "SELECT COUNT(*) FROM tablet_vote_ballots WHERE session_id = 's1'";
+        Assert.Equal(0L, (long)(await tally.ExecuteScalarAsync(ct))!);
+        tally.CommandText = "SELECT COUNT(*) FROM tablet_vote_ballots WHERE session_id = 's2'";
+        Assert.Equal((long)count, (long)(await tally.ExecuteScalarAsync(ct))!);
     }
 
     [Fact]
@@ -424,7 +437,7 @@ public sealed class SessionStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Vote_round_sequence_survives_sqlite_roundtrip()
+    public async Task New_saves_do_not_write_vote_sequence()
     {
         var ct = TestContext.Current.CancellationToken;
         var dbPath = Path.Combine(Path.GetTempPath(), $"localdm-vrs-{Guid.NewGuid():N}.db");
@@ -442,7 +455,7 @@ public sealed class SessionStoreTests : IDisposable
                 await reopened.InitializeAsync(ct);
                 var loaded = await reopened.LoadSessionAsync("s1", ct);
                 Assert.NotNull(loaded);
-                Assert.Equal(3, loaded.VoteRoundSequence);
+                Assert.Equal(0, loaded.VoteRoundSequence);
             }
         }
         finally
@@ -452,47 +465,6 @@ public sealed class SessionStoreTests : IDisposable
             {
                 File.Delete(dbPath);
             }
-        }
-    }
-
-    [Fact]
-    public async Task Tablet_vote_ballots_are_durable_idempotent_and_isolated_by_round()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var dbPath = Path.Combine(Path.GetTempPath(), $"localdm-tablet-votes-{Guid.NewGuid():N}.db");
-        var firstRound = new TabletVoteBallot("s1", "s1:vote:7", "vote", "role-1", "role-2", "op-1");
-        try
-        {
-            using (var store = new SessionStore(dbPath))
-            {
-                await store.SaveSessionAsync(NewSession(), ct);
-                var votes = Assert.IsAssignableFrom<ITabletVoteStore>(store);
-
-                var first = await votes.RecordTabletVoteBallotAsync(firstRound, ct);
-                Assert.Equal(TabletVoteBallotWriteStatus.Accepted, first.Status);
-                Assert.Equal(TabletVoteBallotWriteStatus.Duplicate,
-                    (await votes.RecordTabletVoteBallotAsync(firstRound, ct)).Status);
-                Assert.Equal(TabletVoteBallotWriteStatus.OperationConflict,
-                    (await votes.RecordTabletVoteBallotAsync(firstRound with { TargetRoleId = "role-3" }, ct)).Status);
-                Assert.Equal(TabletVoteBallotWriteStatus.AlreadyVoted,
-                    (await votes.RecordTabletVoteBallotAsync(firstRound with { OperationId = "op-new" }, ct)).Status);
-
-                var secondRound = firstRound with { VoteRoundId = "s1:vote:8", TargetRoleId = "role-3" };
-                Assert.Equal(TabletVoteBallotWriteStatus.Accepted,
-                    (await votes.RecordTabletVoteBallotAsync(secondRound, ct)).Status);
-            }
-
-            using var reopened = new SessionStore(dbPath);
-            var restored = Assert.IsAssignableFrom<ITabletVoteStore>(reopened);
-            var roundSeven = await restored.ReadTabletVoteBallotsAsync("s1", "s1:vote:7", ct);
-            var roundEight = await restored.ReadTabletVoteBallotsAsync("s1", "s1:vote:8", ct);
-            Assert.Equal(firstRound, Assert.Single(roundSeven));
-            Assert.Equal("role-3", Assert.Single(roundEight).TargetRoleId);
-        }
-        finally
-        {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            if (File.Exists(dbPath)) File.Delete(dbPath);
         }
     }
 
@@ -544,7 +516,7 @@ public sealed class SessionStoreTests : IDisposable
 
             await store.SaveSessionAsync(loaded with { VoteRoundSequence = 2 }, ct);
             var reloaded = await store.LoadSessionAsync("s-legacy", ct);
-            Assert.Equal(2, reloaded!.VoteRoundSequence);
+            Assert.Equal(0, reloaded!.VoteRoundSequence);
         }
         finally
         {

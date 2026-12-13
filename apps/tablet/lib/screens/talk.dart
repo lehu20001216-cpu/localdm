@@ -36,20 +36,6 @@ class _TalkScreenState extends State<TalkScreen> {
           HostStatus(speaking: app.hostSpeaking, busy: app.hostBusy),
         ]),
       ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 28),
-        child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          const Text('发言队列'),
-          for (final role in app.floorQueue)
-            Chip(label: Text(role.displayName), backgroundColor: role.roleId == app.floorQueue.first.roleId ? scheme.primaryContainer : null),
-          TextButton(
-            onPressed: app.myRoleId == null ? null : () => app.changeFloor(app.floorQueue.any((r) => r.roleId == app.myRoleId) ? 'lower' : 'raise'),
-            child: Text(app.floorQueue.any((r) => r.roleId == app.myRoleId) ? '放下' : '举手'),
-          ),
-          if (app.isAdmin) TextButton(onPressed: app.floorQueue.isEmpty ? null : () => app.changeFloor('skip'), child: const Text('跳过')),
-          if (app.isAdmin) TextButton(onPressed: app.floorQueue.isEmpty ? null : () => app.changeFloor('clear'), child: const Text('清空')),
-        ]),
-      ),
       Expanded(
         child: Center(
           child: ConstrainedBox(

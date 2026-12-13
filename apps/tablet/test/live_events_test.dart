@@ -97,8 +97,6 @@ void main() {
         request.response.write(jsonEncode({'sessionId': 's1', 'messages': <Object>[], 'nextSequence': 0, 'host': {'busy': false, 'speaking': false}}));
       } else if (request.uri.path == '/tablet/ui') {
         request.response.write(jsonEncode({'phaseTitle': '第一幕', 'phaseIndex': 1, 'phaseCount': 1, 'phases': <Object>[], 'controlsNote': '', 'pendingMaterialCount': 0, 'releasedMaterialCount': 0}));
-      } else if (request.uri.path == '/tablet/floor') {
-        request.response.write(jsonEncode({'version': 1, 'queue': <Object>[]}));
       }
       await request.response.close();
     });

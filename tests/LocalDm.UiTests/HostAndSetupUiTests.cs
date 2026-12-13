@@ -69,7 +69,7 @@ public sealed partial class HostAndSetupUiTests
                 Assert.True(input.AcceptsReturn);
                 Assert.True(input.FontSize >= 12);
 
-                foreach (var name in new[] { "AskStatusButton", "AskRulesButton", "DockReleaseButton", "DockAdvanceButton", "DockOpeningSpeechButton", "CompactButton", "DictationButton", "StopButton", "InputBox", "SendButton" })
+                foreach (var name in new[] { "AskStatusButton", "AskRulesButton", "DockAdvanceButton", "DockOpeningSpeechButton", "CompactButton", "DictationButton", "StopButton", "InputBox", "SendButton" })
                 {
                     var el = FindByName<FrameworkElement>(hostView!, name);
                     Assert.NotNull(el);
@@ -484,7 +484,7 @@ public sealed partial class HostAndSetupUiTests
         {
             Shell.ShowHostCommand.Execute(null);
             await Shell.Host.LoadDemoAsync();
-            await Shell.Host.Session.ExecuteAsync(GameCommandType.Start, null, null);
+            await Shell.Host.Session.ExecuteAsync(GameCommandType.Start);
             await WaitUntilAsync(() => !Shell.Host.IsBusy);
 
             Shell.Host.InputText = "大家都拿到角色本了，接下来做什么？";

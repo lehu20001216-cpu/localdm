@@ -118,7 +118,6 @@ describe('Rich Chat Blocks 数据契约、SSE 与 AppState 状态', () => {
       if (url.pathname === '/tablet/ui') {
         return jsonResponse({ sessionId: 's-sse', contentGeneration: 2, phaseId: 'p1', revision: 1, phaseTitle: '第一幕', phases: [], controls: [] });
       }
-      if (url.pathname === '/tablet/floor') return jsonResponse({ generation: 2, version: 1, queue: [] });
       if (url.pathname === '/tablet/whisper') {
         return jsonResponse({ sessionId: 's-sse', generation: 2, roleId: 'role-1', messages: [] });
       }
@@ -170,7 +169,6 @@ describe('Rich Chat Blocks 数据契约、SSE 与 AppState 状态', () => {
       if (url.pathname === '/tablet/ui') {
         return jsonResponse({ sessionId: 's1', contentGeneration: 1, phaseId: 'p1', revision: 1, phaseTitle: '第一幕', phases: [], controls: [] });
       }
-      if (url.pathname === '/tablet/floor') return jsonResponse({ generation: 1, version: 1, queue: [] });
       if (url.pathname === '/tablet/whisper' && init?.method === 'GET') {
         return jsonResponse({ sessionId: 's1', generation: 1, roleId: 'role-1', messages: [] });
       }
@@ -323,7 +321,6 @@ describe('Rich Chat Blocks 数据契约、SSE 与 AppState 状态', () => {
       if (url.pathname === '/tablet/ui') {
         return jsonResponse({ sessionId: 's-hint', contentGeneration: 2, phaseId: 'p1', revision: 1, phaseTitle: '第一幕', phases: [], controls: [] });
       }
-      if (url.pathname === '/tablet/floor') return jsonResponse({ generation: 2, version: 1, queue: [] });
       if (url.pathname === '/tablet/whisper') {
         return jsonResponse({ sessionId: 's-hint', generation: 2, roleId: 'role-1', messages: [] });
       }

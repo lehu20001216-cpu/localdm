@@ -110,9 +110,6 @@ function createTableServer(opts: { useEtag: boolean }) {
         releasedMaterialCount: 0,
       }, 200, currentTag);
     }
-    if (path === '/tablet/floor') {
-      return jsonRes({ generation: 1, version: 1, queue: [] }, 200, currentTag);
-    }
     if (path === '/tablet/whisper') {
       return jsonRes({
         sessionId: 'sess-perf',

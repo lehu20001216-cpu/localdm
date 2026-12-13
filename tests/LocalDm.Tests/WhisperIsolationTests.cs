@@ -373,7 +373,7 @@ public sealed class WhisperIsolationTests : IDisposable
         var whisper = new DelayedSqliteTabletWhisper(store);
         var speech = new TabletSpeechService(state, new NoTabletSpeech(), TimeProvider.System);
         var events = new TabletEventStream(
-            new EmptyTabletUiSource(), new SyntheticPublicFeed(), speech, state, new TabletFloorQueue());
+            new EmptyTabletUiSource(), new SyntheticPublicFeed(), speech, state);
         var service = new TabletWhisperService(state, whisper, events);
 
         var pending = service.ReplyAsync("device-a", identity, "旧认领发出的私聊", TestContext.Current.CancellationToken);
@@ -404,7 +404,7 @@ public sealed class WhisperIsolationTests : IDisposable
         var whisper = new DelayedSqliteTabletWhisper(store);
         var speech = new TabletSpeechService(state, new NoTabletSpeech(), TimeProvider.System);
         var events = new TabletEventStream(
-            new EmptyTabletUiSource(), new SyntheticPublicFeed(), speech, state, new TabletFloorQueue());
+            new EmptyTabletUiSource(), new SyntheticPublicFeed(), speech, state);
         var service = new TabletWhisperService(state, whisper, events);
 
         var pending = service.ReplyAsync("device-a", identity, "旧认领发出的私聊", TestContext.Current.CancellationToken);
@@ -437,7 +437,7 @@ public sealed class WhisperIsolationTests : IDisposable
         };
         var speech = new TabletSpeechService(state, new NoTabletSpeech(), TimeProvider.System);
         var events = new TabletEventStream(
-            new EmptyTabletUiSource(), new SyntheticPublicFeed(), speech, state, new TabletFloorQueue());
+            new EmptyTabletUiSource(), new SyntheticPublicFeed(), speech, state);
         var service = new TabletWhisperService(state, whisper, events);
 
         var pending = Task.Factory.StartNew(

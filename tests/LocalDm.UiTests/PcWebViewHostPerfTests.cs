@@ -45,7 +45,7 @@ public sealed class PcWebViewHostPerfTests
         await shell.InitializeAsync(CancellationToken.None);
         shell.ShowHostCommand.Execute(null);
         await host.LoadDemoAsync();
-        await host.Session.ExecuteAsync(GameCommandType.Start, null, null);
+        await host.Session.ExecuteAsync(GameCommandType.Start);
         await WaitUntilAsync(() => !host.IsBusy, TimeSpan.FromSeconds(10));
         gateway.BlockNext = !interrupt;
         tts.HoldPlayback = interrupt;
@@ -268,7 +268,7 @@ public sealed class PcWebViewHostPerfTests
             await browser.ExecuteScriptAsync(MeasurementScript);
             await Task.Delay(TimeSpan.FromSeconds(5));
             await browser.ExecuteScriptAsync("window.__p104.stop()");
-            await shell.Host.Session.ExecuteAsync(GameCommandType.Start, null, null);
+            await shell.Host.Session.ExecuteAsync(GameCommandType.Start);
             await tts.FirstCompleted.Task.WaitAsync(TimeSpan.FromSeconds(20));
             await WaitUntilAsync(() => shell.Host.CanReplayPhaseScript, TimeSpan.FromSeconds(5));
             await Task.Delay(600);

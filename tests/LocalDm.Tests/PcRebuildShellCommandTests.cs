@@ -57,11 +57,9 @@ public sealed class PcRebuildShellCommandTests
         Assert.True(Check("tablet.edit", new { operation = "device-admin", row = 0, column = 0, desired = true }, out var deviceAdmin));
         Assert.Equal("device-admin", deviceAdmin!.TabletEdit!.Operation);
         Assert.False(Check("tablet.edit", new { operation = "grant", row = 0, column = 0, desired = "true" }, out _));
-        Assert.True(Check("tablet.floor-next", new { }, out var floorNext));
-        Assert.Equal("TabletFloorNext", floorNext!.Command.ToString());
+        Assert.False(Check("tablet.floor-next", new { }, out _));
         Assert.False(Check("tablet.floor-next", new { roleName = "二号位" }, out _));
-        Assert.True(Check("tablet.floor-select", new { roleName = "二号位" }, out var floorSelect));
-        Assert.Equal("二号位", floorSelect!.Text);
+        Assert.False(Check("tablet.floor-select", new { roleName = "用户" }, out _));
         Assert.False(Check("tablet.floor-select", new { roleName = " " }, out _));
         Assert.False(Check("tablet.floor-select", new { roleName = "二号位", row = 1 }, out _));
         Assert.False(Check("settings.pick-ocr", new { path = "synthetic.exe" }, out _));

@@ -71,7 +71,7 @@ public sealed class SessionRecovery
             }
         }
 
-        return RecoveryResult.Ok(session);
+        return RecoveryResult.Ok(LocalDm.Core.Game.GameEngine.RestoreMaterials(session, package));
     }
 
     /// <summary>恢复后播音状态一律为 Idle；绝不自动重播或补做未确认操作。</summary>

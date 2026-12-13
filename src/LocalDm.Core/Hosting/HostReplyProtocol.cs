@@ -185,21 +185,10 @@ public static class HostReplyProtocol
                 ProposalKind = nameof(HostProposalKind.RevertPhase),
                 Label = "回到上一环节",
             },
-            HostProposalKind.CorrectVote => new ActionCardChatBlock
-            {
-                ProposalKind = nameof(HostProposalKind.CorrectVote),
-                Label = "重新录入票数",
-            },
             HostProposalKind.AdvancePhase => new ActionCardChatBlock
             {
                 ProposalKind = nameof(HostProposalKind.AdvancePhase),
                 Label = "推进环节",
-            },
-            HostProposalKind.ReleaseMaterial => new ActionCardChatBlock
-            {
-                ProposalKind = nameof(HostProposalKind.ReleaseMaterial),
-                Label = $"发放材料 {proposal.MaterialId}",
-                MaterialId = proposal.MaterialId,
             },
             HostProposalKind.StartCountdown => new ActionCardChatBlock
             {

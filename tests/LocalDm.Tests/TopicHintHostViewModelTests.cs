@@ -91,8 +91,6 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         using var fixture = await CreateFixtureAsync(pkg, new TestTabletContent(pkg));
         await fixture.Host.Session.ExecuteAsync(GameCommandType.Advance);
         await WaitUntilAsync(() => !fixture.Host.IsBusy);
-        await fixture.Host.Session.ExecuteAsync(GameCommandType.ReleaseMaterials, ["M1"]);
-        await WaitUntilAsync(() => !fixture.Host.IsBusy);
         fixture.Gateway.Requests.Clear();
 
         var sessionId = fixture.Host.Session.Session!.SessionId;

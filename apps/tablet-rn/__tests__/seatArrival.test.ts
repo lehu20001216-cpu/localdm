@@ -32,7 +32,7 @@ function table() {
         return answer({claimed:true,roleId:host.mine, claimEpoch: ++host.epoch, sessionStarted:host.started});
       }
       if (path === '/tablet/role/book') return answer({roleId:host.mine,sourcePageCount:2,openedPages:0});
-      if (['/tablet/public','/tablet/ui','/tablet/floor'].includes(path)) return answer(base);
+      if (['/tablet/public','/tablet/ui'].includes(path)) return answer(base);
       return answer({},404);
     });
     await s.poll();

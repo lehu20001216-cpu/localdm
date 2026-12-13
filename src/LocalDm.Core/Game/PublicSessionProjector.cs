@@ -27,12 +27,6 @@ public static class PublicSessionProjector
                 s.SegmentId == id && s.Visibility == SegmentVisibility.Public))
             .ToArray();
 
-        // 投票环节只显示本轮自己的汇总：上一轮的票不能让界面以为这一轮已经录过。
-        var votes = !phase.IsVotePhase
-            ? session.VoteSummary
-            : session.VoteHistory.FirstOrDefault(r => r.PhaseId == phase.PhaseId)?.Summary
-              ?? (GameEngine.HasSummaryFor(session, package, phase) ? session.VoteSummary : null);
-
         var unlocked = TruthAccess.IsUnlocked(session);
         var revealed = unlocked
             ? TruthAccess.RevealedTexts(package, session).ToArray()
@@ -48,7 +42,6 @@ public static class PublicSessionProjector
             ElapsedActiveSeconds = session.ElapsedActiveSeconds,
             ActiveSinceUtc = session.ActiveSinceUtc,
             ElapsedSeconds = SessionClock.ElapsedSeconds(session, now),
-            VoteRoundSequence = session.VoteRoundSequence,
             CurrentPhase = new PublicPhaseView
             {
                 PhaseId = phase.PhaseId,
@@ -58,7 +51,6 @@ public static class PublicSessionProjector
                 Hint = phase.Hint,
                 AdvanceLabel = phase.AdvanceLabel,
                 RevealLabel = phase.RevealLabel,
-                RequiresAllMaterials = phase.RequiresAllMaterials,
                 CanOpenSession = phase.OffersOpeningSpeech,
                 Index = phaseIndex + 1,
                 Count = package.Phases.Count,
@@ -67,30 +59,7 @@ public static class PublicSessionProjector
                 .Select(p => new PublicPhaseTrackItem { PhaseId = p.PhaseId, Title = p.Title })
                 .ToArray(),
             ReleasedMaterialIds = session.ReleasedMaterialIds,
-            BackfillableMaterialIds = session.BackfillableMaterialIds,
-            VoteSummary = votes is null
-                ? null
-                : new PublicVoteSummaryView
-                {
-                    Counts = votes.Counts
-                        .Select(c => new PublicVoteCount { Option = c.Option, Count = c.Count })
-                        .ToArray(),
-                    TotalVotes = votes.Total,
-                },
-            VoteSummaryPhaseId = session.VoteSummaryPhaseId,
-            VoteHistory = session.VoteHistory.Select(record => new PublicPhaseVoteRecordView
-            {
-                PhaseId = record.PhaseId,
-                Summary = new PublicVoteSummaryView
-                {
-                    Counts = record.Summary.Counts.Select(c => new PublicVoteCount
-                    {
-                        Option = c.Option,
-                        Count = c.Count,
-                    }).ToArray(),
-                    TotalVotes = record.Summary.Total,
-                },
-            }).ToArray(),
+            VoteSummary = null,
             RevealedTexts = revealed,
         };
 
@@ -120,7 +89,7 @@ public static class PublicSessionProjector
             case SessionState.Playing:
                 foreach (var action in phase.AllowedActions)
                 {
-                    if (action is PublicAction.Start or PublicAction.Resume)
+                    if (action is PublicAction.Start or PublicAction.Resume or PublicAction.ReleaseMaterials or PublicAction.SubmitVoteSummary)
                     {
                         continue;
                     }

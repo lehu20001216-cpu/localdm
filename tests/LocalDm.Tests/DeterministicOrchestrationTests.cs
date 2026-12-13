@@ -157,62 +157,6 @@ public sealed class DeterministicOrchestrationTests : IDisposable
         Assert.Empty(boundResult.LintIssues);
     }
 
-    // ── 2. StoryletEvaluator 私密剧透音频优先级判定 ──────────────────────────
-
-    [Theory]
-    [InlineData(HostAutonomyMode.Assisted, AutonomyPermission.Auto)]
-    [InlineData(HostAutonomyMode.AutoPilot, AutonomyPermission.Auto)]
-    [InlineData(HostAutonomyMode.Manual, AutonomyPermission.HumanOnly)]
-    public void StoryletEvaluator_classifies_private_spoiler_cue_as_SendPrivateCue_instead_of_PlaySpoilerCue(
-        HostAutonomyMode mode,
-        AutonomyPermission expectedPrivatePermission)
-    {
-        var pkg = CreateMultiRolePackage();
-        var phase = pkg.Phases[0];
-        var privateStorylet = new PhaseStorylet
-        {
-            StoryletId = "st-private-cue",
-            Title = "私发暗室音频",
-            Trigger = StoryletTriggerKind.OnEnter,
-            Priority = 10,
-            Condition = new PhaseElapsedAtLeastCondition { Seconds = 0 },
-            Effect = new EnqueueCueEffect { CueId = "cue-a", Target = StoryletCueTarget.Public },
-            Autonomy = StoryletAutonomy.Auto,
-        };
-        var publicSpoilerStorylet = new PhaseStorylet
-        {
-            StoryletId = "st-public-spoiler",
-            Title = "公放剧透音频",
-            Trigger = StoryletTriggerKind.OnEnter,
-            Priority = 5,
-            Condition = new PhaseElapsedAtLeastCondition { Seconds = 0 },
-            Effect = new EnqueueCueEffect { CueId = "cue-public-spoiler", Target = StoryletCueTarget.Public },
-            Autonomy = StoryletAutonomy.Auto,
-        };
-
-        var phaseWithStorylets = phase with { Storylets = [privateStorylet, publicSpoilerStorylet] };
-        var session = SyntheticPackage.NewSession() with
-        {
-            State = SessionState.Playing,
-            CurrentPhaseId = phaseWithStorylets.PhaseId,
-        };
-
-        var result = StoryletEvaluator.Evaluate(new StoryletEvaluationContext
-        {
-            Package = pkg with { Phases = [phaseWithStorylets, .. pkg.Phases.Skip(1)] },
-            Session = session,
-            CurrentPhase = phaseWithStorylets,
-            Trigger = StoryletTriggerKind.OnEnter,
-            AutonomyMode = mode,
-        });
-
-        var privateMatch = Assert.Single(result.Matches, m => m.Storylet.StoryletId == "st-private-cue");
-        Assert.Equal(expectedPrivatePermission, privateMatch.EffectivePermission);
-
-        var publicMatch = Assert.Single(result.Matches, m => m.Storylet.StoryletId == "st-public-spoiler");
-        Assert.Equal(AutonomyPermission.HumanOnly, publicMatch.EffectivePermission);
-    }
-
     // ── 3. 《请将我深埋》pkg-37327a10beae-1.json 实包校验与防卡死注入 ───────
 
     [Fact]
@@ -294,7 +238,6 @@ public sealed class DeterministicOrchestrationTests : IDisposable
         var pkg = CreateMultiRolePackage();
         using var fixture = await CreateHostAsync(pkg, mode);
         var host = fixture.Host;
-        await host.Session.ReleaseMaterialAsync("M1");
         var sessionId = host.Session.Session!.SessionId;
 
         fixture.Gateway.NextReply = "这张现场照片递给你看。\n〔提议：私发线索|角色=role-a|id=card-pub-1〕";
@@ -341,7 +284,6 @@ public sealed class DeterministicOrchestrationTests : IDisposable
         var pkg = CreateMultiRolePackage();
         using var fixture = await CreateHostAsync(pkg, HostAutonomyMode.Assisted);
         var host = fixture.Host;
-        await host.Session.ReleaseMaterialAsync("M1");
         var sessionId = host.Session.Session!.SessionId;
 
         var cases = new (string ModelReply, string ExpectedGuardCode, bool ExpectSanitizedClaim)[]
@@ -436,7 +378,6 @@ public sealed class DeterministicOrchestrationTests : IDisposable
         var pkg = CreateMultiRolePackage();
         using var fixture = await CreateHostAsync(pkg, HostAutonomyMode.Manual);
         var host = fixture.Host;
-        await host.Session.ReleaseMaterialAsync("M1");
         var sessionId = host.Session.Session!.SessionId;
 
         fixture.Gateway.NextReply = "〔提议：私发音频|角色=role-a|id=cue-a〕";

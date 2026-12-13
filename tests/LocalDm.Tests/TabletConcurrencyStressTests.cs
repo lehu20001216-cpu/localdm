@@ -400,7 +400,7 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
     }
 
     [Fact]
-    public async Task Prewarming_populates_disk_cache_after_deal_without_blocking_and_immutable_cache_returns_304()
+    public async Task Prewarming_populates_disk_cache_after_start_without_blocking_and_immutable_cache_returns_304()
     {
         var ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(_root);
@@ -471,17 +471,14 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
         };
 
         var pkg = CreateSixRoleSyntheticPackage() with { Tablet = manifest };
-        var currentSession = GameEngine.Apply(
-            SyntheticPackage.NewSession() with
+        var currentSession = SyntheticPackage.NewSession() with
             {
                 SessionId = "s-prewarm-1",
                 PackageId = pkg.PackageId,
                 PackageVersion = pkg.Version,
                 ManifestHash = pkg.ManifestHash,
                 CurrentPhaseId = pkg.Phases[0].PhaseId,
-            },
-            pkg,
-            SyntheticPackage.Command(GameCommandType.Start, 0, "op-start", sessionId: "s-prewarm-1"));
+        };
         var flow = new AcceptingFlow(pkg, () => currentSession, next => currentSession = next);
 
         var content = new PackageTabletContent(pkg, assetRoot);
@@ -517,21 +514,20 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
                 using var uiResp = await clients[0].GetAsync("/tablet/ui", ct);
                 Assert.Equal(HttpStatusCode.OK, uiResp.StatusCode);
 
-                // 模拟发牌动作（ReleaseMaterials）：响应必须不被后台预热阻塞
+            // Entry must not block on background cache warming.
                 var dealSw = Stopwatch.StartNew();
                 using var flowResp = await clients[0].PostAsJsonAsync("/tablet/flow", new
                 {
-                    kind = TabletUiControlKind.ReleaseMaterials,
+                kind = TabletUiControlKind.Start,
                     sessionId = currentSession.SessionId,
                     contentGeneration = 0,
                     phaseId = currentSession.CurrentPhaseId,
                     expectedRevision = currentSession.Revision,
-                    operationId = "op-release-mat1",
-                    materialIds = new[] { "mat-1" },
+                operationId = "op-start",
                 }, ct);
                 dealSw.Stop();
                 Assert.Equal(HttpStatusCode.OK, flowResp.StatusCode);
-                Assert.True(dealSw.ElapsedMilliseconds < 200, $"发牌主响应被预热阻塞：{dealSw.ElapsedMilliseconds}ms");
+                Assert.True(dealSw.ElapsedMilliseconds < 200, $"开局主响应被预热阻塞：{dealSw.ElapsedMilliseconds}ms");
 
                 // 等待后台静默预热将 2048px 缩图与 480px 缩略图均落盘到 assets/tablet-sized
                 var expectedCacheFile = Path.Combine(content.TabletSizedCacheDirectory!, $"{cardHash}-{TabletImageDefaults.MaxLongEdge}.jpg");
@@ -971,22 +967,15 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
             string actorLabel,
             CancellationToken cancellationToken)
         {
-            if (kind == TabletUiControlKind.ReleaseMaterials && context.MaterialIds is { Count: > 0 } mats)
+            if (kind == TabletUiControlKind.Start)
             {
                 var updated = GameEngine.Apply(
                     getSession(),
                     pkg,
-                    SyntheticPackage.Command(GameCommandType.ReleaseMaterials, context.ExpectedRevision, context.OperationId, materials: mats, sessionId: context.SessionId));
+                    SyntheticPackage.Command(GameCommandType.Start, context.ExpectedRevision, context.OperationId, sessionId: context.SessionId));
                 setSession(updated);
             }
             return Task.FromResult(new TabletFlowActionResult(true, "OK", "已执行", 200));
         }
-
-        public Task<TabletFlowActionResult> SubmitVoteAsync(
-            IReadOnlyDictionary<string, int> counts,
-            TabletActionContext context,
-            string actorLabel,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(new TabletFlowActionResult(true, "OK", "已汇总", 200));
     }
 }

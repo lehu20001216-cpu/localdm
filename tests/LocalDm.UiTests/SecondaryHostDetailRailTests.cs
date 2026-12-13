@@ -21,9 +21,9 @@ public sealed class SecondaryHostDetailRailTests
         Assert.True(Has(stop, "Condition", "Binding", "{Binding IsHostActive}"));
         Assert.True(Has(stop, "Condition", "Binding", "{Binding Host.ShowConversation}"));
         Assert.Equal("{Binding StopCommand}", Attr(Named(View("Host"), "StopButton"), "Command"));
-        foreach (var name in new[] { "ReleaseButton", "AdvanceButton" })
+        foreach (var name in new[] { "AdvanceButton" })
             Assert.True(Has(Named(shell, name), "Condition", "Binding", "{Binding ShowConversation}"));
-        Assert.Equal("{Binding Session.SubmitVoteCommand}", Attr(Named(shell, "VoteButton"), "Command"));
+        Assert.DoesNotContain("Session.SubmitVoteCommand", shell.ToString(), StringComparison.Ordinal);
         Assert.Equal("{Binding Session.RestartCommand}", Attr(Named(shell, "RestartButton"), "Command"));
     }
 

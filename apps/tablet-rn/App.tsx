@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState as RNAppState, Platform, StyleSheet, View } from 'react-native';
+import { AppState as RNAppState, Platform, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AmbientBackdrop } from './src/components/AmbientBackdrop';
@@ -196,6 +196,16 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
   const app = useAppState();
   const prevStageRef = useRef<Stage>(app.stage);
   const [cacheWaitTimedOut, setCacheWaitTimedOut] = useState(false);
+  const [adminNotice, setAdminNotice] = useState(false);
+  useEffect(() => {
+    if (!app.isAdmin) {
+      setAdminNotice(false);
+      return;
+    }
+    setAdminNotice(true);
+    const timer = setTimeout(() => setAdminNotice(false), 3500);
+    return () => clearTimeout(timer);
+  }, [app.isAdmin]);
 
   useAndroidBack(0, true, () => {
     if (app.stage === 'waitingStory' || app.stage === 'preparing' || app.stage === 'pickRole' || app.stage === 'waitingSeats') {
@@ -254,6 +264,14 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
         <DownloadScreen />
       ) : (
         <Shell />
+      )}
+      {adminNotice && app.isAdmin && (
+        <View pointerEvents="none" style={{position:'absolute',top:68,alignSelf:'center',maxWidth:'90%',
+          borderRadius:18,paddingVertical:10,paddingHorizontal:18,backgroundColor:COLORS.night.bg}}>
+          <Text accessibilityLiveRegion="polite" style={{color:COLORS.night.ink,fontSize:17}}>
+            你是管理员，由你带大家进入下一环节
+          </Text>
+        </View>
       )}
     </View>
   );

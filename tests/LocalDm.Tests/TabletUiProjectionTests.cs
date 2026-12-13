@@ -178,6 +178,29 @@ public sealed class TabletUiProjectionTests
     }
 
     [Fact]
+    public void Only_unsolved_required_checkpoints_block_normal_advance()
+    {
+        var phase = Package.Phases[0] with { Checkpoints = [
+            new PhaseCheckpoint("req", "x", "y", RequiredToAdvance: true),
+            new PhaseCheckpoint("opt", "x", "y")] };
+        var pack = Package with { Phases = [phase, .. Package.Phases.Skip(1)] };
+        var playing = PhaseFlowTests.Started();
+        var blocked = TabletUiProjector.Project(pack, playing, Feed(playing.SessionId), false, false);
+        Assert.Equal(1, blocked.RemainingCheckpoints);
+        Assert.True(blocked.CanOverrideCheckpointGate);
+        Assert.False(blocked.CanAdvanceNow);
+        Assert.False(Ctl(blocked, TabletUiControlKind.Advance).Enabled);
+        var busy = TabletUiProjector.Project(pack, playing, Feed(playing.SessionId), true, false);
+        Assert.False(busy.CanOverrideCheckpointGate);
+        var ready = TabletUiProjector.Project(pack, playing, Feed(playing.SessionId), false, false,
+            new Dictionary<string, CheckpointProgress> { ["req"] =
+                new(phase.PhaseId, "req", CheckpointStatus.Solved, 0, DateTimeOffset.UtcNow) });
+        Assert.True(ready.CanAdvanceNow);
+        Assert.True(Ctl(ready, TabletUiControlKind.Advance).Enabled);
+        Assert.False(ready.CanOverrideCheckpointGate);
+    }
+
+    [Fact]
     public void Controls_follow_session_state()
     {
         // Prepared
@@ -196,24 +219,22 @@ public sealed class TabletUiProjectionTests
         Assert.True(pauseStarted.Visible);
         Assert.Equal("暂停本局", pauseStarted.Label);
         Assert.False(Ctl(started, TabletUiControlKind.Start).Visible);
-        Assert.False(Ctl(started, TabletUiControlKind.ReleaseMaterials).Visible);
-        Assert.False(Ctl(started, TabletUiControlKind.SubmitVote).Visible);
+        Assert.DoesNotContain(started.Controls, c => c.Kind == TabletUiControlKind.ReleaseMaterials);
+        Assert.DoesNotContain(started.Controls, c => c.Kind == TabletUiControlKind.SubmitVote);
         Assert.False(Ctl(started, TabletUiControlKind.Reveal).Visible);
         Assert.False(Ctl(started, TabletUiControlKind.Complete).Visible);
 
         // AdvancedTo(2)
         var s2 = Proj(PhaseFlowTests.AdvancedTo(2));
-        var rel2 = Ctl(s2, TabletUiControlKind.ReleaseMaterials);
-        Assert.True(rel2.Visible);
-        Assert.Equal("发放材料 M1", rel2.Label);
-        Assert.Equal(2, s2.PendingMaterialCount);
+        Assert.DoesNotContain(s2.Controls, c => c.Kind is TabletUiControlKind.ReleaseMaterials or TabletUiControlKind.BackfillMaterials);
+        Assert.True(Ctl(s2, TabletUiControlKind.Advance).Enabled);
+        Assert.Equal(2, s2.ReleasedMaterialCount);
 
         // AdvancedTo(4)
         var s4 = Proj(PhaseFlowTests.AdvancedTo(4));
-        var vote4 = Ctl(s4, TabletUiControlKind.SubmitVote);
-        Assert.True(vote4.Visible);
-        Assert.False(vote4.Enabled);
-        Assert.False(Ctl(s4, TabletUiControlKind.Advance).Visible);
+        Assert.DoesNotContain(s4.Controls, c => c.Kind == TabletUiControlKind.SubmitVote);
+        Assert.True(Ctl(s4, TabletUiControlKind.Advance).Visible);
+        Assert.True(Ctl(s4, TabletUiControlKind.Advance).Enabled);
 
         // AdvancedTo(5)
         var s5 = Proj(PhaseFlowTests.AdvancedTo(5));
@@ -244,13 +265,11 @@ public sealed class TabletUiProjectionTests
     {
         var projBusy = Proj(PhaseFlowTests.AdvancedTo(2), busy: true);
         var adv = Ctl(projBusy, TabletUiControlKind.Advance);
-        var rel = Ctl(projBusy, TabletUiControlKind.ReleaseMaterials);
+        Assert.DoesNotContain(projBusy.Controls, c => c.Kind == TabletUiControlKind.ReleaseMaterials);
         var pause = Ctl(projBusy, TabletUiControlKind.PauseResume);
 
         Assert.True(adv.Visible);
         Assert.False(adv.Enabled);
-        Assert.True(rel.Visible);
-        Assert.False(rel.Enabled);
         Assert.True(pause.Visible);
         Assert.False(pause.Enabled);
         Assert.True(projBusy.HostBusy);

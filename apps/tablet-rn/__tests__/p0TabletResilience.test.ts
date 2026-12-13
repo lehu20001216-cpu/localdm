@@ -148,7 +148,6 @@ describe('P0 平板零误报断线、背压调度、SSE 增量直推与本地优
           releasedMaterialCount: 0,
         });
       }
-      if (u.pathname === '/tablet/floor') return jsonRes({ generation: 1, version: 1, queue: [] });
       if (u.pathname.includes('/inspect')) {
         throw new Error('inspect timeout');
       }
@@ -274,7 +273,6 @@ describe('P0 平板零误报断线、背压调度、SSE 增量直推与本地优
       if (p === '/tablet/role/progress') return jsonRes({}, 404);
       if (p === '/tablet/public') return jsonRes({ sessionId: 's-j', generation: 1, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
       if (p === '/tablet/ui') return jsonRes({ sessionId: 's-j', contentGeneration: 1, phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
-      if (p === '/tablet/floor') return jsonRes({ generation: 1, version: 1, queue: [] });
       return jsonRes({}, 404);
     });
     state.stage = 'waitingStory';
@@ -513,7 +511,6 @@ describe('P0 平板零误报断线、背压调度、SSE 增量直推与本地优
           releasedMaterialCount: 0,
         });
       }
-      if (p === '/tablet/floor') return jsonRes({ generation: 1, version: 1, queue: [] });
       if (p === '/tablet/whisper') {
         return jsonRes({ sessionId: 'sess-sse', generation: 1, roleId: 'role-1', messages: [] });
       }
@@ -639,7 +636,6 @@ describe('P0 平板零误报断线、背压调度、SSE 增量直推与本地优
       if (p === '/tablet/role/progress') return jsonRes({}, 404);
       if (p === '/tablet/public') return jsonRes({ sessionId: 'sess-cache', generation: 1, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
       if (p === '/tablet/ui') return jsonRes({ sessionId: 'sess-cache', contentGeneration: 1, phaseTitle: '第一幕', phaseIndex: 1, phaseCount: 2, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
-      if (p === '/tablet/floor') return jsonRes({ generation: 1, version: 1, queue: [] });
       if (p === '/tablet/cards/card-1/front') {
         if (init?.method === 'HEAD') return imgRes(cardFrontBytes, 200);
         return imgRes(cardFrontBytes, 200);

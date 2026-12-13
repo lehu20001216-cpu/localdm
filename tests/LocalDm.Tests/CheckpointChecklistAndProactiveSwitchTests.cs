@@ -106,7 +106,7 @@ public sealed class CheckpointChecklistAndProactiveSwitchTests : IDisposable
         {
             Checkpoints =
             [
-                new PhaseCheckpoint("cp-secret-1", "SECRET_GOAL_1", "SECRET_LIGHT_1", HeavyHint: "SECRET_HEAVY_1", TopicLabel: " 动机 "),
+                new PhaseCheckpoint("cp-secret-1", "SECRET_GOAL_1", "SECRET_LIGHT_1", HeavyHint: "SECRET_HEAVY_1", TopicLabel: " 动机 ", RequiredToAdvance: true),
                 new PhaseCheckpoint("cp-secret-2", "SECRET_GOAL_2", "SECRET_LIGHT_2", TopicLabel: null),
             ],
         };
@@ -145,7 +145,7 @@ public sealed class CheckpointChecklistAndProactiveSwitchTests : IDisposable
 
         await host.Session.ExecuteAsync(GameCommandType.Start);
         await WaitUntilAsync(() => !host.IsBusy && host.CheckpointItems.Count == 2, ct);
-
+        Assert.False(host.Session.CanAdvance);
         // 验证状态 JSON 包含 label/solved，不含任何 Goal / 提示 / CheckpointId
         var pcJson = JsonSerializer.Serialize(router.Snapshot(), PcJsonOptions);
         Assert.Contains("\"checkpointItems\":[{\"index\":0,\"label\":\"动机\",\"solved\":false},{\"index\":1,\"label\":\"第 2 项\",\"solved\":false}]", pcJson, StringComparison.Ordinal);
@@ -174,6 +174,7 @@ public sealed class CheckpointChecklistAndProactiveSwitchTests : IDisposable
         var msgCountBefore = host.Messages.Count;
         await host.SetCheckpointSolvedAsync(0, "动机", true);
         await WaitUntilAsync(() => host.CheckpointItems[0].Solved && !host.HintTopics.Contains("动机"), ct);
+        Assert.True(host.Session.CanAdvance);
         var afterSolved = await store.ReadCheckpointProgressAsync(sessionId, ct);
         var rowSolved = afterSolved.Single(r => r.CheckpointId == "cp-secret-1");
         Assert.Equal(CheckpointStatus.Solved, rowSolved.Status);
@@ -191,7 +192,9 @@ public sealed class CheckpointChecklistAndProactiveSwitchTests : IDisposable
         Assert.Equal(2, rowUnsolved.HintLevelGiven);
 
         // 换环节后 CheckpointItems 换成新环节的
-        await host.Session.ExecuteAsync(GameCommandType.Advance);
+        Assert.False(host.Session.CanAdvance);
+        Assert.True(host.Session.CanOverrideCheckpointGate);
+        await host.Session.AdvanceWithOverrideAsync();
         await WaitUntilAsync(() => host.CheckpointItems.Count == 1 && host.CheckpointItems[0].Label == "作案时间", ct);
         Assert.Equal(new HostCheckpointItem(0, "作案时间", false), host.CheckpointItems[0]);
 
@@ -244,7 +247,7 @@ public sealed class CheckpointChecklistAndProactiveSwitchTests : IDisposable
         await settingsStore.SaveAsync(loaded with { ProactiveSpeechEnabled = true }, ct);
         Assert.True((await settingsStore.LoadAsync(ct)).ProactiveSpeechEnabled);
 
-        // 1. 默认关时：即使静默到点且 Assisted 模式，也不请求模型；但平板举手 prioritySpeaker 仍触发
+        // A disabled proactive switch must suppress all periodic prompts.
         var dbOff = Path.Combine(_root, "proactive-off.db");
         var storeOff = new SessionStore(dbOff);
         await storeOff.InitializeAsync(ct);
@@ -274,10 +277,6 @@ public sealed class CheckpointChecklistAndProactiveSwitchTests : IDisposable
         var normalCallsAfterTurns = gwOff.Requests.Count;
         await Task.Delay(120, ct);
         Assert.Equal(normalCallsAfterTurns, gwOff.Requests.Count);
-
-        // 关着时 prioritySpeaker 仍能触发
-        hostOff.OnPrioritySpeakerChanged(new TabletRole("r1", "甲"));
-        await WaitUntilAsync(() => gwOff.ProactiveCalls == 1, ct);
 
         // 2. Manual 档 + 开关开：也会请求模型
         var dbOn = Path.Combine(_root, "proactive-on.db");

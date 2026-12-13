@@ -75,9 +75,9 @@ public static class DemoPackage
         var segments = new[]
         {
             Seg("d-intro", "欢迎来到演示剧本，请大家先安静阅读自己的角色本。", SegmentVisibility.Public, "demo-s1"),
-            Seg("d-search", "现在开始第一轮搜证，请主持人按编号发放线索。", SegmentVisibility.Public, "demo-s2"),
+            Seg("d-search", "现在开始第一轮搜证，请大家查看本轮的公共线索。", SegmentVisibility.Public, "demo-s2"),
             Seg("d-discuss", "请就目前的线索进行讨论，主持人不会催促。", SegmentVisibility.Public, "demo-s3"),
-            Seg("d-vote", "请用纸笔投票，主持人录入汇总后再进入真相。", SegmentVisibility.Public, "demo-s4"),
+            Seg("d-vote", "请想好后同时用手指出来，指完由管理员进入下一环节。", SegmentVisibility.Public, "demo-s4"),
             Seg("d-truth", demoTruth, SegmentVisibility.Truth, "demo-s5"),
         };
 
@@ -136,7 +136,7 @@ public static class DemoPackage
                     "d-searchp", "搜证",
                     [PublicAction.Advance, PublicAction.ReleaseMaterials, PublicAction.Pause],
                     ["线索包一", "线索包二"], false, false, "d-search",
-                    hint: "本环节有两份材料，逐个发放后再继续。",
+                    hint: "本环节有两份材料，查看后可以继续。",
                     advanceLabel: "进入讨论",
                     requiresAllMaterials: true),
                 P(
@@ -147,9 +147,9 @@ public static class DemoPackage
                     advanceLabel: "进入投票"),
                 P(
                     "d-votep", "投票",
-                    [PublicAction.Advance, PublicAction.SubmitVoteSummary, PublicAction.Pause],
+                    [PublicAction.Advance, PublicAction.Pause],
                     [], true, false, "d-vote",
-                    hint: "完成纸笔投票，录入大家核对后的票数汇总。",
+                    hint: "请想好后同时用手指出来，指完由管理员进入下一环节。",
                     advanceLabel: "进入真相"),
                 P(
                     "d-revealp", "真相",

@@ -94,7 +94,7 @@ public sealed record PcTabletCard(string Label, bool Granted);
 public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabletCard> Cards);
 public sealed record PcTabletDevice(string Id, string Label, string RoleName, bool Admin, bool Online);
 public sealed record PcSeat(string RoleId, string Name, string? Image, bool Joined, bool Holding,
-    bool Online, string? Device, bool Admin);
+    bool Online, string? Device, bool Admin, string? DeviceId = null);
 public static class PcSeats
 {
     public static PcSeat[] Project(IReadOnlyList<TabletRole> roles, IReadOnlyList<string> claimed,
@@ -104,13 +104,13 @@ public static class PcSeats
             var joined = claimed.Contains(role.RoleId);
             var device = joined ? devices.FirstOrDefault(d => d.RoleId == role.RoleId) : null;
             return new PcSeat(role.RoleId, role.DisplayName, role.SeatImage, joined,
-                !joined && held.Contains(role.RoleId), device?.Online == true, device?.Label, device?.IsAdmin == true);
+                !joined && held.Contains(role.RoleId), device?.Online == true, device?.Label, device?.IsAdmin == true, device?.Id);
         }).ToArray();
 }
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
     string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
     string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "",
-    IReadOnlyList<string>? FloorQueue = null, int AdminCount = 0, string? QrCodeDataUrl = null,
+    int AdminCount = 0, string? QrCodeDataUrl = null,
     IReadOnlyList<PcTabletDevice>? Devices = null, IReadOnlyList<PcSeat>? Seats = null);
 public sealed record PcShellSnapshot(string Page, PcSessionState Session, PcHostState Host, PcSetupState Setup,
     PcWizardState? Wizard, PcTabletState? Tablet);
@@ -147,9 +147,6 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         Add(flow, session.IsStartVisible, session.CanStart, "session.start", session.StartLabel);
         Add(flow, session.IsAdvanceVisible, session.CanAdvance, "session.advance", session.AdvanceLabel);
         Add(flow, session.IsRevertVisible, session.CanRevert, "session.revert", session.PreviousPhaseTitle is { } prevTitle ? $"退回 · {prevTitle}" : "退回上一环");
-        Add(flow, session.IsReleaseVisible, session.CanReleaseMaterials, "session.release", session.ReleaseLabel);
-        Add(flow, session.BackfillableMaterialIds.Count > 0, session.CanBackfillMaterials, "session.backfill-materials", "补发残余材料");
-        Add(flow, session.IsVoteVisible, !session.Busy, "session.vote", session.SubmitVoteLabel);
         Add(flow, session.IsRevealVisible, session.CanReveal, "session.reveal", session.RevealLabel);
         Add(flow, session.IsCompleteVisible, session.CanComplete, "session.complete", session.CompleteLabel);
         Add(flow, session.IsPauseResumeVisible, session.CanPauseResume, "session.pause-resume", session.PauseResumeLabel);
@@ -214,10 +211,10 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             new(session.Projection is not null, session.Projection?.SessionId, session.Revision, session.SessionStateText,
                 sessionLabel, session.PublicTitle, session.PhaseTitle, session.Hint, session.Status, session.StatusIsSuccess,
                 session.PhaseRail.Select(p => new PcPhaseRow(p.Number, p.Title, p.IsCurrent, p.IsPast, p.Status)).ToArray(),
-                session.PhaseConditions.ToArray(), session.PendingMaterials.ToArray(), session.ReleasedMaterials.ToArray(),
+                session.PhaseConditions.ToArray(), [], session.ReleasedMaterials.ToArray(),
                 session.HasRevealedText ? session.RevealedText : null, session.IsRestartConfirming ? session.RestartWarning : null, flow,
                 host.PrivateAudioProgressText, session.SubmissionProgress.ToArray(),
-                session.BackfillableMaterialIds.ToArray(), session.CheckpointGateBlocked,
+                [], session.CheckpointGateBlocked,
                 host.AvailableRoleIds is { Count: > 0 } roleIds ? roleIds : null,
                 host.AvailablePrivateClueOptions is { Count: > 0 } clueOptions
                     ? clueOptions.Select(c => new PcPrivateClueOption(c.CardId, c.Label, c.GroupName, c.RecipientRoleId)).ToArray()
@@ -272,7 +269,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
                 tablet.Addresses.ToArray(), tablet.SelectedAddress, tablet.JoinedRoles.Select(r =>
                     new PcTabletRole(r.DisplayName, r.IsAdmin, r.PrivateCards.Select(c => new PcTabletCard(c.Label, c.IsGranted)).ToArray())).ToArray(),
-                tablet.PrivateGrantStatus, tablet.FloorQueue, tablet.AdminCount, tablet.QrCodeDataUrl,
+                tablet.PrivateGrantStatus, tablet.AdminCount, tablet.QrCodeDataUrl,
                 tablet.ConnectedDevices.Select(d => new PcTabletDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online)).ToArray(),
                 PcSeats.Project(tablet.TabletContent.Roles, seats?.ClaimedRoles.ToArray() ?? [],
                     seats?.HeldSeats ?? [], seats?.ConnectedDevices() ?? [])));
@@ -284,7 +281,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         var host = shell.Host;
         var session = host.Session;
         return new(
-            session.BackfillableMaterialIds.ToArray(),
+            [],
             session.CheckpointGateBlocked,
             host.HostAutonomyMode.ToString(),
             host.CuePlaybackCursor,
@@ -359,13 +356,10 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SessionStart => Run(session.StartCommand, session.CanStart),
             PcCommand.SessionAdvance => AdvanceSession(request.OverrideCheckpointGate),
             PcCommand.SessionRevert => Run(session.RevertCommand, session.CanRevert),
-            PcCommand.SessionRelease => Run(session.ReleaseMaterialsCommand, session.CanReleaseMaterials),
-            PcCommand.SessionBackfillMaterials => BackfillMaterials(request.MaterialIds),
             PcCommand.SessionPauseResume => Run(session.PauseResumeCommand, session.CanPauseResume),
             PcCommand.SessionReveal => Run(session.RevealCommand, session.CanReveal),
             PcCommand.SessionRevealSubmission => RevealSubmission(request.SubmissionId),
             PcCommand.SessionComplete => Run(session.CompleteCommand, session.CanComplete),
-            PcCommand.SessionVote => Vote(request.Text),
             PcCommand.SessionRestart => Run(session.RestartCommand, session.IsRestartVisible && session.CanRestart),
             PcCommand.SessionConfirmRestart => Run(session.ConfirmRestartCommand, session.IsRestartConfirming && session.CanRestart),
             PcCommand.SessionCancelRestart => Run(session.CancelRestartCommand, session.IsRestartConfirming),
@@ -387,9 +381,6 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SettingsExportLogs => ExportLogs(),
             PcCommand.SettingsPreviewSelectedVoice => PreviewVoice(request.Text),
             PcCommand.TabletEdit => EditTablet(request.TabletEdit),
-            PcCommand.TabletFloorNext => shell.IsHostActive && tablet?.AdvanceFloorQueue() == true,
-            PcCommand.TabletFloorSelect => shell.IsHostActive && request.Text is { } roleName
-                && tablet?.PrioritizeFloorRole(roleName) == true,
             PcCommand.WizardOpen => Run(shell.ShowImportCommand, !host.IsBusy && wizard?.Busy != true),
             PcCommand.WizardChooseFolder => ChooseFolder(),
             PcCommand.WizardNext => wizard is not null && Run(wizard.NextCommand, wizard.CanGoNext),
@@ -528,22 +519,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private bool AdvanceSession(bool overrideCheckpointGate)
     {
         var session = shell.Host.Session;
-        if (!session.CanAdvance) return false;
+        if (overrideCheckpointGate ? !session.CanOverrideCheckpointGate : !session.CanAdvance) return false;
         if (!overrideCheckpointGate) return Run(session.AdvanceCommand, session.CanAdvance);
         _ = ObserveSessionTaskAsync(session.AdvanceWithOverrideAsync(), "推进环节未完成，请重试。");
-        return true;
-    }
-
-    private bool BackfillMaterials(IReadOnlyList<string>? materialIds)
-    {
-        var session = shell.Host.Session;
-        if (!session.CanBackfillMaterials || materialIds is not { Count: > 0 }) return false;
-        var valid = materialIds
-            .Where(id => session.BackfillableMaterialIds.Contains(id, StringComparer.Ordinal))
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        if (valid.Length == 0) return false;
-        _ = ObserveSessionTaskAsync(session.BackfillMaterialsAsync(valid), "补发材料未完成，请重试。");
         return true;
     }
 
@@ -605,14 +583,6 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         var match = shell.Host.Messages.SingleOrDefault(m => m.Id == id);
         return match?.ReplayCommand is { } command && Run(command, match.CanReplay && !shell.Host.IsBusy);
     }
-    private bool Vote(string? text)
-    {
-        var session = shell.Host.Session;
-        if (text is null || !session.IsVoteVisible || session.Busy) return false;
-        session.VoteInput = text;
-        return Run(session.SubmitVoteCommand, session.CanSubmitVote);
-    }
-
     private bool RevealSubmission(string? submissionId)
     {
         var host = shell.Host;

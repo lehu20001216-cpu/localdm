@@ -193,42 +193,6 @@ public sealed class ProactiveDirectorTests : IDisposable
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "proactive-director-" + Guid.NewGuid().ToString("N"));
 
-    [Fact]
-    public void Urgent_hand_raise_respects_cooldown_and_human_turn_interval()
-    {
-        var start = DateTimeOffset.UtcNow;
-        var director = new ProactiveDirector(new ProactiveOptions
-        {
-            SilenceTimeout = TimeSpan.Zero,
-            SelfCorrectionWindow = TimeSpan.Zero,
-            MinimumHumanTurnsBetweenProactive = 1,
-        });
-        for (var turn = 0; turn < 4; turn++) director.RecordHumanTurn(start);
-
-        var first = director.TryRelease("我们继续讨论吧。", start.AddSeconds(1));
-        Assert.True(first.Allowed);
-
-        director.RecordHumanTurn(start.AddSeconds(2));
-        var blockedByCooldown = director.TryRelease(
-            "请说说你的发现。", start.AddSeconds(2), urgent: true, prioritySpeaker: "乙");
-        Assert.False(director.CanForecast(start.AddSeconds(2), urgent: true));
-        Assert.Equal(ProactiveBlockReason.Cooldown, blockedByCooldown.BlockReason);
-
-        director.RecordHumanTurn(start.AddSeconds(3));
-        director.RecordHumanTurn(start.AddSeconds(4));
-        Assert.False(director.CanForecast(start.AddSeconds(52), urgent: true));
-        var blockedByTurns = director.TryRelease(
-            "请说说你的发现。", start.AddSeconds(52), urgent: true, prioritySpeaker: "乙");
-        Assert.Equal(ProactiveBlockReason.HumanTurnInterval, blockedByTurns.BlockReason);
-
-        director.RecordHumanTurn(start.AddSeconds(5));
-        Assert.True(director.CanForecast(start.AddSeconds(52), urgent: true));
-        var urgent = director.TryRelease(
-            "请说说你的发现。", start.AddSeconds(52), urgent: true, prioritySpeaker: "乙");
-        Assert.True(urgent.Allowed);
-        Assert.StartsWith("乙，", urgent.Text, StringComparison.Ordinal);
-    }
-
     [Theory]
     [InlineData(1, 44, false)]
     [InlineData(1, 45, true)]
@@ -296,7 +260,7 @@ public sealed class ProactiveDirectorTests : IDisposable
     }
 
     [Fact]
-    public void Release_enforces_sixty_character_contract_and_names_priority_speaker_first()
+    public void Release_enforces_sixty_character_contract()
     {
         var start = DateTimeOffset.UtcNow;
         var director = new ProactiveDirector(new ProactiveOptions
@@ -309,16 +273,14 @@ public sealed class ProactiveDirectorTests : IDisposable
 
         Assert.Equal(
             ProactiveBlockReason.TooLong,
-            director.TryRelease(tooLong, start, urgent: true).BlockReason);
+            director.TryRelease(tooLong, start).BlockReason);
 
         var priority = director.TryRelease(
             "我们来聊聊目前的发现和接下来要核对的内容。",
-            start,
-            urgent: true,
-            prioritySpeaker: "乙");
+            start);
 
         Assert.True(priority.Allowed);
-        Assert.StartsWith("乙，", priority.Text, StringComparison.Ordinal);
+        Assert.Equal("我们来聊聊目前的发现和接下来要核对的内容。", priority.Text);
         Assert.InRange(priority.Text!.Length, 1, 60);
     }
 
@@ -353,7 +315,7 @@ public sealed class ProactiveDirectorTests : IDisposable
             host.InputText = $"合成玩家发言 {turn + 1}";
             await host.SendAsync();
         }
-        host.OnPrioritySpeakerChanged(new TabletRole("r1", "甲"));
+        _ = host.RunProactiveCheckAsync();
         await gateway.ProactiveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         var before = host.Conversation.Turns.Count;
@@ -438,7 +400,7 @@ public sealed class ProactiveDirectorTests : IDisposable
             Assert.Equal(HttpStatusCode.Accepted, warmup.StatusCode);
         }
 
-        host.OnPrioritySpeakerChanged(new TabletRole("r1", "甲"));
+        _ = host.RunProactiveCheckAsync();
         await gateway.ProactiveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
         var requestStartedAt = Stopwatch.GetTimestamp();
         using var response = await client.PostAsJsonAsync(
@@ -495,14 +457,14 @@ public sealed class ProactiveDirectorTests : IDisposable
         client.DefaultRequestHeaders.Add("X-LocalDm-Device", "speech-invite-race-device");
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, cancellationToken)).StatusCode);
 
-        var floor = app.Services.GetRequiredService<TabletFloorQueue>();
+        var floor = app.Services.GetRequiredService<TabletRecordingGate>();
         var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
         var recordingChecks = 0;
         HttpStatusCode? startedStatus = null;
         host.SetTabletRecordingSource(() =>
         {
             var wasRecording = floor.IsTabletRecording(generation);
-            if (Interlocked.Increment(ref recordingChecks) == 3)
+            if (Interlocked.Increment(ref recordingChecks) == 4)
             {
                 using var started = client.PostAsJsonAsync(
                     "/tablet/say/started",
@@ -514,7 +476,7 @@ public sealed class ProactiveDirectorTests : IDisposable
         }, action => floor.TryRunIfNoTabletRecording(generation, action));
 
         settings = settings with { AutoRead = true };
-        host.OnPrioritySpeakerChanged(new TabletRole("r1", "甲"));
+        await host.RunProactiveCheckAsync();
         Assert.Equal(HttpStatusCode.Accepted, startedStatus);
         Assert.True(floor.IsTabletRecording(generation));
 
@@ -526,58 +488,7 @@ public sealed class ProactiveDirectorTests : IDisposable
     }
 
     [Fact]
-    public async Task Periodic_check_restores_invitation_from_the_current_floor_queue_head()
-    {
-        Directory.CreateDirectory(_root);
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var gateway = new BlockingProactiveGateway();
-        var store = new SessionStore(Path.Combine(_root, "sessions.db"));
-        await store.InitializeAsync(cancellationToken);
-        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
-        var floor = new TabletFloorQueue();
-        var role = new TabletRole("r1", "甲");
-        floor.Change(1, "raise", role);
-        using var host = new HostViewModel(
-            new HostDirector(gateway, new SilentTts()),
-            () => settings,
-            new HostIntentRouter(),
-            new CommandDispatcher(store),
-            store,
-            new SilentTts(),
-            proactiveOptions: new ProactiveOptions
-            {
-                CheckInterval = TimeSpan.FromMilliseconds(20),
-                SilenceTimeout = TimeSpan.FromDays(1),
-                SelfCorrectionWindow = TimeSpan.Zero,
-            });
-        host.SetPrioritySpeakerSource(() => floor.Read(1).Roles.FirstOrDefault());
-        await host.LoadDemoAsync();
-        for (var turn = 0; turn < 4; turn++)
-        {
-            host.InputText = $"合成玩家发言 {turn + 1}";
-            await host.SendAsync();
-        }
-
-        host.OnPrioritySpeakerChanged(floor.Read(1).Roles.FirstOrDefault());
-        await gateway.ProactiveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
-        host.InputText = "我先补充一个问题";
-        await host.SendAsync();
-        await gateway.ProactiveCancelled.Task.WaitAsync(TimeSpan.FromSeconds(1), cancellationToken);
-        await WaitUntilAsync(() => gateway.ProactivePrompts.Count >= 2, cancellationToken);
-
-        var restoredPrompt = gateway.ProactivePrompts.Skip(1).First();
-        Assert.Contains("举手队列当前队首是「甲」", restoredPrompt, StringComparison.Ordinal);
-        await WaitUntilAsync(
-            () => host.Conversation.Turns.Any(turn => turn.Content.StartsWith("甲，", StringComparison.Ordinal)),
-            cancellationToken);
-        await WaitUntilAsync(
-            async () => (await store.LoadDmConversationAsync(DemoPackage.SessionId, cancellationToken))?.Turns
-                .Any(turn => turn.Content.StartsWith("甲，", StringComparison.Ordinal)) == true,
-            cancellationToken);
-    }
-
-    [Fact]
-    public async Task Tablet_recording_suppresses_periodic_queue_invites_until_ended()
+    public async Task Tablet_recording_suppresses_periodic_speech_until_ended()
     {
         Directory.CreateDirectory(_root);
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -594,8 +505,8 @@ public sealed class ProactiveDirectorTests : IDisposable
             new SilentTts(),
             proactiveOptions: new ProactiveOptions
             {
-                CheckInterval = TimeSpan.FromMilliseconds(20),
-                SilenceTimeout = TimeSpan.FromDays(1),
+                CheckInterval = TimeSpan.FromSeconds(10),
+                SilenceTimeout = TimeSpan.Zero,
                 SelfCorrectionWindow = TimeSpan.Zero,
             });
         await host.LoadDemoAsync();
@@ -618,10 +529,9 @@ public sealed class ProactiveDirectorTests : IDisposable
         client.DefaultRequestHeaders.Add("X-LocalDm-Device", "speech-recording-device-123456");
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, cancellationToken)).StatusCode);
 
-        var floor = app.Services.GetRequiredService<TabletFloorQueue>();
+        var floor = app.Services.GetRequiredService<TabletRecordingGate>();
         var state = app.Services.GetRequiredService<TabletSpikeState>();
         var generation = state.ContentGeneration;
-        host.SetPrioritySpeakerSource(() => floor.Read(generation).Roles.FirstOrDefault());
         host.SetTabletRecordingSource(
             () => floor.IsTabletRecording(generation),
             action => floor.TryRunIfNoTabletRecording(generation, action));
@@ -634,9 +544,8 @@ public sealed class ProactiveDirectorTests : IDisposable
             Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
         }
         Assert.True(floor.IsTabletRecording(generation));
-        floor.Change(generation, "raise", new TabletRole("r1", "甲"));
 
-        await Task.Delay(TimeSpan.FromMilliseconds(1200), cancellationToken);
+        await host.RunProactiveCheckAsync();
         Assert.Empty(gateway.ProactivePrompts);
 
         using (var ended = await client.PostAsync("/tablet/say/ended", null, cancellationToken))
@@ -644,8 +553,9 @@ public sealed class ProactiveDirectorTests : IDisposable
             Assert.Equal(HttpStatusCode.Accepted, ended.StatusCode);
         }
         Assert.False(floor.IsTabletRecording(generation));
+        _ = host.RunProactiveCheckAsync();
         await gateway.ProactiveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
-        Assert.Contains(gateway.ProactivePrompts, prompt => prompt.Contains("举手队列当前队首是「甲」", StringComparison.Ordinal));
+        Assert.Single(gateway.ProactivePrompts);
         await app.StopAsync(cancellationToken);
     }
 
@@ -663,7 +573,7 @@ public sealed class ProactiveDirectorTests : IDisposable
             new CommandDispatcher(store),
             store,
             new SilentTts(),
-            proactiveOptions: new ProactiveOptions { CheckInterval = TimeSpan.FromSeconds(10) });
+            proactiveOptions: new ProactiveOptions { CheckInterval = TimeSpan.FromSeconds(10), SilenceTimeout = TimeSpan.Zero, SelfCorrectionWindow = TimeSpan.Zero });
         await host.LoadDemoAsync();
         for (var turn = 0; turn < 4; turn++)
         {
@@ -672,14 +582,13 @@ public sealed class ProactiveDirectorTests : IDisposable
         }
         var turnsBeforeForecast = host.Conversation.Turns.Count;
 
-        host.OnPrioritySpeakerChanged(new TabletRole("r1", "甲"));
+        await host.RunProactiveCheckAsync();
         await WaitUntilAsync(
             () => host.Conversation.Turns.Skip(turnsBeforeForecast).Any(turn => turn.Role == "assistant"),
             TestContext.Current.CancellationToken);
 
         var thought = Assert.Single(host.Conversation.Turns.Skip(turnsBeforeForecast));
         Assert.Equal("assistant", thought.Role);
-        Assert.StartsWith("甲，", thought.Content, StringComparison.Ordinal);
         Assert.InRange(thought.Content.Length, 1, ProactiveDirector.MaximumCharacters);
         Assert.Contains(host.Messages, message => message.IsModelReply && message.Text == thought.Content);
         await WaitUntilAsync(

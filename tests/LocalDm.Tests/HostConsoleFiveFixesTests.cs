@@ -60,13 +60,9 @@ public sealed class HostConsoleFiveFixesTests : IDisposable
         // 推进到最后揭秘幕（含公放 spoiler 音频）
         await host.Session.ExecuteAsync(GameCommandType.Advance); // search
         await WaitUntilAsync(() => !host.IsBusy);
-        await host.Session.ReleaseMaterialAsync("M1");
-        await host.Session.ReleaseMaterialAsync("M2");
         await host.Session.ExecuteAsync(GameCommandType.Advance); // discuss
         await WaitUntilAsync(() => !host.IsBusy);
         await host.Session.ExecuteAsync(GameCommandType.Advance); // vote
-        await WaitUntilAsync(() => !host.IsBusy);
-        await host.Session.ExecuteAsync(GameCommandType.SubmitVoteSummary, votes: new VoteSummary { Counts = [new VoteCount { Option = "role-1", Count = package.PlayerCount }] });
         await WaitUntilAsync(() => !host.IsBusy);
         await host.Session.ExecuteAsync(GameCommandType.Advance); // reveal
         await WaitUntilAsync(() => !host.IsBusy);
@@ -215,13 +211,9 @@ public sealed class HostConsoleFiveFixesTests : IDisposable
         await WaitUntilAsync(() => !host.IsBusy);
         await host.Session.ExecuteAsync(GameCommandType.Advance); // search
         await WaitUntilAsync(() => !host.IsBusy);
-        await host.Session.ReleaseMaterialAsync("M1");
-        await host.Session.ReleaseMaterialAsync("M2");
         await host.Session.ExecuteAsync(GameCommandType.Advance); // discuss
         await WaitUntilAsync(() => !host.IsBusy);
         await host.Session.ExecuteAsync(GameCommandType.Advance); // vote
-        await WaitUntilAsync(() => !host.IsBusy);
-        await host.Session.ExecuteAsync(GameCommandType.SubmitVoteSummary, votes: new VoteSummary { Counts = [new VoteCount { Option = "role-1", Count = package.PlayerCount }] });
         await WaitUntilAsync(() => !host.IsBusy);
         await host.Session.ExecuteAsync(GameCommandType.Advance); // reveal
         await WaitUntilAsync(() => !host.IsBusy);
@@ -243,10 +235,8 @@ public sealed class HostConsoleFiveFixesTests : IDisposable
         Assert.Empty(fixture.Gateway.Requests);
     }
 
-    // ── 改动 3：连续发线索只播报一次、换环节取消、不占忙碌闸 ─────────
-
     [Fact]
-    public async Task ReleaseMaterials_debounces_three_batches_into_one_model_call_without_blocking()
+    public async Task Phase_entry_announces_all_groups_once_without_a_second_material_narration()
     {
         var basePkg = SyntheticPackage.Create();
         var extraMat = new Material
@@ -264,83 +254,15 @@ public sealed class HostConsoleFiveFixesTests : IDisposable
 
         using var fixture = await CreateFixtureAsync(package);
         var host = fixture.Host;
-        host.ReleaseNarrationDebounceDelay = TimeSpan.FromMilliseconds(1000);
 
         await host.Session.ExecuteAsync(GameCommandType.Start);
         await WaitUntilAsync(() => !host.IsBusy);
+        fixture.Gateway.Requests.Clear();
         await host.Session.ExecuteAsync(GameCommandType.Advance); // search
         await WaitUntilAsync(() => !host.IsBusy);
-        fixture.Gateway.Requests.Clear();
-
-        await host.Session.ReleaseMaterialAsync("M1");
-        Assert.True(host.Session.CanReleaseMaterials);
-        await host.Session.ReleaseMaterialAsync("M2");
-        Assert.True(host.Session.CanReleaseMaterials);
-        await host.Session.ReleaseMaterialAsync("M3");
-
-        Assert.Empty(fixture.Gateway.Requests);
-
-        await WaitUntilAsync(() => fixture.Gateway.Requests.Count == 1 && !host.IsBusy);
+        Assert.Equal(["M1", "M2", "M3"], host.Session.ReleasedMaterials.ToArray());
         Assert.Single(fixture.Gateway.Requests);
     }
-
-    [Fact]
-    public async Task ReleaseMaterials_pending_narration_is_cancelled_on_phase_advance()
-    {
-        var package = SyntheticPackage.Create();
-        using var fixture = await CreateFixtureAsync(package);
-        var host = fixture.Host;
-        host.ReleaseNarrationDebounceDelay = TimeSpan.FromMilliseconds(120);
-
-        await host.Session.ExecuteAsync(GameCommandType.Start);
-        await WaitUntilAsync(() => !host.IsBusy);
-        await host.Session.ExecuteAsync(GameCommandType.Advance); // search
-        await WaitUntilAsync(() => !host.IsBusy);
-        fixture.Gateway.Requests.Clear();
-
-        await host.Session.ReleaseMaterialAsync("M1");
-        await host.Session.ReleaseMaterialAsync("M2");
-        await host.Session.ExecuteAsync(GameCommandType.Advance); // discuss
-        await WaitUntilAsync(() => !host.IsBusy);
-
-        await Task.Delay(200, TestContext.Current.CancellationToken);
-        // 只会有 Advance 的一次 AnnouncePhase 请求，没有 ReleaseMaterials 请求
-        Assert.Single(fixture.Gateway.Requests);
-    }
-
-    // ── 改动 4：提交票数后不请求模型、不朗读 ───────────────────────
-
-    [Fact]
-    public async Task SubmitVoteSummary_does_not_call_model_or_speak_while_preserving_status_and_event()
-    {
-        var package = SyntheticPackage.Create();
-        using var fixture = await CreateFixtureAsync(package, autoRead: true);
-        var host = fixture.Host;
-
-        await host.Session.ExecuteAsync(GameCommandType.Start);
-        await WaitUntilAsync(() => !host.IsBusy);
-        await host.Session.ExecuteAsync(GameCommandType.Advance); // search
-        await WaitUntilAsync(() => !host.IsBusy);
-        await host.Session.ReleaseMaterialAsync("M1");
-        await host.Session.ReleaseMaterialAsync("M2");
-        await host.Session.ExecuteAsync(GameCommandType.Advance); // discuss
-        await WaitUntilAsync(() => !host.IsBusy);
-        await host.Session.ExecuteAsync(GameCommandType.Advance); // vote
-        await WaitUntilAsync(() => !host.IsBusy);
-
-        fixture.Gateway.Requests.Clear();
-        fixture.Tts.SpokenTexts.Clear();
-        var countBefore = host.Messages.Count;
-
-        await host.Session.ExecuteAsync(GameCommandType.SubmitVoteSummary, votes: new VoteSummary { Counts = [new VoteCount { Option = "role-1", Count = package.PlayerCount }] });
-        await WaitUntilAsync(() => !host.IsBusy);
-
-        Assert.Empty(fixture.Gateway.Requests);
-        Assert.Empty(fixture.Tts.SpokenTexts);
-        Assert.True(host.Messages.Count > countBefore);
-        Assert.Contains("票数汇总已生效", host.Session.Status, StringComparison.Ordinal);
-    }
-
     private async Task<FiveFixFixture> CreateFixtureAsync(ScriptPackage package, bool autoRead = false)
     {
         var dbRoot = Path.Combine(_root, Guid.NewGuid().ToString("N"));

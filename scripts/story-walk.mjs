@@ -298,20 +298,10 @@ async function walk() {
     for (let step = 1; step <= pkg.Phases.length; step++) {
       await sleep(2500);
       const phase = pkg.Phases[step - 1];
-      for (let k = 0; k < phase.MaterialIds.length && canDo(await api('ui'), 'ReleaseMaterials'); k++) { await flow('ReleaseMaterials'); await sleep(700); }
       const label = `环节${String(step).padStart(2, '0')}`;
       await capture(pc, `电脑-${label}`);
       if (phase.AudioCues?.some((x) => x.Kind === 'spoiler') && !(await pc.getByText('播放本幕音频').count())) fail('电脑', `${phase.Title}：没有播放音频的按钮`);
       await everyPage(land, label); await everyPage(port, label);
-      if (phase.IsVotePhase) {
-        await land.tap('查看环节', { wait: 1500 }); await land.tap('去投票', { wait: 1500 }); await land.shot(`${label}-投票`); await land.page.keyboard.press('Escape'); await land.touch(land.view.width / 2, land.view.height - 6);
-        for (let n = 0; n < roles.length; n++) {
-          const u = await api('ui', undefined, n);
-          const v = await api('vote', { targetRoleId: roles[(n + 1) % roles.length].roleId, operationId: randomUUID(), sessionId: u.sessionId, contentGeneration: u.contentGeneration, phaseId: u.phaseId, expectedRevision: u.revision }, n);
-          if (v.status >= 400) fail('投票', `${n + 1} 号平板：${v.code} ${v.message}`);
-        }
-        await sleep(2500); await capture(pc, `电脑-${label}-计票`); await land.shot(`${label}-计票`);
-      }
       if (phase.IsRevealPhase) {
         if (!(await flow('Reveal'))) fail('流程', '真相公开不了');
         await sleep(2500); await capture(pc, `电脑-${label}-真相`);

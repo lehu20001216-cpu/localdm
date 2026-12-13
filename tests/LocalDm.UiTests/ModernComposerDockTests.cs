@@ -10,7 +10,7 @@ public sealed class ModernComposerDockTests
     public void I06_Floating_composer_dock_preserves_input_quick_actions_usage_and_send_stop()
     {
         var source0 = ModernSource.Read("src/LocalDm.App/Views/HostView.xaml");
-        Assert.Contains("DockReleaseButton", source0, StringComparison.Ordinal);
+        Assert.DoesNotContain("DockReleaseButton", source0, StringComparison.Ordinal);
         Assert.Contains("DockAdvanceButton", source0, StringComparison.Ordinal);
         Assert.Contains("ComposerBorder", source0, StringComparison.Ordinal);
         Assert.Contains("InputBox", source0, StringComparison.Ordinal);

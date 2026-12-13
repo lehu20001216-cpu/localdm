@@ -14,17 +14,19 @@ public static class CorrectionProposal
 
     public static (string Text, CorrectionKind? Kind) Extract(string reply)
     {
-        CorrectionKind? kind = null;
+        var removed = false;
         var lines = new List<string>();
+        CorrectionKind? kind = null;
         foreach (var line in reply.Replace("\r\n", "\n").Split('\n'))
         {
             if (line.Trim() == RevertTag)
             {
+                removed = true;
                 kind = CorrectionKind.RevertPhase;
             }
             else if (line.Trim() == CorrectVoteTag)
             {
-                kind = CorrectionKind.CorrectVote;
+                removed = true;
             }
             else
             {
@@ -32,7 +34,7 @@ public static class CorrectionProposal
             }
         }
 
-        return kind is null ? (reply, null) : (string.Join("\n", lines).Trim(), kind);
+        return !removed ? (reply, null) : (string.Join("\n", lines).Trim(), kind);
     }
 }
 
@@ -65,7 +67,6 @@ public sealed record HostProposal(
     string? CardId = null)
 {
     private const string ProposalPrefix = "〔提议：";
-    private const string ReleaseMaterialPrefix = "〔提议：发放材料|id=";
     private const string CountdownPrefix = "〔提议：倒计时|分钟=";
     private const string PlayAudioPrefix = "〔提议：播音频|id=";
     private const string SendPrivateCuePrefix = "〔提议：私发音频|";
@@ -123,26 +124,10 @@ public sealed record HostProposal(
             return true;
         }
 
-        if (tag == CorrectionProposal.CorrectVoteTag)
-        {
-            proposal = new HostProposal(HostProposalKind.CorrectVote);
-            return true;
-        }
-
         if (tag == "〔提议：推进环节〕")
         {
             proposal = new HostProposal(HostProposalKind.AdvancePhase);
             return true;
-        }
-
-        if (tag.StartsWith(ReleaseMaterialPrefix, StringComparison.Ordinal) && tag.EndsWith('〕'))
-        {
-            var materialId = tag[ReleaseMaterialPrefix.Length..^1];
-            if (materialId.Length > 0 && !materialId.Any(character => char.IsWhiteSpace(character) || "|=〔〕".Contains(character)))
-            {
-                proposal = new HostProposal(HostProposalKind.ReleaseMaterial, MaterialId: materialId);
-                return true;
-            }
         }
 
         if (tag.StartsWith(PlayAudioPrefix, StringComparison.Ordinal) && tag.EndsWith('〕'))

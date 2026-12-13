@@ -318,7 +318,6 @@ describe('禁止在连接失败或未同步时泄漏演示剧本《雨停之前�
             releasedMaterialCount: 0,
           });
         }
-        if (path === '/tablet/floor') return jsonRes({ generation: 2, version: 1, queue: [] });
         if (path === '/tablet/whispers') return jsonRes({ messages: [] });
         return jsonRes({}, 404);
       },

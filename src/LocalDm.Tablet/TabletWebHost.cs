@@ -38,7 +38,6 @@ public static partial class TabletWebHost
         ITabletWhisper? whisper = null,
         ITabletAudioLibrary? audioLibrary = null,
         TabletRecordingCache? recordingCache = null,
-        ITabletVoteStore? voteStore = null,
         string? hostId = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -70,12 +69,10 @@ public static partial class TabletWebHost
         builder.Services.AddSingleton<ITabletFlow>(flow ?? new NoTabletFlow());
         if (administration is not null) builder.Services.AddSingleton(administration);
         if (imageScaler is not null) builder.Services.AddSingleton(imageScaler);
-        builder.Services.AddSingleton<TabletVoteCoordinator>();
-        if (voteStore is not null) builder.Services.AddSingleton(voteStore);
         builder.Services.AddSingleton<TabletSpeechService>();
         builder.Services.AddSingleton<TabletWhisperService>();
         builder.Services.AddSingleton<TabletSubmissionService>();
-        builder.Services.AddSingleton<TabletFloorQueue>();
+        builder.Services.AddSingleton<TabletRecordingGate>();
         builder.Services.AddSingleton<TabletEventStream>();
         builder.Services.AddSingleton(_ => new TabletImagePipeline(imageScaler));
         builder.Services.AddHostedService(sp => sp.GetRequiredService<TabletEventStream>());
@@ -435,6 +432,11 @@ public static partial class TabletWebHost
                         state.JoinCurrentSession(key, liveId);
                         state.TouchDevice(key);
                         var devices = state.ConnectedDevices(key, liveId);
+                        var hasAdmin = devices.Any(d => d.IsAdmin && d.Online);
+                        if (storyState == TabletStoryState.None)
+                        {
+                            devices = devices.Select(d => d with { IsAdmin = d.IsSelf && d.IsAdmin }).ToArray();
+                        }
                         var taskIdentity = state.CaptureTaskIdentity(liveId, key);
                         if (identity != state.CaptureTaskIdentity(liveId))
                         {
@@ -450,7 +452,7 @@ public static partial class TabletWebHost
                             : string.Join(";", avatars.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}"));
                         var deviceMask = string.Join(";", devices.Select(d => $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}:{d.RoleId}:{d.TakeoverToken}:{d.TakenOverRoleId}"));
                         var sessionStarted = SessionStarted(source, liveId);
-                        var catalogEtag = ComputeShortTag("cat", $"{sessionStarted}|{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}|{avatarMask}|{inspectionMask}");
+                        var catalogEtag = ComputeShortTag("cat", $"{sessionStarted}|{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{hasAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}|{avatarMask}|{inspectionMask}");
                         if (TryReturnNotModified(context, catalogEtag))
                         {
                             return Results.StatusCode(StatusCodes.Status304NotModified);
@@ -475,7 +477,7 @@ public static partial class TabletWebHost
                         {
                             storyTitle, publicSynopsis, storyState = storyState.ToString(),
                             generation = identity.Generation, sessionId = identity.SessionId,
-                            roles, cards, claimedRoles, mine, isAdmin, cardViews, taskIdentity, devices, sessionStarted,
+                            roles, cards, claimedRoles, mine, isAdmin, hasAdmin, cardViews, taskIdentity, devices, sessionStarted,
                             avatars,
                             endedSessionId = state.EndedSessionId,
                             storyId = content.StoryId,
@@ -1203,10 +1205,9 @@ public static partial class TabletWebHost
         });
 
         MapHandbookAndTruthEndpoints(app, InvokeWithAuthoritativeSessionAsync<(TabletTaskIdentity Identity, ITabletContent? Content)>, imageScaler);
-        MapActionAndVoteEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
+        MapActionEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapWhisperEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapSubmissionEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
-        MapFloorEndpoints(app);
         MapAudioEndpoint(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>,
             InvokeWithAuthoritativeSessionAsync<bool>, transcribe);
         MapAudioCueEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>,
@@ -1410,8 +1411,6 @@ public static partial class TabletWebHost
             ITabletUiSource ui,
             ITabletContent activeRootContent,
             TabletSpikeState state,
-            TabletVoteCoordinator coordinator,
-            ITabletFlow flow,
             TabletSpeechService speechService,
             HttpContext context) =>
         {
@@ -1432,18 +1431,6 @@ public static partial class TabletWebHost
                     liveId => state.CaptureTaskIdentity(liveId), context.RequestAborted)
                 : null;
             var projection = await ui.ReadAsync(after, speechService.HostBusy, speechService.HostSpeaking, context.RequestAborted);
-            var voteStore = context.RequestServices.GetService<ITabletVoteStore>();
-            var persistedBallots = voteStore is not null
-                && projection is not null
-                && projection.VoteSummary is null
-                && projection.Controls.Any(control => control.Kind == TabletUiControlKind.SubmitVote && control.Visible)
-                ? await voteStore.ReadTabletVoteBallotsAsync(
-                    projection.SessionId,
-                    TabletVoteCoordinator.PersistentRoundIdOf(projection),
-                    context.RequestAborted)
-                : null;
-            TabletTaskIdentity? currentIdentity = null;
-            TabletVoteCoordinator.AggregationRequest? recoveryAggregation = null;
             var result = await InvokeWithAuthoritativeSessionAsync<IResult>(
                 source,
                 liveId =>
@@ -1466,29 +1453,18 @@ public static partial class TabletWebHost
                     var innerContent = activeRootContent is SwitchableTabletContent sw && sw.Snapshot.Inner is { } inner
                         ? inner
                         : activeRootContent;
-                    var allRoles = innerContent.Roles.Select(r => r.RoleId).ToArray();
                     var enrichedBase = projection with { ContentGeneration = identity.Generation };
-                    if (persistedBallots is not null && projection.VoteSummary is null)
-                    {
-                        var roundKey = TabletVoteCoordinator.RoundKeyOf(enrichedBase);
-                        coordinator.RestoreBallots(
-                            roundKey,
-                            projection.SessionId,
-                            TabletVoteCoordinator.PersistentRoundIdOf(enrichedBase),
-                            projection.PhaseId,
-                            persistedBallots,
-                            allRoles);
-                        recoveryAggregation = coordinator.TryBeginAggregation(roundKey, allRoles);
-                        currentIdentity = identity;
-                    }
-                    var voteProgress = coordinator.GetProgress(enrichedBase, allRoles);
                     var isAdmin = state.IsAdmin(key);
+                    var adminIds = state.AdminRoles.ToHashSet(StringComparer.Ordinal);
+                    var adminNames = innerContent.Roles.Where(r => adminIds.Contains(r.RoleId))
+                        .Select(r => r.DisplayName).ToArray();
                     var enriched = enrichedBase with
                     {
-                        Controls = isAdmin ? projection.Controls : projection.Controls.Where(c => c.Kind == TabletUiControlKind.SubmitVote).ToArray(),
+                        AdminRoleNames = adminNames,
+                        CanOverrideCheckpointGate = isAdmin && projection.CanOverrideCheckpointGate,
+                        Controls = isAdmin ? projection.Controls : [],
                         HostActions = isAdmin ? projection.HostActions : null,
                         HostPaused = speechService.HostPaused,
-                        VoteProgress = voteProgress,
                         PublicGuideCount = innerContent.PublicHandbookPageCount,
                         ReviewUnlocked = true,
                         ReviewPageCount = innerContent.TruthPageCount,
@@ -1500,18 +1476,12 @@ public static partial class TabletWebHost
 
                     var lastMsgSeq = enriched.Messages.Count > 0 ? enriched.Messages[^1].Sequence : -1L;
                     var controlsKey = string.Join(';', enriched.Controls.Select(c => $"{(int)c.Kind}:{(c.Visible ? 1 : 0)}:{(c.Enabled ? 1 : 0)}:{c.Label}"));
-                    var backfillKey = enriched.BackfillableMaterialIds.Count == 0
-                        ? string.Empty
-                        : string.Join(',', enriched.BackfillableMaterialIds);
                     var cursor = enriched.CuePlaybackCursor;
                     var cursorKey = cursor is null
                         ? string.Empty
                         : $"{cursor.PhaseId}:{cursor.CurrentIndex}:{(int)cursor.PlayheadStatus}:{cursor.CommittedSpeechIndices.Count}:{cursor.LastError}";
                     var hostActionsKey = enriched.HostActions is { } ha
                         ? $"{ha.Opening}:{ha.AskStatus}:{ha.AskRules}:{ha.Replay}:{ha.ConfirmCorrection}:{ha.DismissCorrection}:{ha.CorrectionId}:{ha.CorrectionText}"
-                        : string.Empty;
-                    var voteProgressKey = voteProgress is { } vp
-                        ? $"{vp.SubmittedCount}:{vp.RequiredCount}:{vp.CanVote}:{vp.Roles.Count}"
                         : string.Empty;
                     var etag = ComputeShortTag("ui", string.Join('|',
                         identity.SessionId,
@@ -1530,21 +1500,20 @@ public static partial class TabletWebHost
                         enriched.HostBusy,
                         enriched.HostSpeaking,
                         enriched.HostPaused,
-                        isAdmin,
-                        coordinator.Version,
-                        voteProgressKey,
-                        enriched.VoteRoundId ?? string.Empty,
-                        enriched.VoteSummary?.TotalVotes ?? -1,
+                    isAdmin,
+                    JsonSerializer.Serialize(adminNames),
+                    enriched.RemainingCheckpoints,
+                    enriched.CanAdvanceNow,
+                    enriched.CanOverrideCheckpointGate,
                         enriched.PublicGuideCount,
                         enriched.ReviewUnlocked,
                         enriched.ReviewPageCount,
                         enriched.RevealedTexts?.Count ?? -1,
-                        backfillKey,
                         (int)enriched.HostAutonomyMode,
                         cursorKey,
                         hostActionsKey,
                         controlsKey));
-                    if (recoveryAggregation is null && TryReturnNotModified(context, etag))
+                    if (TryReturnNotModified(context, etag))
                     {
                         return Results.StatusCode(StatusCodes.Status304NotModified);
                     }
@@ -1554,42 +1523,6 @@ public static partial class TabletWebHost
                     return Results.Bytes(payloadBytes, "application/json; charset=utf-8");
                 },
                 context.RequestAborted);
-
-            if (recoveryAggregation is { } aggregate && currentIdentity is { } aggregateIdentity)
-            {
-                TabletFlowActionResult submitResult;
-                try
-                {
-                    submitResult = await flow.SubmitVoteAsync(
-                        aggregate.Counts,
-                        new TabletActionContext(
-                            projection!.SessionId,
-                            aggregateIdentity.Generation,
-                            projection.PhaseId,
-                            projection.Revision,
-                            aggregate.SummaryOperationId,
-                            aggregate.RoundKey),
-                        "平板投票恢复",
-                        CancellationToken.None);
-                }
-                catch
-                {
-                    coordinator.MarkAggregationFailed(aggregate.RoundKey);
-                    throw;
-                }
-
-                if (submitResult.Ok)
-                {
-                    coordinator.MarkAggregationCommitted(aggregate.RoundKey);
-                }
-                else
-                {
-                    coordinator.MarkAggregationFailed(aggregate.RoundKey);
-                    return Results.Json(
-                        new { ok = false, code = submitResult.Code, message = submitResult.Message },
-                        statusCode: submitResult.HttpStatus);
-                }
-            }
 
             return result;
         });
@@ -2124,11 +2057,5 @@ public static partial class TabletWebHost
             CancellationToken cancellationToken) =>
             Task.FromResult(new TabletFlowActionResult(false, "NOT_SUPPORTED", "当前未启用平板流程控制。", 409));
 
-        public Task<TabletFlowActionResult> SubmitVoteAsync(
-            IReadOnlyDictionary<string, int> counts,
-            TabletActionContext context,
-            string actorLabel,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(new TabletFlowActionResult(false, "NOT_SUPPORTED", "当前未启用平板投票汇总。", 409));
     }
 }

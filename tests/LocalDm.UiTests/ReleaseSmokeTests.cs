@@ -42,49 +42,35 @@ public sealed class ReleaseSmokeTests
 
                 // 没有勾选框：点「开始这一局」就是确认，一下点到 Playing。
                 Assert.True(session.IsStartVisible, "待开局时应给出开始动作。");
-                await session.ExecuteAsync(GameCommandType.Start, null, null);
+                await session.ExecuteAsync(GameCommandType.Start);
                 Assert.Equal("Playing", session.SessionStateText);
                 Assert.Equal(1, session.Revision);
 
                 Assert.Equal("进入搜证", session.AdvanceLabel);
-                await session.ExecuteAsync(GameCommandType.Advance, null, null);
+                await session.ExecuteAsync(GameCommandType.Advance);
                 Assert.Equal("搜证", session.PhaseTitle);
 
-                // 本环节两份材料必须逐个发完才能推进：这是机器条件，不是勾选。
-                Assert.Equal("发放材料 线索包一", session.ReleaseLabel);
-                await session.ExecuteAsync(GameCommandType.ReleaseMaterials, ["线索包一"], null);
-                Assert.Contains("线索包一", session.ReleasedMaterials);
-
-                await session.ExecuteAsync(GameCommandType.Advance, null, null);
-                Assert.Equal("搜证", session.PhaseTitle);
-                Assert.Contains("没有发放", session.Status, StringComparison.Ordinal);
-
-                await session.ExecuteAsync(GameCommandType.ReleaseMaterials, ["线索包二"], null);
-                await session.ExecuteAsync(GameCommandType.Advance, null, null);
+            Assert.Equal(2, session.ReleasedMaterials.Count);
+            Assert.True(session.CanAdvance);
+                await session.ExecuteAsync(GameCommandType.Advance);
                 Assert.Equal("讨论", session.PhaseTitle);
 
-                await session.ExecuteAsync(GameCommandType.Advance, null, null);
+                await session.ExecuteAsync(GameCommandType.Advance);
                 Assert.Equal("投票", session.PhaseTitle);
 
-                // 投票入口只在投票环节出现，且点「确认提交汇总」即确认
-                Assert.True(session.IsVoteVisible, "投票环节应给出录入入口。");
-                Assert.True(SessionViewModel.TryParseVotes("A=3, B=2", out var votes, out _));
-                await session.ExecuteAsync(GameCommandType.SubmitVoteSummary, null, votes);
-                Assert.Equal(5, session.Projection!.VoteSummary!.TotalVotes);
-                Assert.False(session.IsVoteVisible, "汇总生效后不再重复录入。");
-
-                await session.ExecuteAsync(GameCommandType.Advance, null, null);
+                Assert.Null(session.Projection!.VoteSummary);
+                await session.ExecuteAsync(GameCommandType.Advance);
                 Assert.Equal("真相", session.PhaseTitle);
                 Assert.Null(session.Projection.RevealedTexts);
 
                 // 揭秘也是点一下：不再勾「确认这是公开揭秘」
                 Assert.True(session.IsRevealVisible, "真相环节应给出公开动作。");
-                await session.ExecuteAsync(GameCommandType.Reveal, null, null);
+                await session.ExecuteAsync(GameCommandType.Reveal);
                 Assert.Equal("Revealed", session.SessionStateText);
                 Assert.NotNull(session.Projection.RevealedTexts);
                 host.StopCommand.Execute(null);
 
-                await session.ExecuteAsync(GameCommandType.Complete, null, null);
+                await session.ExecuteAsync(GameCommandType.Complete);
                 Assert.Equal("Completed", session.SessionStateText);
                 host.StopCommand.Execute(null);
 
@@ -113,7 +99,7 @@ public sealed class ReleaseSmokeTests
                 await store.InitializeAsync(CancellationToken.None);
                 var host = NewHost(store);
                 await host.LoadDemoAsync();
-                await host.Session.ExecuteAsync(GameCommandType.Start, null, null);
+                await host.Session.ExecuteAsync(GameCommandType.Start);
                 Assert.Equal(1, host.Session.Revision);
             }
 

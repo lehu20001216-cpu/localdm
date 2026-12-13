@@ -40,7 +40,7 @@
 .dg.dg-state.is-dictating.dict > .composer { height: 104px; border-color: color-mix(in srgb,var(--brass) 45%,transparent); box-shadow: 0 20px 50px -18px rgba(0,0,0,.65), 0 0 0 1px color-mix(in srgb,var(--brass) 25%,transparent); }
 .dg.dg-state.is-dictating.polished > .composer { height: auto; min-height: 92px; border-color: color-mix(in srgb,var(--brass) 45%,transparent); box-shadow: 0 20px 50px -18px rgba(0,0,0,.65), 0 0 0 1px color-mix(in srgb,var(--brass) 25%,transparent); }
 /* 非听写态下，右栏 .ctrl 按钮（如「发地点甲的卡」）在暂停/恢复切换禁用态时不跑设计稿没有的 opacity 过渡。 */
-.dg-host:not(.is-dictating) .ctrl .ui-button:not(.fy-reveal-cta):not(.fy-vote-reveal-button) { transition: transform .28s cubic-bezier(.3,1.7,.5,1), background .2s, box-shadow .25s; }
+.dg-host:not(.is-dictating) .ctrl .ui-button:not(.fy-reveal-cta) { transition: transform .28s cubic-bezier(.3,1.7,.5,1), background .2s, box-shadow .25s; }
 .dg-host .ctrl .ui-button.fy-reveal-cta { transition: none; }
 .dg .cmp-top { display: flex; align-items: center; gap: 10px; padding: 12px 18px 4px; min-height: 46px; opacity: 0; transform: translateY(6px); transition: opacity .3s, transform .4s; pointer-events: none; }
 .dg.dict .cmp-top, .dg.polished .cmp-top { opacity: 1; transform: none; pointer-events: auto; }

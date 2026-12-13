@@ -99,7 +99,7 @@ function makeSnapshot(id, lightTheme, stage) {
       canExportLogs: true,
       ocrPythonPath: 'C:/tools/ocr/python.exe',
       mineruExecutable: 'C:/tools/mineru/mineru.exe',
-      hostPrompt: '你是本局的组织者。开场时先请各位翻开角色本，读完再进入第一轮搜证。控场时保持中性，不替玩家推理；有人抢话时按发言队列指认下一位。',
+      hostPrompt: '你是本局的组织者。开场时先请各位翻开角色本，读完再进入第一轮搜证。控场时保持中性，不替玩家推理，不打断正在录音的玩家。',
       flowPrompt: '按七环推进：阅读剧本、开场、第一轮搜证、公开讨论、第二轮搜证、投票、揭秘。每环结束时确认平板已收到材料，再推进下一环。',
       models: [
         { id: 'claude/opus-4.6', provider: 'Claude CLI', label: 'Opus 4.6', availability: 'Available', supportedReasoningEfforts: ['low', 'medium', 'high'] },
@@ -124,7 +124,6 @@ function makeSnapshot(id, lightTheme, stage) {
       joinedRoles: ['一号位', '二号位', '三号位', '四号位', '六号位'],
       roles,
       grantStatus: '',
-      floorQueue: [],
       adminCount: 1,
       qrCodeDataUrl,
       devices: isMotion && id === 'p5s1' ? devices : devices,

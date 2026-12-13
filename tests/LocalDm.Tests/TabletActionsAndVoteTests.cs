@@ -59,7 +59,6 @@ public sealed class TabletActionsAndVoteTests
     private sealed class RecordingFlow : ITabletFlow
     {
         public List<(TabletUiControlKind Kind, TabletActionContext Context, string Actor)> FlowCalls { get; } = [];
-        public List<(IReadOnlyDictionary<string, int> Counts, TabletActionContext Context)> VoteCalls { get; } = [];
 
         public Task<TabletFlowActionResult> ExecuteAsync(
             TabletUiControlKind kind,
@@ -69,16 +68,6 @@ public sealed class TabletActionsAndVoteTests
         {
             FlowCalls.Add((kind, context, actorLabel));
             return Task.FromResult(new TabletFlowActionResult(true, "COMMITTED", "已执行", 200));
-        }
-
-        public Task<TabletFlowActionResult> SubmitVoteAsync(
-            IReadOnlyDictionary<string, int> counts,
-            TabletActionContext context,
-            string actorLabel,
-            CancellationToken cancellationToken)
-        {
-            VoteCalls.Add((counts, context));
-            return Task.FromResult(new TabletFlowActionResult(true, "COMMITTED", "投票已汇总", 200));
         }
     }
 
@@ -235,6 +224,7 @@ public sealed class TabletActionsAndVoteTests
             Assert.Equal("None", cat.GetProperty("storyState").GetString());
             Assert.Empty(cat.GetProperty("roles").EnumerateArray());
             Assert.Empty(cat.GetProperty("cards").EnumerateArray());
+            Assert.True(cat.GetProperty("hasAdmin").GetBoolean());
             using var list = JsonDocument.Parse(await client.GetStringAsync("/tablet/packages", ct));
             Assert.Equal(new[] { "ok", "packages" }, list.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
             var item = Assert.Single(list.RootElement.GetProperty("packages").EnumerateArray().ToArray());
@@ -277,11 +267,14 @@ public sealed class TabletActionsAndVoteTests
                 transitionEpoch = currentIdentity.GetProperty("transitionEpoch").GetInt64(),
                 instanceId = currentIdentity.GetProperty("instanceId").GetString()
             }, ct);
-            grantResp.EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.Forbidden, grantResp.StatusCode);
+            Assert.True(state.SetDeviceAdmin(target.GetProperty("id").GetString()!, true));
             using var firstCatalogAfterGrant = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
             using var secondCatalogAfterGrant = JsonDocument.Parse(await next.GetStringAsync("/tablet/catalog", ct));
             Assert.True(firstCatalogAfterGrant.RootElement.GetProperty("isAdmin").GetBoolean());
             Assert.True(secondCatalogAfterGrant.RootElement.GetProperty("isAdmin").GetBoolean());
+            Assert.DoesNotContain(firstCatalogAfterGrant.RootElement.GetProperty("devices").EnumerateArray(),
+                d => !d.GetProperty("isSelf").GetBoolean() && d.GetProperty("isAdmin").GetBoolean());
             var revokeResp = await client.PostAsJsonAsync("/tablet/administration", new
             {
                 action = "revoke-admin", targetDeviceId = target.GetProperty("id").GetString(), sessionId = "",
@@ -291,7 +284,8 @@ public sealed class TabletActionsAndVoteTests
                 transitionEpoch = currentIdentity.GetProperty("transitionEpoch").GetInt64(),
                 instanceId = currentIdentity.GetProperty("instanceId").GetString()
             }, ct);
-            revokeResp.EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.Forbidden, revokeResp.StatusCode);
+            Assert.True(state.SetDeviceAdmin(target.GetProperty("id").GetString()!, false));
             using var stillAdmin = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
             using var revoked = JsonDocument.Parse(await next.GetStringAsync("/tablet/catalog", ct));
             Assert.True(stillAdmin.RootElement.GetProperty("isAdmin").GetBoolean());
@@ -490,7 +484,6 @@ public sealed class TabletActionsAndVoteTests
                 Phases = [],
                 Controls = [new TabletUiControl { Kind = TabletUiControlKind.Advance, Label = "下一环", Visible = true, Enabled = true }],
                 ControlsNote = "可在平板或电脑上操作",
-                PendingMaterialCount = 0,
                 ReleasedMaterialCount = 0,
                 Messages = [],
                 NextSequence = 0,
@@ -631,7 +624,7 @@ public sealed class TabletActionsAndVoteTests
     }
 
     [Fact]
-    public async Task A3_Flow_and_independent_vote_collect_one_ballot_per_role_and_auto_submit_when_all_voted()
+    public async Task Admin_flow_works_and_legacy_ballots_are_not_accepted()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "localdm-vote-" + Guid.NewGuid().ToString("N"));
@@ -652,12 +645,16 @@ public sealed class TabletActionsAndVoteTests
                 PhaseIndex = 4,
                 PhaseCount = 5,
                 Phases = [],
+                CanOverrideCheckpointGate = true,
+                RemainingCheckpoints = 1,
                 Controls =
                 [
-                    .. Enum.GetValues<TabletUiControlKind>().Select(kind => new TabletUiControl { Kind = kind, Label = kind.ToString(), Visible = true, Enabled = true }),
+                    .. Enum.GetValues<TabletUiControlKind>().Select(kind => new TabletUiControl
+                    {
+                        Kind = kind, Label = kind.ToString(), Visible = true, Enabled = kind != TabletUiControlKind.Advance,
+                    }),
                 ],
                 ControlsNote = "可在平板或电脑上操作",
-                PendingMaterialCount = 0,
                 ReleasedMaterialCount = 0,
                 PreviousPhaseTitle = "讨论",
                 Messages = [],
@@ -686,20 +683,39 @@ public sealed class TabletActionsAndVoteTests
                     clients.Add(client);
                 }
 
-                Assert.True(app.Services.GetRequiredService<TabletSpikeState>().SetRoleAdmin(roles[0].RoleId, true));
+                var seats = app.Services.GetRequiredService<TabletSpikeState>();
+                Assert.False(seats.CanStartWithSeats);
+                Assert.True(seats.SetRoleAdmin(roles[0].RoleId, true));
+                Assert.True(seats.CanStartWithSeats);
+                using var before = await clients[1].GetAsync("/tablet/ui", ct);
+                using var initial = JsonDocument.Parse(await before.Content.ReadAsStringAsync(ct));
+                Assert.Equal(roles[0].DisplayName, Assert.Single(initial.RootElement.GetProperty("adminRoleNames").EnumerateArray()).GetString());
+                Assert.True(seats.SetRoleAdmin(roles[2].RoleId, true));
+                using var update = new HttpRequestMessage(HttpMethod.Get, "/tablet/ui");
+                update.Headers.IfNoneMatch.Add(before.Headers.ETag!);
+                using var after = await clients[1].SendAsync(update, ct);
+                Assert.Equal(HttpStatusCode.OK, after.StatusCode);
+                using var changed = JsonDocument.Parse(await after.Content.ReadAsStringAsync(ct));
+                Assert.Equal(2, changed.RootElement.GetProperty("adminRoleNames").GetArrayLength());
+                Assert.True(seats.SetRoleAdmin(roles[2].RoleId, false));
                 var forbidden = await clients[1].PostAsJsonAsync("/tablet/flow", new
                 {
                     kind = TabletUiControlKind.Advance, operationId = "op-forbidden", sessionId = "s-vote",
                     contentGeneration = 0, phaseId = "vote", expectedRevision = 4,
                 }, ct);
                 Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+                using var bypass = await clients[1].PostAsJsonAsync("/tablet/flow", new
+                {
+                    kind = TabletUiControlKind.Advance, operationId = "op-denied-override", sessionId = "s-vote",
+                    contentGeneration = 0, phaseId = "vote", expectedRevision = 4, overrideCheckpointGate = true,
+                }, ct);
+                Assert.Equal(HttpStatusCode.Forbidden, bypass.StatusCode);
                 using (var error = JsonDocument.Parse(await forbidden.Content.ReadAsStringAsync(ct)))
                     Assert.Equal("NOT_ADMIN", error.RootElement.GetProperty("code").GetString());
                 using (var normalUi = JsonDocument.Parse(await clients[1].GetStringAsync("/tablet/ui", ct)))
                 {
                     var controls = normalUi.RootElement.GetProperty("controls").EnumerateArray().ToArray();
-                    Assert.Single(controls);
-                    Assert.Equal("SubmitVote", controls[0].GetProperty("kind").GetString());
+                    Assert.Empty(controls);
                 }
 
                 // 管理员操作仍须携带权威上下文；过期上下文被 409 拒绝
@@ -727,53 +743,30 @@ public sealed class TabletActionsAndVoteTests
                 Assert.Single(flow.FlowCalls);
                 Assert.Equal(TabletUiControlKind.RevertPhase, flow.FlowCalls[0].Kind);
 
+                using var blocked = await clients[0].PostAsJsonAsync("/tablet/flow", new
+                {
+                    kind = TabletUiControlKind.Advance, operationId = "op-no-override", sessionId = "s-vote",
+                    contentGeneration = 0, phaseId = "vote", expectedRevision = 4,
+                }, ct);
+                Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+                Assert.Single(flow.FlowCalls);
                 foreach (var kind in Enum.GetValues<TabletUiControlKind>())
                 {
                     var result = await clients[0].PostAsJsonAsync("/tablet/flow", new {
                         kind, operationId = "op-admin-" + kind, sessionId = "s-vote", contentGeneration = 0,
-                        phaseId = "vote", expectedRevision = 4,
+                        phaseId = "vote", expectedRevision = 4, overrideCheckpointGate = kind == TabletUiControlKind.Advance,
                     }, ct);
-                    Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+                    Assert.Equal(kind is TabletUiControlKind.SubmitVote or TabletUiControlKind.ReleaseMaterials or TabletUiControlKind.BackfillMaterials ? HttpStatusCode.BadRequest : HttpStatusCode.OK, result.StatusCode);
                 }
+                Assert.True(Assert.Single(flow.FlowCalls, call => call.Kind == TabletUiControlKind.Advance).Context.OverrideCheckpointGate);
                 var normalSubmit = await clients[1].PostAsJsonAsync("/tablet/flow", new {
                     kind = TabletUiControlKind.SubmitVote, operationId = "op-normal-submit", sessionId = "s-vote",
                     contentGeneration = 0, phaseId = "vote", expectedRevision = 4,
                 }, ct);
-                Assert.Equal(HttpStatusCode.OK, normalSubmit.StatusCode);
-
-                // 投第 1 票与幂等重试：不应提前汇总提交，也不得泄露阶段性得票分布；新 operationId 重复改票必须 409 拒绝
-                var target = roles[0].RoleId;
-                object VoteBody(string t, string op) => new
-                {
-                    targetRoleId = t,
-                    operationId = op,
-                    sessionId = "s-vote",
-                    contentGeneration = 0,
-                    phaseId = "vote",
-                    expectedRevision = 4,
-                };
-                var firstVote = await clients[0].PostAsJsonAsync("/tablet/vote", VoteBody(target, "op-v1"), ct);
-                Assert.Equal(HttpStatusCode.OK, firstVote.StatusCode);
-                var dupVote = await clients[0].PostAsJsonAsync("/tablet/vote", VoteBody(target, "op-v1"), ct);
-                Assert.Equal(HttpStatusCode.OK, dupVote.StatusCode);
-                var revote = await clients[0].PostAsJsonAsync("/tablet/vote", VoteBody(roles[1].RoleId, "op-v1-overwrite"), ct);
-                Assert.Equal(HttpStatusCode.Conflict, revote.StatusCode);
-                Assert.Empty(flow.VoteCalls);
-
-                using var midUi = JsonDocument.Parse(await clients[1].GetStringAsync("/tablet/ui", ct));
-                var progress = midUi.RootElement.GetProperty("voteProgress");
-                Assert.Equal(1, progress.GetProperty("submittedCount").GetInt32());
-                Assert.Equal(roles.Count, progress.GetProperty("requiredCount").GetInt32());
-
-                // 其余角色陆续投票，最后一人投完自动触发 SubmitVoteAsync
-                for (var i = 1; i < clients.Count; i++)
-                {
-                    var resp = await clients[i].PostAsJsonAsync("/tablet/vote", VoteBody(target, $"op-v-{i}"), ct);
-                    Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
-                }
-
-                Assert.Single(flow.VoteCalls);
-                Assert.Equal(roles.Count, flow.VoteCalls[0].Counts[target]);
+                Assert.Equal(HttpStatusCode.BadRequest, normalSubmit.StatusCode);
+                using var obsolete = await clients[0].PostAsJsonAsync("/tablet/vote", new { }, ct);
+                Assert.Equal(HttpStatusCode.NotFound, obsolete.StatusCode);
+                Assert.DoesNotContain(flow.FlowCalls, call => call.Kind == TabletUiControlKind.SubmitVote);
 
                 foreach (var c in clients)
                 {
@@ -790,395 +783,6 @@ public sealed class TabletActionsAndVoteTests
         {
             Directory.Delete(root, recursive: true);
         }
-    }
-
-    [Fact]
-    public async Task Confirmed_vote_ballots_restore_after_host_restart_and_retry_idempotently()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var root = Path.Combine(Path.GetTempPath(), "localdm-vote-restart-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        var dbPath = Path.Combine(root, "sessions.db");
-        try
-        {
-            var content = new FakeTabletContent();
-            var roles = content.Roles;
-            var projection = new TabletUiProjection
-            {
-                SessionId = "s-vote-restart",
-                Title = "合成测试本",
-                State = "Playing",
-                Revision = 4,
-                PhaseId = "vote",
-                PhaseTitle = "投票",
-                VoteRoundId = "s-vote-restart:vote:7",
-                PhaseIndex = 4,
-                PhaseCount = 5,
-                Phases = [],
-                Controls = [new TabletUiControl { Kind = TabletUiControlKind.SubmitVote, Label = "投票", Visible = true, Enabled = true }],
-                ControlsNote = "可在平板或电脑上操作",
-                PendingMaterialCount = 0,
-                ReleasedMaterialCount = 0,
-                Messages = [],
-                NextSequence = 0,
-                HostBusy = false,
-                HostSpeaking = false,
-            };
-            var session = SyntheticPackage.NewSession() with
-            {
-                SessionId = projection.SessionId,
-                State = SessionState.Playing,
-                CurrentPhaseId = projection.PhaseId,
-                Revision = projection.Revision,
-                VoteRoundSequence = 7,
-            };
-
-            using (var firstStore = new SessionStore(dbPath))
-            {
-                await firstStore.SaveSessionAsync(session, ct);
-                var firstApp = TabletWebHost.Create(content, new EmptyPublicFeedSource(),
-                    ["--urls", TabletTestEndpoint.ListenUrl], root,
-                    ui: new FakeUiSource(projection), flow: new RecordingFlow(), voteStore: firstStore);
-                var firstPort = await TabletTestEndpoint.StartAsync(firstApp, ct);
-                try
-                {
-                    using var firstClient = NewVoteClient(firstPort, 0);
-                    Assert.Equal(HttpStatusCode.OK, (await firstClient.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-                    Assert.Equal(HttpStatusCode.OK, (await firstClient.PostAsJsonAsync("/tablet/vote", VoteBody("r1", "op-r1"), ct)).StatusCode);
-                }
-                finally
-                {
-                    await firstApp.StopAsync(ct);
-                    await firstApp.DisposeAsync();
-                }
-            }
-
-            using var reopenedStore = new SessionStore(dbPath);
-            var flow = new RecordingFlow();
-            var reopenedApp = TabletWebHost.Create(content, new EmptyPublicFeedSource(),
-                ["--urls", TabletTestEndpoint.ListenUrl], root,
-                ui: new FakeUiSource(projection), flow: flow, voteStore: reopenedStore);
-            var reopenedPort = await TabletTestEndpoint.StartAsync(reopenedApp, ct);
-            try
-            {
-                var clients = Enumerable.Range(0, roles.Count).Select(i => NewVoteClient(reopenedPort, i)).ToArray();
-                try
-                {
-                    for (var i = 0; i < clients.Length; i++)
-                        Assert.Equal(HttpStatusCode.OK, (await clients[i].PostAsync($"/tablet/claim?roleId={roles[i].RoleId}", null, ct)).StatusCode);
-
-                    using var restoredUi = JsonDocument.Parse(await clients[1].GetStringAsync("/tablet/ui", ct));
-                    Assert.Equal(1, restoredUi.RootElement.GetProperty("voteProgress").GetProperty("submittedCount").GetInt32());
-
-                    Assert.Equal(HttpStatusCode.OK, (await clients[0].PostAsJsonAsync("/tablet/vote", VoteBody("r1", "op-r1"), ct)).StatusCode);
-                    Assert.Equal(HttpStatusCode.Conflict, (await clients[0].PostAsJsonAsync("/tablet/vote", VoteBody("r2", "op-r1"), ct)).StatusCode);
-                    Assert.Equal(HttpStatusCode.OK, (await clients[1].PostAsJsonAsync("/tablet/vote", VoteBody("r2", "op-r2"), ct)).StatusCode);
-                    Assert.Equal(HttpStatusCode.OK, (await clients[2].PostAsJsonAsync("/tablet/vote", VoteBody("r3", "op-r3"), ct)).StatusCode);
-
-                    Assert.Single(flow.VoteCalls);
-                    var ballots = await reopenedStore.ReadTabletVoteBallotsAsync(projection.SessionId, projection.VoteRoundId!, ct);
-                    Assert.Equal(roles.Count, ballots.Count);
-                }
-                finally
-                {
-                    foreach (var client in clients) client.Dispose();
-                }
-            }
-            finally
-            {
-                await reopenedApp.StopAsync(ct);
-                await reopenedApp.DisposeAsync();
-            }
-        }
-        finally
-        {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            Directory.Delete(root, recursive: true);
-        }
-
-        HttpClient NewVoteClient(int port, int index)
-        {
-            var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, $"vote-restart-{index:D10}");
-            return client;
-        }
-
-        object VoteBody(string target, string operationId) => new
-        {
-            targetRoleId = target,
-            operationId,
-            sessionId = "s-vote-restart",
-            contentGeneration = 0,
-            phaseId = "vote",
-            expectedRevision = 4,
-            voteRoundId = "s-vote-restart:vote:7",
-        };
-    }
-
-    [Fact]
-    public async Task Fully_persisted_ballots_resume_summary_once_after_host_restart()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var root = Path.Combine(Path.GetTempPath(), "localdm-vote-recovery-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        var dbPath = Path.Combine(root, "sessions.db");
-        try
-        {
-            var content = new FakeTabletContent();
-            var projection = new TabletUiProjection
-            {
-                SessionId = "s-vote-recovery",
-                Title = "合成测试本",
-                State = "Playing",
-                Revision = 4,
-                PhaseId = "vote",
-                PhaseTitle = "投票",
-                VoteRoundId = "s-vote-recovery:vote:7",
-                PhaseIndex = 4,
-                PhaseCount = 5,
-                Phases = [],
-                Controls = [new TabletUiControl { Kind = TabletUiControlKind.SubmitVote, Label = "投票", Visible = true, Enabled = true }],
-                ControlsNote = "可在平板或电脑上操作",
-                PendingMaterialCount = 0,
-                ReleasedMaterialCount = 0,
-                Messages = [],
-                NextSequence = 0,
-                HostBusy = false,
-                HostSpeaking = false,
-            };
-            var session = SyntheticPackage.NewSession() with
-            {
-                SessionId = projection.SessionId,
-                State = SessionState.Playing,
-                CurrentPhaseId = projection.PhaseId,
-                Revision = projection.Revision,
-                VoteRoundSequence = 7,
-            };
-            using (var original = new SessionStore(dbPath))
-            {
-                await original.SaveSessionAsync(session, ct);
-                var store = Assert.IsAssignableFrom<ITabletVoteStore>(original);
-                foreach (var role in content.Roles)
-                {
-                    var written = await store.RecordTabletVoteBallotAsync(
-                        new TabletVoteBallot(session.SessionId, projection.VoteRoundId!, projection.PhaseId,
-                            role.RoleId, "r1", "op-" + role.RoleId), ct);
-                    Assert.Equal(TabletVoteBallotWriteStatus.Accepted, written.Status);
-                }
-            }
-
-            using var reopened = new SessionStore(dbPath);
-            var flow = new RecordingFlow();
-            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(),
-                ["--urls", TabletTestEndpoint.ListenUrl], root,
-                ui: new FakeUiSource(projection), flow: flow, voteStore: reopened);
-            var port = await TabletTestEndpoint.StartAsync(app, ct);
-            try
-            {
-                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-                client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "vote-recovery-device1");
-                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-
-                using var firstUi = JsonDocument.Parse(await client.GetStringAsync("/tablet/ui", ct));
-                Assert.Equal(3, firstUi.RootElement.GetProperty("voteProgress").GetProperty("submittedCount").GetInt32());
-                Assert.Single(flow.VoteCalls);
-                Assert.Equal(3, flow.VoteCalls[0].Counts.Values.Sum());
-
-                await client.GetAsync("/tablet/ui", ct);
-                Assert.Single(flow.VoteCalls);
-            }
-            finally
-            {
-                await app.StopAsync(ct);
-                await app.DisposeAsync();
-            }
-        }
-        finally
-        {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            Directory.Delete(root, recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task Operation_id_reused_by_other_voter_and_concurrent_final_ballot_enforce_strict_idempotency()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var root = Path.Combine(Path.GetTempPath(), "localdm-vote-idem-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        try
-        {
-            var content = new FakeTabletContent();
-            var roles = content.Roles;
-            var flow = new RecordingFlow();
-            var projection = new TabletUiProjection
-            {
-                SessionId = "s-vote-idem",
-                Title = "测试剧本",
-                State = "Playing",
-                Revision = 4,
-                PhaseId = "vote",
-                PhaseTitle = "投票",
-                PhaseIndex = 4,
-                PhaseCount = 5,
-                Phases = [],
-                Controls =
-                [
-                    new TabletUiControl { Kind = TabletUiControlKind.SubmitVote, Label = "投票", Visible = true, Enabled = true },
-                ],
-                ControlsNote = "可在平板或电脑上操作",
-                PendingMaterialCount = 0,
-                ReleasedMaterialCount = 0,
-                Messages = [],
-                NextSequence = 0,
-                HostBusy = false,
-                HostSpeaking = false,
-            };
-
-            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root, ui: new FakeUiSource(projection), flow: flow);
-            var port = await TabletTestEndpoint.StartAsync(app, ct);
-            try
-            {
-                var clients = new List<HttpClient>();
-                for (var i = 0; i < roles.Count; i++)
-                {
-                    var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-                    client.DefaultRequestHeaders.Add("X-LocalDm-Device", $"idem-device-{i:D10}");
-                    Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roles[i].RoleId)}", null, ct)).StatusCode);
-                    clients.Add(client);
-                }
-
-                object VoteBody(string t, string op) => new
-                {
-                    targetRoleId = t,
-                    operationId = op,
-                    sessionId = "s-vote-idem",
-                    contentGeneration = 0,
-                    phaseId = "vote",
-                    expectedRevision = 4,
-                };
-                // 角色 0 用 op-shared 投给 roles[0]
-                Assert.Equal(HttpStatusCode.OK, (await clients[0].PostAsJsonAsync("/tablet/vote", VoteBody(roles[0].RoleId, "op-shared"), ct)).StatusCode);
-                // 角色 1 复用相同 operationId 必须 409
-                Assert.Equal(HttpStatusCode.Conflict, (await clients[1].PostAsJsonAsync("/tablet/vote", VoteBody(roles[0].RoleId, "op-shared"), ct)).StatusCode);
-                // 角色 0 用同一个 operationId 换成另一个 target 必须 409
-                Assert.Equal(HttpStatusCode.Conflict, (await clients[0].PostAsJsonAsync("/tablet/vote", VoteBody(roles[1].RoleId, "op-shared"), ct)).StatusCode);
-                // 角色 0 被拒绝的改票 op-rejected 重试仍必须保持 409
-                Assert.Equal(HttpStatusCode.Conflict, (await clients[0].PostAsJsonAsync("/tablet/vote", VoteBody(roles[1].RoleId, "op-rejected"), ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Conflict, (await clients[0].PostAsJsonAsync("/tablet/vote", VoteBody(roles[1].RoleId, "op-rejected"), ct)).StatusCode);
-
-                // 其余角色投完，最后一人同 op-final 重试两次：汇总只允许提交一次
-                Assert.Equal(HttpStatusCode.OK, (await clients[1].PostAsJsonAsync("/tablet/vote", VoteBody(roles[0].RoleId, "op-r1"), ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.OK, (await clients[2].PostAsJsonAsync("/tablet/vote", VoteBody(roles[0].RoleId, "op-final"), ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.OK, (await clients[2].PostAsJsonAsync("/tablet/vote", VoteBody(roles[0].RoleId, "op-final"), ct)).StatusCode);
-
-                Assert.Single(flow.VoteCalls);
-
-                foreach (var c in clients)
-                {
-                    c.Dispose();
-                }
-            }
-            finally
-            {
-                await app.StopAsync(ct);
-                await app.DisposeAsync();
-            }
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task Pause_and_resume_during_vote_preserves_existing_ballots()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var root = Path.Combine(Path.GetTempPath(), "localdm-vote-pause-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        try
-        {
-            var basePkg = SyntheticPackage.Create();
-            var votePhase = basePkg.Phases.First(p => p.IsVotePhase);
-            var revealPhase = basePkg.Phases.First(p => p.IsRevealPhase);
-            var pkg = basePkg with { Phases = [votePhase, revealPhase] };
-            var session = new Session
-            {
-                SessionId = "s-vote-pause",
-                PackageId = pkg.PackageId,
-                PackageVersion = pkg.Version,
-                ManifestHash = pkg.ManifestHash,
-                State = SessionState.Prepared,
-                CurrentPhaseId = null,
-                Revision = 0,
-                ReleasedMaterialIds = [],
-            };
-            session = GameEngine.Apply(session, pkg, new GameCommand
-            {
-                SessionId = session.SessionId,
-                OperationId = "op-start",
-                Type = GameCommandType.Start,
-                ExpectedRevision = 0,
-            });
-
-            var content = new FakeTabletContent();
-            var roles = content.Roles;
-            var flow = new RecordingFlow();
-            var feed = new PublicFeedSnapshot { SessionId = session.SessionId, Messages = [], NextSequence = 0 };
-            TabletUiProjection BuildProj() => TabletUiProjector.Project(pkg, session, feed, false, false);
-            var dynamicUi = new DynamicUiSource(() => BuildProj());
-
-            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root, ui: dynamicUi, flow: flow);
-            var port = await TabletTestEndpoint.StartAsync(app, ct);
-            try
-            {
-                using var client0 = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-                client0.DefaultRequestHeaders.Add("X-LocalDm-Device", "pause-device-0001");
-                Assert.Equal(HttpStatusCode.OK, (await client0.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roles[0].RoleId)}", null, ct)).StatusCode);
-
-                var uiBefore = await client0.GetFromJsonAsync<JsonDocument>("/tablet/ui", ct);
-                var roundBefore = uiBefore!.RootElement.GetProperty("voteRoundId").GetString();
-
-                var voteResp = await client0.PostAsJsonAsync("/tablet/vote", new
-                {
-                    targetRoleId = roles[1].RoleId,
-                    operationId = "op-before-pause",
-                    sessionId = session.SessionId,
-                    contentGeneration = 0,
-                    phaseId = votePhase.PhaseId,
-                    expectedRevision = session.Revision,
-                    voteRoundId = roundBefore,
-                }, ct);
-                Assert.Equal(HttpStatusCode.OK, voteResp.StatusCode);
-
-                // 暂停再恢复：Revision 增加了 2，但仍在同一轮投票中
-                session = GameEngine.Apply(session, pkg, new GameCommand { SessionId = session.SessionId, OperationId = "op-pause", Type = GameCommandType.Pause, ExpectedRevision = session.Revision });
-                session = GameEngine.Apply(session, pkg, new GameCommand { SessionId = session.SessionId, OperationId = "op-resume", Type = GameCommandType.Resume, ExpectedRevision = session.Revision });
-
-                var uiAfter = await client0.GetFromJsonAsync<JsonDocument>("/tablet/ui", ct);
-                var roundAfter = uiAfter!.RootElement.GetProperty("voteRoundId").GetString();
-                var progressAfter = uiAfter.RootElement.GetProperty("voteProgress");
-
-                Assert.Equal(roundBefore, roundAfter);
-                Assert.Equal(1, progressAfter.GetProperty("submittedCount").GetInt32());
-            }
-            finally
-            {
-                await app.StopAsync(ct);
-                await app.DisposeAsync();
-            }
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
-    }
-
-    private sealed class DynamicUiSource(Func<TabletUiProjection> factory) : ITabletUiSource
-    {
-        public Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken) =>
-            Task.FromResult<TabletUiProjection?>(factory() with { HostBusy = hostBusy, HostSpeaking = hostSpeaking });
     }
 
     private sealed class ManualTimeProvider(DateTimeOffset initial) : TimeProvider
@@ -1235,9 +839,11 @@ public sealed class TabletActionsAndVoteTests
         Assert.True(state.AuthenticateDevice(key2, sec2));
         state.TouchDevice(key1);
         state.TouchDevice(key2);
+        Assert.True(state.CanStartWithSeats);
         var onlineFirst = Assert.Single(state.ConnectedDevices(key1), d => d.IsSelf);
         Assert.True(state.SetDeviceAdmin(onlineFirst.Id, true));
         Assert.True(state.TryClaim(key1, "r1"));
+        Assert.True(state.CanStartWithSeats);
 
         var dev2 = Assert.Single(state.ConnectedDevices(key1), d => !d.IsSelf);
         Assert.Equal("还没选角色", dev2.RoleName);
@@ -1267,6 +873,9 @@ public sealed class TabletActionsAndVoteTests
         Assert.True(state.SetDeviceAdmin(onlineSelf.Id, false));
         Assert.False(state.IsAdmin(key1));
         Assert.Equal(1, state.AdminCount);
+        Assert.False(state.CanStartWithSeats);
+        Assert.True(state.SetRoleAdmin("r1", true));
+        Assert.True(state.CanStartWithSeats);
     }
 
 }

@@ -47,7 +47,7 @@ public sealed class ModernResponsiveScaleTests
                 Assert.True(!visible.IsEmpty && visible.Width > 0 && visible.Height > 0, name + " 不可访问");
             }
             Assert.Equal(ScrollBarVisibility.Auto, chat.VerticalScrollBarVisibility);
-            await shell.Host.Session.ExecuteAsync(GameCommandType.Pause, null, null);
+            await shell.Host.Session.ExecuteAsync(GameCommandType.Pause);
             await UiScaleVisualTests.WaitForRenderAsync();
             Assert.True(shell.Host.Session.IsPausedNow);
             Assert.True(UiScaleVisualTests.EffectiveBounds(chat, root).Height >= 140,

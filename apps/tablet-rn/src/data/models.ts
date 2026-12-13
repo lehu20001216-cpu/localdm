@@ -72,6 +72,7 @@ export interface Catalog {
   claimedRoles: Set<string>;
   mine: string | null;
   isAdmin: boolean;
+  hasAdmin?: boolean;
   taskIdentity?: TabletAdministrativeIdentity;
   /** 同局在线与离线设备列表。 */
   devices?: {
@@ -351,19 +352,21 @@ export interface UiControl {
   enabled: boolean;
 }
 
-export interface VoteProgress {
-  submittedCount: number;
-  requiredCount: number;
-  canVote: boolean;
-  roles: string[];
+export function adminCaption(ui?: TableUi): string {
+  return ui?.adminRoleNames?.length
+    ? '管理员：' + ui.adminRoleNames.join('、')
+    : '还没有管理员，请在电脑上选一位';
 }
 
 export interface TableUi {
+  adminRoleNames?: string[];
+  remainingCheckpoints?: number;
+  canOverrideCheckpointGate?: boolean;
+  canAdvanceNow?: boolean;
   sessionId: string;
   contentGeneration: number;
   phaseId: string;
   revision: number;
-  voteRoundId: string | null;
   phaseTitle: string;
   phaseIndex: number;
   phaseCount: number;
@@ -374,7 +377,6 @@ export interface TableUi {
   pendingMaterialCount: number;
   releasedMaterialCount: number;
   previousPhaseTitle: string | null;
-  voteProgress: VoteProgress | null;
   reviewUnlocked: boolean;
   reviewPageCount: number;
   hintTopics?: string[];
@@ -522,6 +524,7 @@ export function parseCatalog(j: Record<string, unknown>): Catalog {
     claimedRoles: new Set(claimedRaw.map((x) => String(x))),
     mine: typeof j.mine === 'string' ? j.mine : null,
     isAdmin: j.isAdmin === true,
+    hasAdmin: j.hasAdmin === true,
     taskIdentity: j.taskIdentity && typeof j.taskIdentity === 'object'
       ? j.taskIdentity as TabletAdministrativeIdentity
       : undefined,
@@ -618,15 +621,16 @@ export function parsePrivateMessages(raw: unknown): PrivateMessage[] {
 export function parseTableUi(j: Record<string, unknown>): TableUi {
   const phasesRaw = Array.isArray(j.phases) ? j.phases : [];
   const controlsRaw = Array.isArray(j.controls) ? j.controls : [];
-  const vpRaw = j.voteProgress && typeof j.voteProgress === 'object' && !Array.isArray(j.voteProgress)
-    ? (j.voteProgress as Record<string, unknown>)
-    : null;
   return {
+    remainingCheckpoints: typeof j.remainingCheckpoints === 'number' ? Math.max(0, Math.trunc(j.remainingCheckpoints)) : 0,
+    canOverrideCheckpointGate: j.canOverrideCheckpointGate === true,
+    canAdvanceNow: j.canAdvanceNow === true,
+    adminRoleNames: Array.isArray(j.adminRoleNames)
+      ? j.adminRoleNames.filter((s): s is string => typeof s === 'string' && s.trim().length > 0) : [],
     sessionId: typeof j.sessionId === 'string' ? j.sessionId : '',
     contentGeneration: typeof j.contentGeneration === 'number' ? Math.trunc(j.contentGeneration) : 0,
     phaseId: typeof j.phaseId === 'string' ? j.phaseId : '',
     revision: typeof j.revision === 'number' ? Math.trunc(j.revision) : 0,
-    voteRoundId: typeof j.voteRoundId === 'string' ? j.voteRoundId : null,
     phaseTitle: String(j.phaseTitle ?? ''),
     phaseIndex: typeof j.phaseIndex === 'number' ? Math.trunc(j.phaseIndex) : 0,
     phaseCount: typeof j.phaseCount === 'number' ? Math.trunc(j.phaseCount) : 1,
@@ -648,14 +652,6 @@ export function parseTableUi(j: Record<string, unknown>): TableUi {
     pendingMaterialCount: typeof j.pendingMaterialCount === 'number' ? Math.trunc(j.pendingMaterialCount) : 0,
     releasedMaterialCount: typeof j.releasedMaterialCount === 'number' ? Math.trunc(j.releasedMaterialCount) : 0,
     previousPhaseTitle: typeof j.previousPhaseTitle === 'string' ? j.previousPhaseTitle : null,
-    voteProgress: vpRaw
-      ? {
-          submittedCount: typeof vpRaw.submittedCount === 'number' ? Math.trunc(vpRaw.submittedCount) : 0,
-          requiredCount: typeof vpRaw.requiredCount === 'number' ? Math.trunc(vpRaw.requiredCount) : 0,
-          canVote: vpRaw.canVote === true,
-          roles: Array.isArray(vpRaw.roles) ? vpRaw.roles.map((r) => String(r)) : [],
-        }
-      : null,
     hostActions: j.hostActions && typeof j.hostActions === 'object' ? j.hostActions as TableUi['hostActions'] : null,
     reviewUnlocked: j.reviewUnlocked === true,
     reviewPageCount: typeof j.reviewPageCount === 'number' ? Math.trunc(j.reviewPageCount) : 0,
@@ -768,7 +764,6 @@ export function waitingTableUi(): TableUi {
     contentGeneration: 0,
     phaseId: '',
     revision: 0,
-    voteRoundId: null,
     phaseTitle: '等待开局',
     phaseIndex: 0,
     phaseCount: 1,
@@ -779,7 +774,6 @@ export function waitingTableUi(): TableUi {
     pendingMaterialCount: 0,
     releasedMaterialCount: 0,
     previousPhaseTitle: null,
-    voteProgress: null,
     reviewUnlocked: false,
     reviewPageCount: 0,
   };

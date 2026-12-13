@@ -79,7 +79,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private readonly ITabletImageScaler _imageScaler;
     private readonly object _dictationGate = new();
     private DictationRecognizer? _dictationRecognizer;
-    private TabletFloorQueue? _floorQueue;
+    private TabletRecordingGate? _recordingGate;
     private readonly ITabletAudioLibrary _audioLibrary;
 
     /// <summary>本局临时语音缓存：玩家原声留存与回放。散局 / 换本时清空。</summary>
@@ -135,36 +135,13 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public RelayCommand ToggleCommand { get; }
     public RelayCommand ClearAdminsCommand { get; }
     public ITabletAdministration? Administration { get; set; }
-    public event Action<TabletRole?>? FloorPrioritySpeakerChanged;
     public event Action<string, string, string>? PrivateAudioPlayed;
     public string ToggleLabel => IsRunning ? "关闭平板连接" : "开启平板连接";
     public RelayCommand OpenCommand { get; }
     public RelayCommand CopyCommand { get; }
     public ObservableCollection<string> Addresses { get; } = [];
     public bool IsRunning => _server is not null;
-    public IReadOnlyList<string> FloorQueue => _server is null ? [] : _server.Services.GetRequiredService<TabletFloorQueue>()
-        .Read(_server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration).Roles.Select(r => r.DisplayName).ToArray();
-    public bool AdvanceFloorQueue()
-    {
-        if (_server is not { } server || _floorQueue is null) return false;
-        var generation = server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
-        if (_floorQueue.Read(generation).Roles.Length == 0) return false;
-        _floorQueue.Change(generation, "skip");
-        return true;
-    }
-    public bool PrioritizeFloorRole(string displayName)
-    {
-        if (_server is not { } server || _floorQueue is null || string.IsNullOrWhiteSpace(displayName)) return false;
-        var generation = server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
-        var role = _floorQueue.Read(generation).Roles.FirstOrDefault(r => r.DisplayName == displayName);
-        if (role is null) return false;
-        _floorQueue.Change(generation, "select", role);
-        return true;
-    }
-    public TabletRole? CurrentPrioritySpeaker => _server is null || _floorQueue is null
-        ? null
-        : _floorQueue.Read(_server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration).Roles.FirstOrDefault();
-    public bool IsTabletRecording => _server is not null && _floorQueue?.IsTabletRecording(
+    public bool IsTabletRecording => _server is not null && _recordingGate?.IsTabletRecording(
         _server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration) == true;
     public bool TryRunIfNoTabletRecording(Action action)
     {
@@ -173,8 +150,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             action();
             return true;
         }
-        var floor = server.Services.GetRequiredService<TabletFloorQueue>();
-        return floor.TryRunIfNoTabletRecording(server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration, action);
+        var recordingGate = server.Services.GetRequiredService<TabletRecordingGate>();
+        return recordingGate.TryRunIfNoTabletRecording(server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration, action);
     }
     public string LocalUrl { get; private set; } = string.Empty;
     public string StoryTitle => _package?.Title ?? "尚未打开剧本";
@@ -253,6 +230,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>所有已连过（含离线）平板设备列表，用于在电脑端按设备设/撤管理员。</summary>
     public IReadOnlyList<JoinedDevice> ConnectedDevices { get => _connectedDevices; private set => SetProperty(ref _connectedDevices, value); }
+
+    public bool CanStartWithSeats => _server is not { } server ||
+        server.Services.GetRequiredService<TabletSpikeState>().CanStartWithSeats;
 
     public bool SetDeviceAdmin(string deviceId, bool isAdmin)
     {
@@ -380,7 +360,6 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://{BindAddress}:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
                         transcribe: TranscribeAudio, administration: Administration, imageScaler: _imageScaler, whisper: _whisper,
                         audioLibrary: _audioLibrary, recordingCache: _recordingCache,
-                        voteStore: (_feed as CurrentSessionPublicFeedSource)?.VoteStore,
                         hostId: _hostId);
                     await server.StartAsync();
                     started = server;
@@ -410,10 +389,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             _audioReceipts.AudioPlayed += OnPrivateAudioPlayed;
             var audioState = started.Services.GetRequiredService<TabletSpikeState>();
             _whisperPusher = new TabletPrivateWhisperPusher(audioState, started.Services.GetRequiredService<TabletEventStream>());
-            _floorQueue = started.Services.GetRequiredService<TabletFloorQueue>();
-            _floorQueue.Changed += OnFloorChanged;
-            _floorQueue.PrioritySpeakerChanged += OnPrioritySpeakerChanged;
-            OnPrioritySpeakerChanged(_floorQueue.Read(started.Services.GetRequiredService<TabletSpikeState>().ContentGeneration).Roles.FirstOrDefault());
+            _recordingGate = started.Services.GetRequiredService<TabletRecordingGate>();
             var actualPort = new Uri(started.Urls.First()).Port;
             LocalUrl = $"http://127.0.0.1:{actualPort}/";
             Addresses.Clear();
@@ -614,10 +590,6 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private void OnPrivateAudioPlayed(string sessionId, string cueId, string roleId) =>
         PrivateAudioPlayed?.Invoke(sessionId, cueId, roleId);
 
-    private void OnFloorChanged() => OnPropertyChanged(nameof(FloorQueue));
-
-    private void OnPrioritySpeakerChanged(TabletRole? speaker) => FloorPrioritySpeakerChanged?.Invoke(speaker);
-
     private string TranscribeAudio(float[] samples)
     {
         var dataRoot = _grantStorePath is null ? null : Path.GetDirectoryName(_grantStorePath);
@@ -650,13 +622,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 
     private async Task StopCoreAsync()
     {
-        if (_floorQueue is not null)
-        {
-            _floorQueue.Changed -= OnFloorChanged;
-            _floorQueue.PrioritySpeakerChanged -= OnPrioritySpeakerChanged;
-            _floorQueue = null;
-            FloorPrioritySpeakerChanged?.Invoke(null);
-        }
+        _recordingGate = null;
         DisposeDictationRecognizer();
         if (_audioReceipts is not null)
         {
@@ -679,7 +645,6 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         JoinedSummary = string.Empty;
         JoinedRoles = [];
         ConnectedDevices = [];
-        OnPropertyChanged(nameof(FloorQueue));
         AdminCount = 0;
         NotifyRunning();
     }
@@ -725,12 +690,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     {
         _disposed = true;
         TabletSessions.Changed -= RefreshJoined;
-        if (_floorQueue is not null)
-        {
-            _floorQueue.Changed -= OnFloorChanged;
-            _floorQueue.PrioritySpeakerChanged -= OnPrioritySpeakerChanged;
-            _floorQueue = null;
-        }
+        _recordingGate = null;
         DisposeDictationRecognizer();
         // 关闭应用时只释放宿主，不从退出线程修改仍绑定到 WPF 的集合。
         await _gate.WaitAsync().ConfigureAwait(false);

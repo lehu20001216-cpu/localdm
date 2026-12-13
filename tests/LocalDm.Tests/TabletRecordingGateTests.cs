@@ -9,7 +9,7 @@ using LocalDm.Core.Domain;
 
 namespace LocalDm.Tests;
 
-public sealed class TabletFloorQueueTests
+public sealed class TabletRecordingGateTests
 {
     private sealed class FakeTabletContent : ITabletContent
     {
@@ -58,7 +58,7 @@ public sealed class TabletFloorQueueTests
         using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
         client.DefaultRequestHeaders.Add("X-LocalDm-Device", "audio-test-device-123456789");
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-        var floor = app.Services.GetRequiredService<TabletFloorQueue>();
+        var floor = app.Services.GetRequiredService<TabletRecordingGate>();
         var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
         using (var started = await client.PostAsJsonAsync(
             "/tablet/say/started",
@@ -115,7 +115,7 @@ public sealed class TabletFloorQueueTests
         client.DefaultRequestHeaders.Add("X-LocalDm-Device", "whisper-audio-device-123456");
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
 
-        var floor = app.Services.GetRequiredService<TabletFloorQueue>();
+        var floor = app.Services.GetRequiredService<TabletRecordingGate>();
         var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
         using (var started = await client.PostAsJsonAsync(
             "/tablet/say/started",
@@ -157,7 +157,7 @@ public sealed class TabletFloorQueueTests
         client.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-end-device-123456");
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
 
-        var floor = app.Services.GetRequiredService<TabletFloorQueue>();
+        var floor = app.Services.GetRequiredService<TabletRecordingGate>();
         var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
         using (var oldStarted = await client.PostAsJsonAsync(
             "/tablet/say/started",
@@ -240,7 +240,7 @@ public sealed class TabletFloorQueueTests
     }
 
     [Fact]
-    public async Task Floor_endpoint_requires_admin_for_skip_and_stream_replays_changes()
+    public async Task Legacy_floor_routes_are_not_registered()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "tablet-floor-" + Guid.NewGuid().ToString("N"));
@@ -251,112 +251,26 @@ public sealed class TabletFloorQueueTests
         client.DefaultRequestHeaders.Add("X-LocalDm-Device", "floor-test-device-123456789");
         var role = app.Services.GetRequiredService<TabletSpikeState>().Roles[0];
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(role.RoleId)}", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync("/tablet/floor/skip", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/floor/raise", null, ct)).StatusCode);
-        await Task.Delay(500, ct);
-        using var request = new HttpRequestMessage(HttpMethod.Get, "/tablet/events");
-        request.Headers.Add("Last-Event-ID", "0");
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
-        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
-        var lines = new List<string>();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(5));
-        while (!lines.Any(l => l == "event: floor")) lines.Add((await reader.ReadLineAsync(timeout.Token))!);
-        Assert.Contains(lines, l => l.StartsWith("id: "));
-        var lastId = long.Parse(lines.Last(l => l.StartsWith("id: "))[4..]);
-        response.Dispose();
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/floor/lower", null, ct)).StatusCode);
-        await Task.Delay(500, ct);
-        using var reconnect = new HttpRequestMessage(HttpMethod.Get, "/tablet/events");
-        reconnect.Headers.Add("Last-Event-ID", lastId.ToString());
-        using var resumed = await client.SendAsync(reconnect, HttpCompletionOption.ResponseHeadersRead, ct);
-        using var resumedReader = new StreamReader(await resumed.Content.ReadAsStreamAsync(ct));
-        using var heartbeatTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        heartbeatTimeout.CancelAfter(TimeSpan.FromSeconds(20));
-        string? line;
-        var receivedId = lastId;
-        var sawFloor = false;
-        do
-        {
-            line = await resumedReader.ReadLineAsync(heartbeatTimeout.Token);
-            if (line?.StartsWith("id: ") == true)
-            {
-                var nextId = long.Parse(line[4..]);
-                Assert.True(nextId > receivedId);
-                receivedId = nextId;
-            }
-            if (line == "event: floor") sawFloor = true;
-        } while (line != ": heartbeat");
-        Assert.True(sawFloor);
-        resumed.Dispose();
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/floor", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/tablet/floor/raise", null, ct)).StatusCode);
         await app.StopAsync(ct);
     }
 
     [Fact]
-    public void Raise_lower_done_skip_and_generation_preserve_order()
+    public void Legacy_story_fields_are_ignored_and_not_written_back()
     {
-        var floor = new TabletFloorQueue();
-        var a = new TabletRole("a", "甲");
-        var b = new TabletRole("b", "乙");
-        var c = new TabletRole("c", "丙");
-        floor.Change(1, "raise", a);
-        floor.Change(1, "raise", b);
-        floor.Change(1, "raise", c);
-        floor.Change(1, "raise", a);
-        floor.Change(1, "done", b);
-        Assert.Equal(new[] { "a", "b", "c" }, floor.Read(1).Roles.Select(r => r.RoleId));
-        floor.Change(1, "done", a);
-        floor.Change(1, "lower", c);
-        Assert.Equal(new[] { "b" }, floor.Read(1).Roles.Select(r => r.RoleId));
-        floor.Change(1, "skip");
-        Assert.Empty(floor.Read(1).Roles);
-        floor.Change(1, "raise", a);
-        Assert.Empty(floor.Read(2).Roles);
-    }
-
-    [Fact]
-    public void Priority_speaker_event_follows_the_fifo_queue_head()
-    {
-        var floor = new TabletFloorQueue();
-        var a = new TabletRole("a", "甲");
-        var b = new TabletRole("b", "乙");
-        var heads = new List<string?>();
-        floor.PrioritySpeakerChanged += role => heads.Add(role?.DisplayName);
-
-        floor.Change(1, "raise", a);
-        floor.Change(1, "raise", b);
-        floor.Change(1, "done", a);
-
-        Assert.Equal(new[] { "甲", "乙" }, heads);
-        Assert.Equal("乙", floor.Read(1).Roles[0].DisplayName);
-    }
-
-    [Fact]
-    public void Host_can_prioritize_a_queued_role_and_advance_removes_the_current_speaker()
-    {
-        var floor = new TabletFloorQueue();
-        var a = new TabletRole("a", "甲");
-        var b = new TabletRole("b", "乙");
-        var c = new TabletRole("c", "丙");
-        floor.Change(1, "raise", a);
-        floor.Change(1, "raise", b);
-        floor.Change(1, "raise", c);
-
-        floor.Change(1, "select", c);
-        Assert.Equal(new[] { "c", "a", "b" }, floor.Read(1).Roles.Select(role => role.RoleId));
-
-        floor.Change(1, "skip");
-        Assert.Equal(new[] { "a", "b" }, floor.Read(1).Roles.Select(role => role.RoleId));
-        floor.Change(1, "select", new TabletRole("missing", "无"));
-        Assert.Equal(new[] { "a", "b" }, floor.Read(1).Roles.Select(role => role.RoleId));
+        var raw = System.Text.Json.JsonSerializer.Serialize(SyntheticPackage.NewSession() with { Revision = 8 });
+        var old = raw.Insert(1, "\"FiredStoryletIds\":[\"legacy\"],");
+        var restored = System.Text.Json.JsonSerializer.Deserialize<Session>(old)!;
+        Assert.Equal(8, restored.Revision);
+        Assert.DoesNotContain("FiredStoryletIds", System.Text.Json.JsonSerializer.Serialize(restored), StringComparison.Ordinal);
     }
 
     [Fact]
     public void Tablet_recording_lease_keeps_the_gate_at_forty_six_seconds_and_expires_after_seventy()
     {
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-12-01T12:00:00Z"));
-        var floor = new TabletFloorQueue(clock);
+        var floor = new TabletRecordingGate(clock);
         floor.StartTabletRecording("device-a", 1);
         floor.StartTabletRecording("device-b", 1);
 
@@ -374,7 +288,7 @@ public sealed class TabletFloorQueueTests
     }
 
     [Fact]
-    public async Task Sse_pushes_state_speech_and_floor_in_order_and_never_blocks_on_slow_card_read()
+    public async Task Sse_pushes_state_and_speech_in_order_and_never_blocks_on_slow_card_read()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "tablet-sse-order-" + Guid.NewGuid().ToString("N"));
@@ -415,28 +329,21 @@ public sealed class TabletFloorQueueTests
         Assert.Equal("state", ev3.Type);
         Assert.True(ev3.Version > ev2.Version);
 
-        // 3. 缓慢读卡阻塞时，举手队列变化仍即时推送 SSE
+        // Speech state still reaches SSE while a card request is blocked.
         var cardTask = Task.Run(() => playerClient.GetAsync("/tablet/cards/c1/front", ct), ct);
         Assert.True(content.Entered.Wait(TimeSpan.FromSeconds(5), ct));
         try
         {
-            Assert.Equal(HttpStatusCode.OK, (await playerClient.PostAsync("/tablet/floor/raise", null, ct)).StatusCode);
+            speech.IsSpeaking = true;
             var ev4 = await ReadNextEventAsync(reader, ct);
-            Assert.Equal("floor", ev4.Type);
+            Assert.Equal("state", ev4.Type);
             Assert.True(ev4.Version > ev3.Version);
 
-            Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync("/tablet/floor/skip", null, ct)).StatusCode);
+            speech.IsSpeaking = false;
             var ev5 = await ReadNextEventAsync(reader, ct);
-            Assert.Equal("floor", ev5.Type);
+            Assert.Equal("state", ev5.Type);
             Assert.True(ev5.Version > ev4.Version);
 
-            Assert.Equal(HttpStatusCode.OK, (await playerClient.PostAsync("/tablet/floor/raise", null, ct)).StatusCode);
-            var ev6 = await ReadNextEventAsync(reader, ct);
-            Assert.Equal("floor", ev6.Type);
-            Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync("/tablet/floor/clear", null, ct)).StatusCode);
-            var ev7 = await ReadNextEventAsync(reader, ct);
-            Assert.Equal("floor", ev7.Type);
-            Assert.True(ev7.Version > ev6.Version);
         }
         finally
         {
@@ -449,7 +356,7 @@ public sealed class TabletFloorQueueTests
     }
 
     [Fact]
-    public async Task Audio_endpoint_validates_wav_and_dequeues_speaker_on_confirm()
+    public async Task Audio_endpoint_validates_wav_and_confirms_speech()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "tablet-audio-err-" + Guid.NewGuid().ToString("N"));
@@ -468,7 +375,6 @@ public sealed class TabletFloorQueueTests
         }
 
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/floor/raise", null, ct)).StatusCode);
 
         // 非法的 44.1kHz WAV 返回 400
         using (var badWav = BuildWav(44100, 1, [100, 200]))
@@ -500,14 +406,11 @@ public sealed class TabletFloorQueueTests
         Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsJsonAsync("/tablet/say", new { text = "验证语音" }, ct)).StatusCode);
         Assert.Equal("甲", speech.Speaker);
         Assert.Equal("验证语音", speech.Text);
-        var floorJson = await client.GetStringAsync("/tablet/floor", ct);
-        using var floorDoc = System.Text.Json.JsonDocument.Parse(floorJson);
-        Assert.Equal(0, floorDoc.RootElement.GetProperty("queue").GetArrayLength());
         await app.StopAsync(ct);
     }
 
     [Fact]
-    public async Task Device_secret_middleware_protects_events_floor_and_audio_endpoints()
+    public async Task Device_secret_middleware_protects_events_and_audio_endpoints()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "tablet-sec-floor-" + Guid.NewGuid().ToString("N"));
@@ -529,8 +432,6 @@ public sealed class TabletFloorQueueTests
         forged.DefaultRequestHeaders.Add("X-LocalDm-Secret", badSecret);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await forged.GetAsync("/tablet/events", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await forged.GetAsync("/tablet/floor", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await forged.PostAsync("/tablet/floor/raise", null, ct)).StatusCode);
         using (var forgedWav = BuildWav(16000, 1, [100, 200]))
         using (var forgedAudio = new ByteArrayContent(forgedWav.ToArray()))
         {
@@ -538,8 +439,6 @@ public sealed class TabletFloorQueueTests
             Assert.Equal(HttpStatusCode.Forbidden, (await forged.PostAsync("/tablet/say/audio", forgedAudio, ct)).StatusCode);
         }
 
-        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync("/tablet/floor", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/floor/raise", null, ct)).StatusCode);
         using (var okWav = BuildWav(16000, 1, [100, 200]))
         using (var okAudio = new ByteArrayContent(okWav.ToArray()))
         {
@@ -636,7 +535,6 @@ public sealed class TabletFloorQueueTests
                 Phases = [],
                 Controls = [],
                 ControlsNote = "",
-                PendingMaterialCount = 0,
                 ReleasedMaterialCount = 0,
                 Messages = [],
                 NextSequence = after,

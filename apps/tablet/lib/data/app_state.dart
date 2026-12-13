@@ -98,17 +98,6 @@ class AppState extends ChangeNotifier {
       unawaited(poll());
     }
   }
-  List<Role> floorQueue = [];
-
-  Future<void> changeFloor(String action) async {
-    final client = api;
-    if (client == null) return;
-    try {
-      final response = await client.post('/tablet/floor/$action');
-      if (response.statusCode == 200) await refreshNow();
-    } catch (_) {}
-  }
-
   void _startPolling() {
     _poller ??= Timer.periodic(pollEvery, (_) => poll());
   }
@@ -387,7 +376,6 @@ class AppState extends ChangeNotifier {
     _liveEvents?.close();
     _liveEvents = null;
     _liveRefreshPending = false;
-    floorQueue = [];
     _poller?.cancel();
     _poller = null;
     api?.close();
@@ -641,15 +629,9 @@ class AppState extends ChangeNotifier {
     final results = await Future.wait([
       api.json('/tablet/public?after=$_nextSequence'),
       api.json('/tablet/ui'),
-      api.json('/tablet/floor'),
     ]);
     final pub = results[0];
     if (!identical(api, this.api)) return;
-    final floor = results[2];
-    if (floor != null && floor['queue'] is List) {
-      final roles = {for (final role in catalog.roles) role.roleId: role};
-      floorQueue = [for (final entry in floor['queue'] as List) if (roles[(entry as Map)['roleId']] != null) roles[entry['roleId']]!];
-    }
     if (pub != null) {
       final resetNeeded = _syncSessionId(pub['sessionId'] as String?);
       _mergeCardViews(Catalog.parseCardViews(pub['cardViews']), authoritative: pub['cardViews'] is Map);

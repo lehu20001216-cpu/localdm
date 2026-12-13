@@ -154,15 +154,6 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
             // /tablet/submissions: 200 -> 304
             await Assert200Then304Async(client, "/tablet/submissions", ct);
 
-            // /tablet/floor: 200 -> 304 -> 举手变更 -> 200
-            var floorEtag1 = await Assert200Then304Async(client, "/tablet/floor", ct);
-            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/floor/raise", null, ct)).StatusCode);
-            using (var floorReq2 = new HttpRequestMessage(HttpMethod.Get, "/tablet/floor"))
-            {
-                floorReq2.Headers.IfNoneMatch.Add(floorEtag1);
-                using var floorAfter = await client.SendAsync(floorReq2, ct);
-                Assert.Equal(HttpStatusCode.OK, floorAfter.StatusCode);
-            }
         }
         finally
         {
@@ -462,7 +453,7 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
         Assert.Equal(pkg.Phases[1].PhaseId, host.Session.Projection!.CurrentPhase.PhaseId);
         Assert.True(host.Session.CheckpointGateBlocked);
 
-        // PC IPC: session.advance 带 overrideCheckpointGate=true 放行，未发材料进入 BackfillableMaterialIds
+            // PC IPC: session.advance permits a deliberate checkpoint override.
         var advJson = JsonSerializer.Serialize(new
         {
             version = 1,
@@ -477,11 +468,11 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
         await host.Session.ExecuteAsync(GameCommandType.Advance, overrideCheckpointGate: true);
         Assert.Equal(pkg.Phases[2].PhaseId, host.Session.Projection!.CurrentPhase.PhaseId);
         Assert.False(host.Session.CheckpointGateBlocked);
-        Assert.Equal(["M1", "M2"], host.Session.BackfillableMaterialIds);
+            Assert.Equal(["M1", "M2"], host.Session.ReleasedMaterials.ToArray());
 
         // PC 快照投影字段齐全，同时保持 snapshot JSON 对 pc-shell-contract strictObject 向后兼容
         var snap = router.Snapshot();
-        Assert.Equal(["M1", "M2"], snap.Session.BackfillableMaterialIds);
+            Assert.Empty(snap.Session.BackfillableMaterialIds!);
         Assert.Equal("AutoPilot", snap.Host.HostAutonomyMode);
         Assert.NotNull(snap.Host.CuePlaybackCursor);
 
@@ -505,16 +496,16 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
         });
         Assert.True(guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, flowJson, out var flowReq, out _));
         var flowState = Assert.IsType<PcHostFlowState>(router.Dispatch(flowReq!));
-        Assert.Equal(["M1", "M2"], flowState.BackfillableMaterialIds);
+            Assert.Empty(flowState.BackfillableMaterialIds);
         Assert.Equal("AutoPilot", flowState.HostAutonomyMode);
         Assert.NotNull(flowState.CuePlaybackCursor);
 
-        // 平板投影与 /tablet/flow 补发材料 BackfillMaterials
+            // A legacy manual backfill request is rejected.
         var feedSource = new CurrentSessionPublicFeedSource(store, host.Session);
         var uiSource = new CurrentSessionTabletUiSource(feedSource, host.Session) { Host = host };
         var tabletProj = await uiSource.ReadAsync(0, false, false, ct);
         Assert.NotNull(tabletProj);
-        Assert.Equal(["M1", "M2"], tabletProj!.BackfillableMaterialIds);
+            Assert.DoesNotContain(tabletProj!.Controls, c => c.Kind == TabletUiControlKind.BackfillMaterials);
         Assert.Equal(HostAutonomyMode.AutoPilot, tabletProj.HostAutonomyMode);
         Assert.NotNull(tabletProj.CuePlaybackCursor);
 
@@ -528,13 +519,12 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
                 "op-tab-backfill",
                 MaterialIds: ["M1"]),
             cancellationToken: ct);
-        Assert.True(backfillResult.Ok);
-        Assert.Equal(["M2"], host.Session.BackfillableMaterialIds);
+            Assert.False(backfillResult.Ok);
+            Assert.Equal(["M1", "M2"], host.Session.ReleasedMaterials.ToArray());
 
-        // PC IPC 协议接受 session.backfill-materials / host.resume-script / host.skip-one-script
+            // Script controls remain available.
         foreach (var (cmd, payload) in new (string, object)[]
         {
-            ("session.backfill-materials", new { materialIds = new[] { "M2" } }),
             ("host.resume-script", new { }),
             ("host.skip-one-script", new { }),
             ("host.pause-script", new { }),

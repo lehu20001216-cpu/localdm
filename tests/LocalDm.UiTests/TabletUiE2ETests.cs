@@ -96,7 +96,7 @@ public sealed class TabletUiE2ETests
                 Assert.Equal(host.Session.Session!.SessionId, json.GetProperty("sessionId").GetString());
                 Assert.Equal(host.Session.PhaseTitle, json.GetProperty("phaseTitle").GetString());
                 Assert.Equal(host.Session.Projection!.PhaseTrack.Count, json.GetProperty("phases").GetArrayLength());
-                Assert.Equal("SubmitVote", Assert.Single(json.GetProperty("controls").EnumerateArray()).GetProperty("kind").GetString());
+                Assert.Empty(json.GetProperty("controls").EnumerateArray());
                 Assert.Equal("可在平板或电脑上操作", json.GetProperty("controlsNote").GetString());
                 var messages = json.GetProperty("messages");
                 Assert.Equal(2, messages.GetArrayLength());
@@ -320,7 +320,7 @@ public sealed class TabletUiE2ETests
     }
 
     [Fact]
-    public async Task Real_tablet_projection_preserves_vote_round_sequence()
+    public async Task Legacy_vote_phase_only_exposes_offline_controls()
     {
         await WpfRunner.RunAsync(async () =>
         {
@@ -343,14 +343,15 @@ public sealed class TabletUiE2ETests
                     VoteRoundSequence = 3,
                 };
                 var projection = PublicSessionProjector.Project(pkg, session);
-                Assert.Equal(3, projection.VoteRoundSequence);
+                Assert.Null(projection.VoteSummary);
 
                 host.Session.Attach(pkg, session);
                 var source = new CurrentSessionTabletUiSource(new FixedFeed("s-proj-vrs"), () => host.Session, Dispatcher.CurrentDispatcher);
                 var ui = await source.ReadAsync(0, false, false, CancellationToken.None);
 
                 Assert.NotNull(ui);
-                Assert.Equal($"s-proj-vrs:{votePhase.PhaseId}:3", ui.VoteRoundId);
+                Assert.DoesNotContain(ui.Controls, c => c.Kind == TabletUiControlKind.SubmitVote);
+                Assert.Contains(ui.Controls, c => c.Kind == TabletUiControlKind.Advance && c.Enabled);
             }
             finally
             {

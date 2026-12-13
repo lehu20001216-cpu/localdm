@@ -48,7 +48,6 @@ function buildLongGameSnapshot(): PcShellSnapshot {
       restartWarning: null,
       actions: [
         { command: 'session.advance', label: '进入下一环', enabled: true },
-        { command: 'session.release', label: '发放材料', enabled: true },
       ],
     },
     host: {
@@ -87,7 +86,6 @@ function buildLongGameSnapshot(): PcShellSnapshot {
       error: null,
       localUrl: 'http://127.0.0.1:5188',
       joinedRoles: ['甲', '乙', '丙'],
-      floorQueue: [],
     },
   }
 }

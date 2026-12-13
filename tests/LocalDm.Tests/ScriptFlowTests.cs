@@ -5,6 +5,7 @@ using LocalDm.Core.Game;
 using LocalDm.Core.Import;
 using LocalDm.Core.Ports;
 using LocalDm.Infrastructure.Storage;
+using LocalDm.Core.Tablet;
 using Microsoft.Data.Sqlite;
 
 namespace LocalDm.Tests;
@@ -124,26 +125,16 @@ public sealed class ScriptFlowTests : IDisposable
     }
 
     [Fact]
-    public void Requires_all_materials_blocks_advance_until_every_id_is_released()
+    public void Entry_publishes_all_phase_materials_without_a_second_action()
     {
         var package = DoubleRoundPackage();
         var session = GameEngine.Apply(
             NewSessionFor(package), package, Command(GameCommandType.Start, 0, "op-start"));
         session = GameEngine.Apply(session, package, Command(GameCommandType.Advance, 1, "op-adv-1"));
         Assert.Equal("search-one", session.CurrentPhaseId);
-
-        // 第一轮材料还没发：推进被拒，且什么都没发出去
-        var blocked = Assert.Throws<DomainRuleException>(() => GameEngine.Apply(
-            session, package, Command(GameCommandType.Advance, session.Revision, "op-adv-2")));
-        Assert.Equal(DomainErrorCode.PHASE_CONDITION_UNMET, blocked.Code);
-        Assert.Contains("没有发放", blocked.PublicReason, StringComparison.Ordinal);
-
-        var released = GameEngine.Apply(
-            session, package, Command(GameCommandType.ReleaseMaterials, session.Revision, "op-mat-1", materials: ["A01"]));
-        Assert.Contains("A01", released.ReleasedMaterialIds);
-
-        var advanced = GameEngine.Apply(
-            released, package, Command(GameCommandType.Advance, released.Revision, "op-adv-3"));
+        Assert.Contains("A01", session.ReleasedMaterialIds);
+        Assert.DoesNotContain("B01", session.ReleasedMaterialIds);
+        var advanced = Advance(session, package, "op-adv-2");
         Assert.Equal("talk-one", advanced.CurrentPhaseId);
     }
 
@@ -170,11 +161,9 @@ public sealed class ScriptFlowTests : IDisposable
             NewSessionFor(package), package, Command(GameCommandType.Start, 0, "op-start"));
 
         session = Advance(session, package, "op-1");
-        session = Release(session, package, "A01");
         session = Advance(session, package, "op-2");
         session = Advance(session, package, "op-3");
         Assert.Equal("search-two", session.CurrentPhaseId);
-        session = Release(session, package, "B01");
         session = Advance(session, package, "op-4");
         session = Advance(session, package, "op-5");
         Assert.Equal("ending", session.CurrentPhaseId);
@@ -183,6 +172,28 @@ public sealed class ScriptFlowTests : IDisposable
         var revealed = GameEngine.Apply(
             session, package, Command(GameCommandType.Reveal, session.Revision, "op-reveal"));
         Assert.Equal(SessionState.Revealed, revealed.State);
+    }
+
+    [Fact]
+    public async Task Seat_guard_blocks_start_but_does_not_stop_a_running_table()
+    {
+        var package = DoubleRoundPackage();
+        using var store = await NewStoreAsync(package, NewSessionFor(package));
+        var view = new SessionViewModel(new CommandDispatcher(store));
+        view.Attach(package, NewSessionFor(package));
+        var ready = false;
+        view.SetSeatStartGuard(() => ready);
+        Assert.False(view.CanStart);
+        await view.ExecuteAsync(GameCommandType.Start);
+        Assert.True(view.IsStartVisible);
+        Assert.Equal(0, view.Revision);
+        ready = true;
+        Assert.True(view.CanStart);
+        await view.ExecuteAsync(GameCommandType.Start);
+        ready = false;
+        Assert.True(view.CanAdvance);
+        await view.ExecuteAsync(GameCommandType.Advance);
+        Assert.Equal(2, view.Revision);
     }
 
     [Fact]
@@ -198,7 +209,6 @@ public sealed class ScriptFlowTests : IDisposable
         Assert.Equal("序章共读环节当前提示", view.Hint);
         Assert.True(view.IsStartVisible);
         Assert.False(view.IsAdvanceVisible, "待开局时只给「开始这一局」。");
-        Assert.False(view.IsVoteVisible, "这个剧本没有投票环节。");
         Assert.False(view.IsRevealVisible);
 
         await view.ExecuteAsync(GameCommandType.Start);
@@ -208,25 +218,15 @@ public sealed class ScriptFlowTests : IDisposable
         await view.ExecuteAsync(GameCommandType.Advance);
         Assert.Equal("第一轮搜证", view.PhaseTitle);
         Assert.Equal("2 / 6", view.PhaseProgress);
-        Assert.Equal("发放材料 A01", view.ReleaseLabel);
-        Assert.False(view.CanAdvance, "本轮材料还没发完，推进按钮先灰掉。");
-        Assert.Contains("待发放", view.ActionHint, StringComparison.Ordinal);
-
-        await view.ExecuteAsync(GameCommandType.ReleaseMaterials, ["A01"]);
-        Assert.True(view.CanAdvance, "材料发完后按钮恢复。");
-        Assert.Empty(view.PendingMaterials);
+        Assert.True(view.CanAdvance);
         Assert.Contains("A01", view.ReleasedMaterials);
 
         await view.ExecuteAsync(GameCommandType.Advance);
         Assert.Equal("第一轮讨论", view.PhaseTitle);
-        Assert.False(view.IsReleaseVisible, "讨论环节不该出现发牌动作。");
 
         await view.ExecuteAsync(GameCommandType.Advance);
         Assert.Equal("第二轮搜证", view.PhaseTitle);
-        Assert.Equal("发放材料 B01", view.ReleaseLabel);
-        Assert.DoesNotContain("A01", view.PendingMaterials);
-
-        await view.ExecuteAsync(GameCommandType.ReleaseMaterials, ["B01"]);
+        Assert.Equal(["A01", "B01"], view.ReleasedMaterials.ToArray());
         await view.ExecuteAsync(GameCommandType.Advance);
         await view.ExecuteAsync(GameCommandType.Advance);
         Assert.Equal("结局与复盘", view.PhaseTitle);
@@ -235,7 +235,6 @@ public sealed class ScriptFlowTests : IDisposable
         Assert.Equal("公开结局", view.RevealLabel);
         Assert.True(view.IsRevealVisible);
         Assert.Contains("所有玩家", view.RevealWarning, StringComparison.Ordinal);
-        Assert.False(view.IsVoteVisible, "无投票流程到这里也不该冒出投票入口。");
 
         await view.ExecuteAsync(GameCommandType.Reveal);
         Assert.Equal("Revealed", view.SessionStateText);
@@ -282,6 +281,29 @@ public sealed class ScriptFlowTests : IDisposable
         Assert.Equal("Playing", view.SessionStateText);
     }
 
+    [Fact]
+    public async Task Two_simultaneous_tablets_advance_once_and_late_retry_is_stale()
+    {
+        var package = DoubleRoundPackage();
+        var started = GameEngine.Apply(NewSessionFor(package), package, Command(GameCommandType.Start, 0, "op-start"));
+        using var inner = await NewStoreAsync(package, started);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new GatedStore(inner, gate.Task);
+        var view = new SessionViewModel(new CommandDispatcher(store));
+        view.Attach(package, started);
+        var ct = TestContext.Current.CancellationToken;
+        var request = new TabletActionContext(started.SessionId, 0, started.CurrentPhaseId!, started.Revision, "op-one");
+        var other = request with { OperationId = "op-two" };
+        var first = view.ExecuteFromTabletAsync(TabletUiControlKind.Advance, request, ct);
+        var second = await view.ExecuteFromTabletAsync(TabletUiControlKind.Advance, other, ct);
+        gate.SetResult();
+        Assert.Equal(409, second.HttpStatus);
+        Assert.Equal(200, (await first).HttpStatus);
+        Assert.Equal(409, (await view.ExecuteFromTabletAsync(TabletUiControlKind.Advance, other, ct)).HttpStatus);
+        Assert.Equal(started.Revision + 1, view.Revision);
+        Assert.Equal(1, store.CommitCount);
+    }
+
     private async Task<SessionStore> NewStoreAsync(ScriptPackage package, Session session)
     {
         var store = new SessionStore(Path.Combine(_root, "sessions-" + Guid.NewGuid().ToString("N") + ".db"));
@@ -306,12 +328,6 @@ public sealed class ScriptFlowTests : IDisposable
 
     private static Session Advance(Session session, ScriptPackage package, string operationId) =>
         GameEngine.Apply(session, package, Command(GameCommandType.Advance, session.Revision, operationId));
-
-    private static Session Release(Session session, ScriptPackage package, string materialId) =>
-        GameEngine.Apply(
-            session,
-            package,
-            Command(GameCommandType.ReleaseMaterials, session.Revision, "op-release-" + materialId, materials: [materialId]));
 
     /// <summary>第一次写事务卡在 gate 上，用来验证「连点不会提交两次」。</summary>
     private sealed class GatedStore : ISessionStore

@@ -89,7 +89,6 @@ public sealed class HistoricalBugPropertyTests(ITestOutputHelper output)
             GameCommandType.RevertPhase,
             GameCommandType.ReleaseMaterials,
             GameCommandType.BackfillMaterials,
-            GameCommandType.SubmitVoteSummary,
             GameCommandType.Pause,
             GameCommandType.Resume,
             GameCommandType.Reveal,
@@ -157,8 +156,6 @@ public sealed class HistoricalBugPropertyTests(ITestOutputHelper output)
                     CurrentPhaseId = null,
                 };
                 var cpSolvedByPhase = new HashSet<string>(StringComparer.Ordinal);
-                var discardedOnExit = new HashSet<string>(StringComparer.Ordinal);
-                var carriedPool = new HashSet<string>(StringComparer.Ordinal);
                 var phaseById = pkg.Phases.ToDictionary(p => p.PhaseId, StringComparer.Ordinal);
                 var phaseIdxById = pkg.Phases.Select((p, idx) => (p.PhaseId, idx)).ToDictionary(x => x.PhaseId, x => x.idx, StringComparer.Ordinal);
 
@@ -181,9 +178,6 @@ public sealed class HistoricalBugPropertyTests(ITestOutputHelper output)
                         expectedRev = 99;
                     }
 
-                    VoteSummary? votes = op.Type == GameCommandType.SubmitVoteSummary
-                        ? new VoteSummary { Counts = [new VoteCount { Option = "role-1", Count = pkg.PlayerCount }] }
-                        : null;
 
                     var cmd = new GameCommand
                     {
@@ -193,7 +187,6 @@ public sealed class HistoricalBugPropertyTests(ITestOutputHelper output)
                         Type = op.Type,
                         Actor = op.Actor,
                         MaterialIds = op.Materials,
-                        Votes = votes,
                         OverrideCheckpointGate = op.OverrideCheckpointGate,
                     };
 
@@ -224,74 +217,13 @@ public sealed class HistoricalBugPropertyTests(ITestOutputHelper output)
                             return $"step #{idx}: 成功命令后 Revision={next.Revision}，预期={prevRevision + 1}";
                         }
 
-                        // 如果离开带有 DiscardUnused / CarryToBackfill 的阶段，记录残余材料命运
-                        if (op.Type == GameCommandType.Advance && prevPhaseId is not null && phaseById.TryGetValue(prevPhaseId, out var leftPhase)
-                            && leftPhase.AllowedActions.Contains(PublicAction.ReleaseMaterials))
-                        {
-                            var unreleasedBeforeExit = leftPhase.MaterialIds
-                                .Where(m => !session.ReleasedMaterialIds.Contains(m, StringComparer.Ordinal))
-                                .ToArray();
-                            if (leftPhase.ResidualPolicy == MaterialResidualPolicy.DiscardUnused)
-                            {
-                                foreach (var m in unreleasedBeforeExit)
-                                {
-                                    discardedOnExit.Add(m);
-                                    carriedPool.Remove(m);
-                                }
-                            }
-                            else if (leftPhase.ResidualPolicy == MaterialResidualPolicy.CarryToBackfill)
-                            {
-                                foreach (var m in unreleasedBeforeExit)
-                                {
-                                    carriedPool.Add(m);
-                                }
-                            }
-                        }
-
-                        // 若是显式 BackfillMaterials，从未显式补发的 CarryToBackfill 池移除
-                        if (op.Type == GameCommandType.BackfillMaterials)
-                        {
-                            foreach (var m in op.Materials)
-                            {
-                                if (discardedOnExit.Contains(m))
-                                {
-                                    return $"step #{idx}: DiscardUnused 材料 {m} 竟通过 BackfillMaterials 成功补发";
-                                }
-                                carriedPool.Remove(m);
-                            }
-                        }
-
-                        // 若通过 RevertPhase 退回某阶段后再显式 ReleaseMaterials，该手动发牌属于当前阶段明确发放
-                        if (op.Type == GameCommandType.ReleaseMaterials)
-                        {
-                            foreach (var m in op.Materials)
-                            {
-                                discardedOnExit.Remove(m);
-                                carriedPool.Remove(m);
-                            }
-                        }
-
-                        // 不变量检查 1：DiscardUnused 离开后永不进入 ReleasedMaterialIds 或 BackfillableMaterialIds
-                        foreach (var dm in discardedOnExit)
-                        {
-                            if (next.ReleasedMaterialIds.Contains(dm, StringComparer.Ordinal))
-                            {
-                                return $"step #{idx}: DiscardUnused 离开后材料 {dm} 非法进入 ReleasedMaterialIds";
-                            }
-                            if (next.BackfillableMaterialIds.Contains(dm, StringComparer.Ordinal))
-                            {
-                                return $"step #{idx}: DiscardUnused 离开后材料 {dm} 非法进入 BackfillableMaterialIds";
-                            }
-                        }
-
-                        // 不变量检查 2：未显式补发的 CarryToBackfill 永不自动进入 ReleasedMaterialIds
-                        foreach (var cm in carriedPool)
-                        {
-                            if (next.ReleasedMaterialIds.Contains(cm, StringComparer.Ordinal))
-                            {
-                                return $"step #{idx}: 未显式补发的 CarryToBackfill 材料 {cm} 自动进入 ReleasedMaterialIds";
-                            }
-                        }
+                if (op.Type is GameCommandType.ReleaseMaterials or GameCommandType.BackfillMaterials)
+                    return $"step #{idx}: retired command succeeded";
+                if (next.CurrentPhaseId is not null && phaseById.TryGetValue(next.CurrentPhaseId, out var currentPhase)
+                    && currentPhase.MaterialIds.Except(next.ReleasedMaterialIds, StringComparer.Ordinal).Any())
+                    return $"step #{idx}: missing current phase materials";
+                if (next.BackfillableMaterialIds.Count != 0)
+                    return $"step #{idx}: new backlog";
 
                         // 不变量检查 3：Reveal 前 TruthAccess.IsUnlocked 永远为 false
                         var beforeReveal = next.State is SessionState.Prepared or SessionState.Playing

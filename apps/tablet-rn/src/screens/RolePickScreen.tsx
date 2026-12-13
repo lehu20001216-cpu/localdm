@@ -10,7 +10,7 @@ import { ReadingSheet } from '../components/ReadingSheet';
 import { RoleSheet } from '../components/RoleSheet';
 import { useSeatWallpaper } from '../components/useSeatWallpaper';
 import { useAppState } from '../data/AppStateContext';
-import { seatTakeoverToken } from '../data/models';
+import { adminCaption, seatTakeoverToken } from '../data/models';
 import { resolveImageSource } from '../data/fakeAssets';
 import { roleIntroImageSource, seatImageSource } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
@@ -258,7 +258,9 @@ export function RolePickScreen() {
             textAlign:tall?'center':'left'}}>{selected.publicDescription}</Text>}
           {admitted && <Text accessibilityLiveRegion="polite" style={{color:palette.brass,fontSize:18,fontFamily:FONT.serif}}>
             {lit?'已入座':full?'人齐了':waiting?'等其他人入座':'正在准备'} · {count} / {roles.length}</Text>}
-          <View style={[styles.top,{flexWrap:'wrap',justifyContent:tall?'center':'flex-start'}]}>
+            {admitted && <Text testID="seat-admin-names" accessibilityLiveRegion="polite"
+              style={{color:palette.ink,fontSize:16,fontFamily:FONT.sans}}>{adminCaption(app.ui)}</Text>}
+            <View style={[styles.top,{flexWrap:'wrap',justifyContent:tall?'center':'flex-start'}]}>
             {!admitted && !app.releasedSeatNotice && claimButton('role-hold-claim')}
             {waiting && !lit && pill('seat-skip','先往后走',()=>void app.continueFromSeats(),true)}
             {selected && pill('role-open-intro','人物介绍',()=>{setCoverFailed(false);setIntro(true);})}

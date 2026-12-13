@@ -138,7 +138,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
 
     const inspector = screen.getByTestId('stage-inspector')
     expect(within(inspector).getByRole('button', { name: '平板扫码' })).toBeVisible()
-    // 本环无待发/已发材料时自动隐藏材料区
+    // 本环无待发/已公开材料时自动隐藏材料区
     expect(screen.queryByTestId('inspector-sec-materials')).toBeNull()
   })
 
@@ -255,7 +255,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     expect(sent).toContainEqual({ command: 'voice.stop-reading', payload: {} })
   })
 
-  it('本环材料区有主操作且已发多份时操作在已发之前且默认收起，全部发完后区块自动收起', () => {
+  it('旧快照不显示待发或发放按钮，保留公开材料与揭晓操作', () => {
     let listener: (() => void) | undefined
     const initial = makeV5Snapshot()
     initial.session = {
@@ -264,7 +264,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
       releasedMaterials: ['已发线索1', '已发线索2', '已发线索3'],
       actions: [
         ...initial.session.actions,
-        { command: 'session.release', label: '发放材料', enabled: true },
+
         { command: 'session.reveal', label: '公开真相', enabled: true },
       ],
     }
@@ -286,13 +286,13 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     const toggle = within(sec).getByRole('button', { name: /本环材料/ })
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
 
-    const releaseBtn = within(sec).getByRole('button', { name: '发放材料' })
+    expect(within(sec).queryByRole('button', { name: '发放材料' })).toBeNull()
+    expect(within(sec).queryByText('待发线索A')).toBeNull()
     const revealBtn = within(sec).getByRole('button', { name: '公开真相' })
     const details = sec.querySelector('details') as HTMLDetailsElement
     expect(details).not.toBeNull()
     expect(details.open).toBe(false)
-    expect(within(details).getByText('已发材料').tagName).toBe('SUMMARY')
-    expect(releaseBtn.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(details).getByText('已公开材料').tagName).toBe('SUMMARY')
     expect(revealBtn.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     const done = makeV5Snapshot()
@@ -314,6 +314,31 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     expect(secAfter.querySelector('details')).toBeNull()
     expect(within(secAfter).getByText('已发线索1')).toBeVisible()
   })
+})
+
+it('已入座但没有在线管理员时禁止开局，电脑可从座位授权', async () => {
+  const snapshot = makeV5Snapshot()
+  snapshot.session.state = 'Prepared'
+  snapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
+  snapshot.tablet = {
+    ...snapshot.tablet!, joinedRoles: ['甲'],
+    seats: [{ roleId:'r1', name:'甲', joined:true, holding:false, image:null, online:true, device:'设备一', admin:false }],
+    devices: [{ id:'d1', label:'设备一', roleName:'甲', online:true, admin:false }],
+  }
+  const { sent } = renderV5(snapshot)
+  expect(screen.getByTestId('prep-start')).toBeDisabled()
+  expect(screen.getByTestId('prep-hint')).toHaveTextContent('先点一个座位，选一位管理员')
+  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:/设为管理员/}))})
+  expect(sent).toContainEqual(expect.objectContaining({ command:'tablet.edit', payload:expect.objectContaining({operation:'device-admin',row:0,desired:true}) }))
+})
+
+it('纯电脑开局不需要管理员', () => {
+  const snapshot = makeV5Snapshot()
+  snapshot.session.state = 'Prepared'
+  snapshot.session.actions = [{command:'session.start', label:'开始本局', enabled:true}]
+  snapshot.tablet = {...snapshot.tablet!, joinedRoles:[], seats:[], devices:[]}
+  renderV5(snapshot)
+  expect(screen.getByTestId('prep-start')).toBeEnabled()
 })
 
 it.each([false,true])('入座准备保留原始座位顺序，必须人工开局（人齐 %s）', async full=>{

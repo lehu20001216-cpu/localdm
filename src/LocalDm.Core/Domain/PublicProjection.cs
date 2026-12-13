@@ -28,9 +28,6 @@ public sealed record PublicPhaseView
     /// <summary>揭秘动作名，例如「公开结局」。</summary>
     public string? RevealLabel { get; init; }
 
-    /// <summary>本环节材料是否必须发完才能推进。</summary>
-    public bool RequiresAllMaterials { get; init; }
-
     /// <summary>本环节是否提供「请主持人开场」动作（由流程声明给出）。</summary>
     public bool CanOpenSession { get; init; }
 
@@ -113,9 +110,6 @@ public sealed record PublicSessionProjection
 
     /// <summary>已释放的材料编号，只有编号不含内容。</summary>
     public required IReadOnlyList<string> ReleasedMaterialIds { get; init; }
-
-    /// <summary>仍可显式补发的残余材料编号，只有编号不含内容。</summary>
-    public IReadOnlyList<string> BackfillableMaterialIds { get; init; } = [];
 
     public required PublicVoteSummaryView? VoteSummary { get; init; }
 

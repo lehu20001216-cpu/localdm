@@ -84,7 +84,6 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
         }>,
         actions: [
           { command: 'session.advance', label: '进入 · 公开讨论', enabled: true },
-          { command: 'session.release', label: '发地点甲的卡', enabled: true },
           { command: 'session.pause-resume', label: '暂停', enabled: true },
           { command: 'session.restart', label: '重新开始', enabled: true }
         ]
@@ -246,7 +245,7 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
       state.session.pendingMaterials = []
       state.session.releasedMaterials = []
       ;(state as { tablet: unknown }).tablet = null
-      state.session.actions = [...state.session.actions.filter(a => a.command !== 'session.restart' && a.command !== 'session.release'), { command: 'session.revert', label: '退回上一环', enabled: true }]
+      state.session.actions = [...state.session.actions.filter(a => a.command !== 'session.restart'), { command: 'session.revert', label: '退回上一环', enabled: true }]
       // 裁决（第五轮）：sC 停在「第一环 / 阅读剧本」。设计稿的退回是回到本局第一环，
       // 流程条保留完整 7 节（第三环按住 0.9 秒 → 弹窗画出「第一轮搜证 → 阅读剧本」）。
       // 前一、二环在设计稿 `rail(7|2)` 里是 `.done`（铜金色圆点）：isPast 必须为 true，
@@ -405,7 +404,6 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
         releasedMaterials: ['开场角色本'],
         actions: [
           { command: 'session.advance', label: '进入 · 第一轮搜证', enabled: true },
-          { command: 'session.release', label: '发下一组材料', enabled: true },
           { command: 'session.pause-resume', label: '暂停', enabled: true }
         ]
       })
@@ -435,7 +433,6 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
         releasedMaterials: ['地点乙 · 2 张'],
         actions: [
           { command: 'session.advance', label: '进入 · 公开讨论', enabled: false },
-          { command: 'session.release', label: '发地点甲的卡', enabled: false },
           { command: 'session.pause-resume', label: '恢复本局', enabled: true }
         ]
       })
@@ -454,18 +451,15 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
         releasedMaterials: ['地点乙 · 2 张'],
         actions: [
           { command: 'session.advance', label: '进入 · 公开讨论', enabled: true },
-          ...(visualScene === 'p4s5' ? [{ command: 'session.release', label: '发地点甲的卡', enabled: true }] : []),
           { command: 'session.pause-resume', label: '暂停', enabled: true }
         ]
       })
       const p4Tablet = state.tablet as unknown as {
-        floorQueue: string[]
         roles: Array<{ label: string; admin: boolean; cards: Array<{ label: string; granted: boolean }> }>
         devices: Array<{ id: string; label: string; roleName: string; admin: boolean; online: boolean }>
         adminCount: number
         grantStatus: string
       }
-      p4Tablet.floorQueue = ['一号位', '二号位', '三号位', '四号位', '六号位']
       p4Tablet.roles = [
         { label: '一号位', admin: true, cards: [{ label: '专属卡', granted: true }] },
         { label: '二号位', admin: false, cards: [{ label: '专属卡', granted: false }] },
@@ -483,7 +477,6 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
       p4Tablet.adminCount = 1
       p4Tablet.grantStatus = ''
       if (visualScene === 'p4s4' && !visualMotion) {
-        p4Tablet.floorQueue = ['三号位', '二号位', '一号位', '四号位', '六号位']
         const role = p4Tablet.roles.find(item => item.label === '二号位')
         if (role?.cards[0]) role.cards[0].granted = true
       }
@@ -521,7 +514,6 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
         ],
         actions: [
           { command: 'session.advance', label: '进入 · 公开讨论', enabled: true },
-          { command: 'session.release', label: '发地点甲的卡', enabled: true },
           { command: 'session.pause-resume', label: '暂停', enabled: true }
         ]
       })
@@ -552,7 +544,6 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
         privateAudio,
         actions: [
           { command: 'session.advance', label: '进入 · 公开讨论', enabled: true },
-          { command: 'session.release', label: '发地点甲的卡', enabled: true },
           { command: 'session.pause-resume', label: '暂停', enabled: true },
           ...(visualMotion ? [{ command: 'session.dispatch-private-audio', label: '分发私密音频', enabled: true }] : [])
         ]
@@ -904,7 +895,6 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
             releasedMaterials: ['公共背景简报'],
             actions: [
               { command: 'session.advance', label: '进入公开讨论', enabled: true },
-              { command: 'session.release', label: '发待发材料', enabled: true },
               { command: 'session.pause-resume', label: '暂停', enabled: true },
               { command: 'session.restart', label: '重新开始', enabled: true }
             ]
@@ -1135,7 +1125,7 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
                 state.session.state = 'Running'
                 state.session.actions = state.session.actions.map(action => action.command === 'session.pause-resume'
                   ? { ...action, label: '暂停' }
-                  : (action.command === 'session.advance' || action.command === 'session.release')
+                  : (action.command === 'session.advance')
                     ? { ...action, enabled: true }
                     : action)
                 emitSnapshot()
@@ -1295,18 +1285,6 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
               // 「静音背景音乐」是开关命令（设计稿 #p3s6）：假后端翻 bgmMuted 并回快照。
               const hostForBgm = state.host as unknown as { bgmMuted?: boolean }
               hostForBgm.bgmMuted = !hostForBgm.bgmMuted
-            }
-            if (req.command === 'tablet.floor-next' || req.command === 'tablet.floor-select') {
-              const p4Tablet = state.tablet as unknown as { floorQueue?: string[] }
-              const queue = p4Tablet.floorQueue ?? []
-              if (req.command === 'tablet.floor-next') {
-                if (queue.length > 0) queue.shift()
-              } else {
-                const payload = req.payload as { roleName?: string }
-                const index = queue.findIndex(role => role === payload.roleName)
-                if (index > 0) queue.unshift(...queue.splice(index, 1))
-              }
-              p4Tablet.floorQueue = queue
             }
             if (req.command === 'tablet.edit') {
               // 平板权限编辑（设计稿 #p5s4）：授权、管理员、释放角色都要像真宿一样落状态。

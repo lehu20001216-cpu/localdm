@@ -396,7 +396,7 @@ public sealed class TabletSecurityAndConcurrencyTests
             {
                 SessionId = "same-session", Title = "合成测试", State = "Playing", Revision = 0,
                 PhaseId = "p1", PhaseTitle = "合成阶段", PhaseIndex = 1, PhaseCount = 1,
-                Phases = [], Controls = [], ControlsNote = "", PendingMaterialCount = 0,
+                Phases = [], Controls = [], ControlsNote = "",
                 ReleasedMaterialCount = 0, Messages = [], NextSequence = 0,
                 HostBusy = hostBusy, HostSpeaking = hostSpeaking,
             };

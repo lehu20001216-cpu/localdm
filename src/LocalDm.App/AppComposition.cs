@@ -197,6 +197,15 @@ public sealed class AppComposition : IDisposable
             flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher),
             grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"),
             whisper: new TabletWhisperBridge(host, System.Windows.Application.Current.Dispatcher));
+        host.Session.SetSeatStartGuard(() => tablet.CanStartWithSeats);
+        host.AdminRoleNames = () => tablet.CurrentSeatState?.ConnectedDevices()
+            .Where(d => d.IsAdmin && d.RoleId is not null)
+            .Select(d => d.RoleName).Distinct(StringComparer.Ordinal).ToArray() ?? [];
+        tablet.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(TabletJoinViewModel.ConnectedDevices) && host.Session.IsStartVisible)
+                host.Session.NotifySeatStartChanged();
+        };
         host.TabletContent = tablet.TabletContent;
         host.HasCardGrant = tablet.HasCardGrant;
         host.SetPrivateWhisperPusherSource(() => tablet.WhisperPusher);
@@ -204,8 +213,6 @@ public sealed class AppComposition : IDisposable
         tablet.PrivateAudioPlayed += (sessionId, cueId, roleId) =>
             System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
                 _ = host.RecordPrivateAudioPlayedAsync(sessionId, cueId, roleId));
-        tablet.FloorPrioritySpeakerChanged += host.OnPrioritySpeakerChanged;
-        host.SetPrioritySpeakerSource(() => tablet.CurrentPrioritySpeaker);
         host.SetTabletRecordingSource(() => tablet.IsTabletRecording, tablet.TryRunIfNoTabletRecording);
         host.Session.Committed += (_, _) =>
         {

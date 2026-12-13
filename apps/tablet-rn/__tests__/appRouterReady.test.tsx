@@ -5,6 +5,7 @@ import type { Stage } from '../src/data/models';
 const enterRolePickMock = jest.fn();
 
 type MockAppState = {
+  isAdmin?: boolean;
   stage: Stage;
   section: string;
   online: boolean;
@@ -134,6 +135,25 @@ describe('RootRouter 剧本就绪与缓存跳页行为', () => {
   afterEach(() => {
     jest.useRealTimers();
   });
+
+  test('只有授予管理员时提示一次，普通刷新不重复', withDom(async (container, root) => {
+    const notice = '你是管理员，由你带大家进入下一环节';
+    mockApp = makeBaseApp({ isAdmin: false });
+    const render = async () => act(async () => { root.render(<RootRouter forceCameraUnavailable={false} />); });
+    await render();
+    expect(container.textContent).not.toContain(notice);
+    mockApp.isAdmin = true;
+    await render();
+    expect(container.textContent).toContain(notice);
+    await act(async () => { jest.advanceTimersByTime(3700); });
+    await render();
+    expect(container.textContent).not.toContain(notice);
+    mockApp.isAdmin = false;
+    await render();
+    mockApp.isAdmin = true;
+    await render();
+    expect(container.textContent).toContain(notice);
+  }));
 
   test('storyState 为 Ready、未认领、在线时显示 WaitingScreen 并可点击「去选角色」', withDom(async (container, root) => {
     mockApp = makeBaseApp({

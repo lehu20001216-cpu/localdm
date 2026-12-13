@@ -26,7 +26,6 @@ public sealed class PcSnapshotCoalescer : IDisposable
         "DictationLevel",
         "MicTestLevel",
         "Status",
-        "FloorQueue",
         "ConnectedDevices",
         "JoinedSummary",
         "BgmVolume",

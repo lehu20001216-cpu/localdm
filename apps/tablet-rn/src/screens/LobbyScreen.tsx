@@ -681,7 +681,7 @@ export function LobbyScreen() {
                 ) : (
                   <View style={styles.waitAdminWrap}>
                     <Text style={[styles.waitAdminText, { color: palette.ink3, fontFamily: FONT.sans }]}>
-                      等管理员选剧本
+                      {app.catalog.hasAdmin ? '等管理员选剧本' : '请在电脑上选剧本'}
                     </Text>
                   </View>
                 )}

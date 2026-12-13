@@ -141,7 +141,6 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
       if (u.pathname === '/tablet/role/progress') return res({}, 404);
       if (u.pathname === '/tablet/public') return res({ sessionId: 's1', generation: 1, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
       if (u.pathname === '/tablet/ui') return res({ sessionId: 's1', contentGeneration: 1, phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
-      if (u.pathname === '/tablet/floor') return res({ generation: 1, version: 1, queue: [] });
       if (u.pathname === '/tablet/role/source/1') {
         return res(new Uint8Array([10, 20, 30]), 200, 'image/jpeg', 3);
       }
@@ -215,7 +214,6 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
       if (p === '/tablet/role/progress') return res({}, 404);
       if (p === '/tablet/public') return res({ sessionId: 's1', generation: 0, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
       if (p === '/tablet/ui') return res({ sessionId: 's1', contentGeneration: 0, phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
-      if (p === '/tablet/floor') return res({ generation: 0, version: 1, queue: [] });
       if (p.startsWith('/tablet/cards/') || p.startsWith('/tablet/role/source/')) {
         const bytes = new TextEncoder().encode(p === '/tablet/cards/a/front' ? imageA : `img:${p}`);
         if (init?.method === 'HEAD') return res(new Uint8Array(), 200, 'image/jpeg', bytes.byteLength);
@@ -309,7 +307,6 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
       if (u.pathname === '/tablet/role/progress') return res({}, 404);
       if (u.pathname === '/tablet/public') return res({ sessionId: 's1', generation, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
       if (u.pathname === '/tablet/ui') return res({ sessionId: 's1', contentGeneration: generation, phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
-      if (u.pathname === '/tablet/floor') return res({ generation, version: 1, queue: [] });
       if (u.pathname.startsWith('/tablet/')) {
         if (init?.method === 'HEAD') return res(new Uint8Array(), 200, 'image/jpeg', bigPayload.byteLength);
         if (dropMidway) throw new Error('network lost');
@@ -377,7 +374,6 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
       if (u.pathname === '/tablet/role/progress') return res({}, 404);
       if (u.pathname === '/tablet/public') return res({ sessionId: 's1', generation, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
       if (u.pathname === '/tablet/ui') return res({ sessionId: 's1', contentGeneration: generation, phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
-      if (u.pathname === '/tablet/floor') return res({ generation, version: 1, queue: [] });
       if (u.pathname === '/tablet/cards/same/front') {
         if (init?.method === 'HEAD') return res(new Uint8Array(), 200, 'image/jpeg', 2);
         if (generation === 0) {
@@ -485,7 +481,6 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
       if (p === '/tablet/role/progress') return res({}, 404);
       if (p === '/tablet/public') return res({ sessionId: 's1', generation: 1, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
       if (p === '/tablet/ui') return res({ sessionId: 's1', contentGeneration: 1, phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
-      if (p === '/tablet/floor') return res({ generation: 1, version: 1, queue: [] });
       if (p === '/tablet/cards/card-1/view') {
         attempts++;
         const body = JSON.parse(String(init?.body ?? '{}')) as { expectedVersion: number; seen: boolean };

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { HoldButton } from './components/ui'
 import type { PcSeat } from './pc-shell-contract'
 import './styles/arrival.css'
 
@@ -8,10 +9,11 @@ export function seatImages(seats: readonly PcSeat[], failed = false): (string | 
   return seats.map(s => framed ? '/seat-image/' + s.image : undefined)
 }
 
-export function SeatArc({ seats, reducedMotion, active }: {
+export function SeatArc({ seats, reducedMotion, active, onAdmin }: {
   seats: readonly PcSeat[]
   reducedMotion: boolean
   active: boolean
+  onAdmin?: (seat: PcSeat, desired: boolean) => void
 }) {
   const signature = JSON.stringify(seats.map(s => [s.roleId, s.image]))
   const occupied = seats.filter(s => s.joined).length
@@ -32,7 +34,7 @@ export function SeatArc({ seats, reducedMotion, active }: {
     return () => window.clearTimeout(timer)
   }, [signature, full, reducedMotion, active])
   return <div className={'arrival' + (rows > 1 ? ' multiline' : '') + (lit ? ' gleam' : '')}
-    data-still={reducedMotion || !active} aria-label={'已入座 ' + occupied + ' 人，共 ' + seats.length + ' 个座位'} role="img">
+    data-still={reducedMotion || !active} aria-label={'已入座 ' + occupied + ' 人，共 ' + seats.length + ' 个座位'} role={onAdmin ? "group" : "img"}>
     {Array.from({ length: rows }, (_, row) => {
       const first = row * perRow
       const group = seats.slice(first, first + perRow)
@@ -58,6 +60,16 @@ export function SeatArc({ seats, reducedMotion, active }: {
               onError={s.image ? () => setFailed(signature) : undefined}/> : <span title={s.name}>{s.name}</span>}
           </div>
           <div className="arrival-name" title={s.name}>{s.name}</div>
+          {s.joined && onAdmin && (
+            s.admin ? <HoldButton key={s.deviceId ?? s.roleId} className="arrival-admin is-admin"
+              aria-label={s.name + '，管理员，按住撤销'} disabled={!s.online}
+              durationMs={900} size="sm" variant="outline" onHoldComplete={() => onAdmin(s, false)}>
+              {s.online ? '管理员 · 按住撤销' : '管理员 · 离线'}
+            </HoldButton> : s.online ? (
+              <button type="button" className="arrival-admin" aria-label={s.name + '，设为管理员'}
+                onClick={() => onAdmin(s, true)}>设为管理员</button>
+            ) : <span className="arrival-admin">离线</span>
+          )}
         </div>)}
       </div>
     })}

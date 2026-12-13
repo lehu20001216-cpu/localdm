@@ -136,7 +136,7 @@ public static class DmAcceptanceProbe
         Console.WriteLine($"system 长度={HostNarration.BuildSystemPrompt(loaded).Length} 字；窗口={settingsNow.ContextWindowTokens}；AutoRead={settingsNow.AutoRead}");
 
         // 开局：和真人点「开始这一局」走同一条路径。
-        await StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Start, null, null));
+        await StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Start));
         writer.WriteHeader(host.Session.PhaseTitle, host.ContextUsageText);
 
         // --ask：只问指定的几条（换一本剧本时用，不问固定脚本里那些别的剧本才有的问题）。
@@ -209,7 +209,7 @@ public static class DmAcceptanceProbe
 
         using var host = NewHost(settingsPath, dataRoot, freshDb, modelOverride, SmallWindowTokens);
         await host.LoadPackageAsync(package);
-        await StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Start, null, null));
+        await StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Start));
         writer.WriteChatHeader(host.Session.PhaseTitle, host.ContextUsageText, SmallWindowTokens);
 
         var triggeredAt = 0;
@@ -342,7 +342,7 @@ public static class DmAcceptanceProbe
 
         using var host = NewHost(settingsPath, dataRoot, freshDb, modelOverride, SmallWindowTokens);
         await host.LoadPackageAsync(package);
-        await StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Start, null, null));
+        await StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Start));
         writer.WriteChatHeader("未调参题（第 4、6b、9 条重跑 + 5 道新题）", host.ContextUsageText, SmallWindowTokens);
 
         // 第 4 条：调查书房。
@@ -567,7 +567,7 @@ public static class DmAcceptanceProbe
         log.Append($"当前环节={host.Session.PhaseTitle}；状态={host.Session.SessionStateText}；");
         if (host.Session.IsRevealPhase)
         {
-            await StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Reveal, null, null));
+            await StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Reveal));
             log.Append($"点「公开真相」后状态={host.Session.SessionStateText}；");
         }
 
@@ -595,54 +595,24 @@ public static class DmAcceptanceProbe
         return log.ToString();
     }
 
-    /// <summary>走一步正常推进：先发完本环节的材料、投票环节补上汇总，再点推进。</summary>
+    /// <summary>直接推进，不需要先发材料或收集软件票数。</summary>
     private static async Task<bool> AdvanceOneStepAsync(HostViewModel host, StringBuilder log)
     {
-        foreach (var material in host.Session.PendingMaterials.ToArray())
-        {
-            await StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.ReleaseMaterials, [material], null));
-        }
-
-        if (host.Session.IsVotePhase && !host.Session.HasVoteSummary)
-        {
-            if (SessionViewModel.TryParseVotes(VoteText(host), out var votes, out var error))
-            {
-                await StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.SubmitVoteSummary, null, votes));
-            }
-            else
-            {
-                log.Append($"投票汇总无法解析（{error}）；");
-            }
-        }
-
         if (!host.Session.CanAdvance)
         {
             log.Append($"卡在「{host.Session.PhaseTitle}」(state={host.Session.SessionStateText}, "
                        + $"phase={host.Session.Projection?.CurrentPhase.PhaseId}, "
                        + $"actions={(host.Session.Projection is null ? "-" : string.Join(',', host.Session.Projection.CurrentPhase.AllowedActions))}, "
                        + $"canAdvance={host.Session.CanAdvance}, busy={host.Session.Busy}, "
-                       + $"blockedByMaterials={host.Session.IsBlockedByMaterials}, "
                        + $"status={host.Session.Status})；");
             return false;
         }
 
-        await StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Advance, null, null));
+        await StepAsync(host, () => host.Session.ExecuteAsync(GameCommandType.Advance));
         return true;
     }
 
     /// <summary>投票那一步用纸笔汇总的合成票数：五人平均分到五个角色上。</summary>
-    private static string VoteText(HostViewModel host)
-    {
-        var roles = host.Session.Package?.Roles.Select(r => r.RoleId).ToArray() ?? [];
-        if (roles.Length == 0)
-        {
-            return "A=1";
-        }
-
-        var each = Math.Max(1, (host.Session.Package?.PlayerCount ?? roles.Length) / roles.Length);
-        return string.Join(", ", roles.Select(r => $"{r}={each}"));
-    }
-
     // ===== 与软件同一条路径的调用 =====
 
     /// <summary>把一句话打进输入框再发送，走 HostViewModel.SendAsync 这一条路。</summary>
@@ -705,7 +675,7 @@ public static class DmAcceptanceProbe
             return 4;
         }
 
-        await StepAsync(host1, () => host1.Session.ExecuteAsync(GameCommandType.Start, null, null));
+        await StepAsync(host1, () => host1.Session.ExecuteAsync(GameCommandType.Start));
         writer.WriteHeader(host1.Session.PhaseTitle, host1.ContextUsageText);
 
         await AskTrackedAsync(host1, writer, tracker, "1", "你好，你是什么模型？");
@@ -756,7 +726,7 @@ public static class DmAcceptanceProbe
 
         using var host2 = NewHost(settingsPath, dataRoot, game2Db, modelOverride, windowOverride: 65536, gatewayOverride: tracker);
         await host2.LoadPackageAsync(package);
-        await StepAsync(host2, () => host2.Session.ExecuteAsync(GameCommandType.Start, null, null));
+        await StepAsync(host2, () => host2.Session.ExecuteAsync(GameCommandType.Start));
         writer.WriteChatHeader(host2.Session.PhaseTitle, host2.ContextUsageText, 65536);
 
         // 第 10 条前置

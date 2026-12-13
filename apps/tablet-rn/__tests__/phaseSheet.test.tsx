@@ -6,7 +6,6 @@ import { waitingTableUi } from '../src/data/models';
 let mockApp: {
   ui: TableUi;
   isAdmin: boolean;
-  hasVotedThisPhase: boolean;
   catalog: { roles: { roleId: string; displayName: string }[]; devices?: Catalog['devices'] };
   online: boolean;
   api: object | null;
@@ -14,7 +13,6 @@ let mockApp: {
   adminAction: jest.Mock;
   fetchPackages: jest.Mock;
   executeFlow: jest.Mock;
-  submitVote: jest.Mock;
 };
 let mockWindow = { width: 1194, height: 834 };
 let mockReducedMotion = false;
@@ -299,7 +297,6 @@ beforeEach(() => {
       ],
     },
     isAdmin: false,
-    hasVotedThisPhase: false,
     catalog: {
       roles: [
         { roleId: 'r1', displayName: '角色甲' },
@@ -312,7 +309,6 @@ beforeEach(() => {
     adminAction: jest.fn(async () => ({ ok: true, message: '' })),
     fetchPackages: jest.fn(async () => [{ id: 'scenario', title: '备选剧本', playerCount: 6 }]),
     executeFlow: jest.fn(async () => ({ ok: true, message: '' })),
-    submitVote: jest.fn(async () => ({ ok: true, message: '投票已提交' })),
   };
 });
 
@@ -406,17 +402,33 @@ test('去掉旧页签/四段进度条/百分比/第N段，全部环节一条竖�
   expect(mockScrollToCalls.at(-1)?.animated).toBe(true);
 });
 
-test('A4 非管理员仅见环节线与自己的投票入口，无主按钮和底部四项', async () => {
+test('A4 非管理员只读环节线，无主按钮和底部四项', async () => {
   mockApp.isAdmin = false;
-  mockApp.ui.voteProgress = { canVote: true, roles: ['r1', 'r2', '弃票'], submittedCount: 1, requiredCount: 4 };
+  mockApp.ui.adminRoleNames = ['甲', '乙'];
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+  expect(byTestId('phase-admin-names').textContent).toBe('管理员：甲、乙');
 
   expect(container.querySelector('[data-testid="phase-primary-btn"]')).toBeNull();
   expect(container.querySelector('[data-testid="phase-tool-pause"]')).toBeNull();
   expect(container.querySelector('[data-testid="phase-tool-more"]')).toBeNull();
   expect(container.querySelector('[data-testid="phase-mat-release"]')).toBeNull();
-  expect(byTestId('phase-vote-entry').textContent).toContain('已投 1 / 4');
-  expect(byTestId('phase-vote-entry').textContent).toContain('去投票');
+  expect(container.querySelector('[data-testid=\"phase-vote-entry\"]')).toBeNull();
+});
+
+test('必过卡点未解决时显示数量，管理员按住方可明确跳过', async () => {
+  installRafTimers();
+  mockApp.isAdmin=true;
+  mockApp.ui.remainingCheckpoints=2;
+  mockApp.ui.canOverrideCheckpointGate=true;
+  mockApp.ui.controls=mockApp.ui.controls.map(c=>c.kind==='Advance'?{...c,enabled:false}:c);
+  await act(async()=>root.render(<PhaseSheet visible onClose={jest.fn()} />));
+  expect(byTestId('checkpoint-remaining').textContent).toContain('还有 2 个卡点没过');
+  const btn=byTestId('phase-primary-btn');
+  expect(btn.textContent).toBe('仍然进入下一环节');
+  await act(async()=>{pointer(btn,'pointerdown'); jest.advanceTimersByTime(600); pointer(btn,'pointerup');});
+  expect(mockApp.executeFlow).not.toHaveBeenCalled();
+  await act(async()=>{pointer(btn,'pointerdown'); jest.advanceTimersByTime(850);});
+  expect(mockApp.executeFlow).toHaveBeenCalledWith('Advance',expect.objectContaining({overrideCheckpointGate:true}));
 });
 
 test('A4 底部主按钮按住 800ms 执行且填充与亮线同步，提前松开取消且无二次确认', async () => {
@@ -454,7 +466,7 @@ test('A4 底部主按钮按住 800ms 执行且填充与亮线同步，提前松�
   restoreRafTimers();
 });
 
-test('主按钮严格依 ui.controls 切换：未开始 / 投票未齐 / 真相公开前 / 公开后复盘 / 最后结束 / 暂停继续', async () => {
+test('主按钮严格依 ui.controls 切换：未开始 / 线下投票 / 真相公开前 / 公开后复盘 / 最后结束 / 暂停继续', async () => {
   installRafTimers();
   mockApp.isAdmin = true;
 
@@ -471,26 +483,23 @@ test('主按钮严格依 ui.controls 切换：未开始 / 投票未齐 / 真相�
   await act(async () => { jest.advanceTimersByTime(850); });
   expect(mockApp.executeFlow).toHaveBeenCalledWith('Start', adminContext);
 
-  // 2. 投票未齐：还差 N 人投票（禁用）
+  // 投票线下完成，推进只看服务端许可。
   mockApp.executeFlow.mockClear();
   mockApp.ui = {
     ...mockApp.ui,
     phases: phases11,
     controls: [
-      { kind: 'Advance', label: '进入环节 6', visible: false, enabled: false },
-      { kind: 'SubmitVote', label: '确认提交汇总', visible: true, enabled: false },
+      { kind: 'Advance', label: '进入环节 6', visible: true, enabled: true },
       { kind: 'PauseResume', label: '暂停本局', visible: true, enabled: true },
     ],
-    voteProgress: { canVote: true, roles: ['r1', 'r2'], submittedCount: 2, requiredCount: 5 },
   };
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
-  expect(byTestId('phase-primary-btn').textContent).toBe('还差 3 人投票');
-  expect((byTestId('phase-primary-btn') as HTMLButtonElement).disabled).toBe(true);
+  expect(container.querySelector('[data-testid="phase-vote-entry"]')).toBeNull();
+  expect((byTestId('phase-primary-btn') as HTMLButtonElement).disabled).toBe(false);
 
   // 3. 真相可公开未公开：按住公开真相
   mockApp.ui = {
     ...mockApp.ui,
-    voteProgress: null,
     controls: [
       { kind: 'Reveal', label: '公开真相', visible: true, enabled: true },
       { kind: 'PauseResume', label: '暂停本局', visible: true, enabled: true },
@@ -551,7 +560,7 @@ test('主按钮严格依 ui.controls 切换：未开始 / 投票未齐 / 真相�
   restoreRafTimers();
 });
 
-test('仅待发材料时当前环节下显示 N 份材料待发/发放，投票时同位置显示去投票并接投票界面', async () => {
+test('旧快照带有待发数量和按钮时也不提供手动发放', async () => {
   installRafTimers();
   mockApp.isAdmin = true;
   mockApp.ui.pendingMaterialCount = 0;
@@ -562,25 +571,10 @@ test('仅待发材料时当前环节下显示 N 份材料待发/发放，投票�
   mockApp.ui.pendingMaterialCount = 4;
   mockApp.ui.controls.push({ kind: 'ReleaseMaterials', label: '发放材料', visible: true, enabled: true });
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
-  expect(byTestId('phase-mat-release').textContent).toContain('4 份材料待发');
-  expect(byTestId('phase-mat-release').textContent).toContain('发放');
-  await act(async () => { byTestId('phase-mat-release').click(); });
-  expect(mockApp.executeFlow).toHaveBeenCalledWith('ReleaseMaterials', adminContext);
+  expect(container.querySelector('[data-testid="phase-mat-release"]')).toBeNull();
+  expect(container.textContent).not.toContain('待发');
+  expect(mockApp.executeFlow).not.toHaveBeenCalled();
 
-  // 投票入口 -> 接入现有投票界面并投出
-  const onVoteCastAnim = jest.fn();
-  mockApp.ui.pendingMaterialCount = 0;
-  mockApp.ui.voteProgress = { canVote: true, roles: ['r1', 'r2', '弃票'], submittedCount: 1, requiredCount: 4 };
-  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} onVoteCastAnim={onVoteCastAnim} />));
-  await act(async () => { byTestId('phase-vote-entry').click(); });
-  expect(byTestId('phase-vote-view')).not.toBeNull();
-  await act(async () => { button('角色甲').click(); });
-  await act(async () => { pointer(byTestId('vote-cast-btn'), 'pointerdown'); });
-  await act(async () => { jest.advanceTimersByTime(1100); });
-  expect(mockApp.submitVote).toHaveBeenCalledWith('r1');
-  expect(onVoteCastAnim).toHaveBeenCalledWith('壹');
-  await act(async () => { byTestId('phase-vote-back').click(); });
-  expect(container.querySelector('[data-testid="phase-vote-view"]')).toBeNull();
   restoreRafTimers();
 });
 
@@ -703,7 +697,7 @@ test('防重提交、失败错误反馈与减弱动效下关闭动画自动滚�
   restoreRafTimers();
 });
 
-test('长按 800ms 无 rAF 时不立刻执行，且关闭/切视图/失权/切局环票轮/禁用或动作变更/手势中断均取消旧回调', async () => {
+test('长按 800ms 无 rAF 时不立刻执行，且关闭/切视图/失权/切局或换环/禁用或动作变更/手势中断均取消旧回调', async () => {
   mockApp.isAdmin = true;
 
   // 1. 无 rAF 时不立刻执行，需完整按住 800ms
@@ -806,22 +800,6 @@ test('长按 800ms 无 rAF 时不立刻执行，且关闭/切视图/失权/切�
   await act(async () => { jest.advanceTimersByTime(1000); });
   expect(mockApp.executeFlow).not.toHaveBeenCalled();
 
-  // (g) 投票按住过程中切换 voteRoundId 必须取消
-  mockApp.ui = {
-    ...mockApp.ui,
-    voteRoundId: 'round-1',
-    voteProgress: { canVote: true, roles: ['r1', 'r2'], submittedCount: 0, requiredCount: 2 },
-  };
-  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
-  await act(async () => { byTestId('phase-vote-entry').click(); });
-  await act(async () => { button('角色甲').click(); });
-  await act(async () => { pointer(byTestId('vote-cast-btn'), 'pointerdown'); });
-  await act(async () => { jest.advanceTimersByTime(500); });
-  mockApp.ui = { ...mockApp.ui, voteRoundId: 'round-2' };
-  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
-  await act(async () => { jest.advanceTimersByTime(1000); });
-  expect(mockApp.submitVote).not.toHaveBeenCalled();
-
   restoreRafTimers();
 });
 
@@ -830,9 +808,7 @@ test('防止双指按住与同时触发其他操作', async () => {
   mockApp.isAdmin = true;
   const onClose = jest.fn();
   const onOpenDevices = jest.fn();
-  mockApp.ui.pendingMaterialCount = 2;
   mockApp.ui.controls.push(
-    { kind: 'ReleaseMaterials', label: '发放材料', visible: true, enabled: true },
     { kind: 'Reveal', label: '公开真相', visible: true, enabled: true },
   );
   mockApp.ui.hostActions = {
@@ -841,7 +817,7 @@ test('防止双指按住与同时触发其他操作', async () => {
   };
   await act(async () => root.render(<PhaseSheet visible onClose={onClose} onOpenDevices={onOpenDevices} />));
 
-  // 主界面按住主按钮期间，第二指点暂停/重播/设备/更多/材料/遮罩均不触发
+  // 主界面按住主按钮期间，第二指点暂停/重播/设备/更多/遮罩均不触发
   await act(async () => { pointer(byTestId('phase-primary-btn'), 'pointerdown'); });
   await act(async () => { jest.advanceTimersByTime(300); });
   await act(async () => {
@@ -849,7 +825,6 @@ test('防止双指按住与同时触发其他操作', async () => {
     byTestId('phase-tool-replay').click();
     byTestId('phase-tool-devices').click();
     byTestId('phase-tool-more').click();
-    byTestId('phase-mat-release').click();
     byTestId('phase-sheet-backdrop').click();
   });
   expect(mockApp.executeFlow).not.toHaveBeenCalled();
@@ -898,17 +873,6 @@ test('同步锁防重、异常 try/finally 释放且可见读屏错误、重开�
   await act(async () => { byTestId('phase-tool-pause').click(); });
   expect(mockApp.executeFlow).toHaveBeenCalledTimes(2);
 
-  // 3. submitVote 抛异常时释放锁且可见读屏错误
-  mockApp.ui.voteProgress = { canVote: true, roles: ['r1', '弃票'], submittedCount: 0, requiredCount: 2 };
-  mockApp.submitVote = jest.fn().mockRejectedValueOnce(new Error('投票通道超时'));
-  await act(async () => root.render(<PhaseSheet visible onClose={onClose} />));
-  await act(async () => { byTestId('phase-vote-entry').click(); });
-  await act(async () => { byTestId('vote-abstain-btn').click(); });
-  expect(byTestId('phase-sheet-feedback').getAttribute('role')).toBe('alert');
-  expect(byTestId('phase-sheet-feedback').textContent).toContain('投票通道超时');
-  expect((byTestId('vote-abstain-btn') as HTMLButtonElement).disabled).toBe(false);
-  await act(async () => { byTestId('phase-vote-back').click(); });
-
   // 4. 面板关闭重开后，旧异步失败和旧 fetchPackages 选本列表不得回填
   let rejectSlowFlow: ((err: Error) => void) | null = null;
   mockApp.executeFlow = jest.fn(() => new Promise((_res, rej) => { rejectSlowFlow = rej; }));
@@ -951,7 +915,7 @@ test('同步锁防重、异常 try/finally 释放且可见读屏错误、重开�
   expect(container.textContent).not.toContain('可用剧本');
 });
 
-test('末环 Advance.visible 但 disabled 不得绕过 controls 调 adminAction end，以及等候汇总/揭秘后暂停/无阶段空态', async () => {
+test('末环 Advance.visible 但 disabled 不得绕过 controls 调 adminAction end，以及揭秘后暂停/无阶段空态', async () => {
   installRafTimers();
   mockApp.isAdmin = true;
   const onClose = jest.fn();
@@ -969,20 +933,9 @@ test('末环 Advance.visible 但 disabled 不得绕过 controls 调 adminAction 
   await act(async () => { jest.advanceTimersByTime(1000); });
   expect(mockApp.adminAction).not.toHaveBeenCalled();
 
-  // 2. 投票人数已齐但 SubmitVote 仍在汇总中（VoteSummary 尚未落定），不得落入 EndGame
-  mockApp.ui = {
-    ...mockApp.ui,
-    controls: [{ kind: 'SubmitVote', label: '确认提交汇总', visible: true, enabled: false }],
-    voteProgress: { canVote: true, roles: ['r1', 'r2'], submittedCount: 2, requiredCount: 2 },
-  };
-  await act(async () => root.render(<PhaseSheet visible onClose={onClose} />));
-  expect(byTestId('phase-primary-btn').textContent).toBe('等待计票汇总');
-  expect((byTestId('phase-primary-btn') as HTMLButtonElement).disabled).toBe(true);
-
   // 3. 揭秘后暂停（Complete 与 PauseResume「继续本局」同时 visible）优先展示「继续本局」
   mockApp.ui = {
     ...mockApp.ui,
-    voteProgress: null,
     controls: [
       { kind: 'Complete', label: '进入复盘', visible: true, enabled: true },
       { kind: 'PauseResume', label: '继续本局', visible: true, enabled: true },
@@ -1001,37 +954,8 @@ test('末环 Advance.visible 但 disabled 不得绕过 controls 调 adminAction 
   restoreRafTimers();
 });
 
-test('已投票者视图、弃票按钮、切换/重开取消、Esc 逐层关闭、子视图返回重滚动与 >=44pt 无障碍且无禁用符号', async () => {
+test('切换/重开取消、Esc 逐层关闭、子视图返回重滚动与 >=44pt 无障碍且无禁用符号', async () => {
   installRafTimers();
-  mockApp.isAdmin = false;
-  mockApp.hasVotedThisPhase = true;
-  mockApp.ui.voteProgress = { canVote: false, roles: ['r1', 'r2', '弃票'], submittedCount: 3, requiredCount: 4 };
-  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
-
-  // 已投票者即使 canVote=false 仍可点开查看候选人与「已投出」
-  const voteEntry = byTestId('phase-vote-entry') as HTMLButtonElement;
-  expect(voteEntry.disabled).toBe(false);
-  expect(voteEntry.textContent).toContain('已投出');
-  await act(async () => { voteEntry.click(); });
-  expect(byTestId('vote-cand-r1')).not.toBeNull();
-  expect((byTestId('vote-cand-r1') as HTMLButtonElement).disabled).toBe(true);
-  expect((byTestId('vote-abstain-btn') as HTMLButtonElement).disabled).toBe(true);
-  expect(byTestId('vote-cast-btn').textContent).toBe('已投出');
-  expect(container.textContent).toContain('匿名票已封存');
-
-  // 切回未投状态点弃票
-  mockApp.hasVotedThisPhase = false;
-  mockApp.ui.voteProgress = { canVote: true, roles: ['r1', 'r2', '弃票'], submittedCount: 1, requiredCount: 4 };
-  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
-  await act(async () => { byTestId('vote-abstain-btn').click(); });
-  expect(mockApp.submitVote).toHaveBeenCalledWith('弃票');
-
-  // 返回主视图触发自动滚动重新定位
-  const scrollCountBeforeBack = mockScrollToCalls.length;
-  await act(async () => { byTestId('phase-vote-back').click(); });
-  await act(async () => { jest.advanceTimersByTime(80); });
-  expect(mockScrollToCalls.length).toBeGreaterThan(scrollCountBeforeBack);
-
   // 管理员：检查切换确认取消、Esc 逐层关闭、>=44pt 触控目标与无 ✓ → ← ›
   mockApp.isAdmin = true;
   const onClose = jest.fn();

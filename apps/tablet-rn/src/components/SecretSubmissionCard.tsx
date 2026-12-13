@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import { useTheme } from '../theme/ThemeContext';
 import type { OverlaySecretPanelProps } from './OverlaySecretPanel';
 import type { TabletSubmissionClient, TabletSubmissionContext } from '../data/api';
 import type { TabletSubmissionItem, TabletSubmissionsSnapshot } from '../data/models';
@@ -33,6 +35,8 @@ export function SecretSubmissionCard({
   demoMode = false,
   onAvailabilityChange,
 }: Props) {
+  const palette = useTheme();
+  const [expanded, setExpanded] = useState(false);
   const [snapshot, setSnapshot] = useState<TabletSubmissionsSnapshot | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [selections, setSelections] = useState<Record<string, string[]>>({});
@@ -66,6 +70,7 @@ export function SecretSubmissionCard({
   useEffect(() => {
     if (scopeIdentityRef.current === scopeIdentity) return;
     scopeIdentityRef.current = scopeIdentity;
+    setExpanded(false);
     setSnapshot(null);
     setDrafts({});
     setSelections({});
@@ -262,7 +267,20 @@ export function SecretSubmissionCard({
     }
   };
 
+  const title = sent ? '已私密提交' : snapshot.items.some(item => item.kind === 'Passcode')
+    ? '输入密码' : `有 ${snapshot.items.length} 道题，可以不答`;
+  const toggleLabel = expanded ? '收起' : title;
   return (
+    <>
+      <View style={{ position: 'absolute', top: 88, alignSelf: 'center', zIndex: 32 }}>
+        <Pressable testID="secret-toggle" accessibilityRole="button" accessibilityLabel={toggleLabel}
+          accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
+          style={{ minHeight: 48, minWidth: 88, justifyContent: 'center', alignItems: 'center',
+            borderRadius: 18, backgroundColor: palette.paper, paddingHorizontal: 20 }}>
+          <Text style={{ color: palette.ink, fontSize: 16 }}>{toggleLabel}</Text>
+        </Pressable>
+      </View>
+      {expanded && (
     <OverlaySecretPanel
       primary={primary}
       secondary={secondary}
@@ -289,5 +307,7 @@ export function SecretSubmissionCard({
       }}
       onSubmit={() => void submitAll()}
     />
+      )}
+    </>
   );
 }

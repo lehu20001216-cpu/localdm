@@ -19,9 +19,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { useAppState } from '../data/AppStateContext';
-import type { AdminActionContext, PackageSummary, PhaseItem, UiControl } from '../data/models';
+import { adminCaption, type AdminActionContext, type PackageSummary, type PhaseItem, type UiControl } from '../data/models';
 import { APP_COLORS } from '../theme/appColors';
-import { alpha as designAlpha, dur } from '../theme/design';
+import { alpha as designAlpha } from '../theme/design';
 import { designGlowFromRule } from '../theme/designEquivalents';
 import { timing } from '../theme/designEasing';
 import { useAppReducedMotion } from '../theme/motion';
@@ -31,12 +31,10 @@ import { playSfx } from '../utils/sfx';
 import { useAndroidBack } from './androidSystemUi';
 import { DesignGlowLayer } from './DesignOverlayLayers';
 import { GlassModal } from './GlassModal';
+import { usePhaseHold, HOLD_ACTION_MS, PhaseHoldFill } from './usePhaseHold';
 
-type SheetView = 'main' | 'more' | 'vote';
+type SheetView = 'main' | 'more';
 
-const HOLD_ACTION_MS = 800;
-const HOLD_VOTE_CAST_MS = dur('t7s1.holdCast');
-const HOLD_DECAY_MS = Math.max(1, dur('common.holdDecay'));
 const FADE_FAST_TIMING = timing('common.fadeFast');
 const PAN_SPRING_CONFIG = MOTION.springConfig;
 const PANEL_WIDTH = 420;
@@ -44,29 +42,6 @@ const PANEL_EDGE = 20;
 const PANEL_RADIUS = 30;
 const SWIPE_DISMISS_X = 84;
 const SWIPE_DISMISS_VX = 500;
-const ROLE_NUMS = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾'];
-
-type HoldFrameHandle =
-  | { kind: 'raf'; id: number }
-  | { kind: 'timeout'; id: ReturnType<typeof setTimeout> };
-
-function scheduleHoldFrame(cb: () => void): HoldFrameHandle {
-  if (typeof requestAnimationFrame === 'function') {
-    return { kind: 'raf', id: requestAnimationFrame(() => cb()) };
-  }
-  return { kind: 'timeout', id: setTimeout(cb, 16) };
-}
-
-function cancelHoldFrame(handle: HoldFrameHandle | null): void {
-  if (!handle) return;
-  if (handle.kind === 'raf') {
-    if (typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(handle.id);
-    }
-  } else {
-    clearTimeout(handle.id);
-  }
-}
 
 interface ConfirmItem {
   key: 'swap' | 'restart' | 'end';
@@ -127,12 +102,10 @@ function ToolIcon({
 export function PhaseSheet({
   visible,
   onClose,
-  onVoteCastAnim,
   onOpenDevices,
 }: {
   visible: boolean;
   onClose: () => void;
-  onVoteCastAnim?: (ord: string) => void;
   onOpenDevices?: () => void;
 }) {
   const app = useAppState();
@@ -142,7 +115,6 @@ export function PhaseSheet({
   const ui = app.ui;
 
   const [view, setView] = useState<SheetView>('main');
-  const [selectedVote, setSelectedVote] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [feedbackIsError, setFeedbackIsError] = useState(false);
@@ -150,19 +122,9 @@ export function PhaseSheet({
   const [packages, setPackages] = useState<PackageSummary[] | null>(null);
   const [packageContext, setPackageContext] = useState<AdminActionContext | null>(null);
 
-  const [holdKey, setHoldKey] = useState<string | null>(null);
-  const [holdProg, setHoldProg] = useState(0);
-  const holdFrameRef = useRef<HoldFrameHandle | null>(null);
-  const holdModeRef = useRef<'idle' | 'hold' | 'decay'>('idle');
-  const holdProgRef = useRef(0);
-  const activeHoldKeyRef = useRef<string | null>(null);
-  const activeHoldSignatureRef = useRef<string | null>(null);
-  const holdTokenRef = useRef(0);
-  const holdCallbackRef = useRef<(() => void) | null>(null);
-  const isHoldValidRef = useRef<() => boolean>(() => false);
-
-  const mountedRef = useRef(true);
-  const submittingRef = useRef(false);
+  const {holdKey, holdProg, holdModeRef, activeHoldKeyRef, activeHoldSignatureRef,
+    holdCallbackRef, isHoldValidRef, mountedRef, submittingRef, clearHold, cancelHoldImmediate,
+    beginHold} = usePhaseHold(prefersReducedMotion);
   const actionSeqRef = useRef(0);
   const openEpochRef = useRef(0);
   const sessionScopeRef = useRef('');
@@ -171,8 +133,6 @@ export function PhaseSheet({
   isAdminRef.current = app.isAdmin;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const prefersReducedMotionRef = useRef(prefersReducedMotion);
-  prefersReducedMotionRef.current = prefersReducedMotion;
 
   const routeScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const routeHeightRef = useRef(0);
@@ -192,9 +152,8 @@ export function PhaseSheet({
   const roadmapPulse = designGlowFromRule('t7pulse', 0.24, { reducedMotion: prefersReducedMotion });
 
   const adminContext = app.adminActionContext();
-  const vote = ui.voteProgress;
   const sessionScopeKey = `${ui.sessionId}::${ui.contentGeneration}`;
-  const roundScopeKey = `${ui.phaseId}::${ui.voteRoundId ?? ''}`;
+  const roundScopeKey = ui.phaseId + '::' + ui.revision;
   sessionScopeRef.current = sessionScopeKey;
   roundScopeRef.current = roundScopeKey;
 
@@ -215,15 +174,12 @@ export function PhaseSheet({
 
   const startCtl = findCtl('Start');
   const advanceCtl = findCtl('Advance');
-  const releaseCtl = findCtl('ReleaseMaterials');
-  const submitVoteCtl = findCtl('SubmitVote');
   const revealCtl = findCtl('Reveal');
   const completeCtl = findCtl('Complete');
   const pauseCtl = findCtl('PauseResume');
   const revertCtl = findCtl('RevertPhase');
 
   const isPaused = Boolean(pauseCtl?.visible && pauseCtl.label === '继续本局');
-  const hasPendingMaterials = app.isAdmin && ui.pendingMaterialCount > 0 && Boolean(releaseCtl?.visible);
   const hasPendingCorrection = Boolean(
     app.isAdmin &&
       ui.hostActions &&
@@ -239,127 +195,6 @@ export function PhaseSheet({
     expectedRevision: ui.revision,
   });
 
-  const clearHold = useCallback(
-    (animateBack = false) => {
-      cancelHoldFrame(holdFrameRef.current);
-      holdFrameRef.current = null;
-      holdTokenRef.current += 1;
-      holdCallbackRef.current = null;
-      activeHoldKeyRef.current = null;
-      activeHoldSignatureRef.current = null;
-
-      const currentProg = holdProgRef.current;
-      if (prefersReducedMotionRef.current || !animateBack || currentProg <= 0.02) {
-        holdModeRef.current = 'idle';
-        holdProgRef.current = 0;
-        setHoldKey(null);
-        setHoldProg(0);
-        return;
-      }
-      const token = holdTokenRef.current;
-      holdModeRef.current = 'decay';
-      const startVal = currentProg;
-      const t0 = Date.now();
-      const tickBack = () => {
-        if (
-          !mountedRef.current ||
-          holdTokenRef.current !== token ||
-          holdModeRef.current !== 'decay'
-        ) {
-          return;
-        }
-        const t = Math.min(1, (Date.now() - t0) / HOLD_DECAY_MS);
-        const nextVal = startVal * (1 - t);
-        holdProgRef.current = nextVal;
-        setHoldProg(nextVal);
-        if (t >= 1) {
-          holdFrameRef.current = null;
-          holdModeRef.current = 'idle';
-          holdProgRef.current = 0;
-          setHoldKey(null);
-          setHoldProg(0);
-          return;
-        }
-        holdFrameRef.current = scheduleHoldFrame(tickBack);
-      };
-      holdFrameRef.current = scheduleHoldFrame(tickBack);
-    },
-    [],
-  );
-
-  const cancelHoldImmediate = useCallback(() => {
-    clearHold(false);
-  }, [clearHold]);
-
-  const beginHold = useCallback(
-    (key: string, signature: string, durationMs: number, onComplete: () => void) => {
-      if (activeHoldKeyRef.current !== null || submittingRef.current) return;
-      cancelHoldFrame(holdFrameRef.current);
-      holdFrameRef.current = null;
-      holdTokenRef.current += 1;
-      const token = holdTokenRef.current;
-
-      holdModeRef.current = 'hold';
-      activeHoldKeyRef.current = key;
-      activeHoldSignatureRef.current = signature;
-      holdCallbackRef.current = onComplete;
-      holdProgRef.current = 0;
-      setHoldKey(key);
-      setHoldProg(0);
-      playSfx('down');
-
-      const t0 = Date.now();
-      const safeDuration = Math.max(1, durationMs);
-      const tick = () => {
-        if (
-          !mountedRef.current ||
-          holdTokenRef.current !== token ||
-          holdModeRef.current !== 'hold' ||
-          activeHoldKeyRef.current !== key
-        ) {
-          return;
-        }
-        if (!isHoldValidRef.current()) {
-          clearHold(false);
-          return;
-        }
-        const p = Math.min(1, (Date.now() - t0) / safeDuration);
-        if (p >= 1) {
-          holdFrameRef.current = null;
-          holdModeRef.current = 'idle';
-          activeHoldKeyRef.current = null;
-          activeHoldSignatureRef.current = null;
-          const cb = holdCallbackRef.current;
-          holdCallbackRef.current = null;
-          holdProgRef.current = 0;
-          setHoldKey(null);
-          setHoldProg(0);
-          playSfx('done');
-          cb?.();
-          return;
-        }
-        holdProgRef.current = p;
-        setHoldProg(p);
-        holdFrameRef.current = scheduleHoldFrame(tick);
-      };
-      holdFrameRef.current = scheduleHoldFrame(tick);
-    },
-    [clearHold],
-  );
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      cancelHoldFrame(holdFrameRef.current);
-      holdFrameRef.current = null;
-      holdTokenRef.current += 1;
-      holdCallbackRef.current = null;
-      activeHoldKeyRef.current = null;
-      activeHoldSignatureRef.current = null;
-      submittingRef.current = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (visible) {
@@ -394,7 +229,6 @@ export function PhaseSheet({
     actionSeqRef.current += 1;
     submittingRef.current = false;
     setSubmitting(false);
-    setSelectedVote(null);
     setFeedback(null);
     setFeedbackIsError(false);
     setPendingConfirm(null);
@@ -407,9 +241,8 @@ export function PhaseSheet({
   }, [ui.sessionId, ui.contentGeneration, clearHold]);
 
   useEffect(() => {
-    setSelectedVote(null);
     clearHold(false);
-  }, [ui.phaseId, ui.voteRoundId, clearHold]);
+  }, [ui.phaseId, ui.revision, clearHold]);
 
   useEffect(() => {
     clearHold(false);
@@ -423,14 +256,11 @@ export function PhaseSheet({
       if (view === 'more') {
         setView('main');
       }
-      if (activeHoldKeyRef.current && activeHoldKeyRef.current !== 'vote-cast') {
+      if (activeHoldKeyRef.current) {
         clearHold(false);
       }
     }
-    if (!vote && view === 'vote') {
-      setView('main');
-    }
-  }, [app.isAdmin, vote, view, clearHold]);
+  }, [app.isAdmin, view, clearHold]);
 
   useEffect(() => {
     if (!visible || view !== 'main') {
@@ -630,51 +460,26 @@ export function PhaseSheet({
       };
     }
 
-    if (submitVoteCtl?.visible) {
-      if (vote && vote.submittedCount < vote.requiredCount) {
-        const remaining = Math.max(1, vote.requiredCount - vote.submittedCount);
+    if (advanceCtl?.visible) {
+      if ((ui.remainingCheckpoints ?? 0) > 0) {
+        const eligible = !!ui.canOverrideCheckpointGate && app.online && !app.hostBusy;
         return {
-          key: 'VoteWait',
-          label: `还差 ${remaining} 人投票`,
-          mode: 'disabled',
-          tone: 'off',
-          disabled: true,
-          lightLineOnHold: false,
-          onExecute: async () => ({ ok: false, message: '' }),
+          key: 'OverrideCheckpoint',
+          label: '仍然进入下一环节',
+          mode: 'hold',
+          tone: eligible ? 'warn' : 'off',
+          disabled: !eligible || submitting,
+          lightLineOnHold: true,
+          onExecute: () => app.executeFlow('Advance', {...ctx, overrideCheckpointGate: true}),
         };
       }
-      return {
-        key: 'VoteWait',
-        label: '等待计票汇总',
-        mode: 'disabled',
-        tone: 'off',
-        disabled: true,
-        lightLineOnHold: false,
-        onExecute: async () => ({ ok: false, message: '' }),
-      };
-    }
-
-    if (vote && vote.submittedCount < vote.requiredCount && !advanceCtl?.visible) {
-      const remaining = Math.max(1, vote.requiredCount - vote.submittedCount);
-      return {
-        key: 'VoteWait',
-        label: `还差 ${remaining} 人投票`,
-        mode: 'disabled',
-        tone: 'off',
-        disabled: true,
-        lightLineOnHold: false,
-        onExecute: async () => ({ ok: false, message: '' }),
-      };
-    }
-
-    if (advanceCtl?.visible) {
       if (nextPhase) {
         return {
           key: 'Advance',
           label: `按住进入${nextPhase.title}`,
           mode: 'hold',
           tone: advanceCtl.enabled ? 'brass' : 'off',
-          disabled: !advanceCtl.enabled || submitting,
+          disabled: !advanceCtl.enabled || !app.online || app.hostBusy || submitting,
           lightLineOnHold: true,
           onExecute: () => app.executeFlow('Advance', ctx),
         };
@@ -733,57 +538,6 @@ export function PhaseSheet({
 
   const primarySpec = getPrimaryButtonSpec();
 
-  const handleSubmitVote = async (overrideTarget?: string) => {
-    const choice = overrideTarget ?? selectedVote;
-    if (!vote?.canVote || !choice || submittingRef.current || app.hasVotedThisPhase) return;
-    if (overrideTarget !== undefined && activeHoldKeyRef.current !== null) return;
-
-    const seq = ++actionSeqRef.current;
-    const openEpoch = openEpochRef.current;
-    const scope = sessionScopeRef.current;
-    const roundScope = roundScopeRef.current;
-    const isStillCurrent = () =>
-      mountedRef.current &&
-      openEpochRef.current === openEpoch &&
-      sessionScopeRef.current === scope &&
-      roundScopeRef.current === roundScope &&
-      actionSeqRef.current === seq;
-
-    submittingRef.current = true;
-    setSubmitting(true);
-    setFeedback(null);
-    setFeedbackIsError(false);
-    try {
-      const res = await app.submitVote(choice);
-      if (!isStillCurrent()) return;
-      if (res.ok && Platform.OS !== 'web') {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      }
-      if (res.ok) {
-        if (res.message) {
-          setFeedbackIsError(false);
-          setFeedback(res.message);
-        }
-        if (overrideTarget === undefined) {
-          const idx = app.catalog.roles.findIndex((r) => r.roleId === choice || r.displayName === choice);
-          onVoteCastAnim?.(ROLE_NUMS[idx >= 0 ? idx : 1] ?? '贰');
-        }
-      } else {
-        setFeedbackIsError(true);
-        setFeedback(res.message || '投票失败，请重试');
-      }
-    } catch (err) {
-      if (!isStillCurrent()) return;
-      setFeedbackIsError(true);
-      setFeedback(err instanceof Error && err.message ? err.message : '投票失败，请重试');
-    } finally {
-      if (mountedRef.current && actionSeqRef.current === seq) {
-        submittingRef.current = false;
-        setSubmitting(false);
-      }
-    }
-  };
-
   const runConfirmedAdmin = async () => {
     if (!pendingConfirm || submittingRef.current || activeHoldKeyRef.current !== null) return;
     const item = pendingConfirm;
@@ -829,9 +583,6 @@ export function PhaseSheet({
   const revealHoldEnabled = Boolean(revealCtl?.visible && revealCtl.enabled) && !submitting;
 
   const holdSignatureFor = (key: string): string => {
-    if (key === 'vote-cast') {
-      return `${sessionScopeKey}::${roundScopeKey}::${view}::${key}::${selectedVote ?? ''}`;
-    }
     return `${sessionScopeKey}::${roundScopeKey}::${view}::${key}`;
   };
 
@@ -851,10 +602,6 @@ export function PhaseSheet({
     }
     if (key === 'more-Reveal') {
       if (view !== 'more' || !app.isAdmin || !revealHoldEnabled) return null;
-      return holdSignatureFor(key);
-    }
-    if (key === 'vote-cast') {
-      if (view !== 'vote' || !vote?.canVote || !selectedVote || app.hasVotedThisPhase || submitting) return null;
       return holdSignatureFor(key);
     }
     return null;
@@ -894,10 +641,6 @@ export function PhaseSheet({
           returnMainOnSuccess: true,
           requireAdmin: true,
         });
-      };
-    } else if (holdKey === 'vote-cast') {
-      holdCallbackRef.current = () => {
-        void handleSubmitVote();
       };
     }
   }
@@ -997,6 +740,10 @@ export function PhaseSheet({
         >
           {view === 'main' ? (
             <View style={styles.view}>
+              <Text testID="phase-admin-names" accessibilityLiveRegion="polite"
+                style={{ color: palette.ink, fontSize: 16, marginHorizontal: 24, marginVertical: 8 }}>
+                {adminCaption(ui)}
+              </Text>
               <ScrollView
                 ref={routeScrollRef}
                 testID="phase-route-scroll"
@@ -1138,69 +885,13 @@ export function PhaseSheet({
 
                       {isCurrent ? (
                         <View style={styles.moreCur}>
+                          {(ui.remainingCheckpoints ?? 0) > 0 && (
+                            <Text testID="checkpoint-remaining" style={[styles.say, {color:palette.ink}]}>
+                              还有 {ui.remainingCheckpoints} 个卡点没过
+                            </Text>
+                          )}
                           {ui.hint ? (
                             <Text style={[styles.say, { color: palette.ink2 }]}>{ui.hint}</Text>
-                          ) : null}
-
-                          {hasPendingMaterials ? (
-                            <Pressable
-                              testID="phase-mat-release"
-                              accessibilityRole="button"
-                              accessibilityLabel={`${ui.pendingMaterialCount} 份材料待发，点击发放`}
-                              accessibilityState={{ disabled: !releaseCtl?.enabled || submitting }}
-                              disabled={!releaseCtl?.enabled || submitting}
-                              onPress={() => {
-                                if (isActionBlocked()) return;
-                                playSfx('tap');
-                                void runAsyncAction(
-                                  () => app.executeFlow('ReleaseMaterials', capturedFlowContext()),
-                                  { requireAdmin: true },
-                                );
-                              }}
-                              style={[
-                                styles.matCard,
-                                {
-                                  backgroundColor: washCol,
-                                  opacity: releaseCtl?.enabled && !submitting ? 1 : 0.45,
-                                },
-                              ]}
-                            >
-                              <Text style={[styles.matText, { color: palette.ink }]}>
-                                {ui.pendingMaterialCount} 份材料待发
-                              </Text>
-                              <Text style={[styles.matAction, { color: palette.brass }]}>发放</Text>
-                            </Pressable>
-                          ) : null}
-
-                          {vote ? (
-                            <Pressable
-                              testID="phase-vote-entry"
-                              accessibilityRole="button"
-                              accessibilityLabel={`已投 ${vote.submittedCount} / ${vote.requiredCount}，${app.hasVotedThisPhase ? '已投出' : vote.canVote ? '去投票' : '查看投票'}`}
-                              accessibilityState={{ disabled: !vote.canVote && !app.hasVotedThisPhase }}
-                              disabled={!vote.canVote && !app.hasVotedThisPhase}
-                              onPress={() => {
-                                if (isActionBlocked()) return;
-                                playSfx('tap');
-                                setFeedback(null);
-                                setFeedbackIsError(false);
-                                setView('vote');
-                              }}
-                              style={[
-                                styles.matCard,
-                                {
-                                  backgroundColor: washCol,
-                                  opacity: !vote.canVote && !app.hasVotedThisPhase ? 0.45 : 1,
-                                },
-                              ]}
-                            >
-                              <Text style={[styles.matText, { color: palette.ink }]}>
-                                已投 {vote.submittedCount} / {vote.requiredCount}
-                              </Text>
-                              <Text style={[styles.matAction, { color: palette.brass }]}>
-                                {app.hasVotedThisPhase ? '已投出' : vote.canVote ? '去投票' : '投票中'}
-                              </Text>
-                            </Pressable>
                           ) : null}
 
                           {hasPendingCorrection ? (
@@ -1341,19 +1032,7 @@ export function PhaseSheet({
                         primarySpec.disabled && primarySpec.tone !== 'off' ? { opacity: 0.48 } : null,
                       ]}
                     >
-                      {isPrimaryHolding && holdProg > 0 ? (
-                        <View
-                          testID="phase-primary-fill"
-                          pointerEvents="none"
-                          style={[
-                            styles.holdFill,
-                            {
-                              width: `${Math.round(holdProg * 100)}%`,
-                              backgroundColor: holdFillCol,
-                            },
-                          ]}
-                        />
-                      ) : null}
+                      {isPrimaryHolding && <PhaseHoldFill progress={holdProg} color={holdFillCol} testID="phase-primary-fill" />}
                       <Text
                         style={[
                           styles.goBtnText,
@@ -1445,7 +1124,7 @@ export function PhaseSheet({
                 </View>
               ) : null}
             </View>
-          ) : view === 'more' ? (
+          ) : (
             <View testID="phase-more-view" style={styles.view}>
               <ScrollView
                 showsVerticalScrollIndicator={false}
@@ -1646,211 +1325,6 @@ export function PhaseSheet({
               <View style={styles.foot}>
                 <Pressable
                   testID="phase-more-back"
-                  accessibilityRole="button"
-                  accessibilityLabel="返回"
-                  onPress={() => {
-                    if (isActionBlocked()) return;
-                    playSfx('tap');
-                    setFeedback(null);
-                    setFeedbackIsError(false);
-                    setView('main');
-                  }}
-                  style={[styles.goBtn, { backgroundColor: washCol }]}
-                >
-                  <Text style={[styles.goBtnText, { color: palette.ink, fontWeight: '600' }]}>返回</Text>
-                </Pressable>
-              </View>
-            </View>
-          ) : (
-            <View testID="phase-vote-view" style={styles.view}>
-              <ScrollView
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={styles.voteList}
-              >
-                <Text style={[styles.voteTitle, { color: palette.ink }]}>匿名投票</Text>
-                {vote ? (
-                  <View>
-                    <View style={styles.vstatRow}>
-                      <Text style={[styles.vstatLabel, { color: palette.ink3 }]}>
-                        选出你认为的关键嫌疑人
-                      </Text>
-                      <Text testID="vote-stat-count" style={[styles.vstatVal, { color: palette.ink }]}>
-                        已投 {vote.submittedCount}/{vote.requiredCount}
-                      </Text>
-                    </View>
-                    <View style={styles.candsList}>
-                      {(vote.canVote || app.hasVotedThisPhase) &&
-                        vote.roles
-                          .filter((r) => r !== '弃票')
-                          .map((roleLabel, idx) => {
-                            const selected = selectedVote === roleLabel;
-                            const matchedRoleIdx = app.catalog.roles.findIndex(
-                              (role) => role.roleId === roleLabel || role.displayName === roleLabel,
-                            );
-                            const matchedRole = matchedRoleIdx >= 0 ? app.catalog.roles[matchedRoleIdx] : undefined;
-                            const ord = ROLE_NUMS[matchedRoleIdx >= 0 ? matchedRoleIdx : idx] ?? String(idx + 1);
-                            const faded = app.hasVotedThisPhase && !selected;
-                            return (
-                              <Pressable
-                                key={roleLabel}
-                                testID={`vote-cand-${roleLabel}`}
-                                accessibilityRole="radio"
-                                accessibilityLabel={matchedRole?.displayName ?? roleLabel}
-                                accessibilityState={{ checked: selected, disabled: submitting || app.hasVotedThisPhase }}
-                                disabled={submitting || app.hasVotedThisPhase}
-                                onPress={() => {
-                                  if (isActionBlocked()) return;
-                                  if (Platform.OS !== 'web') void Haptics.selectionAsync();
-                                  playSfx('tap');
-                                  setSelectedVote(roleLabel);
-                                }}
-                                style={[
-                                  styles.candRow,
-                                  {
-                                    borderColor: selected ? designAlpha(palette.brass, 0.65) : hairCol,
-                                    backgroundColor: selected ? designAlpha(palette.brass, 0.12) : washCol,
-                                    opacity: faded ? 0.42 : 1,
-                                  },
-                                ]}
-                              >
-                                <View
-                                  style={[
-                                    styles.candAv,
-                                    { backgroundColor: selected ? palette.brass : washCol },
-                                  ]}
-                                >
-                                  <Text style={[styles.candAvText, { color: selected ? palette.on : palette.ink2 }]}>
-                                    {ord}
-                                  </Text>
-                                </View>
-                                <Text
-                                  style={[
-                                    styles.candLabel,
-                                    { color: selected ? palette.ink : palette.ink2, fontWeight: selected ? '500' : '400' },
-                                  ]}
-                                >
-                                  {matchedRole?.displayName ?? roleLabel}
-                                </Text>
-                                <View
-                                  style={[
-                                    styles.candRadio,
-                                    { borderColor: selected ? palette.brass : designAlpha(palette.ink3, 0.4) },
-                                  ]}
-                                >
-                                  {selected ? (
-                                    <View style={[styles.candRadioDot, { backgroundColor: palette.brass }]} />
-                                  ) : null}
-                                </View>
-                              </Pressable>
-                            );
-                          })}
-                    </View>
-                    {vote.canVote || app.hasVotedThisPhase ? (
-                      <View style={styles.vfoot}>
-                        {vote.roles.includes('弃票') ? (
-                          <Pressable
-                            testID="vote-abstain-btn"
-                            accessibilityRole="button"
-                            accessibilityLabel="弃票"
-                            accessibilityState={{ disabled: !vote.canVote || submitting || app.hasVotedThisPhase }}
-                            disabled={!vote.canVote || submitting || app.hasVotedThisPhase}
-                            onPress={() => {
-                              if (isActionBlocked()) return;
-                              playSfx('tap');
-                              void handleSubmitVote('弃票');
-                            }}
-                            style={[
-                              styles.abstainBtn,
-                              { borderColor: lineCol, opacity: app.hasVotedThisPhase ? 0.35 : 1 },
-                            ]}
-                          >
-                            <Text style={[styles.abstainText, { color: palette.ink2 }]}>弃票</Text>
-                          </Pressable>
-                        ) : null}
-                        <Text style={[styles.vtipText, { color: palette.ink3 }]}>
-                          {app.hasVotedThisPhase ? '匿名票已封存' : selectedVote ? '' : '选一位后按住投出'}
-                        </Text>
-                        <Pressable
-                          testID="vote-cast-btn"
-                          accessibilityRole="button"
-                          accessibilityLabel={app.hasVotedThisPhase ? '已投出' : '按住投出'}
-                          accessibilityState={{ disabled: !vote.canVote || !selectedVote || submitting || app.hasVotedThisPhase }}
-                          disabled={!vote.canVote || !selectedVote || submitting || app.hasVotedThisPhase}
-                          onPressIn={() =>
-                            beginHold(
-                              'vote-cast',
-                              holdSignatureFor('vote-cast'),
-                              HOLD_VOTE_CAST_MS,
-                              () => {
-                                void handleSubmitVote();
-                              },
-                            )
-                          }
-                          onPressOut={() => {
-                            if (activeHoldKeyRef.current === 'vote-cast') {
-                              clearHold(true);
-                            }
-                          }}
-                          style={[
-                            styles.castBtn,
-                            {
-                              backgroundColor: app.hasVotedThisPhase
-                                ? designAlpha(palette.brass, 0.16)
-                                : palette.brass,
-                              borderWidth: app.hasVotedThisPhase ? 1 : 0,
-                              borderColor: designAlpha(palette.brass, 0.45),
-                              opacity:
-                                !selectedVote && !app.hasVotedThisPhase
-                                  ? 0.42
-                                  : !vote.canVote && !app.hasVotedThisPhase
-                                    ? 0.42
-                                    : 1,
-                            },
-                          ]}
-                        >
-                          <View
-                            pointerEvents="none"
-                            style={[
-                              styles.holdFill,
-                              {
-                                width: app.hasVotedThisPhase
-                                  ? '100%'
-                                  : holdKey === 'vote-cast'
-                                    ? `${Math.round(holdProg * 100)}%`
-                                    : '0%',
-                                backgroundColor: designAlpha(APP_COLORS.white, 0.32),
-                              },
-                            ]}
-                          />
-                          <Text
-                            style={[
-                              styles.castBtnText,
-                              { color: app.hasVotedThisPhase ? palette.brass : palette.on },
-                            ]}
-                          >
-                            {app.hasVotedThisPhase ? '已投出' : '按住投出'}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    ) : null}
-                  </View>
-                ) : (
-                  <Text style={[styles.say, { color: palette.ink2 }]}>当前环节未开启匿名投票。</Text>
-                )}
-                {feedback ? (
-                  <Text
-                    testID="phase-sheet-feedback"
-                    accessibilityRole="alert"
-                    style={[styles.feedback, { color: feedbackIsError ? palette.warn : palette.brass }]}
-                  >
-                    {feedback}
-                  </Text>
-                ) : null}
-              </ScrollView>
-
-              <View style={styles.foot}>
-                <Pressable
-                  testID="phase-vote-back"
                   accessibilityRole="button"
                   accessibilityLabel="返回"
                   onPress={() => {
@@ -2072,22 +1546,6 @@ const styles = StyleSheet.create({
     paddingBottom: 18,
     maxWidth: 300,
   },
-  matCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 52,
-    marginBottom: 18,
-    paddingHorizontal: 18,
-    borderRadius: 15,
-  },
-  matText: {
-    fontSize: 16,
-  },
-  matAction: {
-    fontSize: 16,
-    fontWeight: '500',
-  },
   correctionCard: {
     borderRadius: 15,
     paddingHorizontal: 18,
@@ -2137,12 +1595,6 @@ const styles = StyleSheet.create({
     fontSize: 18,
     textAlign: 'center',
   },
-  holdFill: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-  },
   tools: {
     flexDirection: 'row',
     marginTop: 12,
@@ -2187,112 +1639,6 @@ const styles = StyleSheet.create({
   hr: {
     height: 1,
     marginVertical: 14,
-  },
-  voteList: {
-    paddingTop: 26,
-    paddingHorizontal: 26,
-    paddingBottom: 20,
-  },
-  voteTitle: {
-    fontFamily: FONT.serif,
-    fontSize: 26,
-    fontWeight: '600',
-    lineHeight: 36,
-    marginBottom: 12,
-  },
-  vstatRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  vstatLabel: {
-    fontSize: 13,
-    lineHeight: 20.8,
-  },
-  vstatVal: {
-    fontSize: 13,
-    lineHeight: 20.8,
-    fontWeight: '500',
-    fontVariant: ['tabular-nums'],
-  },
-  candsList: {
-    gap: 8,
-    marginBottom: 18,
-  },
-  candRow: {
-    height: 54,
-    borderRadius: 16,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-  },
-  candAv: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  candAvText: {
-    fontSize: 16,
-    lineHeight: 16,
-    fontWeight: '300',
-    fontFamily: FONT.serif,
-  },
-  candLabel: {
-    flex: 1,
-    fontSize: 15,
-  },
-  candRadio: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  candRadioDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  vfoot: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    minHeight: 46,
-  },
-  abstainBtn: {
-    height: 46,
-    paddingHorizontal: 20,
-    borderRadius: 999,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  abstainText: {
-    fontSize: 14,
-  },
-  vtipText: {
-    flex: 1,
-    fontSize: 13,
-    textAlign: 'right',
-  },
-  castBtn: {
-    height: 46,
-    paddingHorizontal: 24,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  castBtnText: {
-    fontSize: 15,
-    fontWeight: '600',
   },
   feedback: {
     fontSize: 13,

@@ -40,7 +40,6 @@ const BASE_FETCH: FetchLike = async (input) => {
   if (url.pathname === '/tablet/ui') {
     return jsonResponse({ sessionId: 's-audio', contentGeneration: 2, phaseId: 'p1', revision: 1, phaseTitle: '第一幕', phases: [], controls: [] });
   }
-  if (url.pathname === '/tablet/floor') return jsonResponse({ generation: 2, version: 1, queue: [] });
   if (url.pathname === '/tablet/whisper') {
     return jsonResponse({ sessionId: 's-audio', generation: 2, roleId: 'role-1', messages: [] });
   }

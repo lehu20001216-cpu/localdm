@@ -23,11 +23,6 @@ public static class TabletUiProjector
         var p = PublicSessionProjector.Project(package, session);
         var phase = package.Phases.First(x => x.PhaseId == p.CurrentPhase.PhaseId);
 
-        var releasedSet = new HashSet<string>(p.ReleasedMaterialIds, StringComparer.Ordinal);
-        var pending = phase.MaterialIds
-            .Where(id => !releasedSet.Contains(id))
-            .ToList();
-
         var playing = string.Equals(p.State, nameof(SessionState.Playing), StringComparison.Ordinal);
 
         var startVisible = string.Equals(p.State, nameof(SessionState.Prepared), StringComparison.Ordinal);
@@ -41,43 +36,19 @@ public static class TabletUiProjector
 
         var advanceVisible = playing
             && p.CurrentPhase.AllowedActions.Contains(PublicAction.Advance)
-            && !(phase.IsVotePhase && p.VoteSummary is null)
             && !phase.IsRevealPhase;
         var advanceLabel = !string.IsNullOrWhiteSpace(p.CurrentPhase.AdvanceLabel)
             ? p.CurrentPhase.AdvanceLabel!
             : "结束本局";
-        var advanceEnabled = advanceVisible
-            && !hostBusy
-            && !(p.CurrentPhase.RequiresAllMaterials && pending.Count > 0);
+        var remaining = GameEngine.RemainingRequired(phase, checkpointProgress?.Values);
+        var advanceEligible = advanceVisible && !hostBusy;
+        var advanceEnabled = advanceEligible && remaining == 0;
         var advance = new TabletUiControl
         {
             Kind = TabletUiControlKind.Advance,
             Label = advanceLabel,
             Visible = advanceVisible,
             Enabled = advanceEnabled,
-        };
-
-        var releaseVisible = playing
-            && p.CurrentPhase.AllowedActions.Contains(PublicAction.ReleaseMaterials)
-            && pending.Count > 0;
-        var releaseLabel = pending.Count > 0
-            ? $"发放材料 {pending[0]}"
-            : "发放材料";
-        var releaseMaterials = new TabletUiControl
-        {
-            Kind = TabletUiControlKind.ReleaseMaterials,
-            Label = releaseLabel,
-            Visible = releaseVisible,
-            Enabled = releaseVisible && !hostBusy,
-        };
-
-        var submitVoteVisible = playing && phase.IsVotePhase && p.VoteSummary is null;
-        var submitVote = new TabletUiControl
-        {
-            Kind = TabletUiControlKind.SubmitVote,
-            Label = "确认提交汇总",
-            Visible = submitVoteVisible,
-            Enabled = false,
         };
 
         var revealVisible = playing && phase.IsRevealPhase;
@@ -125,29 +96,14 @@ public static class TabletUiProjector
             Enabled = revertVisible && !hostBusy,
         };
 
-        var backfillVisible = playing && p.BackfillableMaterialIds.Count > 0;
-        var backfillLabel = p.BackfillableMaterialIds.Count > 0
-            ? $"补发材料 {p.BackfillableMaterialIds[0]}"
-            : "补发材料";
-        var backfillMaterials = new TabletUiControl
-        {
-            Kind = TabletUiControlKind.BackfillMaterials,
-            Label = backfillLabel,
-            Visible = backfillVisible,
-            Enabled = backfillVisible && !hostBusy,
-        };
-
         var controls = new TabletUiControl[]
         {
             start,
             advance,
-            releaseMaterials,
-            submitVote,
             reveal,
             complete,
             pauseResume,
             revertPhase,
-            backfillMaterials,
         };
 
         var currentPhaseIndex = -1;
@@ -190,14 +146,12 @@ public static class TabletUiProjector
             PhaseCount = p.CurrentPhase.Count,
             Hint = p.CurrentPhase.Hint,
             Phases = phases,
+            RemainingCheckpoints = advanceVisible ? remaining : 0,
+            CanOverrideCheckpointGate = advanceEligible && remaining > 0,
+            CanAdvanceNow = advanceEnabled,
             Controls = controls,
             ControlsNote = ControlsNote,
-            PendingMaterialCount = pending.Count,
             ReleasedMaterialCount = p.ReleasedMaterialIds.Count,
-            VoteSummary = p.VoteSummary,
-            VoteRoundId = phase.IsVotePhase && p.VoteSummary is null
-                ? $"{session.SessionId}:{p.CurrentPhase.PhaseId}:{session.VoteRoundSequence}"
-                : null,
             PreviousPhaseTitle = p.CurrentPhase.Index > 0 ? package.Phases[p.CurrentPhase.Index - 1].Title : null,
             ReviewUnlocked = TruthAccess.IsUnlocked(session),
             RevealedTexts = p.RevealedTexts,
@@ -205,7 +159,6 @@ public static class TabletUiProjector
             NextSequence = feed.NextSequence,
             HostBusy = hostBusy,
             HostSpeaking = hostSpeaking,
-            BackfillableMaterialIds = p.BackfillableMaterialIds,
             HintTopics = phase.Checkpoints is { Count: > 0 }
                 ? Hosting.PhaseHintSelector.AvailableHintTopics(phase, checkpointProgress)
                 : [],

@@ -165,7 +165,14 @@ test('秘密提交与简答都在聚焦半屏浮层里完成：选齐 + 4 位暗
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    // 设计稿 sM：浮层同时给出「私密抉择」问题、两个去向、暗号四格
+    const toggle = () => document.querySelector<HTMLButtonElement>('[data-testid="secret-toggle"]')!;
+    expect(toggle().textContent).toBe('输入密码');
+    expect(document.querySelector('[data-testid="secret-panel"]')).toBeNull();
+    await act(async () => toggle().click());
+    expect(toggle().textContent).toBe('收起');
+    await act(async () => toggle().click());
+    expect(document.querySelector('[data-testid="secret-panel"]')).toBeNull();
+    await act(async () => toggle().click());
     expect(container.textContent).toContain('秘密抉择');
     expect(container.textContent).toContain('这一轮你去哪里？');
     expect(container.textContent).toContain('输入暗号');
@@ -213,7 +220,8 @@ test('秘密提交与简答都在聚焦半屏浮层里完成：选齐 + 4 位暗
     // 表单主体淡出（设计稿 .sent .body{opacity:0;filter:blur(10px)}），提交钮不可再点
     expect(document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]')?.disabled).toBe(true);
     expect(container.textContent).toContain('已提交');
-    expect(container.textContent).toContain('全员已提交，等主持人揭晓');
+    expect(container.textContent).not.toContain('等主持人揭晓');
+    expect(container.textContent).toContain('已私密提交，只有主持人可见');
     expect(container.textContent).toContain('1/2');
 
     // 离线时浮层仍在，但提交按钮不可用
@@ -268,6 +276,7 @@ test('重新进入时保留本机草稿，服务端已保存的答案也会回�
       );
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="secret-toggle"]')!.click());
     expect(document.querySelector<HTMLInputElement>('input[aria-label="输入密码"]')?.value).toBe('2741');
 
     await act(async () => {
@@ -345,6 +354,7 @@ test('UI-02：非 200/409 或网络异常不播完成音效并展示可重试错
       );
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="secret-toggle"]')!.click());
     const input = document.querySelector<HTMLInputElement>('input[aria-label="输入密码"]')!;
     await act(async () => {
       typeInto(input, '1234');
@@ -471,7 +481,10 @@ test('同一环节有 3 道 SecretText 时全部展示且均可填写并提交',
       );
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-
+    const toggle = document.querySelector<HTMLButtonElement>('[data-testid="secret-toggle"]')!;
+    expect(toggle.textContent).toBe('有 3 道题，可以不答');
+    expect(document.querySelector('[data-testid="secret-panel"]')).toBeNull();
+    await act(async () => toggle.click());
     const input1 = document.querySelector<HTMLInputElement>('input[aria-label="秘密回答"]')!;
     const input2 = document.querySelector<HTMLInputElement>('input[aria-label="第二题：作案手法"]')!;
     const input3 = document.querySelector<HTMLInputElement>('input[aria-label="第三题：关键证据"]')!;
