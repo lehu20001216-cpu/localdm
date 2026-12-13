@@ -25,6 +25,7 @@ $incremental = -not $Full
 $ErrorActionPreference = "Stop"
 $env:NO_COLOR = '1'  # 输出给人和 agent 读，不要 ANSI 颜色码
 $repoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'workspace-env.ps1')
 $failures = [System.Collections.Generic.List[string]]::new()
 
 # 全量检查跑完所有步骤再汇总，免得前面一项失败就看不到后面的；提交前的暂存检查失败即停。
@@ -315,25 +316,30 @@ try {
             Push-Location "apps/$app"
             try {
                 $runner = if ($app -eq 'pc-ui') { 'vitest' } else { 'jest' }
-                if (!(Test-Path "node_modules/$runner/package.json") -or !(Test-Path 'node_modules/typescript/package.json')) {
-                    npm ci --no-audit --no-fund
-                    Test-Step "$app npm ci"
+                # pnpm may hoist each dependency to the workspace root independently.
+                $missingTools = @($runner, 'typescript' | Where-Object {
+                    $manifest = "node_modules/$_/package.json"
+                    !(Test-Path $manifest -PathType Leaf) -and !(Test-Path (Join-Path $repoRoot $manifest) -PathType Leaf)
+                })
+                if ($missingTools.Count) {
+                    pnpm --dir $repoRoot install --frozen-lockfile --prefer-offline
+                    Test-Step "$app pnpm install"
                 }
                 if ($app -eq 'pc-ui' -and $checkTokens) {
-                    npm run tokens:check
+                    pnpm run tokens:check
                     Test-Step 'pc-ui tokens:check'
                 }
                 if ($scope.Unmatched.Count) {
                     Write-Host "[$app] 无直接测试，补类型检查：$($scope.Unmatched -join ', ')"
                 }
                 if ($scope.Typecheck -or $Frontend) {
-                    npm run typecheck
+                    pnpm run typecheck
                     Test-Step "$app typecheck"
                 }
                 $tests = $scope.Tests
                 if ($tests.Count) {
-                    if ($app -eq 'tablet-rn') { npx --no-install jest --ci --runTestsByPath @tests }
-                    else { npm test -- @tests }
+                    if ($app -eq 'tablet-rn') { pnpm exec jest --ci --runInBand --runTestsByPath @tests }
+                    else { pnpm run test @tests }
                     Test-Step "$app 定向测试"
                 }
             } finally { Pop-Location }
