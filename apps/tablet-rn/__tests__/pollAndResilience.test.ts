@@ -274,6 +274,55 @@ describe('轮询容错与加载不卡死', () => {
     } finally { state.dispose(); }
   });
 
+  test('进度接口暂时回传残缺身份时不采信页码，下一轮补读不丢本地翻页', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    pc.progressPage = 3;
+    pc.progressReads.push(Promise.resolve(jsonRes({
+      identity: { roleId: pc.mine }, settings: { sourcePageNumber: 3 },
+    })));
+    const state = await connectFake(pc);
+    try {
+      expect(state.page).toBe(2); // loadFixtures starts on page two.
+      expect(pc.progressReads).toHaveLength(0);
+      state.setPage(1);
+      expect(pc.readingProgressWrites).toHaveLength(0);
+      await state.poll();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(state.page).toBe(1);
+      expect(pc.readingProgressWrites).toMatchObject([
+        { sourcePageNumber: 1, identity: { roleId: pc.mine, claimEpoch: 1, instanceId: 'server-instance' } },
+      ]);
+    } finally { state.dispose(); }
+  });
+
+  test('旧局阅读进度补读晚到，不能覆盖新局同名角色的页码或补发旧页', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const delayed = makeDeferred<HttpResponseLike>();
+    pc.progressReads.push(Promise.resolve(jsonRes({}, 503)), delayed.promise);
+    const state = await connectFake(pc);
+    try {
+      state.setPage(2);
+      await state.poll();
+      expect(pc.progressReads).toHaveLength(0);
+      pc.generation++;
+      pc.progressPage = 3;
+      await state.poll();
+      expect(state.page).toBe(3);
+      delayed.resolve(jsonRes({
+        identity: { roleId: pc.mine, sessionId: 's1', generation: 0, claimEpoch: 1, transitionEpoch: 0, instanceId: 'server-instance' },
+        settings: { sourcePageNumber: 1 },
+      }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(state.page).toBe(3);
+      expect(pc.readingProgressWrites).toHaveLength(0);
+      state.setPage(1);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pc.readingProgressWrites).toMatchObject([{ sourcePageNumber: 1, identity: { generation: pc.generation } }]);
+    } finally { state.dispose(); }
+  });
+
   test('补读身份期间已经翻页则不回跳，只补发最后一页', async () => {
     const pc = new FakePc();
     pc.mine = 'role-1';

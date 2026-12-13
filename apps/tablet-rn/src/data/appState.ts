@@ -122,7 +122,12 @@ async function readProgress(api: TabletApi): Promise<Record<string, unknown> | n
     const response = await api.get('/tablet/role/progress');
     // A missing endpoint or an unclaimed seat is not a transient network failure.
     if (response.status === 404 || response.status === 403) return {};
-    if (response.status === 200) return JSON.parse(await response.text());
+    if (response.status === 200) {
+      const data: unknown = JSON.parse(await response.text());
+      // An incomplete identity is retryable, never authority to restore or post a page.
+      if (!isRecord(data) || ('identity' in data && !parseReadingProgressIdentity(data.identity))) return null;
+      return data;
+    }
   } catch {
     // The book remains usable; a successful catalog poll can retry the read.
   }
