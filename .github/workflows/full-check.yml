@@ -53,8 +53,8 @@ jobs:
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           if changed '^scripts/check\.ps1$'; then pwsh -NoProfile -File scripts/check.ps1 -Since "$BASE" -Plan; fi
           if changed '^(src/|tests/|tools/LocalDm.Probe/|fixtures/|LocalDm.slnx|Directory\.|global.json|packaging/windows/)'; then echo 'dotnet=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^(apps/pc-ui/|design/tokens/|scripts/(check-app-source.mjs|parity-flags-allow.json))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^apps/tablet-rn/'; then echo 'rn=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(apps/pc-ui/|design/tokens/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check-app-source.mjs|parity-flags-allow.json))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(apps/tablet-rn/|pnpm-lock\.yaml|pnpm-workspace\.yaml)'; then echo 'rn=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^apps/tablet/'; then echo 'flutter=true' >> "$GITHUB_OUTPUT"; fi
 
   dotnet:
@@ -70,14 +70,15 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: 'pnpm'
       - name: 构建 PC 前端（UI 测试要用它的产物）
-        working-directory: apps/pc-ui
         run: |
-          npm ci
-          npm run build
+          pnpm install --frozen-lockfile
+          pnpm --filter localdm-pc-ui run build
       - name: 按改动构建和测试
         if: needs.scope.outputs.base != ''
         shell: pwsh
@@ -113,13 +114,16 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: 'pnpm'
       - name: app 源码机械规则（对号箭头、parity 开关、脚本换行）
         working-directory: .
         run: node scripts/check-app-source.mjs
-      - run: npm ci
+      - working-directory: .
+        run: pnpm install --frozen-lockfile
       - if: needs.scope.outputs.base == ''
         run: npm run typecheck
       - run: npm run lint
@@ -147,10 +151,13 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: npm ci
+          cache: 'pnpm'
+      - working-directory: .
+        run: pnpm install --frozen-lockfile
       - if: needs.scope.outputs.pc != 'true'
         run: node ../../scripts/check-app-source.mjs
       - if: needs.scope.outputs.base == ''

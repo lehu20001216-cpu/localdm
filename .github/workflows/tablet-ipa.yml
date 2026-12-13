@@ -34,21 +34,22 @@ jobs:
         working-directory: apps/tablet-rn
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: apps/tablet-rn/package-lock.json
+          cache: 'pnpm'
       - name: 缓存 CocoaPods（加速重复出包）
         uses: actions/cache@v4
         with:
           path: |
             ~/Library/Caches/CocoaPods
             ~/.cocoapods
-          key: pods-${{ runner.os }}-${{ hashFiles('apps/tablet-rn/package-lock.json', 'apps/tablet-rn/app.json', 'apps/tablet-rn/modules/**/*.podspec') }}
+          key: pods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/tablet-rn/app.json', 'apps/tablet-rn/modules/**/*.podspec') }}
           restore-keys: |
             pods-${{ runner.os }}-
-      - run: npm ci
+      - working-directory: .
+        run: pnpm install --frozen-lockfile
       - run: npx tsc --noEmit
       - name: 运行平板单元测试（云端无本地未入库 docs/ui-redesign 时跳过 3 条设计稿生成器同步测试）
         run: |

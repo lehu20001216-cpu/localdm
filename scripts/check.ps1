@@ -131,9 +131,10 @@ try {
                 else { $_.StartsWith("apps/$Frontend/") -or ($Frontend -eq 'pc-ui' -and $_.StartsWith('design/tokens/')) }
             })
         }
-        $pkgChanges = @($staged | Where-Object { $_ -match '^apps/([^/]+)/package\.json$' })
+        $pkgChanges = @($staged | Where-Object { $_ -match '^(apps/[^/]+/)?package\.json$' })
+        $usePnpmLock = Test-Path (Join-Path $repoRoot 'pnpm-lock.yaml')
         foreach ($pkg in $pkgChanges) {
-            $lock = $pkg -replace 'package\.json$', 'package-lock.json'
+            $lock = if ($usePnpmLock) { 'pnpm-lock.yaml' } else { $pkg -replace 'package\.json$', 'package-lock.json' }
             # 只改 scripts 等字段时锁文件不会变；只有锁里记录的字段变了才要求一并提交。
             $lockFields = 'name', 'version', 'dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'overrides'
             $oldRev = if ($Since) { $Since } else { 'HEAD' }
@@ -157,7 +158,7 @@ try {
             if ($staged -notcontains $lock -or !$hasLock) {
                 Write-Host "依赖锁未同步：$pkg 已修改但 $lock 未一并提交"
                 $global:LASTEXITCODE = 1
-                Test-Step 'package-lock.json 同步检查'
+                Test-Step "$lock 同步检查"
             }
         }
         if ($Quick) {
@@ -350,9 +351,9 @@ try {
         try { [void]$pcUiLock.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
         Push-Location (Join-Path $repoRoot "apps/pc-ui")
         try {
-            if (-not (Test-Path 'node_modules/.bin/vite.cmd' -PathType Leaf)) {
-                npm ci --no-audit --no-fund
-                Test-Step 'pc-ui npm ci'
+            if (-not (Test-Path 'node_modules/.bin/vite.cmd' -PathType Leaf) -and -not (Test-Path (Join-Path $repoRoot 'node_modules/.bin/vite.cmd') -PathType Leaf)) {
+                pnpm --dir $repoRoot install --frozen-lockfile --prefer-offline
+                Test-Step 'pc-ui pnpm install'
             }
             npm run tokens:check
             Test-Step 'pc-ui tokens:check'
@@ -376,9 +377,15 @@ try {
             Start-Sleep -Milliseconds 400
         }
 
-        # 下面一律 --no-restore 求快；新 worktree 没还原过时先补一次，否则报 NETSDK1004。
+        # 下面一律 --no-restore 求快；兼容 UseArtifactsOutput（树内 artifacts/obj 或树外 LOCALDM_ARTIFACTS_ROOT）。
+        $wtLeaf = Split-Path -Leaf $repoRoot
+        $artifactsBase = if ($env:LOCALDM_ARTIFACTS_ROOT) { Join-Path $env:LOCALDM_ARTIFACTS_ROOT $wtLeaf } else { Join-Path $repoRoot 'artifacts' }
         $unrestored = @(Get-ChildItem src, tests, tools -Recurse -Filter *.csproj |
-            Where-Object { -not (Test-Path (Join-Path $_.DirectoryName 'obj/project.assets.json')) })
+            Where-Object {
+                $projName = [System.IO.Path]::GetFileNameWithoutExtension($_.Name)
+                -not (Test-Path (Join-Path $_.DirectoryName 'obj/project.assets.json')) -and
+                -not (Test-Path (Join-Path $artifactsBase "obj\$projName\project.assets.json"))
+            })
         if ($unrestored.Count) {
             Write-Host "[dotnet] 还原 $($unrestored.Count) 个未还原项目：dotnet restore LocalDm.slnx"
             dotnet restore LocalDm.slnx -v q
@@ -511,9 +518,9 @@ try {
         }
         Push-Location (Join-Path $repoRoot "apps/tablet-rn")
         try {
-            if (-not (Test-Path 'node_modules/.bin/jest.cmd' -PathType Leaf)) {
-                npm ci --no-audit --no-fund
-                Test-Step 'tablet-rn npm ci'
+            if (-not (Test-Path 'node_modules/.bin/jest.cmd' -PathType Leaf) -and -not (Test-Path (Join-Path $repoRoot 'node_modules/.bin/jest.cmd') -PathType Leaf)) {
+                pnpm --dir $repoRoot install --frozen-lockfile --prefer-offline
+                Test-Step 'tablet-rn pnpm install'
             }
             Write-Host "[tablet-rn] tsc --noEmit"
             npx tsc --noEmit

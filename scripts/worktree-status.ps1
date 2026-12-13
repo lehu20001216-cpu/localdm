@@ -1,7 +1,11 @@
 ﻿# 每个 worktree 里还有没有没合并的工作：脏文件数、相对基准分支多出的提交、未提交改动规模。
 # 用途：接手时先跑一条，别只看 git worktree list —— 它不显示脏不脏，派活的执行者常把改动留在那里没提交。
-# 用法：pwsh -File scripts/worktree-status.ps1 [-Base main]
-param([string]$Base = 'main')
+# 用法：pwsh -File scripts/worktree-status.ps1 [-Base main] [-PruneMerged] [-DryRun]
+param(
+    [string]$Base = 'main',
+    [switch]$PruneMerged,
+    [switch]$DryRun
+)
 
 $env:NO_COLOR = '1'  # 输出给人和 agent 读，不要 ANSI 颜色码
 $PSStyle.OutputRendering = 'PlainText'
@@ -56,7 +60,28 @@ else {
 
 $emptyExtra = @($rows | Where-Object { $_.未提交 -eq 0 -and $_.未合并提交 -eq 0 -and -not [string]::Equals($_.路径, $repoRoot, [System.StringComparison]::OrdinalIgnoreCase) })
 if ($emptyExtra.Count -gt 0) {
-    Write-Host "另有 $($emptyExtra.Count) 个无改动/已合入空 worktree，可按需用 git worktree remove <路径> 清理。"
+    if ($PruneMerged) {
+        foreach ($e in $emptyExtra) {
+            if ($DryRun) {
+                Write-Host "[DryRun] 将安全回收已合入且无脏改动的 worktree：$($e.路径)（$($e.分支)）"
+            } else {
+                git -C $repoRoot worktree remove $e.路径 2>&1 | Out-Null
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host "已回收空/已合入 worktree：$($e.路径)"
+                } else {
+                    Write-Host "跳过无法自动移除的 worktree：$($e.路径)"
+                }
+            }
+        }
+        if (-not $DryRun) {
+            git -C $repoRoot worktree prune
+            if (Test-Path (Join-Path $PSScriptRoot 'prune-artifacts.ps1')) {
+                & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'prune-artifacts.ps1')
+            }
+        }
+    } else {
+        Write-Host "另有 $($emptyExtra.Count) 个无改动/已合入空 worktree，可运行 pwsh -File scripts/worktree-status.ps1 -PruneMerged 一键安全回收。"
+    }
 }
 
 # 提醒 HANDOFF.md 相对基准分支的新鲜度

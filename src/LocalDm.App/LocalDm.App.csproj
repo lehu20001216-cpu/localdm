@@ -50,15 +50,16 @@
           SkipUnchangedFiles="true" />
   </Target>
 
-  <!-- PC assets are isolated from the tablet LAN wwwroot. Build from locked npm dependencies before publish. -->
+  <!-- PC assets are isolated from the tablet LAN wwwroot. Build from locked pnpm workspace dependencies before publish. -->
   <PropertyGroup>
-    <PcUiRoot>$(MSBuildProjectDirectory)\..\..\apps\pc-ui</PcUiRoot>
+    <RepoRoot>$(MSBuildProjectDirectory)\..\..</RepoRoot>
+    <PcUiRoot>$(RepoRoot)\apps\pc-ui</PcUiRoot>
   </PropertyGroup>
   <!-- Build matching frontend assets even when the caller invokes dotnet build/test directly.
        An old dist can otherwise reject new host snapshots under the exact IPC schema. -->
   <Target Name="BuildPcUiForBuild" Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipPcUiBuild)' != 'true'">
-    <Exec Command="npm ci" WorkingDirectory="$(PcUiRoot)" Condition="!Exists('$(PcUiRoot)\node_modules\.bin\vite.cmd')" />
-    <Exec Command="npm run build" WorkingDirectory="$(PcUiRoot)" />
+    <Exec Command="pnpm install --frozen-lockfile --prefer-offline" WorkingDirectory="$(RepoRoot)" Condition="!Exists('$(PcUiRoot)\node_modules\.bin\vite.cmd') and !Exists('$(RepoRoot)\node_modules\.bin\vite.cmd')" />
+    <Exec Command="pnpm --filter localdm-pc-ui run build" WorkingDirectory="$(RepoRoot)" />
     <Error Condition="!Exists('$(PcUiRoot)\dist\index.html')" Text="PC UI build did not produce index.html." />
   </Target>
   <Target Name="CopyPcUiForBuild" AfterTargets="Build" DependsOnTargets="BuildPcUiForBuild"
@@ -68,8 +69,8 @@
     <Copy SourceFiles="@(PcUiBuildAssets)" DestinationFiles="@(PcUiBuildAssets->'$(OutDir)pc-ui\%(RecursiveDir)%(Filename)%(Extension)')" />
   </Target>
   <Target Name="BuildPcUiForPublish" BeforeTargets="ComputeFilesToPublish">
-    <Exec Command="npm ci" WorkingDirectory="$(PcUiRoot)" Condition="'$(SkipPcUiBuild)' != 'true' and !Exists('$(PcUiRoot)\node_modules\.bin\vite.cmd')" />
-    <Exec Command="npm run build" WorkingDirectory="$(PcUiRoot)" Condition="'$(SkipPcUiBuild)' != 'true'" />
+    <Exec Command="pnpm install --frozen-lockfile --prefer-offline" WorkingDirectory="$(RepoRoot)" Condition="'$(SkipPcUiBuild)' != 'true' and !Exists('$(PcUiRoot)\node_modules\.bin\vite.cmd') and !Exists('$(RepoRoot)\node_modules\.bin\vite.cmd')" />
+    <Exec Command="pnpm --filter localdm-pc-ui run build" WorkingDirectory="$(RepoRoot)" Condition="'$(SkipPcUiBuild)' != 'true'" />
     <Error Condition="!Exists('$(PcUiRoot)\dist\index.html')" Text="PC UI build did not produce index.html." />
     <ItemGroup>
       <PcUiPublishAssets Include="$(PcUiRoot)\dist\**\*" />
