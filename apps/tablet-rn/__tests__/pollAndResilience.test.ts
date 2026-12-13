@@ -682,3 +682,123 @@ describe('轮询容错与加载不卡死', () => {
     state.dispose();
   });
 });
+
+describe('Host replay and HTTP recovery', () => {
+  const pc = new FakePc();
+  const ids = () => app.messages.map((m) => m.sequence);
+  const event = (id: number, body: object, type = 'public_message') =>
+    'id: ' + id + '\nevent: ' + type + '\ndata: ' + JSON.stringify({
+      type, sessionId: pc.sessionId, generation: pc.generation, ...body,
+    }) + '\n\n';
+  const draft = (id: number, text: string) => event(id, { messageId: 'host-1', text }, 'public_stream');
+  const flush = async (ms = 0) => {
+    await jest.advanceTimersByTimeAsync(ms);
+    for (let n = 0; n < 30; n++) await Promise.resolve();
+  };
+  const send = (payload: string) => stream.enqueue(new TextEncoder().encode(payload));
+  let app: AppState;
+  let stream: ReadableStreamDefaultController<Uint8Array>;
+  let after: number[];
+  let cursors: (string | undefined)[];
+
+  beforeEach(async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    resetMemoryKeyValueStore();
+    TabletApi.resetMemoryCredentialsForTest();
+    pc.mine = 'role-1';
+    pc.generation = 1;
+    pc.hostBusy = false;
+    pc.messages = [];
+    after = [];
+    cursors = [];
+    app = new AppState();
+    app.setTestTransport({
+      rng: () => 0.5,
+      fetchFn: async (url, opts) => {
+        const u = new URL(url);
+        if (u.pathname !== '/tablet/public') return pc.handle(url, opts);
+        const cursor = Number(u.searchParams.get('after'));
+        after.push(cursor);
+        // Match the desktop source's bounded page size, including a partial last page.
+        const messages = pc.messages.slice(cursor, cursor + 200);
+        return jsonRes({
+          messages, sessionId: pc.sessionId, generation: pc.generation,
+          nextSequence: cursor + messages.length, host: { busy: pc.hostBusy, speaking: false },
+        });
+      },
+      liveConnector: async (_, opts) => {
+        cursors.push(opts.headers['Last-Event-ID']);
+        return { status: 200, body: new ReadableStream<Uint8Array>({ start(c) { stream = c; } }) };
+      },
+    });
+    await app.connect('synthetic.invalid:5188');
+    await flush();
+    expect(app.isSseConnected).toBe(true);
+    expect(app.stage).toBe('inGame');
+    after = [];
+  });
+
+  afterEach(() => {
+    app.dispose();
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  test.each([
+    { order: [2], watermark: 2 },
+    { order: [3, 1, 1], watermark: 3 },
+    { order: [1, 2], watermark: 4 },
+    { order: [3, 2, 1, 2], watermark: 3 },
+  ])('delivers the missing prefix once: $order through $watermark', async ({ order, watermark }) => {
+    for (let n = 1; n <= watermark; n++) {
+      pc.say('hint ' + n);
+      pc.messages[n - 1]!.messageId = 'host-' + n;
+    }
+    const payload = { messages: order.map(n => pc.messages[n - 1]), nextSequence: watermark };
+    send(event(10, payload) + event(11, payload));
+    await flush();
+    expect(ids()).toEqual(pc.messages.map(m => m.sequence));
+    expect(app.unreadTalk).toBe(watermark);
+    if (new Set(order).size === watermark) expect(after).toEqual([]);
+  });
+
+  test('drains all durable pages when reconnecting without replay', async () => {
+    stream.close();
+    await flush();
+    for (let i = 0; i < 613; i++) pc.say('hint ' + i);
+    await flush(1002);
+    await flush();
+    expect(after).toEqual([0, 200, 400, 600]);
+    expect(ids()).toEqual(pc.messages.map(m => m.sequence));
+  });
+
+  test('keeps new previews, ignores old snapshots, and allows a lower cursor on a new connection', async () => {
+    send(draft(8, 'new') + draft(7, 'old'));
+    await flush();
+    expect(app.streamingPublicMessage?.text).toBe('new');
+    stream.close();
+    await flush(1002);
+    expect(cursors.at(-1)).toBe('8');
+    send(draft(1, 'restarted'));
+    await flush();
+    expect(app.streamingPublicMessage?.text).toBe('restarted');
+  });
+
+  test('an interrupted preview clears only after an idle host or durable final', async () => {
+    pc.hostBusy = true;
+    send(draft(8, 'unfinished'));
+    await flush();
+    stream.close();
+    await flush(1002);
+    expect(app.streamingPublicMessage?.text).toBe('unfinished');
+    pc.hostBusy = false;
+    await app.refreshNow();
+    expect(app.streamingPublicMessage).toBeNull();
+    pc.say('final');
+    pc.messages[0]!.messageId = 'host-1';
+    send(event(9, { message: pc.messages[0] }) + draft(10, 'late'));
+    await flush();
+    expect(ids()).toEqual([1]);
+    expect(app.streamingPublicMessage).toBeNull();
+  });
+});

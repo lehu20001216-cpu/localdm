@@ -238,3 +238,45 @@ describe('ReaderNotes 笔记隔离与 LiveEvents 事件流', () => {
     expect(app.messages.some((m) => m.sequence === 10 && m.text === '最终落盘内容')).toBe(true);
   });
 });
+
+test('native SSE drains a final frame once and ignores progress after close', async () => {
+  jest.useFakeTimers();
+  const original = globalThis.XMLHttpRequest;
+  const seen: string[] = [];
+  let xhr!: MockRequest;
+  class MockRequest {
+    status = 200;
+    readyState = 2;
+    responseText = '';
+    onreadystatechange = () => {};
+    onprogress = () => {};
+    onload = () => {};
+    onabort = () => {};
+    open() { xhr = this; }
+    setRequestHeader() {}
+    send() { this.onreadystatechange(); }
+    abort() { this.onabort(); }
+  }
+  globalThis.XMLHttpRequest = MockRequest as unknown as typeof XMLHttpRequest;
+  const live = new LiveEvents('http://synthetic.invalid/', 'device', () => {}, () => {}, (e) => {
+    if (e) seen.push(e.data);
+  });
+  try {
+    live.start();
+    xhr.responseText = 'id: 4\ndata: first\n\n';
+    xhr.onprogress();
+    xhr.responseText += 'id: 5\ndata: final\n\n';
+    xhr.onload();
+    const atCompletion = seen.slice();
+    live.close();
+    xhr.responseText += 'id: 6\ndata: stale\n\n';
+    xhr.onprogress();
+    expect({ atCompletion, seen }).toEqual({ atCompletion: ['first', 'final'], seen: ['first', 'final'] });
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    live.close();
+    globalThis.XMLHttpRequest = original;
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  }
+});

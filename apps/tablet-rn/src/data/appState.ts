@@ -1003,6 +1003,7 @@ export class AppState {
 
   private liveEvents: LiveEvents | null = null;
   private liveRefreshPending = false;
+  private previewInterrupted = false;
   private sseConnected = false;
   private poller: ReturnType<typeof setInterval> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1584,6 +1585,7 @@ export class AppState {
                 dirty = this.retireStream(id);
               } else if (typeof decoded.text === 'string' && decoded.text.trim() &&
                 !this.retiredStreams.has(id) && !this.messages.some(m => m.messageId === id)) {
+                this.previewInterrupted = false;
                 const current = this.streamingPublicMessage;
                 if (current && current.messageId !== id) this.retireStream(current.messageId);
                 if (current?.messageId !== id || current.text !== decoded.text) {
@@ -1629,10 +1631,6 @@ export class AppState {
               .filter((m) => m.sequence > 0)
               .sort((a, b) => a.sequence - b.sequence);
             if (incomingPublic.length > 0) {
-              const firstSeq = incomingPublic[0]!.sequence;
-              if (this.nextSequence > 0 && firstSeq > this.nextSequence + 1) {
-                needsFallbackPoll = true;
-              }
               if (this.settlePublicReplies(incomingPublic)) dirty = true;
               const { merged, addedCount, changed } = mergePublicMessages(this.messages, incomingPublic);
               if (changed) {
@@ -1646,16 +1644,18 @@ export class AppState {
                 }
                 dirty = true;
               }
-              const maxSeq = incomingPublic[incomingPublic.length - 1]!.sequence;
-              const explicitNext =
-                typeof decoded.nextSequence === 'number' && Number.isFinite(decoded.nextSequence)
-                  ? Math.trunc(decoded.nextSequence)
-                  : 0;
-              if (!needsFallbackPoll) {
-                const candidateSeq = Math.max(maxSeq, explicitNext);
-                if (candidateSeq > this.nextSequence) {
-                  this.nextSequence = candidateSeq;
+              // A replay can start after a gap or contain duplicates around one.
+              // Never let a push skip the missing prefix of the durable HTTP feed.
+              for (const { sequence } of incomingPublic) {
+                if (sequence <= this.nextSequence) continue;
+                if (sequence !== this.nextSequence + 1) {
+                  needsFallbackPoll = true;
+                  break;
                 }
+                this.nextSequence = sequence;
+              }
+              if (typeof decoded.nextSequence === 'number' && decoded.nextSequence > this.nextSequence) {
+                needsFallbackPoll = true;
               }
               handledInline = true;
             }
@@ -1756,6 +1756,7 @@ export class AppState {
 
   private onSseDisconnected = (): void => {
     this.sseConnected = false;
+    this.previewInterrupted = this.streamingPublicMessage !== null;
     if (this.api) {
       this.startPollingWithInterval(AppState.pollEveryMs);
     }
@@ -2572,6 +2573,8 @@ export class AppState {
         }
         if (typeof pub.nextSequence === 'number' && pub.nextSequence > this.nextSequence) {
           this.nextSequence = pub.nextSequence;
+          // CurrentSessionPublicFeedSource.PageSize. Queue one more page only on progress.
+          if (fresh.length >= 200) this.liveRefreshPending = true;
           changed = true;
         }
       }
@@ -2595,6 +2598,13 @@ export class AppState {
         this.hostMentionOnly = host.mentionOnly;
         changed = true;
       }
+    }
+    // If the stream lost its final frame, only clear the interrupted preview
+    // once the host confirms it is idle. A resumed stream clears the flag.
+    if (pub && this.previewInterrupted && this.streamingPublicMessage && !this.hostBusy && !this.hostSpeaking) {
+      this.streamingPublicMessage = null;
+      this.previewInterrupted = false;
+      changed = true;
     }
     if (table !== 'notModified') {
       const nextUi = table ? parseTableUi(table) : waitingTableUi();

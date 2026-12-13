@@ -23,17 +23,20 @@ jest.mock('expo-haptics', () => ({
 
 jest.mock('expo-linear-gradient', () => ({ LinearGradient: () => null }));
 
+const mockComposed = new Map<string, any>();
+const mockTurnCallbacks: Array<(finished: boolean) => void> = [];
 const mockGestureByTestId = new Map<string, any>();
 const mockFullscreenTapHandlers: Array<any> = [];
 let mockFullscreenGestures: { pinch: any; pan: any; taps: any[] };
 
 jest.mock('react-native-gesture-handler', () => {
   const React = require('react');
-  const chain = () => {
+  const chain = (kind: string) => {
     const handlers: Record<string, (...args: any[]) => unknown> = {};
     const proxy: any = new Proxy(handlers, {
       get(target, prop) {
         if (prop === '__handlers') return target;
+        if (prop === '__kind') return kind;
         if (typeof prop === 'string' && ['enabled', 'minPointers', 'maxPointers'].includes(prop)) {
           return (v: any) => { target[prop] = v; return proxy; };
         }
@@ -73,14 +76,19 @@ jest.mock('react-native-gesture-handler', () => {
           }
         }
       }
+      if (Array.isArray(gesture?.parts)) {
+        const parts = gesture.parts;
+        const view = parts.length === 3 ? 'fullscreen' : parts[0]?.__kind === 'Pan' ? 'single' : 'spread';
+        mockComposed.set(view, Object.fromEntries(parts.filter((part: any) => part?.__kind).map((part: any) => [part.__kind, part.__handlers])));
+      }
       return children ?? null;
     },
     Gesture: {
-      Pan: chain,
-      Tap: chain,
-      Pinch: chain,
-      LongPress: chain,
-      Simultaneous: (...args: any[]) => ({ __simultaneous: args }),
+      Pan: () => chain('Pan'),
+      Tap: () => chain('Tap'),
+      Pinch: () => chain('Pinch'),
+      LongPress: () => chain('LongPress'),
+      Simultaneous: (...args: any[]) => ({ __simultaneous: args, parts: args }),
       Exclusive: (...args: any[]) => ({ __exclusive: args }),
     },
   };
@@ -112,7 +120,11 @@ jest.mock('react-native-reanimated', () => {
     withDelay: (_d: number, v: number) => v,
     withSequence: (v: number) => v,
     withSpring: (v: number) => v,
-    withTiming: (v: number) => v,
+    withTiming: (v: number, _: unknown, done?: (finished: boolean) => void) => {
+      if (done && Math.abs(v) > 200) mockTurnCallbacks.push(done);
+      else done?.(true);
+      return v;
+    },
   };
 });
 
@@ -677,4 +689,72 @@ describe('角色本全模式手写批注与笔记联动', () => {
       expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).toBeNull();
     }
   }));
+});
+
+describe('Reader gesture completion', () => {
+  const swipe = { pointerType: 0, translationX: -180, velocityX: -700, translationY: 0, velocityY: 0 };
+  const finish = (gesture: any, event: object, ok: boolean) => {
+    gesture.onEnd(event, ok);
+    gesture.onFinalize?.(event, ok);
+  };
+  const openViewer = async (container: HTMLElement, root: ReturnType<typeof createRoot>) => {
+    mockApp = createReaderApp({ page: 2, openedPages: 6 });
+    await act(async () => { root.render(<ReaderScreen mode="role" />); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="reader-page-seal-2"]')!.click(); });
+    expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).not.toBeNull();
+  };
+
+  beforeEach(() => {
+    mockComposed.clear();
+    mockTurnCallbacks.length = 0;
+  });
+
+  for (const spread of [false, true]) {
+    const view = spread ? 'spread' : 'single';
+    for (const result of ['commit', 'cancel', 'reverse'] as const) {
+      test(view + ' pinch ' + result, withDom(async (container, root) => {
+        mockApp = createReaderApp({ openedPages: 6, bookViewOpen: spread });
+        await act(async () => { root.render(<ReaderScreen mode="role" />); });
+        const pinch = mockComposed.get(view).Pinch;
+        const event = { pointerType: 0, scale: spread ? 1.55 : 0.6, velocity: 0 };
+        await act(async () => { pinch.onStart(event); pinch.onUpdate(event); });
+        // The last update may be coalesced by the native gesture recognizer.
+        await act(async () => { finish(pinch, result === 'reverse' ? { ...event, scale: 1 } : event, result !== 'cancel'); });
+        expect(mockApp.bookViewOpen).toBe(result === 'commit' ? !spread : spread);
+        expect(Boolean(container.querySelector('[data-testid="book-exit-btn"]'))).toBe(mockApp.bookViewOpen);
+      }));
+    }
+    for (const ok of [true, false]) {
+      test(view + ' swipe, completed=' + ok, withDom(async (_, root) => {
+        mockApp = createReaderApp({ openedPages: 6, bookViewOpen: spread });
+        await act(async () => { root.render(<ReaderScreen mode="role" />); });
+        const pan = mockComposed.get(view).Pan;
+        await act(async () => { pan.onUpdate(swipe); finish(pan, swipe, ok); });
+        expect(mockApp.page).toBe(ok ? (spread ? 4 : 3) : 2);
+      }));
+    }
+  }
+
+  test('cancelled fullscreen drag cannot dismiss or turn a page', withDom(async (container, root) => {
+    await openViewer(container, root);
+    const pan = mockComposed.get('fullscreen').Pan;
+    await act(async () => { pan.onUpdate(swipe); finish(pan, swipe, false); });
+    expect(mockApp.page).toBe(2);
+    await act(async () => { finish(pan, { ...swipe, translationY: 150 }, false); });
+    expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).not.toBeNull();
+  }));
+
+  for (const result of ['finish', 'jump', 'rerender'] as const) {
+    test('fullscreen turn then ' + result, withDom(async (container, root) => {
+      await openViewer(container, root);
+      const pan = mockComposed.get('fullscreen').Pan;
+      await act(async () => { pan.onUpdate(swipe); finish(pan, swipe, true); });
+      expect(mockApp.page).toBe(3);
+      if (result === 'jump' || result === 'rerender') {
+        if (result === 'jump') mockApp.setPage(6);
+        await act(async () => { root.render(<ReaderScreen mode="role" />); });
+      }
+      expect(mockApp.page).toBe(result === 'jump' ? 6 : 3);
+    }));
+  }
 });

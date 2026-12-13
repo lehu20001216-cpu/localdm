@@ -193,16 +193,27 @@ function mountTalk(app: any) {
 }
 
 describe('TalkScreen 议题提示选择', () => {
-  it('议题少于 2 个时点「要提示」直接请求不带 topic', async () => {
+  it.each([
+    { topics: [], recent: '', expected: undefined },
+    { topics: ['动机'], recent: '', expected: '动机' },
+    { topics: ['动机'], recent: '时间线的三档提示都已经看完了。', expected: '动机' },
+  ])('直接请求：剩余 $topics，最近提到的已耗尽议题不应干扰选择（$recent）', async ({ topics, recent, expected }) => {
     const requestHint = jest.fn(async () => ({ ok: true, message: '已请求提示' }));
-    const mounted = mountTalk(createAppMock(['动机'], requestHint));
+    const app = createAppMock(topics, requestHint);
+    const messages = recent ? [{
+      sequence: 1, messageId: 'earlier-topic', text: recent, author: 'Host',
+      kind: 'HostReply', createdAt: '2026-12-13T10:00:00Z',
+    }] : [];
+    const mounted = mountTalk({ ...app, messages });
     try {
+      if (recent) expect(mounted.container.textContent).toContain(recent);
       const moreBtn = mounted.container.querySelector('[data-testid="talk-more-btn"]') as HTMLButtonElement;
       await act(async () => { moreBtn.click(); });
       const hintBtn = mounted.container.querySelector('[aria-label="要提示"]') as HTMLButtonElement;
       await act(async () => { hintBtn.click(); });
 
-      expect(requestHint).toHaveBeenCalledWith(undefined);
+      expect(requestHint).toHaveBeenCalledTimes(1);
+      expect(requestHint).toHaveBeenCalledWith(expected);
       expect(mounted.container.querySelector('[data-testid="hint-topic-modal"]')).toBeNull();
     } finally {
       mounted.unmount();

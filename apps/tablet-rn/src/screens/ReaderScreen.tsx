@@ -779,7 +779,8 @@ export function ReaderScreen({
         if (swiping.value === 0 || e.pointerType === STYLUS_POINTER_TYPE) return;
         pagePosition.value = rubberPosition(swipeStart.value - e.translationX / Math.max(1, sideOffset), minPage, swipeHi);
       })
-      .onEnd((e) => {
+      .onEnd((e, ok) => {
+        if (ok === false) return;
         if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
         const from = Math.round(swiping.value === 1 ? swipeStart.value : pagePosition.value);
         swiping.value = 0;
@@ -869,7 +870,7 @@ export function ReaderScreen({
       .onUpdate((e) => {
         'worklet';
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (e.scale < 0.98) {
+        if (e.scale < 0.98 || morphPinchStarted.value === 1) {
           if (morphPinchStarted.value === 0) {
             morphPinchStarted.value = 1;
             runOnJS(beginLivePinchEnter)();
@@ -882,12 +883,20 @@ export function ReaderScreen({
           }
         }
       })
-      .onEnd((e) => {
+      .onEnd((e, ok) => {
         'worklet';
+        if (ok === false) {
+          if (morphPinchStarted.value === 1) {
+            morphPinchStarted.value = 0;
+            runOnJS(endLivePinchEnter)(false);
+          }
+          return;
+        }
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
         if (morphPinchStarted.value === 1) {
           morphPinchStarted.value = 0;
-          const shouldEnter = morphProgressSV.value >= 0.3 || e.scale < 0.85 || e.velocity < -0.45;
+          // A coalesced reversal can end at neutral after a deeper last update.
+          const shouldEnter = e.scale < 0.85 || e.velocity < -0.45;
           runOnJS(endLivePinchEnter)(shouldEnter);
         } else if (e.scale < 0.85) {
           runOnJS(enterBookView)();
@@ -2631,8 +2640,18 @@ function FullscreenReaderOverlay({
     },
   );
 
+  // The notes drawer can select another page after the UI thread queued a turn.
+  // Keep the token across unrelated renders, but not after a jump or unmount.
+  const source = useMemo(() => ({ externalPage, maxPage }), [externalPage, maxPage]);
+  const activeSource = useRef<typeof source | null>(null);
+  React.useLayoutEffect(() => {
+    activeSource.current = source;
+    return () => { activeSource.current = null; };
+  }, [source]);
+
   const stepPage = useCallback(
     (dir: number) => {
+      if (source !== activeSource.current) return;
       const next = page + dir;
       if (next >= 1 && next <= pageLimit) {
         if (Platform.OS !== 'web') void Haptics.selectionAsync();
@@ -2683,8 +2702,16 @@ function FullscreenReaderOverlay({
           runOnJS(setIsZoomed)(zoomedNow === 1);
         }
       })
-      .onEnd((e) => {
+      .onEnd((e, ok) => {
         'worklet';
+        if (ok === false) {
+          scale.value = savedScale.value;
+          tx.value = savedTx.value;
+          ty.value = savedTy.value;
+          isZoomedSV.value = savedScale.value > 1.05 ? 1 : 0;
+          runOnJS(setIsZoomed)(isZoomedSV.value === 1);
+          return;
+        }
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
         savedScale.value = scale.value;
         savedTx.value = tx.value;
@@ -2738,8 +2765,15 @@ function FullscreenReaderOverlay({
           }
         }
       })
-      .onEnd((e) => {
+      .onEnd((e, ok) => {
         'worklet';
+        if (ok === false) {
+          tx.value = savedTx.value;
+          ty.value = savedTy.value;
+          fsSwiping.value = 0;
+          fsPosition.value = withSpring(page, swipeSpring());
+          return;
+        }
         if (pinching.value || e.pointerType === STYLUS_POINTER_TYPE) return;
         if (scale.value > 1.05) {
           const bounded = readerDrag(savedTx.value, savedTy.value, e.translationX, e.translationY,
@@ -2786,8 +2820,13 @@ function FullscreenReaderOverlay({
         }
         fsPosition.value = rubberPosition(fsSwipeStart.value - e.translationX / fsAvailW, 1, pageLimit);
       })
-      .onEnd((e) => {
+      .onEnd((e, ok) => {
         'worklet';
+        if (ok === false) {
+          fsSwiping.value = 0;
+          fsPosition.value = withSpring(page, swipeSpring());
+          return;
+        }
         if (fsSwiping.value === 0 || e.pointerType === STYLUS_POINTER_TYPE) return;
         fsSwiping.value = 0;
         const target = swipeTarget(Math.round(fsSwipeStart.value), e.translationX, e.velocityX, 64, 1, pageLimit);
@@ -2806,8 +2845,9 @@ function FullscreenReaderOverlay({
     Gesture.Tap()
       .enabled(!fingerActive)
       .numberOfTaps(2)
-      .onEnd((e) => {
+      .onEnd((e, ok) => {
         'worklet';
+        if (ok === false) return;
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
         if (scale.value > 1.05) {
           scale.value = withSpring(1);
@@ -2837,8 +2877,9 @@ function FullscreenReaderOverlay({
     (typeof (singleTapRaw as { requireExternalGestureToFail?: (g: unknown) => typeof singleTapRaw }).requireExternalGestureToFail === 'function'
       ? singleTapRaw.requireExternalGestureToFail(doubleTap)
       : singleTapRaw
-    ).onEnd((e) => {
+    ).onEnd((e, ok) => {
       'worklet';
+      if (ok === false) return;
       if (e.pointerType === STYLUS_POINTER_TYPE) return;
       if (scale.value > 1.05) {
         runOnJS(resetZoomAll)();

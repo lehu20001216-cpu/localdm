@@ -813,7 +813,7 @@ export function BookView({
         'worklet';
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
         if (!morphProgressSV || !onLivePinchStart) return;
-        if (e.scale > 1.02) {
+        if (e.scale > 1.02 || pinchStarted.value === 1) {
           if (pinchStarted.value === 0) {
             pinchStarted.value = 1;
             runOnJS(onLivePinchStart)();
@@ -821,12 +821,19 @@ export function BookView({
           morphProgressSV.value = Math.max(0, Math.min(1, 1 - (e.scale - 1) / 1.35));
         }
       })
-      .onEnd((e) => {
+      .onEnd((e, ok) => {
         'worklet';
+        if (ok === false) {
+          if (pinchStarted.value === 1 && onLivePinchEnd) {
+            pinchStarted.value = 0;
+            runOnJS(onLivePinchEnd)(false);
+          }
+          return;
+        }
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
         if (pinchStarted.value === 1 && morphProgressSV && onLivePinchEnd) {
           pinchStarted.value = 0;
-          const shouldExit = morphProgressSV.value < 0.72 || e.scale > 1.15 || e.velocity > 0.45;
+          const shouldExit = e.scale > 1.15 || e.velocity > 0.45;
           runOnJS(onLivePinchEnd)(shouldExit);
           return;
         }
@@ -893,8 +900,12 @@ export function BookView({
         const deg = (Math.acos(1 - moved / leafWidth) * 180) / Math.PI;
         leafDeg.value = leafDir.value > 0 ? -deg : deg - 180;
       })
-      .onEnd((e) => {
+      .onEnd((e, ok) => {
         'worklet';
+        if (ok === false) {
+          bookDragX.value = withTiming(0, APP_MOTION.dragSettle);
+          return;
+        }
         if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
         const dir = leafDir.value;
         if (dir === 0) {
