@@ -861,12 +861,16 @@ public static partial class TabletWebHost
                     out var role,
                     out var activeContent,
                     out var book,
-                    out var openedPages))
+                    out var openedPages,
+                    out var identity,
+                    out var roundBinding))
             {
                 return Results.NotFound();
             }
 
             var filterByOpened = book.SourcePageAssetIds.Count > 0;
+            var rounds = activeContent is PackageTabletContent package && identity.RoleId == role.RoleId &&
+                !string.IsNullOrEmpty(identity.SessionId) ? package.ReviewedRoundsFor(role.RoleId) : null;
 
             return Results.Json(new
             {
@@ -902,7 +906,31 @@ public static partial class TabletWebHost
                 truthUnlocked = true,
                 truthPageCount = activeContent.TruthPageCount,
                 openedPages,
+                roundUnseal = rounds is { Count: > 0 } ? new { identity, binding = roundBinding, rounds } : null,
             });
+        });
+
+        // Explicitly separate from /open/{page}: clients submit an approved ID, never a page.
+        app.MapPost("/tablet/role/open-round/{roundId}", async (string roundId, RoundOpenRequest? request,
+            TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null || request?.Identity is not { } identity ||
+                SessionRole(state, context) is not { } role || role.RoleId != identity.RoleId)
+                return Results.Conflict(new { opened = false });
+
+            return await state.WithRoleBookProgressLockAsync<IResult>(role.RoleId, async () =>
+            {
+                var liveId = await InvokeWithAuthoritativeSessionAsync(source, id => id, context.RequestAborted);
+                var (result, openedPages) = await state.CommitReviewedRoundAsync(
+                    key, identity, liveId, roundId, request.Binding, source as IEpistemicLedgerWriter, context.RequestAborted);
+                return result switch
+                {
+                    TabletSpikeState.RoleBookPageCommitResult.Committed => Results.Json(new { opened = true, openedPages }),
+                    TabletSpikeState.RoleBookPageCommitResult.PersistenceFailed => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
+                    _ => Results.Conflict(new { opened = false }),
+                };
+            }, context.RequestAborted);
         });
 
         // 翻开原稿第 page 页：只能翻紧接着的下一页，否则 409。
@@ -1964,6 +1992,8 @@ public static partial class TabletWebHost
             return (false, null);
         }
     }
+
+    private sealed record RoundOpenRequest(TabletTaskIdentity? Identity, string? Binding);
 
     private sealed record CardViewRequest(
         bool? Seen,

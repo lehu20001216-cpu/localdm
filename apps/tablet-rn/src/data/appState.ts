@@ -3665,6 +3665,63 @@ export class AppState {
     this.notify();
   }
 
+  // A cached book is not authority to unseal. Match the live catalog and the book snapshot.
+  private roundAccess(): { identity: ReadingProgressIdentity; binding: string; ends: Map<string, number> } | null {
+    if (!this.api || !this.online || this.stage !== 'inGame' || !this.myRoleId) return null;
+    const map = this.confirmedReaderBook?.roundUnseal;
+    if (!isRecord(map) || typeof map.binding !== 'string' || !map.binding ||
+        !Array.isArray(map.rounds) || !map.rounds.length || map.rounds.length > 2) return null;
+    const identity = parseReadingProgressIdentity(map.identity);
+    const claim = this.catalog.taskIdentity;
+    if (!identity || !claim || identity.roleId !== this.myRoleId || identity.roleId !== claim.roleId ||
+        !identity.sessionId || identity.sessionId !== this._sessionId || identity.sessionId !== claim.sessionId ||
+        identity.generation !== this._generation || identity.generation !== claim.generation ||
+        identity.claimEpoch !== claim.claimEpoch || identity.transitionEpoch !== claim.transitionEpoch ||
+        identity.instanceId !== claim.instanceId) return null;
+
+    const ends = new Map<string, number>();
+    let last = 0;
+    for (const row of map.rounds) {
+      if (!isRecord(row) || typeof row.roundId !== 'string' || row.roundId !== (ends.size === 0 ? 'round-1' : 'round-2') ||
+          typeof row.endPage !== 'number' || !Number.isSafeInteger(row.endPage) ||
+          row.endPage <= last || row.endPage > this.rolePageCount) return null;
+      last = row.endPage;
+      ends.set(row.roundId, last);
+    }
+    return { identity, binding: map.binding, ends };
+  }
+
+  get availableBookRounds(): string[] {
+    const access = this.roundAccess();
+    return access ? [...access.ends].filter(([, end]) => end > this.openedPages).map(([id]) => id) : [];
+  }
+
+  async openRound(roundId: string): Promise<boolean> {
+    const task = captureTaskIdentity(this);
+    const access = this.roundAccess();
+    const target = access?.ends.get(roundId);
+    if (!task || !access || !target || target <= this.openedPages) return false;
+    try {
+      const response = await task.api.post('/tablet/role/open-round/' + roundId, { identity: access.identity, binding: access.binding });
+      if (response.status !== 200) return false;
+      const receipt: unknown = JSON.parse(await response.text());
+      const current = this.roundAccess();
+      if (!isTaskIdentityCurrent(this, task) || current?.ends.get(roundId) !== target ||
+          current.binding !== access.binding || current.identity.claimEpoch !== access.identity.claimEpoch ||
+          current.identity.instanceId !== access.identity.instanceId ||
+          current.identity.transitionEpoch !== access.identity.transitionEpoch ||
+          !isRecord(receipt) || receipt.opened !== true || typeof receipt.openedPages !== 'number' ||
+          !Number.isSafeInteger(receipt.openedPages) || receipt.openedPages < target ||
+          receipt.openedPages > this.rolePageCount) return false;
+      this.openedPages = Math.max(this.openedPages, receipt.openedPages);
+      this.notify();
+      void this.refreshBookAfterOpen(task);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   openPage(p: number, onConfirmed?: () => void, onRejected?: () => void): boolean {
     const client = this.api;
     if (client && !this.online) return false;
@@ -3723,7 +3780,8 @@ export class AppState {
     const api = identity.api;
     try {
       const j = await api.json<Record<string, unknown>>('/tablet/role/book');
-      if (!j || !isTaskIdentityCurrent(this, identity)) return;
+      if (!j || !isTaskIdentityCurrent(this, identity) || j.roleId !== this.myRoleId ||
+          (typeof j.openedPages === 'number' && j.openedPages < this.openedPages)) return;
       this.book = parseRoleBook(j);
       this.confirmedReaderBook = j;
       await this.syncReaderCache(api, false);

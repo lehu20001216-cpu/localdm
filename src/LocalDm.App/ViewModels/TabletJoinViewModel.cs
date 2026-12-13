@@ -201,7 +201,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             if (ensured.Tablet is not null)
             {
                 var assetsRoot = TabletAssetRoot.Resolve(packagePath, ensured.Tablet);
-                _content.Set(new PackageTabletContent(ensured, assetsRoot, _content.GameId, PublicIntroService.SeatThumbnail));
+                _content.Set(new PackageTabletContent(ensured, assetsRoot, _content.GameId, PublicIntroService.SeatThumbnail, packagePath));
             }
         }
         catch (Exception)
@@ -327,7 +327,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     var ready = await Task.Run(() => TabletMaterials.Ensure(package, packagePath));
                     var gameId = ReaderGameId(PackageTabletContent.ReaderStoryId(ready), restart);
                     _content.Set(await Task.Run(() => new PackageTabletContent(ready,
-                        TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail)));
+                        TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail, packagePath)));
                     SetReady($"平板扫码后选角色，当前剧本：《{package.Title}》。");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)

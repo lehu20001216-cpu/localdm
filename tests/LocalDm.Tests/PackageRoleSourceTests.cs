@@ -10,7 +10,7 @@ using LocalDm.Tablet;
 
 namespace LocalDm.Tests;
 
-public sealed class PackageRoleSourceTests : IDisposable
+public sealed partial class PackageRoleSourceTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "localdm-role-source-" + Guid.NewGuid().ToString("N"));
 

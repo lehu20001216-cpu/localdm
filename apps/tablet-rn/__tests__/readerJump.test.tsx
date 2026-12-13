@@ -290,6 +290,21 @@ describe('ReaderScreen 底部页码跳页', () => {
     expect(typeof scrollStyle.height).toBe('number');
     expect(scrollStyle.height).toBeGreaterThan(100);
 
+    expect(container.textContent).not.toContain('拆到第');
+    const openRound = jest.fn(async () => true);
+    mockApp = { ...mockApp, availableBookRounds: ['round-1', 'round-2'], openRound };
+    await act(async () => { root.render(React.createElement(ReaderScreen, { mode: 'role' })); });
+    const first = container.querySelector('button[aria-label="拆到第一回合末"]') as HTMLButtonElement;
+    const second = container.querySelector('button[aria-label="拆到第二回合末"]') as HTMLButtonElement;
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    await act(async () => { second.click(); });
+    expect(openRound).toHaveBeenCalledWith('round-2');
+    expect(setPage).not.toHaveBeenCalled();
+    mockApp = { ...mockApp, availableBookRounds: [] };
+    await act(async () => { root.render(React.createElement(ReaderScreen, { mode: 'role' })); });
+    expect(container.textContent).not.toContain('拆到第');
+
     const page4Btn = container.querySelector('button[aria-label="第 4 页，尚未拆封"]') as HTMLButtonElement;
     expect(page4Btn.disabled).toBe(true);
     await act(async () => {
