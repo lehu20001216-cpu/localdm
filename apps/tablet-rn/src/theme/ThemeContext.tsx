@@ -11,13 +11,14 @@ export function mergePalette(isDark: boolean, overrides?: PalettePair): Palette 
   const base = isDark ? NIGHT_PALETTE : DAY_PALETTE;
   const p = isDark ? overrides?.dark : overrides?.light;
   if (!p) return base;
+  const glass = isDark ? APP_GLASS.night : APP_GLASS.day;
   return {
     ...base,
     bg: p.bg, deep: p.deep, panel: p.panel, high: p.high, ink: p.ink, ink2: p.ink2, ink3: p.ink3,
     line: p.line, paper: p.paper, paperInk: p.paperInk, brass: p.brass, brassHi: p.brass, on: p.onBrass,
-    glow: p.high, inkFaint: alpha(p.ink, APP_GLASS.faint),
-    glassFillTop: alpha(p.panel, APP_GLASS.fill), glassFillBottom: alpha(p.bg, APP_GLASS.fill),
-    glassBorder: alpha(p.ink, APP_GLASS.border), glassHighlight: alpha(p.ink, APP_GLASS.highlight),
+    glow: p.high, inkFaint: alpha(p.ink, glass.faint),
+    glassFillTop: alpha(p.panel, glass.fill), glassFillBottom: alpha(p.bg, glass.fill),
+    glassBorder: alpha(p.ink, glass.border), glassHighlight: alpha(p.ink, glass.highlight),
   };
 }
 

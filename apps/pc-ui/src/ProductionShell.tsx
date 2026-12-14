@@ -2227,7 +2227,7 @@ const TranscriptHostRow = memo(function TranscriptHostRow({
         ) : (
           message.text
         )}
-        {isLatestNarration && message.speechState === 'Failed' && <span role="status">　语音暂不可用，请看字幕</span>}
+        {isLatestNarration && message.speechState === 'Failed' && <span role="status"> 语音暂不可用，请看字幕</span>}
         {isLatestNarration && isGenerating && <span className="fy-caret" aria-hidden="true" />}
         {isThisSpeaking && !isGenerating && <span className="fy-caret speaking" aria-hidden="true" />}
         {(message.canReplay || isThisSpeaking) && (
