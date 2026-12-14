@@ -342,6 +342,89 @@ async function installProductionBridge(page: Page, initialPage: StartPage) {
   }, initialPage)
 }
 
+test('P3 主持台实景：日夜强光底图不淹没字幕，零浓淡切局不再取图', async ({ page }) => {
+  const { PNG } = await import('pngjs')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await installProductionBridge(page, 'host')
+  const jpeg = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 256
+    canvas.height = 144
+    const ctx = canvas.getContext('2d')!
+    for (let x = 0; x < canvas.width; x += 16) {
+      ctx.fillStyle = x % 32 ? 'white' : 'black'
+      ctx.fillRect(x, 0, 16, canvas.height)
+    }
+    return canvas.toDataURL('image/jpeg').split(',')[1]
+  })
+  const requested: string[] = []
+  await page.route('https://paletale.local/public-cover/*', async route => {
+    requested.push(new URL(route.request().url()).pathname)
+    await route.fulfill({ contentType: 'image/jpeg', body: Buffer.from(jpeg, 'base64'), headers: { 'cache-control': 'no-store' } })
+  })
+  await page.goto('https://paletale.local/index.html')
+  const app = page.getByTestId('production-app')
+  const caption = page.getByTestId('current-subtitle')
+  const toggle = page.getByRole('button', { name: '背景画面浓淡', exact: true })
+  const slider = page.getByRole('slider', { name: '主持背景画面浓淡' })
+  const art = page.locator('img[src^="/public-cover/"]')
+  await expect(caption).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  await expect(toggle).toHaveCount(0)
+
+  async function setStrength(key: 'Home' | 'End') {
+    await toggle.click()
+    await slider.press(key)
+    await expect(slider).toHaveValue(key === 'Home' ? '0' : '100')
+    await slider.press('Escape')
+    await expect(toggle).toBeFocused()
+  }
+  async function marginPixels() {
+    const box = await page.getByTestId('chat-scroll').boundingBox()
+    if (!box) throw new Error('主持区未显示')
+    const clip = { x: box.x + box.width * .78, y: box.y + box.height * .4, width: box.width * .15, height: box.height * .2 }
+    return PNG.sync.read(await page.screenshot({ clip, animations: 'disabled' })).data
+  }
+  for (const [lightTheme, hash] of [[false, 'a'.repeat(64)], [true, 'b'.repeat(64)]] as const) {
+    await page.evaluate(({ lightTheme, hash }) => {
+      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
+      bridge.applyPatch({ session: { sessionId: hash.slice(0, 6), publicCoverHash: hash }, setup: { lightTheme } })
+    }, { lightTheme, hash })
+    await expect(app).toHaveAttribute('data-theme', lightTheme ? 'light' : 'dark')
+    await expect(toggle).toBeVisible()
+    if (lightTheme) {
+      await expect(art).toHaveCount(0)
+      expect(requested).not.toContain('/public-cover/' + hash)
+    }
+    await setStrength('End')
+    await expect(art).toHaveAttribute('src', '/public-cover/' + hash)
+    await art.evaluate(el => (el as HTMLImageElement).decode())
+    const on = await marginPixels()
+    const ink = await caption.evaluate(el => getComputedStyle(el.firstElementChild ?? el).color)
+    const rgb = ink.match(/[\d.]+/g)!.map(Number)
+    const hidden = await page.addStyleTag({ content: '[data-testid=current-subtitle], [data-testid=current-subtitle] * { -webkit-text-fill-color:transparent !important; text-shadow:none !important; }' })
+    const pixels = PNG.sync.read(await caption.screenshot({ animations: 'disabled' })).data
+    await hidden.evaluate(el => { el.parentNode?.removeChild(el) })
+    const lum = (r: number, g: number, b: number) => {
+      const channel = (v: number) => v <= 255 * .04045 ? v / 3294.6 : ((v / 255 + .055) / 1.055) ** 2.4
+      return .2126 * channel(r) + .7152 * channel(g) + .0722 * channel(b)
+    }
+    let minimum = Infinity
+    for (let i = 0; i < pixels.length; i += 4) {
+      const composite = (c: number) => pixels[i + c] + (rgb[c] - pixels[i + c]) * (rgb[3] ?? 1)
+      const fg = lum(composite(0), composite(1), composite(2))
+      const bg = lum(pixels[i], pixels[i + 1], pixels[i + 2])
+      minimum = Math.min(minimum, (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05))
+    }
+    console.log('P3', lightTheme ? '日' : '夜', minimum.toFixed(2))
+    expect(minimum).toBeGreaterThanOrEqual(4.5)
+    await setStrength('Home')
+    await expect(art).toHaveCount(0)
+    const off = await marginPixels()
+    expect(on.some((byte, i) => byte !== off[i])).toBe(true)
+  }
+})
+
 test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）', () => {
   test.use({ viewport: { width: 1920, height: 1080 } })
 
@@ -349,44 +432,81 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await page.emulateMedia({ reducedMotion: 'reduce' })
   })
 
+  test('主持台私发拖放与点选保留同一入口，锁定卡不能改投', async ({ page }) => {
+    await installProductionBridge(page, 'host')
+    await page.goto('https://paletale.local/index.html')
+    await expect(page.getByTestId('production-app')).toBeVisible()
+    await page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
+      bridge.applyPatch({ session: {
+        roleIds: ['一号位', '二号位'],
+        privateClueCards: [
+          { cardId: 'item-1', label: '卡片一', groupName: '第一组', recipientRoleId: '二号位' },
+          { cardId: 'item-2', label: '卡片二', groupName: '第二组' },
+        ],
+      } })
+    })
+    const count = () => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } })
+      .__testBridge.commands().filter(name => name === 'session.send-private-clue').length)
+    const source = page.getByRole('img', { name: /拖动已选线索/ })
+    const target = page.getByRole('button', { name: '私发目标：一号位' })
+    await expect(target).toBeDisabled()
+    await page.getByRole('combobox', { name: '选择私发线索卡' }).selectOption('item-2')
+    const second = page.getByRole('button', { name: '私发目标：二号位' })
+    await second.click()
+    await expect(page.getByRole('combobox', { name: '选择私发目标角色' })).toHaveValue('二号位')
+    await expect.poll(count).toBe(0)
+    await source.dragTo(target)
+    await expect.poll(count).toBe(1)
+    await expect(page.getByRole('combobox', { name: '选择私发目标角色' })).toHaveValue('一号位')
+    await page.getByRole('button', { name: '私发线索', exact: true }).click()
+    await expect.poll(count).toBe(2)
+  })
+
   test('1. 主持台长开场白（200+ 字）几何不变量：关闭态透明、滚动区占满且无溢出、上下不重叠、阅读列对称', async ({ page }) => {
     await installProductionBridge(page, 'host')
     await page.goto('https://paletale.local/index.html')
     await page.evaluate(() => document.fonts.ready)
     await expect(page.getByTestId('production-app')).toBeVisible()
-    await expect(page.locator('.fy-stage-scroll')).toBeVisible()
+    await expect(page.getByTestId('chat-scroll')).toBeVisible()
     await expect(page.getByTestId('current-subtitle')).toContainText('自由交流环节')
 
     // 1. reducedMotion: reduce 下关闭态目录、节点预览弹窗、更多菜单、模型菜单必须保持 opacity: 0
-    const closedOpacity = await page.evaluate(() => {
-      const cat = document.querySelector('.fy-phase-directory')
-      const jump = document.querySelector('.p3-jump-confirm')
-      const more = document.querySelector('.more-menu')
-      const mdl = document.querySelector('.mdl-pop')
+    expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true)
+    for (const id of ['catalog', 'catalog-jump', 'more-menu', 'composer-model-menu']) {
+      const layer = page.getByTestId(id)
+      await expect(layer).toHaveAttribute('aria-hidden', 'true')
+      await expect(layer).toHaveCSS('opacity', '0')
+      await expect(layer.getByRole('button')).toHaveCount(0)
+      await expect(layer.getByRole('menuitem')).toHaveCount(0)
+    }
+
+    // 真实场控与字体渲染，不依赖某个字体名或 CSS 类。
+    const panel = page.getByRole('complementary', { name: '场控面板' })
+    await expect(panel).toBeVisible()
+    const paint = await panel.evaluate(el => {
+      const surface = getComputedStyle(el)
+      const title = getComputedStyle(el.querySelector('button')!)
+      const body = getComputedStyle(document.querySelector('[data-testid="current-subtitle"]')!)
       return {
-        catalog: cat ? getComputedStyle(cat).opacity : 'missing',
-        jump: jump ? getComputedStyle(jump).opacity : 'missing',
-        more: more ? getComputedStyle(more).opacity : 'missing',
-        mdl: mdl ? getComputedStyle(mdl).opacity : 'missing',
+        readable: body.color !== surface.backgroundColor,
+        painted: surface.backgroundColor !== 'rgba(0, 0, 0, 0)' || surface.backgroundImage !== 'none',
+        fontReady: [title, body].every(style => document.fonts.check(style.fontSize + ' ' + style.fontFamily, '主持')),
       }
     })
-    expect(closedOpacity.catalog).toBe('0')
-    expect(closedOpacity.jump).toBe('0')
-    expect(closedOpacity.more).toBe('0')
-    expect(closedOpacity.mdl).toBe('0')
-
-    await expect(page.getByTestId('topbar-timer').locator('strong')).toBeVisible()
+    expect(paint).toEqual({ readable: true, painted: true, fontReady: true })
+    await expect(page.getByTestId('topbar-timer')).toBeVisible()
     await expect(page.getByTestId('topbar-timer')).toContainText('开场说明')
     // 2. 滚动区占满主舞台、无横向溢出、居中阅读列对称、章节头/滚动区/状态栏/输入框无重叠
     const geo = await page.evaluate(() => {
-      const wrap = document.querySelector('.fy-stage-wrap')!.getBoundingClientRect()
-      const scroll = document.querySelector('.fy-stage-scroll')!
+      const panel = document.querySelector('[data-testid="host-ctrl"]')!.getBoundingClientRect()
+      const scroll = document.querySelector('[data-testid="chat-scroll"]')!
       const scrollRect = scroll.getBoundingClientRect()
-      const chapter = document.querySelector('[data-testid="topbar-timer"] strong')!.getBoundingClientRect()
+      const chapter = document.querySelector('[data-testid="topbar-timer"]')!.getBoundingClientRect()
       const header = document.querySelector('[data-testid="topbar"]')!.getBoundingClientRect()
-      const stack = document.querySelector('.script-stack')!.getBoundingClientRect()
-      const composer = document.querySelector('.composer')!.getBoundingClientRect()
-      const status = document.querySelector('.fy-host-status')?.getBoundingClientRect() ?? null
+      const stack = document.querySelector('[data-testid="host-reading-column"]')!.getBoundingClientRect()
+      const composer = document.querySelector('[data-testid="composer"]')!.getBoundingClientRect()
+      const status = document.querySelector('[data-testid="host-status"]')?.getBoundingClientRect() ?? null
       const subtitleTextLen = document.querySelector('[data-testid="current-subtitle"]')?.textContent?.length ?? 0
       return {
         subtitleTextLen,
@@ -396,7 +516,8 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
         scrollRight: scrollRect.right,
         scrollTop: scrollRect.top,
         scrollBottom: scrollRect.bottom,
-        wrapLeft: wrap.left,
+        panelLeft: panel.left,
+        availableWidth: window.innerWidth,
         chapterBottom: chapter.bottom,
         headerBottom: header.bottom,
         stackCenterOffset: Math.abs((stack.left + stack.width / 2) - (scrollRect.left + scrollRect.width / 2)),
@@ -408,7 +529,8 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
 
     expect(geo.subtitleTextLen).toBeGreaterThanOrEqual(200)
     expect(geo.scrollScrollW).toBeLessThanOrEqual(geo.scrollClientW + 1)
-    expect(geo.scrollClientW).toBeGreaterThan(1000)
+    expect(geo.scrollClientW).toBeGreaterThan(geo.availableWidth * .55)
+    expect(geo.scrollRight).toBeLessThanOrEqual(geo.panelLeft + 1)
     expect(geo.headerBottom).toBeLessThanOrEqual(geo.scrollTop + 2)
     expect(geo.chapterBottom).toBeLessThanOrEqual(geo.scrollTop + 2)
     expect(geo.scrollBottom).toBeLessThanOrEqual(geo.composerTop + 2)
@@ -431,46 +553,57 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     const jumpPopup = page.getByTestId('catalog-jump')
 
     await catalogPill.click()
-    await expect(catalog).toHaveClass(/open/)
+    await expect(catalogPill).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByRole('region', { name: '全部环节目录' })).toBeVisible()
     await expect(catalog).toHaveCSS('opacity', '1')
 
-    const nodeBtn = catalog.locator('.p3-directory-node').nth(4)
+    const nodeBtn = catalog.getByRole('button', { name: /^第 5 环，/ })
     await nodeBtn.click()
-    await expect(jumpPopup).toHaveClass(/show/)
+    await expect(page.getByRole('dialog', { name: '第 5 环详情' })).toBeVisible()
+    await expect(jumpPopup).toContainText('仅支持预览')
     await expect(jumpPopup).toHaveCSS('opacity', '1')
 
     await page.getByTestId('catalog-jump-cancel').click()
-    await expect(jumpPopup).not.toHaveClass(/show/)
+    await expect(jumpPopup).toHaveAttribute('aria-hidden', 'true')
+    await expect(nodeBtn).toBeFocused()
     await expect(jumpPopup).toHaveCSS('opacity', '0')
 
     // 再次打开节点预览 -> Esc 先关闭预览 -> 再 Esc 关闭目录
     await nodeBtn.click()
-    await expect(jumpPopup).toHaveClass(/show/)
+    await expect(page.getByRole('dialog', { name: '第 5 环详情' })).toBeVisible()
+    await expect(jumpPopup).toContainText('仅支持预览')
     await page.keyboard.press('Escape')
-    await expect(jumpPopup).not.toHaveClass(/show/)
-    await expect(catalog).toHaveClass(/open/)
+    await expect(jumpPopup).toHaveAttribute('aria-hidden', 'true')
+    await expect(nodeBtn).toBeFocused()
+    await expect(catalogPill).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByRole('region', { name: '全部环节目录' })).toBeVisible()
     await page.keyboard.press('Escape')
-    await expect(catalog).not.toHaveClass(/open/)
+    await expect(catalogPill).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByRole('region', { name: '全部环节目录' })).toHaveCount(0)
     await expect(catalog).toHaveCSS('opacity', '0')
 
     await expect(catalogPill).toBeFocused()
 
     // 展开目录并点外部收起
     await catalogPill.click()
-    await expect(catalog).toHaveClass(/open/)
+    await expect(catalogPill).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByRole('region', { name: '全部环节目录' })).toBeVisible()
     await page.mouse.click(960, 100)
-    await expect(catalog).not.toHaveClass(/open/)
+    await expect(catalogPill).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByRole('region', { name: '全部环节目录' })).toHaveCount(0)
     await expect(catalog).toHaveCSS('opacity', '0')
 
     // 2B. 打开「…」更多菜单 -> 点外部关闭
     const moreBtn = page.getByRole('button', { name: '更多主持操作' })
     const moreMenu = page.getByTestId('more-menu')
     await moreBtn.click()
-    await expect(moreMenu).toHaveClass(/open/)
+    await expect(moreBtn).toHaveAttribute('aria-expanded', 'true')
+    await expect(moreMenu.getByRole('menuitem').first()).toBeVisible()
     await expect(moreMenu).toHaveAttribute('aria-hidden', 'false')
     await expect(moreMenu).toHaveCSS('opacity', '1')
     await page.mouse.click(960, 200)
-    await expect(moreMenu).not.toHaveClass(/open/)
+    await expect(moreBtn).toHaveAttribute('aria-expanded', 'false')
+    await expect(moreMenu.getByRole('menuitem')).toHaveCount(0)
     await expect(moreMenu).toHaveAttribute('aria-hidden', 'true')
     await expect(moreMenu).toHaveCSS('opacity', '0')
 
@@ -482,21 +615,21 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
 
     // 2C. 打开模型选择菜单 -> 点外部关闭
     const modelBtn = page.getByTestId('composer').getByTestId('composer-model-pill')
-    const modelPop = page.locator('.mdl-pop')
+    const modelPop = page.getByTestId('composer-model-menu')
     await modelBtn.click()
     await expect(modelBtn).toHaveAttribute('aria-expanded', 'true')
-    await expect(modelPop).toHaveClass(/open/)
+    await expect(modelPop.getByRole('menuitem').first()).toBeVisible()
     await expect(modelPop).toHaveAttribute('aria-hidden', 'false')
     await expect(modelPop).toHaveCSS('opacity', '1')
     await page.mouse.click(960, 200)
     await expect(modelBtn).toHaveAttribute('aria-expanded', 'false')
-    await expect(modelPop).not.toHaveClass(/open/)
+    await expect(modelPop.getByRole('menuitem')).toHaveCount(0)
     await expect(modelPop).toHaveAttribute('aria-hidden', 'true')
     await expect(modelPop).toHaveCSS('opacity', '0')
 
     await modelBtn.focus()
     await modelBtn.press('ArrowDown')
-    const firstOption = modelPop.locator('button:enabled').first()
+    const firstOption = modelPop.getByRole('menuitem').first()
     await expect(firstOption).toBeVisible()
     await firstOption.focus()
     await page.keyboard.press('Escape')
@@ -528,169 +661,93 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await page.getByRole('button', { name: '听写中 · 点击结束' }).click()
     await expect(page.getByTestId('dictation-status')).toHaveText('已整理')
 
-    const dgState = page.locator('.fy-composer-dock > .dg-state')
-    await expect(dgState).toHaveClass(/polished/)
-    await expect(dgState).toHaveClass(/is-dictating/)
-    await expect(dgState).not.toHaveClass(/\bdict\b/)
-
     const input = page.getByRole('textbox', { name: '主持输入' })
     await expect(input).toBeVisible()
+    await expect(input).toBeEditable()
     await expect(input).toHaveValue('帮我把现场线索发给每位玩家。')
-
-    // 点击「清空/取消」
-    const cancelBtn = page.locator('.composer .cancel-btn')
-    await expect(cancelBtn).toBeVisible()
+    const cancelBtn = page.getByTestId('composer').getByRole('button', { name: '取消', exact: true })
     await cancelBtn.click()
     await expect(input).toBeFocused()
-
-    // 检查宿主快照与前端 DOM 状态
+    await expect(input).toHaveValue('')
+    await expect(cancelBtn).toHaveCount(0)
+    await expect(startMic).toBeVisible()
+    await expect(page.getByTestId('dictation-status')).not.toBeVisible()
     await expect.poll(async () => page.evaluate(() => {
       const b = (window as unknown as { __testBridge: { getDictationState: () => { isListening: boolean; dictationProcessing: boolean; inputText: string } } }).__testBridge
       return b.getDictationState()
     })).toEqual({ isListening: false, dictationProcessing: false, inputText: '' })
 
-    const postCancelProbe = await page.evaluate(() => {
-      const stateEl = document.querySelector('.fy-composer-dock > .dg-state')!
-      const composer = document.querySelector('.composer')!
-      const cmpTop = composer.querySelector('.cmp-top')!
-      const cmpBot = composer.querySelector('.cmp-bot')!
-      const textarea = composer.querySelector('textarea.cmp-input') as HTMLTextAreaElement
-      const cleanChars = composer.querySelectorAll('.cmp-txt .clean-ch').length
-      const csState = getComputedStyle(composer)
-      const csTop = getComputedStyle(cmpTop)
-      const csInput = getComputedStyle(textarea)
-      return {
-        dgStateClasses: stateEl.className,
-        hasIsDictating: stateEl.classList.contains('is-dictating'),
-        hasDict: stateEl.classList.contains('dict'),
-        hasPolished: stateEl.classList.contains('polished'),
-        composerRect: composer.getBoundingClientRect().toJSON(),
-        composerBorderRadius: csState.borderRadius,
-        composerHeight: csState.height,
-        cmpTopRect: cmpTop.getBoundingClientRect().toJSON(),
-        cmpTopOpacity: csTop.opacity,
-        cmpBotRect: cmpBot.getBoundingClientRect().toJSON(),
-        cleanCharCount: cleanChars,
-        inputDisplay: csInput.display,
-        inputRect: textarea.getBoundingClientRect().toJSON(),
-      }
-    })
-
-    // 尝试聚焦并打字
-    let canFocusAndType = false
-    let typedValue = ''
-    let focusError = ''
-    try {
-      await input.click({ timeout: 2000 })
-      await input.fill('测试取消后继续输入')
-      typedValue = await input.inputValue()
-      const isFocused = await input.evaluate(el => document.activeElement === el)
-      canFocusAndType = isFocused && typedValue === '测试取消后继续输入'
-    } catch (err) {
-      focusError = err instanceof Error ? err.message : String(err)
-    }
-
-    const reportSummary = JSON.stringify({
-      postCancelProbe,
-      canFocusAndType,
-      typedValue,
-      focusError,
-    })
-    console.log('[DICTATION_CANCEL_PROBE]', reportSummary)
-    test.info().annotations.push({
-      type: 'dictation-cancel-probe',
-      description: reportSummary,
-    })
-
-    // 如实断言关键异常：如果 is-dictating/dict/polished/clean-ch 残留导致状态卡死或输入框受阻，将真实暴露出来
-    expect(postCancelProbe.hasIsDictating, `取消听写后 .dg-state 仍残留 is-dictating: ${postCancelProbe.dgStateClasses}`).toBe(false)
-    expect(postCancelProbe.hasDict, `取消听写后 .dg-state 仍残留 dict: ${postCancelProbe.dgStateClasses}`).toBe(false)
-    expect(postCancelProbe.hasPolished, `取消听写后 .dg-state 仍残留 polished: ${postCancelProbe.dgStateClasses}`).toBe(false)
-    expect(postCancelProbe.cleanCharCount, '取消听写后 .cmp-txt .clean-ch 仍残留在 DOM 中').toBe(0)
-    expect(postCancelProbe.composerBorderRadius, '取消听写后 .composer 未恢复 999px 圆角').toBe('999px')
-    expect(canFocusAndType, `取消听写后输入框无法正常聚焦打字: ${focusError}`).toBe(true)
+    // 取消后不但能继续输入，焦点和按钮都必须可达，且只发送一次。
+    await input.click()
+    await input.fill('测试取消后继续输入')
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue('测试取消后继续输入')
+    const send = page.getByTestId('composer').getByRole('button', { name: '发送', exact: true })
+    await expect(send).toBeEnabled()
+    await send.click()
+    await expect.poll(() => page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge
+      return bridge.commands().filter(command => command === 'host.send').length
+    })).toBe(1)
+    await expect(input).toHaveValue('')
   })
 
-  test('3. 剧本库 5 本真实剧本（含 K16-血色唐人街）：居中书架 -> 看原件滑出抽屉 -> 切换三标签 -> 收起恢复居中', async ({ page }) => {
+  test('3. 剧本库：选书、看原件与三个分区互不遮挡，关闭回到选书位置', async ({ page }) => {
     await installProductionBridge(page, 'library')
     await page.goto('https://paletale.local/index.html')
     await page.evaluate(() => document.fonts.ready)
+    const shelf = page.getByRole('listbox', { name: '剧本架' })
+    const trigger = page.getByRole('button', { name: '看原件' })
+    const drawer = page.getByRole('complementary', { name: '剧本详情' })
+    const choice = shelf.getByRole('option', { name: /^K16-/ })
+    await expect(shelf.getByRole('option')).toHaveCount(5)
+    await expect(drawer).toHaveCount(0)
+    await expect(choice).toBeInViewport()
+    const title = (await choice.getAttribute('aria-label'))!.split('，')[0]
+    await choice.click()
+    await expect(choice).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('shelf-scene-details')).toContainText(title)
 
-    const stage = page.locator('.p1-stage')
-    await expect(stage).toBeVisible()
-    await expect(stage).not.toHaveClass(/open/)
-    await expect(page.locator('[data-testid^="shelf-book-"]')).toHaveCount(5)
-    await expect(stage.getByRole('option', { name: /K16-血色唐人街/ })).toBeVisible()
-
-    // 抽屉关闭时书架居中
-    const shelfBefore = await page.evaluate(() => {
-      const stageRect = document.querySelector('.p1-stage')!.getBoundingClientRect()
-      const shelfRect = document.querySelector('.p1-stage .shelf')!.getBoundingClientRect()
-      return {
-        centerOffset: Math.abs((shelfRect.left + shelfRect.width / 2) - (stageRect.left + stageRect.width / 2)),
-        shelfWidth: shelfRect.width,
-      }
-    })
-    expect(shelfBefore.shelfWidth).toBeGreaterThan(700)
-    expect(shelfBefore.centerOffset).toBeLessThan(24)
-
-    // 选中 K16-血色唐人街，点击「看原件」滑出右侧详情抽屉
-    await stage.getByRole('option', { name: /K16-血色唐人街/ }).click()
-    await expect(page.getByTestId('shelf-scene-details')).toContainText('K16-血色唐人街')
-
-    await page.getByTestId('shelf-detail-source').click()
-    const drawer = page.getByTestId('shelf-detail')
-    await expect(stage).toHaveClass(/open/)
-    await expect(drawer).toHaveAttribute('aria-hidden', 'false')
+    // 三个操作区在可视范围内，各自有可点击的空间；不要求书架永远固定居中。
+    const inBounds = async () => {
+      const area = await shelf.boundingBox()
+      const actions = [trigger, page.getByRole('button', { name: '开局', exact: true })]
+      const [source, start] = await Promise.all(actions.map(node => node.boundingBox()))
+      const viewport = page.viewportSize()!
+      const rects = [area, source, start]
+      return rects.every(r => r && r.width > 0 && r.height > 0 && r.x >= 0 && r.y >= 0 &&
+        r.x + r.width <= viewport.width && r.y + r.height <= viewport.height) &&
+        area!.y + area!.height <= Math.min(source!.y, start!.y) && source!.x + source!.width <= start!.x
+    }
+    await expect.poll(inBounds).toBe(true)
+    await trigger.click()
     await expect(drawer).toBeVisible()
-    await expect(page.getByTestId('shelf-detail-title')).toHaveText('K16-血色唐人街')
-
-    // 校验抽屉在右侧且书架左移不与抽屉重叠
-    const openGeo = await page.evaluate(() => {
-      const stageRect = document.querySelector('.p1-stage')!.getBoundingClientRect()
-      const shelfRect = document.querySelector('.p1-stage .shelf')!.getBoundingClientRect()
-      const drawerRect = document.querySelector('[data-testid="shelf-detail"]')!.getBoundingClientRect()
-      return {
-        stageWidth: stageRect.width,
-        shelfRight: shelfRect.right,
-        drawerLeft: drawerRect.left,
-        drawerRight: drawerRect.right,
-        drawerWidth: drawerRect.width,
-      }
-    })
-    expect(openGeo.drawerWidth).toBeGreaterThan(500)
-    expect(openGeo.drawerLeft).toBeGreaterThan(openGeo.stageWidth / 2)
-    expect(openGeo.shelfRight).toBeLessThanOrEqual(openGeo.drawerLeft + 4)
-
-    // 切换 概览 / 角色 / 流程
-    await page.locator('#preview-seg-roles').click()
-    await expect(page.locator('#preview-seg-roles')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator('.pane[data-pane="roles"]')).toHaveClass(/on/)
-    await expect(page.locator('.pane[data-pane="roles"] .rcard')).toHaveCount(6)
-
-    await page.locator('#preview-seg-flow').click()
-    await expect(page.locator('#preview-seg-flow')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator('.pane[data-pane="flow"]')).toHaveClass(/on/)
-    await expect(page.getByTestId('preview-phase')).toHaveCount(5)
-
-    await page.locator('#preview-seg-overview').click()
-    await expect(page.locator('#preview-seg-overview')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator('.pane[data-pane="ov"]')).toHaveClass(/on/)
-    await expect(page.getByTestId('preview-intro-synopsis')).toBeVisible()
-
-    // 点击「收起」恢复居中书架
+    await expect(drawer.getByRole('heading', { name: title, exact: true })).toBeVisible()
+    await expect.poll(async () => {
+      const [books, detail] = await Promise.all([shelf.boundingBox(), drawer.boundingBox()])
+      return !!books && !!detail && books.x + books.width <= detail.x &&
+        detail.x + detail.width <= page.viewportSize()!.width &&
+        await drawer.evaluate(el => el.scrollWidth <= el.clientWidth)
+    }).toBe(true)
+    const tabs = drawer.getByRole('tablist', { name: '剧本详情分区' })
+    await expect(tabs.getByRole('tab')).toHaveCount(3)
+    const show = async (name: string) => {
+      const tab = tabs.getByRole('tab', { name, exact: true })
+      await tab.click()
+      await expect(tab).toHaveAttribute('aria-selected', 'true')
+      await expect(tabs.getByRole('tab', { selected: true })).toHaveCount(1)
+    }
+    await show('角色')
+    await expect(drawer.getByRole('tabpanel', { name: '角色' }).getByRole('button')).toHaveCount(6)
+    await show('流程')
+    await expect(drawer.getByRole('tabpanel', { name: '流程' }).getByTestId('preview-phase')).toHaveCount(5)
+    await show('概览')
+    await expect(drawer.getByRole('tabpanel', { name: '概览' }).getByTestId('preview-intro-synopsis')).toBeVisible()
     await page.getByRole('button', { name: '收起详情' }).click()
-    await expect(stage).not.toHaveClass(/open/)
-    await expect(drawer).toHaveAttribute('aria-hidden', 'true')
-
-    const shelfAfter = await page.evaluate(() => {
-      const stageRect = document.querySelector('.p1-stage')!.getBoundingClientRect()
-      const shelfRect = document.querySelector('.p1-stage .shelf')!.getBoundingClientRect()
-      return {
-        centerOffset: Math.abs((shelfRect.left + shelfRect.width / 2) - (stageRect.left + stageRect.width / 2)),
-      }
-    })
-    expect(shelfAfter.centerOffset).toBeLessThan(24)
+    await expect(drawer).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+    await expect(choice).toHaveAttribute('aria-selected', 'true')
+    await expect.poll(inBounds).toBe(true)
   })
 
   test('4. 设置页（page: settings）：滚动区无横向溢出且所有可见控件互不遮挡', async ({ page }) => {

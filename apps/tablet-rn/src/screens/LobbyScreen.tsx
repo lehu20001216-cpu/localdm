@@ -18,13 +18,13 @@ import { GlassSurface } from '../components/GlassSurface';
 import { useAppState } from '../data/AppStateContext';
 import type { PackageSummary } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
-import { FONT } from '../theme/fonts';
+import { FONT, SHAPE } from '../theme/tokens';
 import { designAnimation } from '../theme/designAnimation';
 import { MotionPressable, MotionText, MotionView } from '../theme/cssMotion';
 import { swipeSpring } from '../utils/pagedPosition';
 import { useAppReducedMotion } from '../theme/motion';
 import { playSfx } from '../utils/sfx';
-import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, TYPE_SCALE, LEADING, COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 import { DESIGN_TRANSITION_EXTRA } from '../theme/designEasing';
 import { designTransition } from '../theme/designAnimation';
@@ -50,16 +50,7 @@ function SlidingCover({ index, position, children }: {
 const CN_ORD = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾'] as const;
 const DEFAULT_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 
-const COVER_GRADIENTS: ReadonlyArray<readonly [string, string]> = [
-  [APP_COLORS.tint4B3A78, APP_COLORS.tint1A1230],
-  [APP_COLORS.tint8A2E3C, APP_COLORS.tint240B11],
-  [APP_COLORS.tint2F5E52, APP_COLORS.tint0F211C],
-];
-
-/**
- * 选本大厅（1:1 对齐 t1s4 轮播/设备/按住选定 & t1s5 空状态）：
- * 保持纯 RN 基础组件与 rAF 动画，确保在最小单测 Mock 与 Web/iOS/Android 下稳定运行。
- */
+/** 封面区只呈现获准公开的摘要；无封面时用主题自身的纸色。 */
 export function LobbyScreen() {
   const app = useAppState();
   const palette = useTheme();
@@ -147,7 +138,7 @@ export function LobbyScreen() {
   const activePkg = packages[safeIdx] ?? null;
   const dotRail = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const dotSize = targetFor(Platform?.OS ?? 'ios');
-  const railWidth = isPortrait ? winW - insets.left - insets.right : 624;
+  const railWidth = Math.min(720, winW - insets.left - insets.right);
   useEffect(() => {
     if (packages.length * dotSize <= railWidth) return;
     dotRail.current?.scrollTo?.({
@@ -252,9 +243,9 @@ export function LobbyScreen() {
 
   const hostShort = app.serverAddress
     ? app.serverAddress.replace(/:\d+$/, '')
-    : '192.168.1.20';
+    : '';
   const devices = app.catalog.devices ?? [];
-  const onlineCount = devices.filter((d) => d.online !== false).length || devices.length;
+  const onlineCount = devices.filter((d) => d.online !== false).length;
   const sidePad = isPortrait ? 24 : 36;
   const topPad = insets.top > 0 ? insets.top + 14 : isPortrait ? 24 : 36;
   const sideLeft = Math.max(sidePad, insets.left + 16);
@@ -262,13 +253,9 @@ export function LobbyScreen() {
   const bottomPad = insets.bottom > 0 ? insets.bottom + 12 : 0;
   const safeW = Math.max(320, winW - insets.left - insets.right);
   const safeH = Math.max(320, winH - insets.top - insets.bottom);
-  const baseW = isPortrait ? 820 : 1180;
-  const baseH = isPortrait ? 1180 : 820;
-  const stageOffX = insets.left + Math.max(0, (safeW - baseW) / 2);
-  const stageOffY = insets.top + Math.max(0, (safeH - baseH) / 2);
-  const portraitCarouselTop = Math.max(topPad + 52, 96);
-
-  const activeGradient = COVER_GRADIENTS[safeIdx % COVER_GRADIENTS.length]!;
+  const coverHeight = Math.min(isPortrait ? 520 : 420, Math.max(220, safeH - 464), Math.round(safeW * .92));
+  const coverWidth = Math.round(coverHeight * .69);
+  const activeGradient = [palette.high, palette.panel] as const;
   const ringBorderDeg = Math.round(holdProg * 360);
 
   return (
@@ -279,7 +266,7 @@ export function LobbyScreen() {
           <View style={styles.topPillInner}>
             <View style={[styles.dot, { backgroundColor: palette.brass }]} />
             <Text style={[styles.topPillText, { color: palette.ink2, fontFamily: FONT.sans }]}>
-              已连 · {hostShort}
+              {hostShort ? '已连 · ' + hostShort : '已连主持电脑'}
             </Text>
           </View>
         </GlassSurface>
@@ -448,15 +435,19 @@ export function LobbyScreen() {
       ) : activePkg ? (
         <View style={StyleSheet.absoluteFill}>
           {openingPhase !== 'waiting' ? (
-            <>
-              {/* 左侧抽象渐变轮播封面区 */}
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              style={{ marginTop: topPad + 56 }}
+              contentContainerStyle={[styles.shelf, {
+                paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: bottomPad + SPACE[4],
+              }]}
+            >
+              {/* 轮播占据整行，书名、概览和操作在同一阅读轴上。 */}
               <GestureDetector gesture={swipe}>
               <View
                 style={[
                   styles.carouselBox,
-                  isPortrait
-                    ? { left: Math.round(insets.left + (safeW - 624) / 2), top: portraitCarouselTop, width: 624, height: 480 }
-                    : { left: stageOffX + 32, top: Math.max(topPad + 52, stageOffY + 128), width: 624, height: 560 },
+                    { width: safeW, height: coverHeight + SPACE[6] },
                   isWeb
                     ? ({
                         WebkitMaskImage:
@@ -470,7 +461,8 @@ export function LobbyScreen() {
                 {packages.map((pkg, i) => {
                   const pos = i - safeIdx;
 
-                  const [c1, c2] = COVER_GRADIENTS[i % COVER_GRADIENTS.length]!;
+                    const [c1, c2] = activeGradient;
+                    const count = pkg.playerCount || pkg.roles?.length;
                   const isActive = pos === 0;
                   const coverTitleMotion = designTransition(['transform'], {
                     ...DESIGN_TRANSITION_EXTRA.t1s4CoverTitle,
@@ -481,7 +473,7 @@ export function LobbyScreen() {
                     <MotionPressable
                       testID={`lobby-cover-${i}`}
                       accessibilityRole="button"
-                      accessibilityLabel={`${pkg.title}，${pkg.playerCount || pkg.roles?.length || 6} 人`}
+                          accessibilityLabel={count ? pkg.title + '，' + count + ' 人' : pkg.title}
                       accessibilityState={{ selected: isActive }}
                       onPress={() => {
                         if (openingPhase !== 'idle') return;
@@ -491,18 +483,16 @@ export function LobbyScreen() {
                       style={[
                         styles.coverCard,
                         {
-                          top: isPortrait ? 16 : 40,
-                          height: isPortrait ? 430 : 468,
-                          backgroundColor: c2,
-                          borderColor: isActive
-                            ? palette.isDark
-                              ? designAlpha(COLORS.night.brass, 0.45)
-                              : designAlpha(COLORS.night.accent, 0.42)
-                            : designAlpha(APP_COLORS.white, 0.12),
+                              top: SPACE[3],
+                              height: coverHeight,
+                              width: coverWidth,
+                              marginLeft: -coverWidth / 2,
+                              backgroundColor: c2,
+                              borderColor: isActive ? designAlpha(palette.brass,.44) : palette.inkFaint,
                         },
                         isWeb
                           ? ({
-                              backgroundImage: `radial-gradient(70% 60% at 75% 80%, ${designAlpha(COLORS.night.brass, 0.22)}, transparent 70%), radial-gradient(90% 80% at 25% 20%, ${c1}, ${c2})`,
+                                    backgroundImage: `radial-gradient(70% 60% at 75% 80%, ${designAlpha(palette.brass, 0.13)}, transparent 70%), radial-gradient(90% 80% at 25% 20%, ${c1}, ${c2})`,
                               boxShadow: isActive
                                 ? `0 40px 72px -22px ${designAlpha(APP_COLORS.black, 0.86)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.2)}`
                                 : `0 32px 60px -24px ${designAlpha(APP_COLORS.black, 0.78)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.16)}`,
@@ -519,11 +509,11 @@ export function LobbyScreen() {
                         />
                       ) : null}
                       <View style={styles.spine} />
-                      <MotionText
+                          <MotionText numberOfLines={3} adjustsFontSizeToFit
                         style={[
                           styles.coverTitle,
                           {
-                            fontFamily: FONT.serif,
+                                fontFamily: FONT.serif, color: palette.ink,
                             transform: [{ translateX: pos * 64 }],
                           },
                           coverTitleMotion,
@@ -531,9 +521,11 @@ export function LobbyScreen() {
                       >
                         {pkg.title}
                       </MotionText>
-                      <Text style={[styles.coverNum, { fontFamily: FONT.sans }, FONT.tabularNums]}>
-                        {pkg.playerCount || pkg.roles?.length || 6} 人
-                      </Text>
+                          {count ? (
+                            <Text style={[styles.coverNum, { color: palette.ink2, fontFamily: FONT.sans }, FONT.tabularNums]}>
+                              {count} 人
+                            </Text>
+                          ) : null}
                     </MotionPressable>
                     </SlidingCover>
                   );
@@ -548,12 +540,7 @@ export function LobbyScreen() {
                 showsHorizontalScrollIndicator={false}
                 scrollEnabled={packages.length * dotSize > railWidth}
                 contentContainerStyle={styles.dotsRow}
-                style={[
-                  { position: 'absolute', width: railWidth, height: dotSize },
-                  isPortrait
-                    ? { left: insets.left, top: portraitCarouselTop + 480 - (dotSize - 8) / 2 }
-                    : { left: stageOffX + 32, bottom: Math.max(bottomPad + 24, winH - (stageOffY + 728)) - (dotSize - 8) / 2 },
-                ]}
+                style={{ width: railWidth, height: dotSize, flexGrow: 0 }}
               >
                 {packages.map((pkg, i) => {
                   const on = i === safeIdx;
@@ -578,21 +565,8 @@ export function LobbyScreen() {
                 })}
               </ScrollView>
 
-              {/* 右侧剧本介绍与角色筹码 */}
-              <View
-                style={[
-                  styles.infoCol,
-                  isPortrait
-                    ? { left: Math.max(48, insets.left + 24), right: Math.max(48, insets.right + 24), top: portraitCarouselTop + 520, paddingBottom: bottomPad }
-                    : {
-                        left: stageOffX + 692,
-                        right: Math.max(sideRight, winW - stageOffX - 1180 + 54),
-                        top: Math.max(topPad + 52, stageOffY + 206),
-                        paddingBottom: bottomPad,
-                      },
-                ]}
-              >
-                <Text style={[styles.infoTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
+              <View style={styles.infoCol}>
+                <Text style={[styles.infoTitle, { color: palette.ink, fontFamily: FONT.serif }]}>
                   {activePkg.title}
                 </Text>
                 {(() => {
@@ -608,12 +582,11 @@ export function LobbyScreen() {
                     </Text>
                   ) : null;
                 })()}
-                <Text
-                  style={[styles.infoDesc, { color: palette.ink2, fontFamily: FONT.sans }]}
-                  numberOfLines={3}
-                >
-                  {activePkg.synopsis || '点击角色可查看公开背景介绍。'}
-                </Text>
+                {!!activePkg.synopsis && (
+                  <Text style={[styles.infoDesc, { color: palette.ink2, fontFamily: FONT.sans }]}>
+                    {activePkg.synopsis}
+                  </Text>
+                )}
 
                 <ScrollView
                   horizontal
@@ -621,22 +594,17 @@ export function LobbyScreen() {
                   contentContainerStyle={styles.charsRow}
                   style={styles.charsScroll}
                 >
-                  {(activePkg.roles ?? []).slice(0, 8).map((r, ri) => (
-                    <GlassSurface
-                      key={`${r.name}-${ri}`}
-                      borderRadius={12}
-                      style={[styles.charChip, { borderColor: palette.inkFaint }]}
-                    >
-                      <Text style={[styles.charOrd, { color: palette.ink, fontFamily: FONT.serif }]}>
+                  {(activePkg.roles ?? []).map((r, ri) => (
+                    <View key={`${r.name}-${ri}`} style={styles.charChip}>
+                      <Text style={[styles.charOrd, { color: palette.brass, fontFamily: FONT.serif }]}>
                         {CN_ORD[ri] ?? String(ri + 1)}
                       </Text>
                       <Text
-                        style={[styles.charName, { color: palette.ink3, fontFamily: FONT.sans }]}
-                        numberOfLines={1}
+                        style={[styles.charName, { color: palette.ink2, fontFamily: FONT.serif }]}
                       >
                         {r.name}
                       </Text>
-                    </GlassSurface>
+                    </View>
                   ))}
                 </ScrollView>
 
@@ -707,7 +675,7 @@ export function LobbyScreen() {
                   </Text>
                 ) : null}
               </View>
-            </>
+            </ScrollView>
           ) : null}
 
           {/* 选中瞬间全屏扩展渐变封面 */}
@@ -725,7 +693,7 @@ export function LobbyScreen() {
                   : {},
               ]}
             >
-              <Text style={[styles.expandName, { fontFamily: FONT.serif }]}>
+            <Text adjustsFontSizeToFit numberOfLines={3} style={[styles.expandName, { fontFamily: FONT.serif, color: palette.ink }]}>
                 {activePkg.title}
               </Text>
             </View>
@@ -867,16 +835,18 @@ const styles = StyleSheet.create({
   refreshText: {
     fontSize: 15,
   },
+  shelf: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexGrow: 1,
+  },
   carouselBox: {
-    position: 'absolute',
     overflow: 'hidden',
   },
   coverCard: {
     position: 'absolute',
     left: '50%',
-    marginLeft: -180,
-    width: 360,
-    borderRadius: 20,
+    borderRadius: SHAPE.tile,
     borderWidth: 1,
     overflow: 'hidden',
     alignItems: 'center',
@@ -891,14 +861,12 @@ const styles = StyleSheet.create({
     backgroundColor: designAlpha(APP_COLORS.white, 0.16),
   },
   coverTitle: {
-    paddingLeft: 36,
-    paddingRight: 24,
+    paddingHorizontal: SPACE[6],
     textAlign: 'center',
-    fontWeight: '200',
-    fontSize: 60,
-    lineHeight: 72,
-    letterSpacing: 8.4,
-    color: designAlpha(COLORS.night.ink, 0.92),
+    fontWeight: '600',
+    fontSize: TYPE_SCALE.display,
+    lineHeight: 52,
+    letterSpacing: 1,
   },
   coverNum: {
     position: 'absolute',
@@ -906,7 +874,6 @@ const styles = StyleSheet.create({
     bottom: 22,
     fontSize: 12,
     letterSpacing: 2.4,
-    color: designAlpha(COLORS.night.ink, 0.55),
   },
   dotsRow: {
     flexDirection: 'row',
@@ -919,12 +886,17 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   infoCol: {
-    position: 'absolute',
+    width: '100%',
+    maxWidth: 768,
+    paddingHorizontal: SPACE[6],
+    alignItems: 'center',
   },
   infoTitle: {
-    fontSize: 48,
-    letterSpacing: 8.6,
-    fontWeight: '400',
+    fontSize: TYPE_SCALE.display,
+    lineHeight: 52,
+    letterSpacing: 1,
+    textAlign: 'center',
+    fontWeight: '600',
   },
   infoMeta: {
     marginTop: 8,
@@ -932,37 +904,38 @@ const styles = StyleSheet.create({
     letterSpacing: 1.1,
   },
   infoDesc: {
-    marginTop: SPACE[4],
-    marginBottom: SPACE[6],
-    fontSize: 14,
-    lineHeight: 24,
-    minHeight: 48,
+    marginTop: SPACE[2],
+    maxWidth: 640,
+    textAlign: 'center',
+    fontSize: TYPE_SCALE.prose,
+    lineHeight: LEADING.body,
   },
   charsScroll: {
     flexGrow: 0,
-    marginBottom: SPACE[8],
+    maxWidth: '100%',
+    marginVertical: SPACE[3],
   },
   charsRow: {
     flexDirection: 'row',
-    gap: 8,
+    justifyContent: 'center',
+    flexGrow: 1,
+    gap: SPACE[6],
   },
   charChip: {
-    width: 60,
-    height: 72,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
+    minHeight: 40,
+    gap: SPACE[2],
   },
   charOrd: {
-    fontSize: 22,
-    fontWeight: '300',
-    lineHeight: 24,
+    fontSize: TYPE_SCALE.meta,
   },
   charName: {
-    fontSize: 11,
+    fontSize: TYPE_SCALE.prose,
   },
   selBtn: {
-    width: '100%',
+    paddingHorizontal: SPACE[8],
+    maxWidth: '100%',
     height: 56,
     borderRadius: 999,
     overflow: 'hidden',
@@ -1006,10 +979,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   expandName: {
-    fontSize: 84,
-    fontWeight: '200',
-    letterSpacing: 18,
-    color: designAlpha(COLORS.night.ink, 0.94),
+    fontSize: TYPE_SCALE.display,
+    fontWeight: '600',
+    textAlign: 'center',
+    letterSpacing: 1,
   },
   waitStage: {
     alignItems: 'center',

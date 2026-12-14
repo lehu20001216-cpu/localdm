@@ -480,7 +480,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     expect(mockApp.readerNotes.strokesFor(3).length).toBeGreaterThan(0);
   }));
 
-  test('Android 备用画布：手指和笔共用撤销，转屏后保留模式，重入全屏只重置开关', withDom(async (container, root) => {
+  test('R5 Android 备用画布：手指默认不写、打开开关后与笔共用撤销，转屏后保留模式，重入全屏只重置开关', withDom(async (container, root) => {
     (Platform as { OS: string }).OS = 'android';
     mockApp = createReaderApp({ page: 2, openedPages: 3 });
     const render = () => act(async () => { root.render(<ReaderScreen mode="role" />); });
@@ -640,7 +640,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     expect(mockApp.readerNotes.strokesFor(3).length).toBe(1);
   }));
 
-  test('iPad 手册全屏直接落笔，不污染同页角色本', withDom(async (container, root) => {
+  test('R5 iPad 手册全屏直接落笔，不污染同页角色本且不显示手指书写开关', withDom(async (container, root) => {
     mockHasNativeImageViewer = true;
     mockApp = createReaderApp({ handbookPage: 1, handbookPageCount: 4 });
 
@@ -654,6 +654,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     });
 
     expect(mockOpenGallery).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="fs-finger-btn"]')).toBeNull();
     const ink = mockGestureByTestId.get('fs-fallback-ink-pad');
     await act(async () => {
       ink.onStart({ x: 120, y: 180 });

@@ -2,10 +2,13 @@
 @import "@fontsource/zcool-xiaowei/latin-400.css";
 @import "@fontsource/noto-sans-sc/chinese-simplified-400.css";
 @import "@fontsource/noto-sans-sc/chinese-simplified-500.css";
+@import "@fontsource/noto-sans-sc/chinese-simplified-600.css";
 @import "@fontsource/noto-sans-sc/chinese-simplified-700.css";
 @import "@fontsource/noto-sans-sc/latin-400.css";
 @import "@fontsource/noto-sans-sc/latin-500.css";
+@import "@fontsource/noto-sans-sc/latin-600.css";
 @import "@fontsource/noto-sans-sc/latin-700.css";
+@import "./fonts/serif.css";
 /* 设计稿规格变量：由 parity/tools/spec/gen-pc.mjs 从 parity/spec 生成，不准手改。 */
 @import "./styles/designSpec.generated.css";
 /* Product color roles inherit parity accents and book tones, not stale surface values. */
@@ -1932,9 +1935,7 @@ select, input:not([type=checkbox]):not([type=search]) { min-width: 0; border: 1p
 
 :root:has(.fy-revert-dialog) [data-slot=dialog-overlay] {
   background: transparent;
-  /* 设计稿 #sC 的暗化是 `#sC .dimmed{transition:filter .5s,opacity .5s}`
-   * ＋ `#sC.modal .dimmed{filter:blur(6px) brightness(.55)}` 的**过渡**（不是关键帧动画，
-   * 也没有遮罩底色）。所以这里遮罩透明，暗化交给下面 `.main-wrap` 的 filter 过渡。 */
+  /* 背景在 .main-wrap 上静态压暗；遮罩本身不再重复模糊。 */
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -1942,14 +1943,36 @@ select, input:not([type=checkbox]):not([type=search]) { min-width: 0; border: 1p
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-/* 设计稿把 `.dimmed` 里的整层（含顶栏）模糊并压暗；app 的对应容器是 `.main-wrap`
- * （舞台与顶栏各一个），两者都吃同一条 filter 过渡。 */
+/* 回退确认只取静态失焦，不逐帧重算全屏模糊。 */
 html:has(.fy-revert-dialog) .dg-host > .main-wrap,
 html:has(.fy-revert-dialog) .dg-host .topbar.main-wrap { filter: blur(6px) brightness(.55); }
 html[data-theme=light]:has(.fy-revert-dialog) .dg-host > .main-wrap,
 html[data-theme=light]:has(.fy-revert-dialog) .dg-host .topbar.main-wrap { filter: blur(6px) brightness(.85); }
+/* 阻尼比 1 的归一化阶跃 1-(1+t)exp(-t)，0..8 等间隔采样。
+ * CSS 反向过渡从合成器当前值接续，旧宿主保留已有曲线。 */
+:root { --motion-settle: var(--ease-0d2-0d8-0d2-1); }
+@supports (transition-timing-function: linear(0, 1)) {
+  :root { --motion-settle: linear(0, 0.0446, 0.1443, 0.2642, 0.3849, 0.4963, 0.594, 0.6768, 0.7452, 0.8009, 0.8454, 0.8807, 0.9084, 0.93, 0.9467, 0.9596, 0.9694, 0.9769, 0.9826, 0.987, 0.9902, 0.9927, 0.9946, 0.9959, 1); }
+}
 .dg-host > .main-wrap,
-.dg-host .topbar.main-wrap { transition: filter .5s; }
+.dg.dg-host.is-narrow-drawer > .main-wrap,
+.dg.dg-bar.is-narrow-drawer > .topbar.main-wrap { transition: none; }
+html[data-theme] .dg.dg-host.is-narrow-drawer.drawer-open > .main-wrap {
+  filter: none;
+}
+.dg.dg-host.is-narrow-drawer > .scrim {
+  background: color-mix(in srgb, var(--deep) 46%, transparent);
+  transition: opacity var(--dur-280) var(--ease-ease-out);
+}
+.dg.dg-host.is-narrow-drawer > .drawer[aria-hidden] {
+  transition: transform var(--dur-450) var(--motion-settle);
+}
+.dg.dg-host.is-narrow-drawer:not(.drawer-open) > .drawer[aria-hidden=true] {
+  /* 收起首帧就 inert + 禁用指针；保持可绘制直到平移出屏。 */
+  visibility: visible;
+  pointer-events: none;
+  transform: translateX(calc(100% + var(--space-8)));
+}
 .fy-revert-dialog {
   position: absolute;
   left: 50%;

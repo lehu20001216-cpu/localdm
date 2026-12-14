@@ -17,9 +17,9 @@ import { resolveImageSource } from '../data/fakeAssets';
 import { roleIntroImageSource, seatImageSource } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
-import { FONT } from '../theme/tokens';
+import { FONT, SHAPE } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
-import { SPACE, alpha, dur } from '../theme/design';
+import { LEADING, SPACE, TYPE_SCALE, alpha, dur } from '../theme/design';
 import { APP_MOTION } from '../theme/appMotion';
 
 const holdMs = dur('sF.holdClaim');
@@ -68,7 +68,7 @@ export function RolePickScreen() {
   useEffect(() => { setConfirmToken(null); }, [offer, intro, settings, key]);
   const count = roles.filter(r => app.catalog.claimedRoles.has(r.roleId)).length;
   const full = waiting && count === roles.length && count > 0;
-  const diameter = Math.max(130, Math.round(Math.min(width * (tall ? .48 : .29),height * (tall ? .32 : .45),420)));
+  const diameter = Math.max(130, Math.round(Math.min(width * (tall ? .68 : .44), height * (tall ? .36 : .56), 560)));
   const rise = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - pct.value) * diameter }] }));
   const completeCover = intro && !coverFailed && selected?.publicImageUrl ?
     resolveImageSource(roleIntroImageSource(app,selected.roleId,selected.publicImageUrl)) : null;
@@ -186,8 +186,9 @@ export function RolePickScreen() {
     const image = usePhotos && role.seatImage ? seatImageSource(app.api, role.seatImage) : undefined;
     const charging = i === index && !admitted && !taken;
     const dim = !bright || charging;
-    return <View style={{width:d,height:d,borderRadius:d/2,backgroundColor:palette.deep,overflow:'hidden',
-        borderWidth:hero?2:1,borderColor:bright?palette.brass:palette.line}}>
+    // 仅用选角接口下发的公开头像，不将角色本或未授权的页面用作底图。
+    return <View style={{width:d,height:d,borderRadius:hero ? SHAPE.hero : d/2,backgroundColor:palette.deep,overflow:'hidden',
+      borderWidth:hero ? 0 : bright ? 2 : 1,borderColor:bright?palette.brass:palette.line}}>
       {image ? <View style={[StyleSheet.absoluteFill, dim && {opacity: hero ? .72 : .42},
           dim && Platform.OS === 'web' && {filter:'grayscale(1)'}]}>
         <Image source={image} contentFit="cover" transition={0} style={StyleSheet.absoluteFill}
@@ -204,12 +205,16 @@ export function RolePickScreen() {
       </Animated.View>}
       {charging && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill,rise,
         {backgroundColor:alpha(palette.brass,.15),borderTopWidth:2,borderTopColor:palette.brass}]}/>}
+      {hero && image && <LinearGradient pointerEvents="none"
+        colors={[alpha(palette.bg, .02), alpha(palette.bg, .05), palette.bg]}
+        locations={[0, .68, 1]} start={{x:1,y:0}} end={tall ? {x:1,y:1} : {x:0,y:0}}
+        style={StyleSheet.absoluteFill}/>}
     </View>;
   }
   function pill(id:string,label:string,press:()=>void,solid=false){
     return <ActionPressable testID={id} accessibilityRole="button" accessibilityLabel={label} onPress={press}
-      style={[styles.pill,{borderColor:solid?palette.brass:palette.line,backgroundColor:solid?palette.brass:palette.glassFillTop}]}>
-      <Text style={{fontFamily:FONT.sans,fontSize:solid?18:15,color:solid?palette.on:palette.ink}}>{label}</Text>
+      style={[styles.pill,{borderColor:solid ? palette.brass : palette.inkFaint,backgroundColor:solid ? palette.brass : palette.inkFaint}]}>
+      <Text style={{fontFamily:FONT.serif,fontSize:solid ? TYPE_SCALE.section : TYPE_SCALE.prose,color:solid?palette.on:palette.ink}}>{label}</Text>
     </ActionPressable>;
   }
   function claimButton(id:string) {
@@ -230,7 +235,7 @@ export function RolePickScreen() {
       accessibilityState={{busy:pending,disabled:blocked}} onPressIn={begin} onPressOut={stop} onPress={() => { if (!holdFired.current) friction.tap('claim', false); }}
       style={[styles.pill,{width:184,height:56,overflow:'hidden',backgroundColor:palette.brass,borderColor:palette.brass,opacity:taken ? .45 : 1}]}>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill,fill,{backgroundColor:alpha(palette.on,.18)}]}/>
-        <Text style={{fontFamily:FONT.sans,fontSize:19,letterSpacing:2,color:palette.on}}>{label}</Text>
+      <Text style={{fontFamily:FONT.serif,fontSize:TYPE_SCALE.section,letterSpacing:1,color:palette.on}}>{label}</Text>
     </Pressable>;
   }
 
@@ -238,28 +243,25 @@ export function RolePickScreen() {
     paddingLeft:insets.left+20,paddingRight:insets.right+20}}>
     <LinearGradient pointerEvents="none" colors={[alpha(palette.blobA,.36),alpha(palette.bg,.13),alpha(palette.brass,.09)]}
       start={{x:0,y:0}} end={{x:1,y:1}} style={StyleSheet.absoluteFill}/>
-    <View style={styles.top}>
-      <Text numberOfLines={2} style={{flexShrink:1,fontSize:19,fontFamily:FONT.serif,color:palette.ink}}>{app.catalog.storyTitle}</Text>
+    <View style={[styles.top, {flexWrap:'wrap'}]}>
+      <Text numberOfLines={2} style={{flexShrink:1,fontSize:TYPE_SCALE.section,fontFamily:FONT.serif,color:palette.ink}}>{app.catalog.storyTitle}</Text>
       {pill('rolepick-change-pc-btn','换电脑',()=>void app.disconnect())}
       <View style={{flex:1}}/>
       {admitted && pill('seat-details','我的座位',()=>setMySeat(true))}
       {pill('tool-settings-btn','设置',()=>setSettings(true))}
     </View>
     <ScrollView contentContainerStyle={[styles.center,{flexGrow:1,paddingVertical:SPACE[4]}]} showsVerticalScrollIndicator={false}>
-      <View style={[styles.center,{flexDirection:tall?'column':'row',gap:tall?27:Math.min(96,width*.07),width:'100%'}]}>
-        <View {...swipe.panHandlers} style={[styles.center,{width:diameter+42,height:diameter+42}]}>
-          {[0,1,2].map(n=><View key={n} pointerEvents="none" style={{position:'absolute',borderRadius:999,
-            width:diameter+12+n*15,height:diameter+12+n*15,borderWidth:1,
-            borderColor:alpha(palette.brass,(admitted ? .65 : .42)/(n+1))}}/>)}
-          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill,pulse,{borderRadius:999,backgroundColor:alpha(palette.brass,.53)}]}/>
+      <View style={[styles.center,{flexDirection:tall?'column':'row-reverse',gap:tall?SPACE[5]:SPACE[8],width:'100%'}]}>
+        <View {...swipe.panHandlers} style={[styles.center,{width:diameter,height:diameter}]}>
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill,pulse,{borderRadius:SHAPE.hero,backgroundColor:alpha(palette.brass,.53)}]}/>
           {portrait(index,diameter,true,true)}
         </View>
         <View style={{width:Math.min(tall?530:width*.4,width-62),alignItems:tall?'center':'flex-start',gap:SPACE[4]}}>
-          <Text style={{fontFamily:FONT.sans,fontSize:16,color:palette.brass,letterSpacing:4}}>
+          <Text style={{fontFamily:FONT.serif,fontSize:TYPE_SCALE.prose,color:palette.brass,letterSpacing:SPACE[1]}}>
             {admitted?'已入座':taken&&selected?owner(index):'今晚你是'}</Text>
-          <Text style={{fontFamily:FONT.disp,fontSize:(selected?.displayName.length ?? 0)>6?40:Math.min(68,width*.085),color:palette.ink,
+          <Text style={{fontFamily:FONT.serif,fontWeight:'600', fontSize:(selected?.displayName.length ?? 0)>6?TYPE_SCALE.title:Math.min(TYPE_SCALE.display*2,width*.085),color:palette.ink,
             textAlign:tall?'center':'left'}}>{selected?.displayName ?? '请选择角色'}</Text>
-          {selected?.publicDescription && <Text numberOfLines={3} style={{fontFamily:FONT.serif,fontSize:18,lineHeight:31,color:palette.ink2,
+          {selected?.publicDescription && <Text numberOfLines={3} style={{fontFamily:FONT.serif,fontSize:TYPE_SCALE.section,lineHeight:LEADING.prose+SPACE[1],color:palette.ink2,
             textAlign:tall?'center':'left'}}>{selected.publicDescription}</Text>}
           {admitted && <Text accessibilityLiveRegion="polite" style={{color:palette.brass,fontSize:18,fontFamily:FONT.serif}}>
             {lit?'已入座':full?'人齐了':waiting?'等其他人入座':'正在准备'} · {count} / {roles.length}</Text>}
@@ -276,14 +278,13 @@ export function RolePickScreen() {
         <Text style={{color:palette.ink2,fontFamily:FONT.sans}}>{app.linkFailureText}</Text>
         {pill('seat-retry','正在重连，点击重试',()=>void app.refreshNow())}
       </View>}
-      {app.releasedSeatNotice && !admitted && <View style={styles.top}>
-        <Text style={{color:palette.ink2,fontFamily:FONT.sans}}>{app.releasedSeatNotice}</Text>
+      {app.releasedSeatNotice && !admitted && <View style={[styles.top,{flexWrap:'wrap'}]}>
+        <Text style={{color:palette.ink2,fontFamily:FONT.sans,flexShrink:1}}>{app.releasedSeatNotice}</Text>
         {pill('role-release-pick-again','选择座位',()=>{app.setReleasedNotice(null);setPicked(selected?.roleId ?? null);})}</View>}
       {!!error && !admitted && <ActionPressable accessibilityRole="button" accessibilityLabel="关闭认领提示" onPress={()=>setError('')} style={[styles.center,{minHeight:48}]}>
         <Text accessibilityRole="alert" style={{fontSize:16,color:palette.warn}}>{error}</Text>
       </ActionPressable>}
-      <View style={{width:'100%',marginTop:tall?34:50}}>
-        <Animated.View style={[pulse,{position:'absolute',height:2,top:36,left:15,right:15,backgroundColor:palette.brass}]}/>
+      <View style={{width:'100%',marginTop:tall?SPACE[5]:SPACE[8]}}>
         <ScrollView horizontal ref={strip} showsHorizontalScrollIndicator={false}
           contentContainerStyle={[styles.top,{flexGrow:1,justifyContent:'center',paddingHorizontal:SPACE[2]}]}>
           {roles.map((r,i)=>{
@@ -292,13 +293,13 @@ export function RolePickScreen() {
             return <ActionPressable key={r.roleId} testID={'role-seat-'+i} accessibilityRole="button" accessibilityLabel={r.displayName}
               accessibilityHint={joined?owner(i):'查看人物'} accessibilityState={{selected:current,disabled:admitted || pending,busy:pending}}
               disabled={admitted || pending} onPress={()=>choose(i)}
-              style={[styles.top,{width:seatWidth,padding:compact?6:9,flexDirection:compact?'column':'row',
-                gap:compact?5:12,minHeight:68,borderRadius:compact?26:44,
-                backgroundColor:current?alpha(palette.brass,.14):palette.glassFillBottom}]}>
-              {portrait(i,48,current || joined)}
-              <View style={{maxWidth:seatWidth-(compact?12:78),alignItems:compact?'center':'flex-start',gap:3}}>
-                <Text style={{textAlign:compact?'center':'left',color:current || joined?palette.brass:palette.ink,fontFamily:FONT.serif,fontSize:16}}>{r.displayName}</Text>
-                {joined && <Text numberOfLines={2} style={{color:palette.ink2,fontSize:13}}>{app.myRoleId===r.roleId?'本人':owner(i)}</Text>}
+            style={[styles.center,{width:seatWidth,paddingHorizontal:SPACE[1],paddingVertical:SPACE[2],
+              gap:SPACE[2],minHeight:SHAPE.androidTouch,borderRadius:SHAPE.panel,
+              backgroundColor:current ? alpha(palette.brass,.10) : 'transparent'}]}>
+            {portrait(i,Math.min(seatWidth - SPACE[4],compact ? 60 : 72),current || joined)}
+            <View style={{maxWidth:seatWidth-SPACE[2],alignItems:'center',gap:SPACE[1]}}>
+              <Text style={{textAlign:'center',color:current ? palette.brass : joined ? palette.ink2 : palette.ink,fontFamily:FONT.serif,fontSize:TYPE_SCALE.prose}}>{r.displayName}</Text>
+              {joined && <Text numberOfLines={2} style={{textAlign:'center',color:palette.ink2,fontSize:TYPE_SCALE.meta,fontFamily:FONT.sans}}>{app.myRoleId===r.roleId?'本人':owner(i)}</Text>}
               </View>
             </ActionPressable>;
           })}
@@ -324,7 +325,7 @@ export function RolePickScreen() {
 }
 
 const styles = StyleSheet.create({
-  top:{flexDirection:'row',alignItems:'center',gap:12},
+  top:{flexDirection:'row',alignItems:'center',gap:SPACE[3]},
   center:{alignItems:'center',justifyContent:'center'},
-  pill:{minHeight:48,paddingHorizontal:SPACE[5],borderRadius:999,borderWidth:1,alignItems:'center',justifyContent:'center'},
+  pill:{minHeight:SHAPE.androidTouch,paddingHorizontal:SPACE[5],borderRadius:SHAPE.cap,borderWidth:SHAPE.rim,alignItems:'center',justifyContent:'center'},
 });

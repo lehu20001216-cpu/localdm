@@ -88,12 +88,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             "active_since_utc",
             "ALTER TABLE sessions ADD COLUMN active_since_utc TEXT NULL;",
             cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "public_messages",
-            "blocks_json",
-            "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;",
-            cancellationToken);
+        await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken);
         await EnsureColumnAsync(
             connection,
             "private_messages",
@@ -1259,14 +1254,15 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                     insert.Transaction = transaction;
                     insert.CommandText =
                         "INSERT INTO public_messages " +
-                        "(session_id, sequence, message_id, author, kind, body, blocks_json, created_at) " +
-                        "VALUES ($s, $q, $m, $a, $k, $b, $bj, $t)";
+                        "(session_id, sequence, message_id, author, kind, body, blocks_json, created_at, host_model_label) " +
+                        "VALUES ($s, $q, $m, $a, $k, $b, $bj, $t, $label)";
                     insert.Parameters.AddWithValue("$s", stored.SessionId);
                     insert.Parameters.AddWithValue("$q", stored.Sequence);
                     insert.Parameters.AddWithValue("$m", stored.MessageId);
                     insert.Parameters.AddWithValue("$a", (int)stored.Author);
                     insert.Parameters.AddWithValue("$k", (int)stored.Kind);
                     insert.Parameters.AddWithValue("$b", stored.Text);
+                    insert.Parameters.AddWithValue("$label", (object?)stored.HostModelLabel ?? DBNull.Value);
                     insert.Parameters.AddWithValue("$bj", (object?)ChatMessageBlockJson.Serialize(stored.Blocks) ?? DBNull.Value);
                     insert.Parameters.AddWithValue(
                         "$t",
@@ -1275,15 +1271,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                     {
                         await insert.ExecuteNonQueryAsync(cancellationToken);
                     }
-                    catch (SqliteException ex) when (IsMissingBlocksColumn(ex))
+                    catch (SqliteException ex) when (IsMissingPublicMessageColumn(ex))
                     {
-                        await EnsureColumnAsync(
-                            connection,
-                            transaction,
-                            "public_messages",
-                            "blocks_json",
-                            "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;",
-                            cancellationToken);
+                        await EnsurePublicMessageColumnsAsync(connection, transaction, cancellationToken);
                         await insert.ExecuteNonQueryAsync(cancellationToken);
                     }
                 }
@@ -1388,17 +1378,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
 
             return messages;
         }
-        catch (SqliteException ex) when (IsMissingBlocksColumn(ex))
+        catch (SqliteException ex) when (IsMissingPublicMessageColumn(ex))
         {
             try
             {
-                await EnsureColumnAsync(
-                    connection,
-                    transaction: null,
-                    "public_messages",
-                    "blocks_json",
-                    "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;",
-                    cancellationToken);
+                await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken);
                 return await ReadPublicMessagesCoreAsync(connection, sessionId, after, limit, cancellationToken);
             }
             catch (OperationCanceledException)
@@ -1455,17 +1439,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         {
             return await ReadPublicMessageHistoryPageCoreAsync(connection, sessionId, beforeSequence, limit, cancellationToken);
         }
-        catch (SqliteException ex) when (IsMissingBlocksColumn(ex))
+        catch (SqliteException ex) when (IsMissingPublicMessageColumn(ex))
         {
             try
             {
-                await EnsureColumnAsync(
-                    connection,
-                    transaction: null,
-                    "public_messages",
-                    "blocks_json",
-                    "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;",
-                    cancellationToken);
+                await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken);
                 return await ReadPublicMessageHistoryPageCoreAsync(connection, sessionId, beforeSequence, limit, cancellationToken);
             }
             catch (OperationCanceledException)
@@ -1496,10 +1474,10 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     {
         await using var command = connection.CreateCommand();
         command.CommandText = beforeSequence is null
-            ? "SELECT sequence, message_id, author, kind, body, created_at, blocks_json " +
+            ? "SELECT sequence, message_id, author, kind, body, created_at, blocks_json, host_model_label " +
               "FROM public_messages WHERE session_id = $s " +
               "ORDER BY sequence DESC LIMIT $limit"
-            : "SELECT sequence, message_id, author, kind, body, created_at, blocks_json " +
+            : "SELECT sequence, message_id, author, kind, body, created_at, blocks_json, host_model_label " +
               "FROM public_messages WHERE session_id = $s AND sequence < $before " +
               "ORDER BY sequence DESC LIMIT $limit";
         command.Parameters.AddWithValue("$s", sessionId);
@@ -1533,7 +1511,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     {
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "SELECT sequence, message_id, author, kind, body, created_at, blocks_json " +
+            "SELECT sequence, message_id, author, kind, body, created_at, blocks_json, host_model_label " +
             "FROM public_messages WHERE session_id = $s AND sequence > $after " +
             "ORDER BY sequence LIMIT $limit";
         command.Parameters.AddWithValue("$s", sessionId);
@@ -1574,7 +1552,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText =
-            "SELECT sequence, message_id, author, kind, body, created_at, blocks_json " +
+            "SELECT sequence, message_id, author, kind, body, created_at, blocks_json, host_model_label " +
             "FROM public_messages WHERE session_id = $s AND message_id = $m";
         command.Parameters.AddWithValue("$s", sessionId);
         command.Parameters.AddWithValue("$m", messageId);
@@ -1585,15 +1563,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 ? ReadPublicMessage(sessionId, reader)
                 : null;
         }
-        catch (SqliteException ex) when (IsMissingBlocksColumn(ex))
+        catch (SqliteException ex) when (IsMissingPublicMessageColumn(ex))
         {
-            await EnsureColumnAsync(
-                connection,
-                transaction,
-                "public_messages",
-                "blocks_json",
-                "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;",
-                cancellationToken);
+            await EnsurePublicMessageColumnsAsync(connection, transaction, cancellationToken);
             await using var retryReader = await command.ExecuteReaderAsync(cancellationToken);
             return await retryReader.ReadAsync(cancellationToken)
                 ? ReadPublicMessage(sessionId, retryReader)
@@ -1638,6 +1610,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 reader.GetString(5),
                 System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.RoundtripKind),
+            HostModelLabel = reader.FieldCount > 7 && !reader.IsDBNull(7) ? reader.GetString(7) : null,
             Blocks = reader.FieldCount > 6 && !reader.IsDBNull(6)
                 ? ChatMessageBlockJson.Deserialize(reader.GetString(6))
                 : null,
@@ -1722,9 +1695,19 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         "released_materials, vote_summary, resume_state, vote_round_sequence, backfillable_materials, " +
         "elapsed_active_seconds, active_since_utc FROM sessions";
 
-    private static bool IsMissingBlocksColumn(SqliteException ex) =>
+    private static bool IsMissingPublicMessageColumn(SqliteException ex) =>
         ex.SqliteErrorCode == 1
-        && ex.Message.Contains("no such column: blocks_json", StringComparison.OrdinalIgnoreCase);
+        && (ex.Message.Contains("no such column: blocks_json", StringComparison.OrdinalIgnoreCase)
+            || ex.Message.Contains("no such column: host_model_label", StringComparison.OrdinalIgnoreCase));
+
+    private static async Task EnsurePublicMessageColumnsAsync(
+        SqliteConnection connection, SqliteTransaction? transaction, CancellationToken cancellationToken)
+    {
+        await EnsureColumnAsync(connection, transaction, "public_messages", "blocks_json",
+            "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;", cancellationToken);
+        await EnsureColumnAsync(connection, transaction, "public_messages", "host_model_label",
+            "ALTER TABLE public_messages ADD COLUMN host_model_label TEXT NULL;", cancellationToken);
+    }
 
     private static Task EnsureColumnAsync(
         SqliteConnection connection,

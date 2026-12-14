@@ -3,6 +3,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { useContext, useEffect, useMemo } from 'react';
 import {
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -15,9 +16,9 @@ import { useAppState } from '../data/AppStateContext';
 import { readerCacheProgress } from '../data/readerCacheProgress';
 import { useAppReducedMotion } from '../theme/motion';
 import { useTheme } from '../theme/ThemeContext';
-import { FONT } from '../theme/tokens';
+import { FONT, SHAPE } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
-import { SPACE, COLORS, alpha as designAlpha, dur } from '../theme/design';
+import { LEADING, SPACE, TYPE_SCALE, COLORS, alpha as designAlpha, dur } from '../theme/design';
 import { DESIGN_TRANSITION_EXTRA, easingSpec } from '../theme/designEasing';
 import { designAnimation, designTransition } from '../theme/designAnimation';
 import { designGlowFromRule } from '../theme/designEquivalents';
@@ -40,15 +41,14 @@ function formatMb(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
 }
 
-/**
- * 左侧中性原稿纸页预览（t2s3/t2s4/t2s5 共用）：
- * 全部存好时呈一道斜向金色扫光（t2_sweep）。
- */
+/** 每一叠只表示对应分类的本机缓存进度。用抽象纸张代替封面，防止在授权前显示任何内容。 */
 function ManuscriptPreview({
   swept,
+  progress,
   reducedMotion,
 }: {
   swept: boolean;
+  progress: number;
   reducedMotion: boolean;
 }) {
   const palette = useTheme();
@@ -72,7 +72,7 @@ function ManuscriptPreview({
       style={[
         styles.paper,
         {
-          backgroundColor: palette.paper,
+          backgroundColor: palette.high,
           borderColor: Platform.OS === 'web' ? 'transparent' : designAlpha(palette.ink, 0.08),
         },
         Platform.OS === 'web'
@@ -82,16 +82,13 @@ function ManuscriptPreview({
           : {},
       ]}
     >
+      <View style={[styles.ln, { backgroundColor: designAlpha(palette.ink, .06) }]} />
+      <View style={[styles.paperTint, { backgroundColor: palette.paper, height: `${progress}%` }]} />
       <View style={styles.ln}>
-        <View style={[styles.lnHead, { backgroundColor: `${ink}7A` }]} />
-        {[1, 2, 3, 4, 5].map((i) => (
-          <View key={i} style={[styles.lnBar, { backgroundColor: `${ink}33` }]} />
+        <View style={[styles.lnHead, { backgroundColor: designAlpha(ink, .34) }]} />
+        {[100, 92, 82, 98, 68].map((width) => (
+          <View key={width} style={[styles.lnBar, { backgroundColor: designAlpha(ink,.16), width: `${width}%` }]} />
         ))}
-        <View style={[styles.lnBar, { backgroundColor: `${ink}33`, marginTop: SPACE[3] }]} />
-        {[6, 7, 8].map((i) => (
-          <View key={i} style={[styles.lnBar, { backgroundColor: `${ink}33` }]} />
-        ))}
-        <View style={[styles.lnBar, { backgroundColor: `${ink}33`, width: '62%' }]} />
       </View>
 
       <MotionView pointerEvents="none" style={[styles.sweepWrap, { opacity: swept ? 1 : 0 }, sweepMotion ?? null]}>
@@ -111,7 +108,7 @@ function ManuscriptPreview({
 }
 
 /**
- * 离线缓存界面（1:1 对齐 t2s3 正在存->都存好了 / t2s4 空间不足->重检 / t2s5 断点续传）。
+ * 保留空间不足、重检和断点续传逻辑。正常进度以四叠材料并列，窄屏自然换行。
  */
 export function DownloadScreen() {
   const app = useAppState();
@@ -156,8 +153,8 @@ export function DownloadScreen() {
   const shortageSavePct = displayPct;
 
   // 设计稿 t2s3/t2s4 的容量条与圆点都用「主题 ink/brass + 固定百分比」：日夜只换主题色本身，不换透明度。
-  const themeInk = palette.isDark ? COLORS.night.ink : COLORS.day.ink;
-  const themeBrass = palette.isDark ? COLORS.night.brass : COLORS.day.brass;
+  const themeInk = palette.ink;
+  const themeBrass = palette.brass;
 
   const handleRecheckShortage = () => {
     playSfx('tap');
@@ -242,12 +239,9 @@ export function DownloadScreen() {
   const sideLeft = Math.max(36, insets.left + 20);
   const sideRight = Math.max(36, insets.right + 20);
   const bottomPad = insets.bottom > 0 ? insets.bottom + 12 : 0;
-  const safeW = Math.max(320, winW - insets.left - insets.right);
-  const safeH = Math.max(320, winH - insets.top - insets.bottom);
-  const baseW = isPortrait ? 820 : 1180;
-  const baseH = isPortrait ? 1180 : 820;
-  const stageOffX = insets.left + Math.max(0, (safeW - baseW) / 2);
-  const stageOffY = insets.top + Math.max(0, (safeH - baseH) / 2);
+  const safeW = winW - sideLeft - sideRight;
+  const columns = isPortrait || safeW < 760 ? 2 : 4;
+  const stackWidth = Math.max(100, Math.min(196, Math.floor((safeW - SPACE[6] * (columns - 1)) / columns)));
 
   const shortageOk = shortageState === 'ok' || shortageState === 'done';
   const availMb = shortage
@@ -261,49 +255,25 @@ export function DownloadScreen() {
   const gapMb = Math.max(0, needMb - availMb);
 
   return (
-    <View
+    <ScrollView
       testID="download-root"
-      style={[
-        styles.root,
-        isPortrait
-          ? {
-              paddingTop: topPad,
-              paddingBottom: bottomPad,
-              paddingLeft: insets.left,
-              paddingRight: insets.right,
-            }
-          : null,
-      ]}
+      style={styles.root}
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{
+        flexGrow: 1, justifyContent: 'center', alignItems: 'center',
+        paddingTop: topPad + SPACE[6], paddingLeft: sideLeft, paddingRight: sideRight,
+      }}
     >
-      {/* 左侧中性原稿预览 */}
-      <View
-        style={
-          isPortrait
-            ? { alignSelf: 'center', marginTop: 48, marginBottom: 24, transform: [{ scale: 0.72 }] }
-            : { position: 'absolute', left: Math.max(sideLeft, stageOffX + 108), top: Math.max(topPad + 12, stageOffY + 116) }
-        }
-      >
-        <ManuscriptPreview swept={isComplete} reducedMotion={reducedMotion} />
-      </View>
-
-      {/* 右侧状态与进度面板 */}
       <View
         testID="download-panel"
-        style={
-          isPortrait
-            ? { paddingHorizontal: 48 }
-            : {
-                position: 'absolute',
-                left: stageOffX + 564,
-                right: Math.max(sideRight, winW - stageOffX - 1180 + 104),
-                top: Math.max(topPad + 12, stageOffY + 156),
-                paddingBottom: bottomPad,
-              }
-        }
+        style={{
+          width: '100%', maxWidth: mode === 'progress' ? stackWidth * columns + SPACE[6] * (columns - 1) : 640,
+          paddingBottom: bottomPad + SPACE[6],
+        }}
       >
         {mode === 'progress' ? (
           <>
-            <Text style={[styles.ttl, { color: palette.ink, fontFamily: FONT.disp }]}>
+            <Text style={[styles.ttl, { color: palette.ink, fontFamily: FONT.serif }]}>
               {isComplete ? '都存好了' : '把剧本存到这台平板'}
             </Text>
             <Text
@@ -325,47 +295,25 @@ export function DownloadScreen() {
                 </Text> : null}
             </View>
 
-            <View style={styles.catsGrid}>
+            <View style={styles.stacks}>
               {catList.map((c) => {
-                const ok = c.pct >= 100;
+                const complete = c.total > 0 && c.done >= c.total;
+                const progress = Math.max(0, Math.min(100, c.pct));
                 return (
-                  <View key={c.key} style={styles.catRow}>
-                    <Text
-                      style={[
-                        styles.catLbl,
-                        { color: ok ? palette.ink : palette.ink2, fontFamily: FONT.sans },
-                      ]}
-                    >
-                      {c.label}
-                    </Text>
-                    <View style={[styles.trk, { backgroundColor: designAlpha(themeInk, 0.12) }]}>
-                      <MotionView
-                        style={[
-                          styles.trkFill,
-                          {
-                            width: `${Math.min(100, c.pct)}%`,
-                            backgroundColor: palette.brass,
-                          },
-                          catBarMotion ?? null,
-                        ]}
-                      />
+                  <View key={c.key} style={{ width: stackWidth, gap: SPACE[3] }}
+                    accessible accessibilityRole="progressbar"
+                    accessibilityLabel={c.label}
+                    accessibilityValue={{ text: c.done + ' / ' + c.total }}>
+                    <View style={[styles.stackShadow, { backgroundColor: palette.line }]} />
+                    <ManuscriptPreview swept={complete} progress={progress} reducedMotion={reducedMotion} />
+                    <View style={{ gap: SPACE[1] }}>
+                      <Text style={{ color: complete ? palette.ink : palette.ink2, fontSize: TYPE_SCALE.prose, fontFamily: FONT.serif }}>
+                        {c.label}
+                      </Text>
+                      <Text style={[FONT.tabularNums, { color: palette.ink2, fontSize: TYPE_SCALE.body }]}>{c.done} / {c.total}</Text>
                     </View>
-                    <View style={styles.catDotCol}>
-                      <View
-                        style={[
-                          styles.catDot,
-                          {
-                            borderColor: ok ? palette.brass : palette.inkFaint,
-                            backgroundColor: ok ? palette.brass : 'transparent',
-                            transform: [{ scale: ok ? 1.15 : 1 }],
-                          },
-                          ok && isWeb
-                            ? ({
-                                boxShadow: `0 0 12px ${designAlpha(themeBrass, 0.75)}`,
-                              } as unknown as Record<string, unknown>)
-                            : {},
-                        ]}
-                      />
+                    <View style={[styles.trk, { backgroundColor: designAlpha(themeInk, .12) }]}>
+                      <MotionView style={[styles.trkFill, { width: `${progress}%`, backgroundColor: palette.brass }, catBarMotion ?? null]} />
                     </View>
                   </View>
                 );
@@ -768,7 +716,7 @@ export function DownloadScreen() {
           </>
         )}
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -777,31 +725,42 @@ const styles = StyleSheet.create({
     flex: 1,
     overflow: 'hidden',
   },
+  stacks: {
+    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center',
+    gap: SPACE[6], marginVertical: SPACE[6],
+  },
+  stackShadow: {
+    position: 'absolute', top: -SPACE[1], left: SPACE[1], right: SPACE[1],
+    height: SPACE[6], opacity: .46, borderRadius: SHAPE.sm,
+  },
+  paperTint: {
+    position: 'absolute', bottom: 0, left: 0, right: 0,
+  },
   paper: {
-    width: 384,
-    height: 576,
-    borderRadius: 10,
+    width: '100%',
+    aspectRatio: .75,
+    borderRadius: SHAPE.sm,
     borderWidth: Platform.OS === 'web' ? 0 : 1,
     overflow: 'hidden',
     position: 'relative',
   },
   ln: {
     position: 'absolute',
-    top: 44,
-    bottom: 44,
-    left: 36,
-    right: 36,
+    top: '15%',
+    bottom: '15%',
+    left: '12%',
+    right: '12%',
   },
   lnHead: {
     width: '28%',
-    height: 17,
-    borderRadius: 4,
-    marginBottom: 28,
+    height: '8%',
+    borderRadius: SPACE[1],
+    marginBottom: '18%',
   },
   lnBar: {
-    height: 7,
-    borderRadius: 4,
-    marginBottom: SPACE[4],
+    height: '3%',
+    borderRadius: SPACE[1],
+    marginBottom: '8%',
   },
   sweepWrap: {
     position: 'absolute',
@@ -811,29 +770,29 @@ const styles = StyleSheet.create({
     width: 176,
   },
   ttl: {
-    fontSize: 32,
-    lineHeight: 51.2,
-    letterSpacing: 3.8,
-    fontWeight: '400',
+    fontSize: TYPE_SCALE.title,
+    lineHeight: 44,
+    letterSpacing: 1,
+    fontWeight: '600',
   },
   sub: {
     marginTop: 8,
-    fontSize: 14,
-    lineHeight: 22.4,
-    minHeight: 22,
+    fontSize: TYPE_SCALE.prose,
+    lineHeight: LEADING.body,
   },
   pctRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
-    height: 76,
+    flexWrap: 'wrap',
+    gap: SPACE[3],
     marginTop: SPACE[6],
     marginBottom: 12,
   },
   pctBig: {
-    fontWeight: '200',
-    fontSize: 74,
-    lineHeight: 74,
+    fontWeight: '500',
+    fontSize: TYPE_SCALE.display * 2,
+    lineHeight: 96,
   },
   pctUnit: {
     fontSize: 24,
@@ -842,8 +801,8 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
   mbText: {
-    fontSize: 13,
-    lineHeight: 20.8,
+    fontSize: TYPE_SCALE.body,
+    lineHeight: LEADING.control,
   },
   catsGrid: {
     gap: SPACE[4],
@@ -863,19 +822,14 @@ const styles = StyleSheet.create({
     lineHeight: 24,
   },
   trk: {
-    flex: 1,
-    height: 3,
+    width: '100%',
+    height: SPACE[1],
     borderRadius: 3,
     overflow: 'hidden',
   },
   trkFill: {
     height: '100%',
     borderRadius: 3,
-  },
-  catDotCol: {
-    width: 18,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
   },
   // 设计稿 `#t2s5 .cat{grid-template-columns:88px 1fr 44px}`：右侧那个 44px 列。
   catRight: {
@@ -891,6 +845,8 @@ const styles = StyleSheet.create({
   },
   actionsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
     alignItems: 'center',
     gap: SPACE[4],
   },

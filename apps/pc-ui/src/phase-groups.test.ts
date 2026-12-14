@@ -23,6 +23,26 @@ describe('流程分幕', () => {
     ])
   })
 
+  it('按终局和终章语义分段，不把段内的复盘拆为另一个章节', () => {
+    const titles = Array<string>(28).fill('讨论')
+    titles[0] = '开场'
+    titles[8] = '上篇 · 阅读'
+    titles[12] = '下篇 · 阅读'
+    titles[16] = '终局挑战'
+    titles[18] = '阶段复盘'
+    titles[23] = '终章'
+    titles[27] = '全局复盘'
+    expect(groupTitles(...titles)).toEqual([
+      { label: '序章', start: 0, end: 8 },
+      { label: '上篇', start: 8, end: 12 },
+      { label: '下篇', start: 12, end: 16 },
+      { label: '终局', start: 16, end: 23 },
+      { label: '终章', start: 23, end: 28 },
+    ])
+    expect(groupTitles('开场', '上篇', '讨论', '下篇', '讨论', '终局', '讨论', '本轮复盘', '终幕'))
+      .toContainEqual({ label: '终局', start: 5, end: 8 })
+  })
+
   it('无明确幕次时均匀切成四到五段', () => {
     expect(groupTitles(...Array<string>(9).fill('环节')).map(({ start, end }) => end - start)).toEqual([2, 3, 2, 2])
     expect(groupTitles(...Array<string>(28).fill('环节')).map(({ start, end }) => end - start)).toEqual([6, 5, 6, 5, 6])

@@ -12,7 +12,6 @@ import type { PcShellSnapshot } from './pc-shell-contract'
 import productionShellSource from './ProductionShell.tsx?raw'
 
 const tokensCssSource = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), './generated/tokens.css'), 'utf8')
-const libraryCssSource = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), './styles/ported/library.css'), 'utf8')
 
 function makeRows(count: number, overrides?: (index: number) => Partial<PcLibraryRow>): PcLibraryRow[] {
   return Array.from({ length: count }, (_, i) => {
@@ -102,6 +101,38 @@ afterEach(() => {
 })
 
 describe('PC 端剧本库 3D 书架', () => {
+  it('全部铺开当前书架，搜索不触碰其他数据，选回待准备剧本不会误开局', async () => {
+    const rows = makeRows(24, i => i === 2 ? { title: '混合标题 Test 03' + '很长'.repeat(120) } : {})
+    const { sent } = mountShell(rows)
+    const trigger = await screen.findByRole('button', { name: '全部剧本' })
+    fireEvent.click(trigger)
+    const all = within(await screen.findByRole('dialog', { name: '全部剧本' }))
+    const search = all.getByRole('searchbox', { name: '找剧本' })
+    expect(all.getAllByRole('listitem')).toHaveLength(24)
+    const before = sent.filter(message => message.command === 'library.select').length
+    fireEvent.change(search, { target: { value: '不存在的剧本' } })
+    expect(all.getByRole('status')).toHaveTextContent('没找到')
+    expect(sent.filter(message => message.command === 'library.select')).toHaveLength(before)
+    fireEvent.change(search, { target: { value: '  ｔＥｓｔ 03  ' } })
+    expect(all.getAllByRole('listitem')).toHaveLength(1)
+    fireEvent.click(all.getByRole('button', { name: /混合标题.*准备未完成/ }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(sent.filter(message => message.command === 'library.select').at(-1)?.payload).toEqual(rows[2].key)
+    expect(sent.some(message => ['library.open', 'wizard.open'].includes(message.command))).toBe(false)
+    expect(await screen.findByRole('button', { name: '继续准备' })).toBeVisible()
+    fireEvent.click(trigger)
+    expect(within(await screen.findByRole('dialog')).getAllByRole('listitem')).toHaveLength(24)
+  })
+
+  it('全部中只有一项时按关闭不改变选择，保留原件入口', async () => {
+    const { sent } = mountShell(makeRows(1))
+    fireEvent.click(await screen.findByRole('button', { name: '全部剧本' }))
+    expect(within(await screen.findByRole('dialog')).getAllByRole('listitem')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '收起全部剧本' }))
+    expect(await screen.findByRole('button', { name: '看原件' })).toBeVisible()
+    expect(sent.some(message => message.command === 'library.open')).toBe(false)
+  })
+
   it('空书架保留四个呼吸书影，导入按钮打开向导', async () => {
     const { sent } = mountShell([])
     await waitFor(() => expect(screen.getByTestId('shelf-empty')).toBeTruthy())
@@ -127,13 +158,19 @@ describe('PC 端剧本库 3D 书架', () => {
     await waitFor(() => expect(screen.getByTestId('shelf-detail').getAttribute('aria-hidden')).toBe('false'))
   }, 10000)
 
-  it('桌面原件预览固定从右侧展开为玻璃侧板，左侧书架保留在场', async () => {
+  it('查看原件保留书架和三个可切换的分区', async () => {
     mountShell(makeRows(4))
     await waitFor(() => expect(getShelfBooks()).toHaveLength(4))
     fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const drawer = await screen.findByTestId('shelf-detail')
     await waitFor(() => expect(drawer.getAttribute('aria-hidden')).toBe('false'))
-    expect(drawer.querySelector('[role="tablist"][aria-label="剧本详情分区"]')).not.toBeNull()
+    const tabs = within(drawer).getByRole('tablist', { name: '剧本详情分区' })
+    for (const name of ['角色', '流程', '概览']) {
+      const current = within(tabs).getByRole('tab', { name })
+      fireEvent.click(current)
+      expect(within(tabs).getByRole('tab', { selected: true })).toBe(current)
+      expect(within(drawer).getByRole('tabpanel', { name })).not.toHaveAttribute('inert')
+    }
     expect(getShelfBooks()).toHaveLength(4)
   })
 
@@ -181,22 +218,18 @@ describe('PC 端剧本库 3D 书架', () => {
     await waitFor(() => expect(screen.getByTestId('shelf-detail').textContent).toContain('测试剧本 06'))
   })
 
-  it('5 本和 10 本使用新书架分层布局，不存在横向走马灯', async () => {
-    const r5 = mountShell(makeRows(5))
-    await waitFor(() => expect(getShelfBooks()).toHaveLength(5))
-    const shelf5 = screen.getByTestId('shelf')
-    expect(shelf5.className).toBe('shelf')
-    expect(screen.getByRole('listbox', { name: '剧本架' })).toBeInTheDocument()
-    expect(document.querySelector('.is-scroll')).toBeNull()
-    r5.view.unmount()
-
-    window.localStorage.clear()
-    window.sessionStorage.setItem('paletale-pc-library-count', '10')
-    mountShell(makeRows(10))
-    await waitFor(() => expect(getShelfBooks()).toHaveLength(10))
-    const shelf10 = screen.getByTestId('shelf')
-    expect(shelf10.className).toContain('shelf')
-    expect(document.querySelector('.is-scroll')).toBeNull()
+  it.each([5, 10, 24])('%i 本均可通过单个书架入口访问，最后一本可选中且可打开', async count => {
+    const rows = makeRows(count)
+    mountShell(rows)
+    const shelf = await screen.findByRole('listbox', { name: '剧本架' })
+    await waitFor(() => expect(within(shelf).getAllByRole('option')).toHaveLength(count))
+    expect(within(shelf).getAllByRole('option').filter(item => item.tabIndex === 0)).toHaveLength(1)
+    const last = within(shelf).getAllByRole('option').at(-1)!
+    fireEvent.doubleClick(last)
+    expect(last).toHaveAttribute('aria-selected', 'true')
+    const detail = await screen.findByRole('complementary', { name: '剧本详情' })
+    expect(within(detail).getByRole('heading', { name: rows[count - 1].title })).toBeInTheDocument()
+    expect(screen.queryByTestId('shelf-empty')).toBeNull()
   })
 
   it('5 本剧本与长混排书名在抽屉关闭与打开详情间切换正常，且长书名自动缩字号', async () => {
@@ -335,11 +368,28 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(bookToneIndex(-4)).toBe(0)
   })
 
+  it('公开缩略图只用内联栅格；非法地址和强调色回退且全部视图不加载原件', async () => {
+    const png = 'data:image/png;base64,iVBORw0KGgo='
+    const jpeg = 'data:image/jpeg;base64,/9j/2Q=='
+    const sources = [jpeg, png, 'data:image/svg+xml,<svg/>', '/private/page', 'https://invalid.example/asset', 'file:///local.png']
+    const rows = makeRows(sources.length, i => ({ coverUrl: sources[i], accentColor: 'url(/private/page)' }))
+    mountShell(rows)
+    await waitFor(() => expect(getShelfBooks()).toHaveLength(rows.length))
+    for (const book of getShelfBooks().slice(2)) {
+      expect(book.getAttribute('style')).not.toMatch(/url\(|svg|file:|private|invalid\.example/i)
+      expect(book).toHaveAttribute('data-cover', 'tone')
+    }
+    fireEvent.click(await screen.findByRole('button', { name: '全部剧本' }))
+    const dialog = await screen.findByRole('dialog', { name: '全部剧本' })
+    expect([...dialog.querySelectorAll('img')].map(img => img.getAttribute('src'))).toEqual([jpeg, png])
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(sources.length)
+  })
+
   it('自定义 coverUrl / accentColor / 兜底色调正确映射属性与 CSS 变量，且双主题令牌对比度 >= 4.5:1', async () => {
     const customRows: PcLibraryRow[] = [
       { key: { packageId: 'p-tone', packageVersion: '1.0', identity: 'i1' }, title: '测试剧本 01', playerCount: 4, canStart: true },
       { key: { packageId: 'p-accent', packageVersion: '1.0', identity: 'i2' }, title: '测试剧本 02', playerCount: 5, canStart: true, accentColor: '#8E2B33' },
-      { key: { packageId: 'p-cover', packageVersion: '1.0', identity: 'i3' }, title: '测试剧本 03', playerCount: 6, canStart: false, coverUrl: 'data:image/svg+xml,<svg/>' }
+      { key: { packageId: 'p-cover', packageVersion: '1.0', identity: 'i3' }, title: '测试剧本 03', playerCount: 6, canStart: false, coverUrl: 'data:image/jpeg;base64,/9j/2Q==' }
     ]
     mountShell(customRows)
     await waitFor(() => expect(getShelfBooks()).toHaveLength(3))
@@ -356,7 +406,7 @@ describe('PC 端剧本库 3D 书架', () => {
     const bookCover = screen.getByRole('option', { name: /测试剧本 03/ })
     expect(bookCover.getAttribute('data-cover')).toBe('image')
     expect(bookCover.getAttribute('data-book-tone')).toBeNull()
-    expect(bookCover.style.getPropertyValue('--book-cover-image')).toContain('data:image/svg+xml')
+    expect(bookCover.style.getPropertyValue('--book-cover-image')).toContain('data:image/jpeg;base64,')
 
     // 校验 tokens.css 中深浅两套 6 种色调令牌与文字色对比度
     const parseBlock = (selectorRe: RegExp) => {
@@ -601,10 +651,16 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(screen.queryByTestId('shelf-empty-title')).toBeNull()
   })
 
-  it('抽屉内容区与超长标题具备防裁切滚动与单行省略保护', () => {
-    expect(libraryCssSource).toMatch(/\.p1-stage\s+\.drawer\s+\.pane\s*\{[^}]*overflow-y:\s*auto[^}]*min-height:\s*0/s)
-    expect(libraryCssSource).toMatch(/\.p1-stage\s+\.drawer\s+\.rdetail\s*\{[^}]*overflow-y:\s*auto[^}]*min-height:\s*0/s)
-    expect(libraryCssSource).toMatch(/\.p1-stage\s+\.dhead\s+\.title-box\s+h3[\s\S]*text-overflow:\s*ellipsis/s)
+  it('超长混排标题仍保留完整书名，详情能关闭并归还焦点', async () => {
+    const title = '长标题混排Local 2026'.repeat(21)
+    mountShell(makeRows(1, () => ({ title })))
+    await screen.findByRole('option', { name: new RegExp(title) })
+    const trigger = screen.getByRole('button', { name: '看原件' })
+    fireEvent.click(trigger)
+    const detail = await screen.findByRole('complementary', { name: '剧本详情' })
+    expect(within(detail).getByRole('heading', { name: title })).toHaveAttribute('title', title)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(trigger).toHaveFocus())
   })
 
   it('UI-17：空简介点击改写时保持空草稿并使用 placeholder，不注入示例文案', async () => {

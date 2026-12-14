@@ -1,3 +1,5 @@
+import { publicHostModelLabel } from '../../../hostModelName';
+
 // 字段名与电脑端 /tablet/* 接口逐字一致。
 
 export interface Role {
@@ -180,6 +182,7 @@ export type ChatMessageBlock =
   | AudioClipChatBlock;
 
 export interface PublicMessage {
+  hostModelLabel?: string;
   messageId?: string;
   sequence: number;
   author: string; // 'Host' | 'Player' | 'System'
@@ -360,7 +363,11 @@ export function adminCaption(ui?: TableUi): string {
 
 import { readPalette, type PalettePair } from '../../../../design/tokens/runtimePalette';
 
+// 旧主机可以不传。拒绝把动态发现的供应商 ID、说明、地址等当作公开名称。
+export type HostModelLabel = string;
+
 export interface TableUi {
+  hostModelLabel?: HostModelLabel;
   paletteOverrides?: PalettePair;
   adminRoleNames?: string[];
   remainingCheckpoints?: number;
@@ -580,6 +587,9 @@ export function parsePublicMessage(j: Record<string, unknown>): PublicMessage {
   return {
     sequence: typeof j.sequence === 'number' ? Math.trunc(j.sequence) : 0,
     ...(typeof j.messageId === 'string' ? { messageId: j.messageId } : {}),
+    ...(j.author === 'Host' && j.kind === 'HostReply' && typeof j.hostModelLabel === 'string'
+      ? { hostModelLabel: publicHostModelLabel(j.hostModelLabel) }
+      : {}),
     author: String(j.author ?? 'System'),
     kind: String(j.kind ?? 'FlowEvent'),
     text: String(j.text ?? ''),
@@ -625,6 +635,7 @@ export function parseTableUi(j: Record<string, unknown>): TableUi {
   const phasesRaw = Array.isArray(j.phases) ? j.phases : [];
   const controlsRaw = Array.isArray(j.controls) ? j.controls : [];
   return {
+    hostModelLabel: publicHostModelLabel(j.hostModelLabel),
     paletteOverrides: readPalette(j.paletteOverrides),
     remainingCheckpoints: typeof j.remainingCheckpoints === 'number' ? Math.max(0, Math.trunc(j.remainingCheckpoints)) : 0,
     canOverrideCheckpointGate: j.canOverrideCheckpointGate === true,

@@ -46,6 +46,7 @@ class FakePc {
   catalogCalls = 0;
   publicCalls = 0;
   uiCalls = 0;
+  hostModelLabel?: unknown;
   floorRequests = 0;
   reachable = true;
 
@@ -144,6 +145,7 @@ class FakePc {
       this.tableEntered?.();
       if (this.pendingUi) return this.pendingUi;
       return jsonRes({
+        hostModelLabel: this.hostModelLabel,
         sessionId: this.sessionId,
         contentGeneration: this.generation,
         phaseTitle: this.phaseTitle,
@@ -209,6 +211,29 @@ describe('轮询容错与加载不卡死', () => {
     expect(await TabletApi.savedAddress()).toBe('192.168.1.20:5188');
     await TabletApi.clearAddress();
     expect(await TabletApi.savedAddress()).toBeNull();
+  });
+
+  test('T5 同局仅公开模型变更即更新，未知原始 ID、非文本和旧端无字段时隐藏', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const state = await connectFake(pc);
+    try {
+      const current = () => (state.ui as { hostModelLabel?: string }).hostModelLabel;
+      expect(current()).toBeUndefined();
+      for (const label of ['GPT 6.2 Sol', 'GPT 6.1 Sol', 'GPT 6 Luna', 'GPT 5.4', 'O3', 'Claude Sonnet 5.5', 'Claude Opus 5.5']) {
+        pc.hostModelLabel = label;
+        await state.poll();
+        expect(current()).toBe(label);
+      }
+      for (const value of ['private-provider/custom-id', 'GPT 6.2 Sol · private', ['GPT 6 Luna'], undefined]) {
+        pc.hostModelLabel = 'GPT 6.2 Sol';
+        await state.poll();
+        expect(current()).toBe('GPT 6.2 Sol');
+        pc.hostModelLabel = value;
+        await state.poll();
+        expect(current()).toBeUndefined();
+      }
+    } finally { state.dispose(); }
   });
 
   test('同步桌面和消息时不再请求发言队列', async () => {

@@ -145,6 +145,31 @@ function makeTestScripts(count: number): ShelfRowInput[] {
   })
 }
 
+test('铺开展示已安装剧本，搜索可退出、回焦并选中待准备剧本', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const rows = makeTestScripts(24)
+  rows[2].title += '长文本'.repeat(80)
+  await bootShelfMock(page, rows)
+  const open = page.getByRole('button', { name: '全部剧本' })
+  await open.click()
+  const modal = page.getByRole('dialog', { name: '全部剧本' })
+  const search = modal.getByRole('searchbox', { name: '找剧本' })
+  await expect(search).toBeFocused()
+  await expect(modal.getByRole('listitem')).toHaveCount(24)
+  await page.keyboard.press('Escape')
+  await expect(open).toBeFocused()
+  await open.click()
+  await search.fill('没有匹配')
+  await expect(modal.getByRole('status')).toBeVisible()
+  await search.fill('03')
+  await expect(modal.getByRole('listitem')).toHaveCount(1)
+  await modal.getByRole('button', { name: /准备未完成/ }).click()
+  await expect(modal).toBeHidden()
+  await expect(open).toBeFocused()
+  await expect(page.getByRole('button', { name: '继续准备' })).toBeVisible()
+  await expect(page.getByRole('option', { selected: true })).toHaveAccessibleName(/测试剧本 03/)
+})
+
 test('连续点击不同剧本时其余书位置不变，5 本与 10 本统一网格且无横向溢出', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootShelfMock(page, makeTestScripts(10))
@@ -188,15 +213,17 @@ test('网格方向键上下左右移动焦点、roving tabindex 与持久化选�
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootShelfMock(page, makeTestScripts(12))
 
-  const books = page.locator('.p1-stage .row > .book')
+  const books = page.getByRole('listbox', { name: '剧本架' }).getByRole('option')
   await expect(books).toHaveCount(12)
 
-  // 计算第 1 行有多少列
+  // 书脊可高低错落，不能用书顶固定像素差判断行。用第一本的中心水平线辨认同排。
   const firstRowCount = await books.evaluateAll(els => {
-    const firstTop = els[0].getBoundingClientRect().top
-    return els.filter(e => Math.abs(e.getBoundingClientRect().top - firstTop) < 8).length
+    const rects = els.map(el => el.getBoundingClientRect())
+    const baseline = (rects[0].top + rects[0].bottom) / 2
+    return rects.filter(rect => rect.top < baseline && baseline < rect.bottom).length
   })
   expect(firstRowCount).toBeGreaterThan(1)
+  expect(firstRowCount * 2).toBeLessThanOrEqual(await books.count())
 
   const firstBook = page.getByRole('option', { name: /测试剧本 01/ })
   await firstBook.focus()
@@ -209,6 +236,8 @@ test('网格方向键上下左右移动焦点、roving tabindex 与持久化选�
   const downTargetNum = String(2 + firstRowCount).padStart(2, '0')
   const downTarget = page.getByRole('option', { name: new RegExp(`测试剧本 ${downTargetNum}`) })
   await expect(downTarget).toBeFocused()
+  await expect(downTarget).toHaveAttribute('aria-selected', 'true')
+  await expect(books.filter({ visible: true }).and(page.getByRole('option', { selected: true }))).toHaveCount(1)
 
   await page.keyboard.press('ArrowLeft')
   const leftTargetNum = String(1 + firstRowCount).padStart(2, '0')
@@ -293,206 +322,98 @@ function wcagContrast(fg: [number, number, number], bg: [number, number, number]
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
 }
 
-function stringifyRgb(color: string): string {
-  const [r, g, b] = parseCssRgb(color)
-  const alpha = /rgba\([^)]*,\s*([\d.]+)\s*\)/i.exec(color.trim())?.[1]
-  return alpha === undefined ? `${r},${g},${b}` : `${r},${g},${b},${Number(alpha)}`
-}
-test('深色与浅色主题下四种设计稿色调及 accent/cover 卡面标题与人数文字对比度符合设计稿', async ({ page }) => {
-  const blackCover = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="320"><rect width="240" height="320" fill="#000000"/></svg>')
-  const whiteCover = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="320"><rect width="240" height="320" fill="#FFFFFF"/></svg>')
-  // 挑选出精确覆盖 data-book-tone 0..3（设计稿 sA 四本书）的测试标题 + accentColor + coverUrl
-  const rows: ShelfRowInput[] = [
-    { packageId: 'tone-0', title: '测试剧本 03', playerCount: 4, canStart: false }, // tone 0 + 准备未完成
-    { packageId: 'tone-1', title: '测试剧本 04', playerCount: 5, canStart: true },  // tone 1
-    { packageId: 'tone-2', title: '测试剧本 05', playerCount: 6, canStart: true },  // tone 2
-    { packageId: 'tone-3', title: '测试剧本 06', playerCount: 7, canStart: true },  // tone 3
-    { packageId: 'acc-dark', title: '测试剧本 07', playerCount: 5, canStart: true, accentColor: '#111111' },
-    { packageId: 'acc-red', title: '测试剧本 08', playerCount: 6, canStart: true, accentColor: '#8E2B33' },
-    { packageId: 'acc-blue', title: '测试剧本 11', playerCount: 4, canStart: true, accentColor: '#2563EB' },
-    { packageId: 'acc-teal', title: '测试剧本 12', playerCount: 7, canStart: false, accentColor: '#1E7A5F' },
-    { packageId: 'cov-blk', title: '测试剧本 09', playerCount: 5, canStart: false, coverUrl: blackCover },
-    { packageId: 'cov-wht', title: '测试剧本 10', playerCount: 4, canStart: true, coverUrl: whiteCover }
-  ]
+test('日夜逐本选中：六组兜底、四种强调色和黑白原画的书名与人数都清晰', async ({ page }) => {
+  const covers = await page.evaluate(() => ['black', 'white'].map(color => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 180
+    canvas.height = 240
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = color
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL('image/jpeg')
+  }))
+  const rows = makeTestScripts(12)
+  const accents = ['#111111', '#8E2B33', '#2563EB', '#1E7A5F']
+  accents.forEach((accentColor, index) => { rows[6 + index].accentColor = accentColor })
+  covers.forEach((coverUrl, index) => { rows[10 + index].coverUrl = coverUrl })
 
-  await page.setViewportSize({ width: 1280, height: 860 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1440, height: 900 })
   await bootShelfMock(page, rows)
-  await expect(page.locator('.p1-stage .row > .book')).toHaveCount(rows.length)
-
-  // 确认 4 种兜底色调都已渲染（四档端色全部来自 parity/spec/sA.json 的生成变量）
-  const tones = await page.locator('.p1-stage .book[data-book-tone]').evaluateAll(els =>
-    els.map(el => el.getAttribute('data-book-tone')).sort()
-  )
-  expect(tones).toEqual(['0', '1', '2', '3'])
-
+  const options = page.getByRole('option')
+  await expect(options).toHaveCount(rows.length)
+  // 只隐藏字形，不动字色、背景、行高及选择。不能拿绕 Y 轴收起的背面或邻册作底色。
+  await page.addStyleTag({ content: '[role="option"][aria-selected="true"] * { -webkit-text-fill-color: transparent !important; text-shadow: none !important; }' })
   const minRatios: Record<string, number> = {}
-  const keyMinPairs: Array<{ theme: string; tone: string | null; ratio: number; design: number }> = []
-  const designShortfalls: string[] = []
-  // 设计稿 sA 书封：墨色 #F6EBDD 叠在 --c1/--c2 渐变上，副文案是 70% 墨。
-  // 两套主题都用这套深底浅墨（设计稿不再有浅色麻纸书衣）。
-  const DESIGN_INK: [number, number, number] = [246, 235, 221]
-  const toneStops: Record<string, string[]> = await page.evaluate(() => {
-    const style = getComputedStyle(document.documentElement)
-    const tones: Record<string, string[]> = {}
-    for (const index of [0, 1, 2, 3]) {
-      tones[String(index)] = ['hi', 'mid', 'lo']
-        .map(part => style.getPropertyValue(`--book-tone-${index}-${part}`).trim())
-        .filter(Boolean)
-    }
-    return tones
-  })
-  const blend = (fg: [number, number, number], bg: [number, number, number], alpha: number): [number, number, number] => [
-    Math.round(fg[0] * alpha + bg[0] * (1 - alpha)),
-    Math.round(fg[1] * alpha + bg[1] * (1 - alpha)),
-    Math.round(fg[2] * alpha + bg[2] * (1 - alpha))
-  ]
-  // 设计稿字色对每种色阶（取最浅的一档为最差情形）的理论对比度，作为断言基准。
-  const designBaseline = (tone: string | null, role: string) => {
-    const stops = (tone && toneStops[tone]) || []
-    const ratios = stops.map(stop => {
-      const bg = parseCssRgb(stop)
-      const fg = role === 'meta' ? blend(DESIGN_INK, bg, 0.7) : DESIGN_INK
-      return wcagContrast(fg, bg)
-    })
-    return ratios.length ? Number(Math.min(...ratios).toFixed(2)) : 0
-  }
-  const expectedColor = (role: string) => role === 'title' ? DESIGN_INK.join(',') : role === 'meta' ? '246,235,221,0.8' : null
-  for (const theme of ['dark', 'light'] as const) {
-    if (theme === 'light') {
-      await page.getByRole('button', { name: '切换主题' }).click()
-    }
+  for (const theme of ['dark', 'light']) {
+    if (theme === 'light') await page.getByRole('button', { name: '切换主题' }).click()
     await expect(page.getByTestId('production-app')).toHaveAttribute('data-theme', theme)
-    await page.waitForTimeout(460)
-
-    // 先读取所有文字的计算样式颜色与元素包围盒
-    const targets = await page.evaluate(() => {
-      const books = Array.from(document.querySelectorAll('.p1-stage .book'))
-      return books.map((book, idx) => {
-        const coverEl = book.querySelector('.cover') ?? book
-        const bookRect = coverEl.getBoundingClientRect()
-        const items: Array<{ role: string; color: string; rect: { left: number; top: number; width: number; height: number } }> = []
-        for (const [sel, role] of [['.cover .t', 'title'], ['.cover .n', 'meta']] as const) {
-          const el = book.querySelector(sel)
-          if (!el) continue
-          const r = el.getBoundingClientRect()
-          if (r.width === 0 || r.height === 0) continue
-          items.push({
-            role,
-            color: getComputedStyle(el).color,
-            rect: { left: r.left, top: r.top, width: r.width, height: r.height }
-          })
-        }
-        const coverStyle = getComputedStyle(coverEl)
-        const volEl = book.querySelector('.vol') ?? book
-        const volStyle = getComputedStyle(volEl)
-        return {
-          pkg: book.closest('[data-package-id]')?.getAttribute('data-package-id') ?? String(idx),
-          mode: book.getAttribute('data-cover'),
-          tone: book.getAttribute('data-book-tone'),
-          bgImage: coverStyle.backgroundImage,
-          // 设计稿把未选中的书压暗，只对未压暗的书做像素对比度断言。
-          opaque: volStyle.opacity === '1' && (volStyle.filter === 'none' || volStyle.filter === ''),
-          book: { left: bookRect.left, top: bookRect.top, width: bookRect.width, height: bookRect.height },
-          items
-        }
-      })
-    })
-
-    // 暂时隐藏文字本身前景色以读取浏览器真实栅格化出的底层背景像素
-    await page.addStyleTag({ content: '.p1-stage .book .t, .p1-stage .book .n { color: transparent !important; }' })
-    const pngBuffer = await page.screenshot({ animations: 'disabled' })
-    await page.evaluate(() => {
-      const tags = document.querySelectorAll('style')
-      const last = tags[tags.length - 1]
-      if (last?.textContent?.includes('color: transparent !important')) last.remove()
-    })
-
-    const b64 = pngBuffer.toString('base64')
-    const sampled = await page.evaluate(async ({ imageB64, bookList }) => {
-      const img = new Image()
-      img.src = 'data:image/png;base64,' + imageB64
-      await img.decode()
-      const canvas = document.createElement('canvas')
-      canvas.width = img.width
-      canvas.height = img.height
-      const ctx = canvas.getContext('2d')!
-      ctx.drawImage(img, 0, 0)
-      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data
-
-      return bookList.map(book => ({
-        pkg: book.pkg,
-        mode: book.mode,
-        tone: book.tone,
-        bgImage: book.bgImage,
-        opaque: book.opaque,
-        items: book.items.map(item => {
-          // 取样区必须落在书封内部：行高 1.6 的竖排标题盒会比封面高，
-          // 越出封面的像素属于木架/追光，不能算成标题底色。
-          const left = Math.max(book.book.left, item.rect.left)
-          const right = Math.min(book.book.left + book.book.width, item.rect.left + item.rect.width)
-          const top = Math.max(book.book.top, item.rect.top)
-          const bottom = Math.min(book.book.top + book.book.height, item.rect.top + item.rect.height)
-          const x0 = Math.max(0, Math.round(left + (right - left) * 0.2))
-          const x1 = Math.min(canvas.width - 1, Math.round(right - (right - left) * 0.2))
-          const y0 = Math.max(0, Math.round(top + (bottom - top) * 0.25))
-          const y1 = Math.min(canvas.height - 1, Math.round(bottom - (bottom - top) * 0.25))
-          const samples: Array<[number, number, number]> = []
-          for (let py = y0; py <= Math.max(y0, y1); py += 1) {
-            for (let px = x0; px <= Math.max(x0, x1); px += 2) {
-              const idx = (py * canvas.width + px) * 4
-              samples.push([data[idx], data[idx + 1], data[idx + 2]])
-            }
-          }
-          return { role: item.role, color: item.color, samples }
+    const active = page.getByRole('option', { selected: true })
+    await active.press('Home')
+    const backgrounds = new Set<string>()
+    let min = Infinity
+    for (const [index, row] of rows.entries()) {
+      if (index) await active.press('ArrowRight')
+      await expect(active).toHaveAccessibleName(new RegExp(row.title))
+      const face = await active.evaluate(async (book, title) => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const items = [...book.querySelectorAll('*')].flatMap(el => {
+          if (el.childElementCount) return []
+          const role = el.textContent === title ? '标题' : /^[一二三四五六七八九十]+人$/.test(el.textContent || '') ? '人数' : ''
+          const { left, top, width, height } = el.getBoundingClientRect()
+          if (!role || width < 1 || height < 1 || !book.contains(document.elementFromPoint(left + width / 2, top + height / 2))) return []
+          const style = getComputedStyle(el)
+          const bg = getComputedStyle(el.parentElement!).backgroundImage
+          return [{ role, color: style.color, left, top, width, height, bg }]
         })
-      }))
-    }, { imageB64: b64, bookList: targets })
-
-    let themeMin = Infinity
-    for (const book of sampled) {
-      expect(book.bgImage, `${theme} ${book.pkg} (${book.mode}:${book.tone ?? ''})`).not.toBe('none')
-      for (const item of book.items) {
+        return items
+      }, row.title)
+      expect(face.map(item => item.role).sort(), theme + ' ' + row.packageId).toEqual(['人数', '标题'])
+      expect(face[0].bg).not.toBe('none')
+      if (row.coverUrl) expect(face[0].bg).toContain(row.coverUrl)
+      backgrounds.add(face[0].bg)
+      const clip = {
+        x: Math.floor(Math.min(...face.map(item => item.left))),
+        y: Math.floor(Math.min(...face.map(item => item.top))),
+        width: 0, height: 0,
+      }
+      clip.width = Math.ceil(Math.max(...face.map(item => item.left + item.width))) - clip.x
+      clip.height = Math.ceil(Math.max(...face.map(item => item.top + item.height))) - clip.y
+      const background = await page.screenshot({ clip, animations: 'disabled' })
+      const sample = await page.evaluate(async ({ png, targets, clip }) => {
+        const image = new Image()
+        image.src = 'data:image/png;base64,' + png
+        await image.decode()
+        const canvas = document.createElement('canvas')
+        canvas.width = image.width
+        canvas.height = image.height
+        const ctx = canvas.getContext('2d')!
+        ctx.drawImage(image, 0, 0)
+        return targets.map(item => {
+          const left = Math.round(item.left - clip.x + item.width * .15)
+          const top = Math.round(item.top - clip.y + item.height * .15)
+          const data = ctx.getImageData(left, top, Math.max(1, Math.floor(item.width * .7)), Math.max(1, Math.floor(item.height * .7))).data
+          const pixels = new Set<number>()
+          for (let i = 0; i < data.length; i += 4) pixels.add(data[i] * 65536 + data[i + 1] * 256 + data[i + 2])
+          return { color: item.color, role: item.role, samples: [...pixels] }
+        })
+      }, { png: background.toString('base64'), targets: face, clip })
+      for (const item of sample) {
         const fg = parseCssRgb(item.color)
-        let worstRatio = Infinity
-        let worstBackground: [number, number, number] | undefined
-        for (const bg of item.samples) {
-          const r = wcagContrast(fg, bg)
-          if (r < worstRatio) { worstRatio = r; worstBackground = bg }
+        const alpha = Number(/rgba\([^)]*,\s*([\d.]+)\s*\)/i.exec(item.color)?.[1] ?? 1)
+        let worst = Infinity
+        expect(item.samples.length).toBeGreaterThan(0)
+        for (const rgb of item.samples) {
+          const bg: [number, number, number] = [rgb >> 16, (rgb >> 8) & 255, rgb & 255]
+          const ink = fg.map((v, i) => v * alpha + bg[i] * (1 - alpha)) as [number, number, number]
+          worst = Math.min(worst, wcagContrast(ink, bg))
         }
-        if (item.role === 'title' && worstRatio < themeMin) themeMin = worstRatio
-        // 文字色必须就是设计稿的书封墨色 / 70% 墨，不能再用浅色麻纸 + 深墨字那套自造配色去凑 4.5:1。
-        const expected = book.mode === 'tone' ? expectedColor(item.role) : null
-        if (expected) {
-          expect(
-            stringifyRgb(item.color),
-            `${theme} tone-${book.tone ?? ''} ${item.role}：文字色必须是设计稿色，实测 ${item.color}`
-          ).toBe(expected)
-        }
-        const baseline = book.mode === 'tone' ? designBaseline(book.tone, item.role) : 0
-        if (book.opaque && baseline > 0) {
-          // 裁决（第五轮）：设计稿值不改。标题按大字号标准（≥3:1）；副文案目标 4.5:1，
-          // 设计稿颜色本身达不到的记进 PARITY.md「设计稿自身问题」，不在这里把 app 判失败。
-          const floor = item.role === 'title' ? 3 : 4.5
-          const expectedFloor = baseline >= floor ? floor : baseline - 0.5
-          expect(
-            worstRatio,
-            `${theme} tone-${book.tone ?? ''} ${item.role}; fg=${item.color}; bg=${JSON.stringify(worstBackground)}; 设计稿基准=${baseline}:1; 判定下限=${expectedFloor.toFixed(2)}:1`
-          ).toBeGreaterThanOrEqual(expectedFloor)
-        }
-        if (item.role === 'title' && book.mode === 'tone' && !designShortfalls.includes(`${theme} tone-${book.tone}`)) {
-          keyMinPairs.push({ theme, tone: book.tone, ratio: Number(worstRatio.toFixed(2)), design: baseline })
-          if (baseline < 3) designShortfalls.push(`${theme} tone-${book.tone}`, `${theme} tone-${book.tone}: 标题设计稿只有 ${baseline}:1（大字号下限 3:1），实测 ${worstRatio.toFixed(2)}:1`)
-        }
-        if ((item.role === 'meta' || item.role === 'badge') && book.mode === 'tone' && baseline < 4.5) {
-          designShortfalls.push(`${theme} tone-${book.tone} ${item.role}`, `${theme} tone-${book.tone} ${item.role}: 设计稿 ${baseline}:1（低于 4.5:1），实测 ${worstRatio.toFixed(2)}:1`)
-        }
+        min = Math.min(min, worst)
+        expect.soft(worst, theme + ' ' + row.packageId + ' ' + item.role).toBeGreaterThanOrEqual(4.5)
       }
     }
-    minRatios[theme] = Number(themeMin.toFixed(2))
+    expect(backgrounds.size, '每档底色或原画可辨，不允许全数回退').toBe(rows.length)
+    minRatios[theme] = Number(min.toFixed(2))
   }
-  // 设计稿自身达不到 4.5:1 的组合不篡改设计值，逐条报给验收方（见底部日志）。
-  console.log('CONTRAST_TITLE_RATIOS:', JSON.stringify(keyMinPairs))
-  if (designShortfalls.length) console.log('CONTRAST_DESIGN_SHORTFALL:', JSON.stringify([...new Set(designShortfalls)]))
-  expect(keyMinPairs.filter(pair => pair.design >= 4.5).length).toBeGreaterThan(0)
   console.log('CONTRAST_MIN_RATIOS:', JSON.stringify(minRatios))
 })

@@ -276,6 +276,7 @@ function catalogEquals(a: Catalog, b: Catalog): boolean {
 function tableUiEquals(a: TableUi, b: TableUi): boolean {
   if (a === b) return true;
   if (
+    a.hostModelLabel !== b.hostModelLabel ||
     !samePalette(a.paletteOverrides, b.paletteOverrides) ||
     a.canAdvanceNow !== b.canAdvanceNow ||
     a.canOverrideCheckpointGate !== b.canOverrideCheckpointGate ||

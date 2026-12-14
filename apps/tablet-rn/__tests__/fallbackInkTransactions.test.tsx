@@ -90,7 +90,7 @@ describe('角色本备用画布：输入仲裁与可撤销的笔迹事务', () =
     });
   };
 
-  test('默认不接手指；笔停留 450ms 预览直线，移动末端后整笔一次撤销', async () => {
+  test('R5 默认不接手指；笔停留 450ms 预览直线，移动末端后整笔一次撤销', async () => {
     await show();
     jest.useFakeTimers();
     down(0); move(20, 30); finish();
@@ -110,7 +110,7 @@ describe('角色本备用画布：输入仲裁与可撤销的笔迹事务', () =
     expect(notes.strokesFor(1)).toHaveLength(1);
   });
 
-  test('手指与笔共用颜色、宽度、撤销、持久化；双指接管不留下笔画', async () => {
+  test('R5 打开手指书写后手指与笔共用颜色、宽度、撤销、持久化；双指接管不留下笔画', async () => {
     notes.selectTool('highlighter');
     notes.setPenColorKey('brass');
     notes.setPenWidthRatio(0.82);

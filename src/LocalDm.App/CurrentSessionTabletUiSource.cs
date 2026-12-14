@@ -36,6 +36,12 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
 
     public HostViewModel? Host { get; init; }
     public Func<TabletPalettePair?>? Palette { get; init; }
+    public Func<ScriptPackage, TabletPalettePair?>? PublicPalette { get; init; }
+    public Func<string?>? HostModelId { get; init; }
+
+    // 顶栏是当前默认模型，不能拿它替代历史回复的实际来源。
+    private string? PublicModelLabel() =>
+        PublicHostModel.Format(LocalDm.Infrastructure.NativeCli.ModelCatalog.Canonicalize(HostModelId?.Invoke()));
 
     public async Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
     {
@@ -67,7 +73,8 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
             var result = TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking, progressMap);
             return result with
             {
-                PaletteOverrides = Palette?.Invoke(),
+                HostModelLabel = PublicModelLabel(),
+                PaletteOverrides = Palette?.Invoke() ?? PublicPalette?.Invoke(package),
                 HostActions = Host?.ReadTabletHostActionsSnapshot(),
                 HostAutonomyMode = Host?.ReadTabletAutonomyMode() ?? HostAutonomyMode.Assisted,
                 CuePlaybackCursor = Host?.ReadTabletCuePlaybackCursor(),
@@ -87,7 +94,8 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
             var result = TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking);
             return result with
             {
-                PaletteOverrides = Palette?.Invoke(),
+                HostModelLabel = PublicModelLabel(),
+                PaletteOverrides = Palette?.Invoke() ?? PublicPalette?.Invoke(package),
                 HostActions = Host is null ? null : TabletAdministrationBridge.ReadHostActions(Host),
                 HostAutonomyMode = Host?.HostAutonomyMode ?? HostAutonomyMode.Assisted,
                 CuePlaybackCursor = Host?.CuePlaybackCursor,

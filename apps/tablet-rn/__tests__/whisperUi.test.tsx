@@ -463,3 +463,45 @@ test('私聊向前查阅时暂停自动跟随，手动滑到底和换局后恢�
   await act(async () => { root.render(<WhisperScreen />); });
   expect(latest()).toBeNull();
 }));
+
+for (const transition of ['换人', '换局', '代次变化', '同人重领', '连接被替换', '离页重新进入', '身份未变'] as const) {
+  test(`V3 私聊重试等待中${transition}，失败回执只属于原认领`, withDom(async (container, root) => {
+    let finish!: () => void;
+    const whisper = jest.fn().mockImplementation(() => new Promise(resolve => {
+      finish = () => resolve({ ok: false, message: '发送受阻' });
+    }));
+    mockApp = createBaseApp({ whisper, taskIdentityEpoch: 0 });
+    const retry = () => container.querySelector<HTMLButtonElement>('button[aria-label*="点击重发"]');
+    await act(async () => { root.render(<WhisperScreen />); });
+    await act(async () => { latestOnChangeText?.('仅属于原认领的测试内容'); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="发送私聊"]')!.click(); });
+    await act(async () => { latestOnChangeText?.('下一条测试草稿'); });
+    await act(async () => { finish(); });
+    expect(retry()).not.toBeNull();
+    await act(async () => { retry()!.click(); });
+    expect(whisper).toHaveBeenCalledTimes(2);
+    expect(retry()).toBeNull();
+
+    if (transition === '换人') mockApp.myRoleId = 'r2';
+    if (transition === '换局') mockApp.sessionId = 's2';
+    if (transition === '代次变化') mockApp.generation += 1;
+    if (transition === '同人重领') mockApp.taskIdentityEpoch += 1;
+    if (transition === '连接被替换') mockApp = { ...mockApp, api: {} };
+    if (transition === '离页重新进入') await act(async () => { root.render(null); });
+    await act(async () => { root.render(<WhisperScreen />); });
+    await act(async () => { finish(); });
+
+    if (transition === '身份未变') {
+      expect(retry()).not.toBeNull();
+      expect(container.textContent).toContain('仅属于原认领的测试内容');
+      expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('下一条测试草稿');
+      await act(async () => { retry()!.click(); });
+      expect(whisper).toHaveBeenCalledTimes(3);
+      await act(async () => { finish(); });
+    } else {
+      expect(retry()).toBeNull();
+      expect(container.textContent).not.toContain('仅属于原认领的测试内容');
+      expect(whisper).toHaveBeenCalledTimes(2);
+    }
+  }));
+}

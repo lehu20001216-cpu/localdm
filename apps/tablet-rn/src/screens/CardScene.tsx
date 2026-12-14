@@ -1,5 +1,6 @@
 import { ActionPressable } from '../components/ActionPressable';
-import { SPACE } from '../theme/design';
+import { SPACE, TYPE_SCALE, LEADING } from '../theme/design';
+import { FONT } from '../theme/tokens';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -77,7 +78,7 @@ function Heading({ w, h, position, n, tilt, group, progress }: Frame & { group: 
   const theme = useTheme();
   const reduced = useAppReducedMotion();
   const { main, pre } = splitTitle(group);
-  const size = titleSize(main, w, h);
+  const size = Math.min(TYPE_SCALE.display, titleSize(main, w, h));
   const top = Math.max(152, Math.min(172, h * 0.16));
   const style = useAnimatedStyle(() => {
     const d = n - position.value;
@@ -101,7 +102,8 @@ function Heading({ w, h, position, n, tilt, group, progress }: Frame & { group: 
         <Text
           numberOfLines={1}
           adjustsFontSizeToFit
-          style={{ fontSize: 16, color: theme.ink2, letterSpacing: 1.28 }}
+          style={{ fontFamily: FONT.serif, fontSize: TYPE_SCALE.body, lineHeight: LEADING.control,
+            color: theme.ink2, maxWidth: w - SPACE[8] * 2 }}
         >
           {pre}
         </Text>
@@ -171,15 +173,18 @@ function Tile({
   };
   const transform = useAnimatedStyle(() => {
     const a = project();
+    // Limited fan: the title, card labels and neighbouring rows stay in their measured slots.
+    const offset = (box.x - w / 2) / Math.max(1, w / 2);
+    const angle = Math.min(7, 900 / Math.max(1, box.w)) * offset * a.seen;
     return {
       zIndex: 2000 + Math.round(a.z),
       transform: [
         { translateX: a.x - box.w / 2 },
-        { translateY: a.y - box.h / 2 },
+        { translateY: a.y - box.h / 2 + (offset * offset - 0.3) * SPACE[4] * a.seen },
         { perspective: 1250 },
         { rotateY: a.ry + 'deg' },
         { rotateX: tilt.value.y + 'deg' },
-        { rotateZ: a.rz + 'deg' },
+        { rotateZ: (a.rz + angle) + 'deg' },
         { scale: a.scale },
       ],
     };
@@ -196,9 +201,9 @@ function Tile({
           width: box.w,
           height: box.h,
           shadowColor: APP_COLORS.black,
-          shadowOffset: { width: 0, height: 14 },
-          shadowRadius: 16,
-          shadowOpacity: 0.45,
+          shadowOffset: { width: 0, height: SPACE[4] },
+          shadowRadius: SPACE[5],
+          shadowOpacity: theme.isDark ? 0.42 : 0.18,
         },
         transform,
       ]}
@@ -213,10 +218,10 @@ function Tile({
       )}
       <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: box.h + 6, alignSelf: 'center',
         flexDirection: 'row', gap: SPACE[1], alignItems: 'center' }, label]}>
-        <Text testID={'wall-number-' + cardId} style={{ fontSize: 16, color: theme.ink, fontWeight: '600' }}>
+        <Text testID={'wall-number-' + cardId} style={[{ fontSize: TYPE_SCALE.tabular, color: theme.ink, fontWeight: '500' }, FONT.tabularNums]}>
           {number}
         </Text>
-        {seen && <Text testID={'wall-seen-mark-' + cardId} style={{ fontSize: 12, color: theme.ink2 }}>
+        {seen && <Text testID={'wall-seen-mark-' + cardId} style={{ fontSize: TYPE_SCALE.meta, color: theme.ink2 }}>
           已看过
         </Text>}
       </Animated.View>
@@ -226,7 +231,7 @@ function Tile({
 
 function NextGroup({ name }: { name: string }) {
   const theme = useTheme();
-  return <Text numberOfLines={2} adjustsFontSizeToFit style={{ fontSize: 14, color: theme.ink2 }}>
+  return <Text numberOfLines={2} adjustsFontSizeToFit style={{ fontSize: TYPE_SCALE.body, color: theme.ink2, fontFamily: FONT.serif }}>
     下一组　{groupLabel(name)}
   </Text>;
 }

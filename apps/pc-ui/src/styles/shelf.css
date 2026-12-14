@@ -1,17 +1,14 @@
-/* 书架新设计样式（源自 docs/ui-redesign/_work/shelf/shelf.src.html）。
- * 覆盖关系：取代 design.generated.css 的 .dg.p1-stage.has-filled-shelf* 与 ported/sA.css（已不再挂 has-filled-shelf / many 类），
- * 以及 ported/library.css 中旧的 .p1-stage:not(.is-empty) 书架/书籍/木板规则。 */
-
+/* 片名、封面与开局动作分作三层；排位、滚轮和键盘导航共用原书架测量。 */
 .p1-stage {
-  --shelf-top: 12px;
-  --plank1: #6A3E26;
-  --plank2: var(--shelf-plank-bottom);
-  --lip: #8A5636;
-  --shelf-shade: rgba(0, 0, 0, .6);
-  --book-tone-4-hi: #34557A;
-  --book-tone-4-lo: #0F1B2A;
-  --book-tone-5-hi: #8A5A2A;
-  --book-tone-5-lo: #2C1A0B;
+  --shelf-top: max(var(--frame-rail), 9vh);
+  --shelf-aside: clamp(148px, 17vw, 320px);
+  --shelf-edge: clamp(var(--space-6), 5vw, 100px);
+  --folio-width: min(60vw, 1040px);
+  --shelf-shade: color-mix(in srgb, var(--shade) 60%, transparent);
+  /* 外来画面仅压低右侧题签和底部人数区域高光，深色区域保持原样。 */
+  --cover-veil: color-mix(in srgb, var(--paper-ink) 88%, var(--book-ink));
+  --cover-legibility: linear-gradient(to left, var(--cover-veil) 33%, transparent 58%),
+    linear-gradient(to top, var(--cover-veil) 16%, transparent 35%);
   --shelf-ease-spot: var(--ease-0d3-1d1-0d4-1);
   --shelf-ease-row: cubic-bezier(.3, .9, .3, 1);
   --shelf-ease-book: cubic-bezier(.25, 1.12, .4, 1);
@@ -20,11 +17,30 @@
   --shelf-ease-cta: var(--ease-0d3-1d7-0d5-1);
 }
 
-html[data-theme="light"] .p1-stage {
-  --plank1: var(--shelf-plank-top);
-  --plank2: var(--shelf-plank-bottom);
-  --lip: #EBD9BD;
-  --shelf-shade: rgba(70, 40, 24, .34);
+/* 空库的四道入场书影保留，底板让位给留白。 */
+.dg.p1-stage.is-empty .shelf { top: max(var(--frame-rail), 15vh); }
+.dg.p1-stage.is-empty .slots { height: min(40vh, 360px); gap: var(--space-4); }
+.dg.p1-stage.is-empty .slot {
+  width: min(18vw, 22vh);
+  height: auto;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--shape-tile);
+}
+.dg.p1-stage.is-empty .plank,
+.dg.p1-stage.is-empty .refl { display: none; }
+.dg.p1-stage.is-empty .empty-cta { top: 62%; gap: var(--space-5); }
+.dg.p1-stage.is-empty .empty-title { font-size: clamp(var(--fs-24), 4vw, var(--fs-48)); }
+.dg.p1-stage.is-empty .import-btn {
+  padding: var(--space-3);
+  width: clamp(76px, 13vh, 112px);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  font-family: var(--token-font-display);
+  font-size: var(--fs-20);
+  line-height: 1.2;
+  outline: var(--frame-rim) solid var(--brass);
+  outline-offset: var(--space-2);
 }
 
 /* clip 而不是 hidden：hidden 仍可被聚焦或 scrollIntoView 滚动，整排书会横移出画面 */
@@ -35,28 +51,19 @@ html[data-theme="light"] .p1-stage {
 .p1-stage:not(.is-empty) .bgx {
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(60% 55% at 50% 40%, var(--glow), transparent 72%),
-    repeating-linear-gradient(90deg, rgba(0, 0, 0, .10) 0 1px, transparent 1px 24px),
-    linear-gradient(180deg, var(--bg), var(--deep));
-}
-
-html[data-theme="light"] .p1-stage:not(.is-empty) .bgx {
-  background:
-    radial-gradient(60% 55% at 50% 40%, var(--glow), transparent 72%),
-    repeating-linear-gradient(90deg, rgba(120, 80, 50, .05) 0 1px, transparent 1px 24px),
-    linear-gradient(180deg, var(--bg), var(--deep));
+  background: radial-gradient(75% 85% at 65% 32%, var(--panel), transparent 82%),
+    linear-gradient(150deg, var(--bg), var(--deep));
 }
 
 .p1-stage:not(.is-empty) .spot {
   position: absolute;
-  left: 0;
-  top: 0;
+  left: var(--shelf-aside);
+  top: var(--shelf-top);
   width: 620px;
   height: 760px;
   margin: -380px 0 0 -310px;
   transform: translate(var(--sx, 600px), var(--sy, 400px));
-  background: radial-gradient(50% 50% at 50% 48%, color-mix(in srgb, var(--brass) 24%, transparent), transparent 72%);
+  background: radial-gradient(50% 50% at 50% 48%, color-mix(in srgb, var(--brass) 12%, transparent), transparent 72%);
   transition: transform var(--dur-700) var(--shelf-ease-spot);
   pointer-events: none;
   mix-blend-mode: screen;
@@ -64,14 +71,14 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .bgx {
 
 html[data-theme="light"] .p1-stage:not(.is-empty) .spot {
   mix-blend-mode: multiply;
-  background: radial-gradient(50% 50% at 50% 48%, rgba(255, 226, 178, .75), transparent 72%);
+  background: radial-gradient(50% 50% at 50% 48%, color-mix(in srgb, var(--brass) 8%, transparent), transparent 72%);
 }
 
 .p1-stage:not(.is-empty) .shelf {
   position: absolute;
-  left: 0;
-  right: 0;
-  top: var(--shelf-top, 12px);
+  left: var(--shelf-aside);
+  right: var(--space-8);
+  top: var(--shelf-top);
   bottom: var(--shelf-bottom, 136px);
   overflow: clip;
   perspective: none;
@@ -79,7 +86,9 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .spot {
 }
 
 .p1-stage.open:not(.is-empty) .shelf {
-  right: 658px;
+  left: 0;
+  right: calc(var(--folio-width) + var(--space-8));
+  bottom: var(--space-8);
 }
 
 .p1-stage:not(.is-empty) .shelf.paged {
@@ -94,30 +103,7 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .spot {
   transition: transform var(--dur-600) var(--shelf-ease-row);
 }
 
-.p1-stage:not(.is-empty) .plank {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 20px;
-  background: linear-gradient(180deg, var(--lip) 0 2px, var(--plank1) 2px, var(--plank2));
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.p1-stage:not(.is-empty) .plank::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
-  height: 64px;
-  background: linear-gradient(180deg, rgba(0, 0, 0, .4), transparent);
-  pointer-events: none;
-}
-
-html[data-theme="light"] .p1-stage:not(.is-empty) .plank::after {
-  background: linear-gradient(180deg, rgba(90, 60, 40, .2), transparent);
-}
+.p1-stage:not(.is-empty) .plank { display: none; }
 
 .p1-stage:not(.is-empty) .dots {
   position: absolute;
@@ -129,7 +115,7 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .plank::after {
 }
 
 .p1-stage.open:not(.is-empty) .dots {
-  right: 672px;
+  right: var(--folio-width);
 }
 
 .p1-stage:not(.is-empty) .dots button {
@@ -213,14 +199,25 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .plank::after {
 }
 
 .p1-stage:not(.is-empty) .book[data-cover="image"] .cover {
-  background-image: var(--book-cover-image), linear-gradient(150deg, var(--c1), var(--c2));
+  background-blend-mode: darken, darken, normal, normal;
+  background-image: var(--cover-legibility), var(--book-cover-image), linear-gradient(150deg, var(--c1), var(--c2));
   background-size: cover;
   background-position: center;
 }
 
-.p1-stage:not(.is-empty) .book[data-cover="accent"] .cover,
+.p1-stage:not(.is-empty) .book[data-cover="accent"] .cover {
+  background-blend-mode: darken, darken, normal;
+  background-image: var(--cover-legibility), linear-gradient(150deg, var(--book-accent), var(--c2));
+}
+
 .p1-stage:not(.is-empty) .book[data-cover="accent"] .spine {
-  background-image: linear-gradient(150deg, var(--book-accent), var(--c2));
+  background-blend-mode: darken, normal;
+  background-image: linear-gradient(var(--cover-veil), var(--cover-veil)), linear-gradient(150deg, var(--book-accent), var(--c2));
+}
+
+.p1-stage:not(.is-empty) .book[data-cover="accent"] :is(.cover, .spine),
+.p1-stage:not(.is-empty) .book[data-cover="image"] .cover {
+  --book-caption: var(--book-ink);
 }
 
 .p1-stage:not(.is-empty) .cover::before {
@@ -281,7 +278,7 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .plank::after {
 .p1-stage:not(.is-empty) .t {
   font-family: "ZCOOL XiaoWei", "Noto Serif SC", serif;
   writing-mode: vertical-rl;
-  color: var(--book-ink);
+  color: var(--book-caption);
   text-shadow: 0 1px 6px rgba(0, 0, 0, .45);
   white-space: nowrap;
   overflow: hidden;
@@ -302,7 +299,7 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .plank::after {
   bottom: calc(var(--h) * .06);
   font-size: var(--fs-13);
   letter-spacing: .08em;
-  color: rgba(246, 235, 221, .8);
+  color: var(--book-caption);
 }
 
 .p1-stage:not(.is-empty) .spine .t {
@@ -322,7 +319,7 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .plank::after {
   bottom: 17px;
   text-align: center;
   font-size: var(--fs-12);
-  color: rgba(246, 235, 221, .78);
+  color: var(--book-caption);
 }
 
 /* 没准备完的剧本：书底一条进度细线 */
@@ -382,24 +379,15 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .picked .book:not(.sel):not(.h
 
 .p1-stage:not(.is-empty) .p1-shelf-acts {
   position: absolute;
-  left: 50%;
-  bottom: 26px;
-  width: min(720px, calc(100% - 48px));
-  transform: translateX(-50%);
+  inset: auto var(--shelf-edge) var(--space-8);
   display: flex;
+  gap: var(--space-6);
   align-items: center;
-  gap: 12px;
-  padding: 16px var(--space-4) 16px 28px;
-  border-radius: 22px;
-  background: color-mix(in srgb, var(--panel) 78%, transparent);
-  backdrop-filter: blur(22px) saturate(1.3);
-  border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
-  box-shadow: 0 18px 50px -18px var(--shelf-shade), inset 0 1px 0 color-mix(in srgb, var(--ink) 8%, transparent);
   z-index: 4;
 }
 
 .p1-stage.open:not(.is-empty) .p1-shelf-acts {
-  opacity: 0;
+  visibility: hidden;
   pointer-events: none;
 }
 
@@ -411,15 +399,19 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .picked .book:not(.sel):not(.h
 
 .p1-stage:not(.is-empty) .p1-shelf-acts .txt.swap {
   opacity: 0;
-  transform: translateY(5px);
+  transform: translateY(var(--space-1));
 }
 
 .p1-stage:not(.is-empty) .p1-shelf-acts h3 {
+  position: absolute;
+  bottom: calc(100% + var(--space-5));
   margin: 0;
-  font-family: "ZCOOL XiaoWei", "Noto Serif SC", serif;
-  font-weight: 400;
-  font-size: var(--fs-26);
-  line-height: 1.25;
+  writing-mode: vertical-rl;
+  max-height: calc(100vh - var(--shelf-top) - var(--shelf-bottom) - var(--space-5));
+  font-family: var(--token-font-display);
+  font-weight: var(--weight-400);
+  font-size: clamp(var(--fs-28), 5.2vw, var(--fs-76));
+  line-height: 1.12;
   letter-spacing: .1em;
   white-space: nowrap;
   overflow: hidden;
@@ -427,24 +419,26 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .picked .book:not(.sel):not(.h
 }
 
 .p1-stage:not(.is-empty) .p1-shelf-acts p {
-  margin: 3px 0 0;
-  font-size: var(--fs-14);
-  color: var(--ink3);
+  margin: 0;
+  font-size: var(--fs-18);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink2);
 }
 
 .p1-stage:not(.is-empty) .p1-shelf-acts .ghost,
 .p1-stage:not(.is-empty) .p1-shelf-acts .cta {
   flex: none;
-  height: 44px;
-  border-radius: 99px;
-  padding: 0 var(--space-6);
-  font-size: var(--fs-15);
+  min-height: var(--frame-touch);
+  border-radius: var(--shape-cap);
+  padding: 0 var(--space-5);
+  font-size: var(--fs-18);
+  font-family: var(--token-font-display);
   transition: transform var(--dur-280) var(--shelf-ease-cta), box-shadow var(--dur-250), background var(--dur-200);
 }
 
 .p1-stage:not(.is-empty) .p1-shelf-acts .ghost {
-  border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
-  color: var(--ink2);
+  border: var(--shape-rim) solid var(--surface-hairline);
+  color: var(--ink);
 }
 
 .p1-stage:not(.is-empty) .p1-shelf-acts .ghost:hover {
@@ -454,7 +448,15 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .picked .book:not(.sel):not(.h
 .p1-stage:not(.is-empty) .p1-shelf-acts .cta {
   background: var(--brass);
   color: var(--on-brass);
-  font-weight: 600;
+  width: clamp(80px, 12vh, 124px);
+  height: auto;
+  padding: var(--space-3);
+  aspect-ratio: 1;
+  line-height: 1.15;
+  font-size: clamp(var(--fs-20), 2vw, var(--fs-28));
+  font-weight: var(--weight-400);
+  outline: var(--frame-rim) solid color-mix(in srgb, var(--brass) 60%, transparent);
+  outline-offset: var(--space-2);
   box-shadow: 0 6px 20px -6px color-mix(in srgb, var(--brass) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .35);
 }
 
@@ -463,8 +465,9 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .picked .book:not(.sel):not(.h
 }
 
 .p1-stage:not(.is-empty) .p1-shelf-acts .cta.off {
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
-  color: var(--ink2);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: var(--fs-18);
   box-shadow: none;
 }
 
@@ -491,13 +494,23 @@ html[data-theme="light"] .p1-stage:not(.is-empty) .picked .book:not(.sel):not(.h
 }
 
 @media (max-width: 780px) {
+  .p1-stage { --shelf-aside: var(--space-3); --folio-width: 100%; }
+  .p1-stage:not(.is-empty) .p1-shelf-acts h3 {
+    position: static;
+    writing-mode: horizontal-tb;
+    font-size: var(--fs-20);
+  }
+  .p1-stage:not(.is-empty) .p1-shelf-acts .ghost,
+  .p1-stage:not(.is-empty) .p1-shelf-acts .cta { padding: var(--space-2); font-size: var(--fs-14); }
+  .p1-stage:not(.is-empty) .p1-shelf-acts p { font-size: var(--fs-13); }
   .p1-stage.open:not(.is-empty) .shelf,
   .p1-stage.open:not(.is-empty) .dots {
     display: none;
   }
   .p1-stage:not(.is-empty) .p1-shelf-acts {
-    left: 12px;
-    right: 12px;
+    gap: var(--space-2);
+    left: var(--space-3);
+    right: var(--space-5);
     width: auto;
     bottom: 12px;
     transform: none;

@@ -48,7 +48,6 @@ import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
 import { FallbackInkPad, PensBar } from '../components/PensBar';
 import { StylusInkOverlay } from '../components/StylusInkOverlay';
-import { SegmentedControl } from '../components/SegmentedControl';
 import { DEFAULT_PAGE_ASPECT, computeContainedPageRect, screenPointToNormalizedPagePoint } from '../data/inkGeometry';
 import { roleIntroImageSource, pageImageSource, pageImageUri, prefetchAdjacentPages } from '../data/pageImages';
 import { KINDS, shakeAt, type UnsealKind } from '../components/unseal/kinds';
@@ -64,8 +63,8 @@ import { getNativeImageViewerModule, isNativePencilKitAvailable, PencilKitBridge
 import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
 import { openImageViewerTask } from '../data/imageViewerTask';
 import { useTheme } from '../theme/ThemeContext';
-import { FONT, MOTION } from '../theme/tokens';
-import { SPACE, COLORS, alpha as designAlpha, dur } from '../theme/design';
+import { FONT, MOTION, SHAPE } from '../theme/tokens';
+import { SPACE, TYPE_SCALE, LEADING, COLORS, alpha as designAlpha, dur } from '../theme/design';
 import { EASE, timing } from '../theme/designEasing';
 import { designAnimation } from '../theme/designAnimation';
 import { MotionView } from '../theme/cssMotion';
@@ -90,6 +89,28 @@ function attachStylusGuard<T>(gesture: T, maxTouches?: number): T {
     });
   }
   return gesture;
+}
+
+/** A visual window on the current page; taps still belong to the existing jump action. */
+function PageLocator({ active, count, opened }: { active: number; count: number; opened: number }) {
+  const palette = useTheme();
+  const visible = Math.min(count, 9);
+  const first = Math.max(0, Math.min(active - 4, count - visible));
+  return (
+    <View pointerEvents="none" style={styles.locator}>
+      {Array.from({ length: visible }, (_, index) => {
+        const page = first + index;
+        const edge = (first > 0 && index === 0) || (first + visible < count && index === visible - 1);
+        return (
+          <View key={page} style={[styles.pageDot, {
+            backgroundColor: page === active ? palette.brass : palette.ink,
+            opacity: page === active ? 1 : page < opened ? 0.46 : 0.17,
+            transform: [{ scale: edge ? 0.55 : 1 }],
+          }]} />
+        );
+      })}
+    </View>
+  );
 }
 
 export function ReaderScreen({
@@ -1041,21 +1062,29 @@ export function ReaderScreen({
               : { top: Math.max(insets.top, 36) },
           ]}
         >
-          <GlassSurface borderRadius={22} style={{ padding: 3 }}>
-            <SegmentedControl
-              options={[
-                { value: 'public', label: '流程手册' },
-                { value: 'truth', label: '真相复盘' },
-              ]}
-              value={showTruth ? 'truth' : 'public'}
-              compact={isPortrait}
-              testIdPrefix="reader-manual-seg"
-              onChange={(v) => {
-                playSfx('tap');
-                app.setViewingTruthInHandbook(v === 'truth');
-              }}
-            />
-          </GlassSurface>
+          {([['public', '流程手册'], ['truth', '真相复盘']] as const).map(([value, label]) => {
+            const selected = (showTruth ? 'truth' : 'public') === value;
+            return (
+              <ActionPressable
+                key={value}
+                testID={'reader-manual-seg-' + value}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                accessibilityState={{ selected }}
+                style={[styles.manualTab, { borderColor: selected ? palette.brass : 'transparent' }]}
+                onPress={() => {
+                  playSfx('tap');
+                  if (Platform.OS !== 'web') void Haptics.selectionAsync();
+                  app.setViewingTruthInHandbook(value === 'truth');
+                }}
+              >
+                <Text style={{ fontFamily: FONT.serif, fontSize: isPortrait ? TYPE_SCALE.prose : TYPE_SCALE.section,
+                  color: selected ? palette.ink : palette.ink2, fontWeight: selected ? '700' : '500' }}>
+                  {label}
+                </Text>
+              </ActionPressable>
+            );
+          })}
         </View>
       ) : null}
 
@@ -1101,7 +1130,7 @@ export function ReaderScreen({
               paddingBottom: stageBottomPad,
               opacity: liveMorphMode !== null || bookTransition !== null ? 0 : 1,
             },
-            !isRole && Platform.OS === 'web' ? ({ perspective: '1600px' } as unknown as Record<string, unknown>) : null,
+            Platform.OS === 'web' ? ({ perspective: '1600px' } as unknown as Record<string, unknown>) : null,
             !isRole ? stackSwapStyle : null,
           ]}
         >
@@ -1136,7 +1165,7 @@ export function ReaderScreen({
                     ? 0.4
                     : isPreviewSettings || offlineStripShown
                       ? 0.54
-                      : 0.55;
+                      : palette.isDark ? 0.5 : 0.82;
             const src = isCoverSlot
               ? coverSrc
               : sealed && !sealReady && app.api
@@ -1166,7 +1195,7 @@ export function ReaderScreen({
                 far={Math.abs(delta) === 2}
                 sideOffset={sideOffset}
                 sideScale={isSpreadPreview && Math.abs(delta) === 1 ? 1 : sideScale}
-                rotateSideDeg={!isRole ? 22 : 0}
+                rotateSideDeg={isSpreadPreview || isPortraitRoleFull ? 0 : 22}
                 isManual={!isRole}
                 dealDy={!isRole && dealOn ? dealDy : 0}
                 dealDelayMs={Math.abs(delta) === 0 ? 0 : 90}
@@ -1374,7 +1403,7 @@ export function ReaderScreen({
         </View>
       ) : null}
 
-      {/* 底部页码（角色本纯页码；手册态可拖动刻度条；设置预览时隐去以防与抽屉叠字） */}
+      {/* 底部页码（角色本点列与页码同属跳页入口；手册态可拖动刻度条；设置预览时隐去以防与抽屉叠字） */}
       {!hideChrome && !isPreviewSettings && pageCount > 0 ? (
         isRole ? (
           <Animated.View
@@ -1390,16 +1419,22 @@ export function ReaderScreen({
                   ? `当前在封面，共 ${pageCount} 页，点击跳转页码`
                   : `当前第 ${currentPage} 页，共 ${pageCount} 页，点击跳转页码`
               }
-              hitSlop={{ top: 14, bottom: 14, left: 24, right: 24 }}
+              hitSlop={hitArea(SPACE[8])}
+              style={styles.pageAction}
               onPress={() => {
                 playSfx('tap');
                 setJumpVisible(true);
               }}
             >
+              {!offlineStripShown && effectiveW >= 480 ? (
+                <GlassSurface borderRadius={SHAPE.chip}>
+                  <PageLocator active={jumpActiveIndex} count={jumpItems.length} opened={openedPages + Number(hasRoleCover)} />
+                </GlassSurface>
+              ) : null}
               <Text
                 style={[
                   styles.pnoText,
-                  { color: palette.ink2, fontFamily: FONT.sans },
+                  { color: palette.ink2, fontFamily: FONT.serif },
                   FONT.tabularNums,
                 ]}
               >
@@ -1423,12 +1458,16 @@ export function ReaderScreen({
                   if (w > 20 && Math.abs(w - tickTrackW) > 1) setTickTrackW(w);
                 }}
               >
+                <View pointerEvents="none" style={[styles.tickRail, { backgroundColor: palette.inkFaint }]} />
                 {Array.from({ length: tbarTickCount }, (_, idx) => {
                   const p = idx + 1;
                   const active = p === currentPage;
                   return (
                     <Pressable
                       key={p}
+                      accessibilityRole="button"
+                      accessibilityLabel={`第 ${p} 页`}
+                      accessibilityState={{ selected: active }}
                       hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
                       onPress={() => {
                         playSfx('tap');
@@ -1440,8 +1479,9 @@ export function ReaderScreen({
                         style={[
                           styles.tickLine,
                           {
-                            height: active ? 18 : 10,
-                            backgroundColor: active ? palette.brass : `${palette.ink}4D`,
+                            width: active ? SPACE[2] : Math.min(SPACE[2], tickTrackW / Math.max(1, tbarTickCount) * 0.6),
+                            height: active ? SPACE[2] : Math.min(SPACE[2], tickTrackW / Math.max(1, tbarTickCount) * 0.6),
+                            backgroundColor: active ? palette.brass : designAlpha(palette.ink, 0.36),
                           },
                           active && Platform.OS === 'web'
                             ? ({ boxShadow: `0 0 10px ${palette.brass}CC` } as unknown as Record<string, unknown>)
@@ -1628,7 +1668,7 @@ export function ReaderScreen({
           }}
         >
           <View style={styles.jheadLeft}>
-            <Text style={[styles.jtitle, { color: palette.ink, fontFamily: FONT.disp }]}>跳页</Text>
+            <Text style={[styles.jtitle, { color: palette.ink, fontFamily: FONT.serif }]}>跳页</Text>
             <Text style={[styles.jsub, { color: palette.ink3 }, FONT.tabularNums]}>
               {isRole ? `已拆封 ${openedPages} / ${pageCount}` : `共 ${pageCount} 页`}
             </Text>
@@ -1768,7 +1808,7 @@ export function ReaderScreen({
                               fontFamily: FONT.serif,
                               fontSize: Math.max(28, Math.round(jumpLayout.cellWidth * 0.42)),
                               lineHeight: Math.max(32, Math.round(jumpLayout.cellWidth * 0.46)),
-                              color: teasing ? palette.brass : designAlpha(palette.ink, 0.56),
+                              color: teasing ? palette.brass : palette.ink3,
                               transform: [{ scale: teasing ? 1.06 : 1 }],
                             },
                             FONT.tabularNums,
@@ -1781,7 +1821,7 @@ export function ReaderScreen({
                             styles.jsealHint,
                             {
                               color: designAlpha(palette.ink, 0.88),
-                              opacity: teasing ? 0.95 : 0,
+                              opacity: teasing ? 1 : 0.8,
                               transform: [{ translateY: teasing ? 0 : 3 }],
                             },
                           ]}
@@ -2403,6 +2443,11 @@ function TrioPageSlot({
               reveal={reveal}
               opening={revealing}
             />
+          ) : null}
+          {isCenter && isNextToOpen && sealed && !opening && !offlineMissing && app.online ? (
+            <View pointerEvents="none" style={styles.holdHint}>
+              <Text style={[styles.holdHintText, { color: palette.ink, backgroundColor: palette.panel }]}>长按拆开</Text>
+            </View>
           ) : null}
         </View>
       </Pressable>
@@ -3031,7 +3076,7 @@ function FullscreenReaderOverlay({
 
   return (
     <View
-      style={styles.fsRoot}
+      style={[styles.fsRoot, { backgroundColor: designAlpha(palette.deep, 0.97) }]}
       testID="fullscreen-reader-overlay"
       onAccessibilityEscape={onClose}
       accessibilityActions={[{ name: 'escape', label: '关闭全屏阅读' }]}
@@ -3276,14 +3321,14 @@ function FullscreenReaderOverlay({
           pointerEvents="box-none"
         >
           <View style={styles.fsTopLeft}>
-            <GlassSurface borderRadius={20} style={styles.fsPagePill}>
+            <View style={styles.fsPagePill}>
               <Text
                 testID="fs-page-indicator"
                 style={[styles.fsPageText, { color: palette.ink }, FONT.tabularNums]}
               >
                 第 {page} / {sealed ? totalPages : maxPage} 页
               </Text>
-            </GlassSurface>
+            </View>
             {isZoomed ? (
               <ActionPressable
                 testID="fs-reset-zoom-btn"
@@ -3441,6 +3486,15 @@ const styles = StyleSheet.create({
     position: 'absolute',
     zIndex: 15,
     alignSelf: 'center',
+    flexDirection: 'row',
+    gap: SPACE[5],
+  },
+  manualTab: {
+    minHeight: SHAPE.androidTouch,
+    paddingHorizontal: SPACE[1],
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderBottomWidth: 2,
   },
   stage: {
     flex: 1,
@@ -3465,15 +3519,49 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  holdHint: {
+    position: 'absolute',
+    alignSelf: 'center',
+    bottom: '9%',
+  },
+  holdHintText: {
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.prose,
+    lineHeight: LEADING.body,
+    paddingHorizontal: SPACE[4],
+    paddingVertical: SPACE[1],
+    borderRadius: SHAPE.chip,
+    overflow: 'hidden',
+  },
   pnoWrap: {
     position: 'absolute',
     bottom: 88,
     alignSelf: 'center',
   },
+  pageAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACE[3],
+    minHeight: SPACE[8],
+    minWidth: SHAPE.androidTouch,
+    justifyContent: 'center',
+  },
+  locator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: SPACE[8],
+    paddingHorizontal: SPACE[4],
+    gap: SPACE[2],
+  },
+  pageDot: {
+    width: SPACE[2],
+    height: SPACE[2],
+    borderRadius: SPACE[1],
+  },
   pnoText: {
-    fontSize: 13,
-    letterSpacing: 2.6,
-    paddingLeft: 2.6,
+    fontSize: TYPE_SCALE.tabular,
+    lineHeight: LEADING.control,
+    letterSpacing: 0.5,
     fontVariant: ['tabular-nums'],
   },
   webSealNumBox: {
@@ -3547,7 +3635,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: designAlpha(APP_COLORS.nightDeep, 0.96),
     zIndex: 50,
     alignItems: 'center',
     justifyContent: 'center',
@@ -3610,11 +3697,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   fsPageText: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.prose,
+    lineHeight: LEADING.body,
+    fontWeight: '600',
   },
   fsResetZoomText: {
-    fontSize: 12.5,
+    fontSize: TYPE_SCALE.meta,
     fontWeight: '600',
   },
   fsToolBtn: {
@@ -3661,11 +3750,11 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   jtitle: {
-    fontSize: 22,
-    letterSpacing: 3,
+    fontSize: TYPE_SCALE.title,
+    fontWeight: '600',
   },
   jsub: {
-    fontSize: 13,
+    fontSize: TYPE_SCALE.body,
     fontVariant: ['tabular-nums'],
   },
   jclose: {
@@ -3680,12 +3769,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   jumpThumbCell: {
-    borderRadius: 8,
+    borderRadius: SPACE[1],
     overflow: 'hidden',
     position: 'relative',
     shadowColor: APP_COLORS.black,
-    shadowOpacity: 0.75,
-    shadowRadius: 13,
+    shadowOpacity: 0.26,
+    shadowRadius: SPACE[3],
     shadowOffset: { width: 0, height: 6 },
   },
   jseal: {
@@ -3699,7 +3788,7 @@ const styles = StyleSheet.create({
     lineHeight: 54,
   },
   jsealHint: {
-    fontSize: 11,
+    fontSize: TYPE_SCALE.meta,
     letterSpacing: 0.9,
   },
   jnumPill: {
@@ -3711,7 +3800,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   jnumText: {
-    fontSize: 11,
+    fontSize: TYPE_SCALE.meta,
     fontVariant: ['tabular-nums'],
   },
   offlinePageMissing: {
@@ -3786,7 +3875,7 @@ const styles = StyleSheet.create({
     height: targetFor(Platform.OS),
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: SPACE[5],
     zIndex: 18,
   },
   tbarTicks: {
@@ -3797,15 +3886,21 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     position: 'relative',
   },
+  tickRail: {
+    position: 'absolute',
+    left: -SPACE[2],
+    right: -SPACE[2],
+    height: SPACE[8],
+    borderRadius: SHAPE.chip,
+  },
   tickHit: {
     height: '100%',
+    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 3,
   },
   tickLine: {
-    width: 2,
-    borderRadius: 1,
+    borderRadius: SPACE[1],
   },
   tbarCountBtn: {
     minHeight: targetFor(Platform.OS),
@@ -3814,8 +3909,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tbarCountText: {
-    fontSize: 12,
-    letterSpacing: 1,
+    fontSize: TYPE_SCALE.tabular,
+    lineHeight: LEADING.control,
+    letterSpacing: 0.5,
     fontVariant: ['tabular-nums'],
   },
   mthumb: {

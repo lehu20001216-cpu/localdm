@@ -42,11 +42,11 @@ import { cardFaceAspectRatio, type ClueCard } from '../data/models';
 import { getPref, setPref } from '../data/storage';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
-import { FONT } from '../theme/tokens';
+import { FONT, SHAPE } from '../theme/tokens';
 import { formatCardDisplayTitle } from '../utils/cardsLayout';
 import { rubberPosition, swipeSpring, swipeTarget, usePagedPosition } from '../utils/pagedPosition';
 import { playSfx } from '../utils/sfx';
-import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, COLORS, TYPE_SCALE, LEADING, alpha as designAlpha } from '../theme/design';
 import { timing } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
@@ -105,6 +105,14 @@ function useCardTiming() {
   return values;
 }
 
+type CardPair = { scope: string; first: string; second?: string };
+
+// 只保存编号，不保留跨局的卡片快照。释放后重领同角色也要清空。
+function comparisonScope(app: ReturnType<typeof useAppState>) {
+  return JSON.stringify([app.taskIdentityEpoch, app.networkImageVersion,
+    app.catalog.sessionId, app.catalog.generation, app.myRoleId]);
+}
+
 export function CardStage() {
   const app = useAppState();
   const palette = useTheme();
@@ -133,7 +141,7 @@ export function CardStage() {
   // Keep the visible album stable while an unread item becomes read. The list
   // beneath it stays anchored where it was, even when swiping across groups.
   const [focus, setFocus] = useState<{
-    from: Rect | null; album: ClueCard[]; index: number; originY: number;
+    from: Rect | null; album: ClueCard[]; index: number; originY: number; scope: string;
   } | null>(null);
   useEffect(() => {
     if (app.showDemoMode) {
@@ -184,7 +192,19 @@ export function CardStage() {
   const [selectedId, setSelectedId] = useState<string | null>(() => app.pendingFocusCardId);
   const setCardViewerOpenRef = useRef(app.setCardViewerOpen);
   setCardViewerOpenRef.current = app.setCardViewerOpen;
-  const isViewerOpen = focus !== null;
+  const [pair, setPair] = useState<CardPair | null>(null);
+  const scope = comparisonScope(app);
+  const pin = pair?.scope === scope && !app.pendingFocusCardId
+    ? app.catalog.cards.find(c => c.cardId === pair.first && c.isAvailable) : undefined;
+  const peer = pin && pair?.second && pair.second !== pin.cardId
+    ? app.catalog.cards.find(c => c.cardId === pair.second && c.isAvailable) : undefined;
+  const comparable = !!pin && app.catalog.cards.some(c => c.cardId !== pin.cardId && c.isAvailable);
+  useEffect(() => {
+    if (pair && (!comparable || (pair.second && !peer))) setPair(null);
+  }, [pair, comparable, peer]);
+  const picking = comparable && !pair?.second;
+  useAndroidBack(45, picking, () => { setPair(null); return true; });
+  const isViewerOpen = focus !== null || !!peer;
   useEffect(() => {
     setCardViewerOpenRef.current?.(isViewerOpen);
   }, [isViewerOpen]);
@@ -269,7 +289,7 @@ export function CardStage() {
     const target = allOrdered.find((c) => c.cardId === pendingFocusCardId && c.isAvailable);
     if (target) {
       const album = allOrdered.filter(c => c.isAvailable);
-      setFocus({ from: null, album, index: album.indexOf(target), originY: scrollY.current });
+      setFocus({ from: null, album, index: album.indexOf(target), originY: scrollY.current, scope: comparisonScope(app) });
       userScroll.current = true;
     }
     app.clearPendingFocusCard();
@@ -315,13 +335,21 @@ export function CardStage() {
     if (!card.isAvailable) return;
     playSfx('tap');
     if (Platform.OS !== 'web') void Haptics.selectionAsync();
+    if (pair) {
+      if (picking && card.cardId !== pin?.cardId && pair.scope === comparisonScope(app) &&
+          app.catalog.cards.some(c => c.cardId === card.cardId && c.isAvailable)) {
+        userScroll.current = true;
+        setPair(active => active === pair ? { ...pair, second: card.cardId } : active);
+      }
+      return;
+    }
     const from = await getCellRect(card.cardId);
     userScroll.current = true;
     const index = visibleCards.findIndex(c => c.cardId === card.cardId);
     if (index < 0) return;
     setHighlight(null);
-    setFocus({ from, album: visibleCards, index, originY: scrollY.current });
-  }, [visibleCards]);
+    setFocus({ from, album: visibleCards, index, originY: scrollY.current, scope });
+  }, [visibleCards, pair, picking, pin, app, scope]);
   const registerGridCellRef = useCallback((cardId: string, node: ViewRef | null) => {
     if (node) cellRefs.current.set(cardId, node);
     else cellRefs.current.delete(cardId);
@@ -352,7 +380,9 @@ export function CardStage() {
     }
     return [...map].map(([name, cards]) => ({ name, cards }));
   }, [visibleCards]);
-  const scenes = useMemo(() => buildScenes(sections, w, h, target), [sections, w, h, target]);
+  const pinHeight = comparable ? SHAPE.androidTouch + SPACE[4] : 0;
+  const sceneHeight = h - pinHeight;
+  const scenes = useMemo(() => buildScenes(sections, w, sceneHeight, target), [sections, w, sceneHeight, target]);
   const current = Math.max(
     0,
     scenes.findIndex((s) => s.items.some((o) => o.card.cardId === selectedCard?.cardId)),
@@ -364,11 +394,11 @@ export function CardStage() {
     setHighlight(null);
     setSelectedId(card.cardId);
   };
-  const top = Math.max(136, topPad + 112);
+  const top = Math.max(136, topPad + 112) + pinHeight;
   const left = Math.min(w * 0.28, h > w ? 196 : 296);
   const flatWidth = Math.max(1, w - left - (h > w ? 28 : 40) - insets.right);
   const sectionTitleHeight = 52;
-  const sectionPad = 14;
+  const sectionPad = SPACE[4];
   const flat = useMemo(() => {
     let y = 0;
     const offsets = new Map<string, number>();
@@ -481,7 +511,7 @@ export function CardStage() {
             </MotionView>
           ))}
         </View>
-        <Text style={[styles.emptyTitle, { color: palette.ink3, fontFamily: FONT.disp }]}>还没有线索卡</Text>
+        <Text style={[styles.emptyTitle, { color: palette.ink2, fontFamily: FONT.serif }]}>还没有线索卡</Text>
       </View>
     );
   }
@@ -510,20 +540,22 @@ export function CardStage() {
       {!reducedMotion && Platform.OS !== 'web' && (!grid || isViewerOpen) && <DeviceTilt tilt={tilt} />}
       {ready &&
         (!grid ? (
-          <CardScene
-            scenes={scenes}
-            current={current}
-            w={w}
-            h={h}
-            change={change}
-            open={(card) => void openFocus(card)}
-            render={tile}
-            highlight={highlight}
-            resize={resize}
-            progress={fraction}
-            seen={(c) => app.cardView(c.cardId).seen}
-            tilt={tilt}
-          />
+          <View style={[StyleSheet.absoluteFill, { top: pinHeight }]}>
+            <CardScene
+              scenes={scenes}
+              current={current}
+              w={w}
+              h={sceneHeight}
+              change={change}
+              open={(card) => void openFocus(card)}
+              render={tile}
+              highlight={highlight}
+              resize={resize}
+              progress={fraction}
+              seen={(c) => app.cardView(c.cardId).seen}
+              tilt={tilt}
+            />
+          </View>
         ) : (
           <GestureDetector gesture={gridPinch}>
             <ScrollView
@@ -547,20 +579,18 @@ export function CardStage() {
                 if (section && section.name !== name) setSelectedId(section.rows[0]![0]!.card.cardId);
               }}
             >
-              {flat.layout.flatMap(({ name: section, rows, count }, i) => [
+              {flat.layout.flatMap(({ name: section, rows, count }) => [
                 <View key={'title-' + section} testID={'cards-grid-section-header-' + section}
                   style={{ height: sectionTitleHeight, width: flatWidth, paddingHorizontal: sectionPad,
-                    backgroundColor: palette.bg, flexDirection: 'row', alignItems: 'center', gap: 12,
-                    borderBottomWidth: 1, borderColor: palette.inkFaint }}>
+                    backgroundColor: palette.bg, flexDirection: 'row', alignItems: 'center', gap: SPACE[3] }}>
                   <Text numberOfLines={2} adjustsFontSizeToFit
-                    style={{ flex: 1, color: palette.ink, fontFamily: FONT.sans, fontSize: 18, fontWeight: '600' }}>
+                    style={{ flex: 1, color: palette.ink, fontFamily: FONT.serif, fontSize: TYPE_SCALE.section, fontWeight: '600' }}>
                     {groupLabel(section)}
                   </Text>
-                  <Text style={{ color: palette.ink2, fontSize: 15 }}>{count} 张</Text>
+                  <Text style={[{ color: palette.ink2, fontSize: TYPE_SCALE.tabular }, FONT.tabularNums]}>{count} 张</Text>
                 </View>,
                 <View key={'body-' + section} testID={'cards-grid-section-' + section}
-                  style={{ padding: sectionPad, paddingBottom: 0, marginBottom: 20, width: flatWidth,
-                    backgroundColor: designAlpha(palette.ink, i % 2 === 0 ? 0.025 : 0.055) }}>
+                  style={{ padding: sectionPad, paddingBottom: 0, marginBottom: SPACE[5], width: flatWidth }}>
                   {rows.map((row) => (
                     <View
                       key={row[0]!.card.cardId}
@@ -597,7 +627,7 @@ export function CardStage() {
           contentContainerStyle={
             grid
               ? { paddingBottom: SPACE[8] }
-              : { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12 }
+              : { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: SPACE[6], gap: SPACE[3] }
           }
         >
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -665,19 +695,25 @@ export function CardStage() {
                   }
                   onPress={go}
                   onLongPress={menu}
-                  style={[styles.option, { opacity: g.paused ? 0.42 : 1, minHeight: 48, borderRadius: 10,
-                    justifyContent: grid ? 'flex-start' : 'center', paddingVertical: grid ? 8 : 0,
-                    backgroundColor: selected ? palette.inkFaint : 'transparent' }]}
+                  style={[styles.option, {
+                    opacity: g.paused ? 0.42 : 1, maxWidth: grid ? '100%' : w * 0.58,
+                    justifyContent: grid ? 'flex-start' : 'center', paddingVertical: grid ? SPACE[2] : 0,
+                    borderLeftWidth: grid ? 2 : 0, borderBottomWidth: grid ? 0 : 2,
+                    borderColor: selected ? palette.brass : 'transparent',
+                    backgroundColor: grid && selected ? palette.inkFaint : 'transparent',
+                  }]}
                 >
                   <View style={{ flexShrink: 1 }}>
                     {!!heading && (
-                      <Text style={{ fontSize: 13, color: palette.ink2 }}>{heading}</Text>
+                      <Text numberOfLines={grid ? 2 : 1} style={{ fontSize: TYPE_SCALE.meta, lineHeight: LEADING.meta, color: palette.ink3 }}>{heading}</Text>
                     )}
                     <Text
                       numberOfLines={grid ? 3 : 1}
                       style={{
-                        fontSize: grid ? 16 : isPortrait ? 14 : 15,
-                        color: selected ? palette.brass : palette.ink3,
+                        fontFamily: FONT.serif, fontWeight: selected ? '700' : '500',
+                        fontSize: grid || isPortrait ? TYPE_SCALE.prose : TYPE_SCALE.section,
+                        lineHeight: LEADING.body,
+                        color: selected ? palette.ink : palette.ink2,
                       }}
                     >
                       {person || category}
@@ -765,24 +801,28 @@ export function CardStage() {
           </ActionPressable>
         ))}
       </GlassSurface>
-      <View style={[styles.tools, { top: topPad + 52, left: sidePad, right: toolsRight, gap: 12 }]}>
-        <GlassSurface borderRadius={999} style={{ flexDirection: 'row' }}>
+      <View style={[styles.tools, { top: topPad + 52, left: sidePad, right: toolsRight, gap: SPACE[4],
+        justifyContent: grid ? 'space-between' : 'flex-start' }]}>
+        <View style={{ flexDirection: 'row', gap: w > 760 ? SPACE[4] : SPACE[1] }}>
           {([['all', '全部'], ['new', '没翻开过'], ['opened', '已翻开过']] as const).map(([key, label]) => (
             <ActionPressable key={key} testID={'cards-read-' + key} accessibilityRole="button"
               accessibilityLabel={label} accessibilityState={{ selected: readFilter === key }}
-              style={[styles.option, { borderRadius: 24, paddingHorizontal: w > 760 ? 15 : 8,
-                backgroundColor: readFilter === key ? palette.inkFaint : 'transparent' }]}
+              style={[styles.option, { paddingHorizontal: SPACE[1], borderBottomWidth: 2,
+                borderColor: readFilter === key ? palette.brass : 'transparent' }]}
               onPress={() => { userScroll.current = false; setReadFilter(key); setSelectedId(null); }}>
-              <Text style={{ color: readFilter === key ? palette.brass : palette.ink2, fontSize: 15 }}>{label}</Text>
+              <Text style={{ color: readFilter === key ? palette.ink : palette.ink2, fontFamily: FONT.serif,
+                fontSize: w > 760 ? TYPE_SCALE.section : TYPE_SCALE.body,
+                fontWeight: readFilter === key ? '700' : '500' }}>{label}</Text>
             </ActionPressable>
           ))}
-        </GlassSurface>
-        <GlassSurface borderRadius={999} style={{ flex: 1, maxWidth: 312, height: 48,
-          flexDirection: 'row', alignItems: 'center', paddingLeft: 16 }}>
+        </View>
+        <GlassSurface borderRadius={SHAPE.field} style={{ flex: 1, maxWidth: grid ? 312 : Math.max(140, Math.min(280, w - 524)),
+          height: SHAPE.androidTouch, flexDirection: 'row', alignItems: 'center', paddingLeft: SPACE[4], gap: SPACE[2] }}>
+          <AppIcon name="search" size={TYPE_SCALE.prose} color={palette.ink3} />
           <TextInput ref={search} testID="cards-search-input" accessibilityLabel="搜索线索" value={query}
             onFocus={() => setSearchOpen(true)}
             onChangeText={value => { userScroll.current = false; setQuery(value); }}
-            placeholder="搜索线索…" placeholderTextColor={palette.ink2}
+            placeholder="搜索线索" placeholderTextColor={palette.ink3}
             style={[styles.searchInputInline, { color: palette.ink, fontFamily: FONT.sans },
               Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as Record<string, unknown>) : null]}
           />
@@ -794,6 +834,19 @@ export function CardStage() {
           )}
         </GlassSurface>
       </View>
+      {picking && pin && (
+        <View style={[styles.tools, { top: top - pinHeight - SPACE[1], left: sidePad, right: sidePad,
+          borderRadius: SHAPE.card, backgroundColor: palette.panel, paddingLeft: SPACE[3], gap: SPACE[2] }]}>
+          <Text style={{ color: palette.ink, fontSize: TYPE_SCALE.body }}>再点一张并排</Text>
+          <Text numberOfLines={1} style={{ flex: 1, color: palette.ink2, fontSize: TYPE_SCALE.meta }}>
+            {groupLabel(pin.groupName)}　编号 {pin.sourceOrder}
+          </Text>
+          <ActionPressable style={styles.tool} accessibilityRole="button" accessibilityLabel="取消并排"
+            onPress={() => setPair(null)}>
+            <AppIcon name="x" size={TYPE_SCALE.section} color={palette.ink} />
+          </ActionPressable>
+        </View>
+      )}
       {groupsOpen ? (
         <View style={[StyleSheet.absoluteFill, { zIndex: 30, elevation: 24 }]}>
           <Pressable
@@ -846,7 +899,13 @@ export function CardStage() {
           </GlassSurface>
         </View>
       ) : null}
-      {!viewedId && <CardsArrivalToast message={toast} top={topPad + 54} reducedMotion={reducedMotion} />}
+      {pin && peer && pair && (
+        <ComparisonLayer first={pin} second={peer} toast={toast}
+          onFlip={handleFlip} scope={pair.scope}
+          onSwap={() => setPair(active => active === pair ? { first: pair.first, scope: pair.scope } : active)}
+          onClosed={() => setPair(null)} />
+      )}
+      {!isViewerOpen && <CardsArrivalToast message={toast} top={topPad + 54} reducedMotion={reducedMotion} />}
       {focus && viewedId && rootSize.w > 0 && (
         <FocusLayer
           cards={focus.album}
@@ -857,6 +916,11 @@ export function CardStage() {
           freshCardIds={new Set([...effectiveFreshIds].filter(arrival))}
           toast={toast}
           onStep={stepCard}
+          onCompare={availableTotal > 1 && focus.scope === scope ? () => {
+            if (scope !== comparisonScope(app)) return;
+            closeFocus();
+            setPair({ first: viewedId, scope });
+          } : undefined}
           onFlip={handleFlip}
           getRect={getCellRect}
           onClosed={closeFocus}
@@ -906,7 +970,7 @@ const GridCardCell = React.memo(function GridCardCell({
   const visible = isCardFaceVisible(card, showBack);
   const src =
     visible && !app.showDemoMode ? resolveImageSource(cardThumbImageSource(app, card.cardId, side)) : null;
-  const radius = Math.max(4, height * 0.045);
+  const radius = Math.min(grid ? SHAPE.sm : SHAPE.card, Math.max(SPACE[1], height * 0.045));
   return (
     <Pressable
       ref={(node) => register(card.cardId, node as ViewRef | null)}
@@ -957,7 +1021,7 @@ const GridCardCell = React.memo(function GridCardCell({
         <View pointerEvents="none" style={{ position: 'absolute', top: height + 5,
           flexDirection: 'row', alignSelf: 'center', alignItems: 'center', gap: SPACE[1] }}>
           <Text testID={'grid-number-' + card.cardId}
-            style={[{ fontSize: 16, fontWeight: '600', color: palette.ink }, FONT.tabularNums]}>
+            style={[{ fontSize: TYPE_SCALE.tabular, fontWeight: '500', color: palette.ink2 }, FONT.tabularNums]}>
             {card.sourceOrder}
           </Text>
           {seen && !fresh && <Text testID={'grid-seen-mark-' + card.cardId}
@@ -1102,6 +1166,7 @@ function FocusLayer({
   size,
   freshCardIds,
   onStep,
+  onCompare,
   onFlip,
   getRect,
   onClosed,
@@ -1114,6 +1179,7 @@ function FocusLayer({
   size: { w: number; h: number };
   freshCardIds?: ReadonlySet<string>;
   onStep: (delta: number) => void;
+  onCompare?: () => void;
   onFlip: (card: ClueCard) => void;
   getRect: (cardId: string) => Promise<Rect | null>;
   onClosed: () => void;
@@ -1484,14 +1550,19 @@ function FocusLayer({
             pointerEvents="none"
             style={[{ position: 'absolute', left: 0, right: 0, top: insets.top + 24 }, rowStyle]}
           >
-            <Text style={{ textAlign: 'center', fontSize: 16, color: palette.ink2 }} numberOfLines={1}>
-              {title}　{index + 1} / {cards.length}
-            </Text>
+            <View style={styles.focusTitle}>
+              <Text style={{ flexShrink: 1, fontFamily: FONT.serif, fontSize: TYPE_SCALE.section,
+                lineHeight: LEADING.prose, color: palette.ink }} numberOfLines={1}>{title}</Text>
+              <Text style={[{ color: palette.ink2, fontSize: TYPE_SCALE.tabular }, FONT.tabularNums]}>
+                {index + 1} / {cards.length}
+              </Text>
+            </View>
           </Animated.View>
           <Animated.View
             pointerEvents={rowDisabled ? 'none' : 'box-none'}
             style={[styles.focusRow, { bottom: Math.max(18, insets.bottom + 12) }, rowStyle]}
           >
+            <GlassSurface borderRadius={SHAPE.capsule} style={styles.focusTools}>
             <ActionPressable
               style={styles.tool}
               accessibilityRole="button"
@@ -1503,7 +1574,8 @@ function FocusLayer({
               <AppIcon name="chevLeft" size={22} color={index ? palette.ink : palette.ink3} />
             </ActionPressable>
             <ActionPressable
-              style={[styles.action, { backgroundColor: palette.panel }]}
+              style={[styles.action, onCompare && win.width < 420 &&
+                { minWidth: SHAPE.androidTouch, paddingHorizontal: SPACE[2], alignItems: 'center' }]}
               accessibilityRole="button"
               disabled={rowDisabled}
               accessibilityLabel={label}
@@ -1516,7 +1588,8 @@ function FocusLayer({
             </ActionPressable>
             <ActionPressable
               testID="cards-focus-seen-btn"
-              style={[styles.action, { backgroundColor: palette.brass }]}
+              style={[styles.action, { backgroundColor: view.seen ? palette.inkFaint : palette.brass },
+                onCompare && win.width < 420 && { paddingHorizontal: SPACE[2] }]}
               accessibilityRole="button"
               disabled={rowDisabled}
               accessibilityState={{ selected: view.seen }}
@@ -1526,8 +1599,14 @@ function FocusLayer({
                 void app.toggleCardSeen(card.cardId);
               }}
             >
-              <Text style={{ color: palette.on }}>{view.seen ? '取消已看过' : '标为已看过'}</Text>
+              <Text style={{ color: view.seen ? palette.ink : palette.on }}>{view.seen ? '取消已看过' : '标为已看过'}</Text>
             </ActionPressable>
+            {onCompare && (
+              <ActionPressable style={styles.option} accessibilityRole="button" accessibilityLabel="并排"
+                disabled={rowDisabled} onPress={onCompare}>
+                <Text style={{ color: palette.ink }}>并排</Text>
+              </ActionPressable>
+            )}
             <ActionPressable
               style={styles.tool}
               accessibilityRole="button"
@@ -1542,11 +1621,195 @@ function FocusLayer({
                 color={index < cards.length - 1 ? palette.ink : palette.ink3}
               />
             </ActionPressable>
+            </GlassSurface>
           </Animated.View>
           <CardsArrivalToast message={toast} top={insets.top + 48} reducedMotion={reduced} />
         </View>
       </GestureHandlerRootView>
     </Modal>
+  );
+}
+
+function ComparisonLayer({ first, second, toast, scope, onSwap, onClosed, onFlip }: {
+  first: ClueCard;
+  second: ClueCard;
+  toast: string | null;
+  scope: string;
+  onSwap: () => void;
+  onClosed: () => void;
+  onFlip: (card: ClueCard) => void;
+}) {
+  const palette = useTheme();
+  const insets = useSafeAreaInsets();
+  const win = useWindowDimensions();
+  const reduced = useAppReducedMotion();
+  useAndroidBack(85, true, () => { onClosed(); return true; });
+  const joined = useSharedValue(reduced ? 1 : 0);
+  React.useLayoutEffect(() => {
+    joined.value = reduced ? 1 : withSpring(1, swipeSpring());
+  }, [joined, reduced]);
+  const joinStyle = useAnimatedStyle(() => ({
+    opacity: 0.45 + 0.55 * joined.value,
+    transform: [{ scale: 0.94 + 0.06 * joined.value }],
+  }));
+  const gap = win.width < 600 ? SPACE[2] : SPACE[4];
+  const width = win.width - insets.left - insets.right - gap * 2;
+  const height = win.height - insets.top - insets.bottom - gap * 3 - SHAPE.androidTouch - SPACE[2];
+  // 取正面比例决定方向，翻面只改变各自的适配框，不交换位置。
+  const stack = width < 500 || (width < height &&
+    Math.max(cardFaceAspectRatio(first, false), cardFaceAspectRatio(second, false)) > 1);
+  const cardWidth = stack ? width : (width - gap) / 2;
+  const cardHeight = stack ? (height - gap) / 2 : height;
+  return (
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} transparent statusBarTranslucent visible onRequestClose={onClosed}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <View style={[styles.focusRoot, { backgroundColor: palette.deep, alignItems: 'center',
+          paddingLeft: insets.left + gap, paddingRight: insets.right + gap,
+          paddingTop: insets.top + gap, paddingBottom: insets.bottom + gap, gap }]}>
+          <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button"
+            accessibilityLabel="关闭并排查看" onPress={onClosed} />
+          <Animated.View testID="comparison-panes" pointerEvents="box-none"
+            style={[{ flexDirection: stack ? 'column' : 'row', gap }, joinStyle]}>
+            {[first, second].map((card, index) => (
+              <ComparisonPane key={card.cardId} card={card} name={index === 0 ? '第一张' : '第二张'}
+                width={cardWidth} height={cardHeight} scope={scope} onFlip={onFlip} />
+            ))}
+          </Animated.View>
+          <GlassSurface borderRadius={SHAPE.capsule} style={styles.focusTools}>
+            <ActionPressable style={styles.action} accessibilityRole="button" accessibilityLabel="换一张" onPress={onSwap}>
+              <Text style={{ color: palette.ink }}>换一张</Text>
+            </ActionPressable>
+            <ActionPressable style={styles.action} accessibilityRole="button" accessibilityLabel="不并排了" onPress={onClosed}>
+              <Text style={{ color: palette.ink }}>不并排了</Text>
+            </ActionPressable>
+          </GlassSurface>
+          <CardsArrivalToast message={toast} top={insets.top + SHAPE.androidTouch} reducedMotion={reduced} />
+        </View>
+      </GestureHandlerRootView>
+    </Modal>
+  );
+}
+
+function ComparisonPane({ card, width, height, scope, name, onFlip }: {
+  card: ClueCard;
+  width: number;
+  height: number;
+  scope: string;
+  name: string;
+  onFlip: (card: ClueCard) => void;
+}) {
+  const app = useAppState();
+  const palette = useTheme();
+  const view = app.cardView(card.cardId);
+  const aspect = cardFaceAspectRatio(card, view.showBack);
+  const boxHeight = Math.max(1, height - LEADING.body - SHAPE.androidTouch - 2 * SPACE[2]);
+  const w = Math.min(width, boxHeight * aspect);
+  const h = w / aspect;
+  const flipLabel = view.showBack ? (card.hasBack ? '看正面' : '合上卡背') : '翻面';
+  const seenLabel = view.seen ? '取消已看过' : '标为已看过';
+  const [peek, setPeek] = useState(false);
+  useEffect(() => {
+    if (!peek) return;
+    const id = setTimeout(() => setPeek(false), APP_MOTION.cluePeek.reveal);
+    return () => clearTimeout(id);
+  }, [peek]);
+  // 手势在 UI 线程结束，runOnJS 送达前可能已换卡，不能把旧卡翻开。
+  const mounted = useRef(false);
+  React.useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const current = useCallback(() => mounted.current && scope === comparisonScope(app) &&
+    app.catalog.cards.some(c => c.cardId === card.cardId && c.isAvailable), [scope, app, card.cardId]);
+  const tapFace = useCallback(() => {
+    if (!current()) return;
+    if (!card.hasBack && app.cardView(card.cardId).showBack) setPeek(true);
+    else onFlip(card);
+  }, [current, app, card, onFlip]);
+
+  // 两张卡各有一个固定、裁切的手势区；捏合/拖动一张时不能移动或翻动另一张。
+  const p = useSharedValue(1);
+  const position = useSharedValue(0);
+  const scale = useSharedValue(1);
+  const x = useSharedValue(0);
+  const y = useSharedValue(0);
+  const start = useSharedValue({ scale: 1, x: 0, y: 0 });
+  const multi = useSharedValue(false);
+  const twoFingerTap = useSharedValue(false);
+  useEffect(() => {
+    scale.value = 1;
+    x.value = y.value = 0;
+    multi.value = false;
+  }, [scale, x, y, multi, w, h, view.showBack]);
+  const gesture = useMemo(() => {
+    const bound = (value: number, length: number) => {
+      'worklet';
+      const edge = length * (scale.value - 1) / 2;
+      return Math.max(-edge, Math.min(edge, value));
+    };
+    const pinch = Gesture.Pinch()
+      .onStart(() => {
+        multi.value = true;
+        start.value = { scale: scale.value, x: x.value, y: y.value };
+      })
+      .onUpdate(e => {
+        scale.value = Math.max(1, Math.min(4, start.value.scale * e.scale));
+        x.value = bound(start.value.x, w);
+        y.value = bound(start.value.y, h);
+      })
+      .onEnd(() => { multi.value = false; })
+      .onFinalize(() => { multi.value = false; });
+    const pan = Gesture.Pan().maxPointers(1).minDistance(7)
+      .onStart(() => { start.value = { scale: scale.value, x: x.value, y: y.value }; })
+      .onUpdate(e => {
+        if (multi.value || scale.value <= 1) return;
+        x.value = bound(start.value.x + e.translationX, w);
+        y.value = bound(start.value.y + e.translationY, h);
+      });
+    const tap = Gesture.Tap().maxDuration(APP_MOTION.cluePeek.tap).maxDistance(7)
+      .onTouchesDown(e => { twoFingerTap.value = e.numberOfTouches > 1; })
+      .onEnd((_e, ok) => {
+        if (!ok || multi.value || twoFingerTap.value) return;
+        if (scale.value > 1) {
+          scale.value = 1;
+          x.value = y.value = 0;
+        } else runOnJS(tapFace)();
+      });
+    const hold = Gesture.LongPress().minDuration(APP_MOTION.cluePeek.hold)
+      .onStart(() => { if (!multi.value && !twoFingerTap.value && scale.value === 1) runOnJS(tapFace)(); });
+    return Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(hold, tap));
+  }, [scale, x, y, start, multi, twoFingerTap, w, h, tapFace]);
+  const zoom = useAnimatedStyle(() => ({
+    transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }],
+  }));
+  return (
+    <View pointerEvents="box-none" style={{ width, height, alignItems: 'center', gap: SPACE[2] }}>
+      <Text pointerEvents="none" numberOfLines={1} style={{ maxWidth: '100%', height: LEADING.body,
+        color: palette.ink2, fontFamily: FONT.serif, fontSize: TYPE_SCALE.prose, lineHeight: LEADING.body }}>
+        {groupLabel(card.groupName)}　编号 {card.sourceOrder}
+      </Text>
+      <View pointerEvents="box-none" style={{ height: boxHeight, justifyContent: 'center' }}>
+        <GestureDetector gesture={gesture}>
+          <View collapsable={false} style={{ width: w, height: h, overflow: 'hidden', borderRadius: SHAPE.card }}>
+            <Animated.View style={[StyleSheet.absoluteFill, zoom]}>
+              <FlipFace card={card} showBack={view.showBack} peek={peek} active p={p} position={position} index={0} />
+            </Animated.View>
+          </View>
+        </GestureDetector>
+      </View>
+      <View pointerEvents="box-none" style={{ flexDirection: 'row', gap: SPACE[1] }}>
+        <ActionPressable style={styles.option} accessibilityRole="button" accessibilityLabel={name + '，' + flipLabel}
+          onPress={() => { if (current()) { setPeek(false); onFlip(card); } }}>
+          <Text style={{ color: palette.ink }}>{flipLabel}</Text>
+        </ActionPressable>
+        <ActionPressable style={[styles.option, { borderRadius: SHAPE.capsule,
+          backgroundColor: view.seen ? palette.inkFaint : palette.brass }]} accessibilityRole="button"
+          accessibilityLabel={name + '，' + seenLabel} accessibilityState={{ selected: view.seen }}
+          onPress={() => { if (current()) void app.toggleCardSeen(card.cardId); }}>
+          <Text style={{ color: view.seen ? palette.ink : palette.on }}>{seenLabel}</Text>
+        </ActionPressable>
+      </View>
+    </View>
   );
 }
 
@@ -1752,8 +2015,9 @@ const styles = StyleSheet.create({
   },
   searchInputInline: {
     flex: 1,
-    height: 36,
-    fontSize: 13,
+    minWidth: 0,
+    height: SHAPE.androidTouch,
+    fontSize: TYPE_SCALE.body,
   },
   cornerNewDot: {
     position: 'absolute',
@@ -1801,6 +2065,19 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     overflow: 'hidden',
   },
+  focusTitle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACE[8],
+    gap: SPACE[5],
+  },
+  focusTools: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: SPACE[1],
+    maxWidth: '100%',
+  },
   focusRow: {
     position: 'absolute',
     left: 0,
@@ -1816,7 +2093,7 @@ const styles = StyleSheet.create({
     minWidth: 64,
     textAlign: 'center',
   },
-  emptyTitle: { fontSize: 22, fontWeight: '400', letterSpacing: 3 },
+  emptyTitle: { fontSize: TYPE_SCALE.section, fontWeight: '500' },
   emptyRoot: {
     flex: 1,
     alignItems: 'center',

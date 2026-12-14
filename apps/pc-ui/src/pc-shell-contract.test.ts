@@ -12,6 +12,14 @@ const snapshot={
   wizard:null,tablet:null
 }
 describe('生产宿主快照契约',()=>{
+  it('P3 只接收摘要，不收路径、URL、非法主题或任何附加原始图片',()=>{
+    const check = (art: Record<string, unknown>) => isShellSnapshot({...snapshot, session:{...snapshot.session,...art}})
+    expect(check({publicCoverHash:'a'.repeat(64)})).toBe(true)
+    for (const publicCoverHash of ['../asset','file:///denied','https://example.invalid/art','a'.repeat(63),42])
+      expect(check({publicCoverHash})).toBe(false)
+    expect(check({publicCoverHash:'a'.repeat(64),coverUrl:'original'})).toBe(false)
+    expect(check({paletteOverrides:{dark:{css:'unsafe'},light:{}}})).toBe(false)
+  })
   it('接受当前完整宿主快照，并拒绝未知字段和错误类型',()=>{
     expect(isShellSnapshot(snapshot)).toBe(true)
     expect(isShellSnapshot({...snapshot,setup:{...snapshot.setup,mineruAvailable:true}})).toBe(true)

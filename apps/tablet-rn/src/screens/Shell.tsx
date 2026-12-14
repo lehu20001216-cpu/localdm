@@ -18,6 +18,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { isShareCancellation, rolePdfCacheKey } from '../data/rolePdfTask';
@@ -46,10 +47,11 @@ import { TalkScreen, type TalkDraftState } from '../screens/TalkScreen';
 import { WhisperScreen, type WhisperDraftState } from '../screens/WhisperScreen';
 import { useTheme } from '../theme/ThemeContext';
 import { safeWithSequence, useAppReducedMotion } from '../theme/motion';
+import { swipeSpring } from '../utils/pagedPosition';
 import { FONT, MOTION } from '../theme/tokens';
 import { getPhaseProgress } from '../utils/phaseGroups';
 import { playSfx } from '../utils/sfx';
-import { SPACE, COLORS, alpha as designAlpha, dur } from '../theme/design';
+import { SPACE, COLORS, TYPE_SCALE, LEADING, alpha as designAlpha, dur } from '../theme/design';
 import { easingSpec, timing } from '../theme/designEasing';
 import { designAnimation, designTransition } from '../theme/designAnimation';
 import { designGlowFromRule } from '../theme/designEquivalents';
@@ -371,14 +373,17 @@ export function Shell() {
   // 页面切换淡入 + 轻缩放（motion.html lines 20-21）
   const viewOpacity = useSharedValue(1);
   const viewScale = useSharedValue(1);
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     if (reducedMotion) {
       viewOpacity.value = 1;
       viewScale.value = 1;
       return;
     }
-    viewOpacity.value = 0.2;
-    viewScale.value = 0.975;
+    // 切换时旧页已卸载，反向切回沿用当前变换，不从头再闪一次。
+    if (viewOpacity.value >= 1) {
+      viewOpacity.value = 0.2;
+      viewScale.value = 0.975;
+    }
     viewOpacity.value = withTiming(1, APP_MOTION.drawerSettle);
     viewScale.value = withTiming(1, APP_MOTION.viewSettle);
   }, [app.section, reducedMotion, viewOpacity, viewScale]);
@@ -391,6 +396,13 @@ export function Shell() {
   // 阶段变化或聊天重连完成时左上阶段胶囊轻弹
   const inChatSection = activeSection === 'talk' || activeSection === 'whisper';
   const inlineChatReconn = inChatSection && !app.online;
+  // 对话页把播报状态放在控件一侧，不盖住窄竖屏的私聊标识和消息。
+  const chatStatusAtEdge = inChatSection && app.online && !app.downloadBannerVisible && winW >= 744;
+  // 已认领平板在公聊输入区有完整的暂停、继续、停止控件，顶栏只补缺。
+  const playbackAtComposer = activeSection === 'talk' && hasRole && (app.hostSpeaking || app.hostPaused);
+  const showHostPill = (app.hostSpeaking || app.hostBusy) && !app.immersive && !playbackAtComposer;
+  const chatToolsWidth = chatStatusAtEdge && showHostPill
+    ? 208 : inlineChatReconn && app.myRoleId ? 184 : 0;
   // 重连成功后 2 秒内显示金色「已重新连上」，之后回到「已连主持电脑」
   const [justReconnected, setJustReconnected] = useState(false);
   const reconnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -474,7 +486,7 @@ export function Shell() {
   // 主持人正在说脉冲圆点
   const hostPulse = useSharedValue(1);
   useEffect(() => {
-    if (app.hostSpeaking || app.hostBusy) {
+    if (showHostPill && !reducedMotion) {
       hostPulse.value = withRepeat(
         withTiming(0.35, APP_MOTION.chromeSlide),
         -1,
@@ -483,7 +495,7 @@ export function Shell() {
     } else {
       hostPulse.value = 1;
     }
-  }, [app.hostSpeaking, app.hostBusy, hostPulse]);
+  }, [showHostPill, reducedMotion, hostPulse]);
 
   const hostDotStyle = useAnimatedStyle(() => ({
     opacity: hostPulse.value,
@@ -499,13 +511,10 @@ export function Shell() {
 
   const backdropDimmed = (devicesOpen && app.isAdmin) || app.phaseSheetOpen;
   const wallBlurred = app.cardViewerOpen;
-  const wallFilterStyle =
-    wallBlurred && Platform.OS === 'web'
-      ? ({
-          filter: palette.isDark ? 'blur(10px) brightness(0.55)' : 'blur(10px) brightness(0.88)',
-          transition: 'filter 0.5s',
-        } as unknown as Record<string, unknown>)
-      : null;
+  // 详情已有独立遮罩；底层只需一次性降亮，不插值整屏 blur。
+  const wallFilterStyle = wallBlurred && Platform.OS === 'web'
+    ? { opacity: palette.isDark ? 0.55 : 0.88 }
+    : null;
   const stageBackFilterStyle =
     backdropDimmed && Platform.OS === 'web'
       ? ({
@@ -525,7 +534,7 @@ export function Shell() {
         pointerEvents={wallBlurred ? 'none' : 'box-none'}
       >
       {/* 主内容舞台 */}
-      <Animated.View style={[styles.stage, bodyAnimStyle]}>
+      <Animated.View testID="section-content" style={[styles.stage, bodyAnimStyle]}>
         <View style={[StyleSheet.absoluteFill, stageBackFilterStyle]}>
           {app.readerAuthorizationPending && activeSection !== 'talk' && activeSection !== 'whisper' ? (
             <View style={styles.pendingWrap}>
@@ -568,7 +577,13 @@ export function Shell() {
         style={[
           styles.tl,
           { top: topPad, left: sidePad },
-          winW < 960
+          inChatSection && winW >= 744
+            ? {
+                maxWidth: winW - sidePad * 2 - trWidth - chatToolsWidth - SPACE[4],
+                alignItems: 'center',
+                gap: SPACE[2],
+              }
+            : winW < 960
             ? {
                 maxWidth: Math.max(0, winW - sidePad * 2 - trWidth - 16),
                 flexWrap: 'wrap',
@@ -593,7 +608,16 @@ export function Shell() {
               <View style={[styles.seatBadge, { backgroundColor: palette.brass }]}>
                 <Text style={[styles.seatNum, { color: palette.on, fontFamily: FONT.serif }]}>{roleNum}</Text>
               </View>
-              <Text style={[styles.chipText, { color: palette.ink2, fontFamily: FONT.sans }]}>{roleName}</Text>
+              <Text
+                numberOfLines={inChatSection ? 1 : undefined}
+                style={[
+                  styles.chipText,
+                  { color: palette.ink2, fontFamily: FONT.sans },
+                  inChatSection && styles.chatSeatName,
+                ]}
+              >
+                {roleName}
+              </Text>
             </View>
           </GlassSurface>
         </ActionPressable>
@@ -668,7 +692,14 @@ export function Shell() {
                     )}
                   </View>
                 ) : null}
-                <Text style={[styles.chipText, { color: palette.ink2, fontFamily: FONT.sans }]}>
+                <Text
+                  numberOfLines={inChatSection ? 1 : undefined}
+                  style={[
+                    styles.chipText,
+                    { color: palette.ink2, fontFamily: FONT.sans },
+                    inChatSection && styles.chatPhaseName,
+                  ]}
+                >
                   {inlineChatReconn && !app.online
                     ? `${app.ui.phaseTitle} · 重连中`
                     : app.ui.phaseTitle}
@@ -772,7 +803,9 @@ export function Shell() {
       <View
         style={[
           styles.topCenter,
-          { top: topPad + (app.downloadBannerVisible || activeSection === 'manual' || winW < 960 ? 54 : 0) },
+          chatStatusAtEdge
+            ? { top: topPad, alignItems: 'flex-end', right: sidePad + trWidth + SPACE[3] }
+            : { top: topPad + (app.downloadBannerVisible || activeSection === 'manual' || winW < 960 ? 54 : 0) },
         ]}
         pointerEvents="box-none"
       >
@@ -816,7 +849,7 @@ export function Shell() {
               </GlassSurface>
             </ActionPressable>
           ) : null}
-          {(app.hostSpeaking || app.hostBusy) && !app.immersive ? (
+          {showHostPill ? (
             <GlassSurface borderRadius={18} style={styles.hostPill}>
               <View style={styles.hostInner}>
                 <Animated.View
@@ -835,7 +868,7 @@ export function Shell() {
                     style={[styles.stopBtn, { backgroundColor: palette.high }]}
                   >
                     <AppIcon name="stop" size={11} color={palette.ink} />
-                    <Text style={{ color: palette.ink, fontSize: 12 }}>停止</Text>
+                    <Text style={{ color: palette.ink, fontFamily: FONT.sans, fontSize: TYPE_SCALE.meta }}>停止</Text>
                   </ActionPressable>
                 ) : null}
               </View>
@@ -1156,18 +1189,22 @@ function BottomCapsule({
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
   const [layouts, setLayouts] = useState<Record<string, { x: number; w: number }>>({});
-  const [indicatorInitialized, setIndicatorInitialized] = useState(false);
-
   const curLayout = layouts[active];
-  useEffect(() => {
+  const initialized = useRef(false);
+  const pillX = useSharedValue(0);
+  const pillWidth = useSharedValue(1);
+  React.useLayoutEffect(() => {
     if (!curLayout) return;
-    setIndicatorInitialized(true);
-  }, [curLayout]);
-  const indicatorMotion = designTransition(['left', 'width'], {
-    duration: [dur('common.tab450'), dur('common.tab450')],
-    timingFunction: [easingSpec('common.tab450'), easingSpec('common.tab450')],
-    reducedMotion: reducedMotion || !indicatorInitialized,
-  });
+    const instant = reducedMotion || !initialized.current;
+    const center = curLayout.x + curLayout.w / 2;
+    pillX.value = instant ? center : withSpring(center, swipeSpring());
+    pillWidth.value = instant ? curLayout.w : withSpring(curLayout.w, swipeSpring());
+    initialized.current = true;
+  }, [curLayout, pillWidth, pillX, reducedMotion]);
+  const anchorWidth = curLayout?.w || 1;
+  const indicatorMotion = useAnimatedStyle(() => ({
+    transform: [{ translateX: pillX.value - anchorWidth / 2 }, { scaleX: pillWidth.value / anchorWidth }],
+  }));
 
   const onTabLayout = (key: string) => (e: LayoutChangeEvent) => {
     const { x, width } = e.nativeEvent.layout;
@@ -1194,12 +1231,12 @@ function BottomCapsule({
     <GlassSurface borderRadius={999} style={styles.capsule}>
       <View style={styles.capRow}>
         {curLayout ? (
-          <MotionView
+          <Animated.View
             testID="bottom-capsule-indicator"
             pointerEvents="none"
             style={[
               styles.capIndicator,
-              { backgroundColor: palette.brass, left: curLayout.x, width: curLayout.w },
+              { backgroundColor: palette.brass, width: anchorWidth },
               webIndShadow,
               indicatorMotion,
             ]}
@@ -1321,6 +1358,17 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.9,
     shadowRadius: 6,
   },
+  chatSeatName: {
+    maxWidth: 112,
+    fontSize: TYPE_SCALE.body,
+  },
+  chatPhaseName: {
+    flexShrink: 1,
+    minWidth: 0,
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.body,
+    lineHeight: LEADING.control,
+  },
   topChatSwitch: {
     position: 'absolute',
     zIndex: 12,
@@ -1415,6 +1463,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   hostText: {
+    fontFamily: FONT.sans,
     fontSize: 13,
   },
   stopBtn: {

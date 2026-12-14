@@ -37,13 +37,14 @@ export function paletteVariables(p:PalettePair['dark']):Record<string,string> {
   }
 }
 
-export function applyPack(root:HTMLElement, json:string|null|undefined, light:boolean) {
+export function applyPack(root:HTMLElement, json:string|null|undefined, light:boolean, publicPalette?: unknown) {
+  // A deliberately selected pack wins. A cover changes only the validated color slots.
   const pack = readPack(json)
-  if (!pack) return
-  const t = pack.themes
+  const t = pack?.themes ?? readPalette(publicPalette)
+  if (!t) return
   const vars = paletteVariables(light ? t.light : t.dark)
-  if (t.font === 'sans') vars['--token-font-display'] = 'var(--token-font-sans)'
-  if (t.motion === 'quiet') {
+  if (pack?.themes.font === 'sans') vars['--token-font-display'] = 'var(--token-font-sans)'
+  if (pack?.themes.motion === 'quiet') {
     for (const ms of [220,240,250,260,280,300,320,350,380,400,420,450,480,500,520,560])
       vars['--dur-'+ms] = 'var(--dur-120)'
   }

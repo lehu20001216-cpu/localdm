@@ -1,5 +1,5 @@
 import { ActionPressable } from './ActionPressable';
-import { SPACE } from '../theme/design';
+import { LEADING, SPACE, TYPE_SCALE } from '../theme/design';
 import { Image } from 'expo-image';
 import React, { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -12,11 +12,11 @@ import { shareFriction } from '../data/friction';
 import { useAppState } from '../data/AppStateContext';
 import type { GlassStylePref, ThemeModePref } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
-import { FONT } from '../theme/tokens';
+import { FONT, SHAPE } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
 
 /**
- * 阅读设置抽屉（对照 t3s6：底部升起实时预览原稿阅读/界面/纸张/翻页，额外设备与离线管理可展开查看）。
+ * 主区只放日常阅读设置，其余设备管理仍在原来的展开行内。
  */
 export function ReadingSheet({
   visible,
@@ -57,13 +57,13 @@ export function ReadingSheet({
       visible={visible}
       onClose={onClose}
       variant="sheet"
-      sheetMaxWidth={920}
+      sheetMaxWidth={760}
       transparentDim
-      sheetInnerStyle={{ paddingHorizontal: 28, paddingTop: 16, paddingBottom: 18 + insets.bottom }}
+      sheetInnerStyle={{ paddingHorizontal: SHAPE.sheetPad, paddingTop: SPACE[4], paddingBottom: 20 + insets.bottom }}
       handleStyle={{ width: 44, height: 4, marginBottom: SPACE[2] }}
     >
       <View style={styles.shead}>
-        <Text style={[styles.title, { color: palette.ink, fontFamily: FONT.disp }]}>阅读设置</Text>
+        <Text style={[styles.title, { color: palette.ink, fontFamily: FONT.serif }]}>阅读设置</Text>
         <ActionPressable
           accessibilityRole="button"
           accessibilityLabel="关闭阅读设置"
@@ -75,7 +75,7 @@ export function ReadingSheet({
           }}
           style={[styles.sclose, { backgroundColor: palette.inkFaint }]}
         >
-          <AppIcon name="x" size={16} color={palette.ink2} />
+          <AppIcon name="x" size={TYPE_SCALE.section} color={palette.ink2} />
         </ActionPressable>
       </View>
 
@@ -171,7 +171,7 @@ export function ReadingSheet({
             <View style={[styles.row, { borderTopColor: palette.glassBorder }]}>
               <View style={styles.keyCol}>
                 <Text style={[styles.keyText, { color: palette.ink }]}>玻璃</Text>
-                <Text style={[styles.keySub, { color: palette.ink3 }]}>导航、抽屉、按钮的质感</Text>
+              <Text style={[styles.keySub, { color: palette.ink3 }]}>只调整悬浮按钮和工具栏</Text>
               </View>
               <SegmentedControl<GlassStylePref>
                 options={[
@@ -329,9 +329,9 @@ const styles = StyleSheet.create({
     marginBottom: SPACE[2],
   },
   title: {
-    fontSize: 20,
-    fontWeight: '400',
-    letterSpacing: 2.8,
+    fontSize: TYPE_SCALE.title,
+    fontWeight: '600',
+    letterSpacing: 1,
   },
   sclose: {
     width: 32,
@@ -341,71 +341,89 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   scrollBody: {
-    maxHeight: 420,
+    maxHeight: 480,
+    flexShrink: 1,
   },
   srows: {
     gap: SPACE[2],
   },
   srow: {
-    height: 48,
+    minHeight: 56,
+    flexWrap: 'wrap',
+    gap: SPACE[2],
+    paddingVertical: SPACE[1],
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   firstRow: {
     borderTopWidth: 0,
   },
   moreToggle: {
-    borderTopWidth: 1,
-    minHeight: 44,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    minHeight: SHAPE.androidTouch,
     justifyContent: 'center',
     alignItems: 'center',
   },
   moreToggleText: {
-    fontSize: 12,
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.prose,
+    lineHeight: LEADING.body,
     textAlign: 'center',
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    flexWrap: 'wrap',
+    gap: SPACE[3],
     paddingVertical: SPACE[4],
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   keyCol: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 184,
   },
   keyText: {
-    fontSize: 14,
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.section,
+    lineHeight: LEADING.prose,
   },
   keySub: {
-    fontSize: 12,
-    marginTop: 2,
+    fontFamily: FONT.sans,
+    fontSize: TYPE_SCALE.body,
+    lineHeight: LEADING.control,
+    marginTop: SPACE[1],
   },
   wallpaperRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    flexWrap: 'wrap',
+    gap: SPACE[3],
     paddingVertical: SPACE[4],
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   wallpaperControls: {
     alignItems: 'flex-end',
-    gap: 8,
+    maxWidth: '100%',
+    gap: SPACE[2],
   },
   wallpaperPreview: {
     width: 120,
     height: 68,
-    borderRadius: 10,
+    borderRadius: SHAPE.tile,
   },
   wallpaperButtons: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: SPACE[2],
   },
   offlineBtns: {
     flexDirection: 'row',
-    gap: 8,
+    maxWidth: '100%',
+    flexWrap: 'wrap',
+    gap: SPACE[2],
   },
   smallBtn: {
     height: 36,

@@ -800,6 +800,127 @@ const renderCards = async (root: {render: (el: React.ReactNode) => void}, mode: 
   return state;
 };
 
+test('C1 C2 并排两张独立翻面与手工标记，未揭开时单面卡无原图', withDom(async (c, root) => {
+  const { app, views } = await renderCards(root, 'grid', [
+    makeCard('a', '甲组', '资料甲'), makeCard('b', '乙组', '资料乙', { hasBack: false }),
+    makeCard('c', '丙组', '资料丙'),
+  ]);
+  await hit(byId(c, 'grid-card-a'));
+  await hit(button(c, '并排'));
+  expect(c.textContent).toContain('再点一张并排');
+  expect(app.setCardViewerOpen).toHaveBeenLastCalledWith(false);
+  await hit(byId(c, 'grid-card-b'));
+  expect(app.setCardViewerOpen).toHaveBeenLastCalledWith(true);
+  expect(button(c, '换一张')).not.toBeNull();
+  const shown = (id: string) => c.querySelector('[data-modal] [data-uri="fake://full_' + id + '_front"]');
+  expect(shown('a')).not.toBeNull();
+  expect(shown('b')).toBeNull();
+  expect(app.inspectCard).not.toHaveBeenCalled();
+  await hit(button(c, '第二张，翻面'));
+  expect(shown('b')).not.toBeNull();
+  expect(views.get('a')?.showBack).toBe(false);
+  expect(app.inspectCard).toHaveBeenCalledWith('b', 'cards');
+  expect(app.toggleCardSeen).not.toHaveBeenCalled();
+  await hit(button(c, '第一张，标为已看过'));
+  expect(views.get('a')).toEqual({ showBack: false, seen: true });
+  expect(views.get('b')).toEqual({ showBack: true, seen: false });
+  await hit(button(c, '第一张，取消已看过'));
+  await hit(button(c, '第二张，合上卡背'));
+  expect(shown('b')).toBeNull();
+  await hit(button(c, '换一张'));
+  await hit(byId(c, 'grid-card-c'));
+  expect(shown('a')).not.toBeNull();
+  expect(shown('c')).not.toBeNull();
+  await hit(button(c, '不并排了'));
+  expect(shown('a')).toBeNull();
+  expect(c.textContent).not.toContain('再点一张并排');
+  await hit(byId(c, 'grid-card-c'));
+  expect(button(c, '上一张')).not.toBeNull();
+}));
+
+test('C1 V1 只从可看集合挑两张，撤权、换身份和同编号新局都清掉并排', withDom(async (c, root) => {
+  const cards = sample();
+  const { app } = await renderCards(root, 'grid', [cards[0]!, { ...cards[1]!, isAvailable: false }]);
+  const draw = async () => act(async () => root.render(<CardsScreen />));
+  await hit(byId(c, 'grid-card-a'));
+  expect(button(c, '并排')).toBeNull();
+  await act(async () => { mockBack.get(85)!(); });
+  app.catalog.cards = cards;
+  await draw();
+  const pin = async () => { await hit(byId(c, 'grid-card-a')); await hit(button(c, '并排')); };
+  await pin();
+  await hit(byId(c, 'grid-card-a'));
+  expect(button(c, '换一张')).toBeNull();
+  expect(button(c, '取消并排')).not.toBeNull();
+  await hit(button(c, '取消并排'));
+  await pin();
+  await hit(byId(c, 'grid-card-b'));
+  app.catalog.cards = [...cards.slice(0, 1), { ...cards[1]!, isAvailable: false }];
+  await draw();
+  expect(c.querySelector('[data-modal]')).toBeNull();
+  expect(button(c, '取消并排')).toBeNull();
+  app.catalog.cards = cards;
+  await draw();
+  await pin();
+  mockApp.taskIdentityEpoch = 5;
+  await draw();
+  expect(button(c, '取消并排')).toBeNull();
+  await pin();
+  await hit(byId(c, 'grid-card-b'));
+  expect(button(c, '换一张')).not.toBeNull();
+  app.networkImageVersion = '2';
+  await draw();
+  expect(c.querySelector('[data-modal]')).toBeNull();
+  expect(app.setCardViewerOpen).toHaveBeenLastCalledWith(false);
+  expect(app.inspectCard).not.toHaveBeenCalled();
+  expect(app.toggleCardSeen).not.toHaveBeenCalled();
+}));
+
+test('C1 C3 卡墙钉住首卡，换组后并排，旋转保留，缩回后点卡翻面、点空白退出', withDom(async (c, root) => {
+  const { app, views } = await renderCards(root, 'wall');
+  await hit(byId(c, 'scene-card-a'));
+  await hit(button(c, '并排'));
+  await hit(button(c, '下一组'));
+  await hit(byId(c, 'scene-card-b'));
+  mockWindow = { width: 580, height: 900 };
+  await act(async () => root.render(<CardsScreen />));
+  expect(button(c, '不并排了')).not.toBeNull();
+  const tap = gesture('Tap');
+  await act(async () => {
+    tap.onTouchesDown?.({ numberOfTouches: 2 });
+    tap.onEnd?.({}, true);
+    tap.onTouchesDown?.({ numberOfTouches: 1 });
+  });
+  expect(app.recordCardView).not.toHaveBeenCalled();
+  const pinch = gesture('Pinch');
+  await act(async () => { pinch.onStart?.(); pinch.onUpdate?.({ scale: 2 }); pinch.onEnd?.({}); });
+  await act(async () => gesture('Tap').onEnd?.({ x: 90, y: 120 }, true));
+  expect(app.recordCardView).not.toHaveBeenCalled();
+  await act(async () => gesture('Tap').onEnd?.({ x: 90, y: 120 }, true));
+  expect(views.get('b')).toEqual({ showBack: true, seen: false });
+  await hit(button(c, '关闭并排查看'));
+  expect(app.setCardViewerOpen).toHaveBeenLastCalledWith(false);
+  expect(button(c, '全部平铺')).not.toBeNull();
+}));
+
+test('C1 并排切换时已卸载的触摸回调不能翻旧卡，返回退出次序正确', withDom(async (c, root) => {
+  const { app } = await renderCards(root, 'grid', [...sample(), makeCard('c', '丙组', '资料丙')]);
+  await hit(byId(c, 'grid-card-a'));
+  await hit(button(c, '并排'));
+  await hit(byId(c, 'grid-card-b'));
+  const delayedTap = gesture('Tap');
+  await hit(button(c, '换一张'));
+  await hit(byId(c, 'grid-card-c'));
+  await act(async () => delayedTap.onEnd?.({ x: 8, y: 8 }, true));
+  expect(app.recordCardView).not.toHaveBeenCalled();
+  await act(async () => { expect(mockBack.get(85)!()).toBe(true); });
+  expect(app.setCardViewerOpen).toHaveBeenLastCalledWith(false);
+  await hit(byId(c, 'grid-card-a'));
+  await hit(button(c, '并排'));
+  await act(async () => { expect(mockBack.get(45)!()).toBe(true); });
+  expect(button(c, '取消并排')).toBeNull();
+}));
+
 test('B1 点击卡面只翻面，返回结束沉浸', withDom(async (c, root) => {
   const {app,views} = await renderCards(root, 'grid');
   await hit(button(c, '甲组 资料甲，未读'));

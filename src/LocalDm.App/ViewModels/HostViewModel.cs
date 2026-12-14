@@ -3580,7 +3580,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
                     releaseText = release.Text;
                     _conversation.AppendAssistant(releaseText, completion.Usage);
-                    message = AppendHost(releaseText);
+                    message = AppendHost(releaseText, turnModelId: settings.ModelId);
                     released = true;
                 });
                 if (message is null) return;
@@ -4966,13 +4966,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                         () => !IsBusy && streamingMessage.CanReplay,
                         allowReentry: true);
                     RefreshTabletHostActionsSnapshot();
-                    PublishPublicMessage(streamingMessage);
+                    PublishPublicMessage(streamingMessage, settings.ModelId);
                     MessageAppended?.Invoke(this, streamingMessage);
                     message = streamingMessage;
                 }
                 else
                 {
-                    message = AppendHost(reply, blocks: blocks);
+                    message = AppendHost(reply, blocks: blocks, turnModelId: settings.ModelId);
                 }
 
                 committed = message;
@@ -5519,7 +5519,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     // ===== 消息维护 =====
 
-    private ChatMessage AppendHost(string text, bool fromModel = true, IReadOnlyList<ChatMessageBlock>? blocks = null)
+    private ChatMessage AppendHost(string text, bool fromModel = true, IReadOnlyList<ChatMessageBlock>? blocks = null, string? turnModelId = null)
     {
         var message = new ChatMessage(ChatAuthor.Host, text) { IsModelReply = fromModel, Blocks = blocks };
         if (fromModel)
@@ -5535,7 +5535,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             message.SetSpeech(ChatSpeechState.NotApplicable, "本机提示，未调用模型");
         }
 
-        AddMessage(message);
+        AddMessage(message, turnModelId);
         return message;
     }
 
@@ -5567,13 +5567,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         AddMessage(new ChatMessage(ChatAuthor.Event, text) { IsError = true });
     }
 
-    private void AddMessage(ChatMessage message)
+    private void AddMessage(ChatMessage message, string? turnModelId = null)
     {
         Messages.Add(message);
         OnPropertyChanged(nameof(HasConversation));
         OnPropertyChanged(nameof(ShowSuggestions));
         // 先落成公开消息，再通知外面：网页要看到的是已经存下来的那条。
-        PublishPublicMessage(message);
+        PublishPublicMessage(message, turnModelId);
         MessageAppended?.Invoke(this, message);
     }
 
@@ -5663,7 +5663,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// 本机提示（不调用模型的那些引导语）不进公开消息 ——
     /// 那是给操作者看的本机诊断，不是桌上说的话。
     /// </summary>
-    private void PublishPublicMessage(ChatMessage message)
+    private void PublishPublicMessage(ChatMessage message, string? turnModelId = null)
     {
         var publisher = _publicFeed;
         var sessionId = _conversationSessionId;
@@ -5710,6 +5710,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             Text = message.Text,
             CreatedAt = DateTimeOffset.UtcNow,
             Kind = kind,
+            HostModelLabel = message.IsModelReply ? ModelCatalog.Canonicalize(turnModelId) : null,
             Blocks = message.Blocks,
         });
     }

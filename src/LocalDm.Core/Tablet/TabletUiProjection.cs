@@ -31,6 +31,11 @@ public sealed record TabletUiProjection
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public TabletPalettePair? PaletteOverrides { get; init; }
+
+    // Only the optional public display name, never the configured provider ID.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? HostModelLabel { get; init; }
+
     public required string SessionId { get; init; }
     public required string Title { get; init; }
     public required string State { get; init; }

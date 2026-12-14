@@ -67,6 +67,7 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
         {
             SessionId = session.SessionId,
             MessageId = "pm-1",
+            HostModelLabel = "models/gemini-3.1-pro",
             Author = PublicMessageAuthor.Host,
             Text = "欢迎来到第一幕",
             CreatedAt = DateTimeOffset.UtcNow,
@@ -108,6 +109,30 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
 
             // /tablet/ui: 200 -> 304 -> 变更 -> 200
             var uiEtag1 = await Assert200Then304Async(client, "/tablet/ui", ct);
+            // T5: the same session and revision must see both a model change and a removal.
+            uiSource.ModelLabel = "GPT 6.2 Sol";
+            using (var request = new HttpRequestMessage(HttpMethod.Get, "/tablet/ui"))
+            {
+                request.Headers.IfNoneMatch.Add(uiEtag1);
+                using var changed = await client.SendAsync(request, ct);
+                Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+                var body = await changed.Content.ReadFromJsonAsync<JsonElement>(ct);
+                Assert.Equal("GPT 6.2 Sol", body.GetProperty("hostModelLabel").GetString());
+                Assert.False(body.TryGetProperty("hostModelId", out _));
+                var delivered = body.GetProperty("messages")[0];
+                Assert.Equal("Gemini 3.1 Pro", delivered.GetProperty("hostModelLabel").GetString());
+                Assert.DoesNotContain("models/", delivered.GetRawText(), StringComparison.Ordinal);
+            }
+            var withModel = await Assert200Then304Async(client, "/tablet/ui", ct);
+            uiSource.ModelLabel = null;
+            using (var request = new HttpRequestMessage(HttpMethod.Get, "/tablet/ui"))
+            {
+                request.Headers.IfNoneMatch.Add(withModel);
+                using var changed = await client.SendAsync(request, ct);
+                Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+                var body = await changed.Content.ReadFromJsonAsync<JsonElement>(ct);
+                Assert.False(body.TryGetProperty("hostModelLabel", out _));
+            }
             // Change only palette, without a new session revision. No desktop settings leak.
             var theme = ExperiencePack.Presets[0].Themes;
             uiSource.Palette = new TabletPalettePair(theme.Dark, theme.Light);
@@ -142,6 +167,7 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
             {
                 SessionId = session.SessionId,
                 MessageId = "pm-2",
+                HostModelLabel = "models/github_pat_00abc",
                 Author = PublicMessageAuthor.Host,
                 Text = "第二条消息",
                 CreatedAt = DateTimeOffset.UtcNow,
@@ -152,6 +178,13 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
                 pubReq2.Headers.IfNoneMatch.Add(pubEtag1);
                 using var pubAfter = await client.SendAsync(pubReq2, ct);
                 Assert.Equal(HttpStatusCode.OK, pubAfter.StatusCode);
+                var publicBody = await pubAfter.Content.ReadFromJsonAsync<JsonElement>(ct);
+                var sent = publicBody.GetProperty("messages");
+                Assert.Equal("Gemini 3.1 Pro", sent[0].GetProperty("hostModelLabel").GetString());
+                Assert.False(sent[1].TryGetProperty("hostModelLabel", out _));
+                var current = await client.GetFromJsonAsync<JsonElement>("/tablet/ui", ct);
+                Assert.False(current.GetProperty("messages")[1].TryGetProperty("hostModelLabel", out _));
+                Assert.DoesNotContain("models/", sent.GetRawText(), StringComparison.Ordinal);
             }
 
             // /tablet/whisper: 200 -> 304 -> 新增私聊 -> 200
@@ -521,7 +554,46 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
 
             // A legacy manual backfill request is rejected.
         var feedSource = new CurrentSessionPublicFeedSource(store, host.Session);
-        var uiSource = new CurrentSessionTabletUiSource(feedSource, host.Session) { Host = host };
+        string? configured = null;
+        var uiSource = new CurrentSessionTabletUiSource(feedSource, host.Session)
+        {
+            Host = host,
+            HostModelId = () => configured,
+        };
+        foreach (var (id, label) in new (string, string?)[]
+        {
+            ("codex/gpt-6.2-sol", "GPT 6.2 Sol"),
+            ("codex-cli/gpt-6.1-sol", "GPT 6.1 Sol"),
+            ("codex/gpt-6-luna", "GPT 6 Luna"),
+            ("codex-cli/gpt-5.4", "GPT 5.4"),
+            ("codex-cli/o3", "O3"),
+            ("openai/gpt-7.3-pro", "GPT 7.3 Pro"),
+            ("anthropic/claude-sonnet-4-5", "Claude Sonnet 4.5"),
+            ("publishers/google/models/gemini-3.1-pro", "Gemini 3.1 Pro"),
+            ("deepseek/deepseek-v3.2", "DeepSeek V3.2"),
+            ("models/qwen3-32b", "Qwen3 32B"),
+            ("mistral-large-2411", "Mistral Large 2411"),
+            ("deepseek-ai/deepseek-v3-2", "DeepSeek V3.2"),
+            ("claude-3-5-sonnet", "Claude 3.5 Sonnet"),
+            ("models/credentials.json", null),
+            ("openai/id_rsa.pem", null),
+            ("models/github_pat_00abc", null),
+            ("https://invalid.test/models/gpt-7", null),
+            ("C:\\private\\gpt-7", null),
+            ("openai/sk-test-fake", null),
+            ("untrusted/o3", null),
+            ("claude/sonnet", "Claude Sonnet 5.5"),
+            ("claude/opus-5.5", "Claude Opus 5.5"),
+            ("custom/private-label", null),
+            ("codex/gpt-6.2-sol/private-label", null),
+        })
+        {
+            configured = id;
+            var projection = Assert.IsType<TabletUiProjection>(await uiSource.ReadAsync(0, false, false, ct));
+            Assert.Equal(label, projection.HostModelLabel);
+            Assert.DoesNotContain("private-label", JsonSerializer.Serialize(projection), StringComparison.Ordinal);
+        }
+        configured = null;
         var tabletProj = await uiSource.ReadAsync(0, false, false, ct);
         Assert.NotNull(tabletProj);
             Assert.DoesNotContain(tabletProj!.Controls, c => c.Kind == TabletUiControlKind.BackfillMaterials);
@@ -855,10 +927,15 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
     private sealed class ProjectionBackedUiSource(IPublicFeedSource feed, Func<ScriptPackage> pkg, Func<Session> session) : ITabletUiSource
     {
         public TabletPalettePair? Palette { get; set; }
+        public string? ModelLabel { get; set; }
         public async Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
         {
             var snap = await feed.ReadAsync(after, cancellationToken);
-            return TabletUiProjector.Project(pkg(), session(), snap, hostBusy, hostSpeaking) with { PaletteOverrides = Palette };
+            return TabletUiProjector.Project(pkg(), session(), snap, hostBusy, hostSpeaking) with
+            {
+                PaletteOverrides = Palette,
+                HostModelLabel = ModelLabel,
+            };
         }
     }
 

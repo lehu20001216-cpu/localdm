@@ -1,6 +1,9 @@
 import { paletteVariables, readPack } from './runtimePack'
+import { BackdropControl } from './HostBackdrop'
+import { HostModelMark, displayHostModel } from './HostModelMark'
 import { ExperiencePanel } from './ExperiencePanel'
 import './experience.css'
+import './styles/voice-session.css'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { Activity, BookText, ChevronDown, Mic, Sun, Tablet, UserRound } from 'lucide-react'
@@ -83,7 +86,7 @@ function P5Select({ id, label, value, options, disabled = false, onChange }: {
   id?: string
   label: string
   value: string
-  options: { value: string; label: string; disabled?: boolean }[]
+  options: { value: string; label: string; content?: ReactNode; disabled?: boolean }[]
   disabled?: boolean
   onChange: (value: string) => void
 }) {
@@ -171,7 +174,7 @@ function P5Select({ id, label, value, options, disabled = false, onChange }: {
         }}
         onKeyDown={event => { if (!disabled) handleTriggerKeyDown(event) }}
       >
-        <span>{current?.label ?? value}</span><ChevronDown size={14} aria-hidden="true" />
+        <span>{current?.content ?? current?.label ?? value}</span><ChevronDown size={14} aria-hidden="true" />
       </button>
       <div
         ref={listRef}
@@ -188,6 +191,7 @@ function P5Select({ id, label, value, options, disabled = false, onChange }: {
             key={option.value}
             type="button"
             role="option"
+            aria-label={option.content ? option.label : undefined}
             tabIndex={open ? 0 : -1}
             aria-selected={value === option.value}
             disabled={option.disabled}
@@ -199,7 +203,7 @@ function P5Select({ id, label, value, options, disabled = false, onChange }: {
               triggerRef.current?.focus()
             }}
           >
-            <span>{option.label}</span><i aria-hidden="true" />
+            <span>{option.content ?? option.label}</span><i aria-hidden="true" />
           </button>
         ))}
       </div>
@@ -243,8 +247,15 @@ function P5Row({ label, description, children, className = '', ctrlClassName = '
   )
 }
 
-function cleanLabel(label: string) {
-  return label.replace(/（(?:当前选择，|上次发现，)?未验证）/g, '').trim()
+// 选项名只走公开显示名。未识别的模型加序号区分，提交时仍用原始 ID。
+function modelOption(value: string, rawName: string, index: number, disabled = false) {
+  const name = displayHostModel(rawName)
+  const suffix = disabled ? '（当前不可用）' : name === '当前模型' ? ` ${index + 1}` : ''
+  return {
+    value, disabled,
+    label: name + suffix,
+    content: <><HostModelMark label={rawName} />{suffix}</>,
+  }
 }
 
 export function P5Settings({ state, run, value, activeLightTheme, activeMic, micOptions, micLevel, validationMessage, updateImmediate, updateNumber, flushNumber, soundEnabled, onToggleUiSound }: P5SettingsProps) {
@@ -355,9 +366,9 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
     : undefined
   const modelOptions = [
     { value: 'none', label: '未选择' },
-    ...availableModels.map(model => ({ value: model.id, label: cleanLabel(model.label) })),
+    ...availableModels.map((model, index) => modelOption(model.id, model.label, index)),
     ...(value.modelId && value.modelId !== 'none' && !availableModels.some(m => m.id === value.modelId)
-      ? [{ value: value.modelId, label: `${unavailableSelected ? cleanLabel(unavailableSelected.label) : value.modelId}（当前不可用）`, disabled: true }]
+      ? [modelOption(value.modelId, unavailableSelected?.label ?? value.modelId, 0, true)]
       : []),
   ]
   const voiceOptions = [
@@ -529,7 +540,7 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
   }
 
   const currentModel = setup.models.find(model => model.id === value.modelId && model.availability !== 'Unavailable')
-  const modelCheckDescription = currentModel ? `${cleanLabel(currentModel.label)} 响应测试` : '检查本机模型通道'
+  const modelCheckDescription = currentModel ? `${displayHostModel(currentModel.label)} 响应测试` : '检查本机模型通道'
 
   function runDiagnostics() {
     if (checking) return
@@ -678,8 +689,13 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
                   <button type="button" className={'p5-sw sw' + (setup.feedback ? ' on' : '')} role="switch" aria-label="等待提示音"
                     aria-checked={setup.feedback} disabled={setup.busy} onClick={() => void run({command:'settings.toggle-feedback',payload:{}})}><i /></button>
                 </P5Row>
+                {(!setup.ownVoice || setup.recordingVoice) && (
+                  <section className="voice-reading" aria-label="录音朗读稿">
+                    <p>使用默认麦克风，第一秒保持安静，然后连续朗读至少五秒，停顿不超过两秒。</p>
+                    <blockquote>今天的天气很好，清晨的阳光照进窗子。我整理好桌面的物品，给自己倒了一杯水，准备开始新的一天。</blockquote>
+                  </section>
+                )}
                 {!setup.ownVoice && !setup.recordingVoice && <>
-                  <p>使用默认麦克风，第一秒保持安静，然后连续朗读至少五秒，停顿不超过两秒：今天的天气很好，清晨的阳光照进窗子。我整理好桌面的物品，给自己倒了一杯水，准备开始新的一天。</p>
                   <label><input type="checkbox" checked={consent} disabled={setup.busy} onChange={event => setConsent(event.target.checked)} />
                     我只录本人的声音，同意将通过质检的十五秒录音发送给阿里云百炼建立可合成语音的音色，可能产生费用。本机不留录音，云端音色将在局后由我删除。</label>
                 </>}
@@ -752,6 +768,9 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
                 ))}
               </div>
               <ExperiencePanel setup={state.setup} run={run} />
+              <P5Row label="主持背景画面" description="仅对可用的公开封面生效，调到零可完全关闭">
+                <BackdropControl inline />
+              </P5Row>
               <P5Row label="对话宽度" description="字幕与记录栏宽度" className="p5-width-row">
                 <P5Segmented label="对话宽度" value={widthValue} options={[{ value: 'Standard', label: '标准' }, { value: 'Wide', label: '宽' }, { value: 'Full', label: '全宽' }]} onChange={v => commitImmediate('chatWidth', v)} />
               </P5Row>

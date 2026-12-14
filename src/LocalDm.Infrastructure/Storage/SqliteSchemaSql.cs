@@ -126,6 +126,7 @@ internal static class SqliteSchemaSql
             body        TEXT NOT NULL,
             blocks_json TEXT NULL,
             created_at  TEXT NOT NULL,
+            host_model_label TEXT NULL,
             PRIMARY KEY (session_id, sequence),
             UNIQUE (session_id, message_id)
         );

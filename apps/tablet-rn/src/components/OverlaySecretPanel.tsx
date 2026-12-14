@@ -8,9 +8,10 @@ import {
   Text,
   TextInput,
   View,
-  type LayoutChangeEvent,
 } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import Animated, { runOnUI, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
+import { swipeSpring } from '../utils/pagedPosition';
 import { GlassSurface } from './GlassSurface';
 import type { TabletSubmissionItem } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
@@ -51,8 +52,7 @@ function cubicBezierY(t: number, p1x: number, p1y: number, p2x: number, p2y: num
 export interface OverlaySecretPanelProps {
   primary: TabletSubmissionItem;
   secondary: TabletSubmissionItem | null;
-  extraShortItems?: TabletSubmissionItem[];
-  extraDrafts?: Record<string, string>;
+  pager?: { index: number; total: number; changePage: (delta: number) => void; ready: boolean };
   selected: string[];
   draftVal: string;
   maskedCount: number;
@@ -63,16 +63,33 @@ export interface OverlaySecretPanelProps {
   onPickOption: (opt: string) => void;
   onChangeCode: (txt: string) => void;
   onChangeShort: (txt: string) => void;
-  onChangeExtraShort?: (submissionId: string, txt: string) => void;
   onSubmit: () => void;
 }
 
 /** sM / t7s6 全屏聚焦态秘密提交悬浮卡：支持选择+PIN 掩码、短答字数环及 88px 收缩回执态。 */
-export function OverlaySecretPanel({
+export function OverlaySecretPanel(props: OverlaySecretPanelProps) {
+  // 只跨题保留弹簧的位置。输入、计时和可访问树仍按题销毁；同局不挂多道题。
+  const index = props.pager?.index ?? 0;
+  const previous = useRef(index);
+  const position = useSharedValue(0);
+  const reduced = useAppReducedMotion();
+  React.useLayoutEffect(() => {
+    const delta = index - previous.current;
+    previous.current = index;
+    // 拖动和回弹中换题都接上当前偏移；只有从静止点按按钮才给入场偏移。
+    if (!reduced && delta && Math.abs(position.value) < 0.001) {
+      position.value = Math.sign(delta) * 0.45;
+    }
+    position.value = reduced ? 0 : withSpring(0, swipeSpring());
+  }, [position, index, reduced]);
+  return <Question key={props.primary.submissionId} {...props} position={position} />;
+}
+
+function Question({
+  position,
   primary,
   secondary,
-  extraShortItems,
-  extraDrafts,
+  pager,
   selected,
   draftVal,
   maskedCount,
@@ -83,13 +100,12 @@ export function OverlaySecretPanel({
   onPickOption,
   onChangeCode,
   onChangeShort,
-  onChangeExtraShort,
   onSubmit,
-}: OverlaySecretPanelProps) {
+}: OverlaySecretPanelProps & { position: SharedValue<number> }) {
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
   const isChoice = primary.kind === 'SecretChoice';
-  const showPasscode = isChoice || primary.kind === 'Passcode';
+  const showPasscode = (isChoice && secondary?.kind === 'Passcode') || primary.kind === 'Passcode';
   const isShortAnswer = primary.kind === 'SecretText';
   /**
    * 场景语义名：同一张悬浮卡在两张设计稿里各有一组同名同值的动效——
@@ -98,7 +114,6 @@ export function OverlaySecretPanel({
    */
   const motion = {
     bodyFade: (isShortAnswer ? 't7s6.bodyFade' : 'common.fade') as MotionName,
-    panelSnap: 'common.snap700' as MotionName,
     panelTop: 'common.snapTop' as MotionName,
     sealedIn: (isShortAnswer ? 't7s6.sealedIn' : 'sM.sealedIn') as MotionName,
     ringFill: (isShortAnswer ? 't7s6.ringFill' : 'sM.ringFill') as MotionName,
@@ -109,15 +124,43 @@ export function OverlaySecretPanel({
   };
   const [contentH, setContentH] = useState(410); // 设计稿 sM 面板初始高度（measure 只做微调）
 
-  const hasExtraShorts = Boolean(extraShortItems && extraShortItems.length > 0);
-  const panelStyle = {
-    top: sent ? (isShortAnswer ? 310 : 300) : (hasExtraShorts ? 96 : isShortAnswer ? 174 : 132),
-    height: sent ? 88 : contentH,
-    maxHeight: sent ? undefined : ('84%' as const),
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const origin = useSharedValue(0);
+  // 原生触摸只交原始增量；拖距、方向筛选与阻尼回弹在 UI 工作线程计算。
+  // 仍由原有抬手规则决定能不能跳题，不加一只抢占滚动的识别器。
+  const track = useMemo(() => {
+    const moveStrip = (state: 'begin' | 'move' | 'end', dx = 0, dy = 0) => {
+      'worklet';
+      if (state === 'begin') {
+        origin.value = position.value;
+        position.value = origin.value;
+      } else if (state === 'move') {
+        const drag = Math.abs(dx) > Math.abs(dy) * 2 ? Math.max(-0.5, Math.min(0.5, dx / 160)) : 0;
+        position.value = origin.value + drag;
+      } else {
+        position.value = withSpring(0, swipeSpring());
+      }
+    };
+    return Platform.OS === 'web' ? moveStrip : runOnUI(moveStrip);
+  }, [origin, position]);
+  const questionStyle = useAnimatedStyle(() => {
+    const delta = Math.min(1, Math.max(-1, position.value));
+    return { transform: [{ translateX: delta * SHAPE.androidTouch }], opacity: 1 - Math.abs(delta) * 0.45 };
+  });
+  const release = () => {
+    swipe.current = null;
+    if (!reducedMotion) track('end');
   };
-  const panelMotion = designTransition(['top', 'height'], {
-    duration: [dur(motion.panelTop), dur(motion.panelSnap)],
-    timingFunction: [easingSpec(motion.panelTop), easingSpec(motion.panelSnap)],
+  const top = pager && pager.total > 1 ? 136 : isShortAnswer ? 174 : 136;
+  const panelStyle = {
+    top,
+    transform: [{ translateY: sent ? (isShortAnswer ? 310 : 300) - top : 0 }],
+    height: sent ? 88 : contentH,
+    maxHeight: sent ? undefined : ('70%' as const),
+  };
+  const panelMotion = designTransition(['transform'], {
+    duration: [dur(motion.panelTop)],
+    timingFunction: [easingSpec(motion.panelTop)],
     reducedMotion,
   });
   const bodyMotion = designTransition(['opacity'], {
@@ -164,9 +207,8 @@ export function OverlaySecretPanel({
 
   const hasChoice = !isChoice || selected.length > 0;
   const codeDone = !showPasscode || draftVal.length >= 4;
-  const extraShortDone = (extraShortItems ?? []).every((item) => (extraDrafts?.[item.submissionId] ?? '').trim().length > 0);
-  const shortDone = !isShortAnswer || (draftVal.trim().length > 0 && extraShortDone);
-  const ready = !sent && !sending && online && hasChoice && codeDone && shortDone;
+  const shortDone = !isShortAnswer || draftVal.trim().length > 0;
+  const ready = !sent && !sending && online && (pager?.ready ?? (hasChoice && codeDone && shortDone));
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
 
   /** 短答字数环：strokeDashoffset 从上一比例平滑到当前比例（t7s6.countRing 的 1/60 步长）。 */
@@ -242,14 +284,74 @@ export function OverlaySecretPanel({
           <MotionView
             testID="secret-body"
             pointerEvents={sent ? 'none' : 'auto'}
-            onLayout={(e: LayoutChangeEvent) => {
-              const h = e.nativeEvent.layout.height + 52;
-              if (!sent && h > 160 && Math.abs(h - contentH) > 4) setContentH(h);
-            }}
             style={[styles.ovBody, { opacity: sent ? 0 : 1 }, bodyMotion]}
           >
+          {!sent && (
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.ovContent}
+            onContentSizeChange={(_, height) => {
+              if (height > 160 && Math.abs(height - contentH) > 4) setContentH(Math.ceil(height));
+            }}
+          >
+            {pager && pager.total > 1 ? (
+              <View style={styles.ovPager}>
+                <ActionPressable
+                  accessibilityRole="button"
+                  accessibilityLabel="上一题"
+                  disabled={sending || pager.index === 0}
+                  accessibilityState={{ disabled: sending || pager.index === 0 }}
+                  onPress={() => pager.changePage(-1)}
+                  style={styles.ovPageButton}
+                >
+                  <Text style={{ color: pager.index === 0 ? palette.ink3 : palette.brass, fontFamily: FONT.sans }}>上一题</Text>
+                </ActionPressable>
+                <View
+                  testID="secret-page-strip"
+                  style={styles.ovPageStrip}
+                  onTouchStart={({ nativeEvent: e }) => {
+                    const point = e.changedTouches?.[0] ?? e;
+                    swipe.current = e.touches.length === 1 ? { x: point.pageX, y: point.pageY } : null;
+                    if (!reducedMotion && !sending) track(swipe.current ? 'begin' : 'end');
+                  }}
+                  onTouchMove={({ nativeEvent: e }) => {
+                    if (e.touches.length !== 1) { release(); return; }
+                    const start = swipe.current;
+                    const point = e.changedTouches?.[0] ?? e;
+                    if (!start || sending || reducedMotion) return;
+                    track('move', point.pageX - start.x, point.pageY - start.y);
+                  }}
+                  onTouchCancel={release}
+                  onTouchEnd={({ nativeEvent: e }) => {
+                    const start = swipe.current;
+                    release();
+                    if (!start || e.touches.length || sending) return;
+                    const point = e.changedTouches?.[0] ?? e;
+                    const dx = point.pageX - start.x;
+                    if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(point.pageY - start.y) * 2) {
+                      pager.changePage(dx < 0 ? 1 : -1);
+                    }
+                  }}
+                >
+                  <Text accessibilityLiveRegion="polite" style={[{ color: palette.ink2, fontFamily: FONT.sans }, FONT.tabularNums]}>
+                    第 {pager.index + 1} 题 / 共 {pager.total} 题
+                  </Text>
+                </View>
+                <ActionPressable
+                  accessibilityRole="button"
+                  accessibilityLabel="下一题"
+                  disabled={sending || pager.index === pager.total - 1}
+                  accessibilityState={{ disabled: sending || pager.index === pager.total - 1 }}
+                  onPress={() => pager.changePage(1)}
+                  style={styles.ovPageButton}
+                >
+                  <Text style={{ color: pager.index === pager.total - 1 ? palette.ink3 : palette.brass, fontFamily: FONT.sans }}>下一题</Text>
+                </ActionPressable>
+              </View>
+            ) : null}
+            <Animated.View testID="question-motion" style={questionStyle}>
             <Text style={[styles.ovKicker, { color: palette.ink3, fontFamily: FONT.sans }]}>
-              {isShortAnswer ? '私密简答' : '秘密抉择'}
+              {isShortAnswer ? '私密简答' : isChoice ? '秘密抉择' : '私密暗号'}
             </Text>
             <Text testID="secret-question" style={[styles.ovQuestion, { color: palette.ink, fontFamily: FONT.sans }]}>
               {primary.title}
@@ -300,6 +402,8 @@ export function OverlaySecretPanel({
                   <TextInput
                     ref={inputRef}
                     value={draftVal}
+                    editable={!sending}
+                    secureTextEntry
                     onChangeText={onChangeCode}
                     keyboardType="number-pad"
                     maxLength={4}
@@ -308,7 +412,7 @@ export function OverlaySecretPanel({
                   />
                 </ActionPressable>
               </>
-            ) : (
+            ) : isShortAnswer ? (
               <MotionView
                 testID="secret-short-box"
                 style={[
@@ -322,6 +426,7 @@ export function OverlaySecretPanel({
               >
                 <TextInput
                   multiline
+                  editable={!sending}
                   value={draftVal}
                   onChangeText={onChangeShort}
                   maxLength={60}
@@ -361,53 +466,9 @@ export function OverlaySecretPanel({
                   </Svg>
                 </View>
               </MotionView>
-            )}
-
-            {isShortAnswer && extraShortItems && extraShortItems.length > 0 ? (
-              <ScrollView style={styles.ovExtraScroll} keyboardShouldPersistTaps="handled">
-                {extraShortItems.map((item) => {
-                  const val = extraDrafts?.[item.submissionId] ?? '';
-                  return (
-                    <View key={item.submissionId} style={styles.ovExtraItem}>
-                      <Text style={[styles.ovQuestion, { color: palette.ink, fontFamily: FONT.sans }]}>
-                        {item.title}
-                      </Text>
-                      <View
-                        testID={`secret-short-box-${item.submissionId}`}
-                        style={[
-                          styles.ovShortBox,
-                          {
-                            backgroundColor: palette.inkFaint,
-                            borderColor: val.length > 0 ? `${palette.brass}A6` : restBorder,
-                          },
-                        ]}
-                      >
-                        <TextInput
-                          multiline
-                          value={val}
-                          onChangeText={(txt) => onChangeExtraShort?.(item.submissionId, txt)}
-                          maxLength={60}
-                          placeholder="写下你的回答…"
-                          placeholderTextColor={palette.ink3}
-                          style={[
-                            styles.ovShortInput,
-                            { color: palette.ink, fontFamily: FONT.serif },
-                            Platform?.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as Record<string, unknown>) : null,
-                          ]}
-                          accessibilityLabel={item.title}
-                        />
-                        <View style={styles.ovShortCountRow}>
-                          <Text style={[styles.ovShortRingTextInline, { color: palette.ink3 }, FONT.tabularNums]}>
-                            {val.length}/60
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-                  );
-                })}
-              </ScrollView>
             ) : null}
 
+            </Animated.View>
             {error ? (
               <Text
                 testID="secret-submit-error"
@@ -443,11 +504,16 @@ export function OverlaySecretPanel({
                 私密提交
               </Text>
             </ActionPressable>
+          </ScrollView>
+          )}
           </MotionView>
 
           {/* 已提交收缩条 (88px) */}
           <MotionView
             testID="secret-sealed"
+            accessibilityElementsHidden={!sent}
+            importantForAccessibility={sent ? 'auto' : 'no-hide-descendants'}
+            aria-hidden={!sent}
             pointerEvents={sent ? 'auto' : 'none'}
             style={[styles.ovSealedRow, { opacity: sent ? 1 : 0 }, sealedMotion]}
           >
@@ -548,7 +614,6 @@ function OptionCard({
         accessibilityState={{ selected: picked }}
         onPress={onPress}
         style={[
-          StyleSheet.absoluteFill,
           styles.ovOptInner,
           {
             borderColor: picked
@@ -646,7 +711,11 @@ const styles = StyleSheet.create({
     flex: 1,
     overflow: 'hidden',
   },
-  ovBody: {
+  ovBody: { flex: 1 },
+  ovPager: { flexDirection: 'row', alignItems: 'center', marginBottom: SPACE[2] },
+  ovPageStrip: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  ovPageButton: { minWidth: 64, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  ovContent: {
     paddingHorizontal: 28,
     paddingVertical: SPACE[6],
   },
@@ -661,12 +730,14 @@ const styles = StyleSheet.create({
   },
   ovOptsGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 12,
     marginBottom: 24,
   },
   ovOptCard: {
-    flex: 1,
-    height: 96,
+    flexGrow: 1,
+    flexBasis: 144,
+    minHeight: 96,
     borderRadius: 18,
     borderWidth: 1,
     alignItems: 'center',
@@ -674,6 +745,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   ovOptInner: {
+    flex: 1,
+    padding: SPACE[2],
+    minHeight: 96,
     borderRadius: 18,
     borderWidth: 1,
     alignItems: 'center',
@@ -731,13 +805,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  ovExtraScroll: {
-    maxHeight: 300,
-  },
-  ovExtraItem: {
-    gap: 8,
-    marginTop: SPACE[2],
   },
   ovShortRingTextInline: {
     fontSize: 12,

@@ -19,6 +19,7 @@ import { Shell } from './src/screens/Shell';
 import { WaitingScreen } from './src/screens/WaitingScreen';
 import { LobbyScreen } from './src/screens/LobbyScreen';
 import { ThemeProvider } from './src/theme/ThemeContext';
+import { FONT } from './src/theme/fonts';
 import { ensureLocalFonts } from './src/theme/loadFonts';
 import { ensureWebFonts } from './src/theme/webFonts';
 import { AndroidSystemUi, useAndroidBack } from './src/components/androidSystemUi';
@@ -272,7 +273,7 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
       {adminNotice && app.isAdmin && (
         <View pointerEvents="none" style={{position:'absolute',top:68,alignSelf:'center',maxWidth:'90%',
           borderRadius:18,paddingVertical:10,paddingHorizontal:18,backgroundColor:COLORS.night.bg}}>
-          <Text accessibilityLiveRegion="polite" style={{color:COLORS.night.ink,fontSize:17}}>
+          <Text accessibilityLiveRegion="polite" style={{color:COLORS.night.ink,fontSize:17,fontFamily:FONT.sans}}>
             你是管理员，由你带大家进入下一环节
           </Text>
         </View>

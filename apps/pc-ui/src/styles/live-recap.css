@@ -1,0 +1,99 @@
+/* 揭晓文本以同一阅读轴展开。侧栏归位后保留阅读区，避免遮住长段落。 */
+.dg-host[data-live-scene].is-reveal .night {
+  background: radial-gradient(75% 100% at 75% 18%, color-mix(in srgb, var(--brass) 9%, var(--bg)), var(--deep));
+}
+.dg-host[data-live-scene].is-reveal.is-lit .fy-truth-reveal {
+  align-items: flex-start;
+  text-align: left;
+  padding-inline: clamp(var(--space-6), 7vw, 8rem);
+  scroll-padding-block-end: 6rem;
+  overscroll-behavior: contain;
+}
+.dg-host[data-live-scene].is-reveal.is-lit.has-drawer .fy-truth-reveal {
+  right: var(--fy-drawer-clearance);
+}
+.dg-host[data-live-scene].is-reveal.is-lit .fy-truth-phase {
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.dg-host[data-live-scene].is-reveal.is-lit .fy-truth-kick {
+  color: var(--ink2);
+  font-size: var(--type-body);
+  letter-spacing: .12em;
+}
+.dg-host[data-live-scene].is-reveal.is-lit .fy-truth-title {
+  color: var(--ink);
+  font-family: var(--token-font-display);
+  font-size: clamp(var(--fs-30), 4.5vw, var(--fs-76));
+  letter-spacing: .1em;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.dg-host[data-live-scene].is-reveal.is-lit .fy-truth-slit {
+  margin: var(--space-6) 0;
+  width: min(100%, 12rem);
+  transform-origin: left center;
+  background: linear-gradient(90deg, var(--brass), transparent);
+}
+.dg-host[data-live-scene].is-reveal.is-lit .fy-truth-slit::after { display: none; }
+.dg-host[data-live-scene].is-reveal.is-lit .fy-truth-body {
+  width: min(100%, 52rem);
+  font-size: clamp(var(--fs-18), 1.8vw, var(--fs-30));
+  text-align: left;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+  letter-spacing: .025em;
+}
+.dg-host[data-live-scene].is-reveal .fy-truth-body p {
+  margin-block-end: var(--space-4);
+  background: none;
+  color: var(--ink);
+  animation: none;
+}
+.dg-host[data-live-scene].is-reveal .fy-truth-body p.on:has(+ p.on) { color: var(--ink2); }
+
+/* 与结束按钮分栏，任意环数只滚动横向轨道，不互相盖住。 */
+.dg-host[data-live-scene].is-reveal .fy-reveal-recap {
+  left: clamp(var(--space-4), 7vw, 8rem);
+  right: clamp(9rem, 17vw, 20rem);
+  /* 左右留位已确定轨道边界，不再叠用旧宽屏居中的宽度和负半幅平移。 */
+  width: auto;
+  transform: none;
+  bottom: var(--space-8);
+  height: var(--frame-rail);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+.dg-host[data-live-scene].is-reveal .fy-reveal-rail {
+  display: flex;
+  width: max-content;
+  height: auto;
+  gap: var(--space-4);
+  padding: var(--space-1);
+}
+.dg-host[data-live-scene].is-reveal .fy-reveal-rail .ln { display: none; }
+.dg-host[data-live-scene].is-reveal .fy-reveal-node {
+  position: relative;
+  transform: none;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--type-body);
+  min-height: var(--frame-touch);
+  max-width: 16rem;
+  color: var(--ink2);
+}
+.dg-host[data-live-scene].is-reveal .fy-reveal-node strong {
+  flex: none;
+  color: var(--brass);
+  font-family: var(--token-font-display);
+}
+.dg-host[data-live-scene].is-reveal .fy-reveal-node b { flex: none; }
+.dg-host[data-live-scene].is-reveal .fy-reveal-node span { overflow: hidden; text-overflow: ellipsis; }
+.dg-host[data-live-scene].is-reveal .fy-reveal-node.done { color: var(--ink); }
+.dg-host[data-live-scene].is-reveal.is-lit .fy-timeline.is-reveal.is-directory-open { display: flex; z-index: 5; }
+@media (prefers-reduced-motion: reduce) {
+  .dg-host[data-live-scene].is-reveal .fy-truth-reveal * { transition: none; animation: none; }
+}

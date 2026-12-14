@@ -195,6 +195,8 @@ public sealed class AppComposition : IDisposable
             ui: new CurrentSessionTabletUiSource(feedSource, host.Session, System.Windows.Application.Current.Dispatcher)
             {
                 Host = host,
+                PublicPalette = package => library.PublicCoverFor(package)?.Palette,
+                HostModelId = () => setup.CurrentSettings.ModelId,
                 Palette = () => setup.CurrentSettings.Experience?.Themes is { } slots
                     ? new LocalDm.Core.Tablet.TabletPalettePair(slots.Dark, slots.Light) : null,
             },

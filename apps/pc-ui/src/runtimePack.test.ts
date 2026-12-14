@@ -20,6 +20,28 @@ describe('runtime pack', () => {
       }
     }
   })
+  it('selects the public palette in both modes and leaves the original theme intact on exit or revocation', () => {
+    const { dark, light } = list[1].themes
+    const root = document.createElement('main')
+    for (const day of [false, true]) {
+      const undo = applyPack(root, null, day, { dark, light })
+      const expected = day ? light : dark
+      expect(root.style.getPropertyValue('--bg')).toBe(expected.bg)
+      expect(root.style.getPropertyValue('--ink2')).toBe(expected.ink2)
+      expect(root.style.getPropertyValue('--on-brass')).toBe(expected.onBrass)
+      expect(root.style.getPropertyValue('--token-font-display')).toBe('')
+      undo?.()
+      for (const invalid of [undefined, { dark }, { dark, light: { ...light, bg: 'url(no)' } },
+        { dark: { ...dark, ink: dark.bg }, light }, { dark, light, hint: 'ignored' }]) {
+        expect(applyPack(root, null, day, invalid)).toBeUndefined()
+        expect(root.style.length).toBe(0)
+      }
+      const user = applyPack(root, JSON.stringify(list[0]), day, { dark, light })
+      expect(root.style.getPropertyValue('--bg')).toBe((day ? list[0].themes.light : list[0].themes.dark).bg)
+      user?.()
+      expect(root.style.length).toBe(0)
+    }
+  })
   it('rejects invalid json, missing slots, CSS urls, unknown keys and low contrast', () => {
     const p = list[0]
     const themed = (dark:object) => ({...p,themes:{...p.themes,dark:{...p.themes.dark,...dark}}})

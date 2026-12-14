@@ -8,7 +8,8 @@ jest.mock('react-native', () => {
   return {
     Platform: { OS: 'web', select: (v: Record<string, unknown>) => v.web ?? v.ios ?? v.default },
     StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
-    View: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+    View: ({ children, testID, ...props }: { children?: React.ReactNode; testID?: string }) =>
+      React.createElement('div', testID === 'secret-page-strip' ? { ...props, 'data-testid': testID } : null, children),
     ScrollView: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
     Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
       React.createElement('span', { 'data-testid': testID }, children),
@@ -129,7 +130,7 @@ function typeInto(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new (globalThis as unknown as { window: typeof window }).window.Event('input', { bubbles: true }));
 }
 
-test('秘密提交与简答都在聚焦半屏浮层里完成：选齐 + 4 位暗号才亮提交，交完原地收拢成 88px 封条', async () => {
+test('按题签逐题填写：选齐且暗号完整才能提交，交完只剩匿名进度', async () => {
   let current: TabletSubmissionsSnapshot = before;
   const api: TabletSubmissionClient = {
     readSubmissions: jest.fn(async () => ({ status: 200, body: current })),
@@ -173,29 +174,31 @@ test('秘密提交与简答都在聚焦半屏浮层里完成：选齐 + 4 位暗
     await act(async () => toggle().click());
     expect(document.querySelector('[data-testid="secret-panel"]')).toBeNull();
     await act(async () => toggle().click());
-    expect(container.textContent).toContain('秘密抉择');
-    expect(container.textContent).toContain('这一轮你去哪里？');
     expect(container.textContent).toContain('输入暗号');
+    expect(container.textContent).not.toContain(choiceBefore.title);
+    const submit = () => document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]')!;
+    const code = () => document.querySelector<HTMLInputElement>('input[aria-label="输入密码"]')!;
+    expect(submit().disabled).toBe(true);
+    expect(nav('上一题').disabled).toBe(true);
+    await act(async () => typeInto(code(), '274'));
+    await turn('下一题');
+    expect(container.textContent).toContain('秘密抉择');
+    expect(container.textContent).toContain(choiceBefore.title);
+    expect(code()).toBeNull();
+    expect(nav('下一题').disabled).toBe(true);
     const optionA = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent === '查书房');
-    const input = document.querySelector<HTMLInputElement>('input[aria-label="输入密码"]');
-    const submit = document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]');
-    if (!optionA || !input || !submit) throw new Error('submission controls missing');
-    expect(submit.disabled).toBe(true);
-
-    await act(async () => {
-      optionA.click();
-    });
-    expect(submit.disabled).toBe(true);
-
-    await act(async () => {
-      typeInto(input, '2741');
-    });
-    expect(submit.disabled).toBe(false);
+      .find(button => button.textContent === choiceBefore.options[0]);
+    if (!optionA) throw new Error('choice missing');
+    await act(async () => optionA.click());
+    expect(submit().disabled).toBe(true);
+    await turn('上一题');
+    expect(code().value).toBe('274');
+    await act(async () => typeInto(code(), '2741'));
+    expect(submit().disabled).toBe(false);
 
     current = after;
     await act(async () => {
-      submit.click();
+      submit().click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
@@ -217,8 +220,10 @@ test('秘密提交与简答都在聚焦半屏浮层里完成：选齐 + 4 位暗
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
-    // 表单主体淡出（设计稿 .sent .body{opacity:0;filter:blur(10px)}），提交钮不可再点
-    expect(document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]')?.disabled).toBe(true);
+    // 回执不可再提交，原输入和答案从无障碍树一起撤下。
+    expect(submit()).toBeNull();
+    expect(code()).toBeNull();
+    expect(container.textContent).not.toContain('2741');
     expect(container.textContent).toContain('已提交');
     expect(container.textContent).not.toContain('等主持人揭晓');
     expect(container.textContent).toContain('已私密提交，只有主持人可见');
@@ -401,7 +406,7 @@ test('UI-02：非 200/409 或网络异常不播完成音效并展示可重试错
   }
 });
 
-test('同一环节有 3 道 SecretText 时全部展示且均可填写并提交', async () => {
+test('三道简答前后翻题各自留草稿，全部填写后只交一份', async () => {
   const shortItems: TabletSubmissionItem[] = [
     {
       submissionId: 'q1',
@@ -485,18 +490,18 @@ test('同一环节有 3 道 SecretText 时全部展示且均可填写并提交',
     expect(toggle.textContent).toBe('有 3 道题，可以不答');
     expect(document.querySelector('[data-testid="secret-panel"]')).toBeNull();
     await act(async () => toggle.click());
-    const input1 = document.querySelector<HTMLInputElement>('input[aria-label="秘密回答"]')!;
-    const input2 = document.querySelector<HTMLInputElement>('input[aria-label="第二题：作案手法"]')!;
-    const input3 = document.querySelector<HTMLInputElement>('input[aria-label="第三题：关键证据"]')!;
-    expect(input1).not.toBeNull();
-    expect(input2).not.toBeNull();
-    expect(input3).not.toBeNull();
-
-    await act(async () => {
-      typeInto(input1, '答案一');
-      typeInto(input2, '答案二');
-      typeInto(input3, '答案三');
-    });
+    const input = () => document.querySelector<HTMLInputElement>('input[aria-label="秘密回答"]')!;
+    for (const [i, answer] of ['答案一', '答案二', '答案三'].entries()) {
+      if (i > 0) await turn('下一题');
+      expect(document.querySelectorAll('input')).toHaveLength(1);
+      expect(container.textContent).toContain(current.items[i]!.title);
+      expect(input().value).toBe('');
+      await act(async () => typeInto(input(), answer));
+    }
+    await turn('上一题');
+    expect(input().value).toBe('答案二');
+    await turn('下一题');
+    expect(input().value).toBe('答案三');
 
     await act(async () => {
       document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]')?.click();
@@ -515,4 +520,160 @@ test('同一环节有 3 道 SecretText 时全部展示且均可填写并提交',
       else Reflect.deleteProperty(globalThis, name);
     }
   }
+});
+
+function nav(label: string): HTMLButtonElement {
+  const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  if (!button) throw new Error(`缺少${label}按钮`);
+  return button;
+}
+
+const turn = (label: string) => act(async () => nav(label).click());
+const short = (id: string): TabletSubmissionItem =>
+  ({ ...passcodeBefore, kind: 'SecretText', options: [], submissionId: id, title: id, allowMultiple: false });
+
+async function exercise(
+  api: TabletSubmissionClient,
+  check: (render: (role: string, claimEpoch?: number) => Promise<void>) => Promise<void>,
+) {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>');
+  const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const old = Object.keys(globals).map(name => Object.getOwnPropertyDescriptor(globalThis, name));
+  Object.entries(globals).forEach(([name, value]) => Object.defineProperty(globalThis, name, { configurable: true, value }));
+  const root = createRoot(document.getElementById('root')!);
+  const render = async (roleId: string, claimEpoch = 0) => {
+    await act(async () => root.render(<SecretSubmissionCard
+      api={api} online sessionId={before.sessionId} generation={4} phaseId={before.phaseId} revision={7} roleId={roleId} claimEpoch={claimEpoch}
+    />));
+  };
+  try {
+    await render('a');
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="secret-toggle"]')!.click());
+    await check(render);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    Object.keys(globals).forEach((name, i) => {
+      if (old[i]) Object.defineProperty(globalThis, name, old[i]!);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+}
+
+const typeAnswer = (value: string) => act(async () => typeInto(document.querySelector('input')!, value));
+
+test('混排多题：失败定位到出错题，保留其余草稿，已接收答案不重复提交', async () => {
+  let current = { ...before, items: [
+    short('a'), choiceBefore, short('b'), passcodeBefore,
+    { ...choiceBefore, submissionId: 'c', kind: 'SecretChoice', options: ['甲','乙'], allowMultiple: true },
+  ] satisfies TabletSubmissionItem[] };
+  let fail = true;
+  const post = jest.fn<ReturnType<TabletSubmissionClient['submitSubmission']>, Parameters<TabletSubmissionClient['submitSubmission']>>(async (id, _context, values) => {
+    if (id === 'b' && fail) {
+      fail = false;
+      return { status: 409, body: { ok: false, code: 'STALE', message: '请重试', item: null } };
+    }
+    current = { ...current, items: current.items.map(item => item.submissionId === id
+      ? { ...item, mySubmission: { values: [...values], submittedAt } } : item) };
+    return { status: 200, body: { ok: true, code: 'OK', message: '', item: null } };
+  });
+  await exercise({ readSubmissions: async () => ({ status: 200, body: current }), submitSubmission: post }, async () => {
+    await typeAnswer('A');
+    await turn('下一题');
+    await turn(choiceBefore.options[0]!);
+    await turn('下一题');
+    await typeAnswer('B');
+    await turn('下一题');
+    await typeAnswer('1234');
+    await turn('下一题');
+    await turn('甲');
+    await turn('乙');
+    expect(document.querySelector('input')).toBeNull();
+    await turn('私密提交');
+    expect(document.body.textContent).toContain('请重试');
+    expect(document.querySelector('input')!.value).toBe('B');
+    await turn('私密提交');
+    expect(post.mock.calls.map(([id,,values]) => [id, values])).toEqual([
+      [choiceBefore.submissionId, [choiceBefore.options[0]]], ['c', ['甲','乙']], ['a',['A']],
+      ['b',['B']], ['b',['B']], [passcodeBefore.submissionId,['1234']],
+    ]);
+    expect(document.body.textContent).toContain('已提交');
+    expect(document.body.textContent).toContain('只有主持人看得到');
+    expect(document.querySelector('input')).toBeNull();
+  });
+});
+
+test('选择题不假设一定配有四位暗号，只有一题时不显示空翻页入口', async () => {
+  const post = jest.fn();
+  await exercise({ readSubmissions: async () => ({ status: 200, body: { ...before, items: [choiceBefore] } }), submitSubmission: post }, async () => {
+    expect(document.querySelector('input')).toBeNull();
+    expect(document.querySelector('[aria-label="下一题"]')).toBeNull();
+    expect(nav('私密提交').disabled).toBe(true);
+    await turn(choiceBefore.options[0]!);
+    expect(nav('私密提交').disabled).toBe(false);
+  });
+});
+
+test.each(['提交','刷新','同席重领'])('%s期间换身份时中止整个旧批次，连点只发送一次', async (step) => {
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  let fresh = false;
+  const post = jest.fn(async () => {
+    if (step !== '刷新') await blocked;
+    return { status: 200, body: { ok: true, code: 'OK', message: '', item: null } };
+  });
+  await exercise({
+    readSubmissions: async () => {
+      const wasFresh = fresh;
+      if (step === '刷新' && !wasFresh && post.mock.calls.length) await blocked;
+      return { status: 200, body: { ...before, items: wasFresh ? [short('new')] : [short('a'),short('b')] } };
+    }, submitSubmission: post,
+  }, async render => {
+    await typeAnswer('A');
+    await turn('下一题');
+    await typeAnswer('B');
+    const send = nav('私密提交');
+    await act(async () => { send.click(); send.click(); });
+    expect(post).toHaveBeenCalledTimes(1);
+    fresh = true;
+    await render(step === '同席重领' ? 'a' : 'b', 1);
+    await act(async () => release());
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('input')).toBeNull();
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="secret-toggle"]')!.click());
+    expect(document.querySelector('input')!.value).toBe('');
+    expect(document.body.textContent).toContain('new');
+  });
+});
+
+test.each(['原生', '网页'])('%s题签横划不抢纵向滚动，第二指与取消不翻题，边界不循环', async platform => {
+  const snapshot = { ...before, items: [short('first'), short('middle'), short('last')] };
+  await exercise({ readSubmissions: async () => ({ status: 200, body: snapshot }), submitSubmission: jest.fn() }, async () => {
+    const gesture = async (x: number, y: number, interrupt?: string) => {
+      const strip = document.querySelector<HTMLElement>('[data-testid="secret-page-strip"]')!;
+      const emit = (name: string, pageX: number, pageY: number, count: number) => strip.dispatchEvent(
+        Object.assign(new window.Event(name, { bubbles: true }), {
+          ...(platform === '原生' ? { pageX, pageY } : { changedTouches: [{ pageX, pageY }] }),
+          touches: Array(count).fill({ pageX, pageY }),
+        }),
+      );
+      await act(async () => {
+        emit('touchstart', 100, 100, 1);
+        if (interrupt) emit(interrupt, 100, 100, 2);
+        emit('touchend', 100 + x, 100 + y, 0);
+      });
+    };
+    await gesture(64, 0);
+    await gesture(-80, 110);
+    await gesture(-64, 1, 'touchcancel');
+    await gesture(-64, 1, 'touchmove');
+    expect(nav('上一题').disabled).toBe(true);
+    await gesture(-64, 2);
+    expect(document.body.textContent).toContain('middle');
+    await gesture(-72, 0);
+    await gesture(-72, 0);
+    expect(nav('下一题').disabled).toBe(true);
+    await gesture(64, 0);
+    expect(document.body.textContent).toContain('middle');
+  });
 });

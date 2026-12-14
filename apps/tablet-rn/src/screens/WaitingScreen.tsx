@@ -2,6 +2,7 @@ import { ActionPressable } from '../components/ActionPressable';
 import React, { useContext, useEffect, useState } from 'react';
 import {
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -27,7 +28,7 @@ import { MotionView } from '../theme/cssMotion';
 import { useAppReducedMotion } from '../theme/motion';
 import { FONT } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
-import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, TYPE_SCALE, LEADING, COLORS, alpha as designAlpha } from '../theme/design';
 import { easingSpec, timing } from '../theme/designEasing';
 import { APP_COLORS } from '../theme/appColors';
 import { APP_MOTION } from '../theme/appMotion';
@@ -126,17 +127,17 @@ export function WaitingScreen() {
       })
     : null;
 
-  // 已连上的平板胶囊列表
+  // 这里只有设备摘要，无操作。大桌优先留出本机位置，不把缺失的设备猜成 iPad。
   const deviceList = app.catalog.devices ?? [];
-  const peers: WaitingPeer[] =
-    deviceList.length > 0
-      ? deviceList.slice(0, 6).map((d) => ({
-          id: d.id,
-          badge: d.isSelf ? '你' : d.label.replace(/^[0-9]+号\s*·\s*/, '').slice(0, 1) || '客',
-          label: d.label.replace(/^[0-9]+号\s*·\s*/, ''),
-          isMe: d.isSelf,
-        }))
-      : [{ id: 'self', badge: '你', label: '我的 iPad', isMe: true }];
+  const visibleDevices = deviceList.slice(0, 6);
+  const ownDevice = deviceList.find((d) => d.isSelf);
+  if (ownDevice && !visibleDevices.includes(ownDevice)) visibleDevices[5] = ownDevice;
+  const peers: WaitingPeer[] = visibleDevices.map((d) => ({
+    id: d.id,
+    badge: d.isSelf ? '你' : d.label.replace(/^[0-9]+号\s*·\s*/, '').slice(0, 1) || '客',
+    label: d.label.replace(/^[0-9]+号\s*·\s*/, '') + (d.online === false ? ' · 离线' : ''),
+    isMe: d.isSelf,
+  }));
 
   // 已连上的同伴胶囊：按设计稿 500 + i*700ms 依次弹入（500ms cubic-bezier(.25,1.5,.4,1)）
   const [visiblePeerCount, setVisiblePeerCount] = useState<number>(() =>
@@ -198,7 +199,7 @@ export function WaitingScreen() {
   const bottomPad = insets.bottom > 0 ? insets.bottom + 12 : 0;
 
   if (preparing) {
-    const heroTop = Math.max(topPad + 64, isPrepReady ? 236 : 296);
+    const heroTop = topPad + SPACE[8] * 2;
     const sweepRule = designRuleFor('t1Sweep');
     const titleSweep = sweepRule
       ? designSweepAnimation(1.1, -0.1, {
@@ -217,9 +218,9 @@ export function WaitingScreen() {
         <View testID="waiting-t1bar" style={[styles.t1Bar, { left: sideLeft, right: sideRight, top: topPad, gap: SPACE[2] }]}>
           <GlassSurface borderRadius={999} style={styles.connPill}>
             <View style={styles.connInner}>
-              <MotionView style={[styles.connDot, { backgroundColor: palette.brass }, dotMotion]} />
+              <MotionView style={[styles.connDot, { backgroundColor: app.online ? palette.brass : palette.warn }, dotMotion]} />
               <Text style={[styles.connText, { color: palette.ink2, fontFamily: FONT.sans }]}>
-                已连上 {(app.serverAddress || '192.168.1.20').replace(/:\d+$/, '')}
+                {!app.online ? '正在重连主持电脑' : app.serverAddress ? '已连上 ' + app.serverAddress.replace(/:\d+$/, '') : '已连主持电脑'}
               </Text>
             </View>
           </GlassSurface>
@@ -237,14 +238,16 @@ export function WaitingScreen() {
           </ActionPressable>
         </View>
 
-        <View
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.centerContent}
           style={[
             styles.prepHero,
             {
               top: heroTop,
               left: Math.max(24, insets.left + 16),
               right: Math.max(24, insets.right + 16),
-              paddingBottom: bottomPad,
+              bottom: bottomPad,
             },
           ]}
         >
@@ -252,7 +255,7 @@ export function WaitingScreen() {
             {isPrepReady ? '材料已齐' : '正在整理材料'}
           </Text>
           <View style={styles.btitleSweepWrap}>
-            <Text style={[styles.btitle, { color: palette.ink, fontFamily: FONT.disp }]}>
+            <Text style={[styles.btitle, { color: palette.ink, fontFamily: FONT.serif }]}>
               {app.catalog.storyTitle}
             </Text>
             <DesignSweepLayer
@@ -313,7 +316,7 @@ export function WaitingScreen() {
               </Text>
             </ActionPressable>
           ) : null}
-        </View>
+        </ScrollView>
       </View>
     );
   }
@@ -342,7 +345,7 @@ export function WaitingScreen() {
                 ]}
               />
               <Text style={[styles.connText, { color: palette.ink2, fontFamily: FONT.sans }]}>
-                {app.online ? '已连主持电脑' : `正在重连 ${app.serverAddress}`}
+                {app.online ? '已连主持电脑' : app.serverAddress ? '正在重连 ' + app.serverAddress : '正在重连主持电脑'}
               </Text>
             </View>
           </GlassSurface>
@@ -371,11 +374,13 @@ export function WaitingScreen() {
         pointerEvents="none"
         style={[styles.orbWrap, orbExitStyle]}
       >
+        <View style={[styles.lamp, { backgroundColor: designAlpha(palette.brass,.04) }]} />
+        <View style={[styles.lampInner, { backgroundColor: designAlpha(palette.brass,.09) }]} />
         <MotionView
           style={[
             styles.orbRing,
             {
-              borderColor: palette.isDark ? designAlpha(COLORS.night.brass, 0.55) : designAlpha(COLORS.night.accent, 0.45),
+              borderColor: designAlpha(palette.brass, .18),
             },
             ringMotion[0],
           ]}
@@ -384,7 +389,7 @@ export function WaitingScreen() {
           style={[
             styles.orbRing,
             {
-              borderColor: palette.isDark ? designAlpha(COLORS.night.brass, 0.55) : designAlpha(COLORS.night.accent, 0.45),
+              borderColor: designAlpha(palette.brass, .14),
             },
             ringMotion[1],
           ]}
@@ -393,7 +398,7 @@ export function WaitingScreen() {
           style={[
             styles.orbRing,
             {
-              borderColor: palette.isDark ? designAlpha(COLORS.night.brass, 0.55) : designAlpha(COLORS.night.accent, 0.45),
+              borderColor: designAlpha(palette.brass, .10),
             },
             ringMotion[2],
           ]}
@@ -426,7 +431,7 @@ export function WaitingScreen() {
 
       {/* 等待标题 */}
       <MotionView pointerEvents="none" style={[styles.msgWrap, { left: insets.left, right: insets.right }, msgExitStyle]}>
-        <Text style={[styles.msgTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
+        <Text style={[styles.msgTitle, { color: palette.ink, fontFamily: FONT.serif }]}>
           {app.online ? '等主持人打开剧本' : '正在连接主持电脑'}
         </Text>
       </MotionView>
@@ -447,6 +452,11 @@ export function WaitingScreen() {
         {shownPeers.map((peer) => (
           <PeerPill key={peer.id} peer={peer} reducedMotion={reducedMotion} />
         ))}
+        {deviceList.length > peers.length && shownPeers.length === peers.length && (
+          <Text style={{ color: palette.ink2, fontFamily: FONT.sans, fontSize: TYPE_SCALE.body, alignSelf: 'center' }}>
+            另有 {deviceList.length - peers.length} 台
+          </Text>
+        )}
       </MotionView>
 
       {/* 主持人开本揭晓态（sH.open） */}
@@ -458,8 +468,8 @@ export function WaitingScreen() {
           {
             left: insets.left,
             right: insets.right,
-            top: Math.max(topPad + 56, 260),
-            paddingBottom: bottomPad,
+            top: topPad + SPACE[8] * 2,
+            bottom: bottomPad,
             opacity: isOpened ? 1 : 0,
             transform: [{ scale: isOpened ? 1 : 0.94 }],
           },
@@ -467,11 +477,12 @@ export function WaitingScreen() {
         ]}
       >
         {isOpened ? (
+          <ScrollView contentContainerStyle={styles.centerContent} showsVerticalScrollIndicator={false}>
           <MotionView style={[styles.bookRevealInner, bookBlurStyle, bookBlurMotion]}>
             <Text style={[styles.bookKicker, { color: palette.brass, fontFamily: FONT.sans }]}>
               主持人打开了
             </Text>
-            <Text style={[styles.bookTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
+            <Text style={[styles.bookTitle, { color: palette.ink, fontFamily: FONT.serif }]}>
               {app.catalog.storyTitle}
             </Text>
             {app.catalog.roles.length > 0 ? (
@@ -511,6 +522,7 @@ export function WaitingScreen() {
               </Text>
             </ActionPressable>
           </MotionView>
+          </ScrollView>
         ) : null}
       </MotionView>
     </View>
@@ -565,7 +577,7 @@ function PeerPill({ peer, reducedMotion }: { peer: WaitingPeer; reducedMotion: b
               {peer.badge}
             </Text>
           </View>
-          <Text style={[styles.peerName, { color: palette.ink2, fontFamily: FONT.sans }]}>
+          <Text numberOfLines={1} accessibilityLabel={peer.label} style={[styles.peerName, { color: palette.ink2, fontFamily: FONT.sans }]}>
             {peer.label}
           </Text>
         </View>
@@ -706,12 +718,12 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   connText: {
-    fontSize: 13,
+    fontSize: TYPE_SCALE.body,
   },
   orbWrap: {
     position: 'absolute',
     left: '50%',
-    top: 300,
+    top: '36%',
     width: 152,
     height: 152,
     marginLeft: -76,
@@ -719,6 +731,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  lamp: { position: 'absolute', width: 276, height: 276, borderRadius: 138 },
+  lampInner: { position: 'absolute', width: 136, height: 136, borderRadius: 68 },
   orbRing: {
     position: 'absolute',
     width: 152,
@@ -727,9 +741,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   orbCoreWrap: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     overflow: 'hidden',
   },
   orbCoreGrad: {
@@ -740,19 +754,20 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    top: 420,
+    top: '52%',
     alignItems: 'center',
   },
   msgTitle: {
-    fontSize: 28,
-    letterSpacing: 5.6,
-    fontWeight: '400',
+    fontSize: TYPE_SCALE.title,
+    letterSpacing: 1,
+    textAlign: 'center',
+    fontWeight: '600',
   },
   peersWrap: {
     position: 'absolute',
     left: 24,
     right: 24,
-    top: 520,
+    top: '65%',
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
@@ -781,39 +796,42 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   peerName: {
-    fontSize: 13,
+    fontSize: TYPE_SCALE.body,
+    maxWidth: 132,
   },
   bookReveal: {
     position: 'absolute',
     left: 0,
     right: 0,
-    top: 260,
+    alignItems: 'stretch',
+  },
+  centerContent: {
+    flexGrow: 1,
+    paddingHorizontal: SPACE[6],
+    paddingVertical: SPACE[6],
     alignItems: 'center',
+    justifyContent: 'center',
   },
   bookRevealInner: {
     alignItems: 'center',
   },
   bookKicker: {
-    fontSize: 13,
-    lineHeight: 21,
-    letterSpacing: 6.5,
-    paddingLeft: 6.5,
+    fontSize: TYPE_SCALE.prose,
+    lineHeight: LEADING.body,
+    letterSpacing: SPACE[1],
   },
   bookTitle: {
-    fontSize: 64,
-    lineHeight: 102,
-    letterSpacing: 19.2,
-    paddingLeft: 19.2,
+    fontSize: TYPE_SCALE.display + SPACE[3],
+    lineHeight: 68,
+    letterSpacing: 1,
     marginTop: SPACE[4],
-    marginBottom: SPACE[8],
-    fontWeight: '400',
+    marginBottom: SPACE[5],
+    fontWeight: '600',
     textAlign: 'center',
   },
   bookMeta: {
-    fontSize: 14,
-    lineHeight: 22,
-    letterSpacing: 2.8,
-    paddingLeft: 2.8,
+    fontSize: TYPE_SCALE.prose,
+    lineHeight: LEADING.body,
     marginBottom: SPACE[8],
   },
   heroCta: {
@@ -831,7 +849,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 24,
     right: 24,
-    alignItems: 'center',
+    minHeight: 0,
   },
   kicker: {
     fontSize: 12,
@@ -839,10 +857,10 @@ const styles = StyleSheet.create({
     marginBottom: SPACE[4],
   },
   btitle: {
-    fontSize: 66,
-    letterSpacing: 17.2,
-    lineHeight: 76,
-    fontWeight: '400',
+    fontSize: TYPE_SCALE.display,
+    letterSpacing: 1,
+    lineHeight: 56,
+    fontWeight: '600',
     textAlign: 'center',
   },
   btitleSweepWrap: {

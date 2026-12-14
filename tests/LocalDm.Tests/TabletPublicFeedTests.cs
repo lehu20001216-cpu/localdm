@@ -345,9 +345,11 @@ public sealed class TabletPublicFeedTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
     }
 
-    private static string Project(string projectFileName)
+    private static string Project(string projectFileName,
+        [System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "")
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        // 树外构建产物并不在本工作树下，按测试源文件定位自己的工程。
+        var dir = new FileInfo(sourceFile).Directory;
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "LocalDm.slnx")))
         {
             dir = dir.Parent;

@@ -110,10 +110,10 @@ jest.mock('react-native', () => {
     },
     StyleSheet: {
       create: (s: unknown) => s,
-      absoluteFill: {},
+      absoluteFill: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 },
     },
-    View: ({ children, style, testID }: any) =>
-      React.createElement('div', { 'data-testid': testID, 'data-style': JSON.stringify(flatten(style)) }, children),
+    View: ({ children, style, testID, pointerEvents }: any) =>
+      React.createElement('div', { 'data-testid': testID, 'data-style': JSON.stringify(flatten(style)), 'data-events': pointerEvents }, children),
     Pressable: ({ children, onPress }: any) => React.createElement('button', { onClick: onPress }, children),
     KeyboardAvoidingView: ({ children }: any) => React.createElement('div', null, children),
   };
@@ -341,6 +341,43 @@ describe('GlassSurface / GlassModal 原生 Apple Liquid Glass 与回退一致性
     });
     const chromeGlass = container.querySelector('[data-testid="native-glass-view"]')!;
     expect(chromeGlass.getAttribute('data-tint')).not.toContain('0.95');
+  }));
+
+  test('V4 切换玻璃档位与降低透明度后，日夜弹窗仍有完整不透底的背景且不抢点击', withDom(async (container, root) => {
+    const { NIGHT_PALETTE, DAY_PALETTE } = require('../src/theme/tokens');
+    for (const mode of ['native', 'blur', 'android', 'web'] as const) {
+      mockPlatformOS = mode === 'native' || mode === 'blur' ? 'ios' : mode;
+      mockGlassApiAvailable = mode === 'native';
+      for (const palette of [NIGHT_PALETTE, DAY_PALETTE]) {
+        mockPalette = palette;
+        for (const preference of ['regular', 'clear', 'solid']) {
+          mockApp = { glassStyle: preference };
+          await act(async () => root.render(
+            <GlassSurface surfaceRole="modal" tintColor="transparent" style={{ backgroundColor: 'transparent' }}>
+              <span>弹窗正文</span>
+            </GlassSurface>,
+          ));
+          for (const reduced of [false, true]) {
+            await act(async () => { for (const fn of mockReduceTransparencyListeners) fn(reduced); });
+            const text = container.querySelector('span')!;
+            expect(text.textContent).toBe('弹窗正文');
+            const host = text.parentElement!;
+            const styleOf = (element: Element) => JSON.parse(element.getAttribute('data-style') ?? '{}');
+            if (styleOf(host).backgroundColor !== palette.panel) {
+              // 原生材质不支持直接指定容器背景，但必须在内容之下另有整块实色底板。
+              const floor = Array.from(host.children).find(layer =>
+                styleOf(layer).backgroundColor === palette.panel && layer.getAttribute('data-events') === 'none');
+              expect(floor).toBeDefined();
+              expect(styleOf(floor!)).toMatchObject({ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 });
+              expect(floor!.compareDocumentPosition(text) & text.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+            }
+            if (reduced) {
+              expect(container.querySelector('[data-testid="fallback-blur-view"], [data-testid="native-glass-view"]')).toBeNull();
+            }
+          }
+        }
+      }
+    }
   }));
 
   test('日夜五层配方来自上游，侧边与对话框按内角、内距和描边同心', () => {

@@ -5,6 +5,7 @@ function actLabel(title: string): string | undefined {
   if (/^(序章|开场)/.test(text)) return '序章'
   if (/^(上篇|第[一1]幕)/.test(text)) return '上篇'
   if (/^(下篇|第[二2]幕)/.test(text)) return '下篇'
+  if (/^终局/.test(text)) return '终局'
   if (/^(终章|终幕|结局)/.test(text)) return '终章'
   if (/^(复盘|尾声)|(复盘|尾声)$/.test(text)) return '复盘'
   return text.match(/^第[零一二三四五六七八九十百\d]+幕/)?.[0]
@@ -19,8 +20,11 @@ export function groupPhases(phases: readonly { title: string }[]): PhaseGroup[] 
   const groups: PhaseGroup[] = []
   for (const [index, phase] of phases.entries()) {
     const label = actLabel(phase.title)
-    if (!label || groups.at(-1)?.label === label) continue
     const previous = groups.at(-1)
+    if (!label || previous?.label === label) continue
+    // 明确进入终局后，段内的复盘环节仍属本段；无终局标题的旧包不变。
+    if (label === '复盘' && /复盘$/.test(phase.title.trim()) &&
+      (previous?.label === '终局' || (previous?.label === '终章' && groups.at(-2)?.label === '终局'))) continue
     if (previous) previous.end = index
     else if (index > 0) groups.push({ label: '第 1 段', start: 0, end: index })
     groups.push({ label, start: index, end: count })

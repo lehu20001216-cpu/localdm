@@ -1400,7 +1400,8 @@ public static partial class TabletWebHost
                     m.Kind.ToString(),
                     m.Text,
                     m.CreatedAt.ToString("O"),
-                    m.Blocks)),
+                    m.Blocks,
+                    m.HostModelLabel)),
                 nextSequence = snapshot.NextSequence,
                 host = new { busy = speechService.HostBusy, speaking = speechService.HostSpeaking, paused = speechService.HostPaused, mentionOnly = speechService.MentionOnly },
                 cardViews,
@@ -1491,6 +1492,7 @@ public static partial class TabletWebHost
                         enriched.SessionId,
                         enriched.Revision,
                         enriched.PaletteOverrides?.ToString() ?? string.Empty,
+                        enriched.HostModelLabel ?? string.Empty,
                         enriched.State,
                         enriched.PhaseId,
                         enriched.Hint ?? string.Empty,
@@ -1992,7 +1994,9 @@ public static partial class TabletWebHost
         string Text,
         string CreatedAt,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        IReadOnlyList<ChatMessageBlock>? Blocks = null);
+        IReadOnlyList<ChatMessageBlock>? Blocks = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? HostModelLabel = null);
 
     private sealed record SayRequest(
         string? Text,

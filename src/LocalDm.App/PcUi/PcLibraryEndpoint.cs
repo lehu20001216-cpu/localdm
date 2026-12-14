@@ -2,15 +2,19 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Diagnostics;
 
 namespace LocalDm.App.PcUi;
 
-public sealed record PcLibraryRow(PcPackageKey Key, string Title, int PlayerCount, bool CanStart, long? LastPlayedAt = null);
+public sealed record PcLibraryRow(PcPackageKey Key, string Title, int PlayerCount, bool CanStart, long? LastPlayedAt = null,
+    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverUrl = null,
+    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AccentColor = null);
 
 /// <summary>Read-only endpoint for the loaded desktop catalog. Invoke on the host UI thread.
-/// No file access, mutation, or arbitrary dispatch; rejected messages receive no data.
+/// Public covers are pre-rendered; rows recheck their local approval before release.
+/// No arbitrary file lookup, mutation or dispatch; rejected messages receive no data.
 /// The WebView host must independently enforce top-level navigation and lifetime.</summary>
 public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPackageRow>> catalog,
     Func<PcRequest, object?>? dispatch = null, Func<IReadOnlyDictionary<string, long>>? lastPlayedLookup = null
@@ -82,11 +86,12 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
         return rows.Select(row =>
         {
             long? playedAt = lastPlayed is not null && lastPlayed.TryGetValue(row.Package.PackageId, out var ts) ? ts : null;
+            var cover = row.ApprovedCover;
             return new PcLibraryRow(
                 new PcPackageKey(row.Package.PackageId, row.Package.Version, row.Package.Identity),
                 row.Package.Title, row.Package.PlayerCount,
                 row.CanStart && row.Package.Validation == LocalDm.Core.Domain.PackageValidationState.Ready,
-                playedAt);
+                playedAt, cover?.Url, cover?.Palette?.Dark.High);
         }).ToArray();
     }
 
