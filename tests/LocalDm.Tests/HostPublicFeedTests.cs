@@ -39,6 +39,90 @@ public sealed class HostPublicFeedTests : IDisposable
     }
 
     [Fact]
+    public async Task T5_reply_keeps_actual_per_turn_label_after_reload()
+    {
+        using var store = await NewStoreAsync();
+        var host = NewHost(store, out _);
+        await host.LoadDemoAsync();
+        await host.SendWithModelAsync("本轮测试一", "claude/opus-5.5", null);
+        await WaitForFeedAsync(store, "session-demo", 2);
+        host.InputText = "本轮测试二";
+        await host.SendAsync();
+        var feed = await WaitForFeedAsync(store, "session-demo", 4);
+
+        static void AssertActualNames(IReadOnlyList<PublicMessage> items)
+        {
+            var json = System.Text.Json.JsonSerializer.SerializeToElement(items);
+            Assert.False(json[0].TryGetProperty("hostModelLabel", out _));
+            Assert.Equal("Claude Opus 5.5", json[1].GetProperty("hostModelLabel").GetString());
+            Assert.False(json[2].TryGetProperty("hostModelLabel", out _));
+            Assert.Equal("Test Model", json[3].GetProperty("hostModelLabel").GetString());
+        }
+
+        AssertActualNames(feed);
+        var ct = TestContext.Current.CancellationToken;
+        using var loaded = new SessionStore(Path.Combine(_root, "sessions.db"));
+        await loaded.InitializeAsync(ct);
+        AssertActualNames(await loaded.ReadPublicMessagesAsync("session-demo", 0, 10, ct));
+        AssertActualNames((await loaded.ReadLatestPublicMessagesAsync("session-demo", 10, ct)).Messages);
+        AssertActualNames((await loaded.ReadEarlierPublicMessagesAsync("session-demo", 5, 10, ct)).Messages);
+        var duplicate = await loaded.AppendPublicMessageAsync(feed[1], ct);
+        Assert.Equal(feed[1].Sequence, duplicate.Sequence);
+        Assert.Equal("Claude Opus 5.5", duplicate.HostModelLabel);
+    }
+
+    [Fact]
+    public async Task T5_upgrade_keeps_legacy_rows_unattributed_and_ignores_non_model_metadata()
+    {
+        var path = Path.Combine(_root, "legacy.db");
+        var ct = TestContext.Current.CancellationToken;
+        await using (var old = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString()))
+        {
+            await old.OpenAsync(ct);
+            await using var cmd = old.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE public_messages (session_id TEXT, sequence INTEGER, message_id TEXT,
+                    author INTEGER, kind INTEGER, body TEXT, created_at TEXT, blocks_json TEXT,
+                    PRIMARY KEY (session_id, sequence), UNIQUE (session_id, message_id));
+                INSERT INTO public_messages VALUES ('s', 1, 'old', 1, 1, 'test', '2026-01-01T00:00:00Z', NULL);
+                """;
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        using var upgraded = new SessionStore(path);
+        await upgraded.InitializeAsync(ct);
+        await upgraded.InitializeAsync(ct);
+        var original = Assert.Single(await upgraded.ReadPublicMessagesAsync("s", 0, 10, ct));
+        Assert.Null(original.HostModelLabel);
+        Assert.Equal("test", original.Text);
+        var secret = original with { MessageId = "bad", HostModelLabel = "openai/sk-test-fake" };
+        var other = original with { MessageId = "player", Author = PublicMessageAuthor.Player, HostModelLabel = "GPT 8" };
+        Assert.Null((await upgraded.AppendPublicMessageAsync(secret, ct)).HostModelLabel);
+        Assert.Null((await upgraded.AppendPublicMessageAsync(other, ct)).HostModelLabel);
+        var all = await upgraded.ReadLatestPublicMessagesAsync("s", 10, ct);
+        Assert.Equal(3, all.Messages.Count);
+        Assert.All(all.Messages, item => Assert.Null(item.HostModelLabel));
+
+        var invalid = new[]
+        {
+            "models/credentials.json", "openai/id_rsa.pem", "models/github_pat_00abc", "models/glpat-db",
+            "models/id_rsa", "models/credentials", "models/test.key", "models/keyring.yml", "models/secrets",
+            "models/config.ini", "models/github_pat_iri", "models/passwd", "models/127.0.0.1", "models/account.host.net",
+        };
+        for (var i = 0; i < invalid.Length; i++)
+        {
+            var input = original with { MessageId = $"probe-{i}", HostModelLabel = invalid[i] };
+            var saved = await upgraded.AppendPublicMessageAsync(input, ct);
+            Assert.Null(saved.HostModelLabel);
+            Assert.False(System.Text.Json.JsonSerializer.SerializeToElement(saved).TryGetProperty("hostModelLabel", out _));
+        }
+        await using var verify = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString());
+        await verify.OpenAsync(ct);
+        await using var count = verify.CreateCommand();
+        count.CommandText = "SELECT COUNT(*) FROM public_messages WHERE host_model_label IS NOT NULL";
+        Assert.Equal(0L, (long)(await count.ExecuteScalarAsync(ct))!);
+    }
+
+    [Fact]
     public async Task A_chat_turn_lands_in_the_public_feed()
     {
         using var store = await NewStoreAsync();

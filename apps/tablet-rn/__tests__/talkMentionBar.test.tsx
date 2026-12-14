@@ -98,7 +98,12 @@ jest.mock('react-native-svg', () => {
   const React = require('react');
   const box = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
   const shape = () => React.createElement('div');
-  const Svg = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
+  const Svg = ({ children, accessibilityRole, accessibilityLabel }: {
+    children?: React.ReactNode; accessibilityRole?: string; accessibilityLabel?: string;
+  }) => React.createElement('svg', {
+    role: accessibilityRole === 'image' ? 'img' : undefined,
+    'aria-label': accessibilityLabel,
+  }, children);
   return { __esModule: true, default: Svg, Circle: shape, Path: shape, Rect: shape, G: box };
 });
 jest.mock('react-native-safe-area-context', () => ({
@@ -308,6 +313,57 @@ function mountTalk(app: any) {
 }
 
 describe('TalkScreen 群聊 @ 选人条与长按', () => {
+  test('T5 连续主持发言按各自实际模型标识，旧消息不借用默认模型', () => {
+    const reply = (sequence: number, text: string, hostModelLabel?: string) => ({
+      sequence, text, author: 'Host', kind: 'HostReply',
+      messageId: String(sequence), createdAt: new Date(sequence * 1000), hostModelLabel,
+    });
+    const app = makeApp({
+      messages: [
+        reply(1, '旧端回复'),
+        reply(2, '按轮展示', 'Gemini 3.1 Pro'),
+        reply(3, '另一轮回复', 'Claude Opus 5.5'),
+      ],
+    });
+    const ui = app.ui as typeof app.ui & { hostModelLabel?: string };
+    ui.hostModelLabel = 'GPT 6.2 Sol';
+    const { container, render, unmount } = mountTalk(app);
+    const marks = () => container.querySelectorAll('[aria-label="模型图标"][role="img"]');
+    try {
+      expect(marks()).toHaveLength(3);
+      expect(container.textContent).toContain('默认模型GPT 6.2 Sol');
+      expect(container.textContent).toContain('主持人旧端回复');
+      expect(container.textContent).toContain('Gemini 3.1 Pro按轮展示');
+      expect(container.textContent).toContain('Claude Opus 5.5另一轮回复');
+      delete ui.hostModelLabel;
+      render();
+      expect(marks()).toHaveLength(2);
+      expect(container.textContent).not.toContain('GPT 6.2 Sol');
+      expect(container.textContent).toContain('Gemini 3.1 Pro按轮展示');
+      expect(container.textContent).toContain('Claude Opus 5.5另一轮回复');
+    } finally { unmount(); }
+  });
+
+  test('T5 对话页显示当前公开模型及其图标，切换及旧端缺字段时不残留', () => {
+    const app = makeApp({ messages: [] });
+    const ui = app.ui as typeof app.ui & { hostModelLabel?: string };
+    const { container, render, unmount } = mountTalk(app);
+    const icon = () => container.querySelector('[aria-label="模型图标"][role="img"]');
+    try {
+      expect(icon()).toBeNull();
+      for (const label of ['GPT 6.2 Sol', 'GPT 6 Luna', 'O3', 'GPT 5.4', 'Claude Opus 5.5']) {
+        ui.hostModelLabel = label;
+        render();
+        expect(container.textContent).toContain(label);
+        expect(container.textContent).toContain('默认模型');
+        expect(icon()).not.toBeNull();
+      }
+      delete ui.hostModelLabel;
+      render();
+      expect(container.textContent).not.toContain('Claude Opus 5.5');
+      expect(icon()).toBeNull();
+    } finally { unmount(); }
+  });
   test.each([true, false])('问主持人常驻、保留草稿和输入焦点，不重复提及、不自动发送，提及模式=%s', (hostMentionOnly) => {
     const app = makeApp({ hostMentionOnly, messages: [] });
     const { container, unmount } = mountTalk(app);

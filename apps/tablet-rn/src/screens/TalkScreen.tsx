@@ -36,6 +36,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { AppIcon } from '../components/AppIcon';
+import { HostModelMark } from '../components/HostModelMark';
 import { ChatFanGalleryOverlay } from '../components/ChatFanGalleryOverlay';
 import { ChatMessageBlocks, HostClueText, type ChatClueAlbum } from '../components/ChatMessageBlocks';
 import { PendingWaitTag } from '../components/ChatPendingTag';
@@ -94,9 +95,9 @@ import { useAndroidPcmRecorder } from '../data/useAndroidPcmRecorder';
 import { mergeReleaseEvents } from '../utils/mergeReleaseEvents';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
-import { FONT, MOTION } from '../theme/tokens';
+import { FONT, MOTION, SHAPE } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
-import { LEADING, SPACE, COLORS, alpha as designAlpha, dur } from '../theme/design';
+import { LEADING, SPACE, TYPE_SCALE, COLORS, alpha as designAlpha, dur } from '../theme/design';
 import { EASE, easingSpec, timing } from '../theme/designEasing';
 import { designAnimation, designTransition } from '../theme/designAnimation';
 import { MotionText, MotionView } from '../theme/cssMotion';
@@ -197,7 +198,7 @@ export function TalkScreen({
   const { width, height } = useWindowDimensions();
   const isPortrait = height > width;
   const stackAsk = width < 560;
-  const horizontalPad = stackAsk ? 16 : isPortrait ? 40 : Math.max(40, (width - 860) / 2);
+  const horizontalPad = stackAsk ? SPACE[4] : Math.max(SPACE[8], (width - (isPortrait ? 744 : 880)) / 2);
   const keyboardInset = useKeyboardInset();
   const { listProps, readingHistory, toLatest } = useChatFollow(
     `${app.sessionId}|${app.generation}|${app.myRoleId}`,
@@ -337,9 +338,10 @@ export function TalkScreen({
   const playbackBarVisible = Boolean((app.hostSpeaking || app.hostPaused) && app.myRoleId);
   const replayDisabled = !app.online || !app.myRoleId || app.hostBusy || app.hostSpeaking;
   // 保持底部留白恒定（避免播放小条显隐时列表跳动，且不盖住最后一条消息）
-  const extraRow = stackAsk ? 56 : 0;
-  const proposalBottom = (playbackBarVisible ? 228 : 176) + extraRow;
-  const scrollMarginBottom = activeProposal ? proposalBottom + 80 : 224 + extraRow;
+  const [attachmentHeight, setAttachmentHeight] = useState(0);
+  const extraRow = (stackAsk ? 56 : 0) + attachmentHeight;
+  const proposalBottom = (playbackBarVisible ? 240 : 180) + extraRow;
+  const scrollMarginBottom = activeProposal ? proposalBottom + 80 : 236 + extraRow;
   const listLiftStyle = useAnimatedStyle(() => ({
     marginBottom: scrollMarginBottom + Math.max(0, keyboardInset.value + 12 - 104),
   }));
@@ -348,7 +350,14 @@ export function TalkScreen({
     <View style={styles.root}>
       {/* Reserve space above messages without blocking the composer or controls. */}
       <View style={styles.mainWrap}>
-        <Animated.View style={[styles.listTouchWrap, listLiftStyle, hasPrivateSubmissions && { marginTop: 52 }]}>
+        {app.ui.hostModelLabel ? (
+          <View pointerEvents="none" style={[styles.modelLine, hasPrivateSubmissions && { top: 144 }]}>
+            <Text style={{ color: palette.ink2, fontFamily: FONT.sans, fontSize: TYPE_SCALE.meta }}>默认模型</Text>
+            <HostModelMark label={app.ui.hostModelLabel} />
+          </View>
+        ) : null}
+        <Animated.View style={[styles.listTouchWrap, listLiftStyle, hasPrivateSubmissions && { marginTop: 52 },
+          app.ui.hostModelLabel && { paddingTop: SPACE[6] }]}>
           <TalkMessageList
             streamingMessage={app.streamingPublicMessage}
             messages={shownMessages}
@@ -448,6 +457,7 @@ export function TalkScreen({
         <TalkComposer
           app={app}
           stackAsk={stackAsk}
+          setAttachmentHeight={setAttachmentHeight}
           keyboardInset={keyboardInset}
           availableCards={availableCards}
           horizontalPad={horizontalPad}
@@ -475,6 +485,8 @@ export function TalkScreen({
         phaseId={app.ui.phaseId}
         revision={app.ui.revision}
         roleId={app.myRoleId}
+        claimEpoch={app.catalog.taskIdentity?.claimEpoch}
+        instanceId={app.catalog.taskIdentity?.instanceId}
         onAvailabilityChange={onSubmissionAvailabilityChange}
       />
 
@@ -587,7 +599,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
       styles.talkContent,
       {
         paddingHorizontal: horizontalPad,
-        gap: isPortrait ? 14 : 12,
+        gap: isPortrait ? SPACE[6] : SPACE[5],
       },
     ],
     [horizontalPad, isPortrait],
@@ -631,6 +643,8 @@ const TalkMessageList = React.memo(function TalkMessageList({
     [catalogAvatars, messages, mine, online, roles, useSeatPhotos],
   );
 
+  // 只强调此刻在说的最后一句；不改变消息分组、身份或跟随策略。
+  const lastRow = streamingMessage ? undefined : presentations[presentations.length - 1];
   const renderItem = useCallback(
     ({ item }: { item: (typeof presentations)[number] }) => {
       return (
@@ -638,6 +652,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
           message={item.message}
           speaker={item.speaker}
           showHeader={item.showHeader}
+          featured={item === lastRow && item.speaker.side === 'host'}
           meAvatar={meAvatar}
           hostAvatar={hostAvatar}
           peerAvatar={item.peerAvatar}
@@ -661,6 +676,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
       hostAvatar,
       isPortrait,
       latestFlowSequence,
+      lastRow,
       meAvatar,
       mentionNames,
       myRoleName,
@@ -694,6 +710,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
         message={msg}
         speaker={speaker}
         showHeader={showHeader}
+        featured
         meAvatar={meAvatar}
         hostAvatar={hostAvatar}
         api={api}
@@ -767,6 +784,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
               message={p.message}
               speaker={p.speaker}
               showHeader={p.showHeader}
+              featured={p === lastRow && p.speaker.side === 'host'}
               meAvatar={meAvatar}
               hostAvatar={hostAvatar}
               peerAvatar={p.peerAvatar}
@@ -794,6 +812,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
 const TalkComposer = React.memo(function TalkComposer({
   app,
   stackAsk,
+  setAttachmentHeight,
   keyboardInset,
   availableCards,
   horizontalPad,
@@ -811,6 +830,7 @@ const TalkComposer = React.memo(function TalkComposer({
 }: {
   app: ReturnType<typeof useAppState>;
   stackAsk: boolean;
+  setAttachmentHeight: (height: number) => void;
   keyboardInset: ReturnType<typeof useKeyboardInset>;
   availableCards: readonly ClueCard[];
   horizontalPad: number;
@@ -1668,6 +1688,28 @@ const TalkComposer = React.memo(function TalkComposer({
     playSfx('done');
   };
 
+  // 给草稿留出编辑空间，三张引用和撤回语音同时出现时也不能挤掉输入框。
+  const dockCards = selectedCards.length > 1 || fieldW < 560;
+  const chips = selectedCards.length > 0 ? (
+    <View
+      collapsable={false}
+      style={styles.chipStrip}
+      onLayout={(e) => {
+        chipsTargetRef.current = {
+          x: horizontalPad + 18 + e.nativeEvent.layout.x + 48,
+          y: 820 - 132,
+        };
+      }}
+    >
+      <ClueComposerChips
+        cards={selectedCards}
+        onRemoveCard={(cardId) =>
+          updateAttachedCardIds(attachedCardIds.filter((id) => id !== cardId))
+        }
+        onInspectCard={onInspectCard}
+      />
+    </View>
+  ) : null;
   const askDisabled = inputLocked || voiceActive;
   const askHost = (
     <ActionPressable
@@ -1686,11 +1728,11 @@ const TalkComposer = React.memo(function TalkComposer({
       }}
       style={({ pressed }) => [
         styles.askHost,
-        { backgroundColor: palette.panel, borderColor: palette.brass, opacity: askDisabled ? 0.45 : pressed ? 0.75 : 1 },
-        stackAsk && { alignSelf: 'flex-start', marginBottom: 8 },
+        { backgroundColor: withAlpha(palette.brass, pressed ? 0.18 : 0.08), opacity: askDisabled ? 0.45 : 1 },
+        stackAsk && { alignSelf: 'flex-start', marginBottom: SPACE[2] },
       ]}
     >
-      <Text style={{ color: palette.brass, fontSize: 14, fontFamily: FONT.sans }}>问主持人</Text>
+      <Text style={[styles.askText, { color: palette.brass, fontFamily: FONT.serif }]}>问主持人</Text>
     </ActionPressable>
   );
 
@@ -1785,9 +1827,9 @@ const TalkComposer = React.memo(function TalkComposer({
         ) : null}
 
         {(hostSpeaking || hostPaused) && Boolean(myRoleId) ? (
-          <View style={[styles.playbackBarWrap, { maxWidth: isPortrait ? undefined : 860 }]}>
-            <GlassSurface borderRadius={22} style={styles.playbackBarGlass}>
-              <Text style={[styles.playbackBarText, { color: palette.ink, fontFamily: FONT.sans }]} numberOfLines={1}>
+          <View style={styles.playbackBarWrap}>
+            <GlassSurface borderRadius={SHAPE.cap} style={styles.playbackBarGlass}>
+              <Text style={[styles.playbackBarText, { color: palette.ink, fontFamily: FONT.serif }]} numberOfLines={1}>
                 {hostPaused ? '已暂停' : '主持人正在说'}
               </Text>
               <View style={styles.playbackBarBtns}>
@@ -1830,7 +1872,6 @@ const TalkComposer = React.memo(function TalkComposer({
             pointerEvents={mentionBarOpen ? 'auto' : 'none'}
             style={[
               styles.mentionBarWrap,
-              { maxWidth: isPortrait ? undefined : 860 },
               mentionBarStyle,
             ]}
           >
@@ -1892,99 +1933,83 @@ const TalkComposer = React.memo(function TalkComposer({
           </Animated.View>
         ) : null}
 
+        <View onLayout={(e) => setAttachmentHeight(e.nativeEvent.layout.height)}>
+          {dockCards && chips ? <View style={styles.attachmentRow}>{chips}</View> : null}
+        </View>
         {stackAsk ? askHost : null}
-        <View style={[styles.inputRow, { maxWidth: isPortrait ? undefined : 860 }]}>
-          {!stackAsk ? askHost : null}
+        <View style={styles.inputRow}>
           <GlassSurface
-            borderRadius={999}
+            borderRadius={SHAPE.cap}
             style={[styles.fieldGlass, !online && { opacity: 0.42 }]}
           >
             <View
-              style={[
-                styles.fieldInner,
-                styles.fieldInnerRedesigned,
-              ]}
+              style={styles.fieldInner}
               onLayout={(e) => {
                 const w = e.nativeEvent.layout.width;
                 setFieldW((prev) => (Math.abs(prev - w) < 0.5 ? prev : w));
               }}
             >
-              {selectedCards.length > 0 ? (
-                <View
-                  collapsable={false}
-                  style={styles.chipStrip}
-                  onLayout={(e) => {
-                    chipsTargetRef.current = {
-                      x: horizontalPad + 18 + e.nativeEvent.layout.x + 48,
-                      y: 820 - 132,
-                    };
-                  }}
-                >
-                  <ClueComposerChips
-                    cards={selectedCards}
-                    onRemoveCard={(cardId) =>
-                      updateAttachedCardIds(attachedCardIds.filter((id) => id !== cardId))
-                    }
-                    onInspectCard={onInspectCard}
-                  />
-                </View>
-              ) : null}
+              {!stackAsk ? askHost : null}
+              {dockCards ? null : chips}
 
-              <TextInput
-                ref={textInputRef as never}
-                value={draft}
-                selection={controlledSelection}
-                onChangeText={handleTextChange}
-                onSelectionChange={(e) => {
-                  const sel = e.nativeEvent.selection;
-                  selectionRef.current = sel;
-                  setCursorPos(sel.start);
-                }}
-                {...(Platform.OS === 'web'
-                  ? ({
-                      onCompositionStart: () => {
-                        composingRef.current = true;
-                      },
-                      onCompositionEnd: () => {
-                        composingRef.current = false;
-                      },
-                    } as Record<string, unknown>)
-                  : null)}
-                editable={!inputLocked}
-                maxLength={300}
-                placeholder={
-                  voiceActive
-                    ? '正在听… 再点一下结束'
-                    : voiceBusy
-                      ? '正在识别语音…'
-                      : !online
-                        ? '当前离线，草稿已保留，联网后请手动发送'
-                        : selectedCards.length > 0
-                          ? '补充说明…'
-                          : hostMentionOnly
-                            ? '聊点什么，@主持人 才会回应'
-                            : hostBusy
-                              ? '主持正在回应，可先起草…'
-                              : '对大家说…'
-                }
-                placeholderTextColor={palette.ink3}
-                returnKeyType="send"
-                submitBehavior={hostMentionOnly ? 'submit' : 'blurAndSubmit'}
-                onSubmitEditing={() => void handleSend()}
-                style={[styles.textInput, { color: palette.ink, fontFamily: FONT.sans }, reveal && { opacity: 0 }]}
-              />
-              {reveal ? (
-                <View style={styles.revealLayer} pointerEvents="none">
-                  <Text style={[styles.revealText, { color: palette.ink, fontFamily: FONT.sans }]} numberOfLines={1}>
-                    {reveal.before}
-                    {Array.from(reveal.added).map((ch, i) => (
-                      <Text key={i} style={{ opacity: Math.min(1, Math.max(0, (reveal.count - i) / 4)) }}>
-                        {ch}
-                      </Text>
-                    ))}
-                  </Text>
-                </View>
-              ) : null}
+              <View style={[styles.draftColumn, !dockCards && chips ? styles.draftReserve : null]}>
+                <TextInput
+                  ref={textInputRef as never}
+                  value={draft}
+                  selection={controlledSelection}
+                  onChangeText={handleTextChange}
+                  onSelectionChange={(e) => {
+                    const sel = e.nativeEvent.selection;
+                    selectionRef.current = sel;
+                    setCursorPos(sel.start);
+                  }}
+                  {...(Platform.OS === 'web'
+                    ? ({
+                        onCompositionStart: () => {
+                          composingRef.current = true;
+                        },
+                        onCompositionEnd: () => {
+                          composingRef.current = false;
+                        },
+                      } as Record<string, unknown>)
+                    : null)}
+                  editable={!inputLocked}
+                  maxLength={300}
+                  placeholder={
+                    voiceActive
+                      ? '正在听… 再点一下结束'
+                      : voiceBusy
+                        ? '正在识别语音…'
+                        : !online
+                          ? '当前离线，草稿已保留，联网后请手动发送'
+                          : selectedCards.length > 0
+                            ? '补充说明…'
+                            : hostMentionOnly
+                              ? '聊点什么，@主持人 才会回应'
+                              : hostBusy
+                                ? '主持正在回应，可先起草…'
+                                : '对大家说…'
+                  }
+                  placeholderTextColor={palette.ink3}
+                  returnKeyType="send"
+                  submitBehavior={hostMentionOnly ? 'submit' : 'blurAndSubmit'}
+                  onSubmitEditing={() => void handleSend()}
+                  style={[styles.textInput, { color: palette.ink, fontFamily: FONT.sans }, reveal && { opacity: 0 }]}
+                />
+                {reveal ? (
+                  <View style={styles.revealLayer} pointerEvents="none">
+                    <Text style={[styles.revealText, { color: palette.ink, fontFamily: FONT.sans }]} numberOfLines={1}>
+                      {reveal.before}
+                      {Array.from(reveal.added).map((ch, i) => (
+                        <Text key={i} style={{ opacity: Math.min(1, Math.max(0, (reveal.count - i) / 4)) }}>
+                          {ch}
+                        </Text>
+                      ))}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
               {voiceInsertion ? (
                 <ActionPressable
                   accessibilityRole="button"
@@ -2018,13 +2043,13 @@ const TalkComposer = React.memo(function TalkComposer({
                   {
                     backgroundColor: moreMenuOpen
                       ? withAlpha(palette.brass, 0.16)
-                      : withAlpha(palette.ink, 0.08),
+                      : withAlpha(palette.ink, 0),
                   },
                 ]}
               >
                 <AppIcon
-                  name="more"
-                  size={18}
+                  name="plus"
+                  size={22}
                   color={moreMenuOpen ? palette.brass : palette.ink2}
                 />
               </ActionPressable>
@@ -2059,7 +2084,7 @@ const TalkComposer = React.memo(function TalkComposer({
                   {
                     backgroundColor: voiceActive
                       ? palette.warn
-                      : withAlpha(palette.ink, 0.08),
+                      : draft.trim() ? withAlpha(palette.ink, 0.07) : palette.brass,
                     opacity: micDisabled ? 0.45 : 1,
                   },
                 ]}
@@ -2067,7 +2092,7 @@ const TalkComposer = React.memo(function TalkComposer({
                 {voiceActive ? (
                   <WaveBars color={palette.on} />
                 ) : (
-                  <AppIcon name="mic" size={18} strokeWidth={1.6} color={palette.ink2} />
+                  <AppIcon name="mic" size={20} strokeWidth={1.6} color={draft.trim() ? palette.ink : palette.on} />
                 )}
               </ActionPressable>
 
@@ -2344,6 +2369,7 @@ const MessageRow = React.memo(function MessageRow({
   message,
   speaker,
   showHeader = true,
+  featured = false,
   meAvatar,
   hostAvatar,
   peerAvatar,
@@ -2366,6 +2392,7 @@ const MessageRow = React.memo(function MessageRow({
   message: PublicMessage;
   speaker: ReturnType<typeof resolvePublicSpeaker>;
   showHeader?: boolean;
+  featured?: boolean;
   meAvatar: ResolvedAvatar;
   hostAvatar: ResolvedAvatar;
   peerAvatar?: ResolvedAvatar;
@@ -2387,8 +2414,12 @@ const MessageRow = React.memo(function MessageRow({
 }) {
   const palette = useTheme();
   const hostTextStyle = useMemo(
-    () => [styles.hostMsgText, { color: palette.ink, fontFamily: FONT.sans }],
-    [palette.ink],
+    () => [
+      styles.hostMsgText,
+      featured && styles.hostLead,
+      { color: palette.ink, fontFamily: FONT.serif },
+    ],
+    [featured, palette.ink],
   );
   const meTextStyle = useMemo(
     () => [styles.meText, { color: palette.ink, fontFamily: FONT.sans }],
@@ -2460,7 +2491,7 @@ const MessageRow = React.memo(function MessageRow({
         <Text
           style={[
             styles.flowLabel,
-            { color: isGold ? palette.brass : palette.ink2, fontFamily: FONT.sans },
+            { color: isGold ? palette.brass : palette.ink2, fontFamily: FONT.serif },
           ]}
         >
           {message.text}
@@ -2502,38 +2533,44 @@ const MessageRow = React.memo(function MessageRow({
     return (
       <MotionView style={[styles.hostMsgWrap, ...animStyle]}>
         {showHeader && !hideHostMeta ? (
-          <View style={styles.hostMetaRow}>
-            <ChatAvatar
-              avatar={hostAvatar}
-              size={28}
-              api={api}
-              onPress={onPressHostAvatar}
-              onLongPress={onLongPressAvatar ? () => onLongPressAvatar(HOST_MENTION) : undefined}
-              onMentionAction={onLongPressAvatar ? () => onLongPressAvatar(HOST_MENTION) : undefined}
-              accessibilityLabel="更换主持人头像"
-              testID="talk-host-avatar"
-            />
-            <Text style={[styles.msgMeta, { color: palette.brass, fontFamily: FONT.sans }]}>主持人</Text>
-          </View>
-        ) : null}
-        {hasBlocks ? (
-          <ChatMessageBlocks
-            blocks={displayBlocks!}
-            source="chat"
-            isHost
-            stackGap={isPortrait ? 14 : 12}
-            textStyle={hostTextStyle}
-            textColor={palette.ink}
-            fanSpreadOpen={fanSpreadOpen}
-            audioOverrides={audioOverrides}
-            mentionNames={mentionNames}
-            onOpenCards={onOpenCards}
+          <ChatAvatar
+            avatar={hostAvatar}
+            size={48}
+            api={api}
+            onPress={onPressHostAvatar}
+            onLongPress={onLongPressAvatar ? () => onLongPressAvatar(HOST_MENTION) : undefined}
+            onMentionAction={onLongPressAvatar ? () => onLongPressAvatar(HOST_MENTION) : undefined}
+            accessibilityLabel="更换主持人头像"
+            testID="talk-host-avatar"
           />
-        ) : (
-          <Text style={hostTextStyle}>
-            <HostClueText text={displayText} color={palette.ink} names={mentionNames} open={onOpenCards} />
-          </Text>
-        )}
+        ) : !hideHostMeta ? (
+          <View style={styles.avatarSpacer} />
+        ) : null}
+        <View style={styles.hostColumn}>
+          {message.hostModelLabel && !hideHostMeta ? (
+            <HostModelMark label={message.hostModelLabel} />
+          ) : showHeader && !hideHostMeta ? (
+            <Text style={[styles.msgMeta, { color: palette.brass, fontFamily: FONT.serif }]}>主持人</Text>
+          ) : null}
+          {hasBlocks ? (
+            <ChatMessageBlocks
+              blocks={displayBlocks!}
+              source="chat"
+              isHost
+              stackGap={isPortrait ? 14 : 12}
+              textStyle={hostTextStyle}
+              textColor={palette.ink}
+              fanSpreadOpen={fanSpreadOpen}
+              audioOverrides={audioOverrides}
+              mentionNames={mentionNames}
+              onOpenCards={onOpenCards}
+            />
+          ) : (
+            <Text style={hostTextStyle}>
+              <HostClueText text={displayText} color={palette.ink} names={mentionNames} open={onOpenCards} />
+            </Text>
+          )}
+        </View>
         {canReplay ? (
           <ActionPressable
             hitSlop={hitArea(44)}
@@ -2547,9 +2584,9 @@ const MessageRow = React.memo(function MessageRow({
                 onReplay(message.messageId);
               }
             }}
-            style={[styles.replayBtn, { opacity: replayDisabled ? 0.3 : 0.68 }]}
+            style={[styles.replayBtn, { opacity: replayDisabled ? 0.45 : 1 }]}
           >
-            <AppIcon name="play" size={14} color={palette.ink2} />
+            <AppIcon name="play" size={16} color={palette.ink2} />
           </ActionPressable>
         ) : null}
       </MotionView>
@@ -2563,8 +2600,8 @@ const MessageRow = React.memo(function MessageRow({
           style={[
             styles.peerBody,
             {
-              backgroundColor: withAlpha(palette.panel, 0.84),
-              borderColor: mentionsMe ? designAlpha(palette.brass, 0.55) : withAlpha(palette.ink, 0.09),
+              backgroundColor: withAlpha(palette.ink, 0.065),
+              borderColor: mentionsMe ? designAlpha(palette.brass, 0.55) : withAlpha(palette.ink, 0),
             },
           ]}
         >
@@ -2597,45 +2634,47 @@ const MessageRow = React.memo(function MessageRow({
         {showHeader && peerAvatar ? (
           <ChatAvatar
             avatar={peerAvatar}
-            size={36}
+            size={48}
             api={api}
             onLongPress={canMentionPeer ? () => onLongPressAvatar?.(speakerTitle!) : undefined}
             onMentionAction={canMentionPeer ? () => onLongPressAvatar?.(speakerTitle!) : undefined}
             accessibilityLabel={canMentionPeer ? `${speakerTitle}，长按提及` : undefined}
           />
         ) : (
-          <View style={styles.avatarSpacer36} />
+          <View style={styles.avatarSpacer} />
         )}
-        <View
-          style={[
-            styles.peerBody,
-            {
-              backgroundColor: withAlpha(palette.panel, 0.84),
-              borderColor: mentionsMe ? designAlpha(palette.brass, 0.55) : withAlpha(palette.ink, 0.09),
-            },
-          ]}
-        >
+        <View style={styles.peerColumn}>
           {showHeader && speakerTitle ? (
-            <Text style={[styles.peerMeta, { color: palette.ink3, fontFamily: FONT.sans }]}>
+            <Text style={[styles.peerMeta, { color: palette.ink2, fontFamily: FONT.serif }]}>
               {speakerTitle}
             </Text>
           ) : null}
-          {hasBlocks ? (
-            <ChatMessageBlocks
-              blocks={displayBlocks!}
-              source="chat"
-              isHost
-              textStyle={meTextStyle}
-              textColor={palette.ink}
-              audioOverrides={audioOverrides}
-              mentionNames={mentionNames}
-              onOpenCards={onOpenCards}
-            />
-          ) : (
-            <Text style={meTextStyle}>
-              {renderMarkdownBold(displayText, palette.ink, mentionHighlight)}
-            </Text>
-          )}
+          <View
+            style={[
+              styles.peerBody,
+              {
+                backgroundColor: withAlpha(palette.ink, 0.065),
+                borderColor: mentionsMe ? designAlpha(palette.brass, 0.55) : withAlpha(palette.ink, 0),
+              },
+            ]}
+          >
+            {hasBlocks ? (
+              <ChatMessageBlocks
+                blocks={displayBlocks!}
+                source="chat"
+                isHost
+                textStyle={meTextStyle}
+                textColor={palette.ink}
+                audioOverrides={audioOverrides}
+                mentionNames={mentionNames}
+                onOpenCards={onOpenCards}
+              />
+            ) : (
+              <Text style={meTextStyle}>
+                {renderMarkdownBold(displayText, palette.ink, mentionHighlight)}
+              </Text>
+            )}
+          </View>
         </View>
       </MotionView>
     );
@@ -2647,14 +2686,14 @@ const MessageRow = React.memo(function MessageRow({
   const meAvatarSlot = showHeader ? (
     <ChatAvatar
       avatar={meAvatar}
-      size={36}
+      size={48}
       api={api}
       onPress={onPressMeAvatar}
       accessibilityLabel="更换我的头像"
       testID="talk-me-avatar"
     />
   ) : (
-    <View style={styles.avatarSpacer36} />
+    <View style={styles.avatarSpacer} />
   );
 
   if (isStandaloneAudio) {
@@ -2687,7 +2726,7 @@ const MessageRow = React.memo(function MessageRow({
               }
             : message.settled
               ? {
-                  backgroundColor: withAlpha(palette.ink, 0.09),
+                  backgroundColor: withAlpha(palette.brass, 0.18),
                   borderColor: withAlpha(palette.brass, 0.55),
                   shadowColor: palette.brass,
                   shadowOffset: { width: 0, height: 0 },
@@ -2695,8 +2734,8 @@ const MessageRow = React.memo(function MessageRow({
                   shadowRadius: 4,
                 }
               : {
-                  backgroundColor: withAlpha(palette.ink, 0.09),
-                  borderColor: withAlpha(palette.ink, 0.07),
+                  backgroundColor: withAlpha(palette.brass, 0.15),
+                  borderColor: withAlpha(palette.brass, 0.04),
                 },
         ]}
       >
@@ -2729,6 +2768,15 @@ const styles = StyleSheet.create({
   mainWrap: {
     flex: 1,
   },
+  modelLine: {
+    position: 'absolute',
+    maxWidth: '90%',
+    top: 92,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACE[2],
+  },
   latestWrap: { position: 'absolute', alignSelf: 'center', bottom: 4 },
   talkScroll: {
     flex: 1,
@@ -2736,113 +2784,109 @@ const styles = StyleSheet.create({
   },
   talkContent: {
     flexGrow: 1,
-    paddingTop: 20,
-    gap: 12,
+    paddingTop: SPACE[6],
+    paddingBottom: SPACE[3],
   },
   flowRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    alignSelf: 'center',
+    width: '84%',
+    maxWidth: 560,
     gap: SPACE[4],
-    width: '100%',
-    marginTop: SPACE[2],
+    marginVertical: SPACE[2],
   },
   flowLine: {
     flex: 1,
-    height: 1,
+    height: SHAPE.rim,
   },
   flowLabel: {
+    flexShrink: 1,
+    maxWidth: '80%',
     textAlign: 'center',
-    fontSize: 12,
-    lineHeight: 19.2,
-    letterSpacing: 0.6,
+    fontSize: TYPE_SCALE.prose,
+    lineHeight: LEADING.body,
+    letterSpacing: 1,
   },
   peerWrap: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: SPACE[2],
-    maxWidth: 560,
+    alignSelf: 'flex-start',
+    gap: SPACE[4],
+    maxWidth: '90%',
   },
-  peerAv: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    borderWidth: 1,
-    marginTop: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  peerAvText: {
-    fontSize: 12,
-    fontWeight: '600',
+  peerColumn: {
+    minWidth: 0,
+    flexShrink: 1,
+    alignItems: 'flex-start',
+    maxWidth: 624,
   },
   peerBody: {
     paddingHorizontal: SPACE[4],
     paddingVertical: SPACE[2],
-    borderTopLeftRadius: 4,
-    borderTopRightRadius: 18,
-    borderBottomLeftRadius: 18,
-    borderBottomRightRadius: 18,
-    borderWidth: 1,
+    borderRadius: SHAPE.panel,
+    borderTopLeftRadius: SPACE[1],
+    borderWidth: SHAPE.rim,
+    maxWidth: '100%',
     flexShrink: 1,
   },
   peerMeta: {
-    fontSize: 11,
-    lineHeight: LEADING.meta,
-    marginBottom: 4,
-    letterSpacing: 0.66,
+    fontSize: TYPE_SCALE.body,
+    lineHeight: LEADING.control,
+    marginBottom: SPACE[1],
+    letterSpacing: 0.6,
   },
   hostMsgWrap: {
     width: '100%',
-  },
-  hostMetaRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 4,
+    alignItems: 'flex-start',
+    gap: SPACE[4],
   },
-  avatarSpacer36: {
-    width: 36,
+  hostColumn: {
+    flex: 1,
+    minWidth: 0,
+  },
+  avatarSpacer: {
+    width: SHAPE.androidTouch,
     height: 1,
     flexShrink: 0,
   },
   msgMeta: {
-    // 设计稿 `.host small{font-size:12px;letter-spacing:.2em}`（frags/b2tab.html:31），
-    // 行高继承 `.host{line-height:1.7}` → 20.4；原文没有下边距。
-    fontSize: 12,
-    lineHeight: 20.4,
-    letterSpacing: 2.4,
+    fontSize: TYPE_SCALE.body,
+    lineHeight: LEADING.control,
+    fontWeight: '600',
+    letterSpacing: 1,
+    marginBottom: SPACE[1],
   },
   hostMsgText: {
-    // 设计稿 `.host{font-size:17px;line-height:1.7}`（frags/b2tab.html:30），按共用行距贴到 28。
-    fontSize: 17,
-    lineHeight: LEADING.prose,
+    fontSize: TYPE_SCALE.section,
+    fontWeight: '500',
+    lineHeight: SPACE[8],
+  },
+  hostLead: {
+    fontSize: TYPE_SCALE.title,
+    fontWeight: '600',
+    lineHeight: LEADING.prose + SPACE[4],
   },
   meRow: {
     width: '100%',
     flexDirection: 'row',
     justifyContent: 'flex-end',
     alignItems: 'flex-start',
-    gap: SPACE[2],
-  },
-  meMsgWrap: {
-    width: '100%',
-    alignItems: 'flex-end',
+    gap: SPACE[4],
   },
   meBubble: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
-    borderBottomLeftRadius: 18,
-    borderBottomRightRadius: 4,
-    borderWidth: 1,
-    maxWidth: 472,
+    paddingHorizontal: SPACE[4],
+    paddingVertical: SPACE[2],
+    borderRadius: SHAPE.panel,
+    borderTopRightRadius: SPACE[1],
+    borderWidth: SHAPE.rim,
+    maxWidth: '76%',
     flexShrink: 1,
   },
   meText: {
-    fontSize: 15,
-    lineHeight: LEADING.body,
+    fontSize: TYPE_SCALE.prose,
+    lineHeight: LEADING.prose,
   },
   propWrap: {
     position: 'absolute',
@@ -2953,11 +2997,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   playbackBarWrap: {
-    width: '100%',
-    marginBottom: 8,
+    alignSelf: 'center',
+    maxWidth: '100%',
+    marginBottom: SPACE[2],
   },
   playbackBarGlass: {
-    height: 48,
+    minHeight: 52,
+    gap: SPACE[2],
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -2965,7 +3011,8 @@ const styles = StyleSheet.create({
     paddingRight: SPACE[2],
   },
   playbackBarText: {
-    fontSize: 13,
+    flexShrink: 1,
+    fontSize: TYPE_SCALE.body,
     fontWeight: '500',
   },
   playbackBarBtns: {
@@ -2974,45 +3021,44 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   playbackIconBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: SHAPE.androidTouch,
+    height: SHAPE.androidTouch,
+    borderRadius: SHAPE.cap,
     alignItems: 'center',
     justifyContent: 'center',
   },
   replayBtn: {
-    minWidth: 44,
-    minHeight: 44,
-    alignSelf: 'flex-start',
+    width: SHAPE.androidTouch,
+    height: SHAPE.androidTouch,
+    flexShrink: 0,
     justifyContent: 'center',
-    alignItems: 'flex-start',
-    paddingLeft: 2,
-    marginTop: 2,
+    alignItems: 'center',
   },
   inputRow: {
     width: '100%',
-    maxWidth: 860,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
     zIndex: 24,
   },
   fieldGlass: {
     flex: 1,
-    height: 56,
+    height: SHAPE.rail,
     justifyContent: 'center',
   },
   fieldInner: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 20,
-    paddingRight: 8,
-    gap: 8,
+    paddingHorizontal: SPACE[2],
+    gap: SPACE[2],
   },
-  chipStrip: { flexShrink: 1 },
-  fieldInnerRedesigned: {
-    paddingLeft: SPACE[6],
-    paddingRight: 8,
+  draftReserve: { minWidth: 120 },
+  attachmentRow: { alignItems: 'flex-start', paddingBottom: SPACE[2] },
+  chipStrip: { flexShrink: 1, minWidth: 0 },
+  draftColumn: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: SPACE[1],
+    justifyContent: 'center',
   },
   moreMenuBackdrop: {
     position: 'absolute',
@@ -3024,7 +3070,7 @@ const styles = StyleSheet.create({
   },
   moreMenuAnchor: {
     position: 'absolute',
-    bottom: 66,
+    bottom: SHAPE.rail + SPACE[2],
     zIndex: 30,
   },
   moreMenuGlass: {
@@ -3037,6 +3083,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   moreMenuItem: {
+    minHeight: SHAPE.androidTouch,
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACE[2],
@@ -3045,45 +3092,45 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   textInput: {
-    flex: 1,
     minWidth: 0,
-    fontSize: 15,
-    height: 44,
+    fontSize: TYPE_SCALE.prose,
+    height: SHAPE.androidTouch,
   },
   askHost: {
     paddingHorizontal: SPACE[4],
-    minHeight: 48,
-    borderWidth: 1,
-    borderRadius: 999,
+    minHeight: SHAPE.androidTouch,
+    borderRadius: SHAPE.cap,
     justifyContent: 'center',
     alignItems: 'center',
     flexShrink: 0,
+  },
+  askText: {
+    fontSize: TYPE_SCALE.prose,
+    fontWeight: '600',
   },
   cmpIconBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: SHAPE.androidTouch,
+    height: SHAPE.androidTouch,
+    borderRadius: SHAPE.cap,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
-  sendDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-  },
   retractBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: SPACE[2],
+    minHeight: SHAPE.androidTouch,
+    minWidth: SHAPE.androidTouch,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   revealLayer: {
     ...StyleSheet.absoluteFill,
-    left: 18,
-    right: 18,
+    left: SPACE[1],
+    right: SPACE[1],
     justifyContent: 'center',
   },
   revealText: {
-    fontSize: 15,
+    fontSize: TYPE_SCALE.prose,
   },
   sweepClip: {
     ...StyleSheet.absoluteFill,

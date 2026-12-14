@@ -28,7 +28,9 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? RoleIds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueOption>? PrivateClueCards = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueReceipt>? PrivateClueReceipts = null,
-    long? PhaseElapsedSeconds = null);
+    long? PhaseElapsedSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PublicCoverHash = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TabletPalettePair? PaletteOverrides = null);
 public sealed record PcMessageAudio(string Kind, string Label, string Url, double DurationSeconds);
 public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay,
     PcMessageAudio? Audio = null, bool IsError = false);
@@ -126,6 +128,25 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
 {
     internal byte[]? SeatImage(string key) => shell.Library.Tablet?.SeatImage(key);
 
+    // 来源只能是当前已装包的审核封面。快照不携带字节，实际取图时重新检查归属及授权。
+    private PublicCover? ActiveCover()
+    {
+        var session = shell.Host.Session;
+        return shell.IsHostActive && session.Projection is not null
+            ? shell.Library.PublicCoverFor(session.Package) : null;
+    }
+
+    private static string? BackdropHash(string state, PublicCover? cover) =>
+        state is nameof(SessionState.Playing) or nameof(SessionState.Paused) ? cover?.Hash : null;
+
+    internal byte[]? BackdropImage(string hash) =>
+        ResolveBackdrop(shell.Host.Session.SessionStateText, ActiveCover(), hash);
+
+    internal static byte[]? ResolveBackdrop(string state, PublicCover? approved, string hash) =>
+        approved is not null && hash.Length == 64 &&
+        string.Equals(hash, BackdropHash(state, approved), StringComparison.Ordinal)
+            ? approved.Jpeg : null;
+
     private static readonly HttpClient UpdateHttpClient = new(new HttpClientHandler { AllowAutoRedirect = false });
     private readonly WindowsUpdateCheckEntry _updateCheckEntry = updateCheckEntry ??
         new WindowsUpdateCheckEntry(UpdateHttpClient, null, null);
@@ -208,6 +229,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                         s.Cells.Select(c => new PcCardCell(c.Label, c.HasCard, c.SelectedRole)).ToArray())).ToArray())).ToArray(),
                 wizard.HasBlankFiles, wizard.BlankFilesConfirmed, wizard.PublicLayerReviewConfirmed);
         }
+        var cover = ActiveCover();
         return new(shell.Current == shell.Import && wizard is not null ? "wizard" :
             shell.IsHostActive ? "host" : shell.IsSetupActive ? "settings" : "library",
             new(session.Projection is not null, session.Projection?.SessionId, session.Revision, session.SessionStateText,
@@ -224,7 +246,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.PrivateClueReceipts is { Count: > 0 } clueReceipts
                     ? clueReceipts.Select(r => new PcPrivateClueReceipt(r.RoleId, r.CardId, r.Label, r.PhaseId)).ToArray()
                     : null,
-                host.PhaseElapsedSeconds),
+                host.PhaseElapsedSeconds, BackdropHash(session.SessionStateText, cover), cover?.Palette),
             new(host.IsBusy, host.IsGenerating, host.IsSpeaking, host.CanSendWithModel, host.DictationAvailable,
                 host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
@@ -326,6 +348,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         if (request.Command == PcCommand.StateGet) return Snapshot();
         if (request.Command == PcCommand.HostFlowState) return FlowSnapshot();
         if (request.Command == PcCommand.LibraryConfirmIntro) return ConfirmIntro(request.ConfirmIntro);
+        if (request.Command == PcCommand.LibraryCover)
+            return owner is not null && shell.IsLibraryActive && !host.IsBusy && wizard?.Busy != true && request.Cover is { } cover
+                ? _covers.Run(shell.Library, cover, PickCover) : null;
         bool accepted = request.Command switch
         {
             PcCommand.NavLibrary => NavigateAwayFromSetup(shell.ShowLibraryCommand),
@@ -740,6 +765,21 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             return false;
         System.IO.File.WriteAllText(dialog.FileName, pack.Export());
         return true;
+    }
+
+    private readonly LibraryCoverPicker _covers = new();
+
+    private string? PickCover()
+    {
+        if (owner is null) return null;
+        var dialog = new OpenFileDialog
+        {
+            Title = "请选择有权向全桌公开的封面或海报",
+            Filter = "封面图片 (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg",
+            CheckFileExists = true, Multiselect = false,
+        };
+        return dialog.ShowDialog(owner) == true && shell.IsLibraryActive && !shell.Host.IsBusy
+            && shell.Import?.Busy != true ? dialog.FileName : null;
     }
 
     private bool PickExecutable(bool ocr)

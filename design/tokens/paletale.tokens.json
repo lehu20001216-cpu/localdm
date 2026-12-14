@@ -1172,6 +1172,14 @@
       "$value": 0.4
     }
   },
+  "atmosphere": {
+    "$description": "剧本氛围层只影响已公开原画的色相；结构、默认色、文字对比度和玻璃策略不由原画改写。",
+    "minimum-chroma": { "$type": "number", "$value": 0.075 },
+    "minimum-coverage": { "$type": "number", "$value": 0.035 },
+    "night-chroma": { "$type": "number", "$value": 0.48 },
+    "day-chroma": { "$type": "number", "$value": 0.36 },
+    "text-floor": { "$type": "number", "$value": 4.5 }
+  },
   "dayGlass": {
     "fill": {
       "$type": "number",

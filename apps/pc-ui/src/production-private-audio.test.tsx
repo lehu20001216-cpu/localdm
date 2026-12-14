@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcAction, PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
@@ -70,6 +70,57 @@ function renderHost(snapshot: PcShellSnapshot) {
   return { sent }
 }
 
+function dragSetup(locked = false) {
+  const snapshot = createSnapshot([])
+  snapshot.session.roleIds = ['一号位', '二号位']
+  snapshot.session.privateClueCards = [
+    { cardId: 'item-1', label: '卡片一', groupName: '第一组', recipientRoleId: locked ? '二号位' : null },
+    { cardId: 'item-2', label: '卡片二', groupName: '第二组' },
+  ]
+  const { sent } = renderHost(snapshot)
+  const source = screen.getByRole('img', { name: /拖动已选线索/ })
+  const dest = (label: string) => screen.getByRole('button', { name: '私发目标：' + label })
+  const payload = new Map<string, string>()
+  const dataTransfer = {
+    setData: (key:string, value:string) => payload.set(key, value),
+    getData: (key:string) => payload.get(key) ?? '',
+  }
+  return { sent, source, dest, dataTransfer, payload }
+}
+
+describe('线索私发拖放', () => {
+  it('须在本地开始拖动，悬停不发，放到指定席位只发一次，不把信息写到系统拖板', async () => {
+    const { sent, source, dest, dataTransfer, payload } = dragSetup()
+    const row = dest('二号位')
+    fireEvent.drop(row, { dataTransfer })
+    fireEvent.dragStart(source, { dataTransfer })
+    expect(Array.from(payload.values()).join('')).not.toMatch(/item-1|卡片一|一号位|二号位/)
+    fireEvent.dragOver(row, { dataTransfer })
+    expect(sent).toHaveLength(0)
+    await act(async () => { fireEvent.drop(row, { dataTransfer }) })
+    fireEvent.drop(row, { dataTransfer })
+    expect(sent).toEqual([{ command: 'session.send-private-clue', payload: { roleId: '二号位', cardId: 'item-1' } }])
+  })
+
+  it('锁定目标不能改投，取消拖动或途中改选卡片也不发出', async () => {
+    const { sent, source, dest, dataTransfer } = dragSetup(true)
+    expect(dest('一号位')).toBeDisabled()
+    fireEvent.dragStart(source, { dataTransfer })
+    fireEvent.drop(dest('一号位'), { dataTransfer })
+    fireEvent.dragStart(source, { dataTransfer })
+    fireEvent.dragEnd(source, { dataTransfer })
+    fireEvent.drop(dest('二号位'), { dataTransfer })
+    fireEvent.dragStart(source, { dataTransfer })
+    fireEvent.change(screen.getByLabelText('选择私发线索卡'), { target: { value: 'item-2' } })
+    fireEvent.drop(dest('二号位'), { dataTransfer })
+    expect(sent).toHaveLength(0)
+    fireEvent.change(screen.getByLabelText('选择私发线索卡'), { target: { value: 'item-1' } })
+    fireEvent.dragStart(source, { dataTransfer })
+    await act(async () => { fireEvent.drop(dest('二号位'), { dataTransfer }) })
+    expect(sent).toEqual([{ command: 'session.send-private-clue', payload: { roleId: '二号位', cardId: 'item-1' } }])
+  })
+})
+
 describe('生产主持台本幕专属音频', () => {
   it('显示收听进度并点击后发送定向分发指令', () => {
     const { sent } = renderHost(createSnapshot(
@@ -98,6 +149,23 @@ describe('生产主持台本幕专属音频', () => {
 
     expect(screen.getByTestId('private-audio-node-1').textContent).toContain('森田木果')
     expect(screen.getByTestId('private-audio-node-2').textContent).toContain('小野可可')
+  })
+
+  it('专属卡只显示卡名与锁定去向，不提前发送，不能改投别的座位', () => {
+    const snapshot = createSnapshot([])
+    snapshot.session.roleIds = ['一号位', '二号位']
+    snapshot.session.privateClueCards = [
+      { cardId: 'item-1', label: '卡片一', groupName: '第一组', recipientRoleId: '二号位' },
+    ]
+    const { sent } = renderHost(snapshot)
+    const group = screen.getByRole('region', { name: '私发线索卡' })
+    expect(group).toHaveTextContent('仅可私发给二号位')
+    const recipient = screen.getByRole('combobox', { name: '选择私发目标角色' })
+    expect(recipient).toBeDisabled()
+    expect(recipient).toHaveValue('二号位')
+    expect(sent).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
+    expect(sent).toEqual([{ command: 'session.send-private-clue', payload: { cardId: 'item-1', roleId: '二号位' } }])
   })
 
   it('私发线索卡兜底入口与回执列表闭合联动', () => {

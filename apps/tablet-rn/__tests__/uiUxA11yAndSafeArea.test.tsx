@@ -115,6 +115,7 @@ jest.mock('react-native-reanimated', () => {
     interpolate: (_v: number, _i: number[], o: number[]) => o[0] ?? 0,
     interpolateColor: () => '#fff',
     runOnJS: (fn: (...a: unknown[]) => unknown) => fn,
+    runOnUI: (fn: (...a: unknown[]) => unknown) => fn,
   };
 });
 jest.mock('react-native-safe-area-context', () => {
@@ -146,7 +147,8 @@ jest.mock('react-native', () => {
     useWindowDimensions: () => mockWindow,
     View: ({ children, style, testID }: { children?: React.ReactNode; style?: unknown; testID?: string }) =>
       React.createElement('div', { 'data-testid': testID, 'data-style': JSON.stringify(flatten(style)) }, children),
-    Text: ({ children }: { children?: React.ReactNode }) => React.createElement('span', null, children),
+    Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
+      React.createElement('span', testID ? { 'data-testid': testID } : null, children),
     TextInput: React.forwardRef(({ testID, accessibilityLabel, value, onChangeText }: {
       testID?: string;
       accessibilityLabel?: string;
@@ -616,7 +618,7 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
           <RoleSheet visible onClose={jest.fn()} />
           <OverlaySecretPanel
             primary={submission}
-            secondary={null}
+            secondary={{ ...submission, submissionId: 'pin', kind: 'Passcode', options: [], allowMultiple: false }}
             selected={['留在书房']}
             draftVal="1234"
             maskedCount={0}
@@ -669,6 +671,21 @@ for (const n of [3,5,12]) {
     expect(container.textContent).toContain('阅读设置');
   }));
 }
+
+  test('A5 平板入座等候页向所有平板展示当前在线管理员名单（支持多位）', withDom(async (container, root) => {
+    const roles = [{ roleId: 'r1', displayName: '甲' }, { roleId: 'r2', displayName: '乙' }];
+    mockApp = makeBaseApp({
+      stage: 'waitingSeats',
+      myRoleId: 'r1',
+      isAdmin: false,
+      ownsOrFree: () => true,
+      stopSeatHold: jest.fn(),
+      ui: { adminRoleNames: ['甲', '乙'], phases: [], controls: [] },
+      catalog: { storyTitle: '测试', roles, claimedRoles: new Set(['r1', 'r2']), mine: 'r1' },
+    });
+    await act(async () => root.render(<RolePickScreen />));
+    expect(container.querySelector('[data-testid="seat-admin-names"]')?.textContent).toBe('管理员：甲、乙');
+  }));
 
 test('离线入座必须确认；取消和原平板重连都不能发出接管', withDom(async(container,root)=>{
   const claim=jest.fn(async()=> '未接管');

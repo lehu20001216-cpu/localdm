@@ -38,7 +38,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { FONT, SHAPE } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
 import { useControlFeedback } from '../theme/controlFeedback';
-import { LEADING, SPACE, COLORS, alpha as designAlpha } from '../theme/design';
+import { LEADING, SPACE, TYPE_SCALE, COLORS, alpha as designAlpha } from '../theme/design';
 import { EASE, timing } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
@@ -93,8 +93,10 @@ export function ConnectScreen({
   const bottomPad = insets.bottom > 0 ? insets.bottom + 12 : 24;
   const safeW = Math.max(320, winW - insets.left - insets.right);
   const safeH = Math.max(320, winH - insets.top - insets.bottom);
-  const baseW = isPortrait ? 820 : 1180;
-  const baseH = isPortrait ? 1180 : 820;
+  // 横屏左右分栏；窄窗口改为上下排列，避免把手工连接挤到屏幕之外。
+  const stacked = isPortrait || safeW < 888;
+  const baseW = stacked ? 820 : Math.min(safeW, 1180);
+  const baseH = stacked ? 1180 : 820;
   const stageOffX = insets.left + Math.max(0, (safeW - baseW) / 2);
   const stageOffY = insets.top + Math.max(0, (safeH - baseH) / 2);
 
@@ -145,8 +147,8 @@ export function ConnectScreen({
   //   四角呼吸 t1Breathe 2.8s、扫光 t1Scan 2.4s（50% 下移到 290px）、
   //   锁定金光 t1Flash .65s forwards、收角 inset .55s cubic-bezier(.3,1.4,.45,1)、
   //   二维码浮出 opacity .35s + transform .5s cubic-bezier(.3,1.4,.45,1)。
-  const vfSize = isPortrait ? Math.min(460, safeW - 96) : 440;
-  const cornerInset = qrLocked ? 134 : 54;
+  const vfSize = stacked ? Math.min(484, safeW - SPACE[6] * 2) : Math.min(492, Math.round(baseW * .42));
+  const cornerInset = Math.round(vfSize * (qrLocked ? .31 : .18));
   const [flashCount, setFlashCount] = useState(0);
   useEffect(() => {
     if (qrLocked && !reducedMotion) setFlashCount((n) => n + 1);
@@ -316,11 +318,11 @@ export function ConnectScreen({
     void app.connect(normalized);
   };
 
-  const vfTop = isPortrait
-    ? Math.max(topPad + 56, Math.round(stageOffY + 128))
-    : Math.max(topPad + 56, Math.round(stageOffY + 190));
+  const vfTop = stacked
+    ? Math.max(topPad + 64, Math.round(stageOffY + 96))
+    : Math.max(topPad + 64, Math.round(stageOffY + (baseH - vfSize) / 2));
 
-  const vfStyle = isPortrait
+  const vfStyle = stacked
     ? {
         left: Math.round(insets.left + (safeW - vfSize) / 2),
         top: vfTop,
@@ -328,16 +330,16 @@ export function ConnectScreen({
         height: vfSize,
       }
     : {
-        left: Math.max(insets.left + 24, Math.round(stageOffX + 92)),
+        left: Math.round(stageOffX + baseW * .055),
         top: vfTop,
         width: vfSize,
         height: vfSize,
       };
 
-  const rawPanelTop = isPortrait
-    ? Math.max(vfTop + vfSize + 40, Math.round(stageOffY + 654))
-    : Math.max(topPad + 56, Math.round(stageOffY + 256));
-  const panelHeightEst = isPortrait ? 270 : 210;
+  const rawPanelTop = stacked
+    ? vfTop + vfSize + 56
+    : Math.max(topPad + 64, Math.round(stageOffY + 228));
+  const panelHeightEst = 364;
   const panelTop =
     androidKeyboardHeight > 0
       ? Math.max(topPad + 52, Math.min(rawPanelTop, winH - panelHeightEst - bottomPad))
@@ -355,23 +357,21 @@ export function ConnectScreen({
     return { transform: [{ translateY: -shift }] };
   });
 
-  const panelStyle = isPortrait
+  const panelStyle = stacked
     ? {
-        left: Math.max(insets.left + 24, Math.round(stageOffX + 110)),
-        right: Math.max(insets.right + 24, Math.round(winW - stageOffX - baseW + 110)),
+        left: insets.left + Math.max(SPACE[5], (safeW - 540) / 2),
+        right: insets.right + Math.max(SPACE[5], (safeW - 540) / 2),
         top: panelTop,
         alignItems: 'center' as const,
       }
     : {
-        left: Math.round(stageOffX + 596),
-        right: Math.max(sideRight, Math.round(winW - stageOffX - 1180 + 84)),
+        left: Math.round(stageOffX + baseW * .54),
+        right: Math.max(sideRight, Math.round(winW - stageOffX - baseW * .95)),
         top: panelTop,
         alignItems: 'flex-start' as const,
       };
 
-  const stageMinHeight = isPortrait
-    ? Math.max(winH, Math.round(panelTop + panelHeightEst + bottomPad))
-    : Math.max(winH, Math.round(vfTop + vfSize + bottomPad));
+  const stageMinHeight = Math.max(winH, panelTop + panelHeightEst + bottomPad, vfTop + vfSize + 56 + bottomPad);
 
   const cornerBorderColor = palette.brass;
   const okText = okAddress ? `已连上 ${okAddress}` : '已连上 192.168.1.20';
@@ -577,11 +577,11 @@ export function ConnectScreen({
             style={[
               styles.heading,
               {
-                fontSize: isPortrait ? 38 : 40,
-                lineHeight: isPortrait ? 60.8 : 64,
-                textAlign: isPortrait ? 'center' : 'left',
+                fontSize: TYPE_SCALE.display,
+                lineHeight: TYPE_SCALE.display + SPACE[4],
+                textAlign: stacked ? 'center' : 'left',
                 color: palette.ink,
-                fontFamily: FONT.disp,
+                fontFamily: FONT.serif,
               },
             ]}
           >
@@ -589,13 +589,7 @@ export function ConnectScreen({
           </Text>
         </Pressable>
 
-        <GlassSurface
-          borderRadius={SHAPE.card + (isPortrait ? SHAPE.glassPad : SHAPE.inset) + SHAPE.rim}
-          style={[
-            styles.ipwrap,
-            isPortrait ? styles.ipwrapPortrait : styles.ipwrapLandscape,
-          ]}
-        >
+        <View style={styles.ipwrap}>
           {inputKind === 'roomCode' ? (
             <View style={styles.roomCodeRow}>
               <TextInput
@@ -620,10 +614,7 @@ export function ConnectScreen({
                   {
                     color: palette.ink,
                     fontFamily: FONT.serif,
-                    borderColor: focusedIdx === 0 ? palette.brass : designAlpha(palette.ink, 0.12),
-                    backgroundColor: focusedIdx === 0
-                      ? designAlpha(palette.brass, 0.08)
-                      : designAlpha(palette.ink, 0.06),
+                  borderColor: focusedIdx === 0 ? palette.brass : palette.ink3,
                   },
                   focusedIdx === 0 && isWeb
                     ? ({
@@ -669,13 +660,11 @@ export function ConnectScreen({
                     style={[
                       styles.segInput,
                       {
-                        width: isPort ? 68 : 54,
-                        color: palette.ink,
-                        fontFamily: FONT.serif,
-                        borderColor: isFocused ? palette.brass : designAlpha(palette.ink, 0.12),
-                        backgroundColor: isFocused
-                          ? designAlpha(palette.brass, 0.08)
-                          : designAlpha(palette.ink, 0.06),
+                      flexGrow: isPort ? 1.6 : 1,
+                      flexBasis: isPort ? 62 : 42,
+                      color: palette.ink,
+                      fontFamily: FONT.serif,
+                      borderColor: isFocused ? palette.brass : palette.ink3,
                         transform: [{ scale: isPopped ? 1.06 : 1 }],
                       },
                       isFocused && isWeb
@@ -703,13 +692,12 @@ export function ConnectScreen({
             disabled={connecting}
             hitSlop={{ top: 3, bottom: 3, left: 4, right: 4 }}
             onPress={() => void handleManualConnect()}
-            style={isPortrait ? styles.connBtnWrapPortrait : null}
+            style={{ alignSelf: stacked ? 'center' : 'flex-end' }}
           >
             <Animated.View
               testID="connect-submit-surface"
               style={[
                 styles.connBtn,
-                isPortrait ? styles.connBtnPortrait : null,
                 {
                   backgroundColor: allFilled ? palette.brass : 'transparent',
                   borderColor: connectFeedback.state === 'focus-visible'
@@ -731,7 +719,7 @@ export function ConnectScreen({
                   styles.connBtnText,
                   {
                     color: allFilled ? palette.on : palette.ink2,
-                    fontFamily: FONT.sans,
+                  fontFamily: FONT.serif,
                   },
                 ]}
               >
@@ -739,20 +727,21 @@ export function ConnectScreen({
               </Text>
             </Animated.View>
           </Pressable>
-        </GlassSurface>
+        </View>
 
-        <View style={[styles.modeSwitchRow, isPortrait ? styles.modeSwitchRowPortrait : null]}>
+        <View style={[styles.modeSwitchRow, stacked ? styles.modeSwitchRowPortrait : null]}>
           <ActionPressable
             testID="connect-toggle-ip-mode"
             accessibilityRole="button"
-            hitSlop={8}
+            accessibilityLabel={inputKind === 'roomCode' ? '改用 IP 地址' : '改用房间码'}
+            style={{ minHeight: SHAPE.androidTouch, justifyContent: 'center' }}
             onPress={() => {
               setRoomCodeError(null);
               setFocusedIdx(null);
               setInputKind((cur) => (cur === 'roomCode' ? 'ip' : 'roomCode'));
             }}
           >
-            <Text style={[styles.modeSwitchText, { color: palette.ink3, fontFamily: FONT.sans }]}>
+            <Text style={[styles.modeSwitchText, { color: palette.ink2, fontFamily: FONT.serif }]}>
               {inputKind === 'roomCode' ? '改用 IP 地址' : '改用房间码'}
             </Text>
           </ActionPressable>
@@ -902,43 +891,29 @@ const styles = StyleSheet.create({
     zIndex: 6,
   },
   heading: {
-    fontWeight: '400',
-    lineHeight: 48,
-    letterSpacing: 7,
-    marginBottom: SPACE[4],
+    fontWeight: '600',
+    letterSpacing: 1,
+    marginBottom: SPACE[6],
   },
   ipwrap: {
     width: '100%',
-    alignItems: 'center',
-  },
-  ipwrapLandscape: {
-    flexDirection: 'row',
-    paddingVertical: SPACE[4],
-    paddingHorizontal: SHAPE.inset,
-    gap: SPACE[2],
-  },
-  ipwrapPortrait: {
-    flexDirection: 'column',
-    paddingVertical: SPACE[4],
-    paddingHorizontal: SHAPE.glassPad,
-    gap: SPACE[4],
+    gap: SPACE[5],
   },
   iprow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    flex: 1,
+    width: '100%',
+    minHeight: 76,
     gap: SPACE[1],
   },
   segInput: {
     fontVariant: ['tabular-nums'],
-    height: 44,
-    borderRadius: SHAPE.card,
-    borderWidth: 1,
+    minHeight: SHAPE.androidTouch,
+    flexShrink: 1,
+    borderBottomWidth: SHAPE.rim,
     textAlign: 'center',
-    fontSize: 17,
-    fontWeight: '400',
-    paddingHorizontal: 4,
+    fontSize: TYPE_SCALE.section,
   },
   sep: {
     fontSize: 15,
@@ -946,63 +921,60 @@ const styles = StyleSheet.create({
     paddingHorizontal: 1,
   },
   connBtn: {
-    height: 44,
+    minHeight: SHAPE.androidTouch,
+    minWidth: 112,
     paddingHorizontal: SPACE[6],
-    borderRadius: 999,
+    borderRadius: SHAPE.cap,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  connBtnWrapPortrait: { width: '100%' },
-  connBtnPortrait: {
-    width: '100%',
-    height: 48,
-  },
   connBtnText: {
     lineHeight: LEADING.control,
-    fontSize: 14,
+    fontSize: TYPE_SCALE.prose,
     fontWeight: '600',
   },
   vfStatus: {
     position: 'absolute',
     textAlign: 'center',
-    fontSize: 13,
-    lineHeight: 20,
+    fontSize: TYPE_SCALE.body,
+    lineHeight: LEADING.control,
     zIndex: 6,
   },
   roomCodeRow: {
-    flex: 1,
+    width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
   },
   roomCodeInput: {
     fontVariant: ['tabular-nums'],
-    width: 148,
-    height: 48,
-    borderRadius: 12,
-    borderWidth: 1,
+    width: '100%',
+    minHeight: 76,
+    borderBottomWidth: SHAPE.rim * 2,
     textAlign: 'center',
-    fontSize: 22,
-    fontWeight: '600',
-    letterSpacing: 6,
-    paddingHorizontal: SPACE[2],
+    fontSize: TYPE_SCALE.display,
+    fontWeight: '500',
+    letterSpacing: SPACE[6],
+    paddingLeft: SPACE[6],
   },
   modeSwitchRow: {
     marginTop: SPACE[2],
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: SPACE[3],
+    flexWrap: 'wrap',
   },
   modeSwitchRowPortrait: {
     justifyContent: 'center',
   },
   modeSwitchText: {
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: TYPE_SCALE.prose,
+    lineHeight: LEADING.body,
   },
   roomCodeError: {
-    fontSize: 12,
-    lineHeight: 18,
+    flexShrink: 1,
+    fontSize: TYPE_SCALE.body,
+    lineHeight: LEADING.control,
   },
   okPillWrap: {
     marginTop: 20,

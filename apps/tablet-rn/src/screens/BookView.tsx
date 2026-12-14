@@ -44,7 +44,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { FONT, type Palette } from '../theme/tokens';
 import { AppState } from '../data/appState';
 import { playSfx } from '../utils/sfx';
-import { SPACE, alpha as designAlpha } from '../theme/design';
+import { SPACE, TYPE_SCALE, alpha as designAlpha } from '../theme/design';
 import { DESIGN_TRANSITION_EXTRA, EASE } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
@@ -276,8 +276,9 @@ export function BookPageFace({
                 styles.sealedBigNum,
                 {
                   fontFamily: FONT.serif,
-                  fontSize: Math.max(40, Math.round(68 * scale)),
-                  color: `${palette.ink}73`,
+                  fontSize: Math.max(TYPE_SCALE.display, Math.round(96 * scale)),
+                  lineHeight: Math.max(48, Math.round(112 * scale)),
+                  color: palette.ink2,
                 },
                 FONT.tabularNums,
               ]}
@@ -301,7 +302,7 @@ export function BookPageFace({
                 styles.pnoText,
                 {
                   color: sealed ? `${palette.ink}55` : cnumColor,
-                  fontSize: Math.max(10, 11 * scale),
+                  fontSize: Math.max(TYPE_SCALE.meta, TYPE_SCALE.meta * scale),
                 },
               ]}
             >
@@ -480,7 +481,7 @@ export function BookDotBarVisual({
   const x1 = metrics.dotCenterX(capL, pageCount, minDotPage);
   const x2 = metrics.dotCenterX(capR, pageCount, minDotPage);
   const cy = metrics.barHeight / 2;
-  const capH = 20 * s;
+  const capH = SPACE[3] * s;
 
   return (
     <GlassSurface
@@ -499,9 +500,9 @@ export function BookDotBarVisual({
           style={[
             {
               position: 'absolute',
-              left: x1 - 11 * s,
+              left: x1 - capH / 2,
               top: cy - capH / 2,
-              width: Math.max(22 * s, x2 - x1 + 22 * s),
+              width: x2 - x1 + capH,
               height: capH,
               borderRadius: capH / 2,
               backgroundColor: palette.brass,
@@ -509,12 +510,12 @@ export function BookDotBarVisual({
             },
             Platform.OS === 'web'
               ? ({
-                  boxShadow: `0 0 0 5px ${palette.brass}38, 0 4px 12px -2px ${palette.brass}8C`,
+                  boxShadow: `0 2px 6px ${designAlpha(palette.brass, 0.22)}`,
                 } as unknown as Record<string, unknown>)
               : {
                   shadowColor: palette.brass,
-                  shadowOpacity: 0.45,
-                  shadowRadius: 8,
+                  shadowOpacity: 0.22,
+                  shadowRadius: SPACE[1],
                   shadowOffset: { width: 0, height: 2 },
                 },
             capsuleTransition,
@@ -605,7 +606,7 @@ export function BookDotBarVisual({
             );
           }
 
-          const dotSize = locked ? 9 * s : 7 * s;
+          const dotSize = SPACE[2] * s;
           return (
             <View
               key={n}
@@ -617,9 +618,9 @@ export function BookDotBarVisual({
                 width: dotSize,
                 height: dotSize,
                 borderRadius: dotSize / 2,
-                backgroundColor: locked ? 'transparent' : palette.brass,
-                opacity: locked ? 0.5 : 0.7,
-                borderWidth: locked ? 1.5 : 0,
+                backgroundColor: locked ? 'transparent' : palette.ink,
+                opacity: locked ? 0.22 : 0.46,
+                borderWidth: locked ? 1 : 0,
                 borderColor: palette.ink,
                 zIndex: 2,
               }}

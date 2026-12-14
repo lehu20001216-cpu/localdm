@@ -66,6 +66,17 @@ public sealed record PublicMessage
     /// </summary>
     public long Sequence { get; init; }
 
+    private readonly string? _hostModelLabel;
+
+    /// <summary>仅记录实际生成此条公开回复的模型显示名，旧消息不猜默认值。</summary>
+    [JsonPropertyName("hostModelLabel")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HostModelLabel
+    {
+        get => Author == PublicMessageAuthor.Host && Kind == PublicMessageKind.HostReply ? _hostModelLabel : null;
+        init => _hostModelLabel = PublicHostModel.Format(value);
+    }
+
     /// <summary>可选富内容消息块；为空时表示纯文本消息。</summary>
     [JsonPropertyName("blocks")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

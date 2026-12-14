@@ -8,6 +8,11 @@ export type PersistedShelfSelection = Readonly<{
   packageId: string
 }>
 
+// 书架只消费本机协议内联的公开栅格缩略图，不能拿路由、原件路径或外链作图层。
+export function shelfCoverUrl(url: string | null | undefined): string | null {
+  return url && /^data:image\/(?:jpeg|png);base64,[a-z0-9+/]+=*$/i.test(url) ? url : null
+}
+
 export function libraryRowKey(key: PcPackageKey): string {
   return JSON.stringify(key)
 }

@@ -54,7 +54,7 @@ describe('主持台私密提交进度', () => {
 
     expect(screen.getByText('秘密抉择')).toBeVisible()
     expect(screen.getByRole('group', { name: '秘密抉择，已提交 2 / 2 人' })).toBeVisible()
-    expect(screen.getAllByTestId('submission-dot').filter(el => el.classList.contains('on'))).toHaveLength(2)
+    expect(screen.getByText('2 / 2')).toBeVisible()
     expect(screen.queryByText(/达成后可发/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '揭晓' }))
     expect(sent).toContainEqual({
@@ -66,10 +66,36 @@ describe('主持台私密提交进度', () => {
     snapshot.session.submissionProgress = [{
       submissionId: 'secret-choice', title: '秘密抉择', submittedCount: 1, requiredCount: 2,
       allCollected: false, revealed: false, unlockMaterialIds: ['M1'],
+      choiceResults: [{ label: '未公开选项', count: 1 }],
+      textAnswers: [{ roleIndex: 7, answer: '未公开自由回答' }],
+      passcodes: [{ roleIndex: 7, code: '5943' }],
     }]
     renderHost(snapshot)
     expect(screen.getByRole('group', { name: '秘密抉择，已提交 1 / 2 人' })).toBeVisible()
-    expect(screen.getAllByTestId('submission-dot').filter(el => el.classList.contains('on'))).toHaveLength(1)
+    expect(screen.getByText('1 / 2')).toBeVisible()
     expect(screen.queryByRole('button', { name: '揭晓' })).toBeNull()
+    // 不能只用透明度隐藏：早到的结果不能出现在正文、读屏树或键盘顺序。
+    expect(document.body).not.toHaveTextContent(/未公开选项|未公开自由回答|5943/)
+    cleanup()
+    snapshot.session.submissionProgress[0].allCollected = true
+    snapshot.session.submissionProgress[0].submittedCount = 2
+    renderHost(snapshot)
+    expect(screen.getByRole('button', { name: '揭晓' })).toBeEnabled()
+    expect(document.body).not.toHaveTextContent(/未公开选项|未公开自由回答|5943/)
+    cleanup()
+    snapshot.session.submissionProgress[0].revealed = true
+    renderHost(snapshot)
+    expect(screen.getByRole('button', { name: '该项已完成' })).toBeDisabled()
+    expect(screen.getByText('未公开选项')).toBeVisible()
+    expect(screen.getByText('未公开自由回答')).toBeVisible()
+    expect(document.body).toHaveTextContent('5943')
+    snapshot.session.submissionProgress[0].revealed = false
+    snapshot.session.submissionProgress[0].allCollected = false
+    cleanup()
+    snapshot.session.submissionProgress[0].submittedCount = 8
+    snapshot.session.submissionProgress[0].requiredCount = 12
+    renderHost(snapshot)
+    expect(screen.getByText('8 / 12')).toBeVisible()
+    expect(screen.getByRole('group', {name:'秘密抉择，已提交 8 / 12 人'})).toBeVisible()
   })
 })

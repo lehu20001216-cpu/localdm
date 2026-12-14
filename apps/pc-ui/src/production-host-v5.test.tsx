@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest'
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
@@ -134,7 +135,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     expect(within(topbar).getByTestId('topbar-pause-pill')).toHaveAttribute('aria-label', '暂停本局')
 
     const composer = screen.getByTestId('composer')
-    expect(within(composer).getByTestId('composer-model-pill')).toHaveTextContent('GPT-6.2')
+    expect(within(composer).getByTestId('composer-model-pill')).toHaveTextContent('GPT 6.2')
 
     const inspector = screen.getByTestId('stage-inspector')
     expect(within(inspector).getByRole('button', { name: '平板扫码' })).toBeVisible()
@@ -142,7 +143,96 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     expect(screen.queryByTestId('inspector-sec-materials')).toBeNull()
   })
 
-  it('过滤旧存档恢复系统消息，运维状态改为右上角 3 秒自动淡出 Toast', () => {
+  it('T5 主持页底部保留模型选择入口并展示模型名', () => {
+    const snapshot = makeV5Snapshot()
+    renderV5(snapshot)
+    const pill = screen.getByTestId('composer-model-pill')
+    expect(pill).toBeVisible()
+    expect(pill.textContent?.trim().length).toBeGreaterThan(0)
+    expect(within(pill).getByRole('img', { name: '模型图标' })).toBeVisible()
+    expect(pill).toHaveTextContent('GPT 6.2')
+  })
+
+  it('T5 菜单与底栏展示规整名字，过滤不可用项，切换后仍传原模型标识', async () => {
+    const snapshot = makeV5Snapshot()
+    snapshot.setup.modelId = 'codex-cli/gpt-6.2-sol'
+    snapshot.setup.models = [
+      { id: 'codex-cli/gpt-6.2-sol', provider: 'Codex CLI', label: 'codex-cli/gpt-6.2-sol（当前选择，未验证）', availability: 'Unverified' },
+      { id: 'claude/opus-5.5', provider: 'Claude CLI', label: 'claude/opus-5.5', availability: 'Verified' },
+      { id: 'codex/gpt-6-luna', provider: 'Codex CLI', label: 'GPT-6 Luna', availability: 'Unavailable' },
+    ]
+    const { sent } = renderV5(snapshot)
+    const pill = screen.getByRole('button', { name: '模型与思考档位' })
+    expect(pill).toHaveTextContent(/^GPT 6\.2 Sol$/)
+    fireEvent.click(pill)
+    const menu = screen.getByRole('menu', { name: '主持模型与思考档位' })
+    expect(within(menu).queryByRole('menuitem', { name: /Luna/i })).toBeNull()
+    expect(within(menu).getByRole('menuitem', { name: /GPT 6\.2 Sol/ })).toBeEnabled()
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Claude Opus 5\.5/ }))
+    expect(pill).toHaveTextContent('Claude Opus 5.5')
+    const input = screen.getByRole('textbox', { name: '主持输入' })
+    fireEvent.change(input, { target: { value: '测试输入' } })
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+    expect(sent).toContainEqual(expect.objectContaining({
+      command: 'host.send', payload: expect.objectContaining({ modelId: 'claude/opus-5.5' }),
+    }))
+  })
+
+  it('T5 对断开的未知模型不外露配置标识', () => {
+    const snapshot = makeV5Snapshot()
+    snapshot.setup.modelId = 'internal-endpoint/private-model'
+    snapshot.setup.models = []
+    renderV5(snapshot)
+    const pill = screen.getByTestId('composer-model-pill')
+    expect(pill).toHaveTextContent('当前模型')
+    expect(pill).not.toHaveTextContent(/internal|private|-/)
+  })
+
+  it('P3 主持台使用公开背景，调到零后原画消失，退出后焦点可返回', () => {
+    const snapshot = makeV5Snapshot()
+    snapshot.session.publicCoverHash = 'd'.repeat(64)
+    renderV5(snapshot)
+    const toggle = screen.getByRole('button', { name: '背景画面浓淡' })
+    const image = () => document.querySelector('img[src="/public-cover/' + snapshot.session.publicCoverHash + '"]')
+    expect(image()).toBeVisible()
+    fireEvent.click(toggle)
+    const slider = screen.getByRole('slider', { name: '主持背景画面浓淡' })
+    expect(slider).toHaveFocus()
+    fireEvent.change(slider, { target: { value: '0' } })
+    expect(image()).toBeNull()
+    expect(slider).toHaveAttribute('aria-valuetext', '已关闭')
+    fireEvent.change(slider, { target: { value: '60' } })
+    expect(image()).toBeVisible()
+    fireEvent.keyDown(slider, { key: 'Escape' })
+    expect(toggle).toHaveFocus()
+    localStorage.clear()
+  })
+
+  it('V5 仅主持活跃局接入公开色板，未选与退局不残留上一局的色调', () => {
+    const { dark, light } = JSON.parse(readFileSync('../../design/tokens/runtime-presets.json', 'utf8'))[1].themes
+    const snapshot = makeV5Snapshot()
+    const bg = () => document.documentElement.style.getPropertyValue('--bg')
+    const original = bg()
+    snapshot.session.paletteOverrides = { dark, light }
+    renderV5(snapshot)
+    expect(bg()).toBe(dark.bg)
+    cleanup()
+    expect(bg()).toBe(original)
+    snapshot.setup.lightTheme = true
+    renderV5(snapshot)
+    expect(bg()).toBe(light.bg)
+    cleanup()
+    snapshot.page = 'settings'
+    renderV5(snapshot)
+    expect(bg()).toBe(original)
+    cleanup()
+    snapshot.page = 'host'
+    snapshot.session.hasSession = false
+    renderV5(snapshot)
+    expect(bg()).toBe(original)
+  })
+
+  it('P2 过滤旧存档恢复系统消息，运维状态改为右上角 3 秒自动淡出 Toast', () => {
     vi.useFakeTimers()
     const snapshot = makeV5Snapshot()
     snapshot.host.status = '已恢复「请将我深埋」进度至「开场交流」。'
@@ -199,6 +289,32 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     const backLatest = within(pills).getByTestId('scroll-to-bottom')
     expect(backLatest).toHaveTextContent('回到最新')
     expect(backLatest.textContent).not.toMatch(/[✓✔→←›↑↓]/)
+  })
+
+  it.each([
+    ['bgm-1', 'bgm-2'], ['bgm-2', 'bgm-1'], [null, 'bgm-1'],
+  ] as const)('配乐下一首按曲库顺序切换并回绕（当前 %s）', (current, next) => {
+    const snapshot = makeV5Snapshot()
+    snapshot.host.currentBgmId = current
+    snapshot.host.currentBgmName = null
+    const { sent } = renderV5(snapshot)
+    fireEvent.click(screen.getByRole('button', { name: '下一首' }))
+    expect(sent).toEqual([{ command: 'host.select-bgm', payload: { trackId: next } }])
+  })
+
+  it('仅一首时不重播当前曲目，无曲库时仍可暂停且不暴露无效操作', () => {
+    const snapshot = makeV5Snapshot()
+    snapshot.host.bgmTracks = snapshot.host.bgmTracks?.slice(0, 1)
+    const { sent } = renderV5(snapshot)
+    const next = screen.getByRole('button', { name: '下一首' })
+    expect(next).toBeDisabled()
+    fireEvent.click(next)
+    expect(sent).toHaveLength(0)
+    cleanup()
+    snapshot.host.bgmTracks = []
+    renderV5(snapshot)
+    expect(screen.queryByRole('button', { name: '下一首' })).toBeNull()
+    expect(screen.getByRole('button', { name: '暂停背景音乐' })).toBeEnabled()
   })
 
   it('左弹 BGM 曲库 Popover 支持切歌及 Esc / 外部点击关闭', () => {
@@ -316,7 +432,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
   })
 })
 
-it('已入座但没有在线管理员时禁止开局，电脑可从座位授权', async () => {
+it('A5 已入座但没有在线管理员时禁止开局，电脑可从座位授权', async () => {
   const snapshot = makeV5Snapshot()
   snapshot.session.state = 'Prepared'
   snapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
@@ -332,7 +448,7 @@ it('已入座但没有在线管理员时禁止开局，电脑可从座位授权'
   expect(sent).toContainEqual(expect.objectContaining({ command:'tablet.edit', payload:expect.objectContaining({operation:'device-admin',row:0,desired:true}) }))
 })
 
-it('纯电脑开局不需要管理员', () => {
+it('A5 纯电脑开局不需要管理员', () => {
   const snapshot = makeV5Snapshot()
   snapshot.session.state = 'Prepared'
   snapshot.session.actions = [{command:'session.start', label:'开始本局', enabled:true}]

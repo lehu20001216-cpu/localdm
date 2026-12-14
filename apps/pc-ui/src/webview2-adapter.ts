@@ -11,8 +11,10 @@ export type PcIntroRoleReview=Readonly<{roleId:string;displayName:string;descrip
 export type PcLibraryIntroReview=Readonly<{key:PcPackageKey;synopsisText:string|null;synopsisStatus:PcIntroStatus;synopsisSources:readonly PcIntroSource[];clueSources?:readonly PcIntroSource[];roles:readonly PcIntroRoleReview[]}>
 export type PcSourceThumbnail=Readonly<{dataUrl:string}>
 export type PcConfirmIntroInput=Readonly<{package:PcPackageKey;kind:'synopsis'|'role';roleId:string;text:string;clearImage:boolean}>
-type Command='library.list'|'library.preview'|'library.intro-review'|'library.preview-source'|'library.confirm-intro'|'library.select'|'state.get'|PcActionRequest['command']
-export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Command;payload:Record<string,never>|PcPackageKey|PcActionRequest['payload']|{package:PcPackageKey;fileId:string;pageNumber:number}|PcConfirmIntroInput}>
+export type PcCoverInput=Readonly<{package:PcPackageKey;action:'browse'|'pick'|'apply'|'reset';index:number;ticket:string}>
+export type PcCoverResult=Readonly<{key:PcPackageKey;external:boolean;coverUrl:string|null;accentColor:string|null;preview:string|null;ticket:string|null;index:number;count:number}>
+type Command='library.cover'|'library.list'|'library.preview'|'library.intro-review'|'library.preview-source'|'library.confirm-intro'|'library.select'|'state.get'|PcActionRequest['command']
+export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Command;payload:Record<string,never>|PcPackageKey|PcActionRequest['payload']|{package:PcPackageKey;fileId:string;pageNumber:number}|PcConfirmIntroInput|PcCoverInput}>
 export interface PcTransport {send(message:PcEnvelope):void;subscribe(listener:(data:unknown)=>void):()=>void}
 type Pending={context:PcContext;command:Command;key?:PcPackageKey;resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}
 const own=(o:unknown,keys:readonly string[]):o is Record<string,unknown>=>typeof o==='object'&&o!==null&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k))
@@ -34,6 +36,14 @@ function isRow(o:unknown):o is PcLibraryRow{
   if(Object.hasOwn(r,'coverUrl')&&!nullableText(r.coverUrl))return false
   if(Object.hasOwn(r,'accentColor')&&!nullableText(r.accentColor))return false
   return true
+}
+function isCoverResult(o:unknown):o is PcCoverResult{
+  const jpeg=(v:unknown)=>v===null||(text(v)&&v.length<160000&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(v))
+  return own(o,['key','external','coverUrl','accentColor','preview','ticket','index','count'])&&isKey(o.key)&&
+    typeof o.external==='boolean'&&jpeg(o.coverUrl)&&jpeg(o.preview)&&
+    (o.accentColor===null||(text(o.accentColor)&&/^#[a-f0-9]{6}$/i.test(o.accentColor)))&&
+    (o.preview===null?o.ticket===null:text(o.ticket)&&/^[a-f0-9]{32}$/.test(o.ticket))&&
+    integer(o.index)&&integer(o.count)&&o.index<Math.max(1,o.count)
 }
 function isPreview(o:unknown):o is PcLibraryPreview{
   return own(o,['key','title','playerCount','canStart','materialCount','synopsis','roles','phases'])&&
@@ -106,6 +116,10 @@ export class WebView2Adapter {
     if(!isKey(key))return Promise.reject(new Error('invalid-package-key'))
     return this.request('library.preview-source',Object.freeze({package:Object.freeze({...key}),fileId,pageNumber})) as Promise<PcSourceThumbnail>
   }
+  cover(input:PcCoverInput):Promise<PcCoverResult>{
+    if(!isKey(input.package))return Promise.reject(new Error('invalid-package-key'))
+    return this.request('library.cover',Object.freeze({...input,package:Object.freeze({...input.package})})) as Promise<PcCoverResult>
+  }
   confirmIntro(input:PcConfirmIntroInput):Promise<PcLibraryIntroReview>{
     if(!isKey(input.package))return Promise.reject(new Error('invalid-package-key'))
     return this.request('library.confirm-intro',Object.freeze({...input,package:Object.freeze({...input.package})})) as Promise<PcLibraryIntroReview>
@@ -115,8 +129,9 @@ export class WebView2Adapter {
     if(this.pending.size>=32)return Promise.reject(new Error('capacity'))
     const requestId=crypto.randomUUID(),context=this.context
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>this.reject(requestId,'timeout'),10000)
-      this.pending.set(requestId,{context,command,key:command==='library.preview'?payload as PcPackageKey:undefined,resolve,reject,timer})
+      const timeout=command==='library.cover'&&(payload as PcCoverInput).action==='pick'?180000:10000
+      const timer=setTimeout(()=>this.reject(requestId,'timeout'),timeout)
+      this.pending.set(requestId,{context,command,key:command==='library.cover'?(payload as PcCoverInput).package:command==='library.preview'?payload as PcPackageKey:undefined,resolve,reject,timer})
       try{this.transport.send(Object.freeze({version:1,requestId,...context,command,payload}))}
       catch{this.reject(requestId,'transport-failed')}
     })
@@ -148,6 +163,7 @@ export class WebView2Adapter {
     // Ignore reflected requests or unknown envelope shapes; they cannot produce success.
     if(result.ok!==true||!own(result,['version','requestId','epoch','revision','ok','data']))return
     const valid=pending.command==='library.list'?Array.isArray(result.data)&&result.data.every(isRow):
+      pending.command==='library.cover'?isCoverResult(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key):
       pending.command==='library.preview'?isPreview(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key):
       pending.command==='library.intro-review'||pending.command==='library.confirm-intro'?isIntroReview(result.data):
       pending.command==='library.preview-source'?isSourceThumbnail(result.data):

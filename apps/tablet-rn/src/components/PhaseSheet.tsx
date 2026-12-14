@@ -23,7 +23,7 @@ import { useAppState } from '../data/AppStateContext';
 import { adminCaption, type AdminActionContext, type PackageSummary, type PhaseItem, type UiControl } from '../data/models';
 import { APP_COLORS } from '../theme/appColors';
 import { targetFor } from '../theme/touch';
-import { LEADING, SPACE, alpha as designAlpha } from '../theme/design';
+import { LEADING, SPACE, TYPE_SCALE, alpha as designAlpha } from '../theme/design';
 import { designGlowFromRule } from '../theme/designEquivalents';
 import { timing } from '../theme/designEasing';
 import { useAppReducedMotion } from '../theme/motion';
@@ -39,9 +39,9 @@ type SheetView = 'main' | 'more';
 
 const FADE_FAST_TIMING = timing('common.fadeFast');
 const PAN_SPRING_CONFIG = MOTION.springConfig;
-const PANEL_WIDTH = 420;
-const PANEL_EDGE = 20;
-const PANEL_RADIUS = 30;
+const PANEL_WIDTH = 472;
+const PANEL_EDGE = SPACE[4];
+const PANEL_RADIUS = SHAPE.drawer;
 const SWIPE_DISMISS_X = 84;
 const SWIPE_DISMISS_VX = 500;
 
@@ -743,7 +743,7 @@ export function PhaseSheet({
           {view === 'main' ? (
             <View style={styles.view}>
               <Text testID="phase-admin-names" accessibilityLiveRegion="polite"
-                style={{ color: palette.ink, fontSize: 16, marginHorizontal: 24, marginVertical: 8 }}>
+                style={[styles.adminNames, { color: palette.ink2, borderBottomColor: hairCol }]}>
                 {adminCaption(ui)}
               </Text>
               <ScrollView
@@ -771,13 +771,8 @@ export function PhaseSheet({
                   const isLast = index === displayPhases.length - 1;
                   const isCurrent = index === currentPhaseIndex;
                   const isDone = index < currentPhaseIndex;
-                  const isNext = index === currentPhaseIndex + 1;
 
-                  const titleColor = isCurrent
-                    ? palette.ink
-                    : isNext
-                      ? palette.ink2
-                      : palette.ink3;
+                  const titleColor = isCurrent ? palette.brass : isDone ? palette.ink3 : palette.ink2;
 
                   return (
                     <View
@@ -1048,7 +1043,7 @@ export function PhaseSheet({
                     </Pressable>
                   ) : null}
 
-                  <View style={styles.tools}>
+                  <View style={[styles.tools, { borderTopColor: hairCol }]}>
                     <ActionPressable
                       testID="phase-tool-pause"
                       accessibilityRole="button"
@@ -1465,7 +1460,7 @@ const styles = StyleSheet.create({
     top: PANEL_EDGE,
     bottom: PANEL_EDGE,
     borderRadius: PANEL_RADIUS,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
     shadowOpacity: 0.55,
     shadowRadius: 35,
@@ -1475,6 +1470,14 @@ const styles = StyleSheet.create({
   view: {
     flex: 1,
     minHeight: 0,
+  },
+  adminNames: {
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.prose,
+    lineHeight: LEADING.body,
+    marginHorizontal: SPACE[6],
+    paddingVertical: SPACE[4],
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   route: {
     flex: 1,
@@ -1491,11 +1494,12 @@ const styles = StyleSheet.create({
   row: {
     position: 'relative',
     paddingLeft: SPACE[8],
+    paddingBottom: SPACE[2],
   },
   lineSeg: {
     position: 'absolute',
     left: 6,
-    width: 2,
+    width: SHAPE.rim,
   },
   nodeDot: {
     position: 'absolute',
@@ -1530,30 +1534,30 @@ const styles = StyleSheet.create({
   rowTitle: {
     textAlign: 'left',
     fontVariant: ['tabular-nums'],
-    fontSize: 16,
-    lineHeight: 40,
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.section,
+    lineHeight: TYPE_SCALE.display,
   },
   rowTitleCur: {
     textAlign: 'left',
     fontVariant: ['tabular-nums'],
     fontFamily: FONT.serif,
     fontWeight: '600',
-    fontSize: 31,
-    lineHeight: 42,
+    fontSize: TYPE_SCALE.title,
+    lineHeight: TYPE_SCALE.display + SPACE[1],
     paddingTop: SPACE[2],
   },
   moreCur: {
     paddingTop: 0,
   },
   say: {
-    fontSize: 15,
+    fontSize: TYPE_SCALE.prose,
     lineHeight: LEADING.body,
     paddingTop: SPACE[2],
     paddingBottom: SPACE[4],
-    maxWidth: 300,
   },
   correctionCard: {
-    borderRadius: 15,
+    borderRadius: SHAPE.inset,
     paddingHorizontal: SPACE[4],
     paddingVertical: SPACE[4],
     marginBottom: SPACE[4],
@@ -1574,7 +1578,7 @@ const styles = StyleSheet.create({
   correctionBtn: {
     flex: 1,
     minHeight: targetFor(Platform.OS),
-    borderRadius: 12,
+    borderRadius: SHAPE.card,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1592,19 +1596,24 @@ const styles = StyleSheet.create({
     position: 'relative',
     width: '100%',
     minHeight: 64,
-    borderRadius: 19,
+    borderRadius: SHAPE.capsule,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    paddingHorizontal: 16,
+    paddingHorizontal: SPACE[4],
+    paddingVertical: SPACE[2],
   },
   goBtnText: {
-    fontSize: 18,
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.section,
+    lineHeight: LEADING.prose,
     textAlign: 'center',
   },
   tools: {
     flexDirection: 'row',
-    marginTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: SPACE[2],
+    marginTop: SPACE[4],
   },
   toolBtn: {
     flex: 1,
@@ -1615,7 +1624,9 @@ const styles = StyleSheet.create({
     gap: SPACE[2],
   },
   toolLabel: {
-    fontSize: 13,
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.body,
+    textAlign: 'center',
   },
   moreList: {
     paddingVertical: SPACE[6],
@@ -1634,7 +1645,8 @@ const styles = StyleSheet.create({
     opacity: 0.55,
   },
   moreRowText: {
-    fontSize: 17,
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.section,
   },
   moreHoldFill: {
     position: 'absolute',
@@ -1672,7 +1684,7 @@ const styles = StyleSheet.create({
   },
   dlgBtn: {
     flex: 1,
-    height: 44,
+    minHeight: SHAPE.androidTouch,
     borderRadius: SHAPE.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1692,7 +1704,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   pkgTitle: {
-    fontSize: 15,
+    flexShrink: 1,
+    fontSize: TYPE_SCALE.prose,
     fontWeight: '500',
   },
   pkgMeta: {

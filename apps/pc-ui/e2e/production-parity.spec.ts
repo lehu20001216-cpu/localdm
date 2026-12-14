@@ -339,10 +339,22 @@ test('生产界面无可见未封装原生控件泄漏且离线资源零 404 仅
   expect(await autoReadSwitch.getAttribute('aria-label')).toBeNull()
 
   await page.getByRole('button', { name: '主持', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '第一轮搜证' })).toBeVisible()
+  await expect(page.getByText('第二环 第一轮搜证', { exact: true })).toBeVisible()
+  await expect(page.getByTitle('仅当前环节计时')).toHaveText(/\d+:\d{2}/)
   await assertCleanSurface()
-  await page.getByRole('button', { name: '记录', exact: true }).click()
-  await expect(page.getByRole('complementary', { name: '本局记录' })).toBeVisible()
+
+  // 历史记录已并入对话流。无更早消息时不占位，有时只请求一次。
+  const earlier = page.getByRole('button', { name: '读取更早记录', exact: true })
+  await expect(earlier).toHaveCount(0)
+  await page.evaluate(() => (window as unknown as { __parityHarness: HostTestHarness })
+    .__parityHarness.setSnapshot({ host: { hasEarlierMessages: true } }))
+  await earlier.click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __parityHarness: HostTestHarness })
+    .__parityHarness.getCommands().filter(c => c.command === 'host.load-earlier-messages').length)).toBe(1)
+  await page.evaluate(() => (window as unknown as { __parityHarness: HostTestHarness })
+    .__parityHarness.setSnapshot({ host: { hasEarlierMessages: false } }))
+  await expect(earlier).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: '主持输入' })).toBeVisible()
   await assertCleanSurface()
 
   await page.getByRole('button', { name: '剧本库', exact: true }).click()
@@ -368,8 +380,13 @@ test('模型不可用或未选模型时的禁用态提示与交互保护', async
 
   const picker = page.getByRole('button', { name: '模型与思考档位' })
   await picker.click()
-  await expect(page.getByRole('menuitem', { name: /GPT-6 Luna/ })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '极限' })).toBeDisabled()
+  await expect(page.getByRole('menuitem', { name: /GPT[ -]6 Luna/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Extra High', exact: true })).toBeDisabled()
+  const effort = page.getByRole('slider', { name: '思考档位' })
+  await expect(effort).toHaveValue('2')
+  await effort.press('End')
+  await expect(effort).toHaveValue('3')
+  await expect(page.getByRole('button', { name: 'High', exact: true })).toBeEnabled()
   await page.keyboard.press('Escape')
   await page.evaluate(() => {
     (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness.setSnapshot({

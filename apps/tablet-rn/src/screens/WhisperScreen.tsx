@@ -59,8 +59,8 @@ import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity
 import { isNativeAppleSpeechAvailable } from '../data/nativeBridge';
 import { useTheme } from '../theme/ThemeContext';
 import { hitArea } from '../theme/touch';
-import { LEADING, SPACE, alpha, dur } from '../theme/design';
-import { MOTION } from '../theme/tokens';
+import { LEADING, SPACE, TYPE_SCALE, alpha, dur } from '../theme/design';
+import { FONT, MOTION, SHAPE } from '../theme/tokens';
 
 export interface WhisperDraftState {
   text: string;
@@ -149,7 +149,8 @@ export function WhisperScreen({
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const topPad = insets.top > 0 ? insets.top : 24;
-  const horizontalPad = Math.max(24, (width - 860) / 2);
+  const whisperPortrait = height > width;
+  const horizontalPad = width < 560 ? SPACE[4] : Math.max(SPACE[8], (width - (whisperPortrait ? 744 : 880)) / 2);
 
   const { listProps, readingHistory, toLatest } = useChatFollow(
     `${app.sessionId}|${app.generation}|${app.myRoleId}`,
@@ -205,8 +206,16 @@ export function WhisperScreen({
     }
   }, [app.online]);
 
+  // 重试可能晚于换人、重新认领或离页；不要把旧私聊重新挂回新身份。
+  const retryOwner = useRef<typeof app | null>(app);
+  useEffect(() => {
+    retryOwner.current = app;
+    return () => { retryOwner.current = null; };
+  }, [app]);
+
   const handleRetryFailed = useCallback(async () => {
     if (!failedWhisper || !app.online || app.pendingWhisper) return;
+    const identity = captureTaskIdentity(app);
     const item = failedWhisper;
     setFailedWhisper(null);
     const requestId = makeRequestId();
@@ -217,6 +226,8 @@ export function WhisperScreen({
           ? { attachedCardId: item.attachedCardIds[0] }
           : undefined;
     const res = await app.whisper(item.text, { ...attachOpts, requestId });
+    const owner = retryOwner.current;
+    if (!owner || !identity || !isTaskIdentityCurrent(owner, identity)) return;
     if (!res.ok) {
       setFailedWhisper({ ...item, error: res.message });
     }
@@ -243,11 +254,8 @@ export function WhisperScreen({
     setAvatarTarget(null);
   }, [app]);
 
-  // 设计稿 #t6s6 .priv-hdr（frags/t6.html:44-59）= left/right 160px、top 88px，字号 12、字距 .16em；
-  // 竖屏 #t6s7 .priv-hdr（t6.html:49）= left/right 40px、top 96px（DOM 同一份，两者只差这三项）。
-  const whisperPortrait = height > width;
-  const privacyInset = whisperPortrait ? 40 : Math.max(24, (width - 860) / 2);
-  const privacyTop = topPad + (whisperPortrait ? 72 : 64);
+  // 私密提示与对话、输入栏共用同一列，避开顶部的座位与环节控件。
+  const privacyTop = topPad + (whisperPortrait ? SHAPE.rail + SPACE[2] : SHAPE.rail);
 
   return (
     <View style={styles.root}>
@@ -255,7 +263,7 @@ export function WhisperScreen({
       <View
         style={[
           styles.privacyHeader,
-          { marginTop: privacyTop, marginHorizontal: privacyInset },
+          { marginTop: privacyTop, marginHorizontal: horizontalPad },
         ]}
       >
         <View style={[styles.privacyRule, { backgroundColor: alpha(palette.brass, 0.26) }]} />
@@ -306,7 +314,7 @@ export function WhisperScreen({
       <WhisperComposer
         app={app}
         availableCards={availableCards}
-        privacyInset={privacyInset}
+        privacyInset={horizontalPad}
         keyboardInset={keyboardInset}
         safeBottom={insets.bottom}
         baseComposerBottom={baseComposerBottom}
@@ -422,8 +430,8 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
       styles.whisperContent,
       {
         paddingHorizontal: horizontalPad,
-        paddingBottom: bottomObstruction + 24,
-        gap: whisperPortrait ? 14 : 12,
+        paddingBottom: bottomObstruction + SPACE[6],
+        gap: whisperPortrait ? SPACE[6] : SPACE[5],
         justifyContent: (hasMessages ? 'flex-end' : 'center') as 'flex-end' | 'center',
       },
     ],
@@ -445,16 +453,21 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
   );
   const showHeaders = useMemo(() => computeWhisperShowHeaders(messages), [messages]);
   const indexedMessages = useMemo(
-    () => messages.map((message, index) => ({ message, showHeader: showHeaders[index] ?? true })),
-    [messages, showHeaders],
+    () => messages.map((message, index) => ({
+      message,
+      showHeader: showHeaders[index] ?? true,
+      featured: index === messages.length - 1 && message.role === 'assistant' && !pendingWhisper,
+    })),
+    [messages, pendingWhisper, showHeaders],
   );
   const lastMessageIsUser = messages.length > 0 && messages[messages.length - 1]?.role === 'user';
 
   const renderItem = useCallback(
-    ({ item }: { item: { message: PrivateMessage; showHeader: boolean } }) => (
+    ({ item }: { item: { message: PrivateMessage; showHeader: boolean; featured: boolean } }) => (
       <WhisperMessageRow
         message={item.message}
         showHeader={item.showHeader}
+        featured={item.featured}
         meAvatar={meAvatar}
         hostAvatar={hostAvatar}
         api={api}
@@ -475,14 +488,14 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
     const footerMeAvatarSlot = !lastMessageIsUser ? (
       <ChatAvatar
         avatar={meAvatar}
-        size={36}
+        size={SHAPE.androidTouch}
         api={api}
         onPress={onPressMeAvatar}
         accessibilityLabel="更换我的头像"
         testID="whisper-me-avatar"
       />
     ) : (
-      <View style={styles.avatarSpacer36} />
+      <View style={styles.avatarSpacer} />
     );
     return (
       <>
@@ -504,26 +517,26 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
               {footerMeAvatarSlot}
             </View>
             <View style={styles.hostMsgWrap}>
-              <View style={styles.hostMetaRow}>
-                <ChatAvatar
-                  avatar={hostAvatar}
-                  size={28}
-                  api={api}
-                  onPress={onPressHostAvatar}
-                  accessibilityLabel="更换主持人头像"
-                  testID="whisper-host-avatar"
-                />
+              <ChatAvatar
+                avatar={hostAvatar}
+                size={SHAPE.androidTouch}
+                api={api}
+                onPress={onPressHostAvatar}
+                accessibilityLabel="更换主持人头像"
+                testID="whisper-host-avatar"
+              />
+              <View style={styles.hostColumn}>
                 <Text style={[styles.msgMeta, { color: palette.brass }]}>主持人</Text>
+                {showStreaming ? (
+                  <Text testID="whisper-streaming-preview" style={[styles.hostMsgText, styles.hostLead, { color: palette.ink }]}>
+                    {renderMarkdownBold(streamingWhisper.text, palette.ink)}
+                  </Text>
+                ) : (
+                  <Text testID="whisper-waiting-status" style={[styles.waitingStatusText, { color: palette.ink2 }]}>
+                    正在回应…
+                  </Text>
+                )}
               </View>
-              {showStreaming ? (
-                <Text testID="whisper-streaming-preview" style={[styles.hostMsgText, { color: palette.ink }]}>
-                  {renderMarkdownBold(streamingWhisper.text, palette.ink)}
-                </Text>
-              ) : (
-                <Text testID="whisper-waiting-status" style={[styles.waitingStatusText, { color: palette.ink2 }]}>
-                  正在回应…
-                </Text>
-              )}
             </View>
           </View>
         ) : null}
@@ -607,6 +620,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
           key={item.message.sequence}
           message={item.message}
           showHeader={item.showHeader}
+          featured={item.featured}
           meAvatar={meAvatar}
           hostAvatar={hostAvatar}
           api={api}
@@ -1039,6 +1053,19 @@ const WhisperComposer = React.memo(function WhisperComposer({
     }
   };
 
+  const availableWidth = useWindowDimensions().width - 2 * privacyInset;
+  const dockCards = selectedCards.length > 1 || availableWidth < 560;
+  const chips = selectedCards.length > 0 ? (
+    <View style={styles.chipStrip}>
+      <ClueComposerChips
+        cards={selectedCards}
+        onRemoveCard={(cardId) =>
+          updateAttachedCardIds(attachedCardIds.filter((id) => id !== cardId))
+        }
+        onInspectCard={onInspectCard}
+      />
+    </View>
+  ) : null;
   const canSend = online && !isPendingReply && voiceMode === 'idle' && draft.trim().length > 0;
 
   return (
@@ -1069,20 +1096,11 @@ const WhisperComposer = React.memo(function WhisperComposer({
         />
       ) : null}
 
+      {dockCards && chips ? <View style={styles.attachmentRow}>{chips}</View> : null}
       <View style={styles.inputRow}>
-        {/* 设计稿 .cmp（t6.html:174-190）：56px 高、999 圆囊、padding 0 8px 0 18px、gap 8，
-            引用钮与发送钮都在玻璃内（.cbtn 40×40），不是播在胶囊外。 */}
-        <GlassSurface borderRadius={999} style={styles.fieldGlass}>
+        <GlassSurface borderRadius={SHAPE.capsule} style={styles.fieldGlass}>
           <View style={styles.fieldInner}>
-            {selectedCards.length > 0 ? (
-              <ClueComposerChips
-                cards={selectedCards}
-                onRemoveCard={(cardId) =>
-                  updateAttachedCardIds(attachedCardIds.filter((id) => id !== cardId))
-                }
-                onInspectCard={onInspectCard}
-              />
-            ) : null}
+            {dockCards ? null : chips}
             <TextInput
               value={draft}
               onChangeText={(text) => {
@@ -1105,7 +1123,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
               placeholderTextColor={palette.ink3}
               returnKeyType="send"
               onSubmitEditing={() => void handleSend()}
-              style={[styles.textInput, { color: palette.ink }]}
+              style={[styles.textInput, !dockCards && chips ? styles.draftReserve : null, { color: palette.ink }]}
             />
             {canAttachCard ? (
               <ClueAttachButton
@@ -1121,7 +1139,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
               />
             ) : null}
             {voiceMode === 'preparing' || voiceMode === 'recording' ? (
-              <Text style={{ color: palette.warn, fontSize: 13, fontVariant: ['tabular-nums'] }}>{secs}s</Text>
+              <Text style={{ color: palette.warn, fontSize: TYPE_SCALE.caption, fontVariant: ['tabular-nums'] }}>{secs}s</Text>
             ) : null}
             <ActionPressable
               testID="whisper-mic-btn"
@@ -1139,7 +1157,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
                 else if (voiceMode === 'preparing' || voiceMode === 'recording') void handleStopVoice();
               }}
               style={[
-                styles.voiceButton,
+                styles.circleBtn,
                 {
                   backgroundColor:
                     voiceMode === 'preparing' || voiceMode === 'recording' ? palette.warn : alpha(palette.ink, 0.1),
@@ -1149,7 +1167,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
             >
               <AppIcon
                 name={voiceMode === 'preparing' || voiceMode === 'recording' ? 'stop' : 'mic'}
-                size={16}
+                size={20}
                 color={voiceMode === 'preparing' || voiceMode === 'recording' ? palette.on : palette.ink2}
               />
             </ActionPressable>
@@ -1168,7 +1186,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
                   },
                 ]}
               >
-                <AppIcon name="send" size={16} color={canSend ? palette.on : palette.ink3} />
+                <AppIcon name="send" size={20} color={canSend ? palette.on : palette.ink3} />
               </ActionPressable>
             ) : null}
           </View>
@@ -1181,6 +1199,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
 const WhisperMessageRow = React.memo(function WhisperMessageRow({
   message,
   showHeader = true,
+  featured = false,
   meAvatar,
   hostAvatar,
   api,
@@ -1190,6 +1209,7 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
 }: {
   message: PrivateMessage;
   showHeader?: boolean;
+  featured?: boolean;
   meAvatar: ResolvedAvatar;
   hostAvatar: ResolvedAvatar;
   api?: TabletApi | null;
@@ -1210,8 +1230,8 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
   }));
 
   const hostTextStyle = useMemo(
-    () => [styles.hostMsgText, { color: palette.ink }],
-    [palette.ink],
+    () => [styles.hostMsgText, featured && styles.hostLead, { color: palette.ink }],
+    [featured, palette.ink],
   );
   const meTextStyle = useMemo(
     () => [styles.meText, { color: palette.ink }],
@@ -1224,33 +1244,37 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
     return (
       <Animated.View style={[styles.hostMsgWrap, animStyle]}>
         {showHeader ? (
-          <View style={styles.hostMetaRow}>
-            <ChatAvatar
-              avatar={hostAvatar}
-              size={28}
-              api={api}
-              onPress={onPressHostAvatar}
-              accessibilityLabel="更换主持人头像"
-              testID="whisper-host-avatar"
-            />
-            <Text style={[styles.msgMeta, { color: palette.brass }]}>主持人</Text>
-          </View>
-        ) : null}
-        {hasBlocks ? (
-          <ChatMessageBlocks
-            blocks={message.blocks!}
-            source="whisper"
-            deliveryId={message.sequence}
-            isHost
-            textStyle={hostTextStyle}
-            textColor={palette.ink}
-            onOpenCards={onOpenCards}
+          <ChatAvatar
+            avatar={hostAvatar}
+            size={SHAPE.androidTouch}
+            api={api}
+            onPress={onPressHostAvatar}
+            accessibilityLabel="更换主持人头像"
+            testID="whisper-host-avatar"
           />
         ) : (
-          <Text style={hostTextStyle}>
-            <HostClueText text={message.text} color={palette.ink} open={onOpenCards} />
-          </Text>
+          <View style={styles.avatarSpacer} />
         )}
+        <View style={styles.hostColumn}>
+          {showHeader ? (
+            <Text style={[styles.msgMeta, { color: palette.brass }]}>主持人</Text>
+          ) : null}
+          {hasBlocks ? (
+            <ChatMessageBlocks
+              blocks={message.blocks!}
+              source="whisper"
+              deliveryId={message.sequence}
+              isHost
+              textStyle={hostTextStyle}
+              textColor={palette.ink}
+              onOpenCards={onOpenCards}
+            />
+          ) : (
+            <Text style={hostTextStyle}>
+              <HostClueText text={message.text} color={palette.ink} open={onOpenCards} />
+            </Text>
+          )}
+        </View>
       </Animated.View>
     );
   }
@@ -1260,7 +1284,7 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
       <View
         style={[
           styles.meBubble,
-          { backgroundColor: alpha(palette.ink, 0.09), borderColor: alpha(palette.ink, 0.07) },
+          { backgroundColor: alpha(palette.brass, 0.16), borderColor: alpha(palette.brass, 0.1) },
         ]}
       >
         {hasBlocks ? (
@@ -1280,14 +1304,14 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
       {showHeader ? (
         <ChatAvatar
           avatar={meAvatar}
-          size={36}
+          size={SHAPE.androidTouch}
           api={api}
           onPress={onPressMeAvatar}
           accessibilityLabel="更换我的头像"
           testID="whisper-me-avatar"
         />
       ) : (
-        <View style={styles.avatarSpacer36} />
+        <View style={styles.avatarSpacer} />
       )}
     </Animated.View>
   );
@@ -1305,104 +1329,88 @@ const styles = StyleSheet.create({
   },
   privacyRule: {
     flex: 1,
-    height: 1,
+    height: SHAPE.rim,
   },
   privacyBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACE[2],
-    paddingVertical: 4,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    borderWidth: 1,
+    paddingVertical: SPACE[1],
+    paddingHorizontal: SPACE[3],
+    borderRadius: SHAPE.cap,
+    borderWidth: SHAPE.rim,
   },
   privacyBadgeText: {
-    fontSize: 12,
-    lineHeight: 19.2,
-    letterSpacing: 1.92,
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.body,
+    lineHeight: LEADING.control,
+    letterSpacing: 1,
   },
   privacyText: {
-    fontSize: 12,
-    lineHeight: 19.2,
-    letterSpacing: 1.92,
-    textAlign: 'center',
+    fontFamily: FONT.sans,
+    fontSize: TYPE_SCALE.caption,
+    lineHeight: LEADING.control,
+    letterSpacing: 1,
   },
   latestWrap: { position: 'absolute', alignSelf: 'center' },
-  whisperScroll: {
-    flex: 1,
-  },
+  whisperScroll: { flex: 1 },
   whisperContent: {
     flexGrow: 1,
-    paddingTop: 0,
-    paddingBottom: 24,
-  },
-  emptyWrap: {
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 24,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-  },
-  emptyDesc: {
-    fontSize: 14,
-    lineHeight: 22,
-    textAlign: 'center',
+    paddingTop: SPACE[5],
   },
   hostMsgWrap: {
     width: '100%',
-  },
-  hostMetaRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 4,
+    alignItems: 'flex-start',
+    gap: SPACE[4],
   },
-  avatarSpacer36: {
-    width: 36,
+  hostColumn: {
+    flex: 1,
+    minWidth: 0,
+  },
+  avatarSpacer: {
+    width: SHAPE.androidTouch,
     height: 1,
     flexShrink: 0,
   },
   msgMeta: {
-    // 设计稿 .host small（t6.html:106-109）：12px，行高继承 .host 的 1.65，字距 .2em，margin-bottom 2px。
-    fontSize: 12,
-    lineHeight: 19.8,
-    letterSpacing: 2.4,
-    marginBottom: 2,
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.body,
+    lineHeight: LEADING.control,
+    fontWeight: '600',
+    letterSpacing: 1,
+    marginBottom: SPACE[1],
   },
   hostMsgText: {
-    // 设计稿 .host（t6.html:105）：16px/1.65。
-    fontSize: 16,
-    lineHeight: 26.4,
+    fontFamily: FONT.serif,
+    fontSize: TYPE_SCALE.section,
+    lineHeight: SPACE[8],
+  },
+  hostLead: {
+    fontSize: TYPE_SCALE.title,
+    fontWeight: '600',
+    lineHeight: LEADING.prose + SPACE[4],
   },
   meRow: {
     width: '100%',
     flexDirection: 'row',
     justifyContent: 'flex-end',
     alignItems: 'flex-start',
-    gap: SPACE[2],
-  },
-  meMsgWrap: {
-    width: '100%',
-    alignItems: 'flex-end',
+    gap: SPACE[4],
   },
   meBubble: {
-    // 设计稿 .me（t6.html:67-72）：padding 12px 16px、圆角 18 18 4 18、max-width 500px、1px 墨 7% 描边。
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderWidth: 1,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
-    borderBottomLeftRadius: 18,
-    borderBottomRightRadius: 4,
-    maxWidth: 500,
+    paddingHorizontal: SPACE[4],
+    paddingVertical: SPACE[2],
+    borderRadius: SHAPE.panel,
+    borderTopRightRadius: SPACE[1],
+    borderWidth: SHAPE.rim,
+    maxWidth: '76%',
     flexShrink: 1,
   },
   meText: {
-    // 设计稿 .me：15px/1.55。
-    fontSize: 15,
-    lineHeight: LEADING.body,
+    fontFamily: FONT.sans,
+    fontSize: TYPE_SCALE.prose,
+    lineHeight: LEADING.prose,
   },
   inputWrap: {
     position: 'absolute',
@@ -1410,72 +1418,65 @@ const styles = StyleSheet.create({
     right: 0,
   },
   errorPill: {
-    maxWidth: 860,
-    marginBottom: 8,
+    marginBottom: SPACE[2],
     paddingHorizontal: SPACE[4],
     paddingVertical: SPACE[2],
-    borderRadius: 14,
+    borderRadius: SHAPE.chip,
     borderWidth: StyleSheet.hairlineWidth,
   },
   offlineHint: {
-    maxWidth: 860,
-    marginBottom: 8,
-    fontSize: 12,
+    marginBottom: SPACE[2],
+    fontSize: TYPE_SCALE.caption,
     textAlign: 'center',
   },
   errorText: {
-    fontSize: 12,
+    fontSize: TYPE_SCALE.caption,
     textAlign: 'center',
   },
   inputRow: {
     width: '100%',
-    maxWidth: 860,
     flexDirection: 'row',
     alignItems: 'center',
   },
   fieldGlass: {
     flex: 1,
-    height: 56,
+    height: SHAPE.rail,
     justifyContent: 'center',
   },
   fieldInner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    height: 56,
-    paddingLeft: SPACE[4],
-    paddingRight: 8,
+    gap: SPACE[2],
+    paddingLeft: SPACE[5],
+    paddingRight: SPACE[2],
   },
+  draftReserve: { minWidth: 120 },
+  attachmentRow: { alignItems: 'flex-start', paddingBottom: SPACE[2] },
+  chipStrip: { flexShrink: 1, minWidth: 0 },
   textInput: {
     flex: 1,
-    fontSize: 15,
+    fontFamily: FONT.sans,
+    fontSize: TYPE_SCALE.prose,
+    height: SHAPE.androidTouch,
     minWidth: 0,
   },
   circleBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  voiceButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: SHAPE.androidTouch,
+    height: SHAPE.androidTouch,
+    borderRadius: SHAPE.cap,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
   pendingGroup: {
-    gap: 12,
+    gap: SPACE[5],
   },
   waitingStatusText: {
-    fontSize: 14,
-    lineHeight: 22,
+    fontSize: TYPE_SCALE.body,
+    lineHeight: LEADING.body,
   },
   failedRetryHint: {
-    fontSize: 12,
+    fontSize: TYPE_SCALE.caption,
     marginTop: SPACE[2],
   },
 });

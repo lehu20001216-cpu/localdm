@@ -1,0 +1,193 @@
+/* 主持台：左侧阅读带，右侧席位与音乐。宽度继续服从原有的侧栏避让和三档偏好。 */
+.dg-host.fy-host[data-live-scene] {
+  --fy-drawer-width: clamp(18rem, 26vw, 29rem);
+  --fy-drawer-right: clamp(var(--space-4), 3vw, 4rem);
+  --house-reading-measure: 51rem;
+}
+.dg-host[data-live-scene].is-width-wide { --house-reading-measure: 64rem; }
+.dg-host[data-live-scene].is-width-full { --house-reading-measure: 100%; }
+
+.dg-host[data-live-scene] .ctrl.fy-drawer {
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  padding: var(--space-4) var(--space-5);
+  border: 0;
+  border-radius: var(--shape-panel);
+  box-shadow: none;
+  scrollbar-width: thin;
+}
+/* 只给常驻场控区补回 Chromium 的标准属性；窄屏开合的侧栏不动。 */
+.dg-host[data-live-scene]:not(.is-narrow-drawer) .ctrl.fy-drawer {
+  backdrop-filter: blur(22px) saturate(1.3);
+}
+.dg-host[data-live-scene] .fy-inspector { gap: var(--space-4); min-width: 0; }
+.dg-host[data-live-scene] .fy-inspector-toggle { min-height: var(--frame-touch); }
+.dg-host[data-live-scene] .fy-inspector-title {
+  color: var(--ink);
+  font-family: var(--token-font-display);
+  font-weight: var(--weight-400);
+  font-size: var(--type-section);
+  letter-spacing: .04em;
+}
+.dg-host[data-live-scene] .fy-inspector-meta { font-variant-numeric: tabular-nums; color: var(--ink2); }
+.dg-host[data-live-scene] .fy-inspector-body :is(.guide-p,.fy-clue,.mat,.pr-name) {
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  font-size: var(--type-body);
+}
+.dg-host[data-live-scene] .fy-inspector-body .fy-clue { border-bottom: var(--frame-rim) solid var(--surface-hairline); }
+.dg-host[data-live-scene] .fy-inspector-body .fy-clue em { white-space: nowrap; }
+
+.dg-host[data-live-scene] .ctrl.fy-drawer .fy-seats {
+  gap: var(--space-4) var(--space-2);
+  margin: var(--space-2) 0;
+  /* 每行最多三席，窄屏或长名允许更少，避免六席排成五加一。 */
+  --house-seat-min: 4rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(26%, var(--house-seat-min))), 1fr));
+  align-items: start;
+}
+.dg-host[data-live-scene] .ctrl.fy-drawer .fy-seats.is-long-seats {
+  --house-seat-min: 6rem;
+}
+.dg-host[data-live-scene] .ctrl.fy-drawer .fy-seats:has(> :nth-child(4):last-child) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.dg-host[data-live-scene] .fy-seats .fy-seat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  padding: var(--space-1) 0;
+  line-height: 1.4;
+  height: auto;
+  font-size: var(--type-body);
+  color: var(--ink);
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+.dg-host[data-live-scene] .fy-seat .house-face {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(100%, clamp(var(--frame-touch), 3.6vw, 4rem));
+  aspect-ratio: 1;
+  border-radius: 50%;
+  font-family: var(--token-font-display);
+  font-size: var(--type-section);
+  color: var(--ink2);
+  background: var(--surface-3);
+  border: var(--frame-rim) solid var(--surface-hairline);
+}
+.house-face img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.house-face img[hidden] { display: none; }
+.dg-host[data-live-scene] .fy-seat.off .house-face { background: transparent; border-style: dashed; }
+.dg-host[data-live-scene] .fy-seat.off { color: var(--ink3); }
+.dg-host[data-live-scene] .fy-seat small { font-size: var(--type-meta); color: var(--ink2); }
+.dg-host[data-live-scene] .fy-seat.talk .house-face { outline: 2px solid var(--brass); outline-offset: 2px; }
+
+.dg-host[data-live-scene] .fy-bgm-v5 .bgm-vc {
+  border: none;
+  padding: 0;
+  background: none;
+  gap: var(--space-3);
+}
+.dg-host[data-live-scene] .fy-bgm-v5 .bgm-vc-btn { width: var(--frame-touch); height: var(--frame-touch); }
+.dg-host[data-live-scene] .fy-bgm-v5 .bgm-vc-name { font-size: var(--type-body); }
+.dg-host[data-live-scene] .fy-bgm-v5 .bgm-vc-sub { font-size: var(--type-meta); }
+.dg-host[data-live-scene] .priv-row .pr-hd { flex-wrap: wrap; row-gap: var(--space-2); }
+.house-count { display: inline-flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; font-variant-numeric: tabular-nums; color: var(--ink2); }
+
+/* 主持的本句、已读历史、玩家发言分三层；光标与重播仍跟随各自段尾。 */
+.dg-host.fy-host[data-live-scene]:not(.is-prepared) .fy-stage-scroll .dg-state.script-stack {
+  max-width: min(var(--house-reading-measure), 100%);
+}
+.dg-host[data-live-scene] .fy-stage-scroll .script.fy-live-transcript {
+  gap: var(--space-5);
+  padding-inline: var(--space-2);
+}
+.dg-host[data-live-scene] .fy-stage-scroll .dm-row { max-width: 100%; }
+.dg-host[data-live-scene] .fy-stage-scroll .dm-row .dm-text.now {
+  font-size: calc(var(--narration-fs, var(--fs-20)) * 1.45);
+  line-height: 1.62;
+  font-weight: var(--weight-600);
+  text-wrap: pretty;
+  letter-spacing: .035em;
+}
+.dg-host[data-live-scene] .fy-stage-scroll .dm-row.past .dm-text.old {
+  font-size: var(--fs-16);
+  color: var(--ink2);
+  opacity: 1;
+  letter-spacing: .02em;
+}
+.dg-host[data-live-scene] .fy-stage-scroll .dm-row.past.replaying .dm-text.old { color: var(--ink); }
+.dg-host[data-live-scene] .fy-stage-scroll .dm-text > span.fy-sent.hl-unread { color: var(--ink2); }
+.dg-host[data-live-scene] .fy-stage-scroll .script.fy-live-transcript .plr-row {
+  align-self: flex-start;
+  align-items: baseline;
+  flex-flow: row wrap;
+  max-width: 100%;
+  gap: var(--space-2) var(--space-4);
+}
+.dg-host[data-live-scene] .fy-stage-scroll .plr-role.who {
+  max-width: 100%;
+  color: var(--ink2);
+  font-size: var(--type-body);
+  letter-spacing: .04em;
+  overflow-wrap: anywhere;
+  border-inline-start: 2px solid var(--brass);
+  padding-inline: var(--space-3) 0;
+}
+.dg-host[data-live-scene] .fy-stage-scroll .plr-bubble {
+  flex: 1 1 50%;
+  min-width: 0;
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: var(--fs-16);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dg-host.fy-host[data-live-scene]:not(.is-prepared) .fy-composer-dock {
+  width: min(var(--house-reading-measure), calc(100% - var(--frame-rail)));
+}
+.dg-host.fy-host[data-live-scene] .fy-composer-dock.dock-area > .dg-state:not(.is-dictating) {
+  width: 100%;
+}
+.dg-host.fy-host[data-live-scene] .dg-state:not(.is-dictating) > .composer.glass {
+  border: none;
+  border-bottom: var(--frame-rim) solid var(--ink3);
+  /* 非模态输入栏沿用日夜玻璃令牌；对话框和阅读浮层保持实底。 */
+  border-radius: var(--shape-tile) var(--shape-tile) 0 0;
+  box-shadow: inset 0 var(--frame-rim) 0 color-mix(in srgb, var(--glass-glint) var(--glass-highlight-pct), transparent);
+  background: color-mix(in srgb, var(--panel) var(--glass-fill-pct), transparent);
+  padding-inline: var(--space-2);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .dg-host[data-live-scene]:not(.is-narrow-drawer) .ctrl.fy-drawer,
+  .dg-host.fy-host[data-live-scene] .dg-state:not(.is-dictating) > .composer.glass {
+    background: var(--panel);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+.dg-host.fy-host[data-live-scene] .dg-state:not(.is-dictating) > .composer.glass:focus-within {
+  border-bottom-color: var(--brass);
+  box-shadow: inset 0 -1px var(--brass);
+}
+.dg-host[data-live-scene] .composer .cmp-input { font-size: var(--fs-16); }
+/* 听写取消后不留没有文字的空标签；有提示时仍保留可见的状态读屏区。 */
+.dg-host[data-live-scene] .composer .cmp-tag:empty { display: none; }
+.dg-host[data-live-scene] .fy-timeline .fy-step-next { box-shadow: none; }
+.dg-host[data-live-scene] .fy-timeline .fy-step-index { font-size: var(--type-body); }
+.dg-host[data-live-scene] .fy-phase-directory .cat-col h3 {
+  font-family: var(--token-font-display);
+  color: var(--ink);
+  font-size: var(--type-section);
+}
+@media (max-width: 960px) {
+  .dg-host[data-live-scene] .fy-stage-scroll .dm-row .dm-text.now { font-size: var(--narration-fs, var(--fs-20)); }
+  .house-dial { display: none; }
+}

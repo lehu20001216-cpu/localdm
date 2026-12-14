@@ -16,7 +16,7 @@ public enum PcCommand
     WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit,
     TabletToggle = 82, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading, VoiceDiscardClip,
     WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag,
-    SettingsRecordVoice, SettingsCancelVoice, SettingsFindVoice, SettingsDeleteVoice, SettingsFeedback, SettingsExperience, SettingsExportExperience
+    SettingsRecordVoice, SettingsCancelVoice, SettingsFindVoice, SettingsDeleteVoice, SettingsFeedback, SettingsExperience, SettingsExportExperience, LibraryCover
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
 public sealed record PcSourcePreviewInput(PcPackageKey Package, string FileId, int PageNumber);
@@ -31,7 +31,7 @@ public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcComm
     string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null,
     PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, bool? LightTheme = null,
     string? SubmissionId = null, IReadOnlyList<string>? MaterialIds = null, bool OverrideCheckpointGate = false,
-    string? RoleId = null, string? CardId = null, int? BgmVolume = null, PcSetCheckpointInput? CheckpointUpdate = null, bool? ProactiveEnabled = null, bool? MentionOnly = null);
+    string? RoleId = null, string? CardId = null, int? BgmVolume = null, PcSetCheckpointInput? CheckpointUpdate = null, bool? ProactiveEnabled = null, bool? MentionOnly = null, PcCoverInput? Cover = null);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -163,6 +163,7 @@ public sealed class PcIpcGuard
             PcTabletEdit? tabletEdit = null;
             PcSourcePreviewInput? sourcePreview = null;
             PcConfirmIntroInput? confirmIntro = null;
+            PcCoverInput? coverInput = null;
             string? submissionId = null;
             IReadOnlyList<string>? materialIds = null;
             var overrideCheckpointGate = false;
@@ -191,6 +192,19 @@ public sealed class PcIpcGuard
                         _ => PcCommand.LibraryOpen,
                     };
                     if (!ReadPackageKey(payload, out key)) return false;
+                    break;
+                case "library.cover":
+                    command = PcCommand.LibraryCover;
+                    if (!ExactKeys(payload, "package", "action", "index", "ticket")
+                        || !ReadPackageKey(payload.GetProperty("package"), out var coverKey)
+                        || !ReadText(payload.GetProperty("action"), 8, out var coverAction)
+                        || coverAction is not ("browse" or "pick" or "apply" or "reset")
+                        || !payload.GetProperty("index").TryGetInt32(out var coverIndex) || coverIndex is < 0 or > 10000
+                        || coverAction != "browse" && coverIndex != 0
+                        || payload.GetProperty("ticket").GetString() is not { } ticket
+                        || (coverAction == "apply" ? !Guid.TryParseExact(ticket, "N", out _) : ticket.Length != 0))
+                        return false;
+                    coverInput = new PcCoverInput(coverKey!, coverAction, coverIndex, ticket);
                     break;
                 case "library.preview-source":
                     command = PcCommand.LibraryPreviewSource;
@@ -399,7 +413,7 @@ public sealed class PcIpcGuard
             }
             request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit,
                 tabletEdit, sourcePreview, confirmIntro, themeLight, submissionId, materialIds, overrideCheckpointGate,
-                targetRoleId, targetCardId, bgmVolume, checkpointUpdate, proactiveEnabled, mentionOnly);
+                targetRoleId, targetCardId, bgmVolume, checkpointUpdate, proactiveEnabled, mentionOnly, coverInput);
             error = "";
             return true;
         }

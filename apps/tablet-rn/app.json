@@ -13,7 +13,7 @@
     },
     "ios": {
       "icon": "../tablet/design/logo.png",
-      "buildNumber": "2",
+      "buildNumber": "3",
       "supportsTablet": true,
       "requireFullScreen": false,
       "bundleIdentifier": "com.localdm.tablet",

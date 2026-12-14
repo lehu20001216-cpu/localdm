@@ -459,6 +459,7 @@ public sealed class PcWebViewWindow : Window
                         Forbid(e, environment);
                         return;
                     }
+                    if (uri.Scheme == Uri.UriSchemeHttp && ServeBackdrop(e, environment, uri)) return;
                     if (uri.Scheme == Uri.UriSchemeHttp && ServeSeat(e, environment, uri.AbsolutePath)) return;
                     if (uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
                     {
@@ -475,6 +476,7 @@ public sealed class PcWebViewWindow : Window
                     return;
                 }
 
+                if (ServeBackdrop(e, environment, uri)) return;
                 if (ServeSeat(e, environment, uri.AbsolutePath)) return;
                 if (PcStaticAsset.Resolve(_assets, uri.AbsolutePath) is { } asset)
                 {
@@ -549,6 +551,25 @@ public sealed class PcWebViewWindow : Window
             if (!_closed) ShowFailure();
             throw;
         }
+    }
+
+    private bool ServeBackdrop(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, Uri uri)
+    {
+        const string prefix = "/public-cover/";
+        if (!uri.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        if (e.ResourceContext != CoreWebView2WebResourceContext.Image || e.Request.Method != "GET" ||
+            uri.Query.Length != 0 || uri.Fragment.Length != 0)
+        {
+            Forbid(e, environment);
+            return true;
+        }
+
+        var bytes = _router?.BackdropImage(uri.AbsolutePath[prefix.Length..]);
+        e.Response = bytes is null
+            ? environment.CreateWebResourceResponse(null, 404, "Not Found", "Content-Type: text/plain\r\nCache-Control: no-store")
+            : environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
+                "Content-Type: image/jpeg\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, no-store");
+        return true;
     }
 
     private bool ServeSeat(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, string path)

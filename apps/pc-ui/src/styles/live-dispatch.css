@@ -1,0 +1,114 @@
+/* 私发不请求图像、正文或铭牌；只展示现有快照里的卡名、归属和回执。 */
+.house-dispatch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-block: var(--space-4);
+  border-top: var(--frame-rim) solid var(--surface-hairline);
+  overflow-wrap: anywhere;
+}
+.house-dispatch > h5 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  color: var(--ink);
+  font-family: var(--token-font-display);
+  font-size: var(--type-section);
+  margin: 0;
+}
+.house-dispatch > h5 span + span {
+  color: var(--ink2);
+  font-size: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+.dispatch-receipts {
+  display: grid;
+  gap: var(--space-2);
+  max-height: 7em;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.dispatch-receipts .mat {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.dispatch-receipts .mat .sent { white-space: nowrap; color: var(--ink2); }
+.dispatch-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.dispatch-stack {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  justify-items: center;
+  padding: var(--space-3);
+}
+.dispatch-stack::before,
+.dispatch-stack::after,
+.dispatch-cover {
+  width: 68%;
+  border-radius: var(--shape-tile);
+  border: var(--frame-rim) solid var(--surface-hairline);
+  background: var(--surface-2);
+}
+.dispatch-stack::before,
+.dispatch-stack::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset-block: var(--space-3);
+  transform: translateX(-8%) rotate(-5deg);
+  transform-origin: bottom center;
+  background: var(--surface-1);
+}
+.dispatch-stack::after { transform: translateX(8%) rotate(5deg); }
+.dispatch-cover {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  padding: var(--space-4) var(--space-3);
+  background: linear-gradient(140deg, var(--surface-3), var(--surface-2));
+  color: var(--ink);
+  text-align: center;
+  box-shadow: 0 var(--space-2) var(--space-3) color-mix(in srgb, var(--deep) 22%, transparent);
+}
+.dispatch-cover small { font-size: var(--type-meta); color: var(--ink2); }
+.dispatch-cover strong { font-family: var(--token-font-display); font-size: var(--type-section); }
+.dispatch-controls select {
+  max-width: 100%;
+  min-width: 0;
+  min-height: var(--frame-touch);
+  border-radius: var(--shape-card);
+  color: var(--ink);
+  background: var(--surface-2);
+  border: var(--frame-rim) solid var(--surface-hairline);
+  font-size: var(--type-body);
+  padding-inline: var(--space-2);
+  text-overflow: ellipsis;
+}
+.dispatch-controls select:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
+.dispatch-bound { color: var(--ink2); margin: 0; font-size: var(--type-body); }
+.dispatch-destination { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
+.dispatch-destination button { min-height: var(--frame-touch); }
+.dispatch-stack[draggable=true] { cursor: grab; user-select: none; }
+.dispatch-targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5rem), 1fr));
+  gap: var(--space-1);
+}
+.dispatch-targets button {
+  min-height: var(--frame-touch);
+  border-radius: var(--shape-tile);
+  color: var(--ink2);
+  background: var(--surface-1);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dispatch-targets button[aria-pressed=true] { color: var(--ink); background: var(--surface-3); }
+.dispatch-targets button:disabled { opacity: .5; }
+.dispatch-targets button[data-over=true],
+.dispatch-targets button:focus-visible { outline: 2px solid var(--brass); }

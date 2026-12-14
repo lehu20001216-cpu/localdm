@@ -220,6 +220,42 @@ describe('禁止在连接失败或未同步时泄漏演示剧本《雨停之前�
     }
   });
 
+  test('等候设备由快照决定，空表不伪造设备，大桌仍能看到本机和其余台数', async () => {
+    jest.useFakeTimers();
+    const dom = new JSDOM('<div id="root"></div>');
+    (globalThis as { window?: unknown }).window = dom.window;
+    (globalThis as { document?: unknown }).document = dom.window.document;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = dom.window.document.getElementById('root')!;
+    const root = createRoot(container);
+    mockApp = new AppState();
+    try {
+      const show = async () => {
+        await act(async () => root.render(<WaitingScreen />));
+        await act(async () => { jest.advanceTimersByTime(6000); });
+      };
+      mockApp.catalog = { ...mockApp.catalog, storyState: 'None', devices: [] };
+      await show();
+      expect(container.textContent).not.toContain('我的 iPad');
+      expect(container.textContent).not.toContain('另有');
+      mockApp.catalog = { ...mockApp.catalog, devices: Array.from({ length: 10 }, (_, n) => ({
+        id: 'device' + n, isSelf: n === 9, isAdmin: false, online: n !== 0, label: n === 9 ? '本机平板' : '平板' + n,
+      })) };
+      await show();
+      expect(container.textContent).toContain('本机平板');
+      expect(container.textContent).toContain('平板0 · 离线');
+      expect(container.textContent).toContain('另有 4 台');
+      mockApp.catalog = { ...mockApp.catalog, devices: [] };
+      await show();
+      expect(container.textContent).not.toContain('本机平板');
+      expect(container.textContent).not.toContain('另有');
+    } finally {
+      await act(async () => root.unmount());
+      mockApp.dispose();
+      jest.useRealTimers();
+    }
+  });
+
   test('WaitingScreen 在剧本从 Ready 失效为 None 时揭晓态退回等待画面', async () => {
     const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
     (globalThis as { window?: unknown }).window = dom.window;

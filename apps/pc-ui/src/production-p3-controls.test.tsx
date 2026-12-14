@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
@@ -102,6 +102,32 @@ describe('生产主持台 P3', () => {
 
     expect(screen.getByText('00:28')).toBeVisible()
     expect(document.querySelector('.p3-countdown-hero')).toHaveClass('is-warn')
+  })
+
+  it('主持目录与揭晓后的回顾共用终局分段，所有环节仍可按原编号查看', () => {
+    const snapshot = makeSnapshot()
+    const titles = ['开场', '上篇 · 阅读', '讨论', '下篇 · 阅读', '终局挑战', '阶段复盘', '讨论', '终章', '全局复盘']
+    snapshot.session.phases = titles.map((title, i) => ({
+      number: i + 1, title, isCurrent: i === 4, isPast: i < 4, status: '',
+    }))
+    renderHost(snapshot)
+    fireEvent.click(screen.getByRole('button', { name: /^终局/ }))
+    const catalog = screen.getByRole('region', { name: '全部环节目录' })
+    expect(within(catalog).getByRole('heading', { name: /终局\s*3/ })).toBeVisible()
+    expect(within(catalog).getByRole('heading', { name: /终章\s*2/ })).toBeVisible()
+    expect(within(catalog).getAllByRole('button', { name: /^第 \d+ 环，/ })).toHaveLength(titles.length)
+    cleanup()
+    vi.useFakeTimers()
+    try {
+      snapshot.session.revealedText = '公开摘录'
+      renderHost(snapshot)
+      act(() => vi.advanceTimersByTime(6000))
+      const recap = screen.getByRole('group', { name: '复盘环节' })
+      expect(within(recap).getAllByRole('button', { name: /回顾环节/ })).toHaveLength(titles.length)
+      expect(within(recap).getByText('终局')).toBeVisible()
+      fireEvent.click(within(recap).getByRole('button', { name: /回顾环节 6：阶段复盘，终局/ }))
+      expect(screen.getByRole('region', { name: '全部环节目录' })).toBeVisible()
+    } finally { vi.useRealTimers() }
   })
 
   it('打开 28 环目录后明确呈只读预览，无禁用假按钮且支持 Light Dismiss 与点击推进自动收起', () => {

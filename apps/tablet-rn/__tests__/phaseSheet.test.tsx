@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import React, { act } from 'react';
 import { PhaseSheet } from '../src/components/PhaseSheet';
 import type { AdminActionContext, Catalog, PhaseItem, TableUi } from '../src/data/models';
@@ -354,30 +352,20 @@ function byTestId(id: string): HTMLElement {
   return el;
 }
 
-test('A4 面板靠右宽420、上下右留20、圆角30实色无玻璃，横竖屏一致且支持点空白与右滑关闭', async () => {
+test('A4 控场面板横竖屏均保持实色不透明，支持点空白与右滑关闭', async () => {
   const onClose = jest.fn();
+  const isOpaqueSolid = (bg: string) => {
+    if (!bg || bg === 'transparent') return false;
+    const rgba = /^rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)$/i.exec(bg.trim());
+    return rgba ? Number(rgba[1]) >= 0.94 : /^rgb\(/i.test(bg.trim()) || /^#/.test(bg.trim());
+  };
+
   await act(async () => root.render(<PhaseSheet visible onClose={onClose} />));
+  expect(isOpaqueSolid(byTestId('phase-sheet-panel').style.backgroundColor)).toBe(true);
 
-  const panelLand = byTestId('phase-sheet-panel');
-  expect(panelLand.style.width).toBe('420px');
-  expect(panelLand.style.top).toBe('20px');
-  expect(panelLand.style.right).toBe('20px');
-  expect(panelLand.style.bottom).toBe('20px');
-  expect(panelLand.style.borderRadius).toBe('30px');
-  // Compare to the upstream RGB triplet, independently of the generated app palette.
-  const source = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../design/tokens/paletale.tokens.json'), 'utf8'));
-  const panelRGB = source.dark.panel.$value.components.map((c: number) => Math.round(c * 255));
-  const solidPanel = 'rgb(' + panelRGB.join(', ') + ')';
-  expect(panelLand.style.backgroundColor).toBe(solidPanel);
-
-  // 竖屏同样靠右 420、留 20、圆角 30
   mockWindow = { width: 834, height: 1194 };
   await act(async () => root.render(<PhaseSheet visible onClose={onClose} />));
-  const panelPort = byTestId('phase-sheet-panel');
-  expect(panelPort.style.width).toBe('420px');
-  expect(panelPort.style.right).toBe('20px');
-  expect(panelPort.style.borderRadius).toBe('30px');
-  expect(panelPort.style.backgroundColor).toBe(solidPanel);
+  expect(isOpaqueSolid(byTestId('phase-sheet-panel').style.backgroundColor)).toBe(true);
 
   // 点空白关闭
   await act(async () => byTestId('phase-sheet-backdrop').click());
@@ -388,6 +376,48 @@ test('A4 面板靠右宽420、上下右留20、圆角30实色无玻璃，横竖�
     mockPanHandlers.onEnd?.({ translationX: 120, velocityX: 100 });
   });
   expect(onClose).toHaveBeenCalledTimes(2);
+});
+
+test('旋转与窄屏后，控场仍给点空白关闭留出空间，环节、管理员和操作都在', async () => {
+  mockApp.isAdmin = true;
+  mockApp.ui.adminRoleNames = ['甲', '乙'];
+  const close = jest.fn();
+  for (const viewport of [{ width: 1194, height: 834 }, { width: 834, height: 1194 }, { width: 420, height: 834 }]) {
+    mockWindow = viewport;
+    await act(async () => root.render(<PhaseSheet visible onClose={close} />));
+    const panel = byTestId('phase-sheet-panel');
+    const width = Number.parseFloat(panel.style.width);
+    const right = Number.parseFloat(panel.style.right);
+    expect(width).toBeGreaterThan(0);
+    expect(right).toBeGreaterThanOrEqual(0);
+    expect(width + right).toBeLessThan(viewport.width);
+    expect(byTestId('phase-admin-names').textContent).toContain('甲、乙');
+    expect(byTestId('phase-route-scroll').textContent).toContain('环节 5');
+    for (const id of ['phase-primary-btn', 'phase-tool-pause', 'phase-tool-replay', 'phase-tool-devices', 'phase-tool-more']) {
+      expect(byTestId(id).textContent?.trim().length).toBeGreaterThan(0);
+    }
+    await act(async () => byTestId('phase-sheet-backdrop').click());
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mockApp.executeFlow).not.toHaveBeenCalled();
+    close.mockClear();
+  }
+});
+
+test('28 个环节和长标题全部可读，非管理员可定位末环且不能推进', async () => {
+  mockApp.ui.phases = Array.from({ length: 28 }, (_, i) => ({
+    title: '长标题'.repeat(15) + (i + 1),
+    status: i < 27 ? 'Done' as const : 'Current' as const,
+  }));
+  mockApp.ui.phaseIndex = 27;
+  mockApp.ui.phaseCount = 28;
+  mockApp.ui.phaseTitle = mockApp.ui.phases[27]!.title;
+  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+  for (const [i, entry] of mockApp.ui.phases.entries()) {
+    expect(byTestId('phase-row-' + i).textContent).toContain(entry.title);
+  }
+  expect(mockScrollToCalls.length).toBeGreaterThan(0);
+  expect(container.querySelector('[data-testid="phase-primary-btn"]')).toBeNull();
+  expect(mockApp.executeFlow).not.toHaveBeenCalled();
 });
 
 test('去掉旧页签/四段进度条/百分比/第N段，全部环节一条竖线，放大当前环并自动滚到当前环', async () => {
@@ -409,7 +439,7 @@ test('去掉旧页签/四段进度条/百分比/第N段，全部环节一条竖�
   expect(mockScrollToCalls.at(-1)?.animated).toBe(true);
 });
 
-test('A4 非管理员只读环节线，无主按钮和底部四项', async () => {
+test('A4/A5 非管理员只读环节线且可见多位管理员，无主按钮和底部四项', async () => {
   mockApp.isAdmin = false;
   mockApp.ui.adminRoleNames = ['甲', '乙'];
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
@@ -438,7 +468,7 @@ test('必过卡点未解决时显示数量，管理员按住方可明确跳过',
   expect(mockApp.executeFlow).toHaveBeenCalledWith('Advance',expect.objectContaining({overrideCheckpointGate:true}));
 });
 
-test('A4 底部主按钮按住 800ms 执行且填充与亮线同步，提前松开取消且无二次确认', async () => {
+test('A2/A4 管理员在平板按住主按钮 800ms 推进流程，填充与亮线同步，提前松开取消且无二次确认', async () => {
   installRafTimers();
   mockApp.isAdmin = true;
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));

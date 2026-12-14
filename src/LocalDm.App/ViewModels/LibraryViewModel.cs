@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Text.Json;
 using LocalDm.Core.Domain;
+using LocalDm.App.PcUi;
 
 namespace LocalDm.App.ViewModels;
 
@@ -74,7 +75,12 @@ public sealed class LibraryViewModel : ObservableObject
     }
 
     /// <summary>在 PC 预览页确认公开简介/角色介绍后，就地替换内存列表并同步刷新已装载的平板内容。</summary>
-    public void ReplacePackageRow(LibraryPackageRow updatedRow)
+    public void ReplacePackageRow(LibraryPackageRow updatedRow) => ReplaceRow(updatedRow, refreshPackage: true);
+
+    // 原画只改变本机投影，不能打断正在进行的平板会话或重新分发材料。
+    internal void ReplaceCover(LibraryPackageRow row) => ReplaceRow(row, refreshPackage: false);
+
+    private void ReplaceRow(LibraryPackageRow updatedRow, bool refreshPackage)
     {
         ArgumentNullException.ThrowIfNull(updatedRow);
         for (var i = 0; i < Packages.Count; i++)
@@ -95,7 +101,7 @@ public sealed class LibraryViewModel : ObservableObject
             _selected = updatedRow;
         }
 
-        Tablet?.RefreshIfActivePackage(updatedRow.Package, updatedRow.FilePath);
+        if (refreshPackage) Tablet?.RefreshIfActivePackage(updatedRow.Package, updatedRow.FilePath);
         OnPropertyChanged(nameof(Packages));
     }
 
@@ -107,6 +113,13 @@ public sealed class LibraryViewModel : ObservableObject
     /// <summary>目录里全部版本，含被「已装订」列表折叠起来的旧版本：恢复存档按包标识找包，要用它。</summary>
     public IReadOnlyList<LibraryPackageRow> AllPackages { get; private set; } = [];
     public TabletJoinViewModel? Tablet { get; set; }
+
+    internal PublicCover? PublicCoverFor(ScriptPackage? package)
+    {
+        if (package is not { Validation: PackageValidationState.Ready }) return null;
+        return AllPackages.FirstOrDefault(row => row.CanStart && row.Package.PackageId == package.PackageId
+            && row.Package.Version == package.Version && row.Package.Identity == package.Identity)?.ApprovedCover;
+    }
 
     public LibraryPackageRow? Selected
     {
@@ -201,7 +214,10 @@ public sealed class LibraryViewModel : ObservableObject
                             package.Validation == PackageValidationState.Ready,
                             package.Spans.Count,
                             file,
-                            package);
+                            package)
+                        {
+                            Artwork = PublicCoverStore.Load(_packagesDir, package),
+                        };
                     }).ConfigureAwait(false);
             }, cancellationToken).ConfigureAwait(true);
         }
@@ -269,5 +285,7 @@ public sealed record LibraryPackageRow(
     string FilePath,
     ScriptPackage Package)
 {
+    internal PublicCover? Artwork { get; init; }
+    internal PublicCover? ApprovedCover => CanStart && Artwork?.AppliesTo(Package) == true ? Artwork : null;
     public string Summary => $"{PlayerCount} 人 · {PageCount} 页来源 · {Readiness}";
 }

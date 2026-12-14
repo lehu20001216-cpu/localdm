@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
@@ -64,7 +64,7 @@ describe('真相揭秘复盘时序', () => {
     expect(screen.queryByTestId('truth-line-1')).toBeNull()
     const recap = screen.getByTestId('truth-recap')
     expect(recap.getAttribute('aria-hidden')).toBe('true')
-    expect(recap.querySelectorAll('button.done')).toHaveLength(7)
+    expect(screen.queryByRole('group', {name:'复盘环节'})).toBeNull()
 
     await act(async () => { await adapter.command({ command: 'session.reveal', payload: {} }) })
 
@@ -88,11 +88,15 @@ describe('真相揭秘复盘时序', () => {
     expect(secondLine.getAttribute('aria-hidden')).toBe('false')
     await act(async () => { vi.advanceTimersByTime(1300) })
     expect(recap.getAttribute('aria-hidden')).toBe('false')
-    expect(recap.querySelectorAll('button')).toHaveLength(7)
-    expect(recap.querySelectorAll('button.done')).toHaveLength(0)
+    expect(within(recap).getAllByRole('button', {name:/回顾环节/})).toHaveLength(phases.length)
+    expect(within(recap).queryAllByRole('button', {name:/，已点亮$/})).toHaveLength(0)
     expect(screen.getByRole('button', { name: '结束本局' })).toBeTruthy()
     await act(async () => { vi.advanceTimersByTime(6200) })
-    expect(recap.querySelectorAll('button.done')).toHaveLength(1)
+    expect(within(recap).getAllByRole('button', {name:/，已点亮$/})).toHaveLength(1)
+    fireEvent.click(within(recap).getAllByRole('button', {name:/回顾环节/})[0])
+    expect(screen.getByRole('region', {name:'全部环节目录'})).toBeTruthy()
+    fireEvent.keyDown(window, {key:'Escape'})
+    expect(screen.queryByRole('region', {name:'全部环节目录'})).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '结束本局' }))
     expect(commands).toContain('session.complete')
   })

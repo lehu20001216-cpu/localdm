@@ -4,12 +4,6 @@ import { LobbyScreen } from '../src/screens/LobbyScreen';
 let mockApp: unknown;
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 jest.mock('../src/theme/designAnimation', () => ({ designAnimation: () => null, designTransition: () => null }));
-jest.mock('../src/theme/designEasing', () => ({
-  DESIGN_TRANSITION_EXTRA: {
-    t1s4Cover: { duration: [550, 680], timingFunction: ['ease', [0.2, 0.8, 0.2, 1]] },
-    t1s4CoverTitle: { duration: 760, timingFunction: [[0.2, 0.8, 0.2, 1]] },
-  },
-}));
 jest.mock('../src/theme/motion', () => ({ useAppReducedMotion: () => false }));
 jest.mock('../src/theme/cssMotion', () => {
   const React = require('react');
@@ -35,6 +29,7 @@ jest.mock('react-native-gesture-handler', () => ({
 }));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true, default: { View: require('react-native').View },
+  Easing: { linear: (x: number) => x, bezier: () => (x: number) => x },
   useSharedValue: (value: number) => require('react').useRef({ value }).current,
   useAnimatedStyle: (fn: () => unknown) => fn(),
   withSpring: (n: number) => n,
@@ -163,6 +158,11 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
         roles: [{ name: '角色甲', description: '简介', imageUrl: null }],
       },
       { id: 'p2', title: '第二本', playerCount: 4, synopsis: '第二段简介', roles: [] },
+      ...Array.from({ length: 22 }, (_, i) => ({
+        id: 'bulk-' + i, title: '剧本编号' + (i + 3), playerCount: 12,
+        synopsis: '公开长简介'.repeat(48) + (i + 3),
+        roles: Array.from({ length: 12 }, (_, slot) => ({ name: '第' + (slot + 1) + '位' })),
+      })),
     ]),
   };
 
@@ -183,6 +183,13 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
       mockPan.onEnd!(flick);
     });
     expect(container.textContent).toContain('第二段简介');
+    const end = container.querySelector('button[aria-label^="切换到第 24 本剧本"]') as HTMLButtonElement;
+    expect(end).not.toBeNull();
+    await act(async () => end.click());
+    expect(container.textContent).toContain('公开长简介'.repeat(48) + '24');
+    expect(container.textContent).toContain('第12位');
+    expect(container.textContent).not.toContain('第二段简介');
+    expect(adminAction).not.toHaveBeenCalled();
 
     const buttonsBeforePopover = Array.from(
       container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,

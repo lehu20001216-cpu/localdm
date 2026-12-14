@@ -15,17 +15,19 @@ interface Props {
   phaseId: string;
   revision: number;
   roleId: string | null;
+  claimEpoch?: number;
+  instanceId?: string;
   demoMode?: boolean;
   onAvailabilityChange?: (available: boolean) => void;
 }
 
-function identityKey(context: TabletSubmissionContext | null): string {
-  return context
-    ? `${context.sessionId}:${context.generation}:${context.phaseId}:${context.revision}:${context.roleId}`
-    : '';
+// 换局、换席或重新认领时连同输入、翻题位置、待完成请求一起失效；同局离线不销毁草稿。
+export function SecretSubmissionCard(props: Props) {
+  const { sessionId, generation, phaseId, roleId, claimEpoch, instanceId } = props;
+  return <ScopedQuestions key={JSON.stringify([sessionId, generation, phaseId, roleId, claimEpoch, instanceId])} {...props} />;
 }
 
-export function SecretSubmissionCard({
+function ScopedQuestions({
   api,
   online,
   sessionId,
@@ -43,19 +45,12 @@ export function SecretSubmissionCard({
   const [selections, setSelections] = useState<Record<string, string[]>>({});
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [maskedLen, setMaskedLen] = useState<Record<string, number>>({});
-  const maskTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [showLastFor, setShowLastFor] = useState<string | null>(null);
+  const maskTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const batch = useRef<object | null>(null);
+  const readEpoch = useRef(0);
 
-  const scopeIdentity = JSON.stringify([sessionId, generation, phaseId, roleId]);
-  const scopeIdentityRef = useRef(scopeIdentity);
-  const requestEpochRef = useRef(0);
-  const currentIdentity = identityKey(
-    api && online && sessionId && generation !== null && roleId
-      ? { sessionId, generation, phaseId, revision, roleId }
-      : null,
-  );
-  const currentIdentityRef = useRef(currentIdentity);
-  currentIdentityRef.current = currentIdentity;
   const snapshotMatches =
     snapshot !== null &&
     snapshot.sessionId === sessionId &&
@@ -64,30 +59,24 @@ export function SecretSubmissionCard({
     snapshot.revision === revision;
   const hasVisibleItems = Boolean(snapshotMatches && snapshot?.items.length);
 
-  useEffect(() => () => {
-    maskTimersRef.current.forEach(clearTimeout);
-  }, []);
-
-  useEffect(() => {
-    if (scopeIdentityRef.current === scopeIdentity) return;
-    scopeIdentityRef.current = scopeIdentity;
-    setExpanded(false);
-    setSnapshot(null);
-    setDrafts({});
-    setSelections({});
-    setMaskedLen({});
-    setSendingId(null);
-    setSubmitError(null);
-  }, [scopeIdentity]);
-
+  const hideCode = () => {
+    if (maskTimer.current !== null) clearTimeout(maskTimer.current);
+    maskTimer.current = null;
+    setShowLastFor(null);
+  };
   useEffect(() => {
     onAvailabilityChange?.(hasVisibleItems);
   }, [hasVisibleItems, onAvailabilityChange]);
 
-  useEffect(() => {
-    requestEpochRef.current += 1;
+  React.useLayoutEffect(() => {
     setSendingId(null);
-  }, [api, online, currentIdentity]);
+    hideCode();
+    return () => {
+      if (maskTimer.current !== null) clearTimeout(maskTimer.current);
+      batch.current = null;
+      readEpoch.current++;
+    };
+  }, [api, online, revision]);
 
   useEffect(() => {
     if (!api || !online || !sessionId || generation === null || !phaseId || !roleId) return;
@@ -95,11 +84,12 @@ export function SecretSubmissionCard({
     let active = true;
     let reading = false;
     const refresh = async () => {
-      if (reading) return;
+      if (reading || batch.current) return;
+      const epoch = readEpoch.current;
       reading = true;
       try {
         const result = await api.readSubmissions();
-        if (!active) return;
+        if (!active || epoch !== readEpoch.current) return;
         const next = result.body;
         if (result.status !== 200 || !next) return;
         if (
@@ -157,115 +147,103 @@ export function SecretSubmissionCard({
     });
   };
 
-  const handlePasscodeChange = (submissionId: string, rawText: string) => {
-    const clean = rawText.replace(/\s+/g, '').slice(0, 4);
-    const prevLen = (drafts[submissionId] ?? '').length;
+  if (!hasVisibleItems || !snapshot) return null;
+  const items = snapshot.items;
+  const index = Math.max(0, items.findIndex(item => item.submissionId === activeId));
+  const primary = items[index];
+  if (!primary) return null;
+  const id = primary.submissionId;
+  const selectedFor = (item: TabletSubmissionItem) =>
+    selections[item.submissionId] ?? item.mySubmission?.values ?? [];
+  const textFor = (item: TabletSubmissionItem) =>
+    drafts[item.submissionId] ?? item.mySubmission?.values[0] ?? '';
+  const valuesFor = (item: TabletSubmissionItem) =>
+    item.kind === 'SecretChoice' ? selectedFor(item) : [textFor(item)];
+  const ready = items.every(item => {
+    if (item.kind === 'SecretChoice') return selectedFor(item).length > 0;
+    const value = textFor(item).trim();
+    return item.kind === 'Passcode' ? value.length === 4 : value.length > 0;
+  });
+  const sent = items.every(item => Boolean(item.mySubmission));
+  const changePage = (delta: number) => {
+    const target = items[index + delta];
+    if (!target || sent || batch.current) return;
+    hideCode();
+    setActiveId(target.submissionId);
+  };
+  const changeText = (text: string) => {
+    if (batch.current) return;
     setSubmitError(null);
-    setDrafts((previous) => ({ ...previous, [submissionId]: clean }));
-    if (clean.length < prevLen) {
-      setMaskedLen((p) => ({ ...p, [submissionId]: Math.min(p[submissionId] ?? 0, clean.length) }));
-    } else if (clean.length > prevLen) {
-      playSfx('tap');
-      const targetLen = clean.length;
-      const t = setTimeout(() => {
-        setMaskedLen((p) => ({ ...p, [submissionId]: Math.max(p[submissionId] ?? 0, targetLen) }));
-      }, 500);
-      maskTimersRef.current.push(t);
+    if (primary.kind === 'Passcode') {
+      text = text.replace(/\s+/g, '').slice(0, 4);
+      hideCode();
+      if (text.length > textFor(primary).length) {
+        playSfx('tap');
+        setShowLastFor(id);
+        maskTimer.current = setTimeout(hideCode, 500);
+      }
     }
+    setDrafts(previous => ({ ...previous, [id]: text.slice(0, 60) }));
   };
 
-  const submit = async (item: TabletSubmissionItem, values: readonly string[]): Promise<boolean> => {
-    if (!api || !sessionId || generation === null || !roleId || values.length === 0 || sendingId !== null) return false;
-    const identity = currentIdentity;
-    const requestEpoch = requestEpochRef.current;
-    const context: TabletSubmissionContext = {
-      sessionId,
-      generation,
-      phaseId,
-      revision,
-      roleId,
-    };
+  // 保留原先选项优先的顺序。请求过程中换身份或掉线，整个批次到此为止。
+  const submitAll = async () => {
+    if (!ready || sent || !online || !api || !sessionId || generation === null || !roleId || batch.current) return;
+    const token = {};
+    batch.current = token;
+    readEpoch.current++;
+    hideCode();
     setSubmitError(null);
-    setSendingId(item.submissionId);
+    const context: TabletSubmissionContext = { sessionId, generation, phaseId, revision, roleId };
+    const ordered = [...items.filter(item => item.kind === 'SecretChoice'),
+      ...items.filter(item => item.kind !== 'SecretChoice')];
+    let pending = id;
     try {
-      const result = await api.submitSubmission(item.submissionId, context, values);
-      if (currentIdentityRef.current !== identity || requestEpochRef.current !== requestEpoch) return false;
-      if (result.status === 200 && result.body?.ok) {
+      for (const item of ordered) {
+        const values = valuesFor(item);
+        // 已接收且未经编辑的答案在重试时不重发。
+        const saved = item.mySubmission?.values;
+        if (saved && saved.length === values.length && saved.every((value, i) => value === values[i])) continue;
+        pending = item.submissionId;
+        setSendingId(pending);
+        const result = await api.submitSubmission(pending, context, values);
+        if (batch.current !== token) return;
+        if (result.status !== 200 || !result.body?.ok) {
+          setActiveId(pending);
+          setSubmitError(result.body?.message?.trim() || (result.status === 409
+            ? '当前环节状态已变化，请刷新后重试'
+            : `提交失败（${result.status}），请稍后重试`));
+          return;
+        }
         playSfx('done');
         const refreshed = await api.readSubmissions();
-        if (
-          currentIdentityRef.current === identity &&
-          requestEpochRef.current === requestEpoch &&
-          refreshed.status === 200 &&
-          refreshed.body &&
-          refreshed.body.sessionId === sessionId &&
-          refreshed.body.generation === generation &&
-          refreshed.body.phaseId === phaseId &&
-          refreshed.body.revision === revision
-        ) {
-          setSnapshot(refreshed.body);
+        if (batch.current !== token) return;
+        const next = refreshed.body;
+        if (refreshed.status !== 200 || !next || next.sessionId !== sessionId ||
+            next.generation !== generation || next.phaseId !== phaseId || next.revision !== revision ||
+            next.items.length !== items.length || next.items.some((entry, i) => entry.submissionId !== items[i]?.submissionId)) {
+          setActiveId(pending);
+          setSubmitError('当前环节状态已变化，请刷新后重试');
+          return;
         }
-        return true;
-      } else {
-        const serverMsg = result.body?.message?.trim();
-        const fallback =
-          result.status === 409
-            ? '当前环节状态已变化，请刷新后重试'
-            : `提交失败（${result.status}），请稍后重试`;
-        setSubmitError(serverMsg || fallback);
-        return false;
+        setSnapshot(next);
       }
     } catch {
-      if (currentIdentityRef.current === identity && requestEpochRef.current === requestEpoch) {
+      if (batch.current === token) {
+        setActiveId(pending);
         setSubmitError('网络连接异常，草稿已保留，请稍后重试');
       }
-      return false;
     } finally {
-      if (currentIdentityRef.current === identity && requestEpochRef.current === requestEpoch) {
+      if (batch.current === token) {
+        batch.current = null;
         setSendingId(null);
       }
     }
   };
 
-  if (!hasVisibleItems || !snapshot) return null;
-
-  // 设计稿 sM 把「选去向 + 4 位暗号」收进同一张浮层：选择项为主导，文字/暗号项为副；多道简答时依次展示。
-  const choiceItem = snapshot.items.find((item) => item.kind === 'SecretChoice') ?? null;
-  const textItems = snapshot.items.filter((item) => item.kind !== 'SecretChoice');
-  const textItem = textItems[0] ?? null;
-  const primary = choiceItem ?? textItem;
-  if (!primary) return null;
-  const secondary = choiceItem ? textItem : null;
-  const extraShortItems = !choiceItem ? textItems.slice(1).filter((item) => item.kind === 'SecretText') : [];
-  const extraDrafts: Record<string, string> = {};
-  for (const item of extraShortItems) {
-    extraDrafts[item.submissionId] = drafts[item.submissionId] ?? (item.mySubmission?.values[0] ?? '');
-  }
-  const selected = choiceItem
-    ? (selections[choiceItem.submissionId] ?? choiceItem.mySubmission?.values ?? [])
-    : [];
-  const draftVal =
-    drafts[textItem?.submissionId ?? primary.submissionId] ??
-    (textItem?.mySubmission?.values[0] ?? '');
-  const sent = snapshot.items.every((item) => Boolean(item.mySubmission));
-
   // 延时才加载聚焦浮层（内含 Reanimated / Svg），保证轻量单测模块隔离。
   const { OverlaySecretPanel } = require('./OverlaySecretPanel') as {
     OverlaySecretPanel: React.ComponentType<OverlaySecretPanelProps>;
-  };
-
-  const submitAll = async () => {
-    if (choiceItem && selected.length > 0) {
-      const ok = await submit(choiceItem, [...selected]);
-      if (!ok) return;
-    }
-    for (const item of textItems) {
-      const val = drafts[item.submissionId] ?? (item.mySubmission?.values[0] ?? '');
-      if (val.trim().length > 0) {
-        const ok = await submit(item, [val]);
-        if (!ok) return;
-      }
-    }
   };
 
   const title = sent ? '已私密提交' : snapshot.items.some(item => item.kind === 'Passcode')
@@ -275,39 +253,31 @@ export function SecretSubmissionCard({
     <>
       <View style={{ position: 'absolute', top: 88, alignSelf: 'center', zIndex: 32 }}>
         <ActionPressable testID="secret-toggle" accessibilityRole="button" accessibilityLabel={toggleLabel}
-          accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
+          accessibilityState={{ expanded }} onPress={() => { hideCode(); setExpanded(value => !value); }}
           style={{ minHeight: 48, minWidth: 88, justifyContent: 'center', alignItems: 'center',
             borderRadius: 18, backgroundColor: palette.paper, paddingHorizontal: 20 }}>
           <Text style={{ color: palette.ink, fontSize: 16 }}>{toggleLabel}</Text>
         </ActionPressable>
       </View>
       {expanded && (
-    <OverlaySecretPanel
-      primary={primary}
-      secondary={secondary}
-      extraShortItems={extraShortItems}
-      extraDrafts={extraDrafts}
-      selected={selected}
-      draftVal={draftVal}
-      maskedCount={maskedLen[textItem?.submissionId ?? primary.submissionId] ?? (sent ? 4 : 0)}
-      sent={sent}
-      online={online}
-      sending={sendingId !== null}
-      error={submitError}
-      onPickOption={(opt) => {
-        if (choiceItem) updateSelection(choiceItem, opt);
-      }}
-      onChangeCode={(txt) => handlePasscodeChange(textItem?.submissionId ?? primary.submissionId, txt)}
-      onChangeShort={(txt) => {
-        setSubmitError(null);
-        setDrafts((p) => ({ ...p, [textItem?.submissionId ?? primary.submissionId]: txt.slice(0, 60) }));
-      }}
-      onChangeExtraShort={(submissionId, txt) => {
-        setSubmitError(null);
-        setDrafts((p) => ({ ...p, [submissionId]: txt.slice(0, 60) }));
-      }}
-      onSubmit={() => void submitAll()}
-    />
+        <OverlaySecretPanel
+          primary={primary}
+          secondary={null}
+          pager={{ index, total: items.length, changePage, ready }}
+          selected={selectedFor(primary)}
+          draftVal={textFor(primary)}
+          maskedCount={Math.max(0, textFor(primary).length - (showLastFor === id ? 1 : 0))}
+          sent={sent}
+          online={online}
+          sending={sendingId !== null}
+          error={submitError}
+          onPickOption={opt => {
+            if (!batch.current && primary.kind === 'SecretChoice') updateSelection(primary, opt);
+          }}
+          onChangeCode={changeText}
+          onChangeShort={changeText}
+          onSubmit={() => void submitAll()}
+        />
       )}
     </>
   );

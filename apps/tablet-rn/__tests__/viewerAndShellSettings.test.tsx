@@ -380,6 +380,29 @@ test('分享含手写批注的已拆页需要单独点击，不改变下次默�
   expect(generate.mock.calls[1]?.[1]).toMatchObject({ share: false, includeLocalInk: false });
 }));
 
+test('T2 公聊已有朗读控件时不再重复展示顶栏停止；其他页与未认领平板仍可停止', withDom(async (container, root) => {
+  const app = { ...transferApp(), section: 'talk', hostPaused: false };
+  mockApp = app;
+  const render = () => act(async () => root.render(React.createElement(Shell)));
+  const stop = () => container.querySelector('[aria-label="停止播报"]');
+  await render();
+  expect(stop()).toBeNull();
+  expect(container.textContent).not.toContain('主持人正在说');
+  expect(container.textContent).toContain('正在下载剧本');
+  Object.assign(app, { hostBusy: true, hostSpeaking: false, hostPaused: true });
+  await render();
+  expect(container.textContent).not.toContain('已暂停');
+  app.hostPaused = false;
+  await render();
+  expect(container.textContent).toContain('主持人在想');
+  Object.assign(app, { hostBusy: false, hostSpeaking: true, section: 'whisper' });
+  await render();
+  expect(stop()).not.toBeNull();
+  Object.assign(app, { section: 'talk', myRoleId: null, myRole: null });
+  await render();
+  expect(stop()).not.toBeNull();
+}));
+
 test('下载条与主持人、设置共存，打开四类明细，中断重试，完成后消失', withDom(async (container, root) => {
   const app = transferApp();
   mockApp = app;

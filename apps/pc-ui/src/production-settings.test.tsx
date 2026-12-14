@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { ProductionSettings } from './ProductionShell'
 import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
@@ -69,6 +69,18 @@ describe('生产设置页即时生效与二维码展示', () => {
     expect(record.disabled).toBe(true)
     fireEvent.click(screen.getByRole('switch',{name:'等待提示音'}))
     expect(run).toHaveBeenLastCalledWith({command:'settings.toggle-feedback',payload:{}})
+  })
+
+  it('录音时朗读稿与真实状态仍可见，只能取消，不能重复建档', () => {
+    const run = vi.fn(async () => true)
+    const snapshot = createSnapshot({ feedback: false, recordingVoice: true, busy: true, voiceStep: '正在录音' })
+    render(<TooltipProvider><ProductionSettings state={snapshot} run={run}/></TooltipProvider>)
+    fireEvent.click(screen.getByText('声音进阶设置'))
+    expect(screen.getByRole('region', { name: '录音朗读稿' }).textContent).toContain('第一秒保持安静')
+    expect(screen.getByText('正在录音')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '开始录音并建档' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '取消录音' }))
+    expect(run).toHaveBeenLastCalledWith({ command: 'settings.cancel-enrollment', payload: {} })
   })
 
   it('uses the newly approved voice for preview, protects it during play and drops it on deletion', async () => {
@@ -360,6 +372,28 @@ describe('生产设置页即时生效与二维码展示', () => {
     expect(run).toHaveBeenCalledWith({ command: 'settings.preview-selected-voice', payload: { text: 'local-kokoro' } })
   })
 
+  it('设置页模型带图标，名称规整不漏出原始标识；不可用项保留提示且不能选', () => {
+    const run = vi.fn(async () => true)
+    const snapshot = createSnapshot({
+      modelId: 'legacy/private-id',
+      models: [{ id: 'codex/gpt-6.2-sol', provider: 'OpenAI', label: 'gpt-6.2-sol', availability: 'Available', supportedReasoningEfforts: ['medium'] }],
+    })
+    render(<TooltipProvider><ProductionSettings state={snapshot} run={run} /></TooltipProvider>)
+    const trigger = screen.getByRole('combobox', { name: '模型选择' })
+    expect(trigger.textContent).toContain('当前不可用')
+    expect(trigger.textContent).not.toContain('private-id')
+    fireEvent.click(trigger)
+    expect((screen.getByRole('option', { name: /当前不可用/ }) as HTMLButtonElement).disabled).toBe(true)
+    const option = screen.getByRole('option', { name: 'GPT 6.2 Sol' })
+    expect(within(option).getByRole('img', { name: '模型图标' })).toBeTruthy()
+    fireEvent.click(option)
+    expect(trigger.textContent).toBe('GPT 6.2 Sol')
+    expect(within(trigger).getByRole('img', { name: '模型图标' })).toBeTruthy()
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({
+      command: 'settings.save', payload: expect.objectContaining({ modelId: 'codex/gpt-6.2-sol' }),
+    }))
+  })
+
   it('模型选择器关闭时隐藏选项并支持键盘导航与 Esc 关闭', async () => {
     const sent: PcActionRequest[] = []
     const run = vi.fn(async (req: PcActionRequest) => {
@@ -395,7 +429,7 @@ describe('生产设置页即时生效与二维码展示', () => {
 
     fireEvent.keyDown(trigger, { key: 'ArrowDown' })
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    fireEvent.click(screen.getByRole('option', { name: 'Opus 4.6' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Claude Opus 4.6' }))
     expect(sent).toContainEqual(expect.objectContaining({ command: 'settings.save', payload: expect.objectContaining({ modelId: 'claude/opus-4.6' }) }))
   })
 
@@ -462,6 +496,18 @@ describe('生产设置页即时生效与二维码展示', () => {
       command: 'settings.save',
       payload: expect.objectContaining({ dictationMode: 'PushToTalk' }),
     })
+  })
+
+  it('P3 外观页的主持背景可关闭，重进仍关闭且无需发送设置命令', () => {
+    const run = vi.fn(async () => true)
+    render(<TooltipProvider><ProductionSettings state={createSnapshot()} run={run} /></TooltipProvider>)
+    fireEvent.click(screen.getByRole('button', { name: '外观' }))
+    const slider = () => screen.getByRole('slider', { name: '主持背景画面浓淡' })
+    fireEvent.change(slider(), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: '主持人' }))
+    fireEvent.click(screen.getByRole('button', { name: '外观' }))
+    expect((slider() as HTMLInputElement).value).toBe('0')
+    expect(run).not.toHaveBeenCalledWith(expect.objectContaining({ command: 'settings.save' }))
   })
 
   it('外观页支持主持字幕字号写 localStorage 并派发事件，支持界面缩放调用 window.zoom 并保存', () => {

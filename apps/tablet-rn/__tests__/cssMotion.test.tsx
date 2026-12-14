@@ -395,7 +395,7 @@ describe('组件把设计关键帧交给 CSS 版 Animated 组件', () => {
         root.render(
           <OverlaySecretPanel
             primary={primary}
-            secondary={null}
+            secondary={{ ...primary, submissionId: 'pin', kind: 'Passcode', options: [], allowMultiple: false }}
             selected={['甲']}
             draftVal="2"
             maskedCount={4}
@@ -522,7 +522,7 @@ describe('组件把设计关键帧交给 CSS 版 Animated 组件', () => {
     const render = (selected: string[], draftVal: string, sent: boolean) => (
       <OverlaySecretPanel
         primary={primary}
-        secondary={null}
+        secondary={{ ...primary, submissionId: 'pin', kind: 'Passcode', options: [], allowMultiple: false }}
         selected={selected}
         draftVal={draftVal}
         maskedCount={4}
@@ -545,7 +545,9 @@ describe('组件把设计关键帧交给 CSS 版 Animated 组件', () => {
       const pop = captured.find((node) => node.style.animationDuration === 350);
       expect(pop).toBeDefined();
       await act(async () => root.render(render(['甲'], '2741', true)));
-      expect(lastFor('secret-panel').style.transitionProperty).toEqual(['top', 'height']);
+      expect(lastFor('secret-panel').style.transitionProperty).toEqual(['transform']);
+      expect(lastFor('secret-panel').style.height).toBe(88);
+      expect(lastFor('secret-panel').style.transform).toEqual([expect.objectContaining({ translateY: expect.any(Number) })]);
       expect(lastFor('secret-body').style.opacity).toBe(0);
       expect(lastFor('secret-sealed').style.transitionProperty).toEqual(['opacity']);
       expect(lastFor('secret-sealed').style.transitionDelay).toEqual([450]);

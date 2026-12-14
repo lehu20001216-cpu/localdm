@@ -1,22 +1,11 @@
 /**
- * 剧本库（设计稿 p1s1–p1s5 的照搬实现）。
- *
- * 结构、类名、动效触发都照 `docs/ui-redesign/_work/all.src.html` 的 P1 段落：
- * 左侧 454px 书架 + 右侧 640px 玻璃侧板（概览 / 角色 / 流程），空库时是四道呼吸书影 +
- * 「导入剧本」；侧板里的简介卡原地改写、角色小卡放大成详情（共享元素）、原件源页缩略图
- * 带放大镜与灯箱（FLIP）。样式在 `styles/ported/library.css`（原文照搬，见文件头）。
- *
- * 与设计稿不同的只有这些（都写进 PARITY.md「偏离原文处」）：
- *   - 舞台几何：设计稿是固定 1152×720 画布上的绝对坐标；这里 `.p1-stage` 铺满窗口、区块按锚边
- *     定位（左书架 / 右侧板 / 底部 CTA），1152×720 时与设计稿重合，其它尺寸不重叠。
- *   - 设计稿「点书即开侧板」；app 保留一颗「看原件」胶囊（书下面），点它开侧板 —— 侧板滑入的
- *     动效与设计稿 `.open` 同一条 transition。
- *   - 简介与角色介绍写成真的输入控件（设计稿是带光标的 div），外观同一条 `.edbox` 规则。
- *   - 原件源页缩略图/灯箱里放真实页图（设计稿是示意线条），几何与动效照搬。
+ * 书架与原件共用选择、焦点和源页授权。第二版的片名栏和阅读分区只读这些状态；
+ * 底层的导入动效、书架分层、来源检查和灯箱归焦保持原有路径。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MutableRefObject, PointerEvent as ReactPointerEvent } from 'react'
+import { LibraryIndex } from './LibraryIndex'
 import { FileText } from 'lucide-react'
 import { playUiSound } from './ui-sound'
 import {
@@ -27,16 +16,19 @@ import {
   readLocalLastPlayed,
   readPersistedSelection,
   recordLocalLastPlayed,
+  shelfCoverUrl,
   sortShelfRows,
   splitVerticalTitleTokens,
   writePersistedSelection
 } from './shelf-layout'
+import { LibraryCoverPicker } from './LibraryCoverPicker'
 import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow } from './webview2-adapter'
 import type { WebView2Adapter } from './webview2-adapter'
 import type { PcActionRequest } from './pc-shell-contract'
 import { durationMs, ease as designEase } from './styles/designSpec.generated'
 import './styles/ported/library.css'
 import './styles/shelf.css'
+import './styles/folio.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
 type PreviewTab = 'ov' | 'roles' | 'flow'
@@ -44,13 +36,14 @@ type DrawerView = PreviewTab | 'source'
 
 const roleOrdinals = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾']
 const emptySlots = 4
+// 前四档是两场均使用深底的原书衣；后两档随产品日夜换底，字色也必须一起换。
 const bookToneVars = [
-  ['var(--book-tone-0-hi)', 'var(--book-tone-0-lo)'],
-  ['var(--book-tone-1-hi)', 'var(--book-tone-1-lo)'],
-  ['var(--book-tone-2-hi)', 'var(--book-tone-2-lo)'],
-  ['var(--book-tone-3-hi)', 'var(--book-tone-3-lo)'],
-  ['var(--book-tone-4-hi)', 'var(--book-tone-4-lo)'],
-  ['var(--book-tone-5-hi)', 'var(--book-tone-5-lo)'],
+  ['var(--book-tone-0-hi)', 'var(--book-tone-0-lo)', 'var(--book-ink)'],
+  ['var(--book-tone-1-hi)', 'var(--book-tone-1-lo)', 'var(--book-ink)'],
+  ['var(--book-tone-2-hi)', 'var(--book-tone-2-lo)', 'var(--book-ink)'],
+  ['var(--book-tone-3-hi)', 'var(--book-tone-3-lo)', 'var(--book-ink)'],
+  ['var(--book-tone-4-hi)', 'var(--book-tone-4-lo)', 'var(--ink)'],
+  ['var(--book-tone-5-hi)', 'var(--book-tone-5-lo)', 'var(--ink)'],
 ] as const
 
 const spineHeightRatios = [0, 0.05, 0.02, 0.07, 0.03] as const
@@ -339,7 +332,7 @@ export function ProductionLibrary({
     if (!container || !indicator) return
     const active = container.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
     if (!active) return
-    indicator.style.left = `${active.offsetLeft}px`
+    indicator.style.transform = `translateX(${active.offsetLeft}px)`
     indicator.style.width = `${active.offsetWidth}px`
   }, [view, drawerOpen, hasPreview])
 
@@ -801,15 +794,17 @@ export function ProductionLibrary({
                 }
 
                 const titleLen = Math.max(1, [...row.title].reduce((acc, ch) => acc + (ch.charCodeAt(0) < 128 ? 0.6 : 1), 0))
-                const cover = row.coverUrl ? 'image' : row.accentColor ? 'accent' : 'tone'
+                const url = shelfCoverUrl(row.coverUrl)
+                const accent = row.accentColor && /^#[a-f0-9]{6}$/i.test(row.accentColor) ? row.accentColor : null
+                const cover = url ? 'image' : accent ? 'accent' : 'tone'
                 const toneIndex = index % bookToneVars.length
-                const coverVars = row.coverUrl
-                  ? { '--book-cover-image': `url("${row.coverUrl.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}")` }
-                  : row.accentColor ? { '--book-accent': row.accentColor } : {}
+                const [hi, lo, ink] = bookToneVars[toneIndex]
+                const coverVars = url ? { '--book-cover-image': `url("${url}")` } : accent ? { '--book-accent': accent } : {}
 
                 const bookStyle: CSSProperties = {
-                  '--c1': bookToneVars[toneIndex][0],
-                  '--c2': bookToneVars[toneIndex][1],
+                  '--c1': hi,
+                  '--c2': lo,
+                  '--book-caption': ink,
                   '--x': `${x}px`,
                   '--y': `${(r + 1) * shelfLayout.pitch - shelfLayout.PLANK - h}px`,
                   '--w': `${w}px`,
@@ -893,7 +888,7 @@ export function ProductionLibrary({
               ].filter(Boolean)
               return (
                 <div className={'txt' + (shelfTextSwap ? ' swap' : '')} data-testid="shelf-scene-details">
-                  <h3>{shown.title}</h3>
+                  <h3 title={shown.title} data-title-density={getVerticalTitleDensity(shown.title)}>{shown.title}</h3>
                   <p>{metaParts.join(' · ')}</p>
                 </div>
               )
@@ -912,12 +907,13 @@ export function ProductionLibrary({
             >
               {(detailRow ?? selected)?.canStart ? '开局' : '继续准备'}
             </button>
+            <LibraryIndex rows={displayedRows} selected={selected} onPick={selectBook} tones={bookToneVars} />
           </div>
         </>
       )}
 
       {!empty && selected && (
-        <aside className={'drawer glass'} aria-label="剧本详情" aria-hidden={!drawerOpen} inert={!drawerOpen} data-testid="shelf-detail">
+        <aside className="drawer glass library-folio" aria-label="剧本详情" aria-hidden={!drawerOpen} inert={!drawerOpen} data-testid="shelf-detail">
           <div className="dhead">
             <div className="title-box">
               <h3 className="disp" data-testid="shelf-detail-title" title={selected.title}>{selected.title}</h3>
@@ -954,12 +950,12 @@ export function ProductionLibrary({
               </div>
               <div className="p1-seg" ref={segRef} role="tablist" aria-label="剧本详情分区">
                 <i ref={segIndicatorRef} aria-hidden="true" />
-                <button type="button" id="preview-seg-overview" role="tab" aria-selected={view === 'ov'} aria-pressed={view === 'ov'} onClick={() => changeView('ov')}>概览</button>
-                <button type="button" id="preview-seg-roles" role="tab" aria-selected={view === 'roles'} aria-pressed={view === 'roles'} onClick={() => changeView('roles')}>角色</button>
-                <button type="button" id="preview-seg-flow" role="tab" aria-selected={view === 'flow'} aria-pressed={view === 'flow'} onClick={() => changeView('flow')}>流程</button>
+                <button type="button" id="preview-seg-overview" role="tab" aria-controls="preview-panel-overview" aria-selected={view === 'ov'} aria-pressed={view === 'ov'} onClick={() => changeView('ov')}>概览</button>
+                <button type="button" id="preview-seg-roles" role="tab" aria-controls="preview-panel-roles" aria-selected={view === 'roles'} aria-pressed={view === 'roles'} onClick={() => changeView('roles')}>角色</button>
+                <button type="button" id="preview-seg-flow" role="tab" aria-controls="preview-panel-flow" aria-selected={view === 'flow'} aria-pressed={view === 'flow'} onClick={() => changeView('flow')}>流程</button>
               </div>
               <div className="tbody">
-                <div className={'pane' + (view === 'ov' ? ' on' : '')} data-pane="ov" aria-hidden={view !== 'ov'} inert={view !== 'ov'}>
+                <div className={'pane' + (view === 'ov' ? ' on' : '')} id="preview-panel-overview" role="tabpanel" aria-labelledby="preview-seg-overview" data-pane="ov" aria-hidden={view !== 'ov'} inert={view !== 'ov'}>
                   <IntroCard
                     key={`${selectedKey}:synopsis`}
                     label="剧本简介"
@@ -971,10 +967,17 @@ export function ProductionLibrary({
                     onConfirm={text => confirmIntro('synopsis', '', text)}
                     testId="synopsis"
                   />
+                  {selected.canStart && <LibraryCoverPicker key={selectedKey} adapter={adapter} book={selected.key} onChange={choice => {
+                    const update = (row: PcLibraryRow) => libraryRowKey(row.key) === selectedKey
+                      ? { ...row, coverUrl: choice.coverUrl, accentColor: choice.accentColor } : row
+                    setRows(previous => previous.map(update))
+                    setSelected(previous => previous && update(previous))
+                    setDetailRow(previous => previous && update(previous))
+                  }} />}
                   <div className="ov-sec"><div className="ov-hd">准备情况</div><div className="ready-line"><i className="ready-dot" />{selected.canStart ? '可以开局' : '还差材料'}</div></div>
                   <div className="ov-sec"><div className="ov-hd">资料信息</div><div className="kv"><span>来源</span><span>本机剧本库</span></div><div className="kv"><span>最近更新</span><span>{selected.key.packageVersion}</span></div></div>
                 </div>
-                <div className={'pane' + (view === 'roles' ? ' on' : '')} data-pane="roles" aria-hidden={view !== 'roles'} inert={view !== 'roles'}>
+                <div className={'pane' + (view === 'roles' ? ' on' : '')} id="preview-panel-roles" role="tabpanel" aria-labelledby="preview-seg-roles" data-pane="roles" aria-hidden={view !== 'roles'} inert={view !== 'roles'}>
                   <div className={'rgrid' + (activeRole ? ' hidden' : '')} ref={roleGridRef} aria-hidden={Boolean(activeRole)} inert={Boolean(activeRole)}>
                     {roleList.length === 0 ? <p className="preview-empty">暂无已确认的角色资料</p> : roleList.map(role => (
                       <button
@@ -1015,7 +1018,7 @@ export function ProductionLibrary({
                     )}
                   </div>
                 </div>
-                <div className={'pane' + (view === 'flow' ? ' on' : '')} data-pane="flow" aria-hidden={view !== 'flow'} inert={view !== 'flow'}>
+                <div className={'pane' + (view === 'flow' ? ' on' : '')} id="preview-panel-flow" role="tabpanel" aria-labelledby="preview-seg-flow" data-pane="flow" aria-hidden={view !== 'flow'} inert={view !== 'flow'}>
                   {preview?.phases.length ? (
                     <div className="tline">
                       <div className="tline-track"><i style={{ height: flowDrawn ? '100%' : '0%' }} /></div>

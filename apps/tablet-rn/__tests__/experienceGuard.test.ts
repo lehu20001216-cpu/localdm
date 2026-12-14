@@ -16,14 +16,12 @@ it('preserves inset clearance and actual touch bounds on both tablet presets', (
   expect(sheet).toContain('accessibilityLabel={title}');
 });
 
-it('preserves outside dismissal, system back and a solid floor behind modal text', () => {
+it('preserves outside dismissal, system back and the modal role for both surfaces', () => {
   const modal = source('GlassModal');
   expect(modal).toMatch(/<Pressable\b[^>]*style=\{StyleSheet\.absoluteFill\}[^>]*onPress=\{onClose\}/);
   expect(modal).toMatch(/useAndroidBack\([^)]{1,100}\(\) => \{ onClose\(\)/);
   expect(modal.match(/surfaceRole="modal"/g)).toHaveLength(2);
-  const glass = source('GlassSurface');
-  expect(glass).toContain("surfaceRole === 'modal' ? { backgroundColor: palette.panel }");
-  expect(glass.match(/\{modalFloor\}/g)).toHaveLength(2);
+  // V4：实色遮底由 glassSurfaceAndModal 的渲染矩阵验证，不再要求某个局部 JSX 变量出现两次。
 });
 
 it('preserves outside click and keyboard dismissal with focus return in the PC directory', () => {

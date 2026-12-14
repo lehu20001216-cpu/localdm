@@ -322,6 +322,15 @@ describe('tablet-fix 回归测试', () => {
     });
     expect(app.hostPaused).toBe(true);
     expect(container.textContent).toContain('已暂停');
+    expect(container.querySelectorAll('button[aria-label="继续播报"]')).toHaveLength(1);
+    await act(async () => { toggleBtn.click(); });
+    expect(app.hostPaused).toBe(false);
+    expect(container.querySelectorAll('button[aria-label="暂停播报"]')).toHaveLength(1);
+    const stops = container.querySelectorAll<HTMLButtonElement>('button[aria-label="停止播报"]');
+    expect(stops).toHaveLength(1);
+    await act(async () => { stops[0]!.click(); });
+    expect(app.api?.post).toHaveBeenCalledWith('/tablet/say/stop');
+
 
     // 停掉播报后重播按钮可用，点重播遇 404 提示「请先更新电脑端」
     await act(async () => {

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import postcss from 'postcss'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -25,11 +26,9 @@ function walk(dir: string, out: string[] = []): string[] {
   return out
 }
 
-// src/styles/ported/** 是从设计稿原文照搬的规则（见 PARITY.md 第七轮），
-// 里面的设计值本来就该是字面量，不该来自 parity/spec 生成变量；
-// 它们另有一条守卫（文件末尾「照搬文件里的设计值必须能在设计稿原文里找到」）。
+// 只有历史 CSS 沿用文件末尾的存量清单，其余文件仍走统一守卫。
 const files = walk('src').filter(file =>
-  !/[\\/]styles[\\/]ported[\\/]/.test(file) && path.basename(file) !== 'design.generated.css')
+  !/[\\/]styles[\\/]ported[\\/].*\.css$/.test(file) && path.basename(file) !== 'design.generated.css')
 
 function normalizeColor(raw: string): string | null {
   const text = raw.trim().toLowerCase().replace(/\s+/g, ' ')
@@ -178,46 +177,106 @@ describe('设计数字字面量守卫', () => {
   })
 })
 
-// ---------- 照搬文件（src/styles/ported/**）专用守卫 ----------
-import { readdirSync as readdirSyncPorted, statSync as statSyncPorted } from 'node:fs'
-import { designSourcePath } from '../scripts/extract-design-css.mjs'
-import { readDesignCss } from '../scripts/extract-design-css.mjs'
-
-function portedFiles(dir = 'src/styles/ported', out: string[] = []): string[] {
-  for (const name of readdirSyncPorted(dir)) {
-    const file = path.join(dir, name)
-    if (statSyncPorted(file).isDirectory()) { portedFiles(file, out); continue }
-    if (name.endsWith('.css')) out.push(file)
-  }
-  return out
-}
-
-function designAvailable(): boolean {
-  try { return statSyncPorted(designSourcePath()).isFile() } catch { return false }
-}
-
-const designHtml = designAvailable() ? readFileSync(designSourcePath(), 'utf8') : ''
-const inlineDesignStyles = [...designHtml.matchAll(/\bstyle=(["'])([\s\S]*?)\1/g)].map(match => match[2]).join('\n')
-const designText = designAvailable() ? `${readDesignCss().text}\n${inlineDesignStyles}`.replace(/\s+/g, ' ') : ''
-
-describe.skipIf(!designAvailable())('照搬文件里的设计值必须能在设计稿原文里找到', () => {
-  it('ported/** 里的颜色 / 时长 / 缓动都来自设计稿', () => {
-    const problems: string[] = []
-    for (const file of portedFiles()) {
-      const text = readFileSync(file, 'utf8')
-      const found = [
-        ...text.matchAll(/#[0-9a-fA-F]{3,8}\b|\brgba?\([^)]*\)/g),
-        ...text.matchAll(/(?<![\w-])(\d*\.?\d+)(ms|s)\b/g),
-        ...text.matchAll(/cubic-bezier\([^)]*\)/g)
-      ].map(match => match[0])
-      for (const value of found) {
-        const normalized = value.replace(/\s+/g, ' ')
-        if (designText.includes(normalized)) continue
-        // rgba 的写法设计稿可能带空格差异，归一后再比一次
-        if (designText.replace(/, /g, ',') .includes(normalized.replace(/, /g, ','))) continue
-        problems.push(`${file}: ${value} 在设计稿里找不到`)
+// 历史样式只允许存量收缩。按选择器单独记账，删除其中一项、调整声明顺序或
+// 改用生成变量都不算新增；移出 @media、扩大选择器、换属性或复增都算新增。
+type Budget = Record<string, number>
+const compact = (value: string) => value.trim().replace(/\s+/g, ' ').replace(/\s*,\s*/g, ',')
+const namedColor = document.createElement('span').style
+const colorWords = new Map<string, boolean>()
+function portedStock(css: string) {
+  const counts: Budget = {}
+  postcss.parse(css).walkDecls(decl => {
+    const scopes: string[][] = []
+    for (let node = decl.parent; node && node.type !== 'root'; node = node.parent) {
+      if (node.type === 'atrule') scopes.unshift(['@' + node.name + ' ' + compact(node.params)])
+      if (node.type === 'rule') scopes.unshift(node.selectors.map(compact))
+    }
+    const selectors = scopes.reduce<string[]>((parents, names) =>
+      parents.flatMap(parent => names.map(name => parent ? parent + ' / ' + name : name)), [''])
+    const prop = decl.prop.startsWith('--') ? decl.prop : decl.prop.toLowerCase()
+    const value = decl.value.replace(/\/\*[\s\S]*?\*\//g, '').toLowerCase()
+    function add(kind: string, token: string) {
+      for (const selector of selectors) {
+        const key = [selector, prop + (decl.important ? ' !important' : ''), kind, compact(token)].join(' | ')
+        counts[key] = (counts[key] ?? 0) + 1
       }
     }
+    for (const [token] of value.matchAll(/#[a-f\d]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^)]*\)/g)) {
+      add('color', token)
+    }
+    for (const [word] of value.matchAll(/(?<![\w-])[a-z]+(?![\w(-])/g)) {
+      // 在 transition / animation 中 background 是属性名，不是旧系统色。
+      if (/^(transition|animation)(?:-|$)/.test(prop)) break
+      if (['transparent', 'currentcolor', 'inherit', 'unset', 'initial', 'revert'].includes(word)) continue
+      if (!colorWords.has(word)) {
+        namedColor.color = ''
+        namedColor.color = word
+        colorWords.set(word, !!namedColor.color)
+      }
+      if (colorWords.get(word)) add('color', word)
+    }
+    for (const [, number, unit] of value.matchAll(/(?<![\w.])([+-]?\d*\.?\d+(?:e[+-]?\d+)?)(ms|s)\b/g)) {
+      add('time', Number(number) * (unit === 's' ? 1000 : 1) + 'ms')
+    }
+    for (const [token] of value.matchAll(/(?:cubic-bezier|steps|linear)\([^)]*\)|(?<![\w-])(?:ease-in-out|ease-in|ease-out|ease|step-start|step-end|linear)(?![\w-])/g)) {
+      add('easing', token)
+    }
+    if (prop === 'font-size' || prop === 'font') {
+      for (const [size] of value.matchAll(/(?<![\w.-])\d*\.?\d+(?:px|pt|r?em|vw|vh|%)/g)) add('font', size)
+    }
+  })
+  return counts
+}
+
+function excess(current: Budget, ceiling: Budget, previous: Budget = ceiling) {
+  return Object.entries(current).flatMap(([key, count]) => {
+    const allowed = Math.min(ceiling[key] ?? 0, previous[key] ?? 0)
+    return count > allowed ? [key + ' (' + count + ' > ' + allowed + ')'] : []
+  })
+}
+
+describe('ported 历史字面量迁移契约', () => {
+  it('本地清单是上限，已迁走的条目不可借旧额度复增', () => {
+    const cap = JSON.parse(readFileSync('src/ported-literals.v1.json', 'utf8')) as Record<string, Budget>
+    const dir = 'src/styles/ported'
+    // 源码压缩包不依赖 Git；有工作树时再与本次修改前已存在的用量取交集。
+    const tracked = existsSync('../../.git') ? new Set(execFileSync('git',
+      ['ls-tree', '-r', '--name-only', 'HEAD', '--', dir], { encoding: 'utf8' }).trim().split(/\r?\n/)) : null
+    const problems: string[] = []
+    const paths = existsSync(dir) ? readdirSync(dir, { recursive: true, encoding: 'utf8' }) : []
+    for (const name of paths.filter(name => name.endsWith('.css'))) {
+      const file = dir + '/' + name.replaceAll('\\', '/')
+      const previous = !tracked ? undefined : tracked.has(file)
+        ? portedStock(execFileSync('git', ['show', 'HEAD:./' + file], { encoding: 'utf8' })) : {}
+      const current = portedStock(readFileSync(file, 'utf8'))
+      for (const issue of excess(current, cap[file] ?? {}, previous)) problems.push(file + ': ' + issue)
+    }
     expect(problems, problems.join('\n')).toEqual([])
+  })
+
+  it('格式调整、删除重复用量、减少适用范围、换生成变量均可', () => {
+    const before = portedStock('.a,.b{color:#ABC;transition:.3s ease, .3s ease}')
+    const after = portedStock('/* #000 */ .b { transition: 300ms ease; color: var(--ink) }')
+    expect(Object.keys(after)).toHaveLength(2)
+    expect(excess(after, before)).toEqual([])
+    expect(excess(before, before, after)).not.toEqual([])
+  })
+
+  it('同值复制、改色、换属性、扩大选择器或去掉媒体限制也须被拦截', () => {
+    const css = '@media (min-width: 90em) { .a { color: #abc } }'
+    const before = portedStock(css)
+    for (const changed of [css + css, css.replace('#abc', '#aac'), css.replace('color', 'background'),
+      css.replace('.a', '.a, .b'), '.a { color: #abc }']) {
+      expect(excess(portedStock(changed), before), changed).not.toEqual([])
+    }
+  })
+
+  it('覆盖多行、变量回落、渐变、长短写时长和缓动，不把 linear-gradient 当成 linear', () => {
+    for (const value of ['#ffbbdd', 'rgb(20 30 40)', 'hsl(20 20% 30%)', 'red', 'var(--fg, #fff)',
+      'linear-gradient(#fff, transparent)', '-20ms', '.4s', 'ease-in-out', 'linear', 'linear(0, 1)',
+      'steps(2)', 'cubic-bezier(\n.2,.3,.5,1)']) {
+      expect(excess(portedStock('.a { --test: ' + value + ' }'), {}), value).not.toEqual([])
+    }
+    expect(portedStock('.a { background: linear-gradient(var(--ink), transparent); transition: background var(--dur-fade) }')).toEqual({})
   })
 })

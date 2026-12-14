@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, Lightbulb, ListChecks,
-  Mic, Monitor, Network, Pause, Play, RotateCcw, SlidersHorizontal, Square, Volume2, VolumeX, Wifi, X
+  Mic, Monitor, Network, Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, Square, Volume2, VolumeX, Wifi, X
 } from 'lucide-react'
 import { durationMs, ease as designEase } from './styles/designSpec.generated'
 import { Button, Choice, Hint, HoldButton, Status } from './components/ui'
@@ -20,6 +20,8 @@ import { TooltipProvider } from './components/primitives/tooltip'
 import { OverlayRootProvider } from './components/primitives/overlay-root'
 import { P5Settings } from './P5Settings'
 import { groupPhases } from './phase-groups'
+import { HostModelMark } from './HostModelMark'
+import { BackdropControl, HostBackdrop } from './HostBackdrop'
 import { getVerticalTitleDensity, splitVerticalTitleTokens } from './shelf-layout'
 import { ProductionWizardP2 } from './ProductionWizardP2'
 import { ProductionLibrary } from './ProductionLibraryScreen'
@@ -28,6 +30,9 @@ import { isUiSoundEnabled, playUiSound, setUiSoundEnabled } from './ui-sound'
 import type { PcAction, PcActionRequest, PcCheckpointItem, PcShellSnapshot, PcSettingsInput, PcWizardEdit } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 import './styles/ported/reveal.css'
+import './styles/live-house.css'
+import './styles/live-dispatch.css'
+import './styles/live-recap.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
 
@@ -519,6 +524,10 @@ function formatRoomCode(address: string | null | undefined): string | null {
   return `${String(octets[3]).padStart(3, '0')}${port - 5188}`
 }
 
+function submittedSeat(index: number) {
+  return ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾'][index] ?? String(index + 1)
+}
+
 function financialSeatNumber(name: string) {
   const numeral = name.match(/[一二三四五六]/)?.[0]
   return ({ '一': '壹', '二': '贰', '三': '叁', '四': '肆', '五': '伍', '六': '陆' } as Record<string, string>)[numeral ?? ''] ?? '·'
@@ -640,7 +649,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ phases, advanceAction, rever
     const label = phase.title.match(/^(第一幕|上篇|下篇|第三幕|终幕)\s*[·:：]/)?.[1]
     return label ? [{ label, index }] : []
   })
-  if (explicitActs.length > 1) {
+  if (explicitActs.length > 1 && !groups.some(group => group.label === '终局')) {
     groups = explicitActs.map((act, index) => ({
       label: act.label,
       start: act.index,
@@ -962,6 +971,11 @@ const PhaseTimeline = memo(function PhaseTimeline({ phases, advanceAction, rever
               setHoveredTip(null)
               if (advanceCommand && isEmptyCommand(advanceCommand)) void run({ command: advanceCommand, payload: {} })
             }}>
+            <svg className="house-dial" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" opacity=".32" />
+              <circle cx="12" cy="12" r="10" pathLength={phases.length} strokeWidth="2" strokeDasharray={`${completed} ${phases.length}`} transform="rotate(-90 12 12)" />
+              <circle cx="12" cy="12" r="2" fill="currentColor" />
+            </svg>
             <span className="fy-step-title">{nextLabel}</span>
           </button>
         </div>
@@ -1081,10 +1095,11 @@ const PhaseTimeline = memo(function PhaseTimeline({ phases, advanceAction, rever
                   key={phase.number}
                   type="button"
                   className={'node fy-reveal-node' + (index < revealNodeCount ? ' done' : '')}
-                  style={{ left: `calc(6px + (100% - 12px) * ${phases.length <= 1 ? 0 : index / (phases.length - 1)})` }}
-                  aria-label={`回顾环节 ${phase.number}：${phase.title}`}
+                  title={phase.title}
+                  aria-label={`回顾环节 ${phase.number}：${phase.title}，${groups.length > 1 && group ? group.label + '，' : ''}${index < revealNodeCount ? '已点亮' : '等待点亮'}`}
                   onClick={() => { setRequestedGroup(group?.start ?? 0); setIndexOpen(true) }}
                 >
+                  {groups.length > 1 && group?.start === index && <strong>{group.label}</strong>}
                   <b aria-hidden="true" />
                   <span>{phase.title}</span>
                 </button>
@@ -1148,7 +1163,7 @@ function PrivateSubmissionCodes({ codes, reducedMotion }: { codes: { roleIndex: 
     <div className="code-grid" data-testid="submission-passcodes">
       {codes.map(item => (
         <div key={item.roleIndex} className="code-item">
-          <span className="who-s">{financialSeatNumber(`${toCnNum(item.roleIndex + 1)}号位`)}</span>
+          <span className="who-s">{submittedSeat(item.roleIndex)}</span>
           <span className="dgs">
             {[...item.code].map((digit, index) => {
               const flip = flatIndex < flippedCount
@@ -1189,10 +1204,15 @@ function SubmissionProgressSection({
           >
             <div className="pr-hd">
               <span className="pr-name">{item.title}</span>
-              <span className="dots" aria-hidden="true">
-                {Array.from({ length: 6 }, (_, index) => (
-                  <i key={index} data-testid="submission-dot" className={index < Math.min(item.submittedCount, 6) ? 'on' : undefined} />
-                ))}
+              <span className="house-count" aria-hidden="true">
+                {item.requiredCount > 0 && item.requiredCount <= 12 && (
+                  <span className="dots">
+                    {Array.from({ length: item.requiredCount }, (_, index) => (
+                      <i key={index} data-testid="submission-dot" className={index < item.submittedCount ? 'on' : undefined} />
+                    ))}
+                  </span>
+                )}
+                <span>{item.submittedCount} / {item.requiredCount}</span>
               </span>
               {item.allCollected || item.revealed ? (
                 <button
@@ -1210,7 +1230,7 @@ function SubmissionProgressSection({
               ) : null}
             </div>
             <div className="pr-body">
-              {item.choiceResults && item.choiceResults.length > 0 && (
+              {item.revealed && item.choiceResults && item.choiceResults.length > 0 && (
                 <div className="bars-res">
                   {item.choiceResults.map(result => (
                     <div key={result.label} className="br">
@@ -1221,14 +1241,14 @@ function SubmissionProgressSection({
                   ))}
                 </div>
               )}
-              {item.passcodes && item.passcodes.length > 0 && (
+              {item.revealed && item.passcodes && item.passcodes.length > 0 && (
                 <PrivateSubmissionCodes codes={item.passcodes} reducedMotion={reducedMotion} />
               )}
-              {item.textAnswers && item.textAnswers.length > 0 && (
+              {item.revealed && item.textAnswers && item.textAnswers.length > 0 && (
                 <div className="fy-text-answers" data-testid="submission-text-answers">
                   {item.textAnswers.map(answer => (
                     <div key={answer.roleIndex}>
-                      <span className="who-s">{financialSeatNumber(`${toCnNum(answer.roleIndex + 1)}号位`)}</span>
+                      <span className="who-s">{submittedSeat(answer.roleIndex)}</span>
                       <p>{answer.answer}</p>
                     </div>
                   ))}
@@ -1443,6 +1463,9 @@ function PrivateClueSection({
   const [selectedCardId, setSelectedCardId] = useState('')
   const [selectedRoleId, setSelectedRoleId] = useState('')
   const [sending, setSending] = useState(false)
+  const [hoverRole, setHoverRole] = useState('')
+  const drag = useRef<{ token: string; card: string; session: string | null; revision: number } | null>(null)
+  const dragType = 'application/x-localdm-clue'
 
   const effectiveCardId = cards.some(c => c.cardId === selectedCardId) ? selectedCardId : (cards[0]?.cardId ?? '')
   const activeCard = cards.find(c => c.cardId === effectiveCardId)
@@ -1453,23 +1476,36 @@ function PrivateClueSection({
 
   if (cards.length === 0 && receipts.length === 0) return null
 
-  async function submit() {
-    if (!canSend) return
+  function clearDrag() {
+    drag.current = null
+    setHoverRole('')
+  }
+  function eligible(roleId: string) {
+    return canSend && roleIds.includes(roleId) && (!lockedRoleId || lockedRoleId === roleId)
+  }
+  function canDrop(roleId: string) {
+    const source = drag.current
+    return source && source.session === session.sessionId && source.revision === session.revision
+      && source.card === effectiveCardId && eligible(roleId)
+  }
+
+  async function submit(roleId = effectiveRoleId) {
+    if (!eligible(roleId)) return
     setSending(true)
     try {
-      await run({ command: 'session.send-private-clue', payload: { roleId: effectiveRoleId, cardId: effectiveCardId } })
+      await run({ command: 'session.send-private-clue', payload: { roleId, cardId: effectiveCardId } })
     } finally {
       setSending(false)
     }
   }
 
   return (
-    <div className="mat-block" data-testid="private-clue-section">
+    <section className="house-dispatch" aria-label="私发线索卡" data-testid="private-clue-section">
       <h5><span>私发线索卡</span>{receipts.length > 0 && <span>已发 {receipts.length} 条</span>}</h5>
       {receipts.length > 0 && (
-        <div data-testid="private-clue-receipts" style={{ display: 'grid', gap: 4 }}>
+        <div className="dispatch-receipts" role="list" aria-label="已私发记录" data-testid="private-clue-receipts">
           {receipts.map((item, index) => (
-            <div key={`${item.phaseId}-${item.roleId}-${item.cardId}-${index}`} className="mat">
+            <div key={`${item.phaseId}-${item.roleId}-${item.cardId}-${index}`} className="mat" role="listitem">
               <span>{item.roleId} · {item.label}</span>
               <span className="st sent">已私发</span>
             </div>
@@ -1477,12 +1513,32 @@ function PrivateClueSection({
         </div>
       )}
       {cards.length > 0 && roleIds.length > 0 && (
-        <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>
+        <div className="dispatch-controls">
+          {/* PC 只接收卡片索引。用同组卡背表达选择，不请求或展示专属内容。 */}
+          <div
+            className="dispatch-stack" role="img"
+            aria-label={`拖动已选线索至接收席位：${activeCard?.label}`}
+            title="拖到下方席位直接私发，或选择目标后点私发"
+            draggable={canSend && eligible(effectiveRoleId)}
+            onDragStart={event => {
+              if (!eligible(effectiveRoleId)) { event.preventDefault(); return }
+              // 系统拖板只写一次性标记；卡号、去向与内容都留在当前组件。
+              const token = crypto.getRandomValues(new Uint32Array(2)).join('-')
+              drag.current = { token, card: effectiveCardId, session: session.sessionId, revision: session.revision }
+              event.dataTransfer.effectAllowed = 'copy'
+              event.dataTransfer.setData(dragType, token)
+            }}
+            onDragEnd={clearDrag}
+          >
+            <span className="dispatch-cover">
+              <small>{activeCard?.groupName}</small>
+              <strong>{activeCard?.label}</strong>
+            </span>
+          </div>
           <select
             aria-label="选择私发线索卡"
             value={effectiveCardId}
-            onChange={e => setSelectedCardId(e.target.value)}
-            style={{ fontSize: 'var(--fs-13)', padding: '4px 8px', background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)' }}
+            onChange={e => { clearDrag(); setSelectedCardId(e.target.value) }}
           >
             {cards.map(card => (
               <option key={card.cardId} value={card.cardId}>
@@ -1490,13 +1546,37 @@ function PrivateClueSection({
               </option>
             ))}
           </select>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          {lockedRoleId && <p className="dispatch-bound">仅可私发给{lockedRoleId}</p>}
+          <div className="dispatch-targets" role="group" aria-label="拖至席位直接私发，点按只选中">
+            {roleIds.map(role => (
+              <button
+                type="button" key={role} aria-label={`私发目标：${role}`}
+                aria-pressed={role === effectiveRoleId}
+                disabled={!eligible(role)}
+                data-over={hoverRole === role || undefined}
+                onClick={() => setSelectedRoleId(role)}
+                onDragOver={event => {
+                  if (!canDrop(role)) return
+                  event.preventDefault()
+                  event.dataTransfer.dropEffect = 'copy'
+                  setHoverRole(role)
+                }}
+                onDragLeave={() => setHoverRole('')}
+                onDrop={event => {
+                  event.preventDefault()
+                  const allowed = canDrop(role) && drag.current?.token === event.dataTransfer.getData(dragType)
+                  clearDrag()
+                  if (allowed) { setSelectedRoleId(role); void submit(role) }
+                }}
+              >{role}</button>
+            ))}
+          </div>
+          <div className="dispatch-destination">
             <select
               aria-label="选择私发目标角色"
               value={effectiveRoleId}
               disabled={!!lockedRoleId}
               onChange={e => setSelectedRoleId(e.target.value)}
-              style={{ flex: 1, fontSize: 'var(--fs-13)', padding: '4px 8px', background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)' }}
             >
               {roleIds.map(role => (
                 <option key={role} value={role}>{role}</option>
@@ -1506,7 +1586,7 @@ function PrivateClueSection({
               size="sm"
               variant="outline"
               data-testid="ctrl-send-private-clue"
-              disabled={!canSend}
+              disabled={!eligible(effectiveRoleId)}
               onClick={() => void submit()}
             >
               {sending ? '私发中…' : '私发线索'}
@@ -1514,7 +1594,7 @@ function PrivateClueSection({
           </div>
         </div>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -1624,6 +1704,12 @@ function BgmChannelStrip({
   const activeTrack = (host.currentBgmId ? tracks.find(track => track.id === host.currentBgmId) : undefined)
     ?? tracks.find(track => track.title === host.currentBgmName)
   const activeTrackId = activeTrack?.id ?? host.currentBgmId ?? ''
+  const currentIndex = tracks.findIndex(track => track.id === activeTrackId)
+  const nextTrack = tracks.length > 1 ? tracks[(currentIndex + 1) % tracks.length] : undefined
+  function selectTrack(trackId: string) {
+    setPopOpen(false)
+    void run({ command: 'host.select-bgm', payload: { trackId } })
+  }
   const hasAnyTrack = tracks.length > 0 || Boolean(host.currentBgmName)
   const effectiveVol = bgmMuted ? 0 : volumeDraft
 
@@ -1659,6 +1745,14 @@ function BgmChannelStrip({
           <div className="bgm-vc-sub">{activeTrack?.phaseTitle || (bgmMuted ? '已静音' : bgmPaused ? '已暂停' : '本幕配乐')}</div>
         </button>
         <div className="bgm-ic-grp">
+          {tracks.length > 0 && (
+            <button type="button" className="bgm-sm-ic press" aria-label="下一首"
+              title={nextTrack ? `下一首：${nextTrack.title}` : '曲库只有一首'}
+              disabled={!nextTrack}
+              onClick={() => { if (nextTrack) selectTrack(nextTrack.id) }}>
+              <SkipForward size={14} aria-hidden="true" />
+            </button>
+          )}
           {tracks.length > 0 && (
             <button
               ref={listBtnRef}
@@ -1738,10 +1832,7 @@ function BgmChannelStrip({
                   role="option"
                   aria-selected={selected}
                   className={'pop-item press' + (selected ? ' on' : '')}
-                  onClick={() => {
-                    setPopOpen(false)
-                    void run({ command: 'host.select-bgm', payload: { trackId: track.id } })
-                  }}
+                  onClick={() => selectTrack(track.id)}
                 >
                   <span>{track.title}</span>
                   <span className="pop-tag">{track.phaseTitle}</span>
@@ -1777,6 +1868,11 @@ const StageControlBody = memo(function StageControlBody({
   const host = state.host
   const tablet = state.tablet
   const submissionProgress = session.submissionProgress ?? []
+  const seats = tablet?.seats ?? []
+  const portraits = seatImages(seats)
+  // 服务器按相同座次返回两份名册。显示名可重复，序列不同步时不猜身份。
+  const occupied = seats.map((seat, index) => ({ seat, portrait: portraits[index] })).filter(row => row.seat.joined)
+  const aligned = occupied.length === joinedRoles.length && occupied.every(({ seat }, index) => seat.name === joinedRoles[index])
   const hasLongSeatName = joinedRoles.some(name => name.length > 4)
   const activeSpeakerRole = state.host.messages.find(message => message.author !== 'DM' && message.speechState === 'Speaking')?.author
     ?? null
@@ -1822,15 +1918,23 @@ const StageControlBody = memo(function StageControlBody({
         >
           {joinedRoles.length > 0 || unjoinedCount > 0 ? (
             <div className={'fy-seats' + (hasLongSeatName ? ' is-long-seats' : '')}>
-              {joinedRoles.map((r, i) => (
-                <span key={i} className={'fy-seat' + (activeSpeakerRole === r ? ' talk' : '')} data-testid={`ctrl-seat-${i + 1}`}>
-                  <i className="dot fy-seat-dot" aria-hidden="true" />
-                  {r}
-                </span>
-              ))}
+              {joinedRoles.map((r, i) => {
+                const { seat, portrait } = aligned ? occupied[i] : { seat: undefined, portrait: undefined }
+                return (
+                  <span key={i} className={'fy-seat' + (activeSpeakerRole === r ? ' talk' : '')} data-testid={`ctrl-seat-${i + 1}`}>
+                    <span className="house-face" aria-hidden="true">
+                      {Array.from(r)[0]}
+                      {portrait && <img key={portrait} src={portrait} alt="" onError={e => { e.currentTarget.hidden = true }} />}
+                    </span>
+                    <span>{r}</span>
+                    {(seat?.admin || seat?.online === false) &&
+                      <small>{[seat.admin && '管理员', !seat.online && '离线'].filter(Boolean).join(' · ')}</small>}
+                  </span>
+                )
+              })}
               {Array.from({ length: unjoinedCount }, (_, i) => (
                 <span key={`off-${i}`} className="fy-seat off">
-                  <i className="dot fy-seat-dot" aria-hidden="true" />
+                  <span className="house-face" aria-hidden="true" />
                   空位
                 </span>
               ))}
@@ -2453,7 +2557,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
 
   return (
     <div className="fy-stage-scroll" ref={scrollRef} onScroll={syncScrollPills} data-testid="chat-scroll">
-      <div className="dg-state script-stack">
+      <div className="dg-state script-stack" data-testid="host-reading-column">
         <div className="script transcript fy-live-transcript">
           {hasEarlierMessages && (
             <button
@@ -3240,12 +3344,12 @@ const HostComposerDock = memo(function HostComposerDock({
                     }
                   }}
                 >
-                  <span>{modelLabel}</span>
+                  <HostModelMark label={modelLabel} />
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <polyline points="6 9 12 15 18 9" />
                   </svg>
                 </button>
-                <div className={'mdl-pop glass' + (modelMenuOpen ? ' open' : '')} role="menu" aria-hidden={!modelMenuOpen}>
+                <div className={'mdl-pop glass' + (modelMenuOpen ? ' open' : '')} role="menu" aria-label="主持模型与思考档位" data-testid="composer-model-menu" aria-hidden={!modelMenuOpen}>
                   <div className="mdl-sec"><span>主持模型</span><small /></div>
                   <div className="mdl-list">
                     {candidates.map(candidate => (
@@ -3262,7 +3366,7 @@ const HostComposerDock = memo(function HostComposerDock({
                         }}
                       >
                         <i aria-hidden="true" />
-                        <span>{cleanModelLabel(candidate.label)}</span>
+                        <HostModelMark label={candidate.label || candidate.id} />
                         <small>{modelMenuHint(candidate.label, candidate.provider)}</small>
                       </button>
                     ))}
@@ -3515,7 +3619,7 @@ function ProductionHost({
   const revealMode = revealActive || session.actions.some(action => action.command === 'session.reveal')
   const revealLines = revealText ? revealText.split(/\r?\n+/).filter(Boolean) : []
   const revealLineCount = revealLines.length
-  const revealKick = currentPhase ? `终 · 第${toCnNum(currentPhase.number)}环` : '终 · 第七环'
+  const revealKick = currentPhase ? `终 · 第${toCnNum(currentPhase.number)}环` : '终章'
   const revealPhaseCount = session.phases.length
   const [revealLit, setRevealLit] = useState(false)
   const [revealTitleFormed, setRevealTitleFormed] = useState(false)
@@ -3722,6 +3826,7 @@ function ProductionHost({
   return (
     <div
       className={'fy-host dg dg-local dg-host' + (isDictating ? ' is-dictating' : '') + (logOpen ? ' has-log is-logged' : '') + (showInlineDrawer ? ' has-drawer' : '') + hostPanelLayout + narrowDrawerClasses + chatWidthClass + (showLaunch ? ' is-prepared' : '') + (session.hasSession && session.state !== 'Prepared' ? ' is-session-running' : '') + (hasCountdown ? ' has-countdown' : '') + (countdownWarn ? ' is-countdown-warn' : '') + (countdownEnded ? ' is-countdown-done' : '') + (host.bgmMuted ? ' is-bgm-muted' : '') + (revealMode ? ' is-reveal' : '') + (revealLit ? ' is-lit lit' : '') + (revealTitleFormed ? ' t1' : '') + (revealBeamOpen ? ' t2' : '') + (revealRecapVisible ? ' t3' : '') + (isPaused || pauseRestoring ? ' is-paused' : '') + (pauseRestoring ? ' resumed is-resuming' : '')}
+      data-live-scene={showLaunch ? undefined : 'host'}
       style={{ '--narration-fs': activeNarrationOption.cssVar } as CSSProperties}
     >
       <div className="main-wrap">
@@ -3747,6 +3852,7 @@ function ProductionHost({
         )}
 
         <div className="fy-stage-wrap">
+          {!showLaunch && !revealActive && <HostBackdrop state={state} />}
           {showLaunch ? (
             qrOpen ? null : (
             <div className="fy-stage-scroll p3-ready-state" data-testid="chat-scroll">
@@ -3865,6 +3971,8 @@ function ProductionHost({
                     data-title-formed={String(revealTitleFormed)}
                     data-beam-open={String(revealBeamOpen)}
                     aria-label="真相揭秘"
+                    tabIndex={revealLit ? 0 : -1}
+                    aria-hidden={!revealLit}
                   >
                     <div className="phase fy-truth-phase">
                       <div className={'kick fy-truth-kick' + (revealTitleFormed ? ' is-on' : '')} data-testid={revealActive ? 'phase-kick' : undefined}>{revealKick}</div>
@@ -4696,7 +4804,11 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const effectivePage = optimisticPage ?? state?.page ?? 'library'
   const effectiveLight = optimisticLight ?? state?.setup.lightTheme ?? false
   const experience = state?.setup.experienceJson
-  useLayoutEffect(() => applyPack(document.documentElement, experience, effectiveLight), [experience, effectiveLight])
+  // 公开色板有固定尺寸。对比其值而非快照引用，避免每条对话重新应用全站主题。
+  const paletteKey = effectivePage === 'host' && state?.page === 'host' && state.session.hasSession
+    ? JSON.stringify(state.session.paletteOverrides) : undefined
+  useLayoutEffect(() => applyPack(document.documentElement, experience, effectiveLight,
+    paletteKey ? JSON.parse(paletteKey) : undefined), [experience, effectiveLight, paletteKey])
   const isP2Wizard = effectivePage === 'wizard' && !!state?.wizard && state.wizard.step !== 'Extracting'
   const inActiveHost = !!state && effectivePage === 'host' && state.session.hasSession && state.session.state !== 'Prepared'
   const launchScreen = !!state && state.session.hasSession && state.session.state !== 'Prepared'
@@ -4924,7 +5036,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     setEffort(value)
     setEffortManuallySelected(true)
   }
-  const modelLabel = currentModelObj ? cleanModelLabel(currentModelObj.label) : (model && model !== 'none' ? model : '未选模型')
+  const modelLabel = currentModelObj?.label || model || '未选模型'
   const effortIndex = ['default', 'low', 'medium', 'high', 'xhigh'].indexOf(selectedEffort)
   const pauseResumeAction = state.session.actions.find(a => a.command === 'session.pause-resume')
   const restartAction = state.session.actions.find(a => a.command === 'session.restart')
@@ -5030,6 +5142,10 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     <span>场控</span>
                   </button>
                 )}
+                {!launchScreen && inActiveHost && state.session.publicCoverHash && !state.session.revealedText?.trim() &&
+                  (state.session.state === 'Playing' || state.session.state === 'Paused') && (
+                    <BackdropControl key={state.session.sessionId} />
+                  )}
                 {!launchScreen && pauseResumeAction && isEmptyCommand(pauseResumeAction.command) && (
                   <button
                     type="button"

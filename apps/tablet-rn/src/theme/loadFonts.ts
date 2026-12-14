@@ -18,7 +18,9 @@ const LOCAL_FONT_FAMILIES: Font.FontFamilyDefinition[] = [
       { path: require('../../assets/fonts/NotoSerifSC-200.ttf'), weight: 200 },
       { path: require('../../assets/fonts/NotoSerifSC-300.ttf'), weight: 300 },
       { path: require('../../assets/fonts/NotoSerifSC-400.ttf'), weight: 400 },
+      { path: require('../../assets/fonts/NotoSerifSC-500.ttf'), weight: 500 },
       { path: require('../../assets/fonts/NotoSerifSC-600.ttf'), weight: 600 },
+      { path: require('../../assets/fonts/NotoSerifSC-700.ttf'), weight: 700 },
     ],
   },
   {
