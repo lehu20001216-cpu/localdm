@@ -1,7 +1,8 @@
+import { ActionPressable } from './ActionPressable';
+import { SHAPE } from '../theme/tokens';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,7 +16,7 @@ import type { TabletSubmissionItem } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
 import { FONT } from '../theme/tokens';
-import { COLORS, alpha as designAlpha, del, dur } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha, del, dur } from '../theme/design';
 import type { MotionName } from '../theme/design';
 import { bezierParams, easingSpec } from '../theme/designEasing';
 import { APP_COLORS } from '../theme/appColors';
@@ -236,7 +237,7 @@ export function OverlaySecretPanel({
         ]}
       />
       <MotionView testID="secret-panel" style={[styles.ovPanelWrap, isShortAnswer ? { width: 580 } : null, panelStyle, panelMotion]}>
-        <GlassSurface borderRadius={28} surfaceRole="modal" style={styles.ovPanelGlass}>
+        <GlassSurface borderRadius={SHAPE.hero} surfaceRole="modal" style={styles.ovPanelGlass}>
           {/* 未提交态表单主体 */}
           <MotionView
             testID="secret-body"
@@ -275,7 +276,7 @@ export function OverlaySecretPanel({
                 <Text style={[styles.ovKicker, { color: palette.ink3, fontFamily: FONT.sans }]}>
                   {secondary?.title ?? '暗号'}
                 </Text>
-                <Pressable
+                <ActionPressable
                   testID="secret-code"
                   accessibilityRole="button"
                   accessibilityLabel={`输入${secondary?.title ?? '暗号'}，已输入 ${draftVal.length} 位`}
@@ -305,7 +306,7 @@ export function OverlaySecretPanel({
                     style={styles.ovHiddenInput}
                     accessibilityLabel="输入密码"
                   />
-                </Pressable>
+                </ActionPressable>
               </>
             ) : (
               <MotionView
@@ -417,11 +418,11 @@ export function OverlaySecretPanel({
               </Text>
             ) : null}
 
-            <Pressable
+            <ActionPressable
               testID="secret-submit-btn"
               accessibilityRole="button"
               accessibilityLabel="私密提交"
-              accessibilityState={{ disabled: !ready }}
+              accessibilityState={{ disabled: !ready, busy: sending }}
               disabled={!ready}
               onPress={onSubmit}
               style={[
@@ -441,7 +442,7 @@ export function OverlaySecretPanel({
               <Text style={[styles.ovSubText, { color: palette.on, fontFamily: FONT.sans }]}>
                 私密提交
               </Text>
-            </Pressable>
+            </ActionPressable>
           </MotionView>
 
           {/* 已提交收缩条 (88px) */}
@@ -540,7 +541,7 @@ function OptionCard({
         optionMotion,
       ]}
     >
-      <Pressable
+      <ActionPressable
         testID={`secret-opt-press-${index}`}
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -584,7 +585,7 @@ function OptionCard({
           )}
         </Svg>
         <Text style={[styles.ovOptText, { color: palette.ink, fontFamily: FONT.sans }]}>{label}</Text>
-      </Pressable>
+      </ActionPressable>
     </MotionView>
   );
 }
@@ -647,7 +648,7 @@ const styles = StyleSheet.create({
   },
   ovBody: {
     paddingHorizontal: 28,
-    paddingVertical: 26,
+    paddingVertical: SPACE[6],
   },
   ovKicker: {
     fontSize: 12,
@@ -656,7 +657,7 @@ const styles = StyleSheet.create({
   },
   ovQuestion: {
     fontSize: 20,
-    marginBottom: 14,
+    marginBottom: SPACE[4],
   },
   ovOptsGrid: {
     flexDirection: 'row',
@@ -684,14 +685,14 @@ const styles = StyleSheet.create({
   },
   ovCodeRow: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 6,
+    gap: SPACE[2],
+    marginTop: SPACE[2],
     marginBottom: 24,
     position: 'relative',
   },
   ovCodeCell: {
-    width: 58,
-    height: 66,
+    width: 60,
+    height: 68,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
@@ -705,16 +706,16 @@ const styles = StyleSheet.create({
     left: 0,
     top: 0,
     width: 260,
-    height: 66,
+    height: 68,
     opacity: 0.01,
   },
   ovShortBox: {
     position: 'relative',
     borderRadius: 18,
     borderWidth: 1,
-    paddingHorizontal: 18,
+    paddingHorizontal: SPACE[4],
     paddingTop: 16,
-    paddingBottom: 46,
+    paddingBottom: 48,
     marginBottom: 20,
   },
   ovShortInput: {
@@ -736,7 +737,7 @@ const styles = StyleSheet.create({
   },
   ovExtraItem: {
     gap: 8,
-    marginTop: 10,
+    marginTop: SPACE[2],
   },
   ovShortRingTextInline: {
     fontSize: 12,
@@ -756,7 +757,7 @@ const styles = StyleSheet.create({
   },
   ovSubBtn: {
     width: '100%',
-    height: 54,
+    height: 56,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
@@ -773,7 +774,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     textAlign: 'center',
-    marginBottom: 10,
+    marginBottom: SPACE[2],
   },
   ovSealedRow: {
     position: 'absolute',
@@ -784,13 +785,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 16,
-    paddingLeft: 26,
-    paddingRight: 18,
+    paddingLeft: SPACE[6],
+    paddingRight: SPACE[4],
   },
   ovLockCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',

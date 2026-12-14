@@ -285,11 +285,7 @@ html[data-theme="light"] .dg-bar.is-narrow-drawer .topbar.main-wrap { filter: no
   .dg-host .is-narrow-hidden { display: none; }
 }
 
-/* p3s1（frags/p3.html L45-57）：圆桌光环与开局底栏 7 节点依次画出。 */
-.dg-host.is-session-running .p3-round-table-rim {
-  opacity: .95;
-  animation: p3-rim-glow 2.4s ease-in-out infinite;
-}
+/* p3s1（frags/p3.html L45-57）：开局底栏 7 节点依次画出。 */
 .dg-host.is-prepared:not(.is-session-running) .flow {
   opacity: 0;
   transform: translateY(24px);

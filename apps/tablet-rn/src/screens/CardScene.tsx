@@ -1,3 +1,5 @@
+import { ActionPressable } from '../components/ActionPressable';
+import { SPACE } from '../theme/design';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -95,7 +97,7 @@ function Heading({ w, h, position, n, tilt, group, progress }: Frame & { group: 
       pointerEvents="none"
       style={[{ position: 'absolute', width: w, alignItems: 'center', top }, style]}
     >
-      <Animated.View style={[{ height: 26 }, preStyle]}>
+      <Animated.View style={[{ height: 28 }, preStyle]}>
         <Text
           numberOfLines={1}
           adjustsFontSizeToFit
@@ -210,7 +212,7 @@ function Tile({
         },
       )}
       <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: box.h + 6, alignSelf: 'center',
-        flexDirection: 'row', gap: 5, alignItems: 'center' }, label]}>
+        flexDirection: 'row', gap: SPACE[1], alignItems: 'center' }, label]}>
         <Text testID={'wall-number-' + cardId} style={{ fontSize: 16, color: theme.ink, fontWeight: '600' }}>
           {number}
         </Text>
@@ -353,12 +355,12 @@ export function CardScene({
           );
         })}
         {scenes[current + 1] && (
-          <Pressable accessibilityRole="button" accessibilityLabel={'接下来 ' + scenes[current + 1]!.group}
+          <ActionPressable accessibilityRole="button" accessibilityLabel={'接下来 ' + scenes[current + 1]!.group}
             onPress={() => change(current + 1)}
             style={{ position: 'absolute', right: 24, top: 86, width: Math.max(120, w - 670),
               minHeight: 48, justifyContent: 'center', alignItems: 'flex-end' }}>
             <NextGroup name={scenes[current + 1]!.group} />
-          </Pressable>
+          </ActionPressable>
         )}
         {[-1, 1].map(
           (delta) =>

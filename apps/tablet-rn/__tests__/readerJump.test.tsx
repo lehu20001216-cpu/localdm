@@ -144,7 +144,7 @@ jest.mock('react-native', () => {
           'aria-label': accessibilityLabel,
           'aria-selected': accessibilityState?.selected,
           'data-testid': testID,
-          'data-style': JSON.stringify(flatten(style)),
+          'data-style': JSON.stringify(flatten(typeof style === 'function' ? style({ pressed: false }) : style)),
         },
         children,
       ),

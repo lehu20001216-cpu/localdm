@@ -1,5 +1,7 @@
+import { ActionPressable } from './ActionPressable';
+import { hitArea } from '../theme/touch';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { TabletApi } from '../data/api';
 import {
   type AvatarChoice,
@@ -9,7 +11,7 @@ import {
 } from '../data/chatAvatar';
 import { MBTI_AVATARS } from '../data/mbtiAvatars';
 import type { Role } from '../data/models';
-import { alpha } from '../theme/design';
+import { SPACE, alpha } from '../theme/design';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT, SHAPE } from '../theme/tokens';
 import { ChatAvatar } from './ChatAvatar';
@@ -134,12 +136,12 @@ export function AvatarPicker({
             {options.map((item) => {
               const isSelected = avatarChoiceEquals(currentChoice, item.choice);
               return (
-                <Pressable
+                <ActionPressable
                   key={item.id}
                   testID={`avatar-option-${item.id}`}
                   accessibilityRole="button"
                   accessibilityLabel={item.label}
-                  accessibilityState={{ selected: isSelected, disabled: busy }}
+                  accessibilityState={{ selected: isSelected, disabled: busy, busy }}
                   disabled={busy}
                   onPress={() => void handleBuiltin(item.choice)}
                   style={({ pressed }) => [
@@ -165,7 +167,7 @@ export function AvatarPicker({
                   >
                     {item.label}
                   </Text>
-                </Pressable>
+                </ActionPressable>
               );
             })}
           </View>
@@ -193,12 +195,12 @@ export function AvatarPicker({
               const choice: AvatarChoice = { kind: 'mbti', id: mbti.id };
               const isSelected = avatarChoiceEquals(currentChoice, choice);
               return (
-                <Pressable
+                <ActionPressable
                   key={mbti.id}
                   testID={`avatar-option-mbti-${mbti.id}`}
                   accessibilityRole="button"
                   accessibilityLabel={mbti.label}
-                  accessibilityState={{ selected: isSelected, disabled: busy }}
+                  accessibilityState={{ selected: isSelected, disabled: busy, busy }}
                   disabled={busy}
                   onPress={() => void handleBuiltin(choice)}
                   onLayout={
@@ -245,7 +247,7 @@ export function AvatarPicker({
                   >
                     {mbti.label}
                   </Text>
-                </Pressable>
+                </ActionPressable>
               );
             })}
           </View>
@@ -261,11 +263,12 @@ export function AvatarPicker({
         ) : null}
 
         <View style={styles.actions}>
-          <Pressable
+          <ActionPressable
+            hitSlop={hitArea(44)}
             testID="avatar-pick-photo-btn"
             accessibilityRole="button"
             accessibilityLabel="从相册选"
-            accessibilityState={{ disabled: busy }}
+            accessibilityState={{ disabled: busy, busy }}
             disabled={busy}
             onPress={() => void handlePickPhoto()}
             style={({ pressed }) => [
@@ -280,13 +283,14 @@ export function AvatarPicker({
             <Text style={[styles.actionBtnText, { color: palette.on, fontFamily: FONT.sans }]}>
               从相册选
             </Text>
-          </Pressable>
+          </ActionPressable>
 
-          <Pressable
+          <ActionPressable
+            hitSlop={hitArea(44)}
             testID="avatar-reset-default-btn"
             accessibilityRole="button"
             accessibilityLabel="恢复默认"
-            accessibilityState={{ disabled: busy }}
+            accessibilityState={{ disabled: busy, busy }}
             disabled={busy}
             onPress={() => void handleReset()}
             style={({ pressed }) => [
@@ -301,7 +305,7 @@ export function AvatarPicker({
             <Text style={[styles.actionBtnText, { color: palette.ink, fontFamily: FONT.sans }]}>
               恢复默认
             </Text>
-          </Pressable>
+          </ActionPressable>
         </View>
       </View>
     </GlassModal>
@@ -326,7 +330,7 @@ const styles = StyleSheet.create({
     maxHeight: 460,
   },
   sectionsContainer: {
-    gap: 18,
+    gap: SPACE[4],
     paddingVertical: 4,
   },
   grid: {
@@ -355,7 +359,7 @@ const styles = StyleSheet.create({
     width: 76,
     minHeight: 88,
     alignItems: 'center',
-    gap: 6,
+    gap: SPACE[2],
   },
   optionLabel: {
     fontSize: 12,
@@ -369,7 +373,7 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: 'row',
-    gap: 10,
+    gap: SPACE[2],
   },
   actionBtn: {
     flex: 1,
@@ -378,7 +382,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: SPACE[4],
   },
   actionBtnText: {
     fontSize: 14,

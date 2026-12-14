@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { ClueCard } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
-import { COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 
 /**
@@ -130,7 +130,7 @@ export function AbstractClueFace({
                 {renderHighlightedTitle()}
               </Text>
             </View>
-            <View style={[styles.gridBottomLines, backSearch ? { gap: 9 } : null]}>
+            <View style={[styles.gridBottomLines, backSearch ? { gap: SPACE[2] } : null]}>
               <View style={[styles.gridLine, { width: '100%', backgroundColor: designAlpha(COLORS.night.ink, backLineAlpha) }]} />
               <View style={[styles.gridLine, { width: backLine2, backgroundColor: designAlpha(COLORS.night.ink, backLineAlpha) }]} />
             </View>
@@ -156,12 +156,12 @@ export function AbstractClueFace({
               borderRadius: 4,
               borderWidth: 1.5,
               borderColor: designAlpha(COLORS.night.ink, 0.14),
-              paddingHorizontal: 26,
-              paddingVertical: 22,
+              paddingHorizontal: SPACE[6],
+              paddingVertical: SPACE[6],
             }}
           >
             <View style={{ width: '18%', height: 7, borderRadius: 4, backgroundColor: designAlpha(COLORS.night.ink, 0.10) }} />
-            <View style={{ width: '36%', height: 34, borderRadius: 4, backgroundColor: designAlpha(COLORS.night.ink, 0.10), marginTop: 16, marginBottom: 26 }} />
+            <View style={{ width: '36%', height: 36, borderRadius: 4, backgroundColor: designAlpha(COLORS.night.ink, 0.10), marginTop: 16, marginBottom: SPACE[6] }} />
             <View style={{ width: '100%', height: 8, borderRadius: 4, backgroundColor: designAlpha(COLORS.night.ink, 0.10), marginBottom: 12 }} />
             <View style={{ width: '100%', height: 8, borderRadius: 4, backgroundColor: designAlpha(COLORS.night.ink, 0.10), marginBottom: 12 }} />
             <View style={{ width: '100%', height: 8, borderRadius: 4, backgroundColor: designAlpha(COLORS.night.ink, 0.10), marginBottom: 12 }} />
@@ -244,7 +244,7 @@ export function AbstractClueFace({
               {renderHighlightedTitle()}
             </Text>
           </View>
-          <View style={[styles.gridBottomLines, gridSearch ? { gap: 9 } : null]}>
+          <View style={[styles.gridBottomLines, gridSearch ? { gap: SPACE[2] } : null]}>
             <View style={[styles.gridLine, { width: '100%', backgroundColor: designAlpha(lineInk, 0.18) }]} />
             <View style={[styles.gridLine, { width: gridLine2, backgroundColor: designAlpha(lineInk, 0.18) }]} />
           </View>
@@ -310,7 +310,7 @@ const styles = StyleSheet.create({
     borderColor: designAlpha(COLORS.night.ink, 0.16),
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 18,
+    paddingHorizontal: SPACE[4],
   },
   backEyeline: {
     fontSize: 12,
@@ -322,13 +322,13 @@ const styles = StyleSheet.create({
     fontSize: 28,
     letterSpacing: 3,
     color: COLORS.night.ink,
-    marginBottom: 22,
+    marginBottom: SPACE[6],
   },
   backEyelineSm: {
     fontSize: 10.5,
     letterSpacing: 1.4,
     color: designAlpha(COLORS.night.ink, 0.52),
-    marginBottom: 5,
+    marginBottom: SPACE[1],
   },
   backTitleSm: {
     fontSize: 18,
@@ -371,7 +371,7 @@ const styles = StyleSheet.create({
     flex: 1,
     // 设计稿 `#t5s4 .gface{padding:18px 20px}`
     paddingHorizontal: 20,
-    paddingVertical: 18,
+    paddingVertical: SPACE[4],
     justifyContent: 'space-between',
   },
   gridEyeline: {
@@ -385,7 +385,7 @@ const styles = StyleSheet.create({
     lineHeight: 25.2,
     letterSpacing: 1.68,
     fontWeight: '400',
-    marginTop: 6,
+    marginTop: SPACE[2],
     marginBottom: 12,
   },
   // 设计稿 `#t5s3 .scard h4{margin:8px 0 14px;font:400 22px/1.2 ...}`
@@ -394,7 +394,7 @@ const styles = StyleSheet.create({
     lineHeight: 26.4,
     letterSpacing: 1.76,
     marginTop: 8,
-    marginBottom: 14,
+    marginBottom: SPACE[4],
   },
   gridBottomLines: {
     gap: 8,

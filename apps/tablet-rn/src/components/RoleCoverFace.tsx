@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { ExpoImageSource } from '../data/fakeAssets';
 import { APP_COLORS } from '../theme/appColors';
-import { alpha as designAlpha } from '../theme/design';
+import { SPACE, alpha as designAlpha } from '../theme/design';
 import { FONT, type Palette } from '../theme/tokens';
 import { NightFilterImage } from './NightFilterImage';
 
@@ -161,7 +161,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 28,
-    gap: 10,
+    gap: SPACE[2],
   },
   storyTitle: {
     letterSpacing: 3,
@@ -173,15 +173,15 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   offlineNote: {
-    marginTop: 6,
+    marginTop: SPACE[2],
     letterSpacing: 1,
     textAlign: 'center',
   },
   hintPill: {
     position: 'absolute',
     alignSelf: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingHorizontal: SPACE[4],
+    paddingVertical: SPACE[2],
     borderRadius: 999,
     borderWidth: 1,
   },
@@ -209,7 +209,7 @@ const styles = StyleSheet.create({
     right: 6,
     bottom: 6,
     borderRadius: 8,
-    paddingHorizontal: 6,
+    paddingHorizontal: SPACE[2],
     paddingVertical: 2,
   },
   compactBadgeText: {

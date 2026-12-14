@@ -1064,6 +1064,134 @@
         "value": 32,
         "unit": "px"
       }
+    },
+    "frame-rim": {
+      "$type": "dimension",
+      "$value": {
+        "value": 1,
+        "unit": "px"
+      }
+    },
+    "frame-tile": {
+      "$type": "dimension",
+      "$value": {
+        "value": 10,
+        "unit": "px"
+      }
+    },
+    "frame-dialog-pad": {
+      "$type": "dimension",
+      "$value": {
+        "value": 24,
+        "unit": "px"
+      }
+    },
+    "lead-meta": {
+      "$type": "dimension",
+      "$value": {
+        "value": 16,
+        "unit": "px"
+      }
+    },
+    "lead-control": {
+      "$type": "dimension",
+      "$value": {
+        "value": 20,
+        "unit": "px"
+      }
+    },
+    "lead-body": {
+      "$type": "dimension",
+      "$value": {
+        "value": 24,
+        "unit": "px"
+      }
+    },
+    "lead-prose": {
+      "$type": "dimension",
+      "$value": {
+        "value": 28,
+        "unit": "px"
+      }
+    },
+    "frame-android-touch": {
+      "$type": "dimension",
+      "$value": {
+        "value": 48,
+        "unit": "px"
+      }
+    },
+    "frame-touch": {
+      "$type": "dimension",
+      "$value": {
+        "value": 44,
+        "unit": "px"
+      }
+    },
+    "frame-rail": {
+      "$type": "dimension",
+      "$value": {
+        "value": 64,
+        "unit": "px"
+      }
+    },
+    "frame-cap": {
+      "$type": "dimension",
+      "$value": {
+        "value": 999,
+        "unit": "px"
+      }
+    },
+    "frame-picker-pad": {
+      "$type": "dimension",
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    }
+  },
+  "nightGlass": {
+    "fill": {
+      "$type": "number",
+      "$value": 0.77
+    },
+    "border": {
+      "$type": "number",
+      "$value": 0.13
+    },
+    "highlight": {
+      "$type": "number",
+      "$value": 0.1
+    },
+    "faint": {
+      "$type": "number",
+      "$value": 0.07
+    },
+    "shadow": {
+      "$type": "number",
+      "$value": 0.4
+    }
+  },
+  "dayGlass": {
+    "fill": {
+      "$type": "number",
+      "$value": 0.86
+    },
+    "border": {
+      "$type": "number",
+      "$value": 0.16
+    },
+    "highlight": {
+      "$type": "number",
+      "$value": 0.54
+    },
+    "faint": {
+      "$type": "number",
+      "$value": 0.05
+    },
+    "shadow": {
+      "$type": "number",
+      "$value": 0.14
     }
   }
 }

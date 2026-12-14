@@ -3196,7 +3196,7 @@ const HostComposerDock = memo(function HostComposerDock({
             </div>
           )}
         </div>
-        <div className={'composer glass' + (isSpeaking ? ' is-speaking' : '')} data-testid="composer" data-p4-scenario="p4s1">
+        <div className={'composer glass' + (isSpeaking ? ' is-speaking' : '')} data-testid="composer" data-p4-scenario="p4s1" aria-busy={isGenerating || (isBusy && !isSpeaking)}>
           <div className="cmp-top">
             <div className="cmp-txt" aria-live="polite">
               {dictTokenList

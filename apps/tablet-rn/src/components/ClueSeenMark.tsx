@@ -186,7 +186,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   gridPill: {
-    height: 26,
+    height: 28,
     paddingHorizontal: 12,
     borderRadius: 13,
     alignItems: 'center',

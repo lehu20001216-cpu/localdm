@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { useTheme } from '../theme/ThemeContext';
-import { COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 
 const SEAL_CIRC = 138.2; // 2 * pi * 22
 
@@ -75,10 +75,10 @@ export function SecretSealedStrip({
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: SPACE[4] },
   lock: {
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
     borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',

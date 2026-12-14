@@ -1,6 +1,8 @@
+import { hitArea } from '../theme/touch';
+import { ActionPressable } from './ActionPressable';
 import * as Haptics from 'expo-haptics';
 import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { Platform, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
 import { FONT } from '../theme/tokens';
@@ -123,13 +125,13 @@ export function SegmentedControl<T extends string>({
       {options.map((opt) => {
         const selected = opt.value === value;
         return (
-          <Pressable
+          <ActionPressable
             key={opt.value}
             testID={testIdPrefix ? `${testIdPrefix}-${opt.value}` : undefined}
             accessibilityRole="button"
             accessibilityLabel={opt.label}
             accessibilityState={{ selected }}
-            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+            hitSlop={hitArea(itemHeight, { top: 8, bottom: 8, left: 4, right: 4 })}
             onLayout={onItemLayout(opt.value)}
             onPress={() => {
               playSfx('tap');
@@ -153,7 +155,7 @@ export function SegmentedControl<T extends string>({
             >
               {opt.label}
             </Text>
-          </Pressable>
+          </ActionPressable>
         );
       })}
     </View>

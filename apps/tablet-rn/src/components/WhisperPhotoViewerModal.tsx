@@ -1,3 +1,6 @@
+import { ActionPressable } from './ActionPressable';
+import { hitArea } from '../theme/touch';
+import { SPACE } from '../theme/design';
 import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import React, { useEffect, useState } from 'react';
 import {
@@ -186,18 +189,19 @@ export function WhisperPhotoViewerModal({
             </View>
           </GlassSurface>
 
-          <Pressable
+          <ActionPressable
+            hitSlop={hitArea(40)}
             accessibilityRole="button"
             accessibilityLabel="关闭看图"
             testID="t6s6-close"
             onPress={handleClose}
           >
-            <GlassSurface borderRadius={19} style={styles.vClose}>
+            <GlassSurface borderRadius={20} style={styles.vClose}>
               <View style={styles.vCloseInner}>
                 <AppIcon name="x" size={16} strokeWidth={1.7} color={palette.ink2} />
               </View>
             </GlassSurface>
-          </Pressable>
+          </ActionPressable>
         </Animated.View>
 
         <Pressable
@@ -283,7 +287,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   vPill: {
-    height: 38,
+    height: 40,
     paddingHorizontal: 16,
     justifyContent: 'center',
   },
@@ -294,14 +298,14 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   vClose: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
   vCloseInner: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -319,7 +323,7 @@ const styles = StyleSheet.create({
     flex: 1,
     borderRadius: 10,
     borderWidth: 1.5,
-    padding: 30,
+    padding: SPACE[8],
     flexDirection: 'column',
     overflow: 'hidden',
   },

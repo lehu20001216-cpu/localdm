@@ -1,8 +1,10 @@
+import { ActionPressable } from './ActionPressable';
+import { hitArea, targetFor } from '../theme/touch';
 import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
-  Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -30,7 +32,7 @@ import { useAppReducedMotion } from '../theme/motion';
 import { FONT, MOTION } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeContext';
 import { playSfx } from '../utils/sfx';
-import { alpha as designAlpha } from '../theme/design';
+import { SPACE, alpha as designAlpha } from '../theme/design';
 import { EASE, timing } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
@@ -67,7 +69,8 @@ export function ClueAttachButton({
 }) {
   const palette = useTheme();
   return (
-    <Pressable
+    <ActionPressable
+      hitSlop={hitArea(size)}
       accessibilityRole="button"
       accessibilityLabel="引用线索"
       testID="clue-attach-btn"
@@ -90,7 +93,7 @@ export function ClueAttachButton({
         strokeWidth={1.6}
         color={active ? palette.on : palette.ink2}
       />
-    </Pressable>
+    </ActionPressable>
   );
 }
 
@@ -110,18 +113,20 @@ const ComposerChipItem = React.memo(function ComposerChipItem({
   const badgeMotion = designAnimation('t6pop', '#t6s5 .cchip', { reducedMotion });
 
   return (
-    <MotionView testID={`clue-chip-pop-${card.cardId}`} style={badgeMotion}>
-      <View
-        style={[
-          styles.cchip,
-          compact && styles.cchipCompact,
-          {
-            backgroundColor: withAlpha(palette.brass, 0.16),
-            borderColor: withAlpha(palette.brass, 0.48),
-          },
-        ]}
-      >
-        <Pressable
+    <MotionView testID={`clue-chip-pop-${card.cardId}`} style={[styles.cchipSlot, onInspect && styles.cchipPair, badgeMotion]}>
+      <View style={styles.cchipRow}>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.cchip,
+            compact && styles.cchipCompact,
+            {
+              backgroundColor: withAlpha(palette.brass, 0.16),
+              borderColor: withAlpha(palette.brass, 0.48),
+            },
+          ]}
+        />
+        <ActionPressable
           accessibilityRole="button"
           accessibilityLabel={onInspect ? `查看引用 ${card.displayName}` : `移除引用 ${card.displayName}`}
           onPress={onInspect ?? onRemove}
@@ -162,17 +167,16 @@ const ComposerChipItem = React.memo(function ComposerChipItem({
           >
             {card.displayName}
           </Text>
-        </Pressable>
+        </ActionPressable>
         {onInspect ? (
-          <Pressable
+          <ActionPressable
             accessibilityRole="button"
             accessibilityLabel={`移除引用 ${card.displayName}`}
             onPress={onRemove}
-            hitSlop={4}
             style={({ pressed }) => [styles.cchipRemove, { opacity: pressed ? 0.6 : 1 }]}
           >
             <AppIcon name="x" size={11} strokeWidth={1.8} color={palette.ink2} />
-          </Pressable>
+          </ActionPressable>
         ) : null}
       </View>
     </MotionView>
@@ -250,7 +254,7 @@ const CluePickerThumb = React.memo(function CluePickerThumb({
   const line3Pct = `${line3Widths[index % line3Widths.length]}%` as `${number}%`;
 
   return (
-    <Pressable
+    <ActionPressable
       accessibilityRole="button"
       accessibilityLabel={`引用 ${card.displayName}`}
       testID={`clue-thumb-${card.cardId}`}
@@ -338,7 +342,7 @@ const CluePickerThumb = React.memo(function CluePickerThumb({
           {selected ? String(orderNumber) : ''}
         </Text>
       </Animated.View>
-    </Pressable>
+    </ActionPressable>
   );
 });
 
@@ -606,7 +610,8 @@ export function ClueAttachmentTray({
                 </Text>
               </View>
 
-              <Pressable
+              <ActionPressable
+                hitSlop={hitArea(36)}
                 accessibilityRole="button"
                 accessibilityLabel="附上"
                 testID="clue-picker-confirm"
@@ -623,9 +628,10 @@ export function ClueAttachmentTray({
                 <Text style={[styles.attachCtaTxt, { color: palette.on, fontFamily: FONT.sans }]}>
                   附上
                 </Text>
-              </Pressable>
+              </ActionPressable>
 
-              <Pressable
+              <ActionPressable
+                hitSlop={hitArea(36)}
                 accessibilityRole="button"
                 accessibilityLabel="关闭线索选择"
                 testID="clue-picker-close"
@@ -634,12 +640,12 @@ export function ClueAttachmentTray({
                   onClosePicker();
                 }}
               >
-                <GlassSurface borderRadius={17} style={styles.pclose}>
+                <GlassSurface borderRadius={18} style={styles.pclose}>
                   <View style={styles.pcloseInner}>
                     <AppIcon name="x" size={15} strokeWidth={1.7} color={palette.ink2} />
                   </View>
                 </GlassSurface>
-              </Pressable>
+              </ActionPressable>
             </View>
 
             <ScrollView
@@ -696,37 +702,46 @@ const styles = StyleSheet.create({
   cmpChips: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: SPACE[2],
     flexShrink: 1,
     minWidth: 0,
     overflow: 'hidden',
   },
-  cchip: {
-    height: 36,
-    paddingLeft: 6,
-    paddingRight: 8,
-    borderRadius: 999,
-    borderWidth: 1,
+  cchipSlot: {
+    flexShrink: 1,
+    minWidth: targetFor(Platform.OS),
+  },
+  cchipPair: {
+    minWidth: targetFor(Platform.OS) * 2,
+  },
+  cchipRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    flexShrink: 0,
+  },
+  cchip: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 36,
+    borderRadius: 999,
+    borderWidth: 1,
   },
   cchipCompact: {
     height: 32,
-    paddingLeft: 5,
-    paddingRight: 6,
   },
   cchipMain: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingRight: 2,
+    gap: SPACE[2],
+    paddingHorizontal: SPACE[2],
+    minWidth: targetFor(Platform.OS),
+    minHeight: targetFor(Platform.OS),
   },
   cchipRemove: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: targetFor(Platform.OS),
+    height: targetFor(Platform.OS),
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -750,11 +765,12 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   cchipText: {
+    flexShrink: 1,
     fontSize: 13,
   },
   cchipTextCompact: {
     fontSize: 12,
-    maxWidth: 78,
+    maxWidth: 80,
   },
   tray: {
     width: '100%',
@@ -762,7 +778,7 @@ const styles = StyleSheet.create({
   },
   pickerCard: {
     width: '100%',
-    paddingTop: 18,
+    paddingTop: SPACE[4],
     paddingHorizontal: 20,
     paddingBottom: 20,
     borderWidth: StyleSheet.hairlineWidth,
@@ -771,13 +787,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginBottom: 14,
+    marginBottom: SPACE[4],
   },
   ttlRow: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'baseline',
-    gap: 10,
+    gap: SPACE[2],
   },
   ttl: {
     fontSize: 15,
@@ -788,7 +804,7 @@ const styles = StyleSheet.create({
   },
   attachCta: {
     height: 36,
-    paddingHorizontal: 18,
+    paddingHorizontal: SPACE[4],
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
@@ -798,14 +814,14 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   pclose: {
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
   pcloseInner: {
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -820,7 +836,7 @@ const styles = StyleSheet.create({
   cthumb: {
     position: 'relative',
     borderRadius: 14,
-    padding: 10,
+    padding: SPACE[2],
     borderWidth: 1,
   },
   art: {
@@ -835,12 +851,12 @@ const styles = StyleSheet.create({
     height: 9,
     width: '46%',
     borderRadius: 3,
-    marginBottom: 10,
+    marginBottom: SPACE[2],
   },
   artLine: {
     height: 5,
     borderRadius: 3,
-    marginBottom: 7,
+    marginBottom: SPACE[2],
   },
   nm: {
     fontSize: 13,

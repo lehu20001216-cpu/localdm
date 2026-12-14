@@ -1,3 +1,4 @@
+import { SPACE } from '../theme/design';
 import React, { useContext, useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -271,7 +272,7 @@ export function BookTransition({
 
       {/* 右上「退出书页」按钮 */}
       <Animated.View style={[styles.closeBtnWrap, { top: closeTop }, exitBtnStyle]}>
-        <GlassSurface borderRadius={19} style={styles.closeBtnPill}>
+        <GlassSurface borderRadius={20} style={styles.closeBtnPill}>
           <Text style={[styles.closeBtnText, { color: palette.ink2 }]}>退出书页</Text>
         </GlassSurface>
       </Animated.View>
@@ -297,8 +298,8 @@ const styles = StyleSheet.create({
     zIndex: 50,
   },
   closeBtnPill: {
-    height: 38,
-    paddingHorizontal: 18,
+    height: 40,
+    paddingHorizontal: SPACE[4],
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

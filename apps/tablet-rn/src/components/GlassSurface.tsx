@@ -6,8 +6,8 @@ import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { SHAPE } from '../theme/tokens';
 import { androidGlassAlpha } from './androidLayout';
-import { COLORS, alpha as designAlpha } from '../theme/design';
-import { APP_COLORS } from '../theme/appColors';
+import { alpha as designAlpha } from '../theme/design';
+import { APP_COLORS, APP_GLASS } from '../theme/appColors';
 
 let NativeGlassView: React.ComponentType<{
   style?: StyleProp<ViewStyle>;
@@ -70,20 +70,26 @@ export function GlassSurface({
 }: GlassSurfaceProps) {
   const palette = useTheme();
   const app = useAppState();
-  const [reduceTransparency, setReduceTransparency] = useState(false);
+  // Prefer an opaque first paint until iOS reports its accessibility state.
+  const [reduceTransparency, setReduceTransparency] = useState(
+    () => Platform.OS === 'ios' && typeof AccessibilityInfo?.isReduceTransparencyEnabled === 'function',
+  );
 
   useEffect(() => {
     let active = true;
+    let changed = false;
     if (typeof AccessibilityInfo?.isReduceTransparencyEnabled === 'function') {
       void AccessibilityInfo.isReduceTransparencyEnabled()
         .then((enabled) => {
-          if (active) setReduceTransparency(Boolean(enabled));
+          if (active && !changed) setReduceTransparency(Boolean(enabled));
         })
         .catch(() => {});
     }
     const sub =
       typeof AccessibilityInfo?.addEventListener === 'function'
         ? AccessibilityInfo.addEventListener('reduceTransparencyChanged', (enabled) => {
+            // A late query must not undo an event that came in after it started.
+            changed = true;
             if (active) setReduceTransparency(Boolean(enabled));
           })
         : null;
@@ -95,7 +101,11 @@ export function GlassSurface({
 
   const rawGlassPref = overrideGlassStyle ?? app.glassStyle;
   const glassPref = reduceTransparency ? 'solid' : rawGlassPref;
-  const alpha = 0.62;
+  const recipe = palette.isDark ? APP_GLASS.night : APP_GLASS.day;
+  const solid = glassPref === 'solid';
+  const clear = glassPref === 'clear';
+  const modal = surfaceRole === 'modal';
+  const modalTint = designAlpha(palette.panel, 0.95);
   // Android SDK 58 的真实背景模糊要求 BlurTargetView，不能直接沿用旧 experimentalBlurMethod。
   // 先统一使用较不透明的渐变兜底，避免不同 GPU 上的模糊失效及滚动掉帧。
   const androidFallback = Platform.OS === 'android' && glassPref !== 'solid';
@@ -113,11 +123,11 @@ export function GlassSurface({
       ? {}
       : Platform.OS === 'web'
         ? ({
-            boxShadow: `0 18px 50px -18px ${designAlpha(APP_COLORS.black, 0.55)}, inset 0 1px 0 ${palette.glassHighlight}`,
+            boxShadow: `0 18px 50px -18px ${designAlpha(APP_COLORS.black, recipe.shadow)}, inset 0 1px 0 ${palette.glassHighlight}`,
           } as unknown as ViewStyle)
         : {
             shadowColor: APP_COLORS.black,
-            shadowOpacity: palette.isDark ? 0.42 : 0.14,
+            shadowOpacity: recipe.shadow,
             shadowRadius: 28,
             shadowOffset: { width: 0, height: 14 },
             elevation: 12,
@@ -126,7 +136,7 @@ export function GlassSurface({
   const containerBase: ViewStyle = {
     borderRadius,
     overflow: 'hidden',
-    borderWidth: chrome === 'none' ? 0 : 1,
+    borderWidth: chrome === 'none' ? 0 : SHAPE.rim,
     borderColor: chrome === 'none' ? 'transparent' : palette.glassBorder,
     ...shadowStyle,
   };
@@ -134,19 +144,8 @@ export function GlassSurface({
   if (supportsNativeGlass && NativeGlassView) {
     const GlassComp = NativeGlassView;
     const effectStyle = glassPref === 'clear' ? 'clear' : 'regular';
-    const resolvedTint =
-      tintColor ??
-      (surfaceRole === 'modal'
-        ? palette.isDark
-          ? designAlpha(COLORS.night.panel, 0.95)
-          : designAlpha(COLORS.day.panel, 0.95)
-        : palette.isDark
-          ? designAlpha(COLORS.night.panel, 0.22 * alpha)
-          : designAlpha(COLORS.day.panel, 0.45 * alpha));
-    const modalBackdropColor =
-      surfaceRole === 'modal'
-        ? tintColor ?? (palette.isDark ? designAlpha(COLORS.night.panel, 0.95) : designAlpha(COLORS.day.panel, 0.95))
-        : null;
+    const nativeWeight = (palette.isDark ? 0.24 : 0.36) * (clear ? 0.65 : 1);
+    const resolvedTint = modal ? modalTint : tintColor ?? designAlpha(palette.panel, recipe.fill * nativeWeight);
     return (
       <GlassComp
         glassEffectStyle={effectStyle}
@@ -154,80 +153,26 @@ export function GlassSurface({
         colorScheme={palette.isDark ? 'dark' : 'light'}
         style={[containerBase, stripBackgroundColor(style)]}
       >
-        {modalBackdropColor ? (
-          <View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { backgroundColor: modalBackdropColor }]}
-          />
+        {modal ? (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: palette.panel }]}>
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: modalTint }]} />
+          </View>
         ) : null}
         {children}
       </GlassComp>
     );
   }
 
-  // Fallback：BlurView + 半透明渐变底 + 上缘 1px 高光
-  const intensity =
-    glassPref === 'solid' ? 0 : glassPref === 'clear' ? Math.round(40 * alpha) : Math.round(80 * alpha);
-  const topAlpha =
-    glassPref === 'solid'
-      ? 0.96
-      : surfaceRole === 'modal'
-        ? 0.95
-        : palette.isDark
-          ? (glassPref === 'clear' ? 0.08 : 0.16) * alpha + 0.04
-          : (glassPref === 'clear' ? 0.36 : 0.64) * alpha + 0.12;
-  const bottomAlpha =
-    glassPref === 'solid'
-      ? 0.94
-      : surfaceRole === 'modal'
-        ? 0.95
-        : palette.isDark
-          ? (glassPref === 'clear' ? 0.03 : 0.07) * alpha + 0.02
-          : (glassPref === 'clear' ? 0.22 : 0.38) * alpha + 0.08;
-
-  const [resolvedTop, resolvedBottom] =
-    androidFallback && surfaceRole !== 'modal'
-      ? androidGlassAlpha(glassPref, palette.isDark, topAlpha, bottomAlpha)
-      : [topAlpha, bottomAlpha];
-
-  const finalTopAlpha = resolvedTop;
-  const finalBottomAlpha = resolvedBottom;
-
-  const baseRgb = palette.isDark
-    ? glassPref === 'solid'
-      ? '42, 16, 22'
-      : '30, 12, 16'
-    : glassPref === 'solid'
-      ? '255, 251, 245'
-      : '255, 250, 244';
-
-  const resolvedTopFill =
-    tintColor ??
-    (Platform.OS === 'web'
-      ? glassPref === 'solid'
-        ? palette.panel
-        : surfaceRole === 'modal'
-          ? `rgba(${baseRgb}, ${Math.min(1, finalTopAlpha).toFixed(2)})`
-          : glassPref === 'clear'
-            ? palette.isDark
-              ? designAlpha(COLORS.night.panel, 0.54)
-              : designAlpha(COLORS.day.panel, 0.54)
-            : palette.glassFillTop
-      : `rgba(${baseRgb}, ${Math.min(1, finalTopAlpha).toFixed(2)})`);
-
-  const resolvedBottomFill =
-    tintColor ??
-    (Platform.OS === 'web'
-      ? glassPref === 'solid'
-        ? palette.panel
-        : surfaceRole === 'modal'
-          ? `rgba(${baseRgb}, ${Math.min(1, finalBottomAlpha).toFixed(2)})`
-          : glassPref === 'clear'
-            ? palette.isDark
-              ? designAlpha(COLORS.night.panel, 0.54)
-              : designAlpha(COLORS.day.panel, 0.54)
-            : palette.glassFillBottom
-      : `rgba(${baseRgb}, ${Math.min(1, finalBottomAlpha).toFixed(2)})`);
+  // The Android path has no blur target; keep the denser floor in androidGlassAlpha.
+  // Never reuse a previous theme's RGB triplet for the fallback.
+  const intensity = clear ? 25 : 50;
+  const top = recipe.fill * (clear ? 0.66 : 1);
+  const bottom = top - recipe.faint;
+  const [topAlpha, bottomAlpha] = androidFallback && !modal
+    ? androidGlassAlpha(glassPref, palette.isDark, top, bottom)
+    : [top, bottom];
+  const paint = (opacity: number) => modal ? modalTint : tintColor ?? designAlpha(palette.panel, opacity);
+  const opaque = solid || modal;
 
   const webBackdropStyle: ViewStyle =
     Platform.OS === 'web' && glassPref !== 'solid'
@@ -238,7 +183,7 @@ export function GlassSurface({
       : {};
 
   return (
-    <View style={[containerBase, webBackdropStyle, style]}>
+    <View style={[containerBase, webBackdropStyle, style, opaque && { backgroundColor: palette.panel }]}>
       {Platform.OS === 'ios' && glassPref !== 'solid' ? (
         <BlurView
           pointerEvents="none"
@@ -247,13 +192,19 @@ export function GlassSurface({
           style={StyleSheet.absoluteFill}
         />
       ) : null}
-      <LinearGradient
-        pointerEvents="none"
-        colors={[resolvedTopFill, resolvedBottomFill]}
-        start={{ x: 0.5, y: 0 }}
-        end={{ x: 0.5, y: 1 }}
-        style={StyleSheet.absoluteFill}
-      />
+      {solid ? (
+        tintColor && !modal ? (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tintColor }]} />
+        ) : null
+      ) : (
+        <LinearGradient
+          pointerEvents="none"
+          colors={[paint(topAlpha), paint(bottomAlpha)]}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+      )}
       {chrome !== 'none' && Platform.OS !== 'web' ? (
         <View
           pointerEvents="none"

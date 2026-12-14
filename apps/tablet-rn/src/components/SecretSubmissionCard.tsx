@@ -1,5 +1,6 @@
+import { ActionPressable } from './ActionPressable';
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import type { OverlaySecretPanelProps } from './OverlaySecretPanel';
 import type { TabletSubmissionClient, TabletSubmissionContext } from '../data/api';
@@ -273,12 +274,12 @@ export function SecretSubmissionCard({
   return (
     <>
       <View style={{ position: 'absolute', top: 88, alignSelf: 'center', zIndex: 32 }}>
-        <Pressable testID="secret-toggle" accessibilityRole="button" accessibilityLabel={toggleLabel}
+        <ActionPressable testID="secret-toggle" accessibilityRole="button" accessibilityLabel={toggleLabel}
           accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
           style={{ minHeight: 48, minWidth: 88, justifyContent: 'center', alignItems: 'center',
             borderRadius: 18, backgroundColor: palette.paper, paddingHorizontal: 20 }}>
           <Text style={{ color: palette.ink, fontSize: 16 }}>{toggleLabel}</Text>
-        </Pressable>
+        </ActionPressable>
       </View>
       {expanded && (
     <OverlaySecretPanel

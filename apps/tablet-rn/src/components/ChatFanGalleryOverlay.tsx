@@ -1,3 +1,5 @@
+import { ActionPressable } from './ActionPressable';
+import { hitArea } from '../theme/touch';
 import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import React, { useEffect, useState } from 'react';
 import {
@@ -34,7 +36,7 @@ import { safeWithDelay, useAppReducedMotion } from '../theme/motion';
 import { FONT, MOTION } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeContext';
 import { playSfx } from '../utils/sfx';
-import { COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { EASE, timing } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
@@ -361,18 +363,19 @@ export function ChatFanGalleryOverlay({
             />
           </View>
 
-          <Pressable
+          <ActionPressable
+            hitSlop={hitArea(40)}
             accessibilityRole="button"
             accessibilityLabel="关闭线索画廊"
             testID="t6s4-close"
             onPress={handleClose}
           >
-            <GlassSurface borderRadius={19} style={styles.gclose}>
+            <GlassSurface borderRadius={20} style={styles.gclose}>
               <View style={styles.gcloseInner}>
                 <AppIcon name="x" size={16} strokeWidth={1.7} color={palette.ink2} />
               </View>
             </GlassSurface>
-          </Pressable>
+          </ActionPressable>
         </Animated.View>
 
         <View style={[styles.centerStage, { minHeight: height }]} pointerEvents="box-none">
@@ -414,7 +417,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   gpill: {
-    height: 38,
+    height: 40,
     paddingHorizontal: 16,
     justifyContent: 'center',
   },
@@ -434,14 +437,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   gclose: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
   gcloseInner: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -463,7 +466,7 @@ const styles = StyleSheet.create({
     inset: 0,
     borderRadius: 16,
     borderWidth: 1,
-    padding: 22,
+    padding: SPACE[6],
     shadowColor: APP_COLORS.black,
     shadowOffset: { width: 0, height: 28 },
     shadowOpacity: 0.78,
@@ -490,7 +493,7 @@ const styles = StyleSheet.create({
     height: 18,
     width: '48%',
     borderRadius: 4,
-    marginBottom: 22,
+    marginBottom: SPACE[6],
   },
   glineBody: {
     height: 7,

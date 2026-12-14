@@ -52,3 +52,59 @@ export const SPACE = {
   7: 28,
   8: 32,
 } as const;
+
+export const LEADING = {
+  meta: 16,
+  control: 20,
+  body: 24,
+  prose: 28,
+} as const;
+
+export const SHAPE = {
+  rim: 1,
+  sm: 8,
+  tile: 10,
+  card: 12,
+  inset: 16,
+  glassPad: 20,
+  sheetPad: 28,
+  dialogPad: 24,
+  rail: 64,
+  touch: 44,
+  androidTouch: 48,
+  chip: 16,
+  pill: 22,
+  capsule: 32,
+  cap: 999,
+  glass: 32,
+  dialog: 33,
+  sheet: 37,
+  menu: 21,
+  drawer: 27,
+  model: 29,
+  audio: 17,
+  selectable: 19,
+  panel: 20,
+  hero: 28,
+  field: 24,
+  preview: 21,
+  popover: 18,
+  pickerPad: 8,
+} as const;
+
+export const GLASS = {
+  night: {
+    fill: 0.77,
+    border: 0.13,
+    highlight: 0.1,
+    faint: 0.07,
+    shadow: 0.4,
+  },
+  day: {
+    fill: 0.86,
+    border: 0.16,
+    highlight: 0.54,
+    faint: 0.05,
+    shadow: 0.14,
+  },
+} as const;

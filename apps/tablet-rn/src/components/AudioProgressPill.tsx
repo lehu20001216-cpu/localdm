@@ -1,3 +1,6 @@
+import { ActionPressable } from './ActionPressable';
+import { hitArea } from '../theme/touch';
+import { LEADING, SPACE } from '../theme/design';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MotionView } from '../theme/cssMotion';
@@ -353,7 +356,8 @@ export function AudioProgressPill({
         accessibilityLabel={inferredExpired ? `${accessibilityLabel} 语音已过期` : accessibilityLabel}
         testID={testId}
       >
-        <Pressable
+        <ActionPressable
+          hitSlop={hitArea(40)}
           accessibilityRole="button"
           accessibilityLabel={
             inferredExpired ? '语音已过期' : isPlaying ? '暂停这段音频' : '播放这段音频'
@@ -374,9 +378,10 @@ export function AudioProgressPill({
             strokeWidth={1.8}
             color={inferredExpired ? palette.ink3 : palette.on}
           />
-        </Pressable>
+        </ActionPressable>
 
         <Pressable
+          hitSlop={hitArea(32)}
           accessibilityRole="adjustable"
           accessibilityLabel="点击或拖动调整播放位置"
           accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
@@ -465,20 +470,20 @@ const styles = StyleSheet.create({
   },
   vmeta: {
     fontSize: 12,
-    lineHeight: 19.2,
+    lineHeight: LEADING.control,
     letterSpacing: 0.96,
-    paddingHorizontal: 6,
+    paddingHorizontal: SPACE[2],
   },
   vcaps: {
-    width: 470,
+    width: 472,
     maxWidth: '100%',
     height: 64,
     borderRadius: 20,
     paddingLeft: 12,
-    paddingRight: 18,
+    paddingRight: SPACE[4],
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: SPACE[4],
     borderWidth: 1,
   },
   vplay: {
@@ -523,17 +528,18 @@ const styles = StyleSheet.create({
     letterSpacing: 0.72,
   },
   clock: {
+    fontVariant: ['tabular-nums'],
     fontSize: 12,
   },
   vhint: {
     fontSize: 12,
-    lineHeight: 19.2,
-    paddingLeft: 6,
+    lineHeight: LEADING.control,
+    paddingLeft: SPACE[2],
     marginTop: 2,
   },
   status: {
     marginTop: 2,
     fontSize: 11,
-    paddingHorizontal: 6,
+    paddingHorizontal: SPACE[2],
   },
 });

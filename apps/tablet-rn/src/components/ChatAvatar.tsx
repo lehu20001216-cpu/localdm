@@ -1,4 +1,5 @@
 import * as Haptics from 'expo-haptics';
+import { hitArea } from '../theme/touch';
 import React, { useEffect, useState } from 'react';
 import { Image as RNImage, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
@@ -197,7 +198,7 @@ export function ChatAvatar({
       }
     : undefined;
 
-  const pad = Math.max(0, Math.ceil((44 - size) / 2));
+  const pad = hitArea(size);
   return (
     <Pressable
       testID={testID}

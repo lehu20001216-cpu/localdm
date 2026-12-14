@@ -1,3 +1,4 @@
+import { ActionPressable } from '../components/ActionPressable';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import { IOSOutputFormat, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
@@ -8,7 +9,6 @@ import {
   FlatList,
   Keyboard,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -58,7 +58,8 @@ import type { ClueCard, PrivateMessage, Role } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
 import { isNativeAppleSpeechAvailable } from '../data/nativeBridge';
 import { useTheme } from '../theme/ThemeContext';
-import { alpha, dur } from '../theme/design';
+import { hitArea } from '../theme/touch';
+import { LEADING, SPACE, alpha, dur } from '../theme/design';
 import { MOTION } from '../theme/tokens';
 
 export interface WhisperDraftState {
@@ -527,7 +528,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
         ) : null}
         {failedWhisper && !pendingWhisper ? (
           <View style={styles.meRow}>
-            <Pressable
+            <ActionPressable
               testID="whisper-failed-bubble"
               accessibilityRole="button"
               accessibilityLabel={`发送失败：${failedWhisper.error}，点击重发`}
@@ -544,7 +545,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
               <Text style={[styles.failedRetryHint, { color: palette.warn }]}>
                 {failedWhisper.error} · 点击重发
               </Text>
-            </Pressable>
+            </ActionPressable>
             {footerMeAvatarSlot}
           </View>
         ) : null}
@@ -1121,13 +1122,14 @@ const WhisperComposer = React.memo(function WhisperComposer({
             {voiceMode === 'preparing' || voiceMode === 'recording' ? (
               <Text style={{ color: palette.warn, fontSize: 13, fontVariant: ['tabular-nums'] }}>{secs}s</Text>
             ) : null}
-            <Pressable
+            <ActionPressable
               testID="whisper-mic-btn"
               accessibilityRole="button"
               accessibilityLabel={voiceMode === 'preparing' || voiceMode === 'recording' ? '结束录音' : '开始私聊语音输入'}
               accessibilityState={{
                 selected: voiceMode === 'preparing' || voiceMode === 'recording',
-                disabled: voiceMode === 'transcribing' || (hostBusy && !hostSpeaking),
+                disabled: voiceMode === 'transcribing' || (voiceMode === 'idle' && hostBusy && !hostSpeaking),
+                busy: voiceMode === 'transcribing',
               }}
               disabled={voiceMode === 'transcribing'}
               hitSlop={6}
@@ -1140,7 +1142,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
                 {
                   backgroundColor:
                     voiceMode === 'preparing' || voiceMode === 'recording' ? palette.warn : alpha(palette.ink, 0.1),
-                  opacity: voiceMode === 'transcribing' || (hostBusy && !hostSpeaking) ? 0.45 : 1,
+                  opacity: voiceMode === 'transcribing' || (voiceMode === 'idle' && hostBusy && !hostSpeaking) ? 0.45 : 1,
                 },
               ]}
             >
@@ -1149,12 +1151,12 @@ const WhisperComposer = React.memo(function WhisperComposer({
                 size={16}
                 color={voiceMode === 'preparing' || voiceMode === 'recording' ? palette.on : palette.ink2}
               />
-            </Pressable>
+            </ActionPressable>
             {draft.trim().length > 0 ? (
-              <Pressable
+              <ActionPressable
                 accessibilityRole="button"
                 accessibilityLabel="发送私聊"
-                hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
+                hitSlop={hitArea(40, { top: 4, bottom: 4, left: 2, right: 2 })}
                 disabled={!canSend}
                 onPress={() => void handleSend()}
                 style={[
@@ -1166,7 +1168,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
                 ]}
               >
                 <AppIcon name="send" size={16} color={canSend ? palette.on : palette.ink3} />
-              </Pressable>
+              </ActionPressable>
             ) : null}
           </View>
         </GlassSurface>
@@ -1298,7 +1300,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
+    gap: SPACE[2],
   },
   privacyRule: {
     flex: 1,
@@ -1307,7 +1309,7 @@ const styles = StyleSheet.create({
   privacyBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: SPACE[2],
     paddingVertical: 4,
     paddingHorizontal: 12,
     borderRadius: 999,
@@ -1378,7 +1380,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     alignItems: 'flex-start',
-    gap: 10,
+    gap: SPACE[2],
   },
   meMsgWrap: {
     width: '100%',
@@ -1399,7 +1401,7 @@ const styles = StyleSheet.create({
   meText: {
     // 设计稿 .me：15px/1.55。
     fontSize: 15,
-    lineHeight: 23.25,
+    lineHeight: LEADING.body,
   },
   inputWrap: {
     position: 'absolute',
@@ -1409,8 +1411,8 @@ const styles = StyleSheet.create({
   errorPill: {
     maxWidth: 860,
     marginBottom: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: SPACE[4],
+    paddingVertical: SPACE[2],
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
   },
@@ -1440,7 +1442,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     height: 56,
-    paddingLeft: 18,
+    paddingLeft: SPACE[4],
     paddingRight: 8,
   },
   textInput: {
@@ -1473,6 +1475,6 @@ const styles = StyleSheet.create({
   },
   failedRetryHint: {
     fontSize: 12,
-    marginTop: 6,
+    marginTop: SPACE[2],
   },
 });

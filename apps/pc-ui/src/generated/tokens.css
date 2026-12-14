@@ -92,6 +92,13 @@
   --ink2: #D9C2AF;
   --ink3: #BA9E8D;
   --line: #654049;
+  --glass-fill-pct: 77%;
+  --glass-border-pct: 13%;
+  --glass-highlight-pct: 10%;
+  --glass-faint-pct: 7%;
+  --glass-shadow-pct: 40%;
+  --surface-hairline: color-mix(in srgb, var(--ink) var(--glass-border-pct), transparent);
+  --glass-glint: var(--ink);
 }
 :root[data-theme=light] {
   --bg: #F3ECE2;
@@ -102,6 +109,13 @@
   --ink2: #5E4740;
   --ink3: #7E655A;
   --line: #D3BEAB;
+  --glass-fill-pct: 86%;
+  --glass-border-pct: 16%;
+  --glass-highlight-pct: 54%;
+  --glass-faint-pct: 5%;
+  --glass-shadow-pct: 14%;
+  --surface-hairline: color-mix(in srgb, var(--ink) var(--glass-border-pct), transparent);
+  --glass-glint: var(--high);
 }
 :root {
   --radius-sm: 8px;
@@ -128,6 +142,47 @@
   --space-6: 24px;
   --space-7: 28px;
   --space-8: 32px;
+  --frame-rim: 1px;
+  --frame-tile: 10px;
+  --frame-dialog-pad: 24px;
+  --lead-meta: 16px;
+  --lead-control: 20px;
+  --lead-body: 24px;
+  --lead-prose: 28px;
+  --frame-android-touch: 48px;
+  --frame-touch: 44px;
+  --frame-rail: 64px;
+  --frame-cap: 999px;
+  --frame-picker-pad: 8px;
+  --shape-rim: 1px;
+  --shape-sm: 8px;
+  --shape-tile: 10px;
+  --shape-card: 12px;
+  --shape-inset: 16px;
+  --shape-glass-pad: 20px;
+  --shape-sheet-pad: 28px;
+  --shape-dialog-pad: 24px;
+  --shape-rail: 64px;
+  --shape-touch: 44px;
+  --shape-android-touch: 48px;
+  --shape-chip: 16px;
+  --shape-pill: 22px;
+  --shape-capsule: 32px;
+  --shape-cap: 999px;
+  --shape-glass: 32px;
+  --shape-dialog: 33px;
+  --shape-sheet: 37px;
+  --shape-menu: 21px;
+  --shape-drawer: 27px;
+  --shape-model: 29px;
+  --shape-audio: 17px;
+  --shape-selectable: 19px;
+  --shape-panel: 20px;
+  --shape-hero: 28px;
+  --shape-field: 24px;
+  --shape-preview: 21px;
+  --shape-popover: 18px;
+  --shape-picker-pad: 8px;
   --surface-0: var(--deep);
   --surface-1: var(--bg);
   --surface-2: var(--panel);

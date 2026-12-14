@@ -1,3 +1,5 @@
+import { ActionPressable } from '../components/ActionPressable';
+import { hitArea } from '../theme/touch';
 import {
   IOSOutputFormat,
   RecordingPresets,
@@ -93,7 +95,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
 import { FONT, MOTION } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
-import { COLORS, alpha as designAlpha, dur } from '../theme/design';
+import { LEADING, SPACE, COLORS, alpha as designAlpha, dur } from '../theme/design';
 import { EASE, easingSpec, timing } from '../theme/designEasing';
 import { designAnimation, designTransition } from '../theme/designAnimation';
 import { MotionText, MotionView } from '../theme/cssMotion';
@@ -377,7 +379,7 @@ export function TalkScreen({
         </Animated.View>
 
         {statusTip ? (
-          <Pressable
+          <ActionPressable
             testID="talk-tip-pill"
             accessibilityRole="button"
             accessibilityLabel={`关闭提示：${statusTip}`}
@@ -386,7 +388,7 @@ export function TalkScreen({
             style={[styles.tipPill, { backgroundColor: palette.ink }]}
           >
             <Text style={{ color: palette.bg, fontSize: 13, fontFamily: FONT.sans }}>{statusTip}</Text>
-          </Pressable>
+          </ActionPressable>
         ) : null}
 
         {/* 普通推进只按本环节实时控件显示。 */}
@@ -1661,7 +1663,7 @@ const TalkComposer = React.memo(function TalkComposer({
 
   const askDisabled = inputLocked || voiceActive;
   const askHost = (
-    <Pressable
+    <ActionPressable
       testID="talk-ask-host"
       accessibilityRole="button"
       accessibilityLabel="问主持人"
@@ -1682,7 +1684,7 @@ const TalkComposer = React.memo(function TalkComposer({
       ]}
     >
       <Text style={{ color: palette.brass, fontSize: 14, fontFamily: FONT.sans }}>问主持人</Text>
-    </Pressable>
+    </ActionPressable>
   );
 
   return (
@@ -1728,7 +1730,7 @@ const TalkComposer = React.memo(function TalkComposer({
             <GlassSurface borderRadius={20} surfaceRole="modal" style={styles.moreMenuGlass}>
               <View style={styles.moreMenuActions}>
                 {canAttachCard ? (
-                  <Pressable
+                  <ActionPressable
                     accessibilityRole="button"
                     accessibilityLabel="引用线索"
                     accessibilityState={{ disabled: locked || voiceActive || voiceBusy }}
@@ -1746,9 +1748,9 @@ const TalkComposer = React.memo(function TalkComposer({
                   >
                     <AppIcon name="cards" size={15} color={palette.ink2} />
                     <Text style={[styles.hintBtnText, { color: palette.ink2, fontFamily: FONT.sans }]}>附卡</Text>
-                  </Pressable>
+                  </ActionPressable>
                 ) : null}
-                <Pressable
+                <ActionPressable
                   accessibilityRole="button"
                   accessibilityLabel="要提示"
                   accessibilityState={{ disabled: hintDisabled }}
@@ -1769,7 +1771,7 @@ const TalkComposer = React.memo(function TalkComposer({
                   ]}
                 >
                   <Text style={[styles.hintBtnText, { color: palette.ink2, fontFamily: FONT.sans }]}>要提示</Text>
-                </Pressable>
+                </ActionPressable>
               </View>
             </GlassSurface>
           </View>
@@ -1782,7 +1784,8 @@ const TalkComposer = React.memo(function TalkComposer({
                 {hostPaused ? '已暂停' : '主持人正在说'}
               </Text>
               <View style={styles.playbackBarBtns}>
-                <Pressable
+                <ActionPressable
+                  hitSlop={hitArea(44)}
                   testID="talk-playback-toggle"
                   accessibilityRole="button"
                   accessibilityLabel={hostPaused ? '继续播报' : '暂停播报'}
@@ -1795,8 +1798,9 @@ const TalkComposer = React.memo(function TalkComposer({
                   style={styles.playbackIconBtn}
                 >
                   <AppIcon name={hostPaused ? 'play' : 'pause'} size={16} color={palette.ink} />
-                </Pressable>
-                <Pressable
+                </ActionPressable>
+                <ActionPressable
+                  hitSlop={hitArea(44)}
                   testID="talk-playback-stop"
                   accessibilityRole="button"
                   accessibilityLabel="停止播报"
@@ -1807,7 +1811,7 @@ const TalkComposer = React.memo(function TalkComposer({
                   style={styles.playbackIconBtn}
                 >
                   <AppIcon name="stop" size={16} color={palette.ink} />
-                </Pressable>
+                </ActionPressable>
               </View>
             </GlassSurface>
           </View>
@@ -1831,7 +1835,7 @@ const TalkComposer = React.memo(function TalkComposer({
                 contentContainerStyle={styles.mentionBarContent}
               >
                 {mentionCandidates.host ? (
-                  <Pressable
+                  <ActionPressable
                     testID="mention-item-host"
                     accessibilityRole="button"
                     accessibilityLabel={`提及${mentionCandidates.host.name}`}
@@ -1849,13 +1853,13 @@ const TalkComposer = React.memo(function TalkComposer({
                     >
                       {mentionCandidates.host.name}
                     </Text>
-                  </Pressable>
+                  </ActionPressable>
                 ) : null}
                 {mentionCandidates.host && mentionCandidates.peers.length > 0 ? (
                   <View style={[styles.mentionDivider, { backgroundColor: palette.line }]} />
                 ) : null}
                 {mentionCandidates.peers.map((peer, idx) => (
-                  <Pressable
+                  <ActionPressable
                     key={peer.roleId}
                     testID={`mention-item-${peer.roleId}`}
                     accessibilityRole="button"
@@ -1874,7 +1878,7 @@ const TalkComposer = React.memo(function TalkComposer({
                     >
                       {peer.name}
                     </Text>
-                  </Pressable>
+                  </ActionPressable>
                 ))}
               </ScrollView>
             </GlassSurface>
@@ -1901,6 +1905,7 @@ const TalkComposer = React.memo(function TalkComposer({
               {selectedCards.length > 0 ? (
                 <View
                   collapsable={false}
+                  style={styles.chipStrip}
                   onLayout={(e) => {
                     chipsTargetRef.current = {
                       x: horizontalPad + 18 + e.nativeEvent.layout.x + 48,
@@ -1974,7 +1979,7 @@ const TalkComposer = React.memo(function TalkComposer({
                 </View>
               ) : null}
               {voiceInsertion ? (
-                <Pressable
+                <ActionPressable
                   accessibilityRole="button"
                   accessibilityLabel="撤回语音识别"
                   hitSlop={{ top: 11, bottom: 11, left: 8, right: 8 }}
@@ -1982,10 +1987,10 @@ const TalkComposer = React.memo(function TalkComposer({
                   style={styles.retractBtn}
                 >
                   <Text style={{ color: palette.brass, fontSize: 13 }}>撤回</Text>
-                </Pressable>
+                </ActionPressable>
               ) : null}
 
-              <Pressable
+              <ActionPressable
                 accessibilityRole="button"
                 accessibilityLabel="更多操作"
                 accessibilityState={{ expanded: moreMenuOpen }}
@@ -2015,18 +2020,19 @@ const TalkComposer = React.memo(function TalkComposer({
                   size={18}
                   color={moreMenuOpen ? palette.brass : palette.ink2}
                 />
-              </Pressable>
+              </ActionPressable>
 
               {voiceActive ? (
                 <Text style={{ color: palette.warn, fontSize: 14, fontVariant: ['tabular-nums'] }}>{secs}s</Text>
               ) : null}
 
-              <Pressable
+              <ActionPressable
                 accessibilityRole="button"
                 accessibilityLabel={voiceActive ? '结束录音' : '语音输入'}
                 accessibilityState={{
                   selected: voiceActive,
-                  disabled: micDisabled,
+                  disabled: micDisabled && !voiceActive,
+                  busy: voiceBusy,
                 }}
                 hitSlop={4}
                 testID="talk-mic-btn"
@@ -2056,10 +2062,10 @@ const TalkComposer = React.memo(function TalkComposer({
                 ) : (
                   <AppIcon name="mic" size={18} strokeWidth={1.6} color={palette.ink2} />
                 )}
-              </Pressable>
+              </ActionPressable>
 
               {draft.trim().length > 0 ? (
-                <Pressable
+                <ActionPressable
                   accessibilityRole="button"
                   accessibilityLabel="发送"
                   accessibilityState={{ disabled: !online || locked || voiceActive || voiceBusy }}
@@ -2076,7 +2082,7 @@ const TalkComposer = React.memo(function TalkComposer({
                   ]}
                 >
                   <AppIcon name="send" size={16} strokeWidth={1.7} color={palette.on} />
-                </Pressable>
+                </ActionPressable>
               ) : null}
             </View>
             {voiceBusy ? (
@@ -2107,7 +2113,7 @@ const TalkComposer = React.memo(function TalkComposer({
           </Text>
           <ScrollView style={styles.hintTopicList}>
             {hintTopics.map((topic, index) => (
-              <Pressable
+              <ActionPressable
                 key={topic}
                 accessibilityRole="button"
                 accessibilityLabel={topic}
@@ -2117,14 +2123,14 @@ const TalkComposer = React.memo(function TalkComposer({
                 }}
                 style={({ pressed }) => [
                   styles.hintTopicRow,
-                  index > 0 && { borderTopWidth: 1, borderTopColor: palette.line },
+                  index > 0 && { borderTopWidth: 1, borderTopColor: palette.glassBorder },
                   pressed && { backgroundColor: withAlpha(palette.ink, 0.08) },
                 ]}
               >
                 <Text style={[styles.hintTopicText, { color: palette.ink, fontFamily: FONT.sans }]}>
                   {topic}
                 </Text>
-              </Pressable>
+              </ActionPressable>
             ))}
           </ScrollView>
         </View>
@@ -2284,7 +2290,7 @@ function FloatingProposalBar({
         </View>
         {isAdmin ? (
           <View style={styles.propBtns}>
-            <Pressable
+            <ActionPressable
               testID="proposal-dismiss-btn"
               accessibilityRole="button"
               accessibilityLabel="稍后"
@@ -2298,7 +2304,7 @@ function FloatingProposalBar({
               <Text style={[styles.propGhostText, { color: palette.ink2, fontFamily: FONT.sans }]}>
                 稍后
               </Text>
-            </Pressable>
+            </ActionPressable>
             <Pressable
               testID="proposal-confirm-btn"
               accessibilityRole="button"
@@ -2522,7 +2528,8 @@ const MessageRow = React.memo(function MessageRow({
           </Text>
         )}
         {canReplay ? (
-          <Pressable
+          <ActionPressable
+            hitSlop={hitArea(44)}
             testID={`talk-replay-${message.messageId}`}
             accessibilityRole="button"
             accessibilityLabel="重播"
@@ -2536,7 +2543,7 @@ const MessageRow = React.memo(function MessageRow({
             style={[styles.replayBtn, { opacity: replayDisabled ? 0.3 : 0.68 }]}
           >
             <AppIcon name="play" size={14} color={palette.ink2} />
-          </Pressable>
+          </ActionPressable>
         ) : null}
       </MotionView>
     );
@@ -2728,9 +2735,9 @@ const styles = StyleSheet.create({
   flowRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: SPACE[4],
     width: '100%',
-    marginTop: 6,
+    marginTop: SPACE[2],
   },
   flowLine: {
     flex: 1,
@@ -2745,7 +2752,7 @@ const styles = StyleSheet.create({
   peerWrap: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 10,
+    gap: SPACE[2],
     maxWidth: 560,
   },
   peerAv: {
@@ -2763,8 +2770,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   peerBody: {
-    paddingHorizontal: 15,
-    paddingVertical: 10,
+    paddingHorizontal: SPACE[4],
+    paddingVertical: SPACE[2],
     borderTopLeftRadius: 4,
     borderTopRightRadius: 18,
     borderBottomLeftRadius: 18,
@@ -2774,7 +2781,7 @@ const styles = StyleSheet.create({
   },
   peerMeta: {
     fontSize: 11,
-    lineHeight: 16,
+    lineHeight: LEADING.meta,
     marginBottom: 4,
     letterSpacing: 0.66,
   },
@@ -2800,16 +2807,16 @@ const styles = StyleSheet.create({
     letterSpacing: 2.4,
   },
   hostMsgText: {
-    // 设计稿 `.host{font-size:17px;line-height:1.7}`（frags/b2tab.html:30）→ 17/28.9。
+    // 设计稿 `.host{font-size:17px;line-height:1.7}`（frags/b2tab.html:30），按共用行距贴到 28。
     fontSize: 17,
-    lineHeight: 28.9,
+    lineHeight: LEADING.prose,
   },
   meRow: {
     width: '100%',
     flexDirection: 'row',
     justifyContent: 'flex-end',
     alignItems: 'flex-start',
-    gap: 10,
+    gap: SPACE[2],
   },
   meMsgWrap: {
     width: '100%',
@@ -2823,12 +2830,12 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 18,
     borderBottomRightRadius: 4,
     borderWidth: 1,
-    maxWidth: 470,
+    maxWidth: 472,
     flexShrink: 1,
   },
   meText: {
     fontSize: 15,
-    lineHeight: 24,
+    lineHeight: LEADING.body,
   },
   propWrap: {
     position: 'absolute',
@@ -2839,7 +2846,7 @@ const styles = StyleSheet.create({
     height: 68,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: SPACE[2],
     paddingLeft: 24,
     paddingRight: 12,
     position: 'relative',
@@ -2847,7 +2854,7 @@ const styles = StyleSheet.create({
   propGlassReadonly: {
     height: 64,
     gap: 12,
-    paddingLeft: 22,
+    paddingLeft: SPACE[6],
     paddingRight: 20,
   },
   propAccent: {
@@ -2881,7 +2888,7 @@ const styles = StyleSheet.create({
   },
   propGhostBtn: {
     height: 44,
-    paddingHorizontal: 18,
+    paddingHorizontal: SPACE[4],
     borderRadius: 999,
     borderWidth: 1,
     justifyContent: 'center',
@@ -2893,7 +2900,7 @@ const styles = StyleSheet.create({
   propCtaBtn: {
     overflow: 'hidden',
     height: 44,
-    paddingHorizontal: 22,
+    paddingHorizontal: SPACE[6],
     borderRadius: 999,
     justifyContent: 'center',
     alignItems: 'center',
@@ -2904,7 +2911,7 @@ const styles = StyleSheet.create({
   },
   roTagPill: {
     paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingVertical: SPACE[1],
     borderRadius: 999,
     borderWidth: 1,
   },
@@ -2943,12 +2950,12 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   playbackBarGlass: {
-    height: 46,
+    height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingLeft: 18,
-    paddingRight: 6,
+    paddingLeft: SPACE[4],
+    paddingRight: SPACE[2],
   },
   playbackBarText: {
     fontSize: 13,
@@ -2995,8 +3002,9 @@ const styles = StyleSheet.create({
     paddingRight: 8,
     gap: 8,
   },
+  chipStrip: { flexShrink: 1 },
   fieldInnerRedesigned: {
-    paddingLeft: 22,
+    paddingLeft: SPACE[6],
     paddingRight: 8,
   },
   moreMenuBackdrop: {
@@ -3014,7 +3022,7 @@ const styles = StyleSheet.create({
   },
   moreMenuGlass: {
     padding: 12,
-    gap: 10,
+    gap: SPACE[2],
   },
   moreMenuActions: {
     flexDirection: 'row',
@@ -3024,7 +3032,7 @@ const styles = StyleSheet.create({
   moreMenuItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: SPACE[2],
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 999,
@@ -3036,7 +3044,7 @@ const styles = StyleSheet.create({
     height: 44,
   },
   askHost: {
-    paddingHorizontal: 14,
+    paddingHorizontal: SPACE[4],
     minHeight: 48,
     borderWidth: 1,
     borderRadius: 999,
@@ -3045,9 +3053,9 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   cmpIconBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -3098,7 +3106,7 @@ const styles = StyleSheet.create({
   },
   hintBtn: {
     height: 44,
-    paddingHorizontal: 14,
+    paddingHorizontal: SPACE[4],
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3119,7 +3127,7 @@ const styles = StyleSheet.create({
   },
   hintTopicRow: {
     minHeight: 52,
-    paddingHorizontal: 14,
+    paddingHorizontal: SPACE[4],
     paddingVertical: 12,
     justifyContent: 'center',
   },
@@ -3133,11 +3141,11 @@ const styles = StyleSheet.create({
   mentionBarWrap: {
     width: '100%',
     alignSelf: 'center',
-    marginBottom: 10,
+    marginBottom: SPACE[2],
   },
   mentionBarGlass: {
     paddingVertical: 12,
-    paddingHorizontal: 14,
+    paddingHorizontal: SPACE[4],
   },
   mentionBarContent: {
     flexDirection: 'row',
@@ -3148,7 +3156,7 @@ const styles = StyleSheet.create({
     minHeight: 72,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: SPACE[2],
   },
   mentionItemWithGap: {
     marginRight: 8,
@@ -3158,7 +3166,7 @@ const styles = StyleSheet.create({
   },
   mentionName: {
     fontSize: 12,
-    lineHeight: 16,
+    lineHeight: LEADING.meta,
     maxWidth: 68,
     textAlign: 'center',
   },

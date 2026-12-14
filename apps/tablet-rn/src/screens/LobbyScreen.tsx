@@ -1,3 +1,5 @@
+import { hitArea, targetFor } from '../theme/touch';
+import { ActionPressable } from '../components/ActionPressable';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
@@ -22,7 +24,7 @@ import { MotionPressable, MotionText, MotionView } from '../theme/cssMotion';
 import { swipeSpring } from '../utils/pagedPosition';
 import { useAppReducedMotion } from '../theme/motion';
 import { playSfx } from '../utils/sfx';
-import { COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 import { DESIGN_TRANSITION_EXTRA } from '../theme/designEasing';
 import { designTransition } from '../theme/designAnimation';
@@ -143,6 +145,16 @@ export function LobbyScreen() {
 
   const safeIdx = packages.length === 0 ? 0 : Math.min(activeIndex, packages.length - 1);
   const activePkg = packages[safeIdx] ?? null;
+  const dotRail = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const dotSize = targetFor(Platform?.OS ?? 'ios');
+  const railWidth = isPortrait ? winW - insets.left - insets.right : 624;
+  useEffect(() => {
+    if (packages.length * dotSize <= railWidth) return;
+    dotRail.current?.scrollTo?.({
+      x: Math.max(0, (safeIdx + 0.5) * dotSize - railWidth / 2),
+      animated: !reducedMotion,
+    });
+  }, [packages.length, railWidth, reducedMotion, safeIdx, dotSize]);
   const emptyOutlineMotions = [
     designAnimation('t1Float1', '#t1s5 .outline:nth-child(1)', { reducedMotion }),
     designAnimation('t1Float2', '#t1s5 .outline:nth-child(2)', { reducedMotion }),
@@ -235,7 +247,7 @@ export function LobbyScreen() {
       runOnJS(settleCover)(target);
     })
     .onFinalize((_, ok) => {
-      if (!ok) position.value = withSpring(safeIdx, swipeSpring());
+      if (!ok) position.value = reducedMotion ? safeIdx : withSpring(safeIdx, swipeSpring());
     });
 
   const hostShort = app.serverAddress
@@ -272,7 +284,7 @@ export function LobbyScreen() {
           </View>
         </GlassSurface>
 
-        <Pressable
+        <ActionPressable
           accessibilityRole="button"
           accessibilityLabel="换电脑"
           hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
@@ -288,11 +300,11 @@ export function LobbyScreen() {
               </Text>
             </View>
           </GlassSurface>
-        </Pressable>
+        </ActionPressable>
 
         <View style={{ flex: 1 }} />
 
-        <Pressable
+        <ActionPressable
           testID="lobby-devices-btn"
           accessibilityRole="button"
           accessibilityState={{ expanded: devicesOpen }}
@@ -317,7 +329,7 @@ export function LobbyScreen() {
               </Text>
             </View>
           </GlassSurface>
-        </Pressable>
+        </ActionPressable>
       </View>
 
       {/* 空状态 (t1s5) */}
@@ -384,13 +396,14 @@ export function LobbyScreen() {
             电脑上还没有导入剧本
           </Text>
 
-          <Pressable
+          <ActionPressable
             testID="lobby-refresh-btn"
             accessibilityRole="button"
             accessibilityLabel="刷新剧本列表"
-            accessibilityState={{ disabled: loading }}
+            accessibilityState={{ disabled: loading, busy: loading }}
             onPress={() => void refreshPackages()}
             disabled={loading}
+            hitSlop={hitArea(44)}
           >
             <GlassSurface
               borderRadius={999}
@@ -398,7 +411,7 @@ export function LobbyScreen() {
                 styles.refreshBtn,
                 refreshSpin
                   ? {
-                      gap: 9,
+                      gap: SPACE[2],
                       borderColor:
                         palette.isDark ? designAlpha(COLORS.night.brass, 0.55) : designAlpha(COLORS.night.accent, 0.55),
                     }
@@ -430,7 +443,7 @@ export function LobbyScreen() {
                 刷新
               </Text>
             </GlassSurface>
-          </Pressable>
+          </ActionPressable>
         </View>
       ) : activePkg ? (
         <View style={StyleSheet.absoluteFill}>
@@ -529,39 +542,41 @@ export function LobbyScreen() {
               </GestureDetector>
 
               {/* 轮播圆点指示 */}
-              <View
+              <ScrollView
+                ref={dotRail}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                scrollEnabled={packages.length * dotSize > railWidth}
+                contentContainerStyle={styles.dotsRow}
                 style={[
-                  styles.dotsRow,
+                  { position: 'absolute', width: railWidth, height: dotSize },
                   isPortrait
-                    ? { left: insets.left, right: insets.right, top: portraitCarouselTop + 480 }
-                    : { left: stageOffX + 32, width: 624, bottom: Math.max(bottomPad + 24, winH - (stageOffY + 728)) },
+                    ? { left: insets.left, top: portraitCarouselTop + 480 - (dotSize - 8) / 2 }
+                    : { left: stageOffX + 32, bottom: Math.max(bottomPad + 24, winH - (stageOffY + 728)) - (dotSize - 8) / 2 },
                 ]}
               >
                 {packages.map((pkg, i) => {
                   const on = i === safeIdx;
                   return (
-                    <Pressable
+                    <ActionPressable
                       key={pkg.id}
                       testID={`lobby-dot-${i}`}
                       accessibilityRole="button"
                       accessibilityLabel={`切换到第 ${i + 1} 本剧本 ${pkg.title}`}
                       accessibilityState={{ selected: on }}
-                      hitSlop={{ top: 18, bottom: 18, left: 6, right: 6 }}
                       onPress={() => {
                         playSfx('tap');
                         setActiveIndex(i);
                       }}
-                      style={[
-                        styles.dotBtn,
-                        {
-                          width: on ? 24 : 8,
-                          backgroundColor: on ? palette.brass : palette.inkFaint,
-                        },
-                      ]}
-                    />
+                      style={{ width: dotSize, height: dotSize, justifyContent: 'center', alignItems: 'center' }}
+                    >
+                      <View pointerEvents="none" style={[
+                        styles.dotBtn, { width: on ? 24 : 8, backgroundColor: on ? palette.brass : palette.inkFaint },
+                      ]} />
+                    </ActionPressable>
                   );
                 })}
-              </View>
+              </ScrollView>
 
               {/* 右侧剧本介绍与角色筹码 */}
               <View
@@ -788,11 +803,11 @@ const styles = StyleSheet.create({
     position: 'absolute',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: SPACE[2],
     zIndex: 8,
   },
   topPill: {
-    height: 38,
+    height: 40,
     paddingHorizontal: 16,
     justifyContent: 'center',
   },
@@ -817,8 +832,8 @@ const styles = StyleSheet.create({
     paddingTop: 24,
   },
   stackWrap: {
-    width: 230,
-    height: 210,
+    width: 232,
+    height: 208,
     position: 'relative',
     alignItems: 'center',
     justifyContent: 'center',
@@ -826,7 +841,7 @@ const styles = StyleSheet.create({
   outlineCard: {
     position: 'absolute',
     width: 132,
-    height: 186,
+    height: 184,
     borderRadius: 14,
     borderWidth: 1.5,
     borderStyle: 'dashed',
@@ -838,7 +853,7 @@ const styles = StyleSheet.create({
   },
   refreshBtn: {
     height: 44,
-    paddingHorizontal: 26,
+    paddingHorizontal: SPACE[6],
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -894,10 +909,10 @@ const styles = StyleSheet.create({
     color: designAlpha(COLORS.night.ink, 0.55),
   },
   dotsRow: {
-    position: 'absolute',
     flexDirection: 'row',
+    flexGrow: 1,
     justifyContent: 'center',
-    gap: 8,
+    alignItems: 'center',
   },
   dotBtn: {
     height: 8,
@@ -917,22 +932,22 @@ const styles = StyleSheet.create({
     letterSpacing: 1.1,
   },
   infoDesc: {
-    marginTop: 14,
-    marginBottom: 26,
+    marginTop: SPACE[4],
+    marginBottom: SPACE[6],
     fontSize: 14,
     lineHeight: 24,
     minHeight: 48,
   },
   charsScroll: {
     flexGrow: 0,
-    marginBottom: 30,
+    marginBottom: SPACE[8],
   },
   charsRow: {
     flexDirection: 'row',
     gap: 8,
   },
   charChip: {
-    width: 58,
+    width: 60,
     height: 72,
     alignItems: 'center',
     justifyContent: 'center',
@@ -954,7 +969,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
+    gap: SPACE[2],
     position: 'relative',
   },
   holdOverlay: {
@@ -982,7 +997,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   feedbackText: {
-    marginTop: 10,
+    marginTop: SPACE[2],
     fontSize: 12,
   },
   expandLayer: {
@@ -999,14 +1014,14 @@ const styles = StyleSheet.create({
   waitStage: {
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 18,
+    gap: SPACE[4],
     zIndex: 10,
   },
   orbBox: {
     width: 72,
     height: 72,
     position: 'relative',
-    marginBottom: 6,
+    marginBottom: SPACE[2],
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1032,12 +1047,12 @@ const styles = StyleSheet.create({
   },
   peersRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: SPACE[2],
     marginTop: 8,
   },
   peerPill: {
-    height: 34,
-    paddingHorizontal: 14,
+    height: 36,
+    paddingHorizontal: SPACE[4],
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,

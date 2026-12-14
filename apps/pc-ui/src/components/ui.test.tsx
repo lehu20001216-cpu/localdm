@@ -85,6 +85,32 @@ describe('共用按住与分段控件', () => {
     expect(onChange).toHaveBeenCalledWith('day')
   })
 
+  it('interrupts a pending hold on a disabled transition, lost capture or blur', () => {
+    vi.useFakeTimers()
+    try {
+      const confirm = vi.fn()
+      const control = (disabled = false) => <HoldButton durationMs={900} disabled={disabled} onHoldComplete={confirm}>确认</HoldButton>
+      const { rerender } = render(control())
+      const button = screen.getByRole('button', { name: '确认' })
+      fireEvent.pointerDown(button, { button: 0, pointerId: 1 })
+      rerender(control(true))
+      vi.advanceTimersByTime(920)
+      expect(confirm).not.toHaveBeenCalled()
+      rerender(control())
+      fireEvent.pointerDown(button, { button: 0, pointerId: 2 })
+      fireEvent.lostPointerCapture(button, { pointerId: 2 })
+      vi.advanceTimersByTime(920)
+      expect(confirm).not.toHaveBeenCalled()
+      fireEvent.keyDown(button, { key: 'Enter' })
+      fireEvent.blur(button)
+      vi.advanceTimersByTime(920)
+      expect(confirm).not.toHaveBeenCalled()
+      fireEvent.keyDown(button, { key: 'Enter' })
+      vi.advanceTimersByTime(920)
+      expect(confirm).toHaveBeenCalledTimes(1)
+    } finally { vi.useRealTimers() }
+  })
+
   it('按住时间未满时松开会取消，按满才执行确认', () => {
     vi.useFakeTimers()
     const onConfirm = vi.fn()

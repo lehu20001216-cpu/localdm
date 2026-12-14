@@ -12,7 +12,7 @@ import Animated, {
 import { GlassSurface } from './GlassSurface';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION, SHAPE } from '../theme/tokens';
-import { COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { timing } from '../theme/designEasing';
 import { APP_COLORS } from '../theme/appColors';
 
@@ -219,16 +219,16 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 0,
   },
   sheetInner: {
-    paddingHorizontal: 28,
-    paddingTop: 10,
-    paddingBottom: 28,
+    paddingHorizontal: SHAPE.sheetPad,
+    paddingTop: SPACE[2],
+    paddingBottom: SHAPE.sheetPad,
   },
   handle: {
     width: 44,
     height: 5,
     borderRadius: 3,
     alignSelf: 'center',
-    marginBottom: 14,
+    marginBottom: SPACE[4],
   },
   dialogHost: {
     flex: 1,
@@ -242,6 +242,6 @@ const styles = StyleSheet.create({
   },
   dialogGlass: {},
   dialogInner: {
-    padding: 26,
+    padding: SHAPE.dialogPad,
   },
 });

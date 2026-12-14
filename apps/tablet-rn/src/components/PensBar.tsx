@@ -1,8 +1,11 @@
+import { ActionPressable } from './ActionPressable';
+import { targetFor } from '../theme/touch';
 import React, { useRef } from 'react';
-import { Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
 import type { InkTool, PenColorKey } from '../data/readerNotes';
+import { SHAPE } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeContext';
 import { alpha as designAlpha, dur } from '../theme/design';
 import { designTransition } from '../theme/designAnimation';
@@ -96,14 +99,14 @@ export function PensBar({
 
   return (
     <View style={styles.pensGlassShell}>
-      <GlassSurface borderRadius={31} style={StyleSheet.absoluteFill}>
+      <GlassSurface borderRadius={SHAPE.capsule} style={StyleSheet.absoluteFill}>
         <View />
       </GlassSurface>
       <View style={styles.pensInner}>
         {tools.map((t) => {
           const active = currentTool === t.key;
           return (
-            <Pressable
+            <ActionPressable
               key={t.key}
               testID={`${testIdPrefix}-tool-${t.key}`}
               accessibilityRole="button"
@@ -139,7 +142,7 @@ export function PensBar({
                 <DesignGlowLayer
                   animation={null}
                   color={boxShadowActive}
-                  borderRadius={20}
+                  borderRadius={SHAPE.pill}
                   spread={4}
                   style={[{ opacity: active ? 1 : 0 }, toolGlowMotion ?? null] as unknown as StyleProp<ViewStyle>}
                 />
@@ -149,7 +152,7 @@ export function PensBar({
                   color={active ? palette.on : palette.ink2}
                 />
               </MotionView>
-            </Pressable>
+            </ActionPressable>
           );
         })}
 
@@ -159,13 +162,12 @@ export function PensBar({
           {colorSwatches.map((c) => {
             const active = activeColor === c.key;
             return (
-              <Pressable
+              <ActionPressable
                 key={c.key}
                 testID={`${testIdPrefix}-color-${c.key}`}
                 accessibilityRole="button"
                 accessibilityLabel={COLOR_LABELS[c.key]}
                 accessibilityState={{ selected: active }}
-                hitSlop={10}
                 onPress={() => {
                   playSfx('tap');
                   notes?.setPenColorKey?.(c.key);
@@ -215,7 +217,7 @@ export function PensBar({
                     ]}
                   />
                 </MotionView>
-              </Pressable>
+              </ActionPressable>
             );
           })}
         </View>
@@ -262,7 +264,7 @@ export function PensBar({
 
         <View style={[styles.penHr, { backgroundColor: palette.line }]} />
 
-        <Pressable
+        <ActionPressable
           testID={`${testIdPrefix}-undo`}
           accessibilityRole="button"
           accessibilityLabel={`撤销第 ${pageNum} 页笔画`}
@@ -275,9 +277,9 @@ export function PensBar({
           style={[styles.penItem, !canUndo && { opacity: 0.65 }]}
         >
           <AppIcon name="undo" size={18} color={palette.ink2} />
-        </Pressable>
+        </ActionPressable>
 
-        <Pressable
+        <ActionPressable
           testID={`${testIdPrefix}-redo`}
           accessibilityRole="button"
           accessibilityLabel={`重做第 ${pageNum} 页笔画`}
@@ -290,7 +292,7 @@ export function PensBar({
           style={[styles.penItem, !canRedo && { opacity: 0.65 }]}
         >
           <AppIcon name="redo" size={18} color={palette.ink2} />
-        </Pressable>
+        </ActionPressable>
       </View>
     </View>
   );
@@ -340,7 +342,7 @@ export function FallbackInkPad({
 
 const styles = StyleSheet.create({
   pensGlassShell: {
-    width: 62,
+    width: SHAPE.rail,
     paddingVertical: 12,
     alignItems: 'center',
     overflow: 'visible',
@@ -352,31 +354,31 @@ const styles = StyleSheet.create({
     overflow: 'visible',
   },
   penItemHit: {
-    width: 44,
-    height: 44,
+    width: SHAPE.touch,
+    height: SHAPE.touch,
     alignItems: 'center',
     justifyContent: 'center',
   },
   penItem: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: SHAPE.touch,
+    height: SHAPE.touch,
+    borderRadius: SHAPE.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
   penHr: {
-    width: 26,
+    width: 28,
     height: 1,
     marginVertical: 2,
   },
   penColors: {
-    gap: 8,
+    gap: 0,
     alignItems: 'center',
     paddingVertical: 2,
   },
   penColorHit: {
-    width: 24,
-    height: 24,
+    width: targetFor(Platform.OS),
+    height: targetFor(Platform.OS),
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -385,7 +387,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   penSliderHit: {
-    width: 30,
+    width: targetFor(Platform.OS),
     height: 64,
     alignItems: 'center',
     justifyContent: 'center',

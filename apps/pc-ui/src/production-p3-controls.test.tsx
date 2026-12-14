@@ -176,7 +176,7 @@ describe('生产主持台 P3', () => {
     expect(reducedBlock).toMatch(/\.fy-phase-directory\.open,\s*\.p3-jump-confirm\.show\s*\{[^}]*opacity\s*:\s*1/s)
 
     expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.fy-stage-wrap\s*\{[^}]*display:\s*flex;\s*flex-direction:\s*column/s)
-    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\):has\(\.fy-timeline:not\(\.is-reveal\)\)\s+\.fy-stage-wrap[^{]*\{[^}]*padding-bottom:\s*110px/s)
+    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\):has\(\.fy-timeline:not\(\.is-reveal\)\)\s+\.fy-stage-wrap[^{]*\{[^}]*padding-bottom:\s*112px/s)
     expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.fy-stage-scroll\s*\{[^}]*flex:\s*1 1 0;[^}]*width:\s*100%;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;[^}]*scrollbar-color:[^}]*mask-image:/s)
     expect(p3CssSource).not.toMatch(/\.fy-stage-scroll\s*\{[^}]*width:\s*min\(660px/s)
     expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.script-stack\s*\{[^}]*max-width:\s*min\(720px,\s*calc\(100% - 64px\)\);[^}]*margin-inline:\s*auto/s)

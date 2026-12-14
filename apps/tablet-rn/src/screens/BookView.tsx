@@ -1,3 +1,4 @@
+import { ActionPressable } from '../components/ActionPressable';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -43,7 +44,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { FONT, type Palette } from '../theme/tokens';
 import { AppState } from '../data/appState';
 import { playSfx } from '../utils/sfx';
-import { alpha as designAlpha } from '../theme/design';
+import { SPACE, alpha as designAlpha } from '../theme/design';
 import { DESIGN_TRANSITION_EXTRA, EASE } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
@@ -1308,7 +1309,7 @@ export function BookView({
       <View style={[styles.topRightBar, { top: closeTop }]}>
         {isRole ? (
           <>
-            {effectivePage >= 1 && (Platform.OS !== 'ios' || nativePencilAvailable) ? <Pressable
+            {effectivePage >= 1 && (Platform.OS !== 'ios' || nativePencilAvailable) ? <ActionPressable
               testID="book-pen-btn"
               accessibilityRole="button"
               accessibilityLabel={penBarOpen ? '收起手写笔工具' : '打开手写笔工具'}
@@ -1326,7 +1327,7 @@ export function BookView({
               }}
             >
               <GlassSurface
-                borderRadius={19}
+                borderRadius={20}
                 tintColor={penBarOpen ? designAlpha(palette.brass, 0.22) : undefined}
                 style={[
                   styles.toolIconPill,
@@ -1335,9 +1336,9 @@ export function BookView({
               >
                 <AppIcon name="pen" size={16} color={penBarOpen ? palette.brass : palette.ink2} />
               </GlassSurface>
-            </Pressable> : null}
+            </ActionPressable> : null}
             {effectivePage >= 1 && onZoomPage ? (
-              <Pressable
+              <ActionPressable
                 testID="book-zoom-btn"
                 accessibilityRole="button"
                 accessibilityLabel={`全屏放大第 ${resolvedInkPage} 页`}
@@ -1347,24 +1348,24 @@ export function BookView({
                   onZoomPage(resolvedInkPage);
                 }}
               >
-                <GlassSurface borderRadius={19} style={styles.toolIconPill}>
+                <GlassSurface borderRadius={20} style={styles.toolIconPill}>
                   <AppIcon name="full" size={16} color={palette.ink2} />
                 </GlassSurface>
-              </Pressable>
+              </ActionPressable>
             ) : null}
           </>
         ) : null}
-        <Pressable
+        <ActionPressable
           testID="book-exit-btn"
           accessibilityRole="button"
           accessibilityLabel="退出书页"
           hitSlop={6}
           onPress={onExit}
         >
-          <GlassSurface borderRadius={19} style={styles.closeBtnPill}>
+          <GlassSurface borderRadius={20} style={styles.closeBtnPill}>
             <Text style={[styles.closeBtnText, { color: palette.ink2 }]}>退出书页</Text>
           </GlassSurface>
-        </Pressable>
+        </ActionPressable>
       </View>
 
       {/* 书本模式手写辅助栏（原生端提供撤销/重做/长按清空；非原生端提供完整 PensBar） */}
@@ -1374,7 +1375,7 @@ export function BookView({
             <GlassSurface borderRadius={20} style={styles.bookNativeBarGlass}>
               <View style={styles.bookNativeBarInner}>
                 {leftOpened && rightOpened && displayLeft !== null && displayRight !== null ? (
-                  <Pressable
+                  <ActionPressable
                     testID="book-ink-target-btn"
                     accessibilityRole="button"
                     accessibilityLabel={`当前撤销与清空目标为第 ${resolvedInkPage} 页，点击切换左右页`}
@@ -1388,13 +1389,13 @@ export function BookView({
                     <Text style={[styles.bookPageBadgeText, { color: palette.brass }, FONT.tabularNums]}>
                       第 {resolvedInkPage} 页
                     </Text>
-                  </Pressable>
+                  </ActionPressable>
                 ) : (
                   <Text style={[styles.bookPageBadgeText, { color: palette.ink3 }, FONT.tabularNums]}>
                     第 {resolvedInkPage} 页
                   </Text>
                 )}
-                <Pressable
+                <ActionPressable
                   testID="book-native-undo"
                   accessibilityRole="button"
                   accessibilityLabel={`撤销第 ${resolvedInkPage} 页笔画`}
@@ -1406,8 +1407,8 @@ export function BookView({
                   style={styles.bookMiniIconHit}
                 >
                   <AppIcon name="undo" size={16} color={palette.ink2} />
-                </Pressable>
-                <Pressable
+                </ActionPressable>
+                <ActionPressable
                   testID="book-native-redo"
                   accessibilityRole="button"
                   accessibilityLabel={`重做第 ${resolvedInkPage} 页笔画`}
@@ -1419,7 +1420,7 @@ export function BookView({
                   style={styles.bookMiniIconHit}
                 >
                   <AppIcon name="redo" size={16} color={palette.ink2} />
-                </Pressable>
+                </ActionPressable>
                 <HoldButton
                   testID="book-clear-ink-hold"
                   variant="warn"
@@ -1463,7 +1464,7 @@ export function BookView({
                 onProgress={setEraseProgress}
                 onComplete={handleClearActivePage}
                 leading={<AppIcon name="trash" size={14} color={pageIsCleared ? palette.ink3 : palette.warn} />}
-                style={{ paddingLeft: 12, paddingRight: 14 }}
+                style={{ paddingLeft: 12, paddingRight: SPACE[4] }}
                 textStyle={{ fontSize: 12 }}
               />
             </View>
@@ -1591,14 +1592,14 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   toolIconPill: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
   closeBtnPill: {
-    height: 38,
-    paddingHorizontal: 18,
+    height: 40,
+    paddingHorizontal: SPACE[4],
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1614,7 +1615,7 @@ const styles = StyleSheet.create({
   },
   bookNativeBarGlass: {
     height: 40,
-    paddingHorizontal: 10,
+    paddingHorizontal: SPACE[2],
     justifyContent: 'center',
   },
   bookNativeBarInner: {
@@ -1644,7 +1645,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   bookClearWrap: {
-    marginTop: 10,
+    marginTop: SPACE[2],
   },
   tipWrap: {
     position: 'absolute',

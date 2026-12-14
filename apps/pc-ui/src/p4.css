@@ -7,7 +7,7 @@
 
 .fy-audio-pill.is-waveform { height: 40px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: color-mix(in srgb, var(--ink) 10%, transparent); }
 .fy-audio-pill.is-waveform .fy-audio-pill-fill { display: none; }
-.fy-audio-pill.is-waveform .fy-audio-pill-row { gap: 10px; padding-inline: 8px 12px; }
+.fy-audio-pill.is-waveform .fy-audio-pill-row { gap: var(--space-2); padding-inline: 8px 12px; }
 .fy-audio-pill.is-waveform .fy-audio-pill-btn { width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--brass) 22%, transparent); }
 .fy-audio-pill.is-waveform.is-playing .fy-audio-pill-btn { background: var(--brass); color: var(--on-brass); }
 .fy-audio-pill-wave { position: relative; display: block; flex: 1; min-width: 24px; height: 22px; overflow: hidden; }
@@ -94,11 +94,11 @@
   animation-duration: var(--dur-560);
   animation-timing-function: cubic-bezier(.25, 1.25, .4, 1);
 }
-.fy-control-sheet .sheet-header { padding: 12px 18px 4px; border-bottom: 0; }
-.fy-control-sheet-body { gap: 10px; padding: 8px 18px 16px; }
+.fy-control-sheet .sheet-header { padding: 12px var(--space-4) 4px; border-bottom: 0; }
+.fy-control-sheet-body { gap: var(--space-2); padding: 8px var(--space-4) 16px; }
 
 .fy-drawer .tablet-grants,
-.fy-control-sheet-body .tablet-grants { gap: 6px; }
+.fy-control-sheet-body .tablet-grants { gap: var(--space-2); }
 .fy-drawer .tablet-device-box,
 .fy-control-sheet-body .tablet-device-box { padding: 0; border: 0; background: transparent; }
 .fy-drawer .tablet-device-head,
@@ -112,7 +112,7 @@
 .fy-drawer .tablet-device-row,
 .fy-control-sheet-body .tablet-device-row {
   gap: 8px;
-  padding: 7px 10px;
+  padding: var(--space-2) var(--space-2);
   border-radius: 12px;
   background: color-mix(in srgb, var(--ink) 4%, transparent);
   border-color: color-mix(in srgb, var(--ink) 7%, transparent);
@@ -137,8 +137,8 @@
 .fy-control-sheet-body .tablet-device-role { font-size: var(--fs-11); }
 .fy-drawer .tablet-device-row .ui-button,
 .fy-control-sheet-body .tablet-device-row .ui-button {
-  height: 26px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 var(--space-2);
   font-size: var(--fs-11);
   flex: none;
   white-space: nowrap;
@@ -146,10 +146,10 @@
 .fy-drawer .fy-fold,
 .fy-control-sheet-body .fy-fold { padding: 8px 0 2px; }
 .fy-drawer .fy-fold-body,
-.fy-control-sheet-body .fy-fold-body { padding-top: 8px; gap: 6px; }
+.fy-control-sheet-body .fy-fold-body { padding-top: 8px; gap: var(--space-2); }
 .fy-drawer .production-wizard-row,
 .fy-control-sheet-body .production-wizard-row {
-  padding: 6px 10px;
+  padding: var(--space-2) var(--space-2);
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--ink) 7%, transparent);
   background: color-mix(in srgb, var(--ink) 4%, transparent);

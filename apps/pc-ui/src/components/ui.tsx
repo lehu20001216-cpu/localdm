@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactElement, RefObject } from 'react'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { Slot } from '@radix-ui/react-slot'
@@ -98,14 +98,16 @@ export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='defa
       onHoldComplete()
     },durationMs)
   }
-  function stop(){
+  const stop=useCallback(()=>{
     if(timer.current===null)return
     window.clearTimeout(timer.current)
     timer.current=null
     if(raf.current!==null){window.cancelAnimationFrame(raf.current);raf.current=null}
     setHolding(false)
     setProgress(0)
-  }
+  },[])
+  // A native disabled transition can consume the pending pointer-up.
+  useEffect(()=>{ if(disabled)stop() },[disabled,stop])
   function onPointerDown(event:PointerEvent<HTMLButtonElement>){
     if(event.button!==0)return
     event.preventDefault()
@@ -120,7 +122,10 @@ export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='defa
   }
   const holdStyle={...style,'--hold-progress':progress,'--hold-duration':`${durationMs}ms`} as CSSProperties
   return <button {...props} type="button" disabled={disabled} aria-description={`按住 ${(durationMs/1000).toFixed(durationMs%1000===0?0:1)} 秒确认`} data-hold-tone={tone} className={cn(buttonVariants({variant,size}),'fy-hold',holding&&'is-holding',done&&'is-done',className)} style={holdStyle}
-    onPointerDown={onPointerDown} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onKeyDown={onKeyDown} onKeyUp={onKeyUp} onClick={event=>event.preventDefault()}>
+    onPointerDown={onPointerDown} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop}
+    onLostPointerCapture={event=>{stop();props.onLostPointerCapture?.(event)}}
+    onBlur={event=>{stop();props.onBlur?.(event)}}
+    onKeyDown={onKeyDown} onKeyUp={onKeyUp} onClick={event=>event.preventDefault()}>
     <span className="fy-hold-fill" aria-hidden="true"/><span className="fy-hold-label">{children}</span>
   </button>
 }

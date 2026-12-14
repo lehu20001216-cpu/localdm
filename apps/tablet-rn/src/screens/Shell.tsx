@@ -1,3 +1,4 @@
+import { ActionPressable } from '../components/ActionPressable';
 import * as Haptics from 'expo-haptics';
 import { useSeatWallpaper } from '../components/useSeatWallpaper';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -5,7 +6,6 @@ import { Image } from 'expo-image';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -49,7 +49,7 @@ import { safeWithSequence, useAppReducedMotion } from '../theme/motion';
 import { FONT, MOTION } from '../theme/tokens';
 import { getPhaseProgress } from '../utils/phaseGroups';
 import { playSfx } from '../utils/sfx';
-import { COLORS, alpha as designAlpha, dur } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha, dur } from '../theme/design';
 import { easingSpec, timing } from '../theme/designEasing';
 import { designAnimation, designTransition } from '../theme/designAnimation';
 import { designGlowFromRule } from '../theme/designEquivalents';
@@ -578,7 +578,7 @@ export function Shell() {
         ]}
         pointerEvents={chromeHidden ? 'none' : 'box-none'}
       >
-        <Pressable
+        <ActionPressable
           accessibilityRole="button"
           accessibilityLabel={`当前角色 ${roleName}，点击管理座位`}
           hitSlop={{ top: 6, bottom: 6, left: 5, right: 5 }}
@@ -596,10 +596,10 @@ export function Shell() {
               <Text style={[styles.chipText, { color: palette.ink2, fontFamily: FONT.sans }]}>{roleName}</Text>
             </View>
           </GlassSurface>
-        </Pressable>
+        </ActionPressable>
 
         {app.isAdmin ? (
-          <Pressable
+          <ActionPressable
             testID="admin-devices-pill-btn"
             accessibilityRole="button"
             accessibilityState={{ expanded: devicesOpen }}
@@ -627,7 +627,7 @@ export function Shell() {
                 <Text style={[styles.chipAdminText, { color: palette.brass, fontFamily: FONT.sans }]}>管理员</Text>
               </View>
             </GlassSurface>
-          </Pressable>
+          </ActionPressable>
         ) : null}
 
         <MotionView style={[styles.phasePillWrap, phasePillBump ?? null]}>
@@ -637,7 +637,7 @@ export function Shell() {
             borderRadius={999}
             spread={8}
           />
-          <Pressable
+          <ActionPressable
             testID="phase-pill-btn"
             accessibilityRole="button"
             accessibilityState={{ expanded: app.phaseSheetOpen }}
@@ -694,7 +694,7 @@ export function Shell() {
                 )}
               </View>
             </GlassSurface>
-          </Pressable>
+          </ActionPressable>
         </MotionView>
 
         {!app.online || justReconnected || (!inChatSection && activeSection !== 'book' && activeSection !== 'manual' && activeSection !== 'cards') ? (
@@ -707,7 +707,7 @@ export function Shell() {
             const isReconn = connState === 'reconn';
             const isOnline = connState === 'online' || isReconn;
             return (
-              <Pressable
+              <ActionPressable
                 accessibilityRole="button"
                 hitSlop={{ top: 6, bottom: 6, left: 5, right: 5 }}
                 onPress={() => {
@@ -762,7 +762,7 @@ export function Shell() {
                     </View>
                   </GlassSurface>
                 </MotionView>
-              </Pressable>
+              </ActionPressable>
             );
           })()
         ) : null}
@@ -778,7 +778,7 @@ export function Shell() {
       >
         <View pointerEvents="box-none" style={styles.topCenterStack}>
           {app.downloadBannerVisible ? (
-            <Pressable
+            <ActionPressable
               testID="shell-download-banner"
               accessibilityRole="button"
               accessibilityLabel={
@@ -814,7 +814,7 @@ export function Shell() {
                   />
                 </View>
               </GlassSurface>
-            </Pressable>
+            </ActionPressable>
           ) : null}
           {(app.hostSpeaking || app.hostBusy) && !app.immersive ? (
             <GlassSurface borderRadius={18} style={styles.hostPill}>
@@ -826,7 +826,7 @@ export function Shell() {
                   {app.hostPaused ? '已暂停' : app.hostSpeaking ? '主持人正在说' : '主持人在想'}
                 </Text>
                 {app.hostSpeaking ? (
-                  <Pressable
+                  <ActionPressable
                     testID="shell-stop-speaking-btn"
                     accessibilityRole="button"
                     accessibilityLabel="停止播报"
@@ -836,7 +836,7 @@ export function Shell() {
                   >
                     <AppIcon name="stop" size={11} color={palette.ink} />
                     <Text style={{ color: palette.ink, fontSize: 12 }}>停止</Text>
-                  </Pressable>
+                  </ActionPressable>
                 ) : null}
               </View>
             </GlassSurface>
@@ -1001,25 +1001,25 @@ export function Shell() {
             ) : null}
             {pdfError ? <Text testID="shell-pdf-error" accessibilityRole="alert" style={{ color: palette.ink }}>{pdfError}</Text> : null}
             {pdfPanel !== 'generating' && pdfOpened > 0 && Platform.OS !== 'web' ? (
-              <Pressable accessibilityRole="button" testID="pdf-share-ink" disabled={pdfBusy}
+              <ActionPressable accessibilityRole="button" testID="pdf-share-ink" disabled={pdfBusy}
                 accessibilityLabel={`分享已拆的 ${pdfOpened} 页，含本机手写批注`}
-                accessibilityState={{ disabled: pdfBusy }} onPress={() => startPdfGeneration(true)}
+                accessibilityState={{ disabled: pdfBusy, busy: pdfBusy }} onPress={() => startPdfGeneration(true)}
                 style={[styles.transferAction, { borderWidth: 1, borderColor: palette.line }]}>
                 <Text style={{ color: palette.ink }}>分享已拆的 {pdfOpened} 页（含本机手写批注）</Text>
-              </Pressable>
+              </ActionPressable>
             ) : null}
             <View style={styles.transferActions}>
-              <Pressable accessibilityRole="button" testID="pdf-close" accessibilityLabel={pdfPanel === 'done' ? '关闭' : '取消'}
+              <ActionPressable accessibilityRole="button" testID="pdf-close" accessibilityLabel={pdfPanel === 'done' ? '关闭' : '取消'}
                 style={styles.transferAction} onPress={closePdf}>
                 <Text style={{ color: palette.ink2 }}>{pdfPanel === 'done' ? '关闭' : '取消'}</Text>
-              </Pressable>
+              </ActionPressable>
               {pdfPanel !== 'generating' ? (
-                <Pressable accessibilityRole="button" testID="pdf-primary" disabled={pdfBusy}
-                  accessibilityState={{ disabled: pdfBusy }} accessibilityLabel={pdfPanel === 'done' ? '保存或分享' : '生成'}
+                <ActionPressable accessibilityRole="button" testID="pdf-primary" disabled={pdfBusy}
+                  accessibilityState={{ disabled: pdfBusy, busy: pdfBusy }} accessibilityLabel={pdfPanel === 'done' ? '保存或分享' : '生成'}
                   style={[styles.transferAction, { backgroundColor: palette.brass }]}
                   onPress={pdfPanel === 'done' ? sharePdf : () => startPdfGeneration()}>
                   <Text style={{ color: palette.on, fontWeight: '600' }}>{pdfPanel === 'done' ? '保存或分享' : '生成'}</Text>
-                </Pressable>
+                </ActionPressable>
               ) : null}
             </View>
           </View>
@@ -1036,14 +1036,14 @@ export function Shell() {
                 <Text style={{ color: palette.ink2 }}>{detail[key].ready} / {detail[key].total}</Text>
               </View>
             ))}
-            <Pressable accessibilityRole="button" testID="download-detail-close"
+            <ActionPressable accessibilityRole="button" testID="download-detail-close"
               accessibilityLabel={app.downloadInterrupted ? '重试' : '关闭'} style={styles.transferAction}
               onPress={() => {
                 setDownloadDetailOpen(false);
                 if (app.downloadInterrupted) void app.restartReaderDownload();
               }}>
               <Text style={{ color: palette.ink }}>{app.downloadInterrupted ? '重试' : '关闭'}</Text>
-            </Pressable>
+            </ActionPressable>
           </View>
         </GlassModal>
       ) : null}
@@ -1104,7 +1104,7 @@ function ToolButton({
 }) {
   const palette = useTheme();
   return (
-    <Pressable
+    <ActionPressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -1116,7 +1116,7 @@ function ToolButton({
       }}
     >
       <GlassSurface
-        borderRadius={19}
+        borderRadius={20}
         tintColor={active ? designAlpha(palette.brass, 0.22) : undefined}
         style={[
           styles.toolBtn,
@@ -1134,7 +1134,7 @@ function ToolButton({
           color={active ? palette.brass : palette.ink2}
         />
       </GlassSurface>
-    </Pressable>
+    </ActionPressable>
   );
 }
 
@@ -1213,7 +1213,7 @@ function BottomCapsule({
           const showWhisperDot = tab.key === 'whisper' && unreadWhisper > 0 && !on;
 
           return (
-            <Pressable
+            <ActionPressable
               key={tab.key}
               testID={`tab-${tab.key}`}
               accessibilityRole="button"
@@ -1251,7 +1251,7 @@ function BottomCapsule({
                   ]}
                 />
               ) : null}
-            </Pressable>
+            </ActionPressable>
           );
         })}
       </View>
@@ -1280,7 +1280,7 @@ const styles = StyleSheet.create({
     zIndex: 12,
   },
   chip: {
-    height: 38,
+    height: 40,
     justifyContent: 'center',
   },
   chipInnerSeat: {
@@ -1333,7 +1333,7 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   phaseRail: {
-    width: 54,
+    width: 56,
     height: 2,
     borderRadius: 2,
     overflow: 'hidden',
@@ -1346,7 +1346,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 14,
+    paddingHorizontal: SPACE[4],
   },
   pdfBtnWrap: {
     position: 'relative',
@@ -1355,12 +1355,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  transferPanel: { gap: 18, width: '100%' },
+  transferPanel: { gap: SPACE[4], width: '100%' },
   transferTitle: { fontSize: 20, fontWeight: '600', textAlign: 'center' },
   transferCount: { fontSize: 16, textAlign: 'center', fontVariant: ['tabular-nums'] },
   transferActions: { flexDirection: 'row', justifyContent: 'center', gap: 12 },
   transferRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  transferAction: { minHeight: 48, minWidth: 96, paddingHorizontal: 18, borderRadius: 24,
+  transferAction: { minHeight: 48, minWidth: 96, paddingHorizontal: SPACE[4], borderRadius: 24,
     alignItems: 'center', justifyContent: 'center' },
   admDot: {
     width: 6,
@@ -1376,7 +1376,7 @@ const styles = StyleSheet.create({
   },
   chipInnerConn: {
     height: 36,
-    paddingHorizontal: 14,
+    paddingHorizontal: SPACE[4],
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -1399,15 +1399,15 @@ const styles = StyleSheet.create({
     zIndex: 14,
   },
   hostPill: {
-    height: 38,
+    height: 40,
     justifyContent: 'center',
   },
   hostInner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingLeft: 14,
-    paddingRight: 6,
+    paddingLeft: SPACE[4],
+    paddingRight: SPACE[2],
   },
   hostDot: {
     width: 7,
@@ -1418,8 +1418,8 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   stopBtn: {
-    height: 26,
-    paddingHorizontal: 10,
+    height: 28,
+    paddingHorizontal: SPACE[2],
     borderRadius: 13,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1427,7 +1427,7 @@ const styles = StyleSheet.create({
   },
   prepBanner: {
     width: 240,
-    paddingVertical: 9,
+    paddingVertical: SPACE[2],
     paddingHorizontal: 16,
   },
   prepTrack: {
@@ -1448,8 +1448,8 @@ const styles = StyleSheet.create({
     zIndex: 12,
   },
   toolBtn: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1464,7 +1464,7 @@ const styles = StyleSheet.create({
   capsule: {
     height: 60,
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: SPACE[2],
   },
   capRow: {
     flexDirection: 'row',

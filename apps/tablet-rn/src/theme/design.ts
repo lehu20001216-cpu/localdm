@@ -13,7 +13,7 @@ import type { MotionName, SpecEasing, SpecMotion } from './designSpec.generated'
  * docs/ui-redesign/parity/tools/spec/gen-tablet.mjs 从 spec/*.json 生成）。
  * 组件里不要再写时长、延迟、贝塞尔四数或设计色字面量，一律走这里。
  */
-export { COLORS, SPACE, TYPE_SCALE, SURFACE } from './semantic.generated';
+export { COLORS, SPACE, TYPE_SCALE, SURFACE, LEADING } from './semantic.generated';
 export { FONT_SIZES, FONT_WEIGHTS, MOTION, PERCENT_RADII, RADII, SURFACE_OPACITY };
 export type { MotionName, SpecEasing, SpecMotion };
 

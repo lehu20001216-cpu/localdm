@@ -97,7 +97,7 @@ jest.mock('react-native-reanimated', () => {
     },
     Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
     Extrapolation: { CLAMP: 'clamp' },
-    useSharedValue: (v: number) => ({ value: v }),
+    useSharedValue: (v: number) => React.useRef({ value: v }).current,
     useAnimatedStyle: (fn: () => Record<string, unknown>) => {
       try {
         return fn();
@@ -107,11 +107,11 @@ jest.mock('react-native-reanimated', () => {
     },
     useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},
-    withTiming: (v: number) => v,
-    withSpring: (v: number) => v,
+    withTiming: jest.fn((v: number) => v),
+    withSpring: jest.fn((v: number) => v),
     withRepeat: (v: number) => v,
     withSequence: (v: number) => v,
-    cancelAnimation: () => {},
+    cancelAnimation: jest.fn(),
     interpolate: (_v: number, _i: number[], o: number[]) => o[0] ?? 0,
     interpolateColor: () => '#fff',
     runOnJS: (fn: (...a: unknown[]) => unknown) => fn,
@@ -133,6 +133,7 @@ jest.mock('react-native', () => {
   return {
     Platform: { OS: 'ios', select: (v: { ios?: unknown; default?: unknown }) => v.ios ?? v.default },
     StyleSheet: {
+      flatten,
       create: (styles: unknown) => styles,
       absoluteFill: {},
       absoluteFillObject: {},
@@ -173,15 +174,20 @@ jest.mock('react-native', () => {
         'data-content-style': JSON.stringify(flatten(contentContainerStyle)),
       }, children);
     }),
-    Pressable: ({ children, onPress, onPressIn, onPressOut, disabled, accessibilityRole, accessibilityLabel, accessibilityState, hitSlop, testID }: {
+    Pressable: ({ children, style, onFocus, onHoverIn, onHoverOut, onPress, onPressIn, onPressOut, onBlur, disabled, accessibilityRole, accessibilityLabel, accessibilityState, hitSlop, testID }: {
       children?: React.ReactNode;
       onPress?: () => void;
       onPressIn?: () => void;
       onPressOut?: () => void;
+      onBlur?: () => void;
+      onFocus?: () => void;
+      onHoverIn?: () => void;
+      onHoverOut?: () => void;
+      style?: unknown;
       disabled?: boolean;
       accessibilityRole?: string;
       accessibilityLabel?: string;
-      accessibilityState?: { selected?: boolean; expanded?: boolean; disabled?: boolean };
+      accessibilityState?: { selected?: boolean; expanded?: boolean; disabled?: boolean; busy?: boolean };
       hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number };
       testID?: string;
     }) =>
@@ -189,12 +195,19 @@ jest.mock('react-native', () => {
         onClick: onPress,
         onPointerDown: onPressIn,
         onPointerUp: onPressOut,
+        onFocus,
+        onMouseOver: onHoverIn,
+        onMouseOut: onHoverOut,
+        onBlur,
+        'data-visual': typeof style === 'function' ? JSON.stringify(flatten(style({ pressed: false }))) : undefined,
+        'data-down': typeof style === 'function' ? JSON.stringify(flatten(style({ pressed: true }))) : undefined,
         disabled,
         role: accessibilityRole,
         'aria-label': accessibilityLabel,
         'aria-selected': accessibilityState?.selected,
         'aria-expanded': accessibilityState?.expanded,
         'aria-disabled': accessibilityState?.disabled,
+        'aria-busy': accessibilityState?.busy,
         'data-testid': testID,
         'data-hitslop': hitSlop !== undefined ? JSON.stringify(hitSlop) : undefined,
       }, children),
@@ -448,12 +461,14 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     const submit = container.querySelector<HTMLButtonElement>('[data-testid="connect-submit-btn"]')!;
     expect(container.textContent).toContain('正在局域网里找主持电脑');
     expect(submit.disabled).toBe(true);
+    expect(submit.getAttribute('aria-busy')).toBe('true');
 
     mockApp = makeBaseApp({ discoveryStatus: 'notFound' });
     await act(async () => root.render(<ConnectScreen />));
 
     expect(container.textContent).toContain('没找到，扫电脑上的二维码或输入房间码');
     expect(submit.disabled).toBe(false);
+    expect(submit.getAttribute('aria-busy')).toBe('false');
     expect(container.querySelector('[data-testid="connect-room-code-input"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="connect-toggle-ip-mode"]')).not.toBeNull();
   }));
@@ -507,8 +522,11 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     const lobbyDot0 = container.querySelector<HTMLButtonElement>('[data-testid="lobby-dot-0"]')!;
     expect(lobbyDot0.getAttribute('role')).toBe('button');
     expect(lobbyDot0.getAttribute('aria-label')).toContain('雨停之前');
-    const dotSlop = JSON.parse(lobbyDot0.getAttribute('data-hitslop')!) as { top: number; bottom: number };
-    expect(8 + dotSlop.top + dotSlop.bottom).toBeGreaterThanOrEqual(44);
+    const dotBox = JSON.parse(lobbyDot0.getAttribute('data-visual')!) as { width: number; height: number };
+    expect(dotBox.height).toBeGreaterThanOrEqual(44);
+    expect(dotBox.width).toBeGreaterThanOrEqual(44);
+    expect(lobbyDot0.hasAttribute('data-hitslop')).toBe(false);
+    expect(JSON.parse(lobbyDot0.getAttribute('data-down')!).outlineWidth).toBe(2);
 
     await act(async () => {
       root.render(
@@ -722,4 +740,169 @@ test('入座按住提前松手不认领，按满只提交一次，确认前不�
     await act(async()=>button('tool-settings-btn').click());
     expect(container.textContent).toContain('阅读设置');
   } finally {jest.useRealTimers();}
+}));
+
+test('interrupts a hold when disabled, then permits a fresh full hold', withDom(async (container, root) => {
+  const { HoldButton } = require('../src/components/HoldButton');
+  const complete = jest.fn();
+  const confirm = (disabled: boolean) =>
+    <HoldButton durationMs={800} onComplete={complete} disabled={disabled} label="确认" />;
+  const pending = new Map<number, FrameRequestCallback>();
+  const raf = globalThis.requestAnimationFrame;
+  const cancel = globalThis.cancelAnimationFrame;
+  let id = 0;
+  globalThis.requestAnimationFrame = (cb) => { pending.set(++id, cb); return id; };
+  globalThis.cancelAnimationFrame = (n) => { if (n != null) pending.delete(n); };
+  const frame = async (ms: number) => act(async () => {
+    for (const [n, cb] of [...pending]) { pending.delete(n); cb(ms); }
+  });
+  try {
+    await act(async () => root.render(confirm(false)));
+    const btn = container.querySelector('button')!;
+    const press = async () => act(async () => { btn.dispatchEvent(new window.Event('pointerdown', { bubbles: true })); });
+    await press();
+    await frame(100);
+    expect(pending.size).toBe(1);
+    await act(async () => root.render(confirm(true)));
+    expect(pending.size).toBe(0);
+    await frame(980);
+    expect(complete).not.toHaveBeenCalled();
+    await act(async () => root.render(confirm(false)));
+    await press();
+    await frame(1000);
+    await frame(1700);
+    expect(complete).not.toHaveBeenCalled();
+    await frame(1810);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(pending.size).toBe(0);
+  } finally {
+    globalThis.requestAnimationFrame = raf;
+    globalThis.cancelAnimationFrame = cancel;
+  }
+}));
+
+describe('control feedback and target invariants', () => {
+  test('preserves previous touch areas and covers both platform floors', () => {
+    const { hitArea, targetFor } = require('../src/theme/touch');
+    for (const [platform, expected] of [['ios', 44], ['android', 48]] as const) {
+      expect(targetFor(platform)).toBe(expected);
+      for (const size of [18, 24, 28, 32, 36, 40, 44, 48, 52]) {
+        const slop = hitArea(size, undefined, platform);
+        expect(size + slop * 2).toBeGreaterThanOrEqual(expected);
+        expect(hitArea(size, 16, platform)).toBeGreaterThanOrEqual(16);
+        const box = hitArea(size, { top: 18, right: 12 }, platform);
+        expect(box.top).toBeGreaterThanOrEqual(18);
+        expect(box.right).toBeGreaterThanOrEqual(12);
+        expect(size + box.bottom + box.top).toBeGreaterThanOrEqual(expected);
+      }
+    }
+  });
+
+  test('six visual states have stable precedence, even when a press is interrupted', () => {
+    const { controlState } = require('../src/theme/touch');
+    const { setPressScale } = require('../src/theme/controlFeedback');
+    const down = require('../src/theme/designEasing').timing('common.pressScale');
+    const r = require('react-native-reanimated');
+    const { MOTION } = require('../src/theme/tokens');
+    const scale = { value: 1 };
+    expect(controlState(false, false, false, false, false)).toBe('default');
+    expect(controlState(false, false, false, false, true)).toBe('hover');
+    expect(controlState(false, false, false, true, true)).toBe('focus-visible');
+    expect(controlState(false, false, true, true, true)).toBe('pressed');
+    expect(controlState(true, false, true, true, true)).toBe('disabled');
+    expect(controlState(true, true, true, true, true)).toBe('loading');
+    r.cancelAnimation.mockClear();
+    r.withSpring.mockClear();
+    r.withTiming.mockClear();
+    setPressScale(scale, down, false);
+    expect(scale.value).toBeLessThan(1);
+    expect(r.withTiming).toHaveBeenCalledWith(MOTION.pressScale, down);
+    setPressScale(scale, null, false);
+    expect(r.withSpring).toHaveBeenCalledWith(1, MOTION.springConfig);
+    setPressScale(scale, down, false);
+    setPressScale(scale, down, true);
+    expect(scale.value).toBe(1);
+    expect(r.withTiming).toHaveBeenCalledTimes(2);
+    expect(r.withSpring).toHaveBeenCalledTimes(1);
+    expect(r.cancelAnimation).toHaveBeenCalledTimes(4);
+  });
+});
+
+test('button surface keeps the callback, target, reduced opacity and focus after pointer use', withDom(async (container, root) => {
+  const { ActionPressable } = require('../src/components/ActionPressable');
+  const tap = jest.fn();
+  const surface = (disabled = false, busy = false, hidden = false) => (
+    <ActionPressable
+      disabled={disabled}
+      onPress={tap}
+      hitSlop={4}
+      style={[{ minHeight: 48 }, hidden && { opacity: 0 }]}
+      accessibilityState={{ disabled, busy }}
+    />
+  );
+  await act(async () => root.render(surface()));
+  const button = container.querySelector('button')!;
+  const readStyle = (down = false) => JSON.parse(button.getAttribute(down ? 'data-down' : 'data-visual')!);
+  expect(readStyle()).toEqual({ minHeight: 48 });
+  expect(readStyle(true).outlineWidth).toBe(2);
+  expect(button.getAttribute('data-hitslop')).toBe('4');
+  await act(async () => { button.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true })); });
+  expect(readStyle().outlineWidth).toBe(1);
+  await act(async () => { button.focus(); button.click(); });
+  expect(readStyle().outlineWidth).toBe(2);
+  expect(tap).toHaveBeenCalledTimes(1);
+  await act(async () => { button.blur(); button.dispatchEvent(new window.MouseEvent('mouseout', { bubbles: true })); });
+  expect(readStyle().outlineWidth).toBeUndefined();
+  await act(async () => root.render(surface(true)));
+  expect(readStyle().opacity).toBeLessThan(1);
+  await act(async () => root.render(surface(true, true)));
+  expect(button.getAttribute('aria-busy')).toBe('true');
+  expect(readStyle().outlineWidth).toBe(2);
+  await act(async () => root.render(surface(true, true, true)));
+  expect(readStyle().opacity).toBe(0);
+  button.click();
+  expect(tap).toHaveBeenCalledTimes(1);
+}));
+
+test('wallpaper selection exposes pending state without swallowing the next press', withDom(async (container, root) => {
+  mockApp = makeBaseApp();
+  const pick = jest.fn();
+  const sheet = (waiting: boolean) => (
+    <ReadingSheet visible onClose={jest.fn()} wallpaperBusy={waiting}
+      wallpaperUri={null} wallpaperError={null} onChooseWallpaper={pick} onResetWallpaper={jest.fn()} />
+  );
+  await act(async () => root.render(sheet(true)));
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="展开平板设备与离线管理"]')!.click());
+  const pending = container.querySelector<HTMLButtonElement>('[aria-label="正在处理壁纸"]')!;
+  expect(pending.disabled).toBe(true);
+  expect(pending.getAttribute('aria-busy')).toBe('true');
+  await act(async () => pending.click());
+  expect(pick).not.toHaveBeenCalled();
+  await act(async () => root.render(sheet(false)));
+  const ready = container.querySelector<HTMLButtonElement>('[aria-label="选照片"]')!;
+  expect(ready.disabled).toBe(false);
+  expect(ready.getAttribute('aria-busy')).toBe('false');
+  expect(JSON.parse(ready.getAttribute('data-down')!).outlineWidth).toBe(2);
+  await act(async () => ready.click());
+  expect(pick).toHaveBeenCalledTimes(1);
+}));
+
+test('long catalog keeps separate full-size targets and can still select the last entry', withDom(async (container, root) => {
+  mockApp = makeBaseApp({
+    fetchPackages: jest.fn(async () => Array.from({ length: 18 }, (_, i) => ({
+      id: 'public-' + i, title: '目录 ' + i, playerCount: 6, roles: [],
+    }))),
+  });
+  await act(async () => root.render(<LobbyScreen />));
+  const options = container.querySelectorAll<HTMLButtonElement>('[data-testid^="lobby-dot-"]');
+  expect(options.length).toBe(18);
+  for (const option of Array.from(options)) {
+    const box = JSON.parse(option.getAttribute('data-visual')!);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(option.hasAttribute('data-hitslop')).toBe(false);
+  }
+  await act(async () => options[17]!.click());
+  expect(options[17]!.getAttribute('aria-selected')).toBe('true');
+  expect(options[0]!.getAttribute('aria-selected')).toBe('false');
 }));

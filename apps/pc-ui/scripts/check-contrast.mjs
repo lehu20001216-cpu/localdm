@@ -9,7 +9,8 @@ const read = file => readFileSync(new URL(file, import.meta.url), 'utf8')
 const dtcg = JSON.parse(read('../../../design/tokens/paletale.tokens.json'))
 const css = read('../src/generated/tokens.css').split('/* Product roles */')[1]
 const styles = read('../src/styles.css')
-const glass = read('../../tablet-rn/src/theme/appColors.ts').split('export const APP_GLASS = {')[1]
+const glass = read('../../tablet-rn/src/theme/appColors.ts')
+assert(glass.includes('export const APP_GLASS = GLASS'))
 const weights = [0.2126729, 0.7151522, 0.0721750]
 const rgb = hex => hex.slice(1).match(/../g).map(pair => Number.parseInt(pair, 16))
 const blend = (fore, back, opacity) => fore.map((channel, i) => channel * opacity + back[i] * (1 - opacity))
@@ -44,8 +45,6 @@ function fraction(text, matcher, scale = 1) {
 const disabledMix = fraction(styles, /--disabled: color-mix\(in srgb, var\(--high\) ([\d.]+)%, var\(--bg\)\)/, 100)
 const disabledOpacity = fraction(styles, /\.ui-button:disabled\s*\{[^}]*opacity:\s*([\d.]+)/)
 assert(styles.includes('--disabled-text: var(--ink3)'))
-const fill = fraction(glass, /\bfill:\s*([\d.]+)/)
-const stroke = fraction(glass, /\bborder:\s*([\d.]+)/)
 const report = []
 for (const theme of ['dark', 'light']) {
   const block = css.split(':root[data-theme=' + theme + '] {')[1].split('}')[0]
@@ -54,6 +53,12 @@ for (const theme of ['dark', 'light']) {
     assert(block.includes('--' + key + ': ' + hex + ';'), 'Stale product color ' + theme + '.' + key)
     return [key, rgb(hex)]
   }))
+  const recipe = dtcg[theme === 'dark' ? 'nightGlass' : 'dayGlass']
+  for (const [key, value] of Object.entries(recipe)) {
+    const amount = value.$value
+    assert(amount > 0 && amount < 1 && block.includes('--glass-' + key + '-pct: ' + Math.round(amount * 10000) / 100 + '%;'))
+  }
+  const fill = recipe.fill.$value, stroke = recipe.border.$value
   const disabled = blend(c.high, c.bg, disabledMix)
   let previous = null
   for (const role of surfaces) {
@@ -70,6 +75,8 @@ for (const theme of ['dark', 'light']) {
         row[key] = value
       }
       row.line = lc(layer === 'solid' ? c.line : blend(c.ink, surface, stroke), surface)
+      assert(block.includes('--surface-hairline: color-mix(in srgb, var(--ink) var(--glass-border-pct), transparent)'))
+      row.hairline = lc(blend(c.ink, surface, stroke), surface)
       if (layer === 'solid') {
         row.step = previous === null ? null : L - previous
         row.disabledFill = lc(group, base)

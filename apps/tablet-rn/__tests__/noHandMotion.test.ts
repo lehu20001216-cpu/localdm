@@ -1,4 +1,4 @@
-import { COLORS, SPACE, SURFACE, TYPE_SCALE } from '../src/theme/semantic.generated';
+import { COLORS, LEADING, SHAPE, SPACE, SURFACE, TYPE_SCALE } from '../src/theme/semantic.generated';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -74,6 +74,11 @@ describe('组件里不准手写设计数字', () => {
       expect(TYPE_SCALE[role]).toBe(source.shared['type-' + role].$value.value);
     }
     expect(Object.values(SPACE)).toEqual([4, 8, 12, 16, 20, 24, 28, 32]);
+    for (const role of ['meta', 'control', 'body', 'prose'] as const) {
+      expect(LEADING[role]).toBe(source.shared['lead-' + role].$value.value);
+    }
+    expect(SHAPE.touch).toBeGreaterThanOrEqual(44);
+    expect(SHAPE.androidTouch).toBeGreaterThanOrEqual(48);
     const app = fs.readFileSync(path.join(THEME_DIR, 'appColors.ts'), 'utf8');
     expect(app).not.toMatch(/tint[\dA-F]{6}: [ND]\.(?:deep|bg|panel|high|ink[23]?|line|text),/);
   });

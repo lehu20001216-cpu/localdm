@@ -7,9 +7,7 @@
  * 2. `DESIGN_COLORS`：设计稿源文件里的 CSS 渐变停与角色调色板。spec 的抽取器只存纯色
  *    `background`，渐变（role card 的 `--c1/--c2`、lobby cover）会被丢掉，所以这一组由
  *    `gen-tablet.mjs` 直接读设计稿源文件出值（见 tablet-map.json 的 designColors）。
- * 3. `APP_GLASS`：玻璃层次的不透明度比例（`base.src.html` 的 .74/.09/.08/.06），
- *    不是颜色；spec 未抽取，暂留此处。
- *
+ * 3. APP_GLASS：日夜两套透明度来自产品令牌原稿。
  * 「批准例外」段（文件末）：第五轮总设计师裁决保留的应用自有色，允许写颜色字面量，
  * 每条注明出处与用途；`noHandMotion.test.ts` 只放行这一段里的具名键，段外出现任何
  * 颜色字面量仍然失败。
@@ -20,7 +18,7 @@
  * - 夜视滤镜（`NightFilterImage.tsx`）：改用语义最近的墨色 token（`night.ink3`）。
  * - 暗纸页脚 / 真相纸（`ReaderScreen.tsx`）：改用语义最近的纸色 token（`day.rule` / `night.paper`）。
  */
-import { COLORS } from './semantic.generated';
+import { COLORS, GLASS } from './semantic.generated';
 import { DESIGN_COLORS, SHADOW_BASE } from './designSpec.generated';
 
 const N = COLORS.night;
@@ -156,15 +154,4 @@ export const APP_COLORS = {
 } as const;
 
 /** 玻璃/描边层次比例（见文件头说明）。 */
-export const APP_GLASS = {
-  /** 面板底色不透明度 */
-  fill: 0.74,
-  /** 描边 */
-  border: 0.09,
-  /** 顶部高光 */
-  highlight: 0.08,
-  /** 极淡填充（选中底、分隔处） */
-  faint: 0.06,
-  /** 阴影不透明度 */
-  shadow: 0.55,
-} as const;
+export const APP_GLASS = GLASS;

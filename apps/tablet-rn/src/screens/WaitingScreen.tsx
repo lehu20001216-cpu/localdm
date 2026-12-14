@@ -1,7 +1,7 @@
+import { ActionPressable } from '../components/ActionPressable';
 import React, { useContext, useEffect, useState } from 'react';
 import {
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -27,7 +27,7 @@ import { MotionView } from '../theme/cssMotion';
 import { useAppReducedMotion } from '../theme/motion';
 import { FONT } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
-import { COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { easingSpec, timing } from '../theme/designEasing';
 import { APP_COLORS } from '../theme/appColors';
 import { APP_MOTION } from '../theme/appMotion';
@@ -214,7 +214,7 @@ export function WaitingScreen() {
 
     return (
       <View testID="waiting-root" style={styles.root}>
-        <View testID="waiting-t1bar" style={[styles.t1Bar, { left: sideLeft, right: sideRight, top: topPad, gap: 10 }]}>
+        <View testID="waiting-t1bar" style={[styles.t1Bar, { left: sideLeft, right: sideRight, top: topPad, gap: SPACE[2] }]}>
           <GlassSurface borderRadius={999} style={styles.connPill}>
             <View style={styles.connInner}>
               <MotionView style={[styles.connDot, { backgroundColor: palette.brass }, dotMotion]} />
@@ -223,7 +223,7 @@ export function WaitingScreen() {
               </Text>
             </View>
           </GlassSurface>
-          <Pressable
+          <ActionPressable
             accessibilityRole="button"
             accessibilityLabel="换电脑"
             hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
@@ -234,7 +234,7 @@ export function WaitingScreen() {
                 <Text style={[styles.connText, { color: palette.ink2, fontFamily: FONT.sans }]}>换电脑</Text>
               </View>
             </GlassSurface>
-          </Pressable>
+          </ActionPressable>
         </View>
 
         <View
@@ -287,7 +287,7 @@ export function WaitingScreen() {
           </View>
 
           {isPrepReady ? (
-            <Pressable
+            <ActionPressable
               accessibilityRole="button"
               accessibilityLabel="去选角色"
               onPress={() => {
@@ -311,7 +311,7 @@ export function WaitingScreen() {
               <Text style={[styles.heroCtaText, { color: palette.on, fontFamily: FONT.sans }]}>
                 去选角色
               </Text>
-            </Pressable>
+            </ActionPressable>
           ) : null}
         </View>
       </View>
@@ -322,7 +322,7 @@ export function WaitingScreen() {
     <View testID="waiting-root" style={styles.root}>
       {/* 左上连接小胶囊 */}
       <View testID="waiting-conn-wrap" style={[styles.connWrap, { left: sideLeft, top: topPad }]}>
-        <Pressable
+        <ActionPressable
           accessibilityRole="button"
           accessibilityLabel={app.online ? '已连主持电脑，点击切换换电脑选项' : `正在重连 ${app.serverAddress}`}
           accessibilityState={{ expanded: confirmSwap }}
@@ -346,9 +346,9 @@ export function WaitingScreen() {
               </Text>
             </View>
           </GlassSurface>
-        </Pressable>
+        </ActionPressable>
         {confirmSwap ? (
-          <Pressable
+          <ActionPressable
             accessibilityRole="button"
             accessibilityLabel="换电脑"
             hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
@@ -362,7 +362,7 @@ export function WaitingScreen() {
                 <Text style={[styles.connText, { color: palette.ink, fontFamily: FONT.sans }]}>换电脑</Text>
               </View>
             </GlassSurface>
-          </Pressable>
+          </ActionPressable>
         ) : null}
       </View>
 
@@ -479,7 +479,7 @@ export function WaitingScreen() {
                 {app.catalog.roles.length} 人
               </Text>
             ) : null}
-            <Pressable
+            <ActionPressable
               testID="waiting-go-pick-role"
               accessibilityRole="button"
               accessibilityLabel="去选角色"
@@ -509,7 +509,7 @@ export function WaitingScreen() {
               <Text style={[styles.heroCtaText, { color: palette.on, fontFamily: FONT.sans }]}>
                 去选角色
               </Text>
-            </Pressable>
+            </ActionPressable>
           </MotionView>
         ) : null}
       </MotionView>
@@ -712,29 +712,29 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: '50%',
     top: 300,
-    width: 150,
-    height: 150,
-    marginLeft: -75,
-    marginTop: -75,
+    width: 152,
+    height: 152,
+    marginLeft: -76,
+    marginTop: -76,
     alignItems: 'center',
     justifyContent: 'center',
   },
   orbRing: {
     position: 'absolute',
-    width: 150,
-    height: 150,
-    borderRadius: 75,
+    width: 152,
+    height: 152,
+    borderRadius: 76,
     borderWidth: 1,
   },
   orbCoreWrap: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     overflow: 'hidden',
   },
   orbCoreGrad: {
     flex: 1,
-    borderRadius: 23,
+    borderRadius: 24,
   },
   msgWrap: {
     position: 'absolute',
@@ -759,10 +759,10 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   peerPill: {
-    height: 34,
+    height: 36,
     justifyContent: 'center',
-    paddingLeft: 6,
-    paddingRight: 14,
+    paddingLeft: SPACE[2],
+    paddingRight: SPACE[4],
   },
   peerInner: {
     flexDirection: 'row',
@@ -804,8 +804,8 @@ const styles = StyleSheet.create({
     lineHeight: 102,
     letterSpacing: 19.2,
     paddingLeft: 19.2,
-    marginTop: 14,
-    marginBottom: 30,
+    marginTop: SPACE[4],
+    marginBottom: SPACE[8],
     fontWeight: '400',
     textAlign: 'center',
   },
@@ -814,12 +814,12 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     letterSpacing: 2.8,
     paddingLeft: 2.8,
-    marginBottom: 30,
+    marginBottom: SPACE[8],
   },
   heroCta: {
     height: 52,
     borderRadius: 999,
-    paddingHorizontal: 34,
+    paddingHorizontal: SPACE[8],
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -836,7 +836,7 @@ const styles = StyleSheet.create({
   kicker: {
     fontSize: 12,
     letterSpacing: 5.4,
-    marginBottom: 14,
+    marginBottom: SPACE[4],
   },
   btitle: {
     fontSize: 66,
@@ -858,19 +858,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
-    gap: 14,
+    gap: SPACE[4],
     marginTop: 40,
   },
   catPill: {
     height: 48,
     justifyContent: 'center',
-    paddingLeft: 14,
+    paddingLeft: SPACE[4],
     paddingRight: 20,
   },
   catInner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: SPACE[2],
   },
   catRingBox: {
     width: 24,

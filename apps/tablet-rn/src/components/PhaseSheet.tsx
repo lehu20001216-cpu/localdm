@@ -1,3 +1,4 @@
+import { ActionPressable } from './ActionPressable';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -21,7 +22,8 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { useAppState } from '../data/AppStateContext';
 import { adminCaption, type AdminActionContext, type PackageSummary, type PhaseItem, type UiControl } from '../data/models';
 import { APP_COLORS } from '../theme/appColors';
-import { alpha as designAlpha } from '../theme/design';
+import { targetFor } from '../theme/touch';
+import { LEADING, SPACE, alpha as designAlpha } from '../theme/design';
 import { designGlowFromRule } from '../theme/designEquivalents';
 import { timing } from '../theme/designEasing';
 import { useAppReducedMotion } from '../theme/motion';
@@ -797,7 +799,7 @@ export function PhaseSheet({
                               pointerEvents="none"
                               style={[
                                 styles.lineSeg,
-                                { top: 0, height: 31, backgroundColor: palette.brass },
+                                { top: 0, height: 32, backgroundColor: palette.brass },
                               ]}
                             />
                           ) : null}
@@ -906,7 +908,7 @@ export function PhaseSheet({
                                 {ui.hostActions?.correctionText ?? '主持人提议调整当前进度或状态。'}
                               </Text>
                               <View style={styles.correctionBtns}>
-                                <Pressable
+                                <ActionPressable
                                   testID="phase-ctrl-confirm-correction"
                                   accessibilityRole="button"
                                   accessibilityLabel="确认 AI 纠错"
@@ -931,8 +933,8 @@ export function PhaseSheet({
                                   ]}
                                 >
                                   <Text style={[styles.correctionBtnText, { color: palette.on }]}>确认</Text>
-                                </Pressable>
-                                <Pressable
+                                </ActionPressable>
+                                <ActionPressable
                                   testID="phase-ctrl-dismiss-correction"
                                   accessibilityRole="button"
                                   accessibilityLabel="忽略 AI 纠错"
@@ -958,7 +960,7 @@ export function PhaseSheet({
                                   ]}
                                 >
                                   <Text style={[styles.correctionBtnText, { color: palette.ink2 }]}>忽略</Text>
-                                </Pressable>
+                                </ActionPressable>
                               </View>
                             </View>
                           ) : null}
@@ -1047,7 +1049,7 @@ export function PhaseSheet({
                   ) : null}
 
                   <View style={styles.tools}>
-                    <Pressable
+                    <ActionPressable
                       testID="phase-tool-pause"
                       accessibilityRole="button"
                       accessibilityLabel={isPaused ? '已暂停，点击继续' : '暂停本局'}
@@ -1067,9 +1069,9 @@ export function PhaseSheet({
                       <Text style={[styles.toolLabel, { color: isPaused ? palette.brass : palette.ink2 }]}>
                         {isPaused ? '已暂停' : '暂停'}
                       </Text>
-                    </Pressable>
+                    </ActionPressable>
 
-                    <Pressable
+                    <ActionPressable
                       testID="phase-tool-replay"
                       accessibilityRole="button"
                       accessibilityLabel="重播"
@@ -1087,9 +1089,9 @@ export function PhaseSheet({
                     >
                       <ToolIcon kind="replay" color={palette.ink2} />
                       <Text style={[styles.toolLabel, { color: palette.ink2 }]}>重播</Text>
-                    </Pressable>
+                    </ActionPressable>
 
-                    <Pressable
+                    <ActionPressable
                       testID="phase-tool-devices"
                       accessibilityRole="button"
                       accessibilityLabel="设备"
@@ -1102,9 +1104,9 @@ export function PhaseSheet({
                     >
                       <ToolIcon kind="dev" color={palette.ink2} />
                       <Text style={[styles.toolLabel, { color: palette.ink2 }]}>设备</Text>
-                    </Pressable>
+                    </ActionPressable>
 
-                    <Pressable
+                    <ActionPressable
                       testID="phase-tool-more"
                       accessibilityRole="button"
                       accessibilityLabel="更多"
@@ -1119,7 +1121,7 @@ export function PhaseSheet({
                     >
                       <ToolIcon kind="more" color={palette.ink2} />
                       <Text style={[styles.toolLabel, { color: palette.ink2 }]}>更多</Text>
-                    </Pressable>
+                    </ActionPressable>
                   </View>
                 </View>
               ) : null}
@@ -1133,7 +1135,7 @@ export function PhaseSheet({
                 {hostMoreCommands.map((cmd) => {
                   const disabled = !cmd.enabled || submitting;
                   return (
-                    <Pressable
+                    <ActionPressable
                       key={cmd.action}
                       testID={`phase-more-${cmd.action}`}
                       accessibilityRole="button"
@@ -1153,7 +1155,7 @@ export function PhaseSheet({
                       <Text style={[styles.moreRowText, { color: disabled ? palette.ink3 : palette.ink }]}>
                         {cmd.label}
                       </Text>
-                    </Pressable>
+                    </ActionPressable>
                   );
                 })}
 
@@ -1257,7 +1259,7 @@ export function PhaseSheet({
 
                 <View style={[styles.hr, { backgroundColor: hairCol }]} />
 
-                <Pressable
+                <ActionPressable
                   testID="phase-more-swap"
                   accessibilityRole="button"
                   accessibilityLabel="切换剧本"
@@ -1273,9 +1275,9 @@ export function PhaseSheet({
                   <Text style={[styles.moreRowText, { color: app.api == null ? palette.ink3 : palette.ink }]}>
                     切换剧本
                   </Text>
-                </Pressable>
+                </ActionPressable>
 
-                <Pressable
+                <ActionPressable
                   testID="phase-more-restart"
                   accessibilityRole="button"
                   accessibilityLabel="重新开始"
@@ -1291,9 +1293,9 @@ export function PhaseSheet({
                   <Text style={[styles.moreRowText, { color: app.api == null ? palette.ink3 : palette.warn }]}>
                     重新开始
                   </Text>
-                </Pressable>
+                </ActionPressable>
 
-                <Pressable
+                <ActionPressable
                   testID="phase-more-end"
                   accessibilityRole="button"
                   accessibilityLabel="结束本局"
@@ -1309,7 +1311,7 @@ export function PhaseSheet({
                   <Text style={[styles.moreRowText, { color: app.api == null ? palette.ink3 : palette.warn }]}>
                     结束本局
                   </Text>
-                </Pressable>
+                </ActionPressable>
               </ScrollView>
 
               {feedback ? (
@@ -1323,7 +1325,7 @@ export function PhaseSheet({
               ) : null}
 
               <View style={styles.foot}>
-                <Pressable
+                <ActionPressable
                   testID="phase-more-back"
                   accessibilityRole="button"
                   accessibilityLabel="返回"
@@ -1337,7 +1339,7 @@ export function PhaseSheet({
                   style={[styles.goBtn, { backgroundColor: washCol }]}
                 >
                   <Text style={[styles.goBtnText, { color: palette.ink, fontWeight: '600' }]}>返回</Text>
-                </Pressable>
+                </ActionPressable>
               </View>
             </View>
           )}
@@ -1360,7 +1362,7 @@ export function PhaseSheet({
           {pendingConfirm?.confirmDesc}
         </Text>
         <View style={styles.dlgBtns}>
-          <Pressable
+          <ActionPressable
             testID="phase-confirm-cancel"
             accessibilityRole="button"
             accessibilityLabel="取消"
@@ -1369,8 +1371,8 @@ export function PhaseSheet({
             style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}
           >
             <Text style={[styles.dlgBtnText, { color: palette.ink2 }]}>取消</Text>
-          </Pressable>
-          <Pressable
+          </ActionPressable>
+          <ActionPressable
             testID="phase-confirm-ok"
             accessibilityRole="button"
             accessibilityLabel={pendingConfirm?.confirmActionText ?? '确认'}
@@ -1389,7 +1391,7 @@ export function PhaseSheet({
             >
               {pendingConfirm?.confirmActionText ?? '确认'}
             </Text>
-          </Pressable>
+          </ActionPressable>
         </View>
       </GlassModal>
 
@@ -1408,7 +1410,7 @@ export function PhaseSheet({
         <ScrollView style={styles.pkgScroll}>
           {packages && packages.length > 0 ? (
             packages.map((p) => (
-              <Pressable
+              <ActionPressable
                 key={p.id}
                 accessibilityRole="button"
                 accessibilityLabel={`选择剧本 ${p.title}，${p.playerCount} 人`}
@@ -1417,13 +1419,13 @@ export function PhaseSheet({
               >
                 <Text style={[styles.pkgTitle, { color: palette.ink }]}>{p.title}</Text>
                 <Text style={[styles.pkgMeta, { color: palette.ink3 }]}>{p.playerCount} 人</Text>
-              </Pressable>
+              </ActionPressable>
             ))
           ) : (
             <Text style={[styles.pkgEmpty, { color: palette.ink3 }]}>没有可开局的剧本</Text>
           )}
         </ScrollView>
-        <Pressable
+        <ActionPressable
           testID="phase-packages-close"
           accessibilityRole="button"
           accessibilityLabel="关闭剧本列表"
@@ -1435,7 +1437,7 @@ export function PhaseSheet({
           style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1, flex: 0 }]}
         >
           <Text style={[styles.dlgBtnText, { color: palette.ink2 }]}>关闭</Text>
-        </Pressable>
+        </ActionPressable>
       </GlassModal>
     </View>
   );
@@ -1482,13 +1484,13 @@ const styles = StyleSheet.create({
     opacity: 0.38,
   },
   routeContent: {
-    paddingTop: 30,
-    paddingHorizontal: 30,
-    paddingBottom: 22,
+    paddingTop: SPACE[8],
+    paddingHorizontal: SPACE[8],
+    paddingBottom: SPACE[6],
   },
   row: {
     position: 'relative',
-    paddingLeft: 34,
+    paddingLeft: SPACE[8],
   },
   lineSeg: {
     position: 'absolute',
@@ -1526,32 +1528,36 @@ const styles = StyleSheet.create({
     borderRadius: 13,
   },
   rowTitle: {
+    textAlign: 'left',
+    fontVariant: ['tabular-nums'],
     fontSize: 16,
     lineHeight: 40,
   },
   rowTitleCur: {
+    textAlign: 'left',
+    fontVariant: ['tabular-nums'],
     fontFamily: FONT.serif,
     fontWeight: '600',
     fontSize: 31,
     lineHeight: 42,
-    paddingTop: 10,
+    paddingTop: SPACE[2],
   },
   moreCur: {
     paddingTop: 0,
   },
   say: {
     fontSize: 15,
-    lineHeight: 25.5,
-    paddingTop: 6,
-    paddingBottom: 18,
+    lineHeight: LEADING.body,
+    paddingTop: SPACE[2],
+    paddingBottom: SPACE[4],
     maxWidth: 300,
   },
   correctionCard: {
     borderRadius: 15,
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    marginBottom: 18,
-    gap: 10,
+    paddingHorizontal: SPACE[4],
+    paddingVertical: SPACE[4],
+    marginBottom: SPACE[4],
+    gap: SPACE[2],
   },
   correctionTitle: {
     fontSize: 13,
@@ -1559,27 +1565,28 @@ const styles = StyleSheet.create({
   },
   correctionBody: {
     fontSize: 15,
-    lineHeight: 22,
+    lineHeight: LEADING.body,
   },
   correctionBtns: {
     flexDirection: 'row',
-    gap: 10,
+    gap: SPACE[2],
   },
   correctionBtn: {
     flex: 1,
-    minHeight: 44,
+    minHeight: targetFor(Platform.OS),
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   correctionBtnText: {
+    lineHeight: LEADING.control,
     fontSize: 15,
     fontWeight: '500',
   },
   foot: {
     paddingTop: 4,
-    paddingHorizontal: 22,
-    paddingBottom: 18,
+    paddingHorizontal: SPACE[6],
+    paddingBottom: SPACE[4],
   },
   goBtn: {
     position: 'relative',
@@ -1601,18 +1608,18 @@ const styles = StyleSheet.create({
   },
   toolBtn: {
     flex: 1,
-    minHeight: 62,
+    minHeight: 64,
     borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: SPACE[2],
   },
   toolLabel: {
     fontSize: 13,
   },
   moreList: {
-    paddingVertical: 26,
-    paddingHorizontal: 30,
+    paddingVertical: SPACE[6],
+    paddingHorizontal: SPACE[8],
   },
   moreRow: {
     position: 'relative',
@@ -1638,7 +1645,7 @@ const styles = StyleSheet.create({
   },
   hr: {
     height: 1,
-    marginVertical: 14,
+    marginVertical: SPACE[4],
   },
   feedback: {
     fontSize: 13,
@@ -1657,11 +1664,11 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 22,
     textAlign: 'center',
-    marginBottom: 22,
+    marginBottom: SPACE[6],
   },
   dlgBtns: {
     flexDirection: 'row',
-    gap: 10,
+    gap: SPACE[2],
   },
   dlgBtn: {
     flex: 1,
@@ -1675,13 +1682,13 @@ const styles = StyleSheet.create({
   },
   pkgScroll: {
     maxHeight: 260,
-    marginBottom: 14,
+    marginBottom: SPACE[4],
   },
   pkgRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 14,
+    paddingVertical: SPACE[4],
     borderBottomWidth: 1,
   },
   pkgTitle: {

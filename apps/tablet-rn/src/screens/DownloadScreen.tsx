@@ -1,8 +1,8 @@
+import { ActionPressable } from '../components/ActionPressable';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useContext, useEffect, useMemo } from 'react';
 import {
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -17,7 +17,7 @@ import { useAppReducedMotion } from '../theme/motion';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
-import { COLORS, alpha as designAlpha, dur } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha, dur } from '../theme/design';
 import { DESIGN_TRANSITION_EXTRA, easingSpec } from '../theme/designEasing';
 import { designAnimation, designTransition } from '../theme/designAnimation';
 import { designGlowFromRule } from '../theme/designEquivalents';
@@ -87,7 +87,7 @@ function ManuscriptPreview({
         {[1, 2, 3, 4, 5].map((i) => (
           <View key={i} style={[styles.lnBar, { backgroundColor: `${ink}33` }]} />
         ))}
-        <View style={[styles.lnBar, { backgroundColor: `${ink}33`, marginTop: 13 }]} />
+        <View style={[styles.lnBar, { backgroundColor: `${ink}33`, marginTop: SPACE[3] }]} />
         {[6, 7, 8].map((i) => (
           <View key={i} style={[styles.lnBar, { backgroundColor: `${ink}33` }]} />
         ))}
@@ -373,7 +373,7 @@ export function DownloadScreen() {
             </View>
 
             <View style={styles.actionsRow}>
-              <Pressable
+              <ActionPressable
                 testID="download-skip-btn"
                 accessibilityRole="button"
                 accessibilityLabel={isComplete ? '开始阅读' : '先进去看'}
@@ -406,7 +406,7 @@ export function DownloadScreen() {
                     </Text>
                   </GlassSurface>
                 )}
-              </Pressable>
+              </ActionPressable>
             </View>
           </>
         ) : mode === 'shortage' ? (
@@ -537,7 +537,7 @@ export function DownloadScreen() {
               </View>
 
             <View style={styles.actionsRow}>
-              <Pressable
+              <ActionPressable
                 testID="download-recheck-btn"
                 accessibilityRole="button"
                 accessibilityLabel={
@@ -569,9 +569,9 @@ export function DownloadScreen() {
                         ? '都存好了'
                         : '清理后重新检查'}
                 </Text>
-              </Pressable>
+              </ActionPressable>
 
-              <Pressable
+              <ActionPressable
                 testID="download-skip-btn"
                 accessibilityRole="button"
                 accessibilityLabel="先进去玩"
@@ -586,7 +586,7 @@ export function DownloadScreen() {
                     先进去玩
                   </Text>
                 </View>
-              </Pressable>
+              </ActionPressable>
             </View>
           </>
         ) : (
@@ -637,7 +637,7 @@ export function DownloadScreen() {
               {app.online ? '已连上，接着存' : '和电脑断开了'}
             </Text>
 
-            <View style={[styles.pctRow, { marginTop: 22 }]}>
+            <View style={[styles.pctRow, { marginTop: SPACE[6] }]}>
               <Text style={[styles.pctBig, { color: palette.ink, fontFamily: FONT.serif }, FONT.tabularNums]}>
                 {displayPct}
                 <Text style={[styles.pctUnit, { color: palette.ink2 }]}>%</Text>
@@ -669,11 +669,11 @@ export function DownloadScreen() {
               />
             </View>
 
-            <View style={[styles.catsGrid, { gap: 14, marginTop: 0, marginBottom: 32 }]}>
+            <View style={[styles.catsGrid, { gap: SPACE[4], marginTop: 0, marginBottom: 32 }]}>
               {catList.map((c) => {
                 const ok = !c.broken && c.pct >= 100;
                 return (
-                  <View key={c.key} style={[styles.catRow, { gap: 14 }]}>
+                  <View key={c.key} style={[styles.catRow, { gap: SPACE[4] }]}>
                     <Text style={[styles.catLbl, { color: palette.ink2, fontFamily: FONT.sans, fontSize: 14, lineHeight: 22.4 }]}>
                       {c.label}
                     </Text>
@@ -729,7 +729,7 @@ export function DownloadScreen() {
             </View>
 
             <View style={styles.actionsRow}>
-              <Pressable
+              <ActionPressable
                 testID="download-retry-btn"
                 accessibilityRole="button"
                 accessibilityLabel={app.online ? (displayPct >= 60 ? '继续存入' : '续传中') : '重试'}
@@ -747,9 +747,9 @@ export function DownloadScreen() {
                 <Text style={[styles.ctaBtnText, { color: palette.on, fontFamily: FONT.sans }]}>
                   {app.online ? (displayPct >= 60 ? '继续存入' : '续传中') : '重试'}
                 </Text>
-              </Pressable>
+              </ActionPressable>
 
-              <Pressable
+              <ActionPressable
                 testID="download-skip-btn"
                 accessibilityRole="button"
                 accessibilityLabel="先进去玩"
@@ -763,7 +763,7 @@ export function DownloadScreen() {
                     先进去玩
                   </Text>
                 </GlassSurface>
-              </Pressable>
+              </ActionPressable>
             </View>
           </>
         )}
@@ -778,7 +778,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   paper: {
-    width: 386,
+    width: 384,
     height: 576,
     borderRadius: 10,
     borderWidth: Platform.OS === 'web' ? 0 : 1,
@@ -801,14 +801,14 @@ const styles = StyleSheet.create({
   lnBar: {
     height: 7,
     borderRadius: 4,
-    marginBottom: 15,
+    marginBottom: SPACE[4],
   },
   sweepWrap: {
     position: 'absolute',
     top: -60,
     bottom: -60,
     left: 0,
-    width: 178,
+    width: 176,
   },
   ttl: {
     fontSize: 32,
@@ -826,8 +826,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
-    height: 74,
-    marginTop: 26,
+    height: 76,
+    marginTop: SPACE[6],
     marginBottom: 12,
   },
   pctBig: {
@@ -846,11 +846,11 @@ const styles = StyleSheet.create({
     lineHeight: 20.8,
   },
   catsGrid: {
-    gap: 18,
+    gap: SPACE[4],
     // 设计稿 `.pctrow{margin:26px 0 12px}` 与 `.cats{margin:28px 0 38px}` 相邻边距塌陷为 28，
     // RN 不塌陷，故此处补 28-12。
     marginTop: 16,
-    marginBottom: 38,
+    marginBottom: 40,
   },
   catRow: {
     flexDirection: 'row',
@@ -892,11 +892,11 @@ const styles = StyleSheet.create({
   actionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: SPACE[4],
   },
   ctaBtn: {
     height: 48,
-    paddingHorizontal: 26,
+    paddingHorizontal: SPACE[6],
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
@@ -907,7 +907,7 @@ const styles = StyleSheet.create({
   },
   ghostBtn: {
     height: 48,
-    paddingHorizontal: 26,
+    paddingHorizontal: SPACE[6],
     borderRadius: 999,
     borderWidth: 1,
     justifyContent: 'center',
@@ -917,18 +917,18 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   shortMeta: {
-    marginTop: 10,
+    marginTop: SPACE[2],
     marginBottom: 32,
     fontSize: 15,
     lineHeight: 24,
   },
   capBox: {
-    paddingVertical: 22,
+    paddingVertical: SPACE[6],
     paddingHorizontal: 24,
     marginBottom: 28,
   },
   capTrack: {
-    height: 38,
+    height: 40,
     borderRadius: 10,
     flexDirection: 'row',
     alignItems: 'center',
@@ -997,7 +997,7 @@ const styles = StyleSheet.create({
   savingRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: SPACE[2],
   },
   savingLbl: {
     fontSize: 14,
@@ -1015,9 +1015,9 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingVertical: 6,
-    paddingHorizontal: 14,
+    gap: SPACE[2],
+    paddingVertical: SPACE[2],
+    paddingHorizontal: SPACE[4],
     borderRadius: 999,
     borderWidth: 1,
     marginBottom: 20,

@@ -242,7 +242,7 @@ jest.mock('react-native', () => {
           'aria-expanded': accessibilityState?.expanded,
           'data-testid': testID,
           'data-hitslop': hitSlop !== undefined ? JSON.stringify(hitSlop) : undefined,
-          style: flatten(style),
+          style: flatten(typeof style === 'function' ? style({ pressed: false }) : style),
         },
         children,
       ),

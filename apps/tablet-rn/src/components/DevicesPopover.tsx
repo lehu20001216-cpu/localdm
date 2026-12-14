@@ -11,7 +11,7 @@ import { GlassSurface } from './GlassSurface';
 import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/fonts';
-import { COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 
 export interface DevicesPopoverProps {
@@ -65,7 +65,7 @@ export function DevicesPopover({
           surfaceRole="modal"
           style={[
             styles.card,
-            isInGame ? { gap: 0, paddingTop: 20, paddingHorizontal: 20, paddingBottom: 18 } : { padding: 18 },
+            isInGame ? { gap: 0, paddingTop: 20, paddingHorizontal: 20, paddingBottom: SPACE[4] } : { padding: SPACE[4] },
             {
               borderColor: lineBorder,
             },
@@ -78,7 +78,7 @@ export function DevicesPopover({
                 ? {
                     borderBottomWidth: 0,
                     paddingBottom: 0,
-                    marginBottom: 14,
+                    marginBottom: SPACE[4],
                     paddingHorizontal: 4,
                   }
                 : {
@@ -107,7 +107,7 @@ export function DevicesPopover({
 
           <ScrollView
             style={styles.list}
-            contentContainerStyle={[styles.listContent, isInGame ? { gap: 9, paddingTop: 0 } : null]}
+            contentContainerStyle={[styles.listContent, isInGame ? { gap: SPACE[2], paddingTop: 0 } : null]}
           >
             {devices.length === 0 ? (
               <Text style={[styles.emptyText, { color: palette.ink3, fontFamily: FONT?.sans }]}>
@@ -144,7 +144,7 @@ export function DevicesPopover({
                       ? {
                           borderRadius: 16,
                           paddingVertical: 12,
-                          paddingHorizontal: 14,
+                          paddingHorizontal: SPACE[4],
                           borderBottomWidth: isWeb ? 0 : 1,
                           borderWidth: isWeb ? 0 : d.isAdmin ? 1.5 : 1,
                           borderColor: d.isAdmin
@@ -343,7 +343,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingVertical: 11,
+    paddingVertical: SPACE[3],
     borderBottomWidth: 1,
   },
   devrowLast: {
@@ -425,6 +425,6 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    marginRight: 6,
+    marginRight: SPACE[2],
   },
 });

@@ -1,3 +1,5 @@
+import { ActionPressable } from '../components/ActionPressable';
+import { hitArea, targetFor } from '../theme/touch';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
@@ -61,7 +63,7 @@ import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity
 import { openImageViewerTask } from '../data/imageViewerTask';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT, MOTION } from '../theme/tokens';
-import { COLORS, alpha as designAlpha, dur } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha, dur } from '../theme/design';
 import { EASE, timing } from '../theme/designEasing';
 import { designAnimation } from '../theme/designAnimation';
 import { MotionView } from '../theme/cssMotion';
@@ -572,8 +574,9 @@ export function ReaderScreen({
   // 左侧笔工具条滑入动画
   const penBarX = useSharedValue(penBarOpen && !app.immersive ? 0 : -140);
   useEffect(() => {
-    penBarX.value = withSpring(penBarOpen && !app.immersive ? 0 : -140, MOTION.bounceSpring);
-  }, [penBarOpen, app.immersive, penBarX]);
+    const target = penBarOpen && !app.immersive ? 0 : -140;
+    penBarX.value = reducedMotion ? target : withSpring(target, MOTION.springConfig);
+  }, [penBarOpen, app.immersive, penBarX, reducedMotion]);
 
   const penBarShown = penBarOpen && !app.immersive;
   const penBarStyle = useAnimatedStyle(() => ({
@@ -1279,7 +1282,7 @@ export function ReaderScreen({
                     testID={landsOnReconnect ? `offline-thumb-land-${n}` : undefined}
                     style={landsOnReconnect ? t3LandMotion : null}
                   >
-                    <Pressable
+                    <ActionPressable
                       testID={`offline-th-${n}`}
                       onPress={() => {
                         if (!thCached) {
@@ -1332,7 +1335,7 @@ export function ReaderScreen({
                       >
                         {n}
                       </Text>
-                    </Pressable>
+                    </ActionPressable>
                   </MotionView>
                 );
               })}
@@ -1373,7 +1376,7 @@ export function ReaderScreen({
               { bottom: isPortrait ? Math.round(96 * portraitScale) : Math.round(98 * stageScale) },
             ]}
           >
-            <Pressable
+            <ActionPressable
               accessibilityRole="button"
               accessibilityLabel={
                 effectiveShowingCover
@@ -1395,13 +1398,13 @@ export function ReaderScreen({
               >
                 {effectiveShowingCover ? `封面 / ${pageCount}` : `${currentPage} / ${pageCount}`}
               </Text>
-            </Pressable>
+            </ActionPressable>
           </Animated.View>
         ) : (
           <Animated.View
             style={[
               styles.tbarWrap,
-              { bottom: isPortrait ? Math.round(130 * manualScale) : 92, width: tbarWidth },
+              { bottom: (isPortrait ? Math.round(130 * manualScale) : 92) - (targetFor(Platform.OS) - 28) / 2, width: tbarWidth },
             ]}
           >
             <GestureDetector gesture={tickBarGesture}>
@@ -1466,7 +1469,7 @@ export function ReaderScreen({
                 ) : null}
               </View>
             </GestureDetector>
-            <Pressable
+            <ActionPressable
               accessibilityRole="button"
               accessibilityLabel={`当前第 ${currentPage} 页，共 ${pageCount} 页，点击跳转页码`}
               hitSlop={{ top: 10, bottom: 10, left: 8, right: 12 }}
@@ -1479,7 +1482,7 @@ export function ReaderScreen({
               <Text style={[styles.tbarCountText, { color: palette.ink2 }, FONT.tabularNums]}>
                 {currentPage} / {pageCount}
               </Text>
-            </Pressable>
+            </ActionPressable>
           </Animated.View>
         )
       ) : null}
@@ -1507,7 +1510,7 @@ export function ReaderScreen({
               testID="reader-clear-ink-hold"
               variant="warn"
               durationMs={1200}
-              height={42}
+              height={44}
               borderRadius={999}
               label="清空本页笔迹"
               doneLabel="已清空本页"
@@ -1535,7 +1538,7 @@ export function ReaderScreen({
                   }
                 />
               }
-              style={{ paddingLeft: 13, paddingRight: 16 }}
+              style={{ paddingLeft: SPACE[3], paddingRight: 16 }}
               textStyle={{ fontSize: 13 }}
             />
           </View>
@@ -1551,7 +1554,7 @@ export function ReaderScreen({
       !penBarOpen &&
       !jumpOpen &&
       !app.readingSheetOpen ? (
-        <Pressable
+        <ActionPressable
           testID="reader-pen-entry-btn"
           accessibilityRole="button"
           accessibilityLabel="手写笔工具"
@@ -1566,10 +1569,10 @@ export function ReaderScreen({
           }}
           style={styles.penEntryWrap}
         >
-          <GlassSurface borderRadius={18} style={styles.penEntryBtn}>
+          <GlassSurface borderRadius={20} style={styles.penEntryBtn}>
             <AppIcon name="pen" size={16} color={palette.ink2} />
           </GlassSurface>
-        </Pressable>
+        </ActionPressable>
       ) : null}
 
       {/* 浮动提示 Toast */}
@@ -1623,7 +1626,8 @@ export function ReaderScreen({
               {isRole ? `已拆封 ${openedPages} / ${pageCount}` : `共 ${pageCount} 页`}
             </Text>
           </View>
-          <Pressable
+          <ActionPressable
+            hitSlop={hitArea(36)}
             accessibilityRole="button"
             accessibilityLabel="取消跳页"
             testID="jump-close-btn"
@@ -1634,7 +1638,7 @@ export function ReaderScreen({
             style={[styles.jclose, { backgroundColor: palette.inkFaint }]}
           >
             <AppIcon name="x" size={16} color={palette.ink2} />
-          </Pressable>
+          </ActionPressable>
         </View>
         <ScrollView
           ref={jumpScrollRef}
@@ -1664,7 +1668,7 @@ export function ReaderScreen({
                 if (item.kind === 'cover') {
                   const active = effectiveShowingCover;
                   return (
-                    <Pressable
+                    <ActionPressable
                       key="cover"
                       testID="jump-cell-cover"
                       accessibilityRole="button"
@@ -1696,7 +1700,7 @@ export function ReaderScreen({
                         online={app.online}
                         palette={palette}
                       />
-                    </Pressable>
+                    </ActionPressable>
                   );
                 }
 
@@ -1791,7 +1795,7 @@ export function ReaderScreen({
                 }
 
                 return (
-                  <Pressable
+                  <ActionPressable
                     key={p}
                     testID={`jump-cell-${p}`}
                     accessibilityRole="button"
@@ -1846,7 +1850,7 @@ export function ReaderScreen({
                         {p}
                       </Text>
                     </View>
-                  </Pressable>
+                  </ActionPressable>
                 );
               })}
             </View>
@@ -3258,7 +3262,7 @@ function FullscreenReaderOverlay({
           pointerEvents="box-none"
         >
           <View style={styles.fsTopLeft}>
-            <GlassSurface borderRadius={19} style={styles.fsPagePill}>
+            <GlassSurface borderRadius={20} style={styles.fsPagePill}>
               <Text
                 testID="fs-page-indicator"
                 style={[styles.fsPageText, { color: palette.ink }, FONT.tabularNums]}
@@ -3267,19 +3271,19 @@ function FullscreenReaderOverlay({
               </Text>
             </GlassSurface>
             {isZoomed ? (
-              <Pressable
+              <ActionPressable
                 testID="fs-reset-zoom-btn"
                 accessibilityRole="button"
                 accessibilityLabel="复位页面缩放为 1.0 倍"
                 hitSlop={6}
                 onPress={resetZoomAll}
               >
-                <GlassSurface borderRadius={19} style={styles.fsPagePill}>
+                <GlassSurface borderRadius={20} style={styles.fsPagePill}>
                   <Text style={[styles.fsResetZoomText, { color: palette.brass }, FONT.tabularNums]}>
                     复位 1.0x
                   </Text>
                 </GlassSurface>
-              </Pressable>
+              </ActionPressable>
             ) : null}
           </View>
 
@@ -3287,7 +3291,7 @@ function FullscreenReaderOverlay({
             {supportsInk ? (
               <>
                 {isRole ? (
-                  <Pressable
+                  <ActionPressable
                     testID="fs-finger-btn"
                     accessibilityRole="button"
                     accessibilityLabel="手指书写"
@@ -3299,12 +3303,12 @@ function FullscreenReaderOverlay({
                       if (!fingerActive && !nativeAvailable && activeTool === 'off') app.readerNotes?.selectTool?.('pen');
                     }}
                   >
-                    <GlassSurface borderRadius={19} style={[styles.fsToolBtn, fingerActive ? { backgroundColor: palette.brass } : null]}>
+                    <GlassSurface borderRadius={20} style={[styles.fsToolBtn, fingerActive ? { backgroundColor: palette.brass } : null]}>
                       <AppIcon name="hand" size={17} color={fingerActive ? palette.bg : palette.ink} />
                     </GlassSurface>
-                  </Pressable>
+                  </ActionPressable>
                 ) : null}
-                <Pressable
+                <ActionPressable
                   testID="fs-pen-btn"
                   accessibilityRole="button"
                   accessibilityLabel={
@@ -3332,7 +3336,7 @@ function FullscreenReaderOverlay({
                   }}
                 >
                   <GlassSurface
-                    borderRadius={19}
+                    borderRadius={20}
                     tintColor={(nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen) ? designAlpha(palette.brass, 0.22) : undefined}
                     style={[
                       styles.fsToolBtn,
@@ -3347,8 +3351,8 @@ function FullscreenReaderOverlay({
                       color={(nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen) ? palette.brass : palette.ink}
                     />
                   </GlassSurface>
-                </Pressable>
-                <Pressable
+                </ActionPressable>
+                <ActionPressable
                   testID="fs-undo-btn"
                   accessibilityRole="button"
                   accessibilityLabel={`撤销第 ${page} 页笔画`}
@@ -3359,11 +3363,11 @@ function FullscreenReaderOverlay({
                     else undoFallback();
                   }}
                 >
-                  <GlassSurface borderRadius={19} style={styles.fsToolBtn}>
+                  <GlassSurface borderRadius={20} style={styles.fsToolBtn}>
                     <AppIcon name="undo" size={16} color={palette.ink} />
                   </GlassSurface>
-                </Pressable>
-                <Pressable
+                </ActionPressable>
+                <ActionPressable
                   testID="fs-redo-btn"
                   accessibilityRole="button"
                   accessibilityLabel={`重做第 ${page} 页笔画`}
@@ -3375,16 +3379,16 @@ function FullscreenReaderOverlay({
                     else redoFallback();
                   }}
                 >
-                  <GlassSurface borderRadius={19} style={styles.fsToolBtn}>
+                  <GlassSurface borderRadius={20} style={styles.fsToolBtn}>
                     <AppIcon name="redo" size={16} color={palette.ink} />
                   </GlassSurface>
-                </Pressable>
+                </ActionPressable>
                 <HoldButton
                   testID="fs-clear-ink-hold"
                   variant="warn"
                   durationMs={1100}
-                  height={38}
-                  borderRadius={19}
+                  height={40}
+                  borderRadius={20}
                   label="清空本页"
                   doneLabel="本页已清空"
                   doneFillHidden
@@ -3398,12 +3402,12 @@ function FullscreenReaderOverlay({
               </>
             ) : null}
             {fingerActive || sealed ? (
-              <Pressable testID="fs-close-btn" accessibilityRole="button" accessibilityLabel="关闭全屏阅读"
+              <ActionPressable testID="fs-close-btn" accessibilityRole="button" accessibilityLabel="关闭全屏阅读"
                 hitSlop={5} onPress={onClose}>
-                <GlassSurface borderRadius={19} style={styles.fsToolBtn}>
+                <GlassSurface borderRadius={20} style={styles.fsToolBtn}>
                   <AppIcon name="x" size={16} color={palette.ink} />
                 </GlassSurface>
-              </Pressable>
+              </ActionPressable>
             ) : null}
           </View>
         </View>
@@ -3458,7 +3462,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   webSealNumBox: {
-    height: 190,
+    height: 192,
     minWidth: 160,
     alignItems: 'center',
     justifyContent: 'center',
@@ -3500,8 +3504,8 @@ const styles = StyleSheet.create({
     zIndex: 15,
   },
   penEntryBtn: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3509,7 +3513,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     alignSelf: 'center',
     height: 40,
-    paddingHorizontal: 18,
+    paddingHorizontal: SPACE[4],
     borderRadius: 20,
     justifyContent: 'center',
     zIndex: 35,
@@ -3572,7 +3576,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: SPACE[2],
   },
   fsTopLeft: {
     flexDirection: 'row',
@@ -3585,8 +3589,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   fsPagePill: {
-    height: 38,
-    paddingHorizontal: 14,
+    height: 40,
+    paddingHorizontal: SPACE[4],
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -3599,8 +3603,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   fsToolBtn: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3618,7 +3622,7 @@ const styles = StyleSheet.create({
   },
   dlgBtns: {
     flexDirection: 'row',
-    gap: 10,
+    gap: SPACE[2],
   },
   dlgBtn: {
     flex: 1,
@@ -3650,9 +3654,9 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   jclose: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3688,7 +3692,7 @@ const styles = StyleSheet.create({
     right: 6,
     bottom: 6,
     borderRadius: 8,
-    paddingHorizontal: 6,
+    paddingHorizontal: SPACE[2],
     paddingVertical: 2,
   },
   jnumText: {
@@ -3729,16 +3733,16 @@ const styles = StyleSheet.create({
   },
   offlineStripGlass: {
     height: 76,
-    paddingHorizontal: 14,
+    paddingHorizontal: SPACE[4],
     justifyContent: 'center',
   },
   offlineStripRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: SPACE[2],
   },
   offlineThumb: {
-    width: 46,
+    width: 48,
     height: 56,
     borderRadius: 7,
     overflow: 'hidden',
@@ -3764,7 +3768,7 @@ const styles = StyleSheet.create({
   tbarWrap: {
     position: 'absolute',
     alignSelf: 'center',
-    height: 28,
+    height: targetFor(Platform.OS),
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
@@ -3772,14 +3776,14 @@ const styles = StyleSheet.create({
   },
   tbarTicks: {
     flex: 1,
-    height: 24,
+    height: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     position: 'relative',
   },
   tickHit: {
-    height: 24,
+    height: '100%',
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 3,
@@ -3789,7 +3793,8 @@ const styles = StyleSheet.create({
     borderRadius: 1,
   },
   tbarCountBtn: {
-    minWidth: 44,
+    minHeight: targetFor(Platform.OS),
+    minWidth: targetFor(Platform.OS),
     alignItems: 'flex-end',
     justifyContent: 'center',
   },
@@ -3801,13 +3806,13 @@ const styles = StyleSheet.create({
   mthumb: {
     position: 'absolute',
     bottom: 46,
-    width: 54,
+    width: 56,
     height: 76,
     marginLeft: -27,
     borderRadius: 4,
     borderWidth: 1,
-    paddingTop: 9,
-    paddingBottom: 6,
+    paddingTop: SPACE[2],
+    paddingBottom: SPACE[2],
     paddingHorizontal: 8,
     justifyContent: 'space-between',
     shadowColor: APP_COLORS.black,
@@ -3816,7 +3821,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 10 },
   },
   mthumbLines: {
-    gap: 5,
+    gap: SPACE[1],
   },
   mthumbLine: {
     height: 3,

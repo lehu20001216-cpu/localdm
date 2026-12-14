@@ -8,10 +8,12 @@ const { JSDOM } = require('jsdom');
 const { createRoot } = require('react-dom/client');
 
 let mockApp: any;
+let mockPalette: any;
 let mockPlatformOS: 'ios' | 'android' | 'web' = 'ios';
 let mockGlassApiAvailable = true;
 let mockLiquidGlassAvailable = true;
 let mockReduceTransparency = false;
+let mockTransparencyQuery: Promise<boolean> | undefined;
 const mockReduceTransparencyListeners = new Set<(v: boolean) => void>();
 
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
@@ -100,7 +102,7 @@ jest.mock('react-native', () => {
       },
     },
     AccessibilityInfo: {
-      isReduceTransparencyEnabled: async () => mockReduceTransparency,
+      isReduceTransparencyEnabled: async () => mockTransparencyQuery ?? mockReduceTransparency,
       addEventListener: (_event: string, cb: (v: boolean) => void) => {
         mockReduceTransparencyListeners.add(cb);
         return { remove: () => mockReduceTransparencyListeners.delete(cb) };
@@ -118,7 +120,7 @@ jest.mock('react-native', () => {
 });
 
 jest.mock('../src/theme/ThemeContext', () => ({
-  useTheme: () => ({
+  useTheme: () => mockPalette ?? ({
     isDark: true,
     panel: '#2A1016',
     line: '#4A2229',
@@ -157,6 +159,8 @@ describe('GlassSurface / GlassModal 原生 Apple Liquid Glass 与回退一致性
     mockGlassApiAvailable = true;
     mockLiquidGlassAvailable = true;
     mockReduceTransparency = false;
+    mockPalette = null;
+    mockTransparencyQuery = undefined;
     mockReduceTransparencyListeners.clear();
     mockApp = { glassStyle: 'regular' };
   });
@@ -337,5 +341,82 @@ describe('GlassSurface / GlassModal 原生 Apple Liquid Glass 与回退一致性
     });
     const chromeGlass = container.querySelector('[data-testid="native-glass-view"]')!;
     expect(chromeGlass.getAttribute('data-tint')).not.toContain('0.95');
+  }));
+
+  test('日夜五层配方来自上游，侧边与对话框按内角、内距和描边同心', () => {
+    const { APP_GLASS } = require('../src/theme/appColors');
+    const { SHAPE } = require('../src/theme/tokens');
+    const source = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../design/tokens/paletale.tokens.json'), 'utf8'));
+    for (const key of ['fill', 'border', 'highlight', 'faint', 'shadow']) {
+      expect(APP_GLASS.night[key]).toBe(source.nightGlass[key].$value);
+      expect(APP_GLASS.day[key]).toBe(source.dayGlass[key].$value);
+      expect(APP_GLASS.day[key]).not.toBe(APP_GLASS.night[key]);
+    }
+    expect(SHAPE.sheet).toBe(SHAPE.sm + SHAPE.sheetPad + SHAPE.rim);
+    expect(SHAPE.dialog).toBe(SHAPE.sm + SHAPE.dialogPad + SHAPE.rim);
+    expect(SHAPE.rail).toBe(SHAPE.capsule * 2);
+    expect(SHAPE.touch).toBe(SHAPE.pill * 2);
+    expect(SHAPE.capsule - SHAPE.pill).toBe((SHAPE.rail - SHAPE.touch) / 2);
+    expect(SHAPE.glass).toBe(SHAPE.card + SHAPE.glassPad);
+  });
+
+  test('降低透明度强制实色，连外传 tint 也不能透出下层，恢复后跟随日夜切换', withDom(async (container, root) => {
+    const { NIGHT_PALETTE, DAY_PALETTE } = require('../src/theme/tokens');
+    const mount = async () => {
+      await act(async () => root.render(<GlassSurface tintColor="rgba(128, 64, 32, 0.1)" style={{ backgroundColor: 'transparent' }}>
+        <span>内容</span>
+      </GlassSurface>));
+    };
+    for (const platform of ['web','android','ios'] as const) {
+      mockPlatformOS = platform;
+      for (const palette of [NIGHT_PALETTE, DAY_PALETTE]) {
+        mockPalette = palette;
+        await mount();
+        await act(async () => { for (const fn of mockReduceTransparencyListeners) fn(true); });
+        const shell = container.querySelector('[data-style]')!;
+        expect(JSON.parse(shell.getAttribute('data-style')!).backgroundColor).toBe(palette.panel);
+        expect(container.querySelector('[data-testid="fallback-blur-view"], [data-testid="native-glass-view"]')).toBeNull();
+        await act(async () => { for (const fn of mockReduceTransparencyListeners) fn(false); });
+        if (platform === 'ios') {
+          const glass = container.querySelector('[data-testid="native-glass-view"]')!;
+          expect(glass.getAttribute('data-scheme')).toBe(palette.isDark ? 'dark' : 'light');
+          expect(JSON.parse(glass.getAttribute('data-style')!).shadowOpacity).toBe(palette.glassShadowOpacity);
+        }
+      }
+    }
+  }));
+
+  test('清透与常规的透色可区分，原生路径和模糊回落不保留旧色号', withDom(async (container, root) => {
+    const { NIGHT_PALETTE, DAY_PALETTE } = require('../src/theme/tokens');
+    for (const palette of [NIGHT_PALETTE, DAY_PALETTE]) {
+      mockPalette = palette;
+      const rgb = palette.panel.slice(1).match(/../g).map((part: string) => parseInt(part, 16)).join(', ');
+      for (const mode of ['native', 'blur', 'android', 'web'] as const) {
+        mockGlassApiAvailable = mode === 'native';
+        mockPlatformOS = mode === 'native' || mode === 'blur' ? 'ios' : mode;
+        const alpha: number[] = [];
+        for (const style of ['clear','regular'] as const) {
+          await act(async () => root.render(<GlassSurface overrideGlassStyle={style}><span>内容</span></GlassSurface>));
+          const tint = mode === 'native' ? container.querySelector('[data-testid="native-glass-view"]')!.getAttribute('data-tint')!
+            : JSON.parse(container.querySelector('[data-testid="fallback-gradient"]')!.getAttribute('data-colors')!)[0];
+          expect(tint).toContain(rgb);
+          alpha.push(Number(tint.split(',').pop().replace(')','')));
+        }
+        expect(alpha).toHaveLength(2);
+        expect(alpha[0]!).toBeLessThan(alpha[1]!);
+      }
+    }
+  }));
+
+  test('系统降低透明度事件先于异步初始值时，不会闪回玻璃', withDom(async (container, root) => {
+    let finish!: (flag: boolean) => void;
+    mockTransparencyQuery = new Promise<boolean>(resolve => { finish = resolve; });
+    await act(async () => root.render(<GlassSurface><span>内容</span></GlassSurface>));
+    expect(container.querySelector('[data-testid="native-glass-view"]')).toBeNull();
+    await act(async () => { for (const fn of mockReduceTransparencyListeners) fn(true); });
+    await act(async () => { finish(false); await mockTransparencyQuery; });
+    expect(container.querySelector('[data-testid="native-glass-view"]')).toBeNull();
+    await act(async () => { for (const fn of mockReduceTransparencyListeners) fn(false); });
+    expect(container.querySelector('[data-testid="native-glass-view"]')).not.toBeNull();
   }));
 });

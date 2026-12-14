@@ -1,3 +1,4 @@
+import { SPACE } from '../theme/design';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { designAnimation } from '../theme/designAnimation';
@@ -68,8 +69,8 @@ const styles = StyleSheet.create({
   waitTag: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 6,
+    gap: SPACE[2],
+    marginTop: SPACE[2],
     alignSelf: 'flex-end',
   },
   waitText: {

@@ -1,3 +1,5 @@
+import { ActionPressable } from './ActionPressable';
+import { hitArea, targetFor } from '../theme/touch';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
@@ -38,7 +40,7 @@ import { SingleSideCardCover } from './SingleSideCardCover';
 import { useAppReducedMotion } from '../theme/motion';
 import { FONT } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeContext';
-import { COLORS, alpha as designAlpha, dur } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha, dur } from '../theme/design';
 import { designTransition } from '../theme/designAnimation';
 import { MotionView } from '../theme/cssMotion';
 import { easingSpec } from '../theme/designEasing';
@@ -325,16 +327,18 @@ function AudioClipCard({
           <Text accessibilityRole="status" style={[styles.audioHint, { color: palette.warn }]}>
             收听完成，但回执未发送。
           </Text>
-          <Pressable
+          <ActionPressable
             accessibilityRole="button"
             accessibilityLabel="重新发送收听回执"
             disabled={reportingView || !api}
+            accessibilityState={{ disabled: reportingView || !api, busy: reportingView }}
+            style={styles.audioRetryHit}
             onPress={() => void reportPlayed()}
           >
             <Text style={[styles.audioRetry, { color: palette.brass }]}>
               {reportingView ? '正在补报…' : '重试'}
             </Text>
-          </Pressable>
+          </ActionPressable>
         </View>
       ) : null}
     </View>
@@ -511,8 +515,8 @@ const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
     return (
       <>
         <View style={{ width: '42%', height: 6, borderRadius: 3, backgroundColor: headBg, marginBottom: 8 }} />
-        <View style={{ width: '78%', height: 5, borderRadius: 3, backgroundColor: body1Bg, marginBottom: 5 }} />
-        <View style={{ width: '78%', height: 5, borderRadius: 3, backgroundColor: body2Bg, marginBottom: 5 }} />
+        <View style={{ width: '78%', height: 5, borderRadius: 3, backgroundColor: body1Bg, marginBottom: SPACE[1] }} />
+        <View style={{ width: '78%', height: 5, borderRadius: 3, backgroundColor: body2Bg, marginBottom: SPACE[1] }} />
         <View style={{ width: '78%', height: 5, borderRadius: 3, backgroundColor: body3Bg }} />
       </>
     );
@@ -576,7 +580,7 @@ const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
       };
 
       return (
-        <Pressable
+        <ActionPressable
           accessibilityRole="button"
           accessibilityLabel={`查看线索卡 ${first.label}`}
           testID="whisper-photo-thumb"
@@ -629,7 +633,7 @@ const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
               </Text>
             </View>
           </View>
-        </Pressable>
+        </ActionPressable>
       );
     }
 
@@ -639,7 +643,7 @@ const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
     const thumbSrc = resolveImageSource(cardThumbImageSource(app, first.card.cardId, first.side));
 
     return (
-      <Pressable
+      <ActionPressable
         accessibilityRole="button"
         accessibilityLabel={`查看线索卡 ${first.label}`}
         testID="whisper-single-clue"
@@ -686,7 +690,7 @@ const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
             {clueMeta}
           </Text>
         </View>
-      </Pressable>
+      </ActionPressable>
     );
   }
 
@@ -772,7 +776,8 @@ const EntityLinkChip = React.memo(function EntityLinkChip({ block }: { block: En
   };
 
   return (
-    <Pressable
+    <ActionPressable
+      hitSlop={hitArea(28)}
       accessibilityRole="button"
       accessibilityLabel={`跳转引用 ${displayLabel}`}
       disabled={isForeignRolePage}
@@ -790,7 +795,7 @@ const EntityLinkChip = React.memo(function EntityLinkChip({ block }: { block: En
       <Text style={[styles.linkChipText, { color: isForeignRolePage ? palette.ink3 : palette.ink2, fontFamily: FONT.sans }]} numberOfLines={1}>
         {displayLabel}
       </Text>
-    </Pressable>
+    </ActionPressable>
   );
 });
 
@@ -869,9 +874,11 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
 
       {actionState.isAdmin ? (
         <View style={styles.actionButtons}>
-          <Pressable
+          <ActionPressable
+            hitSlop={hitArea(36)}
             accessibilityRole="button"
             accessibilityLabel="确认提案"
+            accessibilityState={{ disabled: busy || !canConfirm, busy }}
             disabled={busy || !canConfirm}
             onPress={() => void runAction('confirm-correction')}
             style={[
@@ -885,11 +892,13 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
             <Text style={[styles.actionPrimaryText, { color: palette.on }]}>
               {demoHandled === 'confirmed' ? '已确认' : '确认执行'}
             </Text>
-          </Pressable>
+          </ActionPressable>
 
-          <Pressable
+          <ActionPressable
+            hitSlop={hitArea(36)}
             accessibilityRole="button"
             accessibilityLabel="忽略提案"
+            accessibilityState={{ disabled: busy || !canDismiss, busy }}
             disabled={busy || !canDismiss}
             onPress={() => void runAction('dismiss-correction')}
             style={[
@@ -903,7 +912,7 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
             <Text style={[styles.actionSecondaryText, { color: palette.ink2 }]}>
               {demoHandled === 'dismissed' ? '已忽略' : '忽略'}
             </Text>
-          </Pressable>
+          </ActionPressable>
         </View>
       ) : null}
 
@@ -928,12 +937,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  audioRetryHit: {
+    minHeight: targetFor(Platform.OS),
+    minWidth: targetFor(Platform.OS),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   audioRetry: {
     fontSize: 11.5,
     fontWeight: '600',
   },
   stack: {
-    gap: 10,
+    gap: SPACE[2],
   },
   playerStack: {
     alignItems: 'flex-end',
@@ -949,7 +964,7 @@ const styles = StyleSheet.create({
     height: 156,
     borderRadius: 12,
     borderWidth: 1,
-    padding: 14,
+    padding: SPACE[4],
   },
   imgMsgFrame: {
     flex: 1,
@@ -970,20 +985,20 @@ const styles = StyleSheet.create({
     height: 96,
     borderRadius: 12,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: SPACE[4],
+    paddingVertical: SPACE[2],
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: SPACE[4],
   },
   clueThumb: {
     width: 84,
     height: 68,
     borderRadius: 6,
     borderWidth: 1,
-    padding: 10,
+    padding: SPACE[2],
     justifyContent: 'center',
-    gap: 6,
+    gap: SPACE[2],
     overflow: 'hidden',
     flexShrink: 0,
   },
@@ -1001,7 +1016,7 @@ const styles = StyleSheet.create({
   album: {
     alignSelf: 'flex-start',
     width: 380,
-    height: 126,
+    height: 128,
     maxWidth: '100%',
     position: 'relative',
   },
@@ -1014,7 +1029,7 @@ const styles = StyleSheet.create({
   albumSheet: {
     position: 'absolute',
     width: 132,
-    height: 94,
+    height: 96,
     left: 124,
     top: 8,
     borderWidth: 1,
@@ -1053,8 +1068,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 39,
-    paddingHorizontal: 10,
+    minHeight: 40,
+    paddingHorizontal: SPACE[2],
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   albumTitle: {
@@ -1078,9 +1093,9 @@ const styles = StyleSheet.create({
   linkChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: SPACE[2],
     paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingVertical: SPACE[1],
     borderWidth: 1,
   },
   linkChipText: {
@@ -1090,8 +1105,8 @@ const styles = StyleSheet.create({
     maxWidth: 240,
   },
   actionCard: {
-    padding: 14,
-    gap: 10,
+    padding: SPACE[4],
+    gap: SPACE[2],
     borderWidth: 1,
     maxWidth: 460,
   },
@@ -1121,24 +1136,24 @@ const styles = StyleSheet.create({
   actionButtons: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: SPACE[2],
   },
   actionPrimaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    height: 34,
-    paddingHorizontal: 14,
-    borderRadius: 17,
+    gap: SPACE[2],
+    height: 36,
+    paddingHorizontal: SPACE[4],
+    borderRadius: 18,
   },
   actionPrimaryText: {
     fontSize: 13,
     fontWeight: '600',
   },
   actionSecondaryBtn: {
-    height: 34,
-    paddingHorizontal: 14,
-    borderRadius: 17,
+    height: 36,
+    paddingHorizontal: SPACE[4],
+    borderRadius: 18,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',

@@ -1,3 +1,4 @@
+import { ActionPressable } from '../components/ActionPressable';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -34,9 +35,10 @@ import { useAppReducedMotion } from '../theme/motion';
 import { designAnimation, designTransition } from '../theme/designAnimation';
 import { MotionView } from '../theme/cssMotion';
 import { useTheme } from '../theme/ThemeContext';
-import { FONT } from '../theme/tokens';
+import { FONT, SHAPE } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
-import { COLORS, alpha as designAlpha } from '../theme/design';
+import { useControlFeedback } from '../theme/controlFeedback';
+import { LEADING, SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { EASE, timing } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
@@ -374,6 +376,8 @@ export function ConnectScreen({
   const cornerBorderColor = palette.brass;
   const okText = okAddress ? `已连上 ${okAddress}` : '已连上 192.168.1.20';
   const isDiscovering = app.discoveryStatus === 'searching' || app.discoveryStatus === 'probingSaved';
+  const connecting = busy || (!allFilled && isDiscovering);
+  const connectFeedback = useControlFeedback(reducedMotion, connecting, connecting);
   const discoveryFeedback = app.discoveryStatus === 'probingSaved'
     ? '正在找上次连过的电脑'
     : app.discoveryStatus === 'searching'
@@ -404,7 +408,7 @@ export function ConnectScreen({
       >
       {/* 左 / 上：取景框 */}
       <GlassSurface
-        borderRadius={32}
+        borderRadius={SHAPE.glass}
         style={[
           styles.vf,
           vfStyle,
@@ -519,9 +523,9 @@ export function ConnectScreen({
               相机不可用
             </Text>
             {!forceCameraUnavailable && permission && !permission.granted && !permission.canAskAgain ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="打开相机设置" hitSlop={12} onPress={() => void Linking.openSettings()}>
+              <ActionPressable accessibilityRole="button" accessibilityLabel="打开相机设置" hitSlop={12} onPress={() => void Linking.openSettings()}>
                 <Text style={[styles.nocamText, { color: palette.brass, fontFamily: FONT.sans }]}>打开系统设置</Text>
-              </Pressable>
+              </ActionPressable>
             ) : null}
           </View>
         ) : null}
@@ -586,7 +590,7 @@ export function ConnectScreen({
         </Pressable>
 
         <GlassSurface
-          borderRadius={22}
+          borderRadius={SHAPE.card + (isPortrait ? SHAPE.glassPad : SHAPE.inset) + SHAPE.rim}
           style={[
             styles.ipwrap,
             isPortrait ? styles.ipwrapPortrait : styles.ipwrapLandscape,
@@ -694,41 +698,51 @@ export function ConnectScreen({
             testID="connect-submit-btn"
             accessibilityRole="button"
             accessibilityLabel={allFilled ? '连接主持电脑' : '自动发现并连接主持电脑'}
-            accessibilityState={{ disabled: busy || (!allFilled && isDiscovering) }}
-            disabled={busy || (!allFilled && isDiscovering)}
+            accessibilityState={{ disabled: connecting, busy: connecting }}
+            {...connectFeedback.events}
+            disabled={connecting}
             hitSlop={{ top: 3, bottom: 3, left: 4, right: 4 }}
             onPress={() => void handleManualConnect()}
-            style={({ pressed }) => [
-              styles.connBtn,
-              isPortrait ? styles.connBtnPortrait : null,
-              {
-                backgroundColor: allFilled ? palette.brass : 'transparent',
-                borderColor: allFilled ? 'transparent' : designAlpha(palette.ink, 0.16),
-                transform: [{ scale: pressed ? 0.97 : 1 }],
-              },
-              allFilled && isWeb
-                ? ({
-                    boxShadow: `0 6px 20px -6px ${designAlpha(palette.brass, 0.70)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.35)}`,
-                  } as unknown as Record<string, unknown>)
-                : {},
-            ]}
+            style={isPortrait ? styles.connBtnWrapPortrait : null}
           >
-            <Text
+            <Animated.View
+              testID="connect-submit-surface"
               style={[
-                styles.connBtnText,
+                styles.connBtn,
+                isPortrait ? styles.connBtnPortrait : null,
                 {
-                  color: allFilled ? palette.on : palette.ink2,
-                  fontFamily: FONT.sans,
+                  backgroundColor: allFilled ? palette.brass : 'transparent',
+                  borderColor: connectFeedback.state === 'focus-visible'
+                    ? palette.ink
+                    : connectFeedback.state === 'hover' ? palette.brass
+                    : allFilled ? 'transparent' : designAlpha(palette.ink, 0.16),
+                  opacity: connecting ? 0.72 : 1,
                 },
+                allFilled && isWeb
+                  ? ({
+                      boxShadow: `0 6px 20px -6px ${designAlpha(palette.brass, 0.70)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.35)}`,
+                    } as unknown as Record<string, unknown>)
+                  : {},
+                connectFeedback.animation,
               ]}
             >
-              {!allFilled && isDiscovering ? '搜索中…' : '连接'}
-            </Text>
+              <Text
+                style={[
+                  styles.connBtnText,
+                  {
+                    color: allFilled ? palette.on : palette.ink2,
+                    fontFamily: FONT.sans,
+                  },
+                ]}
+              >
+                {busy ? '连接中…' : !allFilled && isDiscovering ? '搜索中…' : '连接'}
+              </Text>
+            </Animated.View>
           </Pressable>
         </GlassSurface>
 
         <View style={[styles.modeSwitchRow, isPortrait ? styles.modeSwitchRowPortrait : null]}>
-          <Pressable
+          <ActionPressable
             testID="connect-toggle-ip-mode"
             accessibilityRole="button"
             hitSlop={8}
@@ -741,7 +755,7 @@ export function ConnectScreen({
             <Text style={[styles.modeSwitchText, { color: palette.ink3, fontFamily: FONT.sans }]}>
               {inputKind === 'roomCode' ? '改用 IP 地址' : '改用房间码'}
             </Text>
-          </Pressable>
+          </ActionPressable>
           {roomCodeError ? (
             <Text
               testID="connect-room-code-error"
@@ -758,7 +772,7 @@ export function ConnectScreen({
           style={okPillStyle}
         >
           <GlassSurface
-            borderRadius={999}
+            borderRadius={SHAPE.cap}
             style={[
               styles.okPill,
               {
@@ -814,8 +828,8 @@ const styles = StyleSheet.create({
   },
   corner: {
     position: 'absolute',
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     borderWidth: 2,
   },
   cornerTL: {
@@ -876,7 +890,7 @@ const styles = StyleSheet.create({
   nocamOverlay: {
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 14,
+    gap: SPACE[4],
     zIndex: 5,
   },
   nocamText: {
@@ -891,7 +905,7 @@ const styles = StyleSheet.create({
     fontWeight: '400',
     lineHeight: 48,
     letterSpacing: 7,
-    marginBottom: 18,
+    marginBottom: SPACE[4],
   },
   ipwrap: {
     width: '100%',
@@ -899,26 +913,27 @@ const styles = StyleSheet.create({
   },
   ipwrapLandscape: {
     flexDirection: 'row',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    gap: 10,
+    paddingVertical: SPACE[4],
+    paddingHorizontal: SHAPE.inset,
+    gap: SPACE[2],
   },
   ipwrapPortrait: {
     flexDirection: 'column',
-    paddingVertical: 18,
-    paddingHorizontal: 20,
-    gap: 14,
+    paddingVertical: SPACE[4],
+    paddingHorizontal: SHAPE.glassPad,
+    gap: SPACE[4],
   },
   iprow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     flex: 1,
-    gap: 5,
+    gap: SPACE[1],
   },
   segInput: {
-    height: 42,
-    borderRadius: 11,
+    fontVariant: ['tabular-nums'],
+    height: 44,
+    borderRadius: SHAPE.card,
     borderWidth: 1,
     textAlign: 'center',
     fontSize: 17,
@@ -931,18 +946,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 1,
   },
   connBtn: {
-    height: 42,
-    paddingHorizontal: 22,
+    height: 44,
+    paddingHorizontal: SPACE[6],
     borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  connBtnWrapPortrait: { width: '100%' },
   connBtnPortrait: {
     width: '100%',
-    height: 46,
+    height: 48,
   },
   connBtnText: {
+    lineHeight: LEADING.control,
     fontSize: 14,
     fontWeight: '600',
   },
@@ -959,18 +976,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   roomCodeInput: {
+    fontVariant: ['tabular-nums'],
     width: 148,
-    height: 46,
+    height: 48,
     borderRadius: 12,
     borderWidth: 1,
     textAlign: 'center',
     fontSize: 22,
     fontWeight: '600',
     letterSpacing: 6,
-    paddingHorizontal: 10,
+    paddingHorizontal: SPACE[2],
   },
   modeSwitchRow: {
-    marginTop: 10,
+    marginTop: SPACE[2],
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
@@ -990,11 +1008,11 @@ const styles = StyleSheet.create({
     marginTop: 20,
   },
   okPill: {
-    height: 42,
+    height: 44,
     paddingHorizontal: 20,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: SPACE[2],
   },
   dot: {
     width: 7,

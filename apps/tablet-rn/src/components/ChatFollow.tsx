@@ -1,5 +1,6 @@
+import { ActionPressable } from './ActionPressable';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { StyleSheet, Text, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
 
@@ -92,14 +93,14 @@ export type ChatListProps = ReturnType<typeof useChatFollow>['listProps'];
 export function BackToLatest({ onPress }: { onPress: () => void }) {
   const palette = useTheme();
   return (
-    <Pressable
+    <ActionPressable
       accessibilityRole="button"
       accessibilityLabel="回到最新"
       onPress={onPress}
       style={({ pressed }) => [styles.latest, { backgroundColor: pressed ? palette.ink2 : palette.ink }]}
     >
       <Text style={{ color: palette.bg, fontFamily: FONT.sans, fontSize: 14 }}>回到最新</Text>
-    </Pressable>
+    </ActionPressable>
   );
 }
 

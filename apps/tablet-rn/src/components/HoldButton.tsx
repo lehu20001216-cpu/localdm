@@ -11,17 +11,17 @@ import {
   type ViewStyle,
 } from 'react-native';
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useSharedValue,
-  withTiming,
 } from 'react-native-reanimated';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
 import { FONT, MOTION } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
+import { controlState, hitArea } from '../theme/touch';
 import { timing } from '../theme/designEasing';
-import { COLORS, alpha as designAlpha } from '../theme/design';
+import { setPressScale } from '../theme/controlFeedback';
+import { LEADING, SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 
 export type HoldButtonVariant = 'cta' | 'ghost' | 'warn' | 'glass';
@@ -82,6 +82,8 @@ export function HoldButton({
   const reducedMotion = useAppReducedMotion();
   const [btnWidth, setBtnWidth] = useState(0);
   const [holding, setHolding] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const [hover, setHover] = useState(false);
   const [internalDone, setInternalDone] = useState(false);
 
   const progress = useSharedValue(isDone ? 1 : 0);
@@ -98,6 +100,7 @@ export function HoldButton({
   onProgressRef.current = onProgress;
 
   const done = isDone || internalDone;
+  const state = controlState(disabled || done, false, holding, focus, hover);
 
   useEffect(() => {
     doneRef.current = isDone;
@@ -122,6 +125,20 @@ export function HoldButton({
 
   useEffect(() => stopRaf, [stopRaf]);
 
+  useEffect(() => {
+    if (reducedMotion || disabled || isDone) setPressScale(scale, null, true);
+    if (!disabled && !isDone) return;
+    stopRaf();
+    heldRef.current = false;
+    lastRef.current = 0;
+    setHolding(false);
+    if (!isDone && !doneRef.current && pRef.current > 0) {
+      pRef.current = 0;
+      progress.value = 0;
+      onProgressRef.current?.(0);
+    }
+  }, [disabled, isDone, progress, reducedMotion, scale, stopRaf]);
+
   const stepLoop = useCallback(
     (ts: number) => {
       const dt = lastRef.current ? Math.max(0, ts - lastRef.current) : 16;
@@ -141,7 +158,7 @@ export function HoldButton({
         heldRef.current = false;
         setHolding(false);
         setInternalDone(true);
-        scale.value = reducedMotion ? 1 : withTiming(1, timing('common.pressScale'));
+        setPressScale(scale, null, reducedMotion);
         playSfx('done');
         stopRaf();
         onCompleteRef.current();
@@ -164,7 +181,7 @@ export function HoldButton({
     heldRef.current = true;
     setHolding(true);
     lastRef.current = 0;
-    scale.value = reducedMotion ? 1 : withTiming(0.97, timing('common.pressScale'));
+    setPressScale(scale, timing('common.pressScale'), reducedMotion);
     playSfx('down');
     stopRaf();
     if (typeof requestAnimationFrame === 'function') {
@@ -177,7 +194,7 @@ export function HoldButton({
     heldRef.current = false;
     setHolding(false);
     lastRef.current = 0;
-    scale.value = reducedMotion ? 1 : withTiming(1, timing('common.pressScale'));
+    setPressScale(scale, null, reducedMotion);
   }, [holding, reducedMotion, scale]);
 
   const onLayout = useCallback((e: LayoutChangeEvent) => {
@@ -188,9 +205,9 @@ export function HoldButton({
   useEffect(() => {
     if (externalProgress !== null && externalProgress !== undefined) {
       progress.value = externalProgress;
-      scale.value = externalProgress > 0 && !done ? 0.97 : 1;
+      scale.value = externalProgress > 0 && !done && !reducedMotion && !disabled ? MOTION.pressScale : 1;
     }
-  }, [externalProgress, done, progress, scale]);
+  }, [externalProgress, done, progress, scale, disabled, reducedMotion]);
 
   const fillActive = !(done && doneFillHidden);
   const resolvedBg =
@@ -267,9 +284,13 @@ export function HoldButton({
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={done && doneLabel ? doneLabel : label}
-      accessibilityState={{ disabled }}
-      hitSlop={hitSlop}
-      disabled={disabled}
+      accessibilityState={{ disabled: disabled || done }}
+      hitSlop={hitArea(height, hitSlop)}
+      disabled={disabled || done}
+      onFocus={() => setFocus(true)}
+      onBlur={() => { setFocus(false); stopHold(); }}
+      onHoverIn={() => setHover(true)}
+      onHoverOut={() => setHover(false)}
       onPressIn={startHold}
       onPressOut={stopHold}
       onLayout={onLayout}
@@ -281,8 +302,9 @@ export function HoldButton({
             height,
             borderRadius,
             backgroundColor: resolvedBg,
-            borderWidth: variant === 'cta' ? 0 : 1,
-            borderColor: resolvedBorderColor,
+            borderWidth: state === 'focus-visible' ? 2 : state === 'hover' || variant !== 'cta' ? 1 : 0,
+            borderColor: state === 'focus-visible' ? palette.ink
+              : state === 'hover' ? palette.ink2 : resolvedBorderColor,
             opacity: disabled ? 0.45 : 1,
           },
           webShadow,
@@ -326,7 +348,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 22,
+    paddingHorizontal: SPACE[6],
     position: 'relative',
   },
   fill: {
@@ -343,6 +365,7 @@ const styles = StyleSheet.create({
     zIndex: 1,
   },
   label: {
+    lineHeight: LEADING.control,
     fontSize: 14,
   },
 });

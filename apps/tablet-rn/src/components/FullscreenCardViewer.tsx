@@ -1,9 +1,10 @@
+import { ActionPressable } from './ActionPressable';
+import { hitArea } from '../theme/touch';
 import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   View,
@@ -39,7 +40,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { FONT, MOTION } from '../theme/tokens';
 import { rubberPosition, swipeSpring, swipeTarget, usePagedPosition } from '../utils/pagedPosition';
 import { playSfx } from '../utils/sfx';
-import { COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { timing } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
@@ -518,7 +519,7 @@ export function FullscreenCardViewer({
             style={[styles.topBar, { top: topOffset }, closeStyle]}
           >
             <View style={styles.topLeft}>
-              <GlassSurface borderRadius={19} style={styles.titlePill}>
+              <GlassSurface borderRadius={20} style={styles.titlePill}>
                 <Text style={[styles.titleText, { color: palette.ink, fontFamily: FONT.sans }]} numberOfLines={1}>
                   {activeCardLabel}　编号 {activeCard.sourceOrder}
                 </Text>
@@ -527,7 +528,8 @@ export function FullscreenCardViewer({
 
             {hasMultiple ? (
               <GlassSurface borderRadius={20} style={styles.pagerPill}>
-                <Pressable
+                <ActionPressable
+                  hitSlop={hitArea(32)}
                   accessibilityRole="button"
                   accessibilityLabel="上一张"
                   disabled={!canPrev}
@@ -535,11 +537,12 @@ export function FullscreenCardViewer({
                   style={[styles.pagerBtn, !canPrev && styles.pagerBtnDisabled]}
                 >
                   <AppIcon name="chevLeft" size={16} color={palette.ink} />
-                </Pressable>
+                </ActionPressable>
                 <Text style={[styles.pagerText, { color: palette.ink }]}>
                   {activeIdx + 1} / {gallery.length}
                 </Text>
-                <Pressable
+                <ActionPressable
+                  hitSlop={hitArea(32)}
                   accessibilityRole="button"
                   accessibilityLabel="下一张"
                   disabled={!canNext}
@@ -547,21 +550,22 @@ export function FullscreenCardViewer({
                   style={[styles.pagerBtn, !canNext && styles.pagerBtnDisabled]}
                 >
                   <AppIcon name="chevRight" size={16} color={palette.ink} />
-                </Pressable>
+                </ActionPressable>
               </GlassSurface>
             ) : null}
 
             <View style={styles.topRight}>
               {onJumpToCard ? (
-                <Pressable
+                <ActionPressable
+                  hitSlop={hitArea(40)}
                   accessibilityRole="button"
                   accessibilityLabel={`去线索页 ${activeCardLabel}`}
                   onPress={() => onJumpToCard(activeCard.cardId)}
                 >
-                  <GlassSurface borderRadius={19} style={styles.viewerCloseGlass}>
+                  <GlassSurface borderRadius={20} style={styles.viewerCloseGlass}>
                     <AppIcon name="cards" size={17} color={palette.ink} />
                   </GlassSurface>
-                </Pressable>
+                </ActionPressable>
               ) : null}
             </View>
           </Animated.View>
@@ -570,7 +574,7 @@ export function FullscreenCardViewer({
             pointerEvents={barsDisabled ? 'none' : 'box-none'}
             style={[styles.bottomBar, { bottom: bottomOffset }, closeStyle]}
           >
-            <Pressable
+            <ActionPressable
               testID="viewer-seen-btn"
               accessibilityRole="button"
               accessibilityLabel={activeSeen ? '取消已看过' : '标为已看过'}
@@ -610,7 +614,7 @@ export function FullscreenCardViewer({
                   </Text>
                 </GlassSurface>
               )}
-            </Pressable>
+            </ActionPressable>
           </Animated.View>
         </Animated.View>
       </GestureHandlerRootView>
@@ -731,8 +735,8 @@ const styles = StyleSheet.create({
   },
   pinchRing: {
     position: 'absolute',
-    width: 30,
-    height: 30,
+    width: 32,
+    height: 32,
     borderRadius: 15,
     borderWidth: 1.5,
     backgroundColor: designAlpha(COLORS.night.brass, 0.14),
@@ -751,8 +755,8 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   titlePill: {
-    height: 38,
-    paddingHorizontal: 18,
+    height: 40,
+    paddingHorizontal: SPACE[4],
     justifyContent: 'center',
     maxWidth: 260,
   },
@@ -761,15 +765,15 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   pagerPill: {
-    height: 38,
-    paddingHorizontal: 6,
+    height: 40,
+    paddingHorizontal: SPACE[2],
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
   },
   pagerBtn: {
-    width: 30,
-    height: 30,
+    width: 32,
+    height: 32,
     borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
@@ -781,7 +785,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
-    paddingHorizontal: 6,
+    paddingHorizontal: SPACE[2],
   },
   bottomBar: {
     position: 'absolute',
@@ -792,7 +796,7 @@ const styles = StyleSheet.create({
   },
   seenBtn: {
     height: 40,
-    paddingHorizontal: 18,
+    paddingHorizontal: SPACE[4],
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -811,7 +815,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   flipBtn: {
-    height: 38,
+    height: 40,
     paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
@@ -822,8 +826,8 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   viewerCloseGlass: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },

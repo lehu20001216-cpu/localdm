@@ -13,6 +13,33 @@ const destinations = ['apps/pc-ui/src/generated/tokens.css', 'apps/tablet/lib/ge
 const check = process.argv.includes('--check')
 const out = check ? await mkdtemp(join(tmpdir(), 'localdm-tokens-')) : root
 
+
+// Inset rounded rectangles meet at one center, including the painted outer stroke.
+// Capsule radii follow the short edge rather than a stylistic rounding constant.
+function shapes(tokens) {
+  const size = k => tokens.shared[k].$value.value
+  const rim = size('frame-rim'), tile = size('frame-tile'), card = size('radius-md')
+  const sm = size('radius-sm'), inset = size('space-4'), glassPad = size('space-5')
+  const dialogPad = size('frame-dialog-pad'), sheetPad = size('space-7')
+  const touch = size('frame-touch'), rail = size('frame-rail')
+  return {
+    rim, sm, tile, card, inset, glassPad, sheetPad, dialogPad, rail, touch,
+    androidTouch: size('frame-android-touch'),
+    chip: inset, pill: touch / 2, capsule: rail / 2, cap: size('frame-cap'),
+    glass: card + glassPad, dialog: sm + dialogPad + rim, sheet: sm + sheetPad + rim,
+    menu: card + sm + rim, drawer: tile + inset + rim, model: card + inset + rim,
+    audio: sm + size('space-2') + rim, selectable: tile + size('frame-picker-pad') + rim,
+    panel: card + sm, hero: card + inset, field: sm + inset, preview: tile + tile + rim,
+    popover: tile + size('frame-picker-pad'), pickerPad: size('frame-picker-pad'),
+  }
+}
+function glass(tokens, group) {
+  return Object.fromEntries(Object.entries(tokens[group]).map(([k, t]) => [k, t.$value]))
+}
+function properties(name, values, indent = '') {
+  return [`${indent}${name} {`, ...Object.entries(values).map(([k, v]) => `${indent}  ${k}: ${v},`)]
+}
+
 StyleDictionary.registerFormat({ name: 'localdm/css', format: ({ dictionary }) => {
   const tokens = dictionary.allTokens
   const block = (group, selector, rolesOnly = false) => {
@@ -25,7 +52,19 @@ StyleDictionary.registerFormat({ name: 'localdm/css', format: ({ dictionary }) =
       const value = t.$type === 'color' ? v.hex : t.$type === 'dimension' ? `${v.value}${v.unit}` : t.$type === 'fontFamily' ? v.map(x => x.includes(' ') ? `"${x}"` : x).join(', ') : v
       declarations.push(`  --${name}: ${value};`)
     }
+    if (rolesOnly) {
+      const recipe = glass(dictionary.tokens, group === 'dark' ? 'nightGlass' : 'dayGlass')
+      for (const [k, value] of Object.entries(recipe)) {
+        declarations.push(`  --glass-${k}-pct: ${Math.round(value * 10000) / 100}%;`)
+      }
+      declarations.push('  --surface-hairline: color-mix(in srgb, var(--ink) var(--glass-border-pct), transparent);')
+      declarations.push(`  --glass-glint: var(--${group === 'dark' ? 'ink' : 'high'});`)
+    }
     if (group === 'shared') {
+      for (const [key, value] of Object.entries(shapes(dictionary.tokens))) {
+        const name = key.replace(/[A-Z]/g, c => '-' + c.toLowerCase())
+        declarations.push(`  --shape-${name}: ${value}px;`)
+      }
       surfaces.forEach((role, i) => declarations.push(`  --surface-${i}: var(--${role});`))
       // Pinned day colors stay day colors even under a dark host.
       for (const t of tokens.filter(t => t.path[0] === 'light' && productColors.includes(t.path[1]))) {
@@ -64,13 +103,19 @@ StyleDictionary.registerFormat({ name: 'localdm/native', format: ({ dictionary }
     lines.push(`  ${mode}: [${surfaces.map(role => `COLORS.${mode}.${role}`).join(', ')}],`)
   }
   lines.push('} as const;', '')
-  for (const [exportName, prefix] of [['TYPE_SCALE', 'type-'], ['SPACE', 'space-']]) {
+  for (const [exportName, prefix] of [['TYPE_SCALE', 'type-'], ['SPACE', 'space-'], ['LEADING', 'lead-']]) {
     lines.push(`export const ${exportName} = {`)
     for (const [key, token] of Object.entries(values.shared)) {
       if (key.startsWith(prefix)) lines.push(`  ${key.slice(prefix.length)}: ${token.$value.value},`)
     }
     lines.push('} as const;', '')
   }
+  lines.push(...properties('export const SHAPE =', shapes(values)), '} as const;', '')
+  lines.push('export const GLASS = {')
+  for (const key of ['night', 'day']) {
+    lines.push(...properties(key + ':', glass(values, key + 'Glass'), '  '), '  },')
+  }
+  lines.push('} as const;', '')
   return lines.join('\n')
 } })
 StyleDictionary.registerTransform({ name: 'localdm/dart-values', type: 'value', filter: t => ['dimension','fontFamily'].includes(t.$type), transform: t => t.$type === 'dimension' ? t.$value.value : JSON.stringify(t.$value[0]) })

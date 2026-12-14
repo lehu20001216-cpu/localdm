@@ -1,3 +1,4 @@
+import { ActionPressable } from '../components/ActionPressable';
 import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import { BlurView } from 'expo-blur';
 import { useAndroidBack } from '../components/androidSystemUi';
@@ -45,7 +46,7 @@ import { FONT } from '../theme/tokens';
 import { formatCardDisplayTitle } from '../utils/cardsLayout';
 import { rubberPosition, swipeSpring, swipeTarget, usePagedPosition } from '../utils/pagedPosition';
 import { playSfx } from '../utils/sfx';
-import { COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { timing } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
@@ -563,7 +564,7 @@ export function CardStage() {
                   {rows.map((row) => (
                     <View
                       key={row[0]!.card.cardId}
-                      style={{ flexDirection: 'row', gap: 26, marginBottom: 40 }}
+                      style={{ flexDirection: 'row', gap: SPACE[6], marginBottom: 40 }}
                     >
                       {row.map(({ card, width, height }) =>
                         tile(card, width, height, {
@@ -595,12 +596,12 @@ export function CardStage() {
           ]}
           contentContainerStyle={
             grid
-              ? { paddingBottom: 30 }
+              ? { paddingBottom: SPACE[8] }
               : { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12 }
           }
         >
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Pressable
+            <ActionPressable
               testID="cards-filter-ALL"
               accessibilityRole="button"
               accessibilityLabel={'全部 ' + availableTotal + ' 张'}
@@ -614,8 +615,8 @@ export function CardStage() {
                 count={availableTotal}
                 reducedMotion={reducedMotion}
               />
-            </Pressable>
-            <Pressable
+            </ActionPressable>
+            <ActionPressable
               testID="cards-groups"
               accessibilityRole="button"
               accessibilityLabel="选择线索分类"
@@ -629,7 +630,7 @@ export function CardStage() {
                   {activeGroup}
                 </Text>
               )}
-            </Pressable>
+            </ActionPressable>
           </View>
           {directoryGroups.map((g) => {
             const ids = sections.find((s) => s.name === g.name)?.cards ?? [];
@@ -698,7 +699,7 @@ export function CardStage() {
         </ScrollView>
       )}
       {cardLayoutReady && !visibleCards.length && (
-        <View style={[styles.gridNoMatch, { marginTop: top, marginBottom: 98 }]}>
+        <View style={[styles.gridNoMatch, { marginTop: top, marginBottom: 96 }]}>
           <Text style={{ color: palette.ink3 }}>没有匹配的线索卡</Text>
           <ScrollView
             contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}
@@ -708,7 +709,7 @@ export function CardStage() {
               { key: 'ALL', label: '全部' },
               ...groups.filter((g) => !g.paused).map((g) => ({ key: g.name, label: g.name })),
             ].map((chip) => (
-              <Pressable
+              <ActionPressable
                 key={chip.key}
                 accessibilityRole="button"
                 accessibilityLabel={'筛选 ' + chip.label}
@@ -720,14 +721,14 @@ export function CardStage() {
                 }}
               >
                 <Text style={{ color: palette.ink2 }}>{chip.label}</Text>
-              </Pressable>
+              </ActionPressable>
             ))}
           </ScrollView>
         </View>
       )}
       <GlassSurface borderRadius={999} style={[styles.tools, { top: topPad, right: toolsRight }]}>
         {!searchOpen && (
-          <Pressable
+          <ActionPressable
             testID="cards-search-btn"
             accessibilityRole="button"
             accessibilityLabel="搜索"
@@ -740,10 +741,10 @@ export function CardStage() {
             }}
           >
             <AppIcon name="search" size={18} color={palette.ink2} />
-          </Pressable>
+          </ActionPressable>
         )}
         {[true, false].map((toGrid) => (
-          <Pressable
+          <ActionPressable
             key={String(toGrid)}
             accessibilityRole="button"
             testID={grid !== toGrid ? 'cards-layout-btn' : 'cards-layout-current'}
@@ -761,22 +762,22 @@ export function CardStage() {
               size={19}
               color={grid === toGrid ? palette.brass : palette.ink2}
             />
-          </Pressable>
+          </ActionPressable>
         ))}
       </GlassSurface>
       <View style={[styles.tools, { top: topPad + 52, left: sidePad, right: toolsRight, gap: 12 }]}>
         <GlassSurface borderRadius={999} style={{ flexDirection: 'row' }}>
           {([['all', '全部'], ['new', '没翻开过'], ['opened', '已翻开过']] as const).map(([key, label]) => (
-            <Pressable key={key} testID={'cards-read-' + key} accessibilityRole="button"
+            <ActionPressable key={key} testID={'cards-read-' + key} accessibilityRole="button"
               accessibilityLabel={label} accessibilityState={{ selected: readFilter === key }}
               style={[styles.option, { borderRadius: 24, paddingHorizontal: w > 760 ? 15 : 8,
                 backgroundColor: readFilter === key ? palette.inkFaint : 'transparent' }]}
               onPress={() => { userScroll.current = false; setReadFilter(key); setSelectedId(null); }}>
               <Text style={{ color: readFilter === key ? palette.brass : palette.ink2, fontSize: 15 }}>{label}</Text>
-            </Pressable>
+            </ActionPressable>
           ))}
         </GlassSurface>
-        <GlassSurface borderRadius={999} style={{ flex: 1, maxWidth: 310, height: 48,
+        <GlassSurface borderRadius={999} style={{ flex: 1, maxWidth: 312, height: 48,
           flexDirection: 'row', alignItems: 'center', paddingLeft: 16 }}>
           <TextInput ref={search} testID="cards-search-input" accessibilityLabel="搜索线索" value={query}
             onFocus={() => setSearchOpen(true)}
@@ -786,10 +787,10 @@ export function CardStage() {
               Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as Record<string, unknown>) : null]}
           />
           {(searchOpen || !!query) && (
-            <Pressable testID="cards-search-close" onPress={() => { playSfx('tap'); closeSearch(); }}
+            <ActionPressable testID="cards-search-close" onPress={() => { playSfx('tap'); closeSearch(); }}
               accessibilityRole="button" accessibilityLabel="收起搜索" style={styles.tool}>
               <AppIcon name="x" size={15} color={palette.ink2} />
-            </Pressable>
+            </ActionPressable>
           )}
         </GlassSurface>
       </View>
@@ -818,7 +819,7 @@ export function CardStage() {
                 const available = group.list.filter((card) => card.isAvailable);
                 const selected = activeGroup === group.name;
                 return (
-                  <Pressable
+                  <ActionPressable
                     key={group.name}
                     testID={`cards-filter-${group.name}`}
                     disabled={group.paused}
@@ -838,7 +839,7 @@ export function CardStage() {
                       {group.name}
                     </Text>
                     <Text style={{ color: palette.ink2 }}>{group.paused ? '暂停' : available.length}</Text>
-                  </Pressable>
+                  </ActionPressable>
                 );
               })}
             </ScrollView>
@@ -954,7 +955,7 @@ const GridCardCell = React.memo(function GridCardCell({
       </View>
       {grid && (
         <View pointerEvents="none" style={{ position: 'absolute', top: height + 5,
-          flexDirection: 'row', alignSelf: 'center', alignItems: 'center', gap: 5 }}>
+          flexDirection: 'row', alignSelf: 'center', alignItems: 'center', gap: SPACE[1] }}>
           <Text testID={'grid-number-' + card.cardId}
             style={[{ fontSize: 16, fontWeight: '600', color: palette.ink }, FONT.tabularNums]}>
             {card.sourceOrder}
@@ -1281,10 +1282,10 @@ function FocusLayer({
       .onEnd(() => {
         zsSaved.value = zs.value;
         if (zs.value <= 1.02) {
-          zs.value = withSpring(1);
+          zs.value = reduced ? 1 : withSpring(1);
           zsSaved.value = 1;
-          zx.value = withSpring(0);
-          zy.value = withSpring(0);
+          zx.value = reduced ? 0 : withSpring(0);
+          zy.value = reduced ? 0 : withSpring(0);
           if (zoomedSV.value) {
             zoomedSV.value = false;
             runOnJS(setRowDisabled)(false);
@@ -1491,7 +1492,7 @@ function FocusLayer({
             pointerEvents={rowDisabled ? 'none' : 'box-none'}
             style={[styles.focusRow, { bottom: Math.max(18, insets.bottom + 12) }, rowStyle]}
           >
-            <Pressable
+            <ActionPressable
               style={styles.tool}
               accessibilityRole="button"
               accessibilityLabel="上一张"
@@ -1500,8 +1501,8 @@ function FocusLayer({
               onPress={() => step(-1)}
             >
               <AppIcon name="chevLeft" size={22} color={index ? palette.ink : palette.ink3} />
-            </Pressable>
-            <Pressable
+            </ActionPressable>
+            <ActionPressable
               style={[styles.action, { backgroundColor: palette.panel }]}
               accessibilityRole="button"
               disabled={rowDisabled}
@@ -1512,8 +1513,8 @@ function FocusLayer({
               }}
             >
               <Text style={{ color: palette.ink }}>{label}</Text>
-            </Pressable>
-            <Pressable
+            </ActionPressable>
+            <ActionPressable
               testID="cards-focus-seen-btn"
               style={[styles.action, { backgroundColor: palette.brass }]}
               accessibilityRole="button"
@@ -1526,8 +1527,8 @@ function FocusLayer({
               }}
             >
               <Text style={{ color: palette.on }}>{view.seen ? '取消已看过' : '标为已看过'}</Text>
-            </Pressable>
-            <Pressable
+            </ActionPressable>
+            <ActionPressable
               style={styles.tool}
               accessibilityRole="button"
               accessibilityLabel="下一张"
@@ -1540,7 +1541,7 @@ function FocusLayer({
                 size={22}
                 color={index < cards.length - 1 ? palette.ink : palette.ink3}
               />
-            </Pressable>
+            </ActionPressable>
           </Animated.View>
           <CardsArrivalToast message={toast} top={insets.top + 48} reducedMotion={reduced} />
         </View>
@@ -1725,7 +1726,7 @@ const styles = StyleSheet.create({
   },
   tool: { width: 48, height: 48, borderRadius: 24, justifyContent: 'center', alignItems: 'center' },
   tools: { position: 'absolute', zIndex: 10, flexDirection: 'row', alignItems: 'center' },
-  action: { height: 48, borderRadius: 24, paddingHorizontal: 15, justifyContent: 'center' },
+  action: { height: 48, borderRadius: 24, paddingHorizontal: SPACE[4], justifyContent: 'center' },
   filterCount: {
     fontSize: 12,
   },
@@ -1751,7 +1752,7 @@ const styles = StyleSheet.create({
   },
   searchInputInline: {
     flex: 1,
-    height: 34,
+    height: 36,
     fontSize: 13,
   },
   cornerNewDot: {
@@ -1769,7 +1770,7 @@ const styles = StyleSheet.create({
     zIndex: 20,
   },
   arrivalToast: {
-    height: 38,
+    height: 40,
     paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1821,7 +1822,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingBottom: 60,
-    gap: 14,
+    gap: SPACE[4],
   },
   waveLayer: {
     borderRadius: 14,
@@ -1829,8 +1830,8 @@ const styles = StyleSheet.create({
   },
   stackWrap: {
     width: 216,
-    height: 146,
-    marginBottom: 14,
+    height: 144,
+    marginBottom: SPACE[4],
     position: 'relative',
   },
   stackCard: {

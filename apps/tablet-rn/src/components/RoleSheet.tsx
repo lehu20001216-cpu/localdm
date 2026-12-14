@@ -1,13 +1,14 @@
+import { ActionPressable } from './ActionPressable';
 import { LinearGradient } from 'expo-linear-gradient';
 import React from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
 import { GlassModal } from './GlassModal';
 import { HoldButton } from './HoldButton';
-import { COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 
 const ORDINALS = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾', '拾壹', '拾贰'];
@@ -73,14 +74,14 @@ export function RoleSheet({
         </View>
       </View>
 
-      <View style={[styles.srow, { borderTopColor: palette.line }]}>
+      <View style={[styles.srow, { borderTopColor: palette.glassBorder }]}>
         <View style={styles.slab}>
           <Text style={[styles.sTitle, { color: palette.ink, fontFamily: FONT.sans }]}>连在</Text>
           <Text style={[styles.sSub, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
             {app.serverAddress || '192.168.1.20:5188'}
           </Text>
         </View>
-        <Pressable
+        <ActionPressable
           accessibilityRole="button"
           accessibilityLabel="换电脑"
           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
@@ -94,10 +95,10 @@ export function RoleSheet({
           <Text style={[styles.ghostText, { color: palette.ink2, fontFamily: FONT.sans }]}>
             换电脑
           </Text>
-        </Pressable>
+        </ActionPressable>
       </View>
 
-      <View style={[styles.srow, { borderTopColor: palette.line }]}>
+      <View style={[styles.srow, { borderTopColor: palette.glassBorder }]}>
         <View style={styles.slab}>
           <Text style={[styles.sTitle, { color: palette.ink, fontFamily: FONT.sans }]}>退出这个角色</Text>
           <Text style={[styles.sSub, { color: palette.ink3, fontFamily: FONT.sans }]}>
@@ -128,7 +129,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 16,
     paddingTop: 4,
-    paddingBottom: 18,
+    paddingBottom: SPACE[4],
   },
   mcardWrap: {
     width: 64,
@@ -165,7 +166,7 @@ const styles = StyleSheet.create({
   },
   srow: {
     borderTopWidth: 1,
-    paddingVertical: 15,
+    paddingVertical: SPACE[4],
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -185,7 +186,7 @@ const styles = StyleSheet.create({
   expWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: SPACE[2],
   },
   expRing: {
     width: 28,
@@ -195,13 +196,13 @@ const styles = StyleSheet.create({
   },
   ghostBtn: {
     height: 36,
-    paddingHorizontal: 15,
+    paddingHorizontal: SPACE[4],
     borderRadius: 999,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: SPACE[2],
   },
   ghostText: {
     fontSize: 13,

@@ -1,12 +1,12 @@
 /* 由 apps/pc-ui/scripts/extract-design-css.mjs 从设计稿源码生成，不要手改。
  * 设计稿：docs/ui-redesign/_work/all.src.html（<style> 块）
  * 场景映射：apps/pc-ui/scripts/design-scope.json（只有移植过的场景在这里出现）
- * 规则文本除下面两处机械改写外与设计稿一字不差；守卫测试见 src/design-keyframes-guard.test.ts。
+ * 外壳语义色、玻璃与同心圆角接入产品令牌，其余规则保留设计稿结构；守卫测试见 src/design-keyframes-guard.test.ts。
  *   1) 外壳根 .stage → .dg：设计稿的舞台是固定 1152×720 画布，app 是可缩放窗口，只能用它的局部；
  *   2) html[data-scene="day"] 改成 html[data-theme="light"]：app 的主题属性名不同。
  *   3) 设计稿的 `.stage button{all:unset;cursor:pointer;box-sizing:border-box}` 不进外壳块：app 的按钮是
  *      自研基础件（.ui-button 等），all:unset 会把这些基础件抹掉；按钮外观改用设计稿的 .cta / .ghost /
- *      .press 等类选择器（这些规则照搬，见下）。 */
+ *      .press 等类选择器（按压节奏引用共用变量，并尊重减少动态）。 */
 
 /* ---------- 外壳（设计稿 .stage 规则，原文） ---------- */
 .dg{--glow:#3A121B;--brass:#D9B26F;--on-brass:#2A1405;--warn:#F0A08C;--paper:#E8DFCF;--paperInk:#3B2A22;--shade:rgba(0,0,0,.55);--plank1:#5A3420;--plank2:#2A160C;
@@ -14,11 +14,11 @@
 html[data-theme="light"] .dg{--glow:#FFF8EC;--brass:#8E2B33;--on-brass:#FFF6EC;--warn:#B3402A;--paper:#FFFDF8;--paperInk:#3B2A22;--shade:rgba(60,30,20,.18);--plank1:#D6BF9E;--plank2:#AD8B66}
 .dg .bgx{position:absolute;inset:0;background:radial-gradient(60% 55% at 45% 36%,var(--glow),transparent 72%),repeating-linear-gradient(90deg,rgba(0,0,0,.10) 0 1px,transparent 1px 24px),linear-gradient(180deg,var(--bg),var(--deep))}
 html[data-theme="light"] .dg .bgx{background:radial-gradient(60% 55% at 45% 36%,var(--glow),transparent 72%),repeating-linear-gradient(90deg,rgba(120,80,50,.05) 0 1px,transparent 1px 24px),linear-gradient(180deg,var(--bg),var(--deep))}
-.dg .glass{background:color-mix(in srgb,var(--panel) 74%,transparent);backdrop-filter:blur(22px) saturate(1.3);-webkit-backdrop-filter:blur(22px) saturate(1.3);border:1px solid color-mix(in srgb,var(--ink) 9%,transparent);box-shadow:0 18px 50px -18px rgba(0,0,0,.55),inset 0 1px 0 color-mix(in srgb,var(--ink) 8%,transparent)}
+.dg .glass{background:color-mix(in srgb,var(--panel) var(--glass-fill-pct),transparent);backdrop-filter:blur(22px) saturate(1.3);-webkit-backdrop-filter:blur(22px) saturate(1.3);border:1px solid color-mix(in srgb,var(--ink) var(--glass-border-pct),transparent);box-shadow:0 18px 50px -18px color-mix(in srgb,black var(--glass-shadow-pct),transparent),inset 0 1px 0 color-mix(in srgb,var(--glass-glint) var(--glass-highlight-pct),transparent)}
 .dg .disp{font-family:"ZCOOL XiaoWei","Noto Serif SC",serif;font-weight:400}
 .dg .serif{font-family:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong",serif}
-.dg .press{transition:transform .28s cubic-bezier(.3,1.7,.5,1),background .2s,opacity .2s,box-shadow .25s}
-.dg .press:active{transform:scale(.95)}
+.dg .press{transition:transform var(--dur-280) var(--ease-0d3-1d7-0d5-1),background var(--dur-200),opacity var(--dur-200),box-shadow var(--dur-250)}
+@media (prefers-reduced-motion:no-preference){.dg .press:active:not(:disabled):not(:where([data-motion=off] *)){transform:scale(.97)}}
 .dg .cta{background:var(--brass);color:var(--on-brass);border-radius:999px;padding:0 22px;height:40px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:600;box-shadow:0 6px 20px -6px color-mix(in srgb,var(--brass) 70%,transparent),inset 0 1px 0 rgba(255,255,255,.35)}
 .dg .cta:hover{box-shadow:0 10px 28px -6px color-mix(in srgb,var(--brass) 85%,transparent),inset 0 1px 0 rgba(255,255,255,.35)}
 .dg .ghost{border-radius:999px;padding:0 18px;height:40px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink2);border:1px solid color-mix(in srgb,var(--ink) 16%,transparent)}
@@ -37,10 +37,10 @@ html[data-theme="light"] .dg .bgx{background:radial-gradient(60% 55% at 45% 36%,
 .dg .topbar .win{letter-spacing:12px;color:var(--ink3);margin-left:8px}
 .dg .kick{font-size:12px;letter-spacing:.6em;color:var(--brass)}
 .dg .ptitle{font-size:40px;letter-spacing:.32em;margin:8px 0 0;transition:opacity .4s,filter .4s}
-.dg .ctrl{position:absolute;right:20px;top:68px;width:240px;border-radius:18px;padding:16px;font-size:13px}
+.dg .ctrl{position:absolute;right:20px;top:68px;width:240px;border-radius:var(--shape-drawer);padding:var(--shape-inset);font-size:13px}
 .dg .ctrl h5{margin:0 0 10px;font-weight:400;font-size:11px;letter-spacing:.25em;color:var(--ink3);display:flex;justify-content:space-between}
 .dg .seats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:16px}
-.dg .seat{position:relative;height:32px;border-radius:10px;display:flex;align-items:center;justify-content:center;gap:6px;background:color-mix(in srgb,var(--ink) 6%,transparent);color:var(--ink2);font-size:12px;transition:background .3s,box-shadow .3s}
+.dg .seat{position:relative;height:32px;border-radius:var(--shape-tile);display:flex;align-items:center;justify-content:center;gap:6px;background:color-mix(in srgb,var(--ink) var(--glass-faint-pct),transparent);color:var(--ink2);font-size:12px;transition:background .3s,box-shadow .3s}
 .dg .seat .dot{width:6px;height:6px;border-radius:50%;background:var(--brass);box-shadow:0 0 0 0 var(--brass)}
 .dg .ctrl .cta{width:100%;margin-top:12px;height:38px}
 .dg .flow{position:absolute;left:0;right:0;bottom:0;height:84px;padding:0 24px;display:flex;align-items:center;gap:20px;border-top:1px solid color-mix(in srgb,var(--ink) 7%,transparent);background:linear-gradient(180deg,transparent,color-mix(in srgb,var(--deep) 70%,transparent))}

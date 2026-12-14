@@ -1,6 +1,8 @@
+import { ActionPressable } from './ActionPressable';
+import { SPACE } from '../theme/design';
 import { Image } from 'expo-image';
 import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from './AppIcon';
 import { GlassModal } from './GlassModal';
@@ -49,11 +51,11 @@ export function ReadingSheet({
       sheetMaxWidth={920}
       transparentDim
       sheetInnerStyle={{ paddingHorizontal: 28, paddingTop: 16, paddingBottom: 18 + insets.bottom }}
-      handleStyle={{ width: 44, height: 4, marginBottom: 10 }}
+      handleStyle={{ width: 44, height: 4, marginBottom: SPACE[2] }}
     >
       <View style={styles.shead}>
         <Text style={[styles.title, { color: palette.ink, fontFamily: FONT.disp }]}>阅读设置</Text>
-        <Pressable
+        <ActionPressable
           accessibilityRole="button"
           accessibilityLabel="关闭阅读设置"
           hitSlop={8}
@@ -65,7 +67,7 @@ export function ReadingSheet({
           style={[styles.sclose, { backgroundColor: palette.inkFaint }]}
         >
           <AppIcon name="x" size={16} color={palette.ink2} />
-        </Pressable>
+        </ActionPressable>
       </View>
 
       <ScrollView style={styles.scrollBody} contentContainerStyle={styles.srows} showsVerticalScrollIndicator={false}>
@@ -141,7 +143,7 @@ export function ReadingSheet({
         </View>
 
         {!app.showDemoMode ? (
-          <Pressable
+          <ActionPressable
             accessibilityRole="button"
             accessibilityLabel={moreOpen ? '收起平板设备与离线管理' : '展开平板设备与离线管理'}
             accessibilityState={{ expanded: moreOpen }}
@@ -152,12 +154,12 @@ export function ReadingSheet({
             <Text style={[styles.moreToggleText, { color: palette.ink2 }]}>
               {moreOpen ? '收起平板设备与离线管理' : '展开平板设备与离线管理'}
             </Text>
-          </Pressable>
+          </ActionPressable>
         ) : null}
 
         {showAll && moreOpen ? (
           <>
-            <View style={[styles.row, { borderTopColor: palette.line }]}>
+            <View style={[styles.row, { borderTopColor: palette.glassBorder }]}>
               <View style={styles.keyCol}>
                 <Text style={[styles.keyText, { color: palette.ink }]}>玻璃</Text>
                 <Text style={[styles.keySub, { color: palette.ink3 }]}>导航、抽屉、按钮的质感</Text>
@@ -173,7 +175,7 @@ export function ReadingSheet({
               />
             </View>
 
-            <View style={[styles.wallpaperRow, { borderTopColor: palette.line }]}>
+            <View style={[styles.wallpaperRow, { borderTopColor: palette.glassBorder }]}>
               <View style={styles.keyCol}>
                 <Text style={[styles.keyText, { color: palette.ink }]}>背景壁纸</Text>
                 <Text style={[styles.keySub, { color: palette.ink3 }]}>只保存在这台 iPad</Text>
@@ -194,31 +196,31 @@ export function ReadingSheet({
                   </View>
                 )}
                 <View style={styles.wallpaperButtons}>
-                  <Pressable
+                  <ActionPressable
                     accessibilityRole="button"
                     accessibilityLabel={wallpaperBusy ? '正在处理壁纸' : '选照片'}
-                    accessibilityState={{ disabled: wallpaperBusy }}
+                    accessibilityState={{ disabled: wallpaperBusy, busy: wallpaperBusy }}
                     hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                     onPress={onChooseWallpaper}
                     disabled={wallpaperBusy}
                   >
-                    <GlassSurface borderRadius={17} style={styles.smallBtn}>
+                    <GlassSurface borderRadius={18} style={styles.smallBtn}>
                       <Text style={{ color: palette.ink, fontSize: 13 }}>{wallpaperBusy ? '处理中…' : '选照片'}</Text>
                     </GlassSurface>
-                  </Pressable>
+                  </ActionPressable>
                   {wallpaperUri ? (
-                    <Pressable
+                    <ActionPressable
                       accessibilityRole="button"
                       accessibilityLabel="恢复默认壁纸"
-                      accessibilityState={{ disabled: wallpaperBusy }}
+                      accessibilityState={{ disabled: wallpaperBusy, busy: wallpaperBusy }}
                       hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                       onPress={onResetWallpaper}
                       disabled={wallpaperBusy}
                     >
-                      <GlassSurface borderRadius={17} style={styles.smallBtn}>
+                      <GlassSurface borderRadius={18} style={styles.smallBtn}>
                         <Text style={{ color: palette.ink2, fontSize: 13 }}>恢复默认</Text>
                       </GlassSurface>
-                    </Pressable>
+                    </ActionPressable>
                   ) : null}
                 </View>
                 {wallpaperError ? (
@@ -227,7 +229,7 @@ export function ReadingSheet({
               </View>
             </View>
 
-            <View style={[styles.row, { borderTopColor: palette.line }]}>
+            <View style={[styles.row, { borderTopColor: palette.glassBorder }]}>
               <View style={styles.keyCol}>
                 <Text style={[styles.keyText, { color: palette.ink }]}>离线阅读</Text>
                 <Text style={[styles.keySub, { color: palette.ink3 }]}>
@@ -244,18 +246,18 @@ export function ReadingSheet({
 
               <View style={styles.offlineBtns}>
                 {app.readerCacheBusy ? (
-                  <Pressable
+                  <ActionPressable
                     accessibilityRole="button"
                     accessibilityLabel="取消下载"
                     hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                     onPress={() => app.cancelReaderCache()}
                   >
-                    <GlassSurface borderRadius={17} style={styles.smallBtn}>
+                    <GlassSurface borderRadius={18} style={styles.smallBtn}>
                       <Text style={{ color: palette.ink, fontSize: 13 }}>取消下载</Text>
                     </GlassSurface>
-                  </Pressable>
+                  </ActionPressable>
                 ) : (
-                  <Pressable
+                  <ActionPressable
                     accessibilityRole="button"
                     accessibilityLabel={app.readerCache.complete ? '检查已存' : '重新下载'}
                     accessibilityState={{ disabled: !app.readerCacheCanPrepare }}
@@ -264,14 +266,14 @@ export function ReadingSheet({
                     onPress={() => void app.restartReaderDownload()}
                     style={{ opacity: app.readerCacheCanPrepare ? 1 : 0.45 }}
                   >
-                    <GlassSurface borderRadius={17} style={styles.smallBtn}>
+                    <GlassSurface borderRadius={18} style={styles.smallBtn}>
                       <Text style={{ color: palette.ink, fontSize: 13 }}>
                         {app.readerCache.complete ? '检查已存' : '重新下载'}
                       </Text>
                     </GlassSurface>
-                  </Pressable>
+                  </ActionPressable>
                 )}
-                <Pressable
+                <ActionPressable
                   accessibilityRole="button"
                   accessibilityLabel="清除已下载的剧本"
                   accessibilityState={{ disabled: app.readerCacheBusy }}
@@ -280,10 +282,10 @@ export function ReadingSheet({
                   onPress={() => Alert.alert('清除已下载的剧本', '清除后需重新下载才能离线阅读。', [{ text: '取消', style: 'cancel' }, { text: '清除', style: 'destructive', onPress: () => void app.clearReaderCache() }])}
                   style={{ opacity: app.readerCacheBusy ? 0.45 : 1 }}
                 >
-                  <GlassSurface borderRadius={17} style={styles.smallBtn}>
+                  <GlassSurface borderRadius={18} style={styles.smallBtn}>
                     <Text style={{ color: palette.ink2, fontSize: 13 }}>清除已下载的剧本</Text>
                   </GlassSurface>
-                </Pressable>
+                </ActionPressable>
               </View>
             </View>
           </>
@@ -298,7 +300,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: SPACE[2],
   },
   title: {
     fontSize: 20,
@@ -316,7 +318,7 @@ const styles = StyleSheet.create({
     maxHeight: 420,
   },
   srows: {
-    gap: 6,
+    gap: SPACE[2],
   },
   srow: {
     height: 48,
@@ -342,7 +344,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingVertical: 14,
+    paddingVertical: SPACE[4],
     borderTopWidth: 1,
   },
   keyCol: {
@@ -359,7 +361,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingVertical: 14,
+    paddingVertical: SPACE[4],
     borderTopWidth: 1,
   },
   wallpaperControls: {
@@ -380,8 +382,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   smallBtn: {
-    height: 34,
-    paddingHorizontal: 14,
+    height: 36,
+    paddingHorizontal: SPACE[4],
     justifyContent: 'center',
     alignItems: 'center',
   },

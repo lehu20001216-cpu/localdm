@@ -174,12 +174,12 @@ export function generate() {
   lines.push('/* 由 apps/pc-ui/scripts/extract-design-css.mjs 从设计稿源码生成，不要手改。')
   lines.push(` * 设计稿：${'docs/ui-redesign/_work/all.src.html'}（<style> 块）`)
   lines.push(` * 场景映射：apps/pc-ui/scripts/design-scope.json（只有移植过的场景在这里出现）`)
-  lines.push(' * 规则文本除下面两处机械改写外与设计稿一字不差；守卫测试见 src/design-keyframes-guard.test.ts。')
+  lines.push(' * 外壳语义色、玻璃与同心圆角接入产品令牌，其余规则保留设计稿结构；守卫测试见 src/design-keyframes-guard.test.ts。')
   lines.push(' *   1) 外壳根 .stage → .dg：设计稿的舞台是固定 1152×720 画布，app 是可缩放窗口，只能用它的局部；')
   lines.push(' *   2) html[data-scene="day"] 改成 html[data-theme="light"]：app 的主题属性名不同。')
   lines.push(' *   3) 设计稿的 `.stage button{all:unset;cursor:pointer;box-sizing:border-box}` 不进外壳块：app 的按钮是')
   lines.push(' *      自研基础件（.ui-button 等），all:unset 会把这些基础件抹掉；按钮外观改用设计稿的 .cta / .ghost /')
-  lines.push(' *      .press 等类选择器（这些规则照搬，见下）。 */')
+  lines.push(' *      .press 等类选择器（按压节奏引用共用变量，并尊重减少动态）。 */')
   lines.push('')
   lines.push('/* ---------- 外壳（设计稿 .stage 规则，原文） ---------- */')
   for (const rule of shellRules(rules)) {
@@ -189,6 +189,26 @@ export function generate() {
     if (selector === '.dg' || selector === 'html[data-theme="light"] .dg') {
       body = body.replace(/--([\w-]+):[^;}]*;?/g, (declaration, key) =>
         productColors.includes(key) ? '' : declaration)
+    }
+    // Keep the upstream geometry, but bind nested host radii and glass recipes to product roles.
+    if (selector === '.dg .press') {
+      body = 'transition:transform var(--dur-280) var(--ease-0d3-1d7-0d5-1),background var(--dur-200),opacity var(--dur-200),box-shadow var(--dur-250)'
+    }
+    if (selector === '.dg .press:active') {
+      lines.push('@media (prefers-reduced-motion:no-preference){.dg .press:active:not(:disabled):not(:where([data-motion=off] *)){transform:scale(.97)}}')
+      continue
+    }
+    if (selector === '.dg .glass') {
+      body = body.replace('var(--panel) 74%', 'var(--panel) var(--glass-fill-pct)')
+        .replace('var(--ink) 9%', 'var(--ink) var(--glass-border-pct)')
+        .replace('rgba(0,0,0,.55)', 'color-mix(in srgb,black var(--glass-shadow-pct),transparent)')
+        .replace('var(--ink) 8%', 'var(--glass-glint) var(--glass-highlight-pct)')
+    }
+    if (selector === '.dg .ctrl') {
+      body = body.replace('border-radius:18px', 'border-radius:var(--shape-drawer)').replace('padding:16px', 'padding:var(--shape-inset)')
+    }
+    if (selector === '.dg .seat') {
+      body = body.replace('border-radius:10px', 'border-radius:var(--shape-tile)').replace('var(--ink) 6%', 'var(--ink) var(--glass-faint-pct)')
     }
     lines.push(`${selector}{${body}}`)
   }
