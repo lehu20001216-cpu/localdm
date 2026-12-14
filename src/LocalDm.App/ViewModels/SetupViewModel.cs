@@ -13,14 +13,14 @@ namespace LocalDm.App.ViewModels;
 /// <summary>云端语音模型档位；<see cref="Value"/> 为空串表示不启用云端音色。</summary>
 public sealed record CloudVoiceModelOption(string Value, string DisplayName)
 {
-    public static CloudVoiceModelOption Disabled { get; } = new(string.Empty, "不启用（微软神经 / 本机音色）");
+    public static CloudVoiceModelOption Disabled { get; } = new(string.Empty, "不启用（离线语音或字幕）");
 }
 
 /// <summary>
 /// 设置页：真实连接诊断、model ID 列表、音色试听、外部工具状态与错误。
 /// 仅展示两个 CLI 模型通道的发现状态；不读取登录凭据。
 /// </summary>
-public sealed class SetupViewModel : ObservableObject
+public sealed partial class SetupViewModel : ObservableObject
 {
     private readonly SettingsStore _settingsStore;
     private readonly IMagpieGateway _gateway;
@@ -113,7 +113,7 @@ public sealed class SetupViewModel : ObservableObject
     public ObservableCollection<VoiceOption> AvailableVoices { get; } = [];
 
     /// <summary>
-    /// 云端语音档位。空值档表示不启用：下拉框里就只剩微软神经与本机音色。
+    /// 云端语音档位。空值档表示不启用：下拉框里就只剩本机离线音色。
     /// 密钥不在这里：它只从环境变量或数据目录下的 DPAPI 密文读。
     /// </summary>
     public ObservableCollection<CloudVoiceModelOption> AvailableCloudVoiceModels { get; } =
@@ -152,7 +152,7 @@ public sealed class SetupViewModel : ObservableObject
 
     /// <summary>云端通道当前状态：未配密钥、配置不完整、已降级都会在这里说清楚。</summary>
     public string CloudVoiceNote => _tts is TtsService tts
-        ? tts.CloudVoiceNote ?? "云端真人音色已启用，失败时自动改用本机音色。"
+        ? tts.CloudVoiceNote ?? "云端音色已启用，失败时改用离线语音或大屏字幕。"
         : string.Empty;
 
     public ObservableCollection<string> AvailableMicrophones { get; } = [DefaultMicrophoneOption];
@@ -530,6 +530,7 @@ public sealed class SetupViewModel : ObservableObject
             string.Equals(option.Value, _settings.CloudVoiceModel, StringComparison.OrdinalIgnoreCase))
             ?? CloudVoiceModelOption.Disabled;
         CloudVoiceApiKey = string.Empty;
+        ReadReceipt();
         ApplyCloudVoice(_settings);
         AutoRead = _settings.AutoRead;
         ContextWindowTokens = _settings.ContextWindowTokens;
@@ -672,6 +673,13 @@ public sealed class SetupViewModel : ObservableObject
             AvailableVoices.Add(new VoiceOption(voice));
         }
 
+        if (AvailableVoices.Count == 0 && _tts is TtsService { SupportsCaptionFallback: true })
+        {
+            AvailableVoices.Add(new VoiceOption(new TtsVoice { Name = "local-captions", Culture = "zh-CN" }));
+            VoiceId = "local-captions";
+            Status = "未检测到可用音色，自动朗读时改用高亮字幕。";
+            return;
+        }
         if (AvailableVoices.Count > 0 && !AvailableVoices.Any(v => v.Name == VoiceId))
         {
             var preferred = DashScopeVoiceCatalog.ForVoice(DashScopeCosyVoiceOptions.DefaultVoice);
@@ -827,6 +835,9 @@ public sealed class SetupViewModel : ObservableObject
 
             _settings = new ToolSettings
             {
+                Experience = persisted.Experience,
+                BeforeExperience = persisted.BeforeExperience,
+                ListeningFeedback = persisted.ListeningFeedback,
                 MagpieBaseUri = ToolSettings.DefaultMagpieUri,
                 ModelId = provider is null ? null : ModelCatalog.Canonicalize(requested),
                 ModelProvider = provider?.ToString(),

@@ -10,6 +10,26 @@ public sealed class PcRebuildIpcContractTests
         $$"""{"version":1,"requestId":"{{id:D}}","epoch":"{{epoch:D}}","revision":{{revision}},"command":"{{command}}","payload":{{payload}}}""";
 
     [Fact]
+    public void Voice_wizard_requires_explicit_consent_and_no_client_voice_id()
+    {
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+        bool Accept(string payload, string command = "settings.enroll") =>
+            guard.TryAccept(Origin, Origin, 1, Request(Guid.NewGuid(), epoch, 1, command, payload), out _, out _);
+        Assert.False(Accept("{}"));
+        Assert.False(Accept("""{"consent":false}"""));
+        Assert.False(Accept("""{"consent":true,"path":"local"}"""));
+        Assert.True(Accept("""{"consent":true}"""));
+        Assert.False(Accept("""{"voice_id":"not-owned"}""", "settings.delete-enrollment"));
+        Assert.True(Accept("{}", "settings.delete-enrollment"));
+        Assert.True(Accept("""{"text":"default"}""", "settings.experience"));
+        Assert.True(Accept("""{"text":"{}"}""", "settings.export-experience"));
+        Assert.False(Accept("""{"text":"{}","path":"local"}""", "settings.export-experience"));
+        Assert.False(Accept("""{"text":"{}","extra":"unknown"}""", "settings.experience"));
+        Assert.False(Accept("""{"text":null}""", "settings.experience"));
+    }
+
+    [Fact]
     public void I15_TypedIpcRejectsInvalidCommandsParametersReplayAndStaleSessionResponses()
     {
         var epoch = Guid.NewGuid();

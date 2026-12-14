@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Domain;
@@ -32,7 +33,7 @@ public static class LatencyProbe
 
         var modelId = DmAcceptanceProbe.ArgumentValue(args, "--model") ?? settings.ModelId ?? "codex/gpt-6.2-sol";
         var modelProvider = DmAcceptanceProbe.ArgumentValue(args, "--provider") ?? settings.ModelProvider;
-        var voiceId = DmAcceptanceProbe.ArgumentValue(args, "--voice") ?? settings.VoiceId ?? "zh-CN-YunxiNeural";
+        var voiceId = DmAcceptanceProbe.ArgumentValue(args, "--voice") ?? settings.VoiceId ?? "local-kokoro";
 
         var repoRoot = DmAcceptanceProbe.FindRepoRoot();
         var logDir = Path.Combine(repoRoot, "artifacts", "latency-probe", DateTime.Now.ToString("yyyyMMdd-HHmmss"));
@@ -54,12 +55,11 @@ public static class LatencyProbe
         var conversation = new DmConversation();
 
         using var gateway = CompositeModelGateway.CreateDefault();
-        EdgeTtsEngine.InvalidateProbeCache();
-        await EdgeTtsEngine.WarmUpAsync();
-        using var tts = new TtsService();
+        using var tts = new TtsService(dataRoot);
+        CloudVoiceConfigurator.Apply(tts, settings, dataRoot);
         var director = new HostDirector(gateway, tts);
 
-        Console.WriteLine($"ModelId={modelId}, ModelProvider={modelProvider}, VoiceId={voiceId}, Rounds={rounds}, Warmup={enableWarmup}");
+        Console.WriteLine($"Rounds={rounds}, Warmup={enableWarmup}");
         Console.WriteLine($"RunLogDir={logDir}");
 
         if (enableWarmup)
@@ -101,7 +101,7 @@ public static class LatencyProbe
                 CancellationToken.None,
                 modelProvider: modelProvider);
 
-            Console.WriteLine($"Round {i + 1}: late={result.Late}, spoken={result.Spoken}, chars={result.FullText?.Length ?? 0}, err={result.PublicReason ?? result.SpeechFailureReason ?? "none"}");
+            Console.WriteLine($"Round {i + 1}: late={result.Late}, spoken={result.Spoken}, chars={result.FullText?.Length ?? 0}, failed={result.PublicReason is not null || result.SpeechFailureReason is not null}");
 
             if (!string.IsNullOrWhiteSpace(result.FullText))
             {
@@ -117,50 +117,35 @@ public static class LatencyProbe
         {
             Console.WriteLine("=== RunLog Summary ===");
             var lines = await File.ReadAllLinesAsync(logFile);
-            foreach (var line in lines)
-            {
-                Console.WriteLine(line);
-            }
-
-            PrintMedians(lines);
+            PrintPercentiles(lines);
         }
 
         return 0;
     }
 
-    private static void PrintMedians(string[] lines)
+    private static void PrintPercentiles(string[] lines)
     {
-        var turnLines = lines.Where(l => l.Contains("TurnLatency:", StringComparison.Ordinal)).ToArray();
-        if (turnLines.Length == 0)
+        var turns = lines.Where(l => l.Contains("TurnLatency:", StringComparison.Ordinal));
+        string[] keys = ["t_asr_end", "t_llm_first_token", "t_tts_ws_ready", "t_tts_first_sentence_sent",
+            "t_pcm_first_frame", "proc", "firstEvent", "firstDelta", "firstSent", "firstPlay", "genDone", "total"];
+        // Never mix typed requests and ASR-relative latencies. Missing marks are not zeros.
+        foreach (var group in turns.GroupBy(line => line.Contains("origin=asr", StringComparison.Ordinal) ? "asr" : "request"))
         {
-            return;
-        }
-
-        string[] keys = ["proc", "firstEvent", "firstDelta", "firstSent", "firstMp3", "firstPlay", "genDone", "total"];
-        Console.WriteLine("=== Medians (ms) ===");
-        foreach (var key in keys)
-        {
-            var values = new List<long>();
-            foreach (var line in turnLines)
+            Console.WriteLine($"Latency (ms), origin={group.Key}, n={group.Count()}");
+            foreach (var key in keys)
             {
-                var m = Regex.Match(line, $@"\b{key}=(\d+)ms");
-                if (m.Success && long.TryParse(m.Groups[1].Value, out var ms))
+                var values = new List<double>();
+                foreach (var line in group)
                 {
-                    values.Add(ms);
+                    var m = Regex.Match(line, $@"\b{key}=(\d+(?:\.\d+)?)(?:ms)?\b");
+                    if (m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.AllowDecimalPoint,
+                        CultureInfo.InvariantCulture, out var ms)) values.Add(ms);
                 }
+                values.Sort();
+                string Percentile(double p) => values.Count == 0 ? "na"
+                    : values[(int)Math.Ceiling(p * values.Count) - 1].ToString("F2", CultureInfo.InvariantCulture);
+                Console.WriteLine($"  {key}: P50={Percentile(.50)} P95={Percentile(.95)} n={values.Count}");
             }
-
-            if (values.Count == 0)
-            {
-                Console.WriteLine($"  {key}: na");
-                continue;
-            }
-
-            values.Sort();
-            var median = values.Count % 2 == 1
-                ? values[values.Count / 2]
-                : (values[values.Count / 2 - 1] + values[values.Count / 2]) / 2;
-            Console.WriteLine($"  {key}: median={median}ms (samples={string.Join(",", values)})");
         }
     }
 

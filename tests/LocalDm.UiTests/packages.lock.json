@@ -294,8 +294,7 @@
           "LocalDm.Infrastructure": "[1.0.0, )",
           "LocalDm.Tablet": "[1.0.0, )",
           "Microsoft.Web.WebView2": "[1.0.3537.50, )",
-          "QRCoder": "[1.7.0, )",
-          "System.Speech": "[10.0.13, )"
+          "QRCoder": "[1.7.0, )"
         }
       },
       "localdm.core": {
@@ -310,7 +309,6 @@
           "LocalDm.Core": "[1.0.0, )",
           "Microsoft.Data.Sqlite": "[10.0.13, )",
           "NAudio": "[3.3.0, )",
-          "System.Speech": "[10.0.13, )",
           "org.k2fsa.sherpa.onnx": "[1.13.8, )"
         }
       },
@@ -380,12 +378,6 @@
         "requested": "[1.7.0, )",
         "resolved": "1.7.0",
         "contentHash": "6R3hQkayihGIDjp3F1nLRDBWG+nqahGyOY2+fH4Rll16Vad67oaUUfHkOiMWKiJFnGh+PIGDfUos+0R9m54O1g=="
-      },
-      "System.Speech": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.13, )",
-        "resolved": "10.0.13",
-        "contentHash": "XxZ8CqmEYRvud8jyJcFKvIVIqNseAy6NdTbEJwSUzDX1FXYCf2gGuCmFST/cOFIOAMIKJ7hHiynhRl+oyIQHvw=="
       }
     }
   }

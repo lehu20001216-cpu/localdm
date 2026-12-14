@@ -12,6 +12,8 @@ public sealed record StreamingSentence(string Text, string? VoiceId, int StartOf
 public sealed class StreamingSentenceSplitter
 {
     public const int FirstSentenceCommaMinChars = 12;
+    public const int SpokenFirstPhraseMinChars = 8;
+    private readonly int _firstPhraseMinChars;
     private const int MaxTagContentChars = 96;
 
     private enum TagState
@@ -30,8 +32,9 @@ public sealed class StreamingSentenceSplitter
     private int _visibleOffset;
     private int _bufferStartOffset;
 
-    public StreamingSentenceSplitter(IShowControlBus? showControlBus = null, string? initialVoiceId = null)
+    public StreamingSentenceSplitter(IShowControlBus? showControlBus = null, string? initialVoiceId = null, bool liveSpeech = false)
     {
+        _firstPhraseMinChars = liveSpeech ? SpokenFirstPhraseMinChars : FirstSentenceCommaMinChars;
         _showControlBus = showControlBus;
         _voiceId = initialVoiceId;
     }
@@ -264,7 +267,7 @@ public sealed class StreamingSentenceSplitter
         return wasExplicit;
     }
 
-    private static int FindSentenceBoundary(string text, bool allowComma, bool flushAll)
+    private int FindSentenceBoundary(string text, bool allowComma, bool flushAll)
     {
         var nonWhitespaceChars = 0;
         for (var i = 0; i < text.Length; i++)
@@ -308,8 +311,8 @@ public sealed class StreamingSentenceSplitter
                     }
                 }
 
-                // 逗号本身不计入有效字数，累计至少 12 个非空白字符后再遇到逗号即切出首句。
-                if (nonWhitespaceChars - 1 >= FirstSentenceCommaMinChars)
+                // Auto-read releases the first spoken phrase sooner; preserve the text-only boundary.
+                if (nonWhitespaceChars - 1 >= _firstPhraseMinChars)
                 {
                     return i;
                 }

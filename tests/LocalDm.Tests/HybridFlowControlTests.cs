@@ -383,8 +383,10 @@ public sealed class HybridFlowControlTests : IDisposable
         Assert.Equal("TTS offline", loaded.LastError);
     }
 
-    [Fact]
-    public async Task Host_view_model_pauses_resumes_and_retries_faulted_scripted_sequence_without_duplicate_messages()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Host_view_model_pauses_resumes_and_retries_faulted_scripted_sequence_without_duplicate_messages(bool recording)
     {
         var ct = TestContext.Current.CancellationToken;
         using var store = new SessionStore(Path.Combine(_root, "host-cue.db"));
@@ -419,7 +421,8 @@ public sealed class HybridFlowControlTests : IDisposable
         await host.Session.ExecuteAsync(GameCommandType.Start);
         await tts.FirstSpeakEntered.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
 
-        host.PauseScriptedPerformance();
+        if (recording) host.InterruptForRecording();
+        else host.PauseScriptedPerformance();
         for (var i = 0; i < 100 && host.IsBusy; i++) await Task.Delay(20, ct);
 
         Assert.Equal(CuePlayheadStatus.Paused, host.CuePlaybackCursor.PlayheadStatus);

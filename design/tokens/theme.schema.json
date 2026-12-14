@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LocalDM 环境包 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "themes",
+    "personas",
+    "soundscapes"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[\\u4e00-\\u9fffA-Za-z0-9 ]{1,16}$"
+    },
+    "themes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dark",
+        "light",
+        "font",
+        "motion"
+      ],
+      "properties": {
+        "dark": {
+          "$ref": "#/$defs/palette"
+        },
+        "light": {
+          "$ref": "#/$defs/palette"
+        },
+        "font": {
+          "enum": [
+            "song",
+            "sans"
+          ]
+        },
+        "motion": {
+          "enum": [
+            "normal",
+            "quiet"
+          ]
+        }
+      }
+    },
+    "personas": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tone",
+        "detail",
+        "speed"
+      ],
+      "properties": {
+        "tone": {
+          "enum": [
+            "plain",
+            "warm",
+            "calm"
+          ]
+        },
+        "detail": {
+          "enum": [
+            "standard",
+            "brief",
+            "detailed"
+          ]
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.8,
+          "maximum": 1.5
+        }
+      }
+    },
+    "soundscapes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "volume",
+        "mentionOnly",
+        "feedback"
+      ],
+      "properties": {
+        "volume": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "mentionOnly": {
+          "type": "boolean"
+        },
+        "feedback": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "palette": {
+      "type": "object",
+      "additionalProperties": false,
+      "$comment": "运行时按 WCAG 检查正文和次要文字 4.5:1，标题 3:1，按钮和纸张 4.5:1。",
+      "required": [
+        "bg",
+        "deep",
+        "panel",
+        "high",
+        "ink",
+        "ink2",
+        "ink3",
+        "brass",
+        "onBrass",
+        "paper",
+        "paperInk",
+        "title",
+        "line"
+      ],
+      "properties": {
+        "bg": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "deep": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "panel": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "high": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "ink": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "ink2": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "ink3": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "brass": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "onBrass": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "paper": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "paperInk": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "title": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "line": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        }
+      }
+    }
+  }
+}

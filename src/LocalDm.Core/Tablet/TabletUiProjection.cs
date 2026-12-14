@@ -25,8 +25,12 @@ public sealed record TabletUiControl
 public sealed record TabletHostActions(bool Opening, bool AskStatus, bool AskRules, bool Replay,
     bool ConfirmCorrection, bool DismissCorrection, string? CorrectionId, string? CorrectionText);
 
+public sealed record TabletPalettePair(RuntimePalette Dark, RuntimePalette Light);
+
 public sealed record TabletUiProjection
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TabletPalettePair? PaletteOverrides { get; init; }
     public required string SessionId { get; init; }
     public required string Title { get; init; }
     public required string State { get; init; }

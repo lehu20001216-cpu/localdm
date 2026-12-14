@@ -11,6 +11,8 @@ public static class CloudVoiceConfigurator
 {
     public static void Apply(TtsService tts, ToolSettings settings, string? dataRoot, Func<IDashScopeTransport>? transportFactory = null)
     {
+        tts.ListeningFeedback = settings.ListeningFeedback;
+        tts.Speed = settings.Experience?.Personas.Speed ?? 1;
         var options = new DashScopeCosyVoiceOptions
         {
             Model = string.IsNullOrWhiteSpace(settings.CloudVoiceModel)

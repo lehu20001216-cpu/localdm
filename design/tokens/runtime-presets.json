@@ -1,0 +1,96 @@
+[
+  {
+    "name": "潮汐",
+    "themes": {
+      "dark": {
+        "bg": "#081B24",
+        "deep": "#04141C",
+        "panel": "#102936",
+        "high": "#173744",
+        "ink": "#F3FAFE",
+        "ink2": "#D6EAF0",
+        "ink3": "#A2CAD8",
+        "brass": "#EACA95",
+        "onBrass": "#142331",
+        "paper": "#F2E9D3",
+        "paperInk": "#44352C",
+        "title": "#FBE3B0",
+        "line": "#355462"
+      },
+      "light": {
+        "bg": "#F1F7F9",
+        "deep": "#E7EFF4",
+        "panel": "#FDFEFE",
+        "high": "#DAE9EF",
+        "ink": "#08232B",
+        "ink2": "#244659",
+        "ink3": "#375869",
+        "brass": "#805024",
+        "onBrass": "#FFFFFF",
+        "paper": "#F8EFD8",
+        "paperInk": "#352E28",
+        "title": "#875923",
+        "line": "#B7D1DD"
+      },
+      "font": "song",
+      "motion": "quiet"
+    },
+    "personas": {
+      "tone": "calm",
+      "detail": "brief",
+      "speed": 0.95
+    },
+    "soundscapes": {
+      "volume": 30,
+      "mentionOnly": true,
+      "feedback": false
+    }
+  },
+  {
+    "name": "杏林",
+    "themes": {
+      "dark": {
+        "bg": "#211D15",
+        "deep": "#171510",
+        "panel": "#31291D",
+        "high": "#413729",
+        "ink": "#FFF5DC",
+        "ink2": "#ECDDBD",
+        "ink3": "#CEB68E",
+        "brass": "#F9C47E",
+        "onBrass": "#31230D",
+        "paper": "#F1E5CA",
+        "paperInk": "#30261D",
+        "title": "#FFE5BD",
+        "line": "#665745"
+      },
+      "light": {
+        "bg": "#F5F0E7",
+        "deep": "#F0E9DB",
+        "panel": "#FFFCF8",
+        "high": "#EFE7D1",
+        "ink": "#231E17",
+        "ink2": "#483F32",
+        "ink3": "#635638",
+        "brass": "#805019",
+        "onBrass": "#FFFFFF",
+        "paper": "#F9EDDC",
+        "paperInk": "#402B1A",
+        "title": "#774A25",
+        "line": "#CBB99A"
+      },
+      "font": "sans",
+      "motion": "normal"
+    },
+    "personas": {
+      "tone": "warm",
+      "detail": "standard",
+      "speed": 1.05
+    },
+    "soundscapes": {
+      "volume": 52,
+      "mentionOnly": true,
+      "feedback": true
+    }
+  }
+]

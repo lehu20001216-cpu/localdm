@@ -8,7 +8,7 @@ namespace LocalDm.App;
 /// 平板发言与桌面主持界面的桥接类。
 /// 
 /// 外部平板请求运行在 Kestrel 线程池上；修改主持界面状态必须经由 <see cref="Dispatcher"/> 调度。
-/// 开始发言信号只执行线程安全的后台任务取消，因此不等待 UI 队列。
+/// 开始发言信号先取消后台任务，再异步调度止音，不等待界面线程。
 /// </summary>
 public sealed class TabletSpeechBridge(HostViewModel host, Dispatcher dispatcher) : ITabletSpeech
 {
@@ -77,7 +77,12 @@ public sealed class TabletSpeechBridge(HostViewModel host, Dispatcher dispatcher
         }).Task;
     }
 
-    public void PlayerStartedSpeaking() => host.CancelProactiveForTabletSpeech();
+    public void PlayerStartedSpeaking()
+    {
+        host.CancelProactiveForTabletSpeech();
+        if (!dispatcher.HasShutdownStarted)
+            dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(host.InterruptForRecording));
+    }
 
     public bool StopSpeaking()
     {

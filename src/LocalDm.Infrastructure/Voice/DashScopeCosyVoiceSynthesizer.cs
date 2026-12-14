@@ -1,10 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using LocalDm.Core.Diagnostics;
+
 namespace LocalDm.Infrastructure.Voice;
 
 /// <summary>
-/// 阿里云百炼 CosyVoice 流式真人语音合成：一次合成一条连接，
+/// 百炼语音合成：流式回复按轮复用连接，独立试听单次建连，
 /// run-task → task-started → continue-task → 二进制 PCM 帧 → finish-task → task-finished。
 /// 只把 float[] 交给 <see cref="IPcmSpeechSynthesizer"/> 的回调，混音与播放仍由
 /// <see cref="StreamingPcmTurn"/> + <see cref="MixerPcmSink"/> 负责。
@@ -28,8 +30,8 @@ public sealed class DashScopeCosyVoiceSynthesizer : IPcmSpeechSynthesizer, IStyl
         _apiKey = apiKey;
         _options = options;
         _transportFactory = transportFactory ?? (() => new ClientWebSocketDashScopeTransport());
-        _startTimeout = startTimeout ?? TimeSpan.FromSeconds(15);
-        _idleTimeout = idleTimeout ?? TimeSpan.FromSeconds(20);
+        _startTimeout = startTimeout ?? TimeSpan.FromSeconds(3);
+        _idleTimeout = idleTimeout ?? TimeSpan.FromSeconds(5);
     }
 
     public int SampleRate => DashScopeCosyVoiceOptions.SampleRate;
@@ -122,6 +124,149 @@ public sealed class DashScopeCosyVoiceSynthesizer : IPcmSpeechSynthesizer, IStyl
             await transport.DisposeAsync().ConfigureAwait(false);
         }
     }
+
+    // Each utterance owns a unique socket and cancellation source. Preconnect
+    // before text arrives; the first real chunk supplies the style and speed.
+    internal Duplex OpenDuplex(TurnTimingRecorder timing, CancellationToken token) => new(this, timing, token);
+
+    internal sealed class Duplex : IAsyncDisposable
+    {
+        private readonly DashScopeCosyVoiceSynthesizer _owner;
+        private readonly TurnTimingRecorder _timing;
+        private readonly IDashScopeTransport _wire;
+        private readonly CancellationTokenSource _stop;
+        private readonly Task _connected;
+        private readonly string _id = Guid.NewGuid().ToString("N");
+        private Task? _receive;
+        private bool _ready;
+        private volatile bool _finished;
+        private int _hasAudio;
+        public bool HasAudio => Volatile.Read(ref _hasAudio) != 0;
+        public Task? Receive => _receive;
+        private string? _instruction;
+        // The supplier sets style once in run-task. Compare the effective
+        // instruction, including the transition back to neutral speech.
+        public bool AcceptsStyle(string? style) => !_ready ||
+            string.Equals(_instruction, _owner.BuildInstruction(style), StringComparison.Ordinal);
+        public Duplex(DashScopeCosyVoiceSynthesizer owner, TurnTimingRecorder timing, CancellationToken token)
+        {
+            _owner = owner;
+            _timing = timing;
+            _wire = owner._transportFactory();
+            _stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            _connected = ConnectAsync();
+        }
+
+        private async Task ConnectAsync()
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            timeout.CancelAfter(_owner._startTimeout);
+            try
+            {
+                await _wire.ConnectAsync(_owner._options.Endpoint, _owner._apiKey, timeout.Token).ConfigureAwait(false);
+                _timing.MarkWsReady(System.Diagnostics.Stopwatch.GetTimestamp());
+            }
+            catch (OperationCanceledException) when (!_stop.IsCancellationRequested)
+            {
+                throw new DashScopeTtsException("连接云端语音超时");
+            }
+        }
+
+        private async Task SendAsync(string payload)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            timeout.CancelAfter(_owner._startTimeout);
+            try
+            {
+                await _wire.SendTextAsync(payload, timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!_stop.IsCancellationRequested)
+            {
+                throw new DashScopeTtsException("云端语音发送超时");
+            }
+        }
+
+        public async Task AppendAsync(string text, string? style, float speed, Action<float[]> onAudio, Action onSentenceEnd)
+        {
+            var token = _stop.Token;
+            token.ThrowIfCancellationRequested();
+            await _connected.ConfigureAwait(false);
+            if (!_ready)
+            {
+                _instruction = _owner.BuildInstruction(style);
+                await SendAsync(_owner.BuildRunTask(_id, _owner._options.Voice, speed, style)).ConfigureAwait(false);
+                await _owner.AwaitEventAsync(_wire, "task-started", _owner._startTimeout, token).ConfigureAwait(false);
+                _ready = true;
+            }
+            if (_receive?.IsCompleted == true)
+            {
+                await _receive.ConfigureAwait(false);
+                throw new DashScopeTtsException("云端语音提前结束");
+            }
+            await SendAsync(BuildContinueTask(_id, text)).ConfigureAwait(false);
+            _timing.MarkSentenceSent();
+            _receive ??= ReadAsync(onAudio, onSentenceEnd);
+        }
+
+        private async Task ReadAsync(Action<float[]> onAudio, Action onSentenceEnd)
+        {
+            var token = _stop.Token;
+            var converter = new Pcm16MonoConverter();
+            while (true)
+            {
+                var frame = await _owner.ReceiveAsync(_wire, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (frame.Kind == DashScopeFrameKind.Closed)
+                    throw new DashScopeTtsException("云端语音连接提前关闭");
+                if (frame.Kind == DashScopeFrameKind.Binary)
+                {
+                    var samples = converter.Convert(frame.Data);
+                    if (samples.Length > 0)
+                    {
+                        _timing.MarkPcmFrame();
+                        Interlocked.Exchange(ref _hasAudio, 1);
+                        onAudio(samples);
+                    }
+                    continue;
+                }
+
+                var (eventName, _) = ParseEvent(frame.Text);
+                if (eventName == "result-generated" && frame.Text is not null)
+                {
+                    using var doc = JsonDocument.Parse(frame.Text);
+                    if (doc.RootElement.TryGetProperty("payload", out var body)
+                        && body.TryGetProperty("output", out var output)
+                        && output.TryGetProperty("event", out var kind)
+                        && kind.GetString() == "sentence-end") onSentenceEnd();
+                }
+                if (eventName is "task-failed" or "task-canceled")
+                    throw new DashScopeTtsException("云端语音任务失败");
+                if (eventName is "task-finished" or "result-finished")
+                {
+                    if (!_finished || !HasAudio) throw new DashScopeTtsException("云端语音未完整返回音频");
+                    return;
+                }
+            }
+        }
+
+        public async Task FinishAsync()
+        {
+            if (_receive is null) return;
+            _finished = true;
+            await SendAsync(BuildFinishTask(_id)).ConfigureAwait(false);
+            await _receive.ConfigureAwait(false);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync().ConfigureAwait(false);
+            try { await (_receive ?? _connected).ConfigureAwait(false); }
+            catch { /* append / finish observes synthesis failures; prewarming is speculative. */ }
+            await _wire.DisposeAsync().ConfigureAwait(false);
+            _stop.Dispose();
+        }
+    }
+
 
     private async Task<DashScopeFrame> ReceiveAsync(IDashScopeTransport transport, CancellationToken token)
     {

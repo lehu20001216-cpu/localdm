@@ -1,6 +1,5 @@
 using System.Diagnostics;
-using System.Speech.AudioFormat;
-using System.Speech.Synthesis;
+using NAudio.Wave;
 using LocalDm.Infrastructure.Voice.Dictation;
 
 namespace LocalDm.Infrastructure.Probe;
@@ -32,37 +31,23 @@ internal static class DictationProbe
             return 2;
         }
 
-        using var synth = new SpeechSynthesizer();
-        var zhVoice = synth.GetInstalledVoices()
-            .FirstOrDefault(v => v.Enabled && v.VoiceInfo.Culture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase));
-
-        if (zhVoice == null)
+        var path = DmAcceptanceProbe.ArgumentValue(args, "--wav");
+        if (path is null || !File.Exists(path))
         {
-            Console.WriteLine("没有找到中文系统音色（zh 开头）。");
+            Console.WriteLine("请用 --wav 指定已授权的单声道测试录音。");
             return 2;
         }
-
-        synth.SelectVoice(zhVoice.VoiceInfo.Name);
-
-        var tmpWav = Path.Combine(Path.GetTempPath(), $"dictation_probe_{Guid.NewGuid():N}.wav");
-        try
+        using (var wav = new WaveFileReader(path))
         {
-            synth.SetOutputToWaveFile(
-                tmpWav,
-                new SpeechAudioFormatInfo(16000, AudioBitsPerSample.Sixteen, AudioChannel.Mono));
-
-            synth.Speak("你好，我想去书房看一看。");
-            synth.SetOutputToNull();
-
-            var wavBytes = await File.ReadAllBytesAsync(tmpWav);
-            if (wavBytes.Length <= 44)
+            var format = wav.WaveFormat;
+            if (format.Encoding != WaveFormatEncoding.Pcm || format.BitsPerSample != 16 ||
+                format.SampleRate != 16000 || format.Channels != 1 || wav.Length is <= 0 or > 1920000)
             {
-                Console.WriteLine("合成音频为空。");
+                Console.WriteLine("测试录音须为 16kHz 单声道 PCM16，最多一分钟。");
                 return 2;
             }
-
-            var pcm = new byte[wavBytes.Length - 44];
-            Array.Copy(wavBytes, 44, pcm, 0, pcm.Length);
+            var pcm = new byte[checked((int)wav.Length)];
+            await wav.ReadExactlyAsync(pcm);
 
             Console.WriteLine("加载模型…");
             var sw = Stopwatch.StartNew();
@@ -76,22 +61,9 @@ internal static class DictationProbe
             sw.Stop();
             long transcribeMs = sw.ElapsedMilliseconds;
 
-            Console.WriteLine($"识别结果：{text}");
+            Console.WriteLine($"识别字数：{text.Length}");
             Console.WriteLine($"加载 {loadMs} ms，识别 {transcribeMs} ms");
             return 0;
-        }
-        finally
-        {
-            if (File.Exists(tmpWav))
-            {
-                try
-                {
-                    File.Delete(tmpWav);
-                }
-                catch
-                {
-                }
-            }
         }
     }
 }

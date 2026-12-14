@@ -184,7 +184,7 @@ public sealed class HostDirector
         string? SpeechFailureReason);
 
     /// <summary>
-    /// 流式生成并可选边收句边按 3 路预合成顺序播音。
+    /// 流式生成并可选边收句边在本轮语音流中顺序播音。
     /// 首行「〔提议：...〕」标签由 <see cref="StreamingSentenceSplitter"/> 扣留到换行后剥离，不进语音。
     /// </summary>
     public async Task<HostStreamResult> StreamGenerateAndSpeakAsync(
@@ -196,13 +196,14 @@ public sealed class HostDirector
         CancellationToken cancellationToken = default,
         string? modelProvider = null, string? reasoningEffort = null,
         Action<SentencePlaybackProgress>? onSentencePlaybackStarted = null,
-        Func<string, Task>? onTextCompleted = null)
+        Func<string, Task>? onTextCompleted = null, long asrEnd = 0)
     {
         var timing = new TurnTimingRecorder();
+        timing.MarkAsrEnd(asrEnd);
         var status = "error";
         var (context, linked) = StartRequest(cancellationToken, SpeechState.GeneratingText);
         ITtsStreamSession? ttsStream = autoRead ? _tts.BeginStream(voiceId, timing) : null;
-        var splitter = new StreamingSentenceSplitter(_showControlBus, voiceId);
+        var splitter = new StreamingSentenceSplitter(_showControlBus, voiceId, liveSpeech: autoRead);
         var sentenceIndex = 0;
         var full = new StringBuilder();
         MagpieUsage? usage = null;
@@ -320,7 +321,8 @@ public sealed class HostDirector
 
                 await ttsStream.CompleteAsync(linked.Token);
                 timing.MarkAllDone();
-                spoken = true;
+                spoken = !ttsStream.Silent;
+                if (!spoken) speechError = "语音暂不可用，已改为高亮字幕。";
                 status = "ok";
                 lock (_stateLock)
                 {

@@ -2311,3 +2311,12 @@ html[data-theme=light]:has(.fy-revert-dialog) .dg-host .topbar.main-wrap { filte
 
 .p1-stage.is-empty .book-body[role="button"] { cursor: pointer; }
 .p1-stage.is-empty .book-body[role="button"]:focus-visible { outline: 2px solid var(--brass); outline-offset: -4px; }
+
+.dm-text.caption-fallback {
+  box-shadow: inset 3px 0 var(--brass);
+  background: color-mix(in srgb, var(--brass) 10%, transparent);
+  padding-inline: 1em;
+}
+.dm-text.caption-fallback [role=status] { color: var(--brass); }
+.p5-voice-options { padding: .8em; line-height: 1.65; color: var(--ink); }
+.p5-voice-options summary { cursor: pointer; color: var(--brass); }

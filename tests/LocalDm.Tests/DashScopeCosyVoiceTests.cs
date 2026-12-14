@@ -197,8 +197,7 @@ public sealed class DashScopeCosyVoiceTests
         }
 
         using var mixer = new AudioMixerHost(openOutputDevice: false);
-        var edge = new RecordingEdge();
-        using var tts = new TtsService(edge, edge, mixer, (_, _, _, _) => Task.CompletedTask);
+        using var tts = new TtsService(null, mixer, (_, _, _, _) => Task.CompletedTask);
         tts.ConfigureCloudVoice(Options(), "sk-test");
 
         var voices = tts.GetChineseVoices();
@@ -315,12 +314,10 @@ public sealed class DashScopeCosyVoiceTests
     public async Task Tts_service_falls_back_to_local_voice_and_reports_degradation()
     {
         var ct = TestContext.Current.CancellationToken;
-        var edge = new RecordingEdge();
         var local = new List<string>();
         using var mixer = new AudioMixerHost(openOutputDevice: false);
         using var tts = new TtsService(
-            edge,
-            edge,
+            null,
             mixer,
             (text, _, _, onPlaybackStarted) =>
             {
@@ -346,8 +343,7 @@ public sealed class DashScopeCosyVoiceTests
     public void Missing_key_keeps_cloud_voices_out_of_the_picker()
     {
         using var mixer = new AudioMixerHost(openOutputDevice: false);
-        var edge = new RecordingEdge();
-        using var tts = new TtsService(edge, edge, mixer, (_, _, _, _) => Task.CompletedTask);
+        using var tts = new TtsService(null, mixer, (_, _, _, _) => Task.CompletedTask);
 
         tts.ConfigureCloudVoice(Options(), apiKey: null);
 
@@ -467,22 +463,4 @@ public sealed class DashScopeCosyVoiceTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class RecordingEdge : IEdgeTtsEngine, IEdgeTtsSynthesizer
-    {
-        public List<string> Texts { get; } = [];
-
-        public bool IsAvailable() => true;
-
-        public Task<bool> TrySpeakAsync(string text, string voice, CancellationToken cancellationToken) => Task.FromResult(false);
-
-        public Task<byte[]?> SynthesizeMp3Async(string text, string voice, CancellationToken cancellationToken)
-        {
-            Texts.Add(text);
-            return Task.FromResult<byte[]?>(null);
-        }
-
-        public void Reset() { }
-
-        public void Stop() { }
-    }
 }

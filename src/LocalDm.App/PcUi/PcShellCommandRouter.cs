@@ -73,7 +73,9 @@ public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead,
     bool DictationAvailable = false, string DictationMode = "Vad", int DictationVadSilenceMs = ToolSettings.DefaultDictationVadSilenceMs,
     string DictationDevice = SetupViewModel.DefaultMicrophoneOption, IReadOnlyList<string>? Microphones = null,
     bool MicTesting = false, double MicLevel = 0, string? LastSelectedPackageId = null, string? CloudVoiceNote = null,
-    string UpdateStatus = "尚未检查", bool UpdateCheckBusy = false, bool MineruAvailable = false, bool Motion = true);
+    string UpdateStatus = "尚未检查", bool UpdateCheckBusy = false, bool MineruAvailable = false, bool Motion = true,
+    string VoiceStep = "", bool RecordingVoice = false, bool OwnVoice = false, bool Feedback = false,
+    string? ExperienceJson = null, string ExperienceStatus = "", IReadOnlyList<string>? Presets = null);
 public sealed record PcChoice(string Value, string Label);
 public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
 public sealed record PcCheckedRow(string Label, bool Checked);
@@ -263,7 +265,10 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.SelectedMicrophone, setup.AvailableMicrophones.ToArray(),
                 setup.IsTestingMic, setup.MicTestLevel, setup.LastSelectedPackageId, setup.CloudVoiceNote,
                 _updateStatus, _updateCheckBusy,
-                MineruPageExtractor.IsMineruExecutableAvailable(setup.MineruExecutable), setup.Motion),
+                MineruPageExtractor.IsMineruExecutableAvailable(setup.MineruExecutable), setup.Motion,
+                setup.VoiceStep, setup.CanCancelVoice, setup.HasOwnedVoice, setup.FeedbackEnabled,
+                setup.CurrentSettings.Experience?.Export(), setup.ExperienceStatus,
+                ExperiencePack.Presets.Select(x => x.Export()).ToArray()),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
@@ -368,6 +373,14 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SettingsRefreshModels => Run(setup.CheckConnectionCommand, !setup.Busy),
             PcCommand.SettingsCheckUpdates => CheckUpdates(),
             PcCommand.SettingsCancelUpdateCheck => CancelUpdateCheck(),
+            PcCommand.SettingsExportExperience => ExportExperience(request.Text),
+            PcCommand.SettingsExperience => CanEditSetup && setup.ApplyExperience(request.Text),
+            PcCommand.SettingsFeedback => CanEditSetup && setup.ToggleFeedback(),
+            PcCommand.SettingsRecordVoice => CanEditSetup && !host.IsListening && setup.ChangeVoice("record", consent: true),
+            PcCommand.SettingsCancelVoice => shell.IsSetupActive && setup.CancelEnrollment(),
+            PcCommand.SettingsFindVoice => CanEditSetup && setup.ChangeVoice("resume"),
+            PcCommand.SettingsDeleteVoice => CanEditSetup &&
+                session.Session?.State is not (SessionState.Playing or SessionState.Paused) && setup.ChangeVoice("delete"),
             PcCommand.SettingsCheckVoices => Run(setup.CheckVoicesCommand, !setup.Busy),
             PcCommand.SettingsPreviewVoice => Run(setup.PreviewVoiceCommand, !setup.Busy && !host.IsBusy),
             PcCommand.SettingsRefreshMicrophones => Run(setup.RefreshMicrophonesCommand, !setup.Busy),
@@ -694,6 +707,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private bool NavigateAwayFromSetup(RelayCommand command)
     {
         if (!command.CanExecute(null)) return false;
+        shell.Setup.CancelEnrollment();
         shell.Setup.StopMicTest();
         command.Execute(null);
         return true;
@@ -712,6 +726,21 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         return Run(setup.ToggleMicTestCommand);
     }
     private bool CanEditSetup => shell.IsSetupActive && !shell.Setup.Busy && !shell.Host.IsBusy;
+
+    private bool ExportExperience(string? raw)
+    {
+        if (!CanEditSetup || owner is null || ExperiencePack.Read(raw) is not { } pack) return false;
+        var dialog = new SaveFileDialog
+        {
+            Title = "导出主题包", FileName = "localdm-theme.json", DefaultExt = ".json",
+            Filter = "主题包 (*.json)|*.json", OverwritePrompt = true, AddExtension = true,
+        };
+        if (dialog.ShowDialog(owner) != true) return true;
+        if (!string.Equals(System.IO.Path.GetExtension(dialog.FileName), ".json", StringComparison.OrdinalIgnoreCase))
+            return false;
+        System.IO.File.WriteAllText(dialog.FileName, pack.Export());
+        return true;
+    }
 
     private bool PickExecutable(bool ocr)
     {

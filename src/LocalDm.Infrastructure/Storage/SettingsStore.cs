@@ -137,6 +137,9 @@ public sealed class SettingsStore
             VoiceId = dto.VoiceId,
             CloudVoiceModel = dto.CloudVoiceModel,
             CloudVoiceId = dto.CloudVoiceId,
+            Experience = ExperiencePack.Read(dto.ExperienceJson),
+            BeforeExperience = dto.BeforeExperience,
+            ListeningFeedback = dto.ListeningFeedback,
             InputHint = dto.InputHint ?? ToolSettings.Default.InputHint,
             // 旧设置文件没有这一项：默认自动朗读，与旧行为一致。
             AutoRead = dto.AutoRead ?? true,
@@ -218,6 +221,9 @@ public sealed class SettingsStore
         VoiceId = settings.VoiceId,
         CloudVoiceModel = settings.CloudVoiceModel,
         CloudVoiceId = settings.CloudVoiceId,
+        ExperienceJson = settings.Experience?.Export(),
+        BeforeExperience = settings.BeforeExperience,
+        ListeningFeedback = settings.ListeningFeedback,
         InputHint = settings.InputHint,
         AutoRead = settings.AutoRead,
         ContextWindowTokens = settings.ContextWindowTokens,
@@ -326,6 +332,9 @@ public sealed class SettingsStore
         public string? CloudVoiceModel { get; set; }
 
         public string? CloudVoiceId { get; set; }
+        public string? ExperienceJson { get; set; }
+        public TableSound? BeforeExperience { get; set; }
+        public bool ListeningFeedback { get; set; }
 
         public string? InputHint { get; set; }
 
@@ -350,7 +359,7 @@ public sealed class SettingsStore
         /// <summary>可空：旧设置文件没有这一项时默认 VAD 自动分段。</summary>
         public DictationMode? DictationMode { get; set; }
 
-        /// <summary>可空：旧设置文件没有这一项时默认 700ms。</summary>
+        /// <summary>可空：旧设置文件没有这一项时默认 420ms。</summary>
         public int? DictationVadSilenceMs { get; set; }
 
         /// <summary>可空：指定麦克风名称。</summary>

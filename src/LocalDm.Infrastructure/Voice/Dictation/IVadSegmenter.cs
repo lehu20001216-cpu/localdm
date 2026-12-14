@@ -23,7 +23,7 @@ public sealed class SileroVadSegmenter : IVadSegmenter
 
     public SileroVadSegmenter(
         string vadModelPath,
-        int minSilenceMs = 700,
+        int minSilenceMs = LocalDm.Core.Domain.ToolSettings.DefaultDictationVadSilenceMs,
         float threshold = 0.25f,
         float minSpeechSeconds = 0.25f,
         float maxSpeechSeconds = 20.0f)

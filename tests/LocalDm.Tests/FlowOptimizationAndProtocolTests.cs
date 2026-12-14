@@ -108,6 +108,25 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
 
             // /tablet/ui: 200 -> 304 -> 变更 -> 200
             var uiEtag1 = await Assert200Then304Async(client, "/tablet/ui", ct);
+            // Change only palette, without a new session revision. No desktop settings leak.
+            var theme = ExperiencePack.Presets[0].Themes;
+            uiSource.Palette = new TabletPalettePair(theme.Dark, theme.Light);
+            using (var request = new HttpRequestMessage(HttpMethod.Get, "/tablet/ui"))
+            {
+                request.Headers.IfNoneMatch.Add(uiEtag1);
+                using var changed = await client.SendAsync(request, ct);
+                Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+                Assert.NotEqual(uiEtag1.ToString(), changed.Headers.ETag?.ToString());
+                var body = await changed.Content.ReadFromJsonAsync<JsonElement>(ct);
+                var pair = body.GetProperty("paletteOverrides");
+                Assert.Equal(2, pair.EnumerateObject().Count());
+                Assert.Equal(theme.Dark.Ink, pair.GetProperty("dark").GetProperty("ink").GetString());
+                Assert.Equal(theme.Light.Bg, pair.GetProperty("light").GetProperty("bg").GetString());
+                Assert.False(body.TryGetProperty("personas", out _));
+                Assert.False(body.TryGetProperty("soundscapes", out _));
+            }
+            uiSource.Palette = null;
+            Assert.Equal(uiEtag1.ToString(), (await Assert200Then304Async(client, "/tablet/ui", ct)).ToString());
             session = session with { Revision = session.Revision + 1 };
             using (var uiReq2 = new HttpRequestMessage(HttpMethod.Get, "/tablet/ui"))
             {
@@ -835,10 +854,11 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
 
     private sealed class ProjectionBackedUiSource(IPublicFeedSource feed, Func<ScriptPackage> pkg, Func<Session> session) : ITabletUiSource
     {
+        public TabletPalettePair? Palette { get; set; }
         public async Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
         {
             var snap = await feed.ReadAsync(after, cancellationToken);
-            return TabletUiProjector.Project(pkg(), session(), snap, hostBusy, hostSpeaking);
+            return TabletUiProjector.Project(pkg(), session(), snap, hostBusy, hostSpeaking) with { PaletteOverrides = Palette };
         }
     }
 

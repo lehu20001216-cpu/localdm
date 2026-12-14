@@ -9,6 +9,33 @@ public sealed class TurnTimingRecorder
 {
     private readonly long _startTimestamp = Stopwatch.GetTimestamp();
     private readonly object _gate = new();
+    private long _asr, _token, _ready, _sent, _pcm;
+    private static void First(ref long field) =>
+        Interlocked.CompareExchange(ref field, Stopwatch.GetTimestamp(), 0);
+
+    // ASR may precede the request (the player can edit the transcript). Never
+    // manufacture this timestamp for typed messages, stale clips or replays.
+    public void MarkAsrEnd(long timestamp)
+    {
+        if (timestamp > 0 && timestamp <= Stopwatch.GetTimestamp())
+            Interlocked.CompareExchange(ref _asr, timestamp, 0);
+    }
+    public void MarkWsReady(long timestamp) => Interlocked.CompareExchange(ref _ready, timestamp, 0);
+    public void MarkSentenceSent() => First(ref _sent);
+    public void MarkPcmFrame() => First(ref _pcm);
+    public long AsrEnd => Interlocked.Read(ref _asr);
+    public long LlmFirstToken => Interlocked.Read(ref _token);
+    public long TtsWsReady => Interlocked.Read(ref _ready);
+    public long TtsFirstSentenceSent => Interlocked.Read(ref _sent);
+    public long PcmFirstFrame => Interlocked.Read(ref _pcm);
+    public string FormatLatency()
+    {
+        long origin = AsrEnd == 0 ? _startTimestamp : AsrEnd;
+        string At(long stamp) => stamp == 0 ? "na" :
+            Stopwatch.GetElapsedTime(origin, stamp).TotalMilliseconds.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+        return $"origin={(AsrEnd == 0 ? "request" : "asr")} t_asr_end={At(AsrEnd)} t_llm_first_token={At(LlmFirstToken)} " +
+            $"t_tts_ws_ready={At(TtsWsReady)} t_tts_first_sentence_sent={At(TtsFirstSentenceSent)} t_pcm_first_frame={At(PcmFirstFrame)}";
+    }
 
     private long _processStartedMs = -1;
     private long _firstEventMs = -1;
@@ -21,8 +48,6 @@ public sealed class TurnTimingRecorder
     private int _firstSentenceChars;
     private bool _firstSentenceDuringStream;
     private long _firstTtsEnqueueMs = -1;
-    private long _firstMp3ReadyMs = -1;
-    private int _firstMp3Bytes;
     private long _firstPlayStartMs = -1;
     private long _genDoneMs = -1;
     private long _allDoneMs = -1;
@@ -39,7 +64,6 @@ public sealed class TurnTimingRecorder
     public int DeltaCount { get { lock (_gate) return _deltaCount; } }
     public long FirstSentenceMs { get { lock (_gate) return _firstSentenceMs; } }
     public bool FirstSentenceDuringStream { get { lock (_gate) return _firstSentenceDuringStream; } }
-    public long FirstMp3ReadyMs { get { lock (_gate) return _firstMp3ReadyMs; } }
     public long FirstPlayStartMs { get { lock (_gate) return _firstPlayStartMs; } }
     public long GenDoneMs { get { lock (_gate) return _genDoneMs; } }
     public long AllDoneMs { get { lock (_gate) return _allDoneMs; } }
@@ -75,6 +99,7 @@ public sealed class TurnTimingRecorder
         var ms = ElapsedMs;
         lock (_gate)
         {
+            if (!isFallback) First(ref _token);
             if (_firstDeltaMs < 0)
             {
                 _firstDeltaMs = ms;
@@ -126,19 +151,6 @@ public sealed class TurnTimingRecorder
         }
     }
 
-    public void MarkFirstMp3Ready(int byteCount)
-    {
-        var ms = ElapsedMs;
-        lock (_gate)
-        {
-            if (_firstMp3ReadyMs < 0)
-            {
-                _firstMp3ReadyMs = ms;
-                _firstMp3Bytes = byteCount;
-            }
-        }
-    }
-
     public void MarkFirstPlayStart()
     {
         var ms = ElapsedMs;
@@ -185,7 +197,7 @@ public sealed class TurnTimingRecorder
             var sentSuffix = _firstSentenceMs >= 0
                 ? $"({(_firstSentenceDuringStream ? "stream" : "flush")},{_firstSentenceChars}ch)"
                 : string.Empty;
-            return $"status={status} autoRead={autoRead} proc={Fmt(_processStartedMs)} firstEvent={Fmt(_firstEventMs)}{eventSuffix} firstDelta={Fmt(_firstDeltaMs)}{deltaSuffix} firstSent={Fmt(_firstSentenceMs)}{sentSuffix} firstMp3={Fmt(_firstMp3ReadyMs)} firstPlay={Fmt(_firstPlayStartMs)} genDone={Fmt(_genDoneMs)} total={endMs}ms deltas={_deltaCount} ttsChunks={_ttsChunkCount} fallback={_usedFallbackText}";
+            return $"status={status} autoRead={autoRead} proc={Fmt(_processStartedMs)} firstEvent={Fmt(_firstEventMs)}{eventSuffix} firstDelta={Fmt(_firstDeltaMs)}{deltaSuffix} firstSent={Fmt(_firstSentenceMs)}{sentSuffix} firstPlay={Fmt(_firstPlayStartMs)} genDone={Fmt(_genDoneMs)} total={endMs}ms deltas={_deltaCount} ttsChunks={_ttsChunkCount} fallback={_usedFallbackText} {FormatLatency()}";
         }
     }
 
@@ -194,7 +206,7 @@ public sealed class TurnTimingRecorder
         lock (_gate)
         {
             var endMs = _allDoneMs >= 0 ? _allDoneMs : ElapsedMs;
-            return $"firstEnqueue={Fmt(_firstTtsEnqueueMs)} firstMp3={Fmt(_firstMp3ReadyMs)}({_firstMp3Bytes}B) firstPlay={Fmt(_firstPlayStartMs)} total={endMs}ms chunks={_ttsChunkCount}";
+            return $"firstEnqueue={Fmt(_firstTtsEnqueueMs)} firstPlay={Fmt(_firstPlayStartMs)} total={endMs}ms chunks={_ttsChunkCount} {FormatLatency()}";
         }
     }
 

@@ -3,6 +3,24 @@ import { useColorScheme } from 'react-native';
 import { useAppSelector } from '../data/useAppSelector';
 import { DAY_PALETTE, NIGHT_PALETTE, type Palette } from './tokens';
 
+import { samePalette, type PalettePair } from '../../../../design/tokens/runtimePalette';
+import { alpha } from './design';
+import { APP_GLASS } from './appColors';
+
+export function mergePalette(isDark: boolean, overrides?: PalettePair): Palette {
+  const base = isDark ? NIGHT_PALETTE : DAY_PALETTE;
+  const p = isDark ? overrides?.dark : overrides?.light;
+  if (!p) return base;
+  return {
+    ...base,
+    bg: p.bg, deep: p.deep, panel: p.panel, high: p.high, ink: p.ink, ink2: p.ink2, ink3: p.ink3,
+    line: p.line, paper: p.paper, paperInk: p.paperInk, brass: p.brass, brassHi: p.brass, on: p.onBrass,
+    glow: p.high, inkFaint: alpha(p.ink, APP_GLASS.faint),
+    glassFillTop: alpha(p.panel, APP_GLASS.fill), glassFillBottom: alpha(p.bg, APP_GLASS.fill),
+    glassBorder: alpha(p.ink, APP_GLASS.border), glassHighlight: alpha(p.ink, APP_GLASS.highlight),
+  };
+}
+
 const ThemeContext = createContext<Palette>(NIGHT_PALETTE);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
@@ -14,7 +32,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       : themePref === 'light'
         ? false
         : sys !== 'light';
-  const palette = isDark ? NIGHT_PALETTE : DAY_PALETTE;
+  const overrides = useAppSelector((app) => app.ui?.paletteOverrides, samePalette);
+  const palette = React.useMemo(() => mergePalette(isDark, overrides), [isDark, overrides]);
   return <ThemeContext.Provider value={palette}>{children}</ThemeContext.Provider>;
 }
 
