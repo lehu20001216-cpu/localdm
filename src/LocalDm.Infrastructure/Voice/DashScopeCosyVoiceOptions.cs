@@ -163,7 +163,7 @@ public sealed record DashScopeBuiltInVoice(string Voice, string DisplayName, str
 
 /// <summary>
 /// 音色标识方案：下拉框里用 <c>dashscope:&lt;voice&gt;</c>，前缀把云端音色与
-/// 微软神经音色（<c>zh-CN-*</c>）和本机 SAPI 音色区分开。
+/// 本机离线音色区分开。
 /// </summary>
 public static class DashScopeVoiceCatalog
 {

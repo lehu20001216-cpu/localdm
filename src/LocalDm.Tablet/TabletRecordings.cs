@@ -11,7 +11,12 @@ public sealed record TabletRecording(
     string DeviceKey,
     byte[] Wav,
     double DurationSeconds,
-    string? ContentTag = null);
+    string? ContentTag = null)
+{
+    private long _asrEnd;
+    internal void RememberAsr(long value) => _asrEnd = value;
+    internal long TakeAsr() => Interlocked.Exchange(ref _asrEnd, 0);
+}
 
 /// <summary>
 /// 本局临时语音缓存：只留这一局里玩家录过、并且确实说出口的原声。
@@ -56,7 +61,7 @@ public sealed class TabletRecordingCache
     /// 存一段原声。片段过大、没有有效局次、设备没认领角色、或 recordingId 不合法时返回 false，
     /// 不抛异常：语音留存失败不能把「已经识别出来的话」一起丢掉。
     /// </summary>
-    public bool TryStore(int generation, string? sessionId, string? roleId, string? deviceKey, string? recordingId, byte[]? wav)
+    public bool TryStore(int generation, string? sessionId, string? roleId, string? deviceKey, string? recordingId, byte[]? wav, long asrEnd = 0)
     {
         if (wav is null || wav.Length <= 44 || string.IsNullOrEmpty(sessionId) ||
             string.IsNullOrEmpty(roleId) || string.IsNullOrEmpty(deviceKey)) return false;
@@ -76,6 +81,7 @@ public sealed class TabletRecordingCache
 
             var tag = $"\"rec:{generation}:{Convert.ToHexString(SHA256.HashData(wav), 0, 12)}\"";
             _clips[recordingId!] = new TabletRecording(recordingId!, sessionId, roleId!, deviceKey!, wav, duration, tag);
+            _clips[recordingId!].RememberAsr(asrEnd);
             _orderNodes[recordingId!] = _order.AddLast(recordingId!);
             _totalBytes += wav.Length;
             Evict();

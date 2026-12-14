@@ -94,7 +94,7 @@ public sealed class OnlineDictationService(string dataRoot) : IDictationService
                 }
                 capture.Session = session;
 #pragma warning disable CS0618
-                var mic = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 100 };
+                var mic = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 40 };
 #pragma warning restore CS0618
                 capture.Mic = mic;
                 mic.DataAvailable += (_, e) =>

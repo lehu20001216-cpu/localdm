@@ -91,19 +91,18 @@ public sealed class ShowControlCueTests
     }
 
     [Fact]
-    public async Task Explicit_same_edge_voice_cue_retries_after_default_edge_failure()
+    public async Task Same_voice_cue_after_local_fallback_preserves_both_phrases()
     {
-        const string voice = "zh-CN-YunxiNeural";
+        const string voice = "local-kokoro";
         var fallbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var synthesizer = new RecordingFirstFailureSynthesizer();
+        List<string?> voices = [];
         var localSpeechCalls = 0;
         using var mixer = new AudioMixerHost(openOutputDevice: false);
         using var tts = new TtsService(
-            new AvailableEdgeEngine(),
-            synthesizer,
-            mixer,
-            (_, _, _, onPlaybackStarted) =>
+            null, mixer,
+            (_, id, _, onPlaybackStarted) =>
             {
+                voices.Add(id);
                 if (Interlocked.Increment(ref localSpeechCalls) == 1)
                 {
                     fallbackStarted.TrySetResult();
@@ -125,8 +124,8 @@ public sealed class ShowControlCueTests
             cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Spoken);
-        Assert.Equal([voice, voice], synthesizer.Voices);
-        Assert.Equal(1, localSpeechCalls);
+        Assert.Equal([voice, voice], voices);
+        Assert.Equal(2, localSpeechCalls);
     }
 
     [Fact]
@@ -345,28 +344,6 @@ public sealed class ShowControlCueTests
         }
 
         public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => Task.CompletedTask;
-    }
-
-    private sealed class AvailableEdgeEngine : IEdgeTtsEngine
-    {
-        public bool IsAvailable() => true;
-
-        public Task<bool> TrySpeakAsync(string text, string voice, CancellationToken cancellationToken) => Task.FromResult(true);
-
-        public void Stop() { }
-    }
-
-    private sealed class RecordingFirstFailureSynthesizer : IEdgeTtsSynthesizer
-    {
-        public List<string> Voices { get; } = [];
-
-        public Task<byte[]?> SynthesizeMp3Async(string text, string voice, CancellationToken cancellationToken)
-        {
-            Voices.Add(voice);
-            return Task.FromResult<byte[]?>(Voices.Count == 1 ? null : [0x00]);
-        }
-
-        public void Reset() { }
     }
 
     private sealed class CueAfterFallbackGateway(Task fallbackStarted, string voice) : IMagpieGateway

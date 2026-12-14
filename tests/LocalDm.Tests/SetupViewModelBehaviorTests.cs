@@ -42,15 +42,15 @@ public sealed class SetupViewModelBehaviorTests
     }
 
     [Fact]
-    public async Task Setup_defaults_to_edge_and_only_persists_an_explicit_local_voice_choice()
+    public async Task Setup_uses_the_cloud_catalog_and_only_persists_an_explicit_local_choice()
     {
         using var root = new TempRoot();
         var store = NewStore(root.Path);
         var gateway = new StubGateway();
-        const string localVoice = "Microsoft Kangkang";
+        const string localVoice = "local-kokoro";
         var director = new HostDirector(gateway, new SilentTts());
-        var withoutEdge = new SilentTts(new TtsVoice { Name = localVoice, Culture = "zh-CN" });
-        var firstSetup = new SetupViewModel(store, gateway, withoutEdge, director);
+        var offline = new SilentTts(new TtsVoice { Name = localVoice, Culture = "zh-CN" });
+        var firstSetup = new SetupViewModel(store, gateway, offline, director);
         await firstSetup.LoadAsync(CancellationToken.None);
         Assert.Equal(localVoice, firstSetup.VoiceId);
 
@@ -58,18 +58,18 @@ public sealed class SetupViewModelBehaviorTests
         await firstSaved;
         Assert.Null(store.Load().VoiceId);
 
-        var withEdge = new SilentTts(
-            new TtsVoice { Name = "zh-CN-YunxiNeural", Culture = "zh-CN" },
+        var withCloud = new SilentTts(
+            new TtsVoice { Name = "dashscope:longanyang", Culture = "zh-CN" },
             new TtsVoice { Name = localVoice, Culture = "zh-CN" });
-        var secondSetup = new SetupViewModel(store, gateway, withEdge, director);
+        var secondSetup = new SetupViewModel(store, gateway, withCloud, director);
         await secondSetup.LoadAsync(CancellationToken.None);
-        Assert.Equal("zh-CN-YunxiNeural", secondSetup.VoiceId);
+        Assert.Equal("dashscope:longanyang", secondSetup.VoiceId);
 
         secondSetup.VoiceId = localVoice;
         await SaveAsync(secondSetup);
         Assert.Equal(localVoice, store.Load().VoiceId);
 
-        var thirdSetup = new SetupViewModel(store, gateway, withEdge, director);
+        var thirdSetup = new SetupViewModel(store, gateway, withCloud, director);
         await thirdSetup.LoadAsync(CancellationToken.None);
         Assert.Equal(localVoice, thirdSetup.VoiceId);
     }
@@ -83,7 +83,7 @@ public sealed class SetupViewModelBehaviorTests
         const string explicitVoice = "dashscope:longanyang";
         var gateway = new StubGateway();
         var tts = new SilentTts(
-            new TtsVoice { Name = "zh-CN-YunxiNeural", Culture = "zh-CN" },
+            new TtsVoice { Name = "local-kokoro", Culture = "zh-CN" },
             new TtsVoice { Name = preferredVoice, Culture = "zh-CN" },
             new TtsVoice { Name = explicitVoice, Culture = "zh-CN" });
 
@@ -128,6 +128,39 @@ public sealed class SetupViewModelBehaviorTests
         Assert.True(voicesRaised >= 2);
         Assert.True(setup.SaveCommand.CanExecute(null));
         Assert.True(setup.CheckVoicesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Pack_changes_persist_across_normal_settings_and_rejection_restores_prior_rules()
+    {
+        using var root = new TempRoot();
+        var store = NewStore(root.Path);
+        var gateway = new StubGateway();
+        var tts = new SilentTts();
+        var setup = new SetupViewModel(store, gateway, tts, new HostDirector(gateway, tts));
+        var pack = ExperiencePack.Presets[1];
+        var original = ToolSettings.Default with
+        {
+            ListeningFeedback = !pack.Soundscapes.Feedback,
+            TabletMentionOnly = !pack.Soundscapes.MentionOnly,
+        };
+        store.Save(original);
+        await setup.LoadAsync(TestContext.Current.CancellationToken);
+        Assert.True(setup.ApplyExperience(pack.Export()));
+        Assert.Equal(pack, store.Load().Experience);
+        Assert.Equal(pack.Soundscapes.Feedback, setup.FeedbackEnabled);
+        Assert.Equal(pack.Soundscapes.MentionOnly, store.Load().TabletMentionOnly);
+        await SaveAsync(setup);
+        Assert.Equal(pack, store.Load().Experience);
+        Assert.True(setup.ToggleFeedback());
+        Assert.Equal(!pack.Soundscapes.Feedback, store.Load().Experience!.Soundscapes.Feedback);
+        Assert.True(setup.ApplyExperience(ExperiencePack.Presets[0].Export()));
+        Assert.True(setup.ApplyExperience("{"));
+        var restored = store.Load();
+        Assert.Null(restored.Experience);
+        Assert.Null(restored.BeforeExperience);
+        Assert.Equal(original.TabletMentionOnly, restored.TabletMentionOnly);
+        Assert.Equal(original.ListeningFeedback, restored.ListeningFeedback);
     }
 
     private static SettingsStore NewStore(string root) => new(

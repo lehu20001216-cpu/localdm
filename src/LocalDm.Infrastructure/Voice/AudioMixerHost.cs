@@ -24,7 +24,7 @@ public sealed class AudioMixerHost : IDisposable
     public AudioMixerHost(bool openOutputDevice = true, Func<WaveOut>? outputDeviceFactory = null)
     {
         _openOutputDevice = openOutputDevice;
-        _outputDeviceFactory = outputDeviceFactory ?? (() => new WaveOut());
+        _outputDeviceFactory = outputDeviceFactory ?? (() => new WaveOut { BufferMilliseconds = 20, NumberOfBuffers = 3 });
         var format = WaveFormat.CreateIeeeFloatWaveFormat(SampleRate, Channels);
         BgmBus = new MixingSampleProvider(format) { ReadFully = true };
         _mutedBgm = new MutedSampleProvider(BgmBus);
@@ -74,6 +74,104 @@ public sealed class AudioMixerHost : IDisposable
     }
 
     public ISampleProvider Output => _output;
+
+    public bool ListeningFeedback { get; set; }
+    private int _captureCount;
+    public bool Capturing => Volatile.Read(ref _captureCount) > 0;
+    internal IDisposable BeginCapture()
+    {
+        Interlocked.Increment(ref _captureCount);
+        return new CaptureLease(this);
+    }
+
+    private sealed class CaptureLease(AudioMixerHost owner) : IDisposable
+    {
+        private AudioMixerHost? _host = owner;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _host, null) is { } host)
+                Interlocked.Decrement(ref host._captureCount);
+        }
+    }
+
+    internal ListeningCue AwaitFirstFrame(CancellationToken token) => new(this, token);
+
+    // Independent SFX bus: no speech samples, no input monitor and no speech timestamps.
+    internal sealed class ListeningCue : ISampleProvider, IDisposable
+    {
+        private readonly AudioMixerHost _host;
+        private readonly CancellationTokenRegistration _cancel;
+        private readonly object _gate = new();
+        private IDisposable? _lease;
+        private int _position;
+        private int _end = SampleRate / 5;
+        private bool _done;
+        public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(SampleRate, Channels);
+
+        public ListeningCue(AudioMixerHost host, CancellationToken token)
+        {
+            _host = host;
+            _cancel = token.Register(Cancel);
+            if (Allowed) _ = StartAsync(token);
+        }
+        private bool Allowed => _host.ListeningFeedback && !_host.IsBgmMuted &&
+            !_host.IsBgmPaused && !_host.IsTtsPaused && _host.BgmVolume > 0 && !_host.Capturing;
+
+        private async Task StartAsync(CancellationToken token)
+        {
+            try
+            {
+                await Task.Delay(600, token).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    if (_done || !Allowed || token.IsCancellationRequested) return;
+                    _host.TryAddSfx(this, out _lease);
+                }
+                await Task.Delay(250, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            finally { Cancel(); }
+        }
+
+        public int Read(Span<float> samples)
+        {
+            var n = 0;
+            while (n + 1 < samples.Length && _position < Volatile.Read(ref _end) && Allowed)
+            {
+                var i = _position++;
+                var envelope = Math.Clamp(Math.Min(i / 1440f, (_end - i) / 480f), 0, 1);
+                var value = 0.021f * envelope * MathF.Sin(i * (2 * MathF.PI * 330 / SampleRate));
+                samples[n++] = value;
+                samples[n++] = value;
+            }
+            return n;
+        }
+
+        public void Fade()
+        {
+            lock (_gate)
+            {
+                if (_done) return;
+                _done = true;
+                Volatile.Write(ref _end, Math.Min(_end, Volatile.Read(ref _position) + 480));
+            }
+        }
+
+        private void Cancel()
+        {
+            lock (_gate)
+            {
+                _done = true;
+                Interlocked.Exchange(ref _lease, null)?.Dispose();
+            }
+        }
+        public void Dispose()
+        {
+            _cancel.Dispose();
+            Cancel();
+        }
+    }
+
 
     public bool HardwareOutputEnabled => _openOutputDevice;
 

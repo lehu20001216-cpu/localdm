@@ -1,62 +1,47 @@
-using System.Text.RegularExpressions;
+using LocalDm.Core.Hosting;
 
 namespace LocalDm.Infrastructure.Voice;
 
-/// <summary>
-/// 把长文切成朗读段：Edge 每段单独合成，超时按段算；某段失败时从这段接着读，不从头。
-/// </summary>
 public static class SpeechChunks
 {
-    public const int MaxChars = 500;
+    public const int MaxChars = 160;
 
-    private static readonly Regex SentenceEnd = new("(?<=[。！？!?；;])", RegexOptions.Compiled);
-
+    // Live replies share the same first-phrase rule with the director. Replays
+    // have all their text up front; don't make them wait for a long paragraph.
     public static IReadOnlyList<string> Split(string text, int maxChars = MaxChars)
     {
-        // 先拆成不超过 maxChars 的单元：段落；太长的段落按句末；还太长的句子硬切。
-        var units = new List<string>();
-        foreach (var paragraph in text.Split('\n').Select(p => p.Trim()).Where(p => p.Length > 0))
+        if (maxChars < 2) throw new ArgumentOutOfRangeException(nameof(maxChars));
+        var chunks = new List<string>();
+        var rest = text.Trim();
+        while (rest.Length > 0)
         {
-            if (paragraph.Length <= maxChars)
+            var limit = Math.Min(maxChars, rest.Length);
+            var cut = limit;
+            if (chunks.Count == 0)
             {
-                units.Add(paragraph);
-                continue;
-            }
-
-            foreach (var sentence in SentenceEnd.Split(paragraph).Where(s => s.Length > 0))
-            {
-                for (var start = 0; start < sentence.Length; start += maxChars)
+                var visible = 0;
+                for (var i = 0; i < limit; i++)
                 {
-                    units.Add(sentence.Substring(start, Math.Min(maxChars, sentence.Length - start)));
+                    var enough = visible >= StreamingSentenceSplitter.SpokenFirstPhraseMinChars;
+                    if (!char.IsWhiteSpace(rest[i])) visible++;
+                    if (!enough) continue;
+                    if ("，,。！？!?；;\n".Contains(rest[i]) &&
+                        !(rest[i] == ',' && char.IsDigit(rest[i - 1]) && i + 1 < rest.Length && char.IsDigit(rest[i + 1])))
+                    {
+                        cut = i + 1;
+                        break;
+                    }
                 }
             }
-        }
-
-        // 再把相邻单元合并到不超过 maxChars，减少 Edge 进程启动次数。
-        var chunks = new List<string>();
-        var current = "";
-        foreach (var unit in units)
-        {
-            if (current.Length == 0)
+            if (cut == maxChars && rest.Length > cut)
             {
-                current = unit;
+                var boundary = rest.LastIndexOfAny(['。','！','？','；','，','\n'], cut - 1, cut);
+                if (boundary > maxChars / 2) cut = boundary + 1;
+                if (char.IsHighSurrogate(rest[cut - 1])) cut--;
             }
-            else if (current.Length + 1 + unit.Length <= maxChars)
-            {
-                current += "\n" + unit;
-            }
-            else
-            {
-                chunks.Add(current);
-                current = unit;
-            }
+            chunks.Add(rest[..cut]);
+            rest = rest[cut..];
         }
-
-        if (current.Length > 0)
-        {
-            chunks.Add(current);
-        }
-
         return chunks;
     }
 }

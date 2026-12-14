@@ -117,22 +117,6 @@ public sealed class TabletFixProtocolTests
             handler(sessionId, roleId, text, onStreamText, cancellationToken);
     }
 
-    private sealed class StubSynthesizer : IEdgeTtsSynthesizer
-    {
-        public Task<byte[]?> SynthesizeMp3Async(string text, string voice, CancellationToken cancellationToken) =>
-            Task.FromResult<byte[]?>(null);
-
-        public void Reset() { }
-    }
-
-    private sealed class UnavailableEdge : IEdgeTtsEngine
-    {
-        public bool IsAvailable() => false;
-        public Task<bool> TrySpeakAsync(string text, string voice, CancellationToken cancellationToken) =>
-            Task.FromResult(false);
-        public void Stop() { }
-    }
-
     private sealed class ConstantSampleProvider(float value) : ISampleProvider
     {
         public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(AudioMixerHost.SampleRate, 1);
@@ -185,8 +169,7 @@ public sealed class TabletFixProtocolTests
         var callCount = 0;
 
         using var tts = new TtsService(
-            new UnavailableEdge(),
-            new StubSynthesizer(),
+            null,
             mixer,
             async (text, _, token, _) =>
             {

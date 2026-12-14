@@ -358,7 +358,10 @@ export function adminCaption(ui?: TableUi): string {
     : '还没有管理员，请在电脑上选一位';
 }
 
+import { readPalette, type PalettePair } from '../../../../design/tokens/runtimePalette';
+
 export interface TableUi {
+  paletteOverrides?: PalettePair;
   adminRoleNames?: string[];
   remainingCheckpoints?: number;
   canOverrideCheckpointGate?: boolean;
@@ -622,6 +625,7 @@ export function parseTableUi(j: Record<string, unknown>): TableUi {
   const phasesRaw = Array.isArray(j.phases) ? j.phases : [];
   const controlsRaw = Array.isArray(j.controls) ? j.controls : [];
   return {
+    paletteOverrides: readPalette(j.paletteOverrides),
     remainingCheckpoints: typeof j.remainingCheckpoints === 'number' ? Math.max(0, Math.trunc(j.remainingCheckpoints)) : 0,
     canOverrideCheckpointGate: j.canOverrideCheckpointGate === true,
     canAdvanceNow: j.canAdvanceNow === true,

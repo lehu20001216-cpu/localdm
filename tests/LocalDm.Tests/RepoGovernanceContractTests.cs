@@ -33,7 +33,7 @@ public sealed partial class RepoGovernanceContractTests
             if (file.Replace('\\', '/').Contains("/obj/") || file.Replace('\\', '/').Contains("/bin/"))
                 continue;
             var name = Path.GetFileName(file);
-            if (name == "EdgeTtsTests.cs" || name == "RepoGovernanceContractTests.cs")
+            if (name == "RepoGovernanceContractTests.cs")
                 continue;
 
             var text = File.ReadAllText(file);

@@ -175,8 +175,8 @@
 
                         <controls:SettingRowGrid Style="{StaticResource SettingRow}">
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
-                                <TextBlock Text="云端真人音色（阿里云百炼）" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="需要联网与百炼密钥；不启用或失败时自动用微软神经/本机音色" TextWrapping="Wrap" />
-                                <TextBlock Text="需要联网与百炼密钥；不启用或失败时自动用微软神经/本机音色" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="云端真人音色（阿里云百炼）" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="需要联网与百炼密钥；不可用时自动改用离线语音或大屏字幕" TextWrapping="Wrap" />
+                                <TextBlock Text="需要联网与百炼密钥；不可用时自动改用离线语音或大屏字幕" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                             <ComboBox x:Name="CloudVoiceModelSelector" Grid.Column="1"
                                       ItemsSource="{Binding AvailableCloudVoiceModels}" DisplayMemberPath="DisplayName"

@@ -1490,6 +1490,7 @@ public static partial class TabletWebHost
                         identity.InstanceId,
                         enriched.SessionId,
                         enriched.Revision,
+                        enriched.PaletteOverrides?.ToString() ?? string.Empty,
                         enriched.State,
                         enriched.PhaseId,
                         enriched.Hint ?? string.Empty,

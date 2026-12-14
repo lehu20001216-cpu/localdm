@@ -1,5 +1,4 @@
 using System.Runtime.Versioning;
-using System.Speech.Synthesis;
 using System.Threading.Channels;
 using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Domain;
@@ -9,18 +8,16 @@ using NAudio.Wave;
 namespace LocalDm.Infrastructure.Voice;
 
 /// <summary>
-/// Windows System.Speech 实现：单队列、同一时刻最多一段播音。
+/// 云端双向流与本地语音：单队列、同一时刻最多一段播音。
 /// Stop 取消当前与待播项；Replay 只复用已保存 safeText，不请求模型、不写状态。
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowControlCuePlayer, IBackgroundMusicControl, IDisposable, IAsyncDisposable
 {
-    private readonly SpeechSynthesizer _synth = new();
     private readonly SemaphoreSlim _queueLock = new(1, 1);
     private readonly object _stateLock = new();
-    private readonly IEdgeTtsEngine _edge;
-    private readonly IEdgeTtsSynthesizer _synthesizer;
     private readonly AudioMixerHost _mixer;
+    public AudioMixerHost Mixer => _mixer;
     private readonly string? _dataRoot;
     private readonly Func<string, string?, CancellationToken, Action?, Task>? _localSpeechPlayer;
     private readonly object _cueGate = new();
@@ -28,14 +25,23 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
     private IDisposable? _bgmLease;
     private AudioFileReader? _bgmReader;
     private string? _currentBgmPath;
-    private CancellationTokenSource _currentCts = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken.None);
-    private bool _isPlayingEdge;
+    private volatile bool _localFailure;
+    public bool ListeningFeedback { get => _mixer.ListeningFeedback; set => _mixer.ListeningFeedback = value; }
+    public float Speed { get; set; } = 1;
+    public bool HasOfflineVoice => _kokoro is not null && !_localFailure;
+    public bool SupportsCaptionFallback => !HasOfflineVoice && _localSpeechPlayer is null;
+    private string Fallback => SupportsCaptionFallback ? "静音并高亮字幕" : "改用本地语音";
+    private bool HasVoice(string? id) => HasOfflineVoice || _localSpeechPlayer is not null || CloudFor(id) is not null;
+    private DashScopeCosyVoiceSynthesizer? CloudFor(string? id)
+    {
+        if (DashScopeVoiceCatalog.TryGetVoiceName(id, out var name)) return TryGetCloudSynthesizer(name);
+        return null;
+    }
     private bool _isPlayingTts;
     private bool _isSpeechPaused;
     private TaskCompletionSource? _speechResumeSignal;
     private CancellationTokenSource _speechEpoch = new();
     private Lazy<KokoroPcmSynthesizer>? _kokoro;
-    private StreamingPcmTurn? _pcmTurn;
     private const string KokoroVoice = "local-kokoro";
     private readonly object _cloudGate = new();
     private readonly Dictionary<string, DashScopeCosyVoiceSynthesizer> _cloudSynths = new(StringComparer.OrdinalIgnoreCase);
@@ -43,64 +49,22 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
     private string? _cloudApiKey;
     private Func<IDashScopeTransport>? _cloudTransportFactory;
     private string? _cloudFailure;
-    private string _cloudDisabledNote = "未配置阿里云百炼密钥，正在使用微软神经/本机音色。";
+    private string _cloudDisabledNote = "未配置阿里云百炼密钥";
     private volatile bool _disposed;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly HashSet<TtsStreamSession> _streams = [];
     private readonly HashSet<Task> _plays = [];
     private Task? _disposeTask;
 
-    public TtsService() : this(new SystemEdgeTtsEngine(), new EdgeTtsWorker(), AudioMixerHost.Instance)
-    {
-    }
-
-    public TtsService(string dataRoot) : this(new SystemEdgeTtsEngine(), new EdgeTtsWorker(), AudioMixerHost.Instance, dataRoot)
-    {
-        ConfigureKokoro(dataRoot);
-    }
-
-    public TtsService(string dataRoot, AudioMixerHost mixer)
-        : this(new SystemEdgeTtsEngine(), new EdgeTtsWorker(), mixer, dataRoot)
-    {
-        ConfigureKokoro(dataRoot);
-    }
-
-    /// <summary>可注入 Edge 引擎：降级路径的测试不依赖宿主机是否装了 python。</summary>
-    public TtsService(IEdgeTtsEngine edge) : this(edge, new EdgeTtsWorker(), AudioMixerHost.Instance)
-    {
-    }
-
-    public TtsService(IEdgeTtsEngine edge, IEdgeTtsSynthesizer synthesizer)
-        : this(edge, synthesizer, AudioMixerHost.Instance)
-    {
-    }
-
-    public TtsService(IEdgeTtsEngine edge, IEdgeTtsSynthesizer synthesizer, AudioMixerHost mixer)
-        : this(edge, synthesizer, mixer, dataRoot: null)
-    {
-    }
-
-    public TtsService(
-        IEdgeTtsEngine edge,
-        IEdgeTtsSynthesizer synthesizer,
-        AudioMixerHost mixer,
-        Func<string, string?, CancellationToken, Action?, Task> localSpeechPlayer)
-        : this(edge, synthesizer, mixer, dataRoot: null, localSpeechPlayer)
-    {
-    }
-
-    private TtsService(
-        IEdgeTtsEngine edge,
-        IEdgeTtsSynthesizer synthesizer,
-        AudioMixerHost mixer,
-        string? dataRoot,
+    public TtsService() : this(null, AudioMixerHost.Instance) { }
+    public TtsService(string dataRoot) : this(dataRoot, AudioMixerHost.Instance) { }
+    public TtsService(string? dataRoot, AudioMixerHost mixer,
         Func<string, string?, CancellationToken, Action?, Task>? localSpeechPlayer = null)
     {
-        _edge = edge;
-        _synthesizer = synthesizer;
         _mixer = mixer;
         _dataRoot = dataRoot;
         _localSpeechPlayer = localSpeechPlayer;
+        if (!string.IsNullOrWhiteSpace(dataRoot)) ConfigureKokoro(dataRoot);
     }
 
     private void ConfigureKokoro(string dataRoot)
@@ -146,8 +110,8 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
                 _cloudApiKey = null;
                 _cloudTransportFactory = null;
                 _cloudDisabledNote = usableKey is null
-                    ? "未配置阿里云百炼密钥，正在使用微软神经/本机音色。"
-                    : $"云端音色配置不完整（{invalid}），正在使用微软神经/本机音色。";
+                    ? "未配置阿里云百炼密钥"
+                    : $"云端音色配置不完整（{invalid}）";
                 return;
             }
 
@@ -167,10 +131,10 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             {
                 if (_cloudFailure is not null)
                 {
-                    return $"云端音色暂不可用（{_cloudFailure}），已自动改用微软神经/本机音色。";
+                    return $"云端音色暂不可用（{_cloudFailure}），{Fallback}。";
                 }
 
-                return _cloudOptions is null ? _cloudDisabledNote : null;
+                return _cloudOptions is null ? $"{_cloudDisabledNote}，{Fallback}。" : null;
             }
         }
     }
@@ -221,7 +185,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         Culture = "zh-CN",
     };
 
-    /// <summary>按音色复用合成器；失败后返回 null，调用方降级到 Edge/SAPI。</summary>
+    /// <summary>按音色复用合成器；失败后返回 null，调用方降级到本机。</summary>
     internal DashScopeCosyVoiceSynthesizer? TryGetCloudSynthesizer(string voice)
     {
         lock (_cloudGate)
@@ -245,11 +209,12 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
     }
 
     /// <summary>鉴权失败/断网/额度用尽：本次会话不再试云端，后续句子走本机通道。</summary>
-    internal void MarkCloudVoiceFailed(Exception ex)
+    internal void MarkCloudVoiceFailed(Exception ex, DashScopeCosyVoiceSynthesizer? source = null)
     {
         var reason = ex is DashScopeTtsException cloud ? cloud.PublicReason : "云端语音连接失败";
         lock (_cloudGate)
         {
+            if (source is not null && !_cloudSynths.ContainsValue(source)) return;
             _cloudFailure = reason;
             foreach (var synth in _cloudSynths.Values)
             {
@@ -267,25 +232,8 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             ObjectDisposedException.ThrowIf(_disposed, this);
             var list = new List<TtsVoice>();
             list.AddRange(CloudVoices());
-            if (_edge.IsAvailable())
-        {
-            list.Add(new TtsVoice { Name = "zh-CN-YunxiNeural", Culture = "zh-CN" });
-            list.Add(new TtsVoice { Name = "zh-CN-YunjianNeural", Culture = "zh-CN" });
-            list.Add(new TtsVoice { Name = "zh-CN-XiaoxiaoNeural", Culture = "zh-CN" });
-        }
-
-        var local = _synth.GetInstalledVoices()
-            .Where(v => v.Enabled)
-            .Select(v => v.VoiceInfo)
-            .Where(v => v.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
-                        || v.Culture.Name.StartsWith("zh-", StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(v => v.Name.Contains("Kangkang", StringComparison.OrdinalIgnoreCase))
-            .ThenByDescending(v => v.Name.Contains("Yaoyao", StringComparison.OrdinalIgnoreCase))
-            .Select(v => new TtsVoice { Name = v.Name, Culture = v.Culture.Name });
-
-        if (_kokoro is not null) list.Add(new TtsVoice { Name = KokoroVoice, Culture = "zh-CN" });
-        list.AddRange(local);
-        return list;
+            if (HasOfflineVoice) list.Add(new TtsVoice { Name = KokoroVoice, Culture = "zh-CN" });
+            return list;
         }
     }
 
@@ -301,7 +249,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
     }
 
     private bool IsSpeakingLocked() =>
-        !_disposed && (_synth.State == SynthesizerState.Speaking || _isPlayingEdge || _isPlayingTts || _pcmTurn is not null);
+        !_disposed && (_isPlayingTts);
 
     public bool IsSpeechPaused
     {
@@ -408,6 +356,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             await using var stream = BeginStream(voiceId);
             await stream.EnqueueSentenceAsync(item.SafeText, linked.Token).ConfigureAwait(false);
             await stream.CompleteAsync(linked.Token).ConfigureAwait(false);
+            if (stream.Silent) throw new DomainRuleException(DomainErrorCode.TTS_FAILED, "语音暂不可用，已改为高亮字幕。");
         }
         finally
         {
@@ -425,15 +374,10 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         lock (_stateLock)
         {
             if (_disposed) return;
-            _isPlayingEdge = false;
             ClearSpeechPauseLocked();
             _speechEpoch.Cancel();
             _speechEpoch.Dispose();
             _speechEpoch = new CancellationTokenSource();
-            _currentCts.Cancel();
-            _pcmTurn?.Stop();
-            _edge.Stop();
-            _synth.SpeakAsyncCancelAll();
         }
     }
 
@@ -456,20 +400,18 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         private readonly string? _voiceId;
         private readonly TurnTimingRecorder _timing;
         private readonly bool _ownsTiming;
-        private readonly Channel<(string Text, string? VoiceId, Task<byte[]?> SynthTask, Action? OnPlaybackStarted, bool IsExplicitVoiceCue)> _queue =
-            Channel.CreateBounded<(string, string?, Task<byte[]?>, Action?, bool)>(new BoundedChannelOptions(3)
-            {
-                SingleReader = true,
-                SingleWriter = true,
-                FullMode = BoundedChannelFullMode.Wait,
-            });
-        private readonly SemaphoreSlim _synthSem = new(3, 3);
+        public bool Silent { get; private set; }
+        private sealed record Part(string Text, string? Voice, string? Style, Action? Start);
+        private readonly Channel<Part> _queue = Channel.CreateBounded<Part>(new BoundedChannelOptions(8)
+        {
+            SingleReader = true,
+            FullMode = BoundedChannelFullMode.Wait,
+        });
         private readonly CancellationTokenSource _sessionCts;
         private readonly Task _consumerTask;
         private int _chunkIndex;
         private bool _completed;
         private readonly object _lifecycleGate = new();
-        private readonly List<Task> _synthTasks = [];
         private int _activeUses;
         private TaskCompletionSource? _usesDrained;
         private Task? _disposeTask;
@@ -499,7 +441,10 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(speechEpoch);
             _ownsTiming = timing is null;
             _timing = timing ?? new TurnTimingRecorder();
-            _consumerTask = Task.Run(ConsumeAsync);
+            // Acquire in BeginStream order. A later empty stream must never
+            // overtake an earlier request just because a worker ran first.
+            var slot = owner._queueLock.WaitAsync(_sessionCts.Token);
+            _consumerTask = Task.Run(() => ConsumeAsync(slot));
         }
 
         public Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken) =>
@@ -522,7 +467,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             if (!BeginUse()) return;
             try
             {
-                var spoken = TtsSpokenText.Normalize(rawText);
+                var (spoken, style) = TtsSpokenText.Split(rawText);
                 if (string.IsNullOrWhiteSpace(spoken))
                 {
                     return;
@@ -544,12 +489,10 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
                         _timing.IncrementTtsChunk();
                     }
 
-                    var synthTask = StartSynthAsync(chunk, voiceId, idx == 1, _sessionCts.Token);
-                    lock (_lifecycleGate) _synthTasks.Add(synthTask);
-                    var sentenceStart = isFirstSentenceChunk ? onPlaybackStarted : null;
-                    var voiceCueForChunk = isExplicitVoiceCue && isFirstSentenceChunk;
+                    var part = new Part(chunk, voiceId, style,
+                        isFirstSentenceChunk ? onPlaybackStarted : null);
                     isFirstSentenceChunk = false;
-                    try { await _queue.Writer.WriteAsync((chunk, voiceId, synthTask, sentenceStart, voiceCueForChunk), write.Token).ConfigureAwait(false); }
+                    try { await _queue.Writer.WriteAsync(part, write.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && _sessionCts.IsCancellationRequested) { return; }
                     catch (ChannelClosedException) { return; }
                 }
@@ -591,272 +534,174 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             finally { EndUse(); }
         }
 
-        private async Task<byte[]?> StartSynthAsync(string chunk, string? voiceId, bool isFirstChunk, CancellationToken ct)
+        private async Task ConsumeAsync(Task slot)
         {
-            if (voiceId == KokoroVoice) return null;
-            var targetEdgeVoice = voiceId is not null && voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
-                ? voiceId
-                : "zh-CN-YunxiNeural";
-            var edgeAllowed = (voiceId is null || voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
-                    || DashScopeVoiceCatalog.IsCloudVoice(voiceId))
-                && _owner._edge.IsAvailable();
-            if (!edgeAllowed)
+            var token = _sessionCts.Token;
+            await slot.ConfigureAwait(false);
+            AudioMixerHost.ListeningCue? cue = null;
+            IDisposable? ducking = null;
+            DashScopeCosyVoiceSynthesizer.Duplex? wire = null;
+            DashScopeCosyVoiceSynthesizer? engine = null;
+            MixerPcmSink? sink = null;
+            using var stopImmediately = token.Register(() => Volatile.Read(ref sink)?.Stop());
+            var pending = new System.Collections.Concurrent.ConcurrentQueue<Part>();
+            var firstOfSentence = true;
+            void Starting(Action? callback)
             {
-                return null;
+                token.ThrowIfCancellationRequested();
+                cue?.Fade();
+                ducking ??= _owner._mixer.BeginTtsPlayback();
+                _timing.MarkFirstPlayStart();
+                callback?.Invoke();
             }
-
-            await _synthSem.WaitAsync(ct).ConfigureAwait(false);
-            try
+            void Audio(float[] samples)
             {
-                var mp3 = await _owner._synthesizer.SynthesizeMp3Async(chunk, targetEdgeVoice, ct).ConfigureAwait(false);
-                if (isFirstChunk && mp3 is { Length: > 0 })
+                token.ThrowIfCancellationRequested();
+                if (firstOfSentence && pending.TryPeek(out var part))
                 {
-                    _timing.MarkFirstMp3Ready(mp3.Length);
+                    firstOfSentence = false;
+                    Starting(part.Start);
                 }
-
-                return mp3;
+                sink!.Write(samples, token);
             }
-            catch (OperationCanceledException)
+            void Boundary()
             {
-                throw;
+                if (!firstOfSentence) pending.TryDequeue(out _);
+                firstOfSentence = true;
             }
-            catch
+            async Task Local(Part part)
             {
-                return null;
-            }
-            finally
-            {
-                _synthSem.Release();
-            }
-        }
-
-        private async Task ConsumeAsync()
-        {
-            await _owner._queueLock.WaitAsync(_sessionCts.Token).ConfigureAwait(false);
-            StreamingPcmTurn? pcmTurn = null;
-            IDisposable? duckingLease = null;
-            try
-            {
-                CancellationTokenSource linked;
-                lock (_owner._stateLock)
+                token.ThrowIfCancellationRequested();
+                await _owner.WaitIfSpeechPausedAsync(token).ConfigureAwait(false);
+                if (_owner._localSpeechPlayer is { } local)
                 {
-                    _owner._currentCts.Dispose();
-                    _owner._currentCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCts.Token);
-                    linked = _owner._currentCts;
-                    _owner._isPlayingEdge = false;
-                    _owner._edge.Stop();
-                    _owner._synth.SpeakAsyncCancelAll();
+                    await local(part.Text, part.Voice, token, () => Starting(part.Start)).ConfigureAwait(false);
+                    return;
                 }
-
-                void OnPlaybackStarted(Action? sentenceCallback)
+                if (!_owner._localFailure && _owner._kokoro is not null)
                 {
-                    duckingLease ??= _owner._mixer.BeginTtsPlayback();
-                    _timing.MarkFirstPlayStart();
-                    sentenceCallback?.Invoke();
-                }
-
-                async Task DrainPcmTurnAsync()
-                {
-                    if (pcmTurn is null)
+                    try
                     {
+                        var synth = _owner._kokoro.Value;
+                        using var turn = new StreamingPcmTurn(synth, new MixerPcmSink(_owner._mixer, synth.SampleRate));
+                        using var stopOffline = token.Register(turn.Stop);
+                        await turn.PlaySentenceAsync(part.Text, _owner.Speed, token, () =>
+                        {
+                            _timing.MarkPcmFrame();
+                            Starting(part.Start);
+                        }).ConfigureAwait(false);
+                        await turn.DrainAsync(token).ConfigureAwait(false);
                         return;
                     }
-
-                    var activeTurn = pcmTurn;
-                    await activeTurn.DrainAsync(linked.Token).ConfigureAwait(false);
-                    lock (_owner._stateLock)
-                    {
-                        if (ReferenceEquals(_owner._pcmTurn, activeTurn))
-                        {
-                            _owner._pcmTurn = null;
-                        }
-                    }
-                    activeTurn.Dispose();
-                    pcmTurn = null;
+                    catch (Exception) when (!token.IsCancellationRequested) { _owner._localFailure = true; }
                 }
-
-                string? edgeStickyFailedVoice = null;
-                DashScopeCosyVoiceSynthesizer? currentCloudSynth = null;
-                await foreach (var (chunk, voiceId, synthTask, sentenceCallback, isExplicitVoiceCue) in _queue.Reader.ReadAllAsync(linked.Token).ConfigureAwait(false))
-                {
-                    linked.Token.ThrowIfCancellationRequested();
-                    var fallbackVoiceId = voiceId;
-                    if (DashScopeVoiceCatalog.TryGetVoiceName(voiceId, out var cloudVoice)
-                        && _owner.TryGetCloudSynthesizer(cloudVoice) is { } cloudSynth)
-                    {
-                        try
-                        {
-                            if (!ReferenceEquals(cloudSynth, currentCloudSynth))
-                            {
-                                // 刚改过云端配置：旧那一句的合成器已被换掉，先收尾再切新的。
-                                await DrainPcmTurnAsync().ConfigureAwait(false);
-                                currentCloudSynth = cloudSynth;
-                            }
-
-                            if (pcmTurn is null)
-                            {
-                                linked.Token.ThrowIfCancellationRequested();
-                                pcmTurn = new StreamingPcmTurn(cloudSynth, new MixerPcmSink(_owner._mixer, cloudSynth.SampleRate));
-                                lock (_owner._stateLock)
-                                {
-                                    linked.Token.ThrowIfCancellationRequested();
-                                    _owner._pcmTurn = pcmTurn;
-                                }
-                            }
-
-                            await pcmTurn.PlaySentenceAsync(
-                                chunk,
-                                1f,
-                                linked.Token,
-                                () => OnPlaybackStarted(sentenceCallback)).ConfigureAwait(false);
-                            continue;
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch (Exception ex)
-                        {
-                            // 鉴权失败、断网、额度用尽：标记本次会话降级，这一句改走微软神经/本机音色。
-                            _owner.MarkCloudVoiceFailed(ex);
-                            await DrainPcmTurnAsync().ConfigureAwait(false);
-                            fallbackVoiceId = null;
-                        }
-                    }
-
-                    if (fallbackVoiceId == KokoroVoice && _owner._kokoro is not null)
-                    {
-                        if (pcmTurn is null)
-                        {
-                            linked.Token.ThrowIfCancellationRequested();
-                            var synth = _owner._kokoro.Value;
-                            linked.Token.ThrowIfCancellationRequested();
-                            pcmTurn = new StreamingPcmTurn(synth, new MixerPcmSink(_owner._mixer, synth.SampleRate));
-                            lock (_owner._stateLock)
-                            {
-                                linked.Token.ThrowIfCancellationRequested();
-                                _owner._pcmTurn = pcmTurn;
-                            }
-                        }
-
-                        await pcmTurn.PlaySentenceAsync(
-                            chunk,
-                            1f,
-                            linked.Token,
-                            () => OnPlaybackStarted(sentenceCallback)).ConfigureAwait(false);
-                        continue;
-                    }
-
-                    await DrainPcmTurnAsync().ConfigureAwait(false);
-                    var targetEdgeVoice = fallbackVoiceId is not null && fallbackVoiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
-                        ? fallbackVoiceId
-                        : "zh-CN-YunxiNeural";
-                    var edgeAllowed = (fallbackVoiceId is null || fallbackVoiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
-                            || DashScopeVoiceCatalog.IsCloudVoice(fallbackVoiceId))
-                        && _owner._edge.IsAvailable();
-                    if (isExplicitVoiceCue
-                        && fallbackVoiceId is not null
-                        && fallbackVoiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase))
-                    {
-                        edgeStickyFailedVoice = null;
-                    }
-                    else if (edgeStickyFailedVoice is not null
-                        && !string.Equals(edgeStickyFailedVoice, targetEdgeVoice, StringComparison.OrdinalIgnoreCase))
-                    {
-                        edgeStickyFailedVoice = null;
-                    }
-
-                    byte[]? mp3 = null;
-                    if (edgeAllowed && edgeStickyFailedVoice is null)
-                    {
-                        try
-                        {
-                            mp3 = await synthTask.WaitAsync(linked.Token).ConfigureAwait(false);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch
-                        {
-                            mp3 = null;
-                        }
-                    }
-
-                    if (mp3 is { Length: > 0 } && edgeAllowed && edgeStickyFailedVoice is null)
-                    {
-                        try
-                        {
-                            lock (_owner._stateLock) { _owner._isPlayingEdge = true; }
-                            await _owner.PlayMp3ThroughMixerAsync(
-                                mp3,
-                                linked.Token,
-                                () => OnPlaybackStarted(sentenceCallback)).ConfigureAwait(false);
-                            continue;
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch
-                        {
-                            edgeStickyFailedVoice = targetEdgeVoice;
-                        }
-                        finally
-                        {
-                            lock (_owner._stateLock) { _owner._isPlayingEdge = false; }
-                        }
-                    }
-                    else if (edgeAllowed && edgeStickyFailedVoice is null)
-                    {
-                        edgeStickyFailedVoice = targetEdgeVoice;
-                    }
-
-                    linked.Token.ThrowIfCancellationRequested();
-                    await _owner.SpeakLocalAsync(
-                        chunk,
-                        fallbackVoiceId,
-                        linked.Token,
-                        () => OnPlaybackStarted(sentenceCallback)).ConfigureAwait(false);
-                }
-
-                await DrainPcmTurnAsync().ConfigureAwait(false);
+                cue?.Fade();
+                Silent = true;
+                part.Start?.Invoke();
             }
-            catch (OperationCanceledException)
+            async Task CloseAsync(bool failed)
             {
-                lock (_owner._stateLock)
+                if (wire is null) return;
+                var active = wire;
+                wire = null;
+                try
                 {
-                    _owner._edge.Stop();
-                    _owner._synth.SpeakAsyncCancelAll();
+                    if (!failed) await active.FinishAsync().ConfigureAwait(false);
                 }
-                throw;
+                catch (Exception) when (!token.IsCancellationRequested) { failed = true; }
+                finally
+                {
+                    await active.DisposeAsync().ConfigureAwait(false);
+                    if (sink is not null)
+                    {
+                        try { if (!token.IsCancellationRequested) await sink.DrainAsync(token).ConfigureAwait(false); }
+                        finally { sink.Dispose(); sink = null; }
+                    }
+                }
+                if (failed)
+                {
+                    token.ThrowIfCancellationRequested();
+                    _owner.MarkCloudVoiceFailed(new DashScopeTtsException("本轮合成中断"), engine);
+                    // Never replay delivered audio; when the current sentence was
+                    // truncated, keep the full highlighted transcript instead.
+                    if (!firstOfSentence) { pending.TryDequeue(out _); Silent = true; }
+                    while (pending.TryDequeue(out var part)) await Local(part).ConfigureAwait(false);
+                }
+                pending.Clear();
+                firstOfSentence = true;
+                engine = null;
             }
+            void Warm(DashScopeCosyVoiceSynthesizer? selected)
+            {
+                if (selected is null) return;
+                try
+                {
+                    engine = selected;
+                    wire = selected.OpenDuplex(_timing, token);
+                }
+                catch (Exception) when (!token.IsCancellationRequested)
+                {
+                    _owner.MarkCloudVoiceFailed(new DashScopeTtsException("云端连接失败"), selected);
+                    engine = null;
+                }
+            }
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (!_ownsTiming && _owner.HasVoice(_voiceId)) cue = _owner._mixer.AwaitFirstFrame(token);
+                Warm(_owner.CloudFor(_voiceId));
+                while (true)
+                {
+                    var next = _queue.Reader.WaitToReadAsync(token).AsTask();
+                    if (wire?.Receive is { } read && await Task.WhenAny(next, read).ConfigureAwait(false) == read)
+                        await CloseAsync(true).ConfigureAwait(false);
+                    if (!await next.ConfigureAwait(false)) break;
+                    if (!_queue.Reader.TryRead(out var part)) continue;
+                    token.ThrowIfCancellationRequested();
+                    lock (_owner._stateLock) _owner._isPlayingTts = true;
+                    await _owner.WaitIfSpeechPausedAsync(token).ConfigureAwait(false);
+                    var selected = _owner.CloudFor(part.Voice);
+                    if (wire is not null && (!ReferenceEquals(engine, selected) || !wire.AcceptsStyle(part.Style)))
+                    {
+                        await CloseAsync(false).ConfigureAwait(false);
+                        selected = _owner.CloudFor(part.Voice);
+                    }
+                    if (wire is null) Warm(selected);
+                    if (wire is null) { await Local(part).ConfigureAwait(false); continue; }
+                    pending.Enqueue(part);
+                    try
+                    {
+                        sink ??= new MixerPcmSink(_owner._mixer, selected!.SampleRate);
+                        await wire.AppendAsync(part.Text, part.Style, _owner.Speed, Audio, Boundary).ConfigureAwait(false);
+                    }
+                    catch (Exception) when (!token.IsCancellationRequested)
+                    {
+                        await CloseAsync(true).ConfigureAwait(false);
+                    }
+                }
+                await CloseAsync(false).ConfigureAwait(false);
+            }
+            catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
             catch (Exception ex) when (ex is not DomainRuleException)
             {
                 throw new DomainRuleException(DomainErrorCode.TTS_FAILED, "播音失败，文字已保留。");
             }
             finally
             {
-                if (pcmTurn is not null)
+                try { if (wire is not null) await wire.DisposeAsync().ConfigureAwait(false); }
+                finally
                 {
+                    cue?.Dispose();
+                    sink?.Dispose();
+                    ducking?.Dispose();
+                    _queue.Writer.TryComplete();
                     lock (_owner._stateLock)
                     {
-                        if (ReferenceEquals(_owner._pcmTurn, pcmTurn))
-                        {
-                            _owner._pcmTurn = null;
-                        }
+                        _owner._isPlayingTts = false;
+                        _owner.ClearSpeechPauseLocked();
                     }
-                    pcmTurn.Dispose();
+                    _owner._queueLock.Release();
                 }
-
-                duckingLease?.Dispose();
-                _queue.Writer.TryComplete();
-                lock (_owner._stateLock)
-                {
-                    _owner._isPlayingEdge = false;
-                    _owner.ClearSpeechPauseLocked();
-                }
-                _owner._queueLock.Release();
             }
         }
 
@@ -879,177 +724,8 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             await uses.ConfigureAwait(false);
             try { await _consumerTask.ConfigureAwait(false); }
             catch { /* 取消及播放错误由正常调用路径报告。 */ }
-            Task[] synthTasks;
-            lock (_lifecycleGate) synthTasks = _synthTasks.ToArray();
-            // 取消消费者不等于合成结束：等待所有预合成（包括未成功入队的任务）。
-            try { await Task.WhenAll(synthTasks).ConfigureAwait(false); }
-            catch { /* 已观察预合成的取消或异常。 */ }
             _sessionCts.Dispose();
-            _synthSem.Dispose();
             lock (_owner._stateLock) _owner._streams.Remove(this);
-        }
-    }
-
-    private async Task SpeakLocalAsync(string text, string? voiceId, CancellationToken token, Action? onPlaybackStarted = null)
-    {
-        if (_localSpeechPlayer is not null)
-        {
-            lock (_stateLock) { _isPlayingTts = true; }
-            try
-            {
-                await WaitIfSpeechPausedAsync(token).ConfigureAwait(false);
-                await _localSpeechPlayer(text, voiceId, token, onPlaybackStarted).ConfigureAwait(false);
-                return;
-            }
-            finally
-            {
-                lock (_stateLock) { _isPlayingTts = false; }
-            }
-        }
-
-        // 先合成本地 WAV，再由统一混音器输出，避免 SAPI 绕过 TtsBus。
-        ApplyVoice(voiceId);
-        _synth.Rate = 0;
-        _synth.Volume = 100;
-
-        using var audio = new MemoryStream();
-        _synth.SetOutputToWaveStream(audio);
-        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnCompleted(object? sender, SpeakCompletedEventArgs args)
-        {
-            if (args.Cancelled)
-            {
-                tcs.TrySetCanceled();
-            }
-            else if (args.Error is not null)
-            {
-                tcs.TrySetException(new DomainRuleException(
-                    DomainErrorCode.TTS_FAILED,
-                    "播音失败，文字已保留。"));
-            }
-            else
-            {
-                tcs.TrySetResult();
-            }
-        }
-
-        _synth.SpeakCompleted += OnCompleted;
-        try
-        {
-            _synth.SpeakAsync(text);
-            await tcs.Task.WaitAsync(token).ConfigureAwait(false);
-        }
-        finally
-        {
-            _synth.SpeakCompleted -= OnCompleted;
-            _synth.SetOutputToNull();
-        }
-
-        token.ThrowIfCancellationRequested();
-        audio.Position = 0;
-        using var reader = new WaveFileReader(audio);
-        await PlaySampleProviderThroughMixerAsync(reader.ToSampleProvider(), token, onPlaybackStarted).ConfigureAwait(false);
-    }
-
-    private async Task PlayMp3ThroughMixerAsync(byte[] mp3, CancellationToken token, Action? onPlaybackStarted)
-    {
-        if (!_mixer.HardwareOutputEnabled)
-        {
-            onPlaybackStarted?.Invoke();
-            return;
-        }
-
-        using var stream = new MemoryStream(mp3, writable: false);
-        using var reader = new Mp3FileReader(stream);
-        await PlaySampleProviderThroughMixerAsync(reader.ToSampleProvider(), token, onPlaybackStarted).ConfigureAwait(false);
-    }
-
-    private async Task PlaySampleProviderThroughMixerAsync(
-        NAudio.Wave.ISampleProvider source,
-        CancellationToken token,
-        Action? onPlaybackStarted)
-    {
-        if (!_mixer.HardwareOutputEnabled)
-        {
-            onPlaybackStarted?.Invoke();
-            return;
-        }
-
-        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var tracked = new CompletionSampleProvider(source, () => ended.TrySetResult());
-        if (!_mixer.TryAddTts(tracked, out var lease))
-        {
-            return;
-        }
-
-        using (lease)
-        {
-            lock (_stateLock) { _isPlayingTts = true; }
-            try
-            {
-                onPlaybackStarted?.Invoke();
-                await ended.Task.WaitAsync(token).ConfigureAwait(false);
-            }
-            finally
-            {
-                lock (_stateLock) { _isPlayingTts = false; }
-            }
-        }
-    }
-
-    private void ApplyVoice(string? voiceId)
-    {
-        var sapiVoices = _synth.GetInstalledVoices()
-            .Where(v => v.Enabled)
-            .Select(v => v.VoiceInfo)
-            .ToList();
-
-        // 只有中文音色才进入选择链：本机若一个中文音色都没有，绝不能退到英文音色
-        // 去念中文剧本（那会变成另一种「念错」）。
-        var chineseVoices = sapiVoices
-            .Where(v => v.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
-                        || v.Culture.Name.StartsWith("zh-", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        // 只有传入的名字属于本地 SAPI 声音时才直接使用；Edge-TTS 神经音色降级时自动选本地最优音色。
-        // 匹配范围限定在中文音色里：settings.json 可以被手改，
-        // 传进来一个英文音色名就会用英文音色念中文剧本。
-        var matched = voiceId is not null ? chineseVoices.FirstOrDefault(v => v.Name == voiceId) : null;
-        var chosen = matched?.Name
-            ?? chineseVoices.FirstOrDefault(v => v.Name.Contains("Kangkang", StringComparison.OrdinalIgnoreCase))?.Name
-            ?? chineseVoices.FirstOrDefault(v => v.Name.Contains("Yaoyao", StringComparison.OrdinalIgnoreCase))?.Name
-            ?? chineseVoices.FirstOrDefault()?.Name;
-
-        if (chosen is null)
-        {
-            throw new DomainRuleException(
-                DomainErrorCode.TTS_UNAVAILABLE,
-                "本机没有可用的中文声音，文字已保留。");
-        }
-
-        try
-        {
-            _synth.SelectVoice(chosen);
-        }
-        catch (ArgumentException)
-        {
-            // 声音被系统移除：退回默认可枚举的中文音色
-            var fallback = chineseVoices.FirstOrDefault(v => v.Name != chosen)?.Name;
-            if (fallback is null)
-            {
-                throw new DomainRuleException(
-                    DomainErrorCode.TTS_UNAVAILABLE,
-                    "本机没有可用的中文声音，文字已保留。");
-            }
-
-            try
-            {
-                _synth.SelectVoice(fallback);
-            }
-            catch
-            {
-                // 保持系统当前默认音色
-            }
         }
     }
 
@@ -1399,14 +1075,9 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         await _shutdown.CancelAsync().ConfigureAwait(false);
         lock (_stateLock)
         {
-            _isPlayingEdge = false;
             _isPlayingTts = false;
             ClearSpeechPauseLocked();
             _speechEpoch.Cancel();
-            _currentCts.Cancel();
-            _pcmTurn?.Stop();
-            _edge.Stop();
-            _synth.SpeakAsyncCancelAll();
         }
         await Task.WhenAll(streams.Select(stream => stream.DisposeAsync().AsTask())).ConfigureAwait(false);
         await Task.WhenAll(plays).ConfigureAwait(false);
@@ -1414,7 +1085,6 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         // 所有消费者和预合成任务已退出，才释放原生资源及同步原语。
         lock (_stateLock)
         {
-            _currentCts.Dispose();
             _speechEpoch.Dispose();
             _shutdown.Dispose();
             if (_kokoro?.IsValueCreated == true) _kokoro.Value.Dispose();
@@ -1427,8 +1097,6 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
 
                 _cloudSynths.Clear();
             }
-            (_synthesizer as IDisposable)?.Dispose();
-            _synth.Dispose();
             _queueLock.Dispose();
         }
     }

@@ -120,6 +120,7 @@ public interface ITtsService
 /// <summary>流式播音会话：边收句边预合成并按顺序播放，CompleteAsync 等待全部播完。</summary>
 public interface ITtsStreamSession : IAsyncDisposable
 {
+    bool Silent => false;
     Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken);
 
     Task EnqueueSentenceAsync(string rawText, string? voiceId, CancellationToken cancellationToken, Action? onPlaybackStarted = null)

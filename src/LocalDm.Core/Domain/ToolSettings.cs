@@ -27,7 +27,7 @@ public sealed record ToolSettings
     /// </summary>
     public string? OcrPythonPath { get; init; }
 
-    /// <summary>System.Speech 声音名称；为空表示跟随系统默认中文音色。</summary>
+    /// <summary>百炼或本机离线音色标识。无离线模型时降级为字幕。</summary>
     public string? VoiceId { get; init; }
 
     /// <summary>
@@ -38,6 +38,9 @@ public sealed record ToolSettings
 
     /// <summary>云端音色 ID；v3 可填预置音色，v3.5 只能是自己的复刻音色。</summary>
     public string? CloudVoiceId { get; init; }
+    public ExperiencePack? Experience { get; init; }
+    public TableSound? BeforeExperience { get; init; }
+    public bool ListeningFeedback { get; init; }
 
     /// <summary>主持台输入框提示。</summary>
     public string InputHint { get; init; } = DefaultInputHint;
@@ -72,7 +75,7 @@ public sealed record ToolSettings
     /// <summary>语音听写方式：默认 VAD 自动分段免按住，可退回按住/手动模式。</summary>
     public DictationMode DictationMode { get; init; } = DictationMode.Vad;
 
-    /// <summary>VAD 尾部静音触发识别的阈值（毫秒），默认 700ms。</summary>
+    /// <summary>VAD 尾部静音触发识别的阈值（毫秒），默认 420ms。</summary>
     public int DictationVadSilenceMs { get; init; } = DefaultDictationVadSilenceMs;
 
     /// <summary>指定听写麦克风名称；为空表示使用系统默认录音设备。</summary>
@@ -97,7 +100,7 @@ public sealed record ToolSettings
 
     public const int MaxContextWindowTokens = 2_000_000;
 
-    public const int DefaultDictationVadSilenceMs = 700;
+    public const int DefaultDictationVadSilenceMs = 420;
 
     public const int MinDictationVadSilenceMs = 300;
 

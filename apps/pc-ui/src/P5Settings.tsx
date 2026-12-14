@@ -1,4 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { paletteVariables, readPack } from './runtimePack'
+import { ExperiencePanel } from './ExperiencePanel'
+import './experience.css'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { Activity, BookText, ChevronDown, Mic, Sun, Tablet, UserRound } from 'lucide-react'
 import { HoldButton } from './components/ui'
@@ -71,7 +74,7 @@ function isModelVoiceSelected(v: PcSettingsInput): boolean {
 }
 
 function hasValidNumbers(v: PcSettingsInput): boolean {
-  const vad = v.dictationVadSilenceMs ?? 700
+  const vad = v.dictationVadSilenceMs ?? 420
   return Number.isSafeInteger(v.contextTokens) && v.contextTokens >= 8192 && v.contextTokens <= 2000000 &&
     Number.isSafeInteger(vad) && vad >= 300 && vad <= 3000
 }
@@ -246,6 +249,7 @@ function cleanLabel(label: string) {
 
 export function P5Settings({ state, run, value, activeLightTheme, activeMic, micOptions, micLevel, validationMessage, updateImmediate, updateNumber, flushNumber, soundEnabled, onToggleUiSound }: P5SettingsProps) {
   const setup = state.setup
+  const [consent, setConsent] = useState(false)
   const autoReadLabelId = useId()
   const uiSoundLabelId = useId()
   const motionLabelId = useId()
@@ -261,6 +265,7 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
     setLocalSoundEnabled(next)
   }
   const [section, setSection] = useState<Section>('host')
+  useEffect(() => { if (section !== 'host') setConsent(false) }, [section])
   const [indicatorTop, setIndicatorTop] = useState(8)
   const [indicatorHeight, setIndicatorHeight] = useState(40)
   const navRef = useRef<HTMLElement>(null)
@@ -338,6 +343,12 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
 
   const pageId = section === 'host' ? 'p5s2' : section === 'dictation' || section === 'appearance' ? 'p5s3' : section === 'tablet' ? 'p5s4' : section === 'diagnostics' ? 'p5s5' : 'p5s6'
   const isAppearance = section === 'appearance'
+  // Each half of the day/night reveal needs its own colors, including the
+  // cloned underlay; the original day scene overrides inherited root tokens.
+  const scenePalette = useMemo(() => {
+    const t = isAppearance && readPack(setup.experienceJson)?.themes
+    return t ? paletteVariables(localTheme === 'day' ? t.light : t.dark) as CSSProperties : undefined
+  }, [isAppearance, localTheme, setup.experienceJson])
   const availableModels = setup.models.filter(model => model.availability !== 'Unavailable')
   const unavailableSelected = value.modelId && value.modelId !== 'none' && !availableModels.some(m => m.id === value.modelId)
     ? setup.models.find(m => m.id === value.modelId)
@@ -357,7 +368,7 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
   const contextMax = 2000000
   const contextValue = Math.min(contextMax, Math.max(contextMin, value.contextTokens))
   const contextPct = `${((contextValue - contextMin) / (contextMax - contextMin)) * 100}%`
-  const vadValue = value.dictationVadSilenceMs ?? 700
+  const vadValue = value.dictationVadSilenceMs ?? 420
   const vadMin = 300
   const vadMax = 3000
   const vadPct = `${((Math.min(vadMax, Math.max(vadMin, vadValue)) - vadMin) / (vadMax - vadMin)) * 100}%`
@@ -496,7 +507,7 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
       void run({ command: 'voice.stop-reading', payload: {} })
       return
     }
-    if (!value.voiceId || value.voiceId === 'none' || setup.busy || state.host.isBusy) return
+    if (!value.voiceId || value.voiceId === 'none' || value.voiceId === 'local-captions' || setup.busy || state.host.isBusy) return
     void run({ command: 'settings.preview-selected-voice', payload: { text: value.voiceId } }).then(ok => {
       if (!ok) return
       setVoicePreviewing(true)
@@ -630,7 +641,7 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
   }
 
   const scene = (
-    <div id={pageId} className={'p5-scene p5-settings' + (isAppearance ? ' sc-layer sc-main' : '')} data-local={isAppearance ? localTheme : undefined} ref={sceneRef}>
+    <div id={pageId} className={'p5-scene p5-settings' + (isAppearance ? ' sc-layer sc-main' : '')} data-local={isAppearance ? localTheme : undefined} style={scenePalette} ref={sceneRef}>
       <div className="bgx" aria-hidden="true" />
       <div className="p5-settings-shell shell">
         <div className="p5-side side">
@@ -657,10 +668,31 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
                 <div className={'p5-vwave vwave' + (voicePreviewing ? ' go' : '')} aria-label={voicePreviewing ? '试听中' : undefined} aria-hidden={!voicePreviewing}>
                   {[8, 17, 11, 19, 13, 9].map((height, i) => <i key={i} style={{ '--h': `${height}px`, animationDelay: `${[0, .1, .22, .06, .18, .28][i]}s` } as CSSProperties} />)}
                 </div>
-                <button type="button" className={'p5-pbtn pbtn' + (voicePreviewing ? ' on' : '')} disabled={setup.busy || (!voicePreviewing && (state.host.isBusy || !value.voiceId || value.voiceId === 'none'))} onClick={previewVoice}>试听</button>
+                <button type="button" className={'p5-pbtn pbtn' + (voicePreviewing ? ' on' : '')} disabled={setup.busy || (!voicePreviewing && (state.host.isBusy || !value.voiceId || value.voiceId === 'none' || value.voiceId === 'local-captions'))} onClick={previewVoice}>试听</button>
                 <button type="button" className="p5-pbtn pbtn" disabled={setup.busy} onClick={() => void run({ command: 'settings.check-voices', payload: {} })}>检测</button>
                 <P5Select id="actual-voice" label="朗读音色" value={value.voiceId || 'none'} options={voiceOptions} disabled={setup.busy} onChange={v => commitImmediate('voiceId', v)} />
               </P5Row>
+              {setup.feedback !== undefined && <details className="p5-voice-options" onToggle={event => { if (!event.currentTarget.open) setConsent(false) }}>
+                <summary>声音进阶设置</summary>
+                <P5Row label="等待提示音" description="等待语音超过六百毫秒，播放一次轻柔短音">
+                  <button type="button" className={'p5-sw sw' + (setup.feedback ? ' on' : '')} role="switch" aria-label="等待提示音"
+                    aria-checked={setup.feedback} disabled={setup.busy} onClick={() => void run({command:'settings.toggle-feedback',payload:{}})}><i /></button>
+                </P5Row>
+                {!setup.ownVoice && !setup.recordingVoice && <>
+                  <p>使用默认麦克风，第一秒保持安静，然后自然朗读：今天的天气很好，清晨的阳光照进窗子。我整理好桌面的物品，给自己倒了一杯水，准备开始新的一天。</p>
+                  <label><input type="checkbox" checked={consent} disabled={setup.busy} onChange={event => setConsent(event.target.checked)} />
+                    我只录本人的声音，同意将通过质检的十五秒录音发送给阿里云百炼建立可合成语音的音色，可能产生费用。本机不留录音，云端音色将在局后由我删除。</label>
+                </>}
+                <p role="status">{setup.voiceStep}</p>
+                {setup.recordingVoice ? <button className="p5-pbtn pbtn" type="button" onClick={()=>void run({command:'settings.cancel-enrollment',payload:{}})}>取消录音</button>
+                : setup.ownVoice ? <>
+                  <button type="button" className="p5-pbtn pbtn" disabled={setup.busy} onClick={()=>void run({command:'settings.refresh-enrollment',payload:{}})}>查询并使用</button>
+                  <button type="button" className="p5-pbtn pbtn" disabled={setup.busy || ['Playing','Paused'].includes(state.session.state)} onClick={()=>void run({command:'settings.delete-enrollment',payload:{}})}>局后删除云端音色</button>
+                </> : <button className="p5-pbtn pbtn" type="button" disabled={!consent || setup.busy || setup.micTesting || state.host.isBusy} onClick={() => {
+                  setConsent(false)
+                  void run({command:'settings.enroll',payload:{consent:true}})
+                }}>开始录音并建档</button>}
+              </details>}
               {/* 设计稿 #p5s2 主持人卡只有四行（模型 / 朗读音色 / 自动朗读 / 上下文长度）。
                 * 「按键声」是产品保留的功能，不单占一行：并进「自动朗读」行右侧的小开关，
                 * 卡片高度与设计稿四行一致（12-06 裁决）。 */}
@@ -688,7 +720,7 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
               <P5Row label="停顿分段阈值" description="说话停顿超过该时长即收句" ctrlClassName="sldr" testId="dictation-pause-threshold">
                 <div className="p5-slider track" style={{ '--pct': vadPct } as CSSProperties}>
                   <div className="p5-rail railx"><div className="p5-fill fill" /><i className="p5-knob knob" /></div>
-                  <input aria-label="停顿分段阈值（毫秒）" type="range" min={vadMin} max={vadMax} step={50} value={vadValue} onChange={event => commitNumber('dictationVadSilenceMs', Number(event.currentTarget.value))} onBlur={() => commitFlushNumber('dictationVadSilenceMs')} />
+                  <input aria-label="停顿分段阈值（毫秒）" type="range" min={vadMin} max={vadMax} step={10} value={vadValue} onChange={event => commitNumber('dictationVadSilenceMs', Number(event.currentTarget.value))} onBlur={() => commitFlushNumber('dictationVadSilenceMs')} />
                 </div>
                 <span className="p5-num num">{vadValue} ms</span>
               </P5Row>
@@ -715,10 +747,11 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
                       <div className="p5-mini-top mini-top"><i /><b /></div><div className="p5-mini-title mini-title"><i /><b /><em /></div>
                       <div className="p5-mini-ctrl mini-ctrl"><i className="lit" /><i className="lit" /><i className="lit" /><i className="lit" /><i /><i /></div><div className="p5-mini-rail mini-rail"><i /></div>
                     </div>
-                    <div className="p5-tfoot tfoot"><span>{theme === 'night' ? '夜场 · 暗红铜金' : '日场 · 暖纸朱红'}</span><i /></div>
+                    <div className="p5-tfoot tfoot"><span>{theme === 'night' ? (state.setup.experienceJson ? '夜场' : '夜场 · 暗红铜金') : (state.setup.experienceJson ? '日场' : '日场 · 暖纸朱红')}</span><i /></div>
                   </button>
                 ))}
               </div>
+              <ExperiencePanel setup={state.setup} run={run} />
               <P5Row label="对话宽度" description="字幕与记录栏宽度" className="p5-width-row">
                 <P5Segmented label="对话宽度" value={widthValue} options={[{ value: 'Standard', label: '标准' }, { value: 'Wide', label: '宽' }, { value: 'Full', label: '全宽' }]} onChange={v => commitImmediate('chatWidth', v)} />
               </P5Row>

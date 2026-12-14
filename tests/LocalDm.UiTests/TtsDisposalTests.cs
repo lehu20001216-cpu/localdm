@@ -24,15 +24,14 @@ public sealed class TtsDisposalTests
                 {
                     using var mixer = new AudioMixerHost(openOutputDevice: false);
                     var tts = new TtsService(
-                        new AvailableEdge(),
-                        new EmptySynthesizer(),
+                        null,
                         mixer,
                         playback.PlayAsync);
                     var playing = tts.SpeakAsync(new SpeechItem
                     {
                         SpeechId = "synthetic-speech", RequestId = "synthetic-request",
                         GenerationId = "synthetic-generation", SafeText = "合成测试"
-                    }, "zh-CN-YunxiNeural", CancellationToken.None);
+                    }, "local-kokoro", CancellationToken.None);
                     try
                     {
                         await playback.Entered.Task;
@@ -72,21 +71,6 @@ public sealed class TtsDisposalTests
         var ct = TestContext.Current.CancellationToken;
         await returned.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
         await finished.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
-    }
-
-    private sealed class AvailableEdge : IEdgeTtsEngine
-    {
-        public bool IsAvailable() => true;
-        public Task<bool> TrySpeakAsync(string text, string voice, CancellationToken cancellationToken) => Task.FromResult(false);
-        public void Stop() { }
-    }
-
-    private sealed class EmptySynthesizer : IEdgeTtsSynthesizer
-    {
-        public Task<byte[]?> SynthesizeMp3Async(string text, string voice, CancellationToken cancellationToken) =>
-            Task.FromResult<byte[]?>(null);
-
-        public void Reset() { }
     }
 
     private sealed class DispatcherPlayback

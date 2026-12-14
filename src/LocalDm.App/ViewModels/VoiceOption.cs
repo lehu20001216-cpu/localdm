@@ -24,13 +24,12 @@ public sealed record VoiceOption(TtsVoice Voice)
 public static class TtsVoiceDisplay
 {
     /// <summary>
-    /// 下拉框里显示的名字。要短：下拉框宽度有限，名字太长会被截断成「云希（微软神经 · 悬疑叙事」。
+    /// 下拉框里使用简短的中文音色名。
     /// </summary>
     public static string For(string name) => name switch
     {
-        "zh-CN-YunxiNeural" => "云希 · 微软神经男声",
-        "zh-CN-YunjianNeural" => "云健 · 微软神经男声",
-        "zh-CN-XiaoxiaoNeural" => "晓晓 · 微软神经女声",
+        "local-captions" => "仅高亮字幕",
+        "local-kokoro" => "本地离线音色",
         "dashscope:longanyang" => "安阳 · 百炼真人男声",
         "dashscope:longanhuan_v3" => "安欢 · 百炼真人女声",
         "dashscope:longhuhu_v3" => "呼呼 · 百炼真人童声",
@@ -40,10 +39,6 @@ public static class TtsVoiceDisplay
         "dashscope:longyue_v3" => "龙悦 · 温暖磁性女",
         "dashscope:cosyvoice-v3.5-plus-yanzi-7657ae1614194dc5a7e929e15d4545c7" => "孙燕姿 · 清亮女声",
         "dashscope:cosyvoice-v3.5-plus-xufei-0387fdb5969d471f89e6aa3fac5051f7" => "许飞 · 干净女声",
-        "Microsoft Kangkang" => "康康 · Windows 离线男声",
-        "Microsoft Yaoyao" => "瑶瑶 · Windows 离线女声",
-        "Microsoft Huihui Desktop" => "慧慧 · Windows 桌面语音",
-        "Microsoft Huihui" => "慧慧 · Windows 内置语音",
         _ => name.StartsWith(DashScopeVoicePrefix, StringComparison.OrdinalIgnoreCase)
             ? "我的百炼复刻音色"
             : name,
@@ -57,13 +52,8 @@ public static class TtsVoiceDisplay
     /// </summary>
     public static string Describe(string name) => name switch
     {
-        "zh-CN-YunxiNeural" => "云希（微软神经 · 悬疑叙事男声）",
-        "zh-CN-YunjianNeural" => "云健（微软神经 · 沉稳评书男声）",
-        "zh-CN-XiaoxiaoNeural" => "晓晓（微软神经 · 真实自然女声）",
-        "Microsoft Kangkang" => "康康（Windows 内置 · 沉稳离线男声）",
-        "Microsoft Yaoyao" => "瑶瑶（Windows 内置 · 亲切离线女声）",
-        "Microsoft Huihui Desktop" => "慧慧（Windows 桌面 · 经典机械音）",
-        "Microsoft Huihui" => "慧慧（Windows 内置 · 经典机械音）",
+        "local-captions" => "仅高亮字幕",
+        "local-kokoro" => "本地离线音色（无需联网）",
         "dashscope:longanyang" => "安阳（阿里云百炼 CosyVoice · 系统预置真人男声，需联网）",
         "dashscope:longanhuan_v3" => "安欢（阿里云百炼 CosyVoice · 系统预置真人女声，需联网）",
         "dashscope:longhuhu_v3" => "呼呼（阿里云百炼 CosyVoice · 系统预置真人童声，需联网）",

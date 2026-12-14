@@ -494,6 +494,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
     }
 
+    private long _pendingAsr;
+    private long TakeDictationTime(string text) =>
+        string.Equals(InputText.Trim(), text.Trim(), StringComparison.Ordinal) ? Interlocked.Exchange(ref _pendingAsr, 0) : 0;
+
     public string InputText
     {
         get => _inputText;
@@ -501,6 +505,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref _inputText, value))
             {
+                _pendingAsr = 0;
                 OnPropertyChanged(nameof(CanSend));
             }
         }
@@ -646,6 +651,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// </summary>
     public void DiscardDictationClip()
     {
+        _pendingAsr = 0;
         if (_dictationClipWav is null && _dictationClipId is null) return;
         _dictationClipWav = null;
         _dictationClipId = null;
@@ -1391,7 +1397,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private string? EffectiveVoice(ToolSettings settings) => SelectedVoiceId ?? settings.VoiceId;
 
     /// <summary>
-    /// 重新枚举音色。Edge 依赖装好后不必重启应用，回到设置页再刷一次即可。
+    /// 重新枚举音色。更改云端配置后可即时刷新。
     /// </summary>
     public void RefreshVoices()
     {
@@ -2024,9 +2030,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var asrEnd = TakeDictationTime(text);
         InputText = string.Empty;
         DiscardDictationClip();
-        await SubmitPublicTextAsync(text, text);
+        await SubmitPublicTextAsync(text, text, asrEnd: asrEnd);
     }
 
     /// <summary>Explicit selection for one desktop request; never changes saved defaults.
@@ -2043,6 +2050,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         InterruptNarrationForFollowup();
         var settings = _settingsProvider() with { ModelId = ModelCatalog.Canonicalize(modelId), ModelProvider = provider.ToString() };
         text = text.Trim();
+        var asrEnd = TakeDictationTime(text);
         InputText = string.Empty;
         if (_router.Route(text).Kind == HostIntentKind.Compact)
         {
@@ -2050,7 +2058,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
         DiscardDictationClip();
-        await SubmitPublicTextAsync(text, text, settings, effort);
+        await SubmitPublicTextAsync(text, text, settings, effort, asrEnd: asrEnd);
     }
 
     public async Task RevealSecretSubmissionAsync(string submissionId)
@@ -2145,7 +2153,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         ToolSettings? selectedSettings = null,
         string? reasoningEffort = null,
         IReadOnlyList<ClueCardRef>? attachedCards = null,
-        string? modelText = null)
+        string? modelText = null, long asrEnd = 0)
     {
         var playerBlocks = BuildPlayerMessageBlocks(text, attachedCards);
         AppendPlayer(text, playerBlocks);
@@ -2199,7 +2207,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         var memoryUserText = FormatUserMemoryText(promptText, attachedCards);
-        await RunTurnAsync(messages, "正在请本机模型回答…", AskPipeline, memoryUserText, token, settings, reasoningEffort);
+        await RunTurnAsync(messages, "正在请本机模型回答…", AskPipeline, memoryUserText, token, settings, reasoningEffort, asrEnd: asrEnd);
     }
 
     /// <summary>判断一条平板发言是否需要主持介入（供 TabletSpeechService 在提交前决定忙闸与限频）。</summary>
@@ -2416,7 +2424,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string? reasoningEffort = null,
         IReadOnlyList<ClueCardRef>? attachedCards = null,
         PlayerAudioClip? audio = null,
-        string? modelText = null)
+        string? modelText = null, long asrEnd = 0)
     {
         var package = _session.Package;
         var session = _session.Session;
@@ -2430,7 +2438,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             || package is null || session is null || currentPhase is null
             || string.IsNullOrWhiteSpace(settings.ModelId))
         {
-            await AskCoreAsync(displayText, selectedSettings, reasoningEffort, attachedCards, modelText);
+            await AskCoreAsync(displayText, selectedSettings, reasoningEffort, attachedCards, modelText, audio?.AsrEnd ?? asrEnd);
             return;
         }
 
@@ -2446,7 +2454,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _proactiveDirector?.RecordHumanTurn(DateTimeOffset.UtcNow);
         await RequestProgressiveHintCoreAsync(
             null, modelText ?? displayText, selectedSettings, reasoningEffort,
-            alreadyAppendedPlayer: true, attachedCards: attachedCards);
+            alreadyAppendedPlayer: true, attachedCards: attachedCards, asrEnd: audio?.AsrEnd ?? asrEnd);
     }
 
     private async Task RequestProgressiveHintCoreAsync(
@@ -2455,7 +2463,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         ToolSettings? selectedSettings,
         string? reasoningEffort,
         bool alreadyAppendedPlayer,
-        IReadOnlyList<ClueCardRef>? attachedCards)
+        IReadOnlyList<ClueCardRef>? attachedCards, long asrEnd = 0)
     {
         if (!alreadyAppendedPlayer)
         {
@@ -2550,7 +2558,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 token,
                 settings,
                 reasoningEffort,
-                onReplyPersisted: () => PersistCheckpointHintLevelAsync(session.SessionId, selection));
+                onReplyPersisted: () => PersistCheckpointHintLevelAsync(session.SessionId, selection), asrEnd: asrEnd);
         }
         finally
         {
@@ -3693,6 +3701,17 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     public void CancelProactiveForTabletSpeech() => CancelProactiveAndYield();
 
+    // Trigger only on an explicit, authenticated recording edge, never on a
+    // level change or a partial transcript. Echo cannot retrigger this path.
+    public void InterruptForRecording()
+    {
+        CancelProactiveAndYield();
+        // Yield without consuming the remaining scripted steps. The stop
+        // button intentionally has different, explicit skip semantics.
+        if (IsScriptedPerformanceActive) PauseScriptedPerformance();
+        else if (!StopReadingOnly()) _tts?.Stop();
+    }
+
     private TimeSpan ForecastRetryDelay
     {
         get
@@ -4751,9 +4770,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string[] pipeline,
         string memoryUserText,
         int token, ToolSettings? selectedSettings = null, string? reasoningEffort = null,
-        Func<Task>? onReplyPersisted = null)
+        Func<Task>? onReplyPersisted = null, long asrEnd = 0)
     {
         var settings = selectedSettings ?? _settingsProvider();
+        if (settings.Experience is { } pack && messages.Count > 0 && messages[0].Role == "system")
+        {
+            var first = messages[0] with { Content = messages[0].Content + "\n" + pack.Personas.Guidance() };
+            messages = [first, .. messages.Skip(1)];
+        }
 
         IsGenerating = true;
         CurrentSpeechSentence = null;
@@ -4983,7 +5007,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 OnAccumulated,
                 CancellationToken.None, modelProvider: settings.ModelProvider, reasoningEffort: reasoningEffort,
                 onSentencePlaybackStarted: OnSentencePlaybackStarted,
-                onTextCompleted: CommitReplyAsync);
+                onTextCompleted: CommitReplyAsync, asrEnd: asrEnd);
 
             // 已经被停止：晚到的回复不上屏，也不朗读，移除未提交的流式气泡。
             if (token != _generation || streamResult.Late)
@@ -5970,13 +5994,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         if (!IsListening)
         {
-            CancelProactiveAndYield();
-            if (!StopReadingOnly()) _tts?.Stop();
+            InterruptForRecording();
+            _pendingAsr = 0;
             DictationHint = "";
             _dictationPartials.Clear();
             _dictationWrittenText = "";
             _dictationBusy = true;
             var generation = ++_dictationGeneration;
+            await Task.Delay(80); // Let the already-submitted output buffer drain before capture.
+            if (generation != _dictationGeneration) return;
             var problem = await _dictation.StartAsync(CancellationToken.None);
             if (generation != _dictationGeneration) return;
             _dictationBusy = false;
@@ -6020,7 +6046,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _dictationBusy = false;
         if (!string.IsNullOrEmpty(result.Text))
         {
+            var asrEnd = System.Diagnostics.Stopwatch.GetTimestamp();
             ApplyDictationText(result.Text);
+            _pendingAsr = asrEnd;
             DictationHint = "";
             // 刚说出口的这段原声留在输入栏上方，发送前可以先听一遍。
             RememberDictationClip();
@@ -6329,4 +6357,3 @@ public sealed record PrivateClueReceipt(string RoleId, string CardId, string Lab
 public sealed record PrivateClueOption(string CardId, string Label, string GroupName, string? RecipientRoleId);
 
 public sealed record HostCheckpointItem(int Index, string Label, bool Solved);
-

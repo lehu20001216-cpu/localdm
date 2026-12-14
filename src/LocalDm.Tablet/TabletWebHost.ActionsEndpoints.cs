@@ -317,7 +317,7 @@ public static partial class TabletWebHost
             recording.RecordingId,
             $"/tablet/audio/recording/{Uri.EscapeDataString(recording.RecordingId)}",
             recording.DurationSeconds,
-            $"{roleName} 的原声");
+            $"{roleName} 的原声") { AsrEnd = recording.TakeAsr() };
     }
 
     private sealed record HintRequest(string? SessionId, int? Generation, string? RoleId, string? Topic = null);    private sealed record SpeechStartedRequest(string? SessionId, int? Generation, string? RoleId, string? RecordingId = null, long? RecordingSeq = null);

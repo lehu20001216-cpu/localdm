@@ -35,7 +35,7 @@ public sealed class ZipformerSileroDecoder : IOnlineSpeechDecoder
         vad.SileroVad.WindowSize = 512;
         vad.SileroVad.Threshold = 0.5f;
         vad.SileroVad.MinSpeechDuration = 0.25f;
-        vad.SileroVad.MinSilenceDuration = 0.35f;
+        vad.SileroVad.MinSilenceDuration = 0.30f;
         vad.SileroVad.MaxSpeechDuration = 20;
         _recognizer = new OnlineRecognizer(config);
         try

@@ -84,6 +84,7 @@ public static partial class TabletWebHost
             {
                 // 原生同步识别可能无法立即取消。实际返回前不得释放准入/识别许可。
                 var text = await Task.Run(() => transcribe(samples), token);
+                var asrEnd = System.Diagnostics.Stopwatch.GetTimestamp();
                 token.ThrowIfCancellationRequested();
                 // 识别成功才留存原声：这段录音确实说出口了，才值得让人回听。
                 // 留存失败（过大 / 没有 recordingId / 已换局或认领变化）不影响识别结果。
@@ -94,7 +95,7 @@ public static partial class TabletWebHost
                         device,
                         liveId,
                         requireLiveSession: true,
-                        commit: () => recordings.TryStore(identity.Generation, identity.SessionId, roleId, device, recordingId, wav)),
+                        commit: () => recordings.TryStore(identity.Generation, identity.SessionId, roleId, device, recordingId, wav, asrEnd)),
                     token);
                 return Results.Ok(new { text, recordingId = stored ? recordingId : null });
             }

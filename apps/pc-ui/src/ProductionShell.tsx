@@ -1,4 +1,5 @@
 import { SeatArc, seatImages } from './SeatArc'
+import { applyPack } from './runtimePack'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode } from 'react'
@@ -2189,7 +2190,7 @@ const TranscriptHostRow = memo(function TranscriptHostRow({
       }
     >
       <p
-        className={'dm-text serif' + (isLatestNarration ? ' now fy-live-now' : ' old fy-transcript-old')}
+        className={'dm-text serif' + (isLatestNarration && message.speechState === 'Failed' ? ' caption-fallback' : '') + (isLatestNarration ? ' now fy-live-now' : ' old fy-transcript-old')}
         data-testid={isLatestNarration ? 'current-subtitle' : isPrevHost ? 'narration' : undefined}
       >
         {staticSentences.length > 0 ? (
@@ -2226,6 +2227,7 @@ const TranscriptHostRow = memo(function TranscriptHostRow({
         ) : (
           message.text
         )}
+        {isLatestNarration && message.speechState === 'Failed' && <span role="status">　语音暂不可用，请看字幕</span>}
         {isLatestNarration && isGenerating && <span className="fy-caret" aria-hidden="true" />}
         {isThisSpeaking && !isGenerating && <span className="fy-caret speaking" aria-hidden="true" />}
         {(message.canReplay || isThisSpeaking) && (
@@ -4066,7 +4068,7 @@ export function ProductionSettings({
     modelId: s.modelId, voiceId: s.voiceId, autoRead: s.autoRead, lightTheme: s.lightTheme,
     zoom: s.zoom, contextTokens: s.contextTokens, chatWidth: s.chatWidth ?? 'Standard',
     dictationMode: s.dictationMode ?? 'Vad',
-    dictationVadSilenceMs: s.dictationVadSilenceMs ?? 700,
+    dictationVadSilenceMs: s.dictationVadSilenceMs ?? 420,
     dictationDevice: s.dictationDevice ?? '系统默认',
     motion: s.motion ?? true,
   }))
@@ -4092,8 +4094,8 @@ export function ProductionSettings({
       if (curW !== (prev.chatWidth ?? 'Standard')) { next.chatWidth = curW; changed = true }
       const curDm = s.dictationMode ?? 'Vad'
       if (curDm !== (prev.dictationMode ?? 'Vad')) { next.dictationMode = curDm; changed = true }
-      const curVad = s.dictationVadSilenceMs ?? 700
-      if (curVad !== (prev.dictationVadSilenceMs ?? 700)) { next.dictationVadSilenceMs = curVad; changed = true }
+      const curVad = s.dictationVadSilenceMs ?? 420
+      if (curVad !== (prev.dictationVadSilenceMs ?? 420)) { next.dictationVadSilenceMs = curVad; changed = true }
       const curDev = s.dictationDevice ?? '系统默认'
       if (curDev !== (prev.dictationDevice ?? '系统默认')) { next.dictationDevice = curDev; changed = true }
       const curMotion = s.motion ?? true
@@ -4109,14 +4111,14 @@ export function ProductionSettings({
 
   const micOptions = s.microphones && s.microphones.length > 0 ? s.microphones : ['系统默认']
   const activeMic = micOptions.includes(value.dictationDevice ?? '') ? (value.dictationDevice ?? '系统默认') : micOptions[0]
-  const vadSilenceMs = value.dictationVadSilenceMs ?? 700
+  const vadSilenceMs = value.dictationVadSilenceMs ?? 420
   const vadValid = Number.isSafeInteger(vadSilenceMs) && vadSilenceMs >= 300 && vadSilenceMs <= 3000
   const tokensValid = Number.isSafeInteger(value.contextTokens) && value.contextTokens >= 8192 && value.contextTokens <= 2000000
   const micLevel = Number.isFinite(s.micLevel) ? Math.min(100, Math.max(0, s.micLevel ?? 0)) : 0
   const activeLightTheme = effectiveLight ?? value.lightTheme
 
   function isValidInput(v: PcSettingsInput): boolean {
-    const vad = v.dictationVadSilenceMs ?? 700
+    const vad = v.dictationVadSilenceMs ?? 420
     return !s.busy &&
       !!v.modelId && v.modelId !== 'none' &&
       !!v.voiceId && v.voiceId !== 'none' &&
@@ -4182,7 +4184,7 @@ export function ProductionSettings({
       return
     }
     const cur = latestRef.current[k]
-    const savedVal = k === 'contextTokens' ? s.contextTokens : (s.dictationVadSilenceMs ?? 700)
+    const savedVal = k === 'contextTokens' ? s.contextTokens : (s.dictationVadSilenceMs ?? 420)
     if (cur !== savedVal) {
       void persist(latestRef.current)
     }
@@ -4680,6 +4682,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
 
   const effectivePage = optimisticPage ?? state?.page ?? 'library'
   const effectiveLight = optimisticLight ?? state?.setup.lightTheme ?? false
+  const experience = state?.setup.experienceJson
+  useLayoutEffect(() => applyPack(document.documentElement, experience, effectiveLight), [experience, effectiveLight])
   const isP2Wizard = effectivePage === 'wizard' && !!state?.wizard && state.wizard.step !== 'Extracting'
   const inActiveHost = !!state && effectivePage === 'host' && state.session.hasSession && state.session.state !== 'Prepared'
   const launchScreen = !!state && state.session.hasSession && state.session.state !== 'Prepared'

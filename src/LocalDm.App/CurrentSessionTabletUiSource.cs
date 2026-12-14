@@ -35,6 +35,7 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
     }
 
     public HostViewModel? Host { get; init; }
+    public Func<TabletPalettePair?>? Palette { get; init; }
 
     public async Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
     {
@@ -66,6 +67,7 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
             var result = TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking, progressMap);
             return result with
             {
+                PaletteOverrides = Palette?.Invoke(),
                 HostActions = Host?.ReadTabletHostActionsSnapshot(),
                 HostAutonomyMode = Host?.ReadTabletAutonomyMode() ?? HostAutonomyMode.Assisted,
                 CuePlaybackCursor = Host?.ReadTabletCuePlaybackCursor(),
@@ -85,6 +87,7 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
             var result = TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking);
             return result with
             {
+                PaletteOverrides = Palette?.Invoke(),
                 HostActions = Host is null ? null : TabletAdministrationBridge.ReadHostActions(Host),
                 HostAutonomyMode = Host?.HostAutonomyMode ?? HostAutonomyMode.Assisted,
                 CuePlaybackCursor = Host?.CuePlaybackCursor,

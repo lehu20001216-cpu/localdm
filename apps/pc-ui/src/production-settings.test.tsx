@@ -26,7 +26,7 @@ function createSnapshot(overrides?: Partial<PcShellSnapshot['setup']>): PcShellS
     },
     setup: {
       modelId: 'claude/sonnet-5.5',
-      voiceId: 'zh-CN-XiaoxiaoNeural',
+      voiceId: 'local-kokoro',
       autoRead: false,
       lightTheme: false,
       zoom: 1,
@@ -35,7 +35,7 @@ function createSnapshot(overrides?: Partial<PcShellSnapshot['setup']>): PcShellS
       discovering: false,
       status: '就绪',
       models: [{ id: 'claude/sonnet-5.5', provider: 'Claude CLI', label: 'Sonnet 5.5', availability: 'Available', supportedReasoningEfforts: ['medium'] }],
-      voices: [{ id: 'zh-CN-XiaoxiaoNeural', label: '晓晓' }],
+      voices: [{ id: 'local-kokoro', label: '本地离线音色' }],
       chatWidth: 'Wide',
       mineruExecutable: '',
       ocrPythonPath: '',
@@ -57,6 +57,46 @@ function createSnapshot(overrides?: Partial<PcShellSnapshot['setup']>): PcShellS
 }
 
 describe('生产设置页即时生效与二维码展示', () => {
+  it('only enables enrollment after explicit consent, and consumes each consent once', () => {
+    const run = vi.fn(async () => true)
+    render(<TooltipProvider><ProductionSettings state={createSnapshot({feedback:false})} run={run}/></TooltipProvider>)
+    fireEvent.click(screen.getByText('声音进阶设置'))
+    const record = screen.getByRole('button',{name:'开始录音并建档'}) as HTMLButtonElement
+    expect(record.disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText(/我只录本人的声音/))
+    fireEvent.click(record)
+    expect(run).toHaveBeenLastCalledWith({command:'settings.enroll',payload:{consent:true}})
+    expect(record.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('switch',{name:'等待提示音'}))
+    expect(run).toHaveBeenLastCalledWith({command:'settings.toggle-feedback',payload:{}})
+  })
+
+  it('keeps the light color pair on the appearance reveal layer that shadows root variables', () => {
+    const preset = JSON.parse(readFileSync('../../design/tokens/runtime-presets.json','utf8'))[0]
+    const experienceJson = JSON.stringify(preset)
+    const run = vi.fn(async () => true)
+    const state = createSnapshot({lightTheme:true,experienceJson,presets:[experienceJson]})
+    const {container} = render(<TooltipProvider><ProductionSettings state={state} run={run}/></TooltipProvider>)
+    fireEvent.click(screen.getByRole('button',{name:'外观'}))
+    const layer = container.querySelector<HTMLElement>('.sc-main[data-local="day"]')
+    expect(layer?.style.getPropertyValue('--bg')).toBe(preset.themes.light.bg)
+    expect(layer?.style.getPropertyValue('--ink')).toBe(preset.themes.light.ink)
+  })
+
+  it('applies a pack from appearance and keeps tuning inside advanced settings', async () => {
+    const presets = JSON.parse(readFileSync('../../design/tokens/runtime-presets.json','utf8')).map((p:unknown)=>JSON.stringify(p))
+    const run = vi.fn(async () => true)
+    render(<TooltipProvider><ProductionSettings state={createSnapshot({presets})} run={run}/></TooltipProvider>)
+    fireEvent.click(screen.getByRole('button',{name:'外观'}))
+    expect(screen.queryByRole('button',{name:'应用预设'})).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'潮汐'})) })
+    expect(run).toHaveBeenLastCalledWith({command:'settings.experience',payload:{text:presets[0]}})
+    fireEvent.click(screen.getByText('高级设置'))
+    fireEvent.change(screen.getByLabelText('语气'),{target:{value:'warm'}})
+    await act(async () => {fireEvent.click(screen.getByRole('button',{name:'应用预设'}))})
+    expect(run).toHaveBeenLastCalledWith({command:'settings.experience',payload:{text:presets[0].replace('calm','warm')}})
+  })
+
   it('通过设置页生产 IPC 发起或取消更新检查并显示宿主状态', () => {
     const run = vi.fn(async () => true)
     render(<TooltipProvider><ProductionSettings state={createSnapshot({ updateStatus: '自动更新尚未配置' })} run={run} /></TooltipProvider>)
@@ -292,7 +332,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: '试听' }))
     expect(await screen.findByLabelText('试听中')).toBeTruthy()
-    expect(run).toHaveBeenCalledWith({ command: 'settings.preview-selected-voice', payload: { text: 'zh-CN-XiaoxiaoNeural' } })
+    expect(run).toHaveBeenCalledWith({ command: 'settings.preview-selected-voice', payload: { text: 'local-kokoro' } })
   })
 
   it('模型选择器关闭时隐藏选项并支持键盘导航与 Esc 关闭', async () => {

@@ -49,6 +49,9 @@ public sealed record TabletSpeechAck(TabletSpeechOutcome Outcome, Task Completio
 /// </summary>
 public sealed record PlayerAudioClip(string RecordingId, string Url, double DurationSeconds, string Label)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long AsrEnd { get; init; }
+
     /// <summary>转成公屏 / 本局记录消息顶部的音频块（玩家原声，不限定角色）。</summary>
     public AudioClipChatBlock ToBlock() => new()
     {

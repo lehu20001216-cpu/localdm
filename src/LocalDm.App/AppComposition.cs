@@ -95,14 +95,13 @@ public sealed class AppComposition : IDisposable
         if (tts is TtsService concreteTts)
         {
             CloudVoiceConfigurator.Apply(concreteTts, initialSettings, context.DataRoot);
+            if (initialSettings.Experience is { } pack) concreteTts.SetVolume(pack.Soundscapes.Volume);
         }
         var showControlBus = new ShowControlCueBus();
         var director = new HostDirector(modelGateway, tts, showControlBus);
         var input = new HostInputController(new HostIntentRouter());
 
-        // 探测 Edge-TTS 依赖要起 python 进程，最多几秒。放到后台先跑，
-        // 之后界面线程问「有没有神经音色」就是瞬时的，不会在启动时卡住。
-        var warmup = ttsService is null ? EdgeTtsEngine.WarmUpAsync() : Task.CompletedTask;
+        var warmup = Task.CompletedTask;
 
         return new AppComposition(context, modelGateway, tts, director, showControlBus, input, warmup, enableHostWarmup);
     }
@@ -193,7 +192,12 @@ public sealed class AppComposition : IDisposable
         var tablet = new TabletJoinViewModel(
             feedSource,
             speech: new TabletSpeechBridge(host, System.Windows.Application.Current.Dispatcher),
-            ui: new CurrentSessionTabletUiSource(feedSource, host.Session, System.Windows.Application.Current.Dispatcher) { Host = host },
+            ui: new CurrentSessionTabletUiSource(feedSource, host.Session, System.Windows.Application.Current.Dispatcher)
+            {
+                Host = host,
+                Palette = () => setup.CurrentSettings.Experience?.Themes is { } slots
+                    ? new LocalDm.Core.Tablet.TabletPalettePair(slots.Dark, slots.Light) : null,
+            },
             flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher),
             grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"),
             whisper: new TabletWhisperBridge(host, System.Windows.Application.Current.Dispatcher));

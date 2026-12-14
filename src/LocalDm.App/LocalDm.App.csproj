@@ -20,7 +20,6 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" />
-    <PackageReference Include="System.Speech" />
     <PackageReference Include="QRCoder" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>

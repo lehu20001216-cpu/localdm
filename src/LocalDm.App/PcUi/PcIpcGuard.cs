@@ -15,7 +15,8 @@ public enum PcCommand
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
     WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit,
     TabletToggle = 82, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading, VoiceDiscardClip,
-    WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag
+    WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag,
+    SettingsRecordVoice, SettingsCancelVoice, SettingsFindVoice, SettingsDeleteVoice, SettingsFeedback, SettingsExperience, SettingsExportExperience
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
 public sealed record PcSourcePreviewInput(PcPackageKey Package, string FileId, int PageNumber);
@@ -65,6 +66,10 @@ public sealed class PcIpcGuard
         ["session.dispatch-private-audio"] = PcCommand.SessionDispatchPrivateAudio,
         ["settings.refresh-models"] = PcCommand.SettingsRefreshModels, ["settings.check-voices"] = PcCommand.SettingsCheckVoices,
         ["settings.check-updates"] = PcCommand.SettingsCheckUpdates, ["settings.cancel-update-check"] = PcCommand.SettingsCancelUpdateCheck,
+        ["settings.cancel-enrollment"] = PcCommand.SettingsCancelVoice,
+        ["settings.refresh-enrollment"] = PcCommand.SettingsFindVoice,
+        ["settings.delete-enrollment"] = PcCommand.SettingsDeleteVoice,
+        ["settings.toggle-feedback"] = PcCommand.SettingsFeedback,
         ["settings.preview-voice"] = PcCommand.SettingsPreviewVoice,
         ["settings.refresh-microphones"] = PcCommand.SettingsRefreshMicrophones,
         ["settings.pick-mineru"] = PcCommand.SettingsPickMineru, ["settings.pick-ocr"] = PcCommand.SettingsPickOcr,
@@ -308,6 +313,19 @@ public sealed class PcIpcGuard
                     var editValue = payload.GetProperty("value").GetString() ?? "";
                     if (editValue.Length > 8192 || editValue.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'))) return false;
                     edit = new(op, row, column, cell, editValue);
+                    break;
+                case "settings.export-experience":
+                    command = PcCommand.SettingsExportExperience;
+                    if (!ExactKeys(payload, "text") || !ReadText(payload.GetProperty("text"), 8192, out text)) return false;
+                    break;
+                case "settings.experience":
+                    command = PcCommand.SettingsExperience;
+                    if (!ExactKeys(payload, "text") || !ReadText(payload.GetProperty("text"), 8192, out text)) return false;
+                    break;
+                case "settings.enroll":
+                    command = PcCommand.SettingsRecordVoice;
+                    if (!ExactKeys(payload, "consent") || payload.GetProperty("consent").ValueKind != JsonValueKind.True)
+                        return false;
                     break;
                 case "settings.preview-selected-voice":
                     command = PcCommand.SettingsPreviewSelectedVoice;
