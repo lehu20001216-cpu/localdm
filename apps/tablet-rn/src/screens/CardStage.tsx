@@ -121,7 +121,7 @@ export function CardStage() {
   const resize = useCallback((scale: number) => {
     if (Number.isFinite(scale) && scale > 0) setTarget((old) => density(old * scale));
   }, []);
-  const gridPinch = useMemo(() => Gesture.Pinch().onEnd((e) => runOnJS(resize)(e.scale)), [resize]);
+  const gridPinch = useMemo(() => Gesture.Pinch().onEnd((e, ok) => { if (ok !== false) runOnJS(resize)(e.scale); }), [resize]);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const search = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -1326,8 +1326,8 @@ function FocusLayer({
             position.value = rubberPosition(swipeStart.value - e.translationX / slotW, 0, lastIndex.value);
         }
       })
-      .onEnd((e) => {
-        if (zs.value > 1.02 || multi.value) return;
+      .onEnd((e, ok) => {
+        if (ok === false || zs.value > 1.02 || multi.value) return;
         if (swiping.value === 2) {
           swiping.value = 0;
           if (Math.abs(e.translationY) > 120 || Math.abs(e.velocityY) > 850) runOnJS(callClose)();

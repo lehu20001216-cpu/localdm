@@ -1,0 +1,63 @@
+{
+  "unsigned_ipa_sha256": "",
+  "signed_ipa_sha256": "",
+  "signed_bundle_id": "",
+  "tested_at": "",
+  "new_crashes": null,
+  "export_seconds": null,
+  "hitch_review": "",
+  "checks": {
+    "fresh_install_brand": {
+      "result": "pending",
+      "evidence": ""
+    },
+    "scan_join_empty_lobby": {
+      "result": "pending",
+      "evidence": ""
+    },
+    "manual_join": {
+      "result": "pending",
+      "evidence": ""
+    },
+    "force_quit_reopen": {
+      "result": "pending",
+      "evidence": ""
+    },
+    "host_offline_start": {
+      "result": "pending",
+      "evidence": ""
+    },
+    "upgrade_from_faulty_build": {
+      "result": "pending",
+      "evidence": ""
+    },
+    "open_every_modal": {
+      "result": "pending",
+      "evidence": ""
+    },
+    "reader_rotation_and_spread": {
+      "result": "pending",
+      "evidence": ""
+    },
+    "second_finger_rollback": {
+      "result": "pending",
+      "evidence": ""
+    },
+    "rite_unaided": {
+      "result": "pending",
+      "evidence": ""
+    },
+    "offline_takeover": {
+      "result": "pending",
+      "evidence": ""
+    },
+    "experience_export": {
+      "result": "pending",
+      "evidence": ""
+    },
+    "crash_delta": {
+      "result": "pending",
+      "evidence": ""
+    }
+  }
+}

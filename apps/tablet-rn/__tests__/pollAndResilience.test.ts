@@ -401,6 +401,24 @@ describe('轮询容错与加载不卡死', () => {
     state.dispose();
   });
 
+  test('a failed control poll is not a retry until the next actual request', async () => {
+    const { friction } = require('../src/data/friction') as typeof import('../src/data/friction');
+    const pc = new FakePc();
+    const app = await connectFake(pc);
+    try {
+      await friction.flush();
+      const count = () => friction.report().ranked.find(r => r.event === 'http_409_503_retry')?.count ?? 0;
+      const before = count();
+      pc.reachable = false;
+      await app.poll();
+      expect(count()).toBe(before);
+      pc.reachable = true;
+      await app.poll();
+      await app.poll();
+      expect(count()).toBe(before + 1);
+    } finally { app.dispose(); }
+  });
+
   test('连续 3 次失败才离线，恢复后同步公开消息与 UI', async () => {
     const pc = new FakePc();
     pc.mine = 'role-1';

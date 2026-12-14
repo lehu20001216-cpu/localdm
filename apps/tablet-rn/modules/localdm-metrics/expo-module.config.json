@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["LocalDmMetricsModule"] },
+  "android": { "modules": ["com.localdm.metrics.LocalDmMetricsModule"] }
+}

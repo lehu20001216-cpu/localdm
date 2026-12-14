@@ -2386,7 +2386,8 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
     const el = scrollRef.current
     if (!el) return
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight
-    const nearBottom = distance <= 48
+    // A single wheel notch should hold a reader's place. Tolerate fractional CSS pixels only.
+    const nearBottom = distance <= 2
     autoFollowRef.current = nearBottom
     prevScrollHeightRef.current = el.scrollHeight
 

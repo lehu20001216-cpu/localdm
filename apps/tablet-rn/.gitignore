@@ -4,3 +4,6 @@ dist/
 *.hbc
 
 android/
+!modules/localdm-metrics/android/
+modules/localdm-metrics/android/build/
+modules/localdm-metrics/android/.gradle/

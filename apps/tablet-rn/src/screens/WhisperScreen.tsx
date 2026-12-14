@@ -153,6 +153,7 @@ export function WhisperScreen({
 
   const { listProps, readingHistory, toLatest } = useChatFollow(
     `${app.sessionId}|${app.generation}|${app.myRoleId}`,
+    app.streamingWhisper != null, 'whisper',
   );
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
   const [failedWhisper, setFailedWhisper] = useState<FailedWhisperItem | null>(null);

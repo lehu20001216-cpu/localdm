@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
+import { friction } from '../data/friction';
 import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 
@@ -40,11 +41,12 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
   const mounted = useRef(true);
   const webPointers = useRef(new Set<number>());
 
-  const finish = (cancel = false) => {
+  const finish = (cancel = false, second = false) => {
     const stroke = active.current;
     if (!stroke) return;
     active.current = null;
     clearTimeout(stroke.timer);
+    if (second && allowFingerDrawing) friction.cancelInk();
     if (cancel) callbacks.current.onStrokeCancel?.();
     else callbacks.current.onStrokeEnd(stroke.straight);
   };
@@ -99,7 +101,7 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
         const type = e.pointerType ?? first?.pointerType;
         const multiple = (e.numberOfTouches ?? e.allTouches?.length ?? 0) > 1;
         if (multiple || (type !== STYLUS_POINTER_TYPE && !(allowFingerDrawing && type === TOUCH_POINTER_TYPE))) {
-          if (multiple) runOnJS(finish)(true);
+          if (multiple) runOnJS(finish)(true, true);
           manager.fail();
           return;
         }
@@ -113,7 +115,7 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
       })
       .onUpdate((e) => {
         'worklet';
-        if (e.numberOfPointers > 1) runOnJS(finish)(true);
+        if (e.numberOfPointers > 1) runOnJS(finish)(true, true);
         else runOnJS(move)(e.x, e.y);
       })
       .onFinalize((_, success) => {
@@ -144,7 +146,7 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
           const el = e.currentTarget as unknown as { setPointerCapture?: (id: number) => void };
           el.setPointerCapture?.(pointerId);
           webPointers.current.add(pointerId);
-          if (webPointers.current.size > 1) finish(true);
+          if (webPointers.current.size > 1) finish(true, true);
           else start(offsetX, offsetY);
         }}
         onPointerMove={({ nativeEvent: e }) => {

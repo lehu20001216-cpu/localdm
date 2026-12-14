@@ -116,6 +116,9 @@ describe('角色本备用画布：输入仲裁与可撤销的笔迹事务', () =
     notes.setPenWidthRatio(0.82);
     await show(true);
     expect(mockSimultaneous).toHaveBeenCalledWith('pinch', 'pan', 'undo', 'redo');
+    const { friction } = require('../src/data/friction') as typeof import('../src/data/friction');
+    const cancellations = () => friction.report().ranked.find(r => r.event === 'gesture_cancelled_by_second_finger')?.count ?? 0;
+    const before = cancellations();
     for (let i = 0; i < 10; i++) {
       down(0); move(45, 50); finish();
       down(0); move(40, 40); down(0, 2); move(30, 25); finish();
@@ -124,6 +127,7 @@ describe('角色本备用画布：输入仲裁与可撤销的笔迹事务', () =
     }
     down(1); move(45, 50); finish();
     expect(notes.strokesFor(1)[10]).toEqual(notes.strokesFor(1)[0]);
+    expect(cancellations()).toBe(before + 10);
     for (let i = 0; i < 3; i++) notes.undoStroke(1);
     expect(notes.strokesFor(1)).toHaveLength(8);
     await show(false);

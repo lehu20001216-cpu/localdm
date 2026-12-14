@@ -1,4 +1,5 @@
 import { ActionPressable } from '../components/ActionPressable';
+import { friction } from '../data/friction';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -48,6 +49,7 @@ export function RolePickScreen() {
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
   const confirm = useRef<ReturnType<typeof setTimeout> | null>(null);
   const request = useRef(false);
+  const holdFired = useRef(false);
   const mounted = useRef(true);
   const wallpaper = useSeatWallpaper();
   const pct = useSharedValue(0);
@@ -116,6 +118,7 @@ export function RolePickScreen() {
       stop();
       return;
     }
+    friction.tap('claim', true);
     request.current = true;
     setHolding(false);
     setPending(true);
@@ -149,12 +152,13 @@ export function RolePickScreen() {
 
   function begin() {
     if (!selected || blocked || hold.current !== null || request.current) return;
+    holdFired.current = false;
     setError('');
     playSfx('down');
     setHolding(true);
     app.startSeatHold(selected.roleId);
     pct.value = reduced ? 1 : withTiming(1,{duration:holdMs,easing:Easing.linear});
-    hold.current = setTimeout(() => void submit(selected),holdMs);
+    hold.current = setTimeout(() => { holdFired.current = true; void submit(selected); },holdMs);
   }
   function choose(i: number) {
     if (pending || admitted || !roles[i]) return;
@@ -223,7 +227,7 @@ export function RolePickScreen() {
     }
     const label = pending ? '正在确认' : holding ? '按住不松' : '按住认领';
     return <Pressable testID={id} disabled={blocked} accessibilityLabel="按住认领" accessibilityRole="button"
-      accessibilityState={{busy:pending,disabled:blocked}} onPressIn={begin} onPressOut={stop}
+      accessibilityState={{busy:pending,disabled:blocked}} onPressIn={begin} onPressOut={stop} onPress={() => { if (!holdFired.current) friction.tap('claim', false); }}
       style={[styles.pill,{width:184,height:56,overflow:'hidden',backgroundColor:palette.brass,borderColor:palette.brass,opacity:taken ? .45 : 1}]}>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill,fill,{backgroundColor:alpha(palette.on,.18)}]}/>
         <Text style={{fontFamily:FONT.sans,fontSize:19,letterSpacing:2,color:palette.on}}>{label}</Text>

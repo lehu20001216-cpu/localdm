@@ -8,6 +8,7 @@ import { AppIcon } from './AppIcon';
 import { GlassModal } from './GlassModal';
 import { GlassSurface } from './GlassSurface';
 import { SegmentedControl } from './SegmentedControl';
+import { shareFriction } from '../data/friction';
 import { useAppState } from '../data/AppStateContext';
 import type { GlassStylePref, ThemeModePref } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
@@ -38,6 +39,14 @@ export function ReadingSheet({
   const palette = useTheme();
   const insets = useSafeAreaInsets();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const share = async (format: 'md' | 'json') => {
+    if (exporting) return;
+    setExporting(true);
+    try { await shareFriction(format); }
+    catch { Alert.alert('暂时无法分享', '请检查系统分享功能后重试'); }
+    finally { setExporting(false); }
+  };
 
   const totalOffline = app.readerCache.total;
   const readyOffline = app.readerCache.ready;
@@ -286,6 +295,23 @@ export function ReadingSheet({
                     <Text style={{ color: palette.ink2, fontSize: 13 }}>清除已下载的剧本</Text>
                   </GlassSurface>
                 </ActionPressable>
+              </View>
+            </View>
+            <View style={[styles.row, { borderTopColor: palette.line, flexWrap: 'wrap' }]}>
+              <View style={styles.keyCol}>
+                <Text style={[styles.keyText, { color: palette.ink }]}>本局体验记录</Text>
+                <Text style={[styles.keySub, { color: palette.ink3 }]}>只记操作与性能，不含对话或笔迹</Text>
+              </View>
+              <View style={styles.offlineBtns}>
+                {(['md', 'json'] as const).map(format => {
+                  const title = format === 'md' ? '导出榜单' : '导出数据';
+                  return <ActionPressable key={format} accessibilityRole="button" accessibilityLabel={title}
+                    accessibilityState={{ disabled: exporting }} disabled={exporting}
+                    onPress={() => void share(format)} testID={'experience-' + format}
+                    style={{ minHeight: 48, minWidth: 68, justifyContent: 'center', alignItems: 'center' }}>
+                    <Text style={{ color: palette.ink, fontSize: 14 }}>{title}</Text>
+                  </ActionPressable>;
+                })}
               </View>
             </View>
           </>

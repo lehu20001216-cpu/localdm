@@ -83,6 +83,7 @@ import {
   waitingTableUi,
 } from './models';
 import { PencilKitBridge } from './nativeBridge';
+import { friction } from './friction';
 import { ReaderNotes } from './readerNotes';
 import { getPref, setPref } from './storage';
 import { CardInspectionQueue, inspectionKey } from './cardInspections';
@@ -1902,6 +1903,7 @@ export class AppState {
     this.api?.close();
     this.api = null;
 
+    this.closeReaderModes();
     this.serverAddress = trimmed;
     this.showDemoMode = false;
     this.catalog = emptyCatalog();
@@ -1980,6 +1982,8 @@ export class AppState {
   }
 
   async disconnect(preserveAddress = false): Promise<void> {
+    void friction.snapshot();
+    this.closeReaderModes();
     this.clearWaitingSeats();
     this.activeAutoConnectAbort?.abort();
     this.activeAutoConnectAbort = null;
@@ -2040,6 +2044,7 @@ export class AppState {
     this.stopPolling();
     this.api?.close();
     this.api = null;
+    void friction.snapshot();
     this.readerNotes.dispose();
     this.listeners.clear();
   }
@@ -2223,6 +2228,7 @@ export class AppState {
         dirty = true;
       }
 
+      if (!this.showDemoMode) friction.bind(this._sessionId, this.catalog.generation);
       if (!catNotModified && this.mergeCardViews(this.catalog.cardViews, this.catalog.hasCardViews)) {
         dirty = true;
       }
@@ -2636,8 +2642,10 @@ export class AppState {
         try {
           const identity = captureTaskIdentity(this);
           const confirmation = takeoverToken ? '&takeoverToken=' + encodeURIComponent(takeoverToken) : '';
+          const observeClaim = friction.request('claim', Date.now(), this.catalog.roles.findIndex(r => r.roleId === roleId));
           const response = await api.post(`/tablet/claim?roleId=${encodeURIComponent(roleId)}${confirmation}`);
           if (api !== this.api) return null;
+          observeClaim(response.status);
           if (response.status === 409) {
             if (takeoverToken) {
               api.clearEtags();
@@ -3284,6 +3292,18 @@ export class AppState {
   }
 
   // Remote release and takeover must not send a release or clear the new owner's seat.
+  private closeReaderModes(): void {
+    this.immersive = false;
+    this.bookViewOpen = false;
+    this.readerJumpOpen = false;
+    this.readerPenOpen = false;
+    if (this.pencilToolPickerVisible) {
+      this.pencilToolPickerVisible = false;
+      void PencilKitBridge.setToolPickerVisible(false);
+    }
+    if (this.bookMorphProgress !== 0) this.setBookMorphProgress(0);
+  }
+
   private clearSeatState(): void {
     this.clearWaitingSeats();
     this.passedSeatKey = null;
@@ -3299,8 +3319,7 @@ export class AppState {
     this.handbookPage = 1;
     this.openedPages = 0;
     this.section = 'book';
-    this.immersive = false;
-    this.bookViewOpen = false;
+    this.closeReaderModes();
     this.roleSheetOpen = false;
     this.phaseSheetOpen = false;
     this.readingSheetOpen = false;
@@ -3328,8 +3347,7 @@ export class AppState {
   select(s: Section): void {
     const next = s === 'whisper' && !this.myRoleId ? 'talk' : s;
     this.section = next;
-    this.immersive = false;
-    this.bookViewOpen = false;
+    this.closeReaderModes();
     if (next === 'talk') this.unreadTalk = 0;
     if (next === 'whisper') this.unreadWhisper = 0;
     if (next === 'cards') this.hasNewCards = false;
@@ -3483,6 +3501,7 @@ export class AppState {
 
   setBookViewOpen(open: boolean): void {
     if (this.bookViewOpen === open) return;
+    friction.mode('book', open);
     this.bookViewOpen = open;
     if (!open && this.bookMorphProgress !== 0) {
       this.setBookMorphProgress(0);
@@ -3513,6 +3532,7 @@ export class AppState {
 
   setReaderPenOpen(open: boolean): void {
     if (this.readerPenOpen === open) return;
+    friction.mode('pen', open);
     this.readerPenOpen = open;
     this.notify();
   }
@@ -3523,6 +3543,7 @@ export class AppState {
     if (p !== this.openedPages + 1) return false;
     const identity = captureTaskIdentity(this);
     if (client && identity) {
+      const observeOpen = friction.request('unseal', Date.now(), p);
       client
         .post(`/tablet/role/open/${p}`)
         .then(async (response) => {
@@ -3547,6 +3568,7 @@ export class AppState {
           if (!isTaskIdentityCurrent(this, identity)) return;
           // 丢失成功响应后，409 中的权威进度证明该页已经拆封。
           // 不把跳页冲突当成功，也不让晚到的旧进度回退本地已确认的页。
+          observeOpen(response.status === 409 && confirmedPages !== null && confirmedPages >= p ? 200 : response.status);
           if (confirmedPages === null || confirmedPages < p ||
               (response.status === 200 && confirmedPages !== p)) {
             onRejected?.();

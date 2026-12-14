@@ -1,3 +1,4 @@
+import { friction } from './friction';
 import { Platform } from 'react-native';
 import { getSecurePref, removeSecurePref, setSecurePref } from './storage';
 import {
@@ -359,12 +360,19 @@ export class TabletApi implements TabletSubmissionClient {
       controller.abort();
     }, timeoutMs);
     try {
-      return await this.fetchImpl(this.resolve(path), {
+      // Fixed routes only: never forward a URL, query, payload, identifier or credential.
+      const zone = path === '/tablet/catalog' ? 'catalog' : path.startsWith('/tablet/public?') ? 'public'
+        : path === '/tablet/ui' ? 'ui' : path === '/tablet/say' ? 'speech'
+        : method === 'POST' && path === '/tablet/role/progress' ? 'progress' : null;
+      const observe = zone ? friction.request(zone) : null;
+      const response = await this.fetchImpl(this.resolve(path), {
         method,
         headers: { ...this.headers, ...options?.headers },
         body: options?.body,
         signal: controller.signal,
       });
+      if (!this.closed && !controller.signal.aborted) observe?.(response.status);
+      return response;
     } catch (err) {
       if (externallyAborted) {
         const abortErr = new Error('request aborted');

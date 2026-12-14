@@ -13,6 +13,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { friction } from '../data/friction';
 import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
@@ -41,6 +42,7 @@ import {
   resolveInitialCoverState,
   setCoverPosition,
 } from '../utils/readerLayout';
+import { readerDecision } from '../utils/readerDecision';
 import { readerDrag } from '../utils/readerDrag';
 import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
@@ -860,8 +862,12 @@ export function ReaderScreen({
   const hideChrome = app.immersive || bookView || bookTransition !== null || liveMorphMode !== null;
   const msegPortraitLeft = Math.round(effectiveW * (492 / 820) - msegW / 2);
 
+  const leaf = readerDecision({
+    mode: effectiveShowingCover ? 'cover' : bookView ? 'spread' : 'single',
+    portrait: isPortrait, finger: false, zoom: false, network: app.connectionHealth,
+  }, isNativePencilKitAvailable());
   const expandSinglePage = () => {
-    if (displayPage > 0 && displayPage <= openedPages) handleOpenFullscreen(displayPage);
+    if (leaf.pinchOut === 'expand' && displayPage > 0 && displayPage <= openedPages) handleOpenFullscreen(displayPage);
   };
   const enterPinchGesture = attachStylusGuard(
     Gesture.Pinch()
@@ -1229,6 +1235,7 @@ export function ReaderScreen({
                     return;
                   }
                   if (sealed) {
+                    friction.tap('sealed', false);
                     if (isNextToOpen) {
                       showToast(`长按拆开第 ${p} 页`);
                     } else {
@@ -1238,7 +1245,7 @@ export function ReaderScreen({
                   }
                   if (isCenter) {
                     const useTapFlip = app.flipMode === 'tap';
-                    if (isPortraitRoleFull && useTapFlip && typeof locX === 'number' &&
+                    if (leaf.sideTapIfEnabled === 'turn' && isPortraitRoleFull && useTapFlip && typeof locX === 'number' &&
                         (locX < centerW * 0.32 || locX > centerW * 0.68)) {
                       const dir = locX < centerW / 2 ? -1 : 1;
                       if (handleStep(dir)) playSfx('tap');
@@ -2112,6 +2119,7 @@ function TrioPageSlot({
     holdTimer.current = setTimeout(() => {
       holdTimer.current = null;
       holdFired.current = true;
+      friction.tap('sealed', true);
       onHoldComplete();
       setRevealing(true);
       if (reducedMotion) {
@@ -2553,6 +2561,7 @@ function FullscreenReaderOverlay({
     if (!sealed || page !== maxPage + 1 || unlockStatus === 'pending') return;
     const valid = () => mounted.current && currentPageRef.current === page;
     const reject = () => { if (valid()) setUnlockStatus('failed'); };
+    friction.tap('sealed', true);
     setUnlockStatus('pending');
     if (!app.openPage(page, () => {
       if (!valid()) return;
@@ -2576,7 +2585,11 @@ function FullscreenReaderOverlay({
   }, [externalPage, maxPage]);
 
   const fsAvailW = winW;
-  const supportsInk = !sealed && (isRole || Platform.OS === 'ios');
+  const decision = readerDecision({
+    mode: sealed ? 'sealed' : 'full', portrait: winW < winH, finger: isRole && fingerWriting,
+    zoom: isZoomed, network: app.connectionHealth,
+  }, nativeAvailable);
+  const supportsInk = decision.writable && (isRole || Platform.OS === 'ios');
   const useNativeRoleCanvas = supportsInk && nativeAvailable;
   const inkPage = readerInkPage(pageKind, page);
   const stageW = useNativeRoleCanvas ? fsAvailW : Math.round(fsAvailW * 0.92);
@@ -2587,7 +2600,7 @@ function FullscreenReaderOverlay({
   const resolvedNight = paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : app.night;
   const activeTool = app.readerNotes?.tool ?? 'off';
   const penActive = isRole && !nativeAvailable && !sealed && fsPenOpen && activeTool !== 'off';
-  const fingerActive = isRole && !sealed && fingerWriting;
+  const fingerActive = decision.finger;
 
   const { position: fsPosition, settle: settleFsPage } = usePagedPosition(page, pageKind);
   const fsSwipeStart = useSharedValue(page);
@@ -2602,7 +2615,7 @@ function FullscreenReaderOverlay({
   const isZoomedSV = useSharedValue(0);
   const pinching = useSharedValue(false);
   const containedRect = computeContainedPageRect(stageW, stageH, DEFAULT_PAGE_ASPECT);
-  const panPointerCount = fingerActive ? 2 : 1;
+  const panPointerCount = decision.panPointers;
 
   useEffect(() => {
     isZoomedSV.value = isZoomed ? 1 : 0;
@@ -2814,7 +2827,7 @@ function FullscreenReaderOverlay({
       .activeOffsetX([-7, 7])
       .failOffsetY([-24, 24])
       .maxPointers(1)
-      .enabled(sealed || (!fingerActive && !isZoomed))
+      .enabled(decision.nativeOuterSwipe)
       .onUpdate((e) => {
         'worklet';
         if (isZoomedSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
@@ -2876,7 +2889,7 @@ function FullscreenReaderOverlay({
   const pageHitRight = pageHitLeft + containedRect.width;
   const pageHitBottom = pageHitTop + containedRect.height;
 
-  const singleTapRaw = Gesture.Tap().enabled(!fingerActive);
+  const singleTapRaw = Gesture.Tap().enabled(decision.tap !== 'ink');
   const singleTap = attachStylusGuard(
     (typeof (singleTapRaw as { requireExternalGestureToFail?: (g: unknown) => typeof singleTapRaw }).requireExternalGestureToFail === 'function'
       ? singleTapRaw.requireExternalGestureToFail(doubleTap)
@@ -2905,7 +2918,7 @@ function FullscreenReaderOverlay({
   const undoFallback = () => app.readerNotes?.undoStroke?.(inkPage);
   const redoFallback = () => app.readerNotes?.redoStroke?.(inkPage);
   const historyTap = (count: number, apply: () => void) => attachStylusGuard(
-    Gesture.Tap().enabled(supportsInk).minPointers(count).maxDistance(8).maxDuration(250)
+    Gesture.Tap().enabled(supportsInk && decision.twoTap === 'undo').minPointers(count).maxDistance(8).maxDuration(250)
       .onEnd((_e, ok) => {
         'worklet';
         if (ok) runOnJS(apply)();
@@ -3044,6 +3057,7 @@ function FullscreenReaderOverlay({
                   <Pressable testID="fs-sealed-page" style={sealedStyle}
                     accessibilityRole="button" accessibilityLabel={`长按拆封第 ${page} 页`}
                     accessibilityState={{ busy: unlockStatus === 'pending' }}
+                    onPress={() => friction.tap('sealed', false)}
                     onLongPress={unlock} delayLongPress={dur('sK.holdUnseal') / 2}>
                     <Text style={{ color: palette.paperInk, fontSize: 24 }}>第 {page} 页</Text>
                     <Text style={{ color: palette.paperInk, marginTop: 16 }}>
@@ -3298,6 +3312,7 @@ function FullscreenReaderOverlay({
                     accessibilityState={{ selected: fingerActive }}
                     hitSlop={5}
                     onPress={() => {
+                      friction.mode('finger', !fingerActive);
                       setFingerWriting(!fingerActive);
                       setControlsVisible(true);
                       if (!fingerActive && !nativeAvailable && activeTool === 'off') app.readerNotes?.selectTool?.('pen');

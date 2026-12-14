@@ -383,12 +383,17 @@ describe('TalkScreen 群聊 @ 选人条与长按', () => {
       expect(latest()).toBeNull();
       act(() => mockList.onLayout({ nativeEvent: { layout: { height: 310 } } }));
       expect(mockScrollToOffset).toHaveBeenLastCalledWith({ offset: 1040, animated: false });
+      const { friction } = require('../src/data/friction') as typeof import('../src/data/friction');
+      const conflicts = () => friction.report().ranked.find(r => r.event === 'scroll_fight')?.count ?? 0;
+      const before = conflicts();
       act(() => {
-        mockList.onScroll(scrollEvent(950, 1350));
-        mockList.onScroll(scrollEvent(920, 1350));
+        mockList.onContentSizeChange(640, 1360);
+        mockList.onScroll(scrollEvent(950, 1360));
+        mockList.onScroll(scrollEvent(920, 1360));
       });
+      expect(conflicts()).toBe(before + 1);
       expect(latest()).not.toBeNull();
-      act(() => mockList.onScroll(scrollEvent(950, 1350)));
+      act(() => mockList.onScroll(scrollEvent(960, 1360)));
       expect(latest()).toBeNull();
     } finally {
       unmount();
