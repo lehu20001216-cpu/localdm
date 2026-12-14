@@ -329,6 +329,10 @@ try {
                 if ($scope.Typecheck -or $Frontend) {
                     npm run typecheck
                     Test-Step "$app typecheck"
+                    if ($app -eq 'pc-ui') {
+                        npm run lint
+                        Test-Step 'pc-ui lint'
+                    }
                 }
                 $tests = $scope.Tests
                 if ($tests.Count) {

@@ -12,7 +12,8 @@
 
 ## 用户定的规矩
 
-- 提交前先汇报改了什么，等用户批准再 `git commit`。
+- 提交前只按路径暂存或 `git add -u`（禁止 `git add -A` 扫入参考/输出大目录），先汇报改了什么，等用户批准再 `git commit`。
+- 存在任何未打通接口、失败/未跑的测试或未验真机项时，汇报首行必须写明「未完全搞定（卡在：…）」；只有零失败、零跳过才准报通过。
 - 改界面不用先出对比图或等批准，直接改完再给用户看。已有手势和按钮不能丢。
 - 组织者手册、真相、全部线索卡对所有平板随时开放，不加门槛；角色本仍长按逐页翻开。
 - 可以读 `stories/` 里的全部原件来核对，但汇报、提交和日志里不写剧情。
@@ -20,6 +21,7 @@
 
 ## 常用入口
 
+- C# 定向测试（先构建再加 `--no-build`，勿用 `--project` 触发 MTP 报错）：`dotnet build tests/LocalDm.Tests -v q && dotnet test tests/LocalDm.Tests --no-build --filter "FullyQualifiedName~关键字"`。
 - 只预览范围用 `pwsh -File scripts/check.ps1 -Plan`。去掉 `-Plan` 会验证当前工作区相对 HEAD 的改动，含已有的其他任务。小改动优先直接指定测试文件。
 - `-StagedOnly` 只按暂存路径选取，`-Since <提交>` 检查到 HEAD 的差异，`-Branch` 按与 main 的共同基线选择。测试读取磁盘文件，部分暂存时要核对范围。
 - 正式全量用 `pwsh -File scripts/check.ps1 -Full`。仅复用相同干净树的全量记录，`-ForceCheck` 可强制重跑。
