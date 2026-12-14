@@ -81,6 +81,20 @@ function renderHost(snapshot: PcShellSnapshot) {
 }
 
 describe('生产主持台单行语音胶囊', () => {
+  it('音频不可用时只高亮最新字幕，保留原文与重播入口', () => {
+    const { sent } = renderHost(createHostSnapshot(['a','b'].map(id => ({
+      id, author: '主持', text: '合成测试文本 ' + id, speechState: 'Failed',
+      speechNote: '语音暂不可用', canReplay: true,
+    }))))
+    const subtitle = screen.getByTestId('current-subtitle')
+    expect(subtitle).toHaveClass('caption-fallback')
+    expect(subtitle).toHaveTextContent('合成测试文本 b')
+    expect(within(subtitle).getByRole('status')).toHaveTextContent('语音暂不可用，请看字幕')
+    expect(screen.getAllByText('语音暂不可用，请看字幕')).toHaveLength(1)
+    fireEvent.click(within(subtitle).getByRole('button', { name: '重播这一段' }))
+    expect(sent).toContainEqual({ command: 'host.replay', payload: { text: 'b' } })
+  })
+
   it('主持回复在对话流中只保留单枚 24px 音控图标，点击即可重播同一条', () => {
     const { sent } = renderHost(createHostSnapshot([
       {

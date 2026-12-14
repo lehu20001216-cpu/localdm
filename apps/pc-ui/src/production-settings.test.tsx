@@ -71,6 +71,31 @@ describe('生产设置页即时生效与二维码展示', () => {
     expect(run).toHaveBeenLastCalledWith({command:'settings.toggle-feedback',payload:{}})
   })
 
+  it('uses the newly approved voice for preview, protects it during play and drops it on deletion', async () => {
+    const run = vi.fn(async () => true)
+    const page = (state: PcShellSnapshot) => <TooltipProvider><ProductionSettings state={state} run={run}/></TooltipProvider>
+    const old = createSnapshot({feedback:false, ownVoice:true, voiceStep:'正在审核'})
+    const {rerender} = render(page(old))
+    fireEvent.click(screen.getByText('声音进阶设置'))
+    fireEvent.click(screen.getByRole('button',{name:'查询并使用'}))
+    expect(run).toHaveBeenLastCalledWith({command:'settings.refresh-enrollment',payload:{}})
+    const voiceId = 'dashscope:cosyvoice-v3.5-plus-ld01234567-0123456789abcdef'
+    const ready = createSnapshot({feedback:false, ownVoice:true, voiceId, voices:[{id:voiceId,label:'本机音色'}]})
+    for (const phase of ['Playing','Paused'] as const) {
+      rerender(page({...ready, session:{...ready.session, state:phase}}))
+      expect((screen.getByRole('button',{name:'局后删除云端音色'}) as HTMLButtonElement).disabled).toBe(true)
+    }
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'试听'})) })
+    expect(run).toHaveBeenLastCalledWith({command:'settings.preview-selected-voice',payload:{text:voiceId}})
+    fireEvent.click(screen.getByRole('button',{name:'试听'}))
+    rerender(page(ready))
+    fireEvent.click(screen.getByRole('button',{name:'局后删除云端音色'}))
+    expect(run).toHaveBeenLastCalledWith({command:'settings.delete-enrollment',payload:{}})
+    rerender(page(createSnapshot({feedback:false,ownVoice:false})))
+    expect(screen.queryByRole('button',{name:'局后删除云端音色'})).toBeNull()
+    expect((screen.getByRole('button',{name:'开始录音并建档'}) as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('keeps the light color pair on the appearance reveal layer that shadows root variables', () => {
     const preset = JSON.parse(readFileSync('../../design/tokens/runtime-presets.json','utf8'))[0]
     const experienceJson = JSON.stringify(preset)

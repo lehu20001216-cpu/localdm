@@ -1,4 +1,6 @@
 using System.IO;
+using System.Net.Http;
+using LocalDm.Infrastructure.Voice;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Hosting;
@@ -9,6 +11,91 @@ namespace LocalDm.Tests;
 
 public sealed class SetupViewModelBehaviorTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task VoiceEnrollment_uses_only_ready_voice_and_recovers_its_receipt_for_deletion(bool failCreate)
+    {
+        using var root = new TempRoot();
+        using var wire = new VoiceEnrollmentTests.Wire(generated: true, failCreate: failCreate);
+        using var http = new HttpClient(wire);
+        using var mixer = new AudioMixerHost(false);
+        await using var tts = new TtsService(root.Path, mixer);
+        var store = NewStore(root.Path);
+        DashScopeApiKeyStore.Save(root.Path, "test-credential");
+        var gateway = new StubGateway();
+        var sample = VoiceEnrollmentTests.Audio();
+        var captures = 0;
+        var token = TestContext.Current.CancellationToken;
+        SetupViewModel Open() => new(store, gateway, tts, new HostDirector(gateway, tts))
+        {
+            EnrollmentClientFactory = _ => new VoiceEnrollmentClient("fake", http, DashScopeCosyVoiceOptions.DefaultEndpoint),
+            CaptureVoice = (consent, _, _, _) =>
+            {
+                if (!consent) throw new InvalidOperationException();
+                captures++;
+                return Task.FromResult(sample);
+            },
+        };
+
+        async Task Run(SetupViewModel vm, string step)
+        {
+            var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(vm.Busy) && !vm.Busy) idle.TrySetResult();
+            };
+            Assert.True(vm.ChangeVoice(step, step == "record"));
+            await idle.Task.WaitAsync(TimeSpan.FromSeconds(8), token);
+        }
+
+        var setup = Open();
+        await setup.LoadAsync(token);
+        Assert.False(setup.ChangeVoice("record"));
+        Assert.False(setup.ChangeVoice("delete"));
+        await Run(setup, "record");
+        Assert.Equal(1, captures);
+        Assert.True(sample.AsSpan().IndexOfAnyExcept((byte)0) < 0);
+        if (failCreate)
+        {
+            Assert.Equal(["create_voice"], wire.Calls);
+            Assert.False(setup.HasOwnedVoice);
+            Assert.Null(store.Load().CloudVoiceId);
+            Assert.Contains("不要重复录音", setup.VoiceStep);
+            Assert.DoesNotContain("must-not-echo", setup.VoiceStep);
+            return;
+        }
+
+        Assert.True(setup.HasOwnedVoice, setup.VoiceStep);
+        Assert.Equal(wire.Receipt, store.Load().CloudVoiceId);
+        Assert.Equal(VoiceEnrollmentClient.Model, store.Load().CloudVoiceModel);
+        Assert.Equal(DashScopeVoiceCatalog.ForVoice(wire.Receipt), setup.VoiceId);
+        Assert.Contains(setup.AvailableVoices, voice => voice.Name == setup.VoiceId);
+        Assert.True(setup.PreviewVoiceCommand.CanExecute(null));
+        var preview = new TurnLatencyTests.Trial();
+        CloudVoiceConfigurator.Apply(tts, store.Load(), root.Path, () => new TurnLatencyTests.Scripted(preview));
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        setup.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(setup.Busy) && !setup.Busy) done.TrySetResult();
+        };
+        setup.PreviewVoiceCommand.Execute(null);
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        Assert.Equal("试听完成。", setup.Status);
+        Assert.Equal(VoiceEnrollmentClient.Model, preview.Model);
+        Assert.Equal(wire.Receipt, preview.Voice);
+        Assert.Equal(1, preview.Finishes);
+        var restarted = Open();
+        await restarted.LoadAsync(token);
+        Assert.True(restarted.HasOwnedVoice);
+        Assert.False(restarted.ChangeVoice("record", consent: true));
+        await Run(restarted, "delete");
+        Assert.False(restarted.HasOwnedVoice);
+        Assert.Null(store.Load().CloudVoiceId);
+        Assert.NotEqual(setup.VoiceId, restarted.VoiceId);
+        Assert.Equal(["create_voice", "query_voice", "query_voice", "delete_voice"], wire.Calls);
+    }
+
     [Fact]
     public async Task Load_replaces_unavailable_saved_voice_with_first_available_voice()
     {

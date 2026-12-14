@@ -679,7 +679,7 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
                     aria-checked={setup.feedback} disabled={setup.busy} onClick={() => void run({command:'settings.toggle-feedback',payload:{}})}><i /></button>
                 </P5Row>
                 {!setup.ownVoice && !setup.recordingVoice && <>
-                  <p>使用默认麦克风，第一秒保持安静，然后自然朗读：今天的天气很好，清晨的阳光照进窗子。我整理好桌面的物品，给自己倒了一杯水，准备开始新的一天。</p>
+                  <p>使用默认麦克风，第一秒保持安静，然后连续朗读至少五秒，停顿不超过两秒：今天的天气很好，清晨的阳光照进窗子。我整理好桌面的物品，给自己倒了一杯水，准备开始新的一天。</p>
                   <label><input type="checkbox" checked={consent} disabled={setup.busy} onChange={event => setConsent(event.target.checked)} />
                     我只录本人的声音，同意将通过质检的十五秒录音发送给阿里云百炼建立可合成语音的音色，可能产生费用。本机不留录音，云端音色将在局后由我删除。</label>
                 </>}

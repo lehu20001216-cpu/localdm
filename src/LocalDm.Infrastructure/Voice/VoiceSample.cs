@@ -30,9 +30,29 @@ public static class VoiceSample
         int voiced = 0, clipped = 0;
         foreach (var s in data) if (s is < -32500 or > 32500) clipped++;
         if (clipped > data.Length / 1000) throw new InvalidDataException("音量过大，请稍离话筒再试。");
+        // Energy windows are a local quality gate, not speech recognition.
+        // Tolerate short gaps between syllables, never count silence as speech.
+        var threshold = Math.Max(-38, noise + 14);
+        var silence = 10; // The initial one-second room-tone sample is also in the uploaded WAV.
+        int run = 0, longest = 0, longestPause = 0;
         for (var i = SampleRate; i < data.Length; i += 1600)
-            if (Db(data.Slice(i, 1600)) > Math.Max(-38, noise + 14)) voiced++;
-        if (voiced < 60) throw new InvalidDataException("可用人声不足，请靠近话筒、连续朗读后重试。");
+        {
+            if (Db(data.Slice(i, 1600)) > threshold)
+            {
+                voiced++;
+                silence = 0;
+                longest = Math.Max(longest, ++run);
+            }
+            else
+            {
+                longestPause = Math.Max(longestPause, ++silence);
+                if (silence >= 8) run = 0;
+            }
+        }
+        if (voiced < 60 || longest < 50)
+            throw new InvalidDataException("有效声音不足，请靠近话筒，至少连续朗读五秒。");
+        if (longestPause > 20)
+            throw new InvalidDataException("停顿超过两秒，请在第一秒结束时开始朗读，保持自然语速。");
     }
 
     public static byte[] AsWave(ReadOnlySpan<byte> pcm)

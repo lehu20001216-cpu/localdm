@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$StagedOnly,
     [switch]$Quick,
     [switch]$Full,
@@ -315,9 +315,11 @@ try {
             Push-Location "apps/$app"
             try {
                 $runner = if ($app -eq 'pc-ui') { 'vitest' } else { 'jest' }
-                if (!(Test-Path "node_modules/$runner/package.json") -or !(Test-Path 'node_modules/typescript/package.json')) {
-                    npm ci --no-audit --no-fund
-                    Test-Step "$app npm ci"
+                foreach ($dep in $runner, 'typescript') {
+                    if (!(Test-Path "node_modules/$dep/package.json" -PathType Leaf) -and
+                        !(Test-Path (Join-Path $repoRoot "node_modules/$dep/package.json") -PathType Leaf)) {
+                        throw "$app 需要 $dep，请按仓库 pnpm 规程准备依赖。"
+                    }
                 }
                 if ($app -eq 'pc-ui' -and $checkTokens) {
                     npm run tokens:check

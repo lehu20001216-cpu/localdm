@@ -10,12 +10,13 @@ namespace LocalDm.Tests;
 
 public sealed class TurnLatencyTests
 {
-    private sealed class Trial
+    internal sealed class Trial
     {
         public readonly long Origin = Stopwatch.GetTimestamp();
         public readonly double[] First = [-1, -1, -1, -1, -1];
         public int Connections, Runs, Sends, Finishes, Disposals;
         public List<bool> Styled { get; } = [];
+        public string? Model, Voice;
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public void Mark(int i)
         {
@@ -23,7 +24,7 @@ public sealed class TurnLatencyTests
         }
     }
 
-    private sealed class Scripted(Trial trial) : IDashScopeTransport
+    internal sealed class Scripted(Trial trial) : IDashScopeTransport
     {
         private readonly Channel<DashScopeFrame> _events = Channel.CreateUnbounded<DashScopeFrame>();
         public async Task ConnectAsync(Uri endpoint, string key, CancellationToken token)
@@ -41,6 +42,9 @@ public sealed class TurnLatencyTests
             {
                 case "run-task":
                     Interlocked.Increment(ref trial.Runs);
+                    var payload = doc.RootElement.GetProperty("payload");
+                    trial.Model = payload.GetProperty("model").GetString();
+                    trial.Voice = payload.GetProperty("parameters").GetProperty("voice").GetString();
                     trial.Styled.Add(doc.RootElement.GetProperty("payload").GetProperty("parameters")
                         .TryGetProperty("instruction", out _));
                     await Task.Delay(8, token);

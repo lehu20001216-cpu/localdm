@@ -15,7 +15,7 @@ public sealed class VoiceEnrollmentClient
     public const string Model = "cosyvoice-v3.5-plus";
     private static readonly HttpClient Shared = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
-        Timeout = TimeSpan.FromSeconds(20),
+        Timeout = TimeSpan.FromSeconds(50),
         MaxResponseContentBufferSize = 32768,
     };
     private readonly HttpClient _client;
@@ -31,6 +31,9 @@ public sealed class VoiceEnrollmentClient
         if (origin.Scheme != "wss" || !origin.IsDefaultPort || !string.IsNullOrEmpty(origin.UserInfo) ||
             origin.Host is not ("dashscope.aliyuncs.com" or "dashscope-intl.aliyuncs.com"))
             throw new InvalidOperationException("复刻仅支持百炼官方地域端点。");
+        // The fixed v3.5-plus target is not offered in Singapore. Never reroute its key to Beijing.
+        if (origin.Host == "dashscope-intl.aliyuncs.com")
+            throw new InvalidOperationException("当前复刻模型仅支持百炼北京地域，未录音或上传。");
         _endpoint = new Uri("https://" + origin.Host + Route);
     }
 
@@ -38,8 +41,11 @@ public sealed class VoiceEnrollmentClient
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, _endpoint);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _key);
-        request.Content = JsonContent.Create(new { model = "voice-enrollment", input });
-        using var result = await _client.SendAsync(request, token).ConfigureAwait(false);
+        // Use the same non-chunked POST as the successful direct-upload probe.
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new { model = "voice-enrollment", input });
+        request.Content = new ByteArrayContent(payload);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        using var result = await SendAsync(request, payload, token).ConfigureAwait(false);
         if (!result.IsSuccessStatusCode)
             throw new HttpRequestException("百炼未接受请求。", null, result.StatusCode);
         var body = await result.Content.ReadFromJsonAsync<JsonElement>(token).ConfigureAwait(false);
@@ -50,14 +56,21 @@ public sealed class VoiceEnrollmentClient
         return output;
     }
 
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, byte[] payload, CancellationToken token)
+    {
+        try { return await _client.SendAsync(request, token).ConfigureAwait(false); }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(payload); }
+    }
+
     public static bool IsCreatedHere(string? id) => id is not null &&
         Regex.IsMatch(id, @"\Acosyvoice-v3\.5-plus-ld[0-9a-f]{8}-[0-9a-zA-Z]{8,100}\z");
 
     public async Task<string> CreateAsync(byte[] wav, string prefix, bool consent, CancellationToken token)
     {
         if (!consent) throw new InvalidOperationException("须经本人授权。");
-        if (!Regex.IsMatch(prefix, @"\A[a-zA-Z0-9]{1,10}\z"))
-            throw new ArgumentException("前缀只允许一至十个字母数字。", nameof(prefix));
+        // A successful creation must yield a receipt that QueryAsync/DeleteAsync accept.
+        if (!Regex.IsMatch(prefix, @"\Ald[0-9a-f]{8}\z"))
+            throw new ArgumentException("请使用本机向导生成的复刻前缀。", nameof(prefix));
         VoiceSample.Verify(wav);
         var output = await RequestAsync(new
         {

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using LocalDm.Infrastructure.Voice;
@@ -7,6 +8,10 @@ namespace LocalDm.App.ViewModels;
 
 public sealed partial class SetupViewModel
 {
+    internal Func<string, VoiceEnrollmentClient> EnrollmentClientFactory { get; init; } = key => new(key);
+    internal Func<bool, AudioMixerHost, IProgress<(int Seconds, double Level, double Floor)>,
+        CancellationToken, Task<byte[]>> CaptureVoice { get; init; } = VoiceSample.CaptureAsync;
+
     private CancellationTokenSource? _recording;
     private string? _ownedVoice;
     private string ReceiptPath => Path.Combine(DataRootPath, "secrets", "enrolled-voice.dat");
@@ -18,6 +23,7 @@ public sealed partial class SetupViewModel
 
     private void ReadReceipt()
     {
+        _ownedVoice = null;
         try
         {
             if (File.Exists(ReceiptPath))
@@ -87,7 +93,13 @@ public sealed partial class SetupViewModel
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(110));
         try
         {
-            var client = new VoiceEnrollmentClient(key);
+            VoiceEnrollmentClient client;
+            try { client = EnrollmentClientFactory(key); }
+            catch (InvalidOperationException)
+            {
+                VoiceStep = "当前复刻模型需要百炼北京地域端点，未录音或上传。";
+                return;
+            }
             if (step == "record")
             {
                 using var capture = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
@@ -99,7 +111,7 @@ public sealed partial class SetupViewModel
                     if (_recording != capture) return;
                     VoiceStep = $"{(sample.Seconds == 0 ? "安静测底噪" : "请朗读")} {sample.Seconds}/15 秒　音量 {sample.Level:F0} 分贝　底噪 {sample.Floor:F0} 分贝";
                 });
-                var wav = await VoiceSample.CaptureAsync(consent, service.Mixer, progress, capture.Token);
+                var wav = await CaptureVoice(consent, service.Mixer, progress, capture.Token);
                 try
                 {
                     capture.Token.ThrowIfCancellationRequested();
@@ -131,7 +143,7 @@ public sealed partial class SetupViewModel
                 {
                     case VoiceReview.Ready:
                         SetVoice(voice, true);
-                        VoiceStep = "复刻完成，本局已切换。";
+                        VoiceStep = "复刻完成，已选中该音色。可点上方“试听”检查效果。";
                         return;
                     case VoiceReview.Rejected:
                         VoiceStep = "审核未通过。请先删除这次建档，再重新录制。";
@@ -143,6 +155,17 @@ public sealed partial class SetupViewModel
         }
         catch (OperationCanceledException) { VoiceStep = _recording?.IsCancellationRequested == true && !limit.IsCancellationRequested ? "已取消录音，未上传。" : "请求超时，请核对百炼状态。"; }
         catch (InvalidDataException ex) when (_recording is not null) { VoiceStep = ex.Message; }
+        catch (HttpRequestException ex) when (step == "record" && !HasOwnedVoice)
+        {
+            // Never expose a raw service body, URL, credential or recording.
+            VoiceStep = (int?)ex.StatusCode switch
+            {
+                401 or 403 => "请核对百炼北京地域密钥与权限。",
+                429 => "百炼暂时限流，请稍后再试。",
+                400 => "百炼未接受录音，请检查音质和复刻配置。",
+                _ => "未确认百炼建档结果，请先到百炼控制台核对，不要重复录音。",
+            };
+        }
         catch { VoiceStep = HasOwnedVoice ? "请求未完成，可重查或删除本机创建的音色。" : "未完成，请检查麦克风和百炼配置。"; }
         finally
         {

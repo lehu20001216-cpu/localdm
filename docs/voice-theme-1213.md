@@ -16,9 +16,9 @@
 - 仅导出三类字段及预设名称，不包含语音授权、密钥或业务内容。高级编辑尚未应用时显示的是草稿；恢复本机默认会恢复首次启用前的桌面规则。
 
 ## 验证边界
-测试使用本机合成文本、合成波形、替身传输与回环请求。可用 LOCALDM_TRACE_TEST_MS=1 将 10 轮模拟的五个相对毫秒数、建连数写到测试程序集相邻的 TurnLatencyMetrics.csv，不含正文。真实联网、扬声器与麦克风、设备显示与触感需另验。
+自动化测试使用本机合成文本、合成波形、替身传输与回环请求；另有下文单次真实复刻接口核查。可用 LOCALDM_TRACE_TEST_MS=1 将 10 轮模拟的五个相对毫秒数、建连数写到测试程序集相邻的 TurnLatencyMetrics.csv，不含正文。模型对话联网、扬声器与麦克风、设备显示与触感需另验。
 
-## 本轮复核记录
+## 先前语音主题批次的复核记录
 
 - 基线：本地主干 155c2c8a，独立分支 feat/voice-theme-1213。主题注册数据没有改调色源和生成脚本。并行美化分支未合并，合流需逐块核对 ProductionShell.tsx 与 styles.css。
 - 本次不是线上延时。流程用 10 轮确定性合成输入，WebSocket、模型、声音设备都是本地替身；刻意加入固定模型与网络等待，系统定时器调度也有成本。这些数值只用于核对管线逻辑，不能据此预测百炼或真人开局时延。首帧指收到第一份有效 PCM 而不是扬声器出声。
@@ -35,6 +35,23 @@
 - 同音色同语气用例 10 轮连接总数由 20 降到 10。恢复普通语气时，带语气的任务会结束，不能污染后面的句子。等待音在本地慢合成时也等到首帧才结束。
 - 单工编译零警告、零错误，语音/复刻/主题/设置/协议等定向回归 155/155；中断播报的两个分支和平板主题 ETag 刷新 3/3。没有运行整仓回归。离线没有本机可用权重，因此仍需以真机复核本地发声、授权录音、播出及外放防误打断。
 - PC 定向 Vitest：设置 16/16、主题校验和变量回退 2/2、设计字面量守卫 3/3、协议解析 3/3；首次 23/24，原生折叠在测试 DOM 中仍可找到高级命令，现折叠时彻底卸载内容，保持原断言。平板主题 Jest：iOS 3/3、Android 3/3；首个测试环境不能加载原生 Worklets，仅隔离动画时序依赖后复测，颜色解析、可读性保护和主题合并使用生产实现。双端 tsc、源码守卫、git diff --check 均通过。未以浏览器或真机验证实际显示，未运行整局。
-- 实际远端仅一次合成测试音的 create_voice，使用北京端点、voice-enrollment、cosyvoice-v3.5-plus 与 audio 字段 Data URI；HTTP 500 / InternalError，未返回音色编号。没有重试，也没有凭据可以查询或删除。不能据此确定必须使用公网存储，不能视为云端创建、查询、删除已打通。没有已配置且获准使用的模型端点，未做真实十轮模型对话。
+- 先前批次的实际远端仅一次合成测试音的 create_voice，使用北京端点、voice-enrollment、cosyvoice-v3.5-plus 与 audio 字段 Data URI；HTTP 500 / InternalError，未返回音色编号。没有重试，也没有凭据可以查询或删除。不能据此确定必须使用公网存储，不能视为云端创建、查询、删除已打通。没有已配置且获准使用的模型端点，未做真实十轮模型对话。
 
 协议参考：[百炼声音复刻与设计 HTTP 接口](https://help.aliyun.com/zh/model-studio/voice-clone-design-http-api)；[百炼声音复刻说明](https://help.aliyun.com/zh/model-studio/voice-cloning-user-guide)。
+
+## 百炼复刻复核（主仓 09f44641）
+
+- 依据[官方 HTTP 参考](https://help.aliyun.com/zh/model-studio/voice-clone-design-http-api)及[录音条件与地域](https://help.aliyun.com/zh/model-studio/voice-cloning-user-guide)，业务空间独立域名为推荐方式，既有北京共享域名仍可用。当前项目没有指定业务空间，沿用已配置的北京共享端点；不推断其他地域或其他模型也可用。
+- 真实接口探测（与应用内模拟分开）：只使用一次性、程序合成的无身份中文音素测试音，非本人录音、不使用成品音色。15 秒单声道 PCM16 WAV，16 kHz，480044 字节，首秒静音，128 个 100 毫秒窗达能量门槛。只在内存处理，未上传任何公网存储，不记录密钥、原音、音色编号或完整响应。
+- 独立 HTTP 探针向北京共享端点发送 voice-enrollment，input.action 为 create_voice，target_model 为 cosyvoice-v3.5-plus，audio 取 WAV 的 Base64 Data URI。创建 200，一次；查询 200 三次，依次 DEPLOYING、DEPLOYING、OK。使用新建音色及同模型通过双向 WebSocket 合成短句，收到任务完成事件及 49392 字节非静音 PCM（22050 Hz）。仅删除本次创建的临时音色，delete_voice 返回 200。没有打开麦克风、调用真人录音、实际播放或改写用户设置。
+- 结论：该端点、直接上传格式、模型、采样率与时长组合可用，无须提供公网 URL。前次 500 缺少服务端定位依据，不能归因给单一因素。请求改用确定长度的 JSON 发送，避免分块差异；不是证明旧服务端故障由分块引起。
+- 应用入口：设置、主持人、声音进阶设置。本人同意后录音，第一秒安静，随后至少连续读五秒，避免超过两秒的停顿。音量窗检查不等于语音识别。本机校验合格后才直送；云端就绪后选中该音色，需主动点击上方「试听」。断开后用「查询并使用」恢复，不重复建档。若建档失败且未拿到凭据，请先在控制台核对，勿反复录制。局后可删除本机有加密凭据的音色。
+- 本机当前应用数据目录与开发运行目录均无 models/kokoro。这不等于在设备上实测过离线播音。云端失败后的字幕与下一轮不阻塞使用本地替身验证；正式包、真实麦克风、外放、真实断网及整局人工体验未验证。
+
+### 本次定向验证
+
+- 下列测试清空进程内云端凭据，使用隔离目录、虚拟录音和替身传输，不创建额外云端音色。覆盖未同意、底噪/削波、停顿和有效音量、区域与归属、HTTP 500 不重建、就绪后才选中、试听命令使用本次音色和绑定模型、重开设置后读取加密凭据并删除，以及局中不可删除。
+- 先加载 `. .\scripts\workspace-env.ps1`，复用树外还原结果。单工 `dotnet build tests/LocalDm.Tests -v q -m:1 -nr:false -p:UseSharedCompilation=false --no-restore`：0 警告，0 错误。
+- `dotnet test tests/LocalDm.Tests --no-build --filter "FullyQualifiedName~VoiceEnrollment|FullyQualifiedName~DashScopeCosyVoice|FullyQualifiedName~TtsService"`：30/30；追加筛选 `FullyQualifiedName~TurnLatencyTests.Silent_fallback`：3/3。模拟断网、超时、云端拒绝，连续两轮均保留字幕、无重试占用。
+- `pwsh -NoProfile -File scripts/check.ps1 -Frontend pc-ui` 退出 0，类型检查、零警告 ESLint 正常，设置页 17/17、主持台 8/8；最新失败字幕有高亮样式、提示与重播入口。以上均 0 失败、0 跳过。没有做全仓回归。
+- 验证入口兼容 pnpm 提升到仓根的已装依赖，缺件明确失败，不在工作区运行 npm ci。此修复与百炼服务端 500 无因果关系。
