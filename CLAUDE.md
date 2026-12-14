@@ -32,6 +32,7 @@
 - 交付 ipa 前按 `apps/tablet-rn/README.md` 的真机清单验收。文件名带「未验收」的只装一台试，不发给其他人。
 - 开局时调线索卡图、查角色读到第几页：`python scripts/story-query.py --help`。
 - Current state: `HANDOFF.md`
+- 画稿、改界面、翻新页面前先读 `DESIGN.md`，先发它要求的三行再动手。
 - UI/UX review & mockup-adaptation standards: `CODING_STANDARDS.md`
 
 ## Rules and what enforces them
