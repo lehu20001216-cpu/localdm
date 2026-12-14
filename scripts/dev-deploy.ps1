@@ -18,6 +18,7 @@ param(
     [switch]$BuildWeb,
     [switch]$CheckPcUi,
     [switch]$RequireWalk,
+    [switch]$RequireDesignOracle,
     [switch]$SkipChecks,  # 兼容旧调用，默认仅构建
     [switch]$SkipWalk,  # 兼容旧调用，默认不要求走查记录
     [switch]$StopRunning,
@@ -34,6 +35,10 @@ if (($CheckPcUi -and $SkipChecks) -or ($RequireWalk -and $SkipWalk)) { throw '�
 if ($RequireWalk -and !$Rollback) {
     & node (Join-Path $repoRoot 'scripts\story-walk.mjs') --check
     if ($LASTEXITCODE -ne 0) { throw '找不到当前界面的走查通过记录。' }
+}
+if ($RequireDesignOracle -and !$Rollback) {
+    & node (Join-Path $repoRoot 'scripts\verify-design-oracle.mjs') --check-signoff
+    if ($LASTEXITCODE -ne 0) { throw '当前界面尚未通过外部设计真值门禁并登记用户看图签字（node scripts/verify-design-oracle.mjs），禁止覆盖正式安装目录。' }
 }
 
 # 进程检查：同步或回滚前确保没有占用安装目录文件的进程

@@ -14,7 +14,7 @@
 
 - 提交前只按路径暂存或 `git add -u`（禁止 `git add -A` 扫入参考/输出大目录），先汇报改了什么，等用户批准再 `git commit`。
 - 存在任何未打通接口、失败/未跑的测试或未验真机项时，汇报首行必须写明「未完全搞定（卡在：…）」；只有零失败、零跳过才准报通过。
-- 改界面不用先出对比图或等批准，直接改完再给用户看。已有手势和按钮不能丢。
+- 局部小修不用先出对比图，直接改完给用户看；**按设计稿改界面/多页重构**严禁留旧壳凑绿灯或自批豁免：先做 1–2 页样板跑 `node scripts/verify-design-oracle.mjs` 并直接贴出「左设计稿｜右真实运行画面」并排印样等用户签字，未获看图批准严禁批量铺开、合入 `main`、覆盖本机软件或打 ipa；谁改过代码谁无权自判通过，必须拉只读盲审子代理（屏蔽施工方自评说明）独立核验。已有手势、按钮和 `docs/INVARIANTS.md` 不能丢。
 - 组织者手册、真相、全部线索卡对所有平板随时开放，不加门槛；角色本仍长按逐页翻开。
 - 可以读 `stories/` 里的全部原件来核对，但汇报、提交和日志里不写剧情。
 - 所有给用户看的文字都用中文，包括进度说明。
@@ -47,3 +47,4 @@
 | Fast commit checks | `.githooks/pre-commit` checks staged whitespace and dependency lock files only. All worktrees share the main checkout's copy: `git config core.hooksPath D:/2/dev/dm/.githooks`. |
 | Formal Windows release | `packaging/windows/Publish.ps1` requires `scripts/check.ps1 -Full` |
 | Optional UI evidence | `scripts/story-walk.mjs` and `docs/ui-redesign/parity/tools/r7/regress-guard.mjs` when needed |
+| Design oracle landmarks, legacy-shell zeroing, waiver ledger & stage-gate | `scripts/verify-design-oracle.mjs` + `scripts/design-waivers.json` (waiver schema checked by `scripts/check-app-source.mjs`) |

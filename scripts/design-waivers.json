@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "description": "设计真值偏离豁免账本。施工方与验收方零自批权限；仅用户在看过并排实图后明确批准的偏离才准登记，缺日期或用户原话在 check-app-source.mjs 中直接报错。",
+  "approvedWaivers": []
+}

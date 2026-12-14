@@ -5,6 +5,8 @@
 // 2. parity 字样只准减不准增：比对专用的外观开关不准进 app；夹具入口登记在 parity-flags-allow.json，
 //    --update-parity 只在人工确认新增是夹具入口后由总设计师运行。
 // 3. 带 #! 的脚本必须是 LF 换行（.gitattributes 全仓库 eol=lf，不准再按扩展名覆盖），否则 CRLF 检出后跑不起来。
+// 4. 禁止在 apps/ 测试中用 toHaveScreenshot 建立自指视觉快照基线；视觉还原一律走外部设计真值 scripts/verify-design-oracle.mjs。
+// 5. scripts/design-waivers.json 中的每条豁免必须带真实用户批准日期（YYYY-MM-DD）与用户原话（userQuote），严禁施工方/验收方自填免责。
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -63,6 +65,60 @@ if (args.includes('--update-parity')) {
 }
 for (const [f, n] of Object.entries(parity)) {
   if (n > (allow[f] ?? 0)) failures.push(`${f} parity 字样新增（${allow[f] ?? 0} → ${n}）：比对专用的外观开关不准进 app，场景状态只由 apps/tablet-rn/src/data/parityShowcase.ts 注入数据；确属夹具入口交总设计师登记。`)
+}
+
+// 4. 拦截自指视觉快照（toHaveScreenshot 自己拍自己当基线）
+for (const e2eBase of ['apps/pc-ui/e2e', 'apps/tablet-rn']) {
+  for (const f of walk(path.join(root, e2eBase))) {
+    const rel = path.relative(root, f).split(path.sep).join('/')
+    if (rel.includes('.spec.ts-snapshots/') && rel.endsWith('.png')) {
+      failures.push(`${rel} 残留自指视觉快照 PNG：禁止用分支自截图建基线，请删除并改用 node scripts/verify-design-oracle.mjs 对照外部设计稿真值。`)
+      continue
+    }
+    if (!/\.(spec|test)\.[jt]sx?$/.test(rel)) continue
+    const code = stripComments(fs.readFileSync(f, 'utf8'))
+    code.split('\n').forEach((line, i) => {
+      if (/\btoHaveScreenshot\s*\(/.test(line)) {
+        failures.push(`${rel}:${i + 1} 禁止调用 toHaveScreenshot 建立自指快照：自截图自比会造成旧壳假通过，请改用 node scripts/verify-design-oracle.mjs 对照外部设计稿。`)
+      }
+    })
+  }
+}
+
+// 5. 校验设计真值偏离豁免账本（零自批豁免权）
+const waiverFile = path.join(here, 'design-waivers.json')
+if (!fs.existsSync(waiverFile)) {
+  failures.push('缺少 scripts/design-waivers.json：设计偏离豁免账本不可删除。')
+} else {
+  try {
+    const ledger = JSON.parse(fs.readFileSync(waiverFile, 'utf8'))
+    if (!Array.isArray(ledger.approvedWaivers)) {
+      failures.push('scripts/design-waivers.json 缺少 approvedWaivers 数组。')
+    } else {
+      const placeholderRe = /^(todo|tbd|none|n\/a|auto|agent|dot|self|暂定|待定|自动|免责)$/i
+      ledger.approvedWaivers.forEach((w, idx) => {
+        const tag = `scripts/design-waivers.json#${idx + 1}`
+        if (!w || typeof w !== 'object') {
+          failures.push(`${tag} 格式非法。`)
+          return
+        }
+        if (typeof w.page !== 'string' || !/^(pc|rn)\/[a-z0-9-]+$/.test(w.page)) {
+          failures.push(`${tag} page 必须形如 pc/library 或 rn/pick。`)
+        }
+        if (typeof w.ruleId !== 'string' || w.ruleId.trim().length < 3) {
+          failures.push(`${tag} 缺少明确的 ruleId。`)
+        }
+        if (typeof w.approvedByUserOn !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(w.approvedByUserOn)) {
+          failures.push(`${tag} 缺少用户批准日期 approvedByUserOn (YYYY-MM-DD)：施工方与验收方无权自批豁免。`)
+        }
+        if (typeof w.userQuote !== 'string' || w.userQuote.trim().length < 4 || placeholderRe.test(w.userQuote.trim())) {
+          failures.push(`${tag} 缺少真实用户批准原话 userQuote：未经用户明确批准严禁写入豁免。`)
+        }
+      })
+    }
+  } catch (e) {
+    failures.push(`scripts/design-waivers.json JSON 解析失败：${e.message}`)
+  }
 }
 
 const git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', maxBuffer: 64 << 20 })
