@@ -43,32 +43,18 @@ npx jest --runTestsByPath __tests__/<相关测试>
 
 验收覆盖主屏名称与 Logo、扫码进入没有导入剧本的大厅、手输地址进入已有剧本的大厅、强退再开、主持电脑离线时启动、从故障版本覆盖升级。先做保留数据的升级测试，再用干净设备做首次安装验收。在签名后的文件上计算 SHA-256。每项填写实际结果及可追查的截图、录像或日志路径。
 
-```json
-{
-  "unsigned_ipa_sha256": "<build-record.json 中的 ipa_sha256>",
-  "signed_ipa_sha256": "<最终签名 IPA 的 SHA-256>",
-  "signed_bundle_id": "<安装后的应用标识>",
-  "device": "<iPad 型号>",
-  "ipados": "<iPadOS 版本>",
-  "tested_at": "<含时区的时间>",
-  "checks": {
-    "fresh_install_brand": {"result": "pending", "evidence": ""},
-    "scan_join_empty_lobby": {"result": "pending", "evidence": ""},
-    "manual_join": {"result": "pending", "evidence": ""},
-    "force_quit_reopen": {"result": "pending", "evidence": ""},
-    "host_offline_start": {"result": "pending", "evidence": ""},
-    "upgrade_from_faulty_build": {"result": "pending", "evidence": ""},
-    "open_every_modal": {"result": "pending", "evidence": ""}
-  }
-}
-```
+将 [device-acceptance.json](./device-acceptance.json) 模板复制到本地验收目录。不要在仓库提交填写过的表、设备报告或真实数据。填入未签名构建和签名安装文件的哈希、安装标识、含时区的时间及每项检查的结论和本地证据编号。未测保留 pending。机型、系统与构建号随本局报告自动带出，不用手填，不能以设备名称、Expo Go、模拟或调试包替代。
+
+实局前台自动采集，切到后台或离局自动留本机快照，不主动发送。有效采样至少 60 秒后，阅读设置内展开「平板设备与离线管理」，选择「导出数据」保存 localdm-experience.json；「导出榜单」为人工查看的 Markdown。下局真机顺手验证：记录导出用时 export_seconds（应不超过 60 秒），运行前后用 `pwsh -File scripts/ipad-device.ps1 crashes` 比较同一安装的新增记录，new_crashes 必须实测为 0。估算超过 25 ms/s 时写明 hitch_review 与复核证据。此采样来自 UI 回调间隔，以 60 帧预算估算，不是系统诊断。
+
+[十分钟 RITE](../../docs/ipad-playtest-20261213/RITE-10min.md) 包括新增六项：旋转和跨页、第二指撤笔、陌生人独立操作、断线接管、导出、新增崩溃。[审计口径](../../docs/ipad-playtest-20261213/experience-audit.md) 和 [细节清单](../../docs/ipad-playtest-20261213/paper-cuts.md) 供下局复核。
 
 `open_every_modal`：在一局里依次点开线索卡大图、聊天图片、悄悄话图片、发言时附线索的面板，每个都能打开再关上。在横屏、竖屏分别进入，各旋转一次再关闭。再查头像/壁纸相册、扫码相机、原生看图与 PDF 系统分享。仅以安装包真机结果为准；更改方向配置需重新构建，不靠热更新验收。
 
 在仓库根目录执行以下命令。只有全部检查为 `pass` 且通过产物比对的签名包，才会进入 `artifacts/ipa/verified/<SHA-256>/`。
 
 ```powershell
-python scripts/validate-tablet-ipa.py signed.ipa --build-record build-record.json --acceptance device-acceptance.json
+python scripts/validate-tablet-ipa.py signed.ipa --build-record build-record.json --acceptance device-acceptance.json --experience localdm-experience.json
 ```
 
 ## Expo Go 与正式打包的差异

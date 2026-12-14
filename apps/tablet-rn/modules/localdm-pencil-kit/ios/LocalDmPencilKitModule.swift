@@ -510,6 +510,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
   let onEdgePage = EventDispatcher()
   let onLongPress = EventDispatcher()
   let onPencilTouch = EventDispatcher()
+  let onSecondFingerCancellation = EventDispatcher()
   let onDismissDragUpdate = EventDispatcher()
   let onDismissDragEnd = EventDispatcher()
 
@@ -934,6 +935,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     if count > 1 && !rejectFingerSequence {
       // Cancel before the scroll view takes over. A partial erasure must roll back too.
       rejectFingerSequence = true
+      if toolDown && strokeStart != nil { onSecondFingerCancellation([:]) }
       let before = strokeStart ?? lastCanonicalDrawing
       toolDown = false
       strokeStart = nil
@@ -1448,7 +1450,7 @@ public class LocalDmPencilKitModule: Module {
     }
 
     View(LocalDmPencilKitCanvasView.self) {
-      Events("onReady", "onZoomChanged", "onTap", "onEdgePage", "onLongPress", "onPencilTouch", "onDismissDragUpdate", "onDismissDragEnd")
+      Events("onReady", "onZoomChanged", "onTap", "onEdgePage", "onLongPress", "onPencilTouch", "onSecondFingerCancellation", "onDismissDragUpdate", "onDismissDragEnd")
 
       Prop("sessionKey") { (view: LocalDmPencilKitCanvasView, v: String) in view.nextSessionKey = v }
       Prop("roleId") { (view: LocalDmPencilKitCanvasView, v: String) in view.nextRoleId = v }

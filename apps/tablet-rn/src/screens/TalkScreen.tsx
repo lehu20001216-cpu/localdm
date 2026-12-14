@@ -54,6 +54,7 @@ import { GlassModal } from '../components/GlassModal';
 import { SecretSubmissionCard } from '../components/SecretSubmissionCard';
 import { renderMarkdownBold } from '../components/markdownText';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { friction } from '../data/friction';
 import { BackToLatest, useChatFollow, type ChatListProps } from '../components/ChatFollow';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { talkInputBottom } from '../components/androidLayout';
@@ -198,6 +199,7 @@ export function TalkScreen({
   const keyboardInset = useKeyboardInset();
   const { listProps, readingHistory, toLatest } = useChatFollow(
     `${app.sessionId}|${app.generation}|${app.myRoleId}`,
+    app.streamingPublicMessage != null, 'talk',
   );
   const [hasPrivateSubmissions, setHasPrivateSubmissions] = useState(false);
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
@@ -1198,11 +1200,16 @@ const TalkComposer = React.memo(function TalkComposer({
 
   const handleSend = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || !online || locked || voiceActive || voiceBusy) return;
+    if (!trimmed || !online || locked || voiceActive || voiceBusy) {
+      friction.tap('send', false);
+      return;
+    }
     if (hostMentionOnly && hostBusy && mentionsHost(trimmed)) {
+      friction.tap('send', false);
       onShowTip('主持人还在回应，等一下再 @');
       return;
     }
+    friction.tap('send', true);
     const identity = captureTaskIdentity(app);
     setSending(true);
     const voiceRecording = draftState.pendingVoice;

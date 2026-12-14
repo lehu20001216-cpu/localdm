@@ -1,3 +1,4 @@
+import { friction } from '../data/friction';
 import { requireNativeViewManager } from 'expo-modules-core';
 import React, { useState, useSyncExternalStore } from 'react';
 import { Platform, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
@@ -166,6 +167,7 @@ export function NativePencilCanvas({
             }
           }}
           onLongPress={() => onLongPress?.()}
+          onSecondFingerCancellation={() => friction.cancelInk()}
           onPencilTouch={(e: { nativeEvent?: { finger?: boolean } }) => onPencilTouch?.(e.nativeEvent?.finger === true)}
           onDismissDragUpdate={(e: { nativeEvent?: { dy?: number } }) => {
             if (typeof e.nativeEvent?.dy === 'number') onDismissDragUpdate?.(e.nativeEvent.dy);

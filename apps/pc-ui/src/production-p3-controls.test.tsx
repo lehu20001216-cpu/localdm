@@ -687,7 +687,14 @@ describe('生产主持台 P3', () => {
     // 2. 向上滚动回看历史时锁定视角并出现「回到底部」按钮，点击后恢复跟随
     Object.defineProperty(chatScroll, 'scrollHeight', { value: 1200, configurable: true })
     Object.defineProperty(chatScroll, 'clientHeight', { value: 400, configurable: true })
-    Object.defineProperty(chatScroll, 'scrollTop', { value: 100, writable: true, configurable: true })
+    Object.defineProperty(chatScroll, 'scrollTop', { value: 800, writable: true, configurable: true })
+    fireEvent.scroll(chatScroll)
+    expect(screen.queryByTestId('scroll-to-bottom')).toBeNull()
+    // A small wheel movement must be enough to hold the viewport during a stream.
+    chatScroll.scrollTop = 776
+    fireEvent.scroll(chatScroll)
+    expect(screen.getByTestId('scroll-to-bottom')).toBeVisible()
+    chatScroll.scrollTop = 100
     fireEvent.scroll(chatScroll)
     const jumpBtn = screen.getByTestId('scroll-to-bottom')
     expect(jumpBtn).toBeVisible()

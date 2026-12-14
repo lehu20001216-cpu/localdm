@@ -120,7 +120,7 @@ export function CardStage() {
   const resize = useCallback((scale: number) => {
     if (Number.isFinite(scale) && scale > 0) setTarget((old) => density(old * scale));
   }, []);
-  const gridPinch = useMemo(() => Gesture.Pinch().onEnd((e) => runOnJS(resize)(e.scale)), [resize]);
+  const gridPinch = useMemo(() => Gesture.Pinch().onEnd((e, ok) => { if (ok !== false) runOnJS(resize)(e.scale); }), [resize]);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const search = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -1281,10 +1281,10 @@ function FocusLayer({
       .onEnd(() => {
         zsSaved.value = zs.value;
         if (zs.value <= 1.02) {
-          zs.value = withSpring(1);
+          zs.value = reduced ? 1 : withTiming(1, APP_MOTION.revealSettle);
           zsSaved.value = 1;
-          zx.value = withSpring(0);
-          zy.value = withSpring(0);
+          zx.value = reduced ? 0 : withTiming(0, APP_MOTION.revealSettle);
+          zy.value = reduced ? 0 : withTiming(0, APP_MOTION.revealSettle);
           if (zoomedSV.value) {
             zoomedSV.value = false;
             runOnJS(setRowDisabled)(false);
@@ -1325,8 +1325,8 @@ function FocusLayer({
             position.value = rubberPosition(swipeStart.value - e.translationX / slotW, 0, lastIndex.value);
         }
       })
-      .onEnd((e) => {
-        if (zs.value > 1.02 || multi.value) return;
+      .onEnd((e, ok) => {
+        if (ok === false || zs.value > 1.02 || multi.value) return;
         if (swiping.value === 2) {
           swiping.value = 0;
           if (Math.abs(e.translationY) > 120 || Math.abs(e.velocityY) > 850) runOnJS(callClose)();

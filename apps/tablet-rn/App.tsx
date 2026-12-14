@@ -5,6 +5,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AmbientBackdrop } from './src/components/AmbientBackdrop';
 import type { TabletApi } from './src/data/api';
 import { AppState } from './src/data/appState';
+import { friction } from './src/data/friction';
+import { ExperienceSampler } from './src/components/ExperienceSampler';
 import { AppStateProvider, useAppState } from './src/data/AppStateContext';
 import { FIXTURE_WHISPER } from './src/data/fixtures';
 import { parsePrivateMessages, type Section, type Stage } from './src/data/models';
@@ -251,6 +253,8 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
   return (
     <View style={styles.root}>
       {Platform.OS === 'android' ? <AndroidSystemUi /> : null}
+      {Platform.OS !== 'web' && app.stage === 'inGame' && !app.showDemoMode && friction.epoch > 0
+        ? <ExperienceSampler epoch={friction.epoch} /> : null}
       {app.stage !== 'inGame' || showDownload || waitingForCache ? <AmbientBackdrop /> : null}
       {app.stage === 'connect' ? (
         <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
@@ -312,6 +316,7 @@ export default function App() {
     })();
 
     const sub = RNAppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') void friction.snapshot();
       if (nextState === 'active' && app.api) {
         void app.refreshNow();
       }

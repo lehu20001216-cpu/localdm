@@ -20,7 +20,9 @@ APP_CONFIG = ROOT / "apps/tablet-rn/app.json"
 BRAND_NAME = "绘合 Paletale"
 BRAND_ICON = ROOT / "apps/tablet/design/logo.png"
 CHECKS = ("fresh_install_brand", "scan_join_empty_lobby", "manual_join", "force_quit_reopen",
-          "host_offline_start", "upgrade_from_faulty_build", "open_every_modal")
+          "host_offline_start", "upgrade_from_faulty_build", "open_every_modal",
+          "reader_rotation_and_spread", "second_finger_rollback", "rite_unaided",
+          "offline_takeover", "experience_export", "crash_delta")
 
 
 def require(condition, message):
@@ -170,7 +172,40 @@ def inspect(ipa_data, *, signed=False):
         }
 
 
-def accept(data, metadata, report_path, build_record_path):
+def check_experience(report, sample, build_number):
+    """Validate local observations. No device ID or server connection is needed."""
+    header = sample.get("header", {})
+    perf = sample.get("performance", {})
+    require(header.get("runtime") == "release" and header.get("build") == str(build_number),
+            "Use the same installed Release build, not a simulator, development or Jest report")
+    require(re.fullmatch(r"iPad\d+,\d+", str(header.get("model", ""))) and
+            re.fullmatch(r"ios \d+(?:\.\d+)*", str(header.get("os", ""))), "Missing iPad environment")
+    require(re.fullmatch("[a-f0-9]{32}", str(header.get("session", ""))), "Missing local run")
+    require(isinstance(sample.get("ranked"), list), "Missing experience ranking")
+    require(perf.get("source") == "ui-interval-60hz-estimate" and
+            type(perf.get("activeMs")) is int and perf["activeMs"] >= 60000 and
+            type(perf.get("intervals")) is int and perf["intervals"] > 0, "Insufficient foreground sample")
+    rate = perf.get("hitchRateMsPerSec")
+    require(type(rate) in (float, int) and 0 <= rate <= 1000, "Missing frame interval evidence")
+    if rate > 25:
+        require(isinstance(report.get("hitch_review"), str) and report["hitch_review"].strip(),
+                "Review high frame debt before approval")
+    require(type(report.get("new_crashes")) is int and report["new_crashes"] == 0,
+            "Check the actual new crash count on the installed build")
+    require(type(report.get("export_seconds")) in (float, int) and 0 < report["export_seconds"] <= 60,
+            "Check real export time")
+    results = report.get("checks", {})
+    for check in CHECKS:
+        result = results.get(check, {})
+        evidence = result.get("evidence")
+        require(result.get("result") == "pass" and isinstance(evidence, str) and evidence.strip(),
+                f"Missing or failed iPad check: {check}")
+    return {"device": header["model"], "ipados": header["os"].split(" ", 1)[1],
+            "build": header["build"], "hitch_estimate_ms_s": rate,
+            "band": "good" if rate <= 10 else "watch" if rate <= 25 else "alert"}
+
+
+def accept(data, metadata, report_path, build_record_path, experience_path):
     report = json.loads(report_path.read_text(encoding="utf-8"))
     record = json.loads(build_record_path.read_text(encoding="utf-8"))
     digest = sha256(data)
@@ -179,20 +214,18 @@ def accept(data, metadata, report_path, build_record_path):
             "Acceptance report covers a different CI candidate")
     for key in ("display_name", "app_uuid", "version", "build_number", "icon_sha256", "assets_sha256", "js_sha256"):
         require(record["package"][key] == metadata[key], f"Signed IPA differs from CI candidate: {key}")
-    for key in ("device", "ipados", "tested_at", "signed_bundle_id"):
+    for key in ("tested_at", "signed_bundle_id"):
         require(isinstance(report.get(key), str) and report[key].strip(), f"Missing device evidence: {key}")
     require(report["signed_bundle_id"] == metadata["bundle_id"], "Device report covers a different app identity")
-    results = report.get("checks", {})
-    for check in CHECKS:
-        result = results.get(check, {})
-        evidence = result.get("evidence")
-        require(result.get("result") == "pass" and isinstance(evidence, str) and evidence.strip(),
-                f"Missing or failed iPad check: {check}")
+    raw = experience_path.read_bytes()
+    report.update(check_experience(report, json.loads(raw), metadata["build_number"]))
+    report["experience_sha256"] = sha256(raw)
     directory = ROOT / "artifacts/ipa/verified" / digest
     directory.mkdir(parents=True, exist_ok=True)
     destination = directory / "localdm-tablet.ipa"
     (directory / "build-record.json").write_bytes(build_record_path.read_bytes())
-    (directory / "device-acceptance.json").write_bytes(report_path.read_bytes())
+    (directory / "device-acceptance.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                                                     encoding="utf-8")
     temporary = directory / "localdm-tablet.ipa.tmp"
     temporary.write_bytes(data)
     temporary.replace(destination)
@@ -205,13 +238,15 @@ def main():
     parser.add_argument("--record", type=Path, help="Write the unsigned build record in GitHub Actions")
     parser.add_argument("--acceptance", type=Path, help="Promote the signed IPA with this iPad test report")
     parser.add_argument("--build-record", type=Path, help="Original CI candidate record for promotion")
+    parser.add_argument("--experience", type=Path, help="Local JSON exported by the installed Release build")
     args = parser.parse_args()
-    if bool(args.acceptance) != bool(args.build_record) or (args.record and args.acceptance):
-        parser.error("--acceptance and --build-record are required together, separately from --record")
+    evidence = (args.acceptance, args.build_record, args.experience)
+    if any(evidence) and (not all(evidence) or args.record):
+        parser.error("--acceptance, --build-record and --experience are required together, separately from --record")
     data = args.ipa.read_bytes()
     package = inspect(data, signed=bool(args.acceptance))
     if args.acceptance:
-        print(f"iPad acceptance passed: {accept(data, package, args.acceptance, args.build_record)}")
+        print(f"iPad acceptance passed: {accept(data, package, args.acceptance, args.build_record, args.experience)}")
     elif args.record:
         record = {"ipa_sha256": sha256(data), "commit": os.environ["GITHUB_SHA"],
                   "run": f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"

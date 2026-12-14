@@ -75,6 +75,18 @@ public sealed class SeatTakeoverTests
         Assert.True(state.OpenPage(ownerKey, 2));
         Assert.True(state.TryUpdateReadingProgress(ownerKey, identity, 312, 18, "1.5", false, false, 2, 1, out _));
 
+        // Only a new authenticated stream renews the lease, not an open response.
+        clock.Advance(TimeSpan.FromSeconds(45) - TimeSpan.FromTicks(1));
+        Assert.Null(Token(await Catalog(b)));
+        using (var stream = await a.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, stream.StatusCode);
+            clock.Advance(TimeSpan.FromSeconds(45));
+            Assert.Null(Token(await Catalog(b)));
+            clock.Advance(TimeSpan.FromTicks(1));
+            Assert.NotNull(Token(await Catalog(b)));
+        }
+        _ = await Catalog(a);
         clock.Advance(TimeSpan.FromSeconds(45));
         using var rejected = Device('a', 'q');
         Assert.Equal(HttpStatusCode.Forbidden, (await rejected.GetAsync("/tablet/catalog", ct)).StatusCode);

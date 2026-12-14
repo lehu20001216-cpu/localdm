@@ -822,6 +822,8 @@ test('B2 由卡墙打开，长按翻面，可纵拖关闭，查看事件只报�
   expect(views.get('a')).toEqual({showBack:true, seen:false});
   const swipe = gesture('Pan');
   const drag = {translationX:0,translationY:180,velocityY:900,velocityX:0};
+  await act(async () => { swipe.onStart!(); swipe.onUpdate!(drag); swipe.onEnd!(drag, false); swipe.onFinalize!(drag, false); });
+  expect(app.setCardViewerOpen).toHaveBeenLastCalledWith(true);
   await act(async () => { swipe.onStart!(); swipe.onUpdate!(drag); swipe.onEnd!(drag); });
   expect(app.setCardViewerOpen).toHaveBeenLastCalledWith(false);
   await hit(button(c,'乙组 资料乙，未读'));
@@ -894,6 +896,8 @@ test('B6 对话跳转到对应卡，网格捏合后同一卡横向尺寸变化',
   const width = () => Number(button(c,'乙组 资料乙，未读').getAttribute('data-width'));
   const before=width();
   expect(before).toBeGreaterThan(0);
+  await act(async () => gridPinch.onEnd!({scale:.7}, false));
+  expect(width()).toBe(before);
   await act(async () => gridPinch.onEnd!({scale:.7}));
   expect(width()).toBeLessThan(before);
 }));

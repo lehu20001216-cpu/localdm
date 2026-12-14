@@ -292,8 +292,8 @@ export function CardScene({
             Math.min(last, current + 1),
           );
       })
-      .onEnd((e) => {
-        if (multi.value) return;
+      .onEnd((e, ok) => {
+        if (ok === false || multi.value) return;
         const dest = swipeTarget(current, e.translationX, e.velocityX, step * 0.16, 0, last);
         position.value = reduced
           ? dest
@@ -309,8 +309,8 @@ export function CardScene({
         multi.value = true;
         position.value = current;
       })
-      .onEnd((e) => {
-        runOnJS(resize)(e.scale);
+      .onEnd((e, ok) => {
+        if (ok !== false) runOnJS(resize)(e.scale);
       });
     return Gesture.Simultaneous(pan, pinch);
   }, [commit, current, last, multi, position, reduced, resize, start, step]);

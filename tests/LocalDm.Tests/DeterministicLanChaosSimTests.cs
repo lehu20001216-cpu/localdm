@@ -598,10 +598,70 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
         }
     }
 
+    private sealed class HeldPoll : IPublicFeedSource
+    {
+        public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken)
+        {
+            if (after == 73)
+            {
+                Started.TrySetResult();
+                await Resume.Task.WaitAsync(cancellationToken);
+            }
+
+            return new PublicFeedSnapshot { SessionId = "test", Messages = [], NextSequence = after };
+        }
+    }
+
+    [Fact]
+    public async Task Delayed_poll_during_speech_does_not_reopen_or_rollback_a_page()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        var feed = new HeldPoll();
+        var content = new SpikeTabletContent(new TabletSpikeData
+        {
+            Roles = [new("r1", "A")], Cards = [], AssetRoot = Path.GetTempPath(), StoryTitle = "test",
+            RoleBooks = new Dictionary<string, RoleBookText>
+            {
+                ["r1"] = new() { RoleId = "r1", Chapters = [], SourcePageAssetIds = ["1", "2"] },
+            },
+        });
+        await using var app = TabletWebHost.Create(content, feed, ["--urls", TabletTestEndpoint.ListenUrl],
+            Path.GetTempPath(), speech: new ChaosTabletSpeech { IsSpeaking = true });
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        using var client = NewSeatClient(port, new string('d', 20), new string('b', 48));
+        using var claim = await client.PostAsync("/tablet/claim?roleId=r1", null, ct);
+        claim.EnsureSuccessStatusCode();
+        var poll = client.GetStringAsync("/tablet/public?after=73", ct);
+        await feed.Started.Task.WaitAsync(ct);
+        try
+        {
+            var attempts = await Task.WhenAll(client.PostAsync("/tablet/role/open/1", null, ct),
+                client.PostAsync("/tablet/role/open/1", null, ct));
+            using var first = attempts[0];
+            using var second = attempts[1];
+            Assert.Single(attempts, r => r.StatusCode == HttpStatusCode.OK);
+            Assert.Single(attempts, r => r.StatusCode == HttpStatusCode.Conflict);
+            using var next = await client.PostAsync("/tablet/role/open/2", null, ct);
+            next.EnsureSuccessStatusCode();
+        }
+        finally
+        {
+            feed.Resume.TrySetResult();
+        }
+        using var result = JsonDocument.Parse(await poll);
+        Assert.True(result.RootElement.GetProperty("host").GetProperty("speaking").GetBoolean());
+        using var book = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct));
+        Assert.Equal(2, book.RootElement.GetProperty("openedPages").GetInt32());
+    }
+
     private sealed class ChaosTabletSpeech : ITabletSpeech
     {
         public bool IsBusy => false;
-        public bool IsSpeaking => false;
+        public bool IsSpeaking { get; init; }
         public Task<TabletSpeechAck> SubmitAsync(string roleName, string text) =>
             Task.FromResult(new TabletSpeechAck(TabletSpeechOutcome.Accepted, Task.CompletedTask));
         public bool StopSpeaking() => false;

@@ -75,9 +75,9 @@ export function GlassModal({
       'worklet';
       dragY.value = Math.max(0, e.translationY);
     })
-    .onEnd((e) => {
+    .onEnd((e, success) => {
       'worklet';
-      if (e.translationY > 72 || e.velocityY > 500) {
+      if (success !== false && (e.translationY > 72 || e.velocityY > 500)) {
         dragY.value = withTiming(420, timing('common.fadeFast'));
         runOnJS(onClose)();
       } else {

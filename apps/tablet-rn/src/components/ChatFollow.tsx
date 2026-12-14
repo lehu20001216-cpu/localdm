@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { friction } from '../data/friction';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
 
@@ -12,7 +13,10 @@ type ScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
 
 // A growing footer can move the bottom by an entire screen without a user gesture.
 // Only user scrolling changes intent; measurements decide where the latest sentence is.
-export function useChatFollow(identity: string) {
+export function useChatFollow(identity: string, streaming = false, channel: 'talk' | 'whisper' = 'talk') {
+  const stream = useRef(streaming);
+  stream.current = streaming;
+  const lastAuto = useRef(-Infinity);
   const ref = useRef<ChatList | null>(null);
   const following = useRef(true);
   const dragging = useRef(false);
@@ -41,6 +45,7 @@ export function useChatFollow(identity: string) {
 
   const toLatest = useCallback(() => {
     dragging.current = false;
+    lastAuto.current = -Infinity;
     previous.current = { y: 0, content: 0, viewport: 0 };
     follow(true);
     align();
@@ -59,6 +64,9 @@ export function useChatFollow(identity: string) {
       if (distance <= 2) {
         if (dragging.current || (sameSize && y > last.y)) follow(true);
       } else if (dragging.current || (sameSize && y < last.y)) {
+        if (sameSize && y < last.y && following.current && stream.current && Date.now() - lastAuto.current <= 350) {
+          friction.fight(channel);
+        }
         follow(false);
       }
       last.y = y;
@@ -72,6 +80,10 @@ export function useChatFollow(identity: string) {
         align();
       },
       onContentSizeChange: (_width: number, height: number) => {
+        if (stream.current && ref.current && following.current && !dragging.current &&
+            viewport.current > 0 && content.current > 0 && height > Math.max(viewport.current, content.current)) {
+          lastAuto.current = Date.now();
+        }
         content.current = height;
         align();
       },
@@ -82,7 +94,7 @@ export function useChatFollow(identity: string) {
         dragging.current = false;
       },
     };
-  }, [align, follow]);
+  }, [align, follow, channel]);
 
   return { listProps, readingHistory, toLatest };
 }

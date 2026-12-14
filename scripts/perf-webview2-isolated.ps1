@@ -46,11 +46,11 @@ $port = Get-FreePort
 $oldRoot = $env:LOCALDM_DATA_ROOT
 $oldBrowserArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 $env:LOCALDM_DATA_ROOT = $dataRoot
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port --disable-backgrounding-occluded-windows --disable-renderer-backgrounding"
 $process = $null
 $socket = $null
 try {
-    $process = Start-Process -FilePath (Join-Path $appRoot 'LocalDm.exe') -WorkingDirectory $appRoot -PassThru
+    $process = Start-Process -FilePath (Join-Path $appRoot 'LocalDm.exe') -WorkingDirectory $appRoot -WindowStyle Hidden -PassThru
     $env:LOCALDM_DATA_ROOT = $oldRoot
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $oldBrowserArgs
 

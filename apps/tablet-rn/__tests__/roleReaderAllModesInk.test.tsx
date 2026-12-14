@@ -582,7 +582,10 @@ describe('角色本全模式手写批注与笔记联动', () => {
     expect(mockApp.page).toBe(2);
     expect(button('fs-fallback-ink-pad')).toBeNull();
     expect(button('fs-finger-btn')).toBeNull();
-    await act(async () => { button('fs-sealed-page').click(); });
+    const { friction } = require('../src/data/friction') as typeof import('../src/data/friction');
+    const before = friction.report().ranked.find(r => r.event === 'rage_tap')?.count ?? 0;
+    for (let i = 0; i < 3; i++) await act(async () => { button('fs-sealed-page').click(); });
+    expect(friction.report().ranked.find(r => r.event === 'rage_tap')?.count).toBe(before + 1);
     expect(openPage).not.toHaveBeenCalled();
     await act(async () => {
       button('fs-sealed-page').dispatchEvent(new MouseEventCtor('contextmenu', { bubbles: true }));

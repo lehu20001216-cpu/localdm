@@ -6,6 +6,22 @@ import { getPref, setPref, resetMemoryKeyValueStore } from '../src/data/storage'
 import { nodeSha256Hex } from './helpers/nodeStorage';
 
 jest.mock('expo-image', () => ({ Image: {} }));
+it('closes transient reader modes when leaving the section', () => {
+  const app = new AppState();
+  app.select('book');
+  app.setBookViewOpen(true);
+  app.setBookMorphProgress(0.7);
+  app.setReaderPenOpen(true);
+  app.setReaderJumpOpen(true);
+  app.pencilToolPickerVisible = true;
+  app.select('talk');
+  expect(app.readerPenOpen).toBe(false);
+  expect(app.readerJumpOpen).toBe(false);
+  expect(app.pencilToolPickerVisible).toBe(false);
+  expect(app.bookViewOpen).toBe(false);
+  expect(app.bookMorphProgress).toBe(0);
+});
+
 function res(body: unknown, status = 200, contentType = 'application/json', contentLength?: number): HttpResponseLike {
   if (body instanceof Uint8Array) {
     const len = contentLength ?? body.byteLength;

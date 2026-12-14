@@ -131,6 +131,10 @@ export function GlassSurface({
     ...shadowStyle,
   };
 
+  // Blur and tint may both be unavailable. Never let a page show through text.
+  const floorColor = surfaceRole === 'modal' ? { backgroundColor: palette.panel } : null;
+  const modalFloor = floorColor ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, floorColor]} /> : null;
+
   if (supportsNativeGlass && NativeGlassView) {
     const GlassComp = NativeGlassView;
     const effectStyle = glassPref === 'clear' ? 'clear' : 'regular';
@@ -154,6 +158,7 @@ export function GlassSurface({
         colorScheme={palette.isDark ? 'dark' : 'light'}
         style={[containerBase, stripBackgroundColor(style)]}
       >
+        {modalFloor}
         {modalBackdropColor ? (
           <View
             pointerEvents="none"
@@ -247,6 +252,7 @@ export function GlassSurface({
           style={StyleSheet.absoluteFill}
         />
       ) : null}
+      {modalFloor}
       <LinearGradient
         pointerEvents="none"
         colors={[resolvedTopFill, resolvedBottomFill]}

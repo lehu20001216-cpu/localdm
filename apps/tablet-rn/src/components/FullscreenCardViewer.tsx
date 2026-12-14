@@ -266,10 +266,10 @@ export function FullscreenCardViewer({
         runOnJS(setPinching)(false);
         savedScale.value = scale.value;
         if (scale.value <= 1.02) {
-          scale.value = withSpring(1);
+          scale.value = withTiming(1, APP_MOTION.revealSettle);
           savedScale.value = 1;
-          tx.value = withSpring(0);
-          ty.value = withSpring(0);
+          tx.value = withTiming(0, APP_MOTION.revealSettle);
+          ty.value = withTiming(0, APP_MOTION.revealSettle);
           savedTx.value = 0;
           savedTy.value = 0;
           if (zoomedSV.value) {
@@ -297,7 +297,8 @@ export function FullscreenCardViewer({
         if (dragAxis.value === 1) position.value = rubberPosition(swipeStart.value - e.translationX / winW, 0, lastIdx);
         else ty.value = e.translationY;
       })
-      .onEnd((e) => {
+      .onEnd((e, success) => {
+        if (success === false) return;
         if (scale.value > 1.05) {
           savedTx.value = tx.value;
           savedTy.value = ty.value;
