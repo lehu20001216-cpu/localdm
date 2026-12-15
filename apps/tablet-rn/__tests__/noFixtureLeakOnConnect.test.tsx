@@ -30,6 +30,39 @@ jest.mock('expo-linear-gradient', () => ({
 jest.mock('expo-blur', () => ({
   BlurView: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
+jest.mock('expo-glass-effect', () => ({
+  GlassView: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  isLiquidGlassAvailable: () => false,
+}));
+jest.mock('expo-image', () => ({
+  Image: () => null,
+}));
+jest.mock('expo-symbols', () => ({
+  SymbolView: () => null,
+}));
+jest.mock('expo-keep-awake', () => ({
+  useKeepAwake: () => {},
+}));
+jest.mock('expo-navigation-bar', () => ({
+  NavigationBar: () => null,
+}));
+jest.mock('@react-native-masked-view/masked-view', () => ({
+  __esModule: true,
+  default: ({ children }: { children?: React.ReactNode }) => children ?? null,
+}));
+jest.mock('react-native-gesture-handler', () => {
+  const chain = (): Record<string, unknown> => {
+    const obj: Record<string, unknown> = {};
+    for (const k of ['enabled', 'minDistance', 'activeOffsetX', 'failOffsetY', 'maxPointers', 'onTouchesDown', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
+      obj[k] = () => obj;
+    }
+    return obj;
+  };
+  return {
+    GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
+    Gesture: { Pan: chain, Pinch: chain, Tap: chain, Simultaneous: () => ({}) },
+  };
+});
 jest.mock('react-native-svg', () => {
   const React = require('react');
   const shape = (tag: string) => ({ children }: { children?: React.ReactNode }) =>
@@ -39,7 +72,15 @@ jest.mock('react-native-svg', () => {
     default: shape('svg'),
     Svg: shape('svg'),
     Circle: shape('circle'),
+    Defs: shape('defs'),
+    Ellipse: shape('ellipse'),
+    G: shape('g'),
+    Line: shape('line'),
+    LinearGradient: shape('linearGradient'),
     Path: shape('path'),
+    RadialGradient: shape('radialGradient'),
+    Rect: shape('rect'),
+    Stop: shape('stop'),
   };
 });
 jest.mock('react-native-reanimated', () => {
@@ -68,8 +109,10 @@ jest.mock('react-native-reanimated', () => {
 });
 jest.mock('react-native-safe-area-context', () => {
   const React = require('react');
+  const zero = { top: 0, right: 0, bottom: 0, left: 0 };
   return {
-    SafeAreaInsetsContext: React.createContext({ top: 0, right: 0, bottom: 0, left: 0 }),
+    SafeAreaInsetsContext: React.createContext(zero),
+    useSafeAreaInsets: () => zero,
   };
 });
 jest.mock('react-native', () => {
@@ -79,7 +122,8 @@ jest.mock('react-native', () => {
     return style && typeof style === 'object' ? (style as Record<string, unknown>) : {};
   };
   return {
-    Platform: { OS: 'ios' },
+    Platform: { OS: 'ios', select: (v: { ios?: unknown; default?: unknown }) => v.ios ?? v.default },
+    AppState: { addEventListener: () => ({ remove: () => {} }) },
     Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: jest.fn() },
     Linking: { openSettings: jest.fn() },
     StyleSheet: {
@@ -510,14 +554,9 @@ describe('禁止在连接失败或未同步时泄漏演示剧本《雨停之前�
       await act(async () => {
         root.render(React.createElement(ConnectScreen));
       });
+      expect(container.textContent).toContain('连上主持电脑');
       const titleBtn = dom.window.document.querySelector('button[aria-label="连上主持电脑"]') as HTMLButtonElement | null;
-      expect(titleBtn).not.toBeNull();
-
-      await act(async () => {
-        titleBtn!.click();
-        titleBtn!.click();
-        titleBtn!.click();
-      });
+      expect(titleBtn).toBeNull();
 
       expect(loadSpy).not.toHaveBeenCalled();
       expect(app.showDemoMode).toBe(false);

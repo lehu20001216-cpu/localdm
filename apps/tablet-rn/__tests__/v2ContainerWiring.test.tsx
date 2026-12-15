@@ -415,4 +415,50 @@ describe('V2 容器接线与不变量验证', () => {
     expect(container.querySelector('[data-testid="role-seat-modal"]')).not.toBeNull();
     expect(mockApp.roleSheetOpen).toBe(false);
   }));
+
+  test('RolePickScreen 在 pickRole 阶段选中含 publicImageUrl 但缺失 seatArtImageKey 的角色时绝不回退角色页', withDom(async (container, root) => {
+    const baseCatalog = makeApp().catalog as Record<string, any>;
+    mockApp = makeApp({
+      stage: 'pickRole',
+      myRoleId: null,
+      myRole: null,
+      ownsOrFree: (id: string) => id === 'r2',
+      catalog: {
+        ...baseCatalog,
+        mine: '',
+        roles: [
+          { roleId: 'r1', displayName: '沈知微', publicDescription: '档案管理员', seatImage: 'seat-1', seatArtImageKey: 'art-r1' },
+          { roleId: 'r2', displayName: '顾言', publicDescription: '值班医生', seatImage: 'seat-2', publicImageUrl: '/roles/r2/intro.png' },
+        ],
+      },
+    });
+    await act(async () => root.render(<RolePickScreen />));
+
+    const imgs = Array.from(container.querySelectorAll('img')).map(el => el.getAttribute('src') ?? '');
+    expect(imgs.some(src => src.includes('/art/'))).toBe(false);
+    expect(imgs.some(src => src.includes('/intro/'))).toBe(false);
+  }));
+
+  test('CardsScreen 打开 V2 设置或座位弹窗时隐藏 activityStrip，不覆盖或拦截弹窗', withDom(async (container, root) => {
+    mockApp = makeApp({ stage: 'inGame', section: 'cards', cardViewerOpen: false });
+    const strip = <div data-testid="cards-activity-strip">正在下载剧本</div>;
+    await act(async () => root.render(<CardsScreen status={strip} />));
+
+    expect(container.querySelector('[data-testid="cards-activity-strip"]')).not.toBeNull();
+
+    const settingsBtn = container.querySelector<HTMLButtonElement>('[data-testid="tool-settings-btn"]')!;
+    await act(async () => settingsBtn.click());
+    expect(container.querySelector('[data-testid="reading-settings-modal"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="cards-activity-strip"]')).toBeNull();
+
+    const closeSettingsBtn = container.querySelector<HTMLButtonElement>('button[aria-label="关闭阅读设置"]')!;
+    await act(async () => closeSettingsBtn.click());
+    expect(container.querySelector('[data-testid="reading-settings-modal"]')).toBeNull();
+    expect(container.querySelector('[data-testid="cards-activity-strip"]')).not.toBeNull();
+
+    const seatBtn = container.querySelector<HTMLButtonElement>('button[aria-label*="沈知微"]')!;
+    await act(async () => seatBtn.click());
+    expect(container.querySelector('[data-testid="role-seat-modal"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="cards-activity-strip"]')).toBeNull();
+  }));
 });

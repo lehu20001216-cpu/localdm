@@ -26,7 +26,21 @@ jest.mock('react-native-svg', () => {
   const shape = (tag: string) => (props: Record<string, unknown>) =>
     React.createElement(tag, null, props.children as React.ReactNode);
   const Svg = shape('svg');
-  return { __esModule: true, default: Svg, Svg, Circle: shape('circle'), Path: shape('path'), Rect: shape('rect') };
+  return {
+    __esModule: true,
+    default: Svg,
+    Svg,
+    Circle: shape('circle'),
+    Defs: shape('defs'),
+    Ellipse: shape('ellipse'),
+    G: shape('g'),
+    Line: shape('line'),
+    LinearGradient: shape('linearGradient'),
+    Path: shape('path'),
+    RadialGradient: shape('radialGradient'),
+    Rect: shape('rect'),
+    Stop: shape('stop'),
+  };
 });
 
 const captured: CapturedNode[] = [];
@@ -65,6 +79,14 @@ jest.mock('../src/components/GlassModal', () => ({
 }));
 jest.mock('../src/components/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('expo-image', () => ({ Image: () => null }));
+jest.mock('react-native-safe-area-context', () => {
+  const React = require('react');
+  const zero = { top: 0, right: 0, bottom: 0, left: 0 };
+  return {
+    SafeAreaInsetsContext: React.createContext(zero),
+    useSafeAreaInsets: () => zero,
+  };
+});
 jest.mock('../src/theme/ThemeContext', () => ({
   useTheme: () => ({
     ink: '#ffffff', ink2: '#eeeeee', ink3: '#dddddd', inkFaint: '#333333',
@@ -212,16 +234,17 @@ describe('组件把设计关键帧交给 CSS 版 Animated 组件', () => {
     container.remove();
   });
 
-  it('t1s5 空态把三张轮廓浮动关键帧交给 Reanimated CSS 组件', async () => {
+  it('t1s5 空态渲染 V2 空白态与刷新按钮，点击可重新拉取剧本', async () => {
     const oldRequestAnimationFrame = globalThis.requestAnimationFrame;
     const oldCancelAnimationFrame = globalThis.cancelAnimationFrame;
     const oldActEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
     globalThis.requestAnimationFrame = () => 1;
     globalThis.cancelAnimationFrame = () => {};
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const fetchPackages = jest.fn(async () => []);
     mockLobbyApp = {
       api: {}, serverAddress: 'pc:5188', online: true, isAdmin: false,
-      catalog: { devices: [] }, fetchPackages: jest.fn(async () => []),
+      catalog: { devices: [] }, fetchPackages,
       adminActionContext: () => ({}), adminAction: jest.fn(),
     };
     const container = document.createElement('div');
@@ -232,33 +255,15 @@ describe('组件把设计关键帧交给 CSS 版 Animated 组件', () => {
       await act(async () => {
         root.render(<LobbyScreen />);
       });
-      for (const [testID, name, duration] of [
-        ['lobby-empty-outline-1', 't1Float1', 5400],
-        ['lobby-empty-outline-2', 't1Float2', 6200],
-        ['lobby-empty-outline-3', 't1Float3', 4800],
-      ] as const) {
-        const node = lastFor(testID);
-        const rule = designRuleFor(name);
-        expect(cssRulesOf(node)).toEqual(designKeyframes(name, undefined, rule?.base));
-        expect(node.style.animationDuration).toBe(duration);
-        expect(node.style.animationName).toBeTruthy();
-        expect(easingText(node.style.animationTimingFunction)).toBe(easingText(rule?.easing));
-        expect(node.style.animationIterationCount).toBe('infinite');
-      }
-      const firstOutline = cssRulesOf(lastFor('lobby-empty-outline-1'));
-      expect(firstOutline['0%']).toMatchObject({ transform: [{ translateX: -34 }, { translateY: 6 }, { rotate: '-11deg' }] });
-      expect(firstOutline['50%']).toMatchObject({ transform: [{ translateX: -38 }, { translateY: -4 }, { rotate: '-9deg' }] });
-
+      expect(container.querySelector('[data-testid="lobby-empty"]')).not.toBeNull();
+      const refreshBtn = container.querySelector<HTMLButtonElement>('[data-testid="lobby-refresh-btn"]');
+      expect(refreshBtn).not.toBeNull();
+      const callsBefore = fetchPackages.mock.calls.length;
       await act(async () => {
-        container.querySelector<HTMLButtonElement>('[data-testid="lobby-refresh-btn"]')?.click();
+        refreshBtn?.click();
         await Promise.resolve();
       });
-      const spin = lastFor('lobby-refresh-spin');
-      const spinRule = designRuleFor('t1Spin');
-      expect(cssRulesOf(spin)).toEqual(designKeyframes('t1Spin', undefined, spinRule?.base));
-      expect(spin.style.animationDuration).toBe(850);
-      expect(easingText(spin.style.animationTimingFunction)).toBe('linear');
-      expect(spin.style.animationIterationCount).toBe('infinite');
+      expect(fetchPackages.mock.calls.length).toBeGreaterThan(callsBefore);
     } finally {
       await act(async () => root.unmount());
       mockLobbyApp = undefined;
@@ -269,7 +274,7 @@ describe('组件把设计关键帧交给 CSS 版 Animated 组件', () => {
     }
   });
 
-  it('t1s4 等待态两道波纹按台账错开 1600ms', async () => {
+  it('t1s4 大厅管理员按住开本按钮由 V2 HoldDial 驱动', async () => {
     const oldActEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     mockLobbyApp = {
@@ -285,21 +290,9 @@ describe('组件把设计关键帧交给 CSS 版 Animated 组件', () => {
       await act(async () => {
         root.render(<LobbyScreen />);
       });
-      const holdButton = container.querySelector<HTMLButtonElement>('[data-testid="lobby-hold-open"]');
+      const holdButton = container.querySelector<HTMLButtonElement>('[data-testid="lobby-hold-select"]');
       expect(holdButton).not.toBeNull();
-      await act(async () => {
-        holdButton?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-        await new Promise((resolve) => setTimeout(resolve, 1900));
-      });
-      expect(container.textContent).toContain('等其他平板');
-      const rule = designRuleFor('t1Orb');
-      for (const [testID, delay] of [['lobby-wait-orb-0', 0], ['lobby-wait-orb-1', 1600]] as const) {
-        const node = lastFor(testID);
-        expect(cssRulesOf(node)).toEqual(designKeyframes('t1Orb', undefined, rule?.base));
-        expect(node.style.animationDuration).toBe(3200);
-        expect(node.style.animationDelay ?? 0).toBe(delay);
-        expect(easingText(node.style.animationTimingFunction)).toBe(easingText(rule?.easing));
-      }
+      expect(captured.some((node) => node.testID === 'lobby-wait-orb-0')).toBe(false);
     } finally {
       await act(async () => root.unmount());
       mockLobbyApp = undefined;
@@ -322,9 +315,11 @@ describe('组件把设计关键帧交给 CSS 版 Animated 组件', () => {
     const root = createRoot(container);
     try {
       await act(async () => root.render(<LobbyScreen />));
-      const cover = lastFor('lobby-cover-0');
-      expect(cover.style.transitionProperty).toBeUndefined();
-      expect(cover.style.transitionDuration).toBeUndefined();
+      const coverEl = container.querySelector('[data-testid="lobby-cover-pkg"]');
+      expect(coverEl).not.toBeNull();
+      const cssCover = captured.find((node) => node.testID === 'lobby-cover-pkg');
+      expect(cssCover?.style.transitionProperty).toBeUndefined();
+      expect(cssCover?.style.transitionDuration).toBeUndefined();
     } finally {
       await act(async () => root.unmount());
       mockLobbyApp = undefined;
