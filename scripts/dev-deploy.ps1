@@ -20,6 +20,8 @@ param(
     [switch]$RequireWalk,
     [switch]$RequireDesignOracle,
     [switch]$SkipDesignOracle,  # 仅在用户明确授权跳过界面真值签字检查时显式传入
+    [switch]$SkipSsot,  # 仅应急跳过单一真相指针校验
+    [switch]$AllowDirty,  # 显式允许脏工作区部署
     [switch]$SkipChecks,  # 兼容旧调用，默认仅构建
     [switch]$SkipWalk,  # 兼容旧调用，默认不要求走查记录
     [switch]$StopRunning,
@@ -33,6 +35,12 @@ $publishDir = Join-Path $repoRoot 'artifacts\publish\win-x64'
 
 # 显式选择的检查在停止应用前完成，回滚不依赖走查与设计签字记录。
 if (($CheckPcUi -and $SkipChecks) -or ($RequireWalk -and $SkipWalk) -or ($RequireDesignOracle -and $SkipDesignOracle)) { throw '检查选项互相冲突' }
+if (!$Rollback -and !$SkipSsot) {
+    $ssotArgs = @((Join-Path $repoRoot 'scripts\provenance.mjs'), '--check', '--platform', 'pc')
+    if ($AllowDirty) { $ssotArgs += '--allow-dirty' }
+    & node @ssotArgs
+    if ($LASTEXITCODE -ne 0) { throw '当前工作树不符合 scripts/active-candidate.json 单一真相指针，禁止从散落工作树部署（请先切回候选分支/更新指针，或应急传 -SkipSsot）。' }
+}
 if ($RequireWalk -and !$Rollback) {
     & node (Join-Path $repoRoot 'scripts\story-walk.mjs') --check
     if ($LASTEXITCODE -ne 0) { throw '找不到当前界面的走查通过记录。' }

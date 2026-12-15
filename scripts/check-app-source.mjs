@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { CANDIDATE_REL_PATH, DEFAULT_RETIRED_PATTERNS, validateCandidateSchema } from './provenance.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
@@ -118,6 +119,28 @@ if (!fs.existsSync(waiverFile)) {
     }
   } catch (e) {
     failures.push(`scripts/design-waivers.json JSON 解析失败：${e.message}`)
+  }
+}
+
+// 6. 校验单一真相指针（SSOT）合法性并拦截已淘汰旧仿写壳（如 v2-stage.css）
+const candidateFile = path.join(root, CANDIDATE_REL_PATH)
+let retiredPatterns = DEFAULT_RETIRED_PATTERNS
+if (!fs.existsSync(candidateFile)) {
+  failures.push(`缺少单一真相指针文件 ${CANDIDATE_REL_PATH}：请建立受控候选指针后再提交。`)
+} else {
+  try {
+    const candidate = JSON.parse(fs.readFileSync(candidateFile, 'utf8'))
+    validateCandidateSchema(candidate)
+    if (Array.isArray(candidate.retiredPatterns) && candidate.retiredPatterns.length) {
+      retiredPatterns = candidate.retiredPatterns
+    }
+  } catch (e) {
+    failures.push(`${CANDIDATE_REL_PATH} 校验失败：${e.message}`)
+  }
+}
+for (const retired of retiredPatterns) {
+  if (fs.existsSync(path.join(root, retired))) {
+    failures.push(`检测到已淘汰的旧仿写壳文件 ${retired}：严禁重新引入或保留已淘汰旧壳。`)
   }
 }
 

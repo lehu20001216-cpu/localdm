@@ -79,7 +79,7 @@ test('阶段检查拒绝未知场景、错误基线和越界未跟踪文件', t 
   t.after(() => fs.rmSync(root, { force: true, recursive: true }))
   const scripts = path.join(root, 'scripts')
   fs.mkdirSync(scripts)
-  for (const name of ['verify-design-oracle', 'design-parity', 'design-evidence', 'design-webview', 'design-task']) {
+  for (const name of ['verify-design-oracle', 'design-parity', 'design-evidence', 'design-webview', 'design-task', 'provenance']) {
     fs.copyFileSync(fileURLToPath(new URL('./' + name + '.mjs', import.meta.url)), path.join(scripts, name + '.mjs'))
   }
   const env = { ...process.env }

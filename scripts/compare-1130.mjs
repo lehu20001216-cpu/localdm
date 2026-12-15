@@ -1,11 +1,23 @@
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  assertActiveCandidate,
+  getGitProvenance,
+  renderProvenanceMetaTag,
+  stampPngProvenance,
+  writeProvenanceManifest,
+} from './provenance.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
+const argv = process.argv.slice(2);
+if (!argv.includes('--skip-ssot')) {
+  assertActiveCandidate(root, { allowDirty: argv.includes('--allow-dirty') ? true : undefined });
+}
+const provenance = { ...getGitProvenance(root), tool: 'compare-1130' };
 const outDir = join(root, '.local', 'compare-1130');
 mkdirSync(outDir, { recursive: true });
 
@@ -267,6 +279,30 @@ try {
   renameSync(implVidPath, join(outDir, 'impl-book.webm'));
 
   await context.close();
+
+  // 为所有生成的 PNG 写入 Git HEAD 与工作区状态溯源，并输出带溯源 meta 的 HTML 对照页
+  const pngFiles = readdirSync(outDir).filter((f) => f.endsWith('.png')).sort();
+  for (const name of pngFiles) {
+    const full = join(outDir, name);
+    writeFileSync(full, stampPngProvenance(readFileSync(full), provenance));
+  }
+  const reportHtml = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  ${renderProvenanceMetaTag(provenance)}
+  <title>Compare 1130 (${provenance.branch}@${provenance.shortHead})</title>
+  <style>body{margin:0;padding:24px;background:#111;color:#eee;font-family:sans-serif}figure{margin:0 0 24px}img{max-width:100%;border:1px solid #333;border-radius:6px}</style>
+</head>
+<body>
+  <h1>Compare 1130 截图对照</h1>
+  <p>分支：<code>${provenance.branch}</code> ｜ HEAD：<code>${provenance.gitHead}</code> ｜ 状态：<code>${provenance.dirty ? `dirty(${provenance.dirtyCount})` : 'clean'}</code> ｜ 时间：<code>${provenance.capturedAt}</code></p>
+  ${pngFiles.map((f) => `<figure><figcaption>${f}</figcaption><img src="${f}" alt="${f}"></figure>`).join('\n  ')}
+</body>
+</html>
+`;
+  writeFileSync(join(outDir, 'compare-1130.html'), reportHtml, 'utf8');
+  writeProvenanceManifest(outDir, provenance, [...pngFiles, 'compare-1130.html']);
 } finally {
   await browser.close();
   tabletServer.server.close();

@@ -18,6 +18,14 @@
 import { inspectParity } from './design-parity.mjs'
 import { saveRun, requiredChecks, verifiedRuns, assertSignoff, digest } from './design-evidence.mjs'
 import { connectHost, assertScene, captureBooks } from './design-webview.mjs'
+import {
+  assertActiveCandidate,
+  buildCompareReportHtml,
+  getGitProvenance,
+  stampPngProvenance,
+  verifyArtifactProvenance,
+  writeProvenanceManifest,
+} from './provenance.mjs'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -28,7 +36,7 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, '..')
 const pcRequire = createRequire(path.join(repoRoot, 'apps/pc-ui/package.json'))
-const PNG = process.argv.includes('--stage-gate') ? null : pcRequire('pngjs').PNG
+const PNG = (process.argv.includes('--stage-gate') || process.argv.includes('--verify-provenance')) ? null : pcRequire('pngjs').PNG
 
 const argv = process.argv.slice(2)
 const hasFlag = name => argv.includes(`--${name}`)
@@ -46,7 +54,7 @@ export function computeUiHash(platform = 'pc') {
     ['ls-files', '-z', '-co', '--exclude-standard', '--', 'apps/pc-ui/src', 'apps/pc-ui/public', 'apps/pc-ui/index.html',
       'apps/pc-ui/e2e/visual-matrix-bridge.ts', 'apps/tablet-rn/src', 'apps/tablet-rn/App.tsx',
       'src/LocalDm.App', 'src/LocalDm.Core', 'src/LocalDm.Tablet', 'src/LocalDm.Infrastructure',
-      'scripts/design-*.mjs', 'scripts/design-waivers.json', 'scripts/verify-design-oracle.mjs', 'pnpm-lock.yaml'],
+      'scripts/design-*.mjs', 'scripts/design-waivers.json', 'scripts/verify-design-oracle.mjs', 'scripts/provenance.mjs', 'pnpm-lock.yaml'],
     { cwd: repoRoot, encoding: 'utf8' },
   )
   if (ls.status !== 0 || !ls.stdout) throw Error('无法枚举验收源文件')
@@ -524,7 +532,7 @@ async function inspectRenderedPageContract(page, pageId) {
 
 // ---------- 4. 拼装带红绿裁决色带的并排印样图（Proof Sheet） ----------
 
-function buildProofSheetPng(tiles, outFile) {
+function buildProofSheetPng(tiles, outFile, provenance = null) {
   if (!tiles.length) return null
   const cols = 1
   const pad = 16
@@ -586,7 +594,8 @@ function buildProofSheetPng(tiles, outFile) {
   })
 
   fs.mkdirSync(path.dirname(outFile), { recursive: true })
-  fs.writeFileSync(outFile, PNG.sync.write(canvas))
+  const rawBuf = PNG.sync.write(canvas)
+  fs.writeFileSync(outFile, provenance ? stampPngProvenance(rawBuf, provenance) : rawBuf)
   return outFile
 }
 
@@ -608,6 +617,11 @@ function auditExistingMatrixDir(matrixDir, outDir) {
     console.error(`找不到矩阵目录：${absDir}`)
     process.exit(2)
   }
+  if (!hasFlag('skip-ssot')) {
+    assertActiveCandidate(repoRoot, { allowDirty: hasFlag('allow-dirty') ? true : undefined })
+  }
+  verifyArtifactProvenance(repoRoot, absDir, { allowDirty: hasFlag('allow-dirty') })
+  const provenance = { ...getGitProvenance(repoRoot), tool: 'verify-design-oracle:matrix-dir' }
   const waivers = loadApprovedWaivers()
   const subdirs = fs
     .readdirSync(absDir, { withFileTypes: true })
@@ -663,7 +677,7 @@ function auditExistingMatrixDir(matrixDir, outDir) {
   const proofFiles = []
   for (const [grp, tiles] of proofTilesByGroup) {
     const outPng = path.join(outDir, `proof-sheet-${grp}.png`)
-    buildProofSheetPng(tiles, outPng)
+    buildProofSheetPng(tiles, outPng, provenance)
     proofFiles.push(outPng)
   }
 
@@ -679,6 +693,7 @@ function auditExistingMatrixDir(matrixDir, outDir) {
   const verdict = {
     mode: 'matrix-dir',
     uiHash: computeUiHash(),
+    provenance,
     timestamp: new Date().toISOString(),
     totalPairs: records.length,
     failedPairs: failed.length,
@@ -689,6 +704,7 @@ function auditExistingMatrixDir(matrixDir, outDir) {
     records,
   }
   fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(verdict, null, 2))
+  writeProvenanceManifest(outDir, provenance, proofFiles.map(f => path.relative(outDir, f)))
 
   const md = [
     failed.length
@@ -754,7 +770,11 @@ async function runLiveAudit(outDir) {
   const booksRoot = argValue('books-root')
   const mode = booksRoot ? 'real-books' : cdp ? 'webview2' : rnWebDir ? 'rn-web' : 'synthetic'
   const platform = rnWebDir ? 'rn' : 'pc'
+  if (!hasFlag('skip-ssot')) {
+    assertActiveCandidate(repoRoot, { platform, allowDirty: hasFlag('allow-dirty') ? true : undefined })
+  }
   const uiHash = computeUiHash(platform)
+  const provenance = { ...getGitProvenance(repoRoot), tool: `verify-design-oracle:${mode}`, platform, uiHash }
   if (fs.existsSync(path.join(outDir, 'verdict.json'))) throw Error('该目录已有验收记录，请用新目录避免覆盖印样')
   const filterPages = argValue('pages', '')
     .split(',')
@@ -932,7 +952,7 @@ async function runLiveAudit(outDir) {
         const visualOk = (cmp.score >= VISUAL_SCORE_MIN && cmp.layoutCorr >= LAYOUT_CORR_MIN) || visualWaived
         const passed = unwaivedResidue.length === 0 && unwaivedMissing.length === 0 && visualOk
 
-        const pairBuf = stitchPairPng(leftBuf, rightBuf)
+        const pairBuf = stampPngProvenance(stitchPairPng(leftBuf, rightBuf), provenance)
         fs.writeFileSync(path.join(outDir, `pc-${item.scene}-pair.png`), pairBuf)
         proofTiles.push({ scene: item.scene, pageId: item.id, passed, pairBuf })
 
@@ -1042,7 +1062,7 @@ async function runLiveAudit(outDir) {
         const visualOk = (cmp.score >= VISUAL_SCORE_MIN && cmp.layoutCorr >= LAYOUT_CORR_MIN) || visualWaived
         const passed = unwaivedResidue.length === 0 && unwaivedMissing.length === 0 && visualOk
 
-        const pairBuf = stitchPairPng(leftBuf, rightBuf)
+        const pairBuf = stampPngProvenance(stitchPairPng(leftBuf, rightBuf), provenance)
         fs.writeFileSync(path.join(outDir, `rn-${item.scene}-pair.png`), pairBuf)
         rnProofTiles.push({ scene: item.scene, pageId: item.id, passed, pairBuf })
 
@@ -1063,14 +1083,39 @@ async function runLiveAudit(outDir) {
   }
 
   const proofSheets = []
-  if (proofTiles.length) proofSheets.push(buildProofSheetPng(proofTiles, path.join(outDir, 'proof-sheet-pc-live.png')))
-  if (rnProofTiles.length) proofSheets.push(buildProofSheetPng(rnProofTiles, path.join(outDir, 'proof-sheet-rn-live.png')))
+  if (proofTiles.length) proofSheets.push(buildProofSheetPng(proofTiles, path.join(outDir, 'proof-sheet-pc-live.png'), provenance))
+  if (rnProofTiles.length) proofSheets.push(buildProofSheetPng(rnProofTiles, path.join(outDir, 'proof-sheet-rn-live.png'), provenance))
   const proofSheet = proofSheets.join(', ')
   const failed = results.filter(r => !r.passed)
   if (computeUiHash(platform) !== uiHash) throw Error('采集期间源码已改变，不能登记该证据')
+  const afterProv = getGitProvenance(repoRoot)
+  if (afterProv.gitHead !== provenance.gitHead) throw Error('采集期间 git HEAD 已变更，不能登记该证据')
+
+  // 为实本截图也补齐 PNG 溯源
+  for (const b of books) {
+    const bookPng = path.join(outDir, b.file)
+    if (fs.existsSync(bookPng)) {
+      fs.writeFileSync(bookPng, stampPngProvenance(fs.readFileSync(bookPng), provenance))
+    }
+  }
+
+  const compareHtmlPath = path.join(outDir, 'compare-report.html')
+  fs.writeFileSync(
+    compareHtmlPath,
+    buildCompareReportHtml({
+      title: `LocalDm 设计对照报告 (${mode} · ${provenance.shortHead})`,
+      provenance,
+      results,
+      outDir,
+    }),
+    'utf8',
+  )
+
   const verdict = {
     mode, viewport, hostVersion: host?.version, books,
     uiHash,
+    provenance,
+    compareReportHtml: compareHtmlPath,
     timestamp: new Date().toISOString(),
     totalPages: results.length,
     failedPagesCount: failed.length,
@@ -1080,9 +1125,10 @@ async function runLiveAudit(outDir) {
     results,
   }
   fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(verdict, null, 2))
-  const files = [...proofSheets, ...results.map(r => path.join(outDir, r.pageId.replace('/', '-') + '-pair.png')),
+  const files = [...proofSheets, compareHtmlPath, ...results.map(r => path.join(outDir, r.pageId.replace('/', '-') + '-pair.png')),
     ...books.map(b => path.join(outDir, b.file))]
   if (books.length) files.push(path.join(outDir, 'books.json'))
+  writeProvenanceManifest(outDir, provenance, files.map(f => path.relative(outDir, f)))
   saveRun(evidenceRoot, verdict, files)
 
   const lines = [
@@ -1091,8 +1137,9 @@ async function runLiveAudit(outDir) {
       ? `# ❌ 实时外部设计真值门禁驳回（${failed.length}/${results.length} 页未按第二版设计稿落地）`
       : `# ✅ 实时外部设计真值机器门禁通过（${results.length}/${results.length} 页，仅本次范围，仍需独立审查）`,
     '',
-    `- 代码指纹：\`${uiHash}\`｜生效用户豁免：**${waivers.length} 条**`,
+    `- 代码指纹：\`${uiHash}\`｜Git HEAD：\`${provenance.branch}@${provenance.shortHead}\`（${provenance.dirty ? `脏工作区 ${provenance.dirtyCount} 项` : 'clean'}）｜生效用户豁免：**${waivers.length} 条**`,
     `- 并排印样图（汇报第一屏必须贴出）：\`${proofSheet}\``,
+    `- HTML 对照页：\`${compareHtmlPath}\``,
     '',
     '| 页面 | 结构总分 | 布局相关 | 旧壳残留项 | 缺失新地标 | 结论 |',
     '|---|---:|---:|---|---|---|',
@@ -1116,9 +1163,20 @@ const evidenceRoot = path.join(repoRoot, '.dev-data/design-oracle/records-v2')
 function signoff(write) {
   const platform = argValue('platform', 'pc')
   if (!['pc', 'rn'].includes(platform) || hasFlag('pages')) throw Error('签字仅接受完整平台 pc 或 rn')
+  if (!hasFlag('skip-ssot')) {
+    assertActiveCandidate(repoRoot, { platform, allowDirty: hasFlag('allow-dirty') ? true : undefined })
+  }
   const uiHash = computeUiHash(platform)
   const pages = (platform === 'pc' ? PC_SCENES : RN_SCENES).map(s => s.id)
   const runs = verifiedRuns(evidenceRoot, uiHash, requiredChecks(platform, pages))
+  for (const id of new Set(runs.map(r => r.id))) {
+    const run = JSON.parse(fs.readFileSync(path.join(evidenceRoot, uiHash, id + '.json')))
+    for (const f of run.files ?? []) {
+      if (f.file.endsWith('.png') || f.file.endsWith('.html')) {
+        verifyArtifactProvenance(repoRoot, f.file, { allowDirty: hasFlag('allow-dirty') })
+      }
+    }
+  }
   const file = path.join(evidenceRoot, uiHash, 'signoff-' + platform + '.json')
   if (hasFlag('review-packet')) {
     console.log('盲审证据编号 ' + digest(JSON.stringify(runs)))
@@ -1151,10 +1209,15 @@ function signoff(write) {
 const defaultOut = path.join(repoRoot, '.dev-data/design-oracle', 'run-' + crypto.randomUUID())
 const outDir = path.resolve(argValue('out', defaultOut))
 
-if (['stage-gate','check-signoff','review-packet','record-human-signoff','matrix-dir','live'].filter(hasFlag).length !== 1)
+if (['stage-gate','check-signoff','review-packet','record-human-signoff','matrix-dir','live','verify-provenance'].filter(hasFlag).length !== 1)
   throw Error('请指定且仅指定一种验收命令')
 if (hasFlag('stage-gate')) {
   runStageGate()
+} else if (hasFlag('verify-provenance')) {
+  const target = argValue('verify-provenance', '')
+  if (!target) throw Error('请指定 --verify-provenance <截图/HTML/目录>')
+  const res = verifyArtifactProvenance(repoRoot, target, { allowDirty: hasFlag('allow-dirty') })
+  console.log(`✅ 验收产物溯源校验通过（共 ${res.checkedCount} 项，匹配 HEAD=${res.expectedHead.slice(0, 12)}）`)
 } else if (hasFlag('review-packet')) {
   signoff(false)
 } else if (hasFlag('check-signoff')) {

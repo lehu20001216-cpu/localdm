@@ -7,6 +7,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { assertActiveCandidate, verifyArtifactProvenance } from './provenance.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, '..')
@@ -17,12 +18,16 @@ const argValue = (name, fallback = '') => {
 }
 
 if (!argValue('oracle-dir')) throw Error('请明确指定本次印样目录 --oracle-dir')
+if (!argv.includes('--skip-ssot')) {
+  assertActiveCandidate(repoRoot, { allowDirty: argv.includes('--allow-dirty') ? true : undefined })
+}
 const oracleDir = path.resolve(argValue('oracle-dir'))
 const verdictPath = path.join(oracleDir, 'verdict.json')
 if (!fs.existsSync(verdictPath)) {
   console.error(`找不到机器真值核验输出：${verdictPath}（请先运行 node scripts/verify-design-oracle.mjs --live）`)
   process.exit(2)
 }
+verifyArtifactProvenance(repoRoot, oracleDir, { allowDirty: argv.includes('--allow-dirty') })
 
 const verdict = JSON.parse(fs.readFileSync(verdictPath, 'utf8'))
 const pairImages = fs

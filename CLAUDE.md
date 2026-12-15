@@ -51,3 +51,4 @@
 | Formal Windows release | `packaging/windows/Publish.ps1` requires `scripts/check.ps1 -Full` |
 | UI evidence & handoff | `docs/design-port.md` (current design, real books, isolated WebView2, review, sign-off) |
 | Design oracle landmarks, legacy-shell zeroing, waiver ledger & stage-gate | `scripts/verify-design-oracle.mjs` + `scripts/design-waivers.json` (waiver schema checked by `scripts/check-app-source.mjs`) |
+| Candidate SSOT, artifact HEAD provenance & merge-tree gate | `scripts/active-candidate.json` + `scripts/provenance.mjs` + `scripts/merge-gate.mjs` (enforced by `verify-design-oracle.mjs`, `prepare-blind-review.mjs`, `dev-deploy.ps1`, `check-app-source.mjs`) |

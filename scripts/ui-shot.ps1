@@ -116,6 +116,11 @@ try {
     $outFull = [IO.Path]::GetFullPath($Out)
     New-Item -ItemType Directory -Force (Split-Path -Parent $outFull) | Out-Null
     $bmp.Save($outFull, [System.Drawing.Imaging.ImageFormat]::Png)
+    $provScript = Join-Path $PSScriptRoot 'provenance.mjs'
+    if (Test-Path $provScript) {
+        & node $provScript --stamp-png $outFull --tool ui-shot | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "写入截图溯源元数据失败：$outFull" }
+    }
     Write-Host "saved: $Out ($w x $ht)"
 } finally {
     if ($hdc -ne [IntPtr]::Zero -and $null -ne $g) {
