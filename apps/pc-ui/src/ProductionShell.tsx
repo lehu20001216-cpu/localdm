@@ -1580,9 +1580,9 @@ function PrivateAudioSection({
         <div className="pa-v2-footer">
           {privateAudioCues.length > 0 && receiptCounts}
           <button type="button" className="cta s press" data-testid={actionId} disabled={actionDisabled}
-            aria-label={privateAudioSending ? '发送中…' : privateAudioSent ? '已分发' : privateAudioAction?.label ?? '分发'}
+            aria-label={privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : privateAudioAction.label}
             onClick={() => void dispatchPrivateAudio()}>
-            {privateAudioSending ? '发送中…' : privateAudioSent ? '已分发' : '分发'}
+            {privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : '分发'}
           </button>
         </div>
       </section>
@@ -4034,8 +4034,9 @@ function ProductionHost({
   const stageControlOpenRef = useRef(stageControlOpen)
   stageControlOpenRef.current = stageControlOpen
 
+  const narrowEdgeActive = showEdgeHandle || (narrowDrawer && !logOpen)
   useEffect(() => {
-    if (!showEdgeHandle || stageControlOpen || reducedMotion || edgePulseShownRef.current) return
+    if (!narrowEdgeActive || stageControlOpen || reducedMotion || edgePulseShownRef.current) return
     edgePulseStartRef.current = window.setTimeout(() => {
       edgePulseStartRef.current = null
       if (stageControlOpenRef.current) return
@@ -4050,7 +4051,7 @@ function ProductionHost({
       if (edgePulseStartRef.current !== null) window.clearTimeout(edgePulseStartRef.current)
       edgePulseStartRef.current = null
     }
-  }, [showEdgeHandle, stageControlOpen, reducedMotion])
+  }, [narrowEdgeActive, stageControlOpen, reducedMotion])
   useEffect(() => () => {
     if (edgePulseStartRef.current !== null) window.clearTimeout(edgePulseStartRef.current)
     if (edgePulseEndRef.current !== null) window.clearTimeout(edgePulseEndRef.current)
@@ -4321,7 +4322,8 @@ function ProductionHost({
   useEffect(() => {
     setSide(null)
     setMaterial(null)
-  }, [session.sessionId, currentPhase?.number])
+    if (narrowDrawer) setStageControlOpen(false)
+  }, [session.sessionId, currentPhase?.number, narrowDrawer, setStageControlOpen])
   const edgeRef = useRef<HTMLButtonElement>(null)
   const drawerOpener = useRef<HTMLButtonElement | null>(null)
   const returnOnClose = useRef(false)
@@ -4621,27 +4623,57 @@ function ProductionHost({
         </> : <>
           <div className="clk"><b className="num" title="仅当前环节计时">{formatPhaseClock(session.phaseElapsedSeconds).replace(/^0(\d:)/,'$1')}</b></div>
           <div className="seats">
-            {seats.map((seat, k) => {
-              const imgSrc = portraits[k]
-              const sentCount = receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length
-              return (
-                <div
-                  key={seat.roleId || k} data-testid={`ctrl-seat-${k+1}`}
-                  className={`${seat.admin ? 'ad' : ''}${seat.online ? '' : ' off'}`}
-                  title={seat.online ? (seat.admin ? '管理员' : '已连接') : '离线'}
-                >
-                  <div className="f">
-                    {imgSrc ? (
-                      <img src={imgSrc} alt="" draggable={false} />
-                    ) : (
-                      <span className="seat-initial">{seat.name.slice(0, 1)}</span>
-                    )}
-                    {sentCount > 0 && <u title="已私发线索">{sentCount}</u>}
+            {(() => {
+              const hasSeats = (tablet?.seats?.length ?? 0) > 0
+              if (hasSeats && joinedRoles.length > 0) {
+                const occupied = seats.map((seat, index) => ({ seat, portrait: portraits[index] })).filter(row => row.seat.joined)
+                const aligned = occupied.length === joinedRoles.length && occupied.every(({ seat }, index) => seat.name === joinedRoles[index])
+                return joinedRoles.map((name, k) => {
+                  const { seat, portrait } = aligned ? occupied[k] : { seat: undefined, portrait: undefined }
+                  const sentCount = seat ? receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length : 0
+                  const statusLabel = seat ? [seat.admin && '管理员', !seat.online && '离线'].filter(Boolean).join(' · ') : ''
+                  return (
+                    <div
+                      key={seat?.roleId || `${name}-${k}`} data-testid={`ctrl-seat-${k+1}`}
+                      className={`${seat?.admin ? 'ad' : ''}${seat && !seat.online ? ' off' : ''}`}
+                      title={seat ? (seat.online ? (seat.admin ? '管理员' : '已连接') : '离线') : undefined}
+                    >
+                      <div className="f">
+                        {portrait ? (
+                          <img src={portrait} alt="" draggable={false} />
+                        ) : (
+                          <span className="seat-initial">{Array.from(name)[0] ?? ''}</span>
+                        )}
+                        {sentCount > 0 && <u title="已私发线索">{sentCount}</u>}
+                      </div>
+                      <span>{name}</span>
+                      {statusLabel && <span className="sr-only">{statusLabel}</span>}
+                    </div>
+                  )
+                })
+              }
+              return seats.map((seat, k) => {
+                const imgSrc = portraits[k]
+                const sentCount = receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length
+                return (
+                  <div
+                    key={seat.roleId || k} data-testid={`ctrl-seat-${k+1}`}
+                    className={`${seat.admin ? 'ad' : ''}${seat.online ? '' : ' off'}`}
+                    title={seat.online ? (seat.admin ? '管理员' : '已连接') : '离线'}
+                  >
+                    <div className="f">
+                      {imgSrc ? (
+                        <img src={imgSrc} alt="" draggable={false} />
+                      ) : (
+                        <span className="seat-initial">{seat.name.slice(0, 1)}</span>
+                      )}
+                      {sentCount > 0 && <u title="已私发线索">{sentCount}</u>}
+                    </div>
+                    <span>{seat.name}</span>
                   </div>
-                  <span>{seat.name}</span>
-                </div>
-              )
-            })}
+                )
+              })
+            })()}
           </div>
           <BgmChannelStrip stage host={host} run={run}/>
           {!!released.length && <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>
@@ -4732,7 +4764,7 @@ function ProductionHost({
         )}
         <div className="tools"><div className="cap">
           {(!!session.privateClueCards?.length || !!receipts.length) && <button type="button" className="ib" aria-label="私发线索" title="私发线索"
-              onClick={() => setSide('私发线索')}><V2Icon name="card"/></button>}
+              onClick={() => { if (narrowDrawer) setStageControlOpen(false); setSide('私发线索') }}><V2Icon name="card"/></button>}
           {marker('指引','book')}
           {!!session.privateAudio && marker('私密音频','ear')}
           {!!session.submissionProgress?.length && marker('私密提交','pen')}

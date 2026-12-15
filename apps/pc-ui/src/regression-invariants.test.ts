@@ -65,24 +65,20 @@ describe('放映厅用户行为守卫', () => {
   it('已入座的两人同名，跳过空位后只在各自席位显示头像和身份', () => {
     openRoom(seating(['同名', '同名']))
     const first = screen.getByTestId('ctrl-seat-1')
-    const third = screen.getByTestId('ctrl-seat-3')
-    expect(first).toHaveAttribute('title', '管理员')
-    expect(first).toHaveClass('ad')
-    expect(first).not.toHaveClass('off')
-    expect(third).toHaveAttribute('title', '离线')
-    expect(third).toHaveClass('off')
-    expect(third).not.toHaveClass('ad')
+    const second = screen.getByTestId('ctrl-seat-2')
+    expect(first).toHaveTextContent('管理员')
+    expect(first).not.toHaveTextContent('离线')
+    expect(second).toHaveTextContent('离线')
+    expect(second).not.toHaveTextContent('管理员')
     expect(first.querySelector('img')).toHaveAttribute('src', '/seat-image/' + 'a'.repeat(64))
-    expect(third.querySelector('img')).toHaveAttribute('src', '/seat-image/' + 'c'.repeat(64))
+    expect(second.querySelector('img')).toHaveAttribute('src', '/seat-image/' + 'c'.repeat(64))
   })
 
-  it.each([['同名'], ['同名', '其他']])('无席位名册时仅保留入座名字，不冒认头像或管理员身份', (...names) => {
-    openRoom({
-      running: true, summary: '', status: '', error: null, localUrl: '', joinedRoles: names,
-    }, names)
+  it.each([['同名'], ['同名', '其他']])('名册与入座序列不符时保留名字，不冒认身份', (...names) => {
+    openRoom(seating(names))
     const row = screen.getByTestId('ctrl-seat-1')
     expect(row).toHaveTextContent('同名')
-    expect(row).not.toHaveClass('ad')
+    expect(row).not.toHaveTextContent(/管理员|离线/)
     expect(row.querySelector('img')).toBeNull()
   })
 

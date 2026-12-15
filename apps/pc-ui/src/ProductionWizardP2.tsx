@@ -262,6 +262,18 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
   const readinessText = wizard.readiness.trim()
   const blocked = !wizard.busy && !nextAction?.enabled
 
+  const extractionDoneRef = useRef(false)
+  useEffect(() => {
+    if (!extracting) {
+      extractionDoneRef.current = false
+      return
+    }
+    if (counts.percent >= 100 && !extractionDoneRef.current) {
+      extractionDoneRef.current = true
+      playUiSound('done')
+    }
+  }, [extracting, counts.percent])
+
   // The host ACK is not a save result. Wait for the card operation to finish before opening the book.
   useEffect(() => {
     if (!awaitingSave || wizard.busy) return

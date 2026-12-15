@@ -247,17 +247,28 @@ export function ProductionLibrary({
       }).catch((err: unknown) => {
         if (!live) return
         const message = err instanceof Error ? err.message : ''
-        if ((message === 'context-changed' || message === 'host-rejected') && attempt < 3) {
+        if ((message === 'context-changed' || message === 'host-rejected' || message === 'selection-superseded') && attempt < 3) {
           window.setTimeout(() => { if (live) loadPreview(attempt + 1) }, 40)
           return
         }
         setError('预览读取失败，请重新选择。')
       })
     }
+    const loadIntroReview = (attempt = 0) => {
+      void adapter.getIntroReview(selected.key)
+        .then(review => { if (live) setIntroReviewCache(prev => ({ ...prev, [key]: review })) })
+        .catch((err: unknown) => {
+          if (!live) return
+          const message = err instanceof Error ? err.message : ''
+          if ((message === 'context-changed' || message === 'selection-superseded') && attempt < 3) {
+            window.setTimeout(() => { if (live) loadIntroReview(attempt + 1) }, 40)
+            return
+          }
+          /* 旧宿主未实现 intro-review 时静默降级 */
+        })
+    }
     loadPreview()
-    void adapter.getIntroReview(selected.key)
-      .then(review => { if (live) setIntroReviewCache(prev => ({ ...prev, [key]: review })) })
-      .catch(() => { /* 旧宿主未实现 intro-review 时静默降级 */ })
+    loadIntroReview()
     return () => { live = false }
   }, [adapter, selected])
 
@@ -276,14 +287,18 @@ export function ProductionLibrary({
     setError('')
     pendingRoleFocusRef.current = null
     shouldFocusRoleDetailRef.current = false
-    setSelected({ ...row })
-    setView('ov')
-    setCoverOpen(false)
-    setRoleId(null)
-    setFlowIndex(0)
-    writePersistedSelection(row)
-    void adapter.command({ command: 'library.select', payload: row.key }).catch(() => {})
-  }, [adapter])
+    const nextKey = libraryRowKey(row.key)
+    const isSameSelection = selectedKey === nextKey
+    if (!isSameSelection) {
+      setSelected({ ...row })
+      setView('ov')
+      setCoverOpen(false)
+      setRoleId(null)
+      setFlowIndex(0)
+      writePersistedSelection(row)
+      void adapter.command({ command: 'library.select', payload: row.key }).catch(() => {})
+    }
+  }, [adapter, selectedKey])
 
   const openDrawer = useCallback((trigger?: HTMLElement | null) => {
     drawerTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
@@ -345,8 +360,20 @@ export function ProductionLibrary({
 
   const previewSource = useCallback(async (source: PcIntroSource): Promise<string | null> => {
     if (!selected || !drawerOpen) return null
-    const result = await adapter.previewSourceThumbnail(selected.key, source.fileId, source.pageNumber)
-    return result.dataUrl
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const result = await adapter.previewSourceThumbnail(selected.key, source.fileId, source.pageNumber)
+        return result.dataUrl
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : ''
+        if ((message === 'context-changed' || message === 'selection-superseded') && attempt < 2) {
+          await new Promise(resolve => window.setTimeout(resolve, 40))
+          continue
+        }
+        throw err
+      }
+    }
+    return null
   }, [adapter, selected, drawerOpen])
 
   const roleList = useMemo(() => {

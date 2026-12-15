@@ -670,7 +670,7 @@ export function Shell() {
           ) : activeSection === 'manual' ? (
             <ReaderScreen key={readerIdentity} mode="manual" renderFrame={renderReader} />
           ) : activeSection === 'cards' ? (
-            <CardsScreen justReconnected={justReconnected} onDevices={() => setDevicesOpen(v => !v)} />
+            <CardsScreen status={activityStrip} justReconnected={justReconnected} onDevices={() => setDevicesOpen(v => !v)} />
           ) : activeSection === 'whisper' ? (
             <WhisperScreen
               key={conversationIdentity}
@@ -926,7 +926,7 @@ export function Shell() {
         ) : null}
       </Animated.View>}
 
-      {!chatFrame && !readingFrame && !(cardsFrame && app.cardViewerOpen) && activityStrip}
+      {!chatFrame && !cardsFrame && !readingFrame && activityStrip}
 
       {/* 右上：手册使用 [跳页, 手写批注, 设置]，角色本使用 [导出 PDF, 设置]，其余页面显示设置 */}
       {!chatFrame && !cardsFrame && !readingFrame && <Animated.View

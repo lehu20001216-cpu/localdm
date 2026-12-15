@@ -99,6 +99,7 @@ describe('本幕音频按钮与文字作答揭晓', () => {
 
   it('没有本幕音频时不显示播放本幕音频按钮', () => {
     renderHost(createSnapshot({ state: 'Completed', actions: [] }))
+    fireEvent.click(screen.getByRole('button', { name: '指引' }))
     expect(screen.queryByTestId('ctrl-phase-audio')).toBeNull()
   })
 

@@ -20,7 +20,6 @@ function renderHost(snapshot: PcShellSnapshot) {
     }),
   } as unknown as WebView2Adapter
   render(<ProductionShell adapter={adapter} />)
-  fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
   return sent
 }
 
@@ -52,6 +51,7 @@ describe('主持台私密提交进度', () => {
     }]
 
     const sent = renderHost(snapshot)
+    fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
 
     expect(screen.getByText('秘密抉择')).toBeVisible()
     expect(screen.getByRole('group', { name: '秘密抉择，已提交 2 / 2 人' })).toBeVisible()
@@ -72,6 +72,7 @@ describe('主持台私密提交进度', () => {
       passcodes: [{ roleIndex: 7, code: '5943' }],
     }]
     renderHost(snapshot)
+    fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
     expect(screen.getByRole('group', { name: '秘密抉择，已提交 1 / 2 人' })).toBeVisible()
     expect(screen.getByText('1 / 2')).toBeVisible()
     expect(screen.queryByRole('button', { name: '揭晓' })).toBeNull()
@@ -81,11 +82,13 @@ describe('主持台私密提交进度', () => {
     snapshot.session.submissionProgress[0].allCollected = true
     snapshot.session.submissionProgress[0].submittedCount = 2
     renderHost(snapshot)
+    fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
     expect(screen.getByRole('button', { name: '揭晓' })).toBeEnabled()
     expect(document.body).not.toHaveTextContent(/未公开选项|未公开自由回答|5943/)
     cleanup()
     snapshot.session.submissionProgress[0].revealed = true
     renderHost(snapshot)
+    fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
     expect(screen.getByRole('button', { name: '该项已完成' })).toBeDisabled()
     expect(screen.getByText('未公开选项')).toBeVisible()
     expect(screen.getByText('未公开自由回答')).toBeVisible()
@@ -96,6 +99,7 @@ describe('主持台私密提交进度', () => {
     snapshot.session.submissionProgress[0].submittedCount = 8
     snapshot.session.submissionProgress[0].requiredCount = 12
     renderHost(snapshot)
+    fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
     expect(screen.getByText('8 / 12')).toBeVisible()
     expect(screen.getByRole('group', {name:'秘密抉择，已提交 8 / 12 人'})).toBeVisible()
   })

@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { PcCoverInput, PcCoverResult, PcPackageKey, WebView2Adapter } from './webview2-adapter'
 
@@ -42,19 +42,46 @@ export function useCoverPicker({ adapter, book, onChange, open: controlledOpen, 
   const [notice, setNotice] = useState('')
   // 浏览返回的票据留到用户点「确认」时使用，不能被这次请求自身清掉。
   const ticketRef = useRef('')
+  const mountedRef = useRef(true)
+  const requestSeqRef = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      requestSeqRef.current += 1
+    }
+  }, [book.packageId, book.packageVersion, book.identity])
 
   const request = useCallback(async (action: PcCoverInput['action'], index = 0) => {
     if (pending) return
+    const seq = ++requestSeqRef.current
     setPending(true)
     setPhase(action === 'pick' ? 'picked' : action === 'apply' ? 'applied' : action === 'reset' ? 'reset' : 'reading')
     setNotice('')
     try {
-      const result = await adapter.cover({
-        package: book,
-        action,
-        index,
-        ticket: action === 'apply' ? ticketRef.current : '',
-      })
+      let result: PcCoverResult | undefined
+      const maxAttempts = action === 'browse' ? 3 : 1
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          result = await adapter.cover({
+            package: book,
+            action,
+            index,
+            ticket: action === 'apply' ? ticketRef.current : '',
+          })
+          break
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : ''
+          if (action === 'browse' && (message === 'context-changed' || message === 'selection-superseded') && attempt + 1 < maxAttempts) {
+            await new Promise(resolve => window.setTimeout(resolve, 40))
+            if (!mountedRef.current || requestSeqRef.current !== seq) return
+            continue
+          }
+          throw err
+        }
+      }
+      if (!result || !mountedRef.current || requestSeqRef.current !== seq) return
       ticketRef.current = result.ticket ?? ''
       setChoice(previous => {
         if (action !== 'apply' && action !== 'reset') return result
@@ -74,10 +101,13 @@ export function useCoverPicker({ adapter, book, onChange, open: controlledOpen, 
         setPhase('')
       }
     } catch {
+      if (!mountedRef.current || requestSeqRef.current !== seq) return
       setChoice(null)
       setNotice('没有更改封面。请核对图片或重新打开详情再试。')
       setPhase('failed')
-    } finally { setPending(false) }
+    } finally {
+      if (mountedRef.current && requestSeqRef.current === seq) setPending(false)
+    }
   }, [adapter, book, onChange, pending])
 
   return {

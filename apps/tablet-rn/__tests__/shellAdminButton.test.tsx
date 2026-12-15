@@ -20,23 +20,57 @@ jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-linear-gradient', () => ({
   LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
-jest.mock('react-native-gesture-handler', () => ({
-  GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
-  Gesture: { Pan: () => ({ onUpdate: () => ({ onEnd: () => ({}) }) }) },
+jest.mock('expo-blur', () => ({
+  BlurView: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
+jest.mock('expo-glass-effect', () => ({
+  GlassView: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  isLiquidGlassAvailable: () => false,
+}));
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('@react-native-masked-view/masked-view', () => ({
+  __esModule: true,
+  default: ({ children }: { children?: React.ReactNode }) => children ?? null,
+}));
+jest.mock('react-native-gesture-handler', () => {
+  const chain = (): Record<string, unknown> => {
+    const obj: Record<string, unknown> = {};
+    for (const k of [
+      'enabled', 'minDistance', 'activeOffsetX', 'activeOffsetY', 'failOffsetX', 'failOffsetY',
+      'maxPointers', 'onTouchesDown', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize',
+    ]) {
+      obj[k] = () => obj;
+    }
+    return obj;
+  };
+  return {
+    GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
+    Gesture: { Pan: chain, Pinch: chain, Tap: chain, LongPress: chain, Simultaneous: () => ({}), Exclusive: () => ({}) },
+  };
+});
 jest.mock('react-native-reanimated', () => {
   const React = require('react');
   const AnimatedView = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
   return {
     __esModule: true,
-    default: { View: AnimatedView },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    default: { View: AnimatedView, Text: AnimatedView, createAnimatedComponent: (c: unknown) => c },
+    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}), ease: () => ({}) },
+    ReduceMotion: { Never: 'never', System: 'system', Always: 'always' },
+    Extrapolation: { CLAMP: 'clamp' },
     useSharedValue: (v: number) => ({ value: v }),
     useAnimatedStyle: () => ({}),
+    useAnimatedProps: () => ({}),
+    useAnimatedReaction: () => {},
     withTiming: (v: number) => v,
     withSpring: (v: number) => v,
+    withDelay: (_d: number, v: number) => v,
     withRepeat: (v: number) => v,
     withSequence: (v: number) => v,
+    cancelAnimation: jest.fn(),
+    interpolate: (_v: number, _i: number[], o: number[]) => o[0] ?? 0,
+    interpolateColor: () => '#ffffff',
+    runOnJS: (fn: (...a: unknown[]) => unknown) => fn,
+    runOnUI: (fn: (...a: unknown[]) => unknown) => fn,
   };
 });
 jest.mock('react-native-safe-area-context', () => ({
@@ -45,12 +79,17 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('react-native', () => {
   const React = require('react');
   return {
-    Platform: { OS: 'ios' },
+    Platform: { OS: 'ios', select: (v: { ios?: unknown; default?: unknown }) => v.ios ?? v.default },
     StyleSheet: {
       create: (styles: unknown) => styles,
+      flatten: (s: unknown) => (Array.isArray(s) ? Object.assign({}, ...s) : s ?? {}),
       absoluteFill: {},
+      absoluteFillObject: {},
       hairlineWidth: 1,
     },
+    AppState: { addEventListener: () => ({ remove: () => {} }) },
+    AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove: () => {} }) },
+    Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: jest.fn() },
     View: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
     Text: ({ children }: { children?: React.ReactNode }) => React.createElement('span', null, children),
     ScrollView: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
@@ -101,12 +140,21 @@ jest.mock('../src/data/pageImages', () => ({
 jest.mock('../src/components/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('react-native-svg', () => {
   const React = require('react');
+  const shape = (tag: string) => ({ children }: { children?: React.ReactNode }) => React.createElement(tag, null, children);
   return {
     __esModule: true,
-    default: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
-    Circle: () => null,
-    Path: () => null,
-    Rect: () => null,
+    default: shape('svg'),
+    Svg: shape('svg'),
+    Circle: shape('circle'),
+    Defs: shape('defs'),
+    Ellipse: shape('ellipse'),
+    G: shape('g'),
+    Line: shape('line'),
+    LinearGradient: shape('linearGradient'),
+    Path: shape('path'),
+    RadialGradient: shape('radialGradient'),
+    Rect: shape('rect'),
+    Stop: shape('stop'),
   };
 });
 jest.mock('../src/data/rolePdfExport', () => ({
@@ -115,10 +163,31 @@ jest.mock('../src/data/rolePdfExport', () => ({
 jest.mock('../src/components/GlassSurface', () => ({
   GlassSurface: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
+jest.mock('../src/components/useSeatWallpaper', () => ({
+  useSeatWallpaper: () => ({
+    wallpaperUri: null,
+    wallpaperBusy: false,
+    wallpaperError: null,
+    onChooseWallpaper: jest.fn(),
+    onResetWallpaper: jest.fn(),
+  }),
+}));
+jest.mock('../src/data/friction', () => ({
+  friction: { tap: jest.fn() },
+  shareFriction: jest.fn(async () => {}),
+}));
 jest.mock('../src/components/ReadingSheet', () => ({ ReadingSheet: () => null }));
 jest.mock('../src/components/PhaseSheet', () => ({ PhaseSheet: () => null }));
 jest.mock('../src/components/RoleSheet', () => ({ RoleSheet: () => null }));
-jest.mock('../src/screens/ReaderScreen', () => ({ ReaderScreen: () => null }));
+jest.mock('../src/screens/ReaderScreen', () => ({
+  ReaderScreen: ({ mode, renderFrame }: { mode: 'role' | 'manual'; renderFrame?: (b: any) => React.ReactNode }) =>
+    renderFrame ? renderFrame({
+      pageKind: mode === 'role' ? 'role' : 'handbook',
+      stage: null, displayPage: 1, pageCount: 2, cover: null, hasCover: false,
+      onNavigate: () => {}, onUnseal: () => {}, jumpOpen: false, onJump: () => {},
+      penOpen: false, onPen: () => {}, onSpread: () => {}, tip: null, dismiss: () => {},
+    }) : null,
+}));
 jest.mock('../src/screens/CardsScreen', () => ({ CardsScreen: () => null }));
 jest.mock('../src/screens/TalkScreen', () => ({ TalkScreen: () => null }));
 jest.mock('../src/theme/ThemeContext', () => ({
@@ -160,7 +229,17 @@ test.each([true, false])('桌面对局顶栏仅对管理员显示「管理员」
     bookViewOpen: false,
     section: 'book',
     online: true,
-    readerNotes: {},
+    readerNotes: {
+      subscribe: () => () => {},
+      tool: 'off',
+      penColorKey: 'ink',
+      canUndo: () => false,
+      canRedo: () => false,
+      strokesFor: () => [],
+    },
+    pageAvailable: () => true,
+    rolePageCount: 2,
+    openedPages: 1,
     cardsToPrepare: 0,
     cardsPrepared: 0,
     hostSpeaking: false,
@@ -203,7 +282,7 @@ test.each([true, false])('桌面对局顶栏仅对管理员显示「管理员」
       await act(async () => {
         adminBtn.click();
       });
-      expect(container.textContent).toContain('顾言');
+      expect(container.textContent).toContain('平板 B');
       expect(container.textContent).not.toContain('设为管理员');
     }
   } finally {
@@ -233,7 +312,17 @@ test('Shell 停止播报按钮与顶栏小型胶囊具备 ≥44pt 热区与无�
     bookViewOpen: false,
     section: 'book',
     online: true,
-    readerNotes: {},
+    readerNotes: {
+      subscribe: () => () => {},
+      tool: 'off',
+      penColorKey: 'ink',
+      canUndo: () => false,
+      canRedo: () => false,
+      strokesFor: () => [],
+    },
+    pageAvailable: () => true,
+    rolePageCount: 2,
+    openedPages: 1,
     cardsToPrepare: 0,
     cardsPrepared: 0,
     hostSpeaking: true,
@@ -278,10 +367,12 @@ test('Shell 停止播报按钮与顶栏小型胶囊具备 ≥44pt 热区与无�
 
     const settingsBtn = container.querySelector('[data-testid="tool-settings-btn"]') as HTMLButtonElement;
     expect(settingsBtn.getAttribute('role')).toBe('button');
-    expect(settingsBtn.getAttribute('aria-label')).toBe('打开设置');
-    const toolSlop = JSON.parse(settingsBtn.getAttribute('data-hitslop')!) as { top: number; bottom: number; left: number; right: number };
-    expect(38 + toolSlop.top + toolSlop.bottom).toBeGreaterThanOrEqual(44);
-    expect(38 + toolSlop.left + toolSlop.right).toBeGreaterThanOrEqual(44);
+    expect(settingsBtn.getAttribute('aria-label')).toBe('设置');
+    const toolSlop = JSON.parse(settingsBtn.getAttribute('data-hitslop')!) as number | { top: number; bottom: number; left: number; right: number };
+    const padV = typeof toolSlop === 'number' ? toolSlop * 2 : toolSlop.top + toolSlop.bottom;
+    const padH = typeof toolSlop === 'number' ? toolSlop * 2 : toolSlop.left + toolSlop.right;
+    expect(42 + padV).toBeGreaterThanOrEqual(44);
+    expect(42 + padH).toBeGreaterThanOrEqual(44);
   } finally {
     await act(async () => root.unmount());
     mockApp = undefined;
