@@ -1564,7 +1564,9 @@ function PrivateAudioSection({
             const seatIndex = privateAudioRecipient(cue.label, drawer.seats)
             const seat = drawer.seats[seatIndex]
             const photo = drawer.portraits[seatIndex]
-            const recipient = seat?.name ?? cue.label.match(/^只给\s*([一二三四五六七八九十]+号位)\s*的录音$/)?.[1] ?? `第 ${index + 1} 条音频`
+            const recipient = seat?.name
+              ?? cue.label.match(/^只给\s*([一二三四五六七八九十]+号位)\s*的录音$/)?.[1]
+              ?? (cue.label.replace(/（[^）]*）/g, '').trim() || `第 ${index + 1} 条音频`)
             const played = cue.played >= cue.total
             const status = played ? '已播放' : cue.delivered ? '等待收听' : privateAudioSending ? '发送中…' : '待发送'
             return (
@@ -1588,9 +1590,9 @@ function PrivateAudioSection({
         <div className="pa-v2-footer">
           {privateAudioCues.length > 0 && receiptCounts}
           <button type="button" className="cta s press" data-testid={actionId} disabled={actionDisabled}
-            aria-label={privateAudioSending ? '发送中…' : privateAudioSent ? '已分发' : privateAudioAction?.label ?? '分发'}
+            aria-label={privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : privateAudioAction.label}
             onClick={() => void dispatchPrivateAudio()}>
-            {privateAudioSending ? '发送中…' : privateAudioSent ? '已分发' : '分发'}
+            {privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : '分发'}
           </button>
         </div>
       </section>
@@ -2964,7 +2966,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
           })}
           {pendingEcho && !echoMsgId && <p className="q" data-testid="dictation-echo">{pendingEcho.text}</p>}
         </div>
-        <div className="say" ref={sayRef} aria-live="polite" data-msg-id={current?.id} data-testid="current-subtitle">
+        <div className={'say' + (current?.speechState === 'Failed' ? ' caption-fallback' : '')} ref={sayRef} aria-live="polite" data-msg-id={current?.id} data-testid="current-subtitle">
           {thinking ? <em className="bars run" aria-label="主持人正在想"><Spectrum seed={3} n={5}/></em> :
           !text ? openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人' :
           cursor ? <>
@@ -3813,7 +3815,7 @@ const HostComposerDock = memo(function HostComposerDock({
   if (stage) return <>
     <div className="ask" data-testid="composer">
       {dictActive ? <>
-        <span className={dictationProcessing ? 'wv s' : 'wv'} data-testid="dictation-wave" aria-label="实时声纹">
+        <span className={dictationProcessing ? 'wv s' : 'wv'} role="img" data-testid="dictation-wave" aria-label="实时声纹">
           <Spectrum seed={5} n={74} />
         </span>
         <em role="status" data-testid="dictation-status">{dictationTag}</em>
@@ -4674,27 +4676,57 @@ function ProductionHost({
           </> : <>
             <div className="clk"><b className="num" title="仅当前环节计时">{formatPhaseClock(session.phaseElapsedSeconds).replace(/^0(\d:)/,'$1')}</b></div>
       <div className="seats">
-        {seats.map((seat, k) => {
-          const imgSrc = portraits[k]
-          const sentCount = receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length
-          return (
-            <div
-              key={seat.roleId || k} data-testid={`ctrl-seat-${k+1}`}
-              className={`${seat.admin ? 'ad' : ''}${seat.online ? '' : ' off'}`}
-              title={seat.online ? (seat.admin ? '管理员' : '已连接') : '离线'}
-            >
-              <div className="f">
-                {imgSrc ? (
-                  <img src={imgSrc} alt="" draggable={false} />
-                ) : (
-                  <span className="seat-initial">{seat.name.slice(0, 1)}</span>
-                )}
-                {sentCount > 0 && <u title="已私发线索">{sentCount}</u>}
+        {(() => {
+          const hasSeats = (tablet?.seats?.length ?? 0) > 0
+          if (hasSeats && joinedRoles.length > 0) {
+            const occupied = seats.map((seat, index) => ({ seat, portrait: portraits[index] })).filter(row => row.seat.joined)
+            const aligned = occupied.length === joinedRoles.length && occupied.every(({ seat }, index) => seat.name === joinedRoles[index])
+            return joinedRoles.map((name, k) => {
+              const { seat, portrait } = aligned ? occupied[k] : { seat: undefined, portrait: undefined }
+              const sentCount = seat ? receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length : 0
+              const statusLabel = seat ? [seat.admin && '管理员', !seat.online && '离线'].filter(Boolean).join(' · ') : ''
+              return (
+                <div
+                  key={seat?.roleId || `${name}-${k}`} data-testid={`ctrl-seat-${k+1}`}
+                  className={`${seat?.admin ? 'ad' : ''}${seat && !seat.online ? ' off' : ''}`}
+                  title={seat ? (seat.online ? (seat.admin ? '管理员' : '已连接') : '离线') : undefined}
+                >
+                  <div className="f">
+                    {portrait ? (
+                      <img src={portrait} alt="" draggable={false} />
+                    ) : (
+                      <span className="seat-initial">{Array.from(name)[0] ?? ''}</span>
+                    )}
+                    {sentCount > 0 && <u title="已私发线索">{sentCount}</u>}
+                  </div>
+                  <span>{name}</span>
+                  {statusLabel && <span className="sr-only">{statusLabel}</span>}
+                </div>
+              )
+            })
+          }
+          return seats.map((seat, k) => {
+            const imgSrc = portraits[k]
+            const sentCount = receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length
+            return (
+              <div
+                key={seat.roleId || k} data-testid={`ctrl-seat-${k+1}`}
+                className={`${seat.admin ? 'ad' : ''}${seat.online ? '' : ' off'}`}
+                title={seat.online ? (seat.admin ? '管理员' : '已连接') : '离线'}
+              >
+                <div className="f">
+                  {imgSrc ? (
+                    <img src={imgSrc} alt="" draggable={false} />
+                  ) : (
+                    <span className="seat-initial">{seat.name.slice(0, 1)}</span>
+                  )}
+                  {sentCount > 0 && <u title="已私发线索">{sentCount}</u>}
+                </div>
+                <span>{seat.name}</span>
               </div>
-              <span>{seat.name}</span>
-            </div>
-          )
-        })}
+            )
+          })
+        })()}
       </div>
             <BgmChannelStrip stage host={host} run={run}/>
             {!!released.length && <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>

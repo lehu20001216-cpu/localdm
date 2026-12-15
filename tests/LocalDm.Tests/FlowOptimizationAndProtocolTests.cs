@@ -459,15 +459,16 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
         Assert.Single(emitted);
 
         // 触发后台序列化；在 UI 线程实际派发前，SnapshotRevision 仍为 1，不会提前暴露未发出的版本 2
+        var ct = TestContext.Current.CancellationToken;
         sentenceIndex = 1;
         coalescer.NotifyChange(nameof(HostViewModel.CurrentSpeechSentenceIndex));
         time.Advance(TimeSpan.FromMilliseconds(32));
-        await uiDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await uiDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
         Action flushAction;
         lock (uiQueue) { flushAction = uiQueue.Dequeue(); }
         uiDispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         flushAction();
-        await uiDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await uiDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
         Assert.Equal(1, coalescer.SnapshotRevision);
         Assert.Single(emitted);

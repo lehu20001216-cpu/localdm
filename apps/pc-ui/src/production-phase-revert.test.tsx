@@ -53,7 +53,7 @@ describe('退回上一环按住确认', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
-    const currentNode = screen.getByRole('button', { name: /第 3 环：第一轮搜证/ })
+    const currentNode = screen.getByTestId('catalog-pill')
     fireEvent.pointerDown(currentNode, { button: 0, pointerId: 3 })
     act(() => vi.advanceTimersByTime(900))
     const hold = screen.getByRole('button', { name: '按住退回' })
@@ -112,7 +112,7 @@ describe('退回上一环按住确认', () => {
     render(<ProductionShell adapter={adapter} />)
     const revertBtn = screen.getByTestId('flow-revert-btn')
     expect(revertBtn).toBeEnabled()
-    expect(revertBtn).toHaveTextContent('退回上一环')
+    expect(revertBtn).toHaveAttribute('aria-label', '退回上一环（阅读剧本）')
     fireEvent.click(revertBtn)
     expect(screen.getByTestId('revert-title')).toHaveTextContent('退回上一环')
     expect(screen.getByRole('button', { name: '按住退回' })).toBeTruthy()

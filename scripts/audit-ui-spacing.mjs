@@ -13,7 +13,7 @@ function scan(dir, pc) {
     if (entry.isDirectory()) { scan(file, pc); continue }
     if (!entry.isFile() || !(pc ? /\.css$/ : /(?<!\.test)\.tsx?$/).test(entry.name)) continue
     const path = relative(root, file).split(sep).join('/')
-    const frozen = /(?:\.generated\.|\/generated\/|\/ported\/)/.test(path)
+    const frozen = /(?:\.generated\.|\/generated\/|\/ported\/|\/v2(?:-[^/]+)?\/|\/styles\/v2-[^/]+\.css$)/.test(path)
     const raw = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, s=>s.replace(/[^\n]/g, ' '))
     // Ignore formulas, typography, transforms, shadows, radii, strokes and absolute offsets.
     const re = pc

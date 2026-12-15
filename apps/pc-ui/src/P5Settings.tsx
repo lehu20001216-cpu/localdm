@@ -357,6 +357,7 @@ function V2ModelPicker({
         ref={triggerRef}
         id="actual-model"
         type="button"
+        role="combobox"
         className="mt"
         data-slot="select-trigger"
         aria-label="模型选择"
