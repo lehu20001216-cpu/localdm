@@ -133,11 +133,12 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(sent.some(message => message.command === 'library.open')).toBe(false)
   })
 
-  it('空书架保留四个呼吸书影，导入按钮打开向导', async () => {
+  it('空书架保留一个加号空槽，导入按钮打开向导', async () => {
     const { sent } = mountShell([])
     await waitFor(() => expect(screen.getByTestId('shelf-empty')).toBeTruthy())
     const emptyShelf = screen.getByTestId('shelf-empty')
-    expect(emptyShelf.querySelectorAll('.slot')).toHaveLength(4)
+    expect(emptyShelf.querySelectorAll('.slot')).toHaveLength(1)
+    expect(emptyShelf.querySelector('.slot svg')).not.toBeNull()
 
     fireEvent.click(screen.getByTestId('shelf-empty-cta'))
     await waitFor(() => expect(sent.some(message => message.command === 'wizard.open')).toBe(true))
@@ -146,10 +147,10 @@ describe('PC 端剧本库 3D 书架', () => {
   it('空库导入后的真实首本剧本带入场灌光和底部进度线', async () => {
     window.sessionStorage.setItem('paletale-pc-library-count', '0')
     mountShell(makeRows(1))
-    await waitFor(() => expect(document.querySelector('.p1-stage .slot.filling .book-body')).not.toBeNull())
-    expect(document.querySelector('.p1-stage .slot.filling .bt')?.textContent).toBe('测试剧本 01')
+    await waitFor(() => expect(document.querySelector('[data-testid="shelf-empty"] .slot.filling .book-body')).not.toBeNull())
+    expect(document.querySelector('[data-testid="shelf-empty"] .slot.filling .bt')?.textContent).toBe('测试剧本 01')
     await waitFor(() => {
-      const progress = document.querySelector<HTMLElement>('.p1-stage .slot.filled.prog .bprog i')
+      const progress = document.querySelector<HTMLElement>('[data-testid="shelf-empty"] .slot.filled.prog .bprog i')
       expect(progress?.style.getPropertyValue('--pw')).toBe('72%')
     }, { timeout: 2500 })
     await new Promise<void>(resolve => window.setTimeout(resolve, 3000))
@@ -243,14 +244,14 @@ describe('PC 端剧本库 3D 书架', () => {
     const stage = screen.getByTestId('production-library')
     expect(stage).not.toHaveClass('open')
 
-    const shelfActs = document.querySelector('.p1-shelf-acts')
+    const shelfActs = stage.querySelector('.go')
     expect(shelfActs).not.toBeNull()
     expect(screen.getByTestId('shelf-scene-details').getAttribute('aria-hidden')).not.toBe('true')
 
     const mixedBook = screen.getByRole('option', { name: /K16-血色唐人街，/ })
     const longBook = screen.getByRole('option', { name: /K16-血色唐人街外传终章/ })
-    expect(parseFloat(longBook.style.getPropertyValue('--fs-shelf-cover'))).toBeLessThan(
-      parseFloat(mixedBook.style.getPropertyValue('--fs-shelf-cover'))
+    expect(parseFloat(longBook.querySelector<HTMLElement>('.nc b')!.style.fontSize)).toBeLessThan(
+      parseFloat(mixedBook.querySelector<HTMLElement>('.nc b')!.style.fontSize)
     )
 
     fireEvent.click(screen.getByRole('button', { name: '看原件' }))

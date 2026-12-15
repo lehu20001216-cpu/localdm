@@ -1,0 +1,1667 @@
+import { type ImageSource } from 'expo-image';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Keyboard,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useAndroidBack } from '../components/androidSystemUi';
+import { useKeyboardInset } from '../components/useKeyboardInset';
+import {
+  HOST_MENTION,
+  appendMentionAt,
+  deleteMentionWhole,
+  findMentionQuery,
+  insertMention,
+  mentionsHost,
+  splitMentions,
+} from '../data/mentions';
+import type { ClueCard } from '../data/models';
+import { APP_MOTION } from '../theme/appMotion';
+import { FONT } from '../theme/fonts';
+import { clueMentions } from '../utils/clueIndex';
+import { ClueFace, ClueThumb, faceRatio, faceSide, type CardNode, type ClueImage, type V2Clue } from '../v2/ClueCard';
+import { ClueZoom, type Box } from '../v2/ClueZoom';
+import { FadeMask } from '../v2/FadeMask';
+import { Frame, type FrameProps, type V2Section } from '../v2/Frame';
+import { Capsule, Icon, IconButton, Rise, RoundButton, TextButton, Toast } from '../v2/kit';
+import { SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
+import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
+import { ClueFanGallery } from './ClueFanGallery';
+import { ExtraIcon, ExtraIconButton, formatModelName, inferModelVendor, ModelLogo } from './icons';
+import {
+  AdminNoticeBanner,
+  BackdropBlur,
+  ChatAvatarButton,
+  ChatAvatarThumb,
+  DownloadBannerPill,
+  HoldRingInline,
+  WaveBars,
+  type ChatAvatarSource,
+} from './kitExtra';
+
+export interface TalkRoleOption {
+  id: string;
+  name: string;
+  avatar: ChatAvatarSource;
+}
+
+export interface ChatAudioPayload {
+  id: string;
+  playing: boolean;
+  expired?: boolean;
+  isPrivate?: boolean;
+  badge?: string;
+  receiptFailed?: boolean;
+  onTogglePlay: () => void;
+  onRetryReceipt?: () => void;
+}
+
+export interface ChatProposalPayload {
+  label: string;
+  handled?: boolean;
+  onConfirm?: () => void;
+  onDismiss?: () => void;
+}
+
+export interface ChatEntityLink {
+  targetType: 'card' | 'role_page' | 'manual_page';
+  targetId: string;
+  label: string;
+  page?: number;
+  disabled?: boolean;
+  onPress: () => void;
+}
+
+export type ChatMessage =
+  | {
+      id: string;
+      kind: 'flow';
+      text: string;
+      latest?: boolean;
+    }
+  | {
+      id: string;
+      kind: 'host';
+      text: string;
+      /** 流式播报中当前已点亮的字符数；不传或 >= 文本长度视为已念完 */
+      revealedCount?: number;
+      showHeader: boolean;
+      isLatest: boolean;
+      modelLabel?: string;
+      clues?: readonly V2Clue[];
+      useFanGallery?: boolean;
+      audio?: ChatAudioPayload;
+      /** 原组件拥有播放进度、补报、纠错和引用权限，保留其生命周期。 */
+      extra?: React.ReactNode;
+      proposal?: ChatProposalPayload;
+      entityLinks?: readonly ChatEntityLink[];
+      canReplay?: boolean;
+      replaying?: boolean;
+      onReplay?: () => void;
+    }
+  | {
+      id: string;
+      kind: 'peer' | 'peer-anonymous' | 'me';
+      speakerId?: string;
+      speakerName?: string;
+      avatar?: ChatAvatarSource;
+      showHeader: boolean;
+      text: string;
+      mentionsMe?: boolean;
+      clues?: readonly V2Clue[];
+      audio?: ChatAudioPayload;
+      /** 原组件拥有播放进度、补报、纠错和引用权限，保留其生命周期。 */
+      extra?: React.ReactNode;
+      sendState?: 'sent' | 'pending' | 'failed';
+      onResend?: () => void;
+    };
+
+export interface ChatAdvanceProposal {
+  scope?: string;
+  actionLabel?: string;
+  phaseName: string;
+  adminName?: string;
+  disabled?: boolean;
+  holdMs: number;
+  onHoldStart?: () => void;
+  onHoldCancel?: () => void;
+  onConfirm: () => void;
+  onDismiss: () => void;
+}
+
+export interface ChatCoreProps {
+  section: Extract<V2Section, 'talk' | 'whisper'>;
+  frame: Omit<FrameProps, 'section'>;
+  adminNotice?: boolean;
+  downloadBanner?: { state: 'downloading' | 'failed'; progress?: number } | null;
+  onDownloadBannerPress?: () => void;
+  isAdmin: boolean;
+  online: boolean;
+  hostBusy: boolean;
+  playback: 'idle' | 'speaking' | 'paused';
+  onTogglePlayback: () => void;
+  onStopPlayback: () => void;
+  advanceProposal?: ChatAdvanceProposal | null;
+  hostModelLabel?: string;
+  hostAvatar: ChatAvatarSource;
+  meAvatar: ChatAvatarSource;
+  myRoleName?: string | null;
+  roles: readonly TalkRoleOption[];
+  messages: readonly ChatMessage[];
+  draft: string;
+  onDraftChange: (text: string) => void;
+  hostMentionOnly?: boolean;
+  attachedCardIds: readonly string[];
+  availableCards: readonly V2Clue[];
+  /** 用于识别宿主正文中的自然语言线索引用 */
+  clueIndexCards?: readonly ClueCard[];
+  clueImage: ClueImage;
+  groupName: (group: string) => string;
+  onAttachCardsChange: (cardIds: string[]) => void;
+  onSend: () => void;
+  onOfflineSend?: () => void;
+  voiceState: 'idle' | 'recording' | 'transcribing';
+  voiceSeconds?: number;
+  canUndoVoice?: boolean;
+  onMicPress: () => void;
+  onUndoVoice?: () => void;
+  /** 公聊点「+」出更多菜单（附卡/要提示）；私聊输入栏直接给「附卡」图标 */
+  allowHints?: boolean;
+  hintDisabled?: boolean;
+  onOpenHints?: () => void;
+  onPressMeAvatar?: () => void;
+  onPressHostAvatar?: () => void;
+  onFlipClue: (id: string) => void;
+  onToggleClueSeen: (id: string) => void;
+  onClueShown: (id: string) => void;
+  onJumpToClues?: (id?: string) => void;
+  onViewerChange?: (open: boolean) => void;
+  avatarPicker?: AvatarPickerModalProps | null;
+  tip?: string | null;
+  onDismissTip?: () => void;
+  topOverlay?: React.ReactNode;
+  extraOverlay?: React.ReactNode;
+  privateSubtitle?: string;
+  placeholderOverride?: string;
+  inputLocked?: boolean;
+  sendLocked?: boolean;
+}
+
+const MAX_ATTACHED = 3;
+
+/** 解析设计稿里 `[[cardId|label]]` 与普通正文 */
+function splitInlineCardLinks(text: string): Array<{ type: 'text'; value: string } | { type: 'card'; cardId: string; label: string }> {
+  const out: Array<{ type: 'text'; value: string } | { type: 'card'; cardId: string; label: string }> = [];
+  const re = /\[\[([^\]]+?)\|([^\]]+?)\]\]/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) out.push({ type: 'text', value: text.slice(last, m.index) });
+    out.push({ type: 'card', cardId: m[1]!, label: m[2]! });
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push({ type: 'text', value: text.slice(last) });
+  return out;
+}
+
+export function ChatCore(p: ChatCoreProps) {
+  const { c, w, h, tall, dt, db } = useV2();
+  const keyboardInset = useKeyboardInset();
+
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetDraftIds, setSheetDraftIds] = useState<string[]>([]);
+  const [zoom, setZoom] = useState<{ album: readonly V2Clue[]; index: number; from: Box | null } | null>(null);
+  const [gallery, setGallery] = useState<{ clues: readonly V2Clue[]; side: 'front' | 'back' } | null>(null);
+
+  const [cursorPos, setCursorPos] = useState(p.draft.length);
+  const [controlledSel, setControlledSel] = useState<{ start: number; end: number } | undefined>(undefined);
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+  const composingRef = useRef(false);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+
+  // 回滚历史与回到最新状态
+  const followingRef = useRef(true);
+  const [readingHistory, setReadingHistory] = useState(false);
+  const metricsRef = useRef({ contentH: 0, layoutH: 0, scrollY: 0 });
+
+  useEffect(() => {
+    if (!controlledSel) return;
+    const id = requestAnimationFrame(() => setControlledSel(undefined));
+    return () => cancelAnimationFrame(id);
+  }, [controlledSel]);
+
+  const viewing = Boolean(zoom || gallery);
+  useEffect(() => {
+    p.onViewerChange?.(viewing);
+    if (viewing) return () => p.onViewerChange?.(false);
+  }, [viewing, p.onViewerChange]);
+
+  useAndroidBack(50, plusOpen || sheetOpen || Boolean(gallery), () => {
+    if (gallery) setGallery(null);
+    else if (sheetOpen) setSheetOpen(false);
+    else if (plusOpen) setPlusOpen(false);
+    return true;
+  });
+
+  const allCardsById = useMemo(() => {
+    const map = new Map<string, V2Clue>();
+    for (const card of p.availableCards) map.set(card.id, card);
+    for (const msg of p.messages) {
+      if (msg.kind === 'host' || msg.kind === 'peer' || msg.kind === 'peer-anonymous' || msg.kind === 'me') {
+        msg.clues?.forEach(cl => map.set(cl.id, cl));
+      }
+    }
+    return map;
+  }, [p.availableCards, p.messages]);
+
+  // 放大和扇形仅保留操作顺序，不保留已过期的背面、已看或权限快照。
+  const refresh = (items: readonly V2Clue[]) => items.flatMap(c => {
+    const current = allCardsById.get(c.id);
+    return current ? [current] : [];
+  });
+  const album = useMemo(() => zoom ? refresh(zoom.album) : [], [zoom, allCardsById]);
+  const galleryCards = useMemo(() => gallery ? refresh(gallery.clues) : [], [gallery, allCardsById]);
+  useEffect(() => {
+    if (zoom && album.length !== zoom.album.length) setZoom(null);
+    if (gallery && galleryCards.length !== gallery.clues.length) setGallery(null);
+  }, [zoom, gallery, album, galleryCards]);
+
+  const attachedCards = useMemo(
+    () => p.attachedCardIds.map(id => allCardsById.get(id)).filter((x): x is V2Clue => Boolean(x)),
+    [p.attachedCardIds, allCardsById],
+  );
+
+  const mentionNames = useMemo(() => [HOST_MENTION, ...p.roles.map(r => r.name)], [p.roles]);
+  const mentionQuery = useMemo(
+    () => (p.section === 'talk' && p.voiceState === 'idle' ? findMentionQuery(p.draft, cursorPos) : null),
+    [p.section, p.voiceState, p.draft, cursorPos],
+  );
+  useEffect(() => {
+    if (dismissedAt !== null && (!mentionQuery || mentionQuery.start !== dismissedAt)) {
+      setDismissedAt(null);
+    }
+  }, [dismissedAt, mentionQuery]);
+
+  const mentionBarOpen = Boolean(mentionQuery && dismissedAt !== mentionQuery.start);
+  const mentionCandidates = useMemo(() => {
+    if (!mentionQuery) return { showHost: false, peers: [] as readonly TalkRoleOption[] };
+    const q = mentionQuery.query.trim().toLowerCase();
+    const showHost = !q || HOST_MENTION.toLowerCase().includes(q);
+    const peers = p.roles.filter(r => !q || r.name.toLowerCase().includes(q));
+    return { showHost, peers };
+  }, [mentionQuery, p.roles]);
+
+  const applyTextAndCursor = useCallback(
+    (nextText: string, nextCursor: number) => {
+      p.onDraftChange(nextText);
+      setCursorPos(nextCursor);
+      setControlledSel({ start: nextCursor, end: nextCursor });
+    },
+    [p],
+  );
+
+  const handleTextChange = useCallback(
+    (next: string) => {
+      const prev = p.draft;
+      if (!composingRef.current && p.section === 'talk') {
+        const deleted = deleteMentionWhole(prev, next, mentionNames);
+        if (deleted) {
+          applyTextAndCursor(deleted.text, deleted.cursor);
+          return;
+        }
+      }
+      let suffix = 0;
+      while (suffix < Math.min(prev.length, next.length) && prev[prev.length - 1 - suffix] === next[next.length - 1 - suffix]) {
+        suffix += 1;
+      }
+      const nextCursor = next.length - suffix;
+      setCursorPos(nextCursor);
+      p.onDraftChange(next);
+    },
+    [applyTextAndCursor, mentionNames, p],
+  );
+
+  const insertMentionByName = useCallback(
+    (name: string) => {
+      if (p.inputLocked || p.voiceState !== 'idle') return;
+      const res = mentionQuery
+        ? insertMention(p.draft, mentionQuery, name)
+        : appendMentionAt(p.draft, cursorPos, name);
+      if (!res) return;
+      setDismissedAt(null);
+      applyTextAndCursor(res.text, res.cursor);
+      inputRef.current?.focus();
+    },
+    [applyTextAndCursor, cursorPos, mentionQuery, p.draft, p.inputLocked, p.voiceState],
+  );
+
+  const openClueZoom = useCallback((clues: readonly V2Clue[], index: number, node: CardNode | null) => {
+    Keyboard.dismiss();
+    const show = (from: Box | null) => setZoom({ album: clues, index, from });
+    if (!node) return show(null);
+    node.measureInWindow((x, y, bw, bh) => show(bw > 0 ? { x, y, w: bw, h: bh } : null));
+  }, []);
+
+  const openSingleClueById = useCallback(
+    (cardId: string) => {
+      const found = allCardsById.get(cardId);
+      if (found) setZoom({ album: [found], index: 0, from: null });
+    },
+    [allCardsById],
+  );
+
+  const openSheet = useCallback(() => {
+    setPlusOpen(false);
+    setSheetDraftIds([...p.attachedCardIds]);
+    setSheetOpen(true);
+  }, [p.attachedCardIds]);
+
+  const commitSheet = useCallback(() => {
+    p.onAttachCardsChange(sheetDraftIds.slice(0, MAX_ATTACHED));
+    setSheetOpen(false);
+  }, [p, sheetDraftIds]);
+
+  const toggleSheetCard = useCallback((id: string) => {
+    setSheetDraftIds(prev => {
+      if (prev.includes(id)) return prev.filter(x => x !== id);
+      if (prev.length >= MAX_ATTACHED) return prev;
+      return [...prev, id];
+    });
+  }, []);
+
+  // 滚动跟随
+  const scrollToLatest = useCallback((animated = false) => {
+    followingRef.current = true;
+    setReadingHistory(false);
+    scrollRef.current?.scrollToEnd({ animated });
+  }, []);
+
+  const handleScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    metricsRef.current = { contentH: contentSize.height, layoutH: layoutMeasurement.height, scrollY: contentOffset.y };
+    const distance = contentSize.height - layoutMeasurement.height - contentOffset.y;
+    const away = distance > 120;
+    followingRef.current = !away;
+    setReadingHistory(away);
+  }, []);
+
+  const handleContentSizeChange = useCallback((_w: number, ch: number) => {
+    metricsRef.current.contentH = ch;
+    if (followingRef.current) {
+      scrollRef.current?.scrollToEnd({ animated: false });
+    }
+  }, []);
+
+  const handleLayoutScroll = useCallback((e: { nativeEvent: { layout: { height: number } } }) => {
+    metricsRef.current.layoutH = e.nativeEvent.layout.height;
+    if (followingRef.current) {
+      scrollRef.current?.scrollToEnd({ animated: false });
+    }
+  }, []);
+
+  const whisperHeaderShifted = p.section === 'whisper' && p.frame.network !== 'online';
+  const chatW = Math.min(tall ? 738 : 880, w - 48);
+  const chatLeft = (w - chatW) / 2;
+  const chTop = 66 + dt + (whisperHeaderShifted ? 34 : 0);
+  const chBottom = 208 + db;
+  const chHeight = Math.max(200, h - chTop - chBottom);
+
+  const inputLiftStyle = useAnimatedStyle(() => ({
+    bottom: Math.max(72 + db, keyboardInset.value + 12),
+  }));
+
+  const placeholderText = p.placeholderOverride
+    ? p.placeholderOverride
+    : p.voiceState === 'transcribing'
+      ? '正在识别语音'
+      : !p.online
+        ? '离线，草稿已保留，联网后请手动发送'
+        : p.section === 'whisper'
+          ? '只对主持人说'
+          : p.hostMentionOnly
+            ? '聊点什么，@主持人 才会回应'
+            : '对大家说';
+
+  const hasContentToSend = p.draft.trim().length > 0;
+  const submit = () => {
+    if (!hasContentToSend || p.inputLocked || p.sendLocked || p.voiceState !== 'idle') return;
+    if (!p.online) return p.onOfflineSend?.();
+    scrollToLatest();
+    p.onSend();
+  };
+
+  // 状态条 .nb 显示逻辑：hostBusy > playback > advanceProposal
+  const showAdvanceBar =
+    p.section === 'talk' &&
+    p.advanceProposal != null &&
+    !p.hostBusy &&
+    p.playback === 'idle' &&
+    !p.messages.some(m => m.kind === 'host' && m.proposal && !m.proposal.handled && (m.revealedCount == null || m.revealedCount >= [...m.text].length));
+
+  const statusBarVisible = p.hostBusy || p.playback !== 'idle' || showAdvanceBar;
+
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      <Frame {...p.frame} section={p.section}>
+        {/* 私聊专属顶部居中副标题 */}
+        {p.section === 'whisper' && (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.pvtWrap,
+              {
+                top: whisperHeaderShifted ? 64 + dt : 14 + dt,
+                height: whisperHeaderShifted ? 36 : 50,
+              },
+            ]}
+          >
+            <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 19, color: c.acc }}>
+              私聊 · 主持人
+            </Text>
+            <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: c.ink2 }}>
+              {p.privateSubtitle ?? '仅你可见'}
+            </Text>
+          </View>
+        )}
+
+        {p.downloadBanner && <DownloadBannerPill state={p.downloadBanner.state} progress={p.downloadBanner.progress} onRetry={p.onDownloadBannerPress} />}
+        {!p.downloadBanner && p.topOverlay}
+
+        {/* 消息流 .ch */}
+        <FadeMask
+          style={{ position: 'absolute', left: chatLeft, width: chatW, top: chTop, bottom: chBottom }}
+          fades={[
+            {
+              axis: 'y',
+              stops: [
+                [0, 0],
+                [Math.min(0.45, 90 / chHeight), 1],
+                [Math.max(0.55, 1 - 24 / chHeight), 1],
+                [1, 0],
+              ],
+            },
+          ]}
+        >
+          <ScrollView
+            ref={scrollRef}
+            testID="chat-scroll-list"
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            scrollEventThrottle={16}
+            onScroll={handleScroll}
+            onContentSizeChange={handleContentSizeChange}
+            onLayout={handleLayoutScroll}
+            onTouchStart={() => {
+              if (plusOpen) setPlusOpen(false);
+              if (mentionBarOpen && mentionQuery) setDismissedAt(mentionQuery.start);
+            }}
+            contentContainerStyle={styles.chatContent}
+          >
+            {p.messages.map((msg, idx) => {
+              const prev = idx > 0 ? p.messages[idx - 1] : undefined;
+              return (
+                <MessageItem
+                  key={msg.id}
+                  msg={msg}
+                  prev={prev}
+                  chatW={chatW}
+                  hostAvatar={p.hostAvatar}
+                  meAvatar={p.meAvatar}
+                  hostModelLabel={p.hostModelLabel}
+                  mentionNames={mentionNames}
+                  clueIndexCards={p.clueIndexCards}
+                  allCardsById={allCardsById}
+                  clueImage={p.clueImage}
+                  groupName={p.groupName}
+                  onPressHostAvatar={p.onPressHostAvatar}
+                  onPressMeAvatar={p.onPressMeAvatar}
+                  onLongPressAvatar={p.section === 'talk' ? insertMentionByName : undefined}
+                  onOpenClues={(clues, atIndex, node) => openClueZoom(clues, atIndex, node)}
+                  onOpenSingleClueId={openSingleClueById}
+                  onOpenGallery={clues => setGallery({ clues, side: 'front' })}
+                />
+              );
+            })}
+          </ScrollView>
+        </FadeMask>
+
+        {/* 回到最新按钮 .cap.jl */}
+        {readingHistory && (
+          <View style={[styles.backLatestWrap, { right: chatLeft, bottom: 150 + db }]}>
+            <Pressable
+              testID="chat-back-latest"
+              accessibilityRole="button"
+              accessibilityLabel="回到最新"
+              onPress={() => scrollToLatest(true)}
+            >
+              <Capsule radius={26} style={styles.backLatestCap}>
+                <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: c.ink }}>回到最新</Text>
+              </Capsule>
+            </Pressable>
+          </View>
+        )}
+
+        {/* 状态与推进控制浮条 .nb */}
+        {statusBarVisible && (
+          <View pointerEvents="box-none" style={[styles.nbWrap, { bottom: 150 + db }]}>
+            <Rise from={22} duration={APP_MOTION.ringEnter.duration}>
+              <Capsule
+                radius={26}
+                style={[
+                  styles.nbCap,
+                  { paddingLeft: 20, paddingRight: p.hostBusy ? 20 : 5 },
+                ]}
+              >
+                {p.hostBusy ? (
+                  <View accessibilityLabel="正在回应" accessibilityLiveRegion="polite">
+                    <WaveBars seed={3} count={5} height={30} running />
+                  </View>
+                ) : p.playback !== 'idle' ? (
+                  <View accessibilityLabel={p.playback === 'speaking' ? '主持人正在说' : '已暂停'} style={styles.nbInner}>
+                    <WaveBars seed={7} count={18} height={30} running={p.playback === 'speaking'} style={{ marginRight: 12 }} />
+                    <ExtraIconButton
+                      testID="talk-playback-toggle"
+                      icon={p.playback === 'speaking' ? 'pause' : 'play'}
+                      size={42}
+                      iconSize={19}
+                      label={p.playback === 'speaking' ? '暂停播报' : '继续播报'}
+                      onPress={p.onTogglePlayback}
+                    />
+                    <ExtraIconButton
+                      testID="talk-playback-stop"
+                      icon="stop"
+                      size={42}
+                      iconSize={19}
+                      label="停止播报"
+                      onPress={p.onStopPlayback}
+                    />
+                  </View>
+                ) : p.advanceProposal ? (
+                  <View style={styles.nbInner}>
+                    {p.isAdmin ? (
+                      <HoldRingInline
+                        testID="proposal-confirm-btn"
+                        key={p.advanceProposal.scope}
+                        text={p.advanceProposal.actionLabel ?? `按住进入${p.advanceProposal.phaseName}`}
+                        holdMs={p.advanceProposal.holdMs}
+                        disabled={p.advanceProposal.disabled}
+                        onStart={p.advanceProposal.onHoldStart}
+                        onCancel={p.advanceProposal.onHoldCancel}
+                        onDone={p.advanceProposal.onConfirm}
+                      />
+                    ) : (
+                      <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink2, paddingRight: 14 }}>
+                        {`等${p.advanceProposal.adminName || '管理员'}进入${p.advanceProposal.phaseName}`}
+                      </Text>
+                    )}
+                    <IconButton
+                      testID="proposal-dismiss-btn"
+                      icon="x"
+                      size={19}
+                      label="稍后"
+                      style={{ width: 42, height: 42 }}
+                      onPress={p.advanceProposal.onDismiss}
+                    />
+                  </View>
+                ) : null}
+              </Capsule>
+            </Rise>
+          </View>
+        )}
+
+        {/* @ 提及浮条 */}
+        {mentionBarOpen && (mentionCandidates.showHost || mentionCandidates.peers.length > 0) && (
+          <View
+            testID="talk-mention-bar"
+            style={[
+              styles.mentionBar,
+              {
+                left: Math.max(16, chatLeft - 25),
+                maxWidth: w - Math.max(16, chatLeft - 25) - 16,
+                bottom: 146 + db,
+                backgroundColor: c.pop,
+                boxShadow: `${SHADOW.toast}, 0 0 0 1px ${c.hair}`,
+              },
+            ]}
+          >
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 8, alignItems: 'center' }}>
+              {mentionCandidates.showHost && (
+                <Pressable
+                  testID="mention-item-host"
+                  accessibilityRole="button"
+                  accessibilityLabel="提及主持人"
+                  onPress={() => insertMentionByName(HOST_MENTION)}
+                  style={styles.mentionItem}
+                >
+                  <ChatAvatarThumb avatar={p.hostAvatar} size={36} />
+                  <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>主持人</Text>
+                </Pressable>
+              )}
+              {mentionCandidates.peers.map(peer => (
+                <Pressable
+                  key={peer.id}
+                  testID={`mention-item-${peer.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`提及${peer.name}`}
+                  onPress={() => insertMentionByName(peer.name)}
+                  style={styles.mentionItem}
+                >
+                  <ChatAvatarThumb avatar={peer.avatar} size={36} />
+                  <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>{peer.name}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* + 更多菜单 .pl0 */}
+        {plusOpen && p.section === 'talk' && (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="关闭更多操作"
+              onPress={() => setPlusOpen(false)}
+              style={StyleSheet.absoluteFill}
+            />
+            <Rise
+              from={18}
+              duration={APP_MOTION.fadeQuick.duration}
+              style={[
+                styles.plusMenu,
+                {
+                  right: Math.max(20, chatLeft + 50),
+                  bottom: 146 + db,
+                  backgroundColor: mix(c.pop, 0.94),
+                  boxShadow: `${SHADOW.toast}, 0 0 0 0.5px ${c.hair}`,
+                },
+              ]}
+            >
+              <Pressable
+                testID="talk-attach-btn"
+                accessibilityRole="button"
+                accessibilityLabel="附卡"
+                onPress={openSheet}
+                style={styles.plusItem}
+              >
+                <ExtraIcon name="card" size={22} color={c.ink} />
+                <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 19, color: c.ink }}>附卡</Text>
+              </Pressable>
+              {p.allowHints && (
+                <Pressable
+                  testID="talk-hint-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="要提示"
+                  disabled={p.hintDisabled}
+                  onPress={() => {
+                    setPlusOpen(false);
+                    p.onOpenHints?.();
+                  }}
+                  style={[styles.plusItem, p.hintDisabled && { opacity: 0.35 }]}
+                >
+                  <ExtraIcon name="hint" size={22} color={c.ink} />
+                  <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 19, color: c.ink }}>要提示</Text>
+                </Pressable>
+              )}
+            </Rise>
+          </>
+        )}
+
+        {/* 底部输入栏 .ip */}
+        <Animated.View style={[styles.ipWrap, { left: chatLeft, width: chatW }, inputLiftStyle]}>
+          <Capsule radius={32} style={styles.ipCap}>
+            {p.section === 'talk' && (
+              <ChatAvatarButton
+                testID="talk-ask-host"
+                avatar={p.hostAvatar}
+                size={48}
+                ring={false}
+                label="问主持人"
+                onPress={() => {
+                  setPlusOpen(false);
+                  if (mentionsHost(p.draft)) inputRef.current?.focus();
+                  else insertMentionByName(HOST_MENTION);
+                }}
+              />
+            )}
+
+            {attachedCards.map(card => {
+              const landscape = card.ratio > 1;
+              const hCard = landscape ? 34 : 48;
+              return (
+                <Pressable
+                  key={card.id}
+                  testID={`composer-attached-${card.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`移除附卡 ${p.groupName(card.group)} 第 ${card.order} 张`}
+                  onLongPress={() => openSingleClueById(card.id)}
+                  onPress={() => p.onAttachCardsChange(p.attachedCardIds.filter(id => id !== card.id))}
+                  style={{ marginLeft: 4 }}
+                >
+                  <View style={{ height: hCard, width: hCard * faceRatio(card), borderRadius: 5, overflow: 'hidden' }}>
+                    <ClueFace
+                      clue={card}
+                      side={faceSide(card, card.showBack)}
+                      image={p.clueImage}
+                      size="thumb"
+                      height={hCard}
+                      radius={5}
+                      groupName={p.groupName(card.group)}
+                    />
+                  </View>
+                </Pressable>
+              );
+            })}
+
+            {p.voiceState === 'recording' ? (
+              <View style={styles.recordingWave} accessibilityLabel="正在听">
+                <WaveBars seed={5} count={tall ? 44 : 60} height={40} running />
+                {typeof p.voiceSeconds === 'number' && (
+                  <Text style={{ fontFamily: FONT.sans, fontSize: 14, color: c.acc, marginLeft: 8 }}>{p.voiceSeconds}s</Text>
+                )}
+              </View>
+            ) : (
+              <View style={styles.ipInputWrap}>
+                <TextInput
+                  ref={inputRef}
+                  testID="chat-text-input"
+                  accessibilityLabel="输入"
+                  maxLength={300}
+                  editable={!p.inputLocked && p.voiceState !== 'transcribing'}
+                  value={p.draft}
+                  selection={controlledSel}
+                  onChangeText={handleTextChange}
+                  onSelectionChange={e => setCursorPos(e.nativeEvent.selection.start)}
+                  {...(Platform.OS === 'web'
+                    ? ({
+                        onCompositionStart: () => {
+                          composingRef.current = true;
+                        },
+                        onCompositionEnd: () => {
+                          composingRef.current = false;
+                        },
+                      } as Record<string, unknown>)
+                    : null)}
+                  placeholder={placeholderText}
+                  placeholderTextColor={c.ink3}
+                  returnKeyType="send"
+                  onSubmitEditing={submit}
+                  style={[styles.ipInput, { color: c.ink }]}
+                />
+              </View>
+            )}
+
+            {p.canUndoVoice && p.onUndoVoice && (
+              <ExtraIconButton testID="talk-undo-voice" icon="undo" label="撤回语音" onPress={p.onUndoVoice} />
+            )}
+
+            {p.section === 'whisper' ? (
+              <ExtraIconButton testID="whisper-attach-btn" icon="card" label="附卡" onPress={openSheet} />
+            ) : (
+              <ExtraIconButton
+                testID="talk-more-btn"
+                icon="plus"
+                label="更多操作"
+                on={plusOpen}
+                onPress={() => setPlusOpen(v => !v)}
+              />
+            )}
+
+            {p.voiceState === 'recording' ? (
+              <View style={[styles.micPulseRing, { boxShadow: `0 0 0 8px ${mix(c.acc, 0.18)}` }]}>
+                <ExtraIconButton testID="talk-mic-btn" icon="stop" accent size={48} iconSize={19} label="结束录音" onPress={p.onMicPress} />
+              </View>
+            ) : hasContentToSend ? (
+              <>
+                <ExtraIconButton
+                  testID="talk-mic-btn"
+                  icon="mic"
+                  label="语音输入"
+                  disabled={p.voiceState === 'transcribing'}
+                  onPress={p.onMicPress}
+                />
+                <ExtraIconButton
+                  testID="talk-send-btn"
+                  icon="send"
+                  accent
+                  size={48}
+                  label="发送"
+                  disabled={p.sendLocked || p.voiceState === 'transcribing'}
+                  accessibilityState={{ disabled: !p.online || p.sendLocked || p.voiceState === 'transcribing' }}
+                  style={{ marginLeft: 4 }}
+                  onPress={submit}
+                />
+              </>
+            ) : (
+              <ExtraIconButton
+                testID="talk-mic-btn"
+                icon="mic"
+                accent
+                size={48}
+                label="语音输入"
+                disabled={p.voiceState === 'transcribing'}
+                style={{ marginLeft: 4 }}
+                onPress={p.onMicPress}
+              />
+            )}
+          </Capsule>
+        </Animated.View>
+
+        {p.tip && <Toast text={p.tip} bottom={216 + db} onPress={p.onDismissTip} label={`关闭提示：${p.tip}`} />}
+      </Frame>
+
+      {/* 附卡抽屉 .sh */}
+      {sheetOpen && (
+        <View accessibilityViewIsModal testID="clue-attach-sheet" style={[StyleSheet.absoluteFill, { zIndex: 61 }]}>
+          <BackdropBlur opacity={0.6} blurPx={10} onPress={() => setSheetOpen(false)} label="关闭附卡抽屉" />
+          <Rise
+            from={80}
+            duration={APP_MOTION.sheetShift.duration}
+            style={[
+              styles.sheet,
+              {
+                height: 430 + db,
+                paddingBottom: db,
+                backgroundColor: mix(c.pop, 0.96),
+                boxShadow: `0 -30px 80px ${mix(c.bg, 0.45)}, 0 0 0 1px ${c.hair}`,
+              },
+            ]}
+          >
+            <View style={styles.sheetHd}>
+              <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>选择要引用的线索</Text>
+              <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink2 }}>
+                {sheetDraftIds.length ? `已选 ${sheetDraftIds.length} / ${MAX_ATTACHED}` : `最多选 ${MAX_ATTACHED} 张`}
+              </Text>
+              <View style={{ flex: 1 }} />
+              <RoundButton testID="clue-picker-confirm" text="附上" size={72} fontSize={19} onPress={commitSheet} />
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.sheetRow}
+              style={styles.sheetScroll}
+            >
+              {p.availableCards.map(card => {
+                const picked = sheetDraftIds.includes(card.id);
+                const cardH = card.ratio > 1 ? 164 : 230;
+                return (
+                    <View
+                      key={card.id}
+                      style={[
+                        picked && {
+                          transform: [{ translateY: -20 }],
+                          borderRadius: 10,
+                          boxShadow: `0 0 0 4px ${c.acc}`,
+                        },
+                      ]}
+                    >
+                      <ClueThumb
+                        clue={card}
+                        height={cardH}
+                        radius={10}
+                        ring={false}
+                        shadow={!picked}
+                        image={p.clueImage}
+                        groupName={p.groupName(card.group)}
+                        onOpen={() => toggleSheetCard(card.id)}
+                      />
+                    </View>
+                );
+              })}
+            </ScrollView>
+          </Rise>
+        </View>
+      )}
+
+      {/* 多张公开线索扇形画廊 .ga */}
+      {gallery && galleryCards.length > 0 && galleryCards.length === gallery.clues.length && (
+        <ClueFanGallery
+          visible
+          clues={galleryCards}
+          image={p.clueImage}
+          groupName={p.groupName}
+          side={gallery.side}
+          onChangeSide={side => setGallery(prev => (prev ? { ...prev, side } : null))}
+          onOpenCard={(clue, node) => {
+            const idx = Math.max(0, gallery.clues.findIndex(c => c.id === clue.id));
+            openClueZoom(galleryCards, idx, node);
+          }}
+          onClose={() => setGallery(null)}
+        />
+      )}
+
+      {/* 线索放大看大图 */}
+      {zoom && album[zoom.index] && album.length === zoom.album.length && (
+        <ClueZoom
+          album={album}
+          index={zoom.index}
+          from={zoom.from}
+          total={album.length}
+          positionOf={cl => album.indexOf(cl) + 1}
+          image={p.clueImage}
+          groupName={p.groupName}
+          onFlip={p.onFlipClue}
+          onToggleSeen={p.onToggleClueSeen}
+          onShown={p.onClueShown}
+          onStep={index => setZoom(prev => (prev ? { ...prev, index, from: null } : null))}
+          onToGroup={p.onJumpToClues ? () => { setZoom(null); setGallery(null); p.onJumpToClues?.(album[zoom.index]?.id); } : undefined}
+          onClose={() => setZoom(null)}
+        />
+      )}
+
+      {p.extraOverlay}
+      {p.avatarPicker && <AvatarPickerModal {...p.avatarPicker} />}
+      <AdminNoticeBanner visible={Boolean(p.adminNotice)} />
+    </View>
+  );
+}
+
+// ---------- 单条消息 ----------
+const MessageItem = React.memo(function MessageItem({
+  msg,
+  prev,
+  chatW,
+  hostAvatar,
+  meAvatar,
+  hostModelLabel,
+  mentionNames,
+  clueIndexCards,
+  allCardsById,
+  clueImage,
+  groupName,
+  onPressHostAvatar,
+  onPressMeAvatar,
+  onLongPressAvatar,
+  onOpenClues,
+  onOpenSingleClueId,
+  onOpenGallery,
+}: {
+  msg: ChatMessage;
+  prev?: ChatMessage;
+  chatW: number;
+  hostAvatar: ChatAvatarSource;
+  meAvatar: ChatAvatarSource;
+  hostModelLabel?: string;
+  mentionNames: readonly string[];
+  clueIndexCards?: readonly ClueCard[];
+  allCardsById: ReadonlyMap<string, V2Clue>;
+  clueImage: ClueImage;
+  groupName: (group: string) => string;
+  onPressHostAvatar?: () => void;
+  onPressMeAvatar?: () => void;
+  onLongPressAvatar?: (name: string) => void;
+  onOpenClues: (clues: readonly V2Clue[], index: number, node: CardNode | null) => void;
+  onOpenSingleClueId: (id: string) => void;
+  onOpenGallery: (clues: readonly V2Clue[]) => void;
+}) {
+  const { c, tall } = useV2();
+
+  if (msg.kind === 'flow') {
+    const lineColor = msg.latest ? mix(c.acc, 0.45) : c.hair;
+    return (
+      <View style={[styles.flowRow, { paddingHorizontal: tall ? 80 : 180 }]}>
+        <View style={[styles.flowLine, { backgroundColor: lineColor }]} />
+        <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: msg.latest ? c.acc : c.ink2 }}>
+          {msg.text}
+        </Text>
+        <View style={[styles.flowLine, { backgroundColor: lineColor }]} />
+      </View>
+    );
+  }
+
+  if (msg.kind === 'host') {
+    const showHeader = (msg.showHeader && prev?.kind !== 'host') ||
+      (prev?.kind === 'host' && msg.modelLabel !== prev.modelLabel && !!msg.modelLabel);
+    const chars = [...msg.text];
+    const streaming = msg.revealedCount != null && msg.revealedCount < chars.length;
+    const modelStr = formatModelName(msg.modelLabel ?? hostModelLabel);
+    const vendor = inferModelVendor(msg.modelLabel ?? hostModelLabel);
+    const bodyStyle = msg.isLatest
+      ? { fontFamily: SONG, fontWeight: '600' as const, fontSize: 34, lineHeight: 51, color: c.ink }
+      : { fontFamily: SONG, fontWeight: '500' as const, fontSize: 22, lineHeight: 37.4, color: c.ink2 };
+
+    const renderProseSegment = (segment: string, keyPrefix: string, bold = false) => {
+      const segs = splitMentions(segment, mentionNames);
+      return segs.map((s, si) => (
+        <Text
+          key={`${keyPrefix}-${si}`}
+          style={[
+            bold ? { fontWeight: '700' as const } : undefined,
+            s.isMention ? { color: c.acc, fontWeight: '600' as const } : undefined,
+          ]}
+        >
+          {s.text}
+        </Text>
+      ));
+    };
+
+    const renderProseWithMentions = (prose: string, keyPrefix: string) => {
+      const boldParts = prose.split(/(\*\*[^*]+\*\*)/g);
+      return boldParts.map((bp, bi) => {
+        const isBold = bp.startsWith('**') && bp.endsWith('**') && bp.length > 4;
+        const inner = isBold ? bp.slice(2, -2) : bp;
+        if (!clueIndexCards?.length) {
+          return <React.Fragment key={`${keyPrefix}-b-${bi}`}>{renderProseSegment(inner, `${keyPrefix}-b-${bi}`, isBold)}</React.Fragment>;
+        }
+        const hits = clueMentions(inner, clueIndexCards);
+        if (!hits.length) {
+          return <React.Fragment key={`${keyPrefix}-b-${bi}`}>{renderProseSegment(inner, `${keyPrefix}-b-${bi}`, isBold)}</React.Fragment>;
+        }
+        const elems: React.ReactNode[] = [];
+        let cursor = 0;
+        for (const hit of hits) {
+          if (hit.from > cursor) {
+            elems.push(
+              <React.Fragment key={`${keyPrefix}-b-${bi}-t-${cursor}`}>
+                {renderProseSegment(inner.slice(cursor, hit.from), `${keyPrefix}-b-${bi}-t-${cursor}`, isBold)}
+              </React.Fragment>,
+            );
+          }
+          const labelText = inner.slice(hit.from, hit.to);
+          elems.push(
+            <Text
+              key={`${keyPrefix}-b-${bi}-c-${hit.from}`}
+              accessibilityRole="link"
+              accessibilityLabel={`查看 ${hit.card.groupName} ${hit.card.sourceOrder}`}
+              onPress={() => onOpenSingleClueId(hit.card.cardId)}
+              style={{ color: c.acc, textDecorationLine: 'underline' }}
+            >
+              {labelText}
+            </Text>,
+          );
+          cursor = hit.to;
+        }
+        if (cursor < inner.length) {
+          elems.push(
+            <React.Fragment key={`${keyPrefix}-b-${bi}-end`}>
+              {renderProseSegment(inner.slice(cursor), `${keyPrefix}-b-${bi}-end`, isBold)}
+            </React.Fragment>,
+          );
+        }
+        return <React.Fragment key={`${keyPrefix}-b-${bi}`}>{elems}</React.Fragment>;
+      });
+    };
+
+    return (
+      <View style={[styles.hostRow, { maxWidth: Math.min(800, chatW) }]}>
+        <View style={styles.hostAvatarCol}>
+          {showHeader ? (
+            <ChatAvatarButton
+              testID="talk-host-avatar"
+              avatar={hostAvatar}
+              size={48}
+              label="更换主持人头像"
+              onPress={onPressHostAvatar}
+              onLongPress={onLongPressAvatar ? () => onLongPressAvatar(HOST_MENTION) : undefined}
+            />
+          ) : null}
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {showHeader && (
+            <View style={styles.hostHead}>
+              <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 15, color: c.acc }}>主持人</Text>
+              {!!modelStr && (
+                <View style={styles.modelTag}>
+                  {hostAvatar.kind !== 'model' && <ModelLogo vendor={vendor} size={14} />}
+                  <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 15, color: c.ink3 }}>{modelStr}</Text>
+                </View>
+              )}
+            </View>
+          )}
+
+          {!!msg.text && (
+            <View style={{ marginTop: showHeader ? 6 : 0 }}>
+              <Text style={bodyStyle}>
+                {streaming
+                  ? chars.map((ch, idx) => (
+                      <Text key={idx} style={{ opacity: idx < (msg.revealedCount ?? 0) ? 1 : 0.25 }}>
+                        {ch}
+                      </Text>
+                    ))
+                  : splitInlineCardLinks(msg.text).map((part, idx) =>
+                      part.type === 'card' ? (
+                        <Text
+                          key={idx}
+                          accessibilityRole="link"
+                          accessibilityLabel={`查看线索 ${part.label}`}
+                          onPress={() => onOpenSingleClueId(part.cardId)}
+                          style={{ color: c.acc, textDecorationLine: 'underline' }}
+                        >
+                          {part.label}
+                        </Text>
+                      ) : (
+                        <React.Fragment key={idx}>{renderProseWithMentions(part.value, `p-${idx}`)}</React.Fragment>
+                      ),
+                    )}
+                {!streaming && msg.canReplay !== false && msg.onReplay && (
+                  <Text> </Text>
+                )}
+                {!streaming && msg.canReplay !== false && msg.onReplay && (
+                  <Pressable
+                    testID={`talk-replay-${msg.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel="重播"
+                    onPress={msg.onReplay}
+                    hitSlop={6}
+                    style={styles.inlineReplayBtn}
+                  >
+                    <Icon name="re" size={18} color={msg.replaying ? c.acc : c.ink3} />
+                  </Pressable>
+                )}
+              </Text>
+            </View>
+          )}
+
+          {msg.clues && msg.clues.length > 0 && (
+            msg.useFanGallery || msg.clues.length >= 3 ? (
+              <Pressable
+                testID="chat-fan-stack"
+                accessibilityRole="button"
+                accessibilityLabel={`查看 ${msg.clues.length} 张公开线索`}
+                onPress={() => onOpenGallery(msg.clues!)}
+                style={styles.gstWrap}
+              >
+                {msg.clues.slice(0, 4).map((clue, i) => (
+                  <View
+                    key={clue.id}
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      left: i * 46,
+                      top: 12,
+                      height: 190,
+                      width: 190 * faceRatio(clue),
+                      borderRadius: 8,
+                      overflow: 'hidden',
+                      boxShadow: SHADOW.card,
+                      transform: [{ rotate: `${(i - 2) * 3}deg` }],
+                    }}
+                  >
+                    <ClueFace
+                      clue={clue}
+                      side={faceSide(clue, clue.showBack)}
+                      image={clueImage}
+                      size="thumb"
+                      height={190}
+                      radius={8}
+                      groupName={groupName(clue.group)}
+                    />
+                  </View>
+                ))}
+              </Pressable>
+            ) : (
+              <View style={styles.atsRow}>
+                {msg.clues.map((clue, i) => {
+                  const hCard = clue.ratio > 1 ? 150 : 210;
+                  const rot = msg.clues!.length > 1 ? (i === 0 ? '-3deg' : '4deg') : '0deg';
+                  return (
+                    <View
+                      key={clue.id}
+                      style={[
+                        clue.ratio > 1 && { alignSelf: 'center' },
+                        i > 0 && { marginLeft: -16 },
+                        { borderRadius: 8, boxShadow: `0 10px 24px ${fade(0.4)}`, transform: [{ rotate: rot }] },
+                      ]}
+                    >
+                      <ClueThumb
+                        clue={clue}
+                        height={hCard}
+                        radius={8}
+                        shadow={false}
+                        image={clueImage}
+                        groupName={groupName(clue.group)}
+                        onOpen={(_cl, node) => onOpenClues(msg.clues!, i, node)}
+                      />
+                    </View>
+                  );
+                })}
+              </View>
+            )
+          )}
+
+          {msg.audio && <MessageAudioBlock audio={msg.audio} />}
+          {msg.extra}
+
+          {msg.entityLinks && msg.entityLinks.length > 0 && (
+            <View style={styles.entityRow}>
+              {msg.entityLinks.map((lnk, k) => (
+                <Pressable
+                  key={`${lnk.targetId}-${k}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`跳转引用 ${lnk.label}`}
+                  disabled={lnk.disabled}
+                  onPress={lnk.onPress}
+                  style={[styles.entityChip, { borderColor: c.hair, opacity: lnk.disabled ? 0.45 : 1 }]}
+                >
+                  <Text style={{ fontFamily: SONG, fontSize: 15, color: lnk.disabled ? c.ink3 : c.ink2 }}>
+                    {lnk.page && !lnk.label.includes(String(lnk.page)) ? `${lnk.label} · 第 ${lnk.page} 页` : lnk.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+
+          {msg.proposal && !msg.proposal.handled && !streaming && (
+            <Capsule radius={28} style={styles.proposalCap}>
+              <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 15, color: c.acc, marginRight: 8 }}>主持提议</Text>
+              <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, color: c.ink }}>{msg.proposal.label}</Text>
+              {msg.proposal.onConfirm ? (
+                <>
+                  {msg.proposal.onDismiss && (
+                    <IconButton icon="x" label="忽略提议" onPress={msg.proposal.onDismiss} />
+                  )}
+                  <TextButton text="确认" on onPress={msg.proposal.onConfirm} style={{ paddingHorizontal: 14 }} />
+                </>
+              ) : (
+                <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: c.ink2, paddingRight: 18 }}>
+                  等管理员确认
+                </Text>
+              )}
+            </Capsule>
+          )}
+        </View>
+      </View>
+    );
+  }
+
+  // 玩家消息（自己 .um.me / 他人 .um / 匿名他人）
+  const isMe = msg.kind === 'me';
+  const showPeerName = !isMe && msg.kind === 'peer' && msg.showHeader && Boolean(msg.speakerName);
+  const avatar = isMe ? meAvatar : msg.avatar;
+
+  return (
+    <View
+      style={[
+        styles.umRow,
+        isMe ? styles.umMe : styles.umPeer,
+        { maxWidth: Math.min(700, chatW) },
+      ]}
+    >
+      {msg.kind !== 'peer-anonymous' && avatar && (
+        <ChatAvatarButton
+          testID={isMe ? 'talk-me-avatar' : undefined}
+          avatar={avatar}
+          size={48}
+          label={isMe ? '更换我的头像' : `${msg.speakerName ?? '玩家'}，长按提及`}
+          onPress={isMe ? onPressMeAvatar : undefined}
+          onLongPress={!isMe && msg.speakerId && msg.speakerName && onLongPressAvatar ? () => onLongPressAvatar(msg.speakerName!) : undefined}
+        />
+      )}
+
+      <View style={[styles.umBodyCol, isMe ? { alignItems: 'flex-end' } : { alignItems: 'flex-start' }]}>
+        {showPeerName && (
+          <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 15, color: c.ink2 }}>{msg.speakerName}</Text>
+        )}
+
+        {!!msg.text && (
+          <View
+            style={[
+              styles.umBubble,
+              isMe
+                ? {
+                    backgroundColor: mix(c.acc, 0.2),
+                    borderTopLeftRadius: 20,
+                    borderTopRightRadius: 4,
+                    borderBottomRightRadius: 20,
+                    borderBottomLeftRadius: 20,
+                  }
+                : {
+                    backgroundColor: c.soft,
+                    borderTopLeftRadius: 4,
+                    borderTopRightRadius: 20,
+                    borderBottomRightRadius: 20,
+                    borderBottomLeftRadius: 20,
+                  },
+              msg.mentionsMe && { borderWidth: 1, borderColor: mix(c.acc, 0.55) },
+              msg.sendState === 'pending' && { opacity: 0.55 },
+            ]}
+          >
+            <Text style={{ fontFamily: FONT.sans, fontSize: 19, lineHeight: 30.4, color: c.ink }}>
+              {splitMentions(msg.text, mentionNames).map((seg, idx) => (
+                <Text
+                  key={idx}
+                  style={seg.isMention ? { color: c.acc, fontWeight: '600' } : undefined}
+                >
+                  {seg.text}
+                </Text>
+              ))}
+            </Text>
+          </View>
+        )}
+
+        {msg.clues && msg.clues.length > 0 && (
+          <View style={styles.atsRow}>
+            {msg.clues.map((clue, i) => {
+              const hCard = clue.ratio > 1 ? 150 : 210;
+              const rot = msg.clues!.length > 1 ? (i === 0 ? '-3deg' : '4deg') : '0deg';
+              return (
+                <View
+                  key={clue.id}
+                  style={[
+                    clue.ratio > 1 && { alignSelf: 'center' },
+                    i > 0 && { marginLeft: -16 },
+                    { borderRadius: 8, boxShadow: `0 10px 24px ${fade(0.4)}`, transform: [{ rotate: rot }] },
+                  ]}
+                >
+                  <ClueThumb
+                    clue={clue}
+                    height={hCard}
+                    radius={8}
+                    shadow={false}
+                    image={clueImage}
+                    groupName={groupName(clue.group)}
+                    onOpen={(_cl, node) => onOpenClues(msg.clues!, i, node)}
+                  />
+                </View>
+              );
+            })}
+          </View>
+        )}
+
+        {msg.audio && <MessageAudioBlock audio={msg.audio} />}
+          {msg.extra}
+
+        {msg.sendState === 'failed' && msg.onResend && (
+          <Pressable
+            testID={`resend-${msg.id}`}
+            accessibilityRole="button"
+            accessibilityLabel="发送失败，点击重发"
+            onPress={msg.onResend}
+            style={styles.resendBtn}
+          >
+            <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 14, color: c.acc }}>没发出去，点击重发</Text>
+          </Pressable>
+        )}
+      </View>
+
+      {msg.sendState === 'pending' && (
+        <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 14, color: c.ink3, alignSelf: 'flex-end' }}>等待发送</Text>
+      )}
+    </View>
+  );
+});
+
+function MessageAudioBlock({ audio }: { audio: ChatAudioPayload }) {
+  const { c } = useV2();
+  const expired = Boolean(audio.expired);
+  const tag = expired ? '语音已过期' : audio.isPrivate ? '仅你可听' : audio.badge ?? '';
+  return (
+    <View style={{ marginTop: 10 }}>
+      <View style={[styles.auRow, expired && { opacity: 0.55 }]}>
+        <ExtraIconButton
+          testID={`audio-clip-${audio.id}-play`}
+          icon={audio.playing ? 'pause' : 'play'}
+          accent={!expired}
+          size={48}
+          iconSize={19}
+          disabled={expired}
+          label={expired ? '语音已过期' : audio.playing ? '暂停这段音频' : '播放这段音频'}
+          onPress={audio.onTogglePlay}
+        />
+        <WaveBars seed={5} count={46} height={44} gap={5} running={audio.playing && !expired} expired={expired} />
+        {!!tag && (
+          <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: expired ? c.ink3 : c.ink2 }}>{tag}</Text>
+        )}
+      </View>
+      {audio.receiptFailed && audio.onRetryReceipt && (
+        <View style={styles.receiptRow}>
+          <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink2 }}>听完了，但电脑还不知道</Text>
+          <TextButton testID={`audio-receipt-${audio.id}`} text="再发一次" on onPress={audio.onRetryReceipt} textStyle={{ fontSize: 17 }} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  pvtWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 50,
+    zIndex: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  chatContent: {
+    flexGrow: 1,
+    justifyContent: 'flex-end',
+    gap: 46,
+    paddingTop: 90,
+    paddingBottom: 26,
+  },
+  flowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 20,
+  },
+  flowLine: {
+    flex: 1,
+    height: 1,
+  },
+  hostRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 20,
+    alignSelf: 'flex-start',
+  },
+  hostAvatarCol: {
+    width: 48,
+    alignItems: 'center',
+  },
+  hostHead: {
+    height: 22,
+    marginBottom: 26,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  modelTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  inlineReplayBtn: {
+    width: 34,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  atsRow: {
+    flexDirection: 'row',
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    marginTop: 6,
+  },
+  gstWrap: {
+    width: 350,
+    height: 220,
+    marginTop: 12,
+    position: 'relative',
+  },
+  auRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+    height: 60,
+  },
+  receiptRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 4,
+  },
+  entityRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  entityChip: {
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  proposalCap: {
+    alignSelf: 'flex-start',
+    marginTop: 16,
+    paddingLeft: 24,
+    paddingRight: 6,
+    paddingVertical: 5,
+    gap: 8,
+  },
+  umRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 14,
+  },
+  umPeer: {
+    alignSelf: 'flex-start',
+  },
+  umMe: {
+    alignSelf: 'flex-end',
+    flexDirection: 'row-reverse',
+  },
+  umBodyCol: {
+    flexShrink: 1,
+    gap: 6,
+  },
+  umBubble: {
+    paddingVertical: 9,
+    paddingHorizontal: 18,
+  },
+  resendBtn: {
+    height: 36,
+    justifyContent: 'center',
+  },
+  backLatestWrap: {
+    position: 'absolute',
+    zIndex: 21,
+  },
+  backLatestCap: {
+    height: 52,
+    paddingHorizontal: 24,
+  },
+  nbWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 21,
+    alignItems: 'center',
+  },
+  nbCap: {
+    height: 52,
+    gap: 6,
+  },
+  nbInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  ipWrap: {
+    position: 'absolute',
+    zIndex: 22,
+  },
+  ipCap: {
+    height: 64,
+    paddingHorizontal: 8,
+    gap: 4,
+    width: '100%',
+  },
+  ipInputWrap: {
+    flex: 1,
+    minWidth: 0,
+    height: 46,
+    justifyContent: 'center',
+    position: 'relative',
+    zIndex: 1,
+  },
+  ipInput: {
+    width: '100%',
+    height: 46,
+    fontSize: 19,
+    fontFamily: FONT.sans,
+    paddingHorizontal: 8,
+    outlineStyle: 'none',
+  } as object,
+  recordingWave: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 40,
+  },
+  micPulseRing: {
+    borderRadius: 28,
+  },
+  mentionBar: {
+    position: 'absolute',
+    zIndex: 30,
+    flexDirection: 'row',
+    paddingVertical: 12,
+    paddingHorizontal: 18,
+    borderRadius: 20,
+  },
+  mentionItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    height: 48,
+    paddingHorizontal: 10,
+  },
+  plusMenu: {
+    position: 'absolute',
+    zIndex: 30,
+    borderRadius: 22,
+    padding: 8,
+  },
+  plusItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    height: 54,
+    paddingLeft: 18,
+    paddingRight: 26,
+  },
+  sheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
+  },
+  sheetHd: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 24,
+    paddingTop: 20,
+    paddingLeft: 48,
+    paddingRight: 34,
+  },
+  sheetScroll: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 96,
+    height: 300,
+  },
+  sheetRow: {
+    alignItems: 'center',
+    paddingHorizontal: 48,
+    gap: 16,
+  },
+});

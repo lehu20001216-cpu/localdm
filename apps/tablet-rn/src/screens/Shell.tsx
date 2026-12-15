@@ -27,7 +27,8 @@ import { readerCacheProgress } from '../data/readerCacheProgress';
 import { AmbientBackdrop } from '../components/AmbientBackdrop';
 import { AppIcon, type IconName } from '../components/AppIcon';
 import { SpinningArc } from '../components/ChatPendingTag';
-import { DevicesPopover } from '../components/DevicesPopover';
+import { DevicesModal } from '../v2-pages/DevicesModal';
+import { PhaseDrawer } from '../v2-pages/PhaseDrawer';
 import { GlassSurface } from '../components/GlassSurface';
 import { PhaseSheet } from '../components/PhaseSheet';
 import { ReadingSheet } from '../components/ReadingSheet';
@@ -39,10 +40,13 @@ import { GlassModal } from '../components/GlassModal';
 import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
-import { cardThumbImageSource, pageImageSource } from '../data/pageImages';
+import { pageImageSource } from '../data/pageImages';
 import type { Section } from '../data/models';
 import { CardsScreen } from '../screens/CardsScreen';
 import { ReaderScreen } from '../screens/ReaderScreen';
+import { ReaderPort, type ReaderBinding } from './ReaderPort';
+import { V2Screen } from './V2Screen';
+import { PrivateChatPort, PublicChatPort } from './ChatPort';
 import { TalkScreen, type TalkDraftState } from '../screens/TalkScreen';
 import { WhisperScreen, type WhisperDraftState } from '../screens/WhisperScreen';
 import { useTheme } from '../theme/ThemeContext';
@@ -295,7 +299,19 @@ export function Shell() {
     [hasManual, hasRole],
   );
 
-  // 全局氛围底图取自当前阅读页或第一张线索卡
+  // 第二版线索自有背景，外壳不能偷跑未翻开的单面卡正面请求。
+  const chatFrame = activeSection === 'talk' || activeSection === 'whisper';
+  const chatChrome = {
+    justReconnected: false,
+    onDevices: () => setDevicesOpen(v => !v),
+    onDownload: () => {
+      playSfx('tap');
+      if (app.downloadInterrupted) void app.restartReaderDownload();
+      else setDownloadDetailOpen(true);
+    },
+  };
+  const cardsFrame = activeSection === 'cards' && !app.readerAuthorizationPending;
+  const readingFrame = (activeSection === 'book' || activeSection === 'manual') && !app.readerAuthorizationPending;
   const ambientSrc = useMemo(() => {
     if (app.section === 'book') {
       if (app.page > app.openedPages) return null;
@@ -303,17 +319,27 @@ export function Shell() {
         pageImageSource(app, 'role', app.page),
       );
     }
-    if (app.section === 'cards') {
-      const firstCard = app.catalog.cards.find((c) => c.isAvailable);
-      if (firstCard) {
-        return resolveImageSource(cardThumbImageSource(app, firstCard.cardId, 'front'));
-      }
-    }
     return null;
   }, [app.section, app.page, app.openedPages, app.catalog.cards, app.online]);
 
   // 顶栏/底栏全屏退场动画（motion.html lines 18-19；桌面摊开书本时全数隐去；捏合跟手实时插值）
   const chromeHidden = app.immersive || app.bookViewOpen || app.cardViewerOpen;
+  // 断线切换和设置共用真实顶栏的工具槽，不用旧机位绝对定位压住按钮。
+  const offlineTabs = chatFrame && app.myRoleId && !app.online && !chromeHidden ? (
+      <SegmentedControl<'talk' | 'whisper'>
+        glassy
+        options={[
+          { value: 'talk', label: '公聊' },
+          { value: 'whisper', label: '私聊' },
+        ]}
+        value={activeSection === 'whisper' ? 'whisper' : 'talk'}
+        onChange={(next) => {
+          playSfx('tap');
+          app.select(next);
+        }}
+        testIdPrefix="top-chat-mode"
+      />
+  ) : null;
   const chromeHiddenSV = useSharedValue(chromeHidden ? 1 : 0);
   useEffect(() => {
     chromeHiddenSV.value = chromeHidden ? 1 : 0;
@@ -509,8 +535,105 @@ export function Shell() {
     app.catalog.roles.findIndex((r) => r.roleId === app.myRoleId) + 1,
   );
 
+  // 阅读页把持续状态放在页点两侧，不压书页，也不浮在跳页、设置、座位或导出弹层之上。
+  const activityStrip = (app.downloadBannerVisible || showHostPill) ? (
+      <View
+        style={[
+          styles.topCenter,
+          readingFrame
+            ? { bottom: 56 + Math.max(0, insets.bottom - 12) }
+            : chatStatusAtEdge
+            ? { top: topPad, alignItems: 'flex-end', right: sidePad + trWidth + SPACE[3] }
+            : { top: topPad + (app.downloadBannerVisible || activeSection === 'manual' || winW < 960 ? 54 : 0) },
+        ]}
+        pointerEvents="box-none"
+      >
+        <View pointerEvents="box-none" style={[styles.topCenterStack, readingFrame && { width: '100%', paddingHorizontal: 16, flexDirection: 'row', justifyContent: 'space-between' }]}>
+          {app.downloadBannerVisible ? (
+            <ActionPressable
+              testID="shell-download-banner"
+              accessibilityRole="button"
+              accessibilityLabel={
+                app.downloadInterrupted
+                  ? '下载中断，点这里重试'
+                  : `正在下载剧本 ${app.downloadPercent}%`
+              }
+              onPress={() => {
+                playSfx('tap');
+                if (app.downloadInterrupted) {
+                  void app.restartReaderDownload();
+                } else {
+                  setDownloadDetailOpen(true);
+                }
+              }}
+              style={styles.downloadBannerHit}
+            >
+              <GlassSurface borderRadius={16} style={styles.prepBanner}>
+                <Text style={{ color: palette.ink2, fontSize: 13 }}>
+                  {app.downloadInterrupted
+                    ? '下载中断，点这里重试'
+                    : `正在下载剧本 ${app.downloadPercent}%`}
+                </Text>
+                <View style={[styles.prepTrack, { backgroundColor: palette.line }]}>
+                  <View
+                    style={[
+                      styles.prepFill,
+                      {
+                        backgroundColor: palette.brass,
+                        width: `${app.downloadPercent}%`,
+                      },
+                    ]}
+                  />
+                </View>
+              </GlassSurface>
+            </ActionPressable>
+          ) : null}
+          {readingFrame && <View style={{ flex: 1 }} />}
+          {showHostPill ? (
+            <GlassSurface borderRadius={18} style={styles.hostPill}>
+              <View style={styles.hostInner}>
+                <Animated.View
+                  style={[styles.hostDot, { backgroundColor: palette.brass }, hostDotStyle]}
+                />
+                <Text style={[styles.hostText, { color: palette.ink2 }]}>
+                  {app.hostPaused ? '已暂停' : app.hostSpeaking ? '主持人正在说' : '主持人在想'}
+                </Text>
+                {app.hostSpeaking ? (
+                  <ActionPressable
+                    testID="shell-stop-speaking-btn"
+                    accessibilityRole="button"
+                    accessibilityLabel="停止播报"
+                    hitSlop={{ top: 11, bottom: 11, left: 10, right: 10 }}
+                    onPress={() => app.stopSpeaking()}
+                    style={[styles.stopBtn, { backgroundColor: palette.high }]}
+                  >
+                    <AppIcon name="stop" size={11} color={palette.ink} />
+                    <Text style={{ color: palette.ink, fontFamily: FONT.sans, fontSize: TYPE_SCALE.meta }}>停止</Text>
+                  </ActionPressable>
+                ) : null}
+              </View>
+            </GlassSurface>
+          ) : null}
+        </View>
+      </View>
+  ) : null;
+  const readerIdentity = [conversationIdentity, app.taskIdentityEpoch, activeSection].join(':');
+  const renderReader = (pages: ReaderBinding) => (
+    <V2Screen>
+      <ReaderPort status={activityStrip} pages={pages} onDevices={() => setDevicesOpen(v => !v)} justReconnected={justReconnected}
+        openPdf={openPdfPanel} pdf={{
+          visible: pdfPanel !== 'closed', busy: pdfBusy, error: pdfError,
+          stage: pdfPanel === 'done' ? 'done' : pdfPanel === 'generating' ? 'generating' : pdfError ? 'failed' : 'pick',
+          totalPages: pdfOutputTotal, openedPages: pdfOpened, progress: 100 * pdfPage / Math.max(1, pdfOutputTotal),
+          onClose: closePdf, onShare: () => void sharePdf(), onExportAll: () => void startPdfGeneration(),
+          onExportOpenedWithNotes: pdfOpened && Platform.OS !== 'web' ? () => void startPdfGeneration(true) : undefined,
+          onRetry: () => void startPdfGeneration(),
+        }} />
+    </V2Screen>
+  );
   const backdropDimmed = (devicesOpen && app.isAdmin) || app.phaseSheetOpen;
-  const wallBlurred = app.cardViewerOpen;
+  // 第二版查看器在页面内而非独立 Modal，不能连同舞台一起禁用触控。
+  const wallBlurred = app.cardViewerOpen && !cardsFrame && !chatFrame;
   // 详情已有独立遮罩；底层只需一次性降亮，不插值整屏 blur。
   const wallFilterStyle = wallBlurred && Platform.OS === 'web'
     ? { opacity: palette.isDark ? 0.55 : 0.88 }
@@ -543,18 +666,22 @@ export function Shell() {
               </Text>
             </View>
           ) : activeSection === 'book' ? (
-            <ReaderScreen mode="role" modalBackdrop={backdropDimmed} />
+            <ReaderScreen key={readerIdentity} mode="role" modalBackdrop={backdropDimmed} renderFrame={renderReader} />
           ) : activeSection === 'manual' ? (
-            <ReaderScreen mode="manual" />
+            <ReaderScreen key={readerIdentity} mode="manual" renderFrame={renderReader} />
           ) : activeSection === 'cards' ? (
-            <CardsScreen />
+            <CardsScreen justReconnected={justReconnected} onDevices={() => setDevicesOpen(v => !v)} />
           ) : activeSection === 'whisper' ? (
             <WhisperScreen
+              key={conversationIdentity}
+              renderChat={binding => <V2Screen><PrivateChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs}} /></V2Screen>}
               initialDraftState={draftsRef.current.whisper}
               onDraftPersist={persistWhisperDraft}
             />
           ) : (
             <TalkScreen
+              key={conversationIdentity}
+              renderChat={binding => <V2Screen><PublicChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs}} /></V2Screen>}
               initialDraftState={draftsRef.current.talk}
               onDraftPersist={persistTalkDraft}
             />
@@ -573,7 +700,7 @@ export function Shell() {
       ) : null}
 
       {/* 左上：座位 + 环节 */}
-      <Animated.View
+      {!chatFrame && !cardsFrame && !readingFrame && <Animated.View
         style={[
           styles.tl,
           { top: topPad, left: sidePad },
@@ -797,88 +924,12 @@ export function Shell() {
             );
           })()
         ) : null}
-      </Animated.View>
+      </Animated.View>}
 
-      {/* 顶中：主持标签与下载提示分行显示（断线已静默融入左上胶囊） */}
-      <View
-        style={[
-          styles.topCenter,
-          chatStatusAtEdge
-            ? { top: topPad, alignItems: 'flex-end', right: sidePad + trWidth + SPACE[3] }
-            : { top: topPad + (app.downloadBannerVisible || activeSection === 'manual' || winW < 960 ? 54 : 0) },
-        ]}
-        pointerEvents="box-none"
-      >
-        <View pointerEvents="box-none" style={styles.topCenterStack}>
-          {app.downloadBannerVisible ? (
-            <ActionPressable
-              testID="shell-download-banner"
-              accessibilityRole="button"
-              accessibilityLabel={
-                app.downloadInterrupted
-                  ? '下载中断，点这里重试'
-                  : `正在下载剧本 ${app.downloadPercent}%`
-              }
-              onPress={() => {
-                playSfx('tap');
-                if (app.downloadInterrupted) {
-                  void app.restartReaderDownload();
-                } else {
-                  setDownloadDetailOpen(true);
-                }
-              }}
-              style={styles.downloadBannerHit}
-            >
-              <GlassSurface borderRadius={16} style={styles.prepBanner}>
-                <Text style={{ color: palette.ink2, fontSize: 13 }}>
-                  {app.downloadInterrupted
-                    ? '下载中断，点这里重试'
-                    : `正在下载剧本 ${app.downloadPercent}%`}
-                </Text>
-                <View style={[styles.prepTrack, { backgroundColor: palette.line }]}>
-                  <View
-                    style={[
-                      styles.prepFill,
-                      {
-                        backgroundColor: palette.brass,
-                        width: `${app.downloadPercent}%`,
-                      },
-                    ]}
-                  />
-                </View>
-              </GlassSurface>
-            </ActionPressable>
-          ) : null}
-          {showHostPill ? (
-            <GlassSurface borderRadius={18} style={styles.hostPill}>
-              <View style={styles.hostInner}>
-                <Animated.View
-                  style={[styles.hostDot, { backgroundColor: palette.brass }, hostDotStyle]}
-                />
-                <Text style={[styles.hostText, { color: palette.ink2 }]}>
-                  {app.hostPaused ? '已暂停' : app.hostSpeaking ? '主持人正在说' : '主持人在想'}
-                </Text>
-                {app.hostSpeaking ? (
-                  <ActionPressable
-                    testID="shell-stop-speaking-btn"
-                    accessibilityRole="button"
-                    accessibilityLabel="停止播报"
-                    hitSlop={{ top: 11, bottom: 11, left: 10, right: 10 }}
-                    onPress={() => app.stopSpeaking()}
-                    style={[styles.stopBtn, { backgroundColor: palette.high }]}
-                  >
-                    <AppIcon name="stop" size={11} color={palette.ink} />
-                    <Text style={{ color: palette.ink, fontFamily: FONT.sans, fontSize: TYPE_SCALE.meta }}>停止</Text>
-                  </ActionPressable>
-                ) : null}
-              </View>
-            </GlassSurface>
-          ) : null}
-        </View>
-      </View>
+      {!chatFrame && !readingFrame && !(cardsFrame && app.cardViewerOpen) && activityStrip}
 
       {/* 右上：手册使用 [跳页, 手写批注, 设置]，角色本使用 [导出 PDF, 设置]，其余页面显示设置 */}
-      <Animated.View
+      {!chatFrame && !cardsFrame && !readingFrame && <Animated.View
         style={[styles.tr, { top: topPad }, trStyle]}
         pointerEvents={chromeHidden ? 'none' : 'box-none'}
         onLayout={(e) => {
@@ -948,29 +999,10 @@ export function Shell() {
             }}
           />
         </Animated.View>
-      </Animated.View>
-
-      {/* 右上：公聊 / 私聊断网视图快速切换 (t6s8)，在设置按钮左侧留出间距避免重叠 */}
-      {inChatSection && app.myRoleId && !app.online && !chromeHidden ? (
-        <View style={[styles.topChatSwitch, { top: topPad, right: sidePad + 54 }]}>
-          <SegmentedControl<'talk' | 'whisper'>
-            glassy
-            options={[
-              { value: 'talk', label: '公聊' },
-              { value: 'whisper', label: '私聊' },
-            ]}
-            value={activeSection === 'whisper' ? 'whisper' : 'talk'}
-            onChange={(next) => {
-              playSfx('tap');
-              app.select(next);
-            }}
-            testIdPrefix="top-chat-mode"
-          />
-        </View>
-      ) : null}
+      </Animated.View>}
 
       {/* 底部液态玻璃胶囊导航 */}
-      <Animated.View
+      {!chatFrame && !cardsFrame && !readingFrame && <Animated.View
         style={[
           styles.capWrap,
           { bottom: 24 },
@@ -993,7 +1025,7 @@ export function Shell() {
             }}
           />
         </View>
-      </Animated.View>
+      </Animated.View>}
       {wallBlurred && Platform.OS !== 'web' ? (() => {
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { BlurView: NativeBlurView } = require('expo-blur') as typeof import('expo-blur');
@@ -1015,7 +1047,7 @@ export function Shell() {
       })() : null}
       </View>
 
-      {pdfPanel !== 'closed' ? (
+      {!readingFrame && pdfPanel !== 'closed' ? (
         <GlassModal visible variant="dialog" dialogMaxWidth={380} onClose={closePdf}>
           <View style={styles.transferPanel}>
             <Text style={[styles.transferTitle, { color: palette.ink }]}>
@@ -1096,12 +1128,11 @@ export function Shell() {
           app.phaseSheetOpen = false;
           app.notify();
         }}
-        onOpenDevices={() => {
-          // 设计稿 t7s2 第 7 行「管理员授权」点开就是 t7s3 那个设备弹层（面板收起）
-          app.phaseSheetOpen = false;
-          app.notify();
-          setDevicesOpen(true);
-        }}
+        renderDrawer={props => (
+          <V2Screen>
+            <PhaseDrawer key={props.scope} {...props} />
+          </V2Screen>
+        )}
       />
       <RoleSheet
         visible={app.roleSheetOpen}
@@ -1110,12 +1141,16 @@ export function Shell() {
           app.notify();
         }}
       />
-      <DevicesPopover
-        visible={devicesOpen && app.isAdmin && !chromeHidden}
-        onClose={() => setDevicesOpen(false)}
-        anchor="left"
-        topOffset={88}
-      />
+      {devicesOpen && app.isAdmin && !chromeHidden && (
+        <V2Screen>
+          <DevicesModal visible onClose={() => setDevicesOpen(false)}
+            devices={(app.catalog.devices ?? []).map(d => ({
+              id: d.id, name: d.label, isAdmin: d.isAdmin, isSelf: d.isSelf, online: d.online !== false,
+              avatar: { kind: 'initials', name: d.label },
+            }))}
+          />
+        </V2Screen>
+      )}
 
 
     </View>
@@ -1368,10 +1403,6 @@ const styles = StyleSheet.create({
     fontFamily: FONT.serif,
     fontSize: TYPE_SCALE.body,
     lineHeight: LEADING.control,
-  },
-  topChatSwitch: {
-    position: 'absolute',
-    zIndex: 12,
   },
   phasePillWrap: {
     position: 'relative',

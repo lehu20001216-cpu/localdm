@@ -64,6 +64,7 @@ import { FONT, MOTION, SHAPE } from '../theme/tokens';
 
 export interface WhisperDraftState {
   text: string;
+  voiceInsertion?: { before: string; after: string };
   attachedCardId: string | null;
   attachedCardIds?: string[];
 }
@@ -134,11 +135,13 @@ const whisperKeyExtractor = (item: PrivateMessage) => String(item.sequence);
  * 仅当前角色与主持人可见，不进入公屏与电脑播音。
  */
 export function WhisperScreen({
+  renderChat,
   draftState: sharedDraftState,
   onDraftStateChange: onSharedDraftStateChange,
   initialDraftState,
   onDraftPersist,
 }: {
+  renderChat?: (binding: import('./ChatPort').WhisperBinding) => React.ReactElement;
   draftState?: WhisperDraftState;
   onDraftStateChange?: React.Dispatch<React.SetStateAction<WhisperDraftState>>;
   initialDraftState?: WhisperDraftState;
@@ -254,6 +257,32 @@ export function WhisperScreen({
     setAvatarTarget(null);
   }, [app]);
 
+  const composer = (
+    <WhisperComposer
+        renderInput={renderChat ? input => renderChat({
+          composer: input, available: availableCards, failed: failedWhisper,
+          retry: () => { void handleRetryFailed(); },
+        }) : undefined}
+        app={app}
+        availableCards={availableCards}
+        privacyInset={horizontalPad}
+        keyboardInset={keyboardInset}
+        safeBottom={insets.bottom}
+        baseComposerBottom={baseComposerBottom}
+        androidKeyboardVisible={androidKeyboardVisible}
+        onLayout={reportComposerLayout}
+        sharedDraftState={sharedDraftState}
+        onSharedDraftStateChange={onSharedDraftStateChange}
+        initialDraftState={initialDraftState}
+        onDraftPersist={onDraftPersist}
+        onScrolledAfterSend={toLatest}
+        onInspectCard={handleInspectComposerCard}
+        onWhisperStarted={() => setFailedWhisper(null)}
+        onWhisperFailed={setFailedWhisper}
+      />
+  );
+  if (renderChat) return composer;
+
   // 私密提示与对话、输入栏共用同一列，避开顶部的座位与环节控件。
   const privacyTop = topPad + (whisperPortrait ? SHAPE.rail + SPACE[2] : SHAPE.rail);
 
@@ -311,24 +340,7 @@ export function WhisperScreen({
       ) : null}
 
       {/* 底部悬浮玻璃输入栏（独立草稿状态，不触发消息流或 Shell 重渲染） */}
-      <WhisperComposer
-        app={app}
-        availableCards={availableCards}
-        privacyInset={horizontalPad}
-        keyboardInset={keyboardInset}
-        safeBottom={insets.bottom}
-        baseComposerBottom={baseComposerBottom}
-        androidKeyboardVisible={androidKeyboardVisible}
-        onLayout={reportComposerLayout}
-        sharedDraftState={sharedDraftState}
-        onSharedDraftStateChange={onSharedDraftStateChange}
-        initialDraftState={initialDraftState}
-        onDraftPersist={onDraftPersist}
-        onScrolledAfterSend={toLatest}
-        onInspectCard={handleInspectComposerCard}
-        onWhisperStarted={() => setFailedWhisper(null)}
-        onWhisperFailed={setFailedWhisper}
-      />
+      {composer}
 
       {viewerState ? (
         <FullscreenCardViewer
@@ -635,6 +647,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
 });
 
 const WhisperComposer = React.memo(function WhisperComposer({
+  renderInput,
   app,
   availableCards,
   privacyInset,
@@ -668,6 +681,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
   onInspectCard: (card: ClueCard) => void;
   onWhisperStarted?: () => void;
   onWhisperFailed?: (item: FailedWhisperItem) => void;
+  renderInput?: (input: import('./ChatPort').WhisperInput) => React.ReactElement;
 }) {
   const palette = useTheme();
   const online = useAppSelector((s) => s.online);
@@ -776,7 +790,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
 
   const updateDraft = useCallback(
     (text: string) => {
-      setDraftState((previous) => ({ ...previous, text }));
+      setDraftState(({ voiceInsertion: _old, ...previous }) => ({ ...previous, text }));
     },
     [setDraftState],
   );
@@ -902,7 +916,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
           return;
         }
         draftRef.current = after;
-        setDraftState((previous) => ({ ...previous, text: after }));
+        setDraftState((previous) => ({ ...previous, text: after, voiceInsertion: { before, after } }));
       } finally {
         try { file.delete(); } catch { /* 临时录音只在当前页使用。 */ }
       }
@@ -1054,6 +1068,32 @@ const WhisperComposer = React.memo(function WhisperComposer({
   };
 
   const availableWidth = useWindowDimensions().width - 2 * privacyInset;
+  if (renderInput) {
+    const insertion = draftState.voiceInsertion;
+    const canUndoVoice = voiceMode === 'idle' && !!insertion && draft === insertion.after;
+    return renderInput({
+      draft, attachedCardIds: selectedCards.map(card => card.cardId),
+      onDraftChange: text => { updateDraft(text); if (error) setError(null); },
+      onAttachCardsChange: handleConfirmCards,
+      pendingReply: isPendingReply,
+      inputLocked: !myRoleId || voiceMode !== 'idle' || app.readerAuthorizationPending,
+      onSend: () => { if (!app.pendingWhisper && !app.readerAuthorizationPending) void handleSend(); },
+      onOfflineSend: () => setError('离线，草稿已保留，联网后请手动发送'),
+      tip: error, onDismissTip: () => setError(null),
+      voiceState: voiceMode === 'preparing' ? 'recording' : voiceMode, voiceSeconds: secs,
+      onMicPress: () => {
+        if (voiceModeRef.current === 'idle') void handleStartVoice();
+        else if (voiceModeRef.current === 'preparing' || voiceModeRef.current === 'recording') void handleStopVoice();
+      },
+      canUndoVoice,
+      onUndoVoice: () => {
+        if (!insertion || !canUndoVoice || draftRef.current !== insertion.after) return;
+        draftRef.current = insertion.before;
+        updateDraft(insertion.before);
+      },
+    });
+  }
+
   const dockCards = selectedCards.length > 1 || availableWidth < 560;
   const chips = selectedCards.length > 0 ? (
     <View style={styles.chipStrip}>

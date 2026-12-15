@@ -16,6 +16,7 @@ public sealed class PackageTabletContent : ITabletContent
     private readonly TabletManifest _manifest;
     private readonly ScriptPackage _script;
     internal string? InspectedCardText(string id) => TabletCardText.For(_script, id);
+    internal TabletCoverPackageKey CoverKey => TabletCoverPackageKey.From(_script);
     private readonly string _assetRoot;
     private readonly string _storyTitle;
     private readonly IReadOnlyDictionary<string, IReadOnlyList<RoleSourcePage>> _roleSourcePages;
@@ -28,7 +29,7 @@ public sealed class PackageTabletContent : ITabletContent
     private readonly record struct VerifiedAssetStamp(long Length, long LastWriteTicksUtc, string ContentHash);
 
     public PackageTabletContent(ScriptPackage package, string assetRoot, string? gameId = null,
-        Func<byte[], SeatFrame, byte[]?>? thumbnail = null)
+        Func<byte[], ISeatCrop, byte[]?>? thumbnail = null)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentException.ThrowIfNullOrWhiteSpace(assetRoot);
@@ -51,8 +52,12 @@ public sealed class PackageTabletContent : ITabletContent
         Cards = TabletQueries.BuildCatalog(_manifest);
 
         Roles = package.Roles.Select(role => PublicRole(role.RoleId)).ToArray();
-        if (thumbnail is not null && TryPrepareSeats(thumbnail, out var framed)) Roles = framed;
-        _roleSourcePages = BuildRoleSourcePages(package, _manifest.Assets);
+        if (thumbnail is not null)
+        {
+            if (TryPrepareSeats(thumbnail, out var framed)) Roles = framed;
+            Roles = PrepareSeatArt(thumbnail);
+        }
+        _roleSourcePages = RoleBookSourceIndex.For(package).Pages;
         RoleBooks = BuildRoleBooks(package, _roleSourcePages);
     }
 
@@ -60,7 +65,39 @@ public sealed class PackageTabletContent : ITabletContent
 
     public byte[]? GetSeatImage(string key) => _seatImages.GetValueOrDefault(key);
 
-    private bool TryPrepareSeats(Func<byte[], SeatFrame, byte[]?> thumbnail, out TabletRole[] framed)
+    // 方形头像仍是整桌一组；矩形图按人取得，失败不影响同桌或该角色头像。
+    private IReadOnlyList<TabletRole> PrepareSeatArt(Func<byte[], ISeatCrop, byte[]?> crop)
+    {
+        if (_manifest.PublicRoleIntroductions is not { } introductions) return Roles;
+        var result = Roles.ToArray();
+        for (var index = 0; index < result.Length; index++)
+        {
+            var role = result[index];
+            if (!introductions.TryGetValue(role.RoleId, out var intro) || !intro.ApprovedForSelection ||
+                intro.SeatArtFrame is not { } frame || intro.ImageAssetId is not { } id ||
+                frame.ImageAssetId != id || !_manifest.Assets.TryGetValue(id, out var asset) ||
+                !frame.Matches(asset) || !frame.TryPixels(asset.PixelWidth ?? 0, asset.PixelHeight ?? 0, out _))
+                continue;
+            try
+            {
+                if (!TryGetPublicRoleImage(role.RoleId, out var bytes, out _) ||
+                    crop(bytes, frame) is not { Length: > 0 } jpeg) continue;
+                // 纳入包身份，两个剧本即使恰好裁出逐字节相同的图，也不能互用旧键。
+                var scope = System.Text.Encoding.UTF8.GetBytes(
+                    $"art:{_script.PackageId}:{_script.Version}:{_script.Identity}:{Convert.ToHexString(SHA256.HashData(jpeg))}");
+                var key = Convert.ToHexStringLower(SHA256.HashData(scope));
+                _seatImages[key] = jpeg;
+                result[index] = role with { SeatArtImageKey = key };
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // 不将损坏、丢失的可选大图升级为整局故障。
+            }
+        }
+        return result;
+    }
+
+    private bool TryPrepareSeats(Func<byte[], ISeatCrop, byte[]?> thumbnail, out TabletRole[] framed)
     {
         framed = Roles.ToArray();
         if (_manifest.PublicRoleIntroductions is not { } introductions) return false;
@@ -112,7 +149,7 @@ public sealed class PackageTabletContent : ITabletContent
         if (_manifest.PublicRoleIntroductions is null
             || !_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info))
             return new TabletRole(roleId, roleId);
-        var image = info.ImageAssetId is { Length: > 0 } assetId
+        var image = info.ApprovedForSelection && info.ImageAssetId is { Length: > 0 } assetId
             && _manifest.Assets.TryGetValue(assetId, out var entry)
             && entry.Kind == TabletAssetKind.PublicRoleIntroduction;
         return new TabletRole(roleId, roleId,
@@ -619,62 +656,11 @@ public sealed class PackageTabletContent : ITabletContent
         return true;
     }
 
-    private static IReadOnlyDictionary<string, IReadOnlyList<RoleSourcePage>> BuildRoleSourcePages(
-        ScriptPackage package,
-        IReadOnlyDictionary<string, TabletAsset> assets)
-    {
-        var spans = package.Spans.ToDictionary(span => span.SpanId, StringComparer.Ordinal);
-        var truthSpanIds = package.Segments
-            .Where(s => s.Visibility == SegmentVisibility.Truth)
-            .SelectMany(s => s.SourceSpanIds)
-            .ToHashSet(StringComparer.Ordinal);
-        var truthPages = truthSpanIds
-            .Where(spans.ContainsKey)
-            .Select(id => (spans[id].FileId, spans[id].PageNumber))
-            .ToHashSet();
-        var rolePageAssets = assets.Values
-            .Where(asset => asset.Kind == TabletAssetKind.RolePage)
-            .ToDictionary(asset => (asset.SourceFileId, asset.SourcePageNumber));
-        var rolePages = new Dictionary<string, IReadOnlyList<RoleSourcePage>>(StringComparer.Ordinal);
-
-        foreach (var role in package.Roles)
-        {
-            var pages = new List<RoleSourcePage>();
-            var bySourcePage = new Dictionary<(string FileId, int PageNumber), RoleSourcePage>();
-            foreach (var spanId in role.SourceSpanIds)
-            {
-                if (!spans.TryGetValue(spanId, out var span))
-                {
-                    continue;
-                }
-
-                var key = (span.FileId, span.PageNumber);
-                if (truthSpanIds.Contains(spanId) || truthPages.Contains(key))
-                {
-                    continue;
-                }
-                if (!bySourcePage.TryGetValue(key, out var page))
-                {
-                    rolePageAssets.TryGetValue(key, out var asset);
-                    page = new RoleSourcePage(asset, []);
-                    bySourcePage.Add(key, page);
-                    pages.Add(page);
-                }
-
-                page.SpanIds.Add(spanId);
-            }
-
-            rolePages.Add(role.RoleId, pages);
-        }
-
-        return rolePages;
-    }
-
     /// <summary>
     /// 角色本：一页一章，文字原样来自识别结果，不润色、不概括。
     /// 识别为空的那几页照实记在置信里，界面提示「可与原稿核对」。
     /// </summary>
-    private static IReadOnlyDictionary<string, RoleBookText> BuildRoleBooks(
+    private IReadOnlyDictionary<string, RoleBookText> BuildRoleBooks(
         ScriptPackage package,
         IReadOnlyDictionary<string, IReadOnlyList<RoleSourcePage>> roleSourcePages)
     {
@@ -744,6 +730,7 @@ public sealed class PackageTabletContent : ITabletContent
                 RoleId = role.RoleId,
                 Chapters = chapters,
                 SourcePageAssetIds = allSourcePagesAvailable ? sourcePageAssets : [],
+                CoverPageOffset = VerifiedCoverOffset(role.RoleId, pages),
                 Confidence = new RoleBookTextConfidence
                 {
                     TotalBlocks = chapters.Count,
@@ -757,6 +744,32 @@ public sealed class PackageTabletContent : ITabletContent
         return books;
     }
 
+    private int VerifiedCoverOffset(string roleId, IReadOnlyList<RoleSourcePage> pages)
+    {
+        if (RoleBookSourceIndex.For(_script).DuplicateCover(roleId) is not { } image ||
+            pages[0].Asset is not { } first) return 0;
+        try
+        {
+            bool Verified(TabletAsset asset) =>
+                TryGetVerifiedAssetHash(asset.RelativePath, asset.ContentHash, out _) ||
+                TryReadAsset(asset.RelativePath, asset.ContentHash, out _, out _);
+            return Verified(first) && Verified(image) ? 1 : 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 文件不可核验时保留旧顺序，不凭外观或页号跳页。
+            return 0;
+        }
+    }
+
+    internal int RestoredOpenedPages(Session saved, string roleId)
+    {
+        if (saved.PackageId != _script.PackageId || saved.PackageVersion != _script.Version ||
+            saved.ManifestHash != _script.ManifestHash || !RoleBooks.TryGetValue(roleId, out var book)) return 0;
+        var physical = saved.EpistemicLedger.RoleBookProgressByRole.GetValueOrDefault(roleId);
+        return physical > 0 && physical <= book.SourcePageAssetIds.Count ? physical : 0;
+    }
+
     private static string ContentTypeFor(string path) =>
         Path.GetExtension(path).ToLowerInvariant() switch
         {
@@ -766,5 +779,4 @@ public sealed class PackageTabletContent : ITabletContent
             _ => "application/octet-stream",
         };
 
-    private sealed record RoleSourcePage(TabletAsset? Asset, List<string> SpanIds);
 }

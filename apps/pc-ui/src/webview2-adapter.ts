@@ -72,6 +72,10 @@ function validateContext(context:PcContext){
   return Object.freeze({...context})
 }
 export class WebView2Adapter {
+  // WebView2 的选书回执仍带旧版本；紧随其后的快照才是可用于下次请求的版本。
+  // 只延后本页尚未发出的请求，不重放已发送命令，不跨代次发出排队的操作。
+  private selection?:{id:string;ready:Promise<void>;release:()=>void;ack:boolean}
+  private selectionSequence=0
   private context:PcContext
   private readonly pending=new Map<string,Pending>()
   private readonly unsubscribe:()=>void
@@ -93,6 +97,19 @@ export class WebView2Adapter {
   subscribeShell=(listener:()=>void)=>{this.stateListeners.add(listener);return()=>{this.stateListeners.delete(listener)}}
   command(request:PcActionRequest):Promise<PcCommandReceipt>{return this.request(request.command,request.payload) as Promise<PcCommandReceipt>}
   async readShellState(){
+    // 宿主在 NavigationCompleted 推送首帧；文档创建与首帧间服务状态可能已变。
+    // 等首帧而非用安装脚本时的 revision 抢读。兼容不主动推送的旧宿主。
+    if(!this.shellState&&!this.disposed){
+      const initial=await new Promise<PcShellSnapshot|null>(resolve=>{
+        const unsubscribe=this.subscribeShell(()=>{
+          clearTimeout(timer)
+          unsubscribe()
+          resolve(this.shellState)
+        })
+        const timer=setTimeout(()=>{unsubscribe();resolve(null)},500)
+      })
+      if(initial)return initial
+    }
     const context=this.context
     const state=await this.request('state.get',{}) as PcShellSnapshot
     if(context===this.context)this.applyShellState(state,context.revision)
@@ -124,10 +141,27 @@ export class WebView2Adapter {
     if(!isKey(input.package))return Promise.reject(new Error('invalid-package-key'))
     return this.request('library.confirm-intro',Object.freeze({...input,package:Object.freeze({...input.package})})) as Promise<PcLibraryIntroReview>
   }
-  private request(command:Command,payload:PcEnvelope['payload']):Promise<unknown>{
+  private async request(command:Command,payload:PcEnvelope['payload']):Promise<unknown>{
+    if(command.startsWith('library.')){
+      const epoch=this.context.epoch
+      const sequence=command==='library.select'?++this.selectionSequence:this.selectionSequence
+      while(this.selection){
+        await this.selection.ready
+        if(epoch!==this.context.epoch||sequence!==this.selectionSequence)throw new Error('selection-superseded')
+      }
+    }
     if(this.disposed)return Promise.reject(new Error('disposed'))
     if(this.pending.size>=32)return Promise.reject(new Error('capacity'))
     const requestId=crypto.randomUUID(),context=this.context
+    if(command==='library.select'){
+      let done!:()=>void
+      const ready=new Promise<void>(resolve=>{done=resolve})
+      const release=()=>{
+        if(this.selection?.id===requestId)this.selection=undefined
+        done()
+      }
+      this.selection={id:requestId,ready,release,ack:false}
+    }
     return new Promise((resolve,reject)=>{
       const timeout=command==='library.cover'&&(payload as PcCoverInput).action==='pick'?180000:10000
       const timer=setTimeout(()=>this.reject(requestId,'timeout'),timeout)
@@ -146,13 +180,16 @@ export class WebView2Adapter {
       try{this.updateContext({epoch:result.epoch,revision:result.revision})}catch{return}
       // Do not retry mutations automatically. A new snapshot may have the same revision.
       this.stateRevision=-1
+      this.selection?.release()
       return
     }
     if(result.kind==='snapshot'){
       if(!own(result,['kind','version','epoch','revision','data'])||result.version!==1||result.epoch!==this.context.epoch||
          !integer(result.revision)||result.revision<this.context.revision||!isShellSnapshot(result.data))return
       this.updateContext({epoch:this.context.epoch,revision:result.revision})
-      this.applyShellState(result.data,result.revision);return
+      this.applyShellState(result.data,result.revision)
+      if(this.selection?.ack)this.selection.release()
+      return
     }
     if(!text(result.requestId))return
     const pending=this.pending.get(result.requestId)
@@ -169,14 +206,20 @@ export class WebView2Adapter {
       pending.command==='library.preview-source'?isSourceThumbnail(result.data):
       pending.command==='state.get'?isShellSnapshot(result.data):isReceipt(result.data)
     if(!valid){this.reject(result.requestId,'invalid-response');return}
+    if(this.selection?.id===result.requestId){
+      this.selection.ack=true
+      // 部分旧宿主对重复选择不推送相同快照；不要无限阻塞书架。
+      setTimeout(this.selection.release,500)
+    }
     clearTimeout(pending.timer);this.pending.delete(result.requestId);pending.resolve(result.data)
   }
   private reject(id:string,reason:string){
     const pending=this.pending.get(id);if(!pending)return
+    if(this.selection?.id===id)this.selection.release()
     clearTimeout(pending.timer);this.pending.delete(id);pending.reject(new Error(reason))
   }
   private rejectAll(reason:string){for(const id of this.pending.keys())this.reject(id,reason)}
-  dispose(){if(this.disposed)return;this.disposed=true;this.unsubscribe();this.rejectAll('disposed');this.stateListeners.clear()}
+  dispose(){if(this.disposed)return;this.disposed=true;this.selection?.release();this.unsubscribe();this.rejectAll('disposed');this.stateListeners.clear()}
 }
 type NativeWebView={postMessage(message:PcEnvelope):void;addEventListener(type:'message',listener:(event:MessageEvent)=>void):void;removeEventListener(type:'message',listener:(event:MessageEvent)=>void):void}
 export function requireWebView2Transport():PcTransport{

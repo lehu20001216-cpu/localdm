@@ -75,6 +75,14 @@ public sealed record RoleBookText
     /// <summary>原稿页资产 ID 列表，按页序排列；「查看原稿」入口用它核对。</summary>
     public IReadOnlyList<string> SourcePageAssetIds { get; init; } = [];
 
+    /// <summary>仅已核实首张原稿就是本角色的公开封面时为 1，旧包默认不偏移。</summary>
+    public int CoverPageOffset { get; init; }
+
+    // 旧客户端仍可顺次提交 1、2；新版第一次长按只写一次物理第 2 页，不跨越任何正文。
+    public bool CanUnseal(int opened, int page) =>
+        page >= 1 && page <= SourcePageAssetIds.Count &&
+        (page == opened + 1 || (opened == 0 && page == 2 && CoverPageOffset == 1));
+
     /// <summary>识别完成与页覆盖完整不等于文字完全正确：这里如实记录文字置信情况。</summary>
     public RoleBookTextConfidence Confidence { get; init; } = new();
 }

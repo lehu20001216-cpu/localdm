@@ -18,7 +18,10 @@ public sealed record PcIntroSource(string FileId, string FileName, int PageNumbe
 public sealed record PcIntroRoleReview(string RoleId, string DisplayName, string? Description,
     string Status, string? ImageUrl, IReadOnlyList<PcIntroSource> Sources);
 public sealed record PcLibraryIntroReview(PcPackageKey Key, string? SynopsisText, string SynopsisStatus,
-    IReadOnlyList<PcIntroSource> SynopsisSources, IReadOnlyList<PcIntroRoleReview> Roles);
+    IReadOnlyList<PcIntroSource> SynopsisSources, IReadOnlyList<PcIntroRoleReview> Roles)
+{
+    public IReadOnlyList<PcIntroSource> ClueSources { get; init; } = [];
+}
 public sealed record PcSourceThumbnail(string DataUrl);
 
 /// <summary>Only explicitly public metadata crosses the PC presentation boundary.
@@ -113,7 +116,7 @@ public static class LibraryPreviewProjection
             syn?.Text,
             synStatus,
             synSources,
-            roles);
+            roles) { ClueSources = LibraryClueSources.For(row).Sources };
     }
 
     public static PcLibraryIntroReview? FindIntroReview(IReadOnlyList<LibraryPackageRow> rows, PcPackageKey key)
@@ -130,7 +133,9 @@ public static class LibraryPreviewProjection
     {
         var match = MatchSingle(rows, key);
         if (match is null) return null;
-        var url = PublicIntroService.TryRenderSourceThumbnailDataUrl(match.Package, fileId, pageNumber);
+        var url = LibraryClueSources.IsClue(fileId)
+            ? LibraryClueSources.For(match).TryRender(match, fileId, pageNumber)
+            : PublicIntroService.TryRenderSourceThumbnailDataUrl(match.Package, fileId, pageNumber);
         return url is null ? null : new PcSourceThumbnail(url);
     }
 

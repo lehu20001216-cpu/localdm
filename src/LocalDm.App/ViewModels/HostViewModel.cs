@@ -3150,13 +3150,55 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     card.CardId,
                     AuthoritativeCardLabel(card),
                     card.GroupName,
-                    content.GetCardRecipientRoleId(card.CardId)))
+                    content.GetCardRecipientRoleId(card.CardId),
+                    CardRatio(card)))
                 .ToArray();
         }
     }
 
+    // 卡面宽高比：只在包里记录了真实像素宽高时给值，前端据此排扇形卡墙（设计稿 GR 同源）。
+    private static double? CardRatio(TabletCatalogItem card) =>
+        card.FrontWidth is > 0 and int width && card.FrontHeight is > 0 and int height
+            ? Math.Round((double)width / height, 4)
+            : null;
+
     public IReadOnlyList<string> AvailableRoleIds =>
         _session.Package?.Roles.Select(r => r.RoleId).ToArray() ?? [];
+
+    /// <summary>
+    /// 公屏已经放出去、可以当众展示的那几张卡。
+    /// 与 <see cref="AvailablePrivateClueOptions"/> 不同：这里只认会话里真正已公开的材料编号，
+    /// 本环还没公开的、只在私发里可见的卡一律不算，避免把私发内容泄露到公屏。
+    /// </summary>
+    public IReadOnlyList<PrivateClueOption> PublishedClueCards
+    {
+        get
+        {
+            var package = _session.Package;
+            var session = _session.Session;
+            if (package is null || session is null) return [];
+
+            var released = session.ReleasedMaterialIds.ToHashSet(StringComparer.Ordinal);
+            if (released.Count == 0) return [];
+
+            var content = EffectiveTabletContent(package);
+            if (content is null || content.Cards.Count == 0) return [];
+
+            return content.Cards
+                .Where(card => card.IsAvailable)
+                .Where(card => released.Contains(card.GroupName) || released.Contains(card.CardId))
+                .OrderBy(card => card.GroupName, StringComparer.Ordinal)
+                .ThenBy(card => card.SourceOrder)
+                .ThenBy(card => card.CardId, StringComparer.Ordinal)
+                .Select(card => new PrivateClueOption(
+                    card.CardId,
+                    AuthoritativeCardLabel(card),
+                    card.GroupName,
+                    content.GetCardRecipientRoleId(card.CardId),
+                    CardRatio(card)))
+                .ToArray();
+        }
+    }
 
     /// <summary>本环节是否还有未分发的专属音频（供界面决定按钮可用与文案）。</summary>
     public bool HasUndispatchedPrivateAudio
@@ -6355,6 +6397,6 @@ public sealed record PublicHandbookSection(string Title, string Text);
 
 public sealed record PrivateClueReceipt(string RoleId, string CardId, string Label, string PhaseId);
 
-public sealed record PrivateClueOption(string CardId, string Label, string GroupName, string? RecipientRoleId);
+public sealed record PrivateClueOption(string CardId, string Label, string GroupName, string? RecipientRoleId, double? Ratio = null);
 
 public sealed record HostCheckpointItem(int Index, string Label, bool Solved);

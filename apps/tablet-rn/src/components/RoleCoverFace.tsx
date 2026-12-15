@@ -5,22 +5,30 @@ import type { ExpoImageSource } from '../data/fakeAssets';
 import { APP_COLORS } from '../theme/appColors';
 import { SPACE, alpha as designAlpha } from '../theme/design';
 import { FONT, type Palette } from '../theme/tokens';
+import type { AppState } from '../data/appState';
+import { isNativePencilKitAvailable } from '../data/nativeBridge';
+import { NativePencilCanvas } from './NativePencilCanvas';
 import { NightFilterImage } from './NightFilterImage';
 
 export function RoleCoverFace({
   source,
+  reader,
   roleName,
   storyTitle,
   online,
   compact = false,
+  hint = 'normal',
   scale = 1,
   palette,
 }: {
   source: ExpoImageSource | null;
+  /** 仅本席读本（不含选角等公开界面）可只读复显原件首页的旧批注。 */
+  reader?: AppState;
   roleName?: string;
   storyTitle?: string;
   online: boolean;
   compact?: boolean;
+  hint?: 'normal' | 'raised' | 'suppressed';
   scale?: number;
   palette: Palette;
 }) {
@@ -30,6 +38,9 @@ export function RoleCoverFace({
   }, [source]);
 
   const showImage = Boolean(source) && !imgError;
+  const legacyInk = reader?.book?.coverPageOffset === 1 && reader.openedPages > 0 &&
+    !reader.readerAuthorizationPending && reader.myRoleId && source && typeof source !== 'number' &&
+    (isNativePencilKitAvailable() || reader.readerNotes.strokesFor(1).length > 0);
 
   if (compact) {
     return (
@@ -123,12 +134,20 @@ export function RoleCoverFace({
           ) : null}
         </View>
       )}
-      <View
+      {showImage && legacyInk && reader && source && typeof source !== 'number' ? (
+        <NativePencilCanvas
+          sessionKey={reader.pencilSessionKey} roleId={reader.pencilRoleKey} pageKey="role_1"
+          imageUrl={source.uri} deviceHeader={reader.api?.device} secretHeader={reader.api?.secret}
+          nightMode="off" contentFit="contain" interactive={false} zoomEnabled={false}
+          fallbackStrokes={reader.readerNotes.strokesFor(1)}
+        />
+      ) : null}
+      {hint !== 'suppressed' && <View
         pointerEvents="none"
         style={[
           styles.hintPill,
           {
-            bottom: Math.max(16, Math.round(22 * scale)),
+            bottom: hint === 'raised' ? '14%' : Math.max(16, Math.round(22 * scale)),
             backgroundColor: designAlpha(APP_COLORS.nightDeep, 0.82),
             borderColor: designAlpha(palette.brass, 0.42),
           },
@@ -146,7 +165,7 @@ export function RoleCoverFace({
         >
           轻触或左滑翻到第 1 页
         </Text>
-      </View>
+      </View>}
     </View>
   );
 }

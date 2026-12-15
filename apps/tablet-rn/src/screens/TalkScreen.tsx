@@ -182,11 +182,13 @@ const talkKeyExtractor = (p: PublicMessagePresentation) =>
  * 消息流拆为 React.memo(TalkMessageList) + React.memo(MessageRow)，确保打字期间消息气泡 0 次重渲染。
  */
 export function TalkScreen({
+  renderChat,
   draftState: sharedDraftState,
   onDraftStateChange: onSharedDraftStateChange,
   initialDraftState,
   onDraftPersist,
 }: {
+  renderChat?: (binding: import('./ChatPort').TalkBinding) => React.ReactElement;
   draftState?: TalkDraftState;
   onDraftStateChange?: React.Dispatch<React.SetStateAction<TalkDraftState>>;
   initialDraftState?: TalkDraftState;
@@ -346,6 +348,87 @@ export function TalkScreen({
     marginBottom: scrollMarginBottom + Math.max(0, keyboardInset.value + 12 - 104),
   }));
 
+  const dismissAdvance = () => {
+    playSfx('tap');
+    setDismissedKey(advanceKey);
+  };
+  const confirmAdvance = () => {
+    if (!app.isAdmin || proposalSubmitting || !app.ui.controls?.some(c=>c.kind === 'Advance' && c.enabled && c.visible) ||
+      advanceKey !== JSON.stringify([app.ui.sessionId,app.ui.contentGeneration,app.ui.phaseId,app.ui.revision,app.myRoleId])) return;
+    if (!app.online) {
+      showTip('当前离线，无法推进环节');
+      return;
+    }
+    if (app.hostBusy) {
+      showTip('主持人正在回应，请稍后再试');
+      return;
+    }
+    void (async () => {
+      const requestKey = advanceKey;
+      setProposalSubmitting(true);
+      const res = await app.executeFlow('Advance', {
+        sessionId: app.ui.sessionId,
+        contentGeneration: app.ui.contentGeneration,
+        phaseId: app.ui.phaseId,
+        expectedRevision: app.ui.revision,
+      });
+      if (!mountedRef.current) return;
+      setProposalSubmitting(false);
+      if (res.ok) {
+        setDismissedKey(requestKey);
+      } else {
+        showTip(res.message || '推进失败，请稍后再试');
+      }
+    })();
+  };
+  const question = (
+    <SecretSubmissionCard
+      key={JSON.stringify([app.ui.sessionId, app.ui.contentGeneration, app.ui.phaseId, app.myRoleId])}
+      api={app.api}
+      readSignal={app.talkReadSignal}
+      online={app.online}
+      sessionId={app.ui.sessionId}
+      generation={app.ui.contentGeneration}
+      phaseId={app.ui.phaseId}
+      revision={app.ui.revision}
+      roleId={app.myRoleId}
+      claimEpoch={app.catalog.taskIdentity?.claimEpoch}
+      instanceId={app.catalog.taskIdentity?.instanceId}
+      onAvailabilityChange={onSubmissionAvailabilityChange}
+    />
+  );
+  const composer = (
+    <TalkComposer
+      app={app}
+      stackAsk={stackAsk}
+      setAttachmentHeight={setAttachmentHeight}
+      keyboardInset={keyboardInset}
+      availableCards={availableCards}
+      horizontalPad={horizontalPad}
+      isPortrait={isPortrait}
+      reducedMotion={reducedMotion}
+      sharedDraftState={sharedDraftState}
+      onSharedDraftStateChange={onSharedDraftStateChange}
+      initialDraftState={initialDraftState}
+      onDraftPersist={onDraftPersist}
+      onShowTip={showTip}
+      onScrolledAfterSend={toLatest}
+      onInspectCard={handleInspectComposerCard}
+      mentionInsertRef={mentionInsertRef}
+      mentionDismissRef={mentionDismissRef}
+      renderInput={renderChat ? input => renderChat({
+        composer: input, available: availableCards, messages: shownMessages,
+        advance: activeProposal ? {
+          scope: advanceKey, phaseName: '下一环节', actionLabel: activeProposal.ctaLabel,
+          adminName: app.ui.adminRoleNames?.join('、'), disabled: proposalSubmitting || !app.online || app.hostBusy,
+          holdMs: HOLD_ACTION_MS, onConfirm: confirmAdvance, onDismiss: dismissAdvance,
+        } : null,
+        question, onReplay: handleReplay, tip: statusTip, onDismiss: () => setStatusTip(null),
+      }) : undefined}
+    />
+  );
+  if (renderChat) return composer;
+
   return (
     <View style={styles.root}>
       {/* Reserve space above messages without blocking the composer or controls. */}
@@ -417,78 +500,17 @@ export function TalkScreen({
             flyDx={undefined}
             flyDy={undefined}
             reducedMotion={reducedMotion}
-            onDismiss={() => {
-              playSfx('tap');
-              setDismissedKey(advanceKey);
-            }}
-            onConfirm={() => {
-              if (!app.isAdmin || proposalSubmitting || !app.ui.controls?.some(c=>c.kind === 'Advance' && c.enabled && c.visible) ||
-                advanceKey !== JSON.stringify([app.ui.sessionId,app.ui.contentGeneration,app.ui.phaseId,app.ui.revision,app.myRoleId])) return;
-              if (!app.online) {
-                showTip('当前离线，无法推进环节');
-                return;
-              }
-              if (app.hostBusy) {
-                showTip('主持人正在回应，请稍后再试');
-                return;
-              }
-              void (async () => {
-                const requestKey = advanceKey;
-                setProposalSubmitting(true);
-                const res = await app.executeFlow('Advance', {
-                  sessionId: app.ui.sessionId,
-                  contentGeneration: app.ui.contentGeneration,
-                  phaseId: app.ui.phaseId,
-                  expectedRevision: app.ui.revision,
-                });
-                if (!mountedRef.current) return;
-                setProposalSubmitting(false);
-                if (res.ok) {
-                  setDismissedKey(requestKey);
-                } else {
-                  showTip(res.message || '推进失败，请稍后再试');
-                }
-              })();
-            }}
+            onDismiss={dismissAdvance}
+            onConfirm={confirmAdvance}
           />
         ) : null}
 
         {/* 输入栏（独立子组件，打字/录音态不重渲染消息列表） */}
-        <TalkComposer
-          app={app}
-          stackAsk={stackAsk}
-          setAttachmentHeight={setAttachmentHeight}
-          keyboardInset={keyboardInset}
-          availableCards={availableCards}
-          horizontalPad={horizontalPad}
-          isPortrait={isPortrait}
-          reducedMotion={reducedMotion}
-          sharedDraftState={sharedDraftState}
-          onSharedDraftStateChange={onSharedDraftStateChange}
-          initialDraftState={initialDraftState}
-          onDraftPersist={onDraftPersist}
-          onShowTip={showTip}
-          onScrolledAfterSend={toLatest}
-          onInspectCard={handleInspectComposerCard}
-          mentionInsertRef={mentionInsertRef}
-          mentionDismissRef={mentionDismissRef}
-        />
+        {composer}
       </View>
 
       {/* Private submissions share a single collapsed row until explicitly opened. */}
-      <SecretSubmissionCard
-        key={JSON.stringify([app.ui.sessionId, app.ui.contentGeneration, app.ui.phaseId, app.myRoleId])}
-        api={app.api}
-        online={app.online}
-        sessionId={app.ui.sessionId}
-        generation={app.ui.contentGeneration}
-        phaseId={app.ui.phaseId}
-        revision={app.ui.revision}
-        roleId={app.myRoleId}
-        claimEpoch={app.catalog.taskIdentity?.claimEpoch}
-        instanceId={app.catalog.taskIdentity?.instanceId}
-        onAvailabilityChange={onSubmissionAvailabilityChange}
-      />
+      {question}
 
       {viewerState && viewerState.useFanGallery ? (
         <ChatFanGalleryOverlay
@@ -810,6 +832,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
 });
 
 const TalkComposer = React.memo(function TalkComposer({
+  renderInput,
   app,
   stackAsk,
   setAttachmentHeight,
@@ -829,6 +852,7 @@ const TalkComposer = React.memo(function TalkComposer({
   mentionDismissRef,
 }: {
   app: ReturnType<typeof useAppState>;
+  renderInput?: (input: import('./ChatPort').TalkInput) => React.ReactElement;
   stackAsk: boolean;
   setAttachmentHeight: (height: number) => void;
   keyboardInset: ReturnType<typeof useKeyboardInset>;
@@ -1689,6 +1713,23 @@ const TalkComposer = React.memo(function TalkComposer({
   };
 
   // 给草稿留出编辑空间，三张引用和撤回语音同时出现时也不能挤掉输入框。
+  if (renderInput) return renderInput({
+    draft: reveal ? reveal.before + reveal.added.slice(0, reveal.count) : draft,
+    inputLocked, onDraftChange: updateDraft,
+    attachedCardIds: selectedCards.map(card => card.cardId),
+    onAttachCardsChange: ids => handleConfirmCards(ids, []),
+    hintTopics, hintDisabled: hintDisabled || !online,
+    onRequestHint: topic => { if (app.online && (!topic || app.ui.hintTopics?.includes(topic))) void handleRequestHint(topic); },
+    onSend: () => void handleSend(),
+    onOfflineSend: () => onShowTip('离线，草稿已保留，联网后请手动发送'),
+    voiceState: voiceBusy ? 'transcribing' : voiceActive ? 'recording' : 'idle', voiceSeconds: secs,
+    canUndoVoice: Boolean(voiceInsertion && !voiceActive && !voiceBusy), onUndoVoice: retractVoice,
+    onMicPress: () => {
+      if (recordingRef.current === 'idle') void startHoldToTalk();
+      else if (isPreparing() || recordingRef.current === 'recording') void stopHoldToTalk();
+    },
+  });
+
   const dockCards = selectedCards.length > 1 || fieldW < 560;
   const chips = selectedCards.length > 0 ? (
     <View

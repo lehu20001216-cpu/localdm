@@ -35,11 +35,13 @@ const COLOR_LABELS: Record<PenColorKey, string> = {
  */
 export function PensBar({
   pageNum,
+  inkPage = pageNum,
   pageKey,
   onStartDrawing,
   testIdPrefix = 'pen',
 }: {
   pageNum: number;
+  inkPage?: number;
   pageKey: string;
   onStartDrawing?: () => void;
   testIdPrefix?: string;
@@ -63,8 +65,8 @@ export function PensBar({
   const widthRatio = notes?.penWidthRatio ?? 0.45;
   const trackHeight = 52;
   const thumbBottom = Math.round(widthRatio * trackHeight);
-  const canUndo = notes?.canUndo?.(pageNum) ?? false;
-  const canRedo = notes?.canRedo?.(pageNum) ?? false;
+  const canUndo = notes?.canUndo?.(inkPage) ?? false;
+  const canRedo = notes?.canRedo?.(inkPage) ?? false;
 
   const toolMotion = designTransition(['backgroundColor', 'color', 'transform'], {
     duration: [dur('common.colorShift'), dur('common.colorShift'), dur('common.overshoot2380')],
@@ -271,7 +273,7 @@ export function PensBar({
           hitSlop={4}
           onPress={() => {
             playSfx('tap');
-            notes?.undoStroke?.(pageNum);
+            notes?.undoStroke?.(inkPage);
             void PencilKitBridge.undo(pageKey);
           }}
           style={[styles.penItem, !canUndo && { opacity: 0.65 }]}
@@ -286,7 +288,7 @@ export function PensBar({
           hitSlop={4}
           onPress={() => {
             playSfx('tap');
-            notes?.redoStroke?.(pageNum);
+            notes?.redoStroke?.(inkPage);
             void PencilKitBridge.redo(pageKey);
           }}
           style={[styles.penItem, !canRedo && { opacity: 0.65 }]}

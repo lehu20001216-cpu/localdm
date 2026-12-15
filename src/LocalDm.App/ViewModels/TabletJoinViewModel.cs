@@ -299,7 +299,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     return;
                 }
 
-                _content.SetPreparing(package.Title);
+                _content.SetPreparing(package.Title, TabletCoverPackageKey.From(package));
                 Headline = IsRunning ? "正在准备平板材料" : "平板服务没有启动";
                 Status = $"正在准备《{package.Title}》的平板材料（首次需要几秒，只在本机处理）。";
                 try

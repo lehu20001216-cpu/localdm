@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Windows.Threading;
 using LocalDm.App.ViewModels;
 using LocalDm.App.PcUi;
@@ -88,8 +90,61 @@ public sealed class TabletAdministrationBridge(
     public async Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken) =>
         await dispatcher.InvokeAsync<IReadOnlyList<TabletPackageOption>>(
             () => library.Packages.Where(p => p.CanStart && p.Package.Validation == PackageValidationState.Ready)
-                .Select(LibraryPreviewProjection.CreateTabletOption).ToArray(),
+                .Select(row =>
+                {
+                    var option = LibraryPreviewProjection.CreateTabletOption(row);
+                    return row.ApprovedCover is { } cover
+                        ? option with { PublicCoverBinding = CoverBinding(row.Package, cover.Hash) }
+                        : option;
+                }).ToArray(),
             DispatcherPriority.Normal, cancellationToken);
+
+    // 冻结包身份、版本与本次核准成品共同绑定；不把原始审核字段投影到平板。
+    internal static string CoverBinding(ScriptPackage package, string jpegHash) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new[] { package.PackageId, package.Version, package.Identity, jpegHash })));
+
+    public bool HasWaitingPublicCover(TabletCoverPackageKey waitingPackage)
+    {
+        var current = session.ReadSnapshot();
+        return current.Session?.State == SessionState.Prepared && current.Package is { } package &&
+            TabletCoverPackageKey.From(package) == waitingPackage && library.PublicCoverFor(package) is not null;
+    }
+
+    public async Task<TabletApprovedCover?> ReadPublicCoverAsync(TabletCoverPackageKey? waitingPackage,
+        string? lobbyPackageId, string? lobbyBinding, CancellationToken cancellationToken) =>
+        await dispatcher.InvokeAsync<TabletApprovedCover?>(() =>
+        {
+            if (waitingPackage is not null)
+            {
+                var current = session.ReadSnapshot();
+                if (current.Session is not { State: SessionState.Prepared } waiting || current.Package is not { } package ||
+                    TabletCoverPackageKey.From(package) != waitingPackage ||
+                    library.PublicCoverFor(package) is not { } approved) return null;
+                return new(CoverBinding(package, approved.Hash), approved.Jpeg, () =>
+                {
+                    var latest = session.ReadSnapshot();
+                    return latest.Session?.SessionId == waiting.SessionId &&
+                        latest.Session?.State == SessionState.Prepared && latest.Package is { } stillWaiting &&
+                        TabletCoverPackageKey.From(stillWaiting) == waitingPackage && approved.AppliesTo(stillWaiting);
+                });
+            }
+
+            var matches = library.Packages.Where(row => row.CanStart && row.PackageId == lobbyPackageId)
+                .Take(2).ToArray();
+            if (matches.Length != 1 || matches[0].ApprovedCover is not { } cover) return null;
+            var selected = matches[0].Package;
+            var binding = CoverBinding(selected, cover.Hash);
+            if (binding != lobbyBinding) return null;
+            bool IsStillSelectable() => dispatcher.Invoke(() =>
+            {
+                var current = library.Packages.Where(row => row.CanStart && row.PackageId == lobbyPackageId)
+                    .Take(2).ToArray();
+                return current.Length == 1 && TabletCoverPackageKey.From(current[0].Package) == TabletCoverPackageKey.From(selected)
+                    && current[0].ApprovedCover == cover;
+            });
+            return new(binding, cover.Jpeg, IsStillSelectable);
+        }, DispatcherPriority.Normal, cancellationToken);
 
     public async Task<TabletFlowActionResult> SetDeviceAdminAsync(TabletActionContext context, Func<AdminChangeFailure> apply,
         CancellationToken cancellationToken)

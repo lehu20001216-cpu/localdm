@@ -205,6 +205,12 @@ export function seatImageSource(api: TabletApi | null | undefined, key: string) 
   return api?.imageSource(`/tablet/seat-image/${key}`);
 }
 
+/** 不从原页或小头像补图。无本机认证连接、缺图和非法键都交给选角页显示文字。 */
+export function seatArtImageSource(api: TabletApi | null | undefined, key?: string | null) {
+  if (!api || !key || !/^[0-9a-f]{64}$/.test(key)) return null;
+  return seatImageSource(api, key) ?? null;
+}
+
 export function avatarImageSource(api: TabletApi | null | undefined, sha256: string) {
   return api?.imageSource(`/tablet/avatar/${sha256}`);
 }

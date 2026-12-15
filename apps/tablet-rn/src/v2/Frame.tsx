@@ -1,0 +1,93 @@
+import type { ImageSource } from 'expo-image';
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Avatar, Capsule, Glow, Icon, IconButton } from './kit';
+import { chineseNumber } from './fanLayout';
+import { SONG, useV2 } from './theme';
+
+export type V2Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper';
+const TABS: readonly (readonly [V2Section, string])[] = [
+  ['book', '角色本'], ['cards', '线索'], ['manual', '手册'], ['talk', '对话'], ['whisper', '私聊'],
+];
+
+/** 局内每一页共用的顶栏和底部导航，数据来自 Shell。 */
+export interface FrameProps {
+  section: V2Section;
+  onSection: (section: V2Section) => void;
+  /** 有新内容、要亮圆点的页 */
+  fresh: readonly V2Section[];
+  seat: { name: string; avatar: ImageSource | null; admin: boolean };
+  onSeat: () => void;
+  onDevices: () => void;
+  /** 从 1 数起的环节序号和名字；还没开始传 null */
+  phase: { number: number; name: string } | null;
+  onPhase: () => void;
+  /** 断线时可点重连；其余只是状态 */
+  network: 'online' | 'offline' | 'reconnecting' | 'back';
+  onReconnect: () => void;
+  onSettings: () => void;
+}
+
+export function Frame({ tools, children, ...p }: FrameProps & { tools?: React.ReactNode; children: React.ReactNode }) {
+  const { c, tall, dt, db } = useV2();
+  const serif = { fontFamily: SONG, color: c.ink, fontWeight: '600' } as const;
+  const notice = p.network === 'offline' ? '离线阅读中' : p.network === 'reconnecting' ? '重连中' : p.network === 'back' ? '已重新连上' : '';
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      <Glow />
+      {children}
+      <View pointerEvents="box-none" style={[styles.top, { top: 14 + dt, gap: tall ? 14 : 24, paddingRight: tall ? 8 : 22 }]}>
+        <View style={styles.row}>
+          <Pressable testID="nav-seat" accessibilityRole="button" accessibilityLabel={`当前角色 ${p.seat.name}，点击管理座位`}
+            onPress={p.onSeat} hitSlop={6} style={[styles.row, { minHeight: 46 }]}>
+            <View style={{ borderRadius: 22, boxShadow: p.seat.admin ? `0 0 0 2px ${c.bg}, 0 0 0 3.5px ${c.acc}` : undefined }}>
+              <Avatar source={p.seat.avatar} name={p.seat.name} size={40} />
+            </View>
+            {!tall && <Text numberOfLines={1} style={[serif, { fontSize: 18 }]}>{p.seat.name}</Text>}
+          </Pressable>
+          {p.seat.admin && !tall && (
+            <Pressable accessibilityRole="button" accessibilityLabel="查看平板设备" onPress={p.onDevices} hitSlop={6} style={styles.admin}>
+              <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 15, color: c.acc }}>管理员</Text>
+            </Pressable>
+          )}
+        </View>
+        {p.phase && (
+          <Pressable accessibilityRole="button" accessibilityLabel={`第 ${p.phase.number} 个环节 ${p.phase.name}，看全部环节`}
+            onPress={p.onPhase} style={[styles.row, { height: 48, paddingHorizontal: tall ? 0 : 8, flexShrink: 1 }]}>
+            <Text allowFontScaling={false} style={[serif, { fontSize: 32, fontWeight: '900', color: c.acc }]}>{chineseNumber(p.phase.number)}</Text>
+            <Text numberOfLines={1} style={[serif, { fontSize: tall ? 17 : 19, flexShrink: 1 }]}>{p.phase.name}</Text>
+          </Pressable>
+        )}
+        {!!notice && (
+          <Pressable disabled={p.network !== 'offline'} onPress={p.onReconnect} accessibilityRole={p.network === 'offline' ? 'button' : 'text'}
+            accessibilityLabel={p.network === 'offline' ? '离线阅读中，点击重连' : notice} accessibilityLiveRegion="polite"
+            style={[styles.row, { height: 46, gap: 8 }]}>
+            <Icon name={p.network === 'offline' ? 'off' : 're'} size={19} color={c.acc} />
+            <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: c.ink2 }}>{notice}</Text>
+          </Pressable>
+        )}
+        <View style={{ flex: 1 }} />
+        <Capsule>{tools}<IconButton testID="tool-settings-btn" icon="set" label="设置" onPress={p.onSettings} /></Capsule>
+      </View>
+      <View style={[styles.nav, { height: 64 + db, paddingBottom: db, gap: 56 }]} accessibilityRole="tablist">
+        {TABS.map(([key, label]) => (
+          <Pressable key={key} testID={`nav-${key}`} accessibilityRole="tab" accessibilityLabel={p.fresh.includes(key) ? `${label}，有新内容` : label}
+            accessibilityState={{ selected: key === p.section }} onPress={() => p.onSection(key)} style={styles.navItem}>
+            <Text style={{ fontFamily: SONG, fontSize: 20, fontWeight: key === p.section ? '700' : '500',
+              color: key === p.section ? c.acc : c.ink2 }}>{label}</Text>
+            {p.fresh.includes(key) && key !== p.section && <View style={[styles.dot, { backgroundColor: c.acc }]} />}
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  top: { position: 'absolute', zIndex: 20, left: 26, right: 26, height: 50, flexDirection: 'row', alignItems: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  admin: { height: 46, justifyContent: 'center' },
+  nav: { position: 'absolute', zIndex: 20, left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  navItem: { height: 56, paddingHorizontal: 6, justifyContent: 'center' },
+  dot: { position: 'absolute', right: -6, top: 13, width: 7, height: 7, borderRadius: 4 },
+});

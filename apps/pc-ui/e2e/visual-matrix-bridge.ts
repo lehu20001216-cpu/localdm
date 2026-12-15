@@ -2,16 +2,17 @@ import type { Page } from '@playwright/test'
 import type { PcSessionState, PcShellSnapshot } from '../src/pc-shell-contract'
 import type { PcEnvelope, PcLibraryRow } from '../src/webview2-adapter'
 
-type Start = 'library' | 'settings' | 'wizard' | 'host' | 'prep' | 'truth' | 'send'
+type Start = 'library' | 'settings' | 'wizard' | 'host' | 'prep' | 'truth' | 'recap' | 'send'
 type Presentation = {
   start: Start
   day: boolean
+  truthBody?: string
   cover?: Pick<PcLibraryRow, 'coverUrl' | 'accentColor'> & Pick<PcSessionState, 'publicCoverHash' | 'paletteOverrides'>
 }
 
 // 只模拟宿主收发。应用仍走生产校验、布局、选区和导航；固定数据不读本机剧本。
 export async function installMatrixBridge(page: Page, sample: Presentation) {
-  await page.addInitScript(({ start, day, cover }: Presentation) => {
+  await page.addInitScript(({ start, day, cover, truthBody }: Presentation) => {
     const epoch = '66666666-6666-4666-8666-666666666666'
     const revision = 1
     const titles = ['晨光', '远山', '夏日来信', '拾光小记', '寻声', '晴窗', '秋色']
@@ -26,19 +27,19 @@ export async function installMatrixBridge(page: Page, sample: Presentation) {
     }))
     const roles = ['一号位', '二号位', '三号位', '四号位', '五号位', '六号位']
     const joinedRoles = roles.slice(0, 4)
-    const active = ['host', 'send', 'prep', 'truth'].includes(start)
+    const active = ['host', 'send', 'prep', 'truth', 'recap'].includes(start)
     const prepared = start === 'prep'
-    const revealed = start === 'truth'
+    const revealed = start === 'truth' || start === 'recap'
     const action = (command: string, label: string) => ({ command, label, enabled: true })
     const state: PcShellSnapshot = {
       page: start === 'library' || start === 'settings' || start === 'wizard' ? start : 'host',
       session: {
         hasSession: active, sessionId: active ? 'session-test' : null,
-        revision, state: prepared ? 'Prepared' : revealed ? 'Revealed' : active ? 'Playing' : 'Empty',
+        revision, state: prepared ? 'Prepared' : start === 'recap' ? 'Completed' : revealed ? 'Revealed' : active ? 'Playing' : 'Empty',
         phaseElapsedSeconds: prepared ? 0 : 760, label: prepared ? '0:00' : '12:40', title: titles[0], phaseTitle: revealed ? '真相' : phases[1].title,
         guidance: '准备好后，继续下一环。', status: '', statusIsSuccess: true, phases,
         conditions: [], pendingMaterials: [], releasedMaterials: [],
-        revealedText: revealed ? '现在翻到最后一页。\n本局已经结束。' : null,
+        revealedText: revealed ? (truthBody ?? '现在翻到最后一页。\n本局已经结束。') : null,
         restartWarning: null, roleIds: roles,
         ...(start === 'send' ? { privateClueCards: Array.from({ length: 6 }, (_, i) => ({
           cardId: 'example-' + i, label: '卡片 ' + (i + 1), groupName: '第一组',

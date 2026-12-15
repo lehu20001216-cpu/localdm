@@ -9,10 +9,12 @@ export function seatImages(seats: readonly PcSeat[], failed = false): (string | 
   return seats.map(s => framed ? '/seat-image/' + s.image : undefined)
 }
 
-export function SeatArc({ seats, reducedMotion, active, onAdmin }: {
+export function SeatArc({ seats, reducedMotion, active, onAdmin, stage, compact }: {
   seats: readonly PcSeat[]
   reducedMotion: boolean
   active: boolean
+  stage?: boolean
+  compact?: boolean
   onAdmin?: (seat: PcSeat, desired: boolean) => void
 }) {
   const signature = JSON.stringify(seats.map(s => [s.roleId, s.image]))
@@ -34,6 +36,36 @@ export function SeatArc({ seats, reducedMotion, active, onAdmin }: {
     const timer = window.setTimeout(() => setLit(false), 900)
     return () => window.clearTimeout(timer)
   }, [signature, full, reducedMotion, active])
+  if (stage) {
+    const n=seats.length
+    // 原稿 367：正常宽窗用 600 × 330 半椭圆；窄窗收水平半径，超多席改可滚动。
+    const rx=compact?400:600
+    const many=n>(compact?7:10)
+    return <div className={'arc'+(many?' many':'')} style={{top:600}} aria-label={'已入座 '+occupied+' 人，共 '+n+' 个座位'} role="group">
+      {seats.map((s,i)=>{
+        const a=n>1?Math.PI*(1-i/(n-1)):Math.PI/2
+        const x=rx*Math.cos(a), y=-330*Math.sin(a)
+        return <div key={s.roleId} className={'st0'+(s.joined?'':' no')+(s.admin?' ad':'')}
+          style={many ? undefined : {left:x.toFixed(0)+'px',top:y.toFixed(0)+'px'}}
+          data-state={s.joined?'lit':s.holding?'charging':'unlit'}
+          aria-label={s.name+'，'+(s.joined?'已入座':s.holding?'正在按住':'等待入座')}>
+          <div className="f">
+            {portraits[i] ? <img alt="" src={portraits[i]} onError={()=>setFailed(signature)} />
+              : <span aria-hidden="true">{Array.from(s.name)[0]}</span>}
+          </div>
+          <span className="seat-name" title={s.name}>{s.name}</span>
+          {!s.joined ? <small>{s.holding?'正在按住':'空位'}</small>
+            : s.admin ? <HoldButton key={s.deviceId??s.roleId} className="tx on"
+              aria-label={s.name+'，管理员，按住撤销'} disabled={!s.online || !active}
+              durationMs={900} size="sm" variant="outline" onHoldComplete={()=>onAdmin?.(s,false)}>
+              {s.online?'管理员，按住撤销':'管理员 · 离线'}</HoldButton>
+            : s.online && onAdmin ? <button type="button" className="tx" disabled={!active}
+                aria-label={s.name+'，设为管理员'} onClick={()=>onAdmin(s,true)}>设为管理员</button>
+            : <small>离线</small>}
+        </div>
+      })}
+    </div>
+  }
   return <div className={'arrival' + (rows > 1 ? ' multiline' : '') + (lit ? ' gleam' : '')}
     data-still={reducedMotion || !active} aria-label={'已入座 ' + occupied + ' 人，共 ' + seats.length + ' 个座位'} role={onAdmin ? "group" : "img"}>
     {Array.from({ length: rows }, (_, row) => {

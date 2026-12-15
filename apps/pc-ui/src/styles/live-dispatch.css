@@ -112,3 +112,37 @@
 .dispatch-targets button:disabled { opacity: .5; }
 .dispatch-targets button[data-over=true],
 .dispatch-targets button:focus-visible { outline: 2px solid var(--brass); }
+
+/* 新版用原稿的逐席收听行；分子随真实回执变化，不能用公共的 .pop 弹层类。 */
+.pa-count em {
+  display: inline-block;
+  color: var(--brass);
+  font-style: normal;
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pa-count em.pa-pulse { animation: p4NumPop var(--dur-450) var(--ease-0d3-1d6-0d5-1); }
+}
+#dm-v2 .pa-row > img,
+#dm-v2 .pa-row > .seat-initial { flex: 0 0 42px; width: 42px; height: 42px; }
+#dm-v2 .pa-recipient { min-width: 0; overflow-wrap: anywhere; }
+#dm-v2 .pa-row > em { flex: none; white-space: nowrap; }
+#dm-v2 .pa-row.in-flight > em { color: var(--acc); }
+#dm-v2 .pa-v2-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: 24px 10px;
+}
+#dm-v2 .pa-v2-footer .cta { flex: none; }
+#dm-v2 .pa-v2-footer .pa-count {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: var(--space-1);
+  margin-inline-end: auto;
+  color: var(--ink2);
+  font-size: var(--type-meta);
+}
+#dm-v2 .pa-v2-footer .pa-count em { color: var(--acc); }

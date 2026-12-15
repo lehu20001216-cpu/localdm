@@ -4,6 +4,7 @@ import { Button } from './components/ui'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { Tabs,TabsList,TabsTrigger,TabsContent } from './components/primitives/tabs'
 import logoUrl from './assets/paletale.ico?url'
+import { ProductionBoot } from './ProductionBoot'
 import { ProductionShell } from './ProductionShell'
 import { WebView2Adapter,requireWebView2Transport } from './webview2-adapter'
 import type { PcContext,PcLibraryRow,PcLibraryPreview } from './webview2-adapter'
@@ -64,8 +65,8 @@ function DevBridgeShell({bridgeUrl}:{bridgeUrl:string}){
     })
     return()=>{cancelled=true;cleanup?.()}
   },[bridgeUrl,attempt])
-  if(error)return <div role="alert" style={{padding:24,display:'grid',gap:12,justifyItems:'start'}}><p>{error}</p><Button variant="secondary" onClick={()=>setAttempt(n=>n+1)}>重新连接</Button></div>
-  if(!adapter)return <p role="status" style={{padding:24}}>正在连接本机 .NET 主持台…</p>
+  if(error)return <ProductionBoot error={error} onRetry={()=>setAttempt(n=>n+1)}/>
+  if(!adapter)return <ProductionBoot/>
   return <ProductionShell adapter={adapter}/>
 }
 
@@ -74,6 +75,6 @@ export function ProductionApp(){
   const [bridgeUrl]=useState(()=>import.meta.env.DEV&&!(window as unknown as {chrome?:{webview?:unknown}}).chrome?.webview?resolveDevBridgeUrl():null)
   const [shellAdapter]=useState(()=>{if(mode!=='shell')return null;try{return new WebView2Adapter(requireWebView2Transport(),requireContext())}catch{return null}})
   if(bridgeUrl)return <DevBridgeShell bridgeUrl={bridgeUrl}/>
-  if(mode==='shell')return shellAdapter?<ProductionShell adapter={shellAdapter}/>:<p role="alert">未连接真实 Windows 宿主。</p>
+  if(mode==='shell')return shellAdapter?<ProductionShell adapter={shellAdapter}/>:<ProductionBoot error="未连接真实 Windows 宿主。"/>
   return <ReadOnlyLibrary/>
 }

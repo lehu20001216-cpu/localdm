@@ -8,7 +8,9 @@ import type { TabletSubmissionItem, TabletSubmissionsSnapshot } from '../data/mo
 import { playSfx } from '../utils/sfx';
 
 interface Props {
+  renderQuestion?: (props: import('../v2-pages/SecretSubmissionOverlay').SecretSubmissionProps) => React.ReactElement | null;
   api: TabletSubmissionClient | null;
+  readSignal?: AbortSignal;
   online: boolean;
   sessionId: string | null;
   generation: number | null;
@@ -29,6 +31,7 @@ export function SecretSubmissionCard(props: Props) {
 
 function ScopedQuestions({
   api,
+  readSignal,
   online,
   sessionId,
   generation,
@@ -37,6 +40,7 @@ function ScopedQuestions({
   roleId,
   demoMode = false,
   onAvailabilityChange,
+  renderQuestion,
 }: Props) {
   const palette = useTheme();
   const [expanded, setExpanded] = useState(false);
@@ -50,6 +54,7 @@ function ScopedQuestions({
   const maskTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const batch = useRef<object | null>(null);
   const readEpoch = useRef(0);
+  const mountedRead = useRef<AbortSignal | null>(null);
 
   const snapshotMatches =
     snapshot !== null &&
@@ -78,18 +83,27 @@ function ScopedQuestions({
     };
   }, [api, online, revision]);
 
-  useEffect(() => {
-    if (!api || !online || !sessionId || generation === null || !phaseId || !roleId) return;
+  React.useLayoutEffect(() => {
+    if (!api || !online || !sessionId || generation === null || !phaseId || !roleId || readSignal?.aborted) return;
 
-    let active = true;
+    // 页面解绑和状态切换都能立即撤销轮询、提交后的只读核对。写入不挂这个信号。
+    const poll = new AbortController();
+    mountedRead.current = poll.signal;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const abort = () => {
+      poll.abort();
+      if (timer !== null) clearInterval(timer);
+      mountedRead.current = null;
+    };
+    readSignal?.addEventListener('abort', abort, { once: true });
     let reading = false;
     const refresh = async () => {
-      if (reading || batch.current) return;
+      if (poll.signal.aborted || reading || batch.current) return;
       const epoch = readEpoch.current;
       reading = true;
       try {
-        const result = await api.readSubmissions();
-        if (!active || epoch !== readEpoch.current) return;
+        const result = await api.readSubmissions(poll.signal);
+        if (poll.signal.aborted || epoch !== readEpoch.current) return;
         const next = result.body;
         if (result.status !== 200 || !next) return;
         if (
@@ -99,6 +113,8 @@ function ScopedQuestions({
           next.revision !== revision
         )
           return;
+        // 同一冻结包、席位、环节和修订号没有题目就不会凭空新增；切换后立即重新读取。
+        if (!next.items.length && timer !== null) clearInterval(timer);
         setSnapshot(next);
         setDrafts((previous) => {
           const updated = { ...previous };
@@ -126,12 +142,12 @@ function ScopedQuestions({
     };
 
     void refresh();
-    const timer = demoMode ? null : setInterval(() => void refresh(), 2000);
+    if (!demoMode) timer = setInterval(() => void refresh(), 2000);
     return () => {
-      active = false;
-      if (timer) clearInterval(timer);
+      readSignal?.removeEventListener('abort', abort);
+      abort();
     };
-  }, [api, demoMode, generation, online, phaseId, revision, roleId, sessionId]);
+  }, [api, demoMode, generation, online, phaseId, revision, roleId, sessionId, readSignal]);
 
   const updateSelection = (item: Extract<TabletSubmissionItem, { kind: 'SecretChoice' }>, option: string) => {
     playSfx('tap');
@@ -189,6 +205,8 @@ function ScopedQuestions({
   // 保留原先选项优先的顺序。请求过程中换身份或掉线，整个批次到此为止。
   const submitAll = async () => {
     if (!ready || sent || !online || !api || !sessionId || generation === null || !roleId || batch.current) return;
+    const signal = mountedRead.current;
+    if (!signal || signal.aborted) return;
     const token = {};
     batch.current = token;
     readEpoch.current++;
@@ -207,7 +225,7 @@ function ScopedQuestions({
         pending = item.submissionId;
         setSendingId(pending);
         const result = await api.submitSubmission(pending, context, values);
-        if (batch.current !== token) return;
+        if (signal.aborted || batch.current !== token) return;
         if (result.status !== 200 || !result.body?.ok) {
           setActiveId(pending);
           setSubmitError(result.body?.message?.trim() || (result.status === 409
@@ -216,8 +234,8 @@ function ScopedQuestions({
           return;
         }
         playSfx('done');
-        const refreshed = await api.readSubmissions();
-        if (batch.current !== token) return;
+        const refreshed = await api.readSubmissions(signal);
+        if (signal.aborted || batch.current !== token) return;
         const next = refreshed.body;
         if (refreshed.status !== 200 || !next || next.sessionId !== sessionId ||
             next.generation !== generation || next.phaseId !== phaseId || next.revision !== revision ||
@@ -229,7 +247,7 @@ function ScopedQuestions({
         setSnapshot(next);
       }
     } catch {
-      if (batch.current === token) {
+      if (!signal.aborted && batch.current === token) {
         setActiveId(pending);
         setSubmitError('网络连接异常，草稿已保留，请稍后重试');
       }
@@ -240,6 +258,30 @@ function ScopedQuestions({
       }
     }
   };
+
+  if (renderQuestion) {
+    return renderQuestion({
+      items: items.map(item => ({ ...item, id: item.submissionId })),
+      drafts: Object.fromEntries(items.map(item => [item.submissionId, textFor(item)])),
+      selections: Object.fromEntries(items.map(item => [item.submissionId, selectedFor(item)])),
+      expanded, online, submitted: sent, sending: sendingId !== null, error: submitError,
+      submittedCount: primary.submittedCount, requiredCount: primary.requiredCount,
+      onToggleExpanded: open => { hideCode(); setExpanded(open); },
+      onChangeDraft: (key, text) => {
+        const item = items.find(row => row.submissionId === key);
+        if (!item || item.kind === 'SecretChoice' || batch.current || sent) return;
+        setSubmitError(null);
+        const value = item.kind === 'Passcode' ? text.replace(/\s+/g, '').slice(0, 4) : text.slice(0, 60);
+        setDrafts(previous => ({ ...previous, [key]: value }));
+      },
+      onToggleOption: (key, option) => {
+        const item = items.find(row => row.submissionId === key);
+        if (!batch.current && !sent && item?.kind === 'SecretChoice' && item.options.includes(option))
+          updateSelection(item, option);
+      },
+      onSubmit: () => void submitAll(),
+    });
+  }
 
   // 延时才加载聚焦浮层（内含 Reanimated / Svg），保证轻量单测模块隔离。
   const { OverlaySecretPanel } = require('./OverlaySecretPanel') as {

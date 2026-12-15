@@ -1,0 +1,52 @@
+/* 第二版-电脑全部.html：启动、启动失败，早于宿主连接运行。 */
+.v2-boot{--ink:#f4ece1;--ink2:#bdb0a5;--ink3:#a3958c;--hair:rgba(244,236,225,.13);--soft:rgba(244,236,225,.07);--acc:#f0a062;--on:#220d02;--pop:#191213;--veil:12,9,10;
+ --song:"Noto Serif SC","Source Han Serif SC","Songti SC",STSong,serif;
+ width:100%;height:100vh;transform-origin:0 0;position:relative;overflow:hidden;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.5;user-select:none;transition:background .6s}
+:root[data-theme=light] .v2-boot,.v2-boot.day{--ink:#241815;--ink2:#63534b;--ink3:#736359;--hair:rgba(36,24,21,.16);--soft:rgba(36,24,21,.06);--acc:#a83a1c;--on:#fff8ef;--pop:#fffaf2;--veil:241,235,225}
+.v2-boot *{box-sizing:border-box;margin:0}
+.v2-boot button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+/* 17–19：启动层先于主界面加载，背景沿用未选本的日夜底色。 */
+.v2-boot .bd{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.v2-boot .bd::before{content:"";position:absolute;inset:0;background:radial-gradient(58% 78% at 62% 34%,color-mix(in srgb,var(--glow) var(--gs),transparent),transparent 100%),radial-gradient(40% 60% at 4% 100%,color-mix(in srgb,var(--glow) calc(var(--gs)*.42),transparent),transparent);transition:opacity .6s}
+.v2-boot{--gs:72%}:root[data-theme=light] .v2-boot,.v2-boot.day{--gs:15%}
+/* 14 */ .v2-boot .song{font-family:var(--song)}
+.v2-boot .num{font-variant-numeric:tabular-nums}
+.v2-boot .row{display:flex;align-items:center}
+.v2-boot .g{flex:1;min-width:0}
+/* 15 */ .v2-boot svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;display:block;flex:none}
+/* 21 */ .v2-boot .top{position:absolute;left:0;right:0;top:0;height:72px;padding:0 40px;display:flex;align-items:center;gap:34px;z-index:20;font-size:16px}
+/* 22 */ .v2-boot .top .nav{color:var(--ink2);padding:8px 0;position:relative}
+.v2-boot .top .nav:hover{color:var(--ink)}
+.v2-boot .top .nav.on{color:var(--ink);font-weight:600}
+.v2-boot .top .nav.on::after{content:"";position:absolute;left:0;right:0;bottom:2px;height:2px;background:var(--acc)}
+/* 24 */ .v2-boot .win{display:flex;gap:22px;color:var(--ink3);margin-left:10px}
+/* 120 */ .v2-boot .tx{font:500 19px/1 var(--song);color:var(--ink2);height:44px;padding:0 4px;white-space:nowrap;transition:color .2s}
+.v2-boot .tx:hover{color:var(--ink)}
+.v2-boot .tx.on{color:var(--acc);font-weight:700}
+.v2-boot .tx:disabled{opacity:.35}
+.v2-boot .tx[data-hold]{position:relative}
+.v2-boot .tx[data-hold]::after{content:"";position:absolute;left:0;bottom:4px;height:2px;width:calc(var(--h,0)*100%);background:var(--acc)}
+/* 121 */ .v2-boot .top{gap:30px}
+.v2-boot .top .nav{font:500 19px var(--song)}
+.v2-boot .top .nav.on{font-weight:700}
+.v2-boot .win .li{width:16px!important;height:16px!important}
+/* 221 */ .v2-boot .bt0{position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:40px;text-align:center}
+.v2-boot .bt0 h1{font:600 40px/1.4 var(--song);letter-spacing:.04em}
+.v2-boot .bt0 .lg0{position:relative;width:96px;height:96px}
+.v2-boot .bt0 .lg0 img{position:relative;width:96px;height:96px;border-radius:24px;display:block}
+.v2-boot .bt0 .lg0::before{content:"";position:absolute;inset:-120px;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--acc) 42%,transparent),transparent 66%);animation:v2BootPulse 2.6s ease-in-out infinite alternate}
+@keyframes v2BootPulse{from{opacity:.25;scale:.8}to{opacity:.95;scale:1.08}}
+/* 222 */ .v2-boot .bt0.no{place-items:start;padding:0 96px;text-align:left;gap:22px}
+.v2-boot .bt0.no h1{font-size:56px}
+.v2-boot .bt0.no p{font:500 22px/1.9 var(--song);color:var(--ink2);max-width:900px;text-wrap:pretty}
+.v2-boot .bt0 code{font:500 20px "Cascadia Code",Consolas,monospace;color:var(--ink);user-select:text}
+.v2-boot .win button{display:grid;place-items:center}
+.v2-boot .win button:hover{color:var(--ink)}
+.v2-boot :focus-visible{outline:2px solid var(--acc);outline-offset:4px;border-radius:4px}
+.v2-boot .bt0.no{overflow:auto;align-content:safe center;padding-block:76px 24px}
+@media (max-width:900px),(max-height:640px) {
+  .v2-boot .bt0.no{padding-inline:40px}
+  .v2-boot .bt0.no h1{font-size:38px}
+  .v2-boot .bt0.no p{font-size:18px}
+}
+@media(prefers-reduced-motion:reduce){.v2-boot .bt0 .lg0::before{animation:none!important}}

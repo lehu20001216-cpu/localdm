@@ -86,6 +86,8 @@ import {
 import { PencilKitBridge } from './nativeBridge';
 import { friction } from './friction';
 import { ReaderNotes } from './readerNotes';
+import { readerPaging } from './readerPaging';
+import { TalkReadScope } from './talkReadScope';
 import { getPref, setPref } from './storage';
 import { CardInspectionQueue, inspectionKey } from './cardInspections';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from './taskIdentity';
@@ -179,6 +181,7 @@ function catalogEquals(a: Catalog, b: Catalog): boolean {
   if (a === b) return true;
   if (
     a.storyTitle !== b.storyTitle ||
+    a.publicCoverUrl !== b.publicCoverUrl ||
     a.storyState !== b.storyState ||
     a.sessionStarted !== b.sessionStarted ||
     a.generation !== b.generation ||
@@ -438,7 +441,19 @@ export class AppState {
 
   catalog: Catalog = emptyCatalog();
   book: RoleBook = emptyRoleBook();
-  ui: TableUi = waitingTableUi();
+  private talkReads = new TalkReadScope();
+  get talkReadSignal(): AbortSignal { return this.talkReads.signal; }
+
+  private _ui: TableUi = waitingTableUi();
+  get ui(): TableUi { return this._ui; }
+  set ui(next: TableUi) {
+    const prev = this._ui;
+    this._ui = next;
+    if (prev.sessionId !== next.sessionId || prev.contentGeneration !== next.contentGeneration ||
+        prev.phaseId !== next.phaseId || prev.revision !== next.revision) {
+      this.talkReads.replace();
+    }
+  }
   messages: PublicMessage[] = [];
   streamingPublicMessage: { messageId: string; text: string } | null = null;
   whisperMessages: PrivateMessage[] = [];
@@ -777,6 +792,7 @@ export class AppState {
 
   set myRoleId(role: string | null) {
     if (role !== this._myRoleId) {
+      this.talkReads.replace();
       this.clearWaitingSeats();
       if (this._myRoleId && this.readerCacheIdentity) {
         // 角色页 URL 在换人前后相同；不能等下一轮网络请求才撤销上一个角色的本地授权。
@@ -1456,6 +1472,7 @@ export class AppState {
             this._generation !== null &&
             decoded.generation !== this._generation;
           if (decoded.resyncRequired === true || sessionMismatch || generationMismatch) {
+            this.talkReads.awaitSnapshot();
             this.scheduleLiveRefresh();
             return;
           }
@@ -1903,6 +1920,8 @@ export class AppState {
     this.liveRefreshPending = false;
     this.sseConnected = false;
     this.stopPolling();
+    this.talkReads.awaitSnapshot();
+    this.talkReads = new TalkReadScope();
     this.api?.close();
     this.api = null;
 
@@ -2001,6 +2020,8 @@ export class AppState {
     ++this.connectToken;
     this.discoveryStatus = 'idle';
     this.stopPolling();
+    this.talkReads.awaitSnapshot();
+    this.talkReads = new TalkReadScope();
     this.api?.close();
     this.api = null;
     if (!preserveAddress) await TabletApi.clearAddress();
@@ -2045,6 +2066,8 @@ export class AppState {
     this.resetReaderAuthorization(false);
     ++this.connectToken;
     this.stopPolling();
+    this.talkReads.awaitSnapshot();
+    this.talkReads = new TalkReadScope();
     this.api?.close();
     this.api = null;
     void friction.snapshot();
@@ -2059,6 +2082,7 @@ export class AppState {
     if (!api || this.pollingForToken === token) return;
     this.clearRetryTimer();
     this.pollingForToken = token;
+    let readTicket = this.talkReads.snapshotTicket;
     const identity = captureTaskIdentity(this)!;
     let catalogApplied = false;
     try {
@@ -2074,6 +2098,17 @@ export class AppState {
       }
       const incoming = catNotModified ? this.catalog : parseCatalog(catJson);
       const catChanged = catNotModified ? false : !catalogEquals(this.catalog, incoming);
+      // 首次获悉远端换局或同席重新认领时就撤旧读，不等清缓存、读本或 React 卸载。
+      if (catChanged && this.stage === 'inGame' && (
+        incoming.sessionId !== this.catalog.sessionId || incoming.generation !== this.catalog.generation ||
+        incoming.storyState !== 'Ready' || incoming.mine !== this.catalog.mine ||
+        incoming.taskIdentity?.instanceId !== this.catalog.taskIdentity?.instanceId ||
+        incoming.taskIdentity?.claimEpoch !== this.catalog.taskIdentity?.claimEpoch ||
+        incoming.taskIdentity?.transitionEpoch !== this.catalog.taskIdentity?.transitionEpoch
+      ) && readTicket === this.talkReads.snapshotTicket) {
+        this.talkReads.awaitSnapshot();
+        readTicket = this.talkReads.snapshotTicket;
+      }
       // 等旧本文件和 PDF 清完再允许本轮加载。跨地址、跨重启按持久化标识判断。
       const transition = this.readerTransition.then(async () => {
         if (isTaskIdentityCurrent(this, identity)) await this.syncReaderOwner(catJson);
@@ -2242,6 +2277,9 @@ export class AppState {
         this.leaveRole('preparing');
       } else if (incoming.sessionStarted !== undefined && this.claiming && this.stage === 'pickRole') {
         // The outstanding POST owns its success/error feedback. Never promote a stale poll.
+        // 认领时可能已读到新席的题目环节，但这里不能把它挂到旧席。
+        // 未应用的响应也不能留下 ETag，否则新席只会拿到 304，永久缺失该环节。
+        if (tableBatch) api.clearEtags();
       } else if (wait && seatKey && incomingRole) {
         this.waitForSeats(incomingRole, seatKey);
       } else if (!incomingRole && takenOverRole && (this.myRoleId || previousTakeover !== takenOverRole)) {
@@ -2306,8 +2344,11 @@ export class AppState {
         if (this.applyTable(pubPayload, tablePayload)) {
           dirty = true;
         }
+        if (this.talkReads.acceptSnapshot(readTicket)) dirty = true;
         void this.refreshWhispers(api);
         await this.flushQueuedCardViews(api);
+      } else if (this.talkReads.acceptSnapshot(readTicket)) {
+        dirty = true;
       }
       if (token !== this.connectToken || api !== this.api) return;
 
@@ -2392,13 +2433,14 @@ export class AppState {
   }
 
   private async refreshWhispers(api: TabletApi): Promise<void> {
-    if (this.whisperRefreshPending) return;
+    const signal = this.talkReadSignal;
+    if (this.whisperRefreshPending || signal.aborted) return;
     const identity = captureTaskIdentity(this);
     if (!identity || identity.api !== api) return;
     this.whisperRefreshPending = true;
     try {
-      const whisperRes = await api.jsonConditional<Record<string, unknown>>('/tablet/whisper');
-      if (whisperRes.status !== 'ok') return;
+      const whisperRes = await api.jsonConditional<Record<string, unknown>>('/tablet/whisper', signal);
+      if (signal.aborted || whisperRes.status !== 'ok') return;
       const whisper = whisperRes.data;
       if (!whisper || !Array.isArray(whisper.messages) || !isTaskIdentityCurrent(this, identity) ||
           whisper.sessionId !== identity.sessionId || whisper.generation !== identity.generation ||
@@ -2637,6 +2679,7 @@ export class AppState {
       || seatTakeoverToken(this.catalog, roleId) !== takeoverToken)) {
       return '座位状态已变化，请刷新后重试';
     }
+    const resumeReads = this.talkReads.pause();
     this.claiming = true;
     this.notify();
     try {
@@ -2684,6 +2727,8 @@ export class AppState {
           if (api !== this.api) return null;
           this.stage = 'inGame';
           this.notify();
+          // 局中换席无需等待下一轮自动刷新。未完成的旧轮询只能排队，不能替新席解锁。
+          if (this.catalog.sessionStarted === true && !this.ui.phaseId) await this.refreshAfterTransition();
           return null;
         } catch {
           if (api !== this.api) return null;
@@ -2708,6 +2753,7 @@ export class AppState {
       return null;
     } finally {
       this.claiming = false;
+      resumeReads();
       this.notify();
     }
   }
@@ -3028,6 +3074,13 @@ export class AppState {
     }
   }
 
+  private async refreshAfterTransition(): Promise<void> {
+    this.talkReads.awaitSnapshot();
+    // An older poll may complete after this action. Queue a truly fresh one in that case.
+    if (this.pollingForToken === this.connectToken) this.liveRefreshPending = true;
+    await this.refreshNow();
+  }
+
   async executeFlow(
     kind: string,
     overrides?: {
@@ -3040,6 +3093,7 @@ export class AppState {
   ): Promise<{ ok: boolean; message: string }> {
     const api = this.api;
     if (!api) return { ok: false, message: '未连上电脑' };
+    const resumeReads = this.talkReads.pause();
     try {
       const opId = `flow-${Date.now()}`;
       const response = await api.post('/tablet/flow', {
@@ -3053,25 +3107,34 @@ export class AppState {
       });
       const j = JSON.parse(await response.text()) as Record<string, unknown>;
       const ok = j.ok === true;
-      if (ok) await this.refreshNow();
+      if (ok && api === this.api) await this.refreshAfterTransition();
       return { ok, message: typeof j.message === 'string' ? j.message : '操作失败' };
     } catch {
       return { ok: false, message: '没连上电脑，请稍后再试' };
+    } finally {
+      if (resumeReads() && this.api === api) this.notify();
     }
   }
 
-  async fetchPackages(): Promise<PackageSummary[]> {
-    if (!this.api) return [];
+  async fetchPackages(requireCurrent = false): Promise<PackageSummary[]> {
+    // 老入口沿用空列表约定；大厅要区分真正空库和暂时取不到。
+    const unavailable = (): PackageSummary[] => {
+      if (requireCurrent) throw new Error('暂时无法读取剧本列表');
+      return [];
+    };
+    if (!this.api) return unavailable();
     const api = this.api;
     const identity = captureTaskIdentity(this);
     const resp = await api.json<Record<string, unknown>>('/tablet/packages');
-    if (!identity || !isTaskIdentityCurrent(this, identity)) return [];
-    if (resp?.resyncRequired === true) { this.requestTableResync(); return []; }
-    const raw = Array.isArray(resp?.packages) ? resp!.packages : [];
+    if (!identity || !isTaskIdentityCurrent(this, identity)) return unavailable();
+    if (resp?.resyncRequired === true) { this.requestTableResync(); return unavailable(); }
+    if (!Array.isArray(resp?.packages) || resp.ok === false) return unavailable();
+    const raw = resp.packages;
     return raw.map((item) => {
       const p = item as Record<string, unknown>;
       return {
         id: String(p.id ?? ''),
+        publicCoverUrl: typeof p.publicCoverUrl === 'string' ? p.publicCoverUrl : null,
         title: String(p.title ?? ''),
         playerCount: Number(p.playerCount ?? 0),
         durationMinutes: typeof p.durationMinutes === 'number' ? p.durationMinutes : null,
@@ -3118,6 +3181,8 @@ export class AppState {
   ): Promise<{ ok: boolean; message: string }> {
     const api = this.api;
     if (!api) return { ok: false, message: '未连上电脑' };
+    const changing = action === 'end' || action === 'restart' || action === 'open' || action === 'confirm-correction';
+    const resumeReads = changing ? this.talkReads.pause() : null;
     try {
       const body: Record<string, unknown> = {
         action,
@@ -3130,11 +3195,15 @@ export class AppState {
       const response = await api.post('/tablet/administration', body);
       const data = JSON.parse(await response.text()) as Record<string, unknown>;
       const ok = data.ok === true;
-      if (api === this.api && (ok || data.code === 'STALE_SESSION' || data.code === 'STALE_CONTEXT'))
-        await this.refreshNow();
+      if (api === this.api && (ok || data.code === 'STALE_SESSION' || data.code === 'STALE_CONTEXT')) {
+        if (changing) await this.refreshAfterTransition();
+        else await this.refreshNow();
+      }
       return { ok, message: typeof data.message === 'string' ? data.message : '操作失败' };
     } catch {
       return { ok: false, message: '未收到结果，请刷新后检查当前状态。' };
+    } finally {
+      if (resumeReads?.() && this.api === api) this.notify();
     }
   }
 
@@ -3288,6 +3357,7 @@ export class AppState {
   }
 
   release(): void {
+    this.talkReads.replace();
     void this.api?.post('/tablet/release').catch(() => {});
     if (this.myRoleId) this.catalog.claimedRoles.delete(this.myRoleId);
     this.clearSeatState();
@@ -3417,7 +3487,7 @@ export class AppState {
     const savedPage = Number(data.settings.sourcePageNumber ?? 1);
     if (!Number.isSafeInteger(savedPage)) return;
     this.page = Math.min(Math.max(1, savedPage), Math.max(1, this.rolePageCount));
-    if (this.page > 1) this.pendingToast = `已回到第 ${this.page} 页，上次读到这里`;
+    if (this.page > 1) this.pendingToast = `已回到第 ${readerPaging(this).current} 页，上次读到这里`;
   }
 
   private async flushReadingProgress(sync: ReadingProgressSync): Promise<void> {
@@ -3540,10 +3610,13 @@ export class AppState {
     this.notify();
   }
 
-  openPage(p: number, onConfirmed?: () => void, onRejected?: () => void): boolean {
+  // 输入为正文序号；请求与确认仍以原件物理页码核对，一次长按只发一次。
+  openPage(bodyPage: number, onConfirmed?: () => void, onRejected?: () => void): boolean {
     const client = this.api;
     if (client && !this.online) return false;
-    if (p !== this.openedPages + 1) return false;
+    const paging = readerPaging(this);
+    if (bodyPage !== paging.opened + 1 || (this.rolePageCount > 0 && bodyPage > paging.count)) return false;
+    const p = paging.sourcePage(bodyPage);
     const identity = captureTaskIdentity(this);
     if (client && identity) {
       const observeOpen = friction.request('unseal', Date.now(), p);
@@ -4584,7 +4657,8 @@ export class AppState {
           if (!thumbHeaders && front.headers) thumbHeaders = front.headers;
         }
       }
-      if (thumbUrls.length > 0) {
+      // expo-image 网页预热会丢弃身份头，认证下载已完成，不再匿名重复索取卡面。
+      if (thumbUrls.length > 0 && Platform.OS !== 'web') {
         warmCachedImages(thumbUrls, { headers: thumbHeaders });
       }
       this.notify();

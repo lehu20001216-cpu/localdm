@@ -156,6 +156,7 @@ public static partial class TabletWebHost
                         && context.Response.StatusCode == StatusCodes.Status200OK
                         && string.Equals(context.Response.Headers.CacheControl, "no-store", StringComparison.OrdinalIgnoreCase)
                         && !context.Request.Query.ContainsKey("expectedHash")
+                        && !context.Request.Path.StartsWithSegments("/tablet/public-cover")
                         && !context.Request.Path.StartsWithSegments("/tablet/role/export")
                         && !context.Request.Path.StartsWithSegments("/tablet/handbook")
                         && !context.Request.Path.StartsWithSegments("/tablet/truth")
@@ -273,9 +274,12 @@ public static partial class TabletWebHost
 
         // 认领角色：同一角色被别的会话占用时返回 409。网页按钮与测试都走这一个入口，
         // 保证「界面能点到」和「接口能被验证」是同一套逻辑。
-        static bool SessionStarted(IPublicFeedSource source, string liveId) =>
+        static LocalDm.Core.Domain.Session? CurrentSession(IPublicFeedSource source, string liveId) =>
             source is ISessionSnapshotReader reader && reader.ReadCurrentSessionSnapshot().Session is { } session
-            && session.SessionId == liveId && session.State != LocalDm.Core.Domain.SessionState.Prepared;
+            && session.SessionId == liveId ? session : null;
+
+        static bool SessionStarted(LocalDm.Core.Domain.Session? session) =>
+            session is not null && session.State != LocalDm.Core.Domain.SessionState.Prepared;
 
         app.MapPost("/tablet/seat-hold", async (string roleId, bool active, string token, TabletSpikeState state,
             IPublicFeedSource source, HttpContext context) =>
@@ -368,9 +372,10 @@ public static partial class TabletWebHost
             // 探针也可能提供非空会话 ID；认领成功和加入记录必须走同一条会话来源。
             var (result, sessionId, claimEpoch, sessionStarted) = await InvokeWithAuthoritativeSessionAsync(source, liveId =>
             {
-                var claimed = state.TryClaimDetailed(key, roleId, takeoverToken, liveId);
+                var current = CurrentSession(source, liveId);
+                var claimed = state.TryClaimDetailed(key, roleId, takeoverToken, liveId, current);
                 if (claimed == TabletSpikeState.ClaimResult.Claimed) state.JoinCurrentSession(key, liveId);
-                return (claimed, liveId, state.Session(key).ClaimEpoch, SessionStarted(source, liveId));
+                return (claimed, liveId, state.Session(key).ClaimEpoch, SessionStarted(current));
             }, context.RequestAborted);
             if (result == TabletSpikeState.ClaimResult.NotFound)
             {
@@ -451,8 +456,12 @@ public static partial class TabletWebHost
                             ? string.Empty
                             : string.Join(";", avatars.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}"));
                         var deviceMask = string.Join(";", devices.Select(d => $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}:{d.RoleId}:{d.TakeoverToken}:{d.TakenOverRoleId}"));
-                        var sessionStarted = SessionStarted(source, liveId);
-                        var catalogEtag = ComputeShortTag("cat", $"{sessionStarted}|{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{hasAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}|{avatarMask}|{inspectionMask}");
+                        var sessionStarted = SessionStarted(CurrentSession(source, liveId));
+                        var coverUrl = state.IsConnectedCoverDevice(key) &&
+                            WaitingCoverKey(content, (content as SwitchableTabletContent)?.Snapshot) is { } waitingPackage &&
+                            administration?.HasWaitingPublicCover(waitingPackage) == true
+                            ? $"/tablet/public-cover/{identity.Generation}" : null;
+                        var catalogEtag = ComputeShortTag("cat", $"{sessionStarted}|{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{hasAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}|{avatarMask}|{inspectionMask}|{coverUrl}");
                         if (TryReturnNotModified(context, catalogEtag))
                         {
                             return Results.StatusCode(StatusCodes.Status304NotModified);
@@ -476,6 +485,7 @@ public static partial class TabletWebHost
                         return Results.Json(new
                         {
                             storyTitle, publicSynopsis, storyState = storyState.ToString(),
+                            publicCoverUrl = coverUrl,
                             generation = identity.Generation, sessionId = identity.SessionId,
                             roles, cards, claimedRoles, mine, isAdmin, hasAdmin, cardViews, taskIdentity, devices, sessionStarted,
                             avatars,
@@ -796,9 +806,11 @@ public static partial class TabletWebHost
         {
             if (TabletSessions.KeyFor(context) is null) return Results.Unauthorized();
             var active = state.Content is SwitchableTabletContent sw ? sw.Snapshot.Inner : state.Content;
-            if (active is not PackageTabletContent package || package.GetSeatImage(key) is not { } jpeg)
+            if (key.Length != 64 || !key.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') ||
+                active is not PackageTabletContent package || package.GetSeatImage(key) is not { } jpeg)
                 return Results.NotFound();
-            context.Response.Headers.CacheControl = "private, max-age=86400, immutable";
+            context.Response.Headers.CacheControl = package.Roles.Any(role => role.SeatArtImageKey == key)
+                ? "private, no-store" : "private, max-age=86400, immutable";
             return Results.Bytes(jpeg, "image/jpeg");
         });
 
@@ -899,6 +911,7 @@ public static partial class TabletWebHost
                     hasSourcePages = book.Confidence.HasSourcePages,
                 },
                 sourcePageCount = book.SourcePageAssetIds.Count,
+                coverPageOffset = book.CoverPageOffset,
                 handbookPageCount = activeContent.PublicHandbookPageCount,
                 publicHandbookPageCount = activeContent.PublicHandbookPageCount,
                 truthUnlocked = true,

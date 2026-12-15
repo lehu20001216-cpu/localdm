@@ -24,6 +24,7 @@ import { withAlpha } from './chatPalette';
 import { GlassSurface } from './GlassSurface';
 import { NightFilterImage } from './NightFilterImage';
 import { renderMarkdownBold } from './markdownText';
+import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
 import { useAppStateRef, useAppSelector } from '../data/useAppSelector';
 import { resolveImageSource } from '../data/fakeAssets';
 import { clueMentions } from '../utils/clueIndex';
@@ -240,17 +241,78 @@ export function ChatMessageBlocks({
  * - 播放/暂停、进度与时长；私聊那段放完会回报一次「已听完」，电脑场控据此显示 X/N；
  * - 私聊那段额外提醒戴耳机：从电脑音箱出来就变成全桌公放，串了别的角色的内容。
  */
-function AudioClipCard({
-  block,
-  deliveryId,
-  barSeedIndex = 0,
-  demoOverride,
-}: {
+type ClipProps = {
   block: AudioClipChatBlock;
   deliveryId?: number;
   barSeedIndex?: number;
   demoOverride?: { playing?: boolean; fraction?: number };
-}) {
+};
+
+type PrivateMedia = { uri: string; current: () => boolean };
+
+function isDeliveredCue(block: AudioClipChatBlock) {
+  return !block.url.startsWith('/tablet/audio/recording/') && !block.url.startsWith('parity://');
+}
+
+function AudioClipCard(props: ClipProps) {
+  const { block } = props;
+  if (Platform.OS === 'web' && block.targetRoleId && isDeliveredCue(block)) {
+    return <WebPrivateClip {...props} />;
+  }
+  return <PlayableClip {...props} />;
+}
+
+// 不走按 URL 共享的预载池。同一音频、同一投递号在换局或换座之后也必须重新授权。
+function WebPrivateClip(props: ClipProps) {
+  const { block, deliveryId } = props;
+  const app = useAppStateRef();
+  const palette = useTheme();
+  const identity = useAppSelector(
+    s => s.readerAuthorizationPending ? null : captureTaskIdentity(s),
+    (a, b) => a === b || (!!a && !!b && a.api === b.api && a.sessionId === b.sessionId &&
+      a.generation === b.generation && a.roleId === b.roleId && a.epoch === b.epoch),
+  );
+  const [attempt, retry] = useState(0);
+  const scope = useMemo(() => ({ identity, attempt, deliveryId, target: block.targetRoleId, path: block.url,
+    cueId: block.cueId, expired: block.isExpired }),
+  [identity, attempt, deliveryId, block.targetRoleId, block.url, block.cueId, block.isExpired]);
+  const [result, setResult] = useState<{ scope: typeof scope; media: PrivateMedia | null }>();
+  const authorized = !!identity?.sessionId && identity.generation != null && identity.roleId === block.targetRoleId;
+  React.useLayoutEffect(() => {
+    if (!authorized || !identity || scope.expired) return;
+    const controller = new AbortController();
+    let uri: string | undefined;
+    const current = () => !controller.signal.aborted && !app.readerAuthorizationPending && isTaskIdentityCurrent(app, identity);
+    const load = async () => {
+      if (!current()) return;
+      const match = /^\/tablet\/audio\/([^/?#]+)$/.exec(scope.path);
+      if (!match?.[1] || decodeURIComponent(match[1]) !== scope.cueId || !scope.deliveryId) throw Error('音频来源不可用');
+      const audio = await identity.api.privateWebAudio(scope.cueId, scope.deliveryId, controller.signal);
+      if (!current()) return;
+      uri = URL.createObjectURL(audio);
+      setResult({ scope, media: { uri, current } });
+    };
+    void load().catch(() => { if (current()) setResult({ scope, media: null }); });
+    return () => {
+      controller.abort();
+      if (uri) URL.revokeObjectURL(uri);
+    };
+  }, [app, authorized, identity, scope]);
+  if (!authorized) return null;
+  if (scope.expired) return <Text style={{ color: palette.ink }}>语音已过期</Text>;
+  if (result?.scope !== scope) return <Text style={{ color: palette.ink }}>正在加载音频…</Text>;
+  if (result.media) return <PlayableClip {...props} privateMedia={result.media} />;
+  return (
+    <ActionPressable accessibilityRole="button" accessibilityLabel="重新加载私密音频"
+      style={styles.audioRetryHit} onPress={() => retry(n => n + 1)}>
+      <Text style={{ color: palette.warn }}>私密音频未载入，点此重试</Text>
+    </ActionPressable>
+  );
+}
+
+function PlayableClip({
+  block, deliveryId, barSeedIndex = 0, demoOverride, privateMedia,
+}: ClipProps & { privateMedia?: PrivateMedia }) {
   const api = useAppSelector((app) => app.api);
   const palette = useTheme();
   const isPrivate = Boolean(block.isPrivate ?? block.targetRoleId);
@@ -261,15 +323,15 @@ function AudioClipCard({
     ? `${block.url}${block.url.includes('?') ? '&' : '?'}${deliveryParameter}`
     : block.url;
   const source = useMemo(
-    () => (api ? api.audioSource(audioUrl) : audioUrl),
-    [api, audioUrl],
+    () => privateMedia?.uri ?? (api ? api.audioSource(audioUrl) : audioUrl),
+    [api, audioUrl, privateMedia],
   );
   const reported = useRef(false);
   const reporting = useRef(false);
   const [reportFailed, setReportFailed] = useState(false);
   const [reportingView, setReportingView] = useState(false);
   // 回执只针对 DM 分发的 Cue 音频；玩家自己那段原声的地址是 /tablet/audio/recording/…，没有分发项可回。
-  const reportsPlayed = !block.url.startsWith('/tablet/audio/recording/') && !block.url.startsWith('parity://');
+  const reportsPlayed = isDeliveredCue(block);
 
   const onPlaybackStarted = useCallback(() => {
     // 重播一遍要能重新回报一次。
@@ -278,7 +340,7 @@ function AudioClipCard({
   }, []);
 
   const reportPlayed = useCallback(async () => {
-    if (reported.current || reporting.current) return;
+    if (reported.current || reporting.current || (privateMedia && !privateMedia.current())) return;
     if (!api) {
       setReportFailed(true);
       return;
@@ -298,7 +360,7 @@ function AudioClipCard({
       reporting.current = false;
       setReportingView(false);
     }
-  }, [api, block.cueId, deliveryParameter]);
+  }, [api, block.cueId, deliveryParameter, privateMedia]);
 
   const onPlaybackFinished = useCallback(() => {
     void reportPlayed();
@@ -317,8 +379,8 @@ function AudioClipCard({
         isPrivate={isPrivate}
         isExpired={block.isExpired}
         barSeedIndex={barSeedIndex}
-        demoPlaying={demoOverride?.playing}
-        demoFraction={demoOverride?.fraction ?? block.demoFraction}
+        demoPlaying={privateMedia ? undefined : demoOverride?.playing}
+        demoFraction={privateMedia ? undefined : demoOverride?.fraction ?? block.demoFraction}
         onPlaybackStarted={onPlaybackStarted}
         onPlaybackFinished={reportsPlayed ? onPlaybackFinished : undefined}
       />

@@ -241,6 +241,10 @@ public sealed record TabletPublicRoleIntroduction
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public SeatFrame? SeatFrame { get; init; }
 
+    /// <summary>仅限本角色已获准公开的原图；旧包缺省时不绘制大图。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SeatArtFrame? SeatArtFrame { get; init; }
+
     public bool ApprovedForSelection { get; init; }
     public string? Description { get; init; }
     public string? ImageAssetId { get; init; }
@@ -252,8 +256,37 @@ public sealed record TabletPublicRoleIntroduction
     public IReadOnlyList<PublicSourceRef>? Sources { get; init; }
 }
 
+/// <summary>两种图共用同一个裁切器；先核原图尺寸再得到像素矩形。</summary>
+public interface ISeatCrop
+{
+    bool TryPixels(int width, int height, out PixelRegion box);
+}
+
+/// <summary>以原图左上为原点，相对宽高分别归一化。换图（包括同名图替换）后不复用原裁框。</summary>
+public sealed record SeatArtFrame(double X, double Y, double Width, double Height,
+    string ImageAssetId, string ImageHash) : ISeatCrop
+{
+    public bool Matches(TabletAsset asset) =>
+        asset.Kind == TabletAssetKind.PublicRoleIntroduction &&
+        !string.IsNullOrWhiteSpace(ImageAssetId) && ImageAssetId == asset.AssetId &&
+        ImageHash is { Length: 64 } && string.Equals(ImageHash, asset.ContentHash, StringComparison.OrdinalIgnoreCase);
+
+    public bool TryPixels(int width, int height, out PixelRegion box)
+    {
+        box = default;
+        if (width <= 0 || height <= 0 || !(X is >= 0 and < 1 && Y is >= 0 and < 1
+            && Width is > 0 and <= 1 && Height is > 0 and <= 1) ||
+            X + Width > 1 || Y + Height > 1 || (Width == 1 && Height == 1)) return false;
+        int left = (int)Math.Floor(X * width), top = (int)Math.Floor(Y * height);
+        int right = (int)Math.Floor((X + Width) * width), bottom = (int)Math.Floor((Y + Height) * height);
+        if (right <= left || bottom <= top || right > width || bottom > height) return false;
+        box = new(left, top, right - left, bottom - top);
+        return true;
+    }
+}
+
 /// <summary>Origin relative to width and height; edge relative to the shorter side.</summary>
-public sealed record SeatFrame(double X, double Y, double Size)
+public sealed record SeatFrame(double X, double Y, double Size) : ISeatCrop
 {
     public bool TryPixels(int width, int height, out PixelRegion square)
     {

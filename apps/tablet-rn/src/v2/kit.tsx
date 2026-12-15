@@ -1,0 +1,355 @@
+import { BlurView } from 'expo-blur';
+import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { Image, type ImageSource } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { SymbolView, type SFSymbol } from 'expo-symbols';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AppState, Platform, Pressable, StyleSheet, Text, View,
+  type PressableProps, type StyleProp, type TextStyle, type ViewStyle,
+} from 'react-native';
+import Animated, {
+  Easing, ReduceMotion, useAnimatedProps, useAnimatedStyle, useSharedValue, withDelay, withTiming,
+} from 'react-native-reanimated';
+import Svg, { Circle, Defs, Ellipse, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { MOTION, SHADOW, SONG, mix, useV2 } from './theme';
+
+
+// ---------- 图标：网页和安卓画 Lucide，iPad 用 SF Symbols ----------
+type Shape = { d?: string; c?: [number, number, number]; r?: [number, number, number, number, number] };
+const ICONS = {
+  grid: { sf: 'square.grid.2x2', shapes: [{ r: [3, 3, 7, 7, 1] }, { r: [14, 3, 7, 7, 1] }, { r: [14, 14, 7, 7, 1] }, { r: [3, 14, 7, 7, 1] }] },
+  fan: { sf: 'rectangle.on.rectangle.angled', shapes: [{ d: 'M2 7v10M6 5v14' }, { r: [10, 3, 12, 18, 2] }] },
+  set: { sf: 'slider.horizontal.3', shapes: [{ d: 'M14 17H5M19 7h-9' }, { c: [17, 17, 3] }, { c: [7, 7, 3] }] },
+  x: { sf: 'xmark', shapes: [{ d: 'M18 6 6 18M6 6l12 12' }] },
+  find: { sf: 'magnifyingglass', shapes: [{ d: 'm21 21-4.34-4.34' }, { c: [11, 11, 8] }] },
+  re: { sf: 'arrow.clockwise', shapes: [{ d: 'M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5' }] },
+  pc: { sf: 'desktopcomputer', shapes: [{ r: [2, 3, 20, 14, 2] }, { d: 'M8 21h8M12 17v4' }] },
+  who: { sf: 'person.text.rectangle', shapes: [{ d: 'M15 13a3 3 0 1 0-6 0M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20' }, { c: [12, 8, 2] }] },
+  seat: { sf: 'person.crop.circle', shapes: [{ d: 'M19 9V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v3M3 16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0zM5 18v2M19 18v2' }] },
+  prv: { sf: 'chevron.left', shapes: [{ d: 'm15 18-6-6 6-6' }] },
+  nxt: { sf: 'chevron.right', shapes: [{ d: 'm9 18 6-6-6-6' }] },
+  flip: { sf: 'arrow.left.and.right.righttriangle.left.righttriangle.right', shapes: [{ d: 'm3 7 5 5-5 5V7M21 7l-5 5 5 5V7M12 20v2M12 14v2M12 8v2M12 2v2' }] },
+  cols: { sf: 'rectangle.split.2x1', shapes: [{ r: [3, 3, 18, 18, 2] }, { d: 'M12 3v18' }] },
+  off: { sf: 'wifi.slash', shapes: [{ d: 'M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.17-2.69M19 12.859a10 10 0 0 0-2.007-1.523M2 8.82a15 15 0 0 1 4.177-2.643M22 8.82a15 15 0 0 0-11.288-3.764M2 2l20 20' }] },
+} satisfies Record<string, { sf: SFSymbol; shapes: Shape[] }>;
+export type V2Icon = keyof typeof ICONS;
+
+export function Icon({ name, size = 23, color }: { name: V2Icon; size?: number; color: string }) {
+  const icon: { sf: SFSymbol; shapes: Shape[] } = ICONS[name];
+  const drawn = (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.65}
+      strokeLinecap="round" strokeLinejoin="round">
+      {icon.shapes.map((p, k) => p.d ? <Path key={k} d={p.d} />
+        : p.c ? <Circle key={k} cx={p.c[0]} cy={p.c[1]} r={p.c[2]} />
+          : <Rect key={k} x={p.r![0]} y={p.r![1]} width={p.r![2]} height={p.r![3]} rx={p.r![4]} />)}
+    </Svg>
+  );
+  if (Platform.OS !== 'ios') return drawn;
+  return <SymbolView name={icon.sf} size={size} tintColor={color} weight="regular" fallback={drawn} />;
+}
+
+// ---------- 按钮 ----------
+type ButtonProps = Pick<PressableProps, 'onPress' | 'disabled' | 'testID' | 'accessibilityState'> & {
+  label: string;
+  on?: boolean;
+  style?: StyleProp<ViewStyle>;
+};
+
+/** 46×46 裸图标按钮，放在 Capsule 里。 */
+export function IconButton({ icon, label, on, style, size, ...rest }: ButtonProps & { icon: V2Icon; size?: number }) {
+  const { c } = useV2();
+  return (
+    <Pressable {...rest} accessibilityRole="button" accessibilityLabel={label} hitSlop={2}
+      style={({ pressed }) => [styles.icon, pressed && { transform: [{ scale: 0.9 }], backgroundColor: c.soft },
+        rest.disabled === true && { opacity: 0.3 }, style]}>
+      <Icon name={icon} size={size} color={on ? c.acc : c.ink} />
+    </Pressable>
+  );
+}
+
+/** 纯文字按钮，48 高。 */
+export function TextButton({ text, label, on, style, textStyle, ...rest }: Omit<ButtonProps, 'label'> & {
+  text: string; label?: string; textStyle?: StyleProp<TextStyle>;
+}) {
+  const { c, tall } = useV2();
+  return (
+    <Pressable {...rest} accessibilityRole="button" accessibilityLabel={label ?? text}
+      style={[styles.textButton, rest.disabled === true && { opacity: 0.4 }, style]}>
+      {({ pressed }) => (
+        <Text style={[{ fontFamily: SONG, fontSize: tall ? 18 : 19, fontWeight: on ? '700' : '500',
+          color: on ? c.acc : pressed ? c.ink : c.ink2 }, textStyle]}>{text}</Text>
+      )}
+    </Pressable>
+  );
+}
+
+const WEB_BLUR = { backdropFilter: 'blur(26px) saturate(1.5)' } as object;
+/** 半透明胶囊。iPadOS 26 用系统玻璃，旧系统和网页用模糊加渐变。 */
+export function Capsule({ children, style, radius = 28 }: { children: React.ReactNode; style?: StyleProp<ViewStyle>; radius?: number }) {
+  const { c, dark, glass } = useV2();
+  const box: StyleProp<ViewStyle> = [styles.capsule, { borderRadius: radius }, style];
+  if (glass === 'solid') return <View style={[box, { backgroundColor: c.pop, boxShadow: c.capShadow }]}>{children}</View>;
+  if (Platform.OS === 'ios' && isLiquidGlassAvailable()) {
+    return <GlassView glassEffectStyle={glass} colorScheme={dark ? 'dark' : 'light'} isInteractive style={box}>{children}</GlassView>;
+  }
+  return (
+    <View style={box}>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden' }]}>
+        {Platform.OS === 'web'
+          ? <View style={[StyleSheet.absoluteFill, WEB_BLUR]} />
+          : <BlurView intensity={40} tint={dark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'} style={StyleSheet.absoluteFill} />}
+        <LinearGradient colors={c.capFill} style={StyleSheet.absoluteFill} />
+      </View>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, boxShadow: c.capShadow }]} />
+      {children}
+    </View>
+  );
+}
+
+/** 一排文字分类，选中的加粗并有一条下划线。 */
+export function Tabs<T extends string>({ items, value, onChange, testID }: {
+  items: readonly (readonly [T, string])[]; value: T; onChange: (value: T) => void; testID?: string;
+}) {
+  const { c } = useV2();
+  return (
+    <View style={{ flexDirection: 'row', gap: 24 }} accessibilityRole="tablist">
+      {items.map(([key, label]) => (
+        <Pressable key={key} testID={testID && `${testID}-${key}`} accessibilityRole="button" accessibilityLabel={label}
+          accessibilityState={{ selected: key === value }} hitSlop={{ left: 8, right: 8 }} onPress={() => onChange(key)}
+          style={[styles.tab, { borderColor: key === value ? c.acc : 'transparent' }]}>
+          <Text style={{ fontFamily: SONG, fontSize: 19, fontWeight: key === value ? '700' : '500',
+            color: key === value ? c.ink : c.ink3 }}>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+// ---------- 底色 ----------
+/** 近黑（或米白）底加两团很淡的光，对应设计稿 #p::before。 */
+export const Glow = React.memo(function Glow() {
+  const { c, w, h } = useV2();
+  const a = c.glowAlpha;
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]}>
+      <Svg width={w} height={h}>
+        <Defs>
+          <RadialGradient id="v2g1"><Stop offset="0" stopColor={c.glow} stopOpacity={a} /><Stop offset="1" stopColor={c.glow} stopOpacity={0} /></RadialGradient>
+          <RadialGradient id="v2g2"><Stop offset="0" stopColor={c.glow} stopOpacity={a * 0.42} /><Stop offset="1" stopColor={c.glow} stopOpacity={0} /></RadialGradient>
+        </Defs>
+        <Ellipse cx={w * 0.02} cy={h} rx={w * 0.46} ry={h * 0.5} fill="url(#v2g2)" />
+        <Ellipse cx={w * 0.62} cy={h * 0.32} rx={w * 0.6} ry={h * 0.78} fill="url(#v2g1)" />
+      </Svg>
+    </View>
+  );
+});
+
+// ---------- 文字 ----------
+/** 竖排文字：一字一格，从右往左排列。React Native 没有 writing-mode。 */
+export function VerticalText({ columns, size, pitch, columnWidth, style, animateFrom }: {
+  columns: readonly string[]; size: number;
+  /** 相邻两字中心的距离 */
+  pitch: number;
+  columnWidth: number;
+  style?: StyleProp<TextStyle>;
+  /** 给出时逐字浮现，每字晚 70 毫秒 */
+  animateFrom?: number;
+}) {
+  return (
+    // 稿子里字距加在字的下方，这里字在格子正中，所以整体上提半个字距
+    <View accessible accessibilityRole="text" accessibilityLabel={columns.join('')}
+      style={{ flexDirection: 'row-reverse', transform: [{ translateY: -(pitch - size) / 2 - size * 0.04 }] }}>
+      {columns.map((column, i) => (
+        <View key={i} style={{ width: columnWidth }}>
+          {[...column].map((char, k) => {
+            // 竖排时句读在字格右上角
+            const mark = '，。、'.includes(char);
+            const text = (
+              <Text allowFontScaling={false} style={[{ width: columnWidth, height: pitch, lineHeight: pitch, fontSize: size,
+                textAlign: 'center' }, style, mark && { transform: [{ translateX: size * 0.6 }, { translateY: -size * 0.55 }] }]}>
+                {char}
+              </Text>
+            );
+            return animateFrom == null ? <View key={k}>{text}</View>
+              : <Rise key={k} delay={animateFrom + k * 70}>{text}</Rise>;
+          })}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** 从下方浮现。 */
+export function Rise({ children, delay = 0, from = 24, duration = 650, style }: {
+  children: React.ReactNode; delay?: number; from?: number; duration?: number; style?: StyleProp<ViewStyle>;
+}) {
+  const { reduced } = useV2();
+  const p = useSharedValue(reduced ? 1 : 0);
+  useEffect(() => {
+    p.value = reduced ? 1 : withDelay(delay, withTiming(1, { duration, ...MOTION.rise }));
+  }, [p, reduced, delay, duration]);
+  const anim = useAnimatedStyle(() => ({ opacity: p.value, transform: [{ translateY: (1 - p.value) * from }] }));
+  return <Animated.View style={[style, anim]}>{children}</Animated.View>;
+}
+
+// ---------- 按住确认 ----------
+const Ring = Animated.createAnimatedComponent(Circle);
+const RING = 2 * Math.PI * 56;
+
+export interface HoldProps {
+  label: string;
+  /** 圆钮上的两个字 */
+  text?: string;
+  holdMs: number;
+  disabled?: boolean;
+  /** 已经按满，正在等电脑确认：圆环保持满格 */
+  busy?: boolean;
+  testID?: string;
+  onStart?: () => void;
+  /** 没按满就松手、被禁用、切到后台、页面卸下都会触发 */
+  onCancel?: () => void;
+  onDone: () => void;
+}
+
+/** 按住圆钮：松手退回，按满触发一次。 */
+export function HoldDial({ label, text = '按住', holdMs, disabled = false, busy = false, testID, onStart, onCancel, onDone }: HoldProps) {
+  const { c } = useV2();
+  const p = useSharedValue(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef({ onStart, onCancel, onDone });
+  latest.current = { onStart, onCancel, onDone };
+
+  const stop = useCallback(() => {
+    if (timer.current === null) return;
+    clearTimeout(timer.current);
+    timer.current = null;
+    p.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+    latest.current.onCancel?.();
+  }, [p]);
+  useEffect(() => { if (disabled || busy) stop(); }, [disabled, busy, stop]);
+  useEffect(() => {
+    p.value = busy ? 1 : withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+  }, [busy, p]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => { if (state !== 'active') stop(); });
+    return () => { sub.remove(); stop(); };
+  }, [stop]);
+
+  const start = () => {
+    if (disabled || busy || timer.current !== null) return;
+    // 进度是操作反馈，开了「减弱动态效果」也要走完，所以不跟随系统设置。
+    p.value = withTiming(1, { duration: holdMs, easing: Easing.linear, reduceMotion: ReduceMotion.Never });
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      latest.current.onDone();
+    }, holdMs);
+    latest.current.onStart?.();
+  };
+  const release = () => {
+    stop();
+    // 按满后没进入等待（比如断线没发出去），圆环要退回，不能停在满格
+    if (!busy) p.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+  };
+  const ring = useAnimatedProps(() => ({ strokeDashoffset: RING * (1 - p.value), opacity: Math.min(1, p.value * 20) }));
+  const shrink = useAnimatedStyle(() => ({ transform: [{ scale: 1 - p.value * 0.1 }] }));
+  return (
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label}
+      accessibilityState={{ disabled, busy }} disabled={disabled} onPressIn={start} onPressOut={release} style={styles.dial}>
+      <Svg width={136} height={136} viewBox="0 0 148 148" style={[StyleSheet.absoluteFill, { transform: [{ rotate: '-90deg' }] }]}>
+        <Ring cx={74} cy={74} r={56} fill="none" stroke={c.ink} strokeWidth={4} strokeDasharray={[RING, RING]} animatedProps={ring} />
+      </Svg>
+      <Animated.View style={shrink}><RoundFace text={text} disabled={disabled} /></Animated.View>
+    </Pressable>
+  );
+}
+
+function RoundFace({ text, size = 88, fontSize = 22, disabled }: { text: string; size?: number; fontSize?: number; disabled?: boolean }) {
+  const { c } = useV2();
+  return (
+    <View style={[styles.center, { width: size, height: size, borderRadius: size / 2,
+      boxShadow: disabled ? `inset 0 0 0 1px ${c.ink3}` : `0 12px 34px ${mix(c.acc, 0.28)}` }]}>
+      {!disabled && <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
+        <Defs><RadialGradient id="v2cta" cx="36%" cy="26%" r="98%">
+          <Stop offset="0" stopColor={c.ctaHi} /><Stop offset="0.56" stopColor={c.acc} /><Stop offset="1" stopColor={c.ctaLo} />
+        </RadialGradient></Defs>
+        <Circle cx={size / 2} cy={size / 2} r={size / 2} fill="url(#v2cta)" />
+      </Svg>}
+      <Text allowFontScaling={false} style={{ fontFamily: SONG, fontWeight: '700', fontSize, letterSpacing: fontSize * 0.06,
+        color: disabled ? c.ink3 : c.on }}>{text}</Text>
+    </View>
+  );
+}
+
+/** 点一下就生效的圆钮。 */
+export function RoundButton({ text, label, size = 104, fontSize = 20, onPress, testID }: {
+  text: string; label?: string; size?: number; fontSize?: number; onPress: () => void; testID?: string;
+}) {
+  return (
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label ?? text} onPress={onPress}
+      style={({ pressed }) => pressed && { transform: [{ scale: 0.94 }] }}>
+      <RoundFace text={text} size={size} fontSize={fontSize} />
+    </Pressable>
+  );
+}
+
+// ---------- 头像、提示、对话框 ----------
+// iOS 只认亮度滤镜，灰度会被忽略
+const GREY = { filter: 'grayscale(1) brightness(0.5)' } as object;
+export function Avatar({ source, name, size, dim }: { source: ImageSource | null; name: string; size: number; dim?: 'taken' | 'idle' }) {
+  const { c } = useV2();
+  const [failed, setFailed] = useState<unknown>(null);
+  return (
+    <View style={[styles.center, { width: size, height: size, borderRadius: size / 2, overflow: 'hidden', backgroundColor: c.soft,
+      opacity: dim === 'taken' ? 0.6 : dim === 'idle' ? 0.7 : 1 }]}>
+      {source && failed !== source
+        ? <Image source={source} contentFit="cover" transition={0} cachePolicy="memory-disk" onError={() => setFailed(source)}
+            style={[StyleSheet.absoluteFill, dim === 'taken' && GREY]} />
+        : <Text allowFontScaling={false} style={{ fontFamily: SONG, fontWeight: '600', fontSize: size * 0.42, color: c.ink2 }}>{[...name][0]}</Text>}
+    </View>
+  );
+}
+
+/** 一句话提示。给 onPress 时点一下关掉。 */
+export function Toast({ text, bottom, onPress, label }: { text: string; bottom: number; onPress?: () => void; label?: string }) {
+  const { c } = useV2();
+  return (
+    <View pointerEvents="box-none" style={[styles.toastRow, { bottom }]}>
+      <Rise from={22} duration={300}>
+        <Pressable disabled={!onPress} onPress={onPress} accessibilityRole={onPress ? 'button' : 'alert'} accessibilityLabel={label ?? text}
+          accessibilityLiveRegion="polite" style={[styles.toast, { backgroundColor: mix(c.pop, 0.94) }]}>
+          <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>{text}</Text>
+        </Pressable>
+      </Rise>
+    </View>
+  );
+}
+
+/** 居中的确认框，对应设计稿 .dg.m。 */
+export function Dialog({ title, body, children, onClose }: { title: string; body: string; children: React.ReactNode; onClose: () => void }) {
+  const { c } = useV2();
+  return (
+    <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.center, { zIndex: 60 }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel="取消" onPress={onClose}
+        style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(${c.veil},.62)` }]} />
+      <Rise from={22} duration={300} style={[styles.dialog, { backgroundColor: c.pop, boxShadow: `${SHADOW.dialog}, 0 0 0 1px ${c.hair}` }]}>
+        <Text accessibilityRole="header" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 30, color: c.ink }}>{title}</Text>
+        <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 18, lineHeight: 32, color: c.ink2, textAlign: 'center' }}>{body}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 40, marginTop: 12 }}>{children}</View>
+      </Rise>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  center: { alignItems: 'center', justifyContent: 'center' },
+  icon: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
+  textButton: { height: 48, paddingHorizontal: 4, justifyContent: 'center' },
+  capsule: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 3, paddingHorizontal: 8 },
+  tab: { height: 46, justifyContent: 'center', borderBottomWidth: 2 },
+  dial: { width: 136, height: 136, alignItems: 'center', justifyContent: 'center' },
+  toastRow: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 70 },
+  toast: { paddingVertical: 11, paddingHorizontal: 24, borderRadius: 24,
+    boxShadow: SHADOW.toast },
+  dialog: { width: 520, maxWidth: '88%', borderRadius: 28, paddingTop: 42, paddingHorizontal: 44, paddingBottom: 30, alignItems: 'center', gap: 14 },
+});

@@ -558,7 +558,8 @@ public static class HostNarration
             builder.AppendLine($"你已点开查看的线索卡：{FormatRoleInspectedCards(package, ledger.CardInspectedByRole, privateRoleId)}");
         }
 
-        builder.AppendLine($"角色本已拆封页数：{(ledger.RoleBookProgressByRole.Count == 0 ? "无" : string.Join("、", ledger.RoleBookProgressByRole.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => $"{item.Key}：{item.Value} 页")))}");
+        var rolePages = RoleBookSourceIndex.For(package);
+        builder.AppendLine($"角色本已拆封页数：{(ledger.RoleBookProgressByRole.Count == 0 ? "无" : string.Join("、", ledger.RoleBookProgressByRole.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => $"{item.Key}：{rolePages.OpenedBodyCount(item.Key, item.Value)} 页")))}");
         builder.AppendLine($"当前环节已进行：{ledger.PhaseElapsedSeconds.ToString(CultureInfo.InvariantCulture)} 秒");
         builder.AppendLine($"桌上明确事实：{(ledger.DeclaredFacts.IsDefaultOrEmpty ? "无" : string.Join("；", ledger.DeclaredFacts))}");
 

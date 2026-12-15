@@ -11,6 +11,17 @@ public static partial class TabletWebHost
         string? RoleId, long? ClaimEpoch, long? TransitionEpoch, string? InstanceId,
         string? TargetDeviceId, string? CorrectionId, string? AutonomyMode = null);
 
+    private const int PublicCoverMaxBytes = 4 * 1024 * 1024;
+
+    private static bool IsCoverLobby(ITabletContent content) =>
+        content.StoryState == TabletStoryState.None &&
+        content is not SwitchableTabletContent { IsTransitioning: true };
+
+    private static TabletCoverPackageKey? WaitingCoverKey(ITabletContent content,
+        SwitchableTabletContent.ContentSnapshot? snapshot) =>
+        snapshot is { State: TabletStoryState.Preparing } preparing ? preparing.WaitingCoverKey
+            : (snapshot?.Inner ?? content) is PackageTabletContent current ? current.CoverKey : null;
+
     private static void MapAdministrationEndpoints(WebApplication app)
     {
         // Joining only registers the device. Administrator grants are made explicitly from the PC.
@@ -23,6 +34,9 @@ public static partial class TabletWebHost
                 return Results.Unauthorized();
             state.TouchDevice(key);
             state.RecordDeviceJoin(key);
+            // 首次认证同时刷新了 LastSeen，TouchDevice 不会再次触发上线通知。
+            // 仅刷新电脑的设备名单；管理员仍由电脑明确授予。
+            TabletSessions.RaiseChanged();
             return Results.Json(new { ok = true, isAdmin = state.IsAdmin(key) }, UiJson);
         });
 
@@ -36,9 +50,62 @@ public static partial class TabletWebHost
                 return Results.Json(new { ok = false, code = "INVALID_DEVICE" }, statusCode: 403);
             var identity = state.CaptureCurrentTaskIdentity(key);
             var packages = await admin.PackagesAsync(context.RequestAborted);
-            return identity == state.CaptureCurrentTaskIdentity(key)
-                ? Results.Json(new { ok = true, packages }, UiJson)
-                : Results.Json(new { resyncRequired = true }, UiJson);
+            if (identity != state.CaptureCurrentTaskIdentity(key))
+                return Results.Json(new { resyncRequired = true }, UiJson);
+            if (state.IsConnectedCoverDevice(key) && IsCoverLobby(state.Content))
+                packages = packages.Select(item => item.PublicCoverBinding is { } binding
+                    ? item with
+                    {
+                        PublicCoverUrl = $"/tablet/public-cover/{identity.Generation}?packageId={Uri.EscapeDataString(item.Id)}&binding={binding}",
+                    }
+                    : item).ToArray();
+            return Results.Json(new { ok = true, packages }, UiJson);
+        });
+
+        app.MapGet("/tablet/public-cover/{generation:int}", async (int generation, ITabletAdministration admin,
+            TabletSpikeState state, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null) return Results.Unauthorized();
+            if (!state.IsConnectedCoverDevice(key) || (key.StartsWith("app-", StringComparison.Ordinal) &&
+                string.IsNullOrWhiteSpace(context.Request.Headers[TabletSessions.SecretHeader].ToString())))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+            var content = state.Content;
+            var switching = content as SwitchableTabletContent;
+            var snapshot = switching?.Snapshot;
+            var identity = state.CaptureCurrentTaskIdentity(key);
+            if (identity.Generation != generation) return Results.NotFound();
+
+            var query = context.Request.Query;
+            TabletCoverPackageKey? waitingKey = null;
+            string? lobbyId = null, binding = null;
+            if (query.Count == 0)
+            {
+                waitingKey = WaitingCoverKey(content, snapshot);
+                if (waitingKey is null) return Results.NotFound();
+            }
+            else
+            {
+                if (query.Count != 2 || !IsCoverLobby(content) ||
+                    !query.TryGetValue("packageId", out var ids) || ids.Count != 1 || ids[0] is not { Length: > 0 and <= 256 } id ||
+                    !query.TryGetValue("binding", out var bindings) || bindings.Count != 1 || bindings[0] is not { Length: 64 } token ||
+                    !token.All(value => value is >= '0' and <= '9' or >= 'a' and <= 'f'))
+                    return Results.NotFound();
+                lobbyId = id;
+                binding = token;
+            }
+
+            var cover = await admin.ReadPublicCoverAsync(waitingKey, lobbyId, binding, context.RequestAborted);
+            if (cover is not { Jpeg.Length: > 0 and <= PublicCoverMaxBytes } ||
+                (waitingKey is null && cover.Binding != binding) || !cover.StillApproved() ||
+                identity != state.CaptureCurrentTaskIdentity(key) || !ReferenceEquals(snapshot, switching?.Snapshot) ||
+                (waitingKey is null && !IsCoverLobby(content)))
+                return Results.NotFound();
+
+            if (TryReturnNotModified(context, $"\"cover:{cover.Binding}\"", "no-store"))
+                return Results.StatusCode(StatusCodes.Status304NotModified);
+            return Results.Bytes(cover.Jpeg, "image/jpeg");
         });
 
         app.MapPost("/tablet/administration", async (ITabletAdministration admin, TabletSpikeState state, TabletEventStream events, TabletImagePipeline imagePipeline, HttpContext context) =>

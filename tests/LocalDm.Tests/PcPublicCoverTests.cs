@@ -13,7 +13,9 @@ public sealed class PcPublicCoverTests
         var current = Sample(1);
         Assert.Same(current.Jpeg, PcShellCommandRouter.ResolveBackdrop("Playing", current, current.Hash));
         Assert.Same(current.Jpeg, PcShellCommandRouter.ResolveBackdrop("Paused", current, current.Hash));
-        foreach (var phase in new[] { "Prepared", "Revealed", "Completed", "Unknown" })
+        Assert.Same(current.Jpeg, PcShellCommandRouter.ResolveBackdrop("Revealed", current, current.Hash));
+        Assert.Same(current.Jpeg, PcShellCommandRouter.ResolveBackdrop("Completed", current, current.Hash, hasRevealedText: true));
+        foreach (var phase in new[] { "Prepared", "Completed", "Unknown" })
             Assert.Null(PcShellCommandRouter.ResolveBackdrop(phase, current, current.Hash));
     }
 
@@ -25,5 +27,9 @@ public sealed class PcPublicCoverTests
         foreach (var key in new[] { "", "../image", "file:///denied", previous.Hash, current.Hash.ToUpperInvariant(), current.Hash + "/extra" })
             Assert.Null(PcShellCommandRouter.ResolveBackdrop("Playing", current, key));
         Assert.Null(PcShellCommandRouter.ResolveBackdrop("Playing", null, current.Hash));
+        Assert.Null(PcShellCommandRouter.ResolveBackdrop("Revealed", previous, current.Hash));
+        Assert.Null(PcShellCommandRouter.ResolveBackdrop("Revealed", null, current.Hash));
+        Assert.Null(PcShellCommandRouter.ResolveBackdrop("Completed", previous, current.Hash, hasRevealedText: true));
+        Assert.Null(PcShellCommandRouter.ResolveBackdrop("Completed", null, current.Hash, hasRevealedText: true));
     }
 }

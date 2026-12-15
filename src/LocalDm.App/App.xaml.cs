@@ -115,7 +115,7 @@ public partial class App : Application
             window.Focus();
             if (pc is not null)
             {
-                try { await pc.InitializeBrowserAsync(); await pc.DocumentReady; }
+                try { await pc.InitializeBrowserAsync(() => stopping ? Task.CompletedTask : composition.StartTabletAsync()); await pc.DocumentReady; }
                 catch (Exception ex) { LogCrash("PcBrowserInitialization", ex.GetType().Name); return; }
             }
 #if DEBUG
@@ -129,7 +129,7 @@ public partial class App : Application
                     path => PcAudioResource.Read(shell, path));
             }
 #endif
-            if (!stopping) await composition.StartTabletAsync();
+            if (pc is null && !stopping) await composition.StartTabletAsync();
         }
         catch (Exception ex)
         {
