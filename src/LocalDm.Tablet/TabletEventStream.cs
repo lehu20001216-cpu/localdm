@@ -21,6 +21,7 @@ public sealed class TabletEventStream(
     private readonly List<WhisperStreamSubscriber> _whisperSubscribers = [];
     private readonly CancellationTokenSource _shutdownCts = new();
     private CancellationTokenRegistration _stoppingRegistration;
+    private int _disposed;
     private long _version;
     private int _activeSubscribers;
     private TaskCompletionSource _changed = NewSignal();
@@ -49,13 +50,34 @@ public sealed class TabletEventStream(
 
     private void SignalShutdown()
     {
-        _shutdownCts.Cancel();
+        try
+        {
+            _shutdownCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
         lock (_gate)
         {
             _changed.TrySetResult();
             _subscribersActive.TrySetResult();
             _pollReset.TrySetResult();
         }
+    }
+
+    public override void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        state.Changed -= OnSessionChanged;
+        _stoppingRegistration.Dispose();
+        SignalShutdown();
+        _shutdownCts.Dispose();
+        base.Dispose();
     }
 
     public void PublishEvent(string type, string? data = null) => Publish(type, data);

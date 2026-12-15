@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using LocalDm.Core.Diagnostics;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
@@ -23,16 +24,23 @@ internal static class WasapiDeviceCatalog
 
     public static IReadOnlyList<string> ListDevices()
     {
-        using var enumerator = new MMDeviceEnumerator();
-        var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
-        var list = new List<string>(endpoints.Count);
-        for (int i = 0; i < endpoints.Count; i++)
+        try
         {
-            using var device = endpoints[i];
-            var name = device.FriendlyName?.Trim();
-            list.Add(string.IsNullOrEmpty(name) ? $"麦克风 {i + 1}" : name);
+            using var enumerator = new MMDeviceEnumerator();
+            using var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
+            var list = new List<string>(endpoints.Count);
+            for (int i = 0; i < endpoints.Count; i++)
+            {
+                using var device = endpoints[i];
+                var name = device.FriendlyName?.Trim();
+                list.Add(string.IsNullOrEmpty(name) ? $"麦克风 {i + 1}" : name);
+            }
+            return list;
         }
-        return list;
+        catch (COMException)
+        {
+            return [];
+        }
     }
 
     internal static int ResolveDeviceIndex(
@@ -90,42 +98,49 @@ internal static class WasapiDeviceCatalog
 
     public static (MMDevice Device, string DeviceName) OpenDevice(string? preferredDeviceName)
     {
-        using var enumerator = new MMDeviceEnumerator();
-        var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
-        var devices = new List<MMDevice>(endpoints.Count);
-        var names = new List<string>(endpoints.Count);
         try
         {
-            for (int i = 0; i < endpoints.Count; i++)
+            using var enumerator = new MMDeviceEnumerator();
+            using var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
+            var devices = new List<MMDevice>(endpoints.Count);
+            var names = new List<string>(endpoints.Count);
+            try
             {
-                var device = endpoints[i];
-                devices.Add(device);
-                var name = device.FriendlyName?.Trim();
-                names.Add(string.IsNullOrEmpty(name) ? $"麦克风 {i + 1}" : name);
-            }
-
-            string? defaultName = TryGetDefaultCaptureName(enumerator);
-            var selectedIndex = ResolveDeviceIndex(names, preferredDeviceName, defaultName);
-            var selectedDevice = devices[selectedIndex];
-            var selectedName = names[selectedIndex];
-
-            for (int i = 0; i < devices.Count; i++)
-            {
-                if (i != selectedIndex)
+                for (int i = 0; i < endpoints.Count; i++)
                 {
-                    devices[i].Dispose();
+                    var device = endpoints[i];
+                    devices.Add(device);
+                    var name = device.FriendlyName?.Trim();
+                    names.Add(string.IsNullOrEmpty(name) ? $"麦克风 {i + 1}" : name);
+                }
+
+                string? defaultName = TryGetDefaultCaptureName(enumerator);
+                var selectedIndex = ResolveDeviceIndex(names, preferredDeviceName, defaultName);
+                var selectedDevice = devices[selectedIndex];
+                var selectedName = names[selectedIndex];
+
+                for (int i = 0; i < devices.Count; i++)
+                {
+                    if (i != selectedIndex)
+                    {
+                        devices[i].Dispose();
+                    }
+                }
+
+                devices.Clear();
+                return (selectedDevice, selectedName);
+            }
+            finally
+            {
+                foreach (var device in devices)
+                {
+                    device.Dispose();
                 }
             }
-
-            devices.Clear();
-            return (selectedDevice, selectedName);
         }
-        finally
+        catch (COMException ex)
         {
-            foreach (var device in devices)
-            {
-                device.Dispose();
-            }
+            throw new InvalidOperationException(NoMicrophoneMessage, ex);
         }
     }
 
@@ -278,6 +293,7 @@ internal sealed class WasapiAudioSource : IDictationAudioSource
 
         MMDevice? device = null;
         WasapiRecorder? capture = null;
+        bool published = false;
         try
         {
             string deviceName;
@@ -296,6 +312,7 @@ internal sealed class WasapiAudioSource : IDictationAudioSource
                 _capture = capture;
                 _converter = converter;
                 ActiveDeviceName = deviceName;
+                published = true;
             }
 
             capture.DataAvailable += OnDataAvailable;
@@ -304,19 +321,20 @@ internal sealed class WasapiAudioSource : IDictationAudioSource
         }
         catch
         {
-            if (capture is not null)
+            if (published)
             {
-                capture.DataAvailable -= OnDataAvailable;
-                try { capture.StopRecording(); } catch { }
-                capture.Dispose();
+                Stop();
             }
-
-            device?.Dispose();
-            lock (_gate)
+            else
             {
-                if (ReferenceEquals(_capture, capture)) _capture = null;
-                if (ReferenceEquals(_device, device)) _device = null;
-                _converter = null;
+                if (capture is not null)
+                {
+                    capture.DataAvailable -= OnDataAvailable;
+                    try { capture.StopRecording(); } catch { }
+                    capture.Dispose();
+                }
+
+                device?.Dispose();
             }
             throw;
         }
@@ -349,26 +367,33 @@ internal sealed class WasapiAudioSource : IDictationAudioSource
             return;
         }
 
-        byte[] pcm = (flags & AudioClientBufferFlags.Silent) != 0
-            ? converter.Convert(new byte[buffer.Length], buffer.Length)
-            : converter.Convert(buffer);
-        if (pcm.Length == 0)
+        try
         {
-            return;
-        }
+            byte[] pcm = (flags & AudioClientBufferFlags.Silent) != 0
+                ? converter.Convert(new byte[buffer.Length], buffer.Length)
+                : converter.Convert(buffer);
+            if (pcm.Length == 0)
+            {
+                return;
+            }
 
-        if (pcm.Length <= MaxEmitChunkBytes)
-        {
-            PcmDataAvailable?.Invoke(pcm);
-            return;
-        }
+            if (pcm.Length <= MaxEmitChunkBytes)
+            {
+                PcmDataAvailable?.Invoke(pcm);
+                return;
+            }
 
-        for (int offset = 0; offset < pcm.Length; offset += MaxEmitChunkBytes)
+            for (int offset = 0; offset < pcm.Length; offset += MaxEmitChunkBytes)
+            {
+                int len = Math.Min(MaxEmitChunkBytes, pcm.Length - offset);
+                var chunk = new byte[len];
+                Buffer.BlockCopy(pcm, offset, chunk, 0, len);
+                PcmDataAvailable?.Invoke(chunk);
+            }
+        }
+        catch
         {
-            int len = Math.Min(MaxEmitChunkBytes, pcm.Length - offset);
-            var chunk = new byte[len];
-            Buffer.BlockCopy(pcm, offset, chunk, 0, len);
-            PcmDataAvailable?.Invoke(chunk);
+            // Never let exceptions escape onto the native WASAPI capture thread.
         }
     }
 
@@ -426,7 +451,16 @@ internal sealed class DictationLevelMonitor : IDisposable
     {
         _onLevel = onLevel;
         _source.PcmDataAvailable += OnData;
-        _source.Start(deviceName);
+        try
+        {
+            _source.Start(deviceName);
+        }
+        catch
+        {
+            _source.PcmDataAvailable -= OnData;
+            _source.Dispose();
+            throw;
+        }
     }
 
     private void OnData(byte[] pcm)

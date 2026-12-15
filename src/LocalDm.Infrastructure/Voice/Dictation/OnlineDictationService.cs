@@ -41,6 +41,7 @@ public sealed class OnlineDictationService : IDictationService
 
         /// <summary>本轮原声：送给识别的同时留一份，停下来后给人试听。</summary>
         public readonly MemoryStream Pcm = new();
+        public int PcmDisposed;
     }
     private static string[] ModelFiles(string root)
     {
@@ -111,6 +112,7 @@ public sealed class OnlineDictationService : IDictationService
                 Volatile.Write(ref capture.Latest, partial);
                 InputLevelChanged?.Invoke(partial.Level);
             };
+            IDictationAudioSource audioSource;
             lock (_gate)
             {
                 if (!ReferenceEquals(_current, capture) || cancellationToken.IsCancellationRequested)
@@ -119,7 +121,7 @@ public sealed class OnlineDictationService : IDictationService
                     throw new OperationCanceledException();
                 }
                 capture.Session = session;
-                var audioSource = _audioSourceFactory();
+                audioSource = _audioSourceFactory();
                 capture.AudioSource = audioSource;
                 audioSource.PcmDataAvailable += chunk =>
                 {
@@ -127,6 +129,7 @@ public sealed class OnlineDictationService : IDictationService
                     session.TryAccept(chunk);
                     lock (_gate)
                     {
+                        if (Volatile.Read(ref capture.PcmDisposed) != 0) return;
                         try
                         {
                             if (capture.Pcm.Length < MaxClipPcmBytes) capture.Pcm.Write(chunk, 0, chunk.Length);
@@ -134,7 +137,14 @@ public sealed class OnlineDictationService : IDictationService
                         catch (ObjectDisposedException) { }
                     }
                 };
-                audioSource.Start(preferredDeviceName);
+            }
+            audioSource.Start(preferredDeviceName);
+            lock (_gate)
+            {
+                if (!ReferenceEquals(_current, capture) || cancellationToken.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException();
+                }
                 _state = DictationState.Listening;
             }
             StateChanged?.Invoke(DictationState.Listening);
@@ -188,10 +198,17 @@ public sealed class OnlineDictationService : IDictationService
             changed = ReferenceEquals(_current, capture);
             if (changed) { _current = null; _state = DictationState.Idle; }
         }
-        if (cancel) capture.Session?.Cancel();
+        var session = Interlocked.Exchange(ref capture.Session, null);
+        if (cancel) session?.Cancel();
         StopAudioSource(capture);
-        capture.Session?.Dispose();
-        capture.Pcm.Dispose();
+        session?.Dispose();
+        if (Interlocked.Exchange(ref capture.PcmDisposed, 1) == 0)
+        {
+            lock (_gate)
+            {
+                capture.Pcm.Dispose();
+            }
+        }
         if (changed) StateChanged?.Invoke(DictationState.Idle);
     }
     public void Cancel()

@@ -24,6 +24,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     private readonly Dictionary<string, PublicMessageTailCache> _publicMessagesCache = new(StringComparer.Ordinal);
     private long _publicMessagesWriteEpoch;
     private bool _initialized;
+    private int _disposed;
 
     private sealed class PublicMessageTailCache
     {
@@ -1713,6 +1714,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         ClearPool(_readWriteConnectionString);
         ClearPool(_readOnlyConnectionString);
         _writeLock.Dispose();

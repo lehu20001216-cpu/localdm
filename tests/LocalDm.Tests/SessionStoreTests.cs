@@ -16,7 +16,6 @@ public sealed class SessionStoreTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -190,7 +189,7 @@ public sealed class SessionStoreTests : IDisposable
         foreach (var id in new[] { "s1", "s2" })
         {
             await store.SaveSessionAsync(NewSession(id), ct);
-            using var db = new SqliteConnection($"Data Source={Path.Combine(_root, "sessions.db")}");
+            using var db = new SqliteConnection($"Data Source={Path.Combine(_root, "sessions.db")};Pooling=False");
             await db.OpenAsync(ct);
             for (var i = 0; i < count; i++)
             {
@@ -205,7 +204,7 @@ public sealed class SessionStoreTests : IDisposable
 
         await store.DeleteSessionAsync("s1", ct);
         await store.SaveSessionAsync(NewSession("s1"), ct);
-        using var check = new SqliteConnection($"Data Source={Path.Combine(_root, "sessions.db")}");
+        using var check = new SqliteConnection($"Data Source={Path.Combine(_root, "sessions.db")};Pooling=False");
         await check.OpenAsync(ct);
         await using var tally = check.CreateCommand();
         tally.CommandText = "SELECT COUNT(*) FROM tablet_vote_ballots WHERE session_id = 's1'";
@@ -460,7 +459,6 @@ public sealed class SessionStoreTests : IDisposable
         }
         finally
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             if (File.Exists(dbPath))
             {
                 File.Delete(dbPath);
@@ -475,7 +473,7 @@ public sealed class SessionStoreTests : IDisposable
         var dbPath = Path.Combine(Path.GetTempPath(), $"localdm-olddb-{Guid.NewGuid():N}.db");
         try
         {
-            await using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+            await using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
             {
                 await conn.OpenAsync(ct);
                 await using var cmd = conn.CreateCommand();
@@ -508,7 +506,7 @@ public sealed class SessionStoreTests : IDisposable
             Assert.Equal(0, loaded.VoteRoundSequence);
             Assert.Equal(["m1"], loaded.ReleasedMaterialIds);
 
-            await using var verify = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}");
+            await using var verify = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False");
             await verify.OpenAsync(ct);
             await using var table = verify.CreateCommand();
             table.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'tablet_vote_ballots'";
@@ -520,7 +518,6 @@ public sealed class SessionStoreTests : IDisposable
         }
         finally
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             if (File.Exists(dbPath))
             {
                 File.Delete(dbPath);
