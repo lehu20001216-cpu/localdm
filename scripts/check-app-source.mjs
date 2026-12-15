@@ -154,5 +154,14 @@ if (shebang.length) {
   }
 }
 
+for (const line of git('ls-files', '--stage', '--', '.githooks').split('\n').filter(Boolean)) {
+  const [meta, file] = line.split('\t')
+  const mode = meta.split(' ')[0]
+  if (!file || /\.(md|txt|json)$/i.test(file)) continue
+  if (mode !== '100755') {
+    failures.push(`${file} Git 索引权限为 ${mode}（应为 100755），Linux/macOS 会静默跳过该钩子：请执行 git update-index --chmod=+x ${file}`)
+  }
+}
+
 for (const f of failures) console.log(f)
 process.exit(failures.length ? 1 : 0)

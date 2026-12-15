@@ -91,6 +91,7 @@ $iscc = @(
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 
 $setupPath = Join-Path $artifacts 'LocalDm-Setup-x64.exe'
+$builtInstaller = $false
 if ($SkipInstaller) {
     Write-Host '==> installer skipped (-SkipInstaller)' -ForegroundColor Yellow
 }
@@ -110,8 +111,49 @@ else {
     if (-not $uninstallerCopies) { throw 'Inno Setup did not emit a signed uninstaller verification artifact.' }
     & pwsh -NoProfile -File $signingScript -Action Verify -Path (@($setupPath) + $uninstallerCopies)
     if ($LASTEXITCODE -ne 0) { throw "Installer or uninstaller signature verification failed with exit code $LASTEXITCODE" }
+    $builtInstaller = $true
     Write-Host "installer: $setupPath"
 }
+
+Write-Host '==> writing SHA256SUMS.txt and windows-build-record.json' -ForegroundColor Cyan
+$releaseFiles = [System.Collections.Generic.List[string]]::new()
+$releaseFiles.Add($zipPath)
+if ($builtInstaller -and (Test-Path $setupPath)) {
+    $releaseFiles.Add($setupPath)
+}
+
+$checksumLines = [System.Collections.Generic.List[string]]::new()
+$artifactRecords = [System.Collections.Generic.List[object]]::new()
+foreach ($filePath in $releaseFiles) {
+    $item = Get-Item -LiteralPath $filePath
+    $hash = (Get-FileHash -LiteralPath $filePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $checksumLines.Add(('{0}  {1}' -f $hash, $item.Name))
+    $artifactRecords.Add([ordered]@{
+        name = $item.Name
+        size_bytes = [int64]$item.Length
+        sha256 = $hash
+    })
+}
+
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+$sha256Path = Join-Path $artifacts 'SHA256SUMS.txt'
+[System.IO.File]::WriteAllText($sha256Path, (($checksumLines -join "`n") + "`n"), $utf8NoBom)
+
+$gitCommit = (& git -C $repo rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0) { throw "git rev-parse HEAD failed with exit code $LASTEXITCODE" }
+$gitDirty = [bool]((& git -C $repo status --porcelain --untracked-files=normal) -join '')
+if ($LASTEXITCODE -ne 0) { throw "git status failed with exit code $LASTEXITCODE" }
+
+$buildRecord = [ordered]@{
+    commit = $gitCommit
+    dirty = $gitDirty
+    configuration = $Configuration
+    built_at_utc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    artifacts = $artifactRecords
+}
+$buildRecordPath = Join-Path $artifacts 'windows-build-record.json'
+$buildRecordJson = ($buildRecord | ConvertTo-Json -Depth 5).Replace("`r`n", "`n") + "`n"
+[System.IO.File]::WriteAllText($buildRecordPath, $buildRecordJson, $utf8NoBom)
 
 Write-Host ''
 Write-Host '=== 发布物清单 ===' -ForegroundColor Green
