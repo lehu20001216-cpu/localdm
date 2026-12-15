@@ -41,20 +41,20 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         }
 
         _databasePath = databasePath;
-        // WAL 模式下使用 Private Cache，确保写盘提交不阻塞并发只读心跳查询；开启连接池并在 Dispose 时精准清理本库连接池。
+        // WAL 模式下使用 Private Cache，确保写盘提交不阻塞并发只读心跳查询；关闭连接池以在连接释放后立即归还文件句柄。
         _readWriteConnectionString = new SqliteConnectionStringBuilder
         {
             DataSource = _databasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Private,
-            Pooling = true,
+            Pooling = false,
         }.ToString();
         _readOnlyConnectionString = new SqliteConnectionStringBuilder
         {
             DataSource = _databasePath,
             Mode = SqliteOpenMode.ReadOnly,
             Cache = SqliteCacheMode.Private,
-            Pooling = true,
+            Pooling = false,
         }.ToString();
     }
 
@@ -1719,15 +1719,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             return;
         }
 
-        ClearPool(_readWriteConnectionString);
-        ClearPool(_readOnlyConnectionString);
         _writeLock.Dispose();
-    }
-
-    private static void ClearPool(string connectionString)
-    {
-        using var connection = new SqliteConnection(connectionString);
-        SqliteConnection.ClearPool(connection);
     }
 
     private static async Task<int> ReadRevisionAsync(

@@ -526,18 +526,18 @@ public sealed class SessionStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Disposing_pooled_session_store_releases_database_files_without_ClearAllPools()
+    public async Task Disposing_session_store_releases_database_files_without_ClearAllPools()
     {
         var ct = TestContext.Current.CancellationToken;
-        var isolatedDir = Path.Combine(Path.GetTempPath(), "localdm-pool-dispose-" + Guid.NewGuid().ToString("N"));
+        var isolatedDir = Path.Combine(Path.GetTempPath(), "localdm-store-dispose-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(isolatedDir);
         var dbPath = Path.Combine(isolatedDir, "sessions.db");
 
         using (var store = new SessionStore(dbPath))
         {
             await store.InitializeAsync(ct);
-            await store.SaveSessionAsync(NewSession("s-pool"), ct);
-            _ = await store.LoadSessionAsync("s-pool", ct);
+            await store.SaveSessionAsync(NewSession("s-dispose"), ct);
+            _ = await store.LoadSessionAsync("s-dispose", ct);
         }
 
         // Must succeed immediately after Dispose() without calling SqliteConnection.ClearAllPools().
