@@ -124,7 +124,7 @@
   .pa-count em.pa-pulse { animation: p4NumPop var(--dur-450) var(--ease-0d3-1d6-0d5-1); }
 }
 #dm-v2 .pa-row > img,
-#dm-v2 .pa-row > .seat-initial { flex: 0 0 42px; width: 42px; height: 42px; }
+#dm-v2 .pa-row > .seat-initial { flex: 0 0 40px; width: 40px; height: 40px; }
 #dm-v2 .pa-recipient { min-width: 0; overflow-wrap: anywhere; }
 #dm-v2 .pa-row > em { flex: none; white-space: nowrap; }
 #dm-v2 .pa-row.in-flight > em { color: var(--acc); }
@@ -133,7 +133,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-  padding: 24px 10px;
+  padding: 24px 8px;
 }
 #dm-v2 .pa-v2-footer .cta { flex: none; }
 #dm-v2 .pa-v2-footer .pa-count {

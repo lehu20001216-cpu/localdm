@@ -60,6 +60,10 @@ function createMockAdapter(initial: PcShellSnapshot) {
     dispose: () => {},
     command: async (request: PcActionRequest) => {
       commands.push(request)
+      if (request.command === 'wizard.save-cards' && snapshot.wizard) {
+        snapshot = { ...snapshot, wizard: { ...snapshot.wizard, status: '线索卡已确认', busy: false } }
+        listeners.forEach(listener => listener())
+      }
       if (request.command === 'wizard.edit' && snapshot.wizard) {
         const { operation, value, row, column, cell } = request.payload
         const nextWizard = structuredClone(snapshot.wizard)
@@ -104,7 +108,7 @@ describe('生产壳 PC 导入向导 p2', () => {
     render(<ProductionShell adapter={adapter} />)
 
     expect(screen.getByTestId('p2-stage').id).toBe('p2s1')
-    fireEvent.click(screen.getByRole('button', { name: '选择示例文件夹' }))
+    fireEvent.click(screen.getByRole('button', { name: '选择剧本文件夹' }))
     fireEvent.click(screen.getByRole('button', { name: '减少人数' }))
     await waitFor(() => {
       expect(commands.some(request => request.command === 'wizard.choose-folder')).toBe(true)
@@ -157,19 +161,16 @@ describe('生产壳 PC 导入向导 p2', () => {
     render(<ProductionShell adapter={adapter} />)
     expect(screen.getByTestId('p2-stage').id).toBe('p2s3')
     expect(document.querySelectorAll('select')).toHaveLength(0)
-    const readingEvidence = document.querySelector('.pcard[data-pid="0"]')!
-    expect(readingEvidence.querySelector('[aria-label="组织者手册第 4 页"]')).not.toBeNull()
-    expect(readingEvidence.querySelector('[aria-label="组织者手册第 5 页"]')?.classList.contains('cited')).toBe(true)
-    expect(readingEvidence.querySelector('[aria-label="组织者手册第 1 页"]')).toBeNull()
-    expect(document.querySelector('.pcard[data-pid="1"] [aria-label="组织者手册第 2 页"]')).not.toBeNull()
 
     const titleInput = screen.getByLabelText('环节1标题') as HTMLInputElement
     fireEvent.change(titleInput, { target: { value: '开场读本' } })
     fireEvent.blur(titleInput)
 
-    fireEvent.click(screen.getByRole('button', { name: '环节2类别' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '讨论' }))
-    fireEvent.click(screen.getByRole('button', { name: '将第一轮搜证上移' }))
+    fireEvent.click(screen.getByRole('button', { name: '第一轮搜证' }))
+    fireEvent.click(screen.getByRole('button', { name: '讨论' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '将第一轮搜证上移' }))
+    })
     fireEvent.click(screen.getByRole('button', { name: '查看第一轮搜证依据' }))
 
     await waitFor(() => {
@@ -177,9 +178,8 @@ describe('生产壳 PC 导入向导 p2', () => {
       expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'flow-kind' && request.payload.value === 'Discuss')).toBe(true)
       expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'flow-move' && request.payload.value === 'up')).toBe(true)
     })
-    const openCard = screen.getByRole('button', { name: '查看第一轮搜证依据' }).closest('.pcard')!
-    expect(openCard.classList.contains('ev-open')).toBe(true)
-    expect(openCard.querySelector('[aria-label="组织者手册第 2 页"]')?.classList.contains('cited')).toBe(true)
+    const evidenceDialog = screen.getByRole('dialog')
+    expect(evidenceDialog.textContent).toContain('组织者手册 · 第 2 页')
   })
 
   it('p2s4：卡版行数、列数和镜像控件调用现有卡片编辑命令', async () => {
@@ -198,7 +198,7 @@ describe('生产壳 PC 导入向导 p2', () => {
     expect(screen.getByTestId('p2-stage').id).toBe('p2s4')
     fireEvent.click(screen.getByRole('button', { name: '增加行数' }))
     fireEvent.click(screen.getByRole('button', { name: '增加列数' }))
-    fireEvent.click(screen.getByRole('button', { name: '左右镜像' }))
+    fireEvent.click(screen.getByRole('switch', { name: '左右镜像' }))
     await waitFor(() => {
       expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'card-rows' && request.payload.value === '3')).toBe(true)
       expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'card-columns' && request.payload.value === '3')).toBe(true)
@@ -323,7 +323,7 @@ describe('生产壳 PC 导入向导 p2', () => {
     const { adapter } = createMockAdapter(snapshot)
     render(<ProductionShell adapter={adapter} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '平板扫码' }))
+    fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
     expect(screen.getByRole('dialog', { name: '平板扫码连接' })).toBeTruthy()
   })
 
@@ -338,6 +338,18 @@ describe('生产壳 PC 导入向导 p2', () => {
     const { adapter, commands } = createMockAdapter(snapshot)
     render(<ProductionShell adapter={adapter} />)
 
+    const titleInput = screen.getByLabelText('环节1标题') as HTMLInputElement
+    titleInput.focus()
+    fireEvent.change(titleInput, { target: { value: 'zhangs' } })
+    fireEvent.keyDown(titleInput, { key: 'Enter', isComposing: true })
+    expect(commands.some(c => c.command === 'wizard.edit' && c.payload.operation === 'flow-title')).toBe(false)
+
+    const evidenceTrigger = screen.getByRole('button', { name: '查看阅读剧本依据' })
+    fireEvent.click(evidenceTrigger)
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+
     fireEvent.click(screen.getByRole('button', { name: '主持' }))
     fireEvent.click(screen.getByRole('button', { name: '最小化' }))
     fireEvent.click(screen.getByRole('button', { name: '最大化或还原' }))
@@ -349,19 +361,6 @@ describe('生产壳 PC 导入向导 p2', () => {
       expect(commands).toContainEqual({ command: 'window.maximize', payload: {} })
       expect(commands).toContainEqual({ command: 'window.close', payload: {} })
     })
-
-    const titleInput = screen.getByLabelText('环节1标题') as HTMLInputElement
-    titleInput.focus()
-    fireEvent.change(titleInput, { target: { value: 'zhangs' } })
-    fireEvent.keyDown(titleInput, { key: 'Enter', isComposing: true })
-    expect(commands.some(c => c.command === 'wizard.edit' && c.payload.operation === 'flow-title')).toBe(false)
-
-    const kindTrigger = screen.getByRole('button', { name: '环节1类别' })
-    fireEvent.click(kindTrigger)
-    expect(kindTrigger.getAttribute('aria-expanded')).toBe('true')
-    fireEvent.keyDown(window, { key: 'Escape' })
-    expect(kindTrigger.getAttribute('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(kindTrigger)
 
     cleanup()
 

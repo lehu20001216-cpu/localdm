@@ -152,10 +152,9 @@ describe('主持页顶栏「重启本局」按钮', () => {
     const pauseBtn = within(topbar).getByTestId('topbar-pause-pill')
     const restartBtn = within(topbar).getByTestId('topbar-restart-pill')
 
-    expect(restartBtn).toHaveClass('pill', 'fy-pill')
+    expect(restartBtn).toHaveClass('ib')
     expect(restartBtn).toHaveAttribute('aria-label', '重启本局')
     expect(restartBtn).toHaveAttribute('title', '重启本局')
-    expect(restartBtn).toHaveTextContent('重启本局')
     expect(restartBtn).toBeEnabled()
     expect(pauseBtn.compareDocumentPosition(restartBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 

@@ -74,7 +74,7 @@ function validateContext(context:PcContext){
 export class WebView2Adapter {
   // WebView2 的选书回执仍带旧版本；紧随其后的快照才是可用于下次请求的版本。
   // 只延后本页尚未发出的请求，不重放已发送命令，不跨代次发出排队的操作。
-  private selection?:{id:string;ready:Promise<void>;release:()=>void;ack:boolean}
+  private selection?:{id:string;ready:Promise<void>;release:()=>void;ack:boolean;fallbackTimer?:ReturnType<typeof setTimeout>}
   private selectionSequence=0
   private context:PcContext
   private readonly pending=new Map<string,Pending>()
@@ -157,7 +157,10 @@ export class WebView2Adapter {
       let done!:()=>void
       const ready=new Promise<void>(resolve=>{done=resolve})
       const release=()=>{
-        if(this.selection?.id===requestId)this.selection=undefined
+        if(this.selection?.id===requestId){
+          if(this.selection.fallbackTimer!==undefined)clearTimeout(this.selection.fallbackTimer)
+          this.selection=undefined
+        }
         done()
       }
       this.selection={id:requestId,ready,release,ack:false}
@@ -209,7 +212,7 @@ export class WebView2Adapter {
     if(this.selection?.id===result.requestId){
       this.selection.ack=true
       // 部分旧宿主对重复选择不推送相同快照；不要无限阻塞书架。
-      setTimeout(this.selection.release,500)
+      this.selection.fallbackTimer=setTimeout(this.selection.release,500)
     }
     clearTimeout(pending.timer);this.pending.delete(result.requestId);pending.resolve(result.data)
   }

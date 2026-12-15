@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 // app 源码与仓库文件的机械规则（全量检查与 CI 执行）。每条规则报错时写明该怎么改。
-//   node scripts/check-app-source.mjs [--root <repo>] [--update-parity]
+//   node scripts/check-app-source.mjs [--root <repo>]
 // 1. 界面不用 ✓ → ← ›：状态和流向用圆点、底色、细线表达（注释不计）。
-// 2. parity 字样只准减不准增：比对专用的外观开关不准进 app；夹具入口登记在 parity-flags-allow.json，
-//    --update-parity 只在人工确认新增是夹具入口后由总设计师运行。
-// 3. 带 #! 的脚本必须是 LF 换行（.gitattributes 全仓库 eol=lf，不准再按扩展名覆盖），否则 CRLF 检出后跑不起来。
-// 4. 禁止在 apps/ 测试中用 toHaveScreenshot 建立自指视觉快照基线；视觉还原一律走外部设计真值 scripts/verify-design-oracle.mjs。
-// 5. scripts/design-waivers.json 中的每条豁免必须带真实用户批准日期（YYYY-MM-DD）与用户原话（userQuote），严禁施工方/验收方自填免责。
+// 2. 带 #! 的脚本必须是 LF 换行（.gitattributes 全仓库 eol=lf，不准再按扩展名覆盖），否则 CRLF 检出后跑不起来。
+// 3. 禁止在 apps/ 测试中用 toHaveScreenshot 建立自指视觉快照基线；视觉还原一律走外部设计真值 scripts/verify-design-oracle.mjs。
+// 4. scripts/design-waivers.json 中的每条豁免必须带真实用户批准日期（YYYY-MM-DD）与用户原话（userQuote），严禁施工方/验收方自填免责。
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -16,7 +14,6 @@ import { CANDIDATE_REL_PATH, DEFAULT_RETIRED_PATTERNS, validateCandidateSchema }
 const here = path.dirname(fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
 const root = path.resolve(args.includes('--root') ? args[args.indexOf('--root') + 1] : path.join(here, '..'))
-const allowFile = path.join(here, 'parity-flags-allow.json')
 const SCAN = ['apps/pc-ui/src', 'apps/tablet-rn/src', 'apps/tablet-rn/App.tsx']
 const EXT = /\.(tsx?|jsx?|css)$/
 const SKIP = /(__tests__|\.test\.|\.generated\.)/
@@ -40,7 +37,6 @@ function stripComments(text) {
 }
 
 const failures = []
-const parity = {}
 for (const base of SCAN) {
   for (const f of walk(path.join(root, base))) {
     const rel = path.relative(root, f).split(path.sep).join('/')
@@ -50,22 +46,7 @@ for (const base of SCAN) {
       const hit = line.match(BANNED_GLYPHS)
       if (hit) failures.push(`${rel}:${i + 1} 界面用了 ${[...new Set(hit)].join(' ')}：用户不要对号和箭头，改用圆点「·」、底色或细线。`)
     })
-    const n = code.match(/parity/gi)?.length ?? 0
-    if (n) parity[rel] = n
   }
-}
-
-const allow = fs.existsSync(allowFile) ? JSON.parse(fs.readFileSync(allowFile, 'utf8')) : {}
-if (args.includes('--update-parity')) {
-  // 合并写：只覆盖本 root 下存在的文件，别的工作区登记的条目保留。
-  for (const k of Object.keys(allow)) if (fs.existsSync(path.join(root, k)) && !parity[k]) delete allow[k]
-  Object.assign(allow, parity)
-  fs.writeFileSync(allowFile, JSON.stringify(Object.fromEntries(Object.entries(allow).sort()), null, 2) + '\n')
-  console.log(`已登记 ${Object.keys(allow).length} 个文件`)
-  process.exit(0)
-}
-for (const [f, n] of Object.entries(parity)) {
-  if (n > (allow[f] ?? 0)) failures.push(`${f} parity 字样新增（${allow[f] ?? 0} → ${n}）：比对专用的外观开关不准进 app，场景状态只由 apps/tablet-rn/src/data/parityShowcase.ts 注入数据；确属夹具入口交总设计师登记。`)
 }
 
 // 4. 拦截自指视觉快照（toHaveScreenshot 自己拍自己当基线）

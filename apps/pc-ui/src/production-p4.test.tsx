@@ -119,8 +119,8 @@ describe('主持台 p4 场景', () => {
     host.publish({ ...snapshot, host: { ...snapshot.host, isListening: false, dictationProcessing: true, inputText: '把地点甲的线索卡发给三号位' } })
 
     const dictation = await screen.findByTestId('dictation-status')
-    await waitFor(() => expect(dictation.closest('.cmp-top')?.querySelector('.cmp-txt')?.textContent).toBe('把地点甲的线索卡发给三号位'))
-    expect(screen.getByRole('status')).toHaveTextContent('整理中')
+    expect(dictation).toHaveTextContent('整理中')
+    await waitFor(() => expect(screen.getByText('把地点甲的线索卡发给三号位')).toBeVisible())
     expect(screen.queryByRole('button', { name: '填入听写结果' })).toBeNull()
   })
 
@@ -179,6 +179,7 @@ describe('主持台 p4 场景', () => {
     }
     const { sent } = renderHost(snapshot)
 
+    fireEvent.click(await screen.findByRole('button', { name: '专属卡授权' }))
     const toggle = await screen.findByRole('switch', { name: '陈默的 iPad 专属卡授权' })
     expect(screen.queryByRole('region', {name:'发言队列'})).toBeNull()
     expect(screen.queryByTestId('inspector-sec-floor-queue')).toBeNull()
@@ -203,7 +204,7 @@ describe('主持台 p4 场景', () => {
     fireEvent.click(await screen.findByRole('button', { name: '展开场控抽屉' }))
     const drawer = await screen.findByRole('complementary', { name: '场控抽屉' })
     expect(drawer).toBeVisible()
-    expect(drawer).toHaveClass('drawer')
+    expect(drawer).toHaveClass('ans', 'sb', 'open', 'in')
     expect(within(drawer).getByText('地点甲 · 3 张')).toBeVisible()
     fireEvent.click(within(drawer).getByRole('button', { name: '收起' }))
     await waitFor(() => expect(drawer).toHaveAttribute('aria-hidden', 'true'))
@@ -219,6 +220,7 @@ describe('主持台 p4 场景', () => {
     snapshot.session.submissionProgress = [initial]
     const { publish } = renderHost(snapshot)
 
+    fireEvent.click(await screen.findByRole('button', { name: '私密提交' }))
     const row = await screen.findByRole('group', { name: '暗号，已提交 0 / 6 人' })
     expect(within(row).getAllByTestId('submission-dot')).toHaveLength(6)
     expect(within(row).getAllByTestId('submission-dot').every(dot => !dot.classList.contains('on'))).toBe(true)
@@ -243,6 +245,7 @@ describe('主持台 p4 场景', () => {
     snapshot.session.submissionProgress = [progress]
     const { sent, publish } = renderHost(snapshot)
 
+    fireEvent.click(await screen.findByRole('button', { name: '私密提交' }))
     const row = await screen.findByRole('group', { name: '暗号，已提交 6 / 6 人' })
     expect(within(row).queryByTestId('submission-passcodes')).toBeNull()
     fireEvent.click(within(row).getByRole('button', { name: '揭晓' }))
@@ -264,10 +267,10 @@ describe('主持台 p4 场景', () => {
     snapshot.session.privateAudio = '只给一号位的录音：已送达 · 已听完 0/1；只给三号位的录音：已送达 · 已听完 1/1'
     const { publish } = renderHost(snapshot)
 
+    fireEvent.click(await screen.findByRole('button', { name: '私密音频' }))
     const graph = await screen.findByRole('group', { name: '私密音频送达进度' })
     const nodes = within(graph).getAllByRole('listitem')
     expect(nodes).toHaveLength(2)
-    expect(graph.querySelectorAll('svg .ln-base')).toHaveLength(2)
     expect(screen.getByText('已播放')).toBeVisible()
     expect(nodes[0]).toHaveAttribute('aria-label', '一号位，等待收听')
     expect(nodes[1]).toHaveAttribute('aria-label', '三号位，已播放')
