@@ -3,23 +3,23 @@ import React, { useContext, useEffect, useRef, useState } from 'react';
 import { AppState as NativeApp, Keyboard, Linking, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { useAnimatedStyle } from 'react-native-reanimated';
-import { ReadingSheet } from '../components/ReadingSheet';
 import { useKeyboardInset } from '../components/useKeyboardInset';
-import { useSeatWallpaper } from '../components/useSeatWallpaper';
 import { AppState } from '../data/appState';
 import { useAppState } from '../data/AppStateContext';
 import { decodeRoomCode, localIp } from '../data/discovery';
 import { playSfx } from '../utils/sfx';
 import { IconButton, TextButton } from '../v2/kit';
 import { ConnectView, type ConnectInputMode, type ConnectViewStatus } from '../v2-pages/ConnectView';
+import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
+import { useTabletControls } from './useTabletControls';
 import { V2Screen } from './V2Screen';
 
 type Segments = [string, string, string, string, string];
 
 export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraUnavailable?: boolean }) {
   const app = useAppState();
-  const wallpaper = useSeatWallpaper();
-  const [settings, setSettings] = useState(false);
+  const controls = useTabletControls();
+  const settings = controls.settings.visible;
   const [permission, askPermission, refreshPermission] = useCameraPermissions();
   const requested = useRef(false);
   const web = Platform.OS === 'web';
@@ -156,9 +156,9 @@ export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraU
         flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 12 }}>
         {!web && <TextButton testID="connect-mode-scan" label={scan && !denied ? '手动输入' : '扫码'} text={scan && !denied ? '手动输入' : '扫码'}
           onPress={() => scan && !denied ? setScan(false) : returnToScan()} />}
-        <IconButton icon="set" label="设置" onPress={() => { Keyboard.dismiss(); setSettings(true); }} />
+        <IconButton icon="set" label="设置" onPress={() => { Keyboard.dismiss(); controls.openSettings(); }} />
       </View>
-      {settings && <ReadingSheet visible {...wallpaper} onClose={() => setSettings(false)} />}
+      <ReadingSettingsModal {...controls.settings} />
     </V2Screen>
   );
 }
