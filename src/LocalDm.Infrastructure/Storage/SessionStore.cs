@@ -14,12 +14,23 @@ namespace LocalDm.Infrastructure.Storage;
 public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMessageHistory, IPrivateMessageStore,
     IPrivateAssetDispatchStore, ISecretSubmissionStore, IDisposable
 {
+    private const int MaxPublicMessageTailCacheSize = 512;
+
     private readonly string _databasePath;
+    private readonly string _readWriteConnectionString;
+    private readonly string _readOnlyConnectionString;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly object _publicMessagesCacheGate = new();
-    private readonly Dictionary<string, List<PublicMessage>> _publicMessagesCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PublicMessageTailCache> _publicMessagesCache = new(StringComparer.Ordinal);
     private long _publicMessagesWriteEpoch;
     private bool _initialized;
+
+    private sealed class PublicMessageTailCache
+    {
+        public long CoveredAfter;
+        public long MaxSequence;
+        public List<PublicMessage> Tail = [];
+    }
 
     public SessionStore(string databasePath)
     {
@@ -29,6 +40,21 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         }
 
         _databasePath = databasePath;
+        // WAL 模式下使用 Private Cache，确保写盘提交不阻塞并发只读心跳查询；开启连接池并在 Dispose 时精准清理本库连接池。
+        _readWriteConnectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = _databasePath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Private,
+            Pooling = true,
+        }.ToString();
+        _readOnlyConnectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = _databasePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private,
+            Pooling = true,
+        }.ToString();
     }
 
     public static string DefaultDatabasePath(string dataRoot) =>
@@ -1282,10 +1308,24 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 lock (_publicMessagesCacheGate)
                 {
                     _publicMessagesWriteEpoch++;
-                    if (_publicMessagesCache.TryGetValue(stored.SessionId, out var cached)
-                        && (cached.Count == 0 || cached[^1].Sequence < stored.Sequence))
+                    if (_publicMessagesCache.TryGetValue(stored.SessionId, out var cached))
                     {
-                        cached.Add(stored);
+                        if (stored.Sequence > cached.MaxSequence)
+                        {
+                            cached.Tail.Add(stored);
+                            cached.MaxSequence = stored.Sequence;
+                            if (cached.Tail.Count > MaxPublicMessageTailCacheSize)
+                            {
+                                var removeCount = cached.Tail.Count - MaxPublicMessageTailCacheSize;
+                                cached.CoveredAfter = cached.Tail[removeCount - 1].Sequence;
+                                cached.Tail.RemoveRange(0, removeCount);
+                            }
+                        }
+                        else if (cached.Tail.Count == 0 || cached.Tail[^1].Sequence != stored.Sequence)
+                        {
+                            // 幂等重复消息不破坏缓存；若曾被越界 after 预热出高估的 MaxSequence，则失效重建。
+                            _publicMessagesCache.Remove(stored.SessionId);
+                        }
                     }
                 }
                 return stored;
@@ -1341,20 +1381,42 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         {
             if (_publicMessagesCache.TryGetValue(sessionId, out var cached))
             {
-                var snapshot = new List<PublicMessage>(Math.Min(limit, cached.Count));
-                foreach (var item in cached)
+                if (after >= cached.MaxSequence)
                 {
-                    if (item.Sequence > after)
-                    {
-                        snapshot.Add(item);
-                        if (snapshot.Count >= limit)
-                        {
-                            break;
-                        }
-                    }
+                    return Array.Empty<PublicMessage>();
                 }
 
-                return snapshot;
+                if (after >= cached.CoveredAfter)
+                {
+                    var lo = 0;
+                    var hi = cached.Tail.Count;
+                    while (lo < hi)
+                    {
+                        var mid = lo + ((hi - lo) / 2);
+                        if (cached.Tail[mid].Sequence <= after)
+                        {
+                            lo = mid + 1;
+                        }
+                        else
+                        {
+                            hi = mid;
+                        }
+                    }
+
+                    if (lo >= cached.Tail.Count)
+                    {
+                        return Array.Empty<PublicMessage>();
+                    }
+
+                    var take = Math.Min(limit, cached.Tail.Count - lo);
+                    var snapshot = new List<PublicMessage>(take);
+                    for (var i = 0; i < take; i++)
+                    {
+                        snapshot.Add(cached.Tail[lo + i]);
+                    }
+
+                    return snapshot;
+                }
             }
 
             startEpoch = _publicMessagesWriteEpoch;
@@ -1365,13 +1427,34 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         try
         {
             var messages = await ReadPublicMessagesCoreAsync(connection, sessionId, after, limit, cancellationToken);
-            if (after == 0 && messages.Count < limit)
+            if (messages.Count < limit)
             {
                 lock (_publicMessagesCacheGate)
                 {
-                    if (_publicMessagesWriteEpoch == startEpoch && !_publicMessagesCache.ContainsKey(sessionId))
+                    if (_publicMessagesWriteEpoch == startEpoch)
                     {
-                        _publicMessagesCache[sessionId] = [.. messages];
+                        var startIdx = messages.Count > MaxPublicMessageTailCacheSize
+                            ? messages.Count - MaxPublicMessageTailCacheSize
+                            : 0;
+                        var coveredAfter = startIdx > 0 ? messages[startIdx - 1].Sequence : after;
+                        var maxSequence = messages.Count > 0 ? messages[^1].Sequence : after;
+
+                        if (!_publicMessagesCache.TryGetValue(sessionId, out var existing)
+                            || (messages.Count > 0 && (coveredAfter < existing.CoveredAfter || maxSequence > existing.MaxSequence)))
+                        {
+                            var tail = new List<PublicMessage>(messages.Count - startIdx);
+                            for (var i = startIdx; i < messages.Count; i++)
+                            {
+                                tail.Add(messages[i]);
+                            }
+
+                            _publicMessagesCache[sessionId] = new PublicMessageTailCache
+                            {
+                                CoveredAfter = coveredAfter,
+                                MaxSequence = maxSequence,
+                                Tail = tail,
+                            };
+                        }
                     }
                 }
             }
@@ -1617,7 +1700,18 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         };
     }
 
-    public void Dispose() => _writeLock.Dispose();
+    public void Dispose()
+    {
+        ClearPool(_readWriteConnectionString);
+        ClearPool(_readOnlyConnectionString);
+        _writeLock.Dispose();
+    }
+
+    private static void ClearPool(string connectionString)
+    {
+        using var connection = new SqliteConnection(connectionString);
+        SqliteConnection.ClearPool(connection);
+    }
 
     private static async Task<int> ReadRevisionAsync(
         SqliteConnection connection,
@@ -1873,15 +1967,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
 
         try
         {
-            var builder = new SqliteConnectionStringBuilder
-            {
-                DataSource = _databasePath,
-                Mode = SqliteOpenMode.ReadOnly,
-                // WAL 模式下禁止 Shared Cache，否则写事务刷盘期间会阻塞同进程并发只读快照。
-                Cache = SqliteCacheMode.Private,
-                Pooling = false,
-            };
-            using var connection = new SqliteConnection(builder.ToString());
+            using var connection = new SqliteConnection(_readOnlyConnectionString);
             connection.Open();
             using var command = connection.CreateCommand();
             command.CommandText =
@@ -1905,15 +1991,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {
-        var builder = new SqliteConnectionStringBuilder
-        {
-            DataSource = _databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            // WAL 模式下使用 Private Cache，确保写盘提交不阻塞并发只读心跳查询。
-            Cache = SqliteCacheMode.Private,
-            Pooling = false,
-        };
-        var connection = new SqliteConnection(builder.ToString());
+        var connection = new SqliteConnection(_readWriteConnectionString);
         await connection.OpenAsync(cancellationToken);
         return connection;
     }

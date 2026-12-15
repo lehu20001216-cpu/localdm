@@ -444,7 +444,7 @@ public sealed class TabletPackageModeTests : IDisposable
             pixels[i] = (byte)((i + marker) % 256);
         }
 
-        File.WriteAllBytes(path, TestPngWriter.Encode(pixels, 24, 16));
+        File.WriteAllBytes(path, LocalDm.Core.RgbPngEncoder.Encode(pixels, 24, 16));
     }
 
     private static string Project(string projectFileName)

@@ -30,43 +30,10 @@ public static partial class TabletWebHost
             IPublicFeedSource source,
             HttpContext context) =>
         {
-            var deviceKey = TabletSessions.KeyFor(context);
-            if (deviceKey is null) return Results.Unauthorized();
-            if (!library.TryFind(cueId, out var cue)) return Results.NotFound();
-
-            if (!TryReadDeliveryId(context, out var requestedDeliveryId, out var invalidDelivery))
-                return invalidDelivery!;
-
-            var identity = await captureIdentity(source,
-                liveId => state.CaptureTaskIdentity(liveId, deviceKey), context.RequestAborted);
-            if (identity.RoleId is null)
-            {
-                return Results.Json(
-                    new { ok = false, code = "NO_ROLE", message = "请先认领角色。" },
-                    statusCode: StatusCodes.Status403Forbidden,
-                    options: UiJson);
-            }
-
-            if (cue.IsPrivate && !string.Equals(cue.TargetRoleId, identity.RoleId, StringComparison.Ordinal))
-            {
-                return Results.Json(
-                    new { ok = false, code = "NOT_YOUR_AUDIO", message = "这段音频不属于你认领的角色。" },
-                    statusCode: StatusCodes.Status403Forbidden,
-                    options: UiJson);
-            }
-
-            if (cue.IsPrivate)
-            {
-                var history = await whisper.ReadAsync(deviceKey, identity, context.RequestAborted);
-                if (!history.Ok)
-                {
-                    return Results.Json(new { ok = false, code = history.Code, message = history.Message },
-                        statusCode: history.HttpStatus, options: UiJson);
-                }
-
-                if (FindPrivateDelivery(history.Messages, cueId, identity.RoleId, requestedDeliveryId) is null)
-                    return Results.NotFound(new { ok = false, code = "AUDIO_DELIVERY_NOT_FOUND" });
-            }
+            var (authorized, failure) = await AuthorizeAudioCueAsync(
+                cueId, library, state, whisper, source, context, captureIdentity);
+            if (failure is not null) return failure;
+            var (deviceKey, cue, identity, _, _) = authorized!.Value;
 
             var current = await captureIdentity(source,
                 liveId => state.CaptureTaskIdentity(liveId, deviceKey), context.RequestAborted);
@@ -99,47 +66,10 @@ public static partial class TabletWebHost
             IPublicFeedSource source,
             HttpContext context) =>
         {
-            var deviceKey = TabletSessions.KeyFor(context);
-            if (deviceKey is null) return Results.Unauthorized();
-            if (!library.TryFind(cueId, out var cue)) return Results.NotFound();
-
-            if (!TryReadDeliveryId(context, out var requestedDeliveryId, out var invalidDelivery))
-                return invalidDelivery!;
-
-            var identity = await captureIdentity(source,
-                liveId => state.CaptureTaskIdentity(liveId, deviceKey), context.RequestAborted);
-            var roleId = identity.RoleId;
-            if (roleId is null)
-            {
-                return Results.Json(
-                    new { ok = false, code = "NO_ROLE", message = "请先认领角色。" },
-                    statusCode: StatusCodes.Status403Forbidden,
-                    options: UiJson);
-            }
-
-            if (cue.IsPrivate && !string.Equals(cue.TargetRoleId, roleId, StringComparison.Ordinal))
-            {
-                return Results.Json(
-                    new { ok = false, code = "NOT_YOUR_AUDIO", message = "这段音频不属于你认领的角色。" },
-                    statusCode: StatusCodes.Status403Forbidden,
-                    options: UiJson);
-            }
-
-            long deliveryId = 0;
-            if (cue.IsPrivate)
-            {
-                var history = await whisper.ReadAsync(deviceKey, identity, context.RequestAborted);
-                if (!history.Ok)
-                {
-                    return Results.Json(new { ok = false, code = history.Code, message = history.Message },
-                        statusCode: history.HttpStatus, options: UiJson);
-                }
-
-                var foundDelivery = FindPrivateDelivery(history.Messages, cueId, roleId, requestedDeliveryId);
-                if (foundDelivery is null)
-                    return Results.NotFound(new { ok = false, code = "AUDIO_DELIVERY_NOT_FOUND" });
-                deliveryId = foundDelivery.Value;
-            }
+            var (authorized, failure) = await AuthorizeAudioCueAsync(
+                cueId, library, state, whisper, source, context, captureIdentity);
+            if (failure is not null) return failure;
+            var (deviceKey, cue, identity, roleId, deliveryId) = authorized!.Value;
 
             var committed = await invokeWithCurrentSession(source, liveId => state.TryCommitAudioIdentity(
                 identity,
@@ -168,6 +98,67 @@ public static partial class TabletWebHost
                 total = needed.Length,
             }, options: UiJson);
         });
+    }
+
+    private readonly record struct AuthorizedAudioCue(
+        string DeviceKey,
+        TabletAudioCue Cue,
+        TabletTaskIdentity Identity,
+        string RoleId,
+        long DeliveryId);
+
+    private static async Task<(AuthorizedAudioCue? Context, IResult? Failure)> AuthorizeAudioCueAsync(
+        string cueId,
+        ITabletAudioLibrary library,
+        TabletSpikeState state,
+        TabletWhisperService whisper,
+        IPublicFeedSource source,
+        HttpContext context,
+        Func<IPublicFeedSource, Func<string, TabletTaskIdentity>, CancellationToken, Task<TabletTaskIdentity>> captureIdentity)
+    {
+        var deviceKey = TabletSessions.KeyFor(context);
+        if (deviceKey is null) return (null, Results.Unauthorized());
+        if (!library.TryFind(cueId, out var cue)) return (null, Results.NotFound());
+
+        if (!TryReadDeliveryId(context, out var requestedDeliveryId, out var invalidDelivery))
+            return (null, invalidDelivery!);
+
+        var identity = await captureIdentity(source,
+            liveId => state.CaptureTaskIdentity(liveId, deviceKey), context.RequestAborted);
+        var roleId = identity.RoleId;
+        if (roleId is null)
+        {
+            return (null, Results.Json(
+                new { ok = false, code = "NO_ROLE", message = "请先认领角色。" },
+                statusCode: StatusCodes.Status403Forbidden,
+                options: UiJson));
+        }
+
+        if (cue.IsPrivate && !string.Equals(cue.TargetRoleId, roleId, StringComparison.Ordinal))
+        {
+            return (null, Results.Json(
+                new { ok = false, code = "NOT_YOUR_AUDIO", message = "这段音频不属于你认领的角色。" },
+                statusCode: StatusCodes.Status403Forbidden,
+                options: UiJson));
+        }
+
+        long deliveryId = 0;
+        if (cue.IsPrivate)
+        {
+            var history = await whisper.ReadAsync(deviceKey, identity, context.RequestAborted);
+            if (!history.Ok)
+            {
+                return (null, Results.Json(new { ok = false, code = history.Code, message = history.Message },
+                    statusCode: history.HttpStatus, options: UiJson));
+            }
+
+            var foundDelivery = FindPrivateDelivery(history.Messages, cueId, roleId, requestedDeliveryId);
+            if (foundDelivery is null)
+                return (null, Results.NotFound(new { ok = false, code = "AUDIO_DELIVERY_NOT_FOUND" }));
+            deliveryId = foundDelivery.Value;
+        }
+
+        return (new AuthorizedAudioCue(deviceKey, cue, identity, roleId, deliveryId), null);
     }
 
     private static bool TryReadDeliveryId(HttpContext context, out long? deliveryId, out IResult? failure)

@@ -528,6 +528,74 @@ public sealed class SessionStoreTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Disposing_pooled_session_store_releases_database_files_without_ClearAllPools()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var isolatedDir = Path.Combine(Path.GetTempPath(), "localdm-pool-dispose-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(isolatedDir);
+        var dbPath = Path.Combine(isolatedDir, "sessions.db");
+
+        using (var store = new SessionStore(dbPath))
+        {
+            await store.InitializeAsync(ct);
+            await store.SaveSessionAsync(NewSession("s-pool"), ct);
+            _ = await store.LoadSessionAsync("s-pool", ct);
+        }
+
+        // Must succeed immediately after Dispose() without calling SqliteConnection.ClearAllPools().
+        Directory.Delete(isolatedDir, recursive: true);
+        Assert.False(Directory.Exists(isolatedDir));
+    }
+
+    [Fact]
+    public async Task Public_message_tail_cache_serves_steady_state_and_reflects_new_appends_immediately()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(_root, "tail-cache.db");
+
+        using (var seed = new SessionStore(dbPath))
+        {
+            await seed.InitializeAsync(ct);
+            for (var i = 1; i <= 250; i++)
+            {
+                await seed.AppendPublicMessageAsync(new PublicMessage
+                {
+                    SessionId = "s-tail",
+                    MessageId = $"m-{i}",
+                    Author = PublicMessageAuthor.Host,
+                    Text = $"消息 {i}",
+                    CreatedAt = DateTimeOffset.UnixEpoch,
+                    Kind = PublicMessageKind.HostReply,
+                }, ct);
+            }
+        }
+
+        using var store = new SessionStore(dbPath);
+        await store.InitializeAsync(ct);
+
+        var initialTail = await store.ReadPublicMessagesAsync("s-tail", 245, 50, ct);
+        Assert.Equal(new long[] { 246, 247, 248, 249, 250 }, initialTail.Select(m => m.Sequence));
+
+        var steady = await store.ReadPublicMessagesAsync("s-tail", 250, 50, ct);
+        Assert.Empty(steady);
+
+        await store.AppendPublicMessageAsync(new PublicMessage
+        {
+            SessionId = "s-tail",
+            MessageId = "m-251",
+            Author = PublicMessageAuthor.Host,
+            Text = "消息 251",
+            CreatedAt = DateTimeOffset.UnixEpoch,
+            Kind = PublicMessageKind.HostReply,
+        }, ct);
+
+        var afterAppend = await store.ReadPublicMessagesAsync("s-tail", 250, 50, ct);
+        var single = Assert.Single(afterAppend);
+        Assert.Equal(251L, single.Sequence);
+        Assert.Equal("m-251", single.MessageId);
+    }
+
     private static GameEvent NewEvent(Session s, GameCommand c) => new()
     {
         EventId = Guid.NewGuid().ToString("N"),

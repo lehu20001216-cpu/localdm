@@ -276,6 +276,6 @@ internal static class NativePdf
             rgb[i * 3 + 2] = pixels[i * 4];
         }
 
-        return TestPngWriter.Encode(rgb, software.PixelWidth, software.PixelHeight);
+        return LocalDm.Core.RgbPngEncoder.Encode(rgb, software.PixelWidth, software.PixelHeight);
     }
 }

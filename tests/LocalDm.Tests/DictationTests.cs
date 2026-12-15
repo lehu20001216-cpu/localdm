@@ -245,6 +245,121 @@ public sealed class DictationTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(48000, 2, true)]
+    [InlineData(44100, 1, true)]
+    [InlineData(16000, 1, false)]
+    public void Wasapi_converter_resamples_native_formats_to_16khz_mono_pcm16(int sampleRate, int channels, bool ieeeFloat)
+    {
+        var format = ieeeFloat
+            ? NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, channels)
+            : new NAudio.Wave.WaveFormat(sampleRate, 16, channels);
+        var converter = new WasapiPcm16kConverter(format);
+
+        int totalFrames = sampleRate / 2; // 500 ms
+        int bytesPerSample = ieeeFloat ? 4 : 2;
+        var input = new byte[totalFrames * channels * bytesPerSample];
+        for (int f = 0; f < totalFrames; f++)
+        {
+            float s = 0.5f * MathF.Sin(2f * MathF.PI * 440f * f / sampleRate);
+            for (int c = 0; c < channels; c++)
+            {
+                int offset = (f * channels + c) * bytesPerSample;
+                if (ieeeFloat)
+                {
+                    BitConverter.TryWriteBytes(input.AsSpan(offset, 4), s);
+                }
+                else
+                {
+                    short v = (short)MathF.Round(s * 32767f);
+                    BitConverter.TryWriteBytes(input.AsSpan(offset, 2), v);
+                }
+            }
+        }
+
+        // Feed in 10 chunks like live WASAPI callbacks.
+        int chunkSize = input.Length / 10;
+        chunkSize -= chunkSize % (channels * bytesPerSample);
+        var totalPcm = new List<byte>();
+        for (int offset = 0; offset < input.Length; offset += chunkSize)
+        {
+            int len = Math.Min(chunkSize, input.Length - offset);
+            var outBytes = converter.Convert(input.AsSpan(offset, len));
+            Assert.Equal(0, outBytes.Length % 2);
+            totalPcm.AddRange(outBytes);
+        }
+
+        // 500 ms at 16 kHz mono 16-bit = 16000 bytes (±10% for resampler lookahead).
+        Assert.InRange(totalPcm.Count, 14000, 17000);
+    }
+
+    [Fact]
+    public void Wasapi_device_catalog_resolves_exact_legacy_31_char_prefix_default_and_empty()
+    {
+        var devices = new[]
+        {
+            "Microphone (Realtek High Definition Audio)",
+            "Headset Microphone (HyperX Cloud II Wireless)",
+        };
+
+        Assert.Equal(1, WasapiDeviceCatalog.ResolveDeviceIndex(devices, "Headset Microphone (HyperX Cloud II Wireless)"));
+        Assert.Equal(0, WasapiDeviceCatalog.ResolveDeviceIndex(devices, "Microphone (Realtek High Defini"));
+        Assert.Equal(1, WasapiDeviceCatalog.ResolveDeviceIndex(devices, "NonExistent Mic", defaultDeviceName: devices[1]));
+        Assert.Equal(0, WasapiDeviceCatalog.ResolveDeviceIndex(devices, null));
+
+        var ex = Assert.Throws<InvalidOperationException>(() => WasapiDeviceCatalog.ResolveDeviceIndex([], null));
+        Assert.Equal(WasapiDeviceCatalog.NoMicrophoneMessage, ex.Message);
+    }
+
+    [Fact]
+    public async Task Online_dictation_service_runs_through_audio_source_and_emits_partials_and_final()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var audio = new ManualAudioSource();
+        var decoder = new StubOnlineDecoder("你好", "你好世界");
+        var partials = new List<string>();
+        var levels = new List<double>();
+
+        using var service = new OnlineDictationService(
+            Path.Combine(_tempDir, "online-data"),
+            audioSourceFactory: () => audio,
+            decoderFactory: () => decoder);
+        service.Progress += text => partials.Add(text);
+        service.InputLevelChanged += lvl => levels.Add(lvl);
+
+        var startErr = await service.StartAsync(ct);
+        Assert.Null(startErr);
+        Assert.Equal(DictationState.Listening, service.State);
+
+        audio.Push(new byte[3200]);
+        var result = await service.StopAsync(ct);
+
+        Assert.Null(result.Problem);
+        Assert.Equal("你好世界", result.Text);
+        Assert.Equal(DictationState.Idle, service.State);
+        Assert.Contains("你好", partials);
+        Assert.NotEmpty(levels);
+        Assert.True(audio.Stopped);
+    }
+
+    private sealed class ManualAudioSource : IDictationAudioSource
+    {
+        public event Action<byte[]>? PcmDataAvailable;
+        public string? ActiveDeviceName => "Fake WASAPI Mic";
+        public bool Stopped { get; private set; }
+        public void Start(string? preferredDeviceName) => Stopped = false;
+        public void Push(byte[] pcm) => PcmDataAvailable?.Invoke(pcm);
+        public void Stop() => Stopped = true;
+        public void Dispose() => Stop();
+    }
+
+    private sealed class StubOnlineDecoder(string partial, string final) : LocalDm.Infrastructure.Voice.IOnlineSpeechDecoder
+    {
+        public LocalDm.Infrastructure.Voice.RecognitionPartial Accept(float[] samples) => new(partial, 0.5, true);
+        public string Finish() => final;
+        public void Dispose() { }
+    }
+
     private static void WriteTestWav(string path, int sampleRate, int durationMs)
     {
         int sampleCount = sampleRate * durationMs / 1000;

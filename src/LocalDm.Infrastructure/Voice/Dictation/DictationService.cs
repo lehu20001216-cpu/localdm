@@ -57,7 +57,7 @@ public sealed class DictationService : IDictationService
     public DictationService(DictationModelStore store)
         : this(
             store,
-            audioSourceFactory: () => new WaveInAudioSource(),
+            audioSourceFactory: () => new WasapiAudioSource(),
             recognizerFactory: dir => new DictationRecognizer(dir),
             vadFactory: null,
             skipModelEnsure: false)
@@ -100,14 +100,14 @@ public sealed class DictationService : IDictationService
         }
     }
 
-    public IReadOnlyList<string> ListInputDevices() => WaveInDeviceCatalog.ListDevices();
+    public IReadOnlyList<string> ListInputDevices() => WasapiDeviceCatalog.ListDevices();
 
     public IDisposable? StartInputMonitor(string? deviceName, Action<double> onLevel)
     {
         ArgumentNullException.ThrowIfNull(onLevel);
         try
         {
-            return new WaveInLevelMonitor(deviceName, onLevel);
+            return new DictationLevelMonitor(deviceName, onLevel);
         }
         catch (Exception ex)
         {

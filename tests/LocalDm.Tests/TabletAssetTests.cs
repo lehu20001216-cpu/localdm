@@ -770,7 +770,7 @@ public sealed class TabletAssetTests : IDisposable
     private string WritePng(string name, Bitmap bitmap)
     {
         var path = Path.Combine(_root, name);
-        File.WriteAllBytes(path, TestPngWriter.Encode(bitmap.Pixels, bitmap.Width, bitmap.Height));
+        File.WriteAllBytes(path, LocalDm.Core.RgbPngEncoder.Encode(bitmap.Pixels, bitmap.Width, bitmap.Height));
         return path;
     }
 

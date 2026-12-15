@@ -46,7 +46,7 @@ public static class PublicIntroService
 
         var fileById = basePackage.SourceFiles.ToDictionary(f => f.FileId, StringComparer.Ordinal);
         var assetRoot = effectiveAssetsDir is not null
-            ? Path.Combine(effectiveAssetsDir, manifest.AssetRootFingerprint)
+            ? TabletPathValidation.ResolveAssetRoot(effectiveAssetsDir, manifest.AssetRootFingerprint)
             : null;
 
         foreach (var role in basePackage.Roles)
@@ -137,8 +137,8 @@ public static class PublicIntroService
     {
         Directory.CreateDirectory(backupDir);
         CopyIfNotBackedUp(packagePath, backupDir);
-        var sidecar = Path.Combine(assetsDir, packageId + ".tablet.json");
-        var privateSidecar = Path.Combine(assetsDir, packageId + ".tablet.private.json");
+        var sidecar = TabletPathValidation.ResolveSidecarPath(assetsDir, packageId);
+        var privateSidecar = TabletPathValidation.ResolveSidecarPath(assetsDir, packageId, isPrivate: true);
         CopyIfNotBackedUp(sidecar, backupDir);
         CopyIfNotBackedUp(privateSidecar, backupDir);
     }
@@ -303,10 +303,18 @@ public static class PublicIntroService
             return null;
         }
 
-        var assetRoot = Path.GetFullPath(Path.Combine(assetsDir, package.Tablet.AssetRootFingerprint));
-        var normalized = asset.RelativePath.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
-        var fullPath = Path.GetFullPath(Path.Combine(assetRoot, normalized));
-        if (!fullPath.StartsWith(assetRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(fullPath))
+        string fullPath;
+        try
+        {
+            var assetRoot = TabletPathValidation.ResolveAssetRoot(assetsDir, package.Tablet.AssetRootFingerprint);
+            fullPath = TabletPathValidation.ResolveContainedPath(assetRoot, asset.RelativePath);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+
+        if (!File.Exists(fullPath))
         {
             return null;
         }
