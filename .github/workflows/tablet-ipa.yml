@@ -25,6 +25,13 @@ on:
           - macos-latest
           - macos-15
 
+permissions:
+  contents: read
+
+concurrency:
+  group: tablet-ipa-${{ inputs.profile || 'release' }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   ipa:
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
@@ -52,12 +59,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - run: npx tsc --noEmit
       - name: 运行平板单元测试（云端无本地未入库 docs/ui-redesign 时跳过 3 条设计稿生成器同步测试）
-        run: |
-          if [ -d "../../docs/ui-redesign" ]; then
-            npx jest --ci
-          else
-            npx jest --ci '^(?!.*(designKeyframesSync|designSpecSync|motionCasesSync)\.test\.ts$).+'
-          fi
+        run: pnpm run test:ci
       - name: 生成 iOS 原生工程
         run: npx expo prebuild --platform ios --clean
       - name: 探测并择优选择 Xcode（优先 Xcode 26 解锁 iOS 26 SpeechAnalyzer）
