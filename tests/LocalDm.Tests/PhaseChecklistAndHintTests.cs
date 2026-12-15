@@ -33,7 +33,6 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -934,7 +933,6 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
         {
             Host.Dispose();
             Store.Dispose();
-            SqliteConnection.ClearAllPools();
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }

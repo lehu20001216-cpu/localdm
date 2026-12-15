@@ -25,7 +25,6 @@ public sealed class TabletPublicFeedTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -171,7 +170,6 @@ public sealed class TabletPublicFeedTests : IDisposable
         }
 
         // 强退：清空连接池后重新打开同一个文件
-        SqliteConnection.ClearAllPools();
 
         using (var reopened = new SessionStore(path))
         {
@@ -263,7 +261,7 @@ public sealed class TabletPublicFeedTests : IDisposable
         }
 
         // 把公开消息表换成一条永远不通过的约束：写进去就失败
-        await using (var connection = new SqliteConnection($"Data Source={path}"))
+        await using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
         {
             await connection.OpenAsync(TestContext.Current.CancellationToken);
             await using var command = connection.CreateCommand();
@@ -362,7 +360,7 @@ public sealed class TabletPublicFeedTests : IDisposable
     /// <summary>造一个「还没有公开消息表」的旧库：只有当时的几个表。</summary>
     private static async Task CreateOldDatabaseAsync(string path)
     {
-        await using var connection = new SqliteConnection($"Data Source={path}");
+        await using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText =

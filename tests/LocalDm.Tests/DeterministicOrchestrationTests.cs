@@ -23,7 +23,6 @@ public sealed class DeterministicOrchestrationTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);

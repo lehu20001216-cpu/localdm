@@ -26,7 +26,6 @@ public sealed class PcAuditRegressionTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -41,7 +40,7 @@ public sealed class PcAuditRegressionTests : IDisposable
     {
         var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
-        var host = NewHost(new GatedGateway(), new NoopTts(), store, autoRead: false);
+        using var host = NewHost(new GatedGateway(), new NoopTts(), store, autoRead: false);
         var package = DemoPackage.Create();
         await host.LoadPackageAsync(package);
 
@@ -101,7 +100,7 @@ public sealed class PcAuditRegressionTests : IDisposable
             ContextWindowTokens = 300,
             TabletMentionOnly = false,
         };
-        var host = new HostViewModel(
+        using var host = new HostViewModel(
             new HostDirector(gateway, new NoopTts()),
             () => settings,
             new HostIntentRouter(),
@@ -186,7 +185,7 @@ public sealed class PcAuditRegressionTests : IDisposable
         // 篡改源文件（或重导包后 ManifestHash 变化）
         await File.WriteAllTextAsync(sourcePath, "被改动的内容", TestContext.Current.CancellationToken);
 
-        var host = NewHost(new GatedGateway(), new NoopTts(), store, autoRead: false);
+        using var host = NewHost(new GatedGateway(), new NoopTts(), store, autoRead: false);
         await host.LoadPackageAsync(package);
 
         Assert.Null(host.Session.Package);

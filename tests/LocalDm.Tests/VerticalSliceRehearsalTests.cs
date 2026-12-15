@@ -42,7 +42,6 @@ public sealed class VerticalSliceRehearsalTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);

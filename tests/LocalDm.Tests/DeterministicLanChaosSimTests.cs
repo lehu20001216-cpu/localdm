@@ -23,7 +23,6 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             if (Directory.Exists(_root))

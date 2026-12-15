@@ -253,7 +253,7 @@ public sealed class FlowContractTests
             var unvoted = await store.LoadSessionAsync(session.SessionId, TestContext.Current.CancellationToken);
             Assert.Null(unvoted!.VoteSummary);
             Assert.Equal("vote-two", Advance(unvoted, package, "legacy-empty").CurrentPhaseId);
-            using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root, "sessions.db")}"))
+            using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root, "sessions.db")};Pooling=False"))
             {
                 await db.OpenAsync(TestContext.Current.CancellationToken);
                 await using var cmd = db.CreateCommand();
@@ -287,7 +287,6 @@ public sealed class FlowContractTests
         }
         finally
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try
             {
                 Directory.Delete(root, recursive: true);
@@ -314,7 +313,7 @@ public sealed class FlowContractTests
             }
 
             // 模拟旧版本的写法：vote_summary 里是裸数组，没有环节归属
-            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
             {
                 await connection.OpenAsync(TestContext.Current.CancellationToken);
                 await using var command = connection.CreateCommand();
@@ -325,7 +324,6 @@ public sealed class FlowContractTests
                 await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
             }
 
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             using var reopened = new LocalDm.Infrastructure.Storage.SessionStore(dbPath);
             var loaded = await reopened.LoadSessionAsync("session-contract", TestContext.Current.CancellationToken);
 
@@ -336,7 +334,6 @@ public sealed class FlowContractTests
         }
         finally
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try
             {
                 Directory.Delete(root, recursive: true);

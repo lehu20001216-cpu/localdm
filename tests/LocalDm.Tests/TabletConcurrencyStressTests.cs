@@ -25,7 +25,6 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             if (Directory.Exists(_root))

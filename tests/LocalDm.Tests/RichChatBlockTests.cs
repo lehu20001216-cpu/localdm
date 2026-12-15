@@ -28,7 +28,6 @@ public sealed class RichChatBlockTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -576,7 +575,7 @@ public sealed class RichChatBlockTests : IDisposable
     public async Task Legacy_sqlite_tables_without_blocks_json_migrate_idempotently_and_preserve_plaintext_messages()
     {
         var dbPath = Path.Combine(_root, "legacy-blocks.db");
-        await using (var conn = new SqliteConnection($"Data Source={dbPath}"))
+        await using (var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
         {
             await conn.OpenAsync(TestContext.Current.CancellationToken);
             await using var cmd = conn.CreateCommand();

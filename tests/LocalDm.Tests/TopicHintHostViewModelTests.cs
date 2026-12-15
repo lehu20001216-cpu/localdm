@@ -21,7 +21,6 @@ public sealed class TopicHintHostViewModelTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
     }
 
@@ -337,7 +336,6 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         {
             Host.Dispose();
             Store.Dispose();
-            SqliteConnection.ClearAllPools();
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }

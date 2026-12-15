@@ -27,7 +27,6 @@ public sealed class TopicHintProtocolTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
     }
 
@@ -106,7 +105,7 @@ public sealed class TopicHintProtocolTests : IDisposable
         var gateway = new ProtoGateway();
         var tts = new ProtoTts();
         var director = new HostDirector(gateway, tts);
-        var host = new HostViewModel(
+        using var host = new HostViewModel(
             director,
             () => context.Settings.Load(),
             new HostIntentRouter(),

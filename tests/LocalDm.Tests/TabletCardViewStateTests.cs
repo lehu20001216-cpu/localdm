@@ -852,7 +852,6 @@ public sealed class TabletCardViewStateTests : IDisposable
         {
             dispatcher?.InvokeShutdown();
             uiThread.Join(TimeSpan.FromSeconds(5));
-            SqliteConnection.ClearAllPools();
             Directory.Delete(root, recursive: true);
         }
     }

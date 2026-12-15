@@ -30,7 +30,6 @@ public sealed class WhisperIsolationTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -188,7 +187,7 @@ public sealed class WhisperIsolationTests : IDisposable
     public async Task Legacy_sqlite_archive_gets_private_messages_table_without_losing_existing_tables()
     {
         var dbPath = Path.Combine(_root, "legacy.db");
-        await using (var connection = new SqliteConnection($"Data Source={dbPath}"))
+        await using (var connection = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
         {
             await connection.OpenAsync(TestContext.Current.CancellationToken);
             await using var command = connection.CreateCommand();
@@ -220,7 +219,7 @@ public sealed class WhisperIsolationTests : IDisposable
         using var store = new SessionStore(dbPath);
         await store.InitializeAsync(TestContext.Current.CancellationToken);
 
-        await using var verify = new SqliteConnection($"Data Source={dbPath}");
+        await using var verify = new SqliteConnection($"Data Source={dbPath};Pooling=False");
         await verify.OpenAsync(TestContext.Current.CancellationToken);
         Assert.Equal(1L, await ScalarLongAsync(verify, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'private_messages'"));
         Assert.Equal(1L, await ScalarLongAsync(verify, "SELECT COUNT(*) FROM dm_conversations WHERE session_id = 'legacy-session'"));
@@ -598,7 +597,7 @@ public sealed class WhisperIsolationTests : IDisposable
 
     private static async Task<IReadOnlyList<string>> ReadPrivateRowsAsync(string dbPath, string sessionId, string roleId)
     {
-        await using var connection = new SqliteConnection($"Data Source={dbPath}");
+        await using var connection = new SqliteConnection($"Data Source={dbPath};Pooling=False");
         await connection.OpenAsync(TestContext.Current.CancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT role || ':' || content FROM private_messages WHERE session_id = $session AND role_id = $role ORDER BY sequence";
