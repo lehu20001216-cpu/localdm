@@ -89,7 +89,7 @@ it('窄窗抽屉和窄窗指引都可用退出键关闭，并把焦点还给各�
   }))
   try {
     mount(async () => {})
-    for (const label of ['展开场控抽屉', '指引']) {
+    for (const label of ['打开场控', '指引']) {
       const opener = screen.getByRole('button', { name: label })
       opener.focus()
       fireEvent.click(opener)

@@ -201,12 +201,12 @@ describe('主持台 p4 场景', () => {
     }
     renderHost(snapshot)
 
-    fireEvent.click(await screen.findByRole('button', { name: '展开场控抽屉' }))
+    fireEvent.click(await screen.findByRole('button', { name: '打开场控' }))
     const drawer = await screen.findByRole('complementary', { name: '场控抽屉' })
     expect(drawer).toBeVisible()
-    expect(drawer).toHaveClass('ans', 'sb', 'open', 'in')
+    expect(drawer).toHaveClass('ans', 'open', 'in')
     expect(within(drawer).getByText('地点甲 · 3 张')).toBeVisible()
-    fireEvent.click(within(drawer).getByRole('button', { name: '收起' }))
+    fireEvent.click(within(drawer).getByRole('button', { name: '收起场控' }))
     await waitFor(() => expect(drawer).toHaveAttribute('aria-hidden', 'true'))
   })
 

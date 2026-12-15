@@ -362,7 +362,7 @@ try {
                 }
                 $tests = $scope.Tests
                 if ($tests.Count) {
-                    if ($app -eq 'tablet-rn') { pnpm exec jest --ci --runInBand --runTestsByPath @tests }
+                    if ($app -eq 'tablet-rn') { pnpm run test:ci -- --runInBand --runTestsByPath @tests }
                     else { pnpm run test @tests }
                     Test-Step "$app 定向测试"
                 }
@@ -556,7 +556,7 @@ try {
             npx tsc --noEmit
             Test-Step 'tablet-rn 类型检查'
             Write-Host "[tablet-rn] jest"
-            npx jest --ci
+            pnpm run test:ci
             Test-Step 'tablet-rn jest'
         }
         finally { Pop-Location }

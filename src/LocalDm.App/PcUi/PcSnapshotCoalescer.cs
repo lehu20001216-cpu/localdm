@@ -223,22 +223,6 @@ public sealed class PcSnapshotCoalescer : IDisposable
         if (_disposed) return;
 
         var bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot, _wireJson);
-        if (_offloadSerialization && !force)
-        {
-            // 版本号递增必须与 _emitEnvelope 在同一 UI 线程原子执行：
-            // 否则后台线程先递增 _snapshotRevision、UI 线程后投递快照期间，
-            // WebMessageReceived 调用 RefreshRevision() 会读到前端尚未收到的新版本而误拒 stale-context。
-            _dispatchToUi(() => CommitAndEmitOnUi(epoch, seq, bytes, force: false));
-            return;
-        }
-
-        CommitAndEmitOnUi(epoch, seq, bytes, force);
-    }
-
-    private void CommitAndEmitOnUi(Guid epoch, long seq, byte[] bytes, bool force)
-    {
-        if (_disposed || !_canEmit()) return;
-
         long revision;
         bool changed;
         lock (_gate)
@@ -266,8 +250,21 @@ public sealed class PcSnapshotCoalescer : IDisposable
         }
 
         var envelope = BuildEnvelopeJson(epoch, revision, bytes);
-        Interlocked.Increment(ref _publishedCount);
-        _emitEnvelope(envelope);
+        if (_offloadSerialization && !force)
+        {
+            _dispatchToUi(() =>
+            {
+                if (_disposed || !_canEmit()) return;
+                Interlocked.Increment(ref _publishedCount);
+                _emitEnvelope(envelope);
+            });
+        }
+        else
+        {
+            if (_disposed || !_canEmit()) return;
+            Interlocked.Increment(ref _publishedCount);
+            _emitEnvelope(envelope);
+        }
     }
 
     /// <summary>单次直拼快照信封，完全绕过 JsonDocument.Parse 二次解析。</summary>

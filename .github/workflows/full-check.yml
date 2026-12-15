@@ -30,6 +30,7 @@ jobs:
       pc: ${{ steps.diff.outputs.pc }}
       rn: ${{ steps.diff.outputs.rn }}
       flutter: ${{ steps.diff.outputs.flutter }}
+      windows_packaging: ${{ steps.diff.outputs.windows_packaging }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,7 +46,7 @@ jobs:
             BASE=$(git rev-parse HEAD^)
           fi
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            printf '%s=true\n' dotnet pc rn flutter >> "$GITHUB_OUTPUT"
+            printf '%s=true\n' dotnet pc rn flutter windows_packaging >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git -c core.quotepath=false diff --name-only --no-renames "$BASE" HEAD > "$RUNNER_TEMP/changed"
@@ -53,7 +54,8 @@ jobs:
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           if changed '^scripts/check\.ps1$'; then pwsh -NoProfile -File scripts/check.ps1 -Since "$BASE" -Plan; fi
           if changed '^(src/|tests/|tools/LocalDm.Probe/|fixtures/|LocalDm.slnx|Directory\.|global.json|packaging/windows/)'; then echo 'dotnet=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^(apps/pc-ui/|design/tokens/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^packaging/windows/'; then echo 'windows_packaging=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(apps/pc-ui/|design/tokens/|\.githooks/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(apps/tablet-rn/|pnpm-lock\.yaml|pnpm-workspace\.yaml)'; then echo 'rn=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^apps/tablet/'; then echo 'flutter=true' >> "$GITHUB_OUTPUT"; fi
 
@@ -70,6 +72,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+          cache: true
+          cache-dependency-path: |
+            **/packages.lock.json
+            !**/node_modules/**
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -100,11 +106,47 @@ jobs:
         if: needs.scope.outputs.base == ''
         timeout-minutes: 15
         run: dotnet test tests/LocalDm.UiTests --no-build
+      - name: Windows 自包含发布冒烟检查
+        if: needs.scope.outputs.windows_packaging == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $publishDir = Join-Path $env:RUNNER_TEMP 'localdm-publish-win-x64'
+          if (Test-Path $publishDir) { Remove-Item -Recurse -Force $publishDir }
+          $locks = Get-ChildItem -Path . -Recurse -Filter packages.lock.json | Where-Object { $_.FullName -notmatch '[\\/](bin|obj|node_modules)[\\/]' }
+          $lockBytes = @{}
+          foreach ($l in $locks) { $lockBytes[$l.FullName] = [IO.File]::ReadAllBytes($l.FullName) }
+          try {
+            dotnet restore src/LocalDm.App/LocalDm.App.csproj -r win-x64
+            if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed with exit code $LASTEXITCODE" }
+            dotnet publish src/LocalDm.App/LocalDm.App.csproj `
+              -c Release `
+              -r win-x64 `
+              --self-contained true `
+              -p:PublishProfile=WinX64 `
+              -p:SkipPcUiBuild=true `
+              -p:PublishDir="$publishDir\"
+            if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+          }
+          finally {
+            foreach ($k in $lockBytes.Keys) { [IO.File]::WriteAllBytes($k, $lockBytes[$k]) }
+          }
+          foreach ($required in @('LocalDm.exe', 'pc-ui\index.html', 'THIRD-PARTY-NOTICES.txt')) {
+            if (-not (Test-Path (Join-Path $publishDir $required))) {
+              throw "Missing required publish output: $required"
+            }
+          }
+          foreach ($forbidden in @('stories', '.appdata', 'sessions.db', 'settings.json', 'secrets')) {
+            $hit = Get-ChildItem -Path $publishDir -Recurse -Force -Filter $forbidden -ErrorAction SilentlyContinue
+            if ($hit) {
+              throw "Forbidden runtime item found in publish output: $($hit[0].FullName)"
+            }
+          }
 
   pc-ui:
     needs: scope
     if: needs.scope.outputs.pc == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -147,7 +189,29 @@ jobs:
           BASE: ${{ needs.scope.outputs.base }}
         run: ./scripts/check.ps1 -Since $env:BASE -Frontend pc-ui
       - run: npm run build
-      - run: npx playwright install chromium
+      - name: 读取 Playwright 版本
+        id: playwright-version
+        working-directory: .
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const text = fs.readFileSync('pnpm-lock.yaml', 'utf8');
+            const m = text.match(/'@playwright\/test':\r?\n\s+specifier:[^\r\n]+\r?\n\s+version:\s*([^\s(]+)/);
+            if (!m || !m[1]) {
+              console.error('Failed to resolve @playwright/test version from pnpm-lock.yaml');
+              process.exit(1);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + m[1] + '\n');
+          "
+      - name: 缓存 Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ubuntu-24.04-playwright-${{ steps.playwright-version.outputs.version }}
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
       - run: npm run test:widescreen
 
   tablet-rn:
@@ -175,7 +239,7 @@ jobs:
       - if: needs.scope.outputs.base == ''
         run: npx tsc --noEmit
       - if: needs.scope.outputs.base == ''
-        run: npx jest --ci
+        run: pnpm run test:ci
       - if: needs.scope.outputs.base != ''
         shell: pwsh
         working-directory: .

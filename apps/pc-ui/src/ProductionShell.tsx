@@ -4066,9 +4066,8 @@ function ProductionHost({
   const stageControlOpenRef = useRef(stageControlOpen)
   stageControlOpenRef.current = stageControlOpen
 
-  const narrowEdgeActive = showEdgeHandle || (narrowDrawer && !logOpen)
   useEffect(() => {
-    if (!narrowEdgeActive || stageControlOpen || reducedMotion || edgePulseShownRef.current) return
+    if (!showEdgeHandle || stageControlOpen || reducedMotion || edgePulseShownRef.current) return
     edgePulseStartRef.current = window.setTimeout(() => {
       edgePulseStartRef.current = null
       if (stageControlOpenRef.current) return
@@ -4083,7 +4082,7 @@ function ProductionHost({
       if (edgePulseStartRef.current !== null) window.clearTimeout(edgePulseStartRef.current)
       edgePulseStartRef.current = null
     }
-  }, [narrowEdgeActive, stageControlOpen, reducedMotion])
+  }, [showEdgeHandle, stageControlOpen, reducedMotion])
   useEffect(() => () => {
     if (edgePulseStartRef.current !== null) window.clearTimeout(edgePulseStartRef.current)
     if (edgePulseEndRef.current !== null) window.clearTimeout(edgePulseEndRef.current)
@@ -4354,8 +4353,7 @@ function ProductionHost({
   useEffect(() => {
     setSide(null)
     setMaterial(null)
-    if (narrowDrawer) setStageControlOpen(false)
-  }, [session.sessionId, currentPhase?.number, narrowDrawer, setStageControlOpen])
+  }, [session.sessionId, currentPhase?.number])
   const edgeRef = useRef<HTMLButtonElement>(null)
   const drawerOpener = useRef<HTMLButtonElement | null>(null)
   const returnOnClose = useRef(false)
@@ -4633,18 +4631,13 @@ function ProductionHost({
                 onDictatingChange={setIsDictating}
               />
         {narrowDrawer && !logOpen && (!stageControlOpen ?
-          <button type="button" className={edgePulse ? 'edge pl' : 'edge'} ref={edgeRef} data-testid="host-control-edge"
-            aria-label="展开场控抽屉" aria-expanded={stageControlOpen}
+          <button type="button" className={edgePulse ? 'edge pl' : 'edge'} ref={edgeRef} data-testid="host-control-edge" aria-label="打开场控"
             onClick={() => { drawerOpener.current = null; setStageControlOpen(true) }}><i/></button>
-          : <button type="button" className="mk dwm" aria-label="收起场控抽屉" onClick={close}/>)}
-        <aside className={'ans' + (narrowDrawer ? ' sb' : '') + (stageControlOpen ? ' open in' : '')}
+          : <button type="button" className="mk dwm" aria-label="关闭场控" onClick={close}/>)}
+        <aside className={'ans' + (stageControlOpen ? ' open in' : '')}
             aria-label={narrowDrawer ? '场控抽屉' : '主持状态栏'} data-testid={narrowDrawer ? 'host-control-drawer' : 'stage-inspector'}
             aria-hidden={narrowDrawer && !stageControlOpen} inert={narrowDrawer && !stageControlOpen}>
-          {narrowDrawer && !side && (
-            <div className="cl0">
-              <button type="button" className="ib" aria-label="收起" onClick={close}><V2Icon name="x"/></button>
-            </div>
-          )}
+          {narrowDrawer && <button type="button" className="ib cl0" aria-label="收起场控" onClick={close}><V2Icon name="x"/></button>}
           {side && side !== '私发线索' ? <>
             <h3>{side}<button type="button" className="ib" aria-label="收起" onClick={() => setSide(null)}><V2Icon name="x"/></button></h3>
             <div className="scr">
@@ -4746,7 +4739,7 @@ function ProductionHost({
         </aside>
         <div className="tools"><div className="cap">
           {(!!session.privateClueCards?.length || !!receipts.length) && <button type="button" className="ib" aria-label="私发线索" title="私发线索"
-              onClick={() => { if (narrowDrawer) setStageControlOpen(false); setSide('私发线索') }}><V2Icon name="card"/></button>}
+              onClick={() => setSide('私发线索')}><V2Icon name="card"/></button>}
           {marker('指引','book')}
           {!!session.privateAudio && marker('私密音频','ear')}
           {!!session.submissionProgress?.length && marker('私密提交','pen')}
