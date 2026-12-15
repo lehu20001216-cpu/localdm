@@ -146,6 +146,7 @@ jobs:
         env:
           BASE: ${{ needs.scope.outputs.base }}
         run: ./scripts/check.ps1 -Since $env:BASE -Frontend pc-ui
+      - run: npm run build
       - run: npx playwright install chromium
       - run: npm run test:widescreen
 
