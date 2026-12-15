@@ -27,6 +27,8 @@ public sealed class WindowsPdfSpikeTests : IDisposable
 
     public void Dispose()
     {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -238,15 +240,21 @@ internal static class NativePdf
 {
     public static async Task<int> PageCountAsync(string path)
     {
-        var file = await StorageFile.GetFileFromPathAsync(path);
-        var document = await PdfDocument.LoadFromFileAsync(file);
+        var bytes = await File.ReadAllBytesAsync(path);
+        using var stream = new InMemoryRandomAccessStream();
+        await stream.WriteAsync(bytes.AsBuffer());
+        stream.Seek(0);
+        var document = await PdfDocument.LoadFromStreamAsync(stream);
         return (int)document.PageCount;
     }
 
     public static async Task<byte[]> RenderPageAsync(string path, int pageIndex)
     {
-        var file = await StorageFile.GetFileFromPathAsync(path);
-        var document = await PdfDocument.LoadFromFileAsync(file);
+        var bytes = await File.ReadAllBytesAsync(path);
+        using var stream = new InMemoryRandomAccessStream();
+        await stream.WriteAsync(bytes.AsBuffer());
+        stream.Seek(0);
+        var document = await PdfDocument.LoadFromStreamAsync(stream);
         using var page = document.GetPage((uint)pageIndex);
 
         // 1) 原生渲染成 JPEG 位图流。
@@ -257,6 +265,7 @@ internal static class NativePdf
             DestinationHeight = 450,
             BackgroundColor = Windows.UI.Color.FromArgb(255, 255, 255, 255),
         });
+        rendered.Seek(0);
 
         // 2) 用系统解码器取像素，自己编 PNG：渲染结果必须真的能被读回像素。
         //    解码器默认可能给 BGRA，先转成 B8G8R8A8 再固定取前 3 字节，

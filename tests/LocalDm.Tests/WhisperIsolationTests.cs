@@ -480,42 +480,49 @@ public sealed class WhisperIsolationTests : IDisposable
             ["--urls", TabletTestEndpoint.ListenUrl],
             contentRoot,
             whisper: whisper);
-        var port = await TabletTestEndpoint.StartAsync(app, TestContext.Current.CancellationToken);
-        var baseAddress = new Uri($"http://127.0.0.1:{port}");
-        using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseAddress };
-        using var clientB = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseAddress };
         var cancellationToken = TestContext.Current.CancellationToken;
-
-        Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, cancellationToken)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await clientB.PostAsync("/tablet/claim?roleId=role-b", null, cancellationToken)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/tablet/catalog", cancellationToken)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await clientB.GetAsync("/tablet/catalog", cancellationToken)).StatusCode);
-
-        using var eventsA = await clientA.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        using var eventsB = await clientB.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        Assert.Equal(HttpStatusCode.OK, eventsA.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, eventsB.StatusCode);
-        await using var streamA = await eventsA.Content.ReadAsStreamAsync(cancellationToken);
-        await using var streamB = await eventsB.Content.ReadAsStreamAsync(cancellationToken);
-        using var readerA = new StreamReader(streamA);
-        using var readerB = new StreamReader(streamB);
-
-        using var replyResponse = await clientA.PostAsJsonAsync("/tablet/whisper", new
+        var port = await TabletTestEndpoint.StartAsync(app, cancellationToken);
+        try
         {
-            text = "合成角色A的独立私聊问题",
-            sessionId = "synthetic-session",
-            generation = 0,
-            roleId = "role-a",
-        }, cancellationToken);
-        Assert.Equal(HttpStatusCode.OK, replyResponse.StatusCode);
-        Assert.Contains("synthetic-private-role-a-reply", await replyResponse.Content.ReadAsStringAsync(cancellationToken), StringComparison.Ordinal);
+            var baseAddress = new Uri($"http://127.0.0.1:{port}");
+            using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseAddress };
+            using var clientB = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseAddress };
 
-        var eventA = await ReadUntilAsync(readerA, "synthetic-private-role-a-reply", TimeSpan.FromSeconds(5), cancellationToken);
-        var eventsBText = await ReadForAsync(readerB, TimeSpan.FromMilliseconds(500), cancellationToken);
-        Assert.Contains("event: whisper", eventA, StringComparison.Ordinal);
-        Assert.Contains("synthetic-private-role-a-reply", eventA, StringComparison.Ordinal);
-        Assert.DoesNotContain("synthetic-private-role-a-reply", eventsBText, StringComparison.Ordinal);
-        Assert.Equal("role-a", Assert.Single(whisper.Calls).RoleId);
+            Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, cancellationToken)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await clientB.PostAsync("/tablet/claim?roleId=role-b", null, cancellationToken)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/tablet/catalog", cancellationToken)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await clientB.GetAsync("/tablet/catalog", cancellationToken)).StatusCode);
+
+            using var eventsA = await clientA.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            using var eventsB = await clientB.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, eventsA.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, eventsB.StatusCode);
+            await using var streamA = await eventsA.Content.ReadAsStreamAsync(cancellationToken);
+            await using var streamB = await eventsB.Content.ReadAsStreamAsync(cancellationToken);
+            using var readerA = new StreamReader(streamA);
+            using var readerB = new StreamReader(streamB);
+
+            using var replyResponse = await clientA.PostAsJsonAsync("/tablet/whisper", new
+            {
+                text = "合成角色A的独立私聊问题",
+                sessionId = "synthetic-session",
+                generation = 0,
+                roleId = "role-a",
+            }, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, replyResponse.StatusCode);
+            Assert.Contains("synthetic-private-role-a-reply", await replyResponse.Content.ReadAsStringAsync(cancellationToken), StringComparison.Ordinal);
+
+            var eventA = await ReadUntilAsync(readerA, "synthetic-private-role-a-reply", TimeSpan.FromSeconds(5), cancellationToken);
+            var eventsBText = await ReadForAsync(readerB, TimeSpan.FromMilliseconds(500), cancellationToken);
+            Assert.Contains("event: whisper", eventA, StringComparison.Ordinal);
+            Assert.Contains("synthetic-private-role-a-reply", eventA, StringComparison.Ordinal);
+            Assert.DoesNotContain("synthetic-private-role-a-reply", eventsBText, StringComparison.Ordinal);
+            Assert.Equal("role-a", Assert.Single(whisper.Calls).RoleId);
+        }
+        finally
+        {
+            await app.StopAsync(cancellationToken);
+        }
     }
 
     private static ScriptPackage SyntheticPackageWithTwoRoles()

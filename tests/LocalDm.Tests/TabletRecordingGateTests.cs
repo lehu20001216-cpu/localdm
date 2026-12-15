@@ -153,62 +153,69 @@ public sealed class TabletRecordingGateTests
             root,
             new RecordingSpeech());
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-end-device-123456");
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-
-        var floor = app.Services.GetRequiredService<TabletRecordingGate>();
-        var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
-        using (var oldStarted = await client.PostAsJsonAsync(
-            "/tablet/say/started",
-            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old", recordingSeq = 1 },
-            ct))
+        try
         {
-            Assert.Equal(HttpStatusCode.Accepted, oldStarted.StatusCode);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-end-device-123456");
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+            var floor = app.Services.GetRequiredService<TabletRecordingGate>();
+            var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
+            using (var oldStarted = await client.PostAsJsonAsync(
+                "/tablet/say/started",
+                new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old", recordingSeq = 1 },
+                ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, oldStarted.StatusCode);
+            }
+            using (var newStarted = await client.PostAsJsonAsync(
+                "/tablet/say/started",
+                new { sessionId = "", generation, roleId = "r1", recordingId = "recording-new", recordingSeq = 2 },
+                ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, newStarted.StatusCode);
+            }
+            using (var lateStarted = await client.PostAsJsonAsync(
+                "/tablet/say/started",
+                new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old", recordingSeq = 1 },
+                ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, lateStarted.StatusCode);
+            }
+
+            using var lateEnded = await client.PostAsJsonAsync(
+                "/tablet/say/ended",
+                new { recordingId = "recording-old", recordingSeq = 1 },
+                ct);
+
+            Assert.Equal(HttpStatusCode.Accepted, lateEnded.StatusCode);
+            Assert.True(floor.IsTabletRecording(generation));
+
+            using var lateAudio = await client.PostAsync(
+                "/tablet/say/audio?recordingId=recording-old&recordingSeq=1",
+                new ByteArrayContent([0, 0]),
+                ct);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, lateAudio.StatusCode);
+            Assert.True(floor.IsTabletRecording(generation));
+
+            using var lateText = await client.PostAsJsonAsync(
+                "/tablet/say",
+                new { text = "旧录音转写", recordingId = "recording-old", recordingSeq = 1 },
+                ct);
+            Assert.Equal(HttpStatusCode.Accepted, lateText.StatusCode);
+            Assert.True(floor.IsTabletRecording(generation));
+
+            using var newEnded = await client.PostAsJsonAsync(
+                "/tablet/say/ended",
+                new { recordingId = "recording-new", recordingSeq = 2 },
+                ct);
+            Assert.Equal(HttpStatusCode.Accepted, newEnded.StatusCode);
+            Assert.False(floor.IsTabletRecording(generation));
         }
-        using (var newStarted = await client.PostAsJsonAsync(
-            "/tablet/say/started",
-            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-new", recordingSeq = 2 },
-            ct))
+        finally
         {
-            Assert.Equal(HttpStatusCode.Accepted, newStarted.StatusCode);
+            await app.StopAsync(ct);
         }
-        using (var lateStarted = await client.PostAsJsonAsync(
-            "/tablet/say/started",
-            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old", recordingSeq = 1 },
-            ct))
-        {
-            Assert.Equal(HttpStatusCode.Accepted, lateStarted.StatusCode);
-        }
-
-        using var lateEnded = await client.PostAsJsonAsync(
-            "/tablet/say/ended",
-            new { recordingId = "recording-old", recordingSeq = 1 },
-            ct);
-
-        Assert.Equal(HttpStatusCode.Accepted, lateEnded.StatusCode);
-        Assert.True(floor.IsTabletRecording(generation));
-
-        using var lateAudio = await client.PostAsync(
-            "/tablet/say/audio?recordingId=recording-old&recordingSeq=1",
-            new ByteArrayContent([0, 0]),
-            ct);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, lateAudio.StatusCode);
-        Assert.True(floor.IsTabletRecording(generation));
-
-        using var lateText = await client.PostAsJsonAsync(
-            "/tablet/say",
-            new { text = "旧录音转写", recordingId = "recording-old", recordingSeq = 1 },
-            ct);
-        Assert.Equal(HttpStatusCode.Accepted, lateText.StatusCode);
-        Assert.True(floor.IsTabletRecording(generation));
-
-        using var newEnded = await client.PostAsJsonAsync(
-            "/tablet/say/ended",
-            new { recordingId = "recording-new", recordingSeq = 2 },
-            ct);
-        Assert.Equal(HttpStatusCode.Accepted, newEnded.StatusCode);
-        Assert.False(floor.IsTabletRecording(generation));
     }
 
     [Fact]
@@ -221,17 +228,24 @@ public sealed class TabletRecordingGateTests
             await using var app = TabletWebHost.Create(new FakeTabletContent(), new EmptyPublicFeedSource(),
                 ["--urls", TabletTestEndpoint.ListenUrl], root.FullName);
             var port = await TabletTestEndpoint.StartAsync(app, ct);
-            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "idle-stream-device-123456789");
-            var role = app.Services.GetRequiredService<TabletSpikeState>().Roles[0];
-            (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(role.RoleId)}", null, ct))
-                .EnsureSuccessStatusCode();
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(6));
-            using var response = await client.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
-            Assert.Equal(": connected", await reader.ReadLineAsync(timeout.Token));
-            Assert.Equal("", await reader.ReadLineAsync(timeout.Token));
+            try
+            {
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client.DefaultRequestHeaders.Add("X-LocalDm-Device", "idle-stream-device-123456789");
+                var role = app.Services.GetRequiredService<TabletSpikeState>().Roles[0];
+                (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(role.RoleId)}", null, ct))
+                    .EnsureSuccessStatusCode();
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(6));
+                using var response = await client.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+                Assert.Equal(": connected", await reader.ReadLineAsync(timeout.Token));
+                Assert.Equal("", await reader.ReadLineAsync(timeout.Token));
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+            }
         }
         finally
         {

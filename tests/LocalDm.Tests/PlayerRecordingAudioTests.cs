@@ -190,96 +190,103 @@ public sealed class PlayerRecordingAudioTests
             speech,
             transcribe: _ => "我先说一句");
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        var recordings = app.Services.GetRequiredService<TabletRecordingCache>();
-        var state = app.Services.GetRequiredService<TabletSpikeState>();
-
-        using var owner = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        owner.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-owner-device-1234");
-        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-
-        using var other = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        other.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-other-device-5678");
-        Assert.Equal(HttpStatusCode.OK, (await other.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
-
-        var pcm = Pcm16(16000);
-        using var body = new ByteArrayContent(pcm);
-        body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/L16");
-        using var uploaded = await owner.PostAsync("/tablet/say/audio?recordingId=rec-owner-1", body, ct);
-        Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
-        using var uploadJson = JsonDocument.Parse(await uploaded.Content.ReadAsStringAsync(ct));
-        Assert.Equal("我先说一句", uploadJson.RootElement.GetProperty("text").GetString());
-        Assert.Equal("rec-owner-1", uploadJson.RootElement.GetProperty("recordingId").GetString());
-        Assert.Equal(1, recordings.Count);
-
-        // 原声回放：认领了角色的任何设备都能听（这是玩家当众说的话），带 WAV 头并按 Range 切片。
-        using (var download = await other.GetAsync("/tablet/audio/recording/rec-owner-1", ct))
+        try
         {
-            Assert.Equal(HttpStatusCode.OK, download.StatusCode);
-            Assert.Equal(Pcm16Wav.ContentType, download.Content.Headers.ContentType?.MediaType);
-            var bytes = await download.Content.ReadAsByteArrayAsync(ct);
-            Assert.Equal(44 + pcm.Length, bytes.Length);
-            Assert.Equal("RIFF", System.Text.Encoding.ASCII.GetString(bytes, 0, 4));
-        }
+            var recordings = app.Services.GetRequiredService<TabletRecordingCache>();
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
 
-        using (var ranged = new HttpRequestMessage(HttpMethod.Get, "/tablet/audio/recording/rec-owner-1"))
+            using var owner = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            owner.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-owner-device-1234");
+            Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+            using var other = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            other.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-other-device-5678");
+            Assert.Equal(HttpStatusCode.OK, (await other.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
+
+            var pcm = Pcm16(16000);
+            using var body = new ByteArrayContent(pcm);
+            body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/L16");
+            using var uploaded = await owner.PostAsync("/tablet/say/audio?recordingId=rec-owner-1", body, ct);
+            Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
+            using var uploadJson = JsonDocument.Parse(await uploaded.Content.ReadAsStringAsync(ct));
+            Assert.Equal("我先说一句", uploadJson.RootElement.GetProperty("text").GetString());
+            Assert.Equal("rec-owner-1", uploadJson.RootElement.GetProperty("recordingId").GetString());
+            Assert.Equal(1, recordings.Count);
+
+            // 原声回放：认领了角色的任何设备都能听（这是玩家当众说的话），带 WAV 头并按 Range 切片。
+            using (var download = await other.GetAsync("/tablet/audio/recording/rec-owner-1", ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, download.StatusCode);
+                Assert.Equal(Pcm16Wav.ContentType, download.Content.Headers.ContentType?.MediaType);
+                var bytes = await download.Content.ReadAsByteArrayAsync(ct);
+                Assert.Equal(44 + pcm.Length, bytes.Length);
+                Assert.Equal("RIFF", System.Text.Encoding.ASCII.GetString(bytes, 0, 4));
+            }
+
+            using (var ranged = new HttpRequestMessage(HttpMethod.Get, "/tablet/audio/recording/rec-owner-1"))
+            {
+                ranged.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1);
+                using var response = await other.SendAsync(ranged, ct);
+                Assert.Equal(HttpStatusCode.PartialContent, response.StatusCode);
+                Assert.Equal(2, (await response.Content.ReadAsByteArrayAsync(ct)).Length);
+            }
+
+            // 没有设备会话：401；编号不认识或不合规：404，绝不回退成别的东西。
+            using (var anonymous = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") })
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized,
+                    (await anonymous.GetAsync("/tablet/audio/recording/rec-owner-1", ct)).StatusCode);
+            }
+
+            Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync("/tablet/audio/recording/rec-nobody", ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync("/tablet/audio/recording/..%2e%2fetc", ct)).StatusCode);
+
+            // 发言带上同一个 recordingId：原声引用交给宿主，用来挂在公屏消息顶部。
+            using (var said = await owner.PostAsJsonAsync("/tablet/say", new { text = "我先说一句", recordingId = "rec-owner-1" }, ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, said.StatusCode);
+            }
+
+            Assert.Equal("甲", speech.Speaker);
+            Assert.NotNull(speech.Audio);
+            Assert.Equal("rec-owner-1", speech.Audio!.RecordingId);
+            Assert.Equal("/tablet/audio/recording/rec-owner-1", speech.Audio.Url);
+            Assert.Equal("甲 的原声", speech.Audio.Label);
+            Assert.Equal(1d, speech.Audio.DurationSeconds, 2);
+
+            // 别的角色拿别人的编号来冒充：当作没带原声，消息照常发出去。
+            using (var forged = await other.PostAsJsonAsync("/tablet/say", new { text = "我借用一下", recordingId = "rec-owner-1" }, ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, forged.StatusCode);
+            }
+
+            Assert.Null(speech.Audio);
+            Assert.Equal("乙", speech.Speaker);
+
+            // 同一角色换到另一台设备后，旧设备上传的引用也不能挂到新设备的发言上。
+            state.ReleaseRole("r1");
+            using var replacement = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            replacement.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-replacement-device-123");
+            Assert.Equal(HttpStatusCode.OK, (await replacement.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            using (var forgedByReplacement = await replacement.PostAsJsonAsync(
+                       "/tablet/say", new { text = "新设备不能附上旧设备录音", recordingId = "rec-owner-1" }, ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, forgedByReplacement.StatusCode);
+            }
+
+            Assert.Null(speech.Audio);
+            Assert.Equal("甲", speech.Speaker);
+
+            // 换一局（代次变化）之后旧片段一律 404。
+            var generation = state.ContentGeneration;
+            recordings.Clear();
+            Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync("/tablet/audio/recording/rec-owner-1", ct)).StatusCode);
+            Assert.Equal(generation, state.ContentGeneration);
+        }
+        finally
         {
-            ranged.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1);
-            using var response = await other.SendAsync(ranged, ct);
-            Assert.Equal(HttpStatusCode.PartialContent, response.StatusCode);
-            Assert.Equal(2, (await response.Content.ReadAsByteArrayAsync(ct)).Length);
+            await app.StopAsync(ct);
         }
-
-        // 没有设备会话：401；编号不认识或不合规：404，绝不回退成别的东西。
-        using (var anonymous = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") })
-        {
-            Assert.Equal(HttpStatusCode.Unauthorized,
-                (await anonymous.GetAsync("/tablet/audio/recording/rec-owner-1", ct)).StatusCode);
-        }
-
-        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync("/tablet/audio/recording/rec-nobody", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync("/tablet/audio/recording/..%2e%2fetc", ct)).StatusCode);
-
-        // 发言带上同一个 recordingId：原声引用交给宿主，用来挂在公屏消息顶部。
-        using (var said = await owner.PostAsJsonAsync("/tablet/say", new { text = "我先说一句", recordingId = "rec-owner-1" }, ct))
-        {
-            Assert.Equal(HttpStatusCode.Accepted, said.StatusCode);
-        }
-
-        Assert.Equal("甲", speech.Speaker);
-        Assert.NotNull(speech.Audio);
-        Assert.Equal("rec-owner-1", speech.Audio!.RecordingId);
-        Assert.Equal("/tablet/audio/recording/rec-owner-1", speech.Audio.Url);
-        Assert.Equal("甲 的原声", speech.Audio.Label);
-        Assert.Equal(1d, speech.Audio.DurationSeconds, 2);
-
-        // 别的角色拿别人的编号来冒充：当作没带原声，消息照常发出去。
-        using (var forged = await other.PostAsJsonAsync("/tablet/say", new { text = "我借用一下", recordingId = "rec-owner-1" }, ct))
-        {
-            Assert.Equal(HttpStatusCode.Accepted, forged.StatusCode);
-        }
-
-        Assert.Null(speech.Audio);
-        Assert.Equal("乙", speech.Speaker);
-
-        // 同一角色换到另一台设备后，旧设备上传的引用也不能挂到新设备的发言上。
-        state.ReleaseRole("r1");
-        using var replacement = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        replacement.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-replacement-device-123");
-        Assert.Equal(HttpStatusCode.OK, (await replacement.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-        using (var forgedByReplacement = await replacement.PostAsJsonAsync(
-                   "/tablet/say", new { text = "新设备不能附上旧设备录音", recordingId = "rec-owner-1" }, ct))
-        {
-            Assert.Equal(HttpStatusCode.Accepted, forgedByReplacement.StatusCode);
-        }
-
-        Assert.Null(speech.Audio);
-        Assert.Equal("甲", speech.Speaker);
-
-        // 换一局（代次变化）之后旧片段一律 404。
-        var generation = state.ContentGeneration;
-        recordings.Clear();
-        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync("/tablet/audio/recording/rec-owner-1", ct)).StatusCode);
-        Assert.Equal(generation, state.ContentGeneration);
     }
 
     [Fact]
@@ -303,26 +310,34 @@ public sealed class PlayerRecordingAudioTests
                 return "识别文本仍保留";
             });
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        var recordings = app.Services.GetRequiredService<TabletRecordingCache>();
+        try
+        {
+            var recordings = app.Services.GetRequiredService<TabletRecordingCache>();
 
-        using var owner = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        owner.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-race-device-1234");
-        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            using var owner = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            owner.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-race-device-1234");
+            Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
 
-        using var body = new ByteArrayContent(Pcm16());
-        body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/L16");
-        var uploadTask = owner.PostAsync("/tablet/say/audio?recordingId=rec-race", body, ct);
-        await started.Task.WaitAsync(ct);
+            using var body = new ByteArrayContent(Pcm16());
+            body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/L16");
+            var uploadTask = owner.PostAsync("/tablet/say/audio?recordingId=rec-race", body, ct);
+            await started.Task.WaitAsync(ct);
 
-        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
-        resume.Set();
+            Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
+            resume.Set();
 
-        using var uploaded = await uploadTask;
-        Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
-        using var uploadJson = JsonDocument.Parse(await uploaded.Content.ReadAsStringAsync(ct));
-        Assert.Equal("识别文本仍保留", uploadJson.RootElement.GetProperty("text").GetString());
-        Assert.Equal(JsonValueKind.Null, uploadJson.RootElement.GetProperty("recordingId").ValueKind);
-        Assert.Equal(0, recordings.Count);
+            using var uploaded = await uploadTask;
+            Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
+            using var uploadJson = JsonDocument.Parse(await uploaded.Content.ReadAsStringAsync(ct));
+            Assert.Equal("识别文本仍保留", uploadJson.RootElement.GetProperty("text").GetString());
+            Assert.Equal(JsonValueKind.Null, uploadJson.RootElement.GetProperty("recordingId").ValueKind);
+            Assert.Equal(0, recordings.Count);
+        }
+        finally
+        {
+            resume.Set();
+            await app.StopAsync(ct);
+        }
     }
 
     [Fact]
@@ -346,25 +361,33 @@ public sealed class PlayerRecordingAudioTests
                 return "识别文本仍保留";
             });
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        var recordings = app.Services.GetRequiredService<TabletRecordingCache>();
+        try
+        {
+            var recordings = app.Services.GetRequiredService<TabletRecordingCache>();
 
-        using var owner = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        owner.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-session-device-1234");
-        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            using var owner = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            owner.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-session-device-1234");
+            Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
 
-        using var body = new ByteArrayContent(Pcm16());
-        body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/L16");
-        var uploadTask = owner.PostAsync("/tablet/say/audio?recordingId=rec-session-race", body, ct);
-        await started.Task.WaitAsync(ct);
+            using var body = new ByteArrayContent(Pcm16());
+            body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/L16");
+            var uploadTask = owner.PostAsync("/tablet/say/audio?recordingId=rec-session-race", body, ct);
+            await started.Task.WaitAsync(ct);
 
-        source.SessionId = "session-after";
-        resume.Set();
+            source.SessionId = "session-after";
+            resume.Set();
 
-        using var uploaded = await uploadTask;
-        Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
-        using var uploadJson = JsonDocument.Parse(await uploaded.Content.ReadAsStringAsync(ct));
-        Assert.Equal("识别文本仍保留", uploadJson.RootElement.GetProperty("text").GetString());
-        Assert.Equal(JsonValueKind.Null, uploadJson.RootElement.GetProperty("recordingId").ValueKind);
-        Assert.Equal(0, recordings.Count);
+            using var uploaded = await uploadTask;
+            Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
+            using var uploadJson = JsonDocument.Parse(await uploaded.Content.ReadAsStringAsync(ct));
+            Assert.Equal("识别文本仍保留", uploadJson.RootElement.GetProperty("text").GetString());
+            Assert.Equal(JsonValueKind.Null, uploadJson.RootElement.GetProperty("recordingId").ValueKind);
+            Assert.Equal(0, recordings.Count);
+        }
+        finally
+        {
+            resume.Set();
+            await app.StopAsync(ct);
+        }
     }
 }

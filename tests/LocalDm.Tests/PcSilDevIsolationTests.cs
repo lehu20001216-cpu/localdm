@@ -90,6 +90,7 @@ public sealed class PcSilDevIsolationTests
             }
             finally
             {
+                await prodApp.StopAsync(ct);
                 await prodApp.DisposeAsync();
             }
 
@@ -114,6 +115,7 @@ public sealed class PcSilDevIsolationTests
             }
             finally
             {
+                await devApp.StopAsync(ct);
                 await devApp.DisposeAsync();
             }
         }

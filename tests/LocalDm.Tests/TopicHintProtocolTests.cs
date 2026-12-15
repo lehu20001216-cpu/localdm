@@ -143,43 +143,48 @@ public sealed class TopicHintProtocolTests : IDisposable
             speech: new ProtoSpeechBridge(host),
             ui: uiSource);
         var port = await TabletTestEndpoint.StartAsync(web, ct);
-
-        using var client = new HttpClient(new HttpClientHandler { UseCookies = true })
+        try
         {
-            BaseAddress = new Uri($"http://127.0.0.1:{port}"),
-        };
-        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "proto-tablet-device-123");
+            using var client = new HttpClient(new HttpClientHandler { UseCookies = true })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+            };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "proto-tablet-device-123");
 
-        var roleId = pkg.Roles[0].RoleId;
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roleId)}", null, ct)).StatusCode);
+            var roleId = pkg.Roles[0].RoleId;
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roleId)}", null, ct)).StatusCode);
 
-        var uiJson = await client.GetStringAsync("/tablet/ui?after=0", ct);
-        Assert.Equal(["动机", "凶器"], JsonDocument.Parse(uiJson).RootElement.GetProperty("hintTopics").EnumerateArray().Select(e => e.GetString()).ToArray());
-        AssertNoSecrets(uiJson);
+            var uiJson = await client.GetStringAsync("/tablet/ui?after=0", ct);
+            Assert.Equal(["动机", "凶器"], JsonDocument.Parse(uiJson).RootElement.GetProperty("hintTopics").EnumerateArray().Select(e => e.GetString()).ToArray());
+            AssertNoSecrets(uiJson);
 
-        // 校验非法 topic 返回 400
-        var badTopic = await client.PostAsJsonAsync("/tablet/hint", new { topic = "   " }, ct);
-        Assert.Equal(HttpStatusCode.BadRequest, badTopic.StatusCode);
+            // 校验非法 topic 返回 400
+            var badTopic = await client.PostAsJsonAsync("/tablet/hint", new { topic = "   " }, ct);
+            Assert.Equal(HttpStatusCode.BadRequest, badTopic.StatusCode);
 
-        var tooLongTopic = await client.PostAsJsonAsync("/tablet/hint", new { topic = new string('甲', 61) }, ct);
-        Assert.Equal(HttpStatusCode.BadRequest, tooLongTopic.StatusCode);
+            var tooLongTopic = await client.PostAsJsonAsync("/tablet/hint", new { topic = new string('甲', 61) }, ct);
+            Assert.Equal(HttpStatusCode.BadRequest, tooLongTopic.StatusCode);
 
-        // 校验 STALE_SESSION 返回 409
-        var staleResp = await client.PostAsJsonAsync("/tablet/hint", new { sessionId = "wrong-session", topic = "凶器" }, ct);
-        Assert.Equal(HttpStatusCode.Conflict, staleResp.StatusCode);
+            // 校验 STALE_SESSION 返回 409
+            var staleResp = await client.PostAsJsonAsync("/tablet/hint", new { sessionId = "wrong-session", topic = "凶器" }, ct);
+            Assert.Equal(HttpStatusCode.Conflict, staleResp.StatusCode);
 
-        // 正常带 topic 请求「凶器」：只推进 cp-secret-2，且完成后 hintTopics 自动移除已耗尽的「凶器」
-        gateway.NextReply = "平板指定凶器的提示。";
-        var okResp = await client.PostAsJsonAsync("/tablet/hint", new { topic = "凶器" }, ct);
-        Assert.Equal(HttpStatusCode.Accepted, okResp.StatusCode);
-        await WaitUntilAsync(() => !host.IsBusy);
-        await WaitUntilAsync(() => host.HintTopics.SequenceEqual(["动机"], StringComparer.Ordinal));
+            // 正常带 topic 请求「凶器」：只推进 cp-secret-2，且完成后 hintTopics 自动移除已耗尽的「凶器」
+            gateway.NextReply = "平板指定凶器的提示。";
+            var okResp = await client.PostAsJsonAsync("/tablet/hint", new { topic = "凶器" }, ct);
+            Assert.Equal(HttpStatusCode.Accepted, okResp.StatusCode);
+            await WaitUntilAsync(() => !host.IsBusy);
+            await WaitUntilAsync(() => host.HintTopics.SequenceEqual(["动机"], StringComparer.Ordinal));
 
-        var uiJsonAfter = await client.GetStringAsync("/tablet/ui?after=0", ct);
-        Assert.Equal(["动机"], JsonDocument.Parse(uiJsonAfter).RootElement.GetProperty("hintTopics").EnumerateArray().Select(e => e.GetString()).ToArray());
-
-        host.Dispose();
-        store.Dispose();
+            var uiJsonAfter = await client.GetStringAsync("/tablet/ui?after=0", ct);
+            Assert.Equal(["动机"], JsonDocument.Parse(uiJsonAfter).RootElement.GetProperty("hintTopics").EnumerateArray().Select(e => e.GetString()).ToArray());
+        }
+        finally
+        {
+            await web.StopAsync(ct);
+            host.Dispose();
+            store.Dispose();
+        }
     }
 
     private static void AssertNoSecrets(string json)

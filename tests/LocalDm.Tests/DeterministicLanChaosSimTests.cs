@@ -632,30 +632,37 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
         await using var app = TabletWebHost.Create(content, feed, ["--urls", TabletTestEndpoint.ListenUrl],
             Path.GetTempPath(), speech: new ChaosTabletSpeech { IsSpeaking = true });
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        using var client = NewSeatClient(port, new string('d', 20), new string('b', 48));
-        using var claim = await client.PostAsync("/tablet/claim?roleId=r1", null, ct);
-        claim.EnsureSuccessStatusCode();
-        var poll = client.GetStringAsync("/tablet/public?after=73", ct);
-        await feed.Started.Task.WaitAsync(ct);
         try
         {
-            var attempts = await Task.WhenAll(client.PostAsync("/tablet/role/open/1", null, ct),
-                client.PostAsync("/tablet/role/open/1", null, ct));
-            using var first = attempts[0];
-            using var second = attempts[1];
-            Assert.Single(attempts, r => r.StatusCode == HttpStatusCode.OK);
-            Assert.Single(attempts, r => r.StatusCode == HttpStatusCode.Conflict);
-            using var next = await client.PostAsync("/tablet/role/open/2", null, ct);
-            next.EnsureSuccessStatusCode();
+            using var client = NewSeatClient(port, new string('d', 20), new string('b', 48));
+            using var claim = await client.PostAsync("/tablet/claim?roleId=r1", null, ct);
+            claim.EnsureSuccessStatusCode();
+            var poll = client.GetStringAsync("/tablet/public?after=73", ct);
+            await feed.Started.Task.WaitAsync(ct);
+            try
+            {
+                var attempts = await Task.WhenAll(client.PostAsync("/tablet/role/open/1", null, ct),
+                    client.PostAsync("/tablet/role/open/1", null, ct));
+                using var first = attempts[0];
+                using var second = attempts[1];
+                Assert.Single(attempts, r => r.StatusCode == HttpStatusCode.OK);
+                Assert.Single(attempts, r => r.StatusCode == HttpStatusCode.Conflict);
+                using var next = await client.PostAsync("/tablet/role/open/2", null, ct);
+                next.EnsureSuccessStatusCode();
+            }
+            finally
+            {
+                feed.Resume.TrySetResult();
+            }
+            using var result = JsonDocument.Parse(await poll);
+            Assert.True(result.RootElement.GetProperty("host").GetProperty("speaking").GetBoolean());
+            using var book = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct));
+            Assert.Equal(2, book.RootElement.GetProperty("openedPages").GetInt32());
         }
         finally
         {
-            feed.Resume.TrySetResult();
+            await app.StopAsync(ct);
         }
-        using var result = JsonDocument.Parse(await poll);
-        Assert.True(result.RootElement.GetProperty("host").GetProperty("speaking").GetBoolean());
-        using var book = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct));
-        Assert.Equal(2, book.RootElement.GetProperty("openedPages").GetInt32());
     }
 
     private sealed class ChaosTabletSpeech : ITabletSpeech

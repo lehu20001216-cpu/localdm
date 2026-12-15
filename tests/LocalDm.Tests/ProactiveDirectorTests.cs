@@ -381,37 +381,45 @@ public sealed class ProactiveDirectorTests : IDisposable
 
         var tabletRoot = Path.Combine(_root, "tablet");
         Directory.CreateDirectory(tabletRoot);
+        using var ui = StaDispatcherHost.Start(cancellationToken);
         await using var app = TabletWebHost.Create(
             new TabletContent(),
             new EmptyPublicFeedSource(),
             ["--urls", TabletTestEndpoint.ListenUrl],
             tabletRoot,
-            new TabletSpeechBridge(host, Dispatcher.CurrentDispatcher));
+            new TabletSpeechBridge(host, ui.Dispatcher));
         var port = await TabletTestEndpoint.StartAsync(app, cancellationToken);
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "speech-start-device-123456");
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, cancellationToken)).StatusCode);
-
-        using (var warmup = await client.PostAsJsonAsync(
-            "/tablet/say/started",
-            new { sessionId = string.Empty, generation = 0, roleId = "r1" },
-            cancellationToken))
+        try
         {
-            Assert.Equal(HttpStatusCode.Accepted, warmup.StatusCode);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "speech-start-device-123456");
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, cancellationToken)).StatusCode);
+
+            using (var warmup = await client.PostAsJsonAsync(
+                "/tablet/say/started",
+                new { sessionId = string.Empty, generation = 0, roleId = "r1" },
+                cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, warmup.StatusCode);
+            }
+
+            _ = host.RunProactiveCheckAsync();
+            await gateway.ProactiveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+            var requestStartedAt = Stopwatch.GetTimestamp();
+            using var response = await client.PostAsJsonAsync(
+                "/tablet/say/started",
+                new { sessionId = string.Empty, generation = 0, roleId = "r1" },
+                cancellationToken);
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            await gateway.ProactiveCancelled.Task.WaitAsync(TimeSpan.FromSeconds(1), cancellationToken);
+
+            var cancellationDelay = Stopwatch.GetElapsedTime(requestStartedAt, gateway.CancellationTimestamp).TotalMilliseconds;
+            Assert.True(cancellationDelay < 50, $"平板开口信号到后台取消耗时 {cancellationDelay:F1} ms");
         }
-
-        _ = host.RunProactiveCheckAsync();
-        await gateway.ProactiveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
-        var requestStartedAt = Stopwatch.GetTimestamp();
-        using var response = await client.PostAsJsonAsync(
-            "/tablet/say/started",
-            new { sessionId = string.Empty, generation = 0, roleId = "r1" },
-            cancellationToken);
-        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
-        await gateway.ProactiveCancelled.Task.WaitAsync(TimeSpan.FromSeconds(1), cancellationToken);
-
-        var cancellationDelay = Stopwatch.GetElapsedTime(requestStartedAt, gateway.CancellationTimestamp).TotalMilliseconds;
-        Assert.True(cancellationDelay < 50, $"平板开口信号到后台取消耗时 {cancellationDelay:F1} ms");
+        finally
+        {
+            await app.StopAsync(cancellationToken);
+        }
     }
 
     [Fact]
@@ -453,38 +461,44 @@ public sealed class ProactiveDirectorTests : IDisposable
             tabletRoot,
             new PassiveTabletSpeech());
         var port = await TabletTestEndpoint.StartAsync(app, cancellationToken);
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "speech-invite-race-device");
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, cancellationToken)).StatusCode);
-
-        var floor = app.Services.GetRequiredService<TabletRecordingGate>();
-        var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
-        var recordingChecks = 0;
-        HttpStatusCode? startedStatus = null;
-        host.SetTabletRecordingSource(() =>
+        try
         {
-            var wasRecording = floor.IsTabletRecording(generation);
-            if (Interlocked.Increment(ref recordingChecks) == 4)
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "speech-invite-race-device");
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, cancellationToken)).StatusCode);
+
+            var floor = app.Services.GetRequiredService<TabletRecordingGate>();
+            var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
+            var recordingChecks = 0;
+            HttpStatusCode? startedStatus = null;
+            host.SetTabletRecordingSource(() =>
             {
-                using var started = client.PostAsJsonAsync(
-                    "/tablet/say/started",
-                    new { sessionId = string.Empty, generation, roleId = "r1", recordingId = "race-recording" },
-                    cancellationToken).GetAwaiter().GetResult();
-                startedStatus = started.StatusCode;
-            }
-            return wasRecording;
-        }, action => floor.TryRunIfNoTabletRecording(generation, action));
+                var wasRecording = floor.IsTabletRecording(generation);
+                if (Interlocked.Increment(ref recordingChecks) == 4)
+                {
+                    using var started = client.PostAsJsonAsync(
+                        "/tablet/say/started",
+                        new { sessionId = string.Empty, generation, roleId = "r1", recordingId = "race-recording" },
+                        cancellationToken).GetAwaiter().GetResult();
+                    startedStatus = started.StatusCode;
+                }
+                return wasRecording;
+            }, action => floor.TryRunIfNoTabletRecording(generation, action));
 
-        settings = settings with { AutoRead = true };
-        await host.RunProactiveCheckAsync();
-        Assert.Equal(HttpStatusCode.Accepted, startedStatus);
-        Assert.True(floor.IsTabletRecording(generation));
+            settings = settings with { AutoRead = true };
+            await host.RunProactiveCheckAsync();
+            Assert.Equal(HttpStatusCode.Accepted, startedStatus);
+            Assert.True(floor.IsTabletRecording(generation));
 
-        await Task.WhenAny(tts.ProactiveSpeechStarted.Task, Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken));
+            await Task.WhenAny(tts.ProactiveSpeechStarted.Task, Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken));
 
-        Assert.DoesNotContain(host.Messages, message => message.IsHost && message.Text.StartsWith("甲，", StringComparison.Ordinal));
-        Assert.Equal(0, tts.ProactiveSpeechCount);
-        await app.StopAsync(cancellationToken);
+            Assert.DoesNotContain(host.Messages, message => message.IsHost && message.Text.StartsWith("甲，", StringComparison.Ordinal));
+            Assert.Equal(0, tts.ProactiveSpeechCount);
+        }
+        finally
+        {
+            await app.StopAsync(cancellationToken);
+        }
     }
 
     [Fact]
@@ -518,45 +532,89 @@ public sealed class ProactiveDirectorTests : IDisposable
 
         var tabletRoot = Path.Combine(_root, "tablet");
         Directory.CreateDirectory(tabletRoot);
+        using var ui = StaDispatcherHost.Start(cancellationToken);
         await using var app = TabletWebHost.Create(
             new TabletContent(),
             new EmptyPublicFeedSource(),
             ["--urls", TabletTestEndpoint.ListenUrl],
             tabletRoot,
-            new TabletSpeechBridge(host, Dispatcher.CurrentDispatcher));
+            new TabletSpeechBridge(host, ui.Dispatcher));
         var port = await TabletTestEndpoint.StartAsync(app, cancellationToken);
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "speech-recording-device-123456");
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, cancellationToken)).StatusCode);
-
-        var floor = app.Services.GetRequiredService<TabletRecordingGate>();
-        var state = app.Services.GetRequiredService<TabletSpikeState>();
-        var generation = state.ContentGeneration;
-        host.SetTabletRecordingSource(
-            () => floor.IsTabletRecording(generation),
-            action => floor.TryRunIfNoTabletRecording(generation, action));
-
-        using (var started = await client.PostAsJsonAsync(
-            "/tablet/say/started",
-            new { sessionId = "", generation, roleId = "r1" },
-            cancellationToken))
+        try
         {
-            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "speech-recording-device-123456");
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, cancellationToken)).StatusCode);
+
+            var floor = app.Services.GetRequiredService<TabletRecordingGate>();
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            var generation = state.ContentGeneration;
+            host.SetTabletRecordingSource(
+                () => floor.IsTabletRecording(generation),
+                action => floor.TryRunIfNoTabletRecording(generation, action));
+
+            using (var started = await client.PostAsJsonAsync(
+                "/tablet/say/started",
+                new { sessionId = "", generation, roleId = "r1" },
+                cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+            }
+            Assert.True(floor.IsTabletRecording(generation));
+
+            await host.RunProactiveCheckAsync();
+            Assert.Empty(gateway.ProactivePrompts);
+
+            using (var ended = await client.PostAsync("/tablet/say/ended", null, cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, ended.StatusCode);
+            }
+            Assert.False(floor.IsTabletRecording(generation));
+            _ = host.RunProactiveCheckAsync();
+            await gateway.ProactiveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+            Assert.Single(gateway.ProactivePrompts);
         }
-        Assert.True(floor.IsTabletRecording(generation));
-
-        await host.RunProactiveCheckAsync();
-        Assert.Empty(gateway.ProactivePrompts);
-
-        using (var ended = await client.PostAsync("/tablet/say/ended", null, cancellationToken))
+        finally
         {
-            Assert.Equal(HttpStatusCode.Accepted, ended.StatusCode);
+            await app.StopAsync(cancellationToken);
         }
-        Assert.False(floor.IsTabletRecording(generation));
-        _ = host.RunProactiveCheckAsync();
-        await gateway.ProactiveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
-        Assert.Single(gateway.ProactivePrompts);
-        await app.StopAsync(cancellationToken);
+    }
+
+    private sealed class StaDispatcherHost : IDisposable
+    {
+        private readonly Thread _thread;
+        private readonly Dispatcher _dispatcher;
+
+        private StaDispatcherHost(Thread thread, Dispatcher dispatcher)
+        {
+            _thread = thread;
+            _dispatcher = dispatcher;
+        }
+
+        public Dispatcher Dispatcher => _dispatcher;
+
+        public static StaDispatcherHost Start(CancellationToken cancellationToken)
+        {
+            Dispatcher? dispatcher = null;
+            using var ready = new ManualResetEventSlim();
+            var thread = new Thread(() =>
+            {
+                dispatcher = Dispatcher.CurrentDispatcher;
+                ready.Set();
+                Dispatcher.Run();
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.IsBackground = true;
+            thread.Start();
+            ready.Wait(cancellationToken);
+            return new StaDispatcherHost(thread, dispatcher!);
+        }
+
+        public void Dispose()
+        {
+            _dispatcher.InvokeShutdown();
+            _thread.Join(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]
