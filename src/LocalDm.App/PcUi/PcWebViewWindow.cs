@@ -28,19 +28,13 @@ public sealed class PcWebViewWindow : Window
     private readonly Func<IReadOnlyDictionary<string, long>>? _lastPlayedLookup;
     private readonly Func<string, PcAudioPayload?>? _audio;
     private PcLibraryEndpoint? _endpoint;
-    /// <summary>设计终稿 .bt0.no 的 WPF 等效失败页：左对齐、标题 56、正文 22/1.9、命令等宽，补充原生重试入口。</summary>
+    /// <summary>设计终稿 .bt0.no 的 WPF 等效失败页：左对齐、标题 56、正文 22/1.9、命令等宽。</summary>
     private readonly Grid _failureView = new();
     private readonly StackPanel _failureBody = new();
-    private Button? _retryButton;
-    private TextBlock? _failureStatus;
     private const double FailureWidePadding = 96;
     private const double FailureNarrowPadding = 40;
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? _initialization;
-    private Func<Task>? _beforeFirstSnapshot;
-    private bool _retrying;
-    private bool _coreEventsWired;
-    private string? _contextScriptId;
     private bool _closed;
     private bool _navigationStarted;
     private bool _documentLoaded;
@@ -426,44 +420,8 @@ public sealed class PcWebViewWindow : Window
     private void PublishSnapshot(bool force = false) =>
         _coalescer?.PublishNow(force);
 
-    public Task InitializeBrowserAsync(Func<Task>? beforeFirstSnapshot = null)
-    {
-        if (beforeFirstSnapshot is not null) _beforeFirstSnapshot = beforeFirstSnapshot;
-        return _initialization ??= InitializeCoreAsync(_beforeFirstSnapshot);
-    }
-
-    /// <summary>从 WPF 原生启动失败页重试初始化 WebView2；已关闭或正在重试时忽略重入。</summary>
-    public async Task<bool> RetryInitializeAsync()
-    {
-        if (_closed || _retrying) return false;
-        _retrying = true;
-        SetRetryUiState(busy: true, statusText: "正在重新初始化 PC 界面…");
-        try
-        {
-            _initialization = null;
-            _navigationStarted = false;
-            _documentLoaded = false;
-            HasInitializationError = false;
-            await InitializeBrowserAsync(_beforeFirstSnapshot);
-            if (_closed) return false;
-            HideFailure();
-            SetRetryUiState(busy: false, statusText: null);
-            return true;
-        }
-        catch (Exception)
-        {
-            if (!_closed)
-            {
-                ShowFailure();
-                SetRetryUiState(busy: false, statusText: "重试未成功，请确认 WebView2 与前端资源后重试。");
-            }
-            return false;
-        }
-        finally
-        {
-            _retrying = false;
-        }
-    }
+    public Task InitializeBrowserAsync(Func<Task>? beforeFirstSnapshot = null) =>
+        _initialization ??= InitializeCoreAsync(beforeFirstSnapshot);
 
     private async Task InitializeCoreAsync(Func<Task>? beforeFirstSnapshot)
     {
@@ -492,84 +450,79 @@ public sealed class PcWebViewWindow : Window
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsWebMessageEnabled = true;
             core.Settings.IsNonClientRegionSupportEnabled = true;
-            var needWireCore = !_coreEventsWired;
-            if (needWireCore)
+            core.NavigationStarting += (_, e) =>
             {
-                _coreEventsWired = true;
-                core.NavigationStarting += (_, e) =>
-                {
 #if DEBUG
-                    if (_devUri is not null)
-                    {
-                        if (!IsAllowedDocumentSource(e.Uri)) { e.Cancel = true; return; }
-                        _navigationStarted = true;
-                        return;
-                    }
-#endif
-                    // Only one top-level load for this endpoint lifetime; reload requires a fresh window/epoch.
-                    if (_navigationStarted || !string.Equals(e.Uri, PcIpcGuard.DocumentUri, StringComparison.Ordinal)) { e.Cancel = true; return; }
+                if (_devUri is not null)
+                {
+                    if (!IsAllowedDocumentSource(e.Uri)) { e.Cancel = true; return; }
                     _navigationStarted = true;
-                };
-                core.FrameNavigationStarting += (_, e) => e.Cancel = true;
-                core.NewWindowRequested += (_, e) => e.Handled = true;
-                core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
-                core.DownloadStarting += (_, e) => { e.Cancel = true; e.Handled = true; };
-                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
-                core.WebResourceRequested += (_, e) =>
+                    return;
+                }
+#endif
+                // Only one top-level load for this endpoint lifetime; reload requires a fresh window/epoch.
+                if (_navigationStarted || !string.Equals(e.Uri, PcIpcGuard.DocumentUri, StringComparison.Ordinal)) { e.Cancel = true; return; }
+                _navigationStarted = true;
+            };
+            core.FrameNavigationStarting += (_, e) => e.Cancel = true;
+            core.NewWindowRequested += (_, e) => e.Handled = true;
+            core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+            core.DownloadStarting += (_, e) => { e.Cancel = true; e.Handled = true; };
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (_, e) =>
+            {
+                if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
                 {
-                    if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
-                    {
-                        Forbid(e, environment);
-                        return;
-                    }
+                    Forbid(e, environment);
+                    return;
+                }
 
 #if DEBUG
-                    if (_devUri is not null)
-                    {
-                        if (!IsAllowedDevResource(uri))
-                        {
-                            Forbid(e, environment);
-                            return;
-                        }
-                        if (uri.Scheme == Uri.UriSchemeHttp && ServeBackdrop(e, environment, uri)) return;
-                        if (uri.Scheme == Uri.UriSchemeHttp && ServeSeat(e, environment, uri.AbsolutePath)) return;
-                        if (uri.Scheme == Uri.UriSchemeHttp && ServeCard(e, environment, uri.AbsolutePath)) return;
-                        if (uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
-                        {
-                            ServeAudio(e, environment, uri.AbsolutePath);
-                        }
-                        return;
-                    }
-#endif
-
-                    if (uri.Scheme != "https" || uri.Host != "paletale.local" || !uri.IsDefaultPort ||
-                        uri.UserInfo.Length != 0 || uri.Query.Length != 0)
+                if (_devUri is not null)
+                {
+                    if (!IsAllowedDevResource(uri))
                     {
                         Forbid(e, environment);
                         return;
                     }
-
-                    if (ServeBackdrop(e, environment, uri)) return;
-                    if (ServeSeat(e, environment, uri.AbsolutePath)) return;
-                    if (ServeCard(e, environment, uri.AbsolutePath)) return;
-                    if (PcStaticAsset.Resolve(_assets, uri.AbsolutePath) is { } asset)
-                    {
-                        e.Response = environment.CreateWebResourceResponse(
-                            new MemoryStream(File.ReadAllBytes(asset.FilePath), writable: false), 200, "OK",
-                            "Content-Type: " + asset.ContentType);
-                        return;
-                    }
-
-                    // 本局玩家原声 / 刚录好的听写片段：同源、按需切片，不经过快照 JSON。
-                    if (uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
+                    if (uri.Scheme == Uri.UriSchemeHttp && ServeBackdrop(e, environment, uri)) return;
+                    if (uri.Scheme == Uri.UriSchemeHttp && ServeSeat(e, environment, uri.AbsolutePath)) return;
+                    if (uri.Scheme == Uri.UriSchemeHttp && ServeCard(e, environment, uri.AbsolutePath)) return;
+                    if (uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
                     {
                         ServeAudio(e, environment, uri.AbsolutePath);
-                        return;
                     }
+                    return;
+                }
+#endif
 
+                if (uri.Scheme != "https" || uri.Host != "paletale.local" || !uri.IsDefaultPort ||
+                    uri.UserInfo.Length != 0 || uri.Query.Length != 0)
+                {
                     Forbid(e, environment);
-                };
-            }
+                    return;
+                }
+
+                if (ServeBackdrop(e, environment, uri)) return;
+                if (ServeSeat(e, environment, uri.AbsolutePath)) return;
+                if (ServeCard(e, environment, uri.AbsolutePath)) return;
+                if (PcStaticAsset.Resolve(_assets, uri.AbsolutePath) is { } asset)
+                {
+                    e.Response = environment.CreateWebResourceResponse(
+                        new MemoryStream(File.ReadAllBytes(asset.FilePath), writable: false), 200, "OK",
+                        "Content-Type: " + asset.ContentType);
+                    return;
+                }
+
+                // 本局玩家原声 / 刚录好的听写片段：同源、按需切片，不经过快照 JSON。
+                if (uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
+                {
+                    ServeAudio(e, environment, uri.AbsolutePath);
+                    return;
+                }
+
+                Forbid(e, environment);
+            };
             _epoch = Guid.NewGuid();
 #if DEBUG
             _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _devOrigin);
@@ -587,56 +540,39 @@ public sealed class PcWebViewWindow : Window
 #else
             const string contextCondition = "location.href==='https://paletale.local/index.html'";
 #endif
-            if (_contextScriptId is not null)
-            {
-                core.RemoveScriptToExecuteOnDocumentCreated(_contextScriptId);
-                _contextScriptId = null;
-            }
-            _contextScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(
                 $"if(window===window.top&&{contextCondition}){{Object.defineProperty(window,'__paletaleContext',{{value:Object.freeze({initial}),writable:false,configurable:false}});Object.defineProperty(window,'__paletaleMode',{{value:'{(_router is null ? "library" : "shell")}',writable:false,configurable:false}});}}");
-            if (needWireCore)
+            core.ContentLoading += (_, _) => { if (!_closed) _documentLoaded = true; };
+            core.WebMessageReceived += (_, e) =>
             {
-                core.ContentLoading += (_, _) => { if (!_closed) _documentLoaded = true; };
-                core.WebMessageReceived += (_, e) =>
+                if (_closed || !_documentLoaded || _endpoint is null) return;
+                var response = _endpoint.Handle(e.Source, core.Source, RefreshRevision(), e.WebMessageAsJson);
+                if (response is not null && !_closed && IsAllowedDocumentSource(core.Source))
+                    core.PostWebMessageAsJson(response);
+                // 先发送已执行请求的响应，再切换代次。旧信封永远不能在新 guard 中重放。
+                if (!_closed && IsAllowedDocumentSource(core.Source) && _endpoint.NeedsEpochRotation)
                 {
-                    if (_closed || !_documentLoaded || _endpoint is null) return;
-                    var response = _endpoint.Handle(e.Source, core.Source, RefreshRevision(), e.WebMessageAsJson);
-                    if (response is not null && !_closed && IsAllowedDocumentSource(core.Source))
-                        core.PostWebMessageAsJson(response);
-                    // 先发送已执行请求的响应，再切换代次。旧信封永远不能在新 guard 中重放。
-                    if (!_closed && IsAllowedDocumentSource(core.Source) && _endpoint.NeedsEpochRotation)
-                    {
-                        var previousEpoch = _epoch;
-                        _epoch = Guid.NewGuid();
+                    var previousEpoch = _epoch;
+                    _epoch = Guid.NewGuid();
 #if DEBUG
-                        _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _devOrigin);
+                    _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _devOrigin);
 #else
-                        _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup);
+                    _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup);
 #endif
-                        core.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "context-rotated", version = 1,
-                            previousEpoch, epoch = _epoch, revision = RefreshRevision() }, _wireJson));
-                    }
-                    PublishSnapshot(force: true);
-                };
-                core.NavigationCompleted += (_, e) =>
-                {
-                    if (_closed) return;
-                    if (e.IsSuccess && IsAllowedDocumentSource(core.Source))
-                    { _documentLoaded = true; _ready.TrySetResult(); PublishSnapshot(force: true); if (_router is not null) _updates.Start(); }
-                    else
-                    { ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。")); }
-                };
-                core.ProcessFailed += (_, _) =>
-                {
-                    _documentLoaded = false;
-                    _coreReady = false;
-                    _coreEventsWired = false;
-                    _contextScriptId = null;
-                    _updates.Stop();
-                    ShowFailure();
-                    _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。"));
-                };
-            }
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "context-rotated", version = 1,
+                        previousEpoch, epoch = _epoch, revision = RefreshRevision() }, _wireJson));
+                }
+                PublishSnapshot(force: true);
+            };
+            core.NavigationCompleted += (_, e) =>
+            {
+                if (_closed) return;
+                if (e.IsSuccess && IsAllowedDocumentSource(core.Source))
+                { _documentLoaded = true; _ready.TrySetResult(); PublishSnapshot(force: true); if (_router is not null) _updates.Start(); }
+                else
+                { ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。")); }
+            };
+            core.ProcessFailed += (_, _) => { _documentLoaded = false; _updates.Stop(); ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。")); };
             _coreReady = true;
             await ApplyEmulatedMotionAsync(core, _motion);
             core.Navigate(ActiveDocumentUri);
@@ -789,54 +725,12 @@ public sealed class PcWebViewWindow : Window
         second.Inlines.Add(new Run(" 重新启动。"));
         AutomationProperties.SetHelpText(second, "LocalDm.exe --legacy-wpf");
 
-        _retryButton = new Button
-        {
-            Content = "重试启动",
-            FontFamily = song,
-            FontSize = 18,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeBrush("Ink"),
-            Background = Brushes.Transparent,
-            BorderBrush = ThemeBrush("InkSoft"),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(28, 10, 28, 10),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Margin = new Thickness(0, 28, 0, 0),
-            Cursor = Cursors.Hand,
-        };
-        AutomationProperties.SetName(_retryButton, "重试启动");
-        _retryButton.Click += async (_, _) =>
-        {
-            try
-            {
-                await RetryInitializeAsync();
-            }
-            catch (Exception)
-            {
-                // 错误已在 RetryInitializeAsync 内转入失败页提示。
-            }
-        };
-
-        _failureStatus = new TextBlock
-        {
-            FontFamily = song,
-            FontSize = 18,
-            Foreground = ThemeBrush("InkSoft"),
-            TextWrapping = TextWrapping.Wrap,
-            MaxWidth = 900,
-            Margin = new Thickness(0, 14, 0, 0),
-            Visibility = Visibility.Collapsed,
-        };
-        AutomationProperties.SetLiveSetting(_failureStatus, AutomationLiveSetting.Polite);
-
         _failureBody.Orientation = Orientation.Vertical;
         _failureBody.HorizontalAlignment = HorizontalAlignment.Left;
         _failureBody.Margin = new Thickness(FailureWidePadding, 0, FailureWidePadding, 0);
         _failureBody.Children.Add(title);
         _failureBody.Children.Add(first);
         _failureBody.Children.Add(second);
-        _failureBody.Children.Add(_retryButton);
-        _failureBody.Children.Add(_failureStatus);
 
         // 原稿 :17–19 的两层静态环境光。未选本遵循 V5，宿主主题缺失时仍有完整的夜间底色。
         var day = ThemeBrush("Paper") is SolidColorBrush paper
@@ -891,28 +785,6 @@ public sealed class PcWebViewWindow : Window
             "InkSoft" => new SolidColorBrush(Color.FromRgb(0xBD, 0xB0, 0xA5)),
             _ => new SolidColorBrush(Color.FromRgb(0x09, 0x0C, 0x0B)),
         };
-
-    private void SetRetryUiState(bool busy, string? statusText)
-    {
-        if (_retryButton is not null)
-        {
-            _retryButton.IsEnabled = !busy;
-            _retryButton.Content = busy ? "正在重试…" : "重试启动";
-        }
-        if (_failureStatus is not null)
-        {
-            _failureStatus.Text = statusText ?? "";
-            _failureStatus.Visibility = string.IsNullOrWhiteSpace(statusText) ? Visibility.Collapsed : Visibility.Visible;
-        }
-    }
-
-    private void HideFailure()
-    {
-        HasInitializationError = false;
-        _fallbackChrome.Visibility = Visibility.Collapsed;
-        _failureView.Visibility = Visibility.Collapsed;
-        Browser.Visibility = Visibility.Visible;
-    }
 
     private void ShowFailure()
     {
