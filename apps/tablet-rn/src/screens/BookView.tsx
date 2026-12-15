@@ -37,6 +37,7 @@ import {
   limitBookPageWithCover,
   stepBookSpreadWithCover,
 } from '../data/bookLayout';
+import { readerPaging } from '../data/readerPaging';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
 import { resolveImageSource } from '../data/fakeAssets';
 import { roleIntroImageSource, pageImageSource, pageImageUri, prefetchAdjacentPages } from '../data/pageImages';
@@ -141,10 +142,11 @@ export function BookPageFace({
       ? { borderTopLeftRadius: radius, borderBottomLeftRadius: radius }
       : { borderTopRightRadius: radius, borderBottomRightRadius: radius };
 
+  const physical = readerPaging(app, pageKind).sourcePage(pageNum ?? 0);
   const isCover = isRole && pageNum === 0;
   const sealed = pageNum !== null && pageNum >= 1 && isRole && pageNum > opened;
   const src = pageNum !== null && pageNum >= 1 && (!sealed || pageNum === opened + 1 || !app.api)
-    ? resolveImageSource(pageImageSource(app, pageKind, pageNum))
+    ? resolveImageSource(pageImageSource(app, pageKind, physical))
     : null;
   const paperBg = isCover
     ? palette.deep
@@ -158,7 +160,7 @@ export function BookPageFace({
   const cover = coverRole?.publicImageUrl
     ? resolveImageSource(roleIntroImageSource(app, coverRole.roleId, coverRole.publicImageUrl))
     : null;
-  const pageUrl = pageNum !== null && pageNum >= 1 && !sealed ? pageImageUri(app, pageKind, pageNum) : null;
+  const pageUrl = pageNum !== null && pageNum >= 1 && !sealed ? pageImageUri(app, pageKind, physical) : null;
   const spineStyle = useAnimatedStyle(() => ({
     opacity: spineProgress
       ? interpolate(spineProgress.value, [0, 0.84, 1], [0, 0, 1], Extrapolation.CLAMP)
@@ -177,6 +179,7 @@ export function BookPageFace({
       >
         {isCover ? (
           <RoleCoverFace
+            reader={app}
             source={cover}
             roleName={coverRole?.displayName}
             storyTitle={app.catalog?.storyTitle}
@@ -198,7 +201,7 @@ export function BookPageFace({
             <NativePencilCanvas
               sessionKey={app.pencilSessionKey ?? 'default'}
               roleId={app.pencilRoleKey ?? 'default'}
-              pageKey={`${pageKind}_${pageNum}`}
+              pageKey={`${pageKind}_${physical}`}
               imageUrl={pageUrl}
               deviceHeader={app.api?.device}
               secretHeader={app.api?.secret}
@@ -210,9 +213,9 @@ export function BookPageFace({
               interactive={interactive}
               contentFit="cover"
               placeholderSource={src}
-              fallbackStrokes={app.readerNotes?.strokesFor?.(pageNum) ?? []}
+              fallbackStrokes={app.readerNotes?.strokesFor?.(physical) ?? []}
               inkNotes={app.readerNotes}
-              inkPage={pageNum}
+              inkPage={physical}
               onTap={onPagePress}
               onPencilTouch={() => {
                 onStrokeActivity?.(pageNum);
@@ -232,10 +235,10 @@ export function BookPageFace({
 
         {!isCover && isRole && !sealed && pageNum !== null && interactive && ((Platform.OS !== 'web' && !isNativePencilKitAvailable()) || (Platform.OS === 'web' && penDrawing)) ? (
           <FallbackInkPad
-            pageNum={pageNum}
+            pageNum={physical}
             width={pageWidth}
             height={pageHeight}
-            onStrokeActivity={onStrokeActivity}
+            onStrokeActivity={() => onStrokeActivity?.(pageNum)}
             onPencilTouch={onPencilTouch}
           />
         ) : null}
@@ -682,6 +685,7 @@ export function BookView({
   const palette = useTheme();
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const closeTop = Math.max(36, insets.top > 0 ? insets.top : 36);
+  const { sourcePage } = readerPaging(app, pageKind);
   const effectiveHasCover = Boolean(isRole && hasCover);
   const effectivePage = effectiveHasCover && showingCover ? 0 : page;
   const minDotPage = effectiveHasCover ? 0 : 1;
@@ -758,7 +762,7 @@ export function BookView({
         ...prefetchNums,
       ]))
         .filter((n) => n >= 1 && n <= pageCount && n <= opened)
-        .map((n) => `${pageKind}_${n}`);
+        .map((n) => `${pageKind}_${sourcePage(n)}`);
       if (drawingPages.length > 0) {
         void PencilKitBridge.preloadDrawings(
           app.pencilSessionKey ?? 'default',
@@ -767,8 +771,8 @@ export function BookView({
         );
       }
     }
-    return prefetchAdjacentPages(app, pageKind, prefetchNums, { scope: `book:${pageKind}` });
-  }, [app, app.online, app.networkImageVersion, effectiveHasCover, effectivePage, pageKind, pageCount, isRole, opened]);
+    return prefetchAdjacentPages(app, pageKind, prefetchNums.map(sourcePage), { scope: `book:${pageKind}` });
+  }, [app, app.online, app.networkImageVersion, effectiveHasCover, effectivePage, pageKind, pageCount, isRole, opened, sourcePage]);
 
   const triggerShake = () => {
     shakeX.value = withSequence(
@@ -1062,10 +1066,11 @@ export function BookView({
           : leftOpened && displayLeft !== null
             ? displayLeft
             : limitBookPage(page, opened, isRole);
-  const resolvedInkKey = `${pageKind}_${resolvedInkPage}`;
+  const physicalInkPage = sourcePage(resolvedInkPage);
+  const resolvedInkKey = `${pageKind}_${physicalInkPage}`;
   const pageIsCleared =
     (clearedTick[resolvedInkPage] ?? 0) > 0 &&
-    (app.readerNotes?.strokesFor?.(resolvedInkPage)?.length ?? 0) === 0 &&
+    (app.readerNotes?.strokesFor?.(physicalInkPage)?.length ?? 0) === 0 &&
     eraseProgress === 0;
 
   const handleLeftPress = () => {
@@ -1119,7 +1124,7 @@ export function BookView({
   const handleClearActivePage = () => {
     setEraseProgress(0);
     setClearedTick((prev) => ({ ...prev, [resolvedInkPage]: (prev[resolvedInkPage] ?? 0) + 1 }));
-    app.readerNotes?.clearPageStrokes?.(resolvedInkPage);
+    app.readerNotes?.clearPageStrokes?.(physicalInkPage);
     void PencilKitBridge.clearPage(
       app.pencilSessionKey ?? 'default',
       app.pencilRoleKey ?? 'default',
@@ -1445,6 +1450,7 @@ export function BookView({
           <View style={[styles.bookPensWrap, { top: closeTop + 12, left: 24 }]}>
             <PensBar
               pageNum={resolvedInkPage}
+              inkPage={physicalInkPage}
               pageKey={resolvedInkKey}
               testIdPrefix="book-pen"
               onStartDrawing={() =>

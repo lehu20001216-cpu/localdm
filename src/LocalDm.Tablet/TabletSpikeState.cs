@@ -915,7 +915,8 @@ public sealed class TabletSpikeState
         return HashCredential($"{owner.OfflineNonce}:{viewer}:{liveId}");
     }
 
-    public ClaimResult TryClaimDetailed(string key, string? roleId, string? takeoverToken = null, string? liveId = null)
+    public ClaimResult TryClaimDetailed(string key, string? roleId, string? takeoverToken = null,
+        string? liveId = null, LocalDm.Core.Domain.Session? savedSession = null)
     {
         _claimMutationGate.Wait();
         try
@@ -952,6 +953,14 @@ public sealed class TabletSpikeState
                 {
                     LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 想认领 {roleId}，已被占用");
                     return ClaimResult.Taken;
+                }
+
+                else if (activeContent is PackageTabletContent package && savedSession is not null &&
+                    !string.IsNullOrEmpty(liveId) && savedSession.SessionId == liveId)
+                {
+                    // 正常续局从同局、同版本、本人账本还原；换机接管仍优先保留原机的阅读位置。
+                    openedPages = package.RestoredOpenedPages(savedSession, roleId);
+                    page = Math.Max(1, openedPages);
                 }
 
                 foreach (var other in _sessions.Values)
@@ -1592,8 +1601,7 @@ public sealed class TabletSpikeState
             var (storyState, activeContent) = ResolveActiveContent();
             if (storyState != TabletStoryState.Ready || activeContent is null ||
                 session.RoleId is null || !activeContent.RoleBooks.TryGetValue(session.RoleId, out var book) ||
-                page < 1 || page > book.SourcePageAssetIds.Count ||
-                page != session.OpenedPages + 1)
+                !book.CanUnseal(session.OpenedPages, page))
             {
                 return RoleBookPagePreparation.Rejected;
             }
@@ -1645,9 +1653,7 @@ public sealed class TabletSpikeState
             && string.Equals(session.RoleId, roleId, StringComparison.Ordinal)
             && session.ClaimEpoch == claimEpoch
             && activeContent.RoleBooks.TryGetValue(roleId, out var book)
-            && page >= 1
-            && page <= book.SourcePageAssetIds.Count
-            && session.OpenedPages + 1 == page;
+            && book.CanUnseal(session.OpenedPages, page);
     }
 
     /// <summary>检测到新对局 sessionId 切换（或对局清空）时清掉上一局线索卡的共享状态。</summary>
@@ -2122,11 +2128,23 @@ public sealed class TabletSpikeState
         return id.Length > 6 ? id[..6] : id;
     }
 
+    internal bool IsConnectedCoverDevice(string key)
+    {
+        lock (_claimGate)
+            return _sessions.TryGetValue(key, out var session) &&
+                session.JoinedTablet && session.CredentialHash is not null;
+    }
+
     public void RecordDeviceJoin(string key)
     {
         if (string.IsNullOrWhiteSpace(key))
         {
             return;
+        }
+        lock (_claimGate)
+        {
+            if (!_sessions.TryGetValue(key, out var session) || session.CredentialHash is null) return;
+            session.JoinedTablet = true;
         }
         lock (_catalogLogGate)
         {
@@ -2205,6 +2223,7 @@ public sealed class TabletSpikeState
         internal string? LastSeatRelease { get; set; }
 
         public TabletTaskIdentity? JoinedIdentity { get; set; }
+        internal bool JoinedTablet { get; set; }
 
         public string? CredentialHash { get; set; }
         public DateTimeOffset LastSeen { get; set; }

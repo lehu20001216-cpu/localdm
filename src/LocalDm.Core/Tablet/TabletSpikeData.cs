@@ -5,6 +5,9 @@ public sealed record TabletRole(string RoleId, string DisplayName, string? Publi
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? SeatImage { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SeatArtImageKey { get; init; }
 }
 
 /// <summary>合成卡片目录项：名称、分组与来源序号。</summary>

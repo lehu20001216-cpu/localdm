@@ -1,0 +1,258 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import { Image, Platform } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { publicHostModelLabel } from '../../../hostModelName';
+import { SecretSubmissionOverlay } from '../v2-pages/SecretSubmissionOverlay';
+import type { SecretSubmissionCard } from '../components/SecretSubmissionCard';
+import { ChatMessageBlocks } from '../components/ChatMessageBlocks';
+import { useAppState } from '../data/AppStateContext';
+import { resolveImageSource } from '../data/fakeAssets';
+import { avatarImageSource, cardImageSource, cardThumbImageSource, isCardFaceVisible, seatImageSource } from '../data/pageImages';
+import { buildPublicMessagePresentations, computeWhisperShowHeaders, listBuiltinAvatarOptions, resolveHostAvatar, resolveMyAvatar, resolvePeerAvatar,
+  shouldUseSeatPhotos, type AvatarChoice, type AvatarTarget, type ResolvedAvatar } from '../data/chatAvatar';
+import { findMbtiAvatar, MBTI_AVATARS } from '../data/mbtiAvatars';
+import { splitMentions } from '../data/mentions';
+import { cardFaceAspectRatio, type ChatMessageBlock, type ClueCard, type PublicMessage } from '../data/models';
+import { groupLabel } from '../utils/clueIndex';
+import { playSfx } from '../utils/sfx';
+import { useTheme } from '../theme/ThemeContext';
+import type { ClueImage, V2Clue } from '../v2/ClueCard';
+import type { AvatarPickerModalProps, AvatarPickerOption } from '../v2-pages/AvatarPickerModal';
+import type { ChatAdvanceProposal, ChatCoreProps, ChatMessage } from '../v2-pages/ChatCore';
+import { inferModelVendor } from '../v2-pages/icons';
+import type { ChatAvatarSource } from '../v2-pages/kitExtra';
+import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
+import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import { TalkView, type TalkViewProps } from '../v2-pages/TalkView';
+import { WhisperView } from '../v2-pages/WhisperView';
+import { comparisonScope } from './utils/clueBindings';
+import { useSessionFrame } from './ReaderPort';
+
+type Session = ReturnType<typeof useAppState>;
+type Chrome = { offlineTabs: React.ReactNode; justReconnected: boolean; onDevices: () => void; onDownload: () => void };
+export type ComposerBinding = Pick<ChatCoreProps, 'draft' | 'onDraftChange' | 'attachedCardIds' | 'onAttachCardsChange' |
+  'onSend' | 'onOfflineSend' | 'voiceState' | 'voiceSeconds' | 'canUndoVoice' | 'onMicPress' | 'onUndoVoice' | 'inputLocked'>;
+export type TalkInput = ComposerBinding & Pick<TalkViewProps, 'hintTopics' | 'hintDisabled' | 'onRequestHint'>;
+export type TalkBinding = {
+  composer: TalkInput;
+  available: readonly ClueCard[];
+  messages: readonly PublicMessage[];
+  advance: ChatAdvanceProposal | null;
+  question: React.ReactElement<React.ComponentProps<typeof SecretSubmissionCard>>;
+  onReplay: (id: string) => void;
+  tip: string | null;
+  onDismiss: () => void;
+};
+
+function asset(value: number | { uri?: string; headers?: Record<string, string> } | null | undefined) {
+  return (typeof value === 'number' ? Image.resolveAssetSource(value) : value) ?? null;
+}
+
+function avatar(app: Session, value: ResolvedAvatar): ChatAvatarSource {
+  if (value.kind === 'codex') return { kind: 'model', vendor: inferModelVendor(app.ui.hostModelLabel) };
+  if (value.kind === 'nameplate') return { kind: 'initials', name: value.label };
+  const entry = value.kind === 'mbti' ? findMbtiAvatar(value.id) : undefined;
+  const fallbackName = value.kind === 'mbti' ? entry?.label ?? value.id : value.fallbackLabel;
+  const source = asset(value.kind === 'mbti' ? entry?.source : value.kind === 'localPhoto' ? { uri: value.uri } :
+    value.kind === 'remotePhoto' ? avatarImageSource(app.api, value.sha256) : seatImageSource(app.api, value.key));
+  return source ? { kind: 'image', source, fallbackName } : { kind: 'initials', name: fallbackName };
+}
+
+function picker(app: Session, target: AvatarTarget, close: () => void): AvatarPickerModalProps {
+  const builtins = listBuiltinAvatarOptions({ target, roles: app.catalog.roles, generation: app.catalog.generation,
+    myRoleId: app.catalog.mine ?? app.myRoleId, sessionId: app.catalog.sessionId });
+  const selected = target === 'me' ? app.effectiveMeAvatar : app.effectiveHostAvatar;
+  const selectedId = selected.kind === 'role' ? 'role:' + selected.roleId :
+    selected.kind === 'mbti' ? selected.id : selected.kind === 'codex' ? 'codex' : '';
+  const pick = (choice?: AvatarChoice) => {
+    if (choice && !app.avatarBusy) void app.selectAvatarChoice(target, choice).then(ok => { if (ok) close(); });
+  };
+  return {
+    visible: true, target, selectedId, busy: app.avatarBusy, error: app.avatarError,
+    modelLabel: publicHostModelLabel(app.ui.hostModelLabel) ?? undefined,
+    featured: builtins.map(({ id, label, avatar: option }): AvatarPickerOption => ({ id, label, ...avatar(app, option) })),
+    mbti: MBTI_AVATARS.map(row => ({ id: row.id, label: row.label, kind: 'image', source: asset(row.source) })),
+    onSelect: id => pick(findMbtiAvatar(id) ? { kind: 'mbti', id } : builtins.find(x => x.id === id)?.choice),
+    onPickPhoto: () => { void app.pickAvatarFromLibrary(target).then(ok => { if (ok) close(); }); },
+    onReset: () => { void app.resetAvatar(target).then(ok => { if (ok) close(); }); },
+    onClose: close,
+  };
+}
+
+// 同一组可见性与背面判断用于线索页、附卡和大图。缩图、原图均走原会话和本座缓存。
+function useChatCards(app: Session, available: readonly ClueCard[], source: 'chat' | 'whisper') {
+  const scope = comparisonScope(app);
+  const flags = available.map(card => {
+    const view = app.cardView(card.cardId);
+    return Number(view.showBack) + 2 * Number(view.seen);
+  }).join('');
+  const availableCards = useMemo<V2Clue[]>(() => app.readerAuthorizationPending ? [] : available.map((card, i) => ({
+    id: card.cardId, group: card.groupName, order: card.sourceOrder,
+    ratio: cardFaceAspectRatio(card, false), backRatio: cardFaceAspectRatio(card, true),
+    hasBack: card.hasBack, showBack: (Number(flags[i]) & 1) !== 0,
+    opened: app.hasInspectedCard(card.cardId), seen: (Number(flags[i]) & 2) !== 0, fresh: false,
+  })), [available, flags, app, app.cardInspectionRevision, app.readerAuthorizationPending, scope]);
+  const byId = useMemo(() => new Map(availableCards.map(c => [c.id, c])), [availableCards]);
+  const current = useCallback((id: string) => {
+    if (scope !== comparisonScope(app) || app.readerAuthorizationPending) return;
+    return app.catalog.cards.find(c => c.cardId === id && c.isAvailable);
+  }, [scope, app]);
+  const clueImage = useCallback<ClueImage>((id, side, size) => {
+    const card = current(id);
+    if (!card || (!card.hasBack && (side === 'back' || !app.cardView(id).showBack))) return null;
+    return asset(resolveImageSource(size === 'thumb' ? cardThumbImageSource(app, id, side) : cardImageSource(app, id, side)));
+  }, [app, current]);
+  const onClueShown = useCallback((id: string) => {
+    const card = current(id);
+    if (card && isCardFaceVisible(card, app.cardView(id).showBack)) void app.inspectCard(id, source);
+  }, [app, current, source]);
+  const onFlipClue = (id: string) => {
+    if (!current(id)) return;
+    if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)?.catch(() => {});
+    void app.recordCardView(id, { showBack: !app.cardView(id).showBack });
+  };
+  return { byId, props: {
+    availableCards, clueImage, groupName: groupLabel, onViewerChange: app.setCardViewerOpen, onClueShown, onFlipClue,
+    clueIndexCards: app.readerAuthorizationPending ? [] : available,
+    onToggleClueSeen: (id: string) => { if (current(id)) { playSfx('tap'); void app.toggleCardSeen(id); } },
+    onJumpToClues: (id?: string) => { if (id && current(id)) app.jumpToCard(id); else app.select('cards'); },
+  } };
+}
+
+function useConversation(chrome: Chrome, available: readonly ClueCard[], source: 'chat' | 'whisper') {
+  const app = useAppState();
+  const palette = useTheme();
+  const { frame, controls, seatModal } = useSessionFrame(chrome.justReconnected, chrome.onDevices);
+  const [target, setTarget] = useState<AvatarTarget | null>(null);
+  const { byId, props: cards } = useChatCards(app, available, source);
+  const { roles, avatars } = app.catalog;
+  const mine = app.myRoleId;
+  const useSeatPhotos = shouldUseSeatPhotos(roles);
+  const hostModelLabel = publicHostModelLabel(app.ui.hostModelLabel) ?? undefined;
+  const meAvatar = useMemo(() => avatar(app, resolveMyAvatar(app.effectiveMeAvatar, app.myRole ?? undefined, roles, useSeatPhotos)),
+    [app, app.meAvatar, roles, app.api, mine, useSeatPhotos, hostModelLabel]);
+  const hostAvatar = useMemo(() => avatar(app, resolveHostAvatar(app.effectiveHostAvatar, roles, useSeatPhotos)),
+    [app, app.hostAvatar, roles, app.api, useSeatPhotos, hostModelLabel]);
+  const peer = useCallback((roleId?: string | null, speakerName?: string | null, isAll?: boolean) =>
+    avatar(app, resolvePeerAvatar({ roleId, speakerName, isAll, roles, catalogAvatars: avatars, useSeatPhotos })),
+  [app, roles, avatars, app.api, useSeatPhotos, hostModelLabel]);
+  const peers = useMemo(() => roles.filter(r => r.roleId !== mine).map(r => ({
+    id: r.roleId, name: r.displayName, avatar: peer(r.roleId, r.displayName),
+  })), [roles, mine, peer]);
+  // 不重写原有的设备回执、纠错权限、跨角色跳页保护；富内容交给已有的真实组件。
+  const rich = useCallback((blocks: readonly ChatMessageBlock[] | undefined, plain: string, host: boolean, seq: number) => {
+    const rows = blocks ?? [];
+    const refs = rows.flatMap(b => b.kind === 'clue_card' ? b.cards : []);
+    const clues = [...new Set(refs.map(r => r.cardId))].flatMap(id => {
+      const match = byId.get(id);
+      return match ? [match] : [];
+    });
+    const retained = rows.filter(b => b.kind !== 'text' && b.kind !== 'clue_card');
+    const text = rows.filter(b => b.kind === 'text').map(b => b.text).join('\n') || plain;
+    return { text, clues, useFanGallery: rows.some(b => b.kind === 'clue_card' && b.layout === 'fan'),
+      extra: retained.length ? <ChatMessageBlocks blocks={retained} isHost={host} textColor={palette.ink}
+        source={source} deliveryId={source === 'whisper' && seq > 0 ? seq : undefined} /> : null };
+  }, [byId, palette.ink, source]);
+  const open = (next: AvatarTarget | null) => { app.clearAvatarError(); setTarget(next); };
+  const playback: ChatCoreProps['playback'] = !mine ? 'idle' : app.hostPaused ? 'paused' : app.hostSpeaking ? 'speaking' : 'idle';
+  const base = {
+    ...cards, frame: { ...frame, tools: chrome.offlineTabs }, roles: peers, meAvatar, hostAvatar, hostModelLabel,
+    myRoleName: app.myRole?.displayName, isAdmin: app.isAdmin, online: app.online,
+    hostBusy: app.hostBusy && playback === 'idle', playback,
+    onTogglePlayback: () => { if (app.myRoleId) void (app.hostPaused ? app.resumeSpeaking() : app.pauseSpeaking()); },
+    onStopPlayback: () => { if (app.myRoleId) void app.stopSpeaking(); },
+    onPressMeAvatar: () => open('me'), onPressHostAvatar: () => open('host'),
+    avatarPicker: target ? picker(app, target, () => open(null)) : null,
+    downloadBanner: app.downloadBannerVisible
+      ? { state: app.downloadInterrupted ? 'failed' as const : 'downloading' as const, progress: app.downloadPercent } : null,
+    onDownloadBannerPress: chrome.onDownload,
+  };
+  const modals = <><ReadingSettingsModal {...controls.settings} /><RoleSeatModal {...seatModal} /></>;
+  return { app, base, byId, peer, rich, modals };
+}
+
+export type WhisperInput = ComposerBinding & Pick<ChatCoreProps, 'tip' | 'onDismissTip'> & { pendingReply: boolean };
+export type WhisperBinding = {
+  composer: WhisperInput;
+  available: readonly ClueCard[];
+  failed: import('./WhisperScreen').FailedWhisperItem | null;
+  retry: () => void;
+};
+
+export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; binding: WhisperBinding }) {
+  const { app, base, byId, rich, modals } = useConversation(chrome, b.available, 'whisper');
+  const pending = app.pendingWhisper;
+  const stream = app.streamingWhisper;
+  const mine = app.myRoleId;
+  const messages = useMemo<ChatMessage[]>(() => {
+    if (!mine || app.readerAuthorizationPending) return [];
+    const source = app.whisperMessages;
+    const headers = computeWhisperShowHeaders(source);
+    const rows = source.map((m, n): ChatMessage => {
+      const host = m.role === 'assistant';
+      const body = rich(m.blocks, m.text, host, m.sequence);
+      const meta = { ...body, id: String(m.sequence), showHeader: headers[n] ?? true };
+      // 私聊语音只交给本座播放器和原回执链；绝不调用公屏重播。
+      return host
+        ? { ...meta, kind: 'host', isLatest: n === source.length - 1 && !pending, canReplay: false }
+        : { ...meta, kind: 'me', sendState: m.pending ? 'pending' : 'sent' };
+    });
+    const tail = pending ?? b.failed;
+    if (tail) {
+      rows.push({
+        id: pending?.requestId ?? b.failed!.id, kind: 'me', text: tail.text, showHeader: rows.at(-1)?.kind !== 'me',
+        clues: tail.attachedCardIds.flatMap(key => { const card = byId.get(key); return card ? [card] : []; }),
+        sendState: pending ? 'pending' : 'failed', onResend: pending ? undefined : b.retry,
+      });
+    }
+    if (pending && stream?.requestId === pending.requestId && stream.text.trim()) {
+      rows.push({ id: 'reply-' + pending.requestId, kind: 'host', text: stream.text, showHeader: true,
+        revealedCount: [...stream.text].length, isLatest: true, canReplay: false });
+    }
+    return rows;
+  }, [app, app.whisperMessages, app.readerAuthorizationPending, mine, pending, stream, b.failed, b.retry, byId, rich]);
+  return <>
+    <WhisperView {...base} {...b.composer} messages={messages} privateSubtitle="仅你可见" />
+    {modals}
+  </>;
+}
+
+export function PublicChatPort({ chrome, binding: b }: { chrome: Chrome; binding: TalkBinding }) {
+  const { app, base, peer, rich, modals } = useConversation(chrome, b.available, 'chat');
+  const stream = app.streamingPublicMessage;
+  const messages = useMemo<ChatMessage[]>(() => {
+    const list = buildPublicMessagePresentations(b.messages, { roles: app.catalog.roles, mine: app.myRoleId, online: app.online });
+    const lastFlow = list.filter(p => p.speaker.side === 'system').at(-1);
+    const latest = list.filter(p => p.speaker.side === 'host').at(-1);
+    const rows = list.map((item): ChatMessage => {
+      const { message: m, speaker: s, showHeader } = item;
+      const id = m.messageId || String(m.sequence);
+      if (s.side === 'system') return { id, kind: 'flow', text: s.displayText, latest: item === lastFlow };
+      const body = rich(s.displayBlocks, s.displayText, s.side === 'host', m.sequence);
+      if (s.side === 'host') return {
+        ...body, id, kind: 'host', isLatest: item === latest && !stream, showHeader,
+        modelLabel: publicHostModelLabel(m.hostModelLabel) ?? undefined,
+        canReplay: !!m.messageId && app.online && !!app.myRoleId && !app.hostBusy && !app.hostSpeaking,
+        onReplay: m.messageId ? () => b.onReplay(m.messageId!) : undefined,
+      };
+      return { ...body, id, kind: s.side, showHeader, speakerId: s.roleId ?? undefined,
+        speakerName: s.speakerName ?? undefined, avatar: s.side === 'peer' ? peer(s.roleId, s.speakerName, s.isAll) : undefined,
+        mentionsMe: s.side !== 'me' && !!app.myRole && splitMentions(body.text, [app.myRole.displayName]).some(part => part.isMention),
+        sendState: m.pending ? 'pending' : 'sent' };
+    });
+    // 服务端只发送实际已到的增量，不预置下一句或伪造延迟。
+    if (stream?.text && !rows.some(r => r.id === stream.messageId)) rows.push({
+      id: stream.messageId, kind: 'host', text: stream.text, showHeader: rows.at(-1)?.kind !== 'host',
+      isLatest: true, revealedCount: [...stream.text].length, canReplay: false,
+    });
+    return rows;
+  }, [app, app.catalog.roles, app.myRoleId, app.online, app.hostBusy, app.hostSpeaking, stream, b.messages, b.onReplay, peer, rich]);
+  return <>
+    <TalkView {...base} {...b.composer} hostMentionOnly={app.hostMentionOnly} messages={messages} secret={null}
+      question={React.cloneElement(b.question, {
+        renderQuestion: props => <SecretSubmissionOverlay {...props} belowDownload={!!base.downloadBanner} />,
+      })}
+      advanceProposal={b.advance} tip={b.tip} onDismissTip={b.onDismiss} />
+    {modals}
+  </>;
+}

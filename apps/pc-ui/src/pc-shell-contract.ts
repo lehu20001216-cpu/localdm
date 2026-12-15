@@ -7,7 +7,7 @@ export const emptyCommands=[
   'settings.cancel-enrollment','settings.refresh-enrollment','settings.delete-enrollment','settings.toggle-feedback',
   'settings.check-voices','settings.check-updates','settings.cancel-update-check','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
   'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open',
-  'voice.toggle','voice.cancel','voice.stop-reading','voice.discard-clip','window.minimize','window.maximize','window.close','window.drag'
+  'voice.toggle','voice.cancel','voice.stop-reading','voice.pause-reading','voice.discard-clip','window.minimize','window.maximize','window.close','window.drag'
 ] as const
 export type EmptyCommand=typeof emptyCommands[number]
 export type PcSettingsInput={modelId:string;voiceId:string;autoRead:boolean;lightTheme:boolean;zoom:number;contextTokens:number;chatWidth?:'Standard'|'Wide'|'Full';dictationMode?:'Vad'|'PushToTalk';dictationVadSilenceMs?:number;dictationDevice?:string;motion?:boolean}
@@ -36,16 +36,17 @@ export type PcActionRequest=
   |{command:'tablet.edit';payload:{operation:'address'|'release-role'|'admin'|'grant'|'clear-admins'|'device-admin';row:number;column:number;desired:boolean}}
 export type PcAction={command:string;label:string;enabled:boolean}
 export type PcPhase={number:number;title:string;isCurrent:boolean;isPast:boolean;status:string}
-export type PcPrivateClueOption={cardId:string;label:string;groupName:string;recipientRoleId?:string|null}
+export type PcPrivateClueOption={cardId:string;label:string;groupName:string;recipientRoleId?:string|null;imageUrl?:string;ratio?:number}
+export type PcReleasedMaterialImage={materialId:string;imageUrl?:string}
 export type PcPrivateClueReceipt={roleId:string;cardId:string;label:string;phaseId:string}
 export type PcSubmissionProgress={submissionId:string;title:string;submittedCount:number;requiredCount:number;allCollected:boolean;revealed:boolean;unlockMaterialIds:string[];choiceResults?:{label:string;count:number}[];passcodes?:{roleIndex:number;code:string}[];textAnswers?:{roleIndex:number;answer:string}[]}
-export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[];phaseElapsedSeconds?:number;publicCoverHash?:string;paletteOverrides?:PalettePair}
+export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[];phaseElapsedSeconds?:number;publicCoverHash?:string;paletteOverrides?:PalettePair;releasedMaterialImages?:PcReleasedMaterialImage[]}
 export type PcMessageAudio={kind:'recording'|'replay';label:string;url:string;durationSeconds:number}
 export type PcDictationClip={id:string;url:string;durationSeconds:number}
 export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio;isError?:boolean}
 export type PcBgmTrack={id:string;title:string;phaseTitle:string}
 export type PcCheckpointItem={index:number;label:string;solved:boolean}
-export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;speakingMessageId?:string|null;hintTopics?:string[];checkpointItems?:PcCheckpointItem[];proactiveSpeechEnabled?:boolean;tabletMentionOnly?:boolean;currentBgmId?:string|null;currentBgmName?:string|null;bgmMuted?:boolean;bgmPaused?:boolean;bgmVolume?:number;bgmTracks?:PcBgmTrack[];scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
+export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;speakingMessageId?:string|null;hintTopics?:string[];checkpointItems?:PcCheckpointItem[];proactiveSpeechEnabled?:boolean;tabletMentionOnly?:boolean;speechPaused?:boolean;currentBgmId?:string|null;currentBgmName?:string|null;bgmMuted?:boolean;bgmPaused?:boolean;bgmVolume?:number;bgmTracks?:PcBgmTrack[];scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
 export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]|null}
 export type PcVoice={id:string;label:string}
 export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;mineruAvailable?:boolean;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null;voiceStep?:string;recordingVoice?:boolean;ownVoice?:boolean;feedback?:boolean;experienceJson?:string|null;experienceStatus?:string;presets?:string[];updateStatus?:string;updateCheckBusy?:boolean}
@@ -79,9 +80,11 @@ const submissionProgress=strictObject(
   {submissionId:str,title:str,submittedCount:int,requiredCount:int,allCollected:bool,revealed:bool,unlockMaterialIds:array(str)},
   {choiceResults:array(object({label:str,count:int})),passcodes:array(object({roleIndex:int,code:str})),textAnswers:array(object({roleIndex:int,answer:str}))}
 )
-const privateClueOption=strictObject({cardId:str,label:str,groupName:str},{recipientRoleId:nullable(str)})
+const privateClueOption=strictObject({cardId:str,label:str,groupName:str},{recipientRoleId:nullable(str),imageUrl:v=>typeof v==='string'&&/^\/card-image\/[a-f0-9]{64}$/.test(v),ratio:v=>typeof v==='number'&&Number.isFinite(v)&&v>0.2&&v<4})
 const privateClueReceipt=object({roleId:str,cardId:str,label:str,phaseId:str})
+const releasedMaterialImage=strictObject({materialId:str},{imageUrl:v=>typeof v==='string'&&/^\/public-card-image\/[a-f0-9]{64}$/.test(v)})
 const session:Validator=strictObject(sessionFields,{privateAudio:str,submissionProgress:array(submissionProgress),roleIds:array(str),privateClueCards:array(privateClueOption),privateClueReceipts:array(privateClueReceipt),phaseElapsedSeconds:int,
+  releasedMaterialImages:array(releasedMaterialImage),
   publicCoverHash:v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v),
   paletteOverrides:v=>readPalette(v)!==undefined
 })
@@ -134,6 +137,7 @@ const host:Validator=strictObject(hostFields,{
   checkpointItems:array(object({index:int,label:str,solved:bool})),
   proactiveSpeechEnabled:bool,
   tabletMentionOnly:bool,
+  speechPaused:bool,
   speakingMessageId:nullable(str),
   currentBgmId:nullable(str),
   currentBgmName:nullable(str),
@@ -154,7 +158,8 @@ const tabletFields={running:bool,summary:str,status:str,error:nullable(str),loca
 const tabletExtendedFields={...tabletFields,addresses:array(str),selectedAddress:nullable(str),roles:array(object({label:str,admin:bool,cards:array(object({label:str,granted:bool}))})),grantStatus:str}
 const tabletDevice=object({id:str,label:str,roleName:str,admin:bool,online:bool})
 const seatImage:Validator=v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v)
-const seat=object({roleId:str,name:str,image:nullable(seatImage),joined:bool,holding:bool,device:nullable(str),admin:bool,online:bool})
+// PcSeats.Project 始终序列化 deviceId（未占用时为 null）；仍严格拒收未知属性。
+const seat=strictObject({roleId:str,name:str,image:nullable(seatImage),joined:bool,holding:bool,device:nullable(str),admin:bool,online:bool},{deviceId:nullable(str)})
 const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice),seats:nullable(array(seat))})(v)
 const snapshot=object({page:v=>v==='library'||v==='host'||v==='settings'||v==='wizard',session,host,setup,wizard:nullable(wizard),tablet:nullable(tablet)})
 export function isShellSnapshot(v:unknown):v is PcShellSnapshot{return snapshot(v)}

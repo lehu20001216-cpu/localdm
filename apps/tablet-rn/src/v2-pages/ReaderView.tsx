@@ -1,0 +1,1424 @@
+import { Image, type ImageSource } from 'expo-image';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AppState,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type GestureResponderEvent,
+  type ImageStyle,
+  type ViewStyle,
+} from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming, runOnJS } from 'react-native-reanimated';
+import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { useAndroidBack } from '../components/androidSystemUi';
+import { APP_COLORS } from '../theme/appColors';
+import { APP_MOTION } from '../theme/appMotion';
+import { COLORS } from '../theme/semantic.generated';
+import { Frame, type FrameProps } from '../v2/Frame';
+import { Capsule, IconButton, Rise, Tabs, Toast } from '../v2/kit';
+import { MOTION, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
+import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
+import { ExtraIconButton } from './icons';
+import {
+  AdminNoticeBanner,
+  BackdropBlur,
+  DownloadBannerPill,
+  HoldIconButton,
+  HostStatusPill,
+  PageDots,
+  ReauthOverlay,
+} from './kitExtra';
+import { InkCanvasOverlay, PenToolbar, type InkStroke, type PenTool } from './PenToolbar';
+import { PdfExportModal, type PdfExportModalProps } from './PdfExportModal';
+import {
+  ReadingSettingsModal,
+  type FlipPrefMode,
+  type PaperToneMode,
+  type ReadingLayoutMode,
+  type ReadingSettingsModalProps,
+} from './ReadingSettingsModal';
+import { RoleSeatModal, type RoleSeatModalProps } from './RoleSeatModal';
+
+export interface ReaderPageItem {
+  index: number;
+  /** 正文从 1 数，封面传 0 */
+  pageNum: number;
+  isCover?: boolean;
+  label?: string;
+  source: ImageSource | null;
+  offlineMissing?: boolean;
+}
+
+export interface ReaderViewProps {
+  section: 'book' | 'manual';
+  /** 正式接线复用原有原生画布和连续捏合舞台；预览仍可独立使用。 */
+  stageSlot?: React.ReactNode;
+  statusSlot?: React.ReactNode;
+  frame: Omit<FrameProps, 'section'>;
+  pages: readonly ReaderPageItem[];
+  /** 页码分母（默认非封面页数；样例未加载全页时可传真实总页数） */
+  displayTotalPages?: number;
+  currentIndex: number;
+  onChangeIndex: (index: number) => void;
+  /** 角色本已拆封的正文页数（封面不算） */
+  openedPages: number;
+  unsealHoldMs?: number;
+  onUnsealPage?: (pageNum: number) => void;
+  /** 手册模式：所有平板随时看真相，不加门槛 */
+  hasTruth?: boolean;
+  manualTab?: 'manual' | 'truth';
+  onChangeManualTab?: (tab: 'manual' | 'truth') => void;
+  layout: ReadingLayoutMode;
+  onChangeLayout: (layout: ReadingLayoutMode) => void;
+  paperTone: PaperToneMode;
+  flipMode: FlipPrefMode;
+  strokesByKey: Readonly<Record<string, readonly InkStroke[]>>;
+  penTool: PenTool;
+  penColor: string;
+  penBarOpen: boolean;
+  fingerWriting: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  onTogglePenBar: () => void;
+  onToggleFingerWriting?: () => void;
+  onChangePenTool: (tool: PenTool) => void;
+  onChangePenColor: (color: string) => void;
+  onCommitStroke: (pageKey: string, stroke: InkStroke) => void;
+  onEraseAt: (pageKey: string, pt: [number, number]) => void;
+  onUndo: (pageKey: string) => void;
+  onRedo: (pageKey: string) => void;
+  onClearPage: (pageKey: string) => void;
+  onStylusActivate?: () => void;
+  zoomIndex?: number | null;
+  onChangeZoomIndex?: (index: number | null) => void;
+  jumpOpen?: boolean;
+  onChangeJumpOpen?: (open: boolean) => void;
+  pdfModal?: PdfExportModalProps | null;
+  onOpenPdf?: () => void;
+  settingsModal?: ReadingSettingsModalProps | null;
+  seatModal?: RoleSeatModalProps | null;
+  avatarPicker?: AvatarPickerModalProps | null;
+  reauthorizing?: boolean;
+  downloadBanner?: { state: 'downloading' | 'failed'; progress?: number; onRetry?: () => void } | null;
+  hostStatus?: { state: 'speaking' | 'thinking' | 'paused'; onStop?: () => void } | null;
+  adminNotice?: boolean;
+  tip?: string | null;
+  onDismissTip?: () => void;
+}
+
+const WEB_TONE_EYE = { filter: 'brightness(0.88) sepia(0.5)' } as ImageStyle;
+const WEB_TONE_NR = { filter: 'invert(0.9) sepia(0.3) hue-rotate(-10deg) brightness(0.95)' } as ImageStyle;
+const WEB_TONE_NIGHT = { filter: 'brightness(0.84) sepia(0.22)' } as ImageStyle;
+const WEB_DIM_NIGHT = { filter: 'brightness(0.5)' } as ImageStyle;
+const WEB_DIM_DAY = { filter: 'brightness(0.92)' } as ImageStyle;
+const WEB_BLUR_22 = { backdropFilter: 'blur(22px)' } as ViewStyle;
+const WEB_PERSPECTIVE = { perspective: '1700px' } as ViewStyle;
+
+function usePageToneStyle(paperTone: PaperToneMode, dark: boolean, isCover: boolean) {
+  const webFilter = useMemo(() => {
+    if (isCover || Platform.OS !== 'web') return null;
+    if (paperTone === 'eye') return WEB_TONE_EYE;
+    if (paperTone === 'nr') return WEB_TONE_NR;
+    return dark ? WEB_TONE_NIGHT : null;
+  }, [paperTone, dark, isCover]);
+
+  const nativeTint = useMemo(() => {
+    if (isCover || Platform.OS === 'web') return null;
+    if (paperTone === 'eye') return mix(COLORS.day.plank1, 0.22);
+    if (paperTone === 'nr') return mix(APP_COLORS.tint22160C, 0.72);
+    return dark ? mix(COLORS.day.plank1, 0.14) : null;
+  }, [paperTone, dark, isCover]);
+
+  return { webFilter, nativeTint };
+}
+
+function PagePaperImage({
+  source,
+  isCover,
+  paperTone,
+  dark,
+  fallbackNum,
+}: {
+  source: ImageSource | null;
+  isCover: boolean;
+  paperTone: PaperToneMode;
+  dark: boolean;
+  fallbackNum: number;
+}) {
+  const { c } = useV2();
+  const [failed, setFailed] = useState<ImageSource | null>(null);
+  const { webFilter, nativeTint } = usePageToneStyle(paperTone, dark, isCover);
+
+  if (!source || failed === source) {
+    return (
+      <View
+        style={[
+          styles.paperFallback,
+          { backgroundColor: isCover ? c.pop : dark ? COLORS.night.paper : COLORS.day.paper },
+        ]}
+      >
+        {!isCover && dark && (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fade(0.11) }]} />
+        )}
+        <Text
+          style={{
+            fontFamily: SONG,
+            fontSize: 28,
+            fontWeight: '500',
+            color: dark && !isCover ? COLORS.night.paperInk : COLORS.day.ink3,
+          }}
+        >
+          {isCover ? '封面' : fallbackNum}
+        </Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.paperClip}>
+      <Image
+        source={source}
+        contentFit="cover"
+        transition={0}
+        cachePolicy="memory-disk"
+        onError={() => setFailed(source)}
+        style={[
+          !isCover ? styles.scanCrop : StyleSheet.absoluteFill,
+          webFilter,
+        ]}
+      />
+      {nativeTint && (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: nativeTint }]} />
+      )}
+    </View>
+  );
+}
+
+/** 未拆封盖面（对应 .sl）：长按数字自底向上染色并带暖光，非激活侧页隐藏底部文字。 */
+function SealedFace({
+  pageNum,
+  pw,
+  active,
+  canUnseal,
+  paperTone,
+  holdMs,
+  onUnseal,
+  onShortTap,
+}: {
+  pageNum: number;
+  pw: number;
+  active: boolean;
+  canUnseal: boolean;
+  paperTone: PaperToneMode;
+  holdMs: number;
+  onUnseal: () => void;
+  onShortTap: () => void;
+}) {
+  const { c, dark } = useV2();
+  const [holdFrac, setHoldFrac] = useState(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const startMsRef = useRef(0);
+  const firedRef = useRef(false);
+  const holdActiveRef = useRef(false);
+  const latest = useRef({ onUnseal, onShortTap });
+  latest.current = { onUnseal, onShortTap };
+
+  const stopTimer = useCallback((reset: boolean) => {
+    if (timerRef.current !== null) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    holdActiveRef.current = false;
+    if (reset) setHoldFrac(0);
+  }, []);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', st => {
+      if (st !== 'active') stopTimer(true);
+    });
+    return () => {
+      sub.remove();
+      stopTimer(false);
+    };
+  }, [stopTimer]);
+
+  const bgColor =
+    paperTone === 'nr'
+      ? APP_COLORS.tint22160C
+      : paperTone === 'eye'
+        ? COLORS.day.plank1
+        : dark
+          ? COLORS.night.paper
+          : COLORS.day.paper;
+
+  const inkColor =
+    paperTone === 'nr'
+      ? COLORS.day.ink3
+      : paperTone === 'eye'
+        ? dark
+          ? COLORS.day.ink2
+          : COLORS.night.ink3
+        : dark
+          ? COLORS.night.paperInk
+          : COLORS.night.ink3;
+
+  const numFontSize = Math.round(pw * 0.5);
+  const numLineHeight = Math.round(pw * 0.52);
+
+  const handlePressIn = () => {
+    firedRef.current = false;
+    if (!canUnseal) return;
+    holdActiveRef.current = true;
+    startMsRef.current = Date.now();
+    timerRef.current = setInterval(() => {
+      if (!holdActiveRef.current) return;
+      const frac = Math.min(1, (Date.now() - startMsRef.current) / Math.max(100, holdMs));
+      setHoldFrac(frac);
+      if (frac >= 1 && !firedRef.current) {
+        firedRef.current = true;
+        stopTimer(true);
+        latest.current.onUnseal();
+      }
+    }, 30);
+  };
+
+  const handlePressOut = () => {
+    const wasHolding = holdActiveRef.current;
+    stopTimer(true);
+    if (!firedRef.current && (!canUnseal || wasHolding)) {
+      latest.current.onShortTap();
+    }
+  };
+
+  const faceInner = (
+    <>
+      {paperTone === 'orig' && dark && (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fade(0.11) }]} />
+      )}
+      {holdFrac > 0 && (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+            <Defs>
+              <RadialGradient id={`sealGlow-${pageNum}`} cx="50%" cy="50%" r="55%">
+                <Stop offset="0" stopColor={c.ctaHi} stopOpacity={holdFrac * 0.72} />
+                <Stop offset={`${Math.min(0.95, 0.16 + holdFrac * 0.6)}`} stopColor={c.acc} stopOpacity={0} />
+              </RadialGradient>
+            </Defs>
+            <Rect x={0} y={0} width={100} height={100} fill={`url(#sealGlow-${pageNum})`} />
+          </Svg>
+        </View>
+      )}
+      <View pointerEvents="none" style={[styles.sealedNumWrap, { height: numLineHeight }]}>
+        <Text
+          allowFontScaling={false}
+          style={[
+            styles.sealedNum,
+            {
+              fontSize: numFontSize,
+              lineHeight: numLineHeight,
+              color: inkColor,
+              opacity: 0.55 + holdFrac * 0.45,
+            },
+          ]}
+        >
+          {pageNum}
+        </Text>
+        {holdFrac > 0 && (
+          <View style={[styles.sealedFillClip, { height: `${Math.round(holdFrac * 100)}%` }]}>
+            <Text
+              allowFontScaling={false}
+              style={[
+                styles.sealedNum,
+                {
+                  fontSize: numFontSize,
+                  lineHeight: numLineHeight,
+                  color: c.acc,
+                },
+              ]}
+            >
+              {pageNum}
+            </Text>
+          </View>
+        )}
+      </View>
+      {active && (
+        <Text pointerEvents="none" style={[styles.sealedPrompt, { color: inkColor }]}>
+          长按拆开
+        </Text>
+      )}
+    </>
+  );
+
+  if (!active) {
+    return (
+      <View testID={`reader-seal-${pageNum}`} style={[styles.sealedBox, { backgroundColor: bgColor }]}>
+        {faceInner}
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      testID={`reader-seal-${pageNum}`}
+      accessibilityRole="button"
+      accessibilityLabel={`第 ${pageNum} 页，未拆封，长按拆开`}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      style={[styles.sealedBox, { backgroundColor: bgColor }]}
+    >
+      {faceInner}
+    </Pressable>
+  );
+}
+
+/** 单个书页槽位（处理单页 3D / 双页跨页的位置、缩放、倾角、阴影与暗化）。 */
+function DeckLeafSlot({
+  w,
+  pw,
+  ph,
+  pageTop,
+  tx,
+  scale,
+  rotateDeg,
+  opacity,
+  zIndex,
+  originStr,
+  dimmed,
+  onPress,
+  children,
+}: {
+  w: number;
+  pw: number;
+  ph: number;
+  pageTop: number;
+  tx: number;
+  scale: number;
+  rotateDeg: number;
+  opacity: number;
+  zIndex: number;
+  originStr: string;
+  dimmed: boolean;
+  onPress?: (e: GestureResponderEvent) => void;
+  children: React.ReactNode;
+}) {
+  const { dark, reduced } = useV2();
+  const txSV = useSharedValue(tx);
+  const scSV = useSharedValue(scale);
+  const rotSV = useSharedValue(rotateDeg);
+  const opSV = useSharedValue(opacity);
+
+  useEffect(() => {
+    if (reduced) {
+      txSV.value = tx;
+      scSV.value = scale;
+      rotSV.value = rotateDeg;
+      opSV.value = opacity;
+    } else {
+      const cfg = { duration: APP_MOTION.flipSettle.duration, easing: MOTION.flip.easing };
+      txSV.value = withTiming(tx, cfg);
+      scSV.value = withTiming(scale, cfg);
+      rotSV.value = withTiming(rotateDeg, cfg);
+      opSV.value = withTiming(opacity, APP_MOTION.chromeFade);
+    }
+  }, [tx, scale, rotateDeg, opacity, reduced, txSV, scSV, rotSV, opSV]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: opSV.value,
+    transform: [
+      ...(Platform.OS !== 'web' ? [{ perspective: 1700 }] : []),
+      { translateX: txSV.value },
+      { scale: scSV.value },
+      ...(rotSV.value !== 0 ? [{ rotateY: `${rotSV.value}deg` }] : []),
+    ],
+  }));
+
+  const cardShadow = dark ? `0 30px 70px ${fade(0.55)}` : `0 22px 46px ${fade(0.22)}`;
+
+  const innerContent = (
+    <>
+      {children}
+      {dimmed && Platform.OS !== 'web' && (
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: fade(dark ? 0.5 : 0.08) }]}
+        />
+      )}
+    </>
+  );
+
+  return (
+    <Animated.View
+      pointerEvents={opacity > 0.05 ? 'auto' : 'none'}
+      style={[
+        styles.leafSlot,
+        {
+          left: Math.round((w - pw) / 2),
+          top: pageTop,
+          width: pw,
+          height: ph,
+          zIndex,
+          boxShadow: cardShadow,
+          transformOrigin: originStr,
+        } as ViewStyle,
+        dimmed && Platform.OS === 'web' ? (dark ? WEB_DIM_NIGHT : WEB_DIM_DAY) : null,
+        animStyle,
+      ]}
+    >
+      {onPress ? (
+        <Pressable onPress={onPress} style={styles.leafInner}>
+          {innerContent}
+        </Pressable>
+      ) : (
+        <View style={styles.leafInner}>{innerContent}</View>
+      )}
+    </Animated.View>
+  );
+}
+
+/** 第二版「角色本」与「手册/真相」通用阅读器：支持单页 3D、双页捏合跨页、适宽、长按拆封、放大手写、跳页、PDF 导出与阅读设置。 */
+export function ReaderView(p: ReaderViewProps) {
+  const { c, dark, w, h, tall, s, dt, db } = useV2();
+
+  const [localZoom, setLocalZoom] = useState<number | null>(null);
+  const [localJump, setLocalJump] = useState(false);
+  const [internalTip, setInternalTip] = useState<string | null>(null);
+  const [pillVisible, setPillVisible] = useState(false);
+  const prevIdxRef = useRef<number | null>(null);
+  const pillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const zoomIndex = p.zoomIndex !== undefined ? p.zoomIndex : localZoom;
+  const setZoomIndex = p.onChangeZoomIndex ?? setLocalZoom;
+  const jumpOpen = p.jumpOpen !== undefined ? p.jumpOpen : localJump;
+  const setJumpOpen = p.onChangeJumpOpen ?? setLocalJump;
+
+  const isRole = p.section === 'book';
+  const hasCover = Boolean(p.pages[0]?.isCover);
+  const contentPagesCount = p.displayTotalPages ?? Math.max(0, p.pages.length - (hasCover ? 1 : 0));
+  const dotTotal = contentPagesCount + (hasCover ? 1 : 0);
+
+  const isPageSealed = useCallback(
+    (page: ReaderPageItem | undefined) => {
+      if (!page || !isRole || page.isCover) return false;
+      return page.pageNum > p.openedPages;
+    },
+    [isRole, p.openedPages],
+  );
+
+  const maxReachableIdx = useMemo(() => {
+    if (!p.pages.length) return 0;
+    if (!isRole) return p.pages.length - 1;
+    return Math.min(p.pages.length - 1, p.openedPages + (hasCover ? 1 : 0));
+  }, [p.pages.length, isRole, p.openedPages, hasCover]);
+
+  const sealedFromDot = isRole ? p.openedPages + (hasCover ? 1 : 0) : p.pages.length;
+
+  const formatLabel = useCallback(
+    (item: ReaderPageItem | undefined) => {
+      if (!item) return '';
+      if (item.label) return item.label;
+      if (item.isCover) return '封面';
+      return `${item.pageNum} / ${Math.max(1, contentPagesCount)}`;
+    },
+    [contentPagesCount],
+  );
+
+  const flashTip = useCallback((msg: string) => {
+    setInternalTip(msg);
+    if (tipTimerRef.current) clearTimeout(tipTimerRef.current);
+    tipTimerRef.current = setTimeout(() => setInternalTip(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pillTimerRef.current) clearTimeout(pillTimerRef.current);
+      if (tipTimerRef.current) clearTimeout(tipTimerRef.current);
+    };
+  }, []);
+
+  // 切页瞬态页码提示（仅在实际翻页时弹出 1.1s）
+  useEffect(() => {
+    if (prevIdxRef.current !== null && prevIdxRef.current !== p.currentIndex) {
+      setPillVisible(true);
+      if (pillTimerRef.current) clearTimeout(pillTimerRef.current);
+      pillTimerRef.current = setTimeout(() => setPillVisible(false), 1100);
+    }
+    prevIdxRef.current = p.currentIndex;
+  }, [p.currentIndex]);
+
+  const stepPage = useCallback(
+    (dir: -1 | 1) => {
+      if (!p.pages.length) return;
+      const cIdx = p.currentIndex;
+      const st =
+        p.layout === 'two'
+          ? cIdx === 0
+            ? 1
+            : cIdx % 2 === 1
+              ? 2
+              : dir > 0
+                ? 1
+                : 3
+          : 1;
+      let next = Math.max(0, Math.min(maxReachableIdx, cIdx + dir * st));
+      if (zoomIndex !== null) {
+        while (next > 0 && isPageSealed(p.pages[next])) next -= 1;
+        if (!isPageSealed(p.pages[next])) {
+          setZoomIndex(next);
+          p.onChangeIndex(next);
+        }
+        return;
+      }
+      if (next !== cIdx) p.onChangeIndex(next);
+    },
+    [p, maxReachableIdx, zoomIndex, isPageSealed, setZoomIndex],
+  );
+
+  // 键盘左右翻页 + Esc 关浮层（Web）
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (p.pdfModal?.visible || p.settingsModal?.visible || p.seatModal?.visible || p.avatarPicker?.visible) return;
+      if (e.key === 'Escape') {
+        if (zoomIndex !== null) setZoomIndex(null);
+        else if (jumpOpen) setJumpOpen(false);
+      } else if (!jumpOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        stepPage(e.key === 'ArrowRight' ? 1 : -1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomIndex, jumpOpen, setZoomIndex, setJumpOpen, stepPage, p.pdfModal?.visible, p.settingsModal?.visible, p.seatModal?.visible, p.avatarPicker?.visible]);
+
+  useAndroidBack(40, zoomIndex !== null, () => {
+    setZoomIndex(null);
+    return true;
+  });
+  useAndroidBack(30, jumpOpen, () => {
+    setJumpOpen(false);
+    return true;
+  });
+
+  // 舞台手势：单指左右滑翻页 + 双指捏合切双页跨页（仅手写书写关闭时开放滑动）
+  const stageGesture = useMemo(() => {
+    const captureTouchForInk = p.fingerWriting || (Platform.OS === 'web' && p.penBarOpen);
+    const pan = Gesture.Pan()
+      .enabled(p.pages.length > 0 && !captureTouchForInk)
+      .activeOffsetX([-24, 24])
+      .failOffsetY([-20, 20])
+      .onEnd(e => {
+        if (Math.abs(e.translationX) > 46 && Math.abs(e.translationX) > Math.abs(e.translationY) * 1.3) {
+          runOnJS(stepPage)(e.translationX < 0 ? 1 : -1);
+        }
+      });
+    const pinch = Gesture.Pinch()
+      .enabled(p.pages.length > 0 && p.layout !== 'fit')
+      .onEnd(e => {
+        if (e.scale < 0.8 && p.layout !== 'two') {
+          runOnJS(p.onChangeLayout)('two');
+        } else if (e.scale > 1.25 && p.layout === 'two') {
+          runOnJS(p.onChangeLayout)('orig');
+        }
+      });
+    return Gesture.Simultaneous(pan, pinch);
+  }, [p.pages.length, p.fingerWriting, p.penBarOpen, p.layout, p.onChangeLayout, stepPage]);
+
+  const zoomSwipe = useMemo(() => {
+    const captureTouchForInk = p.fingerWriting || (Platform.OS === 'web' && p.penBarOpen);
+    return Gesture.Pan()
+      .enabled(zoomIndex !== null && !captureTouchForInk)
+      .activeOffsetX([-32, 32])
+      .failOffsetY([-22, 22])
+      .onEnd(e => {
+        if (Math.abs(e.translationX) > 48 && Math.abs(e.translationX) > Math.abs(e.translationY) * 1.3) {
+          runOnJS(stepPage)(e.translationX < 0 ? 1 : -1);
+        }
+      });
+  }, [zoomIndex, p.fingerWriting, p.penBarOpen, stepPage]);
+
+  const pw = Math.round((tall ? 690 : 461) * s);
+  const ph = Math.round((tall ? 976 : 652) * s);
+  const pageTop = 74 + dt;
+
+  const pageKeyFor = (item: ReaderPageItem) =>
+    `${isRole ? 'role' : p.manualTab === 'truth' ? 'truth' : 'manual'}-${item.pageNum}`;
+
+  const handleOpenPageZoom = (item: ReaderPageItem) => {
+    if (isPageSealed(item)) {
+      flashTip(item.pageNum === p.openedPages + 1 ? `长按拆开第 ${item.pageNum} 页` : `先拆第 ${p.openedPages + 1} 页`);
+      return;
+    }
+    if (item.offlineMissing) {
+      flashTip('离线未下载这一页');
+      return;
+    }
+    setZoomIndex(item.index);
+  };
+
+  const renderSinglePageContent = (item: ReaderPageItem, slotActive: boolean) => {
+    const sealed = isPageSealed(item);
+    const pageKey = pageKeyFor(item);
+    const strokes = p.strokesByKey[pageKey] ?? [];
+    const inkEnabled = slotActive && !item.isCover && !sealed && !item.offlineMissing;
+
+    return (
+      <View style={styles.inBox}>
+        {item.offlineMissing ? (
+          <View style={[styles.offlineMissingBox, { borderColor: c.ink3, backgroundColor: mix(c.pop, 0.45) }]}>
+            <Text style={{ fontFamily: SONG, fontSize: 38, fontWeight: '500', color: c.ink3 }}>{item.pageNum}</Text>
+            <Text style={{ fontFamily: SONG, fontSize: 16, color: c.ink3 }}>离线未下载</Text>
+          </View>
+        ) : (
+          <PagePaperImage
+            source={item.source}
+            isCover={Boolean(item.isCover)}
+            paperTone={p.paperTone}
+            dark={dark}
+            fallbackNum={item.pageNum}
+          />
+        )}
+
+        {!item.isCover && !sealed && !item.offlineMissing && (
+          <InkCanvasOverlay
+            strokes={strokes}
+            tool={p.penTool}
+            color={p.penColor}
+            penBarOpen={p.penBarOpen}
+            fingerWriting={p.fingerWriting}
+            enabled={inkEnabled}
+            onCommitStroke={st => p.onCommitStroke(pageKey, st)}
+            onEraseAt={pt => p.onEraseAt(pageKey, pt)}
+            onStylusActivate={p.onStylusActivate}
+          />
+        )}
+
+        {sealed && (
+          <SealedFace
+            pageNum={item.pageNum}
+            pw={pw}
+            active={slotActive}
+            canUnseal={item.pageNum === p.openedPages + 1}
+            paperTone={p.paperTone}
+            holdMs={p.unsealHoldMs ?? APP_MOTION.afterRevealFade.duration}
+            onUnseal={() => p.onUnsealPage?.(item.pageNum)}
+            onShortTap={() =>
+              flashTip(
+                item.pageNum === p.openedPages + 1
+                  ? `长按拆开第 ${item.pageNum} 页`
+                  : `先拆第 ${p.openedPages + 1} 页`,
+              )
+            }
+          />
+        )}
+      </View>
+    );
+  };
+
+  const renderStage = () => {
+    if (!p.pages.length) {
+      return (
+        <View style={styles.emptyWrap}>
+          <Text style={{ fontFamily: SONG, fontSize: 22, color: c.ink2 }}>还没有页面</Text>
+        </View>
+      );
+    }
+
+    if (p.layout === 'fit') {
+      const active = p.pages[p.currentIndex] ?? p.pages[0]!;
+      const activeSealed = isPageSealed(active);
+      const fitW = Math.min(940, Math.round(w * 0.92));
+      const fitH = Math.max(ph, Math.round(fitW / 0.7071));
+      const viewH = Math.max(240, h - pageTop - (64 + db));
+      return (
+        <View style={[styles.fitOuter, { top: pageTop, height: viewH }]}>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            style={{ width: fitW, height: viewH, borderRadius: 5 }}
+            contentContainerStyle={{ width: fitW, height: fitH }}
+          >
+            {activeSealed ? (
+              <View style={{ width: fitW, height: fitH }}>{renderSinglePageContent(active, true)}</View>
+            ) : (
+              <Pressable onPress={() => handleOpenPageZoom(active)} style={{ width: fitW, height: fitH }}>
+                {renderSinglePageContent(active, true)}
+              </Pressable>
+            )}
+          </ScrollView>
+        </View>
+      );
+    }
+
+    const cp = Math.ceil(p.currentIndex / 2);
+    const sc = tall ? 0.59 : 1;
+
+    return (
+      <GestureDetector gesture={stageGesture}>
+        <View style={[styles.rdStage, Platform.OS === 'web' ? WEB_PERSPECTIVE : null]}>
+          {p.pages.map((item, k) => {
+            if (p.layout === 'two') {
+              const q = Math.ceil(k / 2);
+              const on = q === cp;
+              if (Math.abs(q - cp) > 1) return null;
+              const solo = k === 0 || (k === p.pages.length - 1 && k % 2 === 1);
+              const tx = (q - cp) * 1300 + (solo ? 0 : (k % 2 === 1 ? -0.5 : 0.5) * pw * sc);
+              const sealed = isPageSealed(item);
+              return (
+                <DeckLeafSlot
+                  key={`${pageKeyFor(item)}-${k}`}
+                  w={w}
+                  pw={pw}
+                  ph={ph}
+                  pageTop={pageTop}
+                  tx={tx}
+                  scale={sc}
+                  rotateDeg={0}
+                  opacity={on ? 1 : 0}
+                  zIndex={on ? 5 : 1}
+                  originStr="50% 46%"
+                  dimmed={false}
+                  onPress={on && !sealed ? () => handleOpenPageZoom(item) : undefined}
+                >
+                  {renderSinglePageContent(item, on)}
+                </DeckLeafSlot>
+              );
+            }
+
+            const q = k - p.currentIndex;
+            const dist = Math.abs(q);
+            if (dist > 2) return null;
+            const sgn = Math.sign(q);
+            const on = dist === 0;
+            const sealed = isPageSealed(item);
+            const tx = dist ? sgn * pw * (tall ? 0.86 : 0.95) + (dist - 1) * pw * 0.8 : 0;
+            const scale = dist ? 0.82 : 1;
+            const rot = dist ? -sgn * 22 : 0;
+            const opacity = dist > 1 ? 0 : 1;
+
+            return (
+              <DeckLeafSlot
+                key={`${pageKeyFor(item)}-${k}`}
+                w={w}
+                pw={pw}
+                ph={ph}
+                pageTop={pageTop}
+                tx={tx}
+                scale={scale}
+                rotateDeg={rot}
+                opacity={opacity}
+                zIndex={on ? 5 : 1}
+                originStr="50% 50%"
+                dimmed={!on}
+                onPress={
+                  dist <= 1 && !(on && sealed)
+                    ? e => {
+                        if (!on) {
+                          if (k <= maxReachableIdx) {
+                            p.onChangeIndex(k);
+                          } else {
+                            flashTip(`先拆第 ${p.openedPages + 1} 页`);
+                          }
+                          return;
+                        }
+                        if (p.flipMode === 'tap') {
+                          const ne = e?.nativeEvent as { pageX?: number; clientX?: number; locationX?: number } | undefined;
+                          const xRatio =
+                            typeof ne?.pageX === 'number'
+                              ? ne.pageX / Math.max(1, w)
+                              : typeof ne?.clientX === 'number'
+                                ? ne.clientX / Math.max(1, w)
+                                : typeof ne?.locationX === 'number'
+                                  ? ne.locationX / Math.max(1, pw)
+                                  : 0.5;
+                          if (xRatio < 0.28) {
+                            stepPage(-1);
+                            return;
+                          }
+                          if (xRatio > 0.72) {
+                            stepPage(1);
+                            return;
+                          }
+                        }
+                        handleOpenPageZoom(item);
+                      }
+                    : undefined
+                }
+              >
+                {renderSinglePageContent(item, on)}
+              </DeckLeafSlot>
+            );
+          })}
+        </View>
+      </GestureDetector>
+    );
+  };
+
+  // 全屏放大浮层（.zm / .zp / .zb）
+  const renderZoomOverlay = () => {
+    if (zoomIndex === null) return null;
+    const item = p.pages[zoomIndex];
+    if (!item) return null;
+    const pageKey = pageKeyFor(item);
+    const strokes = p.strokesByKey[pageKey] ?? [];
+    const zoomW = tall ? Math.min(740, w - 48) : Math.min(980, w - 80);
+    const zoomH = Math.round(zoomW / 0.7071);
+
+    return (
+      <View testID="reader-zoom-overlay" accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 40 }]}>
+        <BackdropBlur opacity={0.94} blurPx={22} />
+        <GestureDetector gesture={zoomSwipe}>
+          <ScrollView
+            style={StyleSheet.absoluteFill}
+            contentContainerStyle={[styles.zoomScroll, { paddingTop: 76 + dt, paddingBottom: 40, minHeight: h }]}
+            showsVerticalScrollIndicator={false}
+          >
+            <Pressable
+              testID="zoom-backdrop-close"
+              accessibilityRole="button"
+              accessibilityLabel="关闭放大阅读"
+              onPress={() => setZoomIndex(null)}
+              style={StyleSheet.absoluteFill}
+            />
+            <View testID="reader-zoom-page" style={[styles.zoomCard, { width: zoomW, height: zoomH }]}>
+              <PagePaperImage
+                source={item.source}
+                isCover={Boolean(item.isCover)}
+                paperTone={p.paperTone}
+                dark={dark}
+                fallbackNum={item.pageNum}
+              />
+              {!item.isCover && (
+                <InkCanvasOverlay
+                  strokes={strokes}
+                  tool={p.penTool}
+                  color={p.penColor}
+                  penBarOpen={p.penBarOpen}
+                  fingerWriting={p.fingerWriting}
+                  enabled
+                  onCommitStroke={st => p.onCommitStroke(pageKey, st)}
+                  onEraseAt={pt => p.onEraseAt(pageKey, pt)}
+                  onStylusActivate={p.onStylusActivate}
+                />
+              )}
+            </View>
+          </ScrollView>
+        </GestureDetector>
+
+        <View pointerEvents="box-none" style={[styles.zoomTopBar, { top: dt, gap: tall ? 14 : 24 }]}>
+          <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, color: c.ink }}>
+            {formatLabel(item)}
+          </Text>
+          <View style={{ flex: 1 }} />
+          <Capsule>
+            {isRole && p.onToggleFingerWriting && <ExtraIconButton
+              testID="zoom-finger-btn"
+              icon="hand"
+              label="手指书写"
+              on={p.fingerWriting}
+              onPress={p.onToggleFingerWriting}
+            />}
+            <ExtraIconButton
+              testID="zoom-pen-btn"
+              icon="pen"
+              label="笔"
+              on={p.penBarOpen}
+              onPress={p.onTogglePenBar}
+            />
+            <ExtraIconButton
+              testID="zoom-undo-btn"
+              icon="undo"
+              label="撤销"
+              accessibilityState={{ disabled: !p.canUndo }}
+              onPress={() => {
+                if (p.canUndo) p.onUndo(pageKey);
+              }}
+            />
+            <ExtraIconButton
+              testID="zoom-redo-btn"
+              icon="redo"
+              label="重做"
+              accessibilityState={{ disabled: !p.canRedo }}
+              onPress={() => {
+                if (p.canRedo) p.onRedo(pageKey);
+              }}
+            />
+            <HoldIconButton
+              testID="zoom-clear-hold-btn"
+              icon="trash"
+              label="按住清空"
+              onDone={() => p.onClearPage(pageKey)}
+            />
+            <IconButton
+              testID="zoom-close-btn"
+              icon="x"
+              label="关闭"
+              onPress={() => setZoomIndex(null)}
+            />
+          </Capsule>
+        </View>
+      </View>
+    );
+  };
+
+  // 跳页网格浮层（.ov）
+  const renderJumpGrid = () => {
+    if (!jumpOpen) return null;
+    const cols = tall ? 4 : 6;
+    const gapCol = 22;
+    const padX = 46;
+    const cellW = Math.floor((w - padX * 2 - gapCol * (cols - 1)) / cols);
+    const cellH = Math.round(cellW / 0.7071);
+
+    const rows: ReaderPageItem[][] = [];
+    for (let i = 0; i < p.pages.length; i += cols) {
+      rows.push(p.pages.slice(i, i + cols));
+    }
+
+    return (
+      <View testID="reader-jump-overlay" accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 30 }]}>
+        <BackdropBlur opacity={0.95} blurPx={24} />
+        <View style={[styles.jumpHeader, { top: 14 + dt }]}>
+          <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>跳页</Text>
+          <Text style={{ flex: 1, fontFamily: SONG, fontSize: 17, color: c.ink2 }}>
+            {isRole ? `已拆封 ${p.openedPages} / ${contentPagesCount}` : `共 ${contentPagesCount} 页`}
+          </Text>
+          <IconButton testID="jump-close-btn" icon="x" label="关闭" onPress={() => setJumpOpen(false)} />
+        </View>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={[styles.jumpScroll, { paddingTop: 86 + dt, paddingBottom: 30, minHeight: h }]}
+          showsVerticalScrollIndicator={false}
+        >
+          <Pressable
+            testID="jump-backdrop-close"
+            accessibilityRole="button"
+            accessibilityLabel="关闭跳页"
+            onPress={() => setJumpOpen(false)}
+            style={StyleSheet.absoluteFill}
+          />
+          {rows.map((row, rIdx) => (
+            <View key={`row-${rIdx}`} pointerEvents="box-none" style={{ flexDirection: 'row', gap: gapCol }}>
+              {row.map(item => {
+                const sealed = isPageSealed(item);
+                const disabled = item.index > maxReachableIdx;
+                const active = item.index === p.currentIndex;
+                const label = item.isCover ? '封面' : String(item.pageNum);
+                return (
+                  <Pressable
+                    key={`${pageKeyFor(item)}-${item.index}`}
+                    testID={`jump-cell-${item.isCover ? 'cover' : item.pageNum}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={sealed ? `第 ${item.pageNum} 页，还没拆封` : `跳转到${label}`}
+                    accessibilityState={{ disabled, selected: active }}
+                    disabled={disabled}
+                    onPress={() => {
+                      p.onChangeIndex(item.index);
+                      setJumpOpen(false);
+                    }}
+                    style={[styles.jumpCell, { width: cellW }]}
+                  >
+                    {sealed ? (
+                      <View
+                        style={[
+                          styles.jumpThumb,
+                          styles.jumpBlank,
+                          {
+                            width: cellW,
+                            height: cellH,
+                            backgroundColor: c.soft,
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 56, color: c.ink3 }}>
+                          {item.pageNum}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View
+                        style={[
+                          styles.jumpThumb,
+                          {
+                            width: cellW,
+                            height: cellH,
+                            boxShadow: active ? `0 0 0 3px ${c.acc}` : undefined,
+                          },
+                        ]}
+                      >
+                        <PagePaperImage
+                          source={item.source}
+                          isCover={Boolean(item.isCover)}
+                          paperTone={p.paperTone}
+                          dark={dark}
+                          fallbackNum={item.pageNum}
+                        />
+                      </View>
+                    )}
+                    <Text
+                      style={{
+                        fontFamily: SONG,
+                        fontSize: 15,
+                        fontWeight: active ? '700' : '500',
+                        color: active ? c.acc : c.ink2,
+                        marginTop: 8,
+                        textAlign: 'center',
+                      }}
+                    >
+                      {sealed ? '还没拆封' : label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    );
+  };
+
+  const safeFrame = useMemo<Omit<FrameProps, 'section'>>(() => {
+    const rawName = p.frame.seat.name;
+    const clippedName = !tall && rawName.length > 8 ? `${rawName.slice(0, 8)}…` : rawName;
+    const clippedPhase =
+      p.frame.phase && p.frame.phase.name.length > 12
+        ? { ...p.frame.phase, name: `${p.frame.phase.name.slice(0, 12)}…` }
+        : p.frame.phase;
+    if (clippedName === rawName && clippedPhase === p.frame.phase) return p.frame;
+    return {
+      ...p.frame,
+      seat: { ...p.frame.seat, name: clippedName },
+      phase: clippedPhase,
+    };
+  }, [p.frame, tall]);
+
+  const activeItem = p.pages[p.currentIndex];
+  const activeKey = activeItem ? pageKeyFor(activeItem) : '';
+  const shownTip = p.tip ?? internalTip;
+
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      <Frame
+        {...safeFrame}
+        section={p.section}
+        tools={
+          <>
+            <IconButton
+              testID="reader-jump-btn"
+              icon="grid"
+              label="跳页"
+              on={jumpOpen}
+              onPress={() => setJumpOpen(!jumpOpen)}
+            />
+            {isRole && p.onOpenPdf && (
+              <ExtraIconButton
+                testID="reader-export-btn"
+                icon="share"
+                label="导出"
+                on={Boolean(p.pdfModal?.visible)}
+                onPress={p.onOpenPdf}
+              />
+            )}
+            {p.stageSlot && p.penBarOpen && activeItem && !activeItem.isCover && !isPageSealed(activeItem) && (
+              <HoldIconButton testID="reader-clear-ink-hold" holdMs={1200} icon="trash" label="清空本页笔迹"
+                onDone={() => p.onClearPage(activeKey)} />
+            )}
+            <ExtraIconButton
+              testID="reader-pen-btn"
+              icon="pen"
+              label="笔"
+              on={p.penBarOpen}
+              onPress={p.onTogglePenBar}
+            />
+          </>
+        }
+      >
+        {p.stageSlot ?? renderStage()}
+
+        {p.pages.length > 0 && (
+          <View pointerEvents="box-none" style={[styles.dotsRow, { bottom: 62 + db }]}>
+            {pillVisible && activeItem && (
+              <Rise
+                from={8}
+                duration={APP_MOTION.fadeQuick.duration}
+                style={[
+                  styles.pagePill,
+                  { backgroundColor: mix(c.pop, 0.88) },
+                  Platform.OS === 'web' ? WEB_BLUR_22 : null,
+                ]}
+              >
+                <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 19, color: c.ink }}>
+                  {formatLabel(activeItem)}
+                </Text>
+              </Rise>
+            )}
+            <PageDots
+              testID="reader-page-dots"
+              total={dotTotal}
+              current={p.currentIndex}
+              sealedFrom={sealedFromDot}
+              maxIndex={maxReachableIdx}
+              label={`页码，左右滑动翻页，当前 ${formatLabel(activeItem)}`}
+              onSelectIndex={idx => {
+                if (idx <= maxReachableIdx) p.onChangeIndex(idx);
+              }}
+              onStep={delta => stepPage(delta)}
+            />
+          </View>
+        )}
+
+        <ReauthOverlay visible={Boolean(p.reauthorizing)} />
+      </Frame>
+
+      {/* 手册与真相切换 Tab：对所有平板开放，不设门槛 */}
+      {!isRole && p.hasTruth && (
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.manualTabsWrap,
+            {
+              top: 14 + dt,
+              transform: [{ translateX: tall ? Math.round(w * 0.02) : 0 }],
+            },
+          ]}
+        >
+          <Tabs
+            testID="manual-sub-tab"
+            items={[
+              ['manual', '流程手册'],
+              ['truth', '真相复盘'],
+            ]}
+            value={p.manualTab ?? 'manual'}
+            onChange={tab => p.onChangeManualTab?.(tab)}
+          />
+        </View>
+      )}
+
+      {/* 顶部全局状态胶囊（壳层：下载进度/中断 或 主持人在说/想） */}
+      {p.downloadBanner ? (
+        <DownloadBannerPill
+          state={p.downloadBanner.state}
+          progress={p.downloadBanner.progress}
+          onRetry={p.downloadBanner.onRetry}
+        />
+      ) : p.hostStatus ? (
+        <HostStatusPill state={p.hostStatus.state} onStop={p.hostStatus.onStop} />
+      ) : null}
+
+      {!jumpOpen && !p.settingsModal?.visible && !p.pdfModal?.visible && !p.seatModal?.visible && p.statusSlot}
+      {renderJumpGrid()}
+      {renderZoomOverlay()}
+
+      <PenToolbar
+        visible={p.penBarOpen}
+        tool={p.penTool}
+        color={p.penColor}
+        canUndo={p.canUndo}
+        canRedo={p.canRedo}
+        onChangeTool={p.onChangePenTool}
+        onChangeColor={p.onChangePenColor}
+        onUndo={() => p.onUndo(zoomIndex !== null && p.pages[zoomIndex] ? pageKeyFor(p.pages[zoomIndex]!) : activeKey)}
+        onRedo={() => p.onRedo(zoomIndex !== null && p.pages[zoomIndex] ? pageKeyFor(p.pages[zoomIndex]!) : activeKey)}
+      />
+
+      {p.settingsModal && <ReadingSettingsModal {...p.settingsModal} />}
+      {p.pdfModal && <PdfExportModal {...p.pdfModal} />}
+      {p.seatModal && <RoleSeatModal {...p.seatModal} />}
+      {p.avatarPicker && <AvatarPickerModal {...p.avatarPicker} />}
+
+      {shownTip && (
+        <Toast
+          text={shownTip}
+          bottom={(p.stageSlot && activeItem?.isCover ? 78 + Math.round(h * 0.16) : 118) + db}
+          onPress={p.tip ? p.onDismissTip : () => setInternalTip(null)}
+          label={`关闭提示：${shownTip}`}
+        />
+      )}
+
+      <AdminNoticeBanner visible={Boolean(p.adminNotice)} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  rdStage: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    overflow: 'hidden',
+  },
+  leafSlot: {
+    position: 'absolute',
+    borderRadius: 5,
+  },
+  leafInner: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 5,
+    overflow: 'hidden',
+  },
+  inBox: {
+    position: 'relative',
+    width: '100%',
+    height: '100%',
+    overflow: 'hidden',
+    borderRadius: 5,
+  },
+  paperClip: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    overflow: 'hidden',
+  },
+  scanCrop: {
+    position: 'absolute',
+    left: '-1.45%',
+    right: '-1.45%',
+    top: '-1.45%',
+    bottom: '-1.45%',
+  },
+  paperFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  offlineMissingBox: {
+    flex: 1,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderRadius: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  sealedBox: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    borderRadius: 5,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sealedNumWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  sealedNum: {
+    fontFamily: SONG,
+    fontWeight: '400',
+    includeFontPadding: false,
+  },
+  sealedFillClip: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  sealedPrompt: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 56,
+    textAlign: 'center',
+    fontFamily: SONG,
+    fontWeight: '500',
+    fontSize: 19,
+  },
+  fitOuter: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  emptyWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dotsRow: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 40,
+    zIndex: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pagePill: {
+    position: 'absolute',
+    bottom: 46,
+    paddingVertical: 8,
+    paddingHorizontal: 18,
+    borderRadius: 20,
+  },
+  manualTabsWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 50,
+    zIndex: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomScroll: {
+    alignItems: 'center',
+  },
+  zoomCard: {
+    borderRadius: 6,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  zoomTopBar: {
+    position: 'absolute',
+    left: 30,
+    right: 30,
+    height: 70,
+    zIndex: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  jumpHeader: {
+    position: 'absolute',
+    left: 46,
+    right: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 20,
+    zIndex: 32,
+  },
+  jumpScroll: {
+    paddingHorizontal: 46,
+    gap: 26,
+  },
+  jumpCell: {
+    alignItems: 'center',
+  },
+  jumpThumb: {
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  jumpBlank: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

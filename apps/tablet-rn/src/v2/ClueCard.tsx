@@ -1,0 +1,108 @@
+import { Image, type ImageSource } from 'expo-image';
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Defs, Ellipse, RadialGradient, Stop } from 'react-native-svg';
+import { gridCoverTitle, verticalColumns } from './fanLayout';
+import { VerticalText } from './kit';
+import { COVER, SHADOW, SONG, useV2 } from './theme';
+
+/** 一张线索卡。字段和 ClueCard、cardView() 一一对应，见 src/v2/README.md。 */
+export interface V2Clue {
+  id: string;
+  group: string;
+  /** sourceOrder，从 1 数 */
+  order: number;
+  /** 正面宽高比 */
+  ratio: number;
+  /** 背面宽高比，没有背面时同正面 */
+  backRatio: number;
+  hasBack: boolean;
+  /** cardView(id).showBack。单面卡：false 是合着的卡背，true 是翻开后的正面；双面卡：false 正面，true 背面 */
+  showBack: boolean;
+  /** hasInspectedCard(id)，管「没翻开过 / 已翻开过」 */
+  opened: boolean;
+  /** cardView(id).seen，只由「标为已看过」改 */
+  seen: boolean;
+  /** 刚发来、还没看 */
+  fresh: boolean;
+}
+export type CardNode = React.ComponentRef<typeof View>;
+export type ClueImage = (id: string, side: 'front' | 'back', size: 'thumb' | 'full') => ImageSource | null;
+
+/** 合着的单面卡没有图可给，也不能去请求正面图。 */
+export const faceSide = (clue: V2Clue, turned: boolean): 'front' | 'back' | 'cover' =>
+  clue.hasBack ? (turned ? 'back' : 'front') : turned ? 'front' : 'cover';
+export const faceRatio = (clue: V2Clue) => clue.hasBack && clue.showBack ? clue.backRatio : clue.ratio;
+
+/** 卡的一面：真图，或者写着组名的卡背。 */
+export function ClueFace({ clue, side, image, size, height, radius, groupName, grid }: {
+  clue: V2Clue; side: 'front' | 'back' | 'cover'; image: ClueImage; size: 'thumb' | 'full';
+  height: number; radius: number; groupName: string; grid?: boolean;
+}) {
+  const { c, s } = useV2();
+  const source = side === 'cover' ? null : image(clue.id, side, size);
+  const [failed, setFailed] = useState<string | null>(null);
+  const uri = source?.uri ?? null;
+  const cover = side === 'cover';
+  if (!cover && source && (uri === null || failed !== uri)) {
+    return (
+      <View style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden', backgroundColor: COVER.mid }]}>
+        {/* 原件扫描带一圈白边，四边各裁 2.6%，对应设计稿 object-view-box */}
+        <Image source={source} contentFit="cover" cachePolicy="memory-disk" transition={0} recyclingKey={`${clue.id}-${side}`}
+          onError={() => setFailed(uri)} style={{ position: 'absolute', left: '-2.75%', right: '-2.75%', top: '-2.75%', bottom: '-2.75%' }} />
+      </View>
+    );
+  }
+  // 稿子里小卡、扇形、放大各有一档字号
+  const normalFont = size === 'full' ? Math.min(height * 0.0933, 56 * s) : height * (height < 240 ? 0.126 : 0.1);
+  const landscape = clue.ratio > 1;
+  const font = grid ? Math.min(normalFont, height * clue.ratio * 0.5) : normalFont;
+  const ink = COVER.ink;
+  return (
+    <View style={[StyleSheet.absoluteFill, styles.center, { borderRadius: radius, overflow: 'hidden', backgroundColor: COVER.lo }]}>
+      <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
+        <Defs><RadialGradient id="v2cover">
+          <Stop offset="0" stopColor={COVER.hi} /><Stop offset="0.62" stopColor={COVER.mid} /><Stop offset="1" stopColor={COVER.lo} />
+        </RadialGradient></Defs>
+        <Ellipse cx="70%" cy="20%" rx="90%" ry="70%" fill="url(#v2cover)" />
+      </Svg>
+      <View style={[styles.rule, { borderColor: COVER.rule }]} />
+      {cover
+        ? landscape
+          ? <Text numberOfLines={grid ? 1 : 2} ellipsizeMode="tail" style={{ fontFamily: SONG, fontWeight: '600', fontSize: font, color: ink, letterSpacing: font * 0.14, maxWidth: grid ? '74%' : '84%', textAlign: 'center' }}>{groupName}</Text>
+          : <VerticalText columns={grid ? [gridCoverTitle(groupName, height, font * 1.14)] : verticalColumns(groupName, 7).slice(0, 3)} size={font} pitch={font * 1.14} columnWidth={font * 1.3} style={{ fontFamily: SONG, fontWeight: '600', color: ink }} />
+        : <Text style={{ fontFamily: SONG, fontSize: Math.max(13, height * 0.035), color: c.ink3 }}>图片没加载出来</Text>}
+    </View>
+  );
+}
+
+/** 扇形和平铺里的缩略卡。翻开了但还没标已看过、或刚发来的，右上角有一个圆点。 */
+export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, image, groupName, grid, shadow, ring, onOpen }: {
+  clue: V2Clue; height: number; radius: number; image: ClueImage; groupName: string; grid?: boolean; shadow?: boolean; ring?: boolean;
+  onOpen: (clue: V2Clue, node: CardNode | null) => void;
+}) {
+  const { c } = useV2();
+  const node = React.useRef<CardNode>(null);
+  const side = faceSide(clue, clue.showBack);
+  const dot = clue.fresh || (side !== 'cover' && !clue.seen);
+  return (
+    <Pressable ref={node} testID={`grid-card-${clue.id}`} accessibilityRole="button"
+      accessibilityLabel={`${groupName} 编号 ${clue.order}${clue.fresh || !clue.seen ? '，未读' : '，已看过'}${clue.hasBack && clue.showBack ? '，背面' : ''}`}
+      onPress={() => onOpen(clue, node.current)}
+      style={({ pressed }) => [{ height, width: height * faceRatio(clue), borderRadius: radius },
+        ring ? { boxShadow: `0 0 0 3px ${c.acc}` } : shadow && { boxShadow: SHADOW.card },
+        pressed && { transform: [{ scale: 0.97 }] }]}>
+      <ClueFace clue={clue} side={side} image={image} size="thumb" height={height} radius={radius} groupName={groupName} grid={grid} />
+      <Text pointerEvents="none" testID={`grid-number-${clue.id}`} style={[styles.tag, { top: 4 }]}>{clue.order}</Text>
+      {clue.seen && !clue.fresh && <Text pointerEvents="none" testID={`${shadow ? 'wall' : 'grid'}-seen-mark-${clue.id}`} style={[styles.tag, { bottom: 4, width: 19 }]}>已看过</Text>}
+      {dot && <View testID={`fresh-${clue.id}`} style={[styles.dot, { backgroundColor: c.acc }]} />}
+    </Pressable>
+  );
+});
+
+const styles = StyleSheet.create({
+  tag: { position: 'absolute', left: 4, paddingHorizontal: 2, borderRadius: 4, overflow: 'hidden', textAlign: 'center', fontFamily: SONG, fontWeight: '600', fontSize: 12, lineHeight: 16, color: COVER.ink, backgroundColor: COVER.lo },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  rule: { position: 'absolute', left: '5%', right: '5%', top: '5%', bottom: '5%', borderWidth: 1, borderRadius: 6 },
+  dot: { position: 'absolute', right: 9, top: 9, width: 9, height: 9, borderRadius: 5, boxShadow: SHADOW.dot },
+});

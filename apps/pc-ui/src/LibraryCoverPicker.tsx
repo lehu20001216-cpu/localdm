@@ -1,56 +1,176 @@
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { PcCoverInput, PcCoverResult, PcPackageKey, WebView2Adapter } from './webview2-adapter'
 
 /** 仅在剧本详情由用户展开，浏览候选不会更改本机或向平板发布。 */
-export function LibraryCoverPicker({ adapter, book, onChange }: {
+export type CoverPickerState = {
   adapter: Pick<WebView2Adapter, 'cover'>
   book: PcPackageKey
   onChange: (choice: PcCoverResult) => void
-}) {
+  /** 传了 host 就把面板挂到详情体里，触发器仍留在书名下方。 */
+  host?: HTMLElement | null
+  onOpenChange?: (open: boolean) => void
+}
+
+type Phase = '' | 'reading' | 'picked' | 'applied' | 'reset' | 'failed'
+
+type Picker = {
+  open: boolean
+  toggle: () => void
+  close: () => void
+  choice: PcCoverResult | null
+  phase: Phase
+  pending: boolean
+  busyLabel: string
+  notice: string
+  request: (action: PcCoverInput['action'], index?: number) => Promise<void>
+}
+
+/** 触发器与面板共用同一份状态，面板由详情体托管时也只有一个来源。 */
+export function useCoverPicker({ adapter, book, onChange }: CoverPickerState): Picker {
   const [choice, setChoice] = useState<PcCoverResult | null>(null)
+  const [open, setOpen] = useState(false)
+  const [phase, setPhase] = useState<Phase>('')
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
-  const [open, setOpen] = useState(false)
+  // 浏览返回的票据留到用户点「确认」时使用，不能被这次请求自身清掉。
+  const ticketRef = useRef('')
 
-  async function request(action: PcCoverInput['action'], index = 0) {
+  const request = useCallback(async (action: PcCoverInput['action'], index = 0) => {
     if (pending) return
     setPending(true)
+    setPhase(action === 'pick' ? 'picked' : action === 'apply' ? 'applied' : action === 'reset' ? 'reset' : 'reading')
     setNotice('')
     try {
-      const result = await adapter.cover({ package: book, action, index, ticket: action === 'apply' ? choice?.ticket ?? '' : '' })
-      setChoice(result)
+      const result = await adapter.cover({
+        package: book,
+        action,
+        index,
+        ticket: action === 'apply' ? ticketRef.current : '',
+      })
+      ticketRef.current = result.ticket ?? ''
+      setChoice(previous => {
+        if (action !== 'apply' && action !== 'reset') return result
+        // 应用后宿主只回封面地址；保留刚才浏览的那张预览与页码，别让面板退化成本机图片。
+        return {
+          ...result,
+          preview: result.preview ?? previous?.preview ?? null,
+          count: result.count || previous?.count || 0,
+          index: result.count ? result.index : (previous?.index ?? 0),
+        }
+      })
       if (action === 'apply' || action === 'reset') {
         onChange(result)
         setNotice(action === 'reset' ? '已恢复默认底色' : '封面已选用，可在主持台调整背景浓淡')
+        setPhase(action === 'apply' ? 'applied' : 'reset')
+      } else {
+        setPhase('')
       }
     } catch {
       setChoice(null)
       setNotice('没有更改封面。请核对图片或重新打开详情再试。')
+      setPhase('failed')
     } finally { setPending(false) }
-  }
+  }, [adapter, book, onChange, pending])
 
-  return <section className="ov-sec" aria-label="公开封面" aria-busy={pending}>
-    <button type="button" className="ghost press" aria-expanded={open} disabled={pending} onClick={() => {
-      if (!open) { setChoice(null); void request('browse') }
-      setOpen(!open)
-    }}>选用公开封面</button>
-    {open && <>
-      {choice?.external ? <p>本机已配置外部封面，优先使用外部审核结果。</p> : <>
-        {choice?.preview && <figure>
-          <img alt="待确认封面" src={choice.preview} />
-          <figcaption>{choice.count ? `包内已审公开页 · ${choice.index + 1} / ${choice.count}` : '本机图片'}</figcaption>
-        </figure>}
-        {choice && choice.count > 1 && <>
-          <button type="button" className="ghost press" disabled={pending || choice.index === 0} onClick={() => void request('browse', choice.index - 1)}>上一张</button>
-          <button type="button" className="ghost press" disabled={pending || choice.index + 1 >= choice.count} onClick={() => void request('browse', choice.index + 1)}>下一张</button>
+  return {
+    open,
+    toggle: () => {
+      if (open) { setOpen(false); return }
+      setChoice(null)
+      setNotice('')
+      setPhase('')
+      ticketRef.current = ''
+      setOpen(true)
+      void request('browse')
+    },
+    close: () => setOpen(false),
+    choice,
+    phase,
+    pending,
+    busyLabel: pending || phase === 'reading' ? '正在读取' : '',
+    notice,
+    request,
+  }
+}
+
+const LABEL: Record<string, string> = {
+  '': '',
+  reading: '正在读取',
+  picked: '',
+  applied: '封面已选用，可在主持台调整背景浓淡',
+  reset: '已恢复默认底色',
+  failed: '没有更改封面。请核对图片或重新打开详情再试。',
+}
+
+export function CoverPickerTrigger({ picker }: { picker: Picker }) {
+  return <button
+    type="button"
+    className="tx press"
+    aria-expanded={picker.open}
+    disabled={picker.pending}
+    onClick={picker.toggle}
+  >选用公开封面</button>
+}
+
+/** 面板按第二版补稿排在右侧详情体：左预览、右说明，确认块贴右下。 */
+export function CoverPickerPanel({ picker }: { picker: Picker }) {
+  const { choice, phase, pending, notice } = picker
+  const external = Boolean(choice?.external)
+  const failed = phase === 'failed'
+  const local = phase === 'picked'
+  const showFigure = Boolean(choice?.preview) && !external && !failed
+  const browsing = phase === '' || phase === 'picked'
+  const showConfirm = !external && !failed && !pending && browsing && Boolean(choice?.ticket)
+  const message = failed ? LABEL.failed : notice || LABEL[phase] || (pending ? LABEL.reading : '')
+  const wide = !showFigure
+  return <div className="cvp" aria-label="公开封面" aria-busy={pending}>
+    {showFigure && <figure>
+      <img alt="待确认封面" src={choice?.preview ?? ''} style={pending ? { opacity: .35 } : undefined} />
+      <figcaption>
+        {local ? '本机图片' : <>
+          <button type="button" className="ib" aria-label="上一张" title="上一张" disabled={pending || !choice || choice.index === 0}
+            onClick={() => void picker.request('browse', (choice?.index ?? 0) - 1)}>
+            <svg className="i li" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+          </button>
+          <span>{choice && choice.count ? `包内已审公开页 · ${choice.index + 1} / ${choice.count}` : '本机图片'}</span>
+          <button type="button" className="ib" aria-label="下一张" title="下一张" disabled={pending || !choice || choice.index + 1 >= choice.count}
+            onClick={() => void picker.request('browse', (choice?.index ?? 0) + 1)}>
+            <svg className="i li" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+          </button>
         </>}
-        {choice?.ticket && <button type="button" className="cta press" disabled={pending} onClick={() => void request('apply')}>确认有权公开，选作封面</button>}
+      </figcaption>
+    </figure>}
+    <div className={'r' + (wide ? ' w' : '')}>
+      {message && <p className="nt0" role="status">{message}</p>}
+      {external ? <p>本机已配置外部封面，优先使用外部审核结果。</p> : <>
         <p>仅选用可向全桌展示的图片。支持不透明 PNG 或 JPEG，最大 8 MB、600 万像素。</p>
-        <button type="button" className="ghost press" disabled={pending} onClick={() => void request('pick')}>选择本机海报</button>
-        {!choice?.count && <button type="button" className="ghost press" disabled={pending} onClick={() => void request('browse')}>查看包内公开页</button>}
-        {choice?.coverUrl && <button type="button" className="ghost press" disabled={pending} onClick={() => void request('reset')}>恢复默认底色</button>}
+        <div className="ac">
+          <button type="button" className="tx press" disabled={pending} onClick={() => void picker.request('pick')}>选择本机海报</button>
+          {(local || failed) && <button type="button" className="tx press" disabled={pending} onClick={() => void picker.request('browse', 0)}>查看包内公开页</button>}
+          {choice?.coverUrl && <button type="button" className="tx press" disabled={pending} onClick={() => void picker.request('reset')}>恢复默认底色</button>}
+        </div>
       </>}
-      <p role="status">{pending ? '正在读取' : notice || (!choice?.external && !choice?.preview ? '未选用新图，原设置不变。' : '')}</p>
-    </>}
+    </div>
+    {showConfirm && <div className="yes">
+      <p>确认有权公开，选作封面</p>
+      <button type="button" className="cta press" aria-label="确认有权公开，选作封面" onClick={() => void picker.request('apply')}>选用</button>
+    </div>}
+  </div>
+}
+
+/** 独立使用（含自带触发器与内联面板）的兼容形态；给了 host 则把面板送到详情体。 */
+export function LibraryCoverPicker({ adapter, book, onChange, host, onOpenChange }: CoverPickerState) {
+  const picker = useCoverPicker({ adapter, book, onChange })
+  const toggle = picker.toggle
+  const wrapped: Picker = {
+    ...picker,
+    toggle: () => { toggle(); onOpenChange?.(!picker.open) },
+    close: () => { picker.close(); onOpenChange?.(false) },
+  }
+  const panel = wrapped.open ? <CoverPickerPanel picker={wrapped} /> : null
+  return <section className="ov-sec" aria-label="公开封面">
+    <CoverPickerTrigger picker={wrapped} />
+    {host ? panel && createPortal(panel, host) : panel}
   </section>
 }

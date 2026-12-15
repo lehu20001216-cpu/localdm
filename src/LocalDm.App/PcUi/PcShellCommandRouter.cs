@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Serialization;
 using System.Net.Http;
 using System.Windows;
@@ -6,6 +8,7 @@ using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
 using LocalDm.Core.Tablet;
 using LocalDm.Core.Updates;
+using LocalDm.Tablet;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Infrastructure.NativeCli;
 using Microsoft.Win32;
@@ -14,7 +17,8 @@ namespace LocalDm.App.PcUi;
 
 public sealed record PcAction(string Command, string Label, bool Enabled);
 public sealed record PcPhaseRow(int Number, string Title, bool IsCurrent, bool IsPast, string Status);
-public sealed record PcPrivateClueOption(string CardId, string Label, string GroupName, string? RecipientRoleId = null);
+public sealed record PcPrivateClueOption(string CardId, string Label, string GroupName, string? RecipientRoleId = null, string? ImageUrl = null, double? Ratio = null);
+public sealed record PcReleasedMaterialImage(string MaterialId, string ImageUrl);
 public sealed record PcPrivateClueReceipt(string RoleId, string CardId, string Label, string PhaseId);
 public sealed record PcSessionState(bool HasSession, string? SessionId, int Revision, string State, string Label,
     string Title, string PhaseTitle, string Guidance, string Status, bool StatusIsSuccess,
@@ -30,7 +34,8 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueReceipt>? PrivateClueReceipts = null,
     long? PhaseElapsedSeconds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PublicCoverHash = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TabletPalettePair? PaletteOverrides = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TabletPalettePair? PaletteOverrides = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcReleasedMaterialImage>? ReleasedMaterialImages = null);
 public sealed record PcMessageAudio(string Kind, string Label, string Url, double DurationSeconds);
 public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay,
     PcMessageAudio? Audio = null, bool IsError = false);
@@ -57,7 +62,8 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     IReadOnlyList<string>? HintTopics = null,
     IReadOnlyList<PcCheckpointItem>? CheckpointItems = null,
     bool ProactiveSpeechEnabled = false,
-    bool TabletMentionOnly = true);
+    bool TabletMentionOnly = true,
+    bool SpeechPaused = false);
 public sealed record PcHostFlowState(
     IReadOnlyList<string> BackfillableMaterialIds,
     bool CheckpointGateBlocked,
@@ -128,6 +134,40 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
 {
     internal byte[]? SeatImage(string key) => shell.Library.Tablet?.SeatImage(key);
 
+    // 卡面只给「当前可以私发」的那几张：先按同一份选项列表把 token 对回 cardId，再按平板同款就绪规则取图。
+    // 取不到就 404，前端退回纯文字卡，不拿别的图顶替。
+    internal byte[]? CardImage(string token)
+    {
+        var content = shell.Library.Tablet?.TabletContent;
+        return ResolveCardImage(shell.Host.AvailablePrivateClueOptions, content, token);
+    }
+
+    // 公屏已公开材料是另一套授权：只认真正已经在公屏放出去的那几张，绝不能拿可私发的当公开图。
+    internal byte[]? PublicCardImage(string token)
+    {
+        var content = shell.Library.Tablet?.TabletContent;
+        return ResolveCardImage(shell.Host.PublishedClueCards, content, token);
+    }
+
+    internal static byte[]? ResolveCardImage(IReadOnlyList<PrivateClueOption> scope, ITabletContent? content, string token)
+    {
+        if (string.IsNullOrWhiteSpace(token) || content is null) return null;
+        var match = scope.FirstOrDefault(option => string.Equals(CardToken(option.CardId), token, StringComparison.OrdinalIgnoreCase));
+        if (match is null) return null;
+        return content.TryGetCardImage(match.CardId, TabletCardSide.Front, out var bytes, out _, out _) ? bytes : null;
+    }
+
+    // 旧签名保留给已有调用方与测试：不传作用域时不取图。
+    internal static byte[]? ResolveCardImage(IReadOnlyList<PrivateClueOption> scope, Func<string, byte[]?> load, string token)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return null;
+        var match = scope.FirstOrDefault(option => string.Equals(CardToken(option.CardId), token, StringComparison.OrdinalIgnoreCase));
+        return match is null ? null : load(match.CardId);
+    }
+
+    internal static string CardToken(string cardId) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(cardId)));
+
     // 来源只能是当前已装包的审核封面。快照不携带字节，实际取图时重新检查归属及授权。
     private PublicCover? ActiveCover()
     {
@@ -136,15 +176,38 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             ? shell.Library.PublicCoverFor(session.Package) : null;
     }
 
-    private static string? BackdropHash(string state, PublicCover? cover) =>
-        state is nameof(SessionState.Playing) or nameof(SessionState.Paused) ? cover?.Hash : null;
+    // 公屏材料只怌真实已公开的那几条；对不上就不发 URL，前端退回文字块。
+    internal static IReadOnlyList<PcReleasedMaterialImage>? PublishedMaterialImages(
+        IReadOnlyList<string> released, IReadOnlyList<PrivateClueOption> publishedCards)
+    {
+        if (released.Count == 0 || publishedCards.Count == 0) return null;
+        var rows = new List<PcReleasedMaterialImage>(released.Count);
+        foreach (var materialId in released)
+        {
+            if (string.IsNullOrWhiteSpace(materialId)) continue;
+            var card = publishedCards.FirstOrDefault(c => string.Equals(c.GroupName, materialId, StringComparison.Ordinal))
+                ?? publishedCards.FirstOrDefault(c => string.Equals(c.CardId, materialId, StringComparison.Ordinal));
+            if (card is null) continue;
+            rows.Add(new PcReleasedMaterialImage(materialId, "/public-card-image/" + CardToken(card.CardId)));
+        }
+        return rows.Count == 0 ? null : rows;
+    }
 
-    internal byte[]? BackdropImage(string hash) =>
-        ResolveBackdrop(shell.Host.Session.SessionStateText, ActiveCover(), hash);
+    // 点「进入复盘」后已结束推进，但仍在同一局主持页读公开正文。退回大厅后 ActiveCover 返回空。
+    private static string? BackdropHash(string state, PublicCover? cover, bool hasRevealedText) =>
+        state is nameof(SessionState.Playing) or nameof(SessionState.Paused) or nameof(SessionState.Revealed)
+        || (state == nameof(SessionState.Completed) && hasRevealedText)
+            ? cover?.Hash : null;
 
-    internal static byte[]? ResolveBackdrop(string state, PublicCover? approved, string hash) =>
+    internal byte[]? BackdropImage(string hash)
+    {
+        var session = shell.Host.Session;
+        return ResolveBackdrop(session.SessionStateText, ActiveCover(), hash, session.HasRevealedText);
+    }
+
+    internal static byte[]? ResolveBackdrop(string state, PublicCover? approved, string hash, bool hasRevealedText = false) =>
         approved is not null && hash.Length == 64 &&
-        string.Equals(hash, BackdropHash(state, approved), StringComparison.Ordinal)
+        string.Equals(hash, BackdropHash(state, approved, hasRevealedText), StringComparison.Ordinal)
             ? approved.Jpeg : null;
 
     private static readonly HttpClient UpdateHttpClient = new(new HttpClientHandler { AllowAutoRedirect = false });
@@ -241,12 +304,14 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 [], session.CheckpointGateBlocked,
                 host.AvailableRoleIds is { Count: > 0 } roleIds ? roleIds : null,
                 host.AvailablePrivateClueOptions is { Count: > 0 } clueOptions
-                    ? clueOptions.Select(c => new PcPrivateClueOption(c.CardId, c.Label, c.GroupName, c.RecipientRoleId)).ToArray()
+                    ? clueOptions.Select(c => new PcPrivateClueOption(c.CardId, c.Label, c.GroupName, c.RecipientRoleId,
+                        "/card-image/" + CardToken(c.CardId), c.Ratio)).ToArray()
                     : null,
                 host.PrivateClueReceipts is { Count: > 0 } clueReceipts
                     ? clueReceipts.Select(r => new PcPrivateClueReceipt(r.RoleId, r.CardId, r.Label, r.PhaseId)).ToArray()
                     : null,
-                host.PhaseElapsedSeconds, BackdropHash(session.SessionStateText, cover), cover?.Palette),
+                host.PhaseElapsedSeconds, BackdropHash(session.SessionStateText, cover, session.HasRevealedText), cover?.Palette,
+                PublishedMaterialImages(session.ReleasedMaterials, host.PublishedClueCards)),
             new(host.IsBusy, host.IsGenerating, host.IsSpeaking, host.CanSendWithModel, host.DictationAvailable,
                 host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
@@ -275,7 +340,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.HintTopics,
                 host.CheckpointItems.Select(c => new PcCheckpointItem(c.Index, c.Label, c.Solved)).ToArray(),
                 host.ProactiveSpeechEnabled,
-                host.TabletMentionOnly),
+                host.TabletMentionOnly, host.IsSpeechPaused),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
@@ -437,6 +502,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.VoiceToggle => Run(host.ToggleDictationCommand, host.DictationAvailable),
             PcCommand.VoiceCancel => CancelVoice(),
             PcCommand.VoiceStopReading => host.StopReadingOnly(),
+            // 暂停/继续朗读：与平板同一套停表能力，电脑端只是没有单独按钮。
+            PcCommand.VoicePauseReading => host.IsSpeechPaused ? host.ResumeSpeakingForTablet() : host.PauseSpeakingForTablet(),
             PcCommand.VoiceDiscardClip => DiscardDictationClip(),
             PcCommand.WindowZoom or PcCommand.WindowMinimize or PcCommand.WindowMaximize or PcCommand.WindowClose or PcCommand.WindowDrag =>
                 windowCommands?.Invoke(request) == true,

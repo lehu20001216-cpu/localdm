@@ -238,18 +238,19 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
     return () => clearTimeout(timer);
   }, [shouldWaitCacheIdentity]);
 
-  useEffect(() => {
-    if (app.stage !== 'inGame') {
-      prevStageRef.current = app.stage;
-    }
-  }, [app.stage]);
-
   const waitingForCache = shouldWaitCacheIdentity && !cacheWaitTimedOut;
+  const showLobby = app.stage === 'waitingStory' && app.online && !!app.api && app.catalog.storyState !== 'Ready';
   const showDownload =
     app.stage === 'inGame' &&
     app.readerCacheAvailable &&
     !app.downloadSkipped &&
     !app.downloadDisabled;
+  useEffect(() => {
+    // 下载期间仍保留原选角过渡；真正进入书本后，退场清缓存不再重新挂出旧座位图。
+    if (app.stage !== 'inGame' || (!waitingForCache && !showDownload)) {
+      prevStageRef.current = app.stage;
+    }
+  }, [app.stage, waitingForCache, showDownload]);
 
   return (
     <View style={styles.root}>
@@ -260,7 +261,7 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
       {app.stage === 'connect' ? (
         <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
       ) : app.stage === 'waitingStory' || app.stage === 'preparing' ? (
-        app.stage === 'waitingStory' && app.online && app.api && app.catalog.storyState !== 'Ready' ? <LobbyScreen /> : <WaitingScreen />
+        showLobby ? <LobbyScreen adminNotice={adminNotice && app.isAdmin} /> : <WaitingScreen />
       ) : app.stage === 'pickRole' || app.stage === 'waitingSeats' ? (
         <RolePickScreen />
       ) : waitingForCache ? (
@@ -270,7 +271,7 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
       ) : (
         <Shell />
       )}
-      {adminNotice && app.isAdmin && (
+      {adminNotice && app.isAdmin && !showLobby && (
         <View pointerEvents="none" style={{position:'absolute',top:68,alignSelf:'center',maxWidth:'90%',
           borderRadius:18,paddingVertical:10,paddingHorizontal:18,backgroundColor:COLORS.night.bg}}>
           <Text accessibilityLiveRegion="polite" style={{color:COLORS.night.ink,fontSize:17,fontFamily:FONT.sans}}>

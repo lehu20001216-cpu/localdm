@@ -20,6 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { useAppState } from '../data/AppStateContext';
+import type { PhaseDrawerProps } from '../v2-pages/PhaseDrawer';
 import { adminCaption, type AdminActionContext, type PackageSummary, type PhaseItem, type UiControl } from '../data/models';
 import { APP_COLORS } from '../theme/appColors';
 import { targetFor } from '../theme/touch';
@@ -105,10 +106,12 @@ export function PhaseSheet({
   visible,
   onClose,
   onOpenDevices,
+  renderDrawer,
 }: {
   visible: boolean;
   onClose: () => void;
   onOpenDevices?: () => void;
+  renderDrawer?: (props: PhaseDrawerProps) => React.ReactNode;
 }) {
   const app = useAppState();
   const palette = useTheme();
@@ -325,13 +328,13 @@ export function PhaseSheet({
     onCloseRef.current();
   }, [clearHold]);
 
-  useAndroidBack(100, visible, () => {
+  useAndroidBack(100, visible && !renderDrawer, () => {
     handleRequestClose();
     return true;
   });
 
   useEffect(() => {
-    if (!visible || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    if (renderDrawer || !visible || Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -340,7 +343,7 @@ export function PhaseSheet({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visible, handleRequestClose]);
+  }, [visible, renderDrawer, handleRequestClose]);
 
   const closePan = Gesture.Pan()
     .maxPointers(1)
@@ -705,6 +708,95 @@ export function PhaseSheet({
       enabled: app.api != null && app.online && ui.hostActions?.askRules === true,
     },
   ];
+
+  if (renderDrawer) {
+    // 权限、动作选择和提交沿用现有控场。稿子上的最后一环不能代替真实的揭秘或复盘。
+    const scope = [sessionScopeKey, roundScopeKey, app.myRoleId, app.taskIdentityEpoch, app.isAdmin,
+      primarySpec?.key, ui.hostActions?.correctionId].join('|');
+    const allowed = app.isAdmin && app.online && !!app.api;
+    const valid = () => allowed && app.online && app.isAdmin && !isActionBlocked()
+      && sessionScopeRef.current === sessionScopeKey && roundScopeRef.current === roundScopeKey
+      && app.phaseSheetOpen && app.ui.revision === ui.revision;
+    const dispatch = (enabled: boolean, action: PrimaryButtonSpec['onExecute'], closeOnSuccess = false) => {
+      if (enabled && valid()) void runAsyncAction(action, { requireAdmin: true, closeOnSuccess });
+    };
+    const locked = !allowed || submitting;
+    const primary = primarySpec?.key;
+    // 普通玩家收不到管理员的开始按钮；两边一律先看主机目录的开局标记。
+    const prepared = app.catalog.sessionStarted === false ||
+      (app.catalog.sessionStarted === undefined && startCtl?.visible);
+    const executePrimary = () => {
+      if (primarySpec && primary !== 'EndGame') dispatch(!primarySpec.disabled, primarySpec.onExecute);
+    };
+    const correction = (confirm: boolean) => dispatch(Boolean(confirm ? ui.hostActions?.confirmCorrection : ui.hostActions?.dismissCorrection),
+      () => app.adminAction(confirm ? 'confirm-correction' : 'dismiss-correction', undefined, adminContext));
+    const admins = ui.adminRoleNames?.length ? ui.adminRoleNames.join('、') :
+      (app.catalog.devices ?? []).filter(device => device.isAdmin).map(device => device.label).join('、');
+    return renderDrawer({
+      visible, onClose, scope, submitting, feedback, isAdmin: app.isAdmin, holdMs: HOLD_ACTION_MS,
+      phases: displayPhases.map((row, index) => ({
+        title: row.title, description: index === currentPhaseIndex ? ui.hint ?? undefined : undefined,
+      })),
+      currentPhaseIndex,
+      mode: prepared ? 'pre' : (ui.remainingCheckpoints ?? 0) > 0 ? 'checkpoint' :
+        hasPendingCorrection ? 'correction' : isLastPhase ? 'last' : 'mid',
+      remainingCheckpoints: ui.remainingCheckpoints ?? 0,
+      showCorrection: hasPendingCorrection,
+      correctionText: ui.hostActions?.correctionText ?? '主持人提议调整当前进度或状态。',
+      adminName: admins, adminAvatar: { kind: 'initials', name: admins || '未定' }, paused: isPaused,
+      devices: (app.catalog.devices ?? []).map(d => ({
+        id: d.id, name: d.label, isAdmin: d.isAdmin, isSelf: d.isSelf, online: d.online !== false,
+        avatar: { kind: 'initials', name: d.label },
+      })),
+      primaryAction: {
+        label: primary === 'Advance' ? nextPhase?.title ?? '进入下一环节'
+          : primary === 'OverrideCheckpoint' ? '仍然进入\n' + (nextPhase?.title ?? '下一环节')
+          : primarySpec?.label.replace(/^按住/, '') ?? '等待主持',
+        disabled: locked || !primarySpec || primarySpec.disabled,
+        end: primary === 'EndGame', onExecute: executePrimary,
+      },
+      disabled: {
+        pause: locked || pauseBtnDisabled, replay: locked || !replayEnabled,
+        revert: locked || !revertHoldEnabled, reveal: locked || !revealHoldEnabled,
+        opening: locked || !ui.hostActions?.opening, 'ask-status': locked || !ui.hostActions?.askStatus,
+        'ask-rules': locked || !ui.hostActions?.askRules, manage: locked,
+        confirm: locked || !ui.hostActions?.confirmCorrection, ignore: locked || !ui.hostActions?.dismissCorrection,
+      },
+      onStartGame: executePrimary, onAdvancePhase: executePrimary, onOverrideCheckpoint: executePrimary,
+      onTogglePause: () => dispatch(!pauseBtnDisabled, () => app.executeFlow('PauseResume', capturedFlowContext())),
+      onReplay: () => dispatch(replayEnabled, () => app.adminAction('replay', undefined, adminContext)),
+      onConfirmCorrection: () => correction(true), onDismissCorrection: () => correction(false),
+      onHostCommand: action => dispatch(hostMoreCommands.some(cmd => cmd.action === action && cmd.enabled),
+        () => app.adminAction(action, undefined, adminContext)),
+      onRevertPhase: () => dispatch(revertHoldEnabled, () => app.executeFlow('RevertPhase', capturedFlowContext())),
+      onRevealTruth: () => dispatch(revealHoldEnabled, () => app.executeFlow('Reveal', capturedFlowContext())),
+      onRestartGame: () => dispatch(true, confirmEntries.restart.onConfirm, true),
+      onEndGame: () => dispatch(true, confirmEntries.end.onConfirm, true),
+      onHoldSound: playSfx,
+      stories: (packages ?? []).map((p, index) => ({ id: p.id, title: p.title, playerCount: p.playerCount, cover: null, paletteIndex: index })),
+      onRequestStories: async () => {
+        if (!valid()) return false;
+        let ready = false;
+        await runAsyncAction(async () => {
+          const list = await app.fetchPackages(true);
+          return { ok: list.length > 0, message: list.length ? '' : '当前没有可选的剧本', list };
+        }, {
+          requireAdmin: true,
+          onSuccessData: res => {
+            if (roundScopeRef.current !== roundScopeKey) return;
+            setPackageContext(adminContext);
+            setPackages(res.list);
+            ready = true;
+          },
+        });
+        return ready;
+      },
+      onSelectStory: id => {
+        const pkg = packages?.find(row => row.id === id);
+        if (pkg && valid() && packageContext?.expectedRevision === app.ui.revision) void handleSelectPackage(pkg);
+      },
+    });
+  }
 
   const isPrimaryHolding = primarySpec !== null && holdKey === `primary-${primarySpec.key}`;
   const lineHoldFraction = isPrimaryHolding && primarySpec?.lightLineOnHold ? holdProg : 0;

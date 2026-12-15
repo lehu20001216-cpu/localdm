@@ -105,6 +105,7 @@ jest.mock('react-native-reanimated', () => {
     Extrapolation: { CLAMP: 'clamp' },
     interpolate: (v: number) => v,
     runOnJS: (fn: (...args: any[]) => unknown) => fn,
+    runOnUI: (fn: (...args: any[]) => unknown) => fn,
     Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
     useSharedValue: (v: number) => React.useRef({ value: v }).current,
     useAnimatedReaction: (prepare: () => unknown, react: (value: unknown, old: unknown) => void) => {

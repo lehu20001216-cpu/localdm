@@ -1,0 +1,193 @@
+import React, { useCallback, useState, useSyncExternalStore } from 'react';
+import { ScrollView, StyleSheet } from 'react-native';
+import type { ImageSource } from 'expo-image';
+import { useAppState } from '../data/AppStateContext';
+import { resolveImageSource } from '../data/fakeAssets';
+import { pageImageSource, seatImageSource } from '../data/pageImages';
+import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
+import { readerPaging } from '../data/readerPaging';
+import { readerInkPage } from '../utils/readerLayout';
+import { dur } from '../theme/design';
+import { playSfx } from '../utils/sfx';
+import { useV2 } from '../v2/theme';
+import type { FrameProps, V2Section } from '../v2/Frame';
+import { ReaderView, type ReaderPageItem } from '../v2-pages/ReaderView';
+import type { PdfExportModalProps } from '../v2-pages/PdfExportModal';
+import { PEN_COLORS, type InkStroke } from '../v2-pages/PenToolbar';
+import { useTabletControls } from './useTabletControls';
+
+export type ReaderBinding = {
+  pageKind: 'role' | 'handbook' | 'truth';
+  stage: React.ReactNode;
+  displayPage: number;
+  pageCount: number;
+  cover: ImageSource | null;
+  hasCover: boolean;
+  onNavigate: (page: number) => void;
+  onUnseal: (page: number) => void;
+  jumpOpen: boolean;
+  onJump: (open: boolean) => void;
+  penOpen: boolean;
+  onPen: (open: boolean) => void;
+  onSpread: (active: boolean) => void;
+  tip: string | null;
+  dismiss: () => void;
+};
+type ReaderActions = {
+  pages: ReaderBinding;
+  status?: React.ReactNode;
+  openPdf: () => void;
+  pdf: Omit<PdfExportModalProps, 'roleName' | 'coverSource'>;
+  justReconnected: boolean;
+  onDevices: () => void;
+};
+
+/** 只从本机现有身份生成局内框架。设备名单仍须电脑明确授予管理员。 */
+export function useSessionFrame(justReconnected: boolean, onDevices: () => void) {
+  const app = useAppState();
+  const controls = useTabletControls();
+  const [seatOpen, showSeat] = useState(false);
+  const role = app.myRole;
+  const fresh: V2Section[] = [];
+  if (app.hasNewCards) fresh.push('cards');
+  if (app.unreadTalk) fresh.push('talk');
+  if (app.unreadWhisper && app.myRoleId) fresh.push('whisper');
+  // 头像按内容命名。仅复用本局本座同一凭据的请求描述，避免每次轮询/退场又请求旧座图片。
+  const { api, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online } = app;
+  const face = role?.seatImage && app.catalog.roles.every(r => !!r.seatImage) ? role.seatImage : null;
+  const avatar = React.useMemo(() => face && !readerAuthorizationPending
+    ? seatImageSource(api, face) ?? null : null,
+    [api, face, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online]);
+  const frame: Omit<FrameProps, 'section'> = {
+    fresh,
+    onSection: s => {
+      if (s === 'manual' && !app.handbookPageCount && !(app.truthUnlocked && app.truthPageCount)) return;
+      playSfx('tap');
+      app.select(s);
+    },
+    seat: { name: role?.displayName ?? '未选角色', avatar, admin: app.isAdmin },
+    onSeat: () => { playSfx('tap'); showSeat(true); },
+    onDevices: () => { if (app.isAdmin) { playSfx('tap'); onDevices(); } },
+    phase: app.ui?.phaseIndex > 0 ? { number: app.ui.phaseIndex, name: app.ui.phaseTitle } : null,
+    onPhase: () => {
+      playSfx('tap');
+      if (!app.online) { void app.refreshNow(); return; }
+      app.phaseSheetOpen = true;
+      app.notify();
+    },
+    network: !app.online ? 'offline' : justReconnected ? 'back'
+      : app.connectionHealth === 'suspected' ? 'reconnecting' : 'online',
+    onReconnect: () => { playSfx('tap'); void app.refreshNow(); },
+    onSettings: controls.openSettings,
+  };
+  const seatNumber = Math.max(1, app.catalog.roles.findIndex(r => r.roleId === app.myRoleId) + 1);
+  const seatModal = {
+    visible: seatOpen, storyTitle: app.catalog.storyTitle, roleName: frame.seat.name, seatNumber,
+    hostAddress: app.serverAddress ?? '', holdReleaseMs: 1100,
+    avatar: avatar ? { kind: 'image' as const, source: avatar, fallbackName: frame.seat.name }
+      : { kind: 'initials' as const, name: frame.seat.name },
+    onClose: () => showSeat(false),
+    onChangeHost: () => { showSeat(false); controls.changePc(); },
+    onReleaseRole: () => {
+      app.setReleasedNotice('已退回选角界面 · ' + seatNumber + ' 号座现可重新认领', app.myRoleId);
+      showSeat(false);
+      void app.release();
+    },
+  };
+  return { frame, seatModal, controls };
+}
+
+/** 保留原生手势、离线条和墨迹画布。第二版只接管外框、页码、跳页、工具和弹窗。 */
+export function ReaderPort({ status, pages: b, justReconnected, onDevices, openPdf, pdf }: ReaderActions) {
+  const app = useAppState();
+  const { frame, seatModal, controls } = useSessionFrame(justReconnected, onDevices);
+  const { h, w, dt, db } = useV2();
+  const notes = app.readerNotes;
+  const native = isNativePencilKitAvailable();
+  const isRole = b.pageKind === 'role';
+  const page = b.displayPage;
+  const paging = readerPaging(app, b.pageKind);
+  const opened = isRole ? Math.min(paging.opened, b.pageCount) : b.pageCount;
+  const writable = page > 0 && page <= opened && app.pageAvailable(paging.sourcePage(page), b.pageKind);
+  const key = b.pageKind + '_' + paging.sourcePage(page);
+  const inkPage = readerInkPage(b.pageKind, paging.sourcePage(page));
+  const watchNotes = useCallback((listener: () => void) => notes.subscribe(listener), [notes]);
+  const readNotes = useCallback(() => [notes.tool, notes.penColorKey, notes.canUndo(inkPage),
+    notes.canRedo(inkPage), notes.strokesFor(inkPage).length].join(':'), [notes, inkPage]);
+  useSyncExternalStore(watchNotes, readNotes, readNotes);
+  const pages: ReaderPageItem[] = [];
+  if (b.hasCover) pages.push({ index: 0, pageNum: 0, isCover: true, source: b.cover });
+  for (let n = 1; n <= b.pageCount; n++) {
+    // 即便跳页，也不给未拆正文生成图片请求；离线必须走已授权且已缓存的本座页。
+    const available = app.pageAvailable(paging.sourcePage(n), b.pageKind);
+    const source = b.jumpOpen && available && n <= opened
+      ? resolveImageSource(pageImageSource(app, b.pageKind, paging.sourcePage(n))) : null;
+    pages.push({ index: pages.length, pageNum: n, source: typeof source === 'number' ? null : source, offlineMissing: !available });
+  }
+  const layout = controls.settings.layout;
+  const onLayout = (next: typeof layout) => {
+    controls.settings.onChangeLayout(next);
+    b.onSpread(next === 'two');
+  };
+  const tool = notes.tool;
+  const shade = PEN_COLORS.find(n => n.id === (notes.penColorKey === 'warn' ? 'red' : notes.penColorKey));
+  const pen = (open: boolean) => {
+    if (native) app.setPencilToolPickerVisible(open);
+    else {
+      b.onPen(open);
+      if (open && tool === 'off') notes.selectTool('pen');
+      if (!open) notes.selectTool('off');
+    }
+  };
+  const inkKey = (isRole ? 'role' : b.pageKind === 'truth' ? 'truth' : 'manual') + '-' + page;
+  const ink: InkStroke[] = writable ? notes.strokesFor(inkPage).map((stroke, n) => ({
+    id: key + ':' + n, color: stroke.color, highlighter: stroke.tool === 'highlighter',
+    points: stroke.points.map(p => [p.x * 100, p.y * 141.4]),
+  })) : [];
+  const fitHeight = Math.round(Math.min(w * 0.92, 940) / 0.7071);
+  const stage = layout === 'fit'
+    ? <ScrollView key={key} testID="reader-fit" style={[StyleSheet.absoluteFill, { top: 74 + dt, bottom: 106 + db }]}
+        contentContainerStyle={{ height: Math.max(fitHeight, h - 180 - dt - db) }} showsVerticalScrollIndicator={false}>
+        {b.stage}
+      </ScrollView>
+    : b.stage;
+  return (
+    <ReaderView section={isRole ? 'book' : 'manual'} frame={frame} stageSlot={stage} statusSlot={status}
+      pages={pages} displayTotalPages={b.pageCount} currentIndex={Math.max(0, page - (b.hasCover ? 0 : 1))}
+      onChangeIndex={i => { if (pages[i]) b.onNavigate(pages[i].pageNum); }}
+      openedPages={opened} unsealHoldMs={dur('sK.holdUnseal')} onUnsealPage={b.onUnseal}
+      hasTruth={app.truthUnlocked && app.truthPageCount > 0} manualTab={b.pageKind === 'truth' ? 'truth' : 'manual'}
+      onChangeManualTab={tab => { playSfx('tap'); app.setViewingTruthInHandbook(tab === 'truth'); }}
+      layout={layout} onChangeLayout={onLayout} paperTone={controls.settings.paperTone} flipMode={controls.settings.flipMode}
+      strokesByKey={{ [inkKey]: ink }} penTool={tool === 'eraser' ? 'rub' : tool === 'highlighter' ? 'hl' : 'pen'}
+      penColor={shade?.color ?? PEN_COLORS[0]!.color} penBarOpen={!native && b.penOpen} fingerWriting={false}
+      canUndo={writable && notes.canUndo(inkPage)} canRedo={writable && notes.canRedo(inkPage)}
+      onTogglePenBar={() => pen(native ? !app.pencilToolPickerVisible : !b.penOpen)}
+      onChangePenTool={t => notes.selectTool(t === 'rub' ? 'eraser' : t === 'hl' ? 'highlighter' : 'pen')}
+      onChangePenColor={color => {
+        const id = PEN_COLORS.find(n => color === n.color)?.id;
+        if (id) notes.setPenColorKey(id === 'red' ? 'warn' : id);
+      }}
+      onCommitStroke={(id, stroke) => {
+        if (!writable || id !== inkKey || !stroke.points.length) return;
+        const [start, ...rest] = stroke.points;
+        notes.beginStroke(inkPage, start![0], start![1], 100, 141.4);
+        for (const [x, y] of rest) notes.extendStroke(x, y, 100, 141.4);
+        notes.endStroke();
+      }}
+      onEraseAt={(id, [x, y]) => { if (id === inkKey && writable) notes.eraseNear(inkPage, { x: x / 100, y: y / 141.4 }); }}
+      onUndo={id => { if (id === inkKey && writable) notes.undoStroke(inkPage); }}
+      onRedo={id => { if (id === inkKey && writable) notes.redoStroke(inkPage); }}
+      onClearPage={id => {
+        if (!writable || id !== inkKey) return;
+        notes.clearPageStrokes(inkPage);
+        void PencilKitBridge.clearPage(app.pencilSessionKey, app.pencilRoleKey, key);
+      }}
+      jumpOpen={b.jumpOpen} onChangeJumpOpen={b.onJump}
+      pdfModal={isRole ? { ...pdf, roleName: frame.seat.name, coverSource: b.cover } : null}
+      onOpenPdf={isRole ? openPdf : undefined}
+      settingsModal={{ ...controls.settings, onChangeLayout: onLayout }} seatModal={seatModal}
+      tip={b.tip} onDismissTip={b.dismiss}
+    />
+  );
+}

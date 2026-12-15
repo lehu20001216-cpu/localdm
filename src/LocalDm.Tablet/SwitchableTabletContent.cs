@@ -13,6 +13,7 @@ public sealed class SwitchableTabletContent : ITabletContent
     public sealed record ContentSnapshot(TabletStoryState State, string Title, ITabletContent? Inner)
     {
         public string? EndedSessionId { get; init; }
+        public TabletCoverPackageKey? WaitingCoverKey { get; init; }
         public static readonly ContentSnapshot None = new(TabletStoryState.None, string.Empty, null);
     }
 
@@ -61,9 +62,9 @@ public sealed class SwitchableTabletContent : ITabletContent
         Changed?.Invoke();
     }
 
-    public void SetPreparing(string title)
+    public void SetPreparing(string title, TabletCoverPackageKey? waitingCoverKey = null)
     {
-        _snapshot = new ContentSnapshot(TabletStoryState.Preparing, title, null);
+        _snapshot = new ContentSnapshot(TabletStoryState.Preparing, title, null) { WaitingCoverKey = waitingCoverKey };
         Changed?.Invoke();
     }
 

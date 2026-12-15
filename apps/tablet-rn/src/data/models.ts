@@ -8,6 +8,8 @@ export interface Role {
   publicDescription?: string | null;
   publicImageUrl?: string | null;
   seatImage?: string | null;
+  /** 电脑端仅为已有公开裁框的角色提供，和整套头像是否齐全无关。 */
+  seatArtImageKey?: string | null;
 }
 
 export interface ClueCard {
@@ -64,6 +66,7 @@ export interface TabletAdministrativeIdentity {
 }
 
 export interface Catalog {
+  publicCoverUrl?: string | null;
   sessionStarted?: boolean;
   storyTitle: string;
   storyState: string; // 'None' | 'Preparing' | 'Ready'
@@ -114,6 +117,8 @@ export interface Chapter {
 }
 
 export interface RoleBook {
+  /** 仅由电脑核验首张物理页确为已公开的同页封面后提供。 */
+  coverPageOffset?: 1;
   storyTitle: string;
   chapters: Chapter[];
 }
@@ -430,6 +435,7 @@ export interface TabletSubmissionResponse {
 
 export interface PackageSummary {
   id: string;
+  publicCoverUrl?: string | null;
   title: string;
   playerCount: number;
   durationMinutes?: number | null;
@@ -483,6 +489,8 @@ export function parseRole(j: Record<string, unknown>): Role {
     roleId: String(j.roleId ?? ''),
     displayName: String(j.displayName ?? ''),
     publicDescription: typeof j.publicDescription === 'string' ? j.publicDescription : null,
+    seatArtImageKey: typeof j.seatArtImageKey === 'string' && /^[0-9a-f]{64}$/.test(j.seatArtImageKey)
+      ? j.seatArtImageKey : null,
     seatImage: typeof j.seatImage === 'string' && /^[0-9a-f]{64}$/.test(j.seatImage) ? j.seatImage : null,
     publicImageUrl: typeof j.publicImageUrl === 'string' ? j.publicImageUrl : null,
   };
@@ -524,6 +532,7 @@ export function parseCatalog(j: Record<string, unknown>): Catalog {
   }
   return {
     avatars,
+    publicCoverUrl: typeof j.publicCoverUrl === 'string' ? j.publicCoverUrl : null,
     sessionStarted: typeof j.sessionStarted === 'boolean' ? j.sessionStarted : undefined,
     storyTitle: String(j.storyTitle ?? ''),
     storyState: typeof j.storyState === 'string' ? j.storyState : 'Ready',
@@ -548,6 +557,8 @@ export function parseRoleBook(j: Record<string, unknown>): RoleBook {
   const chaptersRaw = Array.isArray(j.chapters) ? j.chapters : [];
   return {
     storyTitle: String(j.storyTitle ?? ''),
+    ...(j.coverPageOffset === 1 && Number.isSafeInteger(j.sourcePageCount) && Number(j.sourcePageCount) > 1
+      ? { coverPageOffset: 1 as const } : {}),
     chapters: chaptersRaw.map((cRaw) => {
       const c = cRaw as Record<string, unknown>;
       const title = String(c.title ?? '');

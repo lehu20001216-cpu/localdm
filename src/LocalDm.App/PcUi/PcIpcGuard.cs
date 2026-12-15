@@ -14,7 +14,7 @@ public enum PcCommand
     SettingsRefreshModels, SettingsSave, SettingsTheme, SettingsCheckVoices, SettingsCheckUpdates, SettingsCancelUpdateCheck, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
     WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit,
-    TabletToggle = 82, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading, VoiceDiscardClip,
+    TabletToggle = 82, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading, VoicePauseReading, VoiceDiscardClip,
     WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag,
     SettingsRecordVoice, SettingsCancelVoice, SettingsFindVoice, SettingsDeleteVoice, SettingsFeedback, SettingsExperience, SettingsExportExperience, LibraryCover
 }
@@ -84,6 +84,7 @@ public sealed class PcIpcGuard
         ["tablet.toggle"] = PcCommand.TabletToggle, ["tablet.copy"] = PcCommand.TabletCopy, ["tablet.open"] = PcCommand.TabletOpen,
         ["voice.toggle"] = PcCommand.VoiceToggle, ["voice.cancel"] = PcCommand.VoiceCancel,
         ["voice.stop-reading"] = PcCommand.VoiceStopReading,
+        ["voice.pause-reading"] = PcCommand.VoicePauseReading,
         ["voice.discard-clip"] = PcCommand.VoiceDiscardClip,
         ["window.minimize"] = PcCommand.WindowMinimize, ["window.maximize"] = PcCommand.WindowMaximize,
         ["window.close"] = PcCommand.WindowClose, ["window.drag"] = PcCommand.WindowDrag,

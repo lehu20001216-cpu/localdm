@@ -52,6 +52,13 @@
 }
 .dg-host[data-live-scene].is-reveal .fy-truth-body p.on:has(+ p.on) { color: var(--ink2); }
 
+/* 复盘滚至文末时留出一条播放控件高度，不挪原稿正文区和播控条。 */
+#dm-v2 .tru .ln0 {
+  box-sizing: border-box;
+  padding-bottom: calc(var(--frame-touch) + var(--space-2));
+  scroll-padding-bottom: var(--space-2);
+}
+
 /* 与结束按钮分栏，任意环数只滚动横向轨道，不互相盖住。 */
 .dg-host[data-live-scene].is-reveal .fy-reveal-recap {
   left: clamp(var(--space-4), 7vw, 8rem);

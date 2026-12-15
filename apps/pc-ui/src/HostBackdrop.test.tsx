@@ -55,14 +55,43 @@ describe('P3 主持背景画', () => {
     }
   })
 
-  it('未开局、非主持页和揭秘模式下不加载背景', () => {
+  it('未开局、已结束和非主持页不加载背景', () => {
     const { rerender } = render(<HostBackdrop state={{ ...active, page: 'settings' }} />)
     expect(picture()).toBeNull()
     for (const session of [{ ...active.session, hasSession: false }, { ...active.session, state: 'Prepared' },
-      { ...active.session, state: 'Revealed' }]) {
+      { ...active.session, state: 'Completed' }]) {
       rerender(<HostBackdrop state={{ ...active, session }} />)
       expect(picture()).toBeNull()
     }
+  })
+
+  it('揭晓及复盘接续本局获批封面，沿用浓淡设置；结束后不留图', () => {
+    const revealed = { ...active, session: { ...active.session, state: 'Revealed', revealedText: '复盘正文' } }
+    const recap = { ...revealed, session: { ...revealed.session, state: 'Completed' } }
+    const panel = (state: Parameters<typeof HostBackdrop>[0]['state']) => <><HostBackdrop state={state} stage /><BackdropControl inline /></>
+    const { rerender } = render(panel(active))
+    fireEvent.change(slider(), { target: { value: '70' } })
+    rerender(panel(revealed))
+    expect(picture()).toHaveAttribute('src', '/public-cover/' + first)
+    expect(slider()).toHaveValue('70')
+    expect(picture()?.style.getPropertyValue('--pic')).toBe('70')
+    rerender(panel(recap))
+    expect(picture()).toHaveAttribute('src', '/public-cover/' + first)
+    expect(slider()).toHaveValue('70')
+    fireEvent.change(slider(), { target: { value: '0' } })
+    expect(picture()).toBeNull()
+    fireEvent.change(slider(), { target: { value: '35' } })
+    expect(picture()?.style.getPropertyValue('--pic')).toBe('35')
+    rerender(panel({ ...recap, session: { ...recap.session, publicCoverHash: '' } }))
+    expect(picture()).toBeNull()
+    rerender(panel({ ...recap, session: { ...recap.session, revealedText: '' } }))
+    expect(picture()).toBeNull()
+    rerender(panel(recap))
+    expect(picture()).toBeVisible()
+    rerender(panel({ ...recap, page: 'library' }))
+    expect(picture()).toBeNull()
+    rerender(panel({ ...recap, session: { ...recap.session, hasSession: false } }))
+    expect(picture()).toBeNull()
   })
 
   it('主持台可直接关闭背景，退出滑杆归焦，外部点按轻关闭', () => {

@@ -4,7 +4,9 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -26,7 +28,11 @@ public sealed class PcWebViewWindow : Window
     private readonly Func<IReadOnlyDictionary<string, long>>? _lastPlayedLookup;
     private readonly Func<string, PcAudioPayload?>? _audio;
     private PcLibraryEndpoint? _endpoint;
-    private readonly TextBlock _diagnostic = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24) };
+    /// <summary>设计终稿 .bt0.no 的 WPF 等效失败页：左对齐、标题 56、正文 22/1.9、命令等宽。</summary>
+    private readonly Grid _failureView = new();
+    private readonly StackPanel _failureBody = new();
+    private const double FailureWidePadding = 96;
+    private const double FailureNarrowPadding = 40;
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? _initialization;
     private bool _closed;
@@ -90,22 +96,30 @@ public sealed class PcWebViewWindow : Window
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition());
-        _fallbackChrome = new DockPanel { Background = Brushes.WhiteSmoke, LastChildFill = true, Visibility = Visibility.Collapsed, Height = 32 };
+        _fallbackChrome = new DockPanel { Background = ThemeBrush("Paper"), LastChildFill = true, Visibility = Visibility.Collapsed, Height = 32 };
         var controls = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(controls, Dock.Right);
         AddChromeButton(controls, "—", "最小化", () => WindowState = WindowState.Minimized);
         AddChromeButton(controls, "□", "最大化或还原", ToggleMaximize);
         AddChromeButton(controls, "×", "关闭", Close);
         _fallbackChrome.Children.Add(controls);
-        var menu = new Button { Content = "绘合 Paletale", Padding = new Thickness(12, 0, 12, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        var menu = new Button
+        {
+            Content = "绘合 Paletale",
+            Padding = new Thickness(12, 0, 12, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Foreground = ThemeBrush("Ink"),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+        };
         WindowChrome.SetIsHitTestVisibleInChrome(menu, true);
         menu.Click += (_, _) => SystemCommands.ShowSystemMenu(this, menu.PointToScreen(new Point(0, menu.ActualHeight)));
         _fallbackChrome.Children.Add(menu);
         root.Children.Add(_fallbackChrome);
         var body = new Grid();
         body.Children.Add(Browser);
-        body.Children.Add(_diagnostic);
-        _diagnostic.Visibility = Visibility.Collapsed;
+        body.Children.Add(CreateFailureView());
+        _failureView.Visibility = Visibility.Collapsed;
         Grid.SetRow(body, 1); root.Children.Add(body); Content = root;
         PreviewKeyDown += (_, e) =>
         {
@@ -217,9 +231,20 @@ public sealed class PcWebViewWindow : Window
         }
     }
 
-    private static void AddChromeButton(Panel parent, string text, string name, Action action)
+    private void AddChromeButton(Panel parent, string text, string name, Action action)
     {
-        var button = new Button { Content = text, Width = 46, Height = 32, ToolTip = name };
+        // 终稿顶栏是裸图标压在底色上（:121 .win .li 16px）：兜底窗口键同样去掉系统按钮底板。
+        var button = new Button
+        {
+            Content = text,
+            Width = 46,
+            Height = 32,
+            ToolTip = name,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Foreground = ThemeBrush("InkSoft"),
+            FontFamily = new FontFamily("Segoe UI Symbol, Segoe UI"),
+        };
         System.Windows.Automation.AutomationProperties.SetName(button, name);
         WindowChrome.SetIsHitTestVisibleInChrome(button, true);
         button.Click += (_, _) => action();
@@ -395,9 +420,10 @@ public sealed class PcWebViewWindow : Window
     private void PublishSnapshot(bool force = false) =>
         _coalescer?.PublishNow(force);
 
-    public Task InitializeBrowserAsync() => _initialization ??= InitializeCoreAsync();
+    public Task InitializeBrowserAsync(Func<Task>? beforeFirstSnapshot = null) =>
+        _initialization ??= InitializeCoreAsync(beforeFirstSnapshot);
 
-    private async Task InitializeCoreAsync()
+    private async Task InitializeCoreAsync(Func<Task>? beforeFirstSnapshot)
     {
         try
         {
@@ -461,6 +487,7 @@ public sealed class PcWebViewWindow : Window
                     }
                     if (uri.Scheme == Uri.UriSchemeHttp && ServeBackdrop(e, environment, uri)) return;
                     if (uri.Scheme == Uri.UriSchemeHttp && ServeSeat(e, environment, uri.AbsolutePath)) return;
+                    if (uri.Scheme == Uri.UriSchemeHttp && ServeCard(e, environment, uri.AbsolutePath)) return;
                     if (uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
                     {
                         ServeAudio(e, environment, uri.AbsolutePath);
@@ -478,6 +505,7 @@ public sealed class PcWebViewWindow : Window
 
                 if (ServeBackdrop(e, environment, uri)) return;
                 if (ServeSeat(e, environment, uri.AbsolutePath)) return;
+                if (ServeCard(e, environment, uri.AbsolutePath)) return;
                 if (PcStaticAsset.Resolve(_assets, uri.AbsolutePath) is { } asset)
                 {
                     e.Response = environment.CreateWebResourceResponse(
@@ -501,6 +529,9 @@ public sealed class PcWebViewWindow : Window
 #else
             _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup);
 #endif
+            // 开机时平板服务会连续更新地址与状态。先稳定初始版本，再允许页面发书架请求。
+            if (beforeFirstSnapshot is not null) await beforeFirstSnapshot();
+            if (_closed) throw new OperationCanceledException();
             var initial = JsonSerializer.Serialize(new { epoch = _epoch, revision = RefreshRevision() });
 #if DEBUG
             var contextCondition = _devOrigin is not null
@@ -584,6 +615,40 @@ public sealed class PcWebViewWindow : Window
         return true;
     }
 
+    // 私发窗里的卡面：只伺服当前可私发的那几张，同源、不可缓存太久（前进后卡片可能就不再可发了）。
+    // 卡面：/card-image/ 只给当前可私发的那几张，/public-card-image/ 只给真正已公开的那几张。
+    // 两者同源、都不允许跨会话缓存：卡片一旦不再可发/不再公开，下次请求就是 404，前端退回无图形态。
+    private bool ServeCard(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, string path)
+    {
+        const string privatePrefix = "/card-image/";
+        const string publicPrefix = "/public-card-image/";
+        byte[]? bytes;
+        if (path.StartsWith(privatePrefix, StringComparison.Ordinal))
+        {
+            bytes = _router?.CardImage(path[privatePrefix.Length..]);
+        }
+        else if (path.StartsWith(publicPrefix, StringComparison.Ordinal))
+        {
+            bytes = _router?.PublicCardImage(path[publicPrefix.Length..]);
+        }
+        else
+        {
+            return false;
+        }
+        if (bytes is null)
+        {
+            e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found",
+                "Content-Type: text/plain\r\nCache-Control: no-store");
+            return true;
+        }
+        var type = bytes.Length > 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? "image/jpeg"
+            : bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50 ? "image/png"
+            : "application/octet-stream";
+        e.Response = environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
+            "Content-Type: " + type + "\r\nCache-Control: private, max-age=300, must-revalidate");
+        return true;
+    }
+
     private void ServeAudio(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, string absolutePath)
     {
         var payload = _audio?.Invoke(absolutePath);
@@ -607,12 +672,126 @@ public sealed class PcWebViewWindow : Window
             response.StatusCode, response.ReasonPhrase, headers.ToString());
     }
 
+    /// <summary>
+    /// 设计终稿（第二版-电脑全部.html:453 boot() 失败分支 + :221-222 .bt0.no 规则）的等效实现：
+    /// 左上对齐、左右 96px、段间距 22px；标题 56/600、正文 22/1.9 且最宽 900px、命令 20px 等宽。
+    /// 终稿无 letter-spacing 的 WPF 对应物、TextBlock 无文本选择，故命令另以 HelpText 暴露给读屏与复制。
+    /// </summary>
+    private FrameworkElement CreateFailureView()
+    {
+        var song = new FontFamily("Noto Serif SC, Source Han Serif SC, Songti SC, STSong, SimSun");
+        var mono = new FontFamily("Cascadia Code, Consolas, Courier New");
+
+        var title = new TextBlock
+        {
+            Text = "无法启动 PC 界面",
+            FontFamily = song,
+            FontSize = 56,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeBrush("Ink"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 22),
+        };
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+
+        var first = new TextBlock
+        {
+            FontFamily = song,
+            FontSize = 22,
+            LineHeight = 22 * 1.9,
+            Foreground = ThemeBrush("InkSoft"),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 900,
+            Text = "请确认 Microsoft Edge WebView2 Evergreen Runtime 已安装，并重新安装或构建 PC 前端资源。不会回退到模拟界面。",
+            Margin = new Thickness(0, 0, 0, 22),
+        };
+
+        var second = new TextBlock
+        {
+            FontFamily = song,
+            FontSize = 22,
+            LineHeight = 22 * 1.9,
+            Foreground = ThemeBrush("InkSoft"),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 900,
+        };
+        second.Inlines.Add(new Run("需要恢复旧版界面时，关闭本窗口并用 "));
+        second.Inlines.Add(new Run("LocalDm.exe --legacy-wpf")
+        {
+            FontFamily = mono,
+            FontSize = 20,
+            Foreground = ThemeBrush("Ink"),
+        });
+        second.Inlines.Add(new Run(" 重新启动。"));
+        AutomationProperties.SetHelpText(second, "LocalDm.exe --legacy-wpf");
+
+        _failureBody.Orientation = Orientation.Vertical;
+        _failureBody.HorizontalAlignment = HorizontalAlignment.Left;
+        _failureBody.Margin = new Thickness(FailureWidePadding, 0, FailureWidePadding, 0);
+        _failureBody.Children.Add(title);
+        _failureBody.Children.Add(first);
+        _failureBody.Children.Add(second);
+
+        // 原稿 :17–19 的两层静态环境光。未选本遵循 V5，宿主主题缺失时仍有完整的夜间底色。
+        var day = ThemeBrush("Paper") is SolidColorBrush paper
+            && paper.Color.R + paper.Color.G + paper.Color.B > 3 * 127;
+        var palette = day ? AtmosphereTokens.Light : AtmosphereTokens.Dark;
+        var glow = (Color)ColorConverter.ConvertFromString(palette.High);
+        var strength = day ? .15 : .72;
+        _failureView.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(palette.Bg));
+        _failureView.Children.Add(FailureLight(glow, new Point(.04, 1), .40, .60, strength * .42));
+        _failureView.Children.Add(FailureLight(glow, new Point(.62, .34), .58, .78, strength));
+
+        // 终稿 .bt0.no 是 place-items:start + align-content:center：整块水平靠左、垂直居中。
+        _failureBody.VerticalAlignment = VerticalAlignment.Center;
+        _failureView.Children.Add(_failureBody);
+        _failureView.Focusable = true;
+
+        AutomationProperties.SetName(_failureView, "无法启动 PC 界面");
+        AutomationProperties.SetLiveSetting(_failureView, AutomationLiveSetting.Assertive);
+        _failureView.SizeChanged += (_, _) => ApplyFailurePadding();
+        ApplyFailurePadding();
+        return _failureView;
+    }
+
+    private static Border FailureLight(Color glow, Point center, double rx, double ry, double strength)
+    {
+        var edge = glow;
+        edge.A = 0;
+        var light = new RadialGradientBrush(glow, edge)
+        {
+            Center = center,
+            GradientOrigin = center,
+            RadiusX = rx,
+            RadiusY = ry,
+            Opacity = strength,
+        };
+        light.Freeze();
+        return new Border { Background = light, Focusable = false, IsHitTestVisible = false };
+    }
+
+    /// <summary>终稿是 1600 宽画布定值 96px；窄窗按同一视觉尺度降到 40px，避免正文被挤成一列两三个字。</summary>
+    private void ApplyFailurePadding()
+    {
+        var pad = _failureView.ActualWidth is > 0 and < 1100 ? FailureNarrowPadding : FailureWidePadding;
+        _failureBody.Margin = new Thickness(pad, 24, pad, 24);
+    }
+
+    /// <summary>优先用宿主主题；词典缺失时回退到设计终稿色值，保证失败页始终可读。</summary>
+    private Brush ThemeBrush(string key) =>
+        TryFindResource(key) as Brush ?? key switch
+        {
+            "Ink" => new SolidColorBrush(Color.FromRgb(0xF4, 0xEC, 0xE1)),
+            "InkSoft" => new SolidColorBrush(Color.FromRgb(0xBD, 0xB0, 0xA5)),
+            _ => new SolidColorBrush(Color.FromRgb(0x09, 0x0C, 0x0B)),
+        };
+
     private void ShowFailure()
     {
         HasInitializationError = true;
         _fallbackChrome.Visibility = Visibility.Visible;
         Browser.Visibility = Visibility.Collapsed;
-        _diagnostic.Text = "无法启动 PC 界面。请确认 Microsoft Edge WebView2 Evergreen Runtime 已安装，并重新安装或构建 PC 前端资源。不会回退到模拟界面。需要恢复旧版界面时，关闭本窗口并用 LocalDm.exe --legacy-wpf 重新启动。";
-        _diagnostic.Visibility = Visibility.Visible;
+        _failureView.Visibility = Visibility.Visible;
+        _failureView.Focus();
     }
 }

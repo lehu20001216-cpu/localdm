@@ -82,7 +82,8 @@ export function BackdropControl({ inline = false }: { inline?: boolean }) {
 }
 
 type BackdropState = Pick<PcShellSnapshot, 'page'> & {
-  session: Pick<PcSessionState, 'hasSession' | 'sessionId' | 'state' | 'publicCoverHash'>
+  session: Pick<PcSessionState, 'hasSession' | 'sessionId' | 'state' | 'publicCoverHash'> &
+    Partial<Pick<PcSessionState, 'revealedText'>>
 }
 
 function Cover({ hash, strength }: { hash: string; strength: number }) {
@@ -94,11 +95,20 @@ function Cover({ hash, strength }: { hash: string; strength: number }) {
   </div>
 }
 
-export function HostBackdrop({ state }: { state: BackdropState }) {
-  const strength = useSyncExternalStore(subscribe, readStrength)
-  const { session } = state
+// 背景画与浓淡控件共用可见条件，揭晓/复盘延续本局公开封面，结束或换页不保留。
+export function publicHostBackdropHash({ page, session }: BackdropState): string | undefined {
   const hash = session.publicCoverHash
-  if (!strength || state.page !== 'host' || !session.hasSession || !session.sessionId ||
-      (session.state !== 'Playing' && session.state !== 'Paused') || !hash || !/^[a-f0-9]{64}$/.test(hash)) return null
-  return <Cover key={session.sessionId + ':' + hash} hash={hash} strength={strength} />
+  // 「进入复盘」会标为 Completed；主持屏仍有已揭晓正文时，才保留本局海报。
+  const readingRecap = session.state === 'Completed' && Boolean(session.revealedText?.trim())
+  const active = session.state === 'Playing' || session.state === 'Paused' || session.state === 'Revealed' || readingRecap
+  return page === 'host' && session.hasSession && session.sessionId && active && hash && /^[a-f0-9]{64}$/.test(hash)
+    ? hash : undefined
+}
+
+export function HostBackdrop({ state, stage }: { state: BackdropState; stage?: boolean }) {
+  const strength = useSyncExternalStore(subscribe, readStrength)
+  const hash = publicHostBackdropHash(state)
+  if (!strength || !hash) return null
+  if (stage) return <img key={hash} className="ring" src={'/public-cover/'+hash} aria-hidden="true" draggable={false} alt="" onError={event => { event.currentTarget.hidden=true }} style={{ '--pic':strength } as import('react').CSSProperties} />
+  return <Cover key={state.session.sessionId + ':' + hash} hash={hash} strength={strength} />
 }

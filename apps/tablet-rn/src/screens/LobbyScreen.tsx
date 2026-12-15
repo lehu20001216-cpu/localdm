@@ -1,1036 +1,124 @@
-import { hitArea, targetFor } from '../theme/touch';
-import { ActionPressable } from '../components/ActionPressable';
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
-import * as RN from 'react-native';
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from 'react-native';
-import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
-import { DevicesPopover } from '../components/DevicesPopover';
-import { GlassSurface } from '../components/GlassSurface';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppState } from '../data/AppStateContext';
-import type { PackageSummary } from '../data/models';
-import { useTheme } from '../theme/ThemeContext';
-import { FONT, SHAPE } from '../theme/tokens';
-import { designAnimation } from '../theme/designAnimation';
-import { MotionPressable, MotionText, MotionView } from '../theme/cssMotion';
-import { swipeSpring } from '../utils/pagedPosition';
-import { useAppReducedMotion } from '../theme/motion';
+import type { AdminActionContext, PackageSummary } from '../data/models';
 import { playSfx } from '../utils/sfx';
-import { SPACE, TYPE_SCALE, LEADING, COLORS, alpha as designAlpha } from '../theme/design';
-import { APP_COLORS } from '../theme/appColors';
-import { DESIGN_TRANSITION_EXTRA } from '../theme/designEasing';
-import { designTransition } from '../theme/designAnimation';
+import { LobbyView, circularOffset, type LobbyStoryItem } from '../v2-pages/LobbyView';
+import { publicCoverRoute } from '../data/publicStoryCover';
+import { usePublicStoryCovers } from './usePublicStoryCovers';
+import { useTabletControls } from './useTabletControls';
+import { V2Screen } from './V2Screen';
 
-const Platform = (RN as { Platform?: { OS?: string } }).Platform;
-
-
-function SlidingCover({ index, position, children }: {
-  index: number; position: SharedValue<number>; children: React.ReactNode;
-}) {
-  const motion = useAnimatedStyle(() => {
-    const delta = index - position.value;
-    const distance = Math.abs(delta);
-    return {
-      opacity: Math.max(0, 1 - distance * 0.45),
-      zIndex: 4 - Math.round(distance),
-      transform: [{ translateX: delta * 326 }, { scale: Math.max(0.6, 1 - distance * 0.18) }],
-    };
-  });
-  return <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, motion]}>{children}</Animated.View>;
+// 列表的原始数据仍无图；只有获批、版本匹配的公开 JPEG 可以替换卡面。
+export function publicStories(list: PackageSummary[]): LobbyStoryItem[] {
+  return list.map((p, index) => ({
+    id: p.id, title: p.title, playerCount: p.playerCount || p.roles?.length || 0,
+    durationLabel: p.durationMinutes && p.durationMinutes > 0 ? '约 ' + p.durationMinutes + ' 分钟' : undefined,
+    cover: null, paletteIndex: index, synopsis: p.synopsis || undefined,
+    roles: (p.roles ?? []).map(r => ({ name: r.name, intro: r.description })),
+  }));
 }
 
-const CN_ORD = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾'] as const;
-const DEFAULT_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
-
-/** 封面区只呈现获准公开的摘要；无封面时用主题自身的纸色。 */
-export function LobbyScreen() {
+export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   const app = useAppState();
-  const palette = useTheme();
-  const reducedMotion = useAppReducedMotion();
-  const insets = useContext(SafeAreaInsetsContext) ?? DEFAULT_INSETS;
-  const { width: winW, height: winH } = useWindowDimensions();
-  const isPortrait = winW < winH;
-  const isWeb = Platform?.OS === 'web';
-
-  const [packages, setPackages] = useState<PackageSummary[]>([]);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [refreshSpin, setRefreshSpin] = useState(false);
-  const [devicesOpen, setDevicesOpen] = useState(false);
+  const controls = useTabletControls();
+  const [view, setView] = useState<{ api: typeof app.api; generation: number; instance?: string; packages: PackageSummary[] } | null>(null);
+  const api = app.api;
+  const { generation, sessionId } = app.catalog;
+  const instance = app.catalog.taskIdentity?.instanceId;
+  const packages = view && view.api === api && view.generation === generation && view.instance === instance ? view.packages : [];
+  const [index, setIndex] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState('');
-  const [holdProg, setHoldProg] = useState(0);
-  const [openingPhase, setOpeningPhase] = useState<'idle' | 'expanding' | 'waiting'>('idle');
+  const [tip, setTip] = useState('');
+  const [selected, setSelected] = useState(false);
+  const action = useRef<{ id: string; ctx: AdminActionContext } | null>(null);
+  const opening = useRef(false);
+  const epoch = useRef(0);
+  const visible = packages.filter((_, n) =>
+    Math.abs(circularOffset(n, index, packages.length)) <= (selected ? 0 : 1));
+  const images = usePublicStoryCovers(app.online && !unavailable ? api : null, generation,
+    'lobby:' + JSON.stringify([instance, sessionId]), visible.map(book => ({route: book.publicCoverUrl, packageId: book.id})));
+  const stories = useMemo(() => publicStories(packages).map((story, n) => {
+    const route = publicCoverRoute(packages[n]?.publicCoverUrl, generation, story.id);
+    // 轮到当前或相邻位才显示，旧位置异步回包不会串图。
+    const visibleNow = Math.abs(circularOffset(n, index, packages.length)) <= (selected ? 0 : 1);
+    return route && visibleNow ? {...story, cover: images.get(route) ?? null} : story;
+  }), [packages, generation, index, images, selected]);
 
-  const holdRafRef = useRef<number | null>(null);
-  const expandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const spinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const packagesRef = useRef(packages);
-  packagesRef.current = packages;
-
-  const refreshPackages = useCallback(async () => {
+  async function refresh(initial = false) {
+    if (!initial && (loading || busy)) return;
+    const token = ++epoch.current;
+    const api = app.api;
+    const generation = app.catalog.generation;
     setLoading(true);
-    setRefreshSpin(true);
-    playSfx('tap');
-    const started = Date.now();
+    setUnavailable(false);
+    setTip('');
+    if (!initial) playSfx('tap');
     try {
-      const list = await app.fetchPackages();
-      setPackages(list);
-      setActiveIndex((prev) => {
-        if (list.length === 0) return 0;
-        if (list.length === 3 && prev === 0) return 1;
-        return Math.min(prev, list.length - 1);
-      });
+      const list = await app.fetchPackages(true);
+      if (token !== epoch.current || api !== app.api || generation !== app.catalog.generation ||
+          instance !== app.catalog.taskIdentity?.instanceId) return;
+      setView({api, generation, instance, packages: list});
+      setIndex(i => !list.length ? 0 : list.length === 3 && i === 0 ? 1 : Math.min(list.length - 1, i));
+      if (!initial) playSfx('land');
+    } catch {
+      if (token === epoch.current) {
+        setUnavailable(true);
+        setTip('未能读取剧本，请刷新重试');
+      }
     } finally {
-      setLoading(false);
-      const elapsed = Date.now() - started;
-      const waitMore = Math.max(0, 1500 - elapsed);
-      if (spinTimerRef.current) clearTimeout(spinTimerRef.current);
-      spinTimerRef.current = setTimeout(() => {
-        setRefreshSpin(false);
-        playSfx('land');
-      }, waitMore);
+      if (token === epoch.current) setLoading(false);
     }
-  }, [app]);
-
+  }
   useEffect(() => {
-    let active = true;
-    setLoading(true);
-    app
-      .fetchPackages()
-      .then((list) => {
-        if (!active) return;
-        setPackages(list);
-        setActiveIndex((prev) => {
-          if (list.length === 0) return 0;
-          if (list.length === 3 && prev === 0) return 1;
-          return Math.min(prev, list.length - 1);
-        });
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [app]);
+    void refresh(true);
+    return () => { ++epoch.current; action.current = null; };
+    // 不因画面重渲染重复读库；换主机或目录代次后重新确认。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app, api, generation, instance]);
 
-  useEffect(() => {
-    return () => {
-      if (holdRafRef.current !== null && typeof cancelAnimationFrame !== 'undefined') {
-        cancelAnimationFrame(holdRafRef.current);
-      }
-      if (expandTimerRef.current) clearTimeout(expandTimerRef.current);
-      if (spinTimerRef.current) clearTimeout(spinTimerRef.current);
-    };
-  }, []);
-
-  const safeIdx = packages.length === 0 ? 0 : Math.min(activeIndex, packages.length - 1);
-  const activePkg = packages[safeIdx] ?? null;
-  const dotRail = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const dotSize = targetFor(Platform?.OS ?? 'ios');
-  const railWidth = Math.min(720, winW - insets.left - insets.right);
-  useEffect(() => {
-    if (packages.length * dotSize <= railWidth) return;
-    dotRail.current?.scrollTo?.({
-      x: Math.max(0, (safeIdx + 0.5) * dotSize - railWidth / 2),
-      animated: !reducedMotion,
-    });
-  }, [packages.length, railWidth, reducedMotion, safeIdx, dotSize]);
-  const emptyOutlineMotions = [
-    designAnimation('t1Float1', '#t1s5 .outline:nth-child(1)', { reducedMotion }),
-    designAnimation('t1Float2', '#t1s5 .outline:nth-child(2)', { reducedMotion }),
-    designAnimation('t1Float3', '#t1s5 .outline:nth-child(3)', { reducedMotion }),
-  ] as const;
-  const waitingOrbMotion = (index: number) =>
-    designAnimation('t1Orb', '#t1s4 .wait .orb i', { delay: index * 1600, reducedMotion });
-  const refreshSpinMotion = designAnimation('t1Spin', 'div.empty>button.ghost.press>span.arc>svg', { reducedMotion });
-
-  const commitOpenPackage = useCallback(
-    async (pkg: PackageSummary) => {
-      if (!app.isAdmin || busy) return;
-      setDevicesOpen(false);
-      setOpeningPhase('expanding');
-      playSfx('done');
-      if (expandTimerRef.current) clearTimeout(expandTimerRef.current);
-      expandTimerRef.current = setTimeout(() => {
-        setOpeningPhase('waiting');
-      }, 850);
-
-      if (app.showDemoMode) return;
-      setBusy(true);
-      const context = app.adminActionContext();
-      const result = await app.adminAction('open', pkg.id, context);
-      setFeedback(result.message);
-      setBusy(false);
-    },
-    [app, busy],
-  );
-
-  const startHoldSelect = () => {
-    if (!activePkg || !app.isAdmin || busy || openingPhase !== 'idle') return;
-    if (holdRafRef.current !== null && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(holdRafRef.current);
-    }
-    playSfx('down');
-    const t0 = Date.now();
-    const tick = () => {
-      const p = Math.min(1, (Date.now() - t0) / 900);
-      setHoldProg(p);
-      if (p >= 1) {
-        holdRafRef.current = null;
-        setHoldProg(0);
-        void commitOpenPackage(activePkg);
-        return;
-      }
-      if (typeof requestAnimationFrame !== 'undefined') {
-        holdRafRef.current = requestAnimationFrame(tick);
-      }
-    };
-    if (typeof requestAnimationFrame !== 'undefined') {
-      holdRafRef.current = requestAnimationFrame(tick);
-    } else {
-      void commitOpenPackage(activePkg);
+  const open = async (story: LobbyStoryItem) => {
+    const held = action.current;
+    action.current = null;
+    if (!held || held.id !== story.id || !app.isAdmin || opening.current || selected || controls.settings.visible) return;
+    if (app.showDemoMode) { setSelected(true); return; }
+    if (!app.online || app.stage !== 'waitingStory' || !app.api) return;
+    const token = epoch.current;
+    opening.current = true;
+    setBusy(true);
+    setTip('');
+    try {
+      const result = await app.adminAction('open', story.id, held.ctx);
+      if (token !== epoch.current) return;
+      setSelected(result.ok);
+      if (!result.ok) setTip(result.message || '未能选定，请重试');
+      else playSfx('done');
+    } catch {
+      if (token === epoch.current) setTip('未收到结果，请查看主机状态');
+    } finally {
+      opening.current = false;
+      if (token === epoch.current) setBusy(false);
     }
   };
-
-  const cancelHoldSelect = () => {
-    if (holdRafRef.current !== null && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(holdRafRef.current);
-      holdRafRef.current = null;
-    }
-    setHoldProg(0);
-  };
-
-  const position = useSharedValue(safeIdx);
-  const start = useSharedValue(safeIdx);
-  const last = packages.length - 1;
-  useEffect(() => {
-    position.value = reducedMotion || Math.abs(position.value - safeIdx) > 2
-      ? safeIdx : withSpring(safeIdx, swipeSpring());
-  }, [safeIdx, position, reducedMotion]);
-  const settleCover = (index: number) => {
-    if (index !== safeIdx) playSfx('tap');
-    setActiveIndex(Math.max(0, Math.min(packagesRef.current.length - 1, index)));
-  };
-  const swipe = Gesture.Pan()
-    .enabled(last > 0 && openingPhase === 'idle' && !busy)
-    .activeOffsetX([-7, 7])
-    .failOffsetY([-22, 22])
-    .onStart(() => { start.value = position.value; })
-    .onUpdate((e) => {
-      const raw = start.value - e.translationX / 326;
-      position.value = raw < 0 ? raw * 0.18 : raw > last ? last + (raw - last) * 0.18 : raw;
-    })
-    .onEnd((e) => {
-      const projected = position.value - Math.max(-0.65, Math.min(0.65, e.velocityX / 1550));
-      const target = Math.max(0, Math.min(last, Math.round(projected)));
-      position.value = reducedMotion ? target : withSpring(target, swipeSpring(-e.velocityX / 326));
-      runOnJS(settleCover)(target);
-    })
-    .onFinalize((_, ok) => {
-      if (!ok) position.value = reducedMotion ? safeIdx : withSpring(safeIdx, swipeSpring());
-    });
-
-  const hostShort = app.serverAddress
-    ? app.serverAddress.replace(/:\d+$/, '')
-    : '';
-  const devices = app.catalog.devices ?? [];
-  const onlineCount = devices.filter((d) => d.online !== false).length;
-  const sidePad = isPortrait ? 24 : 36;
-  const topPad = insets.top > 0 ? insets.top + 14 : isPortrait ? 24 : 36;
-  const sideLeft = Math.max(sidePad, insets.left + 16);
-  const sideRight = Math.max(sidePad, insets.right + 16);
-  const bottomPad = insets.bottom > 0 ? insets.bottom + 12 : 0;
-  const safeW = Math.max(320, winW - insets.left - insets.right);
-  const safeH = Math.max(320, winH - insets.top - insets.bottom);
-  const coverHeight = Math.min(isPortrait ? 520 : 420, Math.max(220, safeH - 464), Math.round(safeW * .92));
-  const coverWidth = Math.round(coverHeight * .69);
-  const activeGradient = [palette.high, palette.panel] as const;
-  const ringBorderDeg = Math.round(holdProg * 360);
 
   return (
-    <View style={styles.root}>
-      {/* 顶栏 */}
-      <View testID="lobby-tbar" style={[styles.tbar, { left: sideLeft, right: sideRight, top: topPad }]}>
-        <GlassSurface borderRadius={999} style={styles.topPill}>
-          <View style={styles.topPillInner}>
-            <View style={[styles.dot, { backgroundColor: palette.brass }]} />
-            <Text style={[styles.topPillText, { color: palette.ink2, fontFamily: FONT.sans }]}>
-              {hostShort ? '已连 · ' + hostShort : '已连主持电脑'}
-            </Text>
-          </View>
-        </GlassSurface>
-
-        <ActionPressable
-          accessibilityRole="button"
-          accessibilityLabel="换电脑"
-          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-          onPress={() => {
-            playSfx('tap');
-            void app.disconnect();
-          }}
-        >
-          <GlassSurface borderRadius={999} style={styles.topPill}>
-            <View style={styles.topPillInner}>
-              <Text style={[styles.topPillText, { color: palette.ink2, fontFamily: FONT.sans }]}>
-                换电脑
-              </Text>
-            </View>
-          </GlassSurface>
-        </ActionPressable>
-
-        <View style={{ flex: 1 }} />
-
-        <ActionPressable
-          testID="lobby-devices-btn"
-          accessibilityRole="button"
-          accessibilityState={{ expanded: devicesOpen }}
-          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-          onPress={() => {
-            playSfx('tap');
-            setDevicesOpen((v) => !v);
-          }}
-          accessibilityLabel="查看已连平板"
-        >
-          <GlassSurface
-            borderRadius={999}
-            style={[
-              styles.topPill,
-              devicesOpen ? { borderColor: palette.brass } : null,
-            ]}
-          >
-            <View style={styles.topPillInner}>
-              <View style={[styles.dot, { backgroundColor: palette.brass }]} />
-              <Text style={[styles.topPillText, { color: palette.ink2, fontFamily: FONT.sans }]}>
-                {onlineCount} 台平板
-              </Text>
-            </View>
-          </GlassSurface>
-        </ActionPressable>
-      </View>
-
-      {/* 空状态 (t1s5) */}
-      {packages.length === 0 ? (
-        <View
-          style={[
-            styles.emptyRoot,
-            {
-              paddingTop: insets.top > 0 ? topPad + 40 : 24,
-              paddingBottom: bottomPad,
-              paddingLeft: insets.left,
-              paddingRight: insets.right,
-            },
-          ]}
-        >
-          <View style={styles.stackWrap}>
-            {[
-              {
-                dx: -34,
-                dy: 6,
-                rot: '-11deg',
-                brass: false,
-              },
-              {
-                dx: 34,
-                dy: 8,
-                rot: '10deg',
-                brass: false,
-              },
-              {
-                dx: 0,
-                dy: -4,
-                rot: '0deg',
-                brass: true,
-              },
-            ].map((item, idx) => (
-              <MotionView
-                key={idx}
-                testID={`lobby-empty-outline-${idx + 1}`}
-                style={[
-                  styles.outlineCard,
-                  {
-                    backgroundColor: `${palette.panel}52`,
-                    borderColor: item.brass
-                      ? palette.isDark
-                        ? designAlpha(COLORS.night.brass, 0.45)
-                        : designAlpha(COLORS.night.accent, 0.45)
-                      : palette.isDark
-                        ? designAlpha(COLORS.night.ink, 0.30)
-                        : designAlpha(COLORS.night.text, 0.28),
-                    transform: [
-                      { translateX: item.dx },
-                      { translateY: item.dy },
-                      { rotate: item.rot },
-                    ],
-                  },
-                  emptyOutlineMotions[idx] ?? null,
-                ]}
-              />
-            ))}
-          </View>
-
-          <Text style={[styles.emptyTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
-            电脑上还没有导入剧本
-          </Text>
-
-          <ActionPressable
-            testID="lobby-refresh-btn"
-            accessibilityRole="button"
-            accessibilityLabel="刷新剧本列表"
-            accessibilityState={{ disabled: loading, busy: loading }}
-            onPress={() => void refreshPackages()}
-            disabled={loading}
-            hitSlop={hitArea(44)}
-          >
-            <GlassSurface
-              borderRadius={999}
-              style={[
-                styles.refreshBtn,
-                refreshSpin
-                  ? {
-                      gap: SPACE[2],
-                      borderColor:
-                        palette.isDark ? designAlpha(COLORS.night.brass, 0.55) : designAlpha(COLORS.night.accent, 0.55),
-                    }
-                  : null,
-              ]}
-            >
-              {refreshSpin ? (
-                <MotionView
-                  testID="lobby-refresh-spin"
-                  style={[
-                    styles.spinArc,
-                    {
-                      borderColor: palette.brass,
-                      borderTopColor: 'transparent',
-                    },
-                    refreshSpinMotion,
-                  ]}
-                />
-              ) : null}
-              <Text
-                style={[
-                  styles.refreshText,
-                  {
-                    color: refreshSpin ? palette.ink : palette.ink2,
-                    fontFamily: FONT.sans,
-                  },
-                ]}
-              >
-                刷新
-              </Text>
-            </GlassSurface>
-          </ActionPressable>
-        </View>
-      ) : activePkg ? (
-        <View style={StyleSheet.absoluteFill}>
-          {openingPhase !== 'waiting' ? (
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              style={{ marginTop: topPad + 56 }}
-              contentContainerStyle={[styles.shelf, {
-                paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: bottomPad + SPACE[4],
-              }]}
-            >
-              {/* 轮播占据整行，书名、概览和操作在同一阅读轴上。 */}
-              <GestureDetector gesture={swipe}>
-              <View
-                style={[
-                  styles.carouselBox,
-                    { width: safeW, height: coverHeight + SPACE[6] },
-                  isWeb
-                    ? ({
-                        WebkitMaskImage:
-                          `linear-gradient(90deg, transparent, ${APP_COLORS.black} 10%, ${APP_COLORS.black} 90%, transparent)`,
-                        maskImage:
-                          `linear-gradient(90deg, transparent, ${APP_COLORS.black} 10%, ${APP_COLORS.black} 90%, transparent)`,
-                      } as unknown as Record<string, unknown>)
-                    : {},
-                ]}
-              >
-                {packages.map((pkg, i) => {
-                  const pos = i - safeIdx;
-
-                    const [c1, c2] = activeGradient;
-                    const count = pkg.playerCount || pkg.roles?.length;
-                  const isActive = pos === 0;
-                  const coverTitleMotion = designTransition(['transform'], {
-                    ...DESIGN_TRANSITION_EXTRA.t1s4CoverTitle,
-                    reducedMotion,
-                  });
-                  return (
-                    <SlidingCover key={pkg.id} index={i} position={position}>
-                    <MotionPressable
-                      testID={`lobby-cover-${i}`}
-                      accessibilityRole="button"
-                          accessibilityLabel={count ? pkg.title + '，' + count + ' 人' : pkg.title}
-                      accessibilityState={{ selected: isActive }}
-                      onPress={() => {
-                        if (openingPhase !== 'idle') return;
-                        playSfx('tap');
-                        setActiveIndex(i);
-                      }}
-                      style={[
-                        styles.coverCard,
-                        {
-                              top: SPACE[3],
-                              height: coverHeight,
-                              width: coverWidth,
-                              marginLeft: -coverWidth / 2,
-                              backgroundColor: c2,
-                              borderColor: isActive ? designAlpha(palette.brass,.44) : palette.inkFaint,
-                        },
-                        isWeb
-                          ? ({
-                                    backgroundImage: `radial-gradient(70% 60% at 75% 80%, ${designAlpha(palette.brass, 0.13)}, transparent 70%), radial-gradient(90% 80% at 25% 20%, ${c1}, ${c2})`,
-                              boxShadow: isActive
-                                ? `0 40px 72px -22px ${designAlpha(APP_COLORS.black, 0.86)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.2)}`
-                                : `0 32px 60px -24px ${designAlpha(APP_COLORS.black, 0.78)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.16)}`,
-                            } as unknown as Record<string, unknown>)
-                          : {},
-                      ]}
-                    >
-                      {!isWeb ? (
-                        <View
-                          style={[
-                            StyleSheet.absoluteFill,
-                            { backgroundColor: c1, opacity: 0.35 },
-                          ]}
-                        />
-                      ) : null}
-                      <View style={styles.spine} />
-                          <MotionText numberOfLines={3} adjustsFontSizeToFit
-                        style={[
-                          styles.coverTitle,
-                          {
-                                fontFamily: FONT.serif, color: palette.ink,
-                            transform: [{ translateX: pos * 64 }],
-                          },
-                          coverTitleMotion,
-                        ]}
-                      >
-                        {pkg.title}
-                      </MotionText>
-                          {count ? (
-                            <Text style={[styles.coverNum, { color: palette.ink2, fontFamily: FONT.sans }, FONT.tabularNums]}>
-                              {count} 人
-                            </Text>
-                          ) : null}
-                    </MotionPressable>
-                    </SlidingCover>
-                  );
-                })}
-              </View>
-              </GestureDetector>
-
-              {/* 轮播圆点指示 */}
-              <ScrollView
-                ref={dotRail}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                scrollEnabled={packages.length * dotSize > railWidth}
-                contentContainerStyle={styles.dotsRow}
-                style={{ width: railWidth, height: dotSize, flexGrow: 0 }}
-              >
-                {packages.map((pkg, i) => {
-                  const on = i === safeIdx;
-                  return (
-                    <ActionPressable
-                      key={pkg.id}
-                      testID={`lobby-dot-${i}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={`切换到第 ${i + 1} 本剧本 ${pkg.title}`}
-                      accessibilityState={{ selected: on }}
-                      onPress={() => {
-                        playSfx('tap');
-                        setActiveIndex(i);
-                      }}
-                      style={{ width: dotSize, height: dotSize, justifyContent: 'center', alignItems: 'center' }}
-                    >
-                      <View pointerEvents="none" style={[
-                        styles.dotBtn, { width: on ? 24 : 8, backgroundColor: on ? palette.brass : palette.inkFaint },
-                      ]} />
-                    </ActionPressable>
-                  );
-                })}
-              </ScrollView>
-
-              <View style={styles.infoCol}>
-                <Text style={[styles.infoTitle, { color: palette.ink, fontFamily: FONT.serif }]}>
-                  {activePkg.title}
-                </Text>
-                {(() => {
-                  const count = activePkg.playerCount || activePkg.roles?.length || 0;
-                  const parts: string[] = [];
-                  if (count > 0) parts.push(`${count} 人`);
-                  if (activePkg.durationMinutes != null && activePkg.durationMinutes > 0) {
-                    parts.push(`约 ${activePkg.durationMinutes} 分钟`);
-                  }
-                  return parts.length > 0 ? (
-                    <Text style={[styles.infoMeta, { color: palette.brass, fontFamily: FONT.sans }]}>
-                      {parts.join(' · ')}
-                    </Text>
-                  ) : null;
-                })()}
-                {!!activePkg.synopsis && (
-                  <Text style={[styles.infoDesc, { color: palette.ink2, fontFamily: FONT.sans }]}>
-                    {activePkg.synopsis}
-                  </Text>
-                )}
-
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.charsRow}
-                  style={styles.charsScroll}
-                >
-                  {(activePkg.roles ?? []).map((r, ri) => (
-                    <View key={`${r.name}-${ri}`} style={styles.charChip}>
-                      <Text style={[styles.charOrd, { color: palette.brass, fontFamily: FONT.serif }]}>
-                        {CN_ORD[ri] ?? String(ri + 1)}
-                      </Text>
-                      <Text
-                        style={[styles.charName, { color: palette.ink2, fontFamily: FONT.serif }]}
-                      >
-                        {r.name}
-                      </Text>
-                    </View>
-                  ))}
-                </ScrollView>
-
-                {app.isAdmin ? (
-                  <Pressable
-                    testID="lobby-hold-open"
-                    accessibilityRole="button"
-                    accessibilityLabel="按住选定，开始选角"
-                    accessibilityState={{ disabled: busy }}
-                    disabled={busy}
-                    onPressIn={startHoldSelect}
-                    onPressOut={cancelHoldSelect}
-                    style={({ pressed }) => [
-                      styles.selBtn,
-                      {
-                        backgroundColor: palette.brass,
-                        transform: [{ scale: pressed ? 0.985 : 1 }],
-                      },
-                      isWeb
-                        ? ({
-                            boxShadow: `0 6px 20px -6px ${designAlpha(palette.brass, 0.70)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.35)}`,
-                          } as unknown as Record<string, unknown>)
-                        : {},
-                    ]}
-                  >
-                    <View
-                      pointerEvents="none"
-                      style={[
-                        styles.holdOverlay,
-                        {
-                          width: `${Math.round(holdProg * 100)}%`,
-                        },
-                      ]}
-                    />
-                    <View
-                      style={[
-                        styles.ringTrack,
-                        {
-                          borderColor:
-                            holdProg > 0
-                              ? palette.on
-                              : `${palette.on}48`,
-                          borderTopColor: palette.on,
-                          transform: [{ rotate: `${ringBorderDeg}deg` }],
-                        },
-                      ]}
-                    />
-                    <Text
-                      style={[
-                        styles.selBtnText,
-                        { color: palette.on, fontFamily: FONT.sans },
-                      ]}
-                    >
-                      按住选定，开始选角
-                    </Text>
-                  </Pressable>
-                ) : (
-                  <View style={styles.waitAdminWrap}>
-                    <Text style={[styles.waitAdminText, { color: palette.ink3, fontFamily: FONT.sans }]}>
-                      {app.catalog.hasAdmin ? '等管理员选剧本' : '请在电脑上选剧本'}
-                    </Text>
-                  </View>
-                )}
-
-                {feedback ? (
-                  <Text style={[styles.feedbackText, { color: palette.warn, fontFamily: FONT.sans }]}>
-                    {feedback}
-                  </Text>
-                ) : null}
-              </View>
-            </ScrollView>
-          ) : null}
-
-          {/* 选中瞬间全屏扩展渐变封面 */}
-          {openingPhase === 'expanding' ? (
-            <View
-              pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFill,
-                styles.expandLayer,
-                { backgroundColor: activeGradient[1] },
-                isWeb
-                  ? ({
-                      backgroundImage: `radial-gradient(90% 80% at 25% 20%, ${activeGradient[0]}, ${activeGradient[1]})`,
-                    } as unknown as Record<string, unknown>)
-                  : {},
-              ]}
-            >
-            <Text adjustsFontSizeToFit numberOfLines={3} style={[styles.expandName, { fontFamily: FONT.serif, color: palette.ink }]}>
-                {activePkg.title}
-              </Text>
-            </View>
-          ) : null}
-
-          {/* 淡出后进入「等其他平板」呼吸等待 */}
-          {openingPhase === 'waiting' ? (
-            <View
-              style={[
-                StyleSheet.absoluteFill,
-                styles.waitStage,
-                {
-                  paddingTop: topPad,
-                  paddingBottom: bottomPad,
-                  paddingLeft: sideLeft,
-                  paddingRight: sideRight,
-                },
-              ]}
-            >
-              <View style={styles.orbBox}>
-                {[0, 1].map((idx) => {
-                  return (
-                    <MotionView
-                      key={idx}
-                      testID={`lobby-wait-orb-${idx}`}
-                      style={[
-                        styles.orbRing,
-                        {
-                          borderColor: palette.brass,
-                        },
-                        waitingOrbMotion(idx),
-                      ]}
-                    />
-                  );
-                })}
-                <View style={[styles.orbDot, { backgroundColor: palette.brass }]} />
-              </View>
-              <Text style={[styles.waitTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
-                等其他平板
-              </Text>
-              <Text style={[styles.waitSub, { color: palette.ink2, fontFamily: FONT.sans }]}>
-                已选定《{activePkg.title}》
-              </Text>
-              <View style={styles.peersRow}>
-                {devices.slice(0, 3).map((d) => (
-                  <GlassSurface key={d.id} borderRadius={999} style={styles.peerPill}>
-                    <View style={[styles.dot, { backgroundColor: palette.brass }]} />
-                    <Text style={[styles.peerText, { color: palette.ink2, fontFamily: FONT.sans }]}>
-                      {d.label.replace(/^[0-9]+号\s*·\s*/, '')}
-                    </Text>
-                  </GlassSurface>
-                ))}
-              </View>
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-
-      <DevicesPopover
-        visible={devicesOpen}
-        onClose={() => setDevicesOpen(false)}
-        anchor="right"
-        topOffset={topPad + 50}
-      />
-    </View>
+    <V2Screen>
+      <LobbyView useAppBackground adminNotice={adminNotice} stories={stories} activeIndex={index}
+        onChangeIndex={i => { if (!busy && i !== index) { action.current = null; playSfx('tap'); setIndex(i); } }}
+        selected={selected} peers={controls.peers} isAdmin={app.isAdmin === true} hasAdmin={app.catalog.hasAdmin === true}
+        loading={loading} unavailable={unavailable} busy={busy || controls.settings.visible} holdMs={900}
+        hostAddress={controls.address} deviceCount={controls.peers.length} modalDevices={controls.devices}
+        onChangePc={controls.changePc} onRefresh={() => void refresh()}
+        onHoldStart={story => {
+          if (!app.isAdmin || busy || opening.current || selected) return;
+          action.current = { id: story.id, ctx: app.adminActionContext() };
+          playSfx('down');
+        }}
+        onHoldCancel={() => { action.current = null; }}
+        onSelectStory={story => void open(story)}
+        onOpenSettings={controls.openSettings} settingsModal={controls.settings}
+        tip={tip} onDismissTip={() => setTip('')} />
+    </V2Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    overflow: 'hidden',
-  },
-  tbar: {
-    position: 'absolute',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACE[2],
-    zIndex: 8,
-  },
-  topPill: {
-    height: 40,
-    paddingHorizontal: 16,
-    justifyContent: 'center',
-  },
-  topPillInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  dot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  topPillText: {
-    fontSize: 14,
-  },
-  emptyRoot: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 28,
-    paddingTop: 24,
-  },
-  stackWrap: {
-    width: 232,
-    height: 208,
-    position: 'relative',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  outlineCard: {
-    position: 'absolute',
-    width: 132,
-    height: 184,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-  },
-  emptyTitle: {
-    fontSize: 32,
-    letterSpacing: 6.4,
-    fontWeight: '400',
-  },
-  refreshBtn: {
-    height: 44,
-    paddingHorizontal: SPACE[6],
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  spinArc: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 2,
-  },
-  refreshText: {
-    fontSize: 15,
-  },
-  shelf: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexGrow: 1,
-  },
-  carouselBox: {
-    overflow: 'hidden',
-  },
-  coverCard: {
-    position: 'absolute',
-    left: '50%',
-    borderRadius: SHAPE.tile,
-    borderWidth: 1,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  spine: {
-    position: 'absolute',
-    left: 18,
-    top: 24,
-    bottom: 24,
-    width: 1,
-    backgroundColor: designAlpha(APP_COLORS.white, 0.16),
-  },
-  coverTitle: {
-    paddingHorizontal: SPACE[6],
-    textAlign: 'center',
-    fontWeight: '600',
-    fontSize: TYPE_SCALE.display,
-    lineHeight: 52,
-    letterSpacing: 1,
-  },
-  coverNum: {
-    position: 'absolute',
-    right: 24,
-    bottom: 22,
-    fontSize: 12,
-    letterSpacing: 2.4,
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    flexGrow: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  dotBtn: {
-    height: 8,
-    borderRadius: 4,
-  },
-  infoCol: {
-    width: '100%',
-    maxWidth: 768,
-    paddingHorizontal: SPACE[6],
-    alignItems: 'center',
-  },
-  infoTitle: {
-    fontSize: TYPE_SCALE.display,
-    lineHeight: 52,
-    letterSpacing: 1,
-    textAlign: 'center',
-    fontWeight: '600',
-  },
-  infoMeta: {
-    marginTop: 8,
-    fontSize: 14,
-    letterSpacing: 1.1,
-  },
-  infoDesc: {
-    marginTop: SPACE[2],
-    maxWidth: 640,
-    textAlign: 'center',
-    fontSize: TYPE_SCALE.prose,
-    lineHeight: LEADING.body,
-  },
-  charsScroll: {
-    flexGrow: 0,
-    maxWidth: '100%',
-    marginVertical: SPACE[3],
-  },
-  charsRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    flexGrow: 1,
-    gap: SPACE[6],
-  },
-  charChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 40,
-    gap: SPACE[2],
-  },
-  charOrd: {
-    fontSize: TYPE_SCALE.meta,
-  },
-  charName: {
-    fontSize: TYPE_SCALE.prose,
-  },
-  selBtn: {
-    paddingHorizontal: SPACE[8],
-    maxWidth: '100%',
-    height: 56,
-    borderRadius: 999,
-    overflow: 'hidden',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACE[2],
-    position: 'relative',
-  },
-  holdOverlay: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    backgroundColor: designAlpha(APP_COLORS.white, 0.32),
-  },
-  ringTrack: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 2.2,
-  },
-  selBtnText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  waitAdminWrap: {
-    height: 52,
-    justifyContent: 'center',
-  },
-  waitAdminText: {
-    fontSize: 14,
-  },
-  feedbackText: {
-    marginTop: SPACE[2],
-    fontSize: 12,
-  },
-  expandLayer: {
-    zIndex: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  expandName: {
-    fontSize: TYPE_SCALE.display,
-    fontWeight: '600',
-    textAlign: 'center',
-    letterSpacing: 1,
-  },
-  waitStage: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACE[4],
-    zIndex: 10,
-  },
-  orbBox: {
-    width: 72,
-    height: 72,
-    position: 'relative',
-    marginBottom: SPACE[2],
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  orbRing: {
-    position: 'absolute',
-    inset: 0,
-    borderRadius: 36,
-    borderWidth: 1,
-  },
-  orbDot: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-  },
-  waitTitle: {
-    fontSize: 38,
-    letterSpacing: 9,
-    fontWeight: '400',
-  },
-  waitSub: {
-    fontSize: 14,
-    letterSpacing: 1.7,
-  },
-  peersRow: {
-    flexDirection: 'row',
-    gap: SPACE[2],
-    marginTop: 8,
-  },
-  peerPill: {
-    height: 36,
-    paddingHorizontal: SPACE[4],
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  peerText: {
-    fontSize: 13,
-  },
-});

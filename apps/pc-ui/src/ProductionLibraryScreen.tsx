@@ -1,16 +1,9 @@
-/**
- * 书架与原件共用选择、焦点和源页授权。第二版的片名栏和阅读分区只读这些状态；
- * 底层的导入动效、书架分层、来源检查和灯箱归焦保持原有路径。
- */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MutableRefObject, PointerEvent as ReactPointerEvent } from 'react'
-import { LibraryIndex } from './LibraryIndex'
-import { FileText } from 'lucide-react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MutableRefObject } from 'react'
 import { playUiSound } from './ui-sound'
 import {
   computeShelfLayout,
-  getVerticalTitleDensity,
   libraryRowKey,
   pickPersistedSelection,
   readLocalLastPlayed,
@@ -18,112 +11,154 @@ import {
   recordLocalLastPlayed,
   shelfCoverUrl,
   sortShelfRows,
-  splitVerticalTitleTokens,
-  writePersistedSelection
+  writePersistedSelection,
 } from './shelf-layout'
 import { LibraryCoverPicker } from './LibraryCoverPicker'
+import bootLogoUrl from './assets/paletale.ico?url'
 import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow } from './webview2-adapter'
 import type { WebView2Adapter } from './webview2-adapter'
 import type { PcActionRequest } from './pc-shell-contract'
-import { durationMs, ease as designEase } from './styles/designSpec.generated'
-import './styles/ported/library.css'
-import './styles/shelf.css'
-import './styles/folio.css'
+import './generated/v2-pc.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
-type PreviewTab = 'ov' | 'roles' | 'flow'
-type DrawerView = PreviewTab | 'source'
-
-const roleOrdinals = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾']
-const emptySlots = 4
-// 前四档是两场均使用深底的原书衣；后两档随产品日夜换底，字色也必须一起换。
-const bookToneVars = [
-  ['var(--book-tone-0-hi)', 'var(--book-tone-0-lo)', 'var(--book-ink)'],
-  ['var(--book-tone-1-hi)', 'var(--book-tone-1-lo)', 'var(--book-ink)'],
-  ['var(--book-tone-2-hi)', 'var(--book-tone-2-lo)', 'var(--book-ink)'],
-  ['var(--book-tone-3-hi)', 'var(--book-tone-3-lo)', 'var(--book-ink)'],
-  ['var(--book-tone-4-hi)', 'var(--book-tone-4-lo)', 'var(--ink)'],
-  ['var(--book-tone-5-hi)', 'var(--book-tone-5-lo)', 'var(--ink)'],
-] as const
-
-const spineHeightRatios = [0, 0.05, 0.02, 0.07, 0.03] as const
+type DrawerView = 'ov' | 'roles' | 'flow' | 'source'
 
 const cnDigits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
-
-// 设计稿书脊上的人数写「六人」，不是「6 人」。
-function cnNumber(value: number) {
+function cnNumber(value: number): string {
   if (value <= 10) return cnDigits[value] ?? String(value)
-  return String(value)
+  if (value < 20) return '十' + (cnDigits[value - 10] ?? '')
+  return (cnDigits[Math.floor(value / 10)] ?? '') + '十' + (value % 10 ? (cnDigits[value % 10] ?? '') : '')
 }
 
 function statusLabel(status: 'confirmed' | 'pending' | 'missing' | undefined) {
-  return status === 'confirmed' ? '已公开' : status === 'pending' ? '待确认' : '待抽取'
+  return status === 'confirmed' ? '已公开' : status === 'pending' ? '待确认' : '待确认'
 }
 
-function reducedMotion() {
-  if (typeof document !== 'undefined' && document.querySelector('[data-motion="off"]')) return true
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const normalizeSearch = (text: string) => text.normalize('NFKC').trim().toLowerCase()
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const match = /^#([a-f0-9]{2})([a-f0-9]{2})([a-f0-9]{2})$/i.exec(hex.trim())
+  if (!match) return null
+  return [parseInt(match[1], 16) / 255, parseInt(match[2], 16) / 255, parseInt(match[3], 16) / 255]
 }
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  if (s === 0) return [l, l, l]
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s
+  const p = 2 * l - q
+  const hue = (t: number) => {
+    const n = ((t % 1) + 1) % 1
+    if (n < 1 / 6) return p + (q - p) * 6 * n
+    if (n < 1 / 2) return q
+    if (n < 2 / 3) return p + (q - p) * (2 / 3 - n) * 6
+    return p
+  }
+  return [hue(h + 1 / 3), hue(h), hue(h - 1 / 3)]
+}
+
+function relLuminance([r, g, b]: [number, number, number]): number {
+  const linear = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+function solveLightness(h: number, s: number, targetLum: number): string {
+  let lo = 0
+  let hi = 1
+  for (let iter = 0; iter < 16; iter++) {
+    const mid = (lo + hi) * 0.5
+    if (relLuminance(hslToRgb(h, s, mid)) < targetLum) lo = mid
+    else hi = mid
+  }
+  const [r, g, b] = hslToRgb(h, s, (lo + hi) * 0.5)
+  return `#${[r, g, b].map(c => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('')}`
+}
+
+function deriveCoverAccents(accentHex: string): { night: string; day: string } | null {
+  const rgb = parseHexRgb(accentHex)
+  if (!rgb) return null
+  const [r, g, b] = rgb
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const delta = max - min
+  if (delta < 0.06) return null
+  const l = (max + min) * 0.5
+  const s = delta / (1 - Math.abs(2 * l - 1))
+  if (s < 0.14) return null
+  const h = (max === r ? (g - b) / delta + (g < b ? 6 : 0) : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4) / 6
+  return {
+    night: solveLightness(h, Math.min(0.84, Math.max(s, 0.56)), 0.52),
+    day: solveLightness(h, Math.min(0.82, Math.max(s, 0.58)), 0.125),
+  }
+}
+
+function V2Svg({ path, className = 'i li' }: { path: string; className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <g dangerouslySetInnerHTML={{ __html: path }} />
+    </svg>
+  )
+}
+
+const ICON_PLUS = '<path d="M5 12h14" /><path d="M12 5v14" />'
+const ICON_GRID = '<rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" />'
+const ICON_BOOK = '<path d="M12 7v14" /><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />'
+const ICON_X = '<path d="M18 6 6 18" /><path d="m6 6 12 12" />'
+const ICON_PRV = '<path d="m15 18-6-6 6-6" />'
+const ICON_NX2 = '<path d="m9 18 6-6-6-6" />'
+
+const CAROUSEL_OFFSETS = [0, 321, 524, 692, 820] as const
+const CAROUSEL_SCALES = [1, 0.52, 0.42, 0.36, 0.3] as const
+const NO_ROWS: readonly PcLibraryRow[] = []
 
 export function ProductionLibrary({
   adapter,
   run,
-  lastSelectedPackageId
+  lastSelectedPackageId,
 }: {
   adapter: WebView2Adapter
   run: Run
   lastSelectedPackageId?: string | null
 }) {
-  const [rows, setRows] = useState<readonly PcLibraryRow[]>([])
+  // null 表示还没收到有效目录；只有宿主成功返回 [] 才是空书架。
+  const [catalog, setRows] = useState<readonly PcLibraryRow[] | null>(null)
+  const rows = catalog ?? NO_ROWS
   const [selected, setSelected] = useState<PcLibraryRow | null>(null)
-  const [detailRow, setDetailRow] = useState<PcLibraryRow | null>(null)
-  const [enteredBooks, setEnteredBooks] = useState(0)
-  // 换书时先把底部信息文字淡出下移（`.txt.swap`），170ms 后换内容再淡入。
-  const [shelfTextSwap, setShelfTextSwap] = useState(false)
-  const shelfSwapTimer = useRef<number | null>(null)
-  const [shelfSize, setShelfSize] = useState<{ width: number; height: number }>({ width: 1200, height: 560 })
-  const [shelfBottomPx, setShelfBottomPx] = useState(136)
-  const [hotIndex, setHotIndex] = useState(-1)
-  const [scrollRow, setScrollRow] = useState(0)
-  const hotTimerRef = useRef<number | null>(null)
-  const wheelAtRef = useRef(0)
-  const faceRef = useRef<Record<number, number>>({})
-  const barRef = useRef<HTMLDivElement | null>(null)
+  const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({})
+  const allOpener = useRef<HTMLButtonElement | null>(null)
+  const [allOpen, setAllOpen] = useState(false)
+  const [allQuery, setAllQuery] = useState('')
   const [arrivalKey, setArrivalKey] = useState('')
   const [arrivalFill, setArrivalFill] = useState(0)
   const [arrivalProgress, setArrivalProgress] = useState(0)
   const [arrivalComplete, setArrivalComplete] = useState(false)
   const [arrivalSettled, setArrivalSettled] = useState(false)
-  const [arrivalSpotlightReady, setArrivalSpotlightReady] = useState(false)
-  const [arrivalSpotlightX, setArrivalSpotlightX] = useState<number | null>(null)
-  const [spotReady, setSpotReady] = useState(false)
   const [previewCache, setPreviewCache] = useState<Record<string, PcLibraryPreview>>({})
   const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>({})
   const [localLastPlayed, setLocalLastPlayed] = useState<Record<string, number>>(() => readLocalLastPlayed())
   const [error, setError] = useState('')
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [view, setView] = useState<DrawerView>('ov')
+  const [coverOpen, setCoverOpen] = useState(false)
+  const [coverHost, setCoverHost] = useState<HTMLDivElement | null>(null)
   const [roleId, setRoleId] = useState<string | null>(null)
-  const [flowDrawn, setFlowDrawn] = useState(false)
-  const [drawnFlowCount, setDrawnFlowCount] = useState(0)
-  const stageRef = useRef<HTMLDivElement | null>(null)
-  const shelfRef = useRef<HTMLDivElement | null>(null)
+  const [flowIndex, setFlowIndex] = useState(0)
+
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const reelRef = useRef<HTMLDivElement | null>(null)
   const bookRefs = useRef<Record<string, HTMLButtonElement | null>>({})
-  const roleGridRef = useRef<HTMLDivElement | null>(null)
-  const roleCardRefs = useRef<Record<string, HTMLButtonElement | null>>({})
-  const roleDetailRef = useRef<HTMLDivElement | null>(null)
-  const roleBadgeRef = useRef<HTMLSpanElement | null>(null)
-  const segRef = useRef<HTMLDivElement | null>(null)
-  const segIndicatorRef = useRef<HTMLElement | null>(null)
+  const prevDeltaRef = useRef<Record<string, number>>({})
+  const wheelAtRef = useRef(0)
   const shelfSourceBtnRef = useRef<HTMLButtonElement | null>(null)
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null)
   const drawerTriggerRef = useRef<HTMLElement | null>(null)
   const shouldFocusDrawerRef = useRef(false)
   const shouldReturnDrawerFocusRef = useRef(false)
+  const roleCardRefs = useRef<Record<string, HTMLButtonElement | null>>({})
   const roleBackBtnRef = useRef<HTMLButtonElement | null>(null)
-  const roleAnimRef = useRef<Animation | null>(null)
   const pendingRoleFocusRef = useRef<string | null>(null)
   const shouldFocusRoleDetailRef = useRef(false)
+  const sourceTrigger = useRef<HTMLButtonElement | null>(null)
+  const [sourceChip, setSourceChip] = useState<SourcePageEntry | null>(null)
   const closeLightboxRef = useRef<(() => void) | null>(null)
   const timersRef = useRef<number[]>([])
 
@@ -135,7 +170,6 @@ export function ProductionLibrary({
 
   useEffect(() => () => { timersRef.current.forEach(window.clearTimeout) }, [])
 
-  // ---- 目录 ----
   useEffect(() => {
     let live = true
     const load = (attempt = 0) => {
@@ -150,7 +184,6 @@ export function ProductionLibrary({
           setArrivalProgress(0)
           setArrivalComplete(false)
           setArrivalSettled(false)
-          setArrivalSpotlightReady(false)
         } else {
           setArrivalKey('')
         }
@@ -163,7 +196,7 @@ export function ProductionLibrary({
             if (matched) return matched
           }
           const picked = pickPersistedSelection(list, readPersistedSelection(), lastSelectedPackageId)
-          if (picked) { writePersistedSelection(picked); setDetailRow(picked) }
+          if (picked) writePersistedSelection(picked)
           return picked
         })
       }).catch((err: unknown) => {
@@ -180,8 +213,6 @@ export function ProductionLibrary({
     return () => { live = false }
   }, [adapter, lastSelectedPackageId])
 
-  // 新书落架：书影填满 → 进度线推进（设计稿 p1s1 驱动脚本 at(120/1750/1950)）。
-  // 完成态留在书架，点击新书才进入详情。
   useEffect(() => {
     if (!arrivalKey) return
     const fill = schedule(() => setArrivalFill(100), 120)
@@ -193,10 +224,8 @@ export function ProductionLibrary({
 
   const selectedKey = selected ? libraryRowKey(selected.key) : ''
   const preview = selectedKey ? previewCache[selectedKey] ?? null : null
-  const hasPreview = Boolean(preview)
   const introReview = selectedKey ? introReviewCache[selectedKey] ?? null : null
 
-  // 预览与简介复核（选中即取，失败留空不阻塞）
   useEffect(() => {
     if (!selected) return
     const key = libraryRowKey(selected.key)
@@ -223,205 +252,27 @@ export function ProductionLibrary({
 
   const displayedRows = useMemo(
     () => sortShelfRows(rows, rows.length > 4, localLastPlayed),
-    [rows, localLastPlayed]
+    [rows, localLastPlayed],
   )
   const empty = displayedRows.length === 0 || (Boolean(arrivalKey) && !arrivalSettled)
-  const shelfLayout = useMemo(
-    () => computeShelfLayout(shelfSize.width, shelfSize.height, Math.max(1, displayedRows.length), { topInset: 0, bottomInset: 0 }),
-    [shelfSize.width, shelfSize.height, displayedRows.length]
-  )
-  const maxScroll = Math.max(0, shelfLayout.rows - shelfLayout.vis)
-  const clampedScroll = Math.max(0, Math.min(maxScroll, scrollRow))
   const selIndex = useMemo(() => {
     if (!selectedKey || displayedRows.length === 0) return 0
     const idx = displayedRows.findIndex(r => libraryRowKey(r.key) === selectedKey)
     return idx >= 0 ? idx : 0
   }, [displayedRows, selectedKey])
-  const focusIndex = hotIndex >= 0 && hotIndex < displayedRows.length ? hotIndex : selIndex
 
-  // 测量书架容器与底栏真实尺寸；右侧详情抽屉开关时同步重排
-  useLayoutEffect(() => {
-    if (empty) return
-    const measure = () => {
-      const shelfEl = shelfRef.current
-      if (shelfEl) {
-        const rect = shelfEl.getBoundingClientRect()
-        if (rect.width > 0 && rect.height > 0) {
-          setShelfSize(prev => (Math.abs(prev.width - rect.width) < 0.5 && Math.abs(prev.height - rect.height) < 0.5
-            ? prev
-            : { width: rect.width, height: rect.height }))
-        }
-      }
-      const barEl = barRef.current
-      if (barEl && barEl.offsetHeight > 0) {
-        const nextBottom = barEl.offsetHeight + 48
-        setShelfBottomPx(prev => (Math.abs(prev - nextBottom) < 1 ? prev : nextBottom))
-      }
-    }
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    if (shelfRef.current) observer.observe(shelfRef.current)
-    if (barRef.current) observer.observe(barRef.current)
-    return () => observer.disconnect()
-  }, [empty, drawerOpen])
-
-  // 非空书架入场：逐本去掉 .out（关闭动效时立刻就位）
-  const filledShelfCount = displayedRows.length
-  useEffect(() => {
-    if (empty || filledShelfCount === 0) { setEnteredBooks(0); return }
-    if (reducedMotion()) { setEnteredBooks(filledShelfCount); return }
-    setEnteredBooks(0)
-    const stepDelay = Math.min(45, 500 / filledShelfCount)
-    const timers = Array.from({ length: filledShelfCount }, (_, index) =>
-      window.setTimeout(() => setEnteredBooks(c => Math.max(c, index + 1)), 60 + index * stepDelay)
-    )
-    return () => { timers.forEach(window.clearTimeout) }
-  }, [empty, filledShelfCount])
-
-  // 空库/落架聚光灯定位
-  useLayoutEffect(() => {
-    if (!empty) return
-    const stage = stageRef.current
-    const arrivingSlot = arrivalKey && !arrivalSettled ? shelfRef.current?.querySelector<HTMLElement>('.slot') : null
-    if (!stage || !arrivingSlot) return
-    const stageRect = stage.getBoundingClientRect()
-    const targetRect = arrivingSlot.getBoundingClientRect()
-    setArrivalSpotlightX(targetRect.left + targetRect.width / 2 - stageRect.left)
-    if (!spotReady && !arrivalKey) requestAnimationFrame(() => setSpotReady(true))
-    if (arrivalKey && !arrivalSettled) setArrivalSpotlightReady(true)
-  }, [empty, arrivalKey, arrivalSettled, spotReady])
-
-  // 滚轮逐层翻页（触控板惯性防连翻）
-  useEffect(() => {
-    const shelfEl = shelfRef.current
-    if (empty || !shelfEl) return
-    const onWheel = (event: WheelEvent) => {
-      if (maxScroll <= 0) return
-      event.preventDefault()
-      if (Math.abs(event.deltaY) < 8 || event.timeStamp - wheelAtRef.current < 420) return
-      wheelAtRef.current = event.timeStamp
-      setHotIndex(-1)
-      setScrollRow(prev => Math.max(0, Math.min(maxScroll, prev + Math.sign(event.deltaY))))
-    }
-    shelfEl.addEventListener('wheel', onWheel, { passive: false })
-    return () => shelfEl.removeEventListener('wheel', onWheel)
-  }, [empty, maxScroll])
-
-  const setHot = useCallback((index: number) => {
-    if (hotTimerRef.current !== null) {
-      window.clearTimeout(hotTimerRef.current)
-      hotTimerRef.current = null
-    }
-    if (index === hotIndex) return
-    const delay = index < 0 ? 90 : shelfLayout.mode === 'spine' && hotIndex < 0 ? 60 : 0
-    if (delay === 0) {
-      setHotIndex(index)
-      return
-    }
-    hotTimerRef.current = window.setTimeout(() => {
-      hotTimerRef.current = null
-      setHotIndex(index)
-    }, delay)
-  }, [hotIndex, shelfLayout.mode])
-
-  // 分段控件的金色滑块
-  useLayoutEffect(() => {
-    const container = segRef.current
-    const indicator = segIndicatorRef.current
-    if (!container || !indicator) return
-    const active = container.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
-    if (!active) return
-    indicator.style.transform = `translateX(${active.offsetLeft}px)`
-    indicator.style.width = `${active.offsetWidth}px`
-  }, [view, drawerOpen, hasPreview])
-
-  // 统计数字从 0 数上来（设计稿 at(500) countUp，750ms easeOutCubic）
-  const stats = useMemo(() => {
-    const roleCount = introReview?.roles.length ?? preview?.roles.length ?? 0
-    return [
-      { label: '玩家', value: preview?.playerCount ?? selected?.playerCount ?? 0 },
-      { label: '角色', value: roleCount },
-      { label: '环节', value: preview?.phases.length ?? 0 },
-      { label: '材料', value: preview?.materialCount ?? 0 }
-    ]
-  }, [introReview, preview, selected])
-  const [counted, setCounted] = useState<number[]>([0, 0, 0, 0])
-
-  useEffect(() => {
-    if (!drawerOpen) return
-    if (reducedMotion()) { setCounted(stats.map(stat => stat.value)); return }
-    const targets = stats.map(stat => stat.value)
-    setCounted(targets.map(() => 0))
-    const started = performance.now()
-    const duration = 750
-    let frame = 0
-    const step = (now: number) => {
-      const k = Math.min(1, (now - started) / duration)
-      const eased = 1 - Math.pow(1 - k, 3)
-      setCounted(targets.map(target => Math.round(target * eased)))
-      if (k < 1) frame = requestAnimationFrame(step)
-    }
-    frame = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(frame)
-  }, [drawerOpen, stats])
-
-  // 流程页的时间线逐节点画出（设计稿 showPane('flow') 的 at(120 + i*95)）
-  useEffect(() => {
-    if (view !== 'flow') return
-    const count = preview?.phases.length ?? 0
-    if (reducedMotion()) { setFlowDrawn(true); setDrawnFlowCount(count); return }
-    setFlowDrawn(false)
-    setDrawnFlowCount(0)
-    const timers: number[] = []
-    timers.push(window.setTimeout(() => setFlowDrawn(true), 60))
-    for (let i = 0; i < count; i += 1) {
-      timers.push(window.setTimeout(() => setDrawnFlowCount(i + 1), 120 + i * 95))
-    }
-    return () => { timers.forEach(window.clearTimeout) }
-  }, [view, preview?.phases.length])
-
-  // ---- 动作 ----
-  const selectBook = useCallback((row: PcLibraryRow, indexHint?: number) => {
+  const selectBook = useCallback((row: PcLibraryRow) => {
     setError('')
-    roleAnimRef.current?.cancel()
-    roleAnimRef.current = null
     pendingRoleFocusRef.current = null
     shouldFocusRoleDetailRef.current = false
     setSelected({ ...row })
-    const idx = indexHint ?? displayedRows.findIndex(r => libraryRowKey(r.key) === libraryRowKey(row.key))
-    if (idx >= 0) {
-      const r = Math.floor(idx / shelfLayout.per)
-      faceRef.current[r] = idx
-      setScrollRow(prev => {
-        const clamped = Math.max(0, Math.min(maxScroll, prev))
-        if (r < clamped) return r
-        if (r >= clamped + shelfLayout.vis) return Math.min(maxScroll, r - shelfLayout.vis + 1)
-        return clamped
-      })
-    }
-    const reduced = reducedMotion()
-    const commit = () => {
-      setDetailRow({ ...row })
-      setShelfTextSwap(false)
-    }
-    if (reduced) commit()
-    else {
-      setShelfTextSwap(true)
-      if (shelfSwapTimer.current !== null) window.clearTimeout(shelfSwapTimer.current)
-      shelfSwapTimer.current = window.setTimeout(commit, 170)
-    }
     setView('ov')
+    setCoverOpen(false)
     setRoleId(null)
+    setFlowIndex(0)
     writePersistedSelection(row)
     void adapter.command({ command: 'library.select', payload: row.key }).catch(() => {})
-  }, [adapter, displayedRows, shelfLayout.per, shelfLayout.vis, maxScroll])
-
-  useEffect(() => () => {
-    if (shelfSwapTimer.current !== null) window.clearTimeout(shelfSwapTimer.current)
-    if (hotTimerRef.current !== null) window.clearTimeout(hotTimerRef.current)
-    roleAnimRef.current?.cancel()
-  }, [])
+  }, [adapter])
 
   const openDrawer = useCallback((trigger?: HTMLElement | null) => {
     drawerTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
@@ -439,42 +290,53 @@ export function ProductionLibrary({
   }
 
   const closeDrawer = useCallback((returnFocus = true) => {
-    roleAnimRef.current?.cancel()
-    roleAnimRef.current = null
     pendingRoleFocusRef.current = null
     shouldFocusRoleDetailRef.current = false
     shouldReturnDrawerFocusRef.current = returnFocus
     setDrawerOpen(false)
+    setSourceChip(null)
     setView('ov')
+    setCoverOpen(false)
     setRoleId(null)
   }, [])
 
   function changeView(next: DrawerView) {
     if (next === view) return
-    roleAnimRef.current?.cancel()
-    roleAnimRef.current = null
     pendingRoleFocusRef.current = null
     shouldFocusRoleDetailRef.current = false
     setView(next)
+    setCoverOpen(false)
     if (next !== 'roles') setRoleId(null)
     playUiSound('tap')
   }
 
-  async function confirmIntro(kind: 'synopsis' | 'role', targetRoleId: string, text: string) {
+  async function confirmIntro(kind: 'synopsis' | 'role', targetRoleId: string, text: string, clearImage = false) {
     if (!selected) throw new Error('no-selection')
     const key = libraryRowKey(selected.key)
-    const updated = await adapter.confirmIntro({ package: selected.key, kind, roleId: targetRoleId, text, clearImage: false })
+    const updated = await adapter.confirmIntro({ package: selected.key, kind, roleId: targetRoleId, text, clearImage })
     setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
     void adapter.previewLibrary(selected.key).then(refreshed => {
       setPreviewCache(prev => ({ ...prev, [key]: refreshed }))
     }).catch(() => {})
   }
 
-  async function previewSource(source: PcIntroSource): Promise<string | null> {
-    if (!selected) return null
+  function openSource(category: string, source: PcIntroSource, trigger: HTMLButtonElement) {
+    sourceTrigger.current = trigger
+    setSourceChip({ category, source })
+    playUiSound('land')
+  }
+
+  const closeSource = useCallback(() => {
+    setSourceChip(null)
+    sourceTrigger.current?.focus({ preventScroll: true })
+    sourceTrigger.current = null
+  }, [])
+
+  const previewSource = useCallback(async (source: PcIntroSource): Promise<string | null> => {
+    if (!selected || !drawerOpen) return null
     const result = await adapter.previewSourceThumbnail(selected.key, source.fileId, source.pageNumber)
     return result.dataUrl
-  }
+  }, [adapter, selected, drawerOpen])
 
   const roleList = useMemo(() => {
     if (introReview) return introReview.roles.map((role, index) => ({ id: role.roleId, name: role.displayName, sub: statusLabel(role.status), review: role as PcIntroRoleReview, index }))
@@ -483,81 +345,24 @@ export function ProductionLibrary({
       name: role.name,
       sub: role.description ? '公开简介已备' : '暂无公开介绍',
       review: undefined as PcIntroRoleReview | undefined,
-      index
+      index,
     }))
   }, [introReview, preview])
   const activeRole = roleId ? roleList.find(role => role.id === roleId) ?? null : null
   const pages = useMemo(() => sourcePages(introReview), [introReview])
 
-  function openRole(role: { id: string; index: number }) {
-    const key = role.id
-    roleAnimRef.current?.cancel()
-    roleAnimRef.current = null
+  function openRole(role: { id: string }) {
     pendingRoleFocusRef.current = null
     shouldFocusRoleDetailRef.current = true
-    const source = roleCardRefs.current[key]
-    const detail = roleDetailRef.current
-    setRoleId(key)
+    setRoleId(role.id)
     playUiSound('tap')
-    if (reducedMotion() || !source || !detail || typeof detail.animate !== 'function') return
-    const stage = stageRef.current
-    if (!stage) return
-    const scale = stage.getBoundingClientRect().width / stage.offsetWidth || 1
-    const from = source.getBoundingClientRect()
-    const fromOrd = source.querySelector<HTMLElement>('.rord')?.getBoundingClientRect() ?? null
-    // 共享元素：小卡原地放大成详情面板（设计稿 openRole 的 FLIP）
-    schedule(() => {
-      const panel = roleDetailRef.current
-      if (!panel) return
-      const to = panel.getBoundingClientRect()
-      const badge = roleBadgeRef.current
-      const toOrd = fromOrd && badge && typeof badge.animate === 'function' ? badge.getBoundingClientRect() : null
-      panel.style.transformOrigin = '0 0'
-      panel.animate([
-        { transform: `translate(${(from.left - to.left) / scale}px,${(from.top - to.top) / scale}px) scale(${from.width / to.width},${from.height / to.height})`, opacity: .55 },
-        { transform: 'none', opacity: 1 }
-      ], { duration: durationMs('--dur-420'), easing: designEase('--ease-0d22-1-0d36-1') })
-      if (fromOrd && badge && toOrd && toOrd.height > 0) {
-        const odx = ((fromOrd.left + fromOrd.width / 2) - (toOrd.left + toOrd.width / 2)) / scale
-        const ody = ((fromOrd.top + fromOrd.height / 2) - (toOrd.top + toOrd.height / 2)) / scale
-        const os = fromOrd.height / toOrd.height
-        badge.animate([
-          { transform: `translate(${odx}px,${ody}px) scale(${os})` },
-          { transform: 'none' }
-        ], { duration: durationMs('--dur-450'), easing: designEase('--ease-0d22-1-0d36-1') })
-      }
-    }, 30)
   }
 
   const closeRole = useCallback(() => {
     const key = roleId
-    if (!key || roleAnimRef.current) return
-    const source = roleCardRefs.current[key] ?? null
-    const detail = roleDetailRef.current
-    const stage = stageRef.current
-    if (!source || !detail || !stage || reducedMotion() || typeof detail.animate !== 'function') {
-      pendingRoleFocusRef.current = key
-      setRoleId(null)
-      playUiSound('tap')
-      return
-    }
-    const scale = stage.getBoundingClientRect().width / stage.offsetWidth || 1
-    const from = source.getBoundingClientRect()
-    const to = detail.getBoundingClientRect()
-    const animation = detail.animate([
-      { transform: 'none', opacity: 1 },
-      { transform: `translate(${(from.left - to.left) / scale}px,${(from.top - to.top) / scale}px) scale(${from.width / to.width},${from.height / to.height})`, opacity: 0 }
-    ], { duration: durationMs('--dur-340'), easing: designEase('--ease-0d4-0-0d2-1') })
-    roleAnimRef.current = animation
-    animation.onfinish = () => {
-      if (roleAnimRef.current !== animation) return
-      roleAnimRef.current = null
-      pendingRoleFocusRef.current = key
-      setRoleId(null)
-    }
-    animation.oncancel = () => {
-      if (roleAnimRef.current === animation) roleAnimRef.current = null
-    }
+    if (!key) return
+    pendingRoleFocusRef.current = key
+    setRoleId(null)
     playUiSound('tap')
   }, [roleId])
 
@@ -599,10 +404,24 @@ export function ProductionLibrary({
   }, [drawerOpen, view, roleId])
 
   useEffect(() => {
+    if (!allOpen && allOpener.current) {
+      allOpener.current.focus({ preventScroll: true })
+      allOpener.current = null
+    }
+    if (allOpen) {
+      const onAllEsc = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          setAllOpen(false)
+        }
+      }
+      window.addEventListener('keydown', onAllEsc)
+      return () => window.removeEventListener('keydown', onAllEsc)
+    }
     if (!drawerOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (view === 'source' && closeLightboxRef.current) {
+      if (closeLightboxRef.current) {
         event.preventDefault()
         closeLightboxRef.current()
         return
@@ -617,429 +436,590 @@ export function ProductionLibrary({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [drawerOpen, view, roleId, closeRole, closeDrawer])
+  }, [allOpen, drawerOpen, view, roleId, closeRole, closeDrawer])
 
-  function handleBookKeyDown(event: ReactKeyboardEvent<HTMLDivElement | HTMLButtonElement>, index: number) {
+  useEffect(() => {
+    const reel = reelRef.current
+    if (empty || !reel || allOpen || drawerOpen || displayedRows.length <= 1) return
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      const now = performance.now()
+      const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+      if (Math.abs(delta) < 8 || now - wheelAtRef.current < 220) return
+      wheelAtRef.current = now
+      const n = displayedRows.length
+      const nextIdx = (selIndex + (delta > 0 ? 1 : n - 1)) % n
+      const next = displayedRows[nextIdx]
+      if (next) selectBook(next)
+    }
+    reel.addEventListener('wheel', onWheel, { passive: false })
+    return () => reel.removeEventListener('wheel', onWheel)
+  }, [empty, allOpen, drawerOpen, displayedRows, selIndex, selectBook])
+
+  function handleBookKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
+    const count = displayedRows.length
+    if (count === 0) return
+    // 新书架是单排；键盘仍按旧书架每排容量做上下跳转。
+    const stage = reelRef.current
+    const { per } = computeShelfLayout(stage?.clientWidth || 1200, stage?.clientHeight || 560, count, { topInset: 0, bottomInset: 0 })
     const target = {
-      ArrowRight: index + 1,
-      ArrowLeft: index - 1,
-      ArrowDown: index + shelfLayout.per,
-      ArrowUp: index - shelfLayout.per,
+      ArrowUp: index - per,
+      ArrowDown: index + per,
+      ArrowRight: Math.min(count - 1, index + 1),
+      ArrowLeft: Math.max(0, index - 1),
       Home: 0,
-      End: displayedRows.length - 1
+      End: count - 1,
     }[event.key]
-    if (target === undefined || target < 0 || target >= displayedRows.length) return
+    if (target === undefined || target === index || target < 0 || target >= count) return
     event.preventDefault()
-    setHotIndex(-1)
     const next = displayedRows[target]
     if (next) {
-      selectBook(next, target)
+      selectBook(next)
       const key = libraryRowKey(next.key)
       requestAnimationFrame(() => bookRefs.current[key]?.focus({ preventScroll: true }))
     }
   }
 
-  // 空库、以及「新书正在落架」这一小段时间，走的都是设计稿 p1s1 的四道书架槽位：
-  // 书影灌满、进度线推到位之后再交给真正的书架。
-  const arrivingRow = arrivalKey ? rows.find(item => libraryRowKey(item.key) === arrivalKey) ?? selected : selected
-  const stageClass = 'dg p1-stage' + (empty ? ' is-empty' : '') + (arrivalKey && !arrivalSettled ? ' importing' : '') + (drawerOpen && !empty ? ' open' : '')
-  const drawerSubtitle = drawerOpen && view === 'source'
-    ? '原件源页 · 按分类浏览'
-    : [preview ? `${preview.playerCount} 人` : null, preview?.phases.length ? `${preview.phases.length} 环` : null, selected?.canStart ? '可以开局' : '准备未完成', '本机剧本库'].filter(Boolean).join(' · ')
-
-  // 每层记住朝外的那本（书脊模式）并计算聚光灯位置
-  if (!empty && displayedRows.length > 0) {
-    faceRef.current[Math.floor(selIndex / shelfLayout.per)] = selIndex
-    faceRef.current[Math.floor(focusIndex / shelfLayout.per)] = focusIndex
+  function startOrContinue(row: PcLibraryRow) {
+    if (!row.canStart) {
+      void run({ command: 'wizard.open', payload: {} })
+      return
+    }
+    setLocalLastPlayed(recordLocalLastPlayed(row.key.packageId))
+    void run({ command: 'library.open', payload: row.key })
   }
-  const focusRow = Math.floor(focusIndex / shelfLayout.per)
-  const focusCol = focusIndex - focusRow * shelfLayout.per
-  const focusOpen = faceRef.current[focusRow] ?? focusRow * shelfLayout.per
-  const focusW = shelfLayout.mode === 'cover' ? shelfLayout.cw : (focusIndex === focusOpen ? shelfLayout.cw + 16 : shelfLayout.sw)
-  const focusX = shelfLayout.mode === 'cover'
-    ? shelfLayout.left + focusCol * (shelfLayout.cw + shelfLayout.gap)
-    : shelfLayout.left + focusCol * (shelfLayout.sw + shelfLayout.gap) + (focusIndex > focusOpen ? shelfLayout.cw + 16 - shelfLayout.sw : 0)
-  const spotStyle: CSSProperties | undefined = empty
-    ? (arrivalSpotlightX !== null && arrivalSpotlightReady ? { '--sx': `${arrivalSpotlightX}px`, ...(spotReady || arrivalKey ? {} : { transition: 'none' }) } as CSSProperties : undefined)
-    : {
-        '--sx': `${focusX + focusW / 2}px`,
-        '--sy': `${(focusRow - clampedScroll + 0.5) * shelfLayout.pitch + 12}px`
-      } as CSSProperties
+
+  function renderCover(row: PcLibraryRow, index: number) {
+    const key = libraryRowKey(row.key)
+    const url = shelfCoverUrl(row.coverUrl)
+    const accent = row.accentColor && /^#[a-f0-9]{6}$/i.test(row.accentColor) ? row.accentColor : null
+    if (url && !failedCovers[key]) {
+      return (
+        <span className="pic">
+          <img
+            src={url}
+            alt=""
+            draggable={false}
+            onError={() => setFailedCovers(prev => ({ ...prev, [key]: true }))}
+          />
+        </span>
+      )
+    }
+    const chars = Math.max(1, [...row.title].length)
+    return (
+      <span className="pic">
+        <span
+          className="nc"
+          data-gl={accent ? undefined : String(index % 7)}
+          style={accent ? ({ '--c': accent } as CSSProperties) : undefined}
+        >
+          <b style={{ fontSize: `${Math.min(30, 112 / chars)}cqw` }}>{row.title}</b>
+        </span>
+      </span>
+    )
+  }
+
+  const arrivingRow = arrivalKey ? rows.find(item => libraryRowKey(item.key) === arrivalKey) ?? selected : selected
+  const activeAccent = selected?.accentColor && /^#[a-f0-9]{6}$/i.test(selected.accentColor) ? selected.accentColor : null
+  const selectedKeyForSurface = selected ? libraryRowKey(selected.key) : ''
+  const selectedCoverUrl = selected ? shelfCoverUrl(selected.coverUrl) : null
+  const selectedCoverFailed = Boolean(selectedCoverUrl && failedCovers[selectedKeyForSurface])
+  // 无独立封面的书仍沿用自身位置色；已核准的原画取不出有效主色时才沿用标准主题底。
+  const coverWithoutAccent = Boolean(selectedCoverUrl && !activeAccent)
+  const useFallbackSurface = rows.length === 0 || !selected || selectedCoverFailed || coverWithoutAccent
+  const coverAccents = !useFallbackSurface && activeAccent ? deriveCoverAccents(activeAccent) : null
+  const viewportGlow = !useFallbackSurface && activeAccent ? activeAccent : null
+  const viewportStyle = ({
+    ...(viewportGlow ? { '--glow': viewportGlow } : {}),
+    ...(coverAccents ? { '--v2-cover-acc-night': coverAccents.night, '--v2-cover-acc-day': coverAccents.day } : {}),
+  }) as CSSProperties
+
+  useLayoutEffect(() => {
+    const shell = viewportRef.current?.closest('.app-shell') as HTMLElement | null
+    if (!shell) return
+    const entries: Array<[string, string | null]> = [
+      ['--glow', viewportGlow],
+      ['--v2-cover-acc-night', coverAccents?.night ?? null],
+      ['--v2-cover-acc-day', coverAccents?.day ?? null],
+    ]
+    for (const [prop, val] of entries) {
+      if (val) shell.style.setProperty(prop, val)
+      else shell.style.removeProperty(prop)
+    }
+    return () => {
+      for (const [prop] of entries) shell.style.removeProperty(prop)
+    }
+  }, [viewportGlow, coverAccents?.night, coverAccents?.day])
+
+  const needle = normalizeSearch(allQuery)
+  const allMatches = useMemo(
+    () => displayedRows.map((row, index) => ({ row, index })).filter(({ row }) => normalizeSearch(row.title).includes(needle)),
+    [displayedRows, needle],
+  )
+
+  const drawerSubtitle = view === 'source'
+    ? '原件源页 · 按分类浏览'
+    : [
+        `${selected ? cnNumber(selected.playerCount) : ''}人`,
+        preview?.phases.length ? `${cnNumber(preview.phases.length)}环` : null,
+        selected?.canStart ? null : '准备未完成',
+      ].filter(Boolean).join('　')
+
+  const factsText = selected
+    ? selected.canStart
+      ? `${cnNumber(selected.playerCount)}人${preview?.phases.length ? `，${cnNumber(preview.phases.length)}环` : ''}`
+      : `${cnNumber(selected.playerCount)}人，准备未完成`
+    : ''
+
+  const currentPhase = preview?.phases[flowIndex] ?? preview?.phases[0] ?? null
+  const synopsisSources = introReview?.synopsisSources ?? []
+
+  if (catalog === null) {
+    return (
+      <div ref={viewportRef} className="sc on v2-pc-viewport v2-boot" style={{ height: '100%' }} data-testid="production-library">
+        <div className="bd" aria-hidden="true" />
+        <div className="bt0" role={error ? 'alert' : 'status'}>
+          <div className="lg0"><img src={bootLogoUrl} alt="" /></div>
+          <h1>{error || '正在连接宿主服务'}</h1>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div
-      ref={stageRef}
-      className={stageClass}
-      style={{ '--view-h': `${shelfLayout.viewH}px`, '--shelf-bottom': `${shelfBottomPx}px` } as CSSProperties}
+      ref={viewportRef}
+      className={'sc on v2-pc-viewport' + (drawerOpen && !empty ? ' open' : '')}
+      data-gl={!empty && !useFallbackSurface ? String(selIndex % 7) : '0'}
+      data-fallback={useFallbackSurface ? 'true' : undefined}
+      style={viewportStyle}
       data-testid="production-library"
     >
-      <h1 className="sr-only">剧本库</h1>
-      <div className="bgx" aria-hidden="true" />
-      {error && <p role="alert" className="error-text p1-error">{error}</p>}
-      <div className="spot" aria-hidden="true" style={spotStyle} />
+      <div className="bd" aria-hidden="true" />
+      {error && <p role="alert" className="v2-lib-error">{error}</p>}
 
-      {empty ? (
-        <>
-          <div ref={shelfRef} className="shelf" role="region" aria-label="空剧本书架" data-testid="shelf-empty">
-            <div className="slots" aria-hidden={!arrivalKey}>
-              {Array.from({ length: emptySlots }, (_, index) => {
-                const arriving = index === 0 && Boolean(arrivalKey)
-                return (
-                  <div key={index} className={'slot' + (arriving ? (arrivalComplete ? ' filled prog' : ' filling') : '')}>
-                    <div className="ghost-book" />
-                    {arriving && (
-                      <>
-                        <div className="fill-wrap">
-                          <div
-                            className="book-body"
-                            role={arriving ? 'button' : undefined}
-                            tabIndex={arriving ? 0 : undefined}
-                            aria-label={arriving ? `${arrivingRow?.title ?? '新剧本'}，打开剧本详情` : undefined}
-                            style={{ '--fh': `${arrivalFill}%` } as CSSProperties}
-                            onClick={arriving ? event => openArrivedBook(event.currentTarget) : undefined}
-                            onKeyDown={arriving ? event => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault()
-                                openArrivedBook(event.currentTarget)
-                              }
-                            } : undefined}
-                          >
-                            <span
-                              className="bt"
-                              data-title-density={getVerticalTitleDensity(arrivingRow?.title ?? '新剧本')}
-                            >
-                              {splitVerticalTitleTokens(arrivingRow?.title ?? '新剧本').map((part, idx) =>
-                                part.atomic ? <span key={idx} className="bt-token">{part.text}</span> : part.text
-                              )}
-                            </span>
-                            <span className="bn">{arrivingRow ? `${cnNumber(arrivingRow.playerCount)}人` : ''}</span>
-                          </div>
-                        </div>
-                        <div className="bprog"><i style={{ '--pw': `${arrivalProgress}%` } as CSSProperties} /></div>
-                      </>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-            <div className="plank" aria-hidden="true" />
-            <div className="refl" aria-hidden="true" />
+        {empty ? (
+          <div className="none" data-testid="shelf-empty">
+            {arrivalKey ? (
+              <div className={'slot' + (arrivalComplete ? ' filled prog' : ' filling')} aria-hidden={false}>
+                <div
+                  className="book-body"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${arrivingRow?.title ?? '新剧本'}，打开剧本详情`}
+                  style={{ '--fh': `${arrivalFill}%` } as CSSProperties}
+                  onClick={event => openArrivedBook(event.currentTarget)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      openArrivedBook(event.currentTarget)
+                    }
+                  }}
+                >
+                  <span className="bt">{arrivingRow?.title ?? '新剧本'}</span>
+                </div>
+                <div className="bprog"><i style={{ '--pw': `${arrivalProgress}%` } as CSSProperties} /></div>
+              </div>
+            ) : (
+              <div className="slot" aria-hidden="true">
+                <V2Svg path={ICON_PLUS} className="i li" />
+              </div>
+            )}
+            <h1 data-testid="shelf-empty-title">架上还空着</h1>
+            <button
+              type="button"
+              className="cta"
+              data-testid="shelf-empty-cta"
+              aria-label="导入剧本"
+              onClick={() => void run({ command: 'wizard.open', payload: {} })}
+            >
+              导入
+            </button>
           </div>
-          <div className="empty-cta">
-            <h3 className="empty-title disp" data-testid="shelf-empty-title">架上还空着</h3>
-            <button type="button" className="cta press import-btn" data-testid="shelf-empty-cta" onClick={() => void run({ command: 'wizard.open', payload: {} })} onPointerDown={event => event.currentTarget.classList.add('pressing')} onPointerUp={event => event.currentTarget.classList.remove('pressing')} onPointerLeave={event => event.currentTarget.classList.remove('pressing')}>导入剧本</button>
-          </div>
-        </>
-      ) : (
-        <>
-          <div
-            ref={shelfRef}
-            className={'shelf' + (maxScroll > 0 ? ' paged' : '')}
-            data-testid="shelf"
-          >
+        ) : (
+          <>
+            {selected && (() => {
+              const titleChars = [...selected.title]
+              const ttlFs = Math.min(160, 490 / Math.max(1, titleChars.length) / 1.1)
+              return (
+                <div id="tt">
+                  <h1
+                    className="ttl"
+                    title={selected.title}
+                    style={{ fontSize: ttlFs }}
+                  >
+                    {titleChars.map((ch, k) => (
+                      <span key={`${selectedKey}-${k}`} style={{ animationDelay: `${k * 60}ms` }}>{ch}</span>
+                    ))}
+                  </h1>
+                </div>
+              )
+            })()}
+
             <div
-              className={'row picked' + (shelfLayout.mode === 'cover' ? ' faces' : '')}
+              ref={reelRef}
+              className="reel"
               role="listbox"
               aria-label="剧本架"
-              style={{ '--scroll': `${-clampedScroll * shelfLayout.pitch}px` } as CSSProperties}
+              data-testid="shelf"
             >
-              {Array.from({ length: shelfLayout.rows }, (_, rowIdx) => (
-                <div
-                  key={`plank-${rowIdx}`}
-                  className="plank"
-                  aria-hidden="true"
-                  style={{ top: `${(rowIdx + 1) * shelfLayout.pitch - shelfLayout.PLANK}px` }}
-                />
-              ))}
               {displayedRows.map((row, index) => {
                 const key = libraryRowKey(row.key)
                 const isSelected = index === selIndex
-                const isHot = index === hotIndex
-                const r = Math.floor(index / shelfLayout.per)
-                const c = index - r * shelfLayout.per
-                const open = faceRef.current[r] ?? r * shelfLayout.per
-                const isOpen = index === open
-                let x: number
-                let w: number
-                let h = shelfLayout.h
-                let turn: number
-                let hinge: number
-                let lift = 0
-                let grow = 1
-                let nudge = 0
-
-                if (shelfLayout.mode === 'cover') {
-                  x = shelfLayout.left + c * (shelfLayout.cw + shelfLayout.gap)
-                  w = shelfLayout.cw
-                  hinge = 0
-                  turn = isHot || isSelected ? 90 : 83
-                  lift = isHot ? Math.min(24, shelfLayout.h * 0.07) : isSelected ? Math.min(14, shelfLayout.h * 0.04) : 0
-                  grow = isHot ? 1.1 : isSelected ? 1.04 : 1
-                  if (hotIndex >= 0 && !isHot && Math.floor(hotIndex / shelfLayout.per) === r) {
-                    nudge = Math.sign(index - hotIndex) * shelfLayout.cw * 0.07 / Math.abs(index - hotIndex)
-                  }
-                } else {
-                  h = shelfLayout.h * (1 - spineHeightRatios[index % spineHeightRatios.length])
-                  w = isOpen ? shelfLayout.cw + 16 : shelfLayout.sw
-                  hinge = isOpen ? 8 : shelfLayout.sw
-                  turn = isOpen ? 90 : 0
-                  x = shelfLayout.left + c * (shelfLayout.sw + shelfLayout.gap) + (index > open ? shelfLayout.cw + 16 - shelfLayout.sw : 0)
-                  if (isHot) {
-                    lift = Math.min(20, shelfLayout.h * 0.06)
-                    grow = 1.06
-                  } else if (isSelected && isOpen) {
-                    lift = Math.min(12, shelfLayout.h * 0.04)
-                    grow = 1.02
-                  }
+                const n = displayedRows.length
+                let d = index - selIndex
+                if (n > 4) {
+                  d = ((d % n) + n) % n
+                  if (d > n / 2) d -= n
                 }
-
-                const titleLen = Math.max(1, [...row.title].reduce((acc, ch) => acc + (ch.charCodeAt(0) < 128 ? 0.6 : 1), 0))
+                const prevD = prevDeltaRef.current[key] ?? d
+                prevDeltaRef.current[key] = d
+                const jump = Math.abs(prevD - d) > 3
+                const a = Math.min(4, Math.abs(d))
+                const offset = Math.sign(d) * CAROUSEL_OFFSETS[a]
+                const sc = CAROUSEL_SCALES[a]
                 const url = shelfCoverUrl(row.coverUrl)
                 const accent = row.accentColor && /^#[a-f0-9]{6}$/i.test(row.accentColor) ? row.accentColor : null
-                const cover = url ? 'image' : accent ? 'accent' : 'tone'
-                const toneIndex = index % bookToneVars.length
-                const [hi, lo, ink] = bookToneVars[toneIndex]
-                const coverVars = url ? { '--book-cover-image': `url("${url}")` } : accent ? { '--book-accent': accent } : {}
-
-                const bookStyle: CSSProperties = {
-                  '--c1': hi,
-                  '--c2': lo,
-                  '--book-caption': ink,
-                  '--x': `${x}px`,
-                  '--y': `${(r + 1) * shelfLayout.pitch - shelfLayout.PLANK - h}px`,
-                  '--w': `${w}px`,
-                  '--h': `${h}px`,
-                  '--cw': `${shelfLayout.cw * (h / shelfLayout.h)}px`,
-                  '--sw': `${shelfLayout.sw}px`,
-                  '--hinge': `${hinge}px`,
-                  '--cr': `${90 - turn}deg`,
-                  '--sr': `${-turn}deg`,
-                  '--lift': `${lift}px`,
-                  '--grow': grow,
-                  '--nudge': `${nudge}px`,
-                  '--fs-shelf-cover': `${Math.min(shelfLayout.cw * 0.155, shelfLayout.h * 0.72 / (titleLen * 1.2))}px`,
-                  '--fs-shelf-spine': `${Math.min(shelfLayout.sw * 0.42, Math.max(12, h - 100) / (titleLen * 1.18))}px`,
-                  zIndex: isHot ? 3 : isSelected ? 2 : 1,
-                  ...coverVars
-                } as unknown as CSSProperties
+                const coverKind = url ? 'image' : accent ? 'accent' : 'tone'
 
                 return (
                   <button
                     key={key}
-                    ref={element => { bookRefs.current[key] = element }}
+                    ref={el => { bookRefs.current[key] = el }}
                     type="button"
                     role="option"
                     aria-selected={isSelected}
-                    className={'book' + (isHot ? ' hot' : '') + (isSelected ? ' sel' : '') + (index < enteredBooks ? '' : ' out')}
+                    className={'cv book' + (isSelected ? ' on' : '')}
                     data-testid={`shelf-book-${index + 1}`}
                     data-package-id={row.key.packageId}
-                    data-cover={cover}
-                    data-book-tone={cover === 'tone' ? toneIndex : undefined}
+                    data-cover={coverKind}
+                    data-book-tone={coverKind === 'tone' ? String(index % 6) : undefined}
                     aria-label={`${row.title}，${row.playerCount} 人${row.canStart ? '' : '，准备未完成'}`}
                     tabIndex={isSelected ? 0 : -1}
-                    style={bookStyle}
-                    onPointerEnter={event => {
-                      if (event.pointerType !== 'touch') setHot(index)
+                    style={{
+                      ...(url ? { '--book-cover-image': 'url("' + url + '")' } : accent ? { '--book-accent': accent } : {}),
+                      transform: `translateX(${offset}px) scale(${sc})`,
+                      opacity: a > 3 ? 0 : 1,
+                      pointerEvents: a > 3 ? 'none' : undefined,
+                      zIndex: 9 - a,
+                      transition: jump ? 'none' : undefined,
                     }}
-                    onPointerLeave={() => setHot(-1)}
-                    onClick={() => selectBook(row, index)}
-                    onDoubleClick={event => { selectBook(row, index); openDrawer(event.currentTarget) }}
+                    onClick={() => selectBook(row)}
+                    onDoubleClick={event => { selectBook(row); openDrawer(event.currentTarget) }}
                     onKeyDown={event => handleBookKeyDown(event, index)}
                   >
-                    <span className="vol">
-                      <span className="spine">
-                        <span className="t">{row.title}</span>
-                        <span className="n">{cnNumber(row.playerCount)}</span>
-                        {!row.canStart && <i className="wip" />}
-                      </span>
-                      <span className="cover">
-                        <span className="t">{row.title}</span>
-                        <span className="n">{`${cnNumber(row.playerCount)}人`}</span>
-                        {!row.canStart && <i className="wip" />}
-                      </span>
-                    </span>
+                    {renderCover(row, index)}
+                    <em>{row.title}</em>
                   </button>
                 )
               })}
             </div>
-          </div>
-          {maxScroll > 0 && (
-            <div className="dots" aria-label="书架层数">
-              {Array.from({ length: maxScroll + 1 }, (_, i) => (
+
+            <div className="facts" id="ft" data-testid="shelf-scene-details">{factsText}</div>
+
+            {selected && (
+              <div className="go">
                 <button
-                  key={`dot-${i}`}
                   type="button"
-                  aria-label={`第 ${i + 1} 层`}
-                  aria-current={i === clampedScroll ? 'true' : undefined}
-                  onClick={() => { setHotIndex(-1); setScrollRow(i) }}
+                  className="rg"
+                  aria-label="全部剧本"
+                  onClick={event => { allOpener.current = event.currentTarget; setAllQuery(''); setAllOpen(true); playUiSound('tap') }}
+                >
+                  <span className="o"><V2Svg path={ICON_GRID} /></span>
+                  全部
+                </button>
+                <button
+                  ref={shelfSourceBtnRef}
+                  type="button"
+                  className="rg"
+                  data-testid="shelf-detail-source"
+                  onClick={event => openDrawer(event.currentTarget)}
+                >
+                  <span className="o"><V2Svg path={ICON_BOOK} /></span>
+                  看原件
+                </button>
+                <button
+                  type="button"
+                  className="cta"
+                  id="gocta"
+                  data-testid="shelf-detail-cta"
+                  aria-label={selected.canStart ? '开局' : '继续准备'}
+                  onClick={() => startOrContinue(selected)}
+                >
+                  {selected.canStart ? '开局' : '继续'}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+      {allOpen && (
+        <div className="all" role="dialog" aria-modal="true" aria-label="全部剧本">
+              <div className="hd">
+                <input
+                  id="fq"
+                  type="search"
+                  aria-label="找剧本"
+                  placeholder="找剧本"
+                  autoFocus
+                  value={allQuery}
+                  onChange={event => setAllQuery(event.target.value)}
                 />
-              ))}
-            </div>
-          )}
-          <div ref={barRef} className="p1-shelf-acts">
-            {(detailRow ?? selected ?? displayedRows[0]) && (() => {
-              const shown = (detailRow ?? selected ?? displayedRows[0])!
-              const shownKey = libraryRowKey(shown.key)
-              const shownPreview = shownKey ? previewCache[shownKey] ?? null : null
-              const metaParts = [
-                `${shown.playerCount} 人`,
-                shownPreview?.phases.length ? `${shownPreview.phases.length} 环` : null,
-                shown.canStart ? null : '准备未完成'
-              ].filter(Boolean)
-              return (
-                <div className={'txt' + (shelfTextSwap ? ' swap' : '')} data-testid="shelf-scene-details">
-                  <h3 title={shown.title} data-title-density={getVerticalTitleDensity(shown.title)}>{shown.title}</h3>
-                  <p>{metaParts.join(' · ')}</p>
-                </div>
-              )
-            })()}
-            <button ref={shelfSourceBtnRef} type="button" className="ghost press" data-testid="shelf-detail-source" onClick={event => openDrawer(event.currentTarget)}>看原件</button>
-            <button
-              type="button"
-              className={'cta press' + ((detailRow ?? selected)?.canStart === false ? ' off' : '')}
-              data-testid="shelf-detail-cta"
-              onClick={() => {
-                if (!selected) return
-                if (!selected.canStart) { void run({ command: 'wizard.open', payload: {} }); return }
-                setLocalLastPlayed(recordLocalLastPlayed(selected.key.packageId))
-                void run({ command: 'library.open', payload: selected.key })
-              }}
-            >
-              {(detailRow ?? selected)?.canStart ? '开局' : '继续准备'}
-            </button>
-            <LibraryIndex rows={displayedRows} selected={selected} onPick={selectBook} tones={bookToneVars} />
-          </div>
-        </>
+                <button
+                  type="button"
+                  className="rg"
+                  aria-label="收起全部剧本"
+                  onClick={() => setAllOpen(false)}
+                >
+                  <span className="o"><V2Svg path={ICON_X} /></span>
+                </button>
+              </div>
+              {allMatches.length === 0 ? (
+                <p className="gd-empty" role="status">没找到符合条件的剧本</p>
+              ) : (
+                <ul className="gd" aria-label="剧本列表">
+                  {allMatches.map(({ row, index }) => {
+                    const key = libraryRowKey(row.key)
+                    return (
+                        <li key={key}>
+                        <button
+                          type="button"
+                          data-n={row.title}
+                          aria-label={`${row.title}，${row.playerCount} 人${row.canStart ? '' : '，准备未完成'}`}
+                          aria-pressed={key === selectedKey}
+                          onClick={() => { selectBook(row); setAllOpen(false) }}
+                        >
+                          {renderCover(row, index)}
+                          {row.title}
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+        </div>
       )}
 
       {!empty && selected && (
-        <aside className="drawer glass library-folio" aria-label="剧本详情" aria-hidden={!drawerOpen} inert={!drawerOpen} data-testid="shelf-detail">
-          <div className="dhead">
-            <div className="title-box">
-              <h3 className="disp" data-testid="shelf-detail-title" title={selected.title}>{selected.title}</h3>
-              <p className="dmeta" data-testid="shelf-detail-meta">{drawerSubtitle}</p>
-            </div>
-            {view !== 'source' ? (
-              <button type="button" className="ghost press p1-source-entry" onClick={() => changeView('source')}>查看原件源页</button>
-            ) : (
-              <button type="button" className="ghost press p1-source-entry" onClick={() => changeView('ov')}>返回剧本详情</button>
-            )}
-            <button ref={drawerCloseRef} type="button" className="ghost press p1-drawer-close" aria-label="收起详情" onClick={() => closeDrawer(true)}>收起</button>
-            <button
-              type="button"
-              className={'cta press' + (!selected.canStart ? ' off' : '')}
-              onClick={() => {
-                if (!selected.canStart) { void run({ command: 'wizard.open', payload: {} }); return }
-                setLocalLastPlayed(recordLocalLastPlayed(selected.key.packageId))
-                void run({ command: 'library.open', payload: selected.key })
-              }}
-            >
-              {selected.canStart ? '进入主持台' : '继续准备'}
-            </button>
-          </div>
-
-          {view !== 'source' && (
-            <>
-              <div className="stats">
-                {stats.map((stat, index) => (
-                  <div className="stat" key={stat.label}>
-                    <div className="num" data-target={stat.value} data-testid={`preview-stat-${['players', 'roles', 'phases', 'materials'][index]}`}>{counted[index] ?? 0}</div>
-                    <div className="lab">{stat.label}</div>
+        <aside
+          className="v2-dt-backdrop"
+          aria-label="剧本详情"
+          aria-hidden={!drawerOpen}
+          inert={!drawerOpen}
+          data-testid="shelf-detail"
+        >
+          <div className="bd" aria-hidden="true" />
+          <div className="v2-pc-stage">
+            <div className="dt">
+              <div className="dt-aside">
+                <div className="cover">{renderCover(selected, selIndex)}</div>
+                <h2 className="nm0" data-testid="shelf-detail-title" title={selected.title}>{selected.title}</h2>
+                <p className="fa" data-testid="shelf-detail-meta">{drawerSubtitle}</p>
+                {selected.canStart && (
+                  <div className="cve cover-picker-row" data-testid="shelf-cover-picker">
+                    <LibraryCoverPicker
+                      key={selectedKey}
+                      adapter={adapter}
+                      book={selected.key}
+                      host={coverHost}
+                      onOpenChange={setCoverOpen}
+                      onChange={choice => {
+                        const update = (row: PcLibraryRow) => libraryRowKey(row.key) === selectedKey
+                          ? { ...row, coverUrl: choice.coverUrl, accentColor: choice.accentColor }
+                          : row
+                        setRows(previous => previous?.map(update) ?? null)
+                        setSelected(previous => previous && update(previous))
+                      }}
+                    />
                   </div>
-                ))}
+                )}
               </div>
-              <div className="p1-seg" ref={segRef} role="tablist" aria-label="剧本详情分区">
-                <i ref={segIndicatorRef} aria-hidden="true" />
-                <button type="button" id="preview-seg-overview" role="tab" aria-controls="preview-panel-overview" aria-selected={view === 'ov'} aria-pressed={view === 'ov'} onClick={() => changeView('ov')}>概览</button>
-                <button type="button" id="preview-seg-roles" role="tab" aria-controls="preview-panel-roles" aria-selected={view === 'roles'} aria-pressed={view === 'roles'} onClick={() => changeView('roles')}>角色</button>
-                <button type="button" id="preview-seg-flow" role="tab" aria-controls="preview-panel-flow" aria-selected={view === 'flow'} aria-pressed={view === 'flow'} onClick={() => changeView('flow')}>流程</button>
+
+              <div className="dt-head">
+                <div className="tabs" role="tablist" aria-label="剧本详情分区">
+                  <button type="button" id="preview-seg-overview" role="tab" aria-controls="preview-panel-overview" aria-selected={view === 'ov'} aria-pressed={view === 'ov'} className={view === 'ov' ? 'on' : ''} onClick={() => changeView('ov')}>概览</button>
+                  <button type="button" id="preview-seg-roles" role="tab" aria-controls="preview-panel-roles" aria-selected={view === 'roles'} aria-pressed={view === 'roles'} className={view === 'roles' ? 'on' : ''} onClick={() => changeView('roles')}>角色</button>
+                  <button type="button" id="preview-seg-flow" role="tab" aria-controls="preview-panel-flow" aria-selected={view === 'flow'} aria-pressed={view === 'flow'} className={view === 'flow' ? 'on' : ''} onClick={() => changeView('flow')}>流程</button>
+                  <button type="button" id="preview-seg-source" aria-controls="preview-panel-source" aria-label={view === 'source' ? '返回剧本详情' : '查看原件源页'} className={view === 'source' ? 'on' : ''} onClick={() => changeView(view === 'source' ? 'ov' : 'source')}>{view === 'source' ? '返回' : '原件'}</button>
+                </div>
+
+                <div className="bk">
+                  <button
+                    ref={drawerCloseRef}
+                    type="button"
+                    className="ib"
+                    aria-label="收起详情"
+                    onClick={() => closeDrawer(true)}
+                  >
+                    <V2Svg path={ICON_X} />
+                  </button>
+                </div>
               </div>
-              <div className="tbody">
-                <div className={'pane' + (view === 'ov' ? ' on' : '')} id="preview-panel-overview" role="tabpanel" aria-labelledby="preview-seg-overview" data-pane="ov" aria-hidden={view !== 'ov'} inert={view !== 'ov'}>
+
+              <div className={'bd1 sb' + (coverOpen ? ' is-cover' : '')}>
+                <div className="cover-panel" ref={setCoverHost} />
+                <div
+                  className="dt-pane"
+                  id="preview-panel-overview"
+                  role="tabpanel"
+                  aria-labelledby="preview-seg-overview"
+                  data-pane="ov"
+                  aria-hidden={view !== 'ov'}
+                  inert={view !== 'ov'}
+                >
                   <IntroCard
                     key={`${selectedKey}:synopsis`}
                     label="剧本简介"
                     status={introReview?.synopsisStatus}
                     text={introReview?.synopsisText ?? preview?.synopsis ?? ''}
                     emptyText="暂无已授权简介"
-                    sources={introReview?.synopsisSources ?? []}
+                    sources={synopsisSources}
                     onPreview={previewSource}
+                    openSource={(source, trigger) => openSource('公开资料', source, trigger)}
                     onConfirm={text => confirmIntro('synopsis', '', text)}
                     testId="synopsis"
                   />
-                  {selected.canStart && <LibraryCoverPicker key={selectedKey} adapter={adapter} book={selected.key} onChange={choice => {
-                    const update = (row: PcLibraryRow) => libraryRowKey(row.key) === selectedKey
-                      ? { ...row, coverUrl: choice.coverUrl, accentColor: choice.accentColor } : row
-                    setRows(previous => previous.map(update))
-                    setSelected(previous => previous && update(previous))
-                    setDetailRow(previous => previous && update(previous))
-                  }} />}
-                  <div className="ov-sec"><div className="ov-hd">准备情况</div><div className="ready-line"><i className="ready-dot" />{selected.canStart ? '可以开局' : '还差材料'}</div></div>
-                  <div className="ov-sec"><div className="ov-hd">资料信息</div><div className="kv"><span>来源</span><span>本机剧本库</span></div><div className="kv"><span>最近更新</span><span>{selected.key.packageVersion}</span></div></div>
-                </div>
-                <div className={'pane' + (view === 'roles' ? ' on' : '')} id="preview-panel-roles" role="tabpanel" aria-labelledby="preview-seg-roles" data-pane="roles" aria-hidden={view !== 'roles'} inert={view !== 'roles'}>
-                  <div className={'rgrid' + (activeRole ? ' hidden' : '')} ref={roleGridRef} aria-hidden={Boolean(activeRole)} inert={Boolean(activeRole)}>
-                    {roleList.length === 0 ? <p className="preview-empty">暂无已确认的角色资料</p> : roleList.map(role => (
-                      <button
-                        key={role.id}
-                        ref={element => { roleCardRefs.current[role.id] = element }}
-                        type="button"
-                        className="rcard press preview-role"
-                        data-role={role.index}
-                        onClick={() => openRole(role)}
-                      >
-                        <div className="rord">{roleOrdinals[role.index] ?? role.index + 1}</div>
-                        <div><div className="rname">{role.name}</div><div className="rsub">{role.sub}</div></div>
-                      </button>
-                    ))}
-                  </div>
-                  <div className={'rdetail' + (activeRole ? ' on' : '')} ref={roleDetailRef} aria-hidden={!activeRole} inert={!activeRole}>
-                    <button ref={roleBackBtnRef} type="button" className="back-btn press" onClick={closeRole}>角色列表</button>
-                    <div className="rhero">
-                      <div className="rbadge"><span className="rord" ref={roleBadgeRef}>{activeRole ? roleOrdinals[activeRole.index] ?? activeRole.index + 1 : ''}</span></div>
-                      <div className="rmeta">
-                        <h4>{activeRole?.name ?? ''}</h4>
-                        <span className={'status-badge' + (activeRole?.review?.status === 'confirmed' ? ' ok' : '')}><i className="bdot" /><span className="stxt">{statusLabel(activeRole?.review?.status)}</span></span>
-                      </div>
-                    </div>
-                    {activeRole && (
-                      <IntroCard
-                        key={`${selectedKey}:role:${activeRole.id}`}
-                        label="公开角色介绍"
-                        status={activeRole.review?.status}
-                        text={activeRole.review?.description ?? ''}
-                        emptyText="暂无已授权介绍"
-                        sources={activeRole.review?.sources ?? []}
-                        onPreview={previewSource}
-                        onConfirm={text => confirmIntro('role', activeRole.id, text)}
-                        hideStatusBadge
-                        testId="role"
-                      />
-                    )}
-                  </div>
-                </div>
-                <div className={'pane' + (view === 'flow' ? ' on' : '')} id="preview-panel-flow" role="tabpanel" aria-labelledby="preview-seg-flow" data-pane="flow" aria-hidden={view !== 'flow'} inert={view !== 'flow'}>
-                  {preview?.phases.length ? (
-                    <div className="tline">
-                      <div className="tline-track"><i style={{ height: flowDrawn ? '100%' : '0%' }} /></div>
-                      {preview.phases.map((phase, index) => (
-                        <div key={`${phase.title}-${index}`} className={'tnode' + (index < drawnFlowCount ? ' on' : '')}>
-                          <b aria-hidden="true" />
-                          <span className="tidx">{String(index + 1).padStart(2, '0')}</span>
-                          <span className="tname" data-testid="preview-phase">{phase.title}</span>
-                          <span className="ttag">第 {index + 1} 环</span>
-                        </div>
+                  {roleList.length > 0 && (
+                    <div className="six">
+                      {roleList.map(role => (
+                        <button
+                          key={role.id}
+                          type="button"
+                          onClick={() => { setView('roles'); openRole(role) }}
+                        >
+                          {role.review?.imageUrl ? <img src={role.review.imageUrl} alt="" /> : <span className="av-fallback">{[...role.name][0] ?? '角'}</span>}
+                          <span>{role.name}</span>
+                        </button>
                       ))}
                     </div>
-                  ) : <p className="preview-empty">暂无已确认的流程资料</p>}
+                  )}
+                </div>
+
+                <div
+                  className="dt-pane"
+                  id="preview-panel-roles"
+                  role="tabpanel"
+                  aria-labelledby="preview-seg-roles"
+                  data-pane="roles"
+                  aria-hidden={view !== 'roles'}
+                  inert={view !== 'roles'}
+                >
+                  <div className="rgrid rls" aria-hidden={Boolean(activeRole)} inert={Boolean(activeRole)} hidden={Boolean(activeRole)}>
+                    {roleList.length === 0 ? (
+                      <p className="gd-empty">暂无已确认的角色资料</p>
+                    ) : (
+                      roleList.map(role => (
+                        <button
+                          key={role.id}
+                          ref={el => { roleCardRefs.current[role.id] = el }}
+                          type="button"
+                          aria-label={role.name}
+                          onClick={() => openRole(role)}
+                        >
+                          {role.review?.imageUrl ? <img src={role.review.imageUrl} alt="" /> : null}
+                          <b>{role.name}</b>
+                          {role.review?.status !== 'confirmed' && <em>{role.sub}</em>}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                  <div className="rdetail rl1" aria-hidden={!activeRole} inert={!activeRole} hidden={!activeRole}>
+                    <div className="rl1-art">
+                      {activeRole?.review?.imageUrl ? <img src={activeRole.review.imageUrl} alt="" /> : <span>{[...(activeRole?.name ?? '')][0] ?? ''}</span>}
+                    </div>
+                    <div>
+                      <h2>{activeRole?.name ?? ''}</h2>
+                      {activeRole && (
+                        <IntroCard
+                          key={`${selectedKey}:role:${activeRole.id}`}
+                          label="公开角色介绍"
+                          status={activeRole.review?.status}
+                          text={activeRole.review?.description ?? ''}
+                          emptyText="暂无已授权介绍"
+                          sources={activeRole.review?.sources ?? []}
+                          onPreview={previewSource}
+                          openSource={(source, trigger) => openSource('角色本', source, trigger)}
+                          onConfirm={(text, clearImage) => confirmIntro('role', activeRole.id, text, clearImage)}
+                          hasImage={Boolean(activeRole.review?.imageUrl)}
+                          testId="role"
+                        />
+                      )}
+                      <div className="sta">
+                        <span className="g" />
+                        <button ref={roleBackBtnRef} type="button" className="tx" onClick={closeRole}>全部角色</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  className="dt-pane"
+                  id="preview-panel-flow"
+                  role="tabpanel"
+                  aria-labelledby="preview-seg-flow"
+                  data-pane="flow"
+                  aria-hidden={view !== 'flow'}
+                  inert={view !== 'flow'}
+                >
+                  {preview?.phases.length ? (
+                    <div className="fl1">
+                      <ol className="sb">
+                        {preview.phases.map((phase, index) => (
+                          <li
+                            key={`${phase.title}-${index}`}
+                            className={index === flowIndex ? 'n' : ''}
+                            data-testid="preview-phase"
+                            onClick={() => setFlowIndex(index)}
+                          >
+                            <em>{cnNumber(index + 1)}</em>
+                            <span>{phase.title}</span>
+                          </li>
+                        ))}
+                      </ol>
+                      <div>
+                        <h2>{currentPhase?.title ?? ''}</h2>
+                        <p>第 {flowIndex + 1} 环</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="gd-empty">暂无已确认的流程资料</p>
+                  )}
+                </div>
+
+                <div
+                  className="dt-pane"
+                  id="preview-panel-source"
+                  role="tabpanel"
+                  aria-labelledby="preview-seg-source"
+                  data-pane="source"
+                  aria-hidden={view !== 'source'}
+                  inert={view !== 'source'}
+                >
+                  {drawerOpen && (view === 'source' || sourceChip) && (
+                    <SourcePages
+                      key={selectedKey}
+                      pages={pages}
+                      onPreview={previewSource}
+                      viewportEl={viewportRef.current}
+                      closeLightboxRef={closeLightboxRef}
+                      initial={sourceChip}
+                      onReturn={closeSource}
+                    />
+                  )}
                 </div>
               </div>
-            </>
-          )}
 
-          {view === 'source' && (
-            <SourcePages pages={pages} onPreview={previewSource} stageEl={stageRef.current} closeLightboxRef={closeLightboxRef} />
-          )}
+              {!coverOpen && view !== 'source' && view !== 'flow' && (
+                <button
+                  type="button"
+                  className="cta go1"
+                  onClick={() => startOrContinue(selected)}
+                >
+                  {selected.canStart ? '开局' : '继续'}
+                </button>
+              )}
+            </div>
+          </div>
         </aside>
       )}
     </div>
@@ -1047,17 +1027,22 @@ export function ProductionLibrary({
 }
 
 function sourcePages(review: PcLibraryIntroReview | null) {
-  if (!review) return [] as Array<{ category: string; source: PcIntroSource }>
-  const pages: Array<{ category: string; source: PcIntroSource }> = []
-  const seen = new Set<string>()
-  const push = (category: string, source: PcIntroSource) => {
+  if (!review) return [] as SourcePageEntry[]
+  const pages: SourcePageEntry[] = []
+  const bySource = new Map<string, SourcePageEntry>()
+  const push = (category: string, source: PcIntroSource, roleName?: string) => {
     const key = `${category}:${source.fileId}:${source.pageNumber}`
-    if (seen.has(key)) return
-    seen.add(key)
-    pages.push({ category, source })
+    let entry = bySource.get(key)
+    if (!entry) {
+      entry = { category, source }
+      bySource.set(key, entry)
+      pages.push(entry)
+    }
+    // Several public introductions can point at the same original page. Load once, retain all labels.
+    if (roleName && !entry.roleNames?.includes(roleName)) entry.roleNames = [...(entry.roleNames ?? []), roleName]
   }
   for (const source of review.synopsisSources) push('公开资料', source)
-  for (const role of review.roles) for (const source of role.sources) push('角色本', source)
+  for (const role of review.roles) for (const source of role.sources) push('角色本', source, role.displayName)
   for (const source of review.clueSources ?? []) push('线索卡', source)
   return pages
 }
@@ -1071,7 +1056,8 @@ function IntroCard({
   onPreview,
   onConfirm,
   testId,
-  hideStatusBadge = false
+  hasImage = false,
+  openSource,
 }: {
   label: string
   status?: 'confirmed' | 'pending' | 'missing'
@@ -1079,48 +1065,27 @@ function IntroCard({
   emptyText: string
   sources: readonly PcIntroSource[]
   onPreview: (source: PcIntroSource) => Promise<string | null>
-  onConfirm: (text: string) => Promise<void>
+  onConfirm: (text: string, clearImage: boolean) => Promise<void>
   testId: string
-  hideStatusBadge?: boolean
+  hasImage?: boolean
+  openSource: (source: PcIntroSource, trigger: HTMLButtonElement) => void
 }) {
+  const [clearImage, setClearImage] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
-  const [flash, setFlash] = useState(false)
   const [thumb, setThumb] = useState<string | null>(null)
-  const typingRef = useRef<number[]>([])
-  const flashTimerRef = useRef<number | null>(null)
   const confirmed = status === 'confirmed'
 
-  const clearTyping = useCallback(() => {
-    typingRef.current.forEach(window.clearTimeout)
-    typingRef.current = []
-  }, [])
-
-  useEffect(() => () => {
-    clearTyping()
-    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current)
-  }, [clearTyping])
-  function startEdit() {
-    clearTyping()
-    setSaveError('')
-    setEditing(true)
-    setDraft(text)
-  }
-
-  function cancelEdit() {
-    clearTyping()
-    setSaveError('')
-    setEditing(false)
-  }
-
-  function triggerFlash() {
-    setFlash(true)
-    playUiSound('land')
-    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current)
-    flashTimerRef.current = window.setTimeout(() => setFlash(false), 950)
-  }
+  useEffect(() => {
+    let live = true
+    setThumb(null)
+    if (sources[0]) {
+      void onPreview(sources[0]).then(dataUrl => { if (live && dataUrl) setThumb(dataUrl) }).catch(() => {})
+    }
+    return () => { live = false }
+  }, [sources, onPreview])
 
   async function save() {
     if (saving) return
@@ -1135,9 +1100,10 @@ function IntroCard({
     setSaveError('')
     setSaving(true)
     try {
-      await onConfirm(draft)
+      await onConfirm(draft, hasImage && clearImage)
+      setClearImage(false)
       setEditing(false)
-      triggerFlash()
+      playUiSound('land')
     } catch {
       setSaveError('保存失败，请确认当前没有正在进行的任务后重试。')
     } finally {
@@ -1154,8 +1120,8 @@ function IntroCard({
     setSaveError('')
     setSaving(true)
     try {
-      await onConfirm(text)
-      triggerFlash()
+      await onConfirm(text, false)
+      playUiSound('land')
     } catch {
       setSaveError('公开确认失败，请稍后重试。')
     } finally {
@@ -1163,62 +1129,82 @@ function IntroCard({
     }
   }
 
-  function showThumb(source: PcIntroSource) {
-    void onPreview(source).then(dataUrl => { if (dataUrl) setThumb(dataUrl) }).catch(() => {})
-  }
-
   return (
-    <div className={'intro-card' + (editing ? ' editing' : '') + (flash ? ' flash' : '')} data-testid={`preview-intro-${testId}`}>
-      <div className="intro-top">
-        <span className="intro-lab">{label}</span>
-        {!hideStatusBadge && (
-          <span className={'status-badge' + (confirmed ? ' ok' : '')}>
-            <i className="bdot" />
-            <span className="stxt" data-testid={`preview-intro-status-${testId}`}>{editing ? '正在改写' : statusLabel(status)}</span>
-          </span>
+    <div data-testid={`preview-intro-${testId}`}>
+      {editing ? (
+        <textarea
+          className="syn syn-input"
+          autoFocus
+          rows={4}
+          maxLength={4000}
+          value={draft}
+          placeholder={emptyText || '输入公开简介…'}
+          aria-label={`${label}内容`}
+          data-testid={`preview-intro-text-${testId}`}
+          onChange={event => {
+            setDraft(event.target.value)
+            if (saveError) setSaveError('')
+          }}
+        />
+      ) : (
+        <p className="syn" data-testid={`preview-intro-text-${testId}`}>{text || emptyText}</p>
+      )}
+      <div className="sta">
+        <span className={confirmed && !editing ? 'ok' : ''} data-testid={`preview-intro-status-${testId}`}>
+            {editing ? '正在改写' : statusLabel(status)}
+        </span>
+        {editing || !confirmed ? (
+          <button
+            type="button"
+            className="tx on"
+            data-testid={`preview-intro-confirm-${testId}`}
+            disabled={saving}
+            onClick={() => { if (editing) void save(); else void confirmDirect() }}
+          >
+            {editing ? (saving ? '保存中…' : '保存并公开') : '确认公开'}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="tx"
+          disabled={saving}
+          onClick={() => {
+            setSaveError('')
+            setClearImage(false)
+            if (editing) setEditing(false)
+            else { setDraft(text); setEditing(true) }
+          }}
+        >
+          {editing ? '取消改写' : '改写'}
+        </button>
+        <span className="g" />
+        {sources[0] && (
+          <button type="button" className="srcp" onClick={event => openSource(sources[0], event.currentTarget)}>
+            <span>{sources[0].fileName} 第 {sources[0].pageNumber} 页</span>
+            {thumb ? <img src={thumb} alt="" /> : null}
+          </button>
         )}
       </div>
-      <div className="edbox">
-        {editing ? (
-          <textarea
-            className="p1-edbox-input"
-            autoFocus
-            maxLength={4000}
-            value={draft}
-            placeholder={emptyText || '输入公开简介…'}
-            aria-label={`${label}内容`}
-            data-testid={`preview-intro-text-${testId}`}
-            onChange={event => {
-              clearTyping()
-              setDraft(event.target.value)
-              if (saveError) setSaveError('')
+      {hasImage && (
+        <div className="sta">
+          <button
+            className={clearImage ? 'tx' : 'tx on'}
+            type="button"
+            aria-pressed={!clearImage}
+            disabled={saving}
+            onClick={() => {
+              if (!editing) {
+                setDraft(text)
+                setEditing(true)
+              }
+              setClearImage(value => !value)
             }}
-          />
-        ) : (
-          <span className="edtxt" data-testid={`preview-intro-text-${testId}`}>{text || emptyText}</span>
-        )}
-      </div>
-      {sources.length > 0 && (
-        <div className="src-wrap">
-          <div className="src-pill press" tabIndex={0} onPointerEnter={() => sources[0] && showThumb(sources[0])} onFocus={() => sources[0] && showThumb(sources[0])} onPointerLeave={() => setThumb(null)} onBlur={() => setThumb(null)}>
-            <FileText size={14} strokeWidth={1.6} />
-            {sources[0] ? `${sources[0].fileName} · 第 ${sources[0].pageNumber} 页` : '无引用原件'}
-          </div>
-          {sources.length > 1 && <span className="p1-src-more">＋{sources.length - 1}</span>}
-          <div className="thumb-pop glass">
-            {thumb ? <img className="p1-thumb-img" src={thumb} alt="" /> : <div className="thumb-sheet"><i className="h" /><i /><i style={{ width: '82%' }} /><i /><i style={{ width: '64%' }} /></div>}
-            <div className="thumb-cap">{sources[0] ? `${sources[0].fileName} · 第 ${sources[0].pageNumber} 页` : ''}</div>
-          </div>
+          >{clearImage ? '平板上不显示这张图' : '平板上显示这张图'}</button>
+          {clearImage && <span role="status">保存后将清除平板配图，取消改写可撤回。</span>}
         </div>
       )}
-      <div className="acts">
-        <button type="button" className={'cta press act-main' + (confirmed && !editing ? ' done' : '')} data-testid={`preview-intro-confirm-${testId}`} disabled={saving} onClick={() => { if (editing) void save(); else void confirmDirect() }}>
-          {editing ? (saving ? '保存中…' : '保存并公开') : confirmed ? '已公开' : '确认公开'}
-        </button>
-        <button type="button" className="ghost press act-sub" disabled={saving} onClick={() => (editing ? cancelEdit() : startEdit())}>{editing ? '取消改写' : '改写'}</button>
-      </div>
       {saveError && (
-        <p role="alert" className="error-text p1-intro-error" data-testid={`preview-intro-error-${testId}`}>
+        <p role="alert" className="hint err" data-testid={`preview-intro-error-${testId}`}>
           {saveError}
         </p>
       )}
@@ -1226,7 +1212,12 @@ function IntroCard({
   )
 }
 
-type SourcePageEntry = { category: string; source: PcIntroSource }
+type SourcePageEntry = { category: string; source: PcIntroSource; roleNames?: string[] }
+const isCatalogClue = (entry: SourcePageEntry) => entry.category === '线索卡' && entry.source.fileId.startsWith('pc-clue:')
+function sourceCaption({ category, source, roleNames }: SourcePageEntry) {
+  if (category === '线索卡' && source.fileId.startsWith('pc-clue:')) return `${category} · ${source.fileName}`
+  return [category, roleNames?.join('、'), `第 ${source.pageNumber} 页`].filter(Boolean).join(' · ')
+}
 function sourcePageKey(page: SourcePageEntry) {
   return `${page.category}:${page.source.fileId}:${page.source.pageNumber}`
 }
@@ -1234,211 +1225,241 @@ function sourcePageKey(page: SourcePageEntry) {
 function SourcePages({
   pages,
   onPreview,
-  stageEl,
-  closeLightboxRef
+  viewportEl,
+  closeLightboxRef,
+  initial,
+  onReturn,
 }: {
   pages: SourcePageEntry[]
   onPreview: (source: PcIntroSource) => Promise<string | null>
-  stageEl: HTMLDivElement | null
+  viewportEl: HTMLDivElement | null
+  initial: SourcePageEntry | null
+  onReturn: () => void
   closeLightboxRef?: MutableRefObject<(() => void) | null>
 }) {
-  const [images, setImages] = useState<Map<string, string>>(new Map())
-  const [hovered, setHovered] = useState<SourcePageEntry | null>(null)
-  const [loupe, setLoupe] = useState<{ left: number; top: number } | null>(null)
-  const loupeAnchorRef = useRef<{ x: number; y: number } | null>(null)
-  const [selected, setSelected] = useState<SourcePageEntry | null>(null)
-  const [closing, setClosing] = useState(false)
-  const galleryRef = useRef<HTMLDivElement | null>(null)
+  const [images, setImages] = useState<Map<string, string | null>>(new Map())
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(() => {
+    if (!initial) return null
+    const index = pages.findIndex(page => sourcePageKey(page) === sourcePageKey(initial))
+    return index < 0 ? null : index
+  })
+  const [back, setBack] = useState(false)
+  const loadFirst = useRef<((page: SourcePageEntry, retry: boolean) => void) | null>(null)
   const thumbsRef = useRef(new Map<string, HTMLButtonElement>())
-  const lightboxPageRef = useRef<HTMLDivElement | null>(null)
   const lbCloseRef = useRef<HTMLButtonElement | null>(null)
-  const lightboxAnimRef = useRef<Animation | null>(null)
   const pendingThumbFocusKeyRef = useRef<string | null>(null)
 
+  const selected = selectedIndex !== null ? pages[selectedIndex] ?? null : null
+  const canFlip = selected !== null && isCatalogClue(selected) && selected.source.fileId.startsWith('pc-clue:two:')
+  const visibleSource = useMemo(() => selected && canFlip && back
+    ? { ...selected, source: { ...selected.source, pageNumber: 2 } }
+    : selected, [selected, canFlip, back])
+
   useEffect(() => {
+    // Limit requests sent across the bridge. Don't hold the opened page hostage to a slow thumbnail.
     let live = true
-    void Promise.all(pages.map(async page => {
-      try { return [sourcePageKey(page), await onPreview(page.source)] as const } catch { return [sourcePageKey(page), null] as const }
-    })).then(results => {
+    let active = 0
+    const queue = initial ? [] : pages.filter(page => !isCatalogClue(page) || typeof IntersectionObserver === 'undefined')
+    const requested = new Set<string>()
+    setImages(new Map())
+    function pump() {
+      while (live && active < 2 && queue.length) {
+        const page = queue.shift()!
+        const key = sourcePageKey(page)
+        if (requested.has(key)) continue
+        requested.add(key)
+        active++
+        void onPreview(page.source).catch(() => null).then(result => {
+          active--
+          if (!live) return
+          setImages(previous => new Map(previous).set(key, result || null))
+          pump()
+        })
+      }
+    }
+    loadFirst.current = (page, retry) => {
+      const key = sourcePageKey(page)
+      if (retry) {
+        requested.delete(key)
+        setImages(previous => {
+          const next = new Map(previous)
+          next.delete(key)
+          return next
+        })
+      }
+      if (!requested.has(key)) queue.unshift(page)
+      pump()
+    }
+    // 原件卡可能有数十张，只预取实际进视口的缩略图，仍可直接点开任意一张。
+    const visibleClues = initial || typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
       if (!live) return
-      setImages(new Map(results.filter((entry): entry is readonly [string, string] => entry[1] !== null)))
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const clue = clueThumbs.get(entry.target)
+        if (!clue) continue
+        visibleClues?.unobserve(entry.target)
+        loadFirst.current?.(clue, false)
+      }
     })
-    return () => { live = false }
-  }, [pages, onPreview])
+    const clueThumbs = new Map<Element, SourcePageEntry>()
+    if (visibleClues) for (const clue of pages.filter(isCatalogClue)) {
+      const thumb = thumbsRef.current.get(sourcePageKey(clue))
+      if (!thumb) continue
+      clueThumbs.set(thumb, clue)
+      visibleClues.observe(thumb)
+    }
+    // A strict-mode mount that immediately goes away must not send requests.
+    queueMicrotask(pump)
+    return () => { live = false; visibleClues?.disconnect(); loadFirst.current = null }
+  }, [pages, onPreview, initial])
 
-  // 灯箱 FLIP：从原缩略图位置放大（设计稿 openLightbox 的 FLIP）
-  useLayoutEffect(() => {
-    if (!selected || closing) return
-    const thumb = thumbsRef.current.get(sourcePageKey(selected))
-    const page = lightboxPageRef.current
-    if (!thumb || !page || typeof page.animate !== 'function' || reducedMotion()) return
-    const from = thumb.getBoundingClientRect()
-    const to = page.getBoundingClientRect()
-    page.animate([
-      { transform: `translate(${from.left + from.width / 2 - to.left - to.width / 2}px,${from.top + from.height / 2 - to.top - to.height / 2}px) scale(${from.width / to.width},${from.height / to.height})`, opacity: .5 },
-      { transform: 'none', opacity: 1 }
-    ], { duration: durationMs('--dur-420'), easing: designEase('--ease-0d22-1-0d36-1') })
-  }, [selected, closing])
+  useEffect(() => {
+    if (visibleSource) loadFirst.current?.(visibleSource, false)
+  }, [visibleSource, pages, onPreview])
 
-  function placeLoupeAt(clientX: number, clientY: number) {
-    const root = (galleryRef.current?.closest('.drawer') as HTMLElement | null) ?? galleryRef.current
-    if (!root) return
-    const rect = root.getBoundingClientRect()
-    const scale = rect.width / root.offsetWidth || 1
-    const x = (clientX - rect.left) / scale
-    const y = (clientY - rect.top) / scale
-    const width = 176, height = 264
-    let left = x + 22
-    let top = y - 34
-    if (left + width > root.offsetWidth - 14) left = x - width - 22
-    if (top + height > root.offsetHeight - 14) top = root.offsetHeight - height - 14
-    if (top < 14) top = 14
-    loupeAnchorRef.current = { x: clientX, y: clientY }
-    setLoupe(prev => {
-      const nextTop = prev && Math.abs(prev.top - top) < 4 ? prev.top : top
-      if (prev && prev.left === left && prev.top === nextTop) return prev
-      return { left, top: nextTop }
-    })
-  }
-
-  function moveLoupe(event: ReactPointerEvent<HTMLButtonElement>) {
-    if (selected || closing) return
-    const anchor = loupeAnchorRef.current
-    if (anchor && Math.hypot(event.clientX - anchor.x, event.clientY - anchor.y) < 40) return
-    placeLoupeAt(event.clientX, event.clientY)
+  function imageFailed(page: SourcePageEntry, image: string) {
+    const key = sourcePageKey(page)
+    setImages(previous => previous.get(key) === image ? new Map(previous).set(key, null) : previous)
   }
 
   const close = useCallback(() => {
-    if (!selected || closing) return
-    const key = sourcePageKey(selected)
-    const thumb = thumbsRef.current.get(key)
-    const page = lightboxPageRef.current
-    if (!thumb || !page || typeof page.animate !== 'function' || reducedMotion()) {
-      pendingThumbFocusKeyRef.current = key
-      setSelected(null)
-      setHovered(null)
-      playUiSound('tap')
-      return
-    }
-    const from = thumb.getBoundingClientRect()
-    const to = page.getBoundingClientRect()
-    setClosing(true)
-    const animation = page.animate([
-      { transform: 'none', opacity: 1 },
-      { transform: `translate(${from.left + from.width / 2 - to.left - to.width / 2}px,${from.top + from.height / 2 - to.top - to.height / 2}px) scale(${from.width / to.width},${from.height / to.height})`, opacity: .35 }
-    ], { duration: durationMs('--dur-340'), easing: designEase('--ease-0d4-0-0d2-1') })
-    lightboxAnimRef.current = animation
-    animation.onfinish = () => {
-      if (lightboxAnimRef.current !== animation) return
-      lightboxAnimRef.current = null
-      pendingThumbFocusKeyRef.current = key
-      setSelected(null)
-      setClosing(false)
-      setHovered(null)
-    }
-    animation.oncancel = () => {
-      if (lightboxAnimRef.current === animation) lightboxAnimRef.current = null
-    }
+    if (selectedIndex === null) return
+    if (initial) { onReturn(); playUiSound('tap'); return }
+    const cur = pages[selectedIndex]
+    if (cur) pendingThumbFocusKeyRef.current = sourcePageKey(cur)
+    setSelectedIndex(null)
+    setBack(false)
     playUiSound('tap')
-  }, [selected, closing])
+  }, [selectedIndex, pages, initial, onReturn])
 
   useEffect(() => {
     if (closeLightboxRef) closeLightboxRef.current = selected ? close : null
-    return () => {
-      if (closeLightboxRef) closeLightboxRef.current = null
-    }
+    return () => { if (closeLightboxRef) closeLightboxRef.current = null }
   }, [closeLightboxRef, selected, close])
 
-  useEffect(() => () => {
-    lightboxAnimRef.current?.cancel()
-  }, [])
-
   useEffect(() => {
-    if (selected && !closing) {
+    if (selected) {
       lbCloseRef.current?.focus()
       return
     }
-    if (!selected && pendingThumbFocusKeyRef.current) {
+    if (pendingThumbFocusKeyRef.current) {
       const targetKey = pendingThumbFocusKeyRef.current
       pendingThumbFocusKeyRef.current = null
       thumbsRef.current.get(targetKey)?.focus()
     }
-  }, [selected, closing])
+  }, [selected])
 
   const categories = useMemo(() => Array.from(new Set(pages.map(page => page.category))), [pages])
-  const selectedImage = selected ? images.get(sourcePageKey(selected)) : undefined
+  const selectedImage = visibleSource ? images.get(sourcePageKey(visibleSource)) : undefined
+
+  const lightboxNode = (
+    <div
+      className="lb-backdrop"
+      role="dialog"
+      aria-modal={Boolean(selected)}
+      aria-hidden={!selected}
+      inert={!selected}
+      aria-label={selected ? sourceCaption(selected) : '原件预览'}
+      onClick={event => { if (event.target === event.currentTarget) close() }}
+    >
+      <div className="v2-pc-stage">
+        <div className="lb" onClick={event => { if (event.target === event.currentTarget) close() }}>
+          {visibleSource && (selectedImage ? (
+            <img key={sourcePageKey(visibleSource)} className="lb-img" src={selectedImage} alt={canFlip ? (back ? '线索原件背面' : '线索原件正面') : '原件页'} onError={() => imageFailed(visibleSource, selectedImage)} />
+          ) : selectedImage === null ? (
+            <div role="alert">
+              无法显示这页原件。
+              <button type="button" className="tx on" onClick={() => loadFirst.current?.(visibleSource, true)}>重试</button>
+            </div>
+          ) : (
+            <p role="status">正在加载原件…</p>
+          ))}
+          <button
+            ref={lbCloseRef}
+            type="button"
+            className="ib"
+            aria-label="关闭原件页"
+            onClick={close}
+          >
+            <V2Svg path={ICON_X} />
+          </button>
+          <div className="cap">
+            <button
+              type="button"
+              className="ib"
+              aria-label="上一页"
+              disabled={selectedIndex === null || selectedIndex <= 0}
+              onClick={() => { setBack(false); setSelectedIndex(i => (i !== null && i > 0 ? i - 1 : i)) }}
+            >
+              <V2Svg path={ICON_PRV} />
+            </button>
+            <span data-testid="lightbox-caption" aria-live="polite">
+              {selected && selectedIndex !== null ? `${sourceCaption(selected)}（${selectedIndex + 1} / ${pages.length}）` : ''}
+            </span>
+            <button
+              type="button"
+              className="ib"
+              aria-label="下一页"
+              disabled={selectedIndex === null || selectedIndex >= pages.length - 1}
+              onClick={() => { setBack(false); setSelectedIndex(i => (i !== null && i < pages.length - 1 ? i + 1 : i)) }}
+            >
+              <V2Svg path={ICON_NX2} />
+            </button>
+            {canFlip && (
+              <button type="button" className="tx" onClick={() => setBack(value => !value)}>
+                {back ? '查看正面' : '查看背面'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+
+  if (initial) return viewportEl ? createPortal(lightboxNode, viewportEl) : lightboxNode
 
   return (
-    <div className="p1-source" ref={galleryRef}>
-      {pages.length === 0 && <p className="preview-empty">暂无可展示的已引用原件页</p>}
-      <div className="groups">
-        {categories.map(category => {
-          const groupPages = pages.filter(page => page.category === category)
-          return (
-            <div key={category}>
-              <div className="grp-hd"><span>{category}</span><em>{groupPages.length} 页</em></div>
-              <div className="pgrid">
-                {groupPages.map(page => {
-                  const key = sourcePageKey(page)
-                  const image = images.get(key)
-                  const caption = `${page.category} · 第 ${page.source.pageNumber} 页`
-                  return (
-                    <button
-                      key={key}
-                      ref={element => { if (element) thumbsRef.current.set(key, element); else thumbsRef.current.delete(key) }}
-                      type="button"
-                      className={'pg-thumb press' + (hovered && sourcePageKey(hovered) === key ? ' hov' : '')}
-                      aria-label={caption}
-                      data-g={page.category}
-                      data-p={page.source.pageNumber}
-                      onPointerEnter={event => {
-                        if (selected || closing) return
-                        const rect = event.currentTarget.getBoundingClientRect()
-                        setHovered(page as SourcePageEntry)
-                        placeLoupeAt(rect.left + rect.width / 2, rect.top + rect.height / 2)
-                      }}
-                      onPointerMove={event => moveLoupe(event)}
-                      onPointerLeave={() => { if (!selected && !closing) setHovered(null) }}
-                      onFocus={event => {
-                        if (selected || closing) return
-                        const rect = event.currentTarget.getBoundingClientRect()
-                        setHovered(page as SourcePageEntry)
-                        placeLoupeAt(rect.left + rect.width / 2, rect.top + rect.height / 2)
-                      }}
-                      onBlur={() => setHovered(null)}
-                      onClick={() => { setHovered(null); setSelected(page); playUiSound('land') }}
-                    >
-                      {image ? <img className="p1-page-img" src={image} alt="" /> : <><i className="h" /><i /><i style={{ width: '76%' }} /><i /><i style={{ width: '54%' }} /></>}
-                      <b>{String(page.source.pageNumber).padStart(2, '0')}</b>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-      <div className={'loupe glass' + (hovered && !selected ? ' on' : '')} data-testid="loupe-page" style={loupe ? { left: loupe.left, top: loupe.top } : undefined} aria-hidden="true">
-        <div className="loupe-page">
-          {hovered && images.get(sourcePageKey(hovered)) ? <img className="p1-page-img" src={images.get(sourcePageKey(hovered))} alt="" /> : <><i className="h" /><i /><i style={{ width: '84%' }} /><i /><i style={{ width: '68%' }} /><i /><i style={{ width: '76%' }} /><i style={{ width: '52%' }} /></>}
-        </div>
-        <div className="loupe-cap" data-testid="loupe-caption">{hovered ? `${hovered.category} · 第 ${hovered.source.pageNumber} 页` : ''}</div>
-      </div>
-      {(() => {
-        const lightboxNode = (
-          <div className={'lightbox' + (selected ? ' on' : '')} role="dialog" aria-modal={Boolean(selected)} aria-hidden={!selected} inert={!selected} aria-label={selected ? `${selected.category} · 第 ${selected.source.pageNumber} 页` : '原件预览'} onClick={event => { if (event.target === event.currentTarget) close() }}>
-            <div ref={lightboxPageRef} className="lb-page">
-              {selected ? (selectedImage ? <img className="p1-page-img" src={selectedImage} alt="" /> : <><i className="h" /><i /><i style={{ width: '84%' }} /><i /><i style={{ width: '70%' }} /></>) : null}
-              <span className="lb-num">{selected ? String(selected.source.pageNumber).padStart(2, '0') : ''}</span>
-            </div>
-            <div className="lb-bar glass">
-              <span className="lb-cap" data-testid="lightbox-caption">{selected ? `${selected.category} · 第 ${selected.source.pageNumber} 页` : ''}</span>
-              <button ref={lbCloseRef} type="button" className="lb-close press" aria-label="关闭原件页" onClick={close}>✕</button>
+    <div className="pgs">
+      {pages.length === 0 && <p className="gd-empty">暂无可展示的已引用原件页</p>}
+      {categories.map(category => {
+        const groupPages = pages.filter(page => page.category === category)
+        return (
+          <div key={category}>
+            <h4>
+              <span>{category}</span>
+              <em>{groupPages.length} {category === '线索卡' ? '张' : '页'}</em>
+            </h4>
+            <div className="rw">
+              {groupPages.map(page => {
+                const key = sourcePageKey(page)
+                const image = images.get(key)
+                const caption = sourceCaption(page)
+                const globalIdx = pages.indexOf(page)
+                return (
+                  <button
+                    key={key}
+                    ref={el => { if (el) thumbsRef.current.set(key, el); else thumbsRef.current.delete(key) }}
+                    type="button"
+                    aria-label={caption}
+                    title={caption}
+                    onClick={() => { setBack(false); setSelectedIndex(globalIdx); playUiSound('land') }}
+                  >
+                    {image ? (
+                      <img src={image} alt="" loading="lazy" onError={() => imageFailed(page, image)} />
+                    ) : (
+                      <span className="pg-placeholder">
+                        <span>{page.roleNames && <>{page.roleNames.join('、')}<br /></>}{isCatalogClue(page) ? page.source.fileName.split(' · ', 1)[0] : `第 ${page.source.pageNumber} 页`}<br />{image === null ? '加载失败' : '加载中'}</span>
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
             </div>
           </div>
         )
-        return stageEl ? createPortal(lightboxNode, stageEl) : lightboxNode
-      })()}
+      })}
+      {pages.length > 0 && !categories.includes('线索卡') && <h4>线索 <em>当前没有可查看的线索原件</em></h4>}
+      {viewportEl ? createPortal(lightboxNode, viewportEl) : lightboxNode}
     </div>
   )
 }

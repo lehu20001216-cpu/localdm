@@ -1,3 +1,4 @@
+import { comparisonScope, orderCards } from './utils/clueBindings';
 import { ActionPressable } from '../components/ActionPressable';
 import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import { BlurView } from 'expo-blur';
@@ -65,22 +66,6 @@ import {
 type ViewRef = React.ComponentRef<typeof View>;
 type Rect = { x: number; y: number; w: number; h: number };
 
-function orderCards(cards: readonly ClueCard[]): ClueCard[] {
-  const groups = new Map<string, ClueCard[]>();
-  for (const c of cards) {
-    const list = groups.get(c.groupName) ?? [];
-    list.push(c);
-    groups.set(c.groupName, list);
-  }
-  const ordered: ClueCard[] = [];
-  for (const list of groups.values()) {
-    const normal = list.filter((c) => !c.displayName.includes('秘密'));
-    const secret = list.filter((c) => c.displayName.includes('秘密'));
-    ordered.push(...normal, ...secret);
-  }
-  return ordered;
-}
-
 let cachedCardLayout: 'grid' | 'wall' | null = null;
 
 function measureRect(node: ViewRef | null | undefined): Promise<Rect | null> {
@@ -106,12 +91,6 @@ function useCardTiming() {
 }
 
 type CardPair = { scope: string; first: string; second?: string };
-
-// 只保存编号，不保留跨局的卡片快照。释放后重领同角色也要清空。
-function comparisonScope(app: ReturnType<typeof useAppState>) {
-  return JSON.stringify([app.taskIdentityEpoch, app.networkImageVersion,
-    app.catalog.sessionId, app.catalog.generation, app.myRoleId]);
-}
 
 export function CardStage() {
   const app = useAppState();

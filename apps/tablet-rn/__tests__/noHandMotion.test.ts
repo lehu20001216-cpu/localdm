@@ -18,6 +18,8 @@ import path from 'node:path';
  */
 const APP_ROOT = path.resolve(__dirname, '..');
 const THEME_DIR = path.join(APP_ROOT, 'src/theme');
+/** 第二版界面自己的主题层 */
+const V2_THEME = path.join(APP_ROOT, 'src/v2/theme.tsx');
 /** 允许写颜色字面量的文件（各自文件头写明了理由）。 */
 const COLOR_ALLOWED = [
   // 生成文件：颜色字面量的唯一合法来源
@@ -27,9 +29,11 @@ const COLOR_ALLOWED = [
   path.join(THEME_DIR, 'appColors.ts'),
   // alpha() 在这里把设计色拼成 rgba(…)，是全仓唯一的 rgba 字符串构造函数
   path.join(THEME_DIR, 'design.ts'),
+  // 第二版界面的颜色只在这一处，数值来自第二版设计稿
+  V2_THEME,
 ];
 /** 动效数字允许出现的目录：设计规格与应用自有微交互都在这一层。 */
-const isThemeFile = (file: string) => file.startsWith(THEME_DIR);
+const isThemeFile = (file: string) => file.startsWith(THEME_DIR) || file === V2_THEME;
 /** 非设计值白名单：0 / 1 这类表示进度端点的数字。 */
 const VALUE_WHITELIST = new Set(['0', '1']);
 

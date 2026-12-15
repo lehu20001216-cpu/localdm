@@ -62,11 +62,12 @@ public static class PublicIntroService
             }
 
             string? imageAssetId = null;
+            SeatArtFrame? art = null;
             if (extracted.PortraitSource is { } portrait &&
                 assetRoot is not null &&
                 fileById.TryGetValue(portrait.FileId, out var portraitFile))
             {
-                if (TryMaterializeRolePortrait(role.RoleId, portraitFile, portrait.PageNumber, assetRoot) is { } asset)
+                if (TryMaterializeRolePortrait(role.RoleId, portraitFile, portrait.PageNumber, assetRoot, out art) is { } asset)
                 {
                     assets[asset.AssetId] = asset;
                     imageAssetId = asset.AssetId;
@@ -79,6 +80,7 @@ public static class PublicIntroService
                 Status = PublicIntroStatus.Confirmed,
                 Description = extracted.Description,
                 ImageAssetId = imageAssetId,
+                SeatArtFrame = art,
                 SeatFrame = imageAssetId is not null && extracted.SeatFrame is { } frame &&
                     frame.TryPixels(assets[imageAssetId].PixelWidth ?? 0, assets[imageAssetId].PixelHeight ?? 0, out _)
                     ? frame : null,
@@ -208,6 +210,9 @@ public static class PublicIntroService
             Description = trimmed,
             ImageAssetId = clearImage ? null : existing?.ImageAssetId,
             SeatFrame = clearImage ? null : existing?.SeatFrame,
+            SeatArtFrame = !clearImage && existing is { ApprovedForSelection: true, SeatArtFrame: { } kept, ImageAssetId: { } id }
+                && kept.ImageAssetId == id && manifest.Assets.TryGetValue(id, out var asset)
+                && kept.Matches(asset) ? kept : null,
             Sources = existing?.Sources,
         };
 
@@ -351,8 +356,9 @@ public static class PublicIntroService
         string roleId,
         SourceFile file,
         int pageNumber,
-        string assetRoot)
+        string assetRoot, out SeatArtFrame? art)
     {
+        art = null;
         if (!File.Exists(file.PrivatePath) || pageNumber < 1 || pageNumber > file.PageCount)
         {
             return null;
@@ -402,7 +408,7 @@ public static class PublicIntroService
             File.WriteAllBytes(fullPath, outBytes);
 
             var (pixelWidth, pixelHeight) = TabletAssetBuilder.ReadImageDimensions(outBytes);
-            return new TabletAsset
+            var asset = new TabletAsset
             {
                 AssetId = assetId,
                 RelativePath = relativePath,
@@ -414,6 +420,8 @@ public static class PublicIntroService
                 PixelWidth = pixelWidth,
                 PixelHeight = pixelHeight,
             };
+            art = DetectSeatArtFrame(asset, outBytes);
+            return asset;
         }
         catch (Exception)
         {
@@ -421,19 +429,88 @@ public static class PublicIntroService
         }
     }
 
-    public static byte[]? SeatThumbnail(byte[] bytes, SeatFrame frame)
+    /// <summary>修改或撤回某一公开人物图的裁框。不新增选人权限，也不改原图和小头像。</summary>
+    public static ScriptPackage SetSeatArtFrame(ScriptPackage package, string roleId, SeatArtFrame? frame)
+    {
+        if (package.Tablet is not { PublicRoleIntroductions: { } intros } manifest ||
+            !package.Roles.Any(r => r.RoleId == roleId) || !intros.TryGetValue(roleId, out var intro))
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "请先确认公开人物介绍。");
+        if (frame is not null && (!intro.ApprovedForSelection || intro.ImageAssetId is not { } id ||
+            id != frame.ImageAssetId || !manifest.Assets.TryGetValue(id, out var asset) || !frame.Matches(asset) ||
+            !frame.TryPixels(asset.PixelWidth ?? 0, asset.PixelHeight ?? 0, out _)))
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "请用当前公开图片重新框选。");
+        var updated = new Dictionary<string, TabletPublicRoleIntroduction>(intros, StringComparer.Ordinal)
+        {
+            [roleId] = intro with { SeatArtFrame = frame },
+        };
+        return package with { Tablet = manifest with { PublicRoleIntroductions = updated } };
+    }
+
+    /// <summary>
+    /// 仅自动接受白底版面中四周留白、边界分明的一块横画。
+    /// 剪影、通栏插图和多块候选都不猜测；保留人工确认途径。
+    /// </summary>
+    public static SeatArtFrame? DetectSeatArtFrame(TabletAsset asset, byte[] bytes)
+    {
+        if (asset.Kind != TabletAssetKind.PublicRoleIntroduction ||
+            !string.Equals(asset.ContentHash, Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
+            return null;
+        try
+        {
+            using var input = new MemoryStream(bytes, writable: false);
+            var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            var source = decoder.Frames[0];
+            int w = source.PixelWidth, h = source.PixelHeight;
+            if (w != asset.PixelWidth || h != asset.PixelHeight || w < 32 || h < 32 || (long)w * h > 32_000_000) return null;
+            var gray = new FormatConvertedBitmap(source, PixelFormats.Gray8, null, 0);
+            var pixels = new byte[w * h];
+            gray.CopyPixels(pixels, w, 0);
+            var rows = new int[h];
+            for (var y = 0; y < h; y++)
+                for (var x = 0; x < w; x++)
+                    if (pixels[y * w + x] < 210) rows[y]++;
+            // 先按行找唯一连续实色区，再按列排掉左右边缘。容忍内部高光。
+            int top = Array.FindIndex(rows, n => n > w * .42);
+            int bottom = Array.FindLastIndex(rows, n => n > w * .42) + 1;
+            if (top < 2 || bottom > h - 2 || bottom - top < h * .18 || bottom - top > h * .65 ||
+                rows[top - 2] > w * .06 || rows[bottom + 1] > w * .06) return null;
+            var columns = new int[w];
+            for (var y = top; y < bottom; y++)
+            {
+                if (rows[y] < w * .28) return null;
+                for (var x = 0; x < w; x++)
+                    if (pixels[y * w + x] < 210) columns[x]++;
+            }
+            int left = Array.FindIndex(columns, n => n > (bottom - top) * .68);
+            int right = Array.FindLastIndex(columns, n => n > (bottom - top) * .68) + 1;
+            if (left < 2 || right > w - 2 || right - left <= bottom - top ||
+                columns[left - 2] > (bottom - top) * .06 || columns[right + 1] > (bottom - top) * .06) return null;
+            for (var x = left; x < right; x++)
+                if (columns[x] < (bottom - top) * .22) return null;
+            int inset = Math.Max(1, Math.Min(w, h) / 260);
+            return new SeatArtFrame((left + inset) / (double)w, (top + inset) / (double)h,
+                (right - left - 2 * inset) / (double)w, (bottom - top - 2 * inset) / (double)h,
+                asset.AssetId, asset.ContentHash);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return null; // 可选增强失败时原介绍与头像仍然保留。
+        }
+    }
+
+    public static byte[]? SeatThumbnail(byte[] bytes, ISeatCrop frame)
     {
         using var input = new MemoryStream(bytes, writable: false);
         var original = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
         if (!frame.TryPixels(original.PixelWidth, original.PixelHeight, out var box)) return null;
         BitmapSource portrait = new CroppedBitmap(original, new System.Windows.Int32Rect(box.X, box.Y, box.Width, box.Height));
-        if (box.Width > 512)
+        if (frame is SeatFrame && box.Width > 512)
         {
             var ratio = 512d / box.Width;
             portrait = new TransformedBitmap(portrait, new ScaleTransform(ratio, ratio));
         }
         using var output = new MemoryStream();
-        var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
+        var encoder = new JpegBitmapEncoder { QualityLevel = frame is SeatArtFrame ? 94 : 88 };
         encoder.Frames.Add(BitmapFrame.Create(portrait));
         encoder.Save(output);
         return output.ToArray();
