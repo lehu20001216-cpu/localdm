@@ -58,7 +58,7 @@ public sealed class TabletPathValidationTests : IDisposable
         Assert.Throws<ArgumentException>(() => TabletPathValidation.ValidateAssetRootFingerprint(new string('A', 64)));
         Assert.Throws<ArgumentException>(() => TabletPathValidation.ValidateAssetRootFingerprint(new string('a', 63)));
         Assert.Throws<ArgumentException>(() => TabletPathValidation.ValidateAssetRootFingerprint("../" + new string('a', 61)));
-        Assert.Throws<ArgumentException>(() => TabletPathValidation.ResolveAssetRoot(_root, "pkg", "../escape"));
+        Assert.Throws<ArgumentException>(() => TabletPathValidation.ResolveAssetRoot(_root, "../escape"));
     }
 
     [Theory]

@@ -291,7 +291,7 @@ public sealed class ProactiveDirectorTests : IDisposable
     {
         Directory.CreateDirectory(_root);
         var gateway = new BlockingProactiveGateway();
-        var store = new SessionStore(Path.Combine(_root, "sessions.db"));
+        using var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
         var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         var dictation = microphone ? new TestDictation() : null;
@@ -356,7 +356,7 @@ public sealed class ProactiveDirectorTests : IDisposable
         Directory.CreateDirectory(_root);
         var cancellationToken = TestContext.Current.CancellationToken;
         var gateway = new BlockingProactiveGateway();
-        var store = new SessionStore(Path.Combine(_root, "sessions.db"));
+        using var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(cancellationToken);
         var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         using var host = new HostViewModel(
@@ -420,7 +420,7 @@ public sealed class ProactiveDirectorTests : IDisposable
         Directory.CreateDirectory(_root);
         var cancellationToken = TestContext.Current.CancellationToken;
         var gateway = new ProactiveReplyGateway();
-        var store = new SessionStore(Path.Combine(_root, "sessions.db"));
+        using var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(cancellationToken);
         var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         var tts = new CountingProactiveTts();
@@ -493,7 +493,7 @@ public sealed class ProactiveDirectorTests : IDisposable
         Directory.CreateDirectory(_root);
         var cancellationToken = TestContext.Current.CancellationToken;
         var gateway = new BlockingProactiveGateway();
-        var store = new SessionStore(Path.Combine(_root, "sessions.db"));
+        using var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(cancellationToken);
         var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         using var host = new HostViewModel(
@@ -563,7 +563,7 @@ public sealed class ProactiveDirectorTests : IDisposable
     public async Task Accepted_background_thought_is_released_and_saved_to_the_conversation()
     {
         Directory.CreateDirectory(_root);
-        var store = new SessionStore(Path.Combine(_root, "sessions.db"));
+        using var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
         var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         using var host = new HostViewModel(
@@ -602,7 +602,7 @@ public sealed class ProactiveDirectorTests : IDisposable
     {
         Directory.CreateDirectory(_root);
         var gateway = new NoPromptGateway();
-        var store = new SessionStore(Path.Combine(_root, "sessions.db"));
+        using var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
         var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         using var host = new HostViewModel(
@@ -648,6 +648,7 @@ public sealed class ProactiveDirectorTests : IDisposable
 
     public void Dispose()
     {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 }

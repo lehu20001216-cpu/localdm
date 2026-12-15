@@ -15,7 +15,7 @@ public sealed class TabletEventStream(
     TimeSpan? fallbackPollInterval = null) : BackgroundService
 {
     private readonly IPublicFeedSource _source = source;
-    private readonly TimeSpan _fallbackPollInterval = fallbackPollInterval ?? TimeSpan.FromSeconds(5);
+    private readonly TimeSpan _fallbackPollInterval = fallbackPollInterval ?? TimeSpan.FromMilliseconds(500);
     private readonly object _gate = new();
     private readonly Queue<(long Id, string Type, string? Data, string? TargetDeviceKey, TabletTaskIdentity? TargetIdentity)> _history = new();
     private readonly List<WhisperStreamSubscriber> _whisperSubscribers = [];
@@ -216,11 +216,13 @@ public sealed class TabletEventStream(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _ = _source;
+        using var loopCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _shutdownCts.Token);
+        var loopToken = loopCts.Token;
         string? last = null;
         string? session = null;
         long sequence = 0;
         var generation = state.ContentGeneration;
-        while (!stoppingToken.IsCancellationRequested)
+        while (!loopToken.IsCancellationRequested)
         {
             Task waitActive;
             Task resetSignal;
@@ -234,9 +236,9 @@ public sealed class TabletEventStream(
             {
                 try
                 {
-                    await waitActive.WaitAsync(stoppingToken);
+                    await waitActive.WaitAsync(loopToken);
                 }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (loopToken.IsCancellationRequested)
                 {
                     break;
                 }
@@ -248,7 +250,7 @@ public sealed class TabletEventStream(
 
             try
             {
-                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(loopToken);
                 var delayTask = Task.Delay(_fallbackPollInterval, delayCts.Token);
                 var completed = await Task.WhenAny(delayTask, resetSignal);
                 if (completed == resetSignal)
@@ -259,7 +261,7 @@ public sealed class TabletEventStream(
 
                 await delayTask;
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (loopToken.IsCancellationRequested)
             {
                 break;
             }
@@ -275,7 +277,7 @@ public sealed class TabletEventStream(
             try
             {
                 if (generation != state.ContentGeneration) { generation = state.ContentGeneration; sequence = 0; }
-                var projection = await ui.ReadAsync(sequence, speech.HostBusy, speech.HostSpeaking, stoppingToken);
+                var projection = await ui.ReadAsync(sequence, speech.HostBusy, speech.HostSpeaking, loopToken);
                 if (projection?.SessionId != session)
                 {
                     session = projection?.SessionId;
@@ -313,7 +315,7 @@ public sealed class TabletEventStream(
                 }
                 if (current != last) { last = current; Publish("state"); }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (OperationCanceledException) when (loopToken.IsCancellationRequested) { break; }
             catch (Exception) { /* 下一次采样重试。 */ }
         }
     }

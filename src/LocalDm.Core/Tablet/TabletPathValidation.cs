@@ -71,7 +71,10 @@ public static class TabletPathValidation
         var basePrefix = fullBase + Path.DirectorySeparatorChar;
         var fullPath = Path.GetFullPath(Path.Combine(fullBase, normalized));
 
-        if (!fullPath.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase))
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (!fullPath.StartsWith(basePrefix, comparison))
         {
             throw new ArgumentException("解析后的路径超出了允许的基准目录。", paramName);
         }

@@ -41,9 +41,6 @@ internal static class SqliteSchemaSql
             updated_at          INTEGER NOT NULL
         );
 
-        CREATE INDEX IF NOT EXISTS ix_sessions_package_updated
-            ON sessions (package_id, updated_at);
-
         -- 独立平板投票逐票落盘；复用当前存档 ID 和稳定的轮次 ID，重开/回退后不会串轮。
         CREATE TABLE IF NOT EXISTS tablet_vote_ballots (
             session_id    TEXT NOT NULL,

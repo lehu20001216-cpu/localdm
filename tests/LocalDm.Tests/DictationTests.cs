@@ -324,8 +324,11 @@ public sealed class DictationTests : IDisposable
             Path.Combine(_tempDir, "online-data"),
             audioSourceFactory: () => audio,
             decoderFactory: () => decoder);
-        service.Progress += text => partials.Add(text);
-        service.InputLevelChanged += lvl => levels.Add(lvl);
+        service.InputLevelChanged += lvl =>
+        {
+            levels.Add(lvl);
+            partials.Add(service.Latest.Text);
+        };
 
         var startErr = await service.StartAsync(ct);
         Assert.Null(startErr);

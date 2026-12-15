@@ -114,6 +114,17 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             "active_since_utc",
             "ALTER TABLE sessions ADD COLUMN active_since_utc TEXT NULL;",
             cancellationToken);
+        await EnsureColumnAsync(
+            connection,
+            "sessions",
+            "updated_at",
+            "ALTER TABLE sessions ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;",
+            cancellationToken);
+        await using (var indexCommand = connection.CreateCommand())
+        {
+            indexCommand.CommandText = "CREATE INDEX IF NOT EXISTS ix_sessions_package_updated ON sessions (package_id, updated_at);";
+            await indexCommand.ExecuteNonQueryAsync(cancellationToken);
+        }
         await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken);
         await EnsureColumnAsync(
             connection,

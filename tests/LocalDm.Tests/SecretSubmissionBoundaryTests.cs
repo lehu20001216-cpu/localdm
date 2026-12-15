@@ -20,7 +20,7 @@ public sealed partial class SecretSubmissionBoundaryTests
         var root = TempDir();
         try
         {
-            var store = new SessionStore(Path.Combine(root, "sessions.db"));
+            using var store = new SessionStore(Path.Combine(root, "sessions.db"));
             await store.InitializeAsync(TestContext.Current.CancellationToken);
 
             await using var connection = new SqliteConnection($"Data Source={Path.Combine(root, "sessions.db")}");
@@ -67,6 +67,7 @@ public sealed partial class SecretSubmissionBoundaryTests
         {
             await app.StopAsync(ct);
             await app.DisposeAsync();
+            store.Dispose();
             Directory.Delete(root, recursive: true);
         }
     }
@@ -287,6 +288,7 @@ public sealed partial class SecretSubmissionBoundaryTests
         {
             await app.StopAsync(ct);
             await app.DisposeAsync();
+            store.Dispose();
             Directory.Delete(root, recursive: true);
         }
     }
@@ -361,6 +363,7 @@ public sealed partial class SecretSubmissionBoundaryTests
         {
             await app.StopAsync(ct);
             await app.DisposeAsync();
+            store.Dispose();
             Directory.Delete(root, recursive: true);
         }
     }
