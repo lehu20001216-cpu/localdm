@@ -36,7 +36,7 @@ jest.mock('../src/components/SegmentedControl', () => ({ SegmentedControl: () =>
 jest.mock('../src/components/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => ({ readerCache: {} }) }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({}) }));
-jest.mock('../src/theme/tokens', () => ({ FONT: {}, SHAPE: { touch: 44, androidTouch: 48 } }));
+jest.mock('../src/theme/tokens', () => ({ FONT: {} }));
 jest.mock('../src/utils/sfx', () => ({ playSfx: () => {} }));
 
 const { JSDOM } = require('jsdom');
