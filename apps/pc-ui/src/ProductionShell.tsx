@@ -4034,9 +4034,8 @@ function ProductionHost({
   const stageControlOpenRef = useRef(stageControlOpen)
   stageControlOpenRef.current = stageControlOpen
 
-  const narrowEdgeActive = showEdgeHandle || (narrowDrawer && !logOpen)
   useEffect(() => {
-    if (!narrowEdgeActive || stageControlOpen || reducedMotion || edgePulseShownRef.current) return
+    if (!showEdgeHandle || stageControlOpen || reducedMotion || edgePulseShownRef.current) return
     edgePulseStartRef.current = window.setTimeout(() => {
       edgePulseStartRef.current = null
       if (stageControlOpenRef.current) return
@@ -4051,7 +4050,7 @@ function ProductionHost({
       if (edgePulseStartRef.current !== null) window.clearTimeout(edgePulseStartRef.current)
       edgePulseStartRef.current = null
     }
-  }, [narrowEdgeActive, stageControlOpen, reducedMotion])
+  }, [showEdgeHandle, stageControlOpen, reducedMotion])
   useEffect(() => () => {
     if (edgePulseStartRef.current !== null) window.clearTimeout(edgePulseStartRef.current)
     if (edgePulseEndRef.current !== null) window.clearTimeout(edgePulseEndRef.current)
@@ -4322,8 +4321,7 @@ function ProductionHost({
   useEffect(() => {
     setSide(null)
     setMaterial(null)
-    if (narrowDrawer) setStageControlOpen(false)
-  }, [session.sessionId, currentPhase?.number, narrowDrawer, setStageControlOpen])
+  }, [session.sessionId, currentPhase?.number])
   const edgeRef = useRef<HTMLButtonElement>(null)
   const drawerOpener = useRef<HTMLButtonElement | null>(null)
   const returnOnClose = useRef(false)
@@ -4734,7 +4732,7 @@ function ProductionHost({
         )}
         <div className="tools"><div className="cap">
           {(!!session.privateClueCards?.length || !!receipts.length) && <button type="button" className="ib" aria-label="私发线索" title="私发线索"
-              onClick={() => { if (narrowDrawer) setStageControlOpen(false); setSide('私发线索') }}><V2Icon name="card"/></button>}
+              onClick={() => setSide('私发线索')}><V2Icon name="card"/></button>}
           {marker('指引','book')}
           {!!session.privateAudio && marker('私密音频','ear')}
           {!!session.submissionProgress?.length && marker('私密提交','pen')}

@@ -8,6 +8,7 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "test": "jest",
+    "test:ci": "node scripts/run-jest-ci.cjs",
     "typecheck": "tsc --noEmit",
     "test:ios": "jest --selectProjects ios",
     "test:android": "jest --selectProjects android",

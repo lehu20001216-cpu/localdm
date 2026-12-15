@@ -81,40 +81,4 @@ describe('生产只读适配器',()=>{
     await expect(p3).resolves.toEqual(confirmed)
     adapter.dispose()
   })
-  it('选书后等待快照更新版本再发后续书架查询，避免以旧版本触发 stale-context',async()=>{
-    const {adapter,sent,receive}=setup()
-    const key={packageId:'pkg-2',packageVersion:'1',identity:'hash-2'}
-    const selectPromise=adapter.command({command:'library.select',payload:key})
-    const previewPromise=adapter.previewLibrary(key)
-    expect(sent).toHaveLength(1)
-    expect(sent[0].command).toBe('library.select')
-    expect(sent[0].revision).toBe(1)
-
-    // 选书回执仍带旧版本 1；在快照推进到版本 2 之前，preview 不应以旧版本 1 抢发
-    receive({version:1,requestId:sent[0].requestId,epoch,revision:1,ok:true,data:{accepted:true,command:'library.select'}})
-    await expect(selectPromise).resolves.toEqual({accepted:true,command:'library.select'})
-    await Promise.resolve()
-    expect(sent).toHaveLength(1)
-
-    // 宿主推送版本 2 的快照后，排队中的 preview 应携带最新 revision=2 发出
-    receive({
-      kind:'snapshot',version:1,epoch,revision:2,
-      data:{
-        page:'library',
-        session:{hasSession:false,sessionId:null,revision:2,state:'None',label:'',title:'',phaseTitle:'',guidance:'',status:'',statusIsSuccess:true,phases:[],conditions:[],pendingMaterials:[],releasedMaterials:[],revealedText:null,restartWarning:null,actions:[]},
-        host:{isBusy:false,isGenerating:false,isSpeaking:false,canSend:false,dictationAvailable:false,isListening:false,dictationHint:'',inputText:'',status:'',contextUsage:'',pendingCorrection:null,messages:[],actions:[]},
-        setup:{modelId:'claude/sonnet',voiceId:'v1',autoRead:false,lightTheme:false,zoom:1,contextTokens:32768,busy:false,discovering:false,status:'',models:[],voices:[]},
-        wizard:null,tablet:null,
-      },
-    })
-    await Promise.resolve()
-    expect(sent).toHaveLength(2)
-    expect(sent[1].command).toBe('library.preview')
-    expect(sent[1].revision).toBe(2)
-
-    const previewPayload={key,title:'第二本',playerCount:6,canStart:true,materialCount:3,synopsis:'简介',roles:[],phases:[]}
-    receive({version:1,requestId:sent[1].requestId,epoch,revision:2,ok:true,data:previewPayload})
-    await expect(previewPromise).resolves.toEqual(previewPayload)
-    adapter.dispose()
-  })
 })

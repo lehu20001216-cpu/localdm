@@ -49,14 +49,6 @@ jest.mock('../src/data/nativeBridge', () => ({
 }));
 jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('expo-image-picker', () => ({}));
-jest.mock('expo-blur', () => ({
-  BlurView: ({ children }: { children?: React.ReactNode }) => children ?? null,
-}));
-jest.mock('expo-glass-effect', () => ({
-  GlassView: ({ children }: { children?: React.ReactNode }) => children ?? null,
-  isLiquidGlassAvailable: () => false,
-}));
-jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 jest.mock('expo-linear-gradient', () => ({
   LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
@@ -64,16 +56,12 @@ jest.mock('react-native-gesture-handler', () => ({
   GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
   Gesture: { Pan: () => ({ onUpdate: () => ({ onEnd: () => ({}) }) }) },
 }));
-jest.mock('@react-native-masked-view/masked-view', () => ({
-  __esModule: true,
-  default: ({ children }: { children?: React.ReactNode }) => children ?? null,
-}));
 jest.mock('react-native-reanimated', () => {
   const React = require('react');
   const AnimatedView = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
   return {
     __esModule: true,
-    default: { View: AnimatedView, createAnimatedComponent: (c: unknown) => c },
+    default: { View: AnimatedView },
     Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
     useSharedValue: (v: number) => ({ value: v }),
     useAnimatedStyle: () => ({}),
@@ -161,22 +149,12 @@ jest.mock('../src/components/AppIcon', () => ({
 }));
 jest.mock('react-native-svg', () => {
   const React = require('react');
-  const shape = (tag: string) => ({ children }: { children?: React.ReactNode }) =>
-    React.createElement(tag, null, children);
   return {
     __esModule: true,
-    default: shape('svg'),
-    Svg: shape('svg'),
-    Circle: shape('circle'),
-    Defs: shape('defs'),
-    Ellipse: shape('ellipse'),
-    G: shape('g'),
-    Line: shape('line'),
-    LinearGradient: shape('linearGradient'),
-    Path: shape('path'),
-    RadialGradient: shape('radialGradient'),
-    Rect: shape('rect'),
-    Stop: shape('stop'),
+    default: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+    Circle: () => null,
+    Path: () => null,
+    Rect: () => null,
   };
 });
 jest.mock('../src/data/rolePdfExport', () => ({

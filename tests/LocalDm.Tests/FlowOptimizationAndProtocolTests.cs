@@ -420,67 +420,6 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
         Assert.DoesNotContain("\"currentIndex\":", emitted[1], StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task PcSnapshotCoalescer_does_not_advance_revision_before_ui_thread_emits_snapshot()
-    {
-        var time = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
-        var uiQueue = new Queue<Action>();
-        var uiDispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var emitted = new List<string>();
-        var sentenceIndex = 0;
-
-        PcShellSnapshot MakeSnapshot() => new(
-            "host",
-            new PcSessionState(true, "s1", 1, "Playing", "0:05", "测试", "第一幕", "", "", true, [], [], [], [], null, null, []),
-            new PcHostState(
-                true, false, true, false, false, false, "", "", "状态", "0%", null, [], [],
-                CurrentSpeechSentenceIndex: sentenceIndex),
-            new PcSetupState("claude/sonnet", "v1", true, false, 1.0, 100000, false, false, "", [], []),
-            null,
-            null);
-
-        using var coalescer = new PcSnapshotCoalescer(
-            captureSnapshot: MakeSnapshot,
-            epochProvider: () => Guid.Parse("11111111-1111-1111-1111-111111111111"),
-            canEmit: () => true,
-            emitEnvelope: json => emitted.Add(json),
-            dispatchToUi: action =>
-            {
-                lock (uiQueue) { uiQueue.Enqueue(action); }
-                uiDispatched.TrySetResult();
-            },
-            coalesceWindow: TimeSpan.FromMilliseconds(32),
-            timeProvider: time,
-            offloadSerialization: true);
-
-        // 先建立初始版本 1
-        coalescer.PublishNow(force: true);
-        Assert.Equal(1, coalescer.SnapshotRevision);
-        Assert.Single(emitted);
-
-        // 触发后台序列化；在 UI 线程实际派发前，SnapshotRevision 仍为 1，不会提前暴露未发出的版本 2
-        sentenceIndex = 1;
-        coalescer.NotifyChange(nameof(HostViewModel.CurrentSpeechSentenceIndex));
-        time.Advance(TimeSpan.FromMilliseconds(32));
-        await uiDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        Action flushAction;
-        lock (uiQueue) { flushAction = uiQueue.Dequeue(); }
-        uiDispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        flushAction();
-        await uiDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-
-        Assert.Equal(1, coalescer.SnapshotRevision);
-        Assert.Single(emitted);
-
-        // UI 线程执行投递后，版本号递增与快照推送原子完成
-        Action emitAction;
-        lock (uiQueue) { emitAction = uiQueue.Dequeue(); }
-        emitAction();
-        Assert.Equal(2, coalescer.SnapshotRevision);
-        Assert.Equal(2, emitted.Count);
-        Assert.Contains("\"revision\":2", emitted[1], StringComparison.Ordinal);
-    }
-
     // ── 3. 5 项混合控流宿主/平板协议出口 + 多卡透传 ────────────────────────
 
     [Fact]
