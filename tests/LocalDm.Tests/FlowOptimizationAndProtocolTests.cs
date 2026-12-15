@@ -462,12 +462,12 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
         sentenceIndex = 1;
         coalescer.NotifyChange(nameof(HostViewModel.CurrentSpeechSentenceIndex));
         time.Advance(TimeSpan.FromMilliseconds(32));
-        await uiDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await uiDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Action flushAction;
         lock (uiQueue) { flushAction = uiQueue.Dequeue(); }
         uiDispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         flushAction();
-        await uiDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await uiDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         Assert.Equal(1, coalescer.SnapshotRevision);
         Assert.Single(emitted);

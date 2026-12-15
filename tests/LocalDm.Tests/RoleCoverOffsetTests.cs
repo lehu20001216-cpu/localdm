@@ -125,7 +125,7 @@ public sealed class RoleCoverOffsetTests : IDisposable
             var state = new TabletSpikeState(new PackageTabletContent(package, _root.FullName));
             Assert.Equal(TabletSpikeState.ClaimResult.Claimed,
                 state.TryClaimDetailed(Key, Role, liveId: save.SessionId, savedSession: save));
-            Assert.True(state.TryGetRoleBookSnapshot(Key, out _, out _, out var book, out var opened));
+            Assert.True(state.TryGetRoleBookSnapshot(Key, out _, out _, out var book, out var opened, out _, out _));
             Assert.Equal(physical, opened);
             Assert.Equal(body, Math.Max(0, opened - book.CoverPageOffset));
             Assert.Equal(physical, save.EpistemicLedger.RoleBookProgressByRole[Role]);
