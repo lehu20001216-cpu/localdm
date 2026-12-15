@@ -99,6 +99,7 @@ public sealed class PcAuditRegressionTests : IDisposable
             ModelId = "test-model",
             AutoRead = false,
             ContextWindowTokens = 300,
+            TabletMentionOnly = false,
         };
         var host = new HostViewModel(
             new HostDirector(gateway, new NoopTts()),

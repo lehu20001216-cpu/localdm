@@ -283,7 +283,7 @@ public sealed class DmConversationTests : IDisposable
             "只能写【要整理的对话】和【之前的备忘】里实际出现过的内容，不能从主持资料补充任何细节",
             prompt,
             StringComparison.Ordinal);
-        Assert.Contains("玩家没有亲口读出来的卡面内容一律不写", prompt, StringComparison.Ordinal);
+        Assert.Contains("已经当众讲解过的卡面内容可按当时原话记，未提及的正文不写", prompt, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -882,6 +882,7 @@ public sealed class DmConversationTests : IDisposable
             ModelId = "test-model",
             AutoRead = false,
             ContextWindowTokens = contextWindow,
+            TabletMentionOnly = false,
         };
 
         var host = new HostViewModel(
