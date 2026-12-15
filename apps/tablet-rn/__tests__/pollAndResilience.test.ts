@@ -269,6 +269,90 @@ describe('轮询容错与加载不卡死', () => {
     }]);
   });
 
+  test('无映射旧包不展示回合入口，仍按下一页长按拆封', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const state = await connectFake(pc);
+    try {
+      expect(state.availableBookRounds).toEqual([]);
+      expect(await state.openRound('round-1')).toBe(false);
+      expect(state.openPage(2)).toBe(false);
+      expect(state.openPage(1)).toBe(true);
+    } finally { state.dispose(); }
+  });
+
+  test('回合拆封只发回合与身份，断线重试只增已拆页，不写阅读进度', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const identity = {
+      sessionId: 's1', generation: 0, roleId: pc.mine, claimEpoch: 1, transitionEpoch: 0, instanceId: 'server-instance',
+    };
+    const calls: unknown[] = [];
+    const orig = pc.handle;
+    let opened = 0;
+    pc.handle = async (url, init) => {
+      const path = new URL(url).pathname;
+      if (path === '/tablet/role/book') return jsonRes({
+        roleId: pc.mine, storyTitle: pc.title, sourcePageCount: 3, openedPages: opened, chapters: [],
+        roundUnseal: { binding: 'device-round', identity, rounds: [{ roundId: 'round-1', endPage: 2 }, { roundId: 'round-2', endPage: 3 }] },
+      });
+      if (path === '/tablet/role/open-round/round-1') {
+        calls.push(JSON.parse(String(init?.body)));
+        opened = 2;
+        if (calls.length === 1) throw new Error('dropped response');
+        return jsonRes({ opened: true, openedPages: opened });
+      }
+      return orig(url, init);
+    };
+    const state = await connectFake(pc);
+    try {
+      expect(state.availableBookRounds).toEqual(['round-1', 'round-2']);
+      expect(await state.openRound('round-1')).toBe(false);
+      expect(state.openedPages).toBe(0);
+      expect(await state.openRound('round-1')).toBe(true);
+      expect(state.openedPages).toBe(2);
+      expect(state.page).toBe(1);
+      expect(state.availableBookRounds).toEqual(['round-2']);
+      expect(await state.openRound('round-1')).toBe(false);
+      expect(calls).toEqual([{ identity, binding: 'device-round' }, { identity, binding: 'device-round' }]);
+      expect(pc.readingProgressWrites).toHaveLength(0);
+    } finally { state.dispose(); }
+  });
+
+  test('回合拆封冲突或等待响应时已换角色，不能把旧回合套到新角色', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const delayed = makeDeferred<HttpResponseLike>();
+    const orig = pc.handle;
+    let attempt = 0;
+    pc.handle = async (url, init) => {
+      const path = new URL(url).pathname;
+      if (path === '/tablet/role/book') return jsonRes({
+        roleId: pc.mine, storyTitle: pc.title, sourcePageCount: 3, openedPages: 0, chapters: [],
+        roundUnseal: { binding: 'device-round', identity: { sessionId: 's1', roleId: 'role-1', generation: 0,
+          claimEpoch: 1, transitionEpoch: 0, instanceId: 'server-instance' }, rounds: [{ roundId: 'round-1', endPage: 2 }] },
+      });
+      if (path === '/tablet/role/open-round/round-1') {
+        if (++attempt === 1) return jsonRes({ opened: false, openedPages: 3 }, 409);
+        return delayed.promise;
+      }
+      return orig(url, init);
+    };
+    const state = await connectFake(pc);
+    try {
+      expect(await state.openRound('round-1')).toBe(false);
+      expect(state.openedPages).toBe(0);
+      const old = state.openRound('round-1');
+      pc.mine = 'role-2';
+      await state.poll();
+      delayed.resolve(jsonRes({ opened: true, openedPages: 2 }));
+      expect(await old).toBe(false);
+      expect(state.availableBookRounds).toEqual([]);
+      expect(state.openedPages).toBe(0);
+      expect(attempt).toBe(2);
+    } finally { state.dispose(); }
+  });
+
   test('阅读进度上报回传读取时的完整服务端身份', async () => {
     const pc = new FakePc();
     pc.mine = 'role-1';
@@ -309,6 +393,55 @@ describe('轮询容错与加载不卡死', () => {
       state.setPage(2);
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(pc.readingProgressWrites).toMatchObject([{ sourcePageNumber: 2, identity: { roleId: 'role-1' } }]);
+    } finally { state.dispose(); }
+  });
+
+  test('进度接口暂时回传残缺身份时不采信页码，下一轮补读不丢本地翻页', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    pc.progressPage = 3;
+    pc.progressReads.push(Promise.resolve(jsonRes({
+      identity: { roleId: pc.mine }, settings: { sourcePageNumber: 3 },
+    })));
+    const state = await connectFake(pc);
+    try {
+      expect(state.page).toBe(2); // loadFixtures starts on page two.
+      expect(pc.progressReads).toHaveLength(0);
+      state.setPage(1);
+      expect(pc.readingProgressWrites).toHaveLength(0);
+      await state.poll();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(state.page).toBe(1);
+      expect(pc.readingProgressWrites).toMatchObject([
+        { sourcePageNumber: 1, identity: { roleId: pc.mine, claimEpoch: 1, instanceId: 'server-instance' } },
+      ]);
+    } finally { state.dispose(); }
+  });
+
+  test('旧局阅读进度补读晚到，不能覆盖新局同名角色的页码或补发旧页', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const delayed = makeDeferred<HttpResponseLike>();
+    pc.progressReads.push(Promise.resolve(jsonRes({}, 503)), delayed.promise);
+    const state = await connectFake(pc);
+    try {
+      state.setPage(2);
+      await state.poll();
+      expect(pc.progressReads).toHaveLength(0);
+      pc.generation++;
+      pc.progressPage = 3;
+      await state.poll();
+      expect(state.page).toBe(3);
+      delayed.resolve(jsonRes({
+        identity: { roleId: pc.mine, sessionId: 's1', generation: 0, claimEpoch: 1, transitionEpoch: 0, instanceId: 'server-instance' },
+        settings: { sourcePageNumber: 1 },
+      }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(state.page).toBe(3);
+      expect(pc.readingProgressWrites).toHaveLength(0);
+      state.setPage(1);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pc.readingProgressWrites).toMatchObject([{ sourcePageNumber: 1, identity: { generation: pc.generation } }]);
     } finally { state.dispose(); }
   });
 

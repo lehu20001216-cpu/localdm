@@ -636,10 +636,14 @@ public sealed class TabletAppTests : IDisposable
         var port = await TabletTestEndpoint.StartAsync(host, ct);
         try
         {
-            using var handler = new HttpClientHandler { UseCookies = true };
+            using var handler = new HttpClientHandler { UseCookies = true, AllowAutoRedirect = false };
             using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             using var root = await client.GetAsync("/", ct);
-            Assert.True(root.IsSuccessStatusCode);
+            // This API-only host issues a session redirect, not a Flutter app build.
+            Assert.Equal(HttpStatusCode.Redirect, root.StatusCode);
+            Assert.Equal("/app/", root.Headers.Location?.ToString());
+            Assert.Contains(root.Headers.GetValues("Set-Cookie"),
+                value => value.StartsWith(TabletSessions.CookieName + "=", StringComparison.Ordinal));
             using var claim = await client.PostAsync("/tablet/claim?roleId=r1", null, ct);
             Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
 
@@ -699,13 +703,7 @@ public sealed class TabletAppTests : IDisposable
 
     private static string RepoRoot(string projectFileName)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "LocalDm.slnx")))
-        {
-            dir = dir.Parent;
-        }
-
-        var root = dir?.FullName ?? throw new InvalidOperationException("找不到仓库根目录。");
+        var root = FixturePath.RepositoryRoot();
         var project = Directory.GetFiles(Path.Combine(root, "src"), projectFileName, SearchOption.AllDirectories)
             .Single();
         return project;

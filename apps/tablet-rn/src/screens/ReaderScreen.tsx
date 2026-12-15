@@ -1030,11 +1030,14 @@ export function ReaderScreen({
   const [jumpGridMeasuredW, setJumpGridMeasuredW] = useState<number | null>(null);
   const jumpScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const jumpTotalItems = pageCount + (isRole && hasRoleCover ? 1 : 0);
+  const rounds = isRole ? (app.availableBookRounds ?? []) : [];
+  const hasRoundActions = rounds.length > 0;
+  const [openingRound, setOpeningRound] = useState(false);
   const jumpLayout = useMemo(
     () =>
       computeJumpGridLayout({
         winWidth: winW,
-        winHeight: winH,
+        winHeight: winH - (hasRoundActions ? 56 : 0),
         insetTop: insets.top,
         insetBottom: insets.bottom,
         insetLeft: insets.left,
@@ -1042,7 +1045,7 @@ export function ReaderScreen({
         totalItems: jumpTotalItems,
         measuredContentWidth: jumpGridMeasuredW,
       }),
-    [winW, winH, insets.top, insets.bottom, insets.left, insets.right, jumpTotalItems, jumpGridMeasuredW],
+    [winW, winH, insets.top, insets.bottom, insets.left, insets.right, jumpTotalItems, jumpGridMeasuredW, hasRoundActions],
   );
   const jumpActiveIndex = isRole && hasRoleCover
     ? (effectiveShowingCover ? 0 : currentPage)
@@ -1771,6 +1774,34 @@ export function ReaderScreen({
             <AppIcon name="x" size={16} color={palette.ink2} />
           </ActionPressable>
         </View>
+        {hasRoundActions && (
+          <View style={{ flexDirection: 'row', gap: 8, width: jumpLayout.contentWidth, marginBottom: 8 }}>
+            {rounds.map((id) => {
+              const label = id === 'round-1' ? '拆到第一回合末' : '拆到第二回合末';
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="button"
+                  accessibilityLabel={label}
+                  accessibilityState={{ disabled: openingRound, busy: openingRound }}
+                  disabled={openingRound}
+                  style={{ flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center',
+                    borderRadius: 12, backgroundColor: palette.inkFaint, opacity: openingRound ? 0.6 : 1 }}
+                  onPress={async () => {
+                    setOpeningRound(true);
+                    try {
+                      if (!(await app.openRound(id))) showToast('本次未确认拆封，请同步后重试');
+                    } finally {
+                      setOpeningRound(false);
+                    }
+                  }}
+                >
+                  <Text style={{ color: palette.ink, fontSize: 15 }}>{label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
         <ScrollView
           ref={jumpScrollRef}
           testID="jump-scroll"

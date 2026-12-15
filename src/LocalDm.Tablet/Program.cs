@@ -28,7 +28,7 @@ if (!string.IsNullOrWhiteSpace(packagePath))
         throw new InvalidOperationException("平板清单是旧版本：先在软件里打开一次这本剧本，让它重新准备。");
     }
 
-    content = new PackageTabletContent(package with { Tablet = manifest }, TabletAssetRoot.Resolve(packagePath, manifest));
+    content = new PackageTabletContent(package with { Tablet = manifest }, TabletAssetRoot.Resolve(packagePath, manifest), packagePath: packagePath);
 }
 else
 {

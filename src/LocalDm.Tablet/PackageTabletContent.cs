@@ -11,7 +11,7 @@ namespace LocalDm.Tablet;
 /// 清单里没有的卡、没准备好的组一律取不到（返回 false），不用整页图顶替。
 /// 角色本只给本人：按认领的角色取它自己的页与文字。
 /// </summary>
-public sealed class PackageTabletContent : ITabletContent
+public sealed partial class PackageTabletContent : ITabletContent
 {
     private readonly TabletManifest _manifest;
     private readonly ScriptPackage _script;
@@ -29,7 +29,7 @@ public sealed class PackageTabletContent : ITabletContent
     private readonly record struct VerifiedAssetStamp(long Length, long LastWriteTicksUtc, string ContentHash);
 
     public PackageTabletContent(ScriptPackage package, string assetRoot, string? gameId = null,
-        Func<byte[], ISeatCrop, byte[]?>? thumbnail = null)
+        Func<byte[], ISeatCrop, byte[]?>? thumbnail = null, string? packagePath = null)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentException.ThrowIfNullOrWhiteSpace(assetRoot);
@@ -59,6 +59,7 @@ public sealed class PackageTabletContent : ITabletContent
         }
         _roleSourcePages = RoleBookSourceIndex.For(package).Pages;
         RoleBooks = BuildRoleBooks(package, _roleSourcePages);
+        LoadReviewedRounds(packagePath);
     }
 
     private readonly Dictionary<string, byte[]> _seatImages = new(StringComparer.Ordinal);

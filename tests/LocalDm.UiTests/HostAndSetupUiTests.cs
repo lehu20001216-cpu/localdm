@@ -18,7 +18,9 @@ namespace LocalDm.UiTests;
 
 public sealed partial class HostAndSetupUiTests
 {
-    private const string AuditDir = @"d:\2\dev\dm\artifacts\ui-audit\host-after";
+    private static readonly string AuditDir = Path.Combine(
+        Environment.GetEnvironmentVariable("LOCALDM_AUDITS_DIR") ?? AppContext.BaseDirectory,
+        "ui-audit", "host-after");
 
     [Fact]
     public async Task HostView_uses_wrap_panels_compact_heights_and_keeps_chat_readable_at_200_percent()

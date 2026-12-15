@@ -22,10 +22,13 @@ const common = {
 const motion = {
   displayName: 'motion',
   preset: 'jest-expo/web',
-  // pnpm can place another React beside react-native-web. Its hooks must share
-  // the tablet renderer's dispatcher, even when both copies have the same version.
+  // Hoisted web components must share the renderer's React dispatcher under pnpm.
   moduleNameMapper: {
     '^react$': require.resolve('react').replace(/\\/g, '/'),
+    '^react/jsx-runtime$': require.resolve('react/jsx-runtime').replace(/\\/g, '/'),
+    '^react/jsx-dev-runtime$': require.resolve('react/jsx-dev-runtime').replace(/\\/g, '/'),
+    '^react-dom$': require.resolve('react-dom').replace(/\\/g, '/'),
+    '^react-dom/client$': require.resolve('react-dom/client').replace(/\\/g, '/'),
   },
   setupFiles: ['<rootDir>/jest.motion.setup.js'],
   testMatch: ['**/__tests__/motionSpec.test.tsx', '**/__tests__/designAnimation.test.tsx', '**/__tests__/cssMotion.test.tsx'],

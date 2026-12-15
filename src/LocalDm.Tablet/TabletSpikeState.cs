@@ -508,11 +508,15 @@ public sealed class TabletSpikeState
         out TabletRole role,
         out ITabletContent activeContent,
         out RoleBookText book,
-        out int openedPages)
+        out int openedPages,
+        out TabletTaskIdentity identity,
+        out string roundBinding)
     {
         role = null!;
         activeContent = null!;
         book = null!;
+        identity = null!;
+        roundBinding = string.Empty;
         openedPages = 0;
         lock (_claimGate)
         {
@@ -529,6 +533,8 @@ public sealed class TabletSpikeState
             role = claimedRole;
             activeContent = content;
             book = claimedBook;
+            identity = CaptureCurrentTaskIdentityLocked(sessionKey);
+            roundBinding = session.RoundBinding;
             openedPages = session.OpenedPages;
             return true;
         }
@@ -1582,6 +1588,49 @@ public sealed class TabletSpikeState
         }
     }
 
+    // Called inside the same per-role lock used by single-page opening.
+    internal async Task<(RoleBookPageCommitResult Result, int Opened)> CommitReviewedRoundAsync(
+        string key, TabletTaskIdentity expected, string liveId, string roundId, string? binding,
+        IEpistemicLedgerWriter? writer, CancellationToken cancellationToken)
+    {
+        await _claimMutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            int target;
+            PackageTabletContent package;
+            var roleId = expected.RoleId!;
+            lock (_claimGate)
+            {
+                if (!IsTaskIdentityCurrentLocked(expected, key, liveId, requireLiveSession: true) ||
+                    _sessions[key].RoundBinding != binding ||
+                    ResolveActiveContent() is not (TabletStoryState.Ready, PackageTabletContent active) ||
+                    active.ReviewedRoundsFor(roleId).FirstOrDefault(r => r.RoundId == roundId) is not { } round)
+                    return (RoleBookPageCommitResult.RoleChanged, 0);
+
+                package = active;
+                var opened = _sessions[key].OpenedPages;
+                target = Math.Max(opened, round.EndPage);
+                if (target == opened) return (RoleBookPageCommitResult.Committed, opened);
+            }
+
+            // Do not cancel a write halfway if the tablet disconnects. A retry is idempotent.
+            if (writer is null || !await writer.SetRoleBookPageProgressAsync(liveId, roleId, target, CancellationToken.None)
+                    .ConfigureAwait(false))
+                return (RoleBookPageCommitResult.PersistenceFailed, 0);
+
+            lock (_claimGate)
+            {
+                if (!IsTaskIdentityCurrentLocked(expected, key, liveId, requireLiveSession: true) ||
+                    !ReferenceEquals(package, ResolveActiveContent().Content))
+                    return (RoleBookPageCommitResult.RoleChanged, 0);
+                var session = _sessions[key];
+                session.OpenedPages = Math.Max(session.OpenedPages, target);
+                return (RoleBookPageCommitResult.Committed, session.OpenedPages);
+            }
+        }
+        finally { _claimMutationGate.Release(); }
+    }
+
     /// <summary>在角色页锁内校验下一页，但不提前暴露尚未写盘的进度。</summary>
     public RoleBookPagePreparation PrepareRoleBookPage(
         string key,
@@ -2201,6 +2250,8 @@ public sealed class TabletSpikeState
     public sealed class SessionEntry
     {
         private string? _roleId;
+        // ClaimEpoch is local to a device. Two new devices may both be on epoch one.
+        internal string RoundBinding { get; } = Guid.NewGuid().ToString("N");
         public long ClaimEpoch { get; private set; }
         public string? RoleId
         {

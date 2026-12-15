@@ -1136,13 +1136,7 @@ public sealed class TabletSecurityAndConcurrencyTests
 
     private static string Project(string projectFileName)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "LocalDm.slnx")))
-        {
-            dir = dir.Parent;
-        }
-
-        var root = dir?.FullName ?? throw new InvalidOperationException("找不到仓库根目录。");
+        var root = FixturePath.RepositoryRoot();
         return Directory.GetFiles(Path.Combine(root, "src"), projectFileName, SearchOption.AllDirectories).Single();
     }
 
