@@ -6,6 +6,11 @@ import { fileURLToPath } from 'node:url'
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const source = join(root, 'design/tokens/paletale.tokens.json')
 const unit = JSON.parse(readFileSync(source, 'utf8')).shared['space-1'].$value.value
+const v2DesignOracleFiles = new Set([
+  'apps/pc-ui/src/styles/v2-boot.css',
+  'apps/pc-ui/src/styles/v2-import.css',
+  'apps/pc-ui/src/styles/v2-settings.css',
+])
 const rows = []
 function scan(dir, pc) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -13,7 +18,11 @@ function scan(dir, pc) {
     if (entry.isDirectory()) { scan(file, pc); continue }
     if (!entry.isFile() || !(pc ? /\.css$/ : /(?<!\.test)\.tsx?$/).test(entry.name)) continue
     const path = relative(root, file).split(sep).join('/')
+    // Verbatim v2 design-oracle ports (.local/design/第二版/) follow oracle dimensions verbatim.
     const frozen = /(?:\.generated\.|\/generated\/|\/ported\/)/.test(path)
+      || v2DesignOracleFiles.has(path)
+      || path.startsWith('apps/tablet-rn/src/v2/')
+      || path.startsWith('apps/tablet-rn/src/v2-pages/')
     const raw = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, s=>s.replace(/[^\n]/g, ' '))
     // Ignore formulas, typography, transforms, shadows, radii, strokes and absolute offsets.
     const re = pc
