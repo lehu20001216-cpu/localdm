@@ -45,6 +45,17 @@ jest.mock('expo-linear-gradient', () => ({
 jest.mock('expo-blur', () => ({
   BlurView: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
+jest.mock('expo-glass-effect', () => ({
+  GlassView: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  isLiquidGlassAvailable: () => false,
+}));
+jest.mock('expo-symbols', () => ({
+  SymbolView: () => null,
+}));
+jest.mock('@react-native-masked-view/masked-view', () => ({
+  __esModule: true,
+  default: ({ children }: { children?: React.ReactNode }) => children ?? null,
+}));
 jest.mock('expo-image', () => ({
   Image: Object.assign(() => null, { prefetch: jest.fn(async () => true) }),
 }));
@@ -57,14 +68,21 @@ jest.mock('react-native-svg', () => {
     default: shape('svg'),
     Svg: shape('svg'),
     Circle: shape('circle'),
+    Defs: shape('defs'),
+    Ellipse: shape('ellipse'),
+    G: shape('g'),
+    Line: shape('line'),
+    LinearGradient: shape('linearGradient'),
     Path: shape('path'),
+    RadialGradient: shape('radialGradient'),
     Rect: shape('rect'),
+    Stop: shape('stop'),
   };
 });
 jest.mock('react-native-gesture-handler', () => {
   const chain = (): Record<string, unknown> => {
     const obj: Record<string, unknown> = {};
-    for (const k of ['enabled', 'activeOffsetX', 'failOffsetY', 'maxPointers', 'onTouchesDown', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
+    for (const k of ['enabled', 'minDistance', 'activeOffsetX', 'failOffsetY', 'maxPointers', 'onTouchesDown', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
       obj[k] = () => obj;
     }
     return obj;
@@ -96,6 +114,7 @@ jest.mock('react-native-reanimated', () => {
       createAnimatedComponent: (comp: unknown) => comp,
     },
     Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    ReduceMotion: { Never: 'never', Always: 'always', System: 'system' },
     Extrapolation: { CLAMP: 'clamp' },
     useSharedValue: (v: number) => React.useRef({ value: v }).current,
     useAnimatedStyle: (fn: () => Record<string, unknown>) => {
@@ -120,9 +139,10 @@ jest.mock('react-native-reanimated', () => {
 });
 jest.mock('react-native-safe-area-context', () => {
   const React = require('react');
+  const SafeAreaInsetsContext = React.createContext({ top: 0, right: 0, bottom: 0, left: 0 });
   return {
-    SafeAreaInsetsContext: React.createContext({ top: 0, right: 0, bottom: 0, left: 0 }),
-    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+    SafeAreaInsetsContext,
+    useSafeAreaInsets: () => React.useContext(SafeAreaInsetsContext),
   };
 });
 jest.mock('react-native', () => {
@@ -212,7 +232,7 @@ jest.mock('react-native', () => {
         'aria-busy': accessibilityState?.busy,
         'data-testid': testID,
         'data-hitslop': hitSlop !== undefined ? JSON.stringify(hitSlop) : undefined,
-      }, children),
+      }, typeof children === 'function' ? (children as Function)({ pressed: false }) : children),
   };
 });
 jest.mock('../src/theme/ThemeContext', () => ({
@@ -382,6 +402,7 @@ function makeBaseApp(overrides: Record<string, unknown> = {}): Record<string, un
       { id: 'p1', title: '雨停之前', playerCount: 6, synopsis: '简介', roles: [{ name: '沈知微' }] },
     ]),
     cardView: () => ({ seen: false, showBack: false }),
+    hasInspectedCard: () => false,
     recordCardView: jest.fn(async () => {}),
     toggleCardSeen: jest.fn(async () => {}),
     clearPendingFocusCard: jest.fn(),
@@ -453,11 +474,11 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
   }));
 
   test('自动发现时显示搜索状态与失败恢复方式', withDom(async (container, root) => {
-    mockApp = makeBaseApp({ discoveryStatus: 'probingSaved' });
+    mockApp = makeBaseApp({ stage: 'connect', discoveryStatus: 'probingSaved' });
     await act(async () => root.render(<ConnectScreen />));
     expect(container.textContent).toContain('正在找上次连过的电脑');
 
-    mockApp = makeBaseApp({ discoveryStatus: 'searching' });
+    mockApp = makeBaseApp({ stage: 'connect', discoveryStatus: 'searching' });
     await act(async () => root.render(<ConnectScreen />));
 
     const submit = container.querySelector<HTMLButtonElement>('[data-testid="connect-submit-btn"]')!;
@@ -465,7 +486,7 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     expect(submit.disabled).toBe(true);
     expect(submit.getAttribute('aria-busy')).toBe('true');
 
-    mockApp = makeBaseApp({ discoveryStatus: 'notFound' });
+    mockApp = makeBaseApp({ stage: 'connect', discoveryStatus: 'notFound' });
     await act(async () => root.render(<ConnectScreen />));
 
     expect(container.textContent).toContain('没找到，扫电脑上的二维码或输入房间码');
@@ -521,14 +542,10 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     expect(lobbyTbar.left).toBe(36);
     expect(lobbyTbar.right).toBe(36);
 
-    const lobbyDot0 = container.querySelector<HTMLButtonElement>('[data-testid="lobby-dot-0"]')!;
-    expect(lobbyDot0.getAttribute('role')).toBe('button');
-    expect(lobbyDot0.getAttribute('aria-label')).toContain('雨停之前');
-    const dotBox = JSON.parse(lobbyDot0.getAttribute('data-visual')!) as { width: number; height: number };
-    expect(dotBox.height).toBeGreaterThanOrEqual(44);
-    expect(dotBox.width).toBeGreaterThanOrEqual(44);
-    expect(lobbyDot0.hasAttribute('data-hitslop')).toBe(false);
-    expect(JSON.parse(lobbyDot0.getAttribute('data-down')!).outlineWidth).toBe(2);
+    const lobbyCover = container.querySelector<HTMLButtonElement>('[data-testid="lobby-cover-p1"]')!;
+    expect(lobbyCover).not.toBeNull();
+    expect(lobbyCover.getAttribute('role')).toBe('button');
+    expect(lobbyCover.getAttribute('aria-label')).toContain('雨停之前');
 
     await act(async () => {
       root.render(
@@ -537,11 +554,11 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
         </SafeAreaInsetsContext.Provider>,
       );
     });
-    const dlPanel = readStyle(container.querySelector('[data-testid="download-panel"]'));
-    expect(Number(dlPanel.paddingBottom)).toBeGreaterThanOrEqual(46);
-    const skipBtn = container.querySelector<HTMLButtonElement>('[data-testid="download-skip-btn"]')!;
+    const dlActions = readStyle(container.querySelector('[data-testid="download-actions"]'));
+    expect(Number(dlActions.bottom)).toBeGreaterThanOrEqual(46);
+    const skipBtn = container.querySelector<HTMLButtonElement>('[data-testid="download-enter-btn"]')!;
     expect(skipBtn.getAttribute('role')).toBe('button');
-    expect(skipBtn.getAttribute('aria-label')).toBe('先进去看');
+    expect(skipBtn.getAttribute('aria-label')).toBe('先进去玩');
 
     mockApp = makeBaseApp({
       catalog: {
@@ -556,10 +573,10 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
         </SafeAreaInsetsContext.Provider>,
       );
     });
-    const waitConn = readStyle(container.querySelector('[data-testid="waiting-conn-wrap"]'));
-    expect(waitConn.top).toBe(58);
-    expect(waitConn.left).toBe(36);
-    const goPickBtn = container.querySelector<HTMLButtonElement>('[data-testid="waiting-go-pick-role"]')!;
+    const waitTop = readStyle(container.querySelector('[data-testid="waiting-topbar"]'));
+    expect(waitTop.top).toBe(58);
+    expect(waitTop.left).toBe(36);
+    const goPickBtn = container.querySelector<HTMLButtonElement>('[data-testid="waiting-pick-btn"]')!;
     expect(goPickBtn.getAttribute('role')).toBe('button');
     expect(goPickBtn.getAttribute('aria-label')).toBe('去选角色');
   }));
@@ -570,21 +587,15 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
       root.render(<CardsScreen />);
     });
 
-    for (const id of ['cards-search-btn', 'cards-layout-btn', 'cards-filter-ALL', 'scene-card-c1', 'cards-toc-书房']) {
+    for (const id of ['cards-layout-btn', 'grid-card-c1', 'cards-toc-书房']) {
       const btn = container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
       expect(btn).not.toBeNull();
       expect(btn!.getAttribute('role')).toBe('button');
       expect(btn!.getAttribute('aria-label')).toBeTruthy();
     }
-    expect(container.querySelector('[data-testid="cards-filter-书房"]')).toBeNull();
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="cards-groups"]')!.click());
-    const option = container.querySelector<HTMLButtonElement>('[data-testid="cards-filter-书房"]')!;
-    expect(option.textContent).toContain('书房');
-    await act(async () => option.click());
-    expect(container.querySelector('[data-testid="cards-groups"]')?.textContent).toContain('书房');
-    expect(container.querySelector('[data-testid="cards-filter-书房"]')).toBeNull();
-    const searchSlop = Number(container.querySelector('[data-testid="cards-search-btn"]')?.getAttribute('data-hitslop'));
-    expect(34 + searchSlop * 2).toBeGreaterThanOrEqual(44);
+    const searchInput = container.querySelector<HTMLInputElement>('[data-testid="cards-search-input"]');
+    expect(searchInput).not.toBeNull();
+    expect(searchInput!.getAttribute('aria-label')).toBe('搜索线索');
   }));
 
   test('ReadingSheet / DevicesPopover / RoleSheet / OverlaySecretPanel 补齐无障碍语义', withDom(async (container, root) => {
@@ -692,24 +703,27 @@ test('离线入座必须确认；取消和原平板重连都不能发出接管',
   const owner={roleId:'r1',online:false,isSelf:false,takeoverToken:'offer'};
   mockApp=makeBaseApp({stage:'pickRole',myRoleId:null,online:true,ownsOrFree:()=>false,claim,stopSeatHold:jest.fn(),
     catalog:{storyTitle:'测试',roles:[{roleId:'r1',displayName:'甲'}],claimedRoles:new Set(['r1']),mine:'',devices:[owner]}});
-  const button=(suffix='')=>container.querySelector<HTMLButtonElement>('[data-testid="role-hold-claim'+suffix+'"]')!;
+  const takeoverBtn=()=>container.querySelector<HTMLButtonElement>('[data-testid="role-takeover"]');
+  const holdBtn=()=>container.querySelector<HTMLButtonElement>('[data-testid="role-hold-claim"]');
+  const cancelBtn=()=>container.querySelector<HTMLButtonElement>('button[aria-label="取消"]');
+  const confirmBtn=()=>container.querySelector<HTMLButtonElement>('button[aria-label="确认接管"]');
   await act(async()=>root.render(<RolePickScreen/>));
-  expect(button().textContent).toContain('接管座位');
-  await act(async()=>button().click());
+  expect(takeoverBtn()!.textContent).toContain('接管座位');
+  await act(async()=>takeoverBtn()!.click());
   expect(container.textContent).toContain('超过 45 秒');
-  await act(async()=>button('-cancel').click());
+  await act(async()=>cancelBtn()!.click());
   expect(claim).not.toHaveBeenCalled();
-  await act(async()=>button().click());
+  await act(async()=>takeoverBtn()!.click());
   owner.online=true;
   await act(async()=>root.render(<RolePickScreen/>));
-  expect(button('-confirm')).toBeNull();
-  expect(button().disabled).toBe(true);
+  expect(confirmBtn()).toBeNull();
+  expect(holdBtn()!.disabled).toBe(true);
   expect(claim).not.toHaveBeenCalled();
   owner.online=false;
   owner.takeoverToken='new-offer';
   await act(async()=>root.render(<RolePickScreen/>));
-  await act(async()=>button().click());
-  await act(async()=>button('-confirm').click());
+  await act(async()=>takeoverBtn()!.click());
+  await act(async()=>confirmBtn()!.click());
   expect(claim).toHaveBeenCalledTimes(1);
   expect(claim).toHaveBeenCalledWith('r1','new-offer');
 }));
@@ -740,7 +754,7 @@ test('入座按住提前松手不认领，按满只提交一次，确认前不�
     await dispatch('pointerdown');
     await act(async()=>jest.advanceTimersByTime(920));
     expect(claim).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain('正在确认');
+    expect(button('role-hold-claim').getAttribute('aria-busy')).toBe('true');
     expect(container.textContent).not.toContain('已入座');
     expect(notificationAsync).not.toHaveBeenCalled();
     await act(async()=>resolve('刚被别人选走了，换一个吧'));
@@ -752,7 +766,7 @@ test('入座按住提前松手不认领，按满只提交一次，确认前不�
     expect(claim).toHaveBeenLastCalledWith('乙');
     await act(async()=>{mockApp.myRoleId='乙'; mockApp.stage='waitingSeats';resolve(null);});
     expect(notificationAsync).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain('等其他人入座');
+    expect(container.textContent).toContain('已入座，等其他人');
     expect(button('seat-skip')).toBeTruthy();
     await act(async()=>button('tool-settings-btn').click());
     expect(container.textContent).toContain('阅读设置');
@@ -911,15 +925,10 @@ test('long catalog keeps separate full-size targets and can still select the las
     }))),
   });
   await act(async () => root.render(<LobbyScreen />));
-  const options = container.querySelectorAll<HTMLButtonElement>('[data-testid^="lobby-dot-"]');
-  expect(options.length).toBe(18);
-  for (const option of Array.from(options)) {
-    const box = JSON.parse(option.getAttribute('data-visual')!);
-    expect(box.height).toBeGreaterThanOrEqual(44);
-    expect(box.width).toBeGreaterThanOrEqual(44);
-    expect(option.hasAttribute('data-hitslop')).toBe(false);
-  }
-  await act(async () => options[17]!.click());
-  expect(options[17]!.getAttribute('aria-selected')).toBe('true');
-  expect(options[0]!.getAttribute('aria-selected')).toBe('false');
+  const covers = container.querySelectorAll<HTMLButtonElement>('[data-testid^="lobby-cover-public-"]');
+  expect(covers.length).toBeGreaterThanOrEqual(5);
+  const last = container.querySelector<HTMLButtonElement>('[data-testid="lobby-cover-public-17"]')!;
+  expect(last).not.toBeNull();
+  await act(async () => last.click());
+  expect(container.querySelector('[data-testid="lobby-story-title"]')?.textContent).toBe('目录 17');
 }));

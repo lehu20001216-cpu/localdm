@@ -4,20 +4,22 @@ import { Image, Platform } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { cardFaceAspectRatio } from '../data/models';
-import { cardImageSource, cardThumbImageSource, isCardFaceVisible, seatImageSource } from '../data/pageImages';
+import { cardImageSource, cardThumbImageSource, isCardFaceVisible } from '../data/pageImages';
 import { getPref, setPref } from '../data/storage';
 import { useAppReducedMotion } from '../theme/motion';
 import { groupLabel, matchesClue } from '../utils/clueIndex';
 import { playSfx } from '../utils/sfx';
 import { CluesView, type CluesViewProps } from '../v2/CluesView';
 import type { ClueImage, V2Clue } from '../v2/ClueCard';
-import type { V2Section } from '../v2/Frame';
+import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
+import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import { useSessionFrame } from './ReaderPort';
 import { comparisonScope, orderCards } from './utils/clueBindings';
 import { V2Screen } from './V2Screen';
 
 export { RollingCount } from './CardStage';
 
-type Options = { justReconnected?: boolean; onDevices?: () => void };
+type Options = { justReconnected?: boolean; onDevices?: () => void; status?: React.ReactNode };
 type Layout = CluesViewProps['layout'];
 let cachedLayout: Layout = 'fan';
 
@@ -33,7 +35,7 @@ export function CardsScreen(props: Options) {
   return <V2Screen><TableCards key={scope} scope={scope} {...props} /></V2Screen>;
 }
 
-function TableCards({ scope, justReconnected, onDevices }: Options & { scope: string }) {
+function TableCards({ scope, justReconnected, onDevices, status }: Options & { scope: string }) {
   const app = useAppState();
   const reduced = useAppReducedMotion();
   const [layout, setLayout] = useState<Layout>(() => app.showDemoMode ? 'fan' : cachedLayout);
@@ -156,7 +158,9 @@ function TableCards({ scope, justReconnected, onDevices }: Options & { scope: st
   }, [app, scope]);
 
   const wasImmersive = useRef<boolean | null>(null);
+  const [viewerOpen, setViewerOpen] = useState(false);
   const onViewer = useCallback((open: boolean) => {
+    setViewerOpen(open);
     if (open && wasImmersive.current === null) {
       wasImmersive.current = app.immersive;
       app.setCardViewerOpen(true);
@@ -171,41 +175,19 @@ function TableCards({ scope, justReconnected, onDevices }: Options & { scope: st
   }, [app]);
   useEffect(() => () => onViewer(false), [onViewer]);
 
-  const freshTabs: V2Section[] = [];
-  if (app.hasNewCards) freshTabs.push('cards');
-  if (app.unreadTalk) freshTabs.push('talk');
-  if (app.unreadWhisper && app.myRoleId) freshTabs.push('whisper');
-  const role = app.myRole;
-  const avatar = role?.seatImage && app.catalog.roles.every(r => !!r.seatImage)
-    ? seatImageSource(app.api, role.seatImage) ?? null : null;
-  const frame: CluesViewProps['frame'] = {
-    fresh: freshTabs,
-    onSection: next => {
-      if (next === 'manual' && !app.handbookPageCount && !(app.truthUnlocked && app.truthPageCount)) return;
-      tap();
-      app.select(next);
-    },
-    seat: { name: role?.displayName ?? '未选角色', avatar, admin: app.isAdmin },
-    onSeat: () => { playSfx('tap'); app.roleSheetOpen = true; app.notify(); },
-    onDevices: () => { if (app.isAdmin) { playSfx('tap'); onDevices?.(); } },
-    phase: app.ui?.phaseIndex > 0 ? { number: app.ui.phaseIndex, name: app.ui.phaseTitle } : null,
-    onPhase: () => {
-      playSfx('tap');
-      if (!app.online) { void app.refreshNow(); return; }
-      app.phaseSheetOpen = true;
-      app.notify();
-    },
-    network: !app.online ? 'offline' : justReconnected ? 'back' :
-      app.connectionHealth === 'suspected' ? 'reconnecting' : 'online',
-    onReconnect: () => { playSfx('tap'); void app.refreshNow(); },
-    onSettings: () => { playSfx('tap'); app.readingSheetOpen = true; app.notify(); },
-  };
+  const { frame, seatModal, controls } = useSessionFrame(justReconnected ?? false, onDevices ?? (() => {}));
+  const modalOpen = controls.settings.visible || seatModal.visible;
 
   return (
-    <CluesView frame={frame} clues={dealt ? clues : []} groups={groups} groupName={groupLabel}
-      image={image} matches={matches} layout={layout} onLayout={chooseLayout}
-      onFlip={onFlip} onToggleSeen={onToggleSeen} onShown={onShown} onViewer={onViewer}
-      scope={scope} openId={dealt ? app.pendingFocusCardId : null}
-      onOpened={onOpened} toast={toast} />
+    <>
+      <CluesView frame={frame} clues={dealt ? clues : []} groups={groups} groupName={groupLabel}
+        image={image} matches={matches} layout={layout} onLayout={chooseLayout}
+        onFlip={onFlip} onToggleSeen={onToggleSeen} onShown={onShown} onViewer={onViewer}
+        scope={scope} openId={dealt ? app.pendingFocusCardId : null}
+        onOpened={onOpened} toast={toast} />
+      {!app.cardViewerOpen && !viewerOpen && !modalOpen && status}
+      <ReadingSettingsModal {...controls.settings} />
+      <RoleSeatModal {...seatModal} />
+    </>
   );
 }
