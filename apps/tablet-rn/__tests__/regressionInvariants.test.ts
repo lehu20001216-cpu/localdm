@@ -429,14 +429,15 @@ describe('平板端防退化机械守卫', () => {
       'components/ChatMessageBlocks.tsx',
       'components/ClueAttachmentControl.tsx',
       'components/ChatFanGalleryOverlay.tsx',
-      'screens/Shell.tsx',
     ]) {
       const text = readRel(thumbRel);
       expect(text).toContain('cardThumbImageSource');
       expect(text).not.toContain('cardImageSource(');
     }
+    expect(readRel('screens/ChatPort.tsx')).toContain('cardThumbImageSource');
+    expect(readRel('screens/Shell.tsx')).not.toContain('cardImageSource(');
 
-    for (const imgRel of ['screens/RolePickScreen.tsx', 'components/ReadingSheet.tsx']) {
+    for (const imgRel of ['v2/PickView.tsx', 'components/ReadingSheet.tsx']) {
       expect(readRel(imgRel)).toContain('cachePolicy="memory-disk"');
     }
   });

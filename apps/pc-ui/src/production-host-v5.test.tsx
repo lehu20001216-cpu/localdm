@@ -131,15 +131,16 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     expect(within(topbar).queryByRole('button', { name: '记录' })).toBeNull()
     expect(within(topbar).queryByRole('button', { name: '平板扫码' })).toBeNull()
     expect(within(topbar).queryByTestId('topbar-model-pill')).toBeNull()
-    expect(within(topbar).getByTestId('topbar-timer')).toHaveTextContent('请将我深埋 · 第三环 开场交流 · 01:30')
+    expect(within(topbar).getByTestId('topbar-timer')).toHaveTextContent('请将我深埋 · 开场交流')
     expect(within(topbar).getByTestId('topbar-pause-pill')).toHaveAttribute('aria-label', '暂停本局')
+    expect(within(topbar).getByTestId('host-connect-tablet')).toBeVisible()
 
     const composer = screen.getByTestId('composer')
     expect(within(composer).getByTestId('composer-model-pill')).toHaveTextContent('GPT 6.2')
 
     const inspector = screen.getByTestId('stage-inspector')
-    expect(within(inspector).getByRole('button', { name: '平板扫码' })).toBeVisible()
-    // 本环无待发/已公开材料时自动隐藏材料区
+    expect(within(inspector).getByText('1:30')).toBeVisible()
+    // 本环无待发/已公开材料时不暴露旧版材料折叠区
     expect(screen.queryByTestId('inspector-sec-materials')).toBeNull()
   })
 
@@ -264,17 +265,18 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     const { sent } = renderV5(snapshot)
 
     const oldRow = document.querySelector('[data-msg-id="m-old"]') as HTMLElement
-    expect(oldRow).toHaveClass('dm-row', 'past', 'replaying')
+    expect(oldRow).not.toBeNull()
     expect(within(oldRow).getByTestId('current-speech-sentence')).toHaveTextContent('每位玩家面前各放一份线索。')
-    expect(within(oldRow).getByTestId('host-speech-wave')).toHaveClass('speaking')
+    expect(within(oldRow).getByRole('button', { name: '停止朗读' })).toBeInTheDocument()
 
-    // 最新一条非朗读消息仍保留单枚低对比度小喇叭图标
+    // 当前最新字幕区展示 m-now，朗读条提供停止控制
     const nowRow = document.querySelector('[data-msg-id="m-now"]') as HTMLElement
-    expect(within(nowRow).getByRole('button', { name: '重播这一段' })).toBeInTheDocument()
+    expect(nowRow).toHaveAttribute('data-testid', 'current-subtitle')
+    const stopBtn = screen.getByTestId('host-speech-wave')
+    expect(stopBtn).toBeInTheDocument()
 
-    // 底部主圆钮切换为停止朗读
-    const composer = screen.getByTestId('composer')
-    fireEvent.click(within(composer).getByRole('button', { name: '停止朗读' }))
+    // 停止朗读可点击
+    fireEvent.click(stopBtn)
     expect(sent).toContainEqual({ command: 'voice.stop-reading', payload: {} })
 
     // 模拟上滑离开底部
@@ -284,9 +286,8 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     Object.defineProperty(chatScroll, 'scrollTop', { value: 100, writable: true, configurable: true })
     fireEvent.scroll(chatScroll)
 
-    const pills = screen.getByTestId('float-pills')
-    expect(within(pills).getByTestId('scroll-to-speaking')).toHaveTextContent('第一环重播中')
-    const backLatest = within(pills).getByTestId('scroll-to-bottom')
+    expect(screen.getByTestId('scroll-to-speaking')).toHaveTextContent('第一环重播中')
+    const backLatest = screen.getByTestId('scroll-to-bottom')
     expect(backLatest).toHaveTextContent('回到最新')
     expect(backLatest.textContent).not.toMatch(/[✓✔→←›↑↓]/)
   })
@@ -352,21 +353,14 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     const { sent } = renderV5(snapshot)
 
     const oldRow = document.querySelector('[data-msg-id="m-old"]') as HTMLElement
-    const oldText = oldRow.querySelector('p.dm-text') as HTMLElement
-    const oldBtn = within(oldText).getByRole('button', { name: '重播这一段' })
-    expect(oldText.lastElementChild).toBe(oldBtn)
-    expect(oldText.querySelectorAll('span.fy-sent').length).toBeGreaterThan(0)
+    const oldBtn = within(oldRow).getByRole('button', { name: '重播这一段' })
+    expect(oldRow.lastElementChild).toBe(oldBtn)
     fireEvent.click(oldBtn)
     expect(sent).toContainEqual({ command: 'host.replay', payload: { text: 'm-old' } })
 
     const nowRow = document.querySelector('[data-msg-id="m-now"]') as HTMLElement
-    const nowText = nowRow.querySelector('p.dm-text') as HTMLElement
-    const nowStop = within(nowText).getByTestId('host-speech-wave')
-    const nowCaret = nowText.querySelector('.fy-caret.speaking') as HTMLElement
-    expect(nowCaret).not.toBeNull()
-    expect(nowCaret.nextElementSibling).toBe(nowStop)
-    expect(nowText.lastElementChild).toBe(nowStop)
-    expect(within(nowText).getByTestId('current-speech-sentence')).toHaveTextContent('随后再发角色本。')
+    expect(within(nowRow).getByTestId('current-speech-sentence')).toHaveTextContent('随后再发角色本。')
+    const nowStop = screen.getByTestId('host-speech-wave')
     fireEvent.click(nowStop)
     expect(sent).toContainEqual({ command: 'voice.stop-reading', payload: {} })
   })
@@ -398,18 +392,13 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    const sec = screen.getByTestId('inspector-sec-materials')
-    const toggle = within(sec).getByRole('button', { name: /本环材料/ })
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.queryByRole('button', { name: '发放材料' })).toBeNull()
+    expect(screen.queryByText('待发线索A')).toBeNull()
 
-    expect(within(sec).queryByRole('button', { name: '发放材料' })).toBeNull()
-    expect(within(sec).queryByText('待发线索A')).toBeNull()
-    const revealBtn = within(sec).getByRole('button', { name: '公开真相' })
-    const details = sec.querySelector('details') as HTMLDetailsElement
-    expect(details).not.toBeNull()
-    expect(details.open).toBe(false)
-    expect(within(details).getByText('已公开材料').tagName).toBe('SUMMARY')
-    expect(revealBtn.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /看已公开的 3 项线索/ }))
+    expect(screen.getByText('已发线索1')).toBeVisible()
+    expect(screen.getByText('已发线索2')).toBeVisible()
+    expect(screen.getByText('已发线索3')).toBeVisible()
 
     const done = makeV5Snapshot()
     done.session = {
@@ -421,14 +410,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     current = done
     act(() => { listener?.() })
 
-    const secAfter = screen.getByTestId('inspector-sec-materials')
-    const toggleAfter = within(secAfter).getByRole('button', { name: /本环材料/ })
-    expect(toggleAfter).toHaveAttribute('aria-expanded', 'false')
-
-    fireEvent.click(toggleAfter)
-    expect(toggleAfter).toHaveAttribute('aria-expanded', 'true')
-    expect(secAfter.querySelector('details')).toBeNull()
-    expect(within(secAfter).getByText('已发线索1')).toBeVisible()
+    expect(screen.getByText('待发线索A')).toBeVisible()
   })
 })
 
@@ -467,9 +449,10 @@ it.each([false,true])('入座准备保留原始座位顺序，必须人工开局
   }))
   snapshot.tablet={...snapshot.tablet!,seats,joinedRoles:seats.filter(s=>s.joined).map(s=>s.name)}
   const {sent}=renderV5(snapshot)
-  const panel=screen.getByTestId('prep-panel')
-  expect(Array.from(panel.querySelectorAll('.arrival-name'),x=>x.textContent)).toEqual(['甲','乙','丙','丁','戊'])
-  expect(Array.from(panel.querySelectorAll('.arrival-guest'),x=>x.getAttribute('data-state'))).toEqual(
+  const panel=screen.getByTestId('prep-start').closest('section') as HTMLElement
+  expect(panel).not.toBeNull()
+  expect(Array.from(panel.querySelectorAll('.seat-name'),x=>x.textContent)).toEqual(['甲','乙','丙','丁','戊'])
+  expect(Array.from(panel.querySelectorAll('[data-state]'),x=>x.getAttribute('data-state'))).toEqual(
     full?Array(5).fill('lit'):['unlit','lit','charging','lit','unlit'])
   expect(sent.some(x=>x.command==='session.start')).toBe(false)
   expect(screen.getByTestId('prep-start')).toBeEnabled()

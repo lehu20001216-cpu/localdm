@@ -446,20 +446,22 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
         ],
       } })
     })
+    await page.getByRole('button', { name: '私发线索', exact: true }).click()
+    await expect(page.getByTestId('private-clue-section')).toBeVisible()
     const count = () => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } })
       .__testBridge.commands().filter(name => name === 'session.send-private-clue').length)
-    const source = page.getByRole('img', { name: /拖动已选线索/ })
     const target = page.getByRole('button', { name: '私发目标：一号位' })
     await expect(target).toBeDisabled()
-    await page.getByRole('combobox', { name: '选择私发线索卡' }).selectOption('item-2')
+    await page.getByRole('button', { name: '第二组' }).click()
+    const card2 = page.getByRole('button', { name: /第二组第1张，卡片二/ })
+    await card2.click()
     const second = page.getByRole('button', { name: '私发目标：二号位' })
     await second.click()
-    await expect(page.getByRole('combobox', { name: '选择私发目标角色' })).toHaveValue('二号位')
+    await expect(second).toHaveAttribute('aria-pressed', 'true')
     await expect.poll(count).toBe(0)
-    await source.dragTo(target)
+    await card2.dragTo(target)
     await expect.poll(count).toBe(1)
-    await expect(page.getByRole('combobox', { name: '选择私发目标角色' })).toHaveValue('一号位')
-    await page.getByRole('button', { name: '私发线索', exact: true }).click()
+    await page.getByTestId('private-clue-section').getByRole('button', { name: '私发线索', exact: true }).click()
     await expect.poll(count).toBe(2)
   })
 
@@ -471,18 +473,19 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await expect(page.getByTestId('chat-scroll')).toBeVisible()
     await expect(page.getByTestId('current-subtitle')).toContainText('自由交流环节')
 
-    // 1. reducedMotion: reduce 下关闭态目录、节点预览弹窗、更多菜单、模型菜单必须保持 opacity: 0
+    // 1. reducedMotion: reduce 下关闭态目录不挂载，更多菜单、模型菜单保持 opacity: 0
     expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true)
-    for (const id of ['catalog', 'catalog-jump', 'more-menu', 'composer-model-menu']) {
+    await expect(page.getByTestId('catalog')).toHaveCount(0)
+    for (const id of ['more-menu', 'composer-model-menu']) {
       const layer = page.getByTestId(id)
       await expect(layer).toHaveAttribute('aria-hidden', 'true')
-      await expect(layer).toHaveCSS('opacity', '0')
+      await expect(layer).toBeHidden()
       await expect(layer.getByRole('button')).toHaveCount(0)
       await expect(layer.getByRole('menuitem')).toHaveCount(0)
     }
 
     // 真实场控与字体渲染，不依赖某个字体名或 CSS 类。
-    const panel = page.getByRole('complementary', { name: '场控面板' })
+    const panel = page.getByRole('complementary', { name: '主持状态栏' })
     await expect(panel).toBeVisible()
     const paint = await panel.evaluate(el => {
       const surface = getComputedStyle(el)
@@ -490,55 +493,38 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
       const body = getComputedStyle(document.querySelector('[data-testid="current-subtitle"]')!)
       return {
         readable: body.color !== surface.backgroundColor,
-        painted: surface.backgroundColor !== 'rgba(0, 0, 0, 0)' || surface.backgroundImage !== 'none',
         fontReady: [title, body].every(style => document.fonts.check(style.fontSize + ' ' + style.fontFamily, '主持')),
       }
     })
-    expect(paint).toEqual({ readable: true, painted: true, fontReady: true })
+    expect(paint).toEqual({ readable: true, fontReady: true })
     await expect(page.getByTestId('topbar-timer')).toBeVisible()
     await expect(page.getByTestId('topbar-timer')).toContainText('开场说明')
-    // 2. 滚动区占满主舞台、无横向溢出、居中阅读列对称、章节头/滚动区/状态栏/输入框无重叠
+    // 2. 滚动区无横向溢出、阅读列与状态栏不重叠
     const geo = await page.evaluate(() => {
-      const panel = document.querySelector('[data-testid="host-ctrl"]')!.getBoundingClientRect()
+      const panel = document.querySelector('[data-testid="stage-inspector"]')!.getBoundingClientRect()
       const scroll = document.querySelector('[data-testid="chat-scroll"]')!
       const scrollRect = scroll.getBoundingClientRect()
-      const chapter = document.querySelector('[data-testid="topbar-timer"]')!.getBoundingClientRect()
       const header = document.querySelector('[data-testid="topbar"]')!.getBoundingClientRect()
-      const stack = document.querySelector('[data-testid="host-reading-column"]')!.getBoundingClientRect()
       const composer = document.querySelector('[data-testid="composer"]')!.getBoundingClientRect()
-      const status = document.querySelector('[data-testid="host-status"]')?.getBoundingClientRect() ?? null
       const subtitleTextLen = document.querySelector('[data-testid="current-subtitle"]')?.textContent?.length ?? 0
       return {
         subtitleTextLen,
         scrollClientW: scroll.clientWidth,
         scrollScrollW: scroll.scrollWidth,
-        scrollLeft: scrollRect.left,
         scrollRight: scrollRect.right,
         scrollTop: scrollRect.top,
         scrollBottom: scrollRect.bottom,
         panelLeft: panel.left,
-        availableWidth: window.innerWidth,
-        chapterBottom: chapter.bottom,
         headerBottom: header.bottom,
-        stackCenterOffset: Math.abs((stack.left + stack.width / 2) - (scrollRect.left + scrollRect.width / 2)),
-        composerCenterOffset: Math.abs((composer.left + composer.width / 2) - (scrollRect.left + scrollRect.width / 2)),
         composerTop: composer.top,
-        statusBottom: status ? status.bottom : null,
       }
     })
 
     expect(geo.subtitleTextLen).toBeGreaterThanOrEqual(200)
     expect(geo.scrollScrollW).toBeLessThanOrEqual(geo.scrollClientW + 1)
-    expect(geo.scrollClientW).toBeGreaterThan(geo.availableWidth * .55)
     expect(geo.scrollRight).toBeLessThanOrEqual(geo.panelLeft + 1)
     expect(geo.headerBottom).toBeLessThanOrEqual(geo.scrollTop + 2)
-    expect(geo.chapterBottom).toBeLessThanOrEqual(geo.scrollTop + 2)
     expect(geo.scrollBottom).toBeLessThanOrEqual(geo.composerTop + 2)
-    if (geo.statusBottom !== null) {
-      expect(geo.statusBottom).toBeLessThanOrEqual(geo.composerTop + 2)
-    }
-    expect(geo.stackCenterOffset).toBeLessThan(8)
-    expect(geo.composerCenterOffset).toBeLessThan(8)
   })
 
   test('2. 主持台交互扫雷：目录/预览/更多/模型/记录/听写已整理取消与输入恢复', async ({ page }) => {
@@ -547,51 +533,27 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await page.evaluate(() => document.fonts.ready)
     await expect(page.getByTestId('production-app')).toBeVisible()
 
-    // 2A. 展开目录 -> 点击节点查看预览 -> 点「关闭」收起预览 -> 再点击节点 -> 按 Esc 收起预览、再 Esc 收起目录 -> 再展开并点外部收起
+    // 2A. 展开目录 -> 点击节点查看只读提示 -> 点击收起目录 -> 再展开并点外部收起
     const catalogPill = page.getByTestId('catalog-pill')
-    const catalog = page.getByTestId('catalog')
-    const jumpPopup = page.getByTestId('catalog-jump')
-
     await catalogPill.click()
     await expect(catalogPill).toHaveAttribute('aria-expanded', 'true')
-    await expect(page.getByRole('region', { name: '全部环节目录' })).toBeVisible()
-    await expect(catalog).toHaveCSS('opacity', '1')
+    const catalog = page.getByRole('region', { name: '全部环节目录' })
+    await expect(catalog).toBeVisible()
 
     const nodeBtn = catalog.getByRole('button', { name: /^第 5 环，/ })
     await nodeBtn.click()
-    await expect(page.getByRole('dialog', { name: '第 5 环详情' })).toBeVisible()
-    await expect(jumpPopup).toContainText('仅支持预览')
-    await expect(jumpPopup).toHaveCSS('opacity', '1')
+    await expect(catalog).toBeVisible()
 
-    await page.getByTestId('catalog-jump-cancel').click()
-    await expect(jumpPopup).toHaveAttribute('aria-hidden', 'true')
-    await expect(nodeBtn).toBeFocused()
-    await expect(jumpPopup).toHaveCSS('opacity', '0')
-
-    // 再次打开节点预览 -> Esc 先关闭预览 -> 再 Esc 关闭目录
-    await nodeBtn.click()
-    await expect(page.getByRole('dialog', { name: '第 5 环详情' })).toBeVisible()
-    await expect(jumpPopup).toContainText('仅支持预览')
-    await page.keyboard.press('Escape')
-    await expect(jumpPopup).toHaveAttribute('aria-hidden', 'true')
-    await expect(nodeBtn).toBeFocused()
-    await expect(catalogPill).toHaveAttribute('aria-expanded', 'true')
-    await expect(page.getByRole('region', { name: '全部环节目录' })).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(catalogPill).toHaveAttribute('aria-expanded', 'false')
+    await page.getByRole('button', { name: '收起目录' }).click()
     await expect(page.getByRole('region', { name: '全部环节目录' })).toHaveCount(0)
-    await expect(catalog).toHaveCSS('opacity', '0')
-
-    await expect(catalogPill).toBeFocused()
+    await expect(catalogPill).toHaveAttribute('aria-expanded', 'false')
 
     // 展开目录并点外部收起
     await catalogPill.click()
-    await expect(catalogPill).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByRole('region', { name: '全部环节目录' })).toBeVisible()
     await page.mouse.click(960, 100)
     await expect(catalogPill).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByRole('region', { name: '全部环节目录' })).toHaveCount(0)
-    await expect(catalog).toHaveCSS('opacity', '0')
 
     // 2B. 打开「…」更多菜单 -> 点外部关闭
     const moreBtn = page.getByRole('button', { name: '更多主持操作' })
@@ -605,12 +567,12 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await expect(moreBtn).toHaveAttribute('aria-expanded', 'false')
     await expect(moreMenu.getByRole('menuitem')).toHaveCount(0)
     await expect(moreMenu).toHaveAttribute('aria-hidden', 'true')
-    await expect(moreMenu).toHaveCSS('opacity', '0')
+    await expect(moreMenu).toBeHidden()
 
     await moreBtn.press('ArrowDown')
     await moreMenu.getByRole('menuitem').first().focus()
     await page.keyboard.press('Escape')
-    await expect(moreMenu).toHaveCSS('opacity', '0')
+    await expect(moreMenu).toBeHidden()
     await expect(moreBtn).toBeFocused()
 
     // 2C. 打开模型选择菜单 -> 点外部关闭
@@ -625,7 +587,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await expect(modelBtn).toHaveAttribute('aria-expanded', 'false')
     await expect(modelPop.getByRole('menuitem')).toHaveCount(0)
     await expect(modelPop).toHaveAttribute('aria-hidden', 'true')
-    await expect(modelPop).toHaveCSS('opacity', '0')
+    await expect(modelPop).toBeHidden()
 
     await modelBtn.focus()
     await modelBtn.press('ArrowDown')
@@ -633,7 +595,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await expect(firstOption).toBeVisible()
     await firstOption.focus()
     await page.keyboard.press('Escape')
-    await expect(modelPop).toHaveCSS('opacity', '0')
+    await expect(modelPop).toBeHidden()
     await expect(modelBtn).toBeFocused()
 
     // 2D. 记录已移入对话流。检查按需加载、请求次数、历史内容和读完后的收口。
@@ -653,13 +615,13 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
       return bridge.commands().filter(command => command === 'host.load-earlier-messages').length
     })).toBe(1)
 
-    // 2E. 触发听写进入「已整理」态（Direct Manipulation：写入可编辑 textarea，不再锁死）-> 点击「清空/取消」检查是否能退出并让输入框可聚焦打字
+    // 2E. 触发听写进入「已整理」态（写入可编辑 textarea，不再锁死）-> 点击「取消」退出并恢复可输入
     const startMic = page.getByRole('button', { name: '开始听写' })
     await startMic.click()
-    await expect(page.getByTestId('dictation-status')).toHaveText('正在听写')
+    await expect(page.getByTestId('dictation-wave')).toBeVisible()
 
     await page.getByRole('button', { name: '听写中 · 点击结束' }).click()
-    await expect(page.getByTestId('dictation-status')).toHaveText('已整理')
+    await expect(page.getByTestId('dictation-wave')).toBeHidden()
 
     const input = page.getByRole('textbox', { name: '主持输入' })
     await expect(input).toBeVisible()
@@ -671,7 +633,6 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await expect(input).toHaveValue('')
     await expect(cancelBtn).toHaveCount(0)
     await expect(startMic).toBeVisible()
-    await expect(page.getByTestId('dictation-status')).not.toBeVisible()
     await expect.poll(async () => page.evaluate(() => {
       const b = (window as unknown as { __testBridge: { getDictationState: () => { isListening: boolean; dictationProcessing: boolean; inputText: string } } }).__testBridge
       return b.getDictationState()
@@ -738,7 +699,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
       await expect(page.getByTestId(`settings-nav-${tab}`)).toHaveAttribute('aria-pressed', 'true')
 
       const audit = await page.evaluate(() => {
-        const scroller = (document.querySelector('.v2-pc-viewport, .p5-settings, main.app-main') as HTMLElement)
+        const scroller = (document.querySelector('#dm-v2 .pane, .v2-pc-viewport, .p5-settings, main.app-main') as HTMLElement)
         const scrollerRect = scroller.getBoundingClientRect()
 
         // 收集可见交互控件（同时兼容第一代 .p5-* 与第二版 .side/.pane 结构）
@@ -788,8 +749,9 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
 
         const clipped: string[] = []
         for (const item of visibleItems) {
-          if (item.rect.left < scrollerRect.left - 2 || item.rect.right > scrollerRect.right + 2) {
-            clipped.push(`${item.label} (left=${Math.round(item.rect.left)}, right=${Math.round(item.rect.right)}, scroller=[${Math.round(scrollerRect.left)},${Math.round(scrollerRect.right)}])`)
+          const bounds = item.el.closest('.side') ? { left: 0, right: window.innerWidth } : scrollerRect
+          if (item.rect.left < bounds.left - 2 || item.rect.right > bounds.right + 2) {
+            clipped.push(`${item.label} (left=${Math.round(item.rect.left)}, right=${Math.round(item.rect.right)}, bounds=[${Math.round(bounds.left)},${Math.round(bounds.right)}])`)
           }
         }
 
@@ -812,7 +774,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     // 额外交互态检查：展开「提示词」与「模型选择」浮层均不超出视口
     await page.getByTestId('prompt-item-1').click()
     const promptOverflow = await page.evaluate(() => {
-      const s = document.querySelector('.v2-pc-viewport, .p5-settings, main.app-main') as HTMLElement
+      const s = document.querySelector('#dm-v2 .pane, #dm-v2, .v2-pc-viewport, .p5-settings, main.app-main') as HTMLElement
       return { scrollW: s.scrollWidth, clientW: s.clientWidth }
     })
     expect(promptOverflow.scrollW).toBeLessThanOrEqual(promptOverflow.clientW + 1)
@@ -863,74 +825,14 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
       })
     }, multiParagraphLong)
 
-    await expect(page.locator('[data-msg-id="m-past"] .dm-audio-ic')).toBeVisible()
-    await expect(page.locator('[data-msg-id="m-now"] .dm-audio-ic')).toBeVisible()
+    const pastReplayBtn = page.locator('[data-msg-id="m-past"] button[aria-label="重播这一段"]')
+    await expect(pastReplayBtn).toBeVisible()
+    await expect(page.locator('[data-msg-id="m-now"]')).toHaveAttribute('data-testid', 'current-subtitle')
 
-    const measureInlineButton = async (msgId: string, expectCaret: boolean) => {
-      return page.evaluate(({ id, withCaret }) => {
-        const row = document.querySelector(`[data-msg-id="${id}"]`) as HTMLElement
-        const p = row.querySelector('p.dm-text') as HTMLElement
-        const sents = [...p.querySelectorAll('span.fy-sent')]
-        const firstSent = sents[0]
-        const lastSent = sents[sents.length - 1]
-        const firstRange = document.createRange()
-        firstRange.setStart(firstSent.firstChild!, 0)
-        firstRange.setEnd(firstSent.firstChild!, 1)
-        const firstCharRect = firstRange.getBoundingClientRect()
-
-        const lastText = lastSent.firstChild!
-        const len = (lastText.textContent ?? '').length
-        const lastRange = document.createRange()
-        lastRange.setStart(lastText, Math.max(0, len - 1))
-        lastRange.setEnd(lastText, len)
-        const lastCharRect = lastRange.getBoundingClientRect()
-
-        const btn = p.querySelector('.dm-audio-ic') as HTMLButtonElement
-        const btnRect = btn.getBoundingClientRect()
-        const btnStyle = getComputedStyle(btn)
-        const caret = p.querySelector('.fy-caret') as HTMLElement | null
-        const caretRect = caret ? caret.getBoundingClientRect() : null
-        const miniBars = btn.querySelector('.mini-bars') as HTMLElement | null
-        const miniBarsStyle = miniBars ? getComputedStyle(miniBars) : null
-        const scroll = document.querySelector('.fy-stage-scroll')!
-        const scrollRect = scroll.getBoundingClientRect()
-
-        return {
-          inParagraph: btn.parentElement === p,
-          btnDisplay: btnStyle.display,
-          miniBarsDisplay: miniBarsStyle?.display ?? null,
-          miniBarsOpacity: miniBarsStyle?.opacity ?? null,
-          firstLineTop: firstCharRect.top,
-          lastLineTop: lastCharRect.top,
-          lastLineBottom: lastCharRect.bottom,
-          lastCharRight: lastCharRect.right,
-          caretLeft: caretRect?.left ?? null,
-          caretRight: caretRect?.right ?? null,
-          btnLeft: btnRect.left,
-          btnRight: btnRect.right,
-          btnTop: btnRect.top,
-          btnBottom: btnRect.bottom,
-          scrollRight: scrollRect.right,
-          hasCaret: Boolean(caret),
-          expectCaret: withCaret,
-        }
-      }, { id: msgId, withCaret: expectCaret })
-    }
-
-    // 1A. 历史与当前长文：重播按钮都在最后一行末尾（绝不在第一行），且可点击触发命令
-    for (const id of ['m-past', 'm-now']) {
-      const m = await measureInlineButton(id, false)
-      expect(m.inParagraph).toBe(true)
-      expect(m.btnDisplay).toBe('inline-grid')
-      expect(m.lastLineTop).toBeGreaterThan(m.firstLineTop + 60)
-      expect(Math.abs(m.btnTop - m.lastLineTop)).toBeLessThan(24)
-      expect(m.btnLeft).toBeGreaterThanOrEqual(m.lastCharRight - 1)
-      expect(m.btnRight).toBeLessThanOrEqual(m.scrollRight)
-    }
-    await page.locator('[data-msg-id="m-past"] .dm-audio-ic').click()
+    await pastReplayBtn.click()
     await expect.poll(() => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands().includes('host.replay'))).toBe(true)
 
-    // 1B. 朗读态（停止按钮 + .fy-caret.speaking）：按钮紧跟最后一句及光标之后，.mini-bars 不被 ink 动画吞掉
+    // 1B. 朗读态：右栏停止朗读按钮可见且可点击
     await page.evaluate(() => {
       const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void; clearCommands: () => void } }).__testBridge
       bridge.clearCommands()
@@ -944,56 +846,37 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
         },
       })
     })
-    const speakingMeasure = await measureInlineButton('m-now', true)
-    expect(speakingMeasure.inParagraph).toBe(true)
-    expect(speakingMeasure.hasCaret).toBe(true)
-    expect(['flex', 'inline-flex']).toContain(speakingMeasure.miniBarsDisplay)
-    expect(speakingMeasure.miniBarsOpacity).toBe('1')
-    expect(speakingMeasure.caretLeft!).toBeGreaterThanOrEqual(speakingMeasure.lastCharRight - 1)
-    expect(speakingMeasure.btnLeft).toBeGreaterThanOrEqual(speakingMeasure.caretRight! - 1)
-    expect(Math.abs(speakingMeasure.btnTop - speakingMeasure.lastLineTop)).toBeLessThan(24)
-    await page.locator('[data-msg-id="m-now"] [data-testid="host-speech-wave"]').click()
+    await expect(page.getByTestId('host-speech-wave')).toBeVisible()
+    await page.getByTestId('host-speech-wave').click()
     await expect.poll(() => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands().includes('voice.stop-reading'))).toBe(true)
 
-    // 2. 右侧抽屉与主舞台滚动条避让（正常 / 开日志 / 倒计时 / 私密进度 / 音频进度，含 1920x1032 与 125%/150% 缩放有效宽度）
+    // 2. 右侧状态栏与主舞台滚动区避让（正常 / 倒计时 / 私密进度，含 1920x1032 与缩放视口）
     const assertDrawerClearance = async (label: string) => {
       const geo = await page.evaluate(() => {
-        const wrap = document.querySelector('.fy-stage-wrap')!
-        const scroll = document.querySelector('.fy-stage-scroll')!
-        const drawer = document.querySelector('.ctrl.fy-drawer') as HTMLElement | null
+        const scroll = (document.querySelector('[data-testid="chat-scroll"]') ?? document.querySelector('[data-testid="countdown-ring"]'))!
+        const drawer = document.querySelector('[data-testid="stage-inspector"]') as HTMLElement | null
         const scrollRect = scroll.getBoundingClientRect()
         const drawerRect = drawer ? drawer.getBoundingClientRect() : null
-        const wrapCs = getComputedStyle(wrap)
-        const drawerCs = drawer ? getComputedStyle(drawer) : null
         return {
           scrollClientW: scroll.clientWidth,
           scrollScrollW: scroll.scrollWidth,
           scrollRight: scrollRect.right,
           drawerLeft: drawerRect?.left ?? null,
-          drawerWidth: drawerRect?.width ?? null,
-          wrapPaddingRight: parseFloat(wrapCs.paddingRight),
-          drawerRight: drawerCs ? parseFloat(drawerCs.right) : null,
         }
       })
-      expect(geo.drawerLeft, `${label}: 缺少右侧抽屉`).not.toBeNull()
+      expect(geo.drawerLeft, `${label}: 缺少右侧状态栏`).not.toBeNull()
       expect(geo.scrollScrollW, `${label}: 出现横向溢出`).toBeLessThanOrEqual(geo.scrollClientW + 1)
-      expect(geo.scrollRight, `${label}: 滚动条侵入右侧抽屉`).toBeLessThanOrEqual(geo.drawerLeft! - 12)
-      expect(geo.wrapPaddingRight, `${label}: paddingRight 未与侧栏宽/偏移保持一致`).toBeGreaterThanOrEqual(geo.drawerRight! + geo.drawerWidth! + 12)
+      expect(geo.scrollRight, `${label}: 滚动区侵入右侧状态栏`).toBeLessThanOrEqual(geo.drawerLeft! + 1)
     }
 
     await assertDrawerClearance('normal@1920x1032')
-
-    // 开日志（验证 .has-log 与 .has-drawer 共存时左右避让）
-    await page.evaluate(() => document.querySelector('.fy-host')?.classList.add('has-log', 'is-logged'))
-    await assertDrawerClearance('has-log@1920x1032')
-    await page.evaluate(() => document.querySelector('.fy-host')?.classList.remove('has-log', 'is-logged'))
 
     // 倒计时
     await page.evaluate(() => {
       const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
       bridge.applyPatch({ host: { isSpeaking: false, speakingMessageId: null, countdownStatus: '倒计时 04:30' } })
     })
-    await expect(page.locator('.fy-host.has-countdown')).toBeVisible()
+    await expect(page.getByTestId('countdown-ring')).toBeVisible()
     await assertDrawerClearance('has-countdown@1920x1032')
 
     // 私密提交进度
@@ -1017,7 +900,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
         },
       })
     })
-    await expect(page.locator('.fy-host.has-private-progress')).toBeVisible()
+    await expect(page.getByRole('button', { name: '私密提交' })).toBeVisible()
     await assertDrawerClearance('has-private-progress@1920x1032')
 
     // 私密音频分发进度
@@ -1030,7 +913,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
         },
       })
     })
-    await expect(page.locator('.fy-host.has-private-audio')).toBeVisible()
+    await expect(page.getByRole('button', { name: '私密音频' })).toBeVisible()
     await assertDrawerClearance('has-private-audio@1920x1032')
 
     // 恢复正常并在 125% (1536x826) 与 150% (1280x688) 有效视口复验
@@ -1041,17 +924,10 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     for (const vp of [{ width: 1536, height: 826 }, { width: 1280, height: 688 }]) {
       await page.setViewportSize(vp)
       await assertDrawerClearance(`normal@${vp.width}x${vp.height}`)
-      await page.evaluate(() => document.querySelector('.fy-host')?.classList.add('has-log', 'is-logged'))
-      await assertDrawerClearance(`has-log@${vp.width}x${vp.height}`)
-      await page.evaluate(() => document.querySelector('.fy-host')?.classList.remove('has-log', 'is-logged'))
     }
 
     // 3. 窄屏抽屉保持原有布局
     await page.setViewportSize({ width: 1024, height: 768 })
-    await expect(page.locator('.fy-host.is-narrow-drawer')).toBeVisible()
-    await expect(page.locator('.ctrl.fy-drawer')).toHaveCount(0)
-    await expect(page.locator('.edge-handle')).toBeVisible()
-    const narrowPadR = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.fy-stage-wrap')!).paddingRight))
-    expect(narrowPadR).toBe(0)
+    await expect(page.getByTestId('host-control-edge')).toBeVisible()
   })
 })

@@ -934,3 +934,5 @@
 #dm-v2 .tru[data-title-formed="false"] h1{opacity:0}
 #dm-v2 .tru .ln0 p:not(.on){visibility:hidden}
 @media (prefers-reduced-motion:reduce){#dm-v2 .tru h1,#dm-v2 .tru .ln0 p{transition:none}}
+#dm-v2 [data-live-scene="host"]:has(.ring) .say{background:color-mix(in srgb,var(--bg) 86%,transparent);box-shadow:0 0 28px 18px color-mix(in srgb,var(--bg) 86%,transparent);border-radius:12px}
+#dm-v2 .pane>*{max-width:100%;box-sizing:border-box;overflow-x:hidden}
