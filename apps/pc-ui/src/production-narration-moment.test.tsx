@@ -82,19 +82,17 @@ describe('主持人朗读的原位句级高亮与实时语音控制', () => {
     render(<ProductionShell adapter={adapter} />)
     await act(async () => { await Promise.resolve() })
 
-    // 1. 直接绑定后端 isSpeaking：首帧即呈现消息内声纹图标与「停止朗读」主控
-    const wave = screen.getByTestId('host-speech-wave')
-    expect(wave.classList.contains('speaking')).toBe(true)
-    expect(wave.querySelector('.mini-bars')?.classList.contains('is-active')).toBe(true)
-    const stopBtn = wave
+    // 1. 直接绑定后端 isSpeaking：首帧即呈现实时声纹条与「停止朗读」主控
+    const stopBtn = screen.getByTestId('host-speech-wave')
     expect(stopBtn.getAttribute('aria-label')).toBe('停止朗读')
+    const bars = screen.getByLabelText('正在朗读')
+    expect(bars.classList.contains('run')).toBe(true)
 
-    // 2. 任意普通句子（非硬编码例句）也可原位高亮，且切换句游标不重挂载 DOM span
+    // 2. 任意普通句子（非硬编码例句）也可原位高亮，且切换句游标不重挂载字幕容器
     const subtitle = screen.getByTestId('current-subtitle')
-    const sentenceSpansBefore = [...subtitle.querySelectorAll('span.fy-sent')]
-    expect(sentenceSpansBefore).toHaveLength(3)
-    expect(sentenceSpansBefore[0].classList.contains('is-current')).toBe(true)
-    expect(sentenceSpansBefore[1].classList.contains('is-current')).toBe(false)
+    const activeBefore = screen.getByTestId('current-speech-sentence')
+    expect(activeBefore.classList.contains('is-current')).toBe(true)
+    expect(activeBefore.textContent).toBe('第一句已读完。')
 
     // 推进到第 2 句
     const secondSentence = '第二句正在朗读中，地点甲和地点乙线索卡马上出现在你的平板上。'
@@ -112,13 +110,10 @@ describe('主持人朗读的原位句级高亮与实时语音控制', () => {
       await Promise.resolve()
     })
 
-    const sentenceSpansAfter = [...subtitle.querySelectorAll('span.fy-sent')]
-    expect(sentenceSpansAfter).toHaveLength(3)
-    expect(sentenceSpansAfter[0]).toBe(sentenceSpansBefore[0])
-    expect(sentenceSpansAfter[1]).toBe(sentenceSpansBefore[1])
-    expect(sentenceSpansAfter[2]).toBe(sentenceSpansBefore[2])
-    expect(sentenceSpansAfter[0].classList.contains('is-current')).toBe(false)
-    expect(sentenceSpansAfter[1].classList.contains('is-current')).toBe(true)
+    expect(screen.getByTestId('current-subtitle')).toBe(subtitle)
+    const activeAfter = screen.getByTestId('current-speech-sentence')
+    expect(activeAfter.classList.contains('is-current')).toBe(true)
+    expect(activeAfter.textContent).toBe(secondSentence)
 
     fireEvent.click(stopBtn)
     expect(sent).toContainEqual({ command: 'voice.stop-reading', payload: {} })

@@ -94,6 +94,51 @@ public sealed class PcFailureViewLayoutTests
             }
         });
 
+    [Fact]
+    public Task I08_FailureViewExposesRetryButtonAndReportsRetryFailure() =>
+        WpfRunner.RunAsync(async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "Paletale-Failure-Retry-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var window = new PcWebViewWindow(root, Path.Combine(root, "profile"),
+                    () => Array.Empty<LibraryPackageRow>(), () => 0)
+                {
+                    Width = 1200,
+                    Height = 800,
+                };
+                try
+                {
+                    WpfRunner.ShowOffscreen(window);
+                    await Assert.ThrowsAsync<FileNotFoundException>(() => window.InitializeBrowserAsync());
+                    window.UpdateLayout();
+
+                    var retryButton = Descendants<Button>(window)
+                        .Single(b => AutomationProperties.GetName(b) == "重试启动");
+                    Assert.True(retryButton.IsEnabled);
+                    Assert.Equal("重试启动", retryButton.Content);
+
+                    // 缺失资源时重试应返回 false，按钮恢复可点击并展示明确提示
+                    var ok = await window.RetryInitializeAsync();
+                    Assert.False(ok);
+                    Assert.True(window.HasInitializationError);
+                    Assert.True(retryButton.IsEnabled);
+                    Assert.Equal("重试启动", retryButton.Content);
+                    Assert.Contains(Descendants<TextBlock>(window), t =>
+                        t.Visibility == Visibility.Visible && t.Text.Contains("重试未成功", StringComparison.Ordinal));
+                }
+                finally
+                {
+                    window.Close();
+                }
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        });
+
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
     {
         var queue = new Queue<DependencyObject>();
