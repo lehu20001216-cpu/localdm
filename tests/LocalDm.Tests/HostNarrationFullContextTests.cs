@@ -101,7 +101,7 @@ public sealed class HostNarrationFullContextTests
         Assert.Matches("角色本|私有卡", system);
         Assert.Matches("不确认|不否认|不剧透|不透露", system);
         Assert.Matches("不要编造|不记得|手册没写", system);
-        Assert.Matches("组织者手册|手册", system);
+        Assert.Matches("组织者手册|手册没写|手册原文", system);
     }
 
     [Fact]

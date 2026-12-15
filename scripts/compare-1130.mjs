@@ -15,7 +15,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const argv = process.argv.slice(2);
 if (!argv.includes('--skip-ssot')) {
-  assertActiveCandidate(root, { allowDirty: argv.includes('--allow-dirty') ? true : undefined });
+  assertActiveCandidate(root, {
+    allowDirty: argv.includes('--allow-dirty') ? true : undefined,
+    requireSsot: argv.includes('--require-ssot'),
+  });
 }
 const provenance = { ...getGitProvenance(root), tool: 'compare-1130' };
 const outDir = join(root, '.local', 'compare-1130');

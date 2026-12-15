@@ -101,12 +101,13 @@ for (const retired of DEFAULT_RETIRED_PATTERNS) {
 const CROSS_APP_RULES = [
   {
     dir: 'apps/pc-ui',
-    forbidden: /(?:apps\/tablet(?:-rn)?|\.\.\/tablet(?:-rn)?)\b/i,
+    forbidden: /(?:apps[\\/]+tablet(?:-rn)?|\.\.[\\/]+tablet(?:-rn)?)\b|['"`]tablet-rn['"`]|\b(?:path\.)?(?:join|resolve)\s*\([^)]*['"`]tablet['"`]|['"`](?:\.\.|apps)['"`]\s*,\s*['"`]tablet['"`]/i,
+    multilineForbidden: /\b(?:path\.)?(?:join|resolve)\s*\([^)]*['"`]tablet['"`]/is,
     label: 'apps/tablet-rn 或 apps/tablet',
   },
   {
     dir: 'apps/tablet-rn',
-    forbidden: /(?:apps\/pc-ui|\.\.\/pc-ui)\b/i,
+    forbidden: /(?:apps[\\/]+pc-ui|\.\.[\\/]+pc-ui)\b|['"`]pc-ui['"`]/i,
     label: 'apps/pc-ui',
   },
 ]
@@ -116,18 +117,27 @@ for (const rule of CROSS_APP_RULES) {
     const isTestFile = /\.(test|spec)\.[jt]sx?$/.test(rel) || rel.includes('/__tests__/')
     if (!isTestFile) continue
     const code = stripComments(fs.readFileSync(f, 'utf8'))
+    let matchedLine = false
     code.split('\n').forEach((line, i) => {
       if (rule.forbidden.test(line)) {
+        matchedLine = true
         failures.push(`${rel}:${i + 1} 禁止跨端源码读取测试：${rule.dir} 测试不得引用或读取 ${rule.label} 下的源码。`)
       }
     })
+    if (!matchedLine && rule.multilineForbidden) {
+      const m = rule.multilineForbidden.exec(code)
+      if (m) {
+        const lineNo = code.slice(0, m.index).split('\n').length
+        failures.push(`${rel}:${lineNo} 禁止跨端源码读取测试：${rule.dir} 测试不得引用或读取 ${rule.label} 下的源码。`)
+      }
+    }
   }
 }
 
 // 5. 禁止测试硬编码历史 Git 提交 SHA、git merge-base 或禁止删除测试文件的自锁门禁
 const TEST_FILE_RE = /(\.(test|spec)\.[jt]sx?$|\.(?:cs)$)/
 const GIT_MERGE_BASE_RE = /\bgit\s+merge-base\b|["']merge-base["']/i
-const DELETE_BAN_RE = /\bAssert\.NotEqual\s*\(\s*"D"\s*,/
+const DELETE_BAN_RE = /\bAssert\.(?:NotEqual|DoesNotContain)\s*\(\s*"D"\s*,|\bexpect\s*\([^)]*\)\s*\.not\.(?:toBe|toEqual|toStrictEqual|toContain)\s*\(\s*['"`]D['"`]\s*\)|\bassert\.not(?:Strict)?Equal\s*\([^)]*,\s*['"`]D['"`]\s*\)/
 const COMMIT_SHA_40_RE = /(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/gi
 const REPEATED_HEX_RE = /^(.)\1{39}$/i
 
@@ -144,7 +154,7 @@ for (const testRoot of ['tests', 'apps/pc-ui', 'apps/tablet-rn']) {
         failures.push(`${rel}:${i + 1} 禁止在测试中调用 git merge-base 锁死历史提交祖先。`)
       }
       if (DELETE_BAN_RE.test(line)) {
-        failures.push(`${rel}:${i + 1} 禁止在测试中写 Assert.NotEqual("D", ...) 形式的删文件自锁门禁。`)
+        failures.push(`${rel}:${i + 1} 禁止在测试中写删文件自锁门禁（如 Assert.NotEqual("D", ...)、Assert.DoesNotContain("D", ...) 或 expect(...).not.toBe("D")）。`)
       }
       const shas = line.match(COMMIT_SHA_40_RE)
       if (shas && shas.some(s => !REPEATED_HEX_RE.test(s) && /[a-f]/i.test(s) && /\d/.test(s))) {

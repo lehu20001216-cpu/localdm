@@ -190,6 +190,7 @@ function runCli() {
     branch: argValue('branch', ''),
     oracleDir: argValue('oracle-dir', ''),
     skipSsot: hasFlag('skip-ssot'),
+    requireSsot: hasFlag('require-ssot'),
     allowDirty: hasFlag('allow-dirty'),
   })
 

@@ -610,7 +610,10 @@ function auditExistingMatrixDir(matrixDir, outDir) {
     process.exit(2)
   }
   if (!hasFlag('skip-ssot')) {
-    assertActiveCandidate(repoRoot, { allowDirty: hasFlag('allow-dirty') ? true : undefined })
+    assertActiveCandidate(repoRoot, {
+      allowDirty: hasFlag('allow-dirty') ? true : undefined,
+      requireSsot: hasFlag('require-ssot'),
+    })
   }
   verifyArtifactProvenance(repoRoot, absDir, { allowDirty: hasFlag('allow-dirty') })
   const provenance = { ...getGitProvenance(repoRoot), tool: 'verify-design-oracle:matrix-dir' }
@@ -763,7 +766,11 @@ async function runLiveAudit(outDir) {
   const mode = booksRoot ? 'real-books' : cdp ? 'webview2' : rnWebDir ? 'rn-web' : 'synthetic'
   const platform = rnWebDir ? 'rn' : 'pc'
   if (!hasFlag('skip-ssot')) {
-    assertActiveCandidate(repoRoot, { platform, allowDirty: hasFlag('allow-dirty') ? true : undefined })
+    assertActiveCandidate(repoRoot, {
+      platform,
+      allowDirty: hasFlag('allow-dirty') ? true : undefined,
+      requireSsot: hasFlag('require-ssot'),
+    })
   }
   const uiHash = computeUiHash(platform)
   const provenance = { ...getGitProvenance(repoRoot), tool: `verify-design-oracle:${mode}`, platform, uiHash }
@@ -1156,7 +1163,11 @@ function signoff(write) {
   const platform = argValue('platform', 'pc')
   if (!['pc', 'rn'].includes(platform) || hasFlag('pages')) throw Error('签字仅接受完整平台 pc 或 rn')
   if (!hasFlag('skip-ssot')) {
-    assertActiveCandidate(repoRoot, { platform, allowDirty: hasFlag('allow-dirty') ? true : undefined })
+    assertActiveCandidate(repoRoot, {
+      platform,
+      allowDirty: hasFlag('allow-dirty') ? true : undefined,
+      requireSsot: hasFlag('require-ssot'),
+    })
   }
   const uiHash = computeUiHash(platform)
   const pages = (platform === 'pc' ? PC_SCENES : RN_SCENES).map(s => s.id)
