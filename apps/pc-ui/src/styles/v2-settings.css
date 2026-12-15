@@ -156,8 +156,8 @@
 #dm-v2 .settings-screen .v2-line-note{color:var(--ink2);font-size:17px;max-width:55%;overflow-wrap:anywhere}
 #dm-v2 .settings-screen .p5-dhead-bar{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
 #dm-v2 .settings-screen .p5-dhead-bar h2{font-family:var(--song);font-size:20px;font-weight:600;color:var(--ink)}
-#dm-v2 .settings-screen .vo-select{display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;width:100%;height:100%;text-align:left;color:inherit;background:transparent;border:0;padding:0}
-#dm-v2 .settings-screen .vo-preview{position:absolute;top:10px;right:10px;z-index:2;font-size:12px;padding:4px 8px;min-height:24px;min-width:24px}
+#dm-v2 .settings-screen .vo-select{display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;width:100%;flex:1;min-height:0;text-align:left;color:inherit;background:transparent;border:0;padding:0}
+#dm-v2 .settings-screen .vo-preview{position:relative;flex:none;align-self:flex-start;margin-top:6px;z-index:2;font-size:12px;padding:4px 8px;min-height:24px;min-width:24px}
 #dm-v2 .settings-screen .rul.is-disabled{opacity:.45;pointer-events:none}
 #dm-v2 .settings-screen .mp .ml-list{display:flex;flex-direction:column;gap:2px;overflow:auto}
 #dm-v2 .settings-screen .p5-recovery-card{margin:14px 0;padding:14px 16px;border:1px solid var(--hair);border-radius:10px;background:color-mix(in srgb,var(--ink) 4%,transparent);display:flex;flex-direction:column;gap:8px}

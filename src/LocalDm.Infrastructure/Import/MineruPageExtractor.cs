@@ -95,7 +95,7 @@ public sealed class MineruPageExtractor : IPageExtractor, IDisposable
             var serverJson = await runner.RunStatusAsync("server", timeoutCts.Token).ConfigureAwait(false);
             var telemetryJson = await runner.RunStatusAsync("telemetry", timeoutCts.Token).ConfigureAwait(false);
             var (home, telemetry) = MineruPrivacyPreflight.ReadStatusJson(serverJson, telemetryJson);
-            var preflight = new MineruPrivacyPreflight(appOwnedHome).Evaluate(home, telemetry);
+            var preflight = new MineruPrivacyPreflight(appOwnedHome).Evaluate(identity, home, telemetry);
 
             var versionMatch = string.Equals(identity.Version, ExpectedMineruVersion, StringComparison.Ordinal);
             var serverRunning = !string.Equals(telemetry, "server_not_running", StringComparison.OrdinalIgnoreCase);
@@ -120,7 +120,7 @@ public sealed class MineruPageExtractor : IPageExtractor, IDisposable
                     OcrDetail: ocrDetail);
             }
 
-            if (preflight.Decision == PrivacyDecision.Allowed)
+            if (preflight.Allowed)
             {
                 return new MineruDiagnosticReport(
                     Status: "ok",
@@ -147,7 +147,7 @@ public sealed class MineruPageExtractor : IPageExtractor, IDisposable
             return new MineruDiagnosticReport(
                 Status: "warn",
                 ErrorCode: errorCode,
-                Summary: preflight.Reason,
+                Summary: preflight.PublicReason ?? "MinerU 隐私预检未通过",
                 Detail: $"请以应用专属 MINERU_HOME 启动 MinerU 服务并显式关闭遥测。",
                 ElapsedMs: sw.ElapsedMilliseconds,
                 Version: identity.Version,

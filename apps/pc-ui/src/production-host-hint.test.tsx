@@ -257,15 +257,12 @@ describe('生产主持台常驻输入框', () => {
     }))
     snapshot.session.actions = [{ command: 'session.advance', label: '进入测试环节 15', enabled: true }]
     const { sent } = renderHost(snapshot)
-    const timeline = within(screen.getByRole('navigation', { name: '流程章节' }))
-    expect(timeline.getAllByTestId('phase-rail-segment')).toHaveLength(5)
-    expect(timeline.getByText('测试环节 13', { selector: '.fy-step-prev' })).toBeVisible()
-    const toggle = timeline.getByRole('button', { name: '打开全剧目录 · 14 / 28' })
+    const toggle = screen.getByTestId('catalog-pill')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(timeline.queryByRole('region', { name: '全部环节目录' })).toBeNull()
+    expect(screen.queryByRole('region', { name: '全部环节目录' })).toBeNull()
 
     fireEvent.click(toggle)
-    const directory = timeline.getByRole('region', { name: '全部环节目录' })
+    const directory = screen.getByRole('region', { name: '全部环节目录' })
     const items = within(directory).getAllByTestId('phase-directory-item')
     expect(items).toHaveLength(28)
     expect(items[13]).toHaveAttribute('aria-current', 'step')
@@ -275,7 +272,7 @@ describe('生产主持台常驻输入框', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(sent).toEqual([])
 
-    fireEvent.click(timeline.getByRole('button', { name: '进入测试环节 15' }))
+    fireEvent.click(screen.getByTestId('flow-cta'))
     expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
   })
 
@@ -290,8 +287,7 @@ describe('生产主持台常驻输入框', () => {
       { command: 'session.advance', label: '进入测试环节 3', enabled: true },
     ]
     const { sent } = renderHost(snapshot)
-    const timeline = within(screen.getByRole('navigation', { name: '流程章节' }))
-    const currentNode = timeline.getByRole('button', { name: /第 2 环：测试环节 2/ })
+    const currentNode = screen.getByTestId('catalog-pill')
     expect(sent).toEqual([])
     // 按住不足 0.9 秒松手：不弹窗、不发命令
     fireEvent.pointerDown(currentNode, { button: 0, pointerId: 1 })
@@ -387,23 +383,23 @@ describe('生产主持台常驻输入框', () => {
     snapshot.host.proactiveSpeechEnabled = false
     const { sent } = renderHost(snapshot)
     const menu = openComposerMenu()
-    const sw = menu.getByRole('switch', { name: 'AI 主动说话' })
+    const sw = menu.getByRole('menuitemcheckbox', { name: 'AI 主动说话' })
     expect(sw).toHaveAttribute('aria-checked', 'false')
 
     fireEvent.click(sw)
     expect(sent).toContainEqual({ command: 'host.set-proactive', payload: { enabled: true } })
-    expect(screen.getByTestId('more-menu')).toHaveClass('open')
+    expect(screen.getByTestId('more-menu')).toHaveAttribute('data-state', 'open')
   })
 
   it('只在被 @ 时回应开关默认开，点击发 host.set-mention-only', () => {
     const snapshot = createHostSnapshot([])
     const { sent } = renderHost(snapshot)
     const menu = openComposerMenu()
-    const sw = menu.getByRole('switch', { name: '只在被 @ 时回应' })
+    const sw = menu.getByRole('menuitemcheckbox', { name: '只在被 @ 时回应' })
     expect(sw).toHaveAttribute('aria-checked', 'true')
 
     fireEvent.click(sw)
     expect(sent).toContainEqual({ command: 'host.set-mention-only', payload: { enabled: false } })
-    expect(screen.getByTestId('more-menu')).toHaveClass('open')
+    expect(screen.getByTestId('more-menu')).toHaveAttribute('data-state', 'open')
   })
 })

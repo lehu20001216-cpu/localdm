@@ -579,6 +579,10 @@
   visibility: hidden;
   pointer-events: none;
 }
+.v2-pc-viewport .dt {
+  position: absolute;
+  inset: 0;
+}
 .v2-pc-viewport .dt .cover > .pic {
   display: block;
   width: 100%;

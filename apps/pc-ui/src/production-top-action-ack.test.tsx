@@ -89,15 +89,15 @@ it('窄窗抽屉和窄窗指引都可用退出键关闭，并把焦点还给各�
   }))
   try {
     mount(async () => {})
-    for (const label of ['打开场控', '指引']) {
+    for (const label of ['展开场控抽屉', '指引']) {
       const opener = screen.getByRole('button', { name: label })
       opener.focus()
       fireEvent.click(opener)
-      const panel = screen.getByRole('complementary', { name: '场控抽屉' })
+      const panel = screen.getByTestId('host-control-drawer')
       expect(panel).toBeVisible()
       expect(panel).toHaveTextContent('本环暂无指引')
       fireEvent.keyDown(window, { key: 'Escape' })
-      await waitFor(() => expect(screen.queryByRole('complementary', { name: '场控抽屉' })).toBeNull())
+      await waitFor(() => expect(screen.queryByTestId('host-control-drawer')).toBeNull())
       expect(screen.getByRole('button', { name: label })).toHaveFocus()
     }
   } finally {

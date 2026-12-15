@@ -1553,7 +1553,10 @@ function PrivateAudioSection({
             const seatIndex = privateAudioRecipient(cue.label, drawer.seats)
             const seat = drawer.seats[seatIndex]
             const photo = drawer.portraits[seatIndex]
-            const recipient = seat?.name ?? cue.label.match(/^只给\s*([一二三四五六七八九十]+号位)\s*的录音$/)?.[1] ?? `第 ${index + 1} 条音频`
+            const rolePrefix = cue.label.split('（')[0].trim()
+            const recipient = seat?.name
+              ?? cue.label.match(/^只给\s*([一二三四五六七八九十]+号位)\s*的录音$/)?.[1]
+              ?? (rolePrefix && !rolePrefix.startsWith('只给') ? rolePrefix : `第 ${index + 1} 条音频`)
             const played = cue.played >= cue.total
             const status = played ? '已播放' : cue.delivered ? '等待收听' : privateAudioSending ? '发送中…' : '待发送'
             return (
@@ -2928,7 +2931,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
           })}
           {pendingEcho && !echoMsgId && <p className="q" data-testid="dictation-echo">{pendingEcho.text}</p>}
         </div>
-        <div className="say" ref={sayRef} aria-live="polite" data-msg-id={current?.id} data-testid="current-subtitle">
+        <div className={'say' + (current?.speechState === 'Failed' ? ' caption-fallback' : '')} ref={sayRef} aria-live="polite" data-msg-id={current?.id} data-testid="current-subtitle">
           {thinking ? <em className="bars run" role="status" aria-label="主持人正在想"><Spectrum seed={3} n={5}/></em> :
           !text ? openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人' :
           cursor ? <>
@@ -2936,7 +2939,22 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
             <span className="l is-current" data-testid="current-speech-sentence">{text.slice(cursor.start,cursor.end)}</span>
             <span>{text.slice(cursor.end)}</span>
           </> : <span className="l">{text}</span>}
-          {current?.speechState === 'Failed' && <small role="status">语音暂不可用，请看字幕</small>}
+          {current?.speechState === 'Failed' && (
+            <>
+              <small role="status">语音暂不可用，请看字幕</small>
+              {current.canReplay && (
+                <button
+                  type="button"
+                  className="ib"
+                  disabled={isBusy}
+                  aria-label="重播这一段"
+                  onClick={() => onReplay(current.id)}
+                >
+                  <V2Icon name="re" />
+                </button>
+              )}
+            </>
+          )}
       {!subtitleText && !revealMode && openingAction && isEmptyCommand(openingAction.command) && (
         <div style={{ marginTop: 20 }}>
           <Button disabled={!openingAction.enabled} onClick={() => void run({ command: 'host.opening', payload: {} })}>
@@ -3682,6 +3700,15 @@ const HostComposerDock = memo(function HostComposerDock({
                     aria-describedby={undefined}
                     className={(stage ? 'mnu model-tray' : 'mdl-pop glass') + ' open'}
                     data-testid="composer-model-menu"
+                    onCloseAutoFocus={event => {
+                      event.preventDefault()
+                    }}
+                    onEscapeKeyDown={() => {
+                      setModelMenuOpen(false)
+                      setTimeout(() => {
+                        modelMenuRef.current?.querySelector<HTMLButtonElement>('[data-testid="composer-model-pill"]')?.focus()
+                      }, 0)
+                    }}
                   >
                     <DialogTitle className="sr-only">主持模型与思考档位</DialogTitle>
                     <div className="mdl-sec"><span>主持模型</span><small /></div>
@@ -4319,7 +4346,7 @@ function ProductionHost({
       if (event.key !== 'Escape' || event.defaultPrevented) return
       if (!drawer) { setSide(null); return }
       // 内层菜单、弹窗、正在编辑的输入法优先处理各自的退出。
-      const overlay = ':is([role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]):not([hidden],[inert],[aria-hidden="true"])'
+      const overlay = ':is([role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]):not([hidden],[inert],[aria-hidden="true"],[data-testid="host-control-drawer"])'
       if (event.isComposing || document.querySelector(overlay)) return
       event.preventDefault()
       closeDrawer()
@@ -4686,7 +4713,7 @@ function ProductionHost({
             onClick={() => { drawerOpener.current = null; setStageControlOpen(true) }}><i/></button>
         )}
         {narrowDrawer ? (
-          <PrimitiveSheet open={stageControlOpen && !logOpen} onOpenChange={nextOpen => { if (!nextOpen) close(); else setStageControlOpen(true) }}>
+          <PrimitiveSheet modal={false} open={stageControlOpen && !logOpen} onOpenChange={nextOpen => { if (!nextOpen) close(); else setStageControlOpen(true) }}>
             <SheetContent
               unstyled
               side="right"
@@ -5533,7 +5560,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
       if (e.key !== 'Escape' || e.defaultPrevented) return
       e.preventDefault()
       setModelMenuOpen(false)
-      modelMenuRef.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.focus()
+      modelMenuRef.current?.querySelector<HTMLButtonElement>('[data-testid="composer-model-pill"], button[aria-haspopup]')?.focus()
     }
     window.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown, true)

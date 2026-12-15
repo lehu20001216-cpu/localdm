@@ -81,6 +81,7 @@ describe('本幕音频按钮与文字作答揭晓', () => {
       actions: [{ command: 'host.toggle-phase-audio', label: '播放本幕音频', enabled: true }],
     }))
 
+    fireEvent.click(screen.getByRole('button', { name: '指引' }))
     const playBtn = screen.getByTestId('ctrl-phase-audio')
     expect(playBtn).toHaveTextContent('播放本幕音频')
     expect(playBtn).toBeEnabled()
@@ -92,6 +93,7 @@ describe('本幕音频按钮与文字作答揭晓', () => {
       state: 'Completed',
       actions: [{ command: 'host.toggle-phase-audio', label: '停止本幕音频', enabled: true }],
     }))
+    fireEvent.click(screen.getByRole('button', { name: '指引' }))
     expect(screen.getByTestId('ctrl-phase-audio')).toHaveTextContent('停止本幕音频')
   })
 
@@ -112,6 +114,7 @@ describe('本幕音频按钮与文字作答揭晓', () => {
         unlockMaterialIds: [],
       }],
     }))
+    fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
     expect(screen.queryByTestId('submission-text-answers')).toBeNull()
 
     cleanup()
@@ -130,6 +133,7 @@ describe('本幕音频按钮与文字作答揭晓', () => {
         ],
       }],
     }))
+    fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
     const answersEl = screen.getByTestId('submission-text-answers')
     expect(answersEl.textContent).toContain('壹')
     expect(answersEl.textContent).toContain('我怀疑书房里的钟表被人为调慢了十分钟。')

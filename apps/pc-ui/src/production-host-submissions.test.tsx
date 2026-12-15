@@ -20,6 +20,7 @@ function renderHost(snapshot: PcShellSnapshot) {
     }),
   } as unknown as WebView2Adapter
   render(<ProductionShell adapter={adapter} />)
+  fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
   return sent
 }
 

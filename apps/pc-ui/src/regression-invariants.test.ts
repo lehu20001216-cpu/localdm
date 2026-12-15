@@ -11,7 +11,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function openRoom(tablet: PcShellSnapshot['tablet'] = null) {
+function openRoom(tablet: PcShellSnapshot['tablet'] = null, roleIds?: string[]) {
   const snapshot: PcShellSnapshot = {
     page: 'host',
     session: {
@@ -23,6 +23,7 @@ function openRoom(tablet: PcShellSnapshot['tablet'] = null) {
       ],
       conditions: [], pendingMaterials: [], releasedMaterials: [], revealedText: null,
       restartWarning: null, actions: [{ command: 'session.revert', label: '退回上一环', enabled: true }],
+      ...(roleIds ? { roleIds } : {}),
     },
     host: {
       isBusy: false, isGenerating: false, isSpeaking: false, canSend: true,
@@ -64,39 +65,42 @@ describe('放映厅用户行为守卫', () => {
   it('已入座的两人同名，跳过空位后只在各自席位显示头像和身份', () => {
     openRoom(seating(['同名', '同名']))
     const first = screen.getByTestId('ctrl-seat-1')
-    const second = screen.getByTestId('ctrl-seat-2')
-    expect(first).toHaveTextContent('管理员')
-    expect(first).not.toHaveTextContent('离线')
-    expect(second).toHaveTextContent('离线')
-    expect(second).not.toHaveTextContent('管理员')
+    const third = screen.getByTestId('ctrl-seat-3')
+    expect(first).toHaveAttribute('title', '管理员')
+    expect(first).toHaveClass('ad')
+    expect(first).not.toHaveClass('off')
+    expect(third).toHaveAttribute('title', '离线')
+    expect(third).toHaveClass('off')
+    expect(third).not.toHaveClass('ad')
     expect(first.querySelector('img')).toHaveAttribute('src', '/seat-image/' + 'a'.repeat(64))
-    expect(second.querySelector('img')).toHaveAttribute('src', '/seat-image/' + 'c'.repeat(64))
+    expect(third.querySelector('img')).toHaveAttribute('src', '/seat-image/' + 'c'.repeat(64))
   })
 
-  it.each([['同名'], ['同名', '其他']])('名册与入座序列不符时保留名字，不冒认身份', (...names) => {
-    openRoom(seating(names))
+  it.each([['同名'], ['同名', '其他']])('无席位名册时仅保留入座名字，不冒认头像或管理员身份', (...names) => {
+    openRoom({
+      running: true, summary: '', status: '', error: null, localUrl: '', joinedRoles: names,
+    }, names)
     const row = screen.getByTestId('ctrl-seat-1')
     expect(row).toHaveTextContent('同名')
-    expect(row).not.toHaveTextContent(/管理员|离线/)
+    expect(row).not.toHaveClass('ad')
     expect(row.querySelector('img')).toBeNull()
   })
 
   it('场控、正文、输入同时可读；收起与重开指引不丢输入', () => {
     // 宽屏实测另外覆盖字体加载、面板表面与阅读列避让。
     openRoom()
-    const panel = screen.getByRole('complementary', { name: '场控面板' })
+    const panel = screen.getByRole('complementary', { name: '主持状态栏' })
     expect(panel).toBeVisible()
     const input = screen.getByRole('textbox', { name: '主持输入' })
     expect(screen.getByTestId('current-subtitle')).toBeVisible()
     expect(input).toBeVisible()
     fireEvent.change(input, { target: { value: '待发送' } })
-    const toggle = within(panel).getByRole('button', { name: /指引/ })
-    expect(within(panel).getByText('示例说明')).toBeVisible()
+    const toggle = screen.getByRole('button', { name: '指引' })
     fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(panel).getByText('示例说明')).toBeVisible()
+    fireEvent.click(within(panel).getByRole('button', { name: '收起' }))
     expect(within(panel).queryByText('示例说明')).toBeNull()
     fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(within(panel).getByText('示例说明')).toBeVisible()
     expect(input).toHaveValue('待发送')
   })

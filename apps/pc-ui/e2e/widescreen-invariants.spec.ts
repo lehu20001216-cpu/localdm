@@ -473,15 +473,11 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await expect(page.getByTestId('chat-scroll')).toBeVisible()
     await expect(page.getByTestId('current-subtitle')).toContainText('自由交流环节')
 
-    // 1. reducedMotion: reduce 下关闭态目录不挂载，更多菜单、模型菜单保持 opacity: 0
+    // 1. reducedMotion: reduce 下关闭态目录、更多菜单、模型菜单均不挂载或保持隐藏
     expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true)
     await expect(page.getByTestId('catalog')).toHaveCount(0)
     for (const id of ['more-menu', 'composer-model-menu']) {
-      const layer = page.getByTestId(id)
-      await expect(layer).toHaveAttribute('aria-hidden', 'true')
-      await expect(layer).toBeHidden()
-      await expect(layer.getByRole('button')).toHaveCount(0)
-      await expect(layer.getByRole('menuitem')).toHaveCount(0)
+      await expect(page.getByTestId(id)).toHaveCount(0)
     }
 
     // 真实场控与字体渲染，不依赖某个字体名或 CSS 类。
@@ -560,19 +556,18 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     const moreMenu = page.getByTestId('more-menu')
     await moreBtn.click()
     await expect(moreBtn).toHaveAttribute('aria-expanded', 'true')
-    await expect(moreMenu.getByRole('menuitem').first()).toBeVisible()
-    await expect(moreMenu).toHaveAttribute('aria-hidden', 'false')
+    await expect(moreMenu).toBeVisible()
+    await expect(moreMenu.getByRole('menuitem').or(moreMenu.getByRole('menuitemcheckbox')).first()).toBeVisible()
     await expect(moreMenu).toHaveCSS('opacity', '1')
     await page.mouse.click(960, 200)
     await expect(moreBtn).toHaveAttribute('aria-expanded', 'false')
-    await expect(moreMenu.getByRole('menuitem')).toHaveCount(0)
-    await expect(moreMenu).toHaveAttribute('aria-hidden', 'true')
-    await expect(moreMenu).toBeHidden()
+    await expect(moreMenu).toHaveCount(0)
 
+    await moreBtn.focus()
     await moreBtn.press('ArrowDown')
-    await moreMenu.getByRole('menuitem').first().focus()
+    await expect(moreMenu).toBeVisible()
     await page.keyboard.press('Escape')
-    await expect(moreMenu).toBeHidden()
+    await expect(moreMenu).toHaveCount(0)
     await expect(moreBtn).toBeFocused()
 
     // 2C. 打开模型选择菜单 -> 点外部关闭
@@ -580,22 +575,20 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     const modelPop = page.getByTestId('composer-model-menu')
     await modelBtn.click()
     await expect(modelBtn).toHaveAttribute('aria-expanded', 'true')
-    await expect(modelPop.getByRole('menuitem').first()).toBeVisible()
-    await expect(modelPop).toHaveAttribute('aria-hidden', 'false')
+    await expect(modelPop).toBeVisible()
+    await expect(modelPop.getByRole('option').first()).toBeVisible()
     await expect(modelPop).toHaveCSS('opacity', '1')
     await page.mouse.click(960, 200)
     await expect(modelBtn).toHaveAttribute('aria-expanded', 'false')
-    await expect(modelPop.getByRole('menuitem')).toHaveCount(0)
-    await expect(modelPop).toHaveAttribute('aria-hidden', 'true')
-    await expect(modelPop).toBeHidden()
+    await expect(modelPop).toHaveCount(0)
 
     await modelBtn.focus()
     await modelBtn.press('ArrowDown')
-    const firstOption = modelPop.getByRole('menuitem').first()
+    const firstOption = modelPop.getByRole('option').first()
     await expect(firstOption).toBeVisible()
     await firstOption.focus()
     await page.keyboard.press('Escape')
-    await expect(modelPop).toBeHidden()
+    await expect(modelPop).toHaveCount(0)
     await expect(modelBtn).toBeFocused()
 
     // 2D. 记录已移入对话流。检查按需加载、请求次数、历史内容和读完后的收口。
