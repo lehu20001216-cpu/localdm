@@ -38,11 +38,20 @@ jest.mock('expo-linear-gradient', () => ({
 jest.mock('expo-blur', () => ({
   BlurView: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
+jest.mock('expo-glass-effect', () => ({
+  GlassView: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  isLiquidGlassAvailable: () => false,
+}));
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('@react-native-masked-view/masked-view', () => ({
+  __esModule: true,
+  default: ({ children }: { children?: React.ReactNode }) => children ?? null,
+}));
 jest.mock('react-native-gesture-handler', () => {
   const chain = (kind: string) => {
     const obj: Record<string, unknown> = { kind };
     const methods = [
-      'onStart', 'onUpdate', 'onEnd', 'onBegin', 'onFinalize',
+      'enabled', 'onStart', 'onUpdate', 'onEnd', 'onBegin', 'onFinalize',
       'onTouchesDown', 'maxDuration', 'maxDistance', 'minDuration',
       'activeOffsetX', 'activeOffsetY', 'failOffsetX', 'failOffsetY',
       'minDistance', 'maxPointers', 'numberOfTaps',
@@ -75,12 +84,16 @@ jest.mock('react-native-reanimated', () => {
   const AnimatedView = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
   return {
     __esModule: true,
-    default: { View: AnimatedView },
+    default: { View: AnimatedView, Text: AnimatedView, createAnimatedComponent: (c: unknown) => c },
+    ReduceMotion: { Never: 'never', System: 'system', Always: 'always' },
     Extrapolation: { CLAMP: 'clamp' },
     interpolate: (v: number) => v,
+    interpolateColor: () => '#ffffff',
     runOnJS: (fn: (...args: unknown[]) => unknown) => fn,
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    runOnUI: (fn: (...args: unknown[]) => unknown) => fn,
+    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}), ease: () => ({}) },
     useSharedValue: (v: number) => ({ value: v }),
+    useAnimatedProps: () => ({}),
     useAnimatedReaction: (prepare: () => unknown, react: (value: unknown, old: unknown) => void) => {
       const last = React.useRef(null);
       React.useEffect(() => {
@@ -94,9 +107,11 @@ jest.mock('react-native-reanimated', () => {
       if (typeof cb === 'function') cb(true);
       return v;
     },
+    withDelay: (_d: number, v: number) => v,
     withSpring: (v: number) => v,
     withRepeat: (v: number) => v,
     withSequence: (v: number) => v,
+    cancelAnimation: jest.fn(),
   };
 });
 jest.mock('react-native-safe-area-context', () => ({
@@ -113,18 +128,31 @@ jest.mock('react-native-svg', () => {
 jest.mock('react-native', () => {
   const React = require('react');
   return {
-    Platform: { OS: 'ios' },
+    Platform: { OS: 'ios', select: (v: { ios?: unknown; default?: unknown }) => v.ios ?? v.default },
     StyleSheet: {
       create: (styles: unknown) => styles,
+      flatten: (s: unknown) => (Array.isArray(s) ? Object.assign({}, ...s) : s ?? {}),
       absoluteFill: {},
+      absoluteFillObject: {},
       hairlineWidth: 1,
     },
+    AppState: { addEventListener: () => ({ remove: () => {} }) },
     KeyboardAvoidingView: ({ children }: { children?: React.ReactNode }) => children ?? null,
     Modal: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
-    View: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+    View: ({ children, accessibilityLabel, testID }: { children?: React.ReactNode; accessibilityLabel?: string; testID?: string }) =>
+      React.createElement('div', { 'aria-label': accessibilityLabel, 'data-testid': testID }, children),
     Text: ({ children }: { children?: React.ReactNode }) => React.createElement('span', null, children),
     ScrollView: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
-    Image: () => null,
+    TextInput: ({ value, onChangeText, placeholder, testID }: Record<string, any>) =>
+      React.createElement('input', {
+        'data-testid': testID,
+        value: value ?? '',
+        placeholder,
+        onChange: (e: { target: { value: string } }) => onChangeText?.(e.target.value),
+      }),
+    Image: Object.assign(() => null, { resolveAssetSource: (s: unknown) => s }),
+    Alert: { alert: jest.fn() },
+    Linking: { openSettings: jest.fn(async () => {}) },
     useWindowDimensions: () => mockViewport,
     Pressable: ({
       children,
@@ -134,7 +162,7 @@ jest.mock('react-native', () => {
       accessibilityRole,
       testID,
     }: {
-      children: React.ReactNode;
+      children: React.ReactNode | ((state: { pressed: boolean }) => React.ReactNode);
       onPress?: () => void;
       disabled?: boolean;
       accessibilityLabel?: string;
@@ -147,7 +175,7 @@ jest.mock('react-native', () => {
         role: accessibilityRole,
         'aria-label': accessibilityLabel,
         'data-testid': testID,
-      }, children),
+      }, typeof children === 'function' ? children({ pressed: false }) : children),
     AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove: () => {} }) },
     Keyboard: { addListener: () => ({ remove: () => {} }) },
   };
@@ -162,12 +190,21 @@ jest.mock('../src/components/AmbientBackdrop', () => ({ AmbientBackdrop: () => n
 jest.mock('../src/components/DevicesPopover', () => ({ DevicesPopover: () => null }));
 jest.mock('react-native-svg', () => {
   const React = require('react');
+  const shape = (tag: string) => ({ children }: { children?: React.ReactNode }) => React.createElement(tag, null, children);
   return {
     __esModule: true,
-    default: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
-    Circle: () => null,
-    Path: () => null,
-    Rect: () => null,
+    default: shape('svg'),
+    Svg: shape('svg'),
+    Circle: shape('circle'),
+    Defs: shape('defs'),
+    Ellipse: shape('ellipse'),
+    G: shape('g'),
+    Line: shape('line'),
+    LinearGradient: shape('linearGradient'),
+    Path: shape('path'),
+    RadialGradient: shape('radialGradient'),
+    Rect: shape('rect'),
+    Stop: shape('stop'),
   };
 });
 jest.mock('../src/data/rolePdfExport', () => ({
@@ -181,13 +218,58 @@ jest.mock('../src/components/GlassSurface', () => ({
 jest.mock('../src/components/NightFilterImage', () => ({ NightFilterImage: () => null }));
 jest.mock('../src/components/AbstractClueFace', () => ({ AbstractClueFace: () => null }));
 jest.mock('../src/components/SingleSideCardCover', () => ({ SingleSideCardCover: () => null }));
+jest.mock('../src/components/useSeatWallpaper', () => ({
+  useSeatWallpaper: () => ({
+    wallpaperUri: null,
+    wallpaperBusy: false,
+    wallpaperError: null,
+    onChooseWallpaper: jest.fn(),
+    onResetWallpaper: jest.fn(),
+  }),
+}));
+jest.mock('../src/data/friction', () => ({
+  friction: { tap: jest.fn() },
+  shareFriction: jest.fn(async () => {}),
+}));
+jest.mock('../src/screens/CardTitle', () => require('../src/screens/CardTitle.web'));
 jest.mock('../src/components/PhaseSheet', () => ({ PhaseSheet: () => null }));
 jest.mock('../src/components/ReadingSheet', () => ({ ReadingSheet: () => null }));
 jest.mock('../src/components/RoleSheet', () => ({ RoleSheet: () => null }));
-jest.mock('../src/screens/CardsScreen', () => ({ CardsScreen: () => null }));
-jest.mock('../src/screens/ReaderScreen', () => ({ ReaderScreen: () => null }));
-jest.mock('../src/screens/TalkScreen', () => ({ TalkScreen: () => null }));
-jest.mock('../src/screens/WhisperScreen', () => ({ WhisperScreen: () => null }));
+jest.mock('../src/screens/ReaderScreen', () => ({
+  ReaderScreen: ({ mode, renderFrame }: { mode: 'role' | 'manual'; renderFrame?: (b: any) => React.ReactNode }) =>
+    renderFrame ? renderFrame({
+      pageKind: mode === 'role' ? 'role' : 'handbook',
+      stage: null, displayPage: 1, pageCount: 2, cover: null, hasCover: false,
+      onNavigate: () => {}, onUnseal: () => {}, jumpOpen: false, onJump: () => {},
+      penOpen: false, onPen: () => {}, onSpread: () => {}, tip: null, dismiss: () => {},
+    }) : null,
+}));
+jest.mock('../src/screens/TalkScreen', () => ({
+  TalkScreen: ({ renderChat }: { renderChat?: (b: any) => React.ReactNode }) =>
+    renderChat ? renderChat({
+      composer: {
+        draft: '', onDraftChange: () => {}, attachedCardIds: [], onAttachCardsChange: () => {},
+        onSend: () => {}, onOfflineSend: () => {}, voiceState: 'idle', voiceSeconds: 0,
+        canUndoVoice: false, onMicPress: () => {}, onUndoVoice: () => {}, inputLocked: false,
+        hintTopics: [], hintDisabled: true, onRequestHint: () => {},
+      },
+      available: [], messages: [], advance: null,
+      question: require('react').createElement('div'),
+      onReplay: () => {}, tip: null, onDismiss: () => {},
+    }) : null,
+}));
+jest.mock('../src/screens/WhisperScreen', () => ({
+  WhisperScreen: ({ renderChat }: { renderChat?: (b: any) => React.ReactNode }) =>
+    renderChat ? renderChat({
+      composer: {
+        draft: '', onDraftChange: () => {}, attachedCardIds: [], onAttachCardsChange: () => {},
+        onSend: () => {}, onOfflineSend: () => {}, voiceState: 'idle', voiceSeconds: 0,
+        canUndoVoice: false, onMicPress: () => {}, onUndoVoice: () => {}, inputLocked: false,
+        tip: null, onDismissTip: () => {}, pendingReply: false,
+      },
+      available: [], failed: null, retry: () => {},
+    }) : null,
+}));
 
 const { JSDOM } = require('jsdom');
 const { createRoot } = require('react-dom/client');
@@ -289,7 +371,17 @@ describe('V2 Shell 五个分区均显示设置按钮', () => {
           myRole: { roleId: 'r1', displayName: '刘伯钊' },
           ui: { phaseTitle: '第一幕', phaseIndex: 0, phaseCount: 2, hint: '' },
           catalog: { storyState: 'Running', roles: [{ roleId: 'r1', displayName: '刘伯钊' }], cards: [], devices: [] },
-          readerNotes: { tool: 'off' },
+          readerNotes: { subscribe: () => () => {}, tool: 'off', penColorKey: 'ink', canUndo: () => false, canRedo: () => false, strokesFor: () => [] },
+          pageAvailable: () => true,
+          cardView: () => ({ seen: false, showBack: false }),
+          hasInspectedCard: () => false,
+          clearPendingFocusCard: jest.fn(),
+          setCardViewerOpen: jest.fn(),
+          toggleImmersive: jest.fn(),
+          effectiveMeAvatar: { kind: 'nameplate', label: '刘伯钊' },
+          effectiveHostAvatar: { kind: 'codex' },
+          whisperMessages: [],
+          clearAvatarError: jest.fn(),
           hasNewCards: false,
           unreadTalk: 0,
           unreadWhisper: 0,
@@ -313,10 +405,22 @@ function transferApp() {
   const role = { roleId: 'r1', displayName: '测试角色' };
   const page = '/tablet/role/source/1';
   return {
+    stage: 'inGame',
     section: 'book', immersive: false, bookViewOpen: false, cardViewerOpen: false, bookMorphProgress: 0,
     phaseSheetOpen: false, readingSheetOpen: false, roleSheetOpen: false, isAdmin: false, online: true,
     hostSpeaking: true, hostBusy: false, myRoleId: 'r1', myRole: role, rolePageCount: 2, sessionId: 's1',
-    ui: { phaseTitle: '测试', phaseIndex: 0, phaseCount: 2 }, readerNotes: { tool: 'off' },
+    ui: { phaseTitle: '测试', phaseIndex: 0, phaseCount: 2 },
+    readerNotes: { subscribe: () => () => {}, tool: 'off', penColorKey: 'ink', canUndo: () => false, canRedo: () => false, strokesFor: () => [] },
+    pageAvailable: () => true,
+    cardView: () => ({ seen: false, showBack: false }),
+    hasInspectedCard: () => false,
+    clearPendingFocusCard: jest.fn(),
+    setCardViewerOpen: jest.fn(),
+    toggleImmersive: jest.fn(),
+    effectiveMeAvatar: { kind: 'nameplate', label: '测试角色' },
+    effectiveHostAvatar: { kind: 'codex' },
+    whisperMessages: [],
+    clearAvatarError: jest.fn(),
     catalog: { storyState: 'Ready', roles: [role], cards: [], devices: [] },
     hasNewCards: false, unreadTalk: 0, unreadWhisper: 0, night: 'dim', select: jest.fn(), notify: jest.fn(),
     readerManifest: { items: [1, 2].map(n => ({ path: '/tablet/role/source/' + n, version: 'v1' })) },
@@ -337,13 +441,15 @@ test('角色本面板先预览，取消后立即重做；旧任务不得覆盖�
   }));
   const click = async (id: string) => act(async () => container.querySelector<HTMLButtonElement>('[data-testid="' + id + '"]')!.click());
   await act(async () => root.render(React.createElement(Shell)));
-  await click('tool-export-pdf');
-  expect(container.textContent).toContain('导出角色本 PDF，共 2 页');
+  await click('reader-export-btn');
+  expect(container.textContent).toContain('导出角色本');
+  expect(container.textContent).toContain('共 2 页');
   expect(generate).not.toHaveBeenCalled();
-  await click('pdf-primary');
-  await click('pdf-close');
+  await click('pdf-action-btn');
+  await click('pdf-cancel-btn');
   expect(runs[0]!.options.isCancelled!()).toBe(true);
-  await click('pdf-primary');
+  await click('reader-export-btn');
+  await click('pdf-action-btn');
   await act(async () => {
     runs[1]!.options.onProgress!({ page: 1, total: 2 });
     runs[0]!.options.onProgress!({ page: 2, total: 2 });
@@ -352,13 +458,13 @@ test('角色本面板先预览，取消后立即重做；旧任务不得覆盖�
   expect(container.textContent).toContain('第 1 / 2 页');
   await act(async () => runs[1]!.finish('new'));
   expect(container.textContent).toContain('PDF 已生成');
-  await click('pdf-close');
-  await click('tool-export-pdf');
+  await click('pdf-cancel-btn');
+  await click('reader-export-btn');
   jest.mocked(shareRolePdfFile).mockRejectedValueOnce(new Error('disk'));
-  await click('pdf-primary');
+  await click('pdf-action-btn');
   expect(container.textContent).toContain('分享失败');
   expect(shareRolePdfFile).toHaveBeenCalledWith('new');
-  await click('pdf-primary');
+  await click('pdf-action-btn');
   expect(verifyRolePdfAccess).toHaveBeenCalledTimes(2);
   expect(generate).toHaveBeenCalledTimes(2);
   expect(shareRolePdfFile).toHaveBeenCalledTimes(2);
@@ -370,37 +476,40 @@ test('分享含手写批注的已拆页需要单独点击，不改变下次默�
   generate.mockResolvedValueOnce({ ok: true, message: '' }).mockResolvedValueOnce({ ok: true, uri: 'original', message: '' });
   const click = async (id: string) => act(async () => container.querySelector<HTMLButtonElement>('[data-testid="' + id + '"]')!.click());
   await act(async () => root.render(React.createElement(Shell)));
-  await click('tool-export-pdf');
-  expect(container.textContent).toContain('分享已拆的 1 页（含本机手写批注）');
+  await click('reader-export-btn');
+  expect(container.textContent).toContain('分享已拆的 1 页，含手写批注');
   expect(generate).not.toHaveBeenCalled();
-  await click('pdf-share-ink');
+  await click('pdf-export-opened-btn');
   expect(generate.mock.calls[0]?.[1]).toMatchObject({ share: true, includeLocalInk: true });
-  await click('tool-export-pdf');
-  await click('pdf-primary');
+  await click('reader-export-btn');
+  await click('pdf-action-btn');
   expect(generate.mock.calls[1]?.[1]).toMatchObject({ share: false, includeLocalInk: false });
 }));
 
-test('T2 公聊已有朗读控件时不再重复展示顶栏停止；其他页与未认领平板仍可停止', withDom(async (container, root) => {
+test('T2 公聊已有朗读控件时不再重复展示顶栏停止；其他页仍可停止', withDom(async (container, root) => {
   const app = { ...transferApp(), section: 'talk', hostPaused: false };
   mockApp = app;
   const render = () => act(async () => root.render(React.createElement(Shell)));
-  const stop = () => container.querySelector('[aria-label="停止播报"]');
+  const shellStop = () => container.querySelector('[data-testid="shell-stop-speaking-btn"]');
+  const chatStop = () => container.querySelector('[data-testid="talk-playback-stop"]');
   await render();
-  expect(stop()).toBeNull();
+  expect(shellStop()).toBeNull();
+  expect(chatStop()).not.toBeNull();
   expect(container.textContent).not.toContain('主持人正在说');
-  expect(container.textContent).toContain('正在下载剧本');
+  expect(container.textContent).toContain('25%');
   Object.assign(app, { hostBusy: true, hostSpeaking: false, hostPaused: true });
   await render();
-  expect(container.textContent).not.toContain('已暂停');
+  expect(container.querySelector('[aria-label="继续播报"]')).not.toBeNull();
+  expect(container.querySelector('[aria-label="正在回应"]')).toBeNull();
   app.hostPaused = false;
   await render();
-  expect(container.textContent).toContain('主持人在想');
+  expect(container.querySelector('[aria-label="正在回应"]')).not.toBeNull();
   Object.assign(app, { hostBusy: false, hostSpeaking: true, section: 'whisper' });
   await render();
-  expect(stop()).not.toBeNull();
-  Object.assign(app, { section: 'talk', myRoleId: null, myRole: null });
+  expect(chatStop()).not.toBeNull();
+  Object.assign(app, { section: 'book', myRoleId: null, myRole: null });
   await render();
-  expect(stop()).not.toBeNull();
+  expect(shellStop()).not.toBeNull();
 }));
 
 test('下载条与主持人、设置共存，打开四类明细，中断重试，完成后消失', withDom(async (container, root) => {
@@ -439,9 +548,9 @@ test.each([
         { online: true, downloadSpaceShortage: { availableBytes: 5, requiredBytes: 100 } }]) {
         Object.assign(app, state);
         await act(async () => root.render(React.createElement(DownloadScreen)));
-        expect(container.textContent).toContain('25%');
-        const skip = container.querySelector<HTMLButtonElement>('[data-testid="download-skip-btn"]')!;
-        expect(skip.textContent).toBe('先进去玩');
+        expect(container.textContent).toContain('downloadSpaceShortage' in state ? '还差' : '25%');
+        const skip = container.querySelector<HTMLButtonElement>('[data-testid="download-enter-btn"]')!;
+        expect(skip.getAttribute('aria-label')).toBe('先进去玩');
         await act(async () => skip.click());
       }
       expect(app.skipDownload).toHaveBeenCalledTimes(3);
@@ -463,10 +572,10 @@ test('冷启动恢复同一份 PDF，分享被拒绝时绝不打开系统面板'
   setRolePdfStoreForTest({ find: async () => 'saved', save: async (_, uri) => uri, clear: async () => {} });
   try {
     await act(async () => root.render(React.createElement(Shell)));
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="tool-export-pdf"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="reader-export-btn"]')!.click());
     expect(container.textContent).toContain('PDF 已生成');
     jest.mocked(verifyRolePdfAccess).mockResolvedValueOnce({ ok: false, message: '授权已失效' });
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="pdf-primary"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="pdf-action-btn"]')!.click());
     expect(container.textContent).toContain('授权已失效');
     expect(generate).not.toHaveBeenCalled();
     expect(share).not.toHaveBeenCalled();
