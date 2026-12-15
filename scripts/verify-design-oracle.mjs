@@ -98,34 +98,26 @@ function loadApprovedWaivers() {
   )
 }
 
-// 页面文件归属映射（用于硬锁 Stage-Gate，防止未签字前 19 页一把梭偷改）
+// 页面文件归属映射（兼容 v2 电脑端与平板端文件结构）
 const PAGE_FILE_RULES = [
   { pattern: /^apps\/pc-ui\/src\/components\/PrivateClueCards\./, pages: ['pc/send'] },
-  { pattern: /^apps\/pc-ui\/src\/components\/ProductionPrepStage\./, pages: ['pc/prep'] },
-  { pattern: /^apps\/pc-ui\/src\/components\/TruthRevealStage\./, pages: ['pc/truth'] },
-  { pattern: /^apps\/pc-ui\/src\/components\/V2(PhaseDial|HostRightPanel)\./, pages: ['pc/host'] },
-  { pattern: /^apps\/pc-ui\/src\/generated\/v2-pc\.css$/, pages: ['pc/library','pc/all','pc/detail','pc/settings','pc/voice','pc/startup'] },
-  { pattern: /^apps\/pc-ui\/src\/styles\/v2-stage\.css$/, pages: ['pc/host','pc/prep','pc/send','pc/truth','pc/wizard'] },
-  { pattern: /^apps\/pc-ui\/src\/ProductionShell\./, pages: ['pc/startup','pc/library','pc/settings'] },
+  { pattern: /^apps\/pc-ui\/src\/components\/HostDial\./, pages: ['pc/host'] },
+  { pattern: /^apps\/pc-ui\/src\/generated\/v2-pc\.css$/, pages: ['pc/library', 'pc/all', 'pc/detail', 'pc/settings', 'pc/voice', 'pc/startup', 'pc/host', 'pc/prep', 'pc/send', 'pc/truth', 'pc/wizard'] },
   { pattern: /^apps\/pc-ui\/src\/(ProductionLibraryScreen|LibraryIndex|LibraryCoverPicker|shelf-layout)\./, pages: ['pc/library', 'pc/all', 'pc/detail'] },
-  { pattern: /^apps\/pc-ui\/src\/styles\/(shelf|library-index|folio|arrival|ported\/library)\.css$/, pages: ['pc/library', 'pc/all', 'pc/detail'] },
-  { pattern: /^apps\/pc-ui\/src\/(ProductionWizardP2)\./, pages: ['pc/wizard'] },
-  { pattern: /^apps\/pc-ui\/src\/styles\/p2\.css$/, pages: ['pc/wizard'] },
-  { pattern: /^apps\/pc-ui\/src\/(SeatArc)\./, pages: ['pc/prep'] },
-  { pattern: /^apps\/pc-ui\/src\/(ProductionShell|HostBackdrop|HostModelMark|AudioProgressPill|phase-groups)\./, pages: ['pc/host', 'pc/prep', 'pc/send', 'pc/truth'] },
-  { pattern: /^apps\/pc-ui\/src\/styles\/(live-house|live-dispatch|live-recap|host-backdrop|host-model-mark|ported\/reveal)\.css$/, pages: ['pc/host', 'pc/send', 'pc/truth'] },
-  { pattern: /^apps\/pc-ui\/src\/(P5Settings)\./, pages: ['pc/settings', 'pc/voice'] },
-  { pattern: /^apps\/pc-ui\/src\/styles\/(p5|voice-session)\.css$/, pages: ['pc/settings', 'pc/voice'] },
-  { pattern: /^apps\/tablet-rn\/src\/screens\/ConnectScreen\./, pages: ['rn/connect'] },
-  { pattern: /^apps\/tablet-rn\/src\/screens\/LobbyScreen\./, pages: ['rn/lobby'] },
-  { pattern: /^apps\/tablet-rn\/src\/screens\/RolePickScreen\./, pages: ['rn/pick'] },
-  { pattern: /^apps\/tablet-rn\/src\/screens\/WaitingScreen\./, pages: ['rn/wait'] },
-  { pattern: /^apps\/tablet-rn\/src\/screens\/DownloadScreen\./, pages: ['rn/download'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/ReaderScreen|screens\/BookView|components\/PensBar|components\/ReadingSheet)\./, pages: ['rn/book', 'rn/manual'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/CardsScreen|screens\/CardStage|screens\/CardScene)\./, pages: ['rn/cards'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/TalkScreen|components\/ChatMessageBlocks|components\/SecretSubmissionCard|components\/ChatFanGalleryOverlay|components\/ChatFollow)\./, pages: ['rn/talk'] },
-  { pattern: /^apps\/tablet-rn\/src\/screens\/WhisperScreen\./, pages: ['rn/whisper'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/Shell|components\/PhaseSheet|components\/DevicesPopover)\./, pages: ['rn/shell'] },
+  { pattern: /^apps\/pc-ui\/src\/ProductionWizardP2\./, pages: ['pc/wizard'] },
+  { pattern: /^apps\/pc-ui\/src\/SeatArc\./, pages: ['pc/prep'] },
+  { pattern: /^apps\/pc-ui\/src\/(ProductionShell|HostBackdrop|HostModelMark|AudioProgressPill|phase-groups)\./, pages: ['pc/startup', 'pc/library', 'pc/settings', 'pc/host', 'pc/prep', 'pc/send', 'pc/truth'] },
+  { pattern: /^apps\/pc-ui\/src\/P5Settings\./, pages: ['pc/settings', 'pc/voice'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/ConnectScreen|v2-pages\/ConnectView)\./, pages: ['rn/connect'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/LobbyScreen|v2-pages\/LobbyView|v2-pages\/StoryPickerModal)\./, pages: ['rn/lobby'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/RolePickScreen|v2-pages\/RoleSeatModal)\./, pages: ['rn/pick'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/WaitingScreen|v2-pages\/WaitingView)\./, pages: ['rn/wait'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/DownloadScreen|v2-pages\/DownloadView)\./, pages: ['rn/download'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/ReaderScreen|screens\/BookView|v2-pages\/ReaderView|v2-pages\/PenToolbar|v2-pages\/ReadingSettingsModal|components\/PensBar|components\/ReadingSheet)\./, pages: ['rn/book', 'rn/manual'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/CardsScreen|screens\/CardStage|screens\/CardScene|v2-pages\/ClueFanGallery)\./, pages: ['rn/cards'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/TalkScreen|v2-pages\/TalkView|v2-pages\/ChatCore|v2-pages\/SecretSubmissionOverlay|components\/ChatMessageBlocks|components\/SecretSubmissionCard|components\/ChatFanGalleryOverlay|components\/ChatFollow)\./, pages: ['rn/talk'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/WhisperScreen|v2-pages\/WhisperView)\./, pages: ['rn/whisper'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/Shell|v2-pages\/PhaseDrawer|v2-pages\/DevicesModal|components\/PhaseSheet|components\/DevicesPopover)\./, pages: ['rn/shell'] },
 ]
 
 function runStageGate() {

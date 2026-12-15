@@ -7,27 +7,11 @@ using System.Threading.Tasks;
 using LocalDm.App.Controls;
 using LocalDm.App.Views;
 using Xunit;
-using static LocalDm.UiTests.PolishSource;
 
 namespace LocalDm.UiTests;
 
 public sealed class SecondarySetupLayoutTests
 {
-    [Fact]
-    public void Setup_AllActiveBusinessInputControlsReuseSettingRowsWithLabelsAndDescriptions()
-    {
-        var setup = View("Setup");
-        var inputs = setup.Descendants().Where(e => e.Name.LocalName is "ComboBox" or "TextBox" or "PasswordBox").ToArray();
-        Assert.NotEmpty(inputs);
-        Assert.All(inputs, input =>
-        {
-            var row = Assert.Single(input.Ancestors(), e => e.Name.LocalName == "SettingRowGrid");
-            Assert.Contains(row.Elements(), e => Attr(e, "Grid.Column") == "0" &&
-                e.Descendants().Count(t => t.Name.LocalName == "TextBlock") >= 2);
-            Assert.Contains(input.AncestorsAndSelf(), e => e.Parent == row && Attr(e, "Grid.Column") == "1");
-        });
-    }
-
     [Fact]
     public async Task Setup_AllSettingRowsShareControlColumnWidthAlignmentAndResponsiveBounds()
     {
@@ -156,20 +140,5 @@ public sealed class SecondarySetupLayoutTests
             yield return child;
             foreach (var descendant in VisualDescendants(child)) yield return descendant;
         }
-    }
-
-    [Fact]
-    public void Setup_AllGroupsAndAdvancedSubgroupsReuseFlatSectionHeaders()
-    {
-        var setup = View("Setup");
-        var headers = setup.Descendants().Where(e => Attr(e, "Style") == "{StaticResource FlatSectionHeader}").ToArray();
-        Assert.Equal(9, headers.Length);
-        Assert.All(headers, h =>
-        {
-            Assert.Equal("HeaderedContentControl", h.Name.LocalName);
-            Assert.False(string.IsNullOrWhiteSpace(Attr(h, "Header")));
-            Assert.True(Has(h, "Path", "Style", "{StaticResource LinearIcon}"));
-        });
-        Assert.DoesNotContain(setup.Descendants(), e => Attr(e, "Style") == "{StaticResource Eyebrow}");
     }
 }

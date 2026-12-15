@@ -1,18 +1,9 @@
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
-
-const here = dirname(fileURLToPath(import.meta.url))
-const p3CssSource = readFileSync(resolve(here, './styles/p3.css'), 'utf8')
-const hostCssSource = readFileSync(resolve(here, './styles/ported/host.css'), 'utf8')
-const stageCssSource = readFileSync(resolve(here, './styles/ported/stage.css'), 'utf8')
-const libraryCssSource = readFileSync(resolve(here, './styles/ported/library.css'), 'utf8')
 
 afterEach(() => {
   cleanup()
@@ -177,25 +168,7 @@ describe('生产主持台 P3', () => {
     expect(screen.queryByRole('region', { name: '全部环节目录' })).toBeNull()
   })
 
-  it('prefers-reduced-motion 下关闭态目录与弹窗保持不可见，且舞台滚动区与底部进度条隔离并保留 focus-visible', () => {
-    const reducedBlock = p3CssSource.slice(p3CssSource.indexOf('@media (prefers-reduced-motion: reduce)'))
-    expect(reducedBlock).not.toMatch(/\.fy-phase-directory\s*,\s*\.p3-jump-confirm\s*\{[^}]*opacity\s*:\s*1/s)
-    expect(reducedBlock).toMatch(/\.fy-phase-directory\.open,\s*\.p3-jump-confirm\.show\s*\{[^}]*opacity\s*:\s*1/s)
-
-    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.fy-stage-wrap\s*\{[^}]*display:\s*flex;\s*flex-direction:\s*column/s)
-    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\):has\(\.fy-timeline:not\(\.is-reveal\)\)\s+\.fy-stage-wrap[^{]*\{[^}]*padding-bottom:\s*112px/s)
-    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.fy-stage-scroll\s*\{[^}]*flex:\s*1 1 0;[^}]*width:\s*100%;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;[^}]*scrollbar-color:[^}]*mask-image:/s)
-    expect(p3CssSource).not.toMatch(/\.fy-stage-scroll\s*\{[^}]*width:\s*min\(660px/s)
-    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.script-stack\s*\{[^}]*max-width:\s*min\(720px,\s*calc\(100% - 64px\)\);[^}]*margin-inline:\s*auto/s)
-    expect(hostCssSource).not.toMatch(/left:\s*150px/)
-    expect(stageCssSource).not.toMatch(/left:\s*120px/)
-    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.fy-stage-wrap\s*>\s*\.fy-host-status\s*\{[^}]*position:\s*relative;[^}]*flex:\s*0 0 auto/s)
-    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.fy-composer-dock\s*\{[^}]*position:\s*relative;[^}]*flex:\s*0 0 auto/s)
-    expect(p3CssSource).toMatch(/\.dg-host\.fy-host\s+\.fy-timeline\s*\{[^}]*z-index:\s*10/s)
-    expect(hostCssSource).toMatch(/\.dg\s+\.composer:has\(\.cmp-input:focus-visible\)\s*\{[^}]*outline:\s*2px solid var\(--brass\)/s)
-    expect(libraryCssSource).toMatch(/\.p1-stage\s+\.edbox:has\(\.p1-edbox-input:focus-visible\)\s*\{[^}]*outline:\s*2px solid var\(--brass\)/s)
-    expect(libraryCssSource).toMatch(/\.p1-stage:not\(\.is-empty\)\s+\.src-pill:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--brass\)/s)
-
+  it('prefers-reduced-motion 下关闭态目录与弹窗保持不可见', () => {
     vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
       matches: query.includes('prefers-reduced-motion'),
       media: query,

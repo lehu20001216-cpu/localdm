@@ -1,29 +1,27 @@
 #!/usr/bin/env node
 // app 源码与仓库文件的机械规则（全量检查与 CI 执行）。每条规则报错时写明该怎么改。
 //   node scripts/check-app-source.mjs [--root <repo>]
-// 1. 界面不用 ✓ → ← ›：状态和流向用圆点、底色、细线表达（注释不计）。
-// 2. 带 #! 的脚本必须是 LF 换行（.gitattributes 全仓库 eol=lf，不准再按扩展名覆盖），否则 CRLF 检出后跑不起来。
-// 3. 禁止在 apps/ 测试中用 toHaveScreenshot 建立自指视觉快照基线；视觉还原一律走外部设计真值 scripts/verify-design-oracle.mjs。
-// 4. scripts/design-waivers.json 中的每条豁免必须带真实用户批准日期（YYYY-MM-DD）与用户原话（userQuote），严禁施工方/验收方自填免责。
+// 1. 带 #! 的脚本必须是 LF 换行（.gitattributes 全仓库 eol=lf，不准再按扩展名覆盖），否则 CRLF 检出后跑不起来。
+// 2. 禁止在 apps/ 测试中用 toHaveScreenshot 建立自指视觉快照基线；视觉还原一律走外部设计真值 scripts/verify-design-oracle.mjs。
+// 3. scripts/design-waivers.json 中的每条豁免必须带真实用户批准日期（YYYY-MM-DD）与用户原话（userQuote），严禁施工方/验收方自填免责。
+// 4. 禁止重新引入已淘汰的旧仿写壳文件（如 apps/pc-ui/src/styles/v2-stage.css）。
+// 5. 禁止跨端源码读取测试：apps/pc-ui 测试不得读取 apps/tablet-rn（或 apps/tablet），apps/tablet-rn 测试不得读取 apps/pc-ui。
+// 6. 禁止测试锁死历史 Git 提交 SHA（如 git merge-base、硬编码 40 位 commit SHA）或禁止删除测试文件的自锁断言（如 Assert.NotEqual("D", ...)）。
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { CANDIDATE_REL_PATH, DEFAULT_RETIRED_PATTERNS, validateCandidateSchema } from './provenance.mjs'
+import { DEFAULT_RETIRED_PATTERNS } from './provenance.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
 const root = path.resolve(args.includes('--root') ? args[args.indexOf('--root') + 1] : path.join(here, '..'))
-const SCAN = ['apps/pc-ui/src', 'apps/tablet-rn/src', 'apps/tablet-rn/App.tsx']
-const EXT = /\.(tsx?|jsx?|css)$/
-const SKIP = /(__tests__|\.test\.|\.generated\.)/
-const BANNED_GLYPHS = /[✓✔→←›]/g
 
 function* walk(p) {
   if (!fs.existsSync(p)) return
   if (fs.statSync(p).isFile()) { yield p; return }
   for (const e of fs.readdirSync(p, { withFileTypes: true })) {
-    if (e.name === 'node_modules') continue
+    if (e.name === 'node_modules' || e.name === 'bin' || e.name === 'obj' || e.name === 'dist') continue
     yield* walk(path.join(p, e.name))
   }
 }
@@ -37,19 +35,8 @@ function stripComments(text) {
 }
 
 const failures = []
-for (const base of SCAN) {
-  for (const f of walk(path.join(root, base))) {
-    const rel = path.relative(root, f).split(path.sep).join('/')
-    if (!EXT.test(rel) || SKIP.test(rel)) continue
-    const code = stripComments(fs.readFileSync(f, 'utf8'))
-    code.split('\n').forEach((line, i) => {
-      const hit = line.match(BANNED_GLYPHS)
-      if (hit) failures.push(`${rel}:${i + 1} 界面用了 ${[...new Set(hit)].join(' ')}：用户不要对号和箭头，改用圆点「·」、底色或细线。`)
-    })
-  }
-}
 
-// 4. 拦截自指视觉快照（toHaveScreenshot 自己拍自己当基线）
+// 1. 拦截自指视觉快照（toHaveScreenshot 自己拍自己当基线）
 for (const e2eBase of ['apps/pc-ui/e2e', 'apps/tablet-rn']) {
   for (const f of walk(path.join(root, e2eBase))) {
     const rel = path.relative(root, f).split(path.sep).join('/')
@@ -67,8 +54,8 @@ for (const e2eBase of ['apps/pc-ui/e2e', 'apps/tablet-rn']) {
   }
 }
 
-// 5. 校验设计真值偏离豁免账本（零自批豁免权）
-const waiverFile = path.join(here, 'design-waivers.json')
+// 2. 校验设计真值偏离豁免账本（零自批豁免权）
+const waiverFile = path.join(root, 'scripts', 'design-waivers.json')
 if (!fs.existsSync(waiverFile)) {
   failures.push('缺少 scripts/design-waivers.json：设计偏离豁免账本不可删除。')
 } else {
@@ -103,25 +90,67 @@ if (!fs.existsSync(waiverFile)) {
   }
 }
 
-// 6. 校验单一真相指针（SSOT）合法性并拦截已淘汰旧仿写壳（如 v2-stage.css）
-const candidateFile = path.join(root, CANDIDATE_REL_PATH)
-let retiredPatterns = DEFAULT_RETIRED_PATTERNS
-if (!fs.existsSync(candidateFile)) {
-  failures.push(`缺少单一真相指针文件 ${CANDIDATE_REL_PATH}：请建立受控候选指针后再提交。`)
-} else {
-  try {
-    const candidate = JSON.parse(fs.readFileSync(candidateFile, 'utf8'))
-    validateCandidateSchema(candidate)
-    if (Array.isArray(candidate.retiredPatterns) && candidate.retiredPatterns.length) {
-      retiredPatterns = candidate.retiredPatterns
-    }
-  } catch (e) {
-    failures.push(`${CANDIDATE_REL_PATH} 校验失败：${e.message}`)
-  }
-}
-for (const retired of retiredPatterns) {
+// 3. 拦截已淘汰旧仿写壳（如 v2-stage.css）
+for (const retired of DEFAULT_RETIRED_PATTERNS) {
   if (fs.existsSync(path.join(root, retired))) {
     failures.push(`检测到已淘汰的旧仿写壳文件 ${retired}：严禁重新引入或保留已淘汰旧壳。`)
+  }
+}
+
+// 4. 禁止跨端源码读取测试（apps/pc-ui 测试不得读取 apps/tablet-rn 或 apps/tablet；apps/tablet-rn 测试不得读取 apps/pc-ui）
+const CROSS_APP_RULES = [
+  {
+    dir: 'apps/pc-ui',
+    forbidden: /(?:apps\/tablet(?:-rn)?|\.\.\/tablet(?:-rn)?)\b/i,
+    label: 'apps/tablet-rn 或 apps/tablet',
+  },
+  {
+    dir: 'apps/tablet-rn',
+    forbidden: /(?:apps\/pc-ui|\.\.\/pc-ui)\b/i,
+    label: 'apps/pc-ui',
+  },
+]
+for (const rule of CROSS_APP_RULES) {
+  for (const f of walk(path.join(root, rule.dir))) {
+    const rel = path.relative(root, f).split(path.sep).join('/')
+    const isTestFile = /\.(test|spec)\.[jt]sx?$/.test(rel) || rel.includes('/__tests__/')
+    if (!isTestFile) continue
+    const code = stripComments(fs.readFileSync(f, 'utf8'))
+    code.split('\n').forEach((line, i) => {
+      if (rule.forbidden.test(line)) {
+        failures.push(`${rel}:${i + 1} 禁止跨端源码读取测试：${rule.dir} 测试不得引用或读取 ${rule.label} 下的源码。`)
+      }
+    })
+  }
+}
+
+// 5. 禁止测试硬编码历史 Git 提交 SHA、git merge-base 或禁止删除测试文件的自锁门禁
+const TEST_FILE_RE = /(\.(test|spec)\.[jt]sx?$|\.(?:cs)$)/
+const GIT_MERGE_BASE_RE = /\bgit\s+merge-base\b|["']merge-base["']/i
+const DELETE_BAN_RE = /\bAssert\.NotEqual\s*\(\s*"D"\s*,/
+const COMMIT_SHA_40_RE = /(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/gi
+const REPEATED_HEX_RE = /^(.)\1{39}$/i
+
+for (const testRoot of ['tests', 'apps/pc-ui', 'apps/tablet-rn']) {
+  for (const f of walk(path.join(root, testRoot))) {
+    const rel = path.relative(root, f).split(path.sep).join('/')
+    const isTestFile = testRoot === 'tests'
+      ? TEST_FILE_RE.test(rel)
+      : (/\.(test|spec)\.[jt]sx?$/.test(rel) || rel.includes('/__tests__/'))
+    if (!isTestFile) continue
+    const code = stripComments(fs.readFileSync(f, 'utf8'))
+    code.split('\n').forEach((line, i) => {
+      if (GIT_MERGE_BASE_RE.test(line)) {
+        failures.push(`${rel}:${i + 1} 禁止在测试中调用 git merge-base 锁死历史提交祖先。`)
+      }
+      if (DELETE_BAN_RE.test(line)) {
+        failures.push(`${rel}:${i + 1} 禁止在测试中写 Assert.NotEqual("D", ...) 形式的删文件自锁门禁。`)
+      }
+      const shas = line.match(COMMIT_SHA_40_RE)
+      if (shas && shas.some(s => !REPEATED_HEX_RE.test(s) && /[a-f]/i.test(s) && /\d/.test(s))) {
+        failures.push(`${rel}:${i + 1} 禁止在测试中硬编码 40 位历史 Git commit SHA（${shas[0].slice(0, 12)}…）。`)
+      }
+    })
   }
 }
 

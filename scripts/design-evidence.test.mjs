@@ -99,3 +99,56 @@ test('阶段检查拒绝未知场景、错误基线和越界未跟踪文件', t 
   assert.equal(task('--pages','pc/send').status, 0)
   assert.equal(task('--finish').status, 0)
 })
+
+test('check-app-source 拦截跨端源码读取测试、硬编码历史 commit SHA、git merge-base 与删文件禁令', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'app-source-guard-'))
+  t.after(() => fs.rmSync(root, { force: true, recursive: true }))
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  fs.writeFileSync(path.join(scriptsDir, 'design-waivers.json'), JSON.stringify({ approvedWaivers: [] }))
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key]
+  const run = (cmd, ...args) => spawnSync(cmd, args, { cwd: root, encoding: 'utf8', env })
+  assert.equal(run('git', 'init', '-q').status, 0)
+  const checkScript = fileURLToPath(new URL('./check-app-source.mjs', import.meta.url))
+  const runCheck = () => spawnSync(process.execPath, [checkScript, '--root', root], { encoding: 'utf8', env })
+
+  // 干净仓库通过
+  assert.equal(runCheck().status, 0)
+
+  // 1) pc-ui 测试读取 tablet-rn -> 拦截
+  const pcTest = path.join(root, 'apps/pc-ui/src/cross.test.ts')
+  fs.mkdirSync(path.dirname(pcTest), { recursive: true })
+  fs.writeFileSync(pcTest, "const s = '../../apps/tablet-rn/src/Foo.tsx'\n")
+  let res = runCheck()
+  assert.notEqual(res.status, 0)
+  assert.match(res.stdout, /禁止跨端源码读取测试/)
+  fs.rmSync(pcTest)
+
+  // 2) tablet-rn 测试读取 pc-ui -> 拦截
+  const rnTest = path.join(root, 'apps/tablet-rn/__tests__/cross.test.ts')
+  fs.mkdirSync(path.dirname(rnTest), { recursive: true })
+  fs.writeFileSync(rnTest, "const p = '../../../pc-ui/src/ProductionShell'\n")
+  res = runCheck()
+  assert.notEqual(res.status, 0)
+  assert.match(res.stdout, /禁止跨端源码读取测试/)
+  fs.rmSync(rnTest)
+
+  // 3) 测试中硬编码历史 commit SHA、git merge-base 与 Assert.NotEqual("D", ...) -> 拦截
+  const csTest = path.join(root, 'tests/LocalDm.UiTests/BadGateTests.cs')
+  fs.mkdirSync(path.dirname(csTest), { recursive: true })
+  fs.writeFileSync(csTest, [
+    'const string sha = "d078fa997949d01cc42575785fe001848bd60557";',
+    'RunGit("merge-base", sha, "HEAD");',
+    'Assert.NotEqual("D", status);',
+  ].join('\n'))
+  res = runCheck()
+  assert.notEqual(res.status, 0)
+  assert.match(res.stdout, /git merge-base/)
+  assert.match(res.stdout, /Assert\.NotEqual\("D"/)
+  assert.match(res.stdout, /40 位历史 Git commit SHA/)
+  fs.rmSync(csTest)
+
+  // 清理后恢复通过
+  assert.equal(runCheck().status, 0)
+})

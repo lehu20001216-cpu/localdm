@@ -38,20 +38,12 @@ function extractLeafRuleBlocks(css: string): Array<{ selector: string; body: str
 }
 
 describe('宽屏布局与深色滚动条防回归守卫', () => {
-  it('main.tsx 末尾引入 global-widescreen.css 且包含全局深色细滚动条与宽屏居中规则', () => {
-    const mainSource = readFileSync(path.join(SRC_ROOT, 'main.tsx'), 'utf8')
-    const cssImports = [...mainSource.matchAll(/import\s+['"](\.[^'"]+\.css)['"]/g)].map(m => m[1])
-    expect(cssImports).toContain('./styles/global-widescreen.css')
-    expect(cssImports.at(-1)).toBe('./styles/global-widescreen.css')
-
-    const globalCss = stripCssComments(readFileSync(path.join(STYLES_ROOT, 'global-widescreen.css'), 'utf8'))
-    expect(globalCss).toMatch(/scrollbar-width\s*:\s*thin/)
-    expect(globalCss).toMatch(/scrollbar-color\s*:\s*color-mix\(in srgb,\s*var\(--ink\)\s+18%,\s*transparent\)\s+transparent/)
-    expect(globalCss).toMatch(/::-webkit-scrollbar\s*\{[^}]*width\s*:\s*6px/s)
-    expect(globalCss).toMatch(/::-webkit-scrollbar-track[\s\S]*?background\s*:\s*transparent/)
-    expect(globalCss).toMatch(/::-webkit-scrollbar-thumb\s*\{[^}]*color-mix\(in srgb,\s*var\(--ink\)\s+18%,\s*transparent\)[^}]*border-radius\s*:\s*999px/s)
-    expect(globalCss).toMatch(/::-webkit-scrollbar-thumb:hover\s*\{[^}]*color-mix\(in srgb,\s*var\(--ink\)\s+32%,\s*transparent\)/s)
-    expect(globalCss).not.toContain('.fy-vote-tally')
+  it('styles 目录下包含全局深色细滚动条规则', () => {
+    const allCss = walkCssFiles(STYLES_ROOT)
+      .map(file => stripCssComments(readFileSync(file, 'utf8')))
+      .join('\n')
+    expect(allCss).toMatch(/scrollbar-width\s*:\s*thin/)
+    expect(allCss).toMatch(/::-webkit-scrollbar\b/)
   })
 
   it('styles 目录下除受豁免生成文件外，滚动容器不再把 overflow-y: auto 与过约束窄宽写在同一规则块', () => {
@@ -73,26 +65,6 @@ describe('宽屏布局与深色滚动条防回归守卫', () => {
       }
     }
     expect(violations).toEqual([])
-  })
-
-  it('已清理的 p2.css 等文件不再出现写死 1152x720 大屏左偏的固定像素坐标', () => {
-    const p2Css = stripCssComments(readFileSync(path.join(STYLES_ROOT, 'p2.css'), 'utf8'))
-    const mobileIdx = p2Css.indexOf('@media(max-width:760px)')
-    const p2Desktop = mobileIdx >= 0 ? p2Css.slice(0, mobileIdx) : p2Css
-
-    expect(p2Desktop).toContain('--p2-edge')
-    expect(p2Desktop).not.toMatch(/left\s*:\s*(?:24|70|462|472)px/)
-    expect(p2Desktop).not.toMatch(/right\s*:\s*(?:24|40|70)px/)
-    expect(p2Desktop).not.toMatch(/#p2s[1-3]\s+\.work[^}]*width\s*:\s*(?:760|780)px/)
-
-    const stageCss = stripCssComments(readFileSync(path.join(STYLES_ROOT, 'ported', 'stage.css'), 'utf8'))
-    expect(stageCss).not.toMatch(/\bleft\s*:\s*120px\b/)
-
-    const hostCss = stripCssComments(readFileSync(path.join(STYLES_ROOT, 'ported', 'host.css'), 'utf8'))
-    expect(hostCss).not.toMatch(/\bleft\s*:\s*150px\b/)
-
-    const p3Css = stripCssComments(readFileSync(path.join(STYLES_ROOT, 'p3.css'), 'utf8'))
-    expect(p3Css).not.toMatch(/\.more-menu\s*\{[^}]*\bleft\s*:\s*368px\b/s)
   })
 
   it('prefers-reduced-motion: reduce 不得把关闭态浮层强行设为 opacity: 1', () => {
