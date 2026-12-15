@@ -53,7 +53,7 @@ jobs:
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           if changed '^scripts/check\.ps1$'; then pwsh -NoProfile -File scripts/check.ps1 -Since "$BASE" -Plan; fi
           if changed '^(src/|tests/|tools/LocalDm.Probe/|fixtures/|LocalDm.slnx|Directory\.|global.json|packaging/windows/)'; then echo 'dotnet=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^(apps/pc-ui/|design/tokens/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check-app-source.mjs|parity-flags-allow.json))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(apps/pc-ui/|design/tokens/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(apps/tablet-rn/|pnpm-lock\.yaml|pnpm-workspace\.yaml)'; then echo 'rn=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^apps/tablet/'; then echo 'flutter=true' >> "$GITHUB_OUTPUT"; fi
 
@@ -119,6 +119,17 @@ jobs:
         with:
           node-version: '24'
           cache: 'pnpm'
+      - name: 验收凭据、页面范围与移植检查的回归测试
+        working-directory: .
+        run: node --test scripts/design-evidence.test.mjs
+      - name: 已指定设计范围时检查越界文件
+        if: vars.DESIGN_PAGES != '' && needs.scope.outputs.base != ''
+        working-directory: .
+        env:
+          DESIGN_PAGES: ${{ vars.DESIGN_PAGES }}
+          BASE: ${{ needs.scope.outputs.base }}
+        shell: bash
+        run: node scripts/design-task.mjs --check --since "$BASE"
       - name: app 源码机械规则（对号箭头、parity 开关、脚本换行）
         working-directory: .
         run: node scripts/check-app-source.mjs

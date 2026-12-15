@@ -32,6 +32,9 @@ $timestampUrl = $env:LOCALDM_TIMESTAMP_URL.Trim()
 pwsh -NoProfile -File (Join-Path $repo 'scripts\check.ps1') -Full -ForceCheck:$ForceCheck
 if ($LASTEXITCODE -ne 0) { throw "全套检查没过（scripts/check.ps1），不出包。" }
 
+& node (Join-Path $repo 'scripts/verify-design-oracle.mjs') --check-signoff --platform pc
+if ($LASTEXITCODE -ne 0) { throw '缺少当前 Windows 界面完整验收凭据，停止正式出包。' }
+
 # -r win-x64 会往 packages.lock.json 加一个 target 弄脏主树，发布后还原。
 $locks = Get-ChildItem -Path $repo -Recurse -Filter packages.lock.json | Where-Object { $_.FullName -notmatch '[\\/](bin|obj|node_modules)[\\/]' }
 $lockBytes = @{}

@@ -19,6 +19,7 @@ param(
     [switch]$CheckPcUi,
     [switch]$RequireWalk,
     [switch]$RequireDesignOracle,
+    [switch]$SkipDesignOracle,  # 仅在用户明确授权跳过界面真值签字检查时显式传入
     [switch]$SkipChecks,  # 兼容旧调用，默认仅构建
     [switch]$SkipWalk,  # 兼容旧调用，默认不要求走查记录
     [switch]$StopRunning,
@@ -30,15 +31,15 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = $RepoRoot
 $publishDir = Join-Path $repoRoot 'artifacts\publish\win-x64'
 
-# 显式选择的检查在停止应用前完成，回滚不依赖走查记录。
-if (($CheckPcUi -and $SkipChecks) -or ($RequireWalk -and $SkipWalk)) { throw '检查选项互相冲突' }
+# 显式选择的检查在停止应用前完成，回滚不依赖走查与设计签字记录。
+if (($CheckPcUi -and $SkipChecks) -or ($RequireWalk -and $SkipWalk) -or ($RequireDesignOracle -and $SkipDesignOracle)) { throw '检查选项互相冲突' }
 if ($RequireWalk -and !$Rollback) {
     & node (Join-Path $repoRoot 'scripts\story-walk.mjs') --check
     if ($LASTEXITCODE -ne 0) { throw '找不到当前界面的走查通过记录。' }
 }
-if ($RequireDesignOracle -and !$Rollback) {
-    & node (Join-Path $repoRoot 'scripts\verify-design-oracle.mjs') --check-signoff
-    if ($LASTEXITCODE -ne 0) { throw '当前界面尚未通过外部设计真值门禁并登记用户看图签字（node scripts/verify-design-oracle.mjs），禁止覆盖正式安装目录。' }
+if (!$Rollback -and !$SkipDesignOracle) {
+    & node (Join-Path $repoRoot 'scripts\verify-design-oracle.mjs') --check-signoff --platform pc
+    if ($LASTEXITCODE -ne 0) { throw '当前界面尚未通过外部设计真值门禁并登记用户看图签字（node scripts/verify-design-oracle.mjs），禁止覆盖正式安装目录（如确需跳过请显式传 -SkipDesignOracle）。' }
 }
 
 # 进程检查：同步或回滚前确保没有占用安装目录文件的进程

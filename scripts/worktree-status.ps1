@@ -58,7 +58,7 @@ else {
     Write-Host '合并前先看 diff；确认已合入的用 git worktree remove <路径> + git branch -d <分支>，删前问用户。'
 }
 
-$emptyExtra = @($rows | Where-Object { $_.未提交 -eq 0 -and $_.未合并提交 -eq 0 -and -not [string]::Equals($_.路径, $repoRoot, [System.StringComparison]::OrdinalIgnoreCase) })
+$emptyExtra = @($rows | Where-Object { $_.未提交 -eq 0 -and $_.未合并提交 -eq 0 -and -not [string]::Equals($_.路径, $repoRoot, [System.StringComparison]::OrdinalIgnoreCase) -and $_.路径 -notmatch '[/\\]\.t3-worktrees[/\\]' })
 if ($emptyExtra.Count -gt 0) {
     if ($PruneMerged) {
         foreach ($e in $emptyExtra) {

@@ -9,13 +9,20 @@ param(
     [ValidateSet('release', 'dev-client')]
     [string]$Profile = 'release',
     [ValidateSet('macos-26-intel', 'macos-15-intel', 'macos-latest', 'macos-15')]
-    [string]$Runner = 'macos-26-intel'
+    [string]$Runner = 'macos-26-intel',
+    [switch]$SkipDesignOracle
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $repoRoot
 try {
+    if ($Profile -eq 'release' -and -not $SkipDesignOracle) {
+        & node (Join-Path $repoRoot 'scripts/verify-design-oracle.mjs') --check-signoff --platform rn
+        if ($LASTEXITCODE -ne 0) {
+            throw '当前前端界面代码尚未登记外部设计真值与用户看图签字记录，禁止触发云端 Release IPA 打包（如仅调试确需跳过请显式传 -SkipDesignOracle）。'
+        }
+    }
     $tok = (& gh auth token --user $GhUser).Trim()
     if (-not $tok) { throw "未获取到 $GhUser 的 gh 登录令牌，请先确认 gh auth status。" }
     $env:GH_TOKEN = $tok

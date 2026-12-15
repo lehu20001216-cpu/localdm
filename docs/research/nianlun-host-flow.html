@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>《年轮》一整局怎么走</title>
+<style>
+:root{--good:var(--success,#3f8f5f);--mid:var(--warning,#b7791f);--bad:var(--destructive,#c2413a);--line:var(--border,#8884);--dim:var(--muted-foreground,#777)}
+body{font-family:var(--font-sans,system-ui);font-size:14px;line-height:1.55;margin:0}
+h2{font-size:17px;margin:32px 0 10px;font-weight:600}
+h2:first-child{margin-top:0}
+p{margin:0}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:14px;color:var(--dim)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--c)}
+.good{--c:var(--good)}.mid{--c:var(--mid)}.bad{--c:var(--bad)}
+.row,.head{display:grid;grid-template-columns:132px 1fr 1fr 1fr;gap:0 14px}
+.head{color:var(--dim);padding-bottom:6px;border-bottom:1px solid var(--line)}
+.row{position:relative;padding:12px 0;border-bottom:1px solid var(--line)}
+.name{font-weight:600;padding-left:20px;position:relative}
+.name::before{content:"";position:absolute;left:0;top:6px;width:10px;height:10px;border-radius:50%;background:var(--c)}
+.issue{grid-column:2/-1;margin-top:8px;padding-left:10px;border-left:3px solid var(--c)}
+.paths{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.path h3{font-size:14px;margin:0 0 10px;font-weight:600}
+.step{border:1px solid var(--line);border-radius:var(--radius,8px);padding:9px 12px;margin-bottom:16px;position:relative}
+.step:not(.end)::after{content:"";position:absolute;left:22px;bottom:-17px;height:16px;width:2px;background:var(--line)}
+.step.end{margin-bottom:8px;border-color:var(--c);border-width:2px}
+@media(max-width:560px){
+ .head{display:none}.row{grid-template-columns:1fr;gap:4px}
+ .row>div:not(.name):not(.issue){padding-left:20px}
+ .row>div[data-l]::before{content:attr(data-l) "：";color:var(--dim)}
+ .issue{grid-column:1;margin-left:20px}.paths{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+
+<h2>《年轮》一整局：11 个环节</h2>
+<div class="key">
+ <span class="good"><i class="dot"></i>顺</span>
+ <span class="mid"><i class="dot"></i>能玩，有毛病</span>
+ <span class="bad"><i class="dot"></i>会卡住</span>
+</div>
+
+<div class="head"><div>环节</div><div>电脑</div><div>AI 主持人</div><div>平板</div></div>
+
+<div class="row good"><div class="name">1 开场与规则</div>
+ <div data-l="电脑">点开始</div><div data-l="AI">念开场，讲规则</div><div data-l="平板">各自认领角色</div></div>
+
+<div class="row good"><div class="name">2 阅读角色本</div>
+ <div data-l="电脑">读完点下一环节</div><div data-l="AI">说明怎么读，然后等着</div><div data-l="平板">逐页翻自己的角色本</div></div>
+
+<div class="row good"><div class="name">3 自我介绍</div>
+ <div data-l="电脑">说完点下一环节</div><div data-l="AI">请大家轮流介绍</div><div data-l="平板">可以举手排队</div></div>
+
+<div class="row bad"><div class="name">4 第一轮讨论</div>
+ <div data-l="电脑">打字、说话或点「要一条提示」</div><div data-l="AI">回答问题，暗中记进度（2 个节点）</div><div data-l="平板">公屏提问、私聊、要提示</div>
+ <div class="issue">提示会卡死，见下方「卡住时」。AI 还可能自己插话：你们输入满 4 次、再安静 20 秒就会触发。</div></div>
+
+<div class="row mid"><div class="name">5 第一轮搜证</div>
+ <div data-l="电脑">逐组发放，共 6 组</div><div data-l="AI">每发一组播报一次</div><div data-l="平板">翻线索卡</div>
+ <div class="issue">发 6 组就播报 6 次，比较啰嗦。</div></div>
+
+<div class="row bad"><div class="name">6 第二轮讨论</div>
+ <div data-l="电脑">同第 4 环节</div><div data-l="AI">同上（4 个节点）</div><div data-l="平板">同第 4 环节</div>
+ <div class="issue">同第 4 环节。</div></div>
+
+<div class="row mid"><div class="name">7 第二轮搜证</div>
+ <div data-l="电脑">发放新的 3 组，和上轮没发完的</div><div data-l="AI">每发一组播报一次</div><div data-l="平板">翻线索卡</div>
+ <div class="issue">同第 5 环节。</div></div>
+
+<div class="row bad"><div class="name">8 第三轮讨论</div>
+ <div data-l="电脑">同第 4 环节</div><div data-l="AI">同上（6 个节点）</div><div data-l="平板">同第 4 环节</div>
+ <div class="issue">同第 4 环节。节点最多，影响也最大。</div></div>
+
+<div class="row mid"><div class="name">9 投票答题</div>
+ <div data-l="电脑">看票数，收齐后进入下一环节</div><div data-l="AI">组织投票</div><div data-l="平板">每人匿名投一票</div>
+ <div class="issue">平板只能投「选谁」，答题没有地方填，只能口头或纸笔。票收齐后，AI 接到的任务还是「组织投票」，可能说错话。</div></div>
+
+<div class="row good"><div class="name">10 公开真相</div>
+ <div data-l="电脑">点「公开真相与复盘」</div><div data-l="AI">照真相原文逐段朗读，不改写</div><div data-l="平板">继续提问</div></div>
+
+<div class="row bad"><div class="name">11 结局音频</div>
+ <div data-l="电脑">点「进入复盘」才会到这里</div><div data-l="AI">又把真相从头念一遍</div><div data-l="平板">听电脑播放</div>
+ <div class="issue">没有播放按钮。要先对 AI 说「放结局音频」，等它提议，再由你确认。它没提议就放不出来。</div></div>
+
+<h2>卡住时：两种要提示的办法</h2>
+<div class="paths">
+ <div class="path"><h3>点「要一条提示」</h3>
+  <div class="step">程序找第一个没解开的节点</div>
+  <div class="step">按轻、中、重，每次给一档</div>
+  <div class="step">AI 用自己的话说出来</div>
+  <div class="step end good">每次只给一条，用的是事先写好的提示</div>
+  <div class="step end bad">你们已经想通、但没告诉 AI 的节点，还会再给提示</div>
+  <div class="step end bad">同一节点给满三档还没标成「已解开」，就只回「没有更多提示」，后面的节点轮不到</div>
+ </div>
+ <div class="path"><h3>直接对 AI 说「给个提示」</h3>
+  <div class="step">当成普通聊天</div>
+  <div class="step">AI 看得到节点目标，看不到写好的提示</div>
+  <div class="step">AI 自己编一句</div>
+  <div class="step end bad">不记给到第几档，轻重全看它发挥</div>
+ </div>
+</div>
+
+<h2>改完以后</h2>
+<div class="paths">
+ <div class="path"><h3>点按钮、聊天，走同一条路</h3>
+  <div class="step">说清了卡在哪，直接找到那个议题</div>
+  <div class="step">没说清，就列出议题让你们点</div>
+  <div class="step">给这个议题的下一档提示</div>
+  <div class="step end good">跳着盘，也能给到你们卡住的那个议题</div>
+ </div>
+ <div class="path"><h3>电脑上的进度表</h3>
+  <div class="step">只有议题名和「已解／未解」，没有答案</div>
+  <div class="step">AI 记错了，你们点一下改掉</div>
+  <div class="step end good">操作电脑的人看不到答案和提示</div>
+ </div>
+</div>
+</body>
+</html>

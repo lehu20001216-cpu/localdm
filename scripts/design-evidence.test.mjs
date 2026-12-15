@@ -1,0 +1,101 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { saveRun, requiredChecks, verifiedRuns, assertSignoff } from './design-evidence.mjs'
+import { endpoint, catalog } from './design-webview.mjs'
+
+test('同一版本的模拟、实本、宿主和子集不能互相覆盖', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'evidence-'))
+  t.after(() => fs.rmSync(root, { force: true, recursive: true }))
+  const file = path.join(root, 'proof.png')
+  fs.writeFileSync(file, 'original')
+  const pages = ['pc/library', 'pc/host']
+  const required = requiredChecks('pc', pages)
+  const check = () => verifiedRuns(root, 'version', required)
+  const add = (mode, list, passed = true) => saveRun(root, {
+    uiHash: 'version', mode, results: list.map(pageId => ({ pageId, passed })),
+  }, [file])
+  add('synthetic', pages)
+  add('real-books', pages.slice(0, 1))
+  add('webview2', pages.slice(0, 1))
+  assert.throws(check, /webview2:pc\/host/)
+  add('webview2', pages.slice(1))
+  const runs = check()
+  const sign = { userQuote: '同意这组印样', review: 'review', platform: 'pc', uiHash: 'version', runs }
+  assertSignoff(sign, 'version', 'pc', runs)
+  assert.throws(() => assertSignoff(sign, 'version', 'rn', runs))
+  assert.throws(() => verifiedRuns(root, 'other', required))
+  assert.throws(() => verifiedRuns(root, 'version', []))
+  await new Promise(resolve => setTimeout(resolve, 5))
+  add('synthetic', ['pc/host'], false)
+  assert.throws(check, /未通过 synthetic:pc\/host/)
+  await new Promise(resolve => setTimeout(resolve, 5))
+  add('synthetic', ['pc/host'])
+  assert.throws(() => assertSignoff(sign, 'version', 'pc', check()))
+  fs.writeFileSync(file, 'changed')
+  assert.throws(check, /印样/)
+})
+
+test('限定本机 CDP 端口，拒绝无效或远端地址', () => {
+  assert.equal(endpoint('http://127.0.0.1:9222'), 'http://127.0.0.1:9222')
+  for (const url of ['', 'http://example.org:9222', 'http://localhost:9000/other', 'http://localhost:99999'])
+    assert.throws(() => endpoint(url))
+})
+
+test('只读取真实包，过滤流程文件并拒绝歧义标题', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const dir = path.join(root, 'packages')
+  fs.mkdirSync(dir)
+  fs.writeFileSync(path.join(dir, 'a.flow.json'), '{}')
+  assert.throws(() => catalog(root))
+  fs.writeFileSync(path.join(dir, 'a.json'), '{"Title":"A"}')
+  assert.equal(catalog(root).length, 1)
+  fs.copyFileSync(path.join(dir, 'a.json'), path.join(dir, 'b.json'))
+  assert.throws(() => catalog(root))
+})
+
+import { compareNodes, fanOverlap } from './design-parity.mjs'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+test('宽窄窗口按卡宽计算重叠，独立识别旧壳、SVG、动效及字号偏差', () => {
+  assert.equal(fanOverlap([1], false), -14)
+  assert.equal(fanOverlap([1,1,1,1], true), -50)
+  assert.equal(fanOverlap([1,1,1,1], false), -14)
+  const fan = { ratios: [1,1,1,1], narrow: true, overlap: -50 }
+  const top = { font: 20, paths: ['M1 2'], motion: [{duration: 200}], children: ['BUTTON'] }
+  assert.deepEqual(compareNodes({ fan, top }, { fan, top }), [])
+  const errors = compareNodes({ fan, top, input: {} }, {
+    fan: { ...fan, overlap: -14 }, top: { font: 12, paths: [], motion: [], children: [] },
+  })
+  assert.equal(errors.length, 6)
+})
+
+test('阶段检查拒绝未知场景、错误基线和越界未跟踪文件', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oracle-stage-'))
+  t.after(() => fs.rmSync(root, { force: true, recursive: true }))
+  const scripts = path.join(root, 'scripts')
+  fs.mkdirSync(scripts)
+  for (const name of ['verify-design-oracle', 'design-parity', 'design-evidence', 'design-webview', 'design-task']) {
+    fs.copyFileSync(fileURLToPath(new URL('./' + name + '.mjs', import.meta.url)), path.join(scripts, name + '.mjs'))
+  }
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (/^GIT_|^DESIGN_PAGES$/i.test(key)) delete env[key]
+  const run = (cmd, ...args) => spawnSync(cmd, args, { cwd: root, encoding: 'utf8', env })
+  for (const args of [['init', '-q'], ['-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgsign=false','-c','core.hooksPath=.unused','commit','-qm','base','--allow-empty']])
+    assert.equal(run('git', ...args).status, 0)
+  const task = (...args) => run(process.execPath, 'scripts/design-task.mjs', ...args)
+  assert.notEqual(task('--pages','pc/missing').status, 0)
+  assert.notEqual(task('--pages','pc/host','--since','no-such-ref').status, 0)
+  assert.notEqual(task('--pages','pc/host,pc/voice,pc/library').status, 0)
+  assert.equal(task('--pages','pc/library').status, 0)
+  const dir = path.join(root, 'apps/pc-ui/src/components')
+  fs.mkdirSync(dir, {recursive:true})
+  fs.writeFileSync(path.join(dir, 'PrivateClueCards.tsx'), '')
+  assert.notEqual(task('--check').status, 0)
+  assert.equal(task('--pages','pc/send').status, 0)
+  assert.equal(task('--finish').status, 0)
+})

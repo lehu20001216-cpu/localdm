@@ -11,10 +11,13 @@
 //   4) 部署前核查当前 UI 代码指纹是否已通过机器门禁并登记用户看图签字：
 //      node scripts/verify-design-oracle.mjs --check-signoff
 //   5) 在机器门禁 0 未豁免失败且用户亲眼看过 proof-sheet 批准后，登记签字凭据：
-//      node scripts/verify-design-oracle.mjs --record-human-signoff --quote "<用户批准原话>"
+//      node scripts/verify-design-oracle.mjs --record-human-signoff --platform pc --review "<盲审通过记录>" --quote "<用户批准原话>"
 //
 // 铁律：任何未在 scripts/design-waivers.json 中登记用户批准日期与原话的旧构件残留、新地标缺失或跨目标布局失配，一律返回非 0 退出码。
 
+import { inspectParity } from './design-parity.mjs'
+import { saveRun, requiredChecks, verifiedRuns, assertSignoff, digest } from './design-evidence.mjs'
+import { connectHost, assertScene, captureBooks } from './design-webview.mjs'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -25,7 +28,7 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, '..')
 const pcRequire = createRequire(path.join(repoRoot, 'apps/pc-ui/package.json'))
-const { PNG } = pcRequire('pngjs')
+const PNG = process.argv.includes('--stage-gate') ? null : pcRequire('pngjs').PNG
 
 const argv = process.argv.slice(2)
 const hasFlag = name => argv.includes(`--${name}`)
@@ -36,15 +39,18 @@ const argValue = (name, fallback = '') => {
 
 // ---------- 1. UI 指纹、豁免账本与阶段门禁映射 ----------
 
-export function computeUiHash() {
+export function computeUiHash(platform = 'pc') {
   const h = crypto.createHash('sha256')
   const ls = spawnSync(
     'git',
-    ['ls-files', '-co', '--exclude-standard', '--', 'apps/pc-ui/src', 'apps/tablet-rn/src', 'apps/tablet-rn/App.tsx'],
+    ['ls-files', '-z', '-co', '--exclude-standard', '--', 'apps/pc-ui/src', 'apps/pc-ui/public', 'apps/pc-ui/index.html',
+      'apps/pc-ui/e2e/visual-matrix-bridge.ts', 'apps/tablet-rn/src', 'apps/tablet-rn/App.tsx',
+      'src/LocalDm.App', 'src/LocalDm.Core', 'src/LocalDm.Tablet', 'src/LocalDm.Infrastructure',
+      'scripts/design-*.mjs', 'scripts/design-waivers.json', 'scripts/verify-design-oracle.mjs', 'pnpm-lock.yaml'],
     { cwd: repoRoot, encoding: 'utf8' },
   )
-  const files = (ls.stdout || '')
-    .split(/\r?\n/)
+  if (ls.status !== 0 || !ls.stdout) throw Error('无法枚举验收源文件')
+  const files = ls.stdout.split('\0')
     .filter(f => f && !f.includes('.test.') && !f.includes('__tests__/'))
     .sort()
   for (const rel of files) {
@@ -53,15 +59,19 @@ export function computeUiHash() {
       h.update(rel).update('\0').update(fs.readFileSync(abs))
     }
   }
-  return h.digest('hex').slice(0, 16)
-}
-
-function gitCommonDir() {
-  const res = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-  })
-  return (res.stdout || '').trim() || path.join(repoRoot, '.git')
+  for (const rel of ['第二版-电脑全部.html', '第二版-平板全部.html', '新页/电脑.css', '新页/电脑.js', '新页/平板.css', '新页/平板.js']) {
+    const file = path.join(repoRoot, '.local/design/第二版', rel)
+    h.update(rel).update(fs.existsSync(file) ? fs.readFileSync(file) : 'missing')
+  }
+  if (platform === 'pc') {
+    const dist = path.join(repoRoot, 'apps/pc-ui/dist')
+    if (!fs.existsSync(path.join(dist, 'index.html'))) throw Error('请先构建 PC 前端')
+    for (const rel of fs.readdirSync(dist, { recursive: true }).sort()) {
+      const file = path.join(dist, rel)
+      if (fs.statSync(file).isFile()) h.update(rel.replaceAll('\\', '/')).update(fs.readFileSync(file))
+    }
+  }
+  return h.digest('hex')
 }
 
 function loadApprovedWaivers() {
@@ -82,6 +92,13 @@ function loadApprovedWaivers() {
 
 // 页面文件归属映射（用于硬锁 Stage-Gate，防止未签字前 19 页一把梭偷改）
 const PAGE_FILE_RULES = [
+  { pattern: /^apps\/pc-ui\/src\/components\/PrivateClueCards\./, pages: ['pc/send'] },
+  { pattern: /^apps\/pc-ui\/src\/components\/ProductionPrepStage\./, pages: ['pc/prep'] },
+  { pattern: /^apps\/pc-ui\/src\/components\/TruthRevealStage\./, pages: ['pc/truth'] },
+  { pattern: /^apps\/pc-ui\/src\/components\/V2(PhaseDial|HostRightPanel)\./, pages: ['pc/host'] },
+  { pattern: /^apps\/pc-ui\/src\/generated\/v2-pc\.css$/, pages: ['pc/library','pc/all','pc/detail','pc/settings','pc/voice','pc/startup'] },
+  { pattern: /^apps\/pc-ui\/src\/styles\/v2-stage\.css$/, pages: ['pc/host','pc/prep','pc/send','pc/truth','pc/wizard'] },
+  { pattern: /^apps\/pc-ui\/src\/ProductionShell\./, pages: ['pc/startup','pc/library','pc/settings'] },
   { pattern: /^apps\/pc-ui\/src\/(ProductionLibraryScreen|LibraryIndex|LibraryCoverPicker|shelf-layout)\./, pages: ['pc/library', 'pc/all', 'pc/detail'] },
   { pattern: /^apps\/pc-ui\/src\/styles\/(shelf|library-index|folio|arrival|ported\/library)\.css$/, pages: ['pc/library', 'pc/all', 'pc/detail'] },
   { pattern: /^apps\/pc-ui\/src\/(ProductionWizardP2)\./, pages: ['pc/wizard'] },
@@ -110,20 +127,17 @@ function runStageGate() {
     process.exit(2)
   }
   const allowed = new Set(allowRaw.split(',').map(s => s.trim()).filter(Boolean))
-  const since = argValue('since', 'HEAD')
-  const diffCommitted = spawnSync('git', ['-c', 'core.quotepath=false', 'diff', '--name-only', since, '--', 'apps/pc-ui/src', 'apps/tablet-rn/src', 'apps/tablet-rn/App.tsx'], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-  }).stdout || ''
-  const diffWorking = spawnSync('git', ['-c', 'core.quotepath=false', 'status', '--porcelain', '--', 'apps/pc-ui/src', 'apps/tablet-rn/src', 'apps/tablet-rn/App.tsx'], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-  }).stdout || ''
-
-  const touched = new Set([
-    ...diffCommitted.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
-    ...diffWorking.split(/\r?\n/).map(s => s.slice(3).trim()).filter(Boolean),
-  ])
+  const known = new Set([...PC_SCENES, ...RN_SCENES].map(s => s.id).concat('pc/startup', 'rn/shell'))
+  if (!allowed.size || [...allowed].some(p => !known.has(p))) throw Error('未知授权场景')
+  const paths = ['apps/pc-ui/src', 'apps/tablet-rn/src', 'apps/tablet-rn/App.tsx']
+  function names(args) {
+    const result = spawnSync('git', [...args, '-z', '--', ...paths], { cwd: repoRoot, encoding: 'utf8' })
+    if (result.status !== 0) throw Error('无法核对阶段范围，请检查 Git 基线')
+    return result.stdout.split('\0').filter(Boolean)
+  }
+  const staged = hasFlag('staged')
+  const touched = new Set(names(['diff', '--name-only', '--no-renames', ...(staged ? ['--cached'] : [argValue('since', 'HEAD')])]))
+  if (!staged) for (const f of names(['ls-files', '--others', '--exclude-standard'])) touched.add(f)
 
   const violations = []
   for (const file of touched) {
@@ -736,6 +750,12 @@ async function runLiveAudit(outDir) {
   const rnWebDirRaw = argValue('rn-web-dir', '')
   const rnWebDir = rnWebDirRaw ? path.resolve(rnWebDirRaw) : ''
 
+  const cdp = argValue('cdp')
+  const booksRoot = argValue('books-root')
+  const mode = booksRoot ? 'real-books' : cdp ? 'webview2' : rnWebDir ? 'rn-web' : 'synthetic'
+  const platform = rnWebDir ? 'rn' : 'pc'
+  const uiHash = computeUiHash(platform)
+  if (fs.existsSync(path.join(outDir, 'verdict.json'))) throw Error('该目录已有验收记录，请用新目录避免覆盖印样')
   const filterPages = argValue('pages', '')
     .split(',')
     .map(s => s.trim())
@@ -745,6 +765,13 @@ async function runLiveAudit(outDir) {
     ? (filterPages.length ? RN_SCENES.filter(s => filterPages.includes(s.id)) : RN_SCENES)
     : (filterPages.some(p => p.startsWith('rn/')) ? (() => { console.error('检查 rn/* 页面请提供 --rn-web-dir <Expo Web 导出目录>'); process.exit(2) })() : [])
 
+  if ((hasFlag('cdp') && !cdp) || (hasFlag('books-root') && !booksRoot) ||
+      (!pcToRun.length && !rnToRun.length) || (filterPages.length && pcToRun.length + rnToRun.length !== filterPages.length))
+    throw Error('验收页面缺失、重复或未知，或运行参数为空')
+  if (pcToRun.length && rnWebDir) throw Error('PC 和平板请分开验收，平板使用 --rn-only')
+  if (booksRoot && (!cdp || !/^localdm-oracle-[a-f0-9]{32}$/.test(path.basename(booksRoot)) ||
+      pcToRun.map(x => x.scene).join() !== 'library,detail')) throw Error('实本请从 design-real-books.ps1 启动')
+  if (cdp && !booksRoot && pcToRun.length !== 1) throw Error('只读 CDP 每次需指定一个当前可见的 --pages pc/…')
   if (pcToRun.length && !fs.existsSync(pcDesignHtml)) {
     console.error(`找不到本机外部设计稿真值：${pcDesignHtml}`)
     process.exit(2)
@@ -761,7 +788,7 @@ async function runLiveAudit(outDir) {
   const { chromium } = pcRequire('@playwright/test')
   const ts = pcRequire('typescript')
   const bridgeExports = {}
-  if (pcToRun.length) {
+  if (pcToRun.length && !cdp) {
     const bridgeSrc = fs.readFileSync(path.join(repoRoot, 'apps/pc-ui/e2e/visual-matrix-bridge.ts'), 'utf8')
     new Function(
       'exports',
@@ -772,7 +799,9 @@ async function runLiveAudit(outDir) {
   }
 
   const waivers = loadApprovedWaivers()
-  const viewport = { width: 1920, height: 1080 }
+  let viewport = { width: 1920, height: 1080 }
+  let host
+  let books = []
   const browser = await chromium.launch()
   const results = []
   const proofTiles = []
@@ -781,6 +810,11 @@ async function runLiveAudit(outDir) {
 
   try {
     if (pcToRun.length) {
+      if (cdp) {
+        host = await connectHost(chromium, cdp, distDir)
+        viewport = host.viewport
+        if (booksRoot) books = await captureBooks(host.page, booksRoot, outDir, argValue('book'))
+      }
       const refCtx = await browser.newContext({ viewport, locale: 'zh-CN', deviceScaleFactor: 1, reducedMotion: 'reduce' })
       await refCtx.route('**/*', async route => {
         const u = new URL(route.request().url())
@@ -805,6 +839,7 @@ async function runLiveAudit(outDir) {
       for (const item of pcToRun) {
         await refPage.evaluate(({ c, scene }) => {
           S.day = false
+          S.nw = window.innerWidth <= 1100
           S.all = false
           go(c)
           clr()
@@ -834,42 +869,53 @@ async function runLiveAudit(outDir) {
         await refPage.waitForTimeout(100)
         const leftBuf = await refPage.screenshot({ animations: 'disabled', caret: 'hide' })
 
-        const prodCtx = await browser.newContext({ viewport, locale: 'zh-CN', deviceScaleFactor: 1, reducedMotion: 'reduce' })
-        await prodCtx.route('**/*', async route => {
-          const u = new URL(route.request().url())
-          if (u.origin !== 'https://paletale.local') return route.abort()
-          const rel = decodeURIComponent(u.pathname === '/' ? '/index.html' : u.pathname).replace(/^\/+/, '')
-          const file = path.resolve(distDir, rel)
-          const prodPrefix = (path.resolve(distDir) + path.sep).toLowerCase()
-          if (!file.toLowerCase().startsWith(prodPrefix) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
-            return route.fulfill({ status: 404, body: '' })
+        let prodCtx, prodPage
+        if (host) {
+          prodPage = host.page
+          if (booksRoot && item.scene === 'detail') {
+            await prodPage.getByTestId('shelf-detail-source').click()
+            await prodPage.getByTestId('shelf-detail-title').waitFor()
+            await prodPage.waitForTimeout(500)
           }
-          return route.fulfill({ path: file })
-        })
-        const prodPage = await prodCtx.newPage()
-        await bridgeExports.installMatrixBridge(prodPage, { start: item.start, day: false })
-        await prodPage.goto('https://paletale.local/index.html')
-        await prodPage.getByTestId('production-app').waitFor()
+          await assertScene(prodPage, item.scene)
+        } else {
+          prodCtx = await browser.newContext({ viewport, locale: 'zh-CN', deviceScaleFactor: 1, reducedMotion: 'reduce' })
+          await prodCtx.route('**/*', async route => {
+            const u = new URL(route.request().url())
+            if (u.origin !== 'https://paletale.local') return route.abort()
+            const rel = decodeURIComponent(u.pathname === '/' ? '/index.html' : u.pathname).replace(/^\/+/, '')
+            const file = path.resolve(distDir, rel)
+            const prodPrefix = (path.resolve(distDir) + path.sep).toLowerCase()
+            if (!file.toLowerCase().startsWith(prodPrefix) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+              return route.fulfill({ status: 404, body: '' })
+            }
+            return route.fulfill({ path: file })
+          })
+          prodPage = await prodCtx.newPage()
+          await bridgeExports.installMatrixBridge(prodPage, { start: item.start, day: false })
+          await prodPage.goto('https://paletale.local/index.html')
+          await prodPage.getByTestId('production-app').waitFor()
 
-        if (item.scene === 'all') {
-          const allBtn = prodPage.getByRole('button', { name: /全部/ }).first()
-          if (await allBtn.count()) await allBtn.click()
-        } else if (item.scene === 'detail') {
-          const detailBtn = prodPage.getByTestId('shelf-detail-source')
-          if (await detailBtn.count()) await detailBtn.click()
-        } else if (item.scene === 'send') {
-          const sendTrigger = prodPage.getByRole('button', { name: /私发线索/ })
-          if (await sendTrigger.count()) await sendTrigger.first().click()
-        } else if (item.scene === 'voice') {
-          const voiceEntry = prodPage.getByText(/你的声音|声音进阶设置/).first()
-          if (await voiceEntry.count()) await voiceEntry.click()
+          if (item.scene === 'all') {
+            const allBtn = prodPage.getByRole('button', { name: /全部/ }).first()
+            if (await allBtn.count()) await allBtn.click()
+          } else if (item.scene === 'detail') {
+            const detailBtn = prodPage.getByTestId('shelf-detail-source')
+            if (await detailBtn.count()) await detailBtn.click()
+          } else if (item.scene === 'send') {
+            const sendTrigger = prodPage.getByRole('button', { name: /私发线索/ })
+            if (await sendTrigger.count()) await sendTrigger.first().click()
+          } else if (item.scene === 'voice') {
+            const voiceEntry = prodPage.getByText(/你的声音|声音进阶设置/).first()
+            if (await voiceEntry.count()) await voiceEntry.click()
+          }
         }
-
         await prodPage.evaluate(() => document.fonts.ready)
         await prodPage.waitForTimeout(220)
         const domAudit = await inspectRenderedPageContract(prodPage, item.id)
-        const rightBuf = await prodPage.screenshot({ animations: 'disabled', caret: 'hide' })
-        await prodCtx.close()
+        const parity = await inspectParity(refPage, prodPage, item.scene, item.refIdx)
+        const rightBuf = await prodPage.screenshot(host ? { scale: 'css' } : { animations: 'disabled', caret: 'hide' })
+        await prodCtx?.close()
 
         const cmp = compareReferenceToProductPng(leftBuf, rightBuf)
         const unwaivedResidue = domAudit.legacyResidue.filter(
@@ -878,6 +924,10 @@ async function runLiveAudit(outDir) {
         const unwaivedMissing = domAudit.missingLandmarks.filter(
           r => !waivers.some(w => w.page === item.id && w.ruleId === r.ruleId),
         )
+        for (const detail of parity.differences) {
+          const ruleId = 'source-' + detail.split(' ')[0]
+          if (!waivers.some(w => w.page === item.id && w.ruleId === ruleId)) unwaivedMissing.push({ ruleId, detail })
+        }
         const visualWaived = waivers.some(w => w.page === item.id && w.ruleId === 'visual-layout-similarity')
         const visualOk = (cmp.score >= VISUAL_SCORE_MIN && cmp.layoutCorr >= LAYOUT_CORR_MIN) || visualWaived
         const passed = unwaivedResidue.length === 0 && unwaivedMissing.length === 0 && visualOk
@@ -891,6 +941,7 @@ async function runLiveAudit(outDir) {
           scene: item.scene,
           passed,
           visual: cmp,
+          parity,
           unwaivedResidue,
           unwaivedMissing,
         })
@@ -1007,6 +1058,7 @@ async function runLiveAudit(outDir) {
       await refRnCtx.close()
     }
   } finally {
+    await host?.browser.close()
     await browser.close()
   }
 
@@ -1015,10 +1067,9 @@ async function runLiveAudit(outDir) {
   if (rnProofTiles.length) proofSheets.push(buildProofSheetPng(rnProofTiles, path.join(outDir, 'proof-sheet-rn-live.png')))
   const proofSheet = proofSheets.join(', ')
   const failed = results.filter(r => !r.passed)
-  const uiHash = computeUiHash()
-
+  if (computeUiHash(platform) !== uiHash) throw Error('采集期间源码已改变，不能登记该证据')
   const verdict = {
-    mode: 'live',
+    mode, viewport, hostVersion: host?.version, books,
     uiHash,
     timestamp: new Date().toISOString(),
     totalPages: results.length,
@@ -1029,15 +1080,16 @@ async function runLiveAudit(outDir) {
     results,
   }
   fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(verdict, null, 2))
-  // 同步写入最新机器核验状态，供 --record-human-signoff 校验「机器门禁全过才准签字」
-  const latestGatePath = path.join(gitCommonDir(), 'check-pass', `design-oracle-gate-${uiHash}.json`)
-  fs.mkdirSync(path.dirname(latestGatePath), { recursive: true })
-  fs.writeFileSync(latestGatePath, JSON.stringify(verdict, null, 2))
+  const files = [...proofSheets, ...results.map(r => path.join(outDir, r.pageId.replace('/', '-') + '-pair.png')),
+    ...books.map(b => path.join(outDir, b.file))]
+  if (books.length) files.push(path.join(outDir, 'books.json'))
+  saveRun(evidenceRoot, verdict, files)
 
   const lines = [
+    '采集模式 ' + mode + ' · 本次范围 ' + results.map(r => r.pageId).join(', '),
     failed.length
       ? `# ❌ 实时外部设计真值门禁驳回（${failed.length}/${results.length} 页未按第二版设计稿落地）`
-      : `# ✅ 实时外部设计真值机器门禁通过（${results.length}/${results.length} 页，请向用户直接展示印样图等待签字）`,
+      : `# ✅ 实时外部设计真值机器门禁通过（${results.length}/${results.length} 页，仅本次范围，仍需独立审查）`,
     '',
     `- 代码指纹：\`${uiHash}\`｜生效用户豁免：**${waivers.length} 条**`,
     `- 并排印样图（汇报第一屏必须贴出）：\`${proofSheet}\``,
@@ -1059,56 +1111,56 @@ async function runLiveAudit(outDir) {
 
 // ---------- 7. 部署签字锁（--check-signoff / --record-human-signoff） ----------
 
-function signoffFile(uiHash) {
-  return path.join(gitCommonDir(), 'check-pass', `design-oracle-signoff-${uiHash}.json`)
-}
+const evidenceRoot = path.join(repoRoot, '.dev-data/design-oracle/records-v2')
 
-function checkSignoff() {
-  const uiHash = computeUiHash()
-  const f = signoffFile(uiHash)
-  if (!fs.existsSync(f)) {
-    console.error(`❌ 当前界面代码（指纹 ${uiHash}）尚未登记外部设计真值与用户看图签字记录。`)
-    console.error('请先运行 node scripts/verify-design-oracle.mjs --live，将生成的 proof-sheet 并排印样图发给用户过目批准后，再登记签字。')
-    process.exit(1)
+function signoff(write) {
+  const platform = argValue('platform', 'pc')
+  if (!['pc', 'rn'].includes(platform) || hasFlag('pages')) throw Error('签字仅接受完整平台 pc 或 rn')
+  const uiHash = computeUiHash(platform)
+  const pages = (platform === 'pc' ? PC_SCENES : RN_SCENES).map(s => s.id)
+  const runs = verifiedRuns(evidenceRoot, uiHash, requiredChecks(platform, pages))
+  const file = path.join(evidenceRoot, uiHash, 'signoff-' + platform + '.json')
+  if (hasFlag('review-packet')) {
+    console.log('盲审证据编号 ' + digest(JSON.stringify(runs)))
+    for (const id of new Set(runs.map(r => r.id))) {
+      const run = JSON.parse(fs.readFileSync(path.join(evidenceRoot, uiHash, id + '.json')))
+      console.log(run.mode, run.files.filter(f => f.file.endsWith('.png')).map(f => f.file))
+    }
+    return
   }
-  const info = JSON.parse(fs.readFileSync(f, 'utf8'))
-  console.log(`✅ 已核实当前界面代码（${uiHash}）的设计真值用户签字记录（${info.signedAt}：「${info.userQuote}」）。`)
-}
-
-function recordHumanSignoff() {
-  const quote = argValue('quote', '').trim()
-  if (quote.length < 4) {
-    console.error('用法错误：--record-human-signoff 必须附上 --quote "<用户看过并排实图后的批准原话>"')
-    process.exit(2)
+  if (write) {
+    const userQuote = argValue('quote').trim()
+    const review = path.resolve(argValue('review'))
+    if (userQuote.length < 4 || !fs.statSync(review, { throwIfNoEntry: false })?.isFile())
+      throw Error('必须附用户批准原话及独立盲审通过记录文件 --review')
+    const report = fs.readFileSync(review, 'utf8')
+    if (!/^盲审结论[：:]\s*通过\s*$/m.test(report) || !report.includes(digest(JSON.stringify(runs))))
+      throw Error('盲审报告须明确通过并包含本轮证据编号，使用 --review-packet 生成审查清单')
+    const reviewHash = digest(report)
+    fs.writeFileSync(file, JSON.stringify({ uiHash, platform, runs, userQuote, review, reviewHash, signedAt: new Date().toISOString() }))
   }
-  const uiHash = computeUiHash()
-  const gatePath = path.join(gitCommonDir(), 'check-pass', `design-oracle-gate-${uiHash}.json`)
-  if (!fs.existsSync(gatePath)) {
-    console.error(`❌ 拒绝登记签字：尚未找到当前代码指纹（${uiHash}）的 --live 机器门禁运行记录。`)
-    process.exit(1)
-  }
-  const gate = JSON.parse(fs.readFileSync(gatePath, 'utf8'))
-  if (gate.failedPagesCount > 0) {
-    console.error(`❌ 拒绝登记签字：当前代码仍有 ${gate.failedPagesCount} 个页面未通过设计真值门禁（${gate.failedPages.join(', ')}），禁止带病签发！`)
-    process.exit(1)
-  }
-  const out = signoffFile(uiHash)
-  const payload = { uiHash, signedAt: new Date().toISOString(), userQuote: quote, proofSheet: gate.proofSheet }
-  fs.writeFileSync(out, JSON.stringify(payload, null, 2))
-  console.log(`✅ 已登记界面代码 ${uiHash} 的用户看图签字凭据。`)
+  if (!fs.existsSync(file)) throw Error('缺少当前平台签字')
+  const signed = JSON.parse(fs.readFileSync(file))
+  assertSignoff(signed, uiHash, platform, runs)
+  if (digest(fs.readFileSync(signed.review)) !== signed.reviewHash) throw Error('盲审报告已改变')
+  console.log('已核实 ' + platform + ' 全部场景、印样与签字 ' + uiHash)
 }
 
 // ---------- 入口路由 ----------
 
-const defaultOut = path.join(repoRoot, '.dev-data/design-oracle/latest')
+const defaultOut = path.join(repoRoot, '.dev-data/design-oracle', 'run-' + crypto.randomUUID())
 const outDir = path.resolve(argValue('out', defaultOut))
 
+if (['stage-gate','check-signoff','review-packet','record-human-signoff','matrix-dir','live'].filter(hasFlag).length !== 1)
+  throw Error('请指定且仅指定一种验收命令')
 if (hasFlag('stage-gate')) {
   runStageGate()
+} else if (hasFlag('review-packet')) {
+  signoff(false)
 } else if (hasFlag('check-signoff')) {
-  checkSignoff()
+  signoff(false)
 } else if (hasFlag('record-human-signoff')) {
-  recordHumanSignoff()
+  signoff(true)
 } else if (argValue('matrix-dir', '')) {
   auditExistingMatrixDir(argValue('matrix-dir'), outDir)
 } else if (hasFlag('live')) {

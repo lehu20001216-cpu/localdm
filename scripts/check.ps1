@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$StagedOnly,
     [switch]$Quick,
     [switch]$Full,
@@ -79,7 +79,16 @@ try {
     $runFlutterAnalyze = $Full
     $runAndroidKotlin = $false
 
+    if (!$Plan -and ((Test-Path '.dev-data/design-oracle/task.json') -or $env:DESIGN_PAGES)) {
+        $scopeArgs = @('--check')
+        if ($StagedOnly) { $scopeArgs += '--staged' }
+        if ($Since) { $scopeArgs += @('--since', $Since) }
+        node scripts/design-task.mjs @scopeArgs
+        Test-Step '本工作树设计任务范围'
+    }
     if ($Full) {
+        node --test scripts/design-evidence.test.mjs
+        Test-Step '验收证据与移植规则'
         # 检查常用说明文件里的旧模型配置。
         $staleMagpie = @(Select-String -Path CLAUDE.md, docs/user-guide.md -Pattern 'Magpie' |
             Where-Object { $_.Line -notmatch '不再依赖 Magpie' })
@@ -90,6 +99,13 @@ try {
         # 比对专用外观开关（?parity= 刷分）只准减不准增，登记表 scripts/parity-flags-allow.json。
         node scripts/check-app-source.mjs
         Test-Step 'app 源码机械规则（对号箭头、parity 开关、脚本换行）'
+
+        # 25 条行为不变量探针只读校验（本机存在 .dev-data/invariants/mutate.py 时必跑，约 1 秒）。
+        $mutateScript = Join-Path $repoRoot '.dev-data/invariants/mutate.py'
+        if (Test-Path -LiteralPath $mutateScript) {
+            python $mutateScript --check
+            Test-Step '25 条行为不变量探针只读校验'
+        }
 
         # 交接文件里的 main 指向必须是个真提交；落后 HEAD 只提示不拦，交接本来就是事后回填的。
         $handoffFile = Join-Path $repoRoot 'HANDOFF.md'
@@ -122,7 +138,7 @@ try {
         $staged = @(git -c core.quotepath=false diff --name-only --no-renames @diffArgs --)
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         if ($working) {
-            $staged += @(git -c core.quotepath=false ls-files --others --exclude-standard -- apps src tests tools design)
+            $staged += @(git -c core.quotepath=false ls-files --others --exclude-standard -- apps src tests tools design scripts)
         }
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         if ($Frontend) {
@@ -160,6 +176,10 @@ try {
                 $global:LASTEXITCODE = 1
                 Test-Step "$lock 同步检查"
             }
+        }
+        if (!$Plan -and ($staged -match '^scripts/(design-.*|verify-design-oracle|prepare-blind-review)\.(mjs|ps1)$')) {
+            node --test scripts/design-evidence.test.mjs
+            Test-Step '验收证据与移植规则'
         }
         if ($Quick) {
             git diff --cached --check
