@@ -71,7 +71,7 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
     phase: app.ui?.phaseIndex > 0 ? { number: app.ui.phaseIndex, name: app.ui.phaseTitle } : null,
     onPhase: () => {
       playSfx('tap');
-      if (!app.online) { void app.refreshNow(); return; }
+      if (!app.online) void app.refreshNow();
       app.phaseSheetOpen = true;
       app.notify();
     },

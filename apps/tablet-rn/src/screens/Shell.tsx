@@ -28,11 +28,11 @@ import { AmbientBackdrop } from '../components/AmbientBackdrop';
 import { AppIcon, type IconName } from '../components/AppIcon';
 import { SpinningArc } from '../components/ChatPendingTag';
 import { DevicesModal } from '../v2-pages/DevicesModal';
-import { PhaseDrawer } from '../v2-pages/PhaseDrawer';
+import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
+import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { GlassSurface } from '../components/GlassSurface';
-import { PhaseSheet } from '../components/PhaseSheet';
-import { ReadingSheet } from '../components/ReadingSheet';
-import { RoleSheet } from '../components/RoleSheet';
+import { PhasePort } from './PhasePort';
+import { useTabletControls } from './useTabletControls';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { exportRolePdf, shareRolePdfFile, verifyRolePdfAccess } from '../data/rolePdfExport';
@@ -122,6 +122,7 @@ export function Shell() {
   const palette = useTheme();
   const wallpaper = useSeatWallpaper();
   const { wallpaperUri } = wallpaper;
+  const shellControls = useTabletControls();
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [mentionToast, setMentionToast] = useState<string | null>(null);
   const mentionToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1113,34 +1114,54 @@ export function Shell() {
         </GlassModal>
       ) : null}
 
-      {/* 抽屉弹窗：阅读设置 / 环节面板 / 我的座位 */}
-      <ReadingSheet
-        visible={app.readingSheetOpen}
-        {...wallpaper}
-        onClose={() => {
-          app.readingSheetOpen = false;
-          app.notify();
-        }}
-      />
-      <PhaseSheet
+      {/* 抽屉弹窗：V2 阅读设置 / V2 环节面板 / V2 我的座位 */}
+      {app.readingSheetOpen && (
+        <V2Screen>
+          <ReadingSettingsModal
+            {...shellControls.settings}
+            visible
+            onClose={() => {
+              app.readingSheetOpen = false;
+              app.notify();
+            }}
+          />
+        </V2Screen>
+      )}
+      <PhasePort
         visible={app.phaseSheetOpen}
         onClose={() => {
           app.phaseSheetOpen = false;
           app.notify();
         }}
-        renderDrawer={props => (
-          <V2Screen>
-            <PhaseDrawer key={props.scope} {...props} />
-          </V2Screen>
-        )}
       />
-      <RoleSheet
-        visible={app.roleSheetOpen}
-        onClose={() => {
-          app.roleSheetOpen = false;
-          app.notify();
-        }}
-      />
+      {app.roleSheetOpen && (
+        <V2Screen>
+          <RoleSeatModal
+            visible
+            storyTitle={app.catalog.storyTitle}
+            roleName={roleName}
+            seatNumber={roleNum}
+            hostAddress={app.serverAddress ?? ''}
+            holdReleaseMs={1100}
+            avatar={{ kind: 'initials', name: roleName }}
+            onClose={() => {
+              app.roleSheetOpen = false;
+              app.notify();
+            }}
+            onChangeHost={() => {
+              app.roleSheetOpen = false;
+              app.notify();
+              shellControls.changePc();
+            }}
+            onReleaseRole={() => {
+              app.setReleasedNotice('已退回选角界面 · ' + roleNum + ' 号座现可重新认领', app.myRoleId);
+              app.roleSheetOpen = false;
+              app.notify();
+              void app.release();
+            }}
+          />
+        </V2Screen>
+      )}
       {devicesOpen && app.isAdmin && !chromeHidden && (
         <V2Screen>
           <DevicesModal visible onClose={() => setDevicesOpen(false)}
