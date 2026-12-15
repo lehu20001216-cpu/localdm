@@ -1,0 +1,37 @@
+<Project>
+  <!-- 便携 Windows 开发/测试构建（未显式指定 -r RID）默认会把 Linux/macOS/Android/ARM64/x86
+       的原生库（onnxruntime、sherpa-onnx 等约 275 MB）复制到每个项目的 bin/（4 工程合计 ~1.1 GB）。
+       在 ResolvePackageAssets/ResolveReferences 后裁剪非 win-x64/win 的 runtimes/ 项，
+       不改动 RuntimeIdentifier，确保 packages.lock.json 与 WPF wpftmp 内层构建不受影响。
+       如需保留全平台原生库可传 -p:LocalDmKeepAllRids=true。 -->
+  <Target Name="_LocalDmPruneNonWinX64RuntimeAssets"
+          AfterTargets="AssignTargetPaths;ResolvePackageAssets;ResolveReferences"
+          BeforeTargets="CopyFilesToOutputDirectory;_CopyFilesMarkedCopyLocal;GetCopyToOutputDirectoryItems;_GetCopyToOutputDirectoryItemsFromThisProject;_CopyOutOfDateSourceItemsToOutputDirectory"
+          Condition="'$(RuntimeIdentifier)' == '' and '$(LocalDmKeepAllRids)' != 'true'">
+    <ItemGroup>
+      <_LocalDmDropNative Include="@(NativeCopyLocalItems)"
+                          Condition="($([System.String]::Copy('%(NativeCopyLocalItems.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/')) and !$([System.String]::Copy('%(NativeCopyLocalItems.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/win-x64/')) and !$([System.String]::Copy('%(NativeCopyLocalItems.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/win/'))) or ($([System.String]::Copy('%(NativeCopyLocalItems.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/')) and !$([System.String]::Copy('%(NativeCopyLocalItems.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/win-x64/')) and !$([System.String]::Copy('%(NativeCopyLocalItems.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/win/')))" />
+      <NativeCopyLocalItems Remove="@(_LocalDmDropNative)" />
+
+      <_LocalDmDropRuntimeTargets Include="@(RuntimeTargetsCopyLocalItems)"
+                                  Condition="($([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/')) and !$([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/win-x64/')) and !$([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/win/'))) or ($([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/')) and !$([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/win-x64/')) and !$([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/win/')))" />
+      <RuntimeTargetsCopyLocalItems Remove="@(_LocalDmDropRuntimeTargets)" />
+
+      <_LocalDmDropRuntimeCopy Include="@(RuntimeCopyLocalItems)"
+                               Condition="($([System.String]::Copy('%(RuntimeCopyLocalItems.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/')) and !$([System.String]::Copy('%(RuntimeCopyLocalItems.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/win-x64/')) and !$([System.String]::Copy('%(RuntimeCopyLocalItems.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/win/'))) or ($([System.String]::Copy('%(RuntimeCopyLocalItems.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/')) and !$([System.String]::Copy('%(RuntimeCopyLocalItems.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/win-x64/')) and !$([System.String]::Copy('%(RuntimeCopyLocalItems.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/win/')))" />
+      <RuntimeCopyLocalItems Remove="@(_LocalDmDropRuntimeCopy)" />
+
+      <_LocalDmDropRefCopyLocal Include="@(ReferenceCopyLocalPaths)"
+                                Condition="($([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/')) and !$([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/win-x64/')) and !$([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/win/'))) or ($([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/')) and !$([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/win-x64/')) and !$([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/win/')))" />
+      <ReferenceCopyLocalPaths Remove="@(_LocalDmDropRefCopyLocal)" />
+
+      <_LocalDmDropRawContent Include="@(Content)"
+                              Condition="$([System.String]::Copy('%(Content.Link)').Replace('\','/').StartsWith('runtimes/')) and !$([System.String]::Copy('%(Content.Link)').Replace('\','/').StartsWith('runtimes/win-x64/')) and !$([System.String]::Copy('%(Content.Link)').Replace('\','/').StartsWith('runtimes/win/'))" />
+      <Content Remove="@(_LocalDmDropRawContent)" />
+
+      <_LocalDmDropContent Include="@(ContentWithTargetPath)"
+                           Condition="$([System.String]::Copy('%(ContentWithTargetPath.TargetPath)').Replace('\','/').StartsWith('runtimes/')) and !$([System.String]::Copy('%(ContentWithTargetPath.TargetPath)').Replace('\','/').StartsWith('runtimes/win-x64/')) and !$([System.String]::Copy('%(ContentWithTargetPath.TargetPath)').Replace('\','/').StartsWith('runtimes/win/'))" />
+      <ContentWithTargetPath Remove="@(_LocalDmDropContent)" />
+    </ItemGroup>
+  </Target>
+</Project>
