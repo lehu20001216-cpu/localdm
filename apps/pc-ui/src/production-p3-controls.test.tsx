@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const p3CssSource = readFileSync(resolve(here, './styles/p3.css'), 'utf8')
 const hostCssSource = readFileSync(resolve(here, './styles/ported/host.css'), 'utf8')
 const stageCssSource = readFileSync(resolve(here, './styles/ported/stage.css'), 'utf8')
-const libraryCssSource = readFileSync(resolve(here, './styles/ported/library.css'), 'utf8')
+const v2PcCssSource = readFileSync(resolve(here, './generated/v2-pc.css'), 'utf8')
 
 afterEach(() => {
   cleanup()
@@ -193,8 +193,7 @@ describe('生产主持台 P3', () => {
     expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.fy-composer-dock\s*\{[^}]*position:\s*relative;[^}]*flex:\s*0 0 auto/s)
     expect(p3CssSource).toMatch(/\.dg-host\.fy-host\s+\.fy-timeline\s*\{[^}]*z-index:\s*10/s)
     expect(hostCssSource).toMatch(/\.dg\s+\.composer:has\(\.cmp-input:focus-visible\)\s*\{[^}]*outline:\s*2px solid var\(--brass\)/s)
-    expect(libraryCssSource).toMatch(/\.p1-stage\s+\.edbox:has\(\.p1-edbox-input:focus-visible\)\s*\{[^}]*outline:\s*2px solid var\(--brass\)/s)
-    expect(libraryCssSource).toMatch(/\.p1-stage:not\(\.is-empty\)\s+\.src-pill:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--brass\)/s)
+    expect(v2PcCssSource).toMatch(/#dm-v2\s+:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--acc\)/s)
 
     vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
       matches: query.includes('prefers-reduced-motion'),
@@ -222,14 +221,14 @@ describe('生产主持台 P3', () => {
     renderHost(snapshot)
 
     fireEvent.keyDown(screen.getByRole('button', { name: '模型与思考档位' }), { key: 'Enter' })
-    const menu = screen.getByRole('menu')
+    const menu = screen.getByRole('dialog', { name: '主持模型与思考档位' })
     const slider = within(menu).getByRole('slider', { name: '思考档位' })
     expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('Medium')
     fireEvent.change(slider, { target: { value: '3' } })
 
     expect(slider).toHaveValue('3')
     expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('High')
-    fireEvent.click(within(menu).getByRole('menuitem', { name: /Opus 4.6/ }))
+    fireEvent.click(within(menu).getByRole('option', { name: /Opus 4.6/ }))
     expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('High')
   })
 
@@ -250,7 +249,7 @@ describe('生产主持台 P3', () => {
     snapshot.setup.models[0] = { ...snapshot.setup.models[0], supportedReasoningEfforts: null }
     renderHost(snapshot)
     fireEvent.keyDown(screen.getByRole('button', { name: '模型与思考档位' }), { key: 'Enter' })
-    const menu = screen.getByRole('menu')
+    const menu = screen.getByRole('dialog', { name: '主持模型与思考档位' })
     expect(within(menu).getByRole('status')).toHaveTextContent('档位能力未知')
     expect(within(menu).getByRole('button', { name: 'Default' })).toBeEnabled()
     expect(within(menu).getByRole('button', { name: 'Medium' })).toBeDisabled()
@@ -260,7 +259,7 @@ describe('生产主持台 P3', () => {
     unsupported.setup.models[0] = { ...unsupported.setup.models[0], supportedReasoningEfforts: [] }
     renderHost(unsupported)
     fireEvent.keyDown(screen.getByRole('button', { name: '模型与思考档位' }), { key: 'Enter' })
-    expect(within(screen.getByRole('menu')).getByRole('status')).toHaveTextContent('没有可确认的可调档位')
+    expect(within(screen.getByRole('dialog', { name: '主持模型与思考档位' })).getByRole('status')).toHaveTextContent('没有可确认的可调档位')
   })
 
   it('右侧 Inspector 背景音乐胶囊支持左弹曲库切歌/播放暂停/静音/音量调节，更多菜单保留上下文百分比', () => {
@@ -336,7 +335,7 @@ describe('生产主持台 P3', () => {
 
     fireEvent.keyDown(screen.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
     const compact = within(screen.getByRole('menu')).getByRole('menuitem', { name: '整理上下文' })
-    expect(compact).toBeDisabled()
+    expect(compact).toHaveAttribute('aria-disabled', 'true')
     fireEvent.click(compact)
     expect(sent).toEqual([])
   })
@@ -502,7 +501,7 @@ describe('生产主持台 P3', () => {
       const { sent } = renderHost(snapshot)
       const handle = screen.getByTestId('host-control-edge')
       fireEvent.click(handle)
-      const drawer = screen.getByRole('complementary', { name: '场控抽屉' })
+      const drawer = screen.getByRole('dialog', { name: '场控抽屉' })
       expect(drawer).toBeVisible()
 
       cleanup()

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MutableRefObject } from 'react'
 import { playUiSound } from './ui-sound'
 import {
@@ -14,6 +13,8 @@ import {
   writePersistedSelection,
 } from './shelf-layout'
 import { LibraryCoverPicker } from './LibraryCoverPicker'
+import { Dialog, DialogContent, DialogTitle } from './components/primitives/dialog'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/primitives/tabs'
 import bootLogoUrl from './assets/paletale.ico?url'
 import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow } from './webview2-adapter'
 import type { WebView2Adapter } from './webview2-adapter'
@@ -136,6 +137,8 @@ export function ProductionLibrary({
   const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>({})
   const [localLastPlayed, setLocalLastPlayed] = useState<Record<string, number>>(() => readLocalLastPlayed())
   const [error, setError] = useState('')
+  const [loadingCatalog, setLoadingCatalog] = useState(false)
+  const catalogReqRef = useRef(0)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [view, setView] = useState<DrawerView>('ov')
   const [coverOpen, setCoverOpen] = useState(false)
@@ -170,48 +173,56 @@ export function ProductionLibrary({
 
   useEffect(() => () => { timersRef.current.forEach(window.clearTimeout) }, [])
 
-  useEffect(() => {
-    let live = true
-    const load = (attempt = 0) => {
-      void adapter.listLibrary().then(list => {
-        if (!live) return
-        const previousCountText = window.sessionStorage.getItem('paletale-pc-library-count')
-        const previousCount = previousCountText === null ? null : Number(previousCountText)
-        if (previousCount === 0 && list.length === 1) {
-          const arrival = (lastSelectedPackageId ? list.find(row => row.key.packageId === lastSelectedPackageId) : undefined) ?? list[0]
-          setArrivalKey(libraryRowKey(arrival.key))
-          setArrivalFill(0)
-          setArrivalProgress(0)
-          setArrivalComplete(false)
-          setArrivalSettled(false)
-        } else {
-          setArrivalKey('')
-        }
-        window.sessionStorage.setItem('paletale-pc-library-count', String(list.length))
-        setRows(list)
-        if (list.length === 0) { setSelected(null); setDrawerOpen(false); return }
-        setSelected(previous => {
-          if (previous) {
-            const matched = list.find(row => libraryRowKey(row.key) === libraryRowKey(previous.key))
-            if (matched) return matched
-          }
-          const picked = pickPersistedSelection(list, readPersistedSelection(), lastSelectedPackageId)
-          if (picked) writePersistedSelection(picked)
-          return picked
-        })
-      }).catch((err: unknown) => {
-        if (!live) return
-        const message = err instanceof Error ? err.message : ''
-        if ((message === 'context-changed' || message === 'host-rejected' || message === 'selection-superseded') && attempt < 3) {
-          window.setTimeout(() => { if (live) load(attempt + 1) }, 40)
-          return
-        }
-        setError('目录读取失败，请刷新。')
-      })
+  const loadCatalog = useCallback((attempt = 0) => {
+    const seq = attempt === 0 ? ++catalogReqRef.current : catalogReqRef.current
+    if (attempt === 0) {
+      setError('')
+      setLoadingCatalog(true)
     }
-    load()
-    return () => { live = false }
+    void adapter.listLibrary().then(list => {
+      if (catalogReqRef.current !== seq) return
+      const previousCountText = window.sessionStorage.getItem('paletale-pc-library-count')
+      const previousCount = previousCountText === null ? null : Number(previousCountText)
+      if (previousCount === 0 && list.length === 1) {
+        const arrival = (lastSelectedPackageId ? list.find(row => row.key.packageId === lastSelectedPackageId) : undefined) ?? list[0]
+        setArrivalKey(libraryRowKey(arrival.key))
+        setArrivalFill(0)
+        setArrivalProgress(0)
+        setArrivalComplete(false)
+        setArrivalSettled(false)
+      } else {
+        setArrivalKey('')
+      }
+      window.sessionStorage.setItem('paletale-pc-library-count', String(list.length))
+      setRows(list)
+      setError('')
+      setLoadingCatalog(false)
+      if (list.length === 0) { setSelected(null); setDrawerOpen(false); return }
+      setSelected(previous => {
+        if (previous) {
+          const matched = list.find(row => libraryRowKey(row.key) === libraryRowKey(previous.key))
+          if (matched) return matched
+        }
+        const picked = pickPersistedSelection(list, readPersistedSelection(), lastSelectedPackageId)
+        if (picked) writePersistedSelection(picked)
+        return picked
+      })
+    }).catch((err: unknown) => {
+      if (catalogReqRef.current !== seq) return
+      const message = err instanceof Error ? err.message : ''
+      if ((message === 'context-changed' || message === 'host-rejected' || message === 'selection-superseded') && attempt < 3) {
+        window.setTimeout(() => { if (catalogReqRef.current === seq) loadCatalog(attempt + 1) }, 40)
+        return
+      }
+      setLoadingCatalog(false)
+      setError('目录读取失败，请重试。')
+    })
   }, [adapter, lastSelectedPackageId])
+
+  useEffect(() => {
+    loadCatalog()
+    return () => { catalogReqRef.current += 1 }
+  }, [loadCatalog])
 
   useEffect(() => {
     if (!arrivalKey) return
@@ -435,35 +446,7 @@ export function ProductionLibrary({
       allOpener.current.focus({ preventScroll: true })
       allOpener.current = null
     }
-    if (allOpen) {
-      const onAllEsc = (event: KeyboardEvent) => {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          setAllOpen(false)
-        }
-      }
-      window.addEventListener('keydown', onAllEsc)
-      return () => window.removeEventListener('keydown', onAllEsc)
-    }
-    if (!drawerOpen) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (closeLightboxRef.current) {
-        event.preventDefault()
-        closeLightboxRef.current()
-        return
-      }
-      if (view === 'roles' && roleId) {
-        event.preventDefault()
-        closeRole()
-        return
-      }
-      event.preventDefault()
-      closeDrawer(true)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [allOpen, drawerOpen, view, roleId, closeRole, closeDrawer])
+  }, [allOpen])
 
   useEffect(() => {
     const reel = reelRef.current
@@ -608,6 +591,11 @@ export function ProductionLibrary({
         <div className="bt0" role={error ? 'alert' : 'status'}>
           <div className="lg0"><img src={bootLogoUrl} alt="" /></div>
           <h1>{error || '正在连接宿主服务'}</h1>
+          {error && (
+            <button type="button" className="tx on" disabled={loadingCatalog} onClick={() => loadCatalog()}>
+              {loadingCatalog ? '正在读取…' : '重新读取目录'}
+            </button>
+          )}
         </div>
       </div>
     )
@@ -780,275 +768,327 @@ export function ProductionLibrary({
           </>
         )}
 
-      {allOpen && (
-        <div className="all" role="dialog" aria-modal="true" aria-label="全部剧本">
-              <div className="hd">
-                <input
-                  id="fq"
-                  type="search"
-                  aria-label="找剧本"
-                  placeholder="找剧本"
-                  autoFocus
-                  value={allQuery}
-                  onChange={event => setAllQuery(event.target.value)}
-                />
-                <button
-                  type="button"
-                  className="rg"
-                  aria-label="收起全部剧本"
-                  onClick={() => setAllOpen(false)}
-                >
-                  <span className="o"><V2Svg path={ICON_X} /></span>
-                </button>
-              </div>
-              {allMatches.length === 0 ? (
-                <p className="gd-empty" role="status">没找到符合条件的剧本</p>
-              ) : (
-                <ul className="gd" aria-label="剧本列表">
-                  {allMatches.map(({ row, index }) => {
-                    const key = libraryRowKey(row.key)
-                    return (
-                        <li key={key}>
-                        <button
-                          type="button"
-                          data-n={row.title}
-                          aria-label={`${row.title}，${row.playerCount} 人${row.canStart ? '' : '，准备未完成'}`}
-                          aria-pressed={key === selectedKey}
-                          onClick={() => { selectBook(row); setAllOpen(false) }}
-                        >
-                          {renderCover(row, index)}
-                          {row.title}
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-        </div>
-      )}
+      <Dialog open={allOpen} onOpenChange={open => { if (!open) setAllOpen(false) }}>
+        {allOpen && (
+          <DialogContent
+            unstyled
+            hideOverlay
+            showCloseButton={false}
+            container={viewportRef.current}
+            className="all"
+            aria-label="全部剧本"
+            aria-describedby={undefined}
+          >
+            <DialogTitle className="sr-only">全部剧本</DialogTitle>
+            <div className="hd">
+              <input
+                id="fq"
+                type="search"
+                aria-label="找剧本"
+                placeholder="找剧本"
+                autoFocus
+                value={allQuery}
+                onChange={event => setAllQuery(event.target.value)}
+              />
+              <button
+                type="button"
+                className="rg"
+                aria-label="收起全部剧本"
+                onClick={() => setAllOpen(false)}
+              >
+                <span className="o"><V2Svg path={ICON_X} /></span>
+              </button>
+            </div>
+            {allMatches.length === 0 ? (
+              <p className="gd-empty" role="status">没找到符合条件的剧本</p>
+            ) : (
+              <ul className="gd" aria-label="剧本列表">
+                {allMatches.map(({ row, index }) => {
+                  const key = libraryRowKey(row.key)
+                  return (
+                    <li key={key}>
+                      <button
+                        type="button"
+                        data-n={row.title}
+                        aria-label={`${row.title}，${row.playerCount} 人${row.canStart ? '' : '，准备未完成'}`}
+                        aria-pressed={key === selectedKey}
+                        onClick={() => { selectBook(row); setAllOpen(false) }}
+                      >
+                        {renderCover(row, index)}
+                        {row.title}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </DialogContent>
+        )}
+      </Dialog>
 
-      {!empty && selected && (
-        <aside
-          className="v2-dt-backdrop"
-          aria-label="剧本详情"
-          aria-hidden={!drawerOpen}
-          inert={!drawerOpen}
-          data-testid="shelf-detail"
-        >
-          <div className="bd" aria-hidden="true" />
-          <div className="v2-pc-stage">
-            <div className="dt">
-              <div className="dt-aside">
-                <div className="cover">{renderCover(selected, selIndex)}</div>
-                <h2 className="nm0" data-testid="shelf-detail-title" title={selected.title}>{selected.title}</h2>
-                <p className="fa" data-testid="shelf-detail-meta">{drawerSubtitle}</p>
-                {selected.canStart && (
-                  <div className="cve cover-picker-row" data-testid="shelf-cover-picker">
-                    <LibraryCoverPicker
-                      key={selectedKey}
-                      adapter={adapter}
-                      book={selected.key}
-                      host={coverHost}
-                      onOpenChange={setCoverOpen}
-                      onChange={choice => {
-                        const update = (row: PcLibraryRow) => libraryRowKey(row.key) === selectedKey
-                          ? { ...row, coverUrl: choice.coverUrl, accentColor: choice.accentColor }
-                          : row
-                        setRows(previous => previous?.map(update) ?? null)
-                        setSelected(previous => previous && update(previous))
-                      }}
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="dt-head">
-                <div className="tabs" role="tablist" aria-label="剧本详情分区">
-                  <button type="button" id="preview-seg-overview" role="tab" aria-controls="preview-panel-overview" aria-selected={view === 'ov'} aria-pressed={view === 'ov'} className={view === 'ov' ? 'on' : ''} onClick={() => changeView('ov')}>概览</button>
-                  <button type="button" id="preview-seg-roles" role="tab" aria-controls="preview-panel-roles" aria-selected={view === 'roles'} aria-pressed={view === 'roles'} className={view === 'roles' ? 'on' : ''} onClick={() => changeView('roles')}>角色</button>
-                  <button type="button" id="preview-seg-flow" role="tab" aria-controls="preview-panel-flow" aria-selected={view === 'flow'} aria-pressed={view === 'flow'} className={view === 'flow' ? 'on' : ''} onClick={() => changeView('flow')}>流程</button>
-                  <button type="button" id="preview-seg-source" aria-controls="preview-panel-source" aria-label={view === 'source' ? '返回剧本详情' : '查看原件源页'} className={view === 'source' ? 'on' : ''} onClick={() => changeView(view === 'source' ? 'ov' : 'source')}>{view === 'source' ? '返回' : '原件'}</button>
-                </div>
-
-                <div className="bk">
-                  <button
-                    ref={drawerCloseRef}
-                    type="button"
-                    className="ib"
-                    aria-label="收起详情"
-                    onClick={() => closeDrawer(true)}
-                  >
-                    <V2Svg path={ICON_X} />
-                  </button>
-                </div>
-              </div>
-
-              <div className={'bd1 sb' + (coverOpen ? ' is-cover' : '')}>
-                <div className="cover-panel" ref={setCoverHost} />
-                <div
-                  className="dt-pane"
-                  id="preview-panel-overview"
-                  role="tabpanel"
-                  aria-labelledby="preview-seg-overview"
-                  data-pane="ov"
-                  aria-hidden={view !== 'ov'}
-                  inert={view !== 'ov'}
-                >
-                  <IntroCard
-                    key={`${selectedKey}:synopsis`}
-                    label="剧本简介"
-                    status={introReview?.synopsisStatus}
-                    text={introReview?.synopsisText ?? preview?.synopsis ?? ''}
-                    emptyText="暂无已授权简介"
-                    sources={synopsisSources}
-                    onPreview={previewSource}
-                    openSource={(source, trigger) => openSource('公开资料', source, trigger)}
-                    onConfirm={text => confirmIntro('synopsis', '', text)}
-                    testId="synopsis"
-                  />
-                  {roleList.length > 0 && (
-                    <div className="six">
-                      {roleList.map(role => (
-                        <button
-                          key={role.id}
-                          type="button"
-                          onClick={() => { setView('roles'); openRole(role) }}
-                        >
-                          {role.review?.imageUrl ? <img src={role.review.imageUrl} alt="" /> : <span className="av-fallback">{[...role.name][0] ?? '角'}</span>}
-                          <span>{role.name}</span>
-                        </button>
-                      ))}
+      <Dialog open={!empty && Boolean(selected) && drawerOpen} onOpenChange={open => { if (!open) closeDrawer(true) }}>
+        {!empty && selected && drawerOpen && (
+          <DialogContent
+            unstyled
+            hideOverlay
+            showCloseButton={false}
+            container={viewportRef.current}
+            className="v2-dt-backdrop"
+            aria-label="剧本详情"
+            aria-describedby={undefined}
+            data-testid="shelf-detail"
+            onEscapeKeyDown={event => {
+              if (closeLightboxRef.current) {
+                event.preventDefault()
+                closeLightboxRef.current()
+                return
+              }
+              if (view === 'roles' && roleId) {
+                event.preventDefault()
+                closeRole()
+                return
+              }
+            }}
+          >
+            <DialogTitle className="sr-only">{selected.title} — 剧本详情</DialogTitle>
+            <div className="bd" aria-hidden="true" />
+            <div className="v2-pc-stage">
+              <Tabs
+                unstyled
+                className="dt"
+                value={view === 'source' ? '' : view}
+                onValueChange={next => { if (next) changeView(next as DrawerView) }}
+              >
+                <div className="dt-aside">
+                  <div className="cover">{renderCover(selected, selIndex)}</div>
+                  <h2 className="nm0" data-testid="shelf-detail-title" title={selected.title}>{selected.title}</h2>
+                  <p className="fa" data-testid="shelf-detail-meta">{drawerSubtitle}</p>
+                  {selected.canStart && (
+                    <div className="cve cover-picker-row" data-testid="shelf-cover-picker">
+                      <LibraryCoverPicker
+                        key={selectedKey}
+                        adapter={adapter}
+                        book={selected.key}
+                        host={coverHost}
+                        open={coverOpen}
+                        onOpenChange={setCoverOpen}
+                        onChange={choice => {
+                          const update = (row: PcLibraryRow) => libraryRowKey(row.key) === selectedKey
+                            ? { ...row, coverUrl: choice.coverUrl, accentColor: choice.accentColor }
+                            : row
+                          setRows(previous => previous?.map(update) ?? null)
+                          setSelected(previous => previous && update(previous))
+                        }}
+                      />
                     </div>
                   )}
                 </div>
 
-                <div
-                  className="dt-pane"
-                  id="preview-panel-roles"
-                  role="tabpanel"
-                  aria-labelledby="preview-seg-roles"
-                  data-pane="roles"
-                  aria-hidden={view !== 'roles'}
-                  inert={view !== 'roles'}
-                >
-                  <div className="rgrid rls" aria-hidden={Boolean(activeRole)} inert={Boolean(activeRole)} hidden={Boolean(activeRole)}>
-                    {roleList.length === 0 ? (
-                      <p className="gd-empty">暂无已确认的角色资料</p>
+                <div className="dt-head">
+                  <div className="tabs">
+                    <TabsList unstyled aria-label="剧本详情分区" style={{ display: 'contents' }}>
+                      <TabsTrigger unstyled value="ov" className={view === 'ov' ? 'on' : ''} onClick={() => changeView('ov')}>概览</TabsTrigger>
+                      <TabsTrigger unstyled value="roles" className={view === 'roles' ? 'on' : ''} onClick={() => changeView('roles')}>角色</TabsTrigger>
+                      <TabsTrigger unstyled value="flow" className={view === 'flow' ? 'on' : ''} onClick={() => changeView('flow')}>流程</TabsTrigger>
+                    </TabsList>
+                    <button
+                      type="button"
+                      id="preview-seg-source"
+                      aria-controls="preview-panel-source"
+                      aria-pressed={view === 'source'}
+                      aria-label={view === 'source' ? '返回剧本详情' : '查看原件源页'}
+                      className={view === 'source' ? 'on' : ''}
+                      onClick={() => changeView(view === 'source' ? 'ov' : 'source')}
+                    >
+                      {view === 'source' ? '返回' : '原件'}
+                    </button>
+                  </div>
+
+                  <div className="bk">
+                    <button
+                      ref={drawerCloseRef}
+                      type="button"
+                      className="ib"
+                      aria-label="收起详情"
+                      onClick={() => closeDrawer(true)}
+                    >
+                      <V2Svg path={ICON_X} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className={'bd1 sb' + (coverOpen ? ' is-cover' : '')}>
+                  <div className="cover-panel" ref={setCoverHost} />
+                  <TabsContent
+                    unstyled
+                    forceMount
+                    value="ov"
+                    className="dt-pane"
+                    data-pane="ov"
+                    aria-hidden={view !== 'ov'}
+                    inert={view !== 'ov'}
+                  >
+                    <IntroCard
+                      key={`${selectedKey}:synopsis`}
+                      label="剧本简介"
+                      status={introReview?.synopsisStatus}
+                      text={introReview?.synopsisText ?? preview?.synopsis ?? ''}
+                      emptyText="暂无已授权简介"
+                      sources={synopsisSources}
+                      onPreview={previewSource}
+                      openSource={(source, trigger) => openSource('公开资料', source, trigger)}
+                      onConfirm={text => confirmIntro('synopsis', '', text)}
+                      testId="synopsis"
+                    />
+                    {roleList.length > 0 && (
+                      <div className="six">
+                        {roleList.map(role => (
+                          <button
+                            key={role.id}
+                            type="button"
+                            onClick={() => { setView('roles'); openRole(role) }}
+                          >
+                            {role.review?.imageUrl ? <img src={role.review.imageUrl} alt="" /> : <span className="av-fallback">{[...role.name][0] ?? '角'}</span>}
+                            <span>{role.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </TabsContent>
+
+                  <TabsContent
+                    unstyled
+                    forceMount
+                    value="roles"
+                    className="dt-pane"
+                    data-pane="roles"
+                    aria-hidden={view !== 'roles'}
+                    inert={view !== 'roles'}
+                  >
+                    <div className="rgrid rls" aria-hidden={Boolean(activeRole)} inert={Boolean(activeRole)} hidden={Boolean(activeRole)}>
+                      {roleList.length === 0 ? (
+                        <p className="gd-empty">暂无已确认的角色资料</p>
+                      ) : (
+                        roleList.map(role => (
+                          <button
+                            key={role.id}
+                            ref={el => { roleCardRefs.current[role.id] = el }}
+                            type="button"
+                            aria-label={role.name}
+                            onClick={() => openRole(role)}
+                          >
+                            {role.review?.imageUrl ? <img src={role.review.imageUrl} alt="" /> : null}
+                            <b>{role.name}</b>
+                            {role.review?.status !== 'confirmed' && <em>{role.sub}</em>}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                    <div className="rdetail rl1" aria-hidden={!activeRole} inert={!activeRole} hidden={!activeRole}>
+                      <div className="rl1-art">
+                        {activeRole?.review?.imageUrl ? <img src={activeRole.review.imageUrl} alt="" /> : <span>{[...(activeRole?.name ?? '')][0] ?? ''}</span>}
+                      </div>
+                      <div>
+                        <h2>{activeRole?.name ?? ''}</h2>
+                        {activeRole && (
+                          <IntroCard
+                            key={`${selectedKey}:role:${activeRole.id}`}
+                            label="公开角色介绍"
+                            status={activeRole.review?.status}
+                            text={activeRole.review?.description ?? ''}
+                            emptyText="暂无已授权介绍"
+                            sources={activeRole.review?.sources ?? []}
+                            onPreview={previewSource}
+                            openSource={(source, trigger) => openSource('角色本', source, trigger)}
+                            onConfirm={(text, clearImage) => confirmIntro('role', activeRole.id, text, clearImage)}
+                            hasImage={Boolean(activeRole.review?.imageUrl)}
+                            testId="role"
+                          />
+                        )}
+                        <div className="sta">
+                          <span className="g" />
+                          <button ref={roleBackBtnRef} type="button" className="tx" onClick={closeRole}>全部角色</button>
+                        </div>
+                      </div>
+                    </div>
+                  </TabsContent>
+
+                  <TabsContent
+                    unstyled
+                    forceMount
+                    value="flow"
+                    className="dt-pane"
+                    data-pane="flow"
+                    aria-hidden={view !== 'flow'}
+                    inert={view !== 'flow'}
+                  >
+                    {preview?.phases.length ? (
+                      <div className="fl1">
+                        <ol className="sb">
+                          {preview.phases.map((phase, index) => (
+                            <li
+                              key={`${phase.title}-${index}`}
+                              className={index === flowIndex ? 'n' : ''}
+                              data-testid="preview-phase"
+                            >
+                              <button
+                                type="button"
+                                aria-current={index === flowIndex ? 'step' : undefined}
+                                onClick={() => setFlowIndex(index)}
+                              >
+                                <em>{cnNumber(index + 1)}</em>
+                                <span>{phase.title}</span>
+                              </button>
+                            </li>
+                          ))}
+                        </ol>
+                        <div>
+                          <h2>{currentPhase?.title ?? ''}</h2>
+                          <p>第 {flowIndex + 1} 环</p>
+                        </div>
+                      </div>
                     ) : (
-                      roleList.map(role => (
-                        <button
-                          key={role.id}
-                          ref={el => { roleCardRefs.current[role.id] = el }}
-                          type="button"
-                          aria-label={role.name}
-                          onClick={() => openRole(role)}
-                        >
-                          {role.review?.imageUrl ? <img src={role.review.imageUrl} alt="" /> : null}
-                          <b>{role.name}</b>
-                          {role.review?.status !== 'confirmed' && <em>{role.sub}</em>}
-                        </button>
-                      ))
+                      <p className="gd-empty">暂无已确认的流程资料</p>
+                    )}
+                  </TabsContent>
+
+                  <div
+                    className="dt-pane"
+                    id="preview-panel-source"
+                    role="region"
+                    aria-label="原件源页"
+                    data-pane="source"
+                    aria-hidden={view !== 'source'}
+                    inert={view !== 'source'}
+                  >
+                    {drawerOpen && (view === 'source' || sourceChip) && (
+                      <SourcePages
+                        key={selectedKey}
+                        pages={pages}
+                        onPreview={previewSource}
+                        viewportEl={viewportRef.current}
+                        closeLightboxRef={closeLightboxRef}
+                        initial={sourceChip}
+                        onReturn={closeSource}
+                      />
                     )}
                   </div>
-                  <div className="rdetail rl1" aria-hidden={!activeRole} inert={!activeRole} hidden={!activeRole}>
-                    <div className="rl1-art">
-                      {activeRole?.review?.imageUrl ? <img src={activeRole.review.imageUrl} alt="" /> : <span>{[...(activeRole?.name ?? '')][0] ?? ''}</span>}
-                    </div>
-                    <div>
-                      <h2>{activeRole?.name ?? ''}</h2>
-                      {activeRole && (
-                        <IntroCard
-                          key={`${selectedKey}:role:${activeRole.id}`}
-                          label="公开角色介绍"
-                          status={activeRole.review?.status}
-                          text={activeRole.review?.description ?? ''}
-                          emptyText="暂无已授权介绍"
-                          sources={activeRole.review?.sources ?? []}
-                          onPreview={previewSource}
-                          openSource={(source, trigger) => openSource('角色本', source, trigger)}
-                          onConfirm={(text, clearImage) => confirmIntro('role', activeRole.id, text, clearImage)}
-                          hasImage={Boolean(activeRole.review?.imageUrl)}
-                          testId="role"
-                        />
-                      )}
-                      <div className="sta">
-                        <span className="g" />
-                        <button ref={roleBackBtnRef} type="button" className="tx" onClick={closeRole}>全部角色</button>
-                      </div>
-                    </div>
-                  </div>
                 </div>
 
-                <div
-                  className="dt-pane"
-                  id="preview-panel-flow"
-                  role="tabpanel"
-                  aria-labelledby="preview-seg-flow"
-                  data-pane="flow"
-                  aria-hidden={view !== 'flow'}
-                  inert={view !== 'flow'}
-                >
-                  {preview?.phases.length ? (
-                    <div className="fl1">
-                      <ol className="sb">
-                        {preview.phases.map((phase, index) => (
-                          <li
-                            key={`${phase.title}-${index}`}
-                            className={index === flowIndex ? 'n' : ''}
-                            data-testid="preview-phase"
-                            onClick={() => setFlowIndex(index)}
-                          >
-                            <em>{cnNumber(index + 1)}</em>
-                            <span>{phase.title}</span>
-                          </li>
-                        ))}
-                      </ol>
-                      <div>
-                        <h2>{currentPhase?.title ?? ''}</h2>
-                        <p>第 {flowIndex + 1} 环</p>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="gd-empty">暂无已确认的流程资料</p>
-                  )}
-                </div>
-
-                <div
-                  className="dt-pane"
-                  id="preview-panel-source"
-                  role="tabpanel"
-                  aria-labelledby="preview-seg-source"
-                  data-pane="source"
-                  aria-hidden={view !== 'source'}
-                  inert={view !== 'source'}
-                >
-                  {drawerOpen && (view === 'source' || sourceChip) && (
-                    <SourcePages
-                      key={selectedKey}
-                      pages={pages}
-                      onPreview={previewSource}
-                      viewportEl={viewportRef.current}
-                      closeLightboxRef={closeLightboxRef}
-                      initial={sourceChip}
-                      onReturn={closeSource}
-                    />
-                  )}
-                </div>
-              </div>
-
-              {!coverOpen && view !== 'source' && view !== 'flow' && (
-                <button
-                  type="button"
-                  className="cta go1"
-                  onClick={() => startOrContinue(selected)}
-                >
-                  {selected.canStart ? '开局' : '继续'}
-                </button>
-              )}
+                {!coverOpen && view !== 'source' && view !== 'flow' && (
+                  <button
+                    type="button"
+                    className="cta go1"
+                    onClick={() => startOrContinue(selected)}
+                  >
+                    {selected.canStart ? '开局' : '继续'}
+                  </button>
+                )}
+              </Tabs>
             </div>
-          </div>
-        </aside>
-      )}
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   )
 }
@@ -1380,70 +1420,77 @@ function SourcePages({
   const selectedImage = visibleSource ? images.get(sourcePageKey(visibleSource)) : undefined
 
   const lightboxNode = (
-    <div
-      className="lb-backdrop"
-      role="dialog"
-      aria-modal={Boolean(selected)}
-      aria-hidden={!selected}
-      inert={!selected}
-      aria-label={selected ? sourceCaption(selected) : '原件预览'}
-      onClick={event => { if (event.target === event.currentTarget) close() }}
-    >
-      <div className="v2-pc-stage">
-        <div className="lb" onClick={event => { if (event.target === event.currentTarget) close() }}>
-          {visibleSource && (selectedImage ? (
-            <img key={sourcePageKey(visibleSource)} className="lb-img" src={selectedImage} alt={canFlip ? (back ? '线索原件背面' : '线索原件正面') : '原件页'} onError={() => imageFailed(visibleSource, selectedImage)} />
-          ) : selectedImage === null ? (
-            <div role="alert">
-              无法显示这页原件。
-              <button type="button" className="tx on" onClick={() => loadFirst.current?.(visibleSource, true)}>重试</button>
-            </div>
-          ) : (
-            <p role="status">正在加载原件…</p>
-          ))}
-          <button
-            ref={lbCloseRef}
-            type="button"
-            className="ib"
-            aria-label="关闭原件页"
-            onClick={close}
-          >
-            <V2Svg path={ICON_X} />
-          </button>
-          <div className="cap">
-            <button
-              type="button"
-              className="ib"
-              aria-label="上一页"
-              disabled={selectedIndex === null || selectedIndex <= 0}
-              onClick={() => { setBack(false); setSelectedIndex(i => (i !== null && i > 0 ? i - 1 : i)) }}
-            >
-              <V2Svg path={ICON_PRV} />
-            </button>
-            <span data-testid="lightbox-caption" aria-live="polite">
-              {selected && selectedIndex !== null ? `${sourceCaption(selected)}（${selectedIndex + 1} / ${pages.length}）` : ''}
-            </span>
-            <button
-              type="button"
-              className="ib"
-              aria-label="下一页"
-              disabled={selectedIndex === null || selectedIndex >= pages.length - 1}
-              onClick={() => { setBack(false); setSelectedIndex(i => (i !== null && i < pages.length - 1 ? i + 1 : i)) }}
-            >
-              <V2Svg path={ICON_NX2} />
-            </button>
-            {canFlip && (
-              <button type="button" className="tx" onClick={() => setBack(value => !value)}>
-                {back ? '查看正面' : '查看背面'}
+    <Dialog open={Boolean(selected)} onOpenChange={open => { if (!open) close() }}>
+      {selected && (
+        <DialogContent
+          unstyled
+          hideOverlay
+          showCloseButton={false}
+          container={viewportEl}
+          className="lb-backdrop"
+          aria-label={sourceCaption(selected)}
+          aria-describedby={undefined}
+          onClick={event => { if (event.target === event.currentTarget) close() }}
+        >
+          <DialogTitle className="sr-only">{sourceCaption(selected)}</DialogTitle>
+          <div className="v2-pc-stage">
+            {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Lightbox backdrop click-to-dismiss */}
+            <div className="lb" onClick={event => { if (event.target === event.currentTarget) close() }}>
+              {visibleSource && (selectedImage ? (
+                <img key={sourcePageKey(visibleSource)} className="lb-img" src={selectedImage} alt={canFlip ? (back ? '线索原件背面' : '线索原件正面') : '原件页'} onError={() => imageFailed(visibleSource, selectedImage)} />
+              ) : selectedImage === null ? (
+                <div role="alert">
+                  无法显示这页原件。
+                  <button type="button" className="tx on" onClick={() => loadFirst.current?.(visibleSource, true)}>重试</button>
+                </div>
+              ) : (
+                <p role="status">正在加载原件…</p>
+              ))}
+              <button
+                ref={lbCloseRef}
+                type="button"
+                className="ib"
+                aria-label="关闭原件页"
+                onClick={close}
+              >
+                <V2Svg path={ICON_X} />
               </button>
-            )}
+              <div className="cap">
+                <button
+                  type="button"
+                  className="ib"
+                  aria-label="上一页"
+                  disabled={selectedIndex === null || selectedIndex <= 0}
+                  onClick={() => { setBack(false); setSelectedIndex(i => (i !== null && i > 0 ? i - 1 : i)) }}
+                >
+                  <V2Svg path={ICON_PRV} />
+                </button>
+                <span data-testid="lightbox-caption" aria-live="polite">
+                  {selectedIndex !== null ? `${sourceCaption(selected)}（${selectedIndex + 1} / ${pages.length}）` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="ib"
+                  aria-label="下一页"
+                  disabled={selectedIndex === null || selectedIndex >= pages.length - 1}
+                  onClick={() => { setBack(false); setSelectedIndex(i => (i !== null && i < pages.length - 1 ? i + 1 : i)) }}
+                >
+                  <V2Svg path={ICON_NX2} />
+                </button>
+                {canFlip && (
+                  <button type="button" className="tx" onClick={() => setBack(value => !value)}>
+                    {back ? '查看正面' : '查看背面'}
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
-    </div>
+        </DialogContent>
+      )}
+    </Dialog>
   )
 
-  if (initial) return viewportEl ? createPortal(lightboxNode, viewportEl) : lightboxNode
+  if (initial) return lightboxNode
 
   return (
     <div className="pgs">
@@ -1452,10 +1499,10 @@ function SourcePages({
         const groupPages = pages.filter(page => page.category === category)
         return (
           <div key={category}>
-            <h4>
+            <h3>
               <span>{category}</span>
               <em>{groupPages.length} {category === '线索卡' ? '张' : '页'}</em>
-            </h4>
+            </h3>
             <div className="rw">
               {groupPages.map(page => {
                 const key = sourcePageKey(page)
@@ -1485,8 +1532,8 @@ function SourcePages({
           </div>
         )
       })}
-      {pages.length > 0 && !categories.includes('线索卡') && <h4>线索 <em>当前没有可查看的线索原件</em></h4>}
-      {viewportEl ? createPortal(lightboxNode, viewportEl) : lightboxNode}
+      {pages.length > 0 && !categories.includes('线索卡') && <h3>线索 <em>当前没有可查看的线索原件</em></h3>}
+      {lightboxNode}
     </div>
   )
 }

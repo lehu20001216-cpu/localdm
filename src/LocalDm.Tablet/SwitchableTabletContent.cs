@@ -21,6 +21,7 @@ public sealed class SwitchableTabletContent : ITabletContent
     private volatile ContentSnapshot _snapshot = ContentSnapshot.None;
 
     public event Action? Changed;
+    public event Action? ChangedKeepingSeats;
 
     public ContentSnapshot Snapshot => _snapshot;
 
@@ -73,6 +74,13 @@ public sealed class SwitchableTabletContent : ITabletContent
         ArgumentNullException.ThrowIfNull(content);
         _snapshot = new ContentSnapshot(TabletStoryState.Ready, content.StoryTitle, content);
         Changed?.Invoke();
+    }
+
+    public void SetKeepingSeats(ITabletContent content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        _snapshot = new ContentSnapshot(TabletStoryState.Ready, content.StoryTitle, content);
+        ChangedKeepingSeats?.Invoke();
     }
 
     public bool TryGetCardImage(

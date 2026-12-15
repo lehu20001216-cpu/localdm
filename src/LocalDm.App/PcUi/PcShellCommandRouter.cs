@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Serialization;
@@ -11,6 +13,7 @@ using LocalDm.Core.Updates;
 using LocalDm.Tablet;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Infrastructure.NativeCli;
+using LocalDm.Infrastructure.Voice.Dictation;
 using Microsoft.Win32;
 
 namespace LocalDm.App.PcUi;
@@ -35,7 +38,10 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     long? PhaseElapsedSeconds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PublicCoverHash = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TabletPalettePair? PaletteOverrides = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcReleasedMaterialImage>? ReleasedMaterialImages = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcReleasedMaterialImage>? ReleasedMaterialImages = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SeatedCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UnsealedPagesCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MessageCount = null);
 public sealed record PcMessageAudio(string Kind, string Label, string Url, double DurationSeconds);
 public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay,
     PcMessageAudio? Audio = null, bool IsError = false);
@@ -74,6 +80,15 @@ public sealed record PcHostFlowState(
     bool CanPauseScript);
 public sealed record PcModel(string Id, string Provider, string Label, string Availability, IReadOnlyList<string>? SupportedReasoningEfforts = null);
 public sealed record PcVoice(string Id, string Label);
+public sealed record PcDiagnosticItem(string Status, string ErrorCode, string Summary, string Detail, long ElapsedMs,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SetupCommand = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FolderPath = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? MissingItems = null);
+public sealed record PcDiagnosticsState(bool Checking,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CheckedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Mineru = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Ocr = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Dictation = null);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
     int ContextTokens, bool Busy, bool Discovering, string Status, IReadOnlyList<PcModel> Models,
     IReadOnlyList<PcVoice> Voices, string ChatWidth = "Standard", string MineruExecutable = "", string OcrPythonPath = "",
@@ -83,7 +98,8 @@ public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead,
     bool MicTesting = false, double MicLevel = 0, string? LastSelectedPackageId = null, string? CloudVoiceNote = null,
     string UpdateStatus = "尚未检查", bool UpdateCheckBusy = false, bool MineruAvailable = false, bool Motion = true,
     string VoiceStep = "", bool RecordingVoice = false, bool OwnVoice = false, bool Feedback = false,
-    string? ExperienceJson = null, string ExperienceStatus = "", IReadOnlyList<string>? Presets = null);
+    string? ExperienceJson = null, string ExperienceStatus = "", IReadOnlyList<string>? Presets = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticsState? Diagnostics = null);
 public sealed record PcChoice(string Value, string Label);
 public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
 public sealed record PcCheckedRow(string Label, bool Checked);
@@ -99,7 +115,8 @@ public sealed record PcWizardState(string Step, string Label, bool FolderSelecte
     IReadOnlyList<PcWizardGroup> Groups, IReadOnlyList<PcWizardFlow> Flow, IReadOnlyList<PcAction> Actions,
     IReadOnlyList<PcLayerRow>? Layers = null, IReadOnlyList<PcCheckedRow>? DraftPages = null,
     IReadOnlyList<PcCardGroup>? Cards = null, bool HasBlankFiles = false, bool BlankFilesConfirmed = false,
-    bool PublicLayerReviewConfirmed = false);
+    bool PublicLayerReviewConfirmed = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Preflight = null);
 public sealed record PcTabletCard(string Label, bool Granted);
 public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabletCard> Cards);
 public sealed record PcTabletDevice(string Id, string Label, string RoleName, bool Admin, bool Online);
@@ -290,9 +307,11 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 wizard.CardGroups.Select(g => new PcCardGroup(g.Name, g.RequiresGrant, g.Flipped, g.RoleOptions,
                     g.Sheets.Select(s => new PcCardSheet(s.Name, s.Rows, s.Columns, s.Mirrored, s.HasFace,
                         s.Cells.Select(c => new PcCardCell(c.Label, c.HasCard, c.SelectedRole)).ToArray())).ToArray())).ToArray(),
-                wizard.HasBlankFiles, wizard.BlankFilesConfirmed, wizard.PublicLayerReviewConfirmed);
+                wizard.HasBlankFiles, wizard.BlankFilesConfirmed, wizard.PublicLayerReviewConfirmed,
+                _diagnostics?.Mineru is { Status: not "ok" } preflight ? preflight : null);
         }
         var cover = ActiveCover();
+        var (seatedCount, unsealedPagesCount) = seats?.GetRestartSummary() ?? (0, 0);
         return new(shell.Current == shell.Import && wizard is not null ? "wizard" :
             shell.IsHostActive ? "host" : shell.IsSetupActive ? "settings" : "library",
             new(session.Projection is not null, session.Projection?.SessionId, session.Revision, session.SessionStateText,
@@ -311,7 +330,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                     ? clueReceipts.Select(r => new PcPrivateClueReceipt(r.RoleId, r.CardId, r.Label, r.PhaseId)).ToArray()
                     : null,
                 host.PhaseElapsedSeconds, BackdropHash(session.SessionStateText, cover, session.HasRevealedText), cover?.Palette,
-                PublishedMaterialImages(session.ReleasedMaterials, host.PublishedClueCards)),
+                PublishedMaterialImages(session.ReleasedMaterials, host.PublishedClueCards),
+                seatedCount, unsealedPagesCount, host.Messages.Count),
             new(host.IsBusy, host.IsGenerating, host.IsSpeaking, host.CanSendWithModel, host.DictationAvailable,
                 host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
@@ -355,7 +375,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 MineruPageExtractor.IsMineruExecutableAvailable(setup.MineruExecutable), setup.Motion,
                 setup.VoiceStep, setup.CanCancelVoice, setup.HasOwnedVoice, setup.FeedbackEnabled,
                 setup.CurrentSettings.Experience?.Export(), setup.ExperienceStatus,
-                ExperiencePack.Presets.Select(x => x.Export()).ToArray()),
+                ExperiencePack.Presets.Select(x => x.Export()).ToArray(), _diagnostics),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
@@ -456,7 +476,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SessionRevealSubmission => RevealSubmission(request.SubmissionId),
             PcCommand.SessionComplete => Run(session.CompleteCommand, session.CanComplete),
             PcCommand.SessionRestart => Run(session.RestartCommand, session.IsRestartVisible && session.CanRestart),
-            PcCommand.SessionConfirmRestart => Run(session.ConfirmRestartCommand, session.IsRestartConfirming && session.CanRestart),
+            PcCommand.SessionConfirmRestart => ConfirmRestart(request.KeepSeats),
             PcCommand.SessionCancelRestart => Run(session.CancelRestartCommand, session.IsRestartConfirming),
             PcCommand.SessionDispatchPrivateAudio => DispatchPrivateAudio(),
             PcCommand.SessionSendPrivateClue => SendPrivateClue(request.RoleId, request.CardId),
@@ -482,6 +502,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SettingsClearMineru => ClearExecutable(false),
             PcCommand.SettingsClearOcr => ClearExecutable(true),
             PcCommand.SettingsExportLogs => ExportLogs(),
+            PcCommand.SettingsCheckDiagnostics => CheckDiagnostics(),
+            PcCommand.SettingsOpenDictationFolder => OpenDictationFolder(),
             PcCommand.SettingsPreviewSelectedVoice => PreviewVoice(request.Text),
             PcCommand.TabletEdit => EditTablet(request.TabletEdit),
             PcCommand.WizardOpen => Run(shell.ShowImportCommand, !host.IsBusy && wizard?.Busy != true),
@@ -879,8 +901,110 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private bool PreviewVoice(string? voice)
     {
         if (!CanEditSetup || !shell.Setup.AvailableVoices.Any(v => v.Name == voice)) return false;
-        shell.Setup.VoiceId = voice!;
-        return Run(shell.Setup.PreviewVoiceCommand);
+        _ = shell.Setup.PreviewVoiceAsync(voice);
+        return true;
+    }
+
+    private bool ConfirmRestart(bool keepSeats)
+    {
+        var session = shell.Host.Session;
+        if (!session.IsRestartConfirming || !session.CanRestart) return false;
+        session.ConfirmRestart(keepSeats);
+        return true;
+    }
+
+    private PcDiagnosticsState? _diagnostics;
+    private bool _diagnosticsBusy;
+
+    private bool CheckDiagnostics()
+    {
+        if (_diagnosticsBusy) return false;
+        _diagnosticsBusy = true;
+        _diagnostics = new PcDiagnosticsState(Checking: true, CheckedAt: _diagnostics?.CheckedAt,
+            Mineru: _diagnostics?.Mineru, Ocr: _diagnostics?.Ocr, Dictation: _diagnostics?.Dictation);
+        var mineruExe = shell.Setup.MineruExecutable;
+        var ocrPython = shell.Setup.OcrPythonPath;
+        var dataRoot = shell.Setup.DataRootPath;
+        _ = ObserveDiagnosticsAsync(mineruExe, ocrPython, dataRoot);
+        return true;
+    }
+
+    private async Task ObserveDiagnosticsAsync(string mineruExe, string ocrPython, string dataRoot)
+    {
+        try
+        {
+            var appOwnedHome = string.IsNullOrWhiteSpace(dataRoot)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalDm", "mineru-home")
+                : Path.Combine(dataRoot, "mineru-home");
+            var mineruReport = await MineruPageExtractor.CheckDiagnosticsAsync(mineruExe, appOwnedHome, ocrPython, CancellationToken.None);
+
+            var dictationSw = Stopwatch.StartNew();
+            var dictationStore = new DictationModelStore(string.IsNullOrWhiteSpace(dataRoot)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalDm")
+                : dataRoot);
+            var dictationReport = dictationStore.InspectDiagnostics();
+            dictationSw.Stop();
+
+            var mineruItem = new PcDiagnosticItem(
+                Status: mineruReport.Status,
+                ErrorCode: mineruReport.ErrorCode,
+                Summary: mineruReport.Summary,
+                Detail: mineruReport.Detail,
+                ElapsedMs: mineruReport.ElapsedMs,
+                SetupCommand: mineruReport.SetupCommand);
+            var ocrItem = new PcDiagnosticItem(
+                Status: mineruReport.OcrAvailable ? "ok" : "warn",
+                ErrorCode: mineruReport.OcrAvailable ? "OK" : "OCR_NOT_CONFIGURED",
+                Summary: mineruReport.OcrSummary,
+                Detail: mineruReport.OcrDetail,
+                ElapsedMs: mineruReport.ElapsedMs);
+            var dictationItem = new PcDiagnosticItem(
+                Status: dictationReport.Ready ? "ok" : "warn",
+                ErrorCode: dictationReport.Ready ? "OK" : "DICTATION_MODEL_MISSING",
+                Summary: dictationReport.Summary,
+                Detail: dictationReport.Ready
+                    ? $"模型目录：{dictationReport.Destination}"
+                    : $"请将 Qwen3-ASR 0.6B Int8 模型放入：{dictationReport.Destination}",
+                ElapsedMs: dictationSw.ElapsedMilliseconds,
+                FolderPath: dictationReport.Destination,
+                MissingItems: dictationReport.MissingItems.Count > 0 ? dictationReport.MissingItems : null);
+
+            _diagnostics = new PcDiagnosticsState(
+                Checking: false,
+                CheckedAt: DateTimeOffset.Now.ToString("HH:mm:ss"),
+                Mineru: mineruItem,
+                Ocr: ocrItem,
+                Dictation: dictationItem);
+        }
+        catch (Exception)
+        {
+            _diagnostics = new PcDiagnosticsState(
+                Checking: false,
+                CheckedAt: DateTimeOffset.Now.ToString("HH:mm:ss"),
+                Mineru: new PcDiagnosticItem("error", "DIAGNOSTICS_FAILED", "诊断执行失败", "请稍后重试。", 0));
+        }
+        finally
+        {
+            _diagnosticsBusy = false;
+        }
+    }
+
+    private bool OpenDictationFolder()
+    {
+        if (!shell.IsSetupActive) return false;
+        var dataRoot = shell.Setup.DataRootPath;
+        if (string.IsNullOrWhiteSpace(dataRoot)) return false;
+        try
+        {
+            var store = new DictationModelStore(dataRoot);
+            Directory.CreateDirectory(store.Destination);
+            Process.Start(new ProcessStartInfo("explorer.exe", store.Destination) { UseShellExecute = true });
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private bool EditTablet(PcTabletEdit? edit)

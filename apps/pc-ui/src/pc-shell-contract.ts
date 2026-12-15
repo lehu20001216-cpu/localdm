@@ -5,7 +5,7 @@ export const emptyCommands=[
   'host.confirm-correction','host.dismiss-correction','host.load-earlier-messages','session.start','session.advance','session.revert','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','session.dispatch-private-audio','settings.refresh-models',
   'settings.cancel-enrollment','settings.refresh-enrollment','settings.delete-enrollment','settings.toggle-feedback',
-  'settings.check-voices','settings.check-updates','settings.cancel-update-check','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
+  'settings.check-voices','settings.check-updates','settings.cancel-update-check','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','settings.check-diagnostics','settings.open-dictation-folder','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
   'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open',
   'voice.toggle','voice.cancel','voice.stop-reading','voice.pause-reading','voice.discard-clip','window.minimize','window.maximize','window.close','window.drag'
 ] as const
@@ -24,6 +24,7 @@ export type PcActionRequest=
   |{command:'host.select-bgm';payload:{trackId:string}}
   |{command:'host.set-bgm-volume';payload:{volume:number}}
   |{command:'session.reveal-submission';payload:{submissionId:string}}
+  |{command:'session.confirm-restart';payload:{keepSeats?:boolean}}
   |{command:'session.send-private-clue';payload:{roleId:string;cardId:string}}
   |{command:'window.zoom';payload:{zoom:number}}
   |{command:'settings.experience'|'settings.export-experience';payload:{text:string}}
@@ -40,7 +41,7 @@ export type PcPrivateClueOption={cardId:string;label:string;groupName:string;rec
 export type PcReleasedMaterialImage={materialId:string;imageUrl?:string}
 export type PcPrivateClueReceipt={roleId:string;cardId:string;label:string;phaseId:string}
 export type PcSubmissionProgress={submissionId:string;title:string;submittedCount:number;requiredCount:number;allCollected:boolean;revealed:boolean;unlockMaterialIds:string[];choiceResults?:{label:string;count:number}[];passcodes?:{roleIndex:number;code:string}[];textAnswers?:{roleIndex:number;answer:string}[]}
-export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[];phaseElapsedSeconds?:number;publicCoverHash?:string;paletteOverrides?:PalettePair;releasedMaterialImages?:PcReleasedMaterialImage[]}
+export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[];phaseElapsedSeconds?:number;publicCoverHash?:string;paletteOverrides?:PalettePair;releasedMaterialImages?:PcReleasedMaterialImage[];seatedCount?:number;unsealedPagesCount?:number;messageCount?:number}
 export type PcMessageAudio={kind:'recording'|'replay';label:string;url:string;durationSeconds:number}
 export type PcDictationClip={id:string;url:string;durationSeconds:number}
 export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio;isError?:boolean}
@@ -49,13 +50,15 @@ export type PcCheckpointItem={index:number;label:string;solved:boolean}
 export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;speakingMessageId?:string|null;hintTopics?:string[];checkpointItems?:PcCheckpointItem[];proactiveSpeechEnabled?:boolean;tabletMentionOnly?:boolean;speechPaused?:boolean;currentBgmId?:string|null;currentBgmName?:string|null;bgmMuted?:boolean;bgmPaused?:boolean;bgmVolume?:number;bgmTracks?:PcBgmTrack[];scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
 export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]|null}
 export type PcVoice={id:string;label:string}
-export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;mineruAvailable?:boolean;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null;voiceStep?:string;recordingVoice?:boolean;ownVoice?:boolean;feedback?:boolean;experienceJson?:string|null;experienceStatus?:string;presets?:string[];updateStatus?:string;updateCheckBusy?:boolean}
+export type PcDiagnosticItem={status:'ok'|'warn'|'error'|'idle';errorCode:string;summary:string;detail:string;elapsedMs:number;setupCommand?:string;folderPath?:string;missingItems?:string[]}
+export type PcDiagnosticsState={checking:boolean;checkedAt?:string|null;mineru?:PcDiagnosticItem|null;ocr?:PcDiagnosticItem|null;dictation?:PcDiagnosticItem|null}
+export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;mineruAvailable?:boolean;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null;voiceStep?:string;recordingVoice?:boolean;ownVoice?:boolean;feedback?:boolean;experienceJson?:string|null;experienceStatus?:string;presets?:string[];updateStatus?:string;updateCheckBusy?:boolean;diagnostics?:PcDiagnosticsState|null}
 type PcChoice={value:string;label:string}
 type PcCheckedRow={label:string;checked:boolean}
 type PcWizardGroup={name:string;pageCount:number;kind:string;options?:PcChoice[]}
 type PcWizardFlow={title:string;kind:string;hint:string;editable:boolean;conditions?:string;conditionsRemoved?:boolean;canDelete?:boolean;options?:PcChoice[];materials?:PcCheckedRow[]}
 type PcCardGroup={name:string;requiresGrant:boolean;flipped:boolean;roles:string[];sheets:{name:string;rows:number;columns:number;mirrored:boolean;hasFace:boolean;cells:{label:string;present:boolean;recipient:string}[]}[]}
-export type PcWizardState={step:string;label:string;folderSelected:boolean;title:string;playerCount:number;status:string;progress:string;readiness:string;busy:boolean;groups:PcWizardGroup[];flow:PcWizardFlow[];actions:PcAction[];layers?:{label:string;value:string;options:string[]}[];draftPages?:PcCheckedRow[];cards?:PcCardGroup[];hasBlankFiles?:boolean;blankFilesConfirmed?:boolean;publicLayerReviewConfirmed?:boolean}
+export type PcWizardState={step:string;label:string;folderSelected:boolean;title:string;playerCount:number;status:string;progress:string;readiness:string;busy:boolean;groups:PcWizardGroup[];flow:PcWizardFlow[];actions:PcAction[];layers?:{label:string;value:string;options:string[]}[];draftPages?:PcCheckedRow[];cards?:PcCardGroup[];hasBlankFiles?:boolean;blankFilesConfirmed?:boolean;publicLayerReviewConfirmed?:boolean;preflight?:PcDiagnosticItem|null}
 export type PcTabletDevice={id:string;label:string;roleName:string;admin:boolean;online:boolean}
 export type PcSeat={roleId:string;name:string;image:string|null;joined:boolean;holding:boolean;device:string|null;deviceId?:string|null;admin:boolean;online:boolean}
 export type PcTabletState={seats?:PcSeat[]|null;running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[]}
@@ -86,7 +89,10 @@ const releasedMaterialImage=strictObject({materialId:str},{imageUrl:v=>typeof v=
 const session:Validator=strictObject(sessionFields,{privateAudio:str,submissionProgress:array(submissionProgress),roleIds:array(str),privateClueCards:array(privateClueOption),privateClueReceipts:array(privateClueReceipt),phaseElapsedSeconds:int,
   releasedMaterialImages:array(releasedMaterialImage),
   publicCoverHash:v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v),
-  paletteOverrides:v=>readPalette(v)!==undefined
+  paletteOverrides:v=>readPalette(v)!==undefined,
+  seatedCount:int,
+  unsealedPagesCount:int,
+  messageCount:int
 })
 const messageAudio=object({kind:x=>x==='recording'||x==='replay',label:str,url:str,durationSeconds:num})
 const messageFields={id:str,author:str,text:str,speechState:str,speechNote:str,canReplay:bool}
@@ -98,7 +104,15 @@ const model:Validator=v=>object(modelFields)(v)||object({...modelFields,supporte
 const setupFields:Record<string,Validator>={modelId:str,voiceId:str,autoRead:bool,lightTheme:bool,zoom:num,contextTokens:int,busy:bool,discovering:bool,status:str,models:array(model),voices:array(object({id:str,label:str}))}
 const setupExtendedFields:Record<string,Validator>={...setupFields,chatWidth:x=>x==='Standard'||x==='Wide'||x==='Full',mineruExecutable:str,ocrPythonPath:str,hostPrompt:str,flowPrompt:str,canExportLogs:bool}
 const setupDictationFields:Record<string,Validator>={...setupExtendedFields,dictationAvailable:bool,dictationMode:x=>x==='Vad'||x==='PushToTalk',dictationVadSilenceMs:x=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=300&&x<=3000,dictationDevice:str,microphones:array(str),micTesting:bool,micLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100}
-const setupLegacy:Validator=v=>object(setupFields)(v)||object({...setupFields,lastSelectedPackageId:nullable(str)})(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,lastSelectedPackageId:nullable(str)})(v)||strictObject(setupDictationFields,{lastSelectedPackageId:nullable(str),cloudVoiceNote:nullable(str),voiceStep:str,recordingVoice:bool,ownVoice:bool,feedback:bool,experienceJson:nullable(str),experienceStatus:str,presets:array(str),updateStatus:str,updateCheckBusy:bool})(v)
+const diagnosticItem:Validator=strictObject(
+  {status:x=>x==='ok'||x==='warn'||x==='error'||x==='idle',errorCode:str,summary:str,detail:str,elapsedMs:int},
+  {setupCommand:str,folderPath:str,missingItems:array(str)}
+)
+const diagnosticsState:Validator=strictObject(
+  {checking:bool},
+  {checkedAt:nullable(str),mineru:nullable(diagnosticItem),ocr:nullable(diagnosticItem),dictation:nullable(diagnosticItem)}
+)
+const setupLegacy:Validator=v=>object(setupFields)(v)||object({...setupFields,lastSelectedPackageId:nullable(str)})(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,lastSelectedPackageId:nullable(str)})(v)||strictObject(setupDictationFields,{lastSelectedPackageId:nullable(str),cloudVoiceNote:nullable(str),voiceStep:str,recordingVoice:bool,ownVoice:bool,feedback:bool,experienceJson:nullable(str),experienceStatus:str,presets:array(str),updateStatus:str,updateCheckBusy:bool,diagnostics:nullable(diagnosticsState)})(v)
 const setup:Validator=v=>{
   if(!isRecord(v))return false
   let rest=v
@@ -114,8 +128,17 @@ const setup:Validator=v=>{
 const wizardFields={step:str,label:str,folderSelected:bool,title:str,playerCount:int,status:str,progress:str,readiness:str,busy:bool,actions:array(action)}
 const choice=object({value:str,label:str}),checked=object({label:str,checked:bool})
 const card=object({name:str,requiresGrant:bool,flipped:bool,roles:array(str),sheets:array(object({name:str,rows:int,columns:int,mirrored:bool,hasFace:bool,cells:array(object({label:str,present:bool,recipient:str}))}))})
-const wizard:Validator=v=>object({...wizardFields,groups:array(object({name:str,pageCount:int,kind:str})),flow:array(object({title:str,kind:str,hint:str,editable:bool}))})(v)||
-  object({...wizardFields,groups:array(object({name:str,pageCount:int,kind:str,options:array(choice)})),flow:array(object({title:str,kind:str,hint:str,editable:bool,conditions:str,conditionsRemoved:bool,canDelete:bool,options:array(choice),materials:array(checked)})),layers:array(object({label:str,value:str,options:array(str)})),draftPages:array(checked),cards:array(card),hasBlankFiles:bool,blankFilesConfirmed:bool,publicLayerReviewConfirmed:bool})(v)
+const wizard:Validator=v=>{
+  if(!isRecord(v))return false
+  let rest=v
+  if(Object.hasOwn(rest,'preflight')){
+    const {preflight,...withoutPreflight}=rest
+    if(!nullable(diagnosticItem)(preflight))return false
+    rest=withoutPreflight
+  }
+  return object({...wizardFields,groups:array(object({name:str,pageCount:int,kind:str})),flow:array(object({title:str,kind:str,hint:str,editable:bool}))})(rest)||
+    object({...wizardFields,groups:array(object({name:str,pageCount:int,kind:str,options:array(choice)})),flow:array(object({title:str,kind:str,hint:str,editable:bool,conditions:str,conditionsRemoved:bool,canDelete:bool,options:array(choice),materials:array(checked)})),layers:array(object({label:str,value:str,options:array(str)})),draftPages:array(checked),cards:array(card),hasBlankFiles:bool,blankFilesConfirmed:bool,publicLayerReviewConfirmed:bool})(rest)
+}
 function strictObject(required:Record<string,Validator>,optional:Record<string,Validator>):Validator {
   return v => {
   if(!v||typeof v!=='object'||Array.isArray(v))return false

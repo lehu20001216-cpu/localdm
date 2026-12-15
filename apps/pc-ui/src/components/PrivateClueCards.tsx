@@ -22,6 +22,7 @@ export function PrivateClueCards({ session, seats, compact, run, onClose }: {
   const [over,setOver]=useState('')
   const [bad,setBad]=useState(new Set<string>())
   const [sending,setSending]=useState(false)
+  const [sendError,setSendError]=useState('')
   const groupRef=useRef<HTMLElement>(null)
   const dispatching=useRef(false)
   const drag=useRef<{token:string;card:string;session:string|null;revision:number}|null>(null)
@@ -56,8 +57,12 @@ export function PrivateClueCards({ session, seats, compact, run, onClose }: {
     if(!c||!allow(c,roleId)||dispatching.current)return
     dispatching.current=true
     setSending(true)
+    setSendError('')
     try{
-      await run({command:'session.send-private-clue',payload:{cardId:c.cardId,roleId}})
+      const ok=await run({command:'session.send-private-clue',payload:{cardId:c.cardId,roleId}})
+      if(!ok)setSendError('私发失败，请稍后重试。')
+    }catch{
+      setSendError('私发失败，请稍后重试。')
     }finally{dispatching.current=false;setSending(false)}
   }
   useLayoutEffect(()=>{
@@ -70,7 +75,7 @@ export function PrivateClueCards({ session, seats, compact, run, onClose }: {
     <button type="button" className="ib back" aria-label="关闭私发线索" onClick={onClose}><V2Icon name="x" /></button>
     <nav className="grp" id="grp" aria-label="线索分组" ref={groupRef}>
       {groups.map(g=><button key={g} type="button" className={g===group?'on':''} aria-pressed={g===group}
-        onClick={()=>{clearDrag();setGroup(g);setCard('')}}>{g||'线索'}</button>)}
+        onClick={()=>{clearDrag();setSendError('');setGroup(g);setCard('')}}>{g||'线索'}</button>)}
     </nav>
     <div className={'fan'+(card?' has':'')+(overflow?' many':'')} style={{'--ov':(overflow?-14:ov).toFixed(0)+'px'} as CSSProperties}>
       {!items.length && <p>本环暂无可私发线索</p>}
@@ -79,7 +84,7 @@ export function PrivateClueCards({ session, seats, compact, run, onClose }: {
         return <button type="button" key={c.cardId} className={'cd'+(c===card?' on':'')}
           style={{'--d':overflow?0:k-m,'--n':k,'--r':ratio(c)} as CSSProperties}
           aria-pressed={c===card} aria-label={c.groupName+'第'+(k+1)+'张，'+c.label} title={c.label}
-          onClick={()=>{clearDrag();setCard(c.cardId)}}
+          onClick={()=>{clearDrag();setSendError('');setCard(c.cardId)}}
           draggable={permitted&&!sending}
           onDragStart={e=>{
             if(!permitted||sending){e.preventDefault();return}
@@ -101,7 +106,7 @@ export function PrivateClueCards({ session, seats, compact, run, onClose }: {
         const picture=person?photos[seats.indexOf(person)]:undefined
         return <button type="button" key={role} className={'rc'+(role===target||over===role?' hot':'')}
           disabled={!allow(card,role)} aria-label={'私发目标：'+label(role)} aria-pressed={role===target}
-          onClick={()=>setRole(role)}
+          onClick={()=>{setSendError('');setRole(role)}}
           onDragOver={e=>{if(!dragged(role))return;e.preventDefault();e.dataTransfer.dropEffect='copy';setOver(role)}}
           onDragLeave={()=>setOver(current=>current===role?'':current)}
           onDrop={e=>{
@@ -129,11 +134,11 @@ export function PrivateClueCards({ session, seats, compact, run, onClose }: {
         <div className="pick-alt">
           <select aria-label="选择私发线索卡" value={card?.cardId??''} onChange={e=>{
             const picked=cards.find(c=>c.cardId===e.target.value)
-            if(picked){clearDrag();setGroup(picked.groupName);setCard(picked.cardId)}
+            if(picked){clearDrag();setSendError('');setGroup(picked.groupName);setCard(picked.cardId)}
           }}>
             {cards.map(c=><option key={c.cardId} value={c.cardId}>{c.groupName} · {c.label}{c.recipientRoleId?' · 专属:'+label(c.recipientRoleId):''}</option>)}
           </select>
-          <select aria-label="选择私发目标角色" value={target} disabled={!!locked} onChange={e=>setRole(e.target.value)}>
+          <select aria-label="选择私发目标角色" value={target} disabled={!!locked} onChange={e=>{setSendError('');setRole(e.target.value)}}>
             {roleIds.map(role=><option key={role} value={role}>{label(role)}</option>)}
           </select>
         </div>
@@ -144,6 +149,7 @@ export function PrivateClueCards({ session, seats, compact, run, onClose }: {
           {receipts.map((r,i)=><div key={i} role="listitem">{label(r.roleId)} · {r.label} · 已私发</div>)}
         </div>
       </details>}
+      {sendError && <span role="alert" className="send-error">{sendError}</span>}
       {card && <button type="button" className="tx on" data-testid="ctrl-send-private-clue"
         onClick={()=>void submit(card,target)} disabled={!allow(card,target)}>{sending?'私发中…':'私发线索'}</button>}
     </div>

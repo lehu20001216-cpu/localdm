@@ -15,6 +15,7 @@ export function ProductionBoot({ error, onRetry, keyboardOpen, run }: BootProps)
   return (
     <div className="v2-boot" data-keyboard-open={keyboardOpen ? 'true' : undefined}>
       <div className="bd" aria-hidden="true" />
+      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Desktop window drag titlebar region */}
       <header className="top" onMouseDown={event => {
         if (event.button !== 0 || event.detail > 1 || (event.target as Element).closest('button')) return
         void run?.({ command: 'window.drag', payload: {} })

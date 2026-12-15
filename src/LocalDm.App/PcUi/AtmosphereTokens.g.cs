@@ -14,6 +14,6 @@ internal static class AtmosphereTokens
         "#1B0A0E", "#0A0306", "#32171E", "#46212A", "#F6EBDD", "#D9C2AF", "#BA9E8D",
         "#D9B26F", "#2A1405", "#E8DFCF", "#3B2A22", "#F6EBDD", "#654049");
     internal static readonly RuntimePalette Light = new(
-        "#F3ECE2", "#EBDCCD", "#FBF4EB", "#FFFCF7", "#2A1517", "#5E4740", "#7E655A",
+        "#F3ECE2", "#EBDCCD", "#FBF4EB", "#FFFCF7", "#2A1517", "#5E4740", "#6B544A",
         "#8E2B33", "#FFF6EC", "#FFFDF8", "#3B2A22", "#2A1517", "#D3BEAB");
 }

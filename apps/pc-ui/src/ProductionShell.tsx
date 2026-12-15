@@ -13,13 +13,23 @@ import {
   Mic, Monitor, Network, Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, Square, Volume2, VolumeX, Wifi, X
 } from 'lucide-react'
 import { durationMs, ease as designEase } from './styles/designSpec.generated'
-import { Button, Choice, Hint, HoldButton, Status } from './components/ui'
+import { Button, Choice, Hint, HoldButton, SkipLink, Status, TopNavItem, useDocumentTitle } from './components/ui'
 import { AudioProgressPill } from './AudioProgressPill'
 import { Checkbox } from './components/primitives/checkbox'
 import { Input } from './components/primitives/input'
 import { Textarea } from './components/primitives/textarea'
 import { ScrollArea } from './components/primitives/scroll-area'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from './components/primitives/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from './components/primitives/dropdown-menu'
 import { Sheet as PrimitiveSheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from './components/primitives/sheet'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { OverlayRootProvider } from './components/primitives/overlay-root'
@@ -866,6 +876,37 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
 
   if (!phases.length) return null
 
+  const handleConfirmRevert = () => {
+    setRevertComplete(true)
+    void run({ command: 'session.revert', payload: {} }).then(success => {
+      if (!success) { closeRevert(); return }
+      revertTimer.current = window.setTimeout(() => {
+        setRevertClosing(true)
+        revertTimer.current = window.setTimeout(closeRevert, 300)
+      }, 450)
+    })
+  }
+
+  const revertDialog = confirmRevertOpen && previous ? (
+    <Dialog open onOpenChange={open => { if (!open) closeRevert() }}>
+      <DialogContent className={'fy-revert-dialog' + (revertClosing ? ' is-out' : '')} showCloseButton={false}>
+        <DialogTitle data-testid="revert-title">退回上一环</DialogTitle>
+        <div className="fy-revert-route" data-testid="revert-route" role="group" aria-label="流程变化">
+          <span className="from" data-testid="revert-route-from">{current?.title}</span><i aria-hidden="true"/><span className="to" data-testid="revert-route-to">{previous.title}</span>
+        </div>
+        <DialogDescription className="fy-revert-description" data-testid="revert-hint">所有平板一起切回</DialogDescription>
+        <div className="fy-revert-acts">
+          <DialogClose asChild>
+            <Button variant="outline" size="sm" data-testid="revert-cancel" onClick={closeRevert}>取消</Button>
+          </DialogClose>
+          <HoldButton className="fy-revert-hold" data-testid="revert-hold" tone="warning" size="sm" durationMs={REVERT_HOLD_MS} onHoldComplete={handleConfirmRevert}>
+            {revertComplete ? '已退回' : '按住退回'}
+          </HoldButton>
+        </div>
+      </DialogContent>
+    </Dialog>
+  ) : null
+
   if (stage) return (
     <>
       {revealActive ? <>
@@ -886,7 +927,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
         {completeAction && <ActionButton action={{...completeAction, enabled:completeAction.enabled && revealRecapVisible}}
           run={run} className="cta go1" testId="end-cta"/>}
       </> : <>
-      <button className="now" type="button" data-testid="catalog-pill" aria-label="看全部环节" aria-expanded={indexOpen}
+      <button className="now" type="button" data-testid="catalog-pill" aria-expanded={indexOpen}
         aria-controls={directoryId} ref={indexTrigger}
         onPointerDown={beginRevertHold} onPointerCancel={cancelRevertHold}
         onPointerLeave={cancelRevertHold} onPointerUp={cancelRevertHold}
@@ -896,6 +937,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
           setIndexOpen(open => !open)
         }}>
         <b>{toCnNum(current?.number ?? completed)}</b>{current ? phaseDisplayTitle(current.title) : '流程'}
+        <span className="sr-only"> · 看全部环节</span>
       </button>
       <div className="adv">
           {revertAction && previous && (
@@ -974,34 +1016,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
           </div>}
         </div>
       )}
-      {confirmRevertOpen && previous && (
-        <Dialog open onOpenChange={open => { if (!open) closeRevert() }}>
-          <DialogContent className={'fy-revert-dialog' + (revertClosing ? ' is-out' : '')} showCloseButton={false}>
-            <DialogTitle data-testid="revert-title">退回上一环</DialogTitle>
-            <div className="fy-revert-route" data-testid="revert-route" aria-label="流程变化">
-              <span className="from" data-testid="revert-route-from">{current?.title}</span><i aria-hidden="true"/><span className="to" data-testid="revert-route-to">{previous.title}</span>
-            </div>
-            <DialogDescription className="fy-revert-description" data-testid="revert-hint">所有平板一起切回</DialogDescription>
-            <div className="fy-revert-acts">
-              <DialogClose asChild>
-                <Button variant="outline" size="sm" data-testid="revert-cancel" onClick={closeRevert}>取消</Button>
-              </DialogClose>
-              <HoldButton className="fy-revert-hold" data-testid="revert-hold" tone="warning" size="sm" durationMs={REVERT_HOLD_MS} onHoldComplete={() => {
-                setRevertComplete(true)
-                void run({ command: 'session.revert', payload: {} }).then(success => {
-                  if (!success) { closeRevert(); return }
-                  revertTimer.current = window.setTimeout(() => {
-                    setRevertClosing(true)
-                    revertTimer.current = window.setTimeout(closeRevert, 300)
-                  }, 450)
-                })
-              }}>
-                {revertComplete ? '已退回' : '按住退回'}
-              </HoldButton>
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
+      {revertDialog}
     </>
   )
   return (
@@ -1083,7 +1098,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
           <span className="fy-step-prev" title={previous?.title}>
             {previous ? previous.title : current ? '已是第一环' : ''}
           </span>
-          <button type="button" ref={phases.length > 8 ? indexTrigger : undefined} className={'fy-step-index' + (phases.length > 10 ? ' is-catalog-pill' : '')} data-testid="catalog-pill" aria-label={indexOpen ? '关闭全剧目录' : `打开全剧目录 · ${completed} / ${phases.length}`} aria-expanded={indexOpen}
+          <button type="button" ref={phases.length > 8 ? indexTrigger : undefined} className={'fy-step-index' + (phases.length > 10 ? ' is-catalog-pill' : '')} data-testid="catalog-pill" aria-expanded={indexOpen}
             aria-controls={indexOpen ? directoryId : undefined}
             onClick={() => {
               setRequestedGroup(null)
@@ -1092,6 +1107,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
             {phases.length <= 10 && current && <i aria-hidden="true" />}
             <span className="fy-step-title" title={current?.title}>{phases.length > 10 ? `目录 · ${completed} / ${phases.length}` : (current?.title ?? '全部环节')}</span>
             {phases.length <= 10 && <span className="fy-step-count">{completed} / {phases.length} {indexOpen ? '▴' : '▾'}</span>}
+            <span className="sr-only">{indexOpen ? ' · 关闭全剧目录' : ' · 打开全剧目录'}</span>
           </button>
           {revertAction && previous && (
             <button
@@ -1207,34 +1223,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
           </div>
         </div>
       </div>
-      {confirmRevertOpen && previous && (
-        <Dialog open onOpenChange={open => { if (!open) closeRevert() }}>
-          <DialogContent className={'fy-revert-dialog' + (revertClosing ? ' is-out' : '')} showCloseButton={false}>
-            <DialogTitle data-testid="revert-title">退回上一环</DialogTitle>
-            <div className="fy-revert-route" data-testid="revert-route" aria-label="流程变化">
-              <span className="from" data-testid="revert-route-from">{current?.title}</span><i aria-hidden="true"/><span className="to" data-testid="revert-route-to">{previous.title}</span>
-            </div>
-            <DialogDescription className="fy-revert-description" data-testid="revert-hint">所有平板一起切回</DialogDescription>
-            <div className="fy-revert-acts">
-              <DialogClose asChild>
-                <Button variant="outline" size="sm" data-testid="revert-cancel" onClick={closeRevert}>取消</Button>
-              </DialogClose>
-              <HoldButton className="fy-revert-hold" data-testid="revert-hold" tone="warning" size="sm" durationMs={REVERT_HOLD_MS} onHoldComplete={() => {
-                setRevertComplete(true)
-                void run({ command: 'session.revert', payload: {} }).then(success => {
-                  if (!success) { closeRevert(); return }
-                  revertTimer.current = window.setTimeout(() => {
-                    setRevertClosing(true)
-                    revertTimer.current = window.setTimeout(closeRevert, 300)
-                  }, 450)
-                })
-              }}>
-                {revertComplete ? '已退回' : '按住退回'}
-              </HoldButton>
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
+      {revertDialog}
     </nav>
     {revealMode && (
       <>
@@ -1938,6 +1927,35 @@ function BgmChannelStrip({
   const hasAnyTrack = tracks.length > 0 || Boolean(host.currentBgmName)
   const effectiveVol = bgmMuted ? 0 : volumeDraft
 
+  // 右侧面板内部滚动会裁掉向左弹出的曲库，所以挂到 body。
+  const bgmPopover = popOpen && tracks.length > 0 ? createPortal(
+    <div ref={popRef} className="bgm-popover glass" style={popStyle} role="listbox" aria-label="本剧曲库" data-testid="bgm-popover">
+      <div className="pop-hd">
+        <span>本剧曲库</span>
+        <span>{tracks.length} 首</span>
+      </div>
+      <div className="pop-list">
+        {tracks.map(track => {
+          const selected = track.id === activeTrackId
+          return (
+            <button
+              key={track.id}
+              type="button"
+              role="option"
+              aria-selected={selected}
+              className={'pop-item press' + (selected ? ' on' : '')}
+              onClick={() => selectTrack(track.id)}
+            >
+              <span>{track.title}</span>
+              <span className="pop-tag">{track.phaseTitle}</span>
+            </button>
+          )
+        })}
+      </div>
+    </div>,
+    document.body,
+  ) : null
+
   if (stage) return (
     <div className="mus" data-testid="bgm-channel-strip" ref={rootRef}>
         <button
@@ -2012,34 +2030,7 @@ function BgmChannelStrip({
           </span>
           <span className="val" data-testid="bgm-volume-value">{effectiveVol}%</span>
         </span>
-      {/* 右侧面板内部滚动会裁掉向左弹出的曲库，所以挂到 body。 */}
-      {popOpen && tracks.length > 0 && createPortal(
-        <div ref={popRef} className="bgm-popover glass" style={popStyle} role="listbox" aria-label="本剧曲库" data-testid="bgm-popover">
-          <div className="pop-hd">
-            <span>本剧曲库</span>
-            <span>{tracks.length} 首</span>
-          </div>
-          <div className="pop-list">
-            {tracks.map(track => {
-              const selected = track.id === activeTrackId
-              return (
-                <button
-                  key={track.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  className={'pop-item press' + (selected ? ' on' : '')}
-                  onClick={() => selectTrack(track.id)}
-                >
-                  <span>{track.title}</span>
-                  <span className="pop-tag">{track.phaseTitle}</span>
-                </button>
-              )
-            })}
-          </div>
-        </div>,
-        document.body,
-      )}
+      {bgmPopover}
     </div>
   )
   return (
@@ -2144,34 +2135,7 @@ function BgmChannelStrip({
         <span className="bgm-vol-num" data-testid="bgm-volume-value">{effectiveVol}%</span>
       </div>
 
-      {/* 右侧面板内部滚动会裁掉向左弹出的曲库，所以挂到 body。 */}
-      {popOpen && tracks.length > 0 && createPortal(
-        <div ref={popRef} className="bgm-popover glass" style={popStyle} role="listbox" aria-label="本剧曲库" data-testid="bgm-popover">
-          <div className="pop-hd">
-            <span>本剧曲库</span>
-            <span>{tracks.length} 首</span>
-          </div>
-          <div className="pop-list">
-            {tracks.map(track => {
-              const selected = track.id === activeTrackId
-              return (
-                <button
-                  key={track.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  className={'pop-item press' + (selected ? ' on' : '')}
-                  onClick={() => selectTrack(track.id)}
-                >
-                  <span>{track.title}</span>
-                  <span className="pop-tag">{track.phaseTitle}</span>
-                </button>
-              )
-            })}
-          </div>
-        </div>,
-        document.body,
-      )}
+      {bgmPopover}
     </div>
   )
 }
@@ -2905,7 +2869,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
     const cursor = current && activeSpeakingId === current.id ? speakingSentenceCursor : null
     return (
       <>
-        <div className="hist" ref={scrollRef} onScroll={syncScrollPills} data-testid="chat-scroll" aria-label="之前的对话">
+        <div className="hist" ref={scrollRef} onScroll={syncScrollPills} data-testid="chat-scroll" role="log" aria-label="之前的对话">
           {hasEarlierMessages && (
             <button
               type="button"
@@ -2965,7 +2929,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
           {pendingEcho && !echoMsgId && <p className="q" data-testid="dictation-echo">{pendingEcho.text}</p>}
         </div>
         <div className="say" ref={sayRef} aria-live="polite" data-msg-id={current?.id} data-testid="current-subtitle">
-          {thinking ? <em className="bars run" aria-label="主持人正在想"><Spectrum seed={3} n={5}/></em> :
+          {thinking ? <em className="bars run" role="status" aria-label="主持人正在想"><Spectrum seed={3} n={5}/></em> :
           !text ? openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人' :
           cursor ? <>
             <span className="l">{text.slice(0,cursor.start)}</span>
@@ -3192,6 +3156,7 @@ const HostComposerDock = memo(function HostComposerDock({
   const composing = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const moreMenuRef = useRef<HTMLDivElement | null>(null)
+  const morePointerToggleRef = useRef(false)
   const moreTriggerRef = useRef<HTMLButtonElement>(null)
   const isListeningRef = useRef(isListening)
   isListeningRef.current = isListening
@@ -3342,7 +3307,7 @@ const HostComposerDock = memo(function HostComposerDock({
     }
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const targetEl = e.target instanceof Element ? e.target : null
-      if (e.defaultPrevented || targetEl?.closest('[role="menu"]')) return
+      if (e.defaultPrevented || targetEl?.closest('[role="menu"], [role="dialog"], [role="listbox"]')) return
       const tag = targetEl?.tagName
       const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable
       if (inField) return
@@ -3485,216 +3450,192 @@ const HostComposerDock = memo(function HostComposerDock({
         </Dialog>
       )}
   </>)
-  const moreMenu = (
-        <div ref={moreMenuRef} hidden={stage && !moreOpen} className={(stage ? 'mnu more0' : 'more-menu glass') + (moreOpen ? ' open' : '')} role="menu" aria-hidden={!moreOpen} data-testid="more-menu">
-          <div className="m-grp">
-            <button
-              type="button"
-              role="menuitem"
-              className={stage ? "it2" : "m-item press"}
-              disabled={!hintAction?.enabled}
-              aria-disabled={!hintAction?.enabled ? 'true' : undefined}
-              tabIndex={moreOpen ? 0 : -1}
-              onClick={() => {
-                setMoreOpen(false)
-                if (hintTopics.length >= 2) {
-                  setHintTopicsOpen(true)
-                } else {
-                  void run({ command: 'host.request-hint', payload: {} })
-                }
-              }}
+  const renderMoreDropdown = (trigger: ReactNode) => (
+    <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen} modal={false}>
+      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      <DropdownMenuContent
+        ref={moreMenuRef}
+        unstyled
+        side="top"
+        align="end"
+        sideOffset={8}
+        className={(stage ? 'mnu more0' : 'more-menu glass') + ' open'}
+        data-testid="more-menu"
+      >
+        <DropdownMenuGroup className="m-grp">
+          <DropdownMenuItem
+            unstyled
+            className={stage ? 'it2' : 'm-item press'}
+            disabled={!hintAction?.enabled}
+            onSelect={() => {
+              if (hintTopics.length >= 2) {
+                setHintTopicsOpen(true)
+              } else {
+                void run({ command: 'host.request-hint', payload: {} })
+              }
+            }}
+          >
+            <Lightbulb size={15} /><span className="lbl" data-testid="more-menu-item-1">{hintAction?.label || '要一条提示'}</span>
+          </DropdownMenuItem>
+          {checkpointItems.length > 0 && (
+            <DropdownMenuItem
+              unstyled
+              className={stage ? 'it2' : 'm-item press'}
+              onSelect={() => setCheckpointsOpen(true)}
             >
-              <Lightbulb size={15} /><span className="lbl" data-testid="more-menu-item-1">{hintAction?.label || '要一条提示'}</span>
-            </button>
-            {checkpointItems.length > 0 && (
-              <button
-                type="button"
-                role="menuitem"
-                className={stage ? "it2" : "m-item press"}
-                tabIndex={moreOpen ? 0 : -1}
-                onClick={() => {
-                  setMoreOpen(false)
-                  setCheckpointsOpen(true)
+              <ListChecks size={15} /><span className="lbl">推理进度</span>
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            unstyled
+            className={stage ? 'it2' : 'm-item press'}
+            disabled={!replayableMessageId || isBusy}
+            onSelect={() => {
+              if (replayableMessageId) void run({ command: 'host.replay', payload: { text: replayableMessageId } })
+            }}
+          >
+            <RotateCcw size={15} /><span className="lbl" data-testid="more-menu-item-2">重播</span>
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+        <DropdownMenuGroup className="m-grp">
+          <DropdownMenuCheckboxItem
+            unstyled
+            className={stage ? 'ln' : 'p3-narration-size-row'}
+            checked={proactiveSpeechEnabled}
+            onSelect={event => event.preventDefault()}
+            onCheckedChange={checked => void run({ command: 'host.set-proactive', payload: { enabled: Boolean(checked) } })}
+          >
+            <span className="p3-size-label" id={proactiveLabelId}>AI 主动说话</span>
+            <span aria-hidden="true" className={(stage ? 'sw' : 'p5-sw sw') + (proactiveSpeechEnabled ? ' on' : '')}>
+              <i />
+            </span>
+          </DropdownMenuCheckboxItem>
+          <DropdownMenuCheckboxItem
+            unstyled
+            className={stage ? 'ln' : 'p3-narration-size-row'}
+            checked={tabletMentionOnly}
+            onSelect={event => event.preventDefault()}
+            onCheckedChange={checked => void run({ command: 'host.set-mention-only', payload: { enabled: Boolean(checked) } })}
+          >
+            <span className="p3-size-label" id={mentionOnlyLabelId}>只在被 @ 时回应</span>
+            <span aria-hidden="true" className={(stage ? 'sw' : 'p5-sw sw') + (tabletMentionOnly ? ' on' : '')}>
+              <i />
+            </span>
+          </DropdownMenuCheckboxItem>
+          <div className={stage ? 'ln' : 'p3-narration-size-row'} role="group" aria-label="字幕字号">
+            <span className="p3-size-label">字幕字号</span>
+            <DropdownMenuRadioGroup
+              className="p3-size-pills"
+              value={narrationSize}
+              onValueChange={value => onNarrationSizeChange(value as NarrationSizeKey)}
+            >
+              {NARRATION_SIZE_OPTIONS.map(opt => (
+                <DropdownMenuRadioItem
+                  key={opt.value}
+                  unstyled
+                  value={opt.value}
+                  data-testid={`narration-size-${opt.value}`}
+                  aria-label={opt.label}
+                  className={(stage ? 'gz' : 'p3-size-pill press') + (narrationSize === opt.value ? ' on' : '')}
+                  onSelect={event => event.preventDefault()}
+                >
+                  {stage ? '字' : opt.label}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </div>
+        </DropdownMenuGroup>
+        {(canReplayScript || scriptedPerformanceActive || quickHostActions.length > 0 || restartAction) && (
+          <DropdownMenuGroup className="m-grp">
+            {canReplayScript && (
+              <DropdownMenuItem
+                unstyled
+                className={stage ? 'it2' : 'm-item press'}
+                onSelect={() => void run({ command: 'host.replay-script', payload: {} })}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M5 7h14M5 12h10M5 17h12" />
+                </svg>
+                <span className="lbl">重播本幕台词</span>
+              </DropdownMenuItem>
+            )}
+            {scriptedPerformanceActive && (
+              <DropdownMenuItem
+                unstyled
+                className={stage ? 'it2' : 'm-item press'}
+                onSelect={() => void run({ command: 'host.skip-script', payload: {} })}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="4" y="6" width="5" height="12" rx="1" />
+                  <rect x="12" y="6" width="5" height="12" rx="1" />
+                  <path d="M20 6v12" />
+                </svg>
+                <span className="lbl">跳过直读</span>
+              </DropdownMenuItem>
+            )}
+            {quickHostActions.map(a => (
+              <DropdownMenuItem
+                key={a.command}
+                unstyled
+                className={stage ? 'it2' : 'm-item press'}
+                disabled={!a.enabled}
+                onSelect={() => {
+                  if (isEmptyCommand(a.command)) void run({ command: a.command, payload: {} })
                 }}
               >
-                <ListChecks size={15} /><span className="lbl">推理进度</span>
-              </button>
+                <span className="lbl">{a.label}</span>
+              </DropdownMenuItem>
+            ))}
+            {restartAction && (
+              <DropdownMenuItem
+                unstyled
+                className={stage ? 'it2' : 'm-item press'}
+                disabled={!restartAction.enabled}
+                onSelect={() => {
+                  if (isEmptyCommand(restartAction.command)) void run({ command: restartAction.command, payload: {} })
+                }}
+              >
+                <RotateCcw size={15} aria-hidden="true" />
+                <span className="lbl">{restartAction.label}</span>
+              </DropdownMenuItem>
             )}
-            <button
-              type="button"
-              role="menuitem"
-              className={stage ? "it2" : "m-item press"}
-              disabled={!replayableMessageId || isBusy}
-              aria-disabled={(!replayableMessageId || isBusy) ? 'true' : undefined}
-              tabIndex={moreOpen ? 0 : -1}
-              onClick={() => {
-                setMoreOpen(false)
-                if (replayableMessageId) void run({ command: 'host.replay', payload: { text: replayableMessageId } })
-              }}
-            >
-              <RotateCcw size={15} /><span className="lbl" data-testid="more-menu-item-2">重播</span>
-            </button>
-          </div>
+          </DropdownMenuGroup>
+        )}
+        {contextUsage && (
           <div className="m-grp">
-            <div className={stage ? "ln" : "p3-narration-size-row"}>
-              <span className="p3-size-label" id={proactiveLabelId}>AI 主动说话</span>
-              <button
-                type="button"
-                role="switch"
-                aria-labelledby={proactiveLabelId}
-                aria-checked={proactiveSpeechEnabled}
-                className={(stage ? 'sw' : 'p5-sw sw') + (proactiveSpeechEnabled ? ' on' : '')}
-                tabIndex={moreOpen ? 0 : -1}
-                onClick={() => void run({ command: 'host.set-proactive', payload: { enabled: !proactiveSpeechEnabled } })}
-              >
-                <i />
-              </button>
-            </div>
-            <div className={stage ? "ln" : "p3-narration-size-row"}>
-              <span className="p3-size-label" id={mentionOnlyLabelId}>只在被 @ 时回应</span>
-              <button
-                type="button"
-                role="switch"
-                aria-labelledby={mentionOnlyLabelId}
-                aria-checked={tabletMentionOnly}
-                className={(stage ? 'sw' : 'p5-sw sw') + (tabletMentionOnly ? ' on' : '')}
-                tabIndex={moreOpen ? 0 : -1}
-                onClick={() => void run({ command: 'host.set-mention-only', payload: { enabled: !tabletMentionOnly } })}
-              >
-                <i />
-              </button>
-            </div>
-            <div className={stage ? "ln" : "p3-narration-size-row"} role="group" aria-label="字幕字号">
-              <span className="p3-size-label">字幕字号</span>
-              <div className="p3-size-pills">
-                {NARRATION_SIZE_OPTIONS.map(opt => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={narrationSize === opt.value}
-                    data-testid={`narration-size-${opt.value}`}
-                    aria-label={opt.label} className={(stage ? 'gz' : 'p3-size-pill press') + (narrationSize === opt.value ? ' on' : '')}
-                    tabIndex={moreOpen ? 0 : -1}
-                    onClick={() => onNarrationSizeChange(opt.value)}
-                  >
-                    {stage ? '字' : opt.label}
-                  </button>
-                ))}
+            <div className={`ctx-row is-${contextAlertLevel}`}>
+              <div className="ctx-top">
+                <span>上下文用量</span>
+                {contextPercentValue !== null && <b>{contextPercentValue}%</b>}
               </div>
+              {contextPercentValue !== null ? (
+                <div className="ctx-bar" role="progressbar" aria-label="上下文用量"
+                  aria-valuemin={0} aria-valuemax={100} aria-valuenow={contextPercentValue}>
+                  <i style={{ width: `${contextPercentValue}%` }} />
+                </div>
+              ) : <span className="p3-context-raw">{contextUsage}</span>}
+              {contextAlertLevel !== 'normal' && (
+                <p className="ctx-warning" role="status" aria-live="polite">
+                  {contextAlertLevel === 'critical' ? '上下文即将用尽，请立即整理。' : '接近上下文上限，建议整理。'}
+                </p>
+              )}
+              {compactAction && (
+                <DropdownMenuItem
+                  unstyled
+                  className="m-item press ctx-compact"
+                  disabled={!compactAction.enabled}
+                  onSelect={() => {
+                    if (isEmptyCommand(compactAction.command)) void run({ command: compactAction.command, payload: {} })
+                  }}
+                >
+                  <span className="lbl">{compactAction.label || '整理上下文'}</span>
+                </DropdownMenuItem>
+              )}
             </div>
           </div>
-          {(canReplayScript || scriptedPerformanceActive || quickHostActions.length > 0 || restartAction) && (
-            <div className="m-grp">
-              {canReplayScript && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={stage ? "it2" : "m-item press"}
-                  tabIndex={moreOpen ? 0 : -1}
-                  onClick={() => {
-                    setMoreOpen(false)
-                    void run({ command: 'host.replay-script', payload: {} })
-                  }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M5 7h14M5 12h10M5 17h12" />
-                  </svg>
-                  <span className="lbl">重播本幕台词</span>
-                </button>
-              )}
-              {scriptedPerformanceActive && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={stage ? "it2" : "m-item press"}
-                  tabIndex={moreOpen ? 0 : -1}
-                  onClick={() => {
-                    setMoreOpen(false)
-                    void run({ command: 'host.skip-script', payload: {} })
-                  }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <rect x="4" y="6" width="5" height="12" rx="1" />
-                    <rect x="12" y="6" width="5" height="12" rx="1" />
-                    <path d="M20 6v12" />
-                  </svg>
-                  <span className="lbl">跳过直读</span>
-                </button>
-              )}
-              {quickHostActions.map(a => (
-                <button
-                  key={a.command}
-                  type="button"
-                  role="menuitem"
-                  className={stage ? "it2" : "m-item press"}
-                  disabled={!a.enabled}
-                  tabIndex={moreOpen ? 0 : -1}
-                  onClick={() => {
-                    setMoreOpen(false)
-                    if (isEmptyCommand(a.command)) void run({ command: a.command, payload: {} })
-                  }}
-                >
-                  <span className="lbl">{a.label}</span>
-                </button>
-              ))}
-              {restartAction && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={stage ? "it2" : "m-item press"}
-                  disabled={!restartAction.enabled}
-                  aria-disabled={!restartAction.enabled ? 'true' : undefined}
-                  tabIndex={moreOpen ? 0 : -1}
-                  onClick={() => {
-                    setMoreOpen(false)
-                    if (isEmptyCommand(restartAction.command)) void run({ command: restartAction.command, payload: {} })
-                  }}
-                >
-                  <RotateCcw size={15} aria-hidden="true" />
-                  <span className="lbl">{restartAction.label}</span>
-                </button>
-              )}
-            </div>
-          )}
-          {contextUsage && (
-            <div className="m-grp">
-              <div className={`ctx-row is-${contextAlertLevel}`}>
-                <div className="ctx-top">
-                  <span>上下文用量</span>
-                  {contextPercentValue !== null && <b>{contextPercentValue}%</b>}
-                </div>
-                {contextPercentValue !== null ? (
-                  <div className="ctx-bar" role="progressbar" aria-label="上下文用量"
-                    aria-valuemin={0} aria-valuemax={100} aria-valuenow={contextPercentValue}>
-                    <i style={{ width: `${contextPercentValue}%` }} />
-                  </div>
-                ) : <span className="p3-context-raw">{contextUsage}</span>}
-                {contextAlertLevel !== 'normal' && (
-                  <p className="ctx-warning" role="status" aria-live="polite">
-                    {contextAlertLevel === 'critical' ? '上下文即将用尽，请立即整理。' : '接近上下文上限，建议整理。'}
-                  </p>
-                )}
-                {compactAction && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="m-item press ctx-compact"
-                    disabled={!compactAction.enabled}
-                    aria-disabled={!compactAction.enabled ? 'true' : undefined}
-                    tabIndex={moreOpen ? 0 : -1}
-                    onClick={() => {
-                      setMoreOpen(false)
-                      if (isEmptyCommand(compactAction.command)) void run({ command: compactAction.command, payload: {} })
-                    }}
-                  >
-                    <span className="lbl">{compactAction.label || '整理上下文'}</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
   const editor = (
             <textarea
@@ -3718,7 +3659,7 @@ const HostComposerDock = memo(function HostComposerDock({
                   data-testid="composer-model-pill"
                   aria-label="模型与思考档位"
                   aria-expanded={modelMenuOpen}
-                  aria-haspopup="menu"
+                  aria-haspopup="dialog"
                   title={`切换主持模型与思考深度（当前：${effortLabel}）`}
                   onClick={() => setModelMenuOpen(v => !v)}
                   onKeyDown={e => {
@@ -3733,87 +3674,95 @@ const HostComposerDock = memo(function HostComposerDock({
                     <polyline points="6 9 12 15 18 9" />
                   </svg>
                 </button>
-                <div hidden={stage && !modelMenuOpen} className={(stage ? 'mnu model-tray' : 'mdl-pop glass') + (modelMenuOpen ? ' open' : '')} role="menu" aria-label="主持模型与思考档位" data-testid="composer-model-menu" aria-hidden={!modelMenuOpen}>
-                  <div className="mdl-sec"><span>主持模型</span><small /></div>
-                  <div className="mdl-list">
-                    {candidates.map(candidate => (
-                      <button
-                        key={candidate.id}
-                        type="button"
-                        role="menuitem"
-                        className={'mdl-opt press' + (model === candidate.id ? ' on' : '')}
-                        data-selected={model === candidate.id}
-                        tabIndex={modelMenuOpen ? 0 : -1}
-                        onClick={() => {
-                          onSelectModel(candidate.id)
-                          playUiSound('done')
-                        }}
-                      >
-                        <i aria-hidden="true" />
-                        <HostModelMark label={candidate.label || candidate.id} />
-                        <small>{modelMenuHint(candidate.label, candidate.provider)}</small>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="mdl-hr" />
-                  <div className="think-wrap">
-                    <div className="mdl-sec">
-                      <span>思考档位</span>
-                      <b className="p3-effort-value">{effortLabel}</b>
-                    </div>
-                    <div className="think-track">
-                      <div className="think-rail">
-                        <div className="think-fill" style={{ '--v': effortIndex } as CSSProperties} />
-                      </div>
-                      <div className="think-ticks" aria-hidden="true">
-                        {['default', 'low', 'medium', 'high', 'xhigh'].map((value, index) => (
-                          <span key={value} className={index <= effortIndex ? 'lit' : undefined} />
-                        ))}
-                      </div>
-                      <input
-                        className="p3-effort-range"
-                        type="range"
-                        min="0"
-                        max="4"
-                        step="1"
-                        value={effortIndex}
-                        aria-label="思考档位"
-                        tabIndex={modelMenuOpen ? 0 : -1}
-                        onChange={event => {
-                          const options = ['default', 'low', 'medium', 'high', 'xhigh'] as const
-                          const requested = Number(event.currentTarget.value)
-                          const allowed = options.map((value, index) => ({ value, index }))
-                            .filter(item => item.value === 'default' || supported.includes(item.value))
-                          const closest = allowed.reduce((best, item) => Math.abs(item.index - requested) < Math.abs(best.index - requested) ? item : best)
-                          onSelectEffort(closest.value)
-                        }}
-                        onPointerUp={() => playUiSound('tap')}
-                      />
-                      <i className="think-knob" style={{ '--v': effortIndex } as CSSProperties} />
-                    </div>
-                    <div className="think-labs">
-                      {(['default', 'low', 'medium', 'high', 'xhigh'] as const).map(value => (
+                <Dialog open={modelMenuOpen} onOpenChange={setModelMenuOpen} modal={false}>
+                  <DialogContent
+                    unstyled
+                    hideOverlay
+                    showCloseButton={false}
+                    aria-describedby={undefined}
+                    className={(stage ? 'mnu model-tray' : 'mdl-pop glass') + ' open'}
+                    data-testid="composer-model-menu"
+                  >
+                    <DialogTitle className="sr-only">主持模型与思考档位</DialogTitle>
+                    <div className="mdl-sec"><span>主持模型</span><small /></div>
+                    <div className="mdl-list" role="listbox" aria-label="主持模型">
+                      {candidates.map(candidate => (
                         <button
-                          key={value}
+                          key={candidate.id}
                           type="button"
-                          disabled={value !== 'default' && !supported.includes(value)}
-                          className={'press' + (selectedEffort === value ? ' on' : '')}
-                          tabIndex={modelMenuOpen ? 0 : -1}
-                          onClick={() => onSelectEffort(value)}
+                          role="option"
+                          aria-selected={model === candidate.id}
+                          className={'mdl-opt press' + (model === candidate.id ? ' on' : '')}
+                          data-selected={model === candidate.id}
+                          onClick={() => {
+                            onSelectModel(candidate.id)
+                            playUiSound('done')
+                          }}
                         >
-                          {effortLabels[value]}
+                          <i aria-hidden="true" />
+                          <HostModelMark label={candidate.label || candidate.id} />
+                          <small>{modelMenuHint(candidate.label, candidate.provider)}</small>
                         </button>
                       ))}
                     </div>
-                    {effortStatus && <small className="p3-effort-status" role="status">{effortStatus}</small>}
-                  </div>
-                </div>
+                    <div className="mdl-hr" />
+                    <div className="think-wrap">
+                      <div className="mdl-sec">
+                        <span>思考档位</span>
+                        <b className="p3-effort-value">{effortLabel}</b>
+                      </div>
+                      <div className="think-track">
+                        <div className="think-rail">
+                          <div className="think-fill" style={{ '--v': effortIndex } as CSSProperties} />
+                        </div>
+                        <div className="think-ticks" aria-hidden="true">
+                          {['default', 'low', 'medium', 'high', 'xhigh'].map((value, index) => (
+                            <span key={value} className={index <= effortIndex ? 'lit' : undefined} />
+                          ))}
+                        </div>
+                        <input
+                          className="p3-effort-range"
+                          type="range"
+                          min="0"
+                          max="4"
+                          step="1"
+                          value={effortIndex}
+                          aria-label="思考档位"
+                          onChange={event => {
+                            const options = ['default', 'low', 'medium', 'high', 'xhigh'] as const
+                            const requested = Number(event.currentTarget.value)
+                            const allowed = options.map((value, index) => ({ value, index }))
+                              .filter(item => item.value === 'default' || supported.includes(item.value))
+                            const closest = allowed.reduce((best, item) => Math.abs(item.index - requested) < Math.abs(best.index - requested) ? item : best)
+                            onSelectEffort(closest.value)
+                          }}
+                          onPointerUp={() => playUiSound('tap')}
+                        />
+                        <i className="think-knob" style={{ '--v': effortIndex } as CSSProperties} />
+                      </div>
+                      <div className="think-labs">
+                        {(['default', 'low', 'medium', 'high', 'xhigh'] as const).map(value => (
+                          <button
+                            key={value}
+                            type="button"
+                            disabled={value !== 'default' && !supported.includes(value)}
+                            className={'press' + (selectedEffort === value ? ' on' : '')}
+                            onClick={() => onSelectEffort(value)}
+                          >
+                            {effortLabels[value]}
+                          </button>
+                        ))}
+                      </div>
+                      {effortStatus && <small className="p3-effort-status" role="status">{effortStatus}</small>}
+                    </div>
+                  </DialogContent>
+                </Dialog>
               </div>
   )
   if (stage) return <>
     <div className="ask" data-testid="composer">
       {dictActive ? <>
-        <span className={dictationProcessing ? 'wv s' : 'wv'} data-testid="dictation-wave" aria-label="实时声纹">
+        <span className={dictationProcessing ? 'wv s' : 'wv'} data-testid="dictation-wave" role="img" aria-label="实时声纹">
           <Spectrum seed={5} n={74} />
         </span>
         <em role="status" data-testid="dictation-status">{dictationTag}</em>
@@ -3832,26 +3781,24 @@ const HostComposerDock = memo(function HostComposerDock({
                 onClick={() => void handleVoiceToggle(true)}>
                 <V2Icon name="mic" />
               </button>
-              <button
-                type="button"
-                className={'ib' + (moreOpen ? ' on' : '')}
-                ref={moreTriggerRef}
-                aria-label="更多主持操作"
-                aria-expanded={moreOpen}
-                aria-haspopup="menu"
-                aria-describedby={contextNeedsAttention ? 'composer-context-warning' : undefined}
-                title={contextNeedsAttention ? `更多主持操作 · ${contextUsage}` : '更多主持操作'}
-                onClick={() => setMoreOpen(v => !v)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
-                    e.preventDefault()
+              {renderMoreDropdown(
+                <button
+                  type="button"
+                  className={'ib' + (moreOpen ? ' on' : '')}
+                  ref={moreTriggerRef}
+                  aria-label="更多主持操作"
+                  aria-describedby={contextNeedsAttention ? 'composer-context-warning' : undefined}
+                  title={contextNeedsAttention ? `更多主持操作 · ${contextUsage}` : '更多主持操作'}
+                  onPointerDown={() => { morePointerToggleRef.current = true }}
+                  onClick={() => {
+                    if (morePointerToggleRef.current) { morePointerToggleRef.current = false; return }
                     setMoreOpen(v => !v)
-                  }
-                }}
-              >
-                <V2Icon name="plus"/>
-                {contextNeedsAttention && <i aria-hidden="true" />}
-              </button>
+                  }}
+                >
+                  <V2Icon name="plus"/>
+                  {contextNeedsAttention && <i aria-hidden="true" />}
+                </button>
+              )}
               {(isGenerating || (isBusy && !isSpeaking)) ? (
                 <button type="button" className="ib go0" aria-label="停止" title="停止生成"
                   onClick={() => void run({ command: 'host.stop', payload: {} })}>
@@ -3880,7 +3827,6 @@ const HostComposerDock = memo(function HostComposerDock({
       )}
     </div> : null}
     {dialogues}
-    {moreMenu}
   </>
   return (
     <div className="fy-composer-dock dock-area">
@@ -3926,7 +3872,6 @@ const HostComposerDock = memo(function HostComposerDock({
         />
       )}
       <div className={'dg dg-local dg-state' + (isDictating ? ' is-dictating' : '') + (dictActive ? ' dict' : '') + (isListening ? ' listen' : '') + (dictationProcessing ? ' polish' : '') + (polished ? ' polished' : '') + (moreOpen ? ' open' : '')}>
-        {moreMenu}
         <div className={'composer glass' + (isSpeaking ? ' is-speaking' : '')} data-testid="composer" data-p4-scenario="p4s1" aria-busy={isGenerating || (isBusy && !isSpeaking)}>
           <div className="cmp-top">
             <div className="cmp-txt" aria-live="polite">
@@ -3948,30 +3893,28 @@ const HostComposerDock = memo(function HostComposerDock({
                 onClick={() => void handleVoiceToggle(true)}>
                 <Mic size={14} aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                className={'cmp-ic ic more press' + (moreOpen ? ' on' : '')}
-                ref={moreTriggerRef}
-                aria-label="更多主持操作"
-                aria-expanded={moreOpen}
-                aria-haspopup="menu"
-                aria-describedby={contextNeedsAttention ? 'composer-context-warning' : undefined}
-                title={contextNeedsAttention ? `更多主持操作 · ${contextUsage}` : '更多主持操作'}
-                onClick={() => setMoreOpen(v => !v)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
-                    e.preventDefault()
+              {renderMoreDropdown(
+                <button
+                  type="button"
+                  className={'cmp-ic ic more press' + (moreOpen ? ' on' : '')}
+                  ref={moreTriggerRef}
+                  aria-label="更多主持操作"
+                  aria-describedby={contextNeedsAttention ? 'composer-context-warning' : undefined}
+                  title={contextNeedsAttention ? `更多主持操作 · ${contextUsage}` : '更多主持操作'}
+                  onPointerDown={() => { morePointerToggleRef.current = true }}
+                  onClick={() => {
+                    if (morePointerToggleRef.current) { morePointerToggleRef.current = false; return }
                     setMoreOpen(v => !v)
-                  }
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <circle cx="5" cy="12" r="1.8" />
-                  <circle cx="12" cy="12" r="1.8" />
-                  <circle cx="19" cy="12" r="1.8" />
-                </svg>
-                {contextNeedsAttention && <i aria-hidden="true" />}
-              </button>
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="5" cy="12" r="1.8" />
+                    <circle cx="12" cy="12" r="1.8" />
+                    <circle cx="19" cy="12" r="1.8" />
+                  </svg>
+                  {contextNeedsAttention && <i aria-hidden="true" />}
+                </button>
+              )}
               {(isGenerating || (isBusy && !isSpeaking)) ? (
                 <button type="button" className="cmp-primary ic stop press" aria-label="停止" title="停止生成"
                   onClick={() => void run({ command: 'host.stop', payload: {} })}>
@@ -4384,6 +4327,140 @@ function ProductionHost({
     window.addEventListener('keydown',escape)
     return () => window.removeEventListener('keydown',escape)
   }, [side, material, narrowDrawer, stageControlOpen, logOpen, closeDrawer])
+  const handleConfirmCorrection = useCallback(() => {
+    setLeavingCorrection(host.pendingCorrection)
+    setCorrectionMerging(true)
+    void run({ command: 'host.confirm-correction', payload: {} }).then(accepted => {
+      if (!accepted) {
+        setCorrectionMerging(false)
+        setLeavingCorrection(null)
+      }
+    })
+  }, [host.pendingCorrection, run])
+
+  const renderCorrectionBanner = (isStage: boolean) => {
+    if (!correctionText) return null
+    return (
+      <div className={(isStage ? 'cap prop' : 'fy-propose fy-glass') + (correctionMerging ? ' is-merging' : '')} role="region" aria-label="流程调整确认">
+        <p>
+          <small>主持人想调整流程</small>
+          {correctionRoute ? (
+            <span className="p3-correction-route">
+              <span className="p3-route-from">{correctionRoute[0]}</span>
+              <i className="p3-route-line" aria-hidden="true" />
+              <span className="p3-route-to">{correctionRoute[1]}</span>
+            </span>
+          ) : correctionText}
+        </p>
+        {host.pendingCorrection && dismissCorrection && isEmptyCommand(dismissCorrection.command) && (
+          <button
+            type="button"
+            className={isStage ? 'tx' : 'ghost press'}
+            disabled={!dismissCorrection.enabled || correctionMerging}
+            onClick={() => void run({ command: 'host.dismiss-correction', payload: {} })}
+          >
+            不用
+          </button>
+        )}
+        {host.pendingCorrection && confirmCorrection && isEmptyCommand(confirmCorrection.command) && (
+          <button
+            type="button"
+            className={isStage ? 'tx on' : 'cta press'}
+            disabled={!confirmCorrection.enabled || correctionMerging}
+            onClick={handleConfirmCorrection}
+          >
+            同意
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  const subtitleStageProps = {
+    messages: host.messages,
+    prevHostId: prevHostMsg?.id ?? null,
+    latestPlayerId: latestPlayerMsg?.id ?? null,
+    latestNarrationId: latestNarrationMsg?.id ?? null,
+    echoMsgId: echoMsg?.id ?? null,
+    pendingEcho: sentEcho,
+    subtitleText,
+    isSpeaking: host.isSpeaking,
+    isGenerating: host.isGenerating,
+    isBusy: host.isBusy,
+    speakingMessageId: host.speakingMessageId,
+    currentSpeechSentenceIndex: host.currentSpeechSentenceIndex,
+    currentSpeechSentenceText: host.currentSpeechSentenceText,
+    currentSpeechSentenceStart: host.currentSpeechSentenceStart,
+    hasEarlierMessages: !!host.hasEarlierMessages,
+    isLoadingEarlierMessages: !!host.isLoadingEarlierMessages,
+    onLoadEarlier: handleLoadEarlierMessages,
+    onReplay: handleReplayMessage,
+    onStopReading: handleStopReading,
+    onFloatPillsChange: setFloatPills,
+    openingAction,
+    reducedMotion,
+    run,
+  }
+
+  const composerDockProps = {
+    hasBaseTrigger: hasControls || host.messages.length > 0 || host.isListening || host.dictationProcessing || host.isGenerating || host.isSpeaking || !!host.dictationClip || !!host.status,
+    canSendHost: host.canSend,
+    isBusy: host.isBusy,
+    isGenerating: host.isGenerating,
+    isListening: host.isListening,
+    isSpeaking: host.isSpeaking,
+    dictationAvailable: host.dictationAvailable,
+    dictationProcessing: host.dictationProcessing,
+    dictationPartial: host.dictationPartial,
+    dictationHint: host.dictationHint,
+    dictationClip: host.dictationClip,
+    inputText: host.inputText,
+    canReplayScript: host.canReplayScript,
+    scriptedPerformanceActive: host.scriptedPerformanceActive,
+    contextUsage: host.contextUsage,
+    compactAction,
+    prepared,
+    model,
+    effort,
+    modelPicker,
+    floatPills,
+    spaceHeldRef,
+    pendingStopRef,
+    hintAction,
+    hintTopics: host.hintTopics ?? [],
+    checkpointItems: host.checkpointItems ?? [],
+    proactiveSpeechEnabled: host.proactiveSpeechEnabled ?? false,
+    tabletMentionOnly: host.tabletMentionOnly ?? true,
+    replayableMessageId: replayableMessage?.id,
+    quickHostActions,
+    restartAction,
+    narrationSize,
+    onNarrationSizeChange,
+    run,
+    onEchoSent: setSentEcho,
+    onDictatingChange: setIsDictating,
+  }
+
+  if (showLaunch && !session.hasSession) {
+    return (
+      <section className="sc on v2-host-empty" data-live-scene="empty" data-testid="chat-scroll" aria-label="尚未选择剧本">
+        <div className="bd" aria-hidden="true" />
+        <div className="v2-empty-stage">
+          <h1 data-testid="empty-title">还没选剧本</h1>
+          <p className="v2-empty-hint">先去剧本库挑选一部剧本，再回到这里主持开局。</p>
+          <button
+            type="button"
+            className="cta"
+            data-testid="empty-cta"
+            onClick={() => void run({ command: 'nav.library', payload: {} })}
+          >
+            去剧本库
+          </button>
+        </div>
+      </section>
+    )
+  }
+
   if (showLaunch && session.hasSession) {
     const url = tablet?.selectedAddress || tablet?.localUrl
     const code = tablet?.running ? formatRoomCode(url) : null
@@ -4417,7 +4494,7 @@ function ProductionHost({
               <button type="button" className={tablet.qrCodeDataUrl?'qr':'tx'} onClick={onOpenQr} aria-label={tablet.qrCodeDataUrl?'平板扫码，点开放大':'连接平板，查看地址'}>
                 {tablet.qrCodeDataUrl ? <img src={tablet.qrCodeDataUrl} alt="" /> : '查看连接地址'}
               </button>}
-            {code && <b aria-label={'房间码 '+code}>{code}</b>}
+            {code && <b><span className="sr-only">房间码 </span>{code}</b>}
           </div>
           <div className="prep-feedback">
             {prepared && session.status && !session.status.startsWith('已装载') &&
@@ -4465,7 +4542,7 @@ function ProductionHost({
     const showCountdown = hasCountdown && !host.isSpeaking && !host.isGenerating
     const speechButtons = (
     <div className="cap">
-      <span className={host.isSpeaking && !host.speechPaused ? 'bars run' : 'bars'} aria-label={host.isSpeaking ? '正在朗读' : '未在朗读'}>
+      <span className={host.isSpeaking && !host.speechPaused ? 'bars run' : 'bars'} role="status" aria-label={host.isSpeaking ? '正在朗读' : '未在朗读'}>
         <Spectrum seed={7} n={14}/>
       </span>
       <button type="button" className="ib" aria-label={host.speechPaused ? '继续朗读' : '暂停朗读'}
@@ -4481,21 +4558,97 @@ function ProductionHost({
     </div>
     )
     const showTruth = revealActive && !truthConsole
+    const stageAsideBody = (
+      <>
+        {narrowDrawer && !side && (
+          <div className="cl0">
+            <button type="button" className="ib" aria-label="收起" onClick={close}><V2Icon name="x"/></button>
+          </div>
+        )}
+        {side && side !== '私发线索' ? <>
+          <h3>{side}<button type="button" className="ib" aria-label="收起" onClick={() => setSide(null)}><V2Icon name="x"/></button></h3>
+          <div className="scr">
+            {side === '指引' && <>
+              <p className="gd2">{session.guidance || '本环暂无指引'}</p>
+              {session.conditions.map((condition,k)=><p key={k} className="gd2">{condition}</p>)}
+              {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio"/>}
+            </>}
+            {side === '已公开的线索' && <div className="mats">
+              {released.map((label,k) => {
+                const url=approved.get(label)
+                return url ? <button type="button" key={k} aria-label={'放大：'+label} onClick={() => setMaterial(label)}>
+                  <img src={url} alt={label} onError={() => failed(url)} /></button> : <p key={k}>{label}</p>
+              })}
+            </div>}
+
+            {side === '专属卡授权' && canGrant && <TabletGrants state={state} run={run}/>}
+            {side === '私密提交' && <SubmissionProgressSection submissionProgress={session.submissionProgress ?? []} state={state} reducedMotion={reducedMotion} run={run}/>}
+            {side === '私密音频' && session.privateAudio && <PrivateAudioSection
+              privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run}
+              drawer={{ seats: tablet?.seats ?? [], portraits, unavailable, onImageError: failed }}
+            />}
+            {side === '推理进度' && host.checkpointItems?.map(item => (
+              <button key={item.index} className="it2 goal" role="checkbox" type="button" aria-checked={item.solved}
+                onClick={() => void run({command:'host.set-checkpoint',payload:{index:item.index,topic:item.label,solved:!item.solved}})}>
+                <span/>{item.label}
+              </button>))}
+          </div>
+        </> : <>
+          <div className="clk"><b className="num" title="仅当前环节计时">{formatPhaseClock(session.phaseElapsedSeconds).replace(/^0(\d:)/,'$1')}</b></div>
+          <div className="seats">
+            {seats.map((seat, k) => {
+              const imgSrc = portraits[k]
+              const sentCount = receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length
+              return (
+                <div
+                  key={seat.roleId || k} data-testid={`ctrl-seat-${k+1}`}
+                  className={`${seat.admin ? 'ad' : ''}${seat.online ? '' : ' off'}`}
+                  title={seat.online ? (seat.admin ? '管理员' : '已连接') : '离线'}
+                >
+                  <div className="f">
+                    {imgSrc ? (
+                      <img src={imgSrc} alt="" draggable={false} />
+                    ) : (
+                      <span className="seat-initial">{seat.name.slice(0, 1)}</span>
+                    )}
+                    {sentCount > 0 && <u title="已私发线索">{sentCount}</u>}
+                  </div>
+                  <span>{seat.name}</span>
+                </div>
+              )
+            })}
+          </div>
+          <BgmChannelStrip stage host={host} run={run}/>
+          {!!released.length && <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>
+            {released.slice(-9).map((label,k) => {
+              const url = approved.get(label)
+              return url ? <img src={url} alt="" key={k} draggable={false} onError={()=>failed(url)} style={{'--k': k} as CSSProperties}/>
+              : <span key={k} className="card-name">{label}</span>
+            })}<b>{released.length}</b>
+          </button>}
+          {narrowDrawer && stageControlOpen && <div className="ex">
+            <p className="gd2">{session.guidance || '本环暂无指引'}</p>
+            {session.conditions.map((condition,k)=><p key={k} className="gd2">{condition}</p>)}
+            {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio"/>}
+            {canGrant && <TabletGrants state={state} run={run}/>}
+          </div>}
+        </>}
+      </>
+    )
     return (
       <section className={'sc on' + chatWidthClass} data-live-scene={showTruth ? 'truth' : 'host'} data-testid="host-reading-column" data-size={narrationSize}>
         <div className="bd" aria-hidden="true" />
         {showTruth ? <div className="tru" data-testid="truth-reveal" data-lit={String(revealLit)}
           data-title-formed={String(revealTitleFormed)} data-beam-open={String(revealBeamOpen)}
-          aria-label="真相揭秘" tabIndex={revealLit ? 0 : -1} aria-hidden={!revealLit}>
+          role="region" aria-label="真相揭秘" tabIndex={revealLit ? 0 : -1} aria-hidden={!revealLit}>
           <HostBackdrop state={state} stage/>
           <h1 data-testid="phase-title" title={session.phaseTitle || revealKick}>终章揭晓</h1>
-          <div className="ln0" aria-live="polite" tabIndex={0} aria-label={session.phaseTitle || revealKick}>
+          <div className="ln0" role="region" aria-live="polite" tabIndex={0} aria-label={session.phaseTitle || revealKick}>
             {revealLines.map((line,index) => {
               const visible=index < shownLines
               return <p key={index} data-testid={'truth-line-'+(index+1)} data-page-number={index+1}
                 className={visible ? index===shownLines-1 ? 'on nw' : 'on' : ''}
-                aria-label={visible ? '第 '+(index+1)+' 页 / 共 '+revealLineCount+' 页：'+line : undefined}
-                aria-hidden={!visible}>{visible ? line : null}</p>
+                aria-hidden={!visible}>{visible ? <><span className="sr-only">第 {index + 1} 页 / 共 {revealLineCount} 页：</span>{line}</> : null}</p>
             })}
           </div>
           <div className="ctl">
@@ -4508,6 +4661,7 @@ function ProductionHost({
             revealMode revealActive revealNodeCount={revealNodeCount}
             revealRecapVisible={revealRecapVisible} completeAction={shownLines >= revealLineCount ? completeAction : undefined}/>
         </div> : <>
+        <h1 className="sr-only">{session.title || '主持'}{session.phaseTitle ? ` · ${session.phaseTitle}` : ''}</h1>
         <HostBackdrop state={state} stage/>
         {showCountdown ? <div className={countdownWarn ? "cdn is-warn" : "cdn"} data-testid="countdown-ring">
           <b className={countdownEnded ? 'num up' : 'num'} data-testid={countdownEnded ? 'countdown-timeup' : 'countdown-timer'}>
@@ -4515,76 +4669,9 @@ function ProductionHost({
           </b>
           <p data-testid="countdown-title">{session.phaseTitle || currentPhase?.title || '阅读剧本'}</p>
         </div> : (
-              <HostSubtitleStage stage seats={seats}
-                messages={host.messages}
-                revealMode={false}
-                prevHostId={prevHostMsg?.id ?? null}
-                latestPlayerId={latestPlayerMsg?.id ?? null}
-                latestNarrationId={latestNarrationMsg?.id ?? null}
-                echoMsgId={echoMsg?.id ?? null}
-                pendingEcho={sentEcho}
-                subtitleText={subtitleText}
-                isSpeaking={host.isSpeaking}
-                isGenerating={host.isGenerating}
-                isBusy={host.isBusy}
-                speakingMessageId={host.speakingMessageId}
-                currentSpeechSentenceIndex={host.currentSpeechSentenceIndex}
-                currentSpeechSentenceText={host.currentSpeechSentenceText}
-                currentSpeechSentenceStart={host.currentSpeechSentenceStart}
-                hasEarlierMessages={!!host.hasEarlierMessages}
-                isLoadingEarlierMessages={!!host.isLoadingEarlierMessages}
-                onLoadEarlier={handleLoadEarlierMessages}
-                onReplay={handleReplayMessage}
-                onStopReading={handleStopReading}
-                onFloatPillsChange={setFloatPills}
-                openingAction={openingAction}
-                reducedMotion={reducedMotion}
-                run={run}
-              />
+              <HostSubtitleStage stage seats={seats} revealMode={false} {...subtitleStageProps} />
         )}
-              {correctionText && (
-                <div className={'cap prop' + (correctionMerging ? ' is-merging' : '')} role="region" aria-label="流程调整确认">
-                  <p>
-                    <small>主持人想调整流程</small>
-                    {correctionRoute ? (
-                      <span className="p3-correction-route">
-                        <span className="p3-route-from">{correctionRoute[0]}</span>
-                        <i className="p3-route-line" aria-hidden="true" />
-                        <span className="p3-route-to">{correctionRoute[1]}</span>
-                      </span>
-                    ) : correctionText}
-                  </p>
-                  {host.pendingCorrection && dismissCorrection && isEmptyCommand(dismissCorrection.command) && (
-                    <button
-                      type="button"
-                      className="tx"
-                      disabled={!dismissCorrection.enabled || correctionMerging}
-                      onClick={() => void run({ command: 'host.dismiss-correction', payload: {} })}
-                    >
-                      不用
-                    </button>
-                  )}
-                  {host.pendingCorrection && confirmCorrection && isEmptyCommand(confirmCorrection.command) && (
-                    <button
-                      type="button"
-                      className="tx on"
-                      disabled={!confirmCorrection.enabled || correctionMerging}
-                      onClick={() => {
-                        setLeavingCorrection(host.pendingCorrection)
-                        setCorrectionMerging(true)
-                        void run({ command: 'host.confirm-correction', payload: {} }).then(accepted => {
-                          if (!accepted) {
-                            setCorrectionMerging(false)
-                            setLeavingCorrection(null)
-                          }
-                        })
-                      }}
-                    >
-                      同意
-                    </button>
-                  )}
-                </div>
-              )}
+              {renderCorrectionBanner(true)}
         {!correctionText && !showCountdown && (!host.isGenerating || host.isSpeaking) && (
           <div className={floatPills ? 'ctl up' : 'ctl'}>
             {speechButtons}
@@ -4592,126 +4679,32 @@ function ProductionHost({
             {floatPills?.showJumpBottom && <button type="button" className="cap jl" data-testid="scroll-to-bottom" onClick={floatPills.onJumpBottom}>回到最新</button>}
           </div>
         )}
-              <HostComposerDock stage
-                hasBaseTrigger={hasControls || host.messages.length > 0 || host.isListening || host.dictationProcessing || host.isGenerating || host.isSpeaking || !!host.dictationClip || !!host.status}
-                canSendHost={host.canSend}
-                isBusy={host.isBusy}
-                isGenerating={host.isGenerating}
-                isListening={host.isListening}
-                isSpeaking={host.isSpeaking}
-                dictationAvailable={host.dictationAvailable}
-                dictationProcessing={host.dictationProcessing}
-                dictationPartial={host.dictationPartial}
-                dictationHint={host.dictationHint}
-                dictationClip={host.dictationClip}
-                inputText={host.inputText}
-                canReplayScript={host.canReplayScript}
-                scriptedPerformanceActive={host.scriptedPerformanceActive}
-                contextUsage={host.contextUsage}
-                compactAction={compactAction}
-                prepared={prepared}
-                model={model}
-                effort={effort}
-                modelPicker={modelPicker}
-                floatPills={floatPills}
-                spaceHeldRef={spaceHeldRef}
-                pendingStopRef={pendingStopRef}
-                hintAction={hintAction}
-                hintTopics={host.hintTopics ?? []}
-                checkpointItems={host.checkpointItems ?? []}
-                proactiveSpeechEnabled={host.proactiveSpeechEnabled ?? false}
-                tabletMentionOnly={host.tabletMentionOnly ?? true}
-                replayableMessageId={replayableMessage?.id}
-                quickHostActions={quickHostActions}
-                restartAction={restartAction}
-                narrationSize={narrationSize}
-                onNarrationSizeChange={onNarrationSizeChange}
-                run={run}
-                onEchoSent={setSentEcho}
-                onDictatingChange={setIsDictating}
-              />
-        {narrowDrawer && !logOpen && (!stageControlOpen ?
+              <HostComposerDock stage {...composerDockProps} />
+        {narrowDrawer && !logOpen && !stageControlOpen && (
           <button type="button" className={edgePulse ? 'edge pl' : 'edge'} ref={edgeRef} data-testid="host-control-edge"
             aria-label="展开场控抽屉" aria-expanded={stageControlOpen}
             onClick={() => { drawerOpener.current = null; setStageControlOpen(true) }}><i/></button>
-          : <button type="button" className="mk dwm" aria-label="收起场控抽屉" onClick={close}/>)}
-        <aside className={'ans' + (narrowDrawer ? ' sb' : '') + (stageControlOpen ? ' open in' : '')}
-            aria-label={narrowDrawer ? '场控抽屉' : '主持状态栏'} data-testid={narrowDrawer ? 'host-control-drawer' : 'stage-inspector'}
-            aria-hidden={narrowDrawer && !stageControlOpen} inert={narrowDrawer && !stageControlOpen}>
-          {narrowDrawer && !side && (
-            <div className="cl0">
-              <button type="button" className="ib" aria-label="收起" onClick={close}><V2Icon name="x"/></button>
-            </div>
-          )}
-          {side && side !== '私发线索' ? <>
-            <h3>{side}<button type="button" className="ib" aria-label="收起" onClick={() => setSide(null)}><V2Icon name="x"/></button></h3>
-            <div className="scr">
-              {side === '指引' && <>
-                <p className="gd2">{session.guidance || '本环暂无指引'}</p>
-                {session.conditions.map((condition,k)=><p key={k} className="gd2">{condition}</p>)}
-                {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio"/>}
-              </>}
-              {side === '已公开的线索' && <div className="mats">
-                {released.map((label,k) => {
-                  const url=approved.get(label)
-                  return url ? <button type="button" key={k} aria-label={'放大：'+label} onClick={() => setMaterial(label)}>
-                    <img src={url} alt={label} onError={() => failed(url)} /></button> : <p key={k}>{label}</p>
-                })}
-              </div>}
-
-              {side === '专属卡授权' && canGrant && <TabletGrants state={state} run={run}/>}
-              {side === '私密提交' && <SubmissionProgressSection submissionProgress={session.submissionProgress ?? []} state={state} reducedMotion={reducedMotion} run={run}/>}
-              {side === '私密音频' && session.privateAudio && <PrivateAudioSection
-                privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run}
-                drawer={{ seats: tablet?.seats ?? [], portraits, unavailable, onImageError: failed }}
-              />}
-              {side === '推理进度' && host.checkpointItems?.map(item => (
-                <button key={item.index} className="it2 goal" role="checkbox" type="button" aria-checked={item.solved}
-                  onClick={() => void run({command:'host.set-checkpoint',payload:{index:item.index,topic:item.label,solved:!item.solved}})}>
-                  <span/>{item.label}
-                </button>))}
-            </div>
-          </> : <>
-            <div className="clk"><b className="num" title="仅当前环节计时">{formatPhaseClock(session.phaseElapsedSeconds).replace(/^0(\d:)/,'$1')}</b></div>
-      <div className="seats">
-        {seats.map((seat, k) => {
-          const imgSrc = portraits[k]
-          const sentCount = receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length
-          return (
-            <div
-              key={seat.roleId || k} data-testid={`ctrl-seat-${k+1}`}
-              className={`${seat.admin ? 'ad' : ''}${seat.online ? '' : ' off'}`}
-              title={seat.online ? (seat.admin ? '管理员' : '已连接') : '离线'}
+        )}
+        {narrowDrawer ? (
+          <PrimitiveSheet open={stageControlOpen && !logOpen} onOpenChange={nextOpen => { if (!nextOpen) close(); else setStageControlOpen(true) }}>
+            <SheetContent
+              unstyled
+              side="right"
+              showCloseButton={false}
+              overlayClassName="mk dwm"
+              aria-describedby={undefined}
+              className="ans sb open in"
+              data-testid="host-control-drawer"
             >
-              <div className="f">
-                {imgSrc ? (
-                  <img src={imgSrc} alt="" draggable={false} />
-                ) : (
-                  <span className="seat-initial">{seat.name.slice(0, 1)}</span>
-                )}
-                {sentCount > 0 && <u title="已私发线索">{sentCount}</u>}
-              </div>
-              <span>{seat.name}</span>
-            </div>
-          )
-        })}
-      </div>
-            <BgmChannelStrip stage host={host} run={run}/>
-            {!!released.length && <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>
-              {released.slice(-9).map((label,k) => {
-                const url = approved.get(label)
-                return url ? <img src={url} alt="" key={k} draggable={false} onError={()=>failed(url)} style={{'--k': k} as CSSProperties}/>
-                : <span key={k} className="card-name">{label}</span>
-              })}<b>{released.length}</b>
-            </button>}
-            {narrowDrawer && stageControlOpen && <div className="ex">
-              <p className="gd2">{session.guidance || '本环暂无指引'}</p>
-              {session.conditions.map((condition,k)=><p key={k} className="gd2">{condition}</p>)}
-              {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio"/>}
-              {canGrant && <TabletGrants state={state} run={run}/>}
-            </div>}
-          </>}
-        </aside>
+              <SheetTitle className="sr-only">场控抽屉</SheetTitle>
+              {stageAsideBody}
+            </SheetContent>
+          </PrimitiveSheet>
+        ) : (
+          <aside className="ans" aria-label="主持状态栏" data-testid="stage-inspector">
+            {stageAsideBody}
+          </aside>
+        )}
         <div className="tools"><div className="cap">
           {(!!session.privateClueCards?.length || !!receipts.length) && <button type="button" className="ib" aria-label="私发线索" title="私发线索"
               onClick={() => { if (narrowDrawer) setStageControlOpen(false); setSide('私发线索') }}><V2Icon name="card"/></button>}
@@ -4809,7 +4802,7 @@ function ProductionHost({
                 <Button variant="outline" data-testid="empty-cta" tabIndex={session.hasSession ? -1 : undefined} onClick={() => void run({ command: 'nav.library', payload: {} })}>去剧本库</Button>
               </section>
               <div className={'p3-ready-layout' + (prepReady ? ' ready' : '')} aria-hidden={!session.hasSession || undefined}>
-                  <div className="p3-start-book slide-book" aria-label={`${session.title || '当前剧本'}封面`}>
+                  <div className="p3-start-book slide-book" role="img" aria-label={`${session.title || '当前剧本'}封面`}>
                     <span className="p3-start-book-title" data-testid="slide-book-title" data-title-density={getVerticalTitleDensity(session.title || '未命名剧本')}>
                       {splitVerticalTitleTokens(session.title || '未命名剧本').map((part, idx) =>
                         part.atomic ? <span key={idx} className="bt-token">{part.text}</span> : part.text
@@ -4924,122 +4917,18 @@ function ProductionHost({
                     <div className="truth serif fy-truth-body">
                       {revealLines.map((line, index) => {
                         const visible = index < revealVisibleLines
-                        return <p key={index} data-testid={`truth-line-${index + 1}`} data-page-number={index + 1} className={visible ? 'on' : undefined} aria-label={`第 ${index + 1} 页 / 共 ${revealLineCount} 页：${line}`} aria-hidden={!visible}>{line}</p>
+                        return <p key={index} data-testid={`truth-line-${index + 1}`} data-page-number={index + 1} className={visible ? 'on' : undefined} aria-hidden={!visible}><span className="sr-only">第 {index + 1} 页 / 共 {revealLineCount} 页：</span>{line}</p>
                       })}
                     </div>
                   </section>
                 </>
               )}
 
-              {correctionText && (
-                <div className={'fy-propose fy-glass' + (correctionMerging ? ' is-merging' : '')} role="region" aria-label="流程调整确认">
-                  <p>
-                    <small>主持人想调整流程</small>
-                    {correctionRoute ? (
-                      <span className="p3-correction-route">
-                        <span className="p3-route-from">{correctionRoute[0]}</span>
-                        <i className="p3-route-line" aria-hidden="true" />
-                        <span className="p3-route-to">{correctionRoute[1]}</span>
-                      </span>
-                    ) : correctionText}
-                  </p>
-                  {host.pendingCorrection && dismissCorrection && isEmptyCommand(dismissCorrection.command) && (
-                    <button
-                      type="button"
-                      className="ghost press"
-                      disabled={!dismissCorrection.enabled || correctionMerging}
-                      onClick={() => void run({ command: 'host.dismiss-correction', payload: {} })}
-                    >
-                      不用
-                    </button>
-                  )}
-                  {host.pendingCorrection && confirmCorrection && isEmptyCommand(confirmCorrection.command) && (
-                    <button
-                      type="button"
-                      className="cta press"
-                      disabled={!confirmCorrection.enabled || correctionMerging}
-                      onClick={() => {
-                        setLeavingCorrection(host.pendingCorrection)
-                        setCorrectionMerging(true)
-                        void run({ command: 'host.confirm-correction', payload: {} }).then(accepted => {
-                          if (!accepted) {
-                            setCorrectionMerging(false)
-                            setLeavingCorrection(null)
-                          }
-                        })
-                      }}
-                    >
-                      同意
-                    </button>
-                  )}
-                </div>
-              )}
+              {renderCorrectionBanner(false)}
 
-              <HostSubtitleStage
-                messages={host.messages}
-                revealMode={revealMode}
-                prevHostId={prevHostMsg?.id ?? null}
-                latestPlayerId={latestPlayerMsg?.id ?? null}
-                latestNarrationId={latestNarrationMsg?.id ?? null}
-                echoMsgId={echoMsg?.id ?? null}
-                pendingEcho={sentEcho}
-                subtitleText={subtitleText}
-                isSpeaking={host.isSpeaking}
-                isGenerating={host.isGenerating}
-                isBusy={host.isBusy}
-                speakingMessageId={host.speakingMessageId}
-                currentSpeechSentenceIndex={host.currentSpeechSentenceIndex}
-                currentSpeechSentenceText={host.currentSpeechSentenceText}
-                currentSpeechSentenceStart={host.currentSpeechSentenceStart}
-                hasEarlierMessages={!!host.hasEarlierMessages}
-                isLoadingEarlierMessages={!!host.isLoadingEarlierMessages}
-                onLoadEarlier={handleLoadEarlierMessages}
-                onReplay={handleReplayMessage}
-                onStopReading={handleStopReading}
-                onFloatPillsChange={setFloatPills}
-                openingAction={openingAction}
-                reducedMotion={reducedMotion}
-                run={run}
-              />
+              <HostSubtitleStage revealMode={revealMode} {...subtitleStageProps} />
 
-              <HostComposerDock
-                hasBaseTrigger={hasControls || host.messages.length > 0 || host.isListening || host.dictationProcessing || host.isGenerating || host.isSpeaking || !!host.dictationClip || !!host.status}
-                canSendHost={host.canSend}
-                isBusy={host.isBusy}
-                isGenerating={host.isGenerating}
-                isListening={host.isListening}
-                isSpeaking={host.isSpeaking}
-                dictationAvailable={host.dictationAvailable}
-                dictationProcessing={host.dictationProcessing}
-                dictationPartial={host.dictationPartial}
-                dictationHint={host.dictationHint}
-                dictationClip={host.dictationClip}
-                inputText={host.inputText}
-                canReplayScript={host.canReplayScript}
-                scriptedPerformanceActive={host.scriptedPerformanceActive}
-                contextUsage={host.contextUsage}
-                compactAction={compactAction}
-                prepared={prepared}
-                model={model}
-                effort={effort}
-                modelPicker={modelPicker}
-                floatPills={floatPills}
-                spaceHeldRef={spaceHeldRef}
-                pendingStopRef={pendingStopRef}
-                hintAction={hintAction}
-                hintTopics={host.hintTopics ?? []}
-                checkpointItems={host.checkpointItems ?? []}
-                proactiveSpeechEnabled={host.proactiveSpeechEnabled ?? false}
-                tabletMentionOnly={host.tabletMentionOnly ?? true}
-                replayableMessageId={replayableMessage?.id}
-                quickHostActions={quickHostActions}
-                restartAction={restartAction}
-                narrationSize={narrationSize}
-                onNarrationSizeChange={onNarrationSizeChange}
-                run={run}
-                onEchoSent={setSentEcho}
-                onDictatingChange={setIsDictating}
-              />
+              <HostComposerDock {...composerDockProps} />
             </>
           )}
         </div>
@@ -5068,21 +4957,30 @@ function ProductionHost({
             onClick={() => setStageControlOpen(true)}>
             <i aria-hidden="true" />
           </button>
-          <div className="scrim" aria-hidden="true" onClick={() => setStageControlOpen(false)} />
-          <aside className="drawer glass" role="complementary" aria-label="场控抽屉"
-            aria-hidden={!stageControlOpen} inert={!stageControlOpen} data-testid="host-control-drawer">
-            <NarrowStageControlDrawer
-              state={state}
-              run={runControlAction}
-              bgmRun={run}
-              revealAction={revealAction}
-              completeAction={revealMode ? undefined : completeAction}
-              privateAudioAction={privateAudioAction}
-              phaseAudioAction={phaseAudioAction}
-              reducedMotion={reducedMotion}
-              onClose={handleCloseDrawer}
-            />
-          </aside>
+          <PrimitiveSheet open={stageControlOpen} onOpenChange={setStageControlOpen}>
+            <SheetContent
+              unstyled
+              side="right"
+              showCloseButton={false}
+              overlayClassName="scrim"
+              aria-describedby={undefined}
+              className="drawer glass"
+              data-testid="host-control-drawer"
+            >
+              <SheetTitle className="sr-only">场控抽屉</SheetTitle>
+              <NarrowStageControlDrawer
+                state={state}
+                run={runControlAction}
+                bgmRun={run}
+                revealAction={revealAction}
+                completeAction={revealMode ? undefined : completeAction}
+                privateAudioAction={privateAudioAction}
+                phaseAudioAction={phaseAudioAction}
+                reducedMotion={reducedMotion}
+                onClose={handleCloseDrawer}
+              />
+            </SheetContent>
+          </PrimitiveSheet>
         </>
       )}
 
@@ -5371,7 +5269,7 @@ function ProductionWizard({ state, run }: { state: PcShellSnapshot; run: Run }) 
     <div className={'fy-wizard' + (w.step === 'Extracting' ? ' is-extracting' : '')}>
       <h1 className="sr-only">导入剧本</h1>
       {w.step === 'Extracting' ? (
-        <div className="fy-steps fy-wiz-rail" aria-label="导入步骤">
+        <div className="fy-steps fy-wiz-rail" role="group" aria-label="导入步骤">
           <div className="fy-flow-ln"><i style={{ width: `${progressPct}%` }} /></div>
           {wizardSteps.map((s, i) => {
             const isCur = i === activeIdx
@@ -5390,7 +5288,7 @@ function ProductionWizard({ state, run }: { state: PcShellSnapshot; run: Run }) 
           })}
         </div>
       ) : (
-        <div className="fy-steps" aria-label="导入步骤">
+        <div className="fy-steps" role="group" aria-label="导入步骤">
           {wizardSteps.map((s, i) => {
             const isCur = i === activeIdx
             const isDone = i < activeIdx
@@ -5423,7 +5321,7 @@ function ProductionWizard({ state, run }: { state: PcShellSnapshot; run: Run }) 
           {w.step === 'Extracting' && (
             <div className="fy-extract" data-testid="extraction-panel" data-complete={extractionSettled ? 'true' : 'false'}>
               <h2 className="fy-extract-title" data-testid="extraction-title">提取文本 <small data-testid="extract-pages" role="progressbar" aria-label="文本提取进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={extractionPct}>{extractionPages} / {extractionTotal} 页</small></h2>
-              <div ref={extractSourceRef} className={'fy-extract-source pile' + (extractionSettled ? ' is-done' : ' is-scanning')} aria-label="正在扫描导入材料">
+              <div ref={extractSourceRef} className={'fy-extract-source pile' + (extractionSettled ? ' is-done' : ' is-scanning')} role="status" aria-label="正在扫描导入材料">
                 <i className="fy-extract-sheet" aria-hidden="true" />
                 <i className="fy-extract-sheet" aria-hidden="true" />
                 <i className="fy-extract-sheet" aria-hidden="true" />
@@ -5854,7 +5752,30 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     }
   }, [showStageControlTrigger, showNarrowDrawerHandle, stageControlOpen, inActiveHost, narrowDrawer, logOpen])
 
-  const isV2PilotPage = isP2Wizard || effectivePage === 'library' || effectivePage === 'settings' || (effectivePage === 'host' && !!state?.session.hasSession)
+  const isV2PilotPage = isP2Wizard || effectivePage === 'library' || effectivePage === 'settings' || effectivePage === 'host'
+  const documentTitle = effectivePage === 'library'
+    ? '剧本库'
+    : effectivePage === 'settings'
+      ? '设置'
+      : effectivePage === 'wizard'
+        ? '导入剧本'
+        : state?.session.hasSession && state.session.title
+          ? `主持 · ${state.session.title}`
+          : '主持'
+  useDocumentTitle(documentTitle)
+
+  const restartRoster = state?.tablet?.seats ?? []
+  const restartSeatedCount = state?.session.seatedCount
+    ?? (restartRoster.length ? restartRoster.filter(s => s.joined).length : state?.tablet?.joinedRoles.length ?? 0)
+  const [keepSeatsOnRestart, setKeepSeatsOnRestart] = useState(false)
+  const prevRestartWarningRef = useRef(false)
+  const hasRestartWarning = Boolean(state?.session.restartWarning)
+  useEffect(() => {
+    if (hasRestartWarning && !prevRestartWarningRef.current) {
+      setKeepSeatsOnRestart(restartSeatedCount > 0)
+    }
+    prevRestartWarningRef.current = hasRestartWarning
+  }, [hasRestartWarning, restartSeatedCount])
   const palettePair = readPack(experience)?.themes ?? readPalette(state?.session.paletteOverrides)
   const palette = palettePair?.[effectiveLight ? 'light' : 'dark']
   const stageTone = isV2PilotPage && inActiveHost && palette ? {
@@ -6050,9 +5971,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     : '同一个 Wi-Fi，平板扫左边的码加入'
 
   const showPauseWorld = effectivePage === 'host' && (shellPaused || pauseRevealing)
-  const dimPhase = state.session.phases.find(p => p.isCurrent) ?? state.session.phases[0]
-  const dimTotalSeats = state.tablet ? parseTotalSeats(state.tablet.summary, state.tablet.joinedRoles.length) : 0
-  const dimSeatNames = Array.from({ length: dimTotalSeats }, (_, index) => state.tablet?.roles?.[index]?.label ?? seatRoleName(index))
+  const navPage: string = effectivePage
 
   return (
     <OverlayRootProvider value={overlayHost}>
@@ -6069,16 +5988,20 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
         data-keyboard-open={keyboardOpen ? 'true' : undefined}
       >
 
+        <SkipLink href="#main-content" />
         {isV2PilotPage ? (
+          // eslint-disable-next-line jsx-a11y/no-static-element-interactions
           <header className="top" data-testid="topbar" onMouseDown={handleHeaderMouseDown} onDoubleClick={handleHeaderDoubleClick}>
             <img className="logo" src={bootLogoUrl} alt="" />
-            {([['library', '剧本库'], ['host', '主持'], ['settings', '设置']] as const).map(([id, label]) =>
-              <button type="button" key={id} className={'nav' + (effectivePage === id ? ' on' : '')}
-                aria-current={effectivePage === id ? 'page' : undefined}
-                aria-busy={id === 'library' && waitingForLibrary}
-                disabled={(isP2Wizard && state.wizard?.busy) || (id === 'library' && waitingForLibrary)}
-                onClick={() => navigate(id)}>{label}</button>
-            )}
+            <nav className="v2-nav" aria-label="主导航" data-testid="topbar-nav">
+              {([['library', '剧本库'], ['host', '主持'], ['settings', '设置']] as const).map(([id, label]) =>
+                <button type="button" key={id} className={'nav' + (effectivePage === id ? ' on' : '')}
+                  aria-current={effectivePage === id ? 'page' : undefined}
+                  aria-busy={id === 'library' && waitingForLibrary}
+                  disabled={(isP2Wizard && state.wizard?.busy) || (id === 'library' && waitingForLibrary)}
+                  onClick={() => navigate(id)}>{label}</button>
+              )}
+            </nav>
             <span className="g live-identity" data-testid="topbar-timer">
               {effectivePage === 'host' && <>{state.session.title}{state.session.phaseTitle && <> · <strong>{state.session.phaseTitle}</strong></>}</>}
             </span>
@@ -6131,6 +6054,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           </header>
         ) : !isP2Wizard && (
         <div className={'dg dg-local dg-bar' + narrowDrawerBarClass}>
+        {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
         <header className="app-bar topbar main-wrap" data-testid="topbar" onMouseDown={handleHeaderMouseDown} onDoubleClick={handleHeaderDoubleClick}>
           <i className="logo" aria-hidden="true" />
           <nav className="app-nav" aria-label="主导航" data-testid="topbar-nav">
@@ -6139,23 +6063,16 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               { id: 'host', label: '主持' },
               { id: 'settings', label: '设置' }
             ] as const).map(({ id, label }) => {
-              const active = effectivePage === id || (effectivePage === 'wizard' && id === 'library')
+              const active = navPage === id || (navPage === 'wizard' && id === 'library')
               return (
-                <b
+                <TopNavItem
                   key={id}
-                  className={'nav-button' + (active ? ' on' : '')}
-                  role="button"
-                  tabIndex={0}
-                  aria-current={effectivePage === id ? 'page' : undefined}
+                  active={active}
+                  aria-current={navPage === id ? 'page' : undefined}
                   onClick={() => navigate(id)}
-                  onKeyDown={event => {
-                    if (event.key !== 'Enter' && event.key !== ' ') return
-                    event.preventDefault()
-                    navigate(id)
-                  }}
                 >
                   {label}
-                </b>
+                </TopNavItem>
               )
             })}
           </nav>
@@ -6182,7 +6099,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             ) : ''}
           </span>
           <div className="app-actions">
-            {effectivePage === 'host' && (
+            {navPage === 'host' && (
               <>
                 {state.session.hasSession && !launchScreen && showStageControlTrigger && (
                   <button
@@ -6278,52 +6195,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           </div>
         )}
 
-        <div className={isV2PilotPage && !showPauseWorld ? 'v2-pc-stage' : 'dg dg-local dg-pause-shell' + (showPauseWorld ? ' is-paused' : '') + (showPauseWorld && pauseRevealing ? ' resumed' : '')}>
-        {showPauseWorld && (
-          <div className="world-dim" aria-hidden="true">
-            <div className="bgx" />
-            <div className="app-main">
-              <div className="fy-host dg dg-local dg-host is-paused">
-                <div className="main-wrap">
-                  <div className="fy-host-main">
-                    <div className="fy-stage-wrap">
-                      {dimPhase && (
-                        <div className="phase fy-chapter">
-                          <div className="kick fy-chapter-k">第{cnCount(dimPhase.number)}环</div>
-                          <h2 className="ptitle disp">{dimPhase.title}</h2>
-                        </div>
-                      )}
-                      {state.tablet && (
-                        <aside className="ctrl glass">
-                          <h5><span>平板</span><span>{state.tablet.joinedRoles.length} / {dimTotalSeats}</span></h5>
-                          <div className="seats">
-                            {dimSeatNames.map(name => {
-                              const joined = state.tablet!.joinedRoles.includes(name)
-                              return <div key={name} className={'seat' + (joined ? '' : ' empty')}><i className="dot" />{joined ? name : '空位'}</div>
-                            })}
-                          </div>
-                          <h5><span>本环材料</span></h5>
-                          {state.session.releasedMaterials.map(item => (
-                            <div key={`dim-r-${item}`} className="mat"><span>{item}</span><span className="st sent">已公开</span></div>
-                          ))}
-                        </aside>
-                      )}
-                      <div className="fy-composer-dock">
-                        <div className="dg dg-local dg-state">
-                          <div className="composer glass">
-                            <span className="cmp-idle-hint">已暂停…</span>
-                            <span className="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg></span>
-                            <span className="ic send"><b style={{ width: 10, height: 10, borderRadius: '50%', background: 'currentColor', display: 'block' }} /></span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+        <div className={isV2PilotPage ? 'v2-pc-stage' + (showPauseWorld ? ' is-paused' : '') + (showPauseWorld && pauseRevealing ? ' resumed' : '') : 'dg dg-local dg-pause-shell' + (showPauseWorld ? ' is-paused' : '') + (showPauseWorld && pauseRevealing ? ' resumed' : '')}>
         {showPauseWorld && (
           <section className="pause-ui" data-testid="pause-overlay" aria-label="本局已暂停">
             <div className="pause-mark" aria-hidden="true">
@@ -6341,16 +6213,58 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           </section>
         )}
         {showPauseWorld && pauseRevealing && <div className="restore-ring" aria-hidden="true" />}
-        {/* 暂停时 world-live 会被裁切并禁用指针，确认条须与它同级。 */}
-        {effectivePage === 'host' && state.session.restartWarning && (
-          <div className="fy-restart-bar fy-glass" role="alert">
-            <p>{state.session.restartWarning}</p>
-            {cancelRestart && <ActionButton action={cancelRestart} run={run} variant="outline" size="sm" />}
-            {confirmRestart && <ActionButton action={confirmRestart} run={run} variant="default" size="sm" />}
-          </div>
-        )}
-        <div className={isV2PilotPage && !showPauseWorld ? 'v2-pc-stage' : 'world-live'} inert={showPauseWorld} aria-hidden={showPauseWorld || undefined}>
-        <main className={isV2PilotPage && !showPauseWorld ? 'v2-pc-stage' : 'app-main'}>
+        {/* 暂停时 live stage 会被裁切并禁用指针，确认条须与它同级。 */}
+        {effectivePage === 'host' && state.session.restartWarning && (() => {
+          const unsealedPagesCount = state.session.unsealedPagesCount ?? 0
+          const messageCount = state.session.messageCount ?? state.host.messages.length
+          return (
+            <div className="fy-restart-bar fy-glass" role="alert" data-testid="restart-confirm-bar">
+              <div className="fy-restart-summary">
+                <p>{state.session.restartWarning}</p>
+                <p className="fy-restart-counts" data-testid="restart-live-counts">
+                  当前桌况：已入座 {restartSeatedCount} 位 · 已解封 {unsealedPagesCount} 页 · 对话 {messageCount} 条（重开前将先归档本局记录）
+                </p>
+                <div className="fy-restart-modes" role="group" aria-label="重开方式">
+                  <button
+                    type="button"
+                    className={'fy-restart-mode' + (keepSeatsOnRestart ? ' on' : '')}
+                    aria-pressed={keepSeatsOnRestart}
+                    data-testid="restart-mode-keep-seats"
+                    onClick={() => setKeepSeatsOnRestart(true)}
+                  >
+                    保留座位重玩
+                  </button>
+                  <button
+                    type="button"
+                    className={'fy-restart-mode' + (!keepSeatsOnRestart ? ' on' : '')}
+                    aria-pressed={!keepSeatsOnRestart}
+                    data-testid="restart-mode-full-reset"
+                    onClick={() => setKeepSeatsOnRestart(false)}
+                  >
+                    完全重置清空座位
+                  </button>
+                </div>
+              </div>
+              <div className="fy-restart-acts">
+                {cancelRestart && <ActionButton action={cancelRestart} run={run} variant="outline" size="sm" />}
+                {confirmRestart && (
+                  <HoldButton
+                    tone="warning"
+                    size="sm"
+                    durationMs={REVERT_HOLD_MS}
+                    data-testid="restart-confirm-hold"
+                    disabled={!confirmRestart.enabled}
+                    onHoldComplete={() => void run({ command: 'session.confirm-restart', payload: { keepSeats: keepSeatsOnRestart } })}
+                  >
+                    {keepSeatsOnRestart ? '按住保留座位重开' : '按住完全重置'}
+                  </HoldButton>
+                )}
+              </div>
+            </div>
+          )
+        })()}
+        <div className={isV2PilotPage ? 'v2-pc-stage v2-live-stage' + (showPauseWorld ? ' is-dimmed' : '') : 'world-live'} inert={showPauseWorld} aria-hidden={showPauseWorld || undefined}>
+        <main id="main-content" tabIndex={-1} className={isV2PilotPage ? 'v2-pc-stage' : 'app-main'}>
           {effectivePage === 'host' ? (
             <ProductionHost
               key={state.session.sessionId ?? 'empty'}
@@ -6425,7 +6339,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   </div>
                   <div className="fy-pair-addr-row">
                     {pairRoomCode && (
-                      <div className="fy-pair-room-code" data-testid="pairing-room-code" aria-label={`房间码 ${pairRoomCode}`}>
+                      <div className="fy-pair-room-code" data-testid="pairing-room-code" role="group" aria-label={`房间码 ${pairRoomCode}`}>
                         <span className="fy-pair-room-label">房间码</span>
                         <strong className="fy-pair-room-digits">{pairRoomCode}</strong>
                       </div>

@@ -16,7 +16,8 @@ public enum PcCommand
     WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit,
     TabletToggle = 82, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading, VoicePauseReading, VoiceDiscardClip,
     WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag,
-    SettingsRecordVoice, SettingsCancelVoice, SettingsFindVoice, SettingsDeleteVoice, SettingsFeedback, SettingsExperience, SettingsExportExperience, LibraryCover
+    SettingsRecordVoice, SettingsCancelVoice, SettingsFindVoice, SettingsDeleteVoice, SettingsFeedback, SettingsExperience, SettingsExportExperience, LibraryCover,
+    SettingsCheckDiagnostics, SettingsOpenDictationFolder
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
 public sealed record PcSourcePreviewInput(PcPackageKey Package, string FileId, int PageNumber);
@@ -31,7 +32,7 @@ public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcComm
     string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null,
     PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, bool? LightTheme = null,
     string? SubmissionId = null, IReadOnlyList<string>? MaterialIds = null, bool OverrideCheckpointGate = false,
-    string? RoleId = null, string? CardId = null, int? BgmVolume = null, PcSetCheckpointInput? CheckpointUpdate = null, bool? ProactiveEnabled = null, bool? MentionOnly = null, PcCoverInput? Cover = null);
+    string? RoleId = null, string? CardId = null, int? BgmVolume = null, PcSetCheckpointInput? CheckpointUpdate = null, bool? ProactiveEnabled = null, bool? MentionOnly = null, PcCoverInput? Cover = null, bool KeepSeats = false);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -61,7 +62,7 @@ public sealed class PcIpcGuard
         ["session.revert"] = PcCommand.SessionRevert,
         ["session.pause-resume"] = PcCommand.SessionPauseResume,
         ["session.reveal"] = PcCommand.SessionReveal, ["session.complete"] = PcCommand.SessionComplete,
-        ["session.restart"] = PcCommand.SessionRestart, ["session.confirm-restart"] = PcCommand.SessionConfirmRestart,
+        ["session.restart"] = PcCommand.SessionRestart,
         ["session.cancel-restart"] = PcCommand.SessionCancelRestart,
         ["session.dispatch-private-audio"] = PcCommand.SessionDispatchPrivateAudio,
         ["settings.refresh-models"] = PcCommand.SettingsRefreshModels, ["settings.check-voices"] = PcCommand.SettingsCheckVoices,
@@ -75,6 +76,8 @@ public sealed class PcIpcGuard
         ["settings.pick-mineru"] = PcCommand.SettingsPickMineru, ["settings.pick-ocr"] = PcCommand.SettingsPickOcr,
         ["settings.clear-mineru"] = PcCommand.SettingsClearMineru, ["settings.clear-ocr"] = PcCommand.SettingsClearOcr,
         ["settings.export-logs"] = PcCommand.SettingsExportLogs,
+        ["settings.check-diagnostics"] = PcCommand.SettingsCheckDiagnostics,
+        ["settings.open-dictation-folder"] = PcCommand.SettingsOpenDictationFolder,
         ["wizard.open"] = PcCommand.WizardOpen, ["wizard.choose-folder"] = PcCommand.WizardChooseFolder,
         ["wizard.next"] = PcCommand.WizardNext, ["wizard.back"] = PcCommand.WizardBack,
         ["wizard.cancel"] = PcCommand.WizardCancel, ["wizard.build"] = PcCommand.WizardBuild,
@@ -168,6 +171,7 @@ public sealed class PcIpcGuard
             string? submissionId = null;
             IReadOnlyList<string>? materialIds = null;
             var overrideCheckpointGate = false;
+            var keepSeats = false;
             string? targetRoleId = null;
             string? targetCardId = null;
             int? bgmVolume = null;
@@ -255,6 +259,12 @@ public sealed class PcIpcGuard
                         || !ReadBool(payload.GetProperty("solved"), out var cpSolved))
                         return false;
                     checkpointUpdate = new PcSetCheckpointInput(cpIndex, cpTopic, cpSolved);
+                    break;
+                case "session.confirm-restart":
+                    command = PcCommand.SessionConfirmRestart;
+                    if (!HasRequiredAndOptionalKeys(payload, [], ["keepSeats"])) return false;
+                    if (payload.TryGetProperty("keepSeats", out var keepSeatsProp)
+                        && !ReadBool(keepSeatsProp, out keepSeats)) return false;
                     break;
                 case "host.replay":
                 command = PcCommand.HostReplay;
@@ -414,7 +424,7 @@ public sealed class PcIpcGuard
             }
             request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit,
                 tabletEdit, sourcePreview, confirmIntro, themeLight, submissionId, materialIds, overrideCheckpointGate,
-                targetRoleId, targetCardId, bgmVolume, checkpointUpdate, proactiveEnabled, mentionOnly, coverInput);
+                targetRoleId, targetCardId, bgmVolume, checkpointUpdate, proactiveEnabled, mentionOnly, coverInput, keepSeats);
             error = "";
             return true;
         }

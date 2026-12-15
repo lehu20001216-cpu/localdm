@@ -51,40 +51,56 @@ function DialogOverlay({
 
 function DialogContent({
   className,
+  overlayClassName,
+  positionerClassName,
+  unstyled = false,
+  hideOverlay = false,
+  container,
   children,
   showCloseButton = true,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  overlayClassName?: string
+  positionerClassName?: string
+  unstyled?: boolean
+  hideOverlay?: boolean
+  container?: HTMLElement | null
 }) {
   const root = useOverlayRoot()
-  return (
-    <DialogPortal data-slot="dialog-portal" container={overlayContainer(root)}>
-      <DialogOverlay />
-      <div
-        data-slot="dialog-positioner"
-        className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none"
-      >
-        <DialogPrimitive.Content
-          data-slot="dialog-content"
-          className={cn(
-            "relative pointer-events-auto grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
-            className
-          )}
-          {...props}
+  const portalContainer = container ?? overlayContainer(root)
+  const content = (
+    <DialogPrimitive.Content
+      data-slot="dialog-content"
+      className={unstyled ? className : cn(
+        "relative pointer-events-auto grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
+        className
+      )}
+      {...props}
+    >
+      {children}
+      {showCloseButton && (
+        <DialogPrimitive.Close
+          data-slot="dialog-close"
+          className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
         >
-          {children}
-          {showCloseButton && (
-            <DialogPrimitive.Close
-              data-slot="dialog-close"
-              className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
-            >
-              <XIcon />
-              <span className="sr-only">Close</span>
-            </DialogPrimitive.Close>
-          )}
-        </DialogPrimitive.Content>
-      </div>
+          <XIcon />
+          <span className="sr-only">Close</span>
+        </DialogPrimitive.Close>
+      )}
+    </DialogPrimitive.Content>
+  )
+  return (
+    <DialogPortal data-slot="dialog-portal" container={portalContainer}>
+      {!hideOverlay && <DialogOverlay className={overlayClassName} />}
+      {unstyled ? content : (
+        <div
+          data-slot="dialog-positioner"
+          className={cn("fixed inset-0 z-50 flex items-center justify-center pointer-events-none", positionerClassName)}
+        >
+          {content}
+        </div>
+      )}
     </DialogPortal>
   )
 }

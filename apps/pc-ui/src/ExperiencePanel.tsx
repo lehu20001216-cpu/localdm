@@ -9,6 +9,7 @@ export function ExperiencePanel({setup, run, onExpand}: Props) {
   const active = readPack(setup.experienceJson)
   const choices = (setup.presets ?? []).map(readPack).filter((p):p is Experience=>p!==null)
   const [notice,setNotice] = useState('')
+  const [noticeIsError,setNoticeIsError] = useState(false)
   const [expanded,setExpanded] = useState(false)
   const [saving,setSaving] = useState(false)
   const [draft,setDraft] = useState<Experience|null>(null)
@@ -29,21 +30,33 @@ export function ExperiencePanel({setup, run, onExpand}: Props) {
       if (await run({command:'settings.experience',payload:{text}})) {
         setDraft(null)
         if (expanded) changeExpanded(false)
+        setNoticeIsError(false)
         setNotice(text === 'default' ? '已恢复本机默认设置。' : '')
-      } else setNotice('暂时无法切换，请稍后重试。')
+      } else {
+        setNoticeIsError(true)
+        setNotice('暂时无法切换，请稍后重试。')
+      }
     } finally { setSaving(false) }
   }
   async function load(file:File) {
     if (file.size > 8192) {
-      await send('default')
-      setNotice('文件超过限制，已请求恢复默认。')
+      setNoticeIsError(true)
+      setNotice('文件超过 8 KB 限制，未更改设置。')
       return
     }
     try {
       const json = await file.text()
-      // The desktop parser must check raw JSON, including duplicate fields.
-      await send(readPack(json) ? json : '{}')
-    } catch { setNotice('文件读取失败，未更改设置。') }
+      if (!readPack(json)) {
+        setNoticeIsError(true)
+        setNotice('主题包格式无效，未更改设置。')
+        return
+      }
+      // The desktop parser still validates raw JSON, including duplicate fields.
+      await send(json)
+    } catch {
+      setNoticeIsError(true)
+      setNotice('文件读取失败，未更改设置。')
+    }
   }
   function save() {
     // WebView2 deliberately denies web downloads. The desktop validates the
@@ -108,6 +121,6 @@ export function ExperiencePanel({setup, run, onExpand}: Props) {
         <button type="button" className="cta s" aria-label="应用预设" onClick={()=>send(JSON.stringify(current))}>应用</button>
       </div>
     </>}
-    {(notice || setup.experienceStatus) && <span role="status" className="v2-line-note">{notice || setup.experienceStatus}</span>}
+    {(notice || setup.experienceStatus) && <span role={notice && noticeIsError ? 'alert' : 'status'} className="v2-line-note">{notice || setup.experienceStatus}</span>}
   </fieldset>
 }

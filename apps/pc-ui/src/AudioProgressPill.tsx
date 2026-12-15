@@ -316,7 +316,7 @@ export const AudioProgressPill = memo(function AudioProgressPill({
             <X size={12} />
           </button>
         ) : null}
-        {badge ? <span className="vc-tm" aria-label={badge}>{badge}</span> : null}
+        {badge ? <span className="vc-tm">{badge}</span> : null}
         <span className="sr-only">{title}（已播 {percent}%）</span>
       </div>
     )
@@ -377,7 +377,7 @@ export const AudioProgressPill = memo(function AudioProgressPill({
           {url && unavailable ? '语音已过期或无法播放' : title}
         </span>
         {badge ? (
-          <span className="fy-audio-pill-badge" aria-label={badge}>
+          <span className="fy-audio-pill-badge">
             <Headphones size={11} aria-hidden="true" />
             {badge}
           </span>

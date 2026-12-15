@@ -41,15 +41,15 @@
 .p2-stage .topbar{position:absolute;left:0;right:0;top:0;height:52px;display:flex;align-items:center;padding:0 var(--space-4);gap:var(--space-4);font-size: var(--fs-13);color:var(--ink2);z-index:5}
 .p2-stage .logo{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,var(--brass),var(--accent))}
 .p2-stage .topbar nav{display:flex;gap:4px}
-.p2-stage .topbar nav b,.p2-stage .topbar nav button{font-weight: var(--weight-400);padding:var(--space-2) 12px;border-radius:999px}
+.p2-stage .topbar nav b,.p2-stage .topbar nav button,.topbar nav button{font-weight: var(--weight-400);padding:var(--space-2) 12px;border-radius:999px;min-height:28px;min-width:28px;display:inline-flex;align-items:center;justify-content:center}
 .p2-stage .topbar nav b.on,.p2-stage .topbar nav button.on{background:color-mix(in srgb,var(--brass) 16%,transparent);color:var(--brass)}
 .p2-stage .topbar nav button:hover:not(.on):not(:disabled){background:color-mix(in srgb,var(--ink) 6%,transparent);color:var(--ink)}
 .p2-stage .topbar .ctr{flex:1;text-align:center;color:var(--ink3)}
-.p2-stage .topbar .pill{padding:var(--space-1) 12px;border-radius: var(--shape-cap);border:1px solid color-mix(in srgb,var(--ink) 13%,transparent);display:inline-flex;align-items:center;gap:var(--space-2)}
+.p2-stage .topbar .pill,.topbar .pill{padding:var(--space-1) 12px;min-height:28px;min-width:28px;border-radius: var(--shape-cap);border:1px solid color-mix(in srgb,var(--ink) 13%,transparent);display:inline-flex;align-items:center;gap:var(--space-2)}
 .p2-stage .topbar .pill:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 5%,transparent)}
 .p2-stage .topbar .pill:disabled{opacity:.48}
 .p2-stage .topbar .win{display:flex;align-items:center;gap:var(--space-2);color:var(--ink3);margin-left:8px}
-.p2-stage .topbar .win button{width:28px;height:28px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink3);transition:background var(--dur-200),color var(--dur-200)}
+.p2-stage .topbar .win button,.topbar .win button{width:28px;height:28px;min-width:28px;min-height:28px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink3);transition:background var(--dur-200),color var(--dur-200)}
 .p2-stage .topbar .win button:hover{background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink)}
 .p2-stage .topbar .win button.window-close:hover{background:var(--warn);color:var(--on-brass)}
 .p2-stage .steps{position:absolute;left:max(70px,calc(var(--p2-edge) + 46px));right:max(70px,calc(var(--p2-edge) + 46px));top:52px;height:40px;z-index:2}

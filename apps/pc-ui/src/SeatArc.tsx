@@ -46,6 +46,7 @@ export function SeatArc({ seats, reducedMotion, active, onAdmin, stage, compact 
         const a=n>1?Math.PI*(1-i/(n-1)):Math.PI/2
         const x=rx*Math.cos(a), y=-330*Math.sin(a)
         return <div key={s.roleId} className={'st0'+(s.joined?'':' no')+(s.admin?' ad':'')}
+          role="group"
           style={many ? undefined : {left:x.toFixed(0)+'px',top:y.toFixed(0)+'px'}}
           data-state={s.joined?'lit':s.holding?'charging':'unlit'}
           aria-label={s.name+'，'+(s.joined?'已入座':s.holding?'正在按住':'等待入座')}>
@@ -56,11 +57,11 @@ export function SeatArc({ seats, reducedMotion, active, onAdmin, stage, compact 
           <span className="seat-name" title={s.name}>{s.name}</span>
           {!s.joined ? <small>{s.holding?'正在按住':'空位'}</small>
             : s.admin ? <HoldButton key={s.deviceId??s.roleId} className="tx on"
-              aria-label={s.name+'，管理员，按住撤销'} disabled={!s.online || !active}
+              srSuffix={s.name} disabled={!s.online || !active}
               durationMs={900} size="sm" variant="outline" onHoldComplete={()=>onAdmin?.(s,false)}>
               {s.online?'管理员，按住撤销':'管理员 · 离线'}</HoldButton>
             : s.online && onAdmin ? <button type="button" className="tx" disabled={!active}
-                aria-label={s.name+'，设为管理员'} onClick={()=>onAdmin(s,true)}>设为管理员</button>
+                onClick={()=>onAdmin(s,true)}>设为管理员<span className="sr-only">（{s.name}）</span></button>
             : <small>离线</small>}
         </div>
       })}
@@ -88,6 +89,7 @@ export function SeatArc({ seats, reducedMotion, active, onAdmin, stage, compact 
           })}
         </svg>
         {group.map((s, i) => <div key={s.roleId} data-state={s.joined ? 'lit' : s.holding ? 'charging' : 'unlit'}
+          role="group"
           className="arrival-guest" style={{paddingTop:'calc(var(--rise) * ' + point(i).y + ')'}}
           aria-label={s.name + '，' + (s.joined ? '已入座' : s.holding ? '正在按住' : '等待入座')}>
           <div className="arrival-rim">
@@ -97,12 +99,12 @@ export function SeatArc({ seats, reducedMotion, active, onAdmin, stage, compact 
           <div className="arrival-name" title={s.name}>{s.name}</div>
           {s.joined && onAdmin && (
             s.admin ? <HoldButton key={s.deviceId ?? s.roleId} className="arrival-admin is-admin"
-              aria-label={s.name + '，管理员，按住撤销'} disabled={!s.online}
+              srSuffix={s.name} disabled={!s.online}
               durationMs={900} size="sm" variant="outline" onHoldComplete={() => onAdmin(s, false)}>
               {s.online ? '管理员 · 按住撤销' : '管理员 · 离线'}
             </HoldButton> : s.online ? (
-              <button type="button" className="arrival-admin" aria-label={s.name + '，设为管理员'}
-                onClick={() => onAdmin(s, true)}>设为管理员</button>
+              <button type="button" className="arrival-admin"
+                onClick={() => onAdmin(s, true)}>设为管理员<span className="sr-only">（{s.name}）</span></button>
             ) : <span className="arrival-admin">离线</span>
           )}
         </div>)}

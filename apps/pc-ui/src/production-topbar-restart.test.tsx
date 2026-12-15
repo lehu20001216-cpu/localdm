@@ -152,10 +152,9 @@ describe('主持页顶栏「重启本局」按钮', () => {
     const pauseBtn = within(topbar).getByTestId('topbar-pause-pill')
     const restartBtn = within(topbar).getByTestId('topbar-restart-pill')
 
-    expect(restartBtn).toHaveClass('pill', 'fy-pill')
+    expect(restartBtn).toHaveClass('ib')
     expect(restartBtn).toHaveAttribute('aria-label', '重启本局')
     expect(restartBtn).toHaveAttribute('title', '重启本局')
-    expect(restartBtn).toHaveTextContent('重启本局')
     expect(restartBtn).toBeEnabled()
     expect(pauseBtn.compareDocumentPosition(restartBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
@@ -170,11 +169,17 @@ describe('主持页顶栏「重启本局」按钮', () => {
     expect(alertBar.closest('.world-live')).toBeNull()
     expect(alertBar).toBeVisible()
     expect(alertBar).toHaveTextContent('会清掉这一局的进度、对话和平板上的角色认领，回到开局前。不能撤销。')
+    expect(within(alertBar).getByTestId('restart-live-counts')).toHaveTextContent(/已入座 \d+ 位 · 已解封 \d+ 页 · 对话 \d+ 条/)
 
     const cancelBtn = within(alertBar).getByRole('button', { name: '取消重新开始' })
-    const confirmBtn = within(alertBar).getByRole('button', { name: '确认重新开始' })
+    const holdBtn = within(alertBar).getByTestId('restart-confirm-hold')
     expect(cancelBtn).toBeVisible()
-    expect(confirmBtn).toBeVisible()
+    expect(holdBtn).toBeVisible()
+
+    // Single click / early release does not trigger confirm-restart
+    fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 1 })
+    fireEvent.pointerUp(holdBtn, { button: 0, pointerId: 1 })
+    expect(sent.some(r => r.command === 'session.confirm-restart')).toBe(false)
 
     await act(async () => {
       fireEvent.click(cancelBtn)
@@ -184,6 +189,34 @@ describe('主持页顶栏「重启本局」按钮', () => {
     expect(sent.some(r => r.command === 'session.confirm-restart')).toBe(false)
     expect(screen.queryByRole('alert')).toBeNull()
     expect(within(topbar).getByTestId('topbar-restart-pill')).toBeVisible()
+  })
+
+  it('按住 900ms 确认重开并支持保留座位重玩与完全重置模式', async () => {
+    vi.useFakeTimers()
+    try {
+      const { sent } = renderWithInteractiveMock(makeSnapshot({
+        session: { seatedCount: 3, unsealedPagesCount: 7, messageCount: 12 },
+      }))
+      await act(async () => {
+        fireEvent.click(within(screen.getByTestId('topbar')).getByTestId('topbar-restart-pill'))
+      })
+      const alertBar = screen.getByRole('alert')
+      expect(within(alertBar).getByTestId('restart-live-counts')).toHaveTextContent('已入座 3 位 · 已解封 7 页 · 对话 12 条')
+      // Seated > 0 defaults to keep-seats replay mode
+      expect(within(alertBar).getByTestId('restart-mode-keep-seats')).toHaveAttribute('aria-pressed', 'true')
+      const holdBtn = within(alertBar).getByTestId('restart-confirm-hold')
+      fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 1 })
+      act(() => { vi.advanceTimersByTime(500) })
+      fireEvent.pointerUp(holdBtn, { button: 0, pointerId: 1 })
+      expect(sent.some(r => r.command === 'session.confirm-restart')).toBe(false)
+
+      // Hold for 900ms confirms with keepSeats: true
+      fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 2 })
+      await act(async () => { vi.advanceTimersByTime(920) })
+      expect(sent).toContainEqual({ command: 'session.confirm-restart', payload: { keepSeats: true } })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('由 session.restart 的存在性与 enabled 状态驱动', async () => {

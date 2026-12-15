@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent, PointerEvent, ReactElement, RefObject } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { CSSProperties, HTMLAttributes, KeyboardEvent, PointerEvent, ReactElement, RefObject } from 'react'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { Slot } from '@radix-ui/react-slot'
 import { cva, type VariantProps } from 'class-variance-authority'
@@ -23,10 +23,49 @@ const buttonVariants=cva(`ui-button inline-flex shrink-0 items-center justify-ce
   variants:{variant:{default:'button-primary',outline:'button-outline',ghost:'button-ghost',secondary:'button-secondary'},size:{default:'button-size-default',sm:'button-size-sm',icon:'button-size-icon',lg:'button-size-lg'}},
   defaultVariants:{variant:'default',size:'default'}
 })
-type ButtonProps=ButtonHTMLAttributes<HTMLButtonElement>&VariantProps<typeof buttonVariants>&{asChild?:boolean}
-export function Button({className,variant,size,asChild=false,type='button','aria-label':ariaLabel,...props}:ButtonProps){
+type ButtonProps=ButtonHTMLAttributes<HTMLButtonElement>&VariantProps<typeof buttonVariants>&{asChild?:boolean;srSuffix?:string}
+export function Button({className,variant,size,asChild=false,type='button','aria-label':ariaLabel,srSuffix,children,...props}:ButtonProps){
   const Comp=asChild?Slot:'button'
-  return <Comp {...(asChild?{}:{type})} aria-label={normalizeAriaLabel(ariaLabel)} className={cn(buttonVariants({variant,size}),className)} {...props}/>
+  if(asChild){
+    return <Comp aria-label={normalizeAriaLabel(ariaLabel)} className={cn(buttonVariants({variant,size}),className)} {...props}>{children}</Comp>
+  }
+  return <Comp type={type} aria-label={normalizeAriaLabel(ariaLabel)} className={cn(buttonVariants({variant,size}),className)} {...props}>
+    {children}
+    {srSuffix?<span className="sr-only"> {srSuffix}</span>:null}
+  </Comp>
+}
+export function SkipLink({href='#main-content',label='跳到主要内容'}:{href?:string;label?:string}){
+  return <a
+    href={href}
+    className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[9999] focus:px-4 focus:py-2 focus:rounded-md focus:bg-[var(--panel)] focus:text-[var(--ink)] focus:outline-2 focus:outline-[var(--acc,var(--brass))]"
+    onClick={event=>{
+      const target=document.getElementById(href.replace(/^#/,''))
+      if(target){
+        event.preventDefault()
+        target.focus()
+      }
+    }}
+  >{label}</a>
+}
+export function PageHeading({level=1,srOnly=false,className,children,...props}:HTMLAttributes<HTMLHeadingElement>&{level?:1|2|3;srOnly?:boolean}){
+  const Tag=`h${level}` as 'h1'|'h2'|'h3'
+  return <Tag className={cn(srOnly&&'sr-only',className)} {...props}>{children}</Tag>
+}
+export function useDocumentTitle(title:string){
+  useEffect(()=>{
+    if(title)document.title=title
+  },[title])
+}
+export function StatusIndicator({label,role='status',className,children,...props}:HTMLAttributes<HTMLSpanElement>&{label:string;role?:'status'|'img'}){
+  return <span role={role} aria-label={label} className={className} {...props}>{children}</span>
+}
+export function SeatDots({count,label,className,...props}:HTMLAttributes<HTMLSpanElement>&{count:number;label:string}){
+  return <span role="img" aria-label={label} className={className} {...props}>
+    {Array.from({length:count},(_,index)=><i key={index} aria-hidden="true"/>)}
+  </span>
+}
+export function TopNavItem({active=false,className,children,...props}:ButtonHTMLAttributes<HTMLButtonElement>&{active?:boolean}){
+  return <button type="button" aria-current={active?'page':undefined} className={cn(active&&'on',className)} {...props}>{children}</button>
 }
 type SegmentedOption<Value extends string>={value:Value;label:string;disabled?:boolean}
 export function SegmentedControl<Value extends string>({label,value,options,onChange,testIds}: {
@@ -66,17 +105,32 @@ type HoldButtonProps=Omit<ButtonHTMLAttributes<HTMLButtonElement>,'onClick'|'onP
   durationMs:number
   onHoldComplete:()=>void
   tone?:'brass'|'warning'
+  srSuffix?:string
+  armedLabel?:string
 } & VariantProps<typeof buttonVariants>
-export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='default',size='default',className,disabled,style,children,...props}:HoldButtonProps){
+export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='default',size='default',className,disabled,style,srSuffix,armedLabel,children,'aria-describedby':ariaDescribedBy,'aria-label':ariaLabel,...props}:HoldButtonProps){
   const [progress,setProgress]=useState(0)
   const [holding,setHolding]=useState(false)
+  const [armed,setArmed]=useState(false)
   const [done,setDone]=useState(false)
   const timer=useRef<number|null>(null)
   const raf=useRef<number|null>(null)
+  const holdCompletedRef=useRef(false)
+  const hintId=useId()
   useEffect(()=>()=>{
     if(timer.current!==null)window.clearTimeout(timer.current)
     if(raf.current!==null)window.cancelAnimationFrame(raf.current)
   },[])
+  const complete=useCallback(()=>{
+    if(timer.current!==null){window.clearTimeout(timer.current);timer.current=null}
+    if(raf.current!==null){window.cancelAnimationFrame(raf.current);raf.current=null}
+    setProgress(1)
+    setHolding(false)
+    setArmed(false)
+    setDone(true)
+    playUiSound('done')
+    onHoldComplete()
+  },[onHoldComplete])
   function start(){
     if(disabled||done||timer.current!==null)return
     setHolding(true)
@@ -89,13 +143,8 @@ export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='defa
     raf.current=window.requestAnimationFrame(tick)
     playUiSound('down')
     timer.current=window.setTimeout(()=>{
-      timer.current=null
-      if(raf.current!==null){window.cancelAnimationFrame(raf.current);raf.current=null}
-      setProgress(1)
-      setHolding(false)
-      setDone(true)
-      playUiSound('done')
-      onHoldComplete()
+      holdCompletedRef.current=true
+      complete()
     },durationMs)
   }
   const stop=useCallback(()=>{
@@ -107,27 +156,54 @@ export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='defa
     setProgress(0)
   },[])
   // A native disabled transition can consume the pending pointer-up.
-  useEffect(()=>{ if(disabled)stop() },[disabled,stop])
+  useEffect(()=>{ if(disabled){stop();setArmed(false)} },[disabled,stop])
   function onPointerDown(event:PointerEvent<HTMLButtonElement>){
     if(event.button!==0)return
-    event.preventDefault()
+    holdCompletedRef.current=false
     event.currentTarget.setPointerCapture?.(event.pointerId)
     start()
   }
-  function onKeyDown(event:KeyboardEvent<HTMLButtonElement>){
-    if((event.key===' '||event.key==='Enter')&&!event.repeat){event.preventDefault();start()}
+  function onClick(){
+    if(holdCompletedRef.current){
+      holdCompletedRef.current=false
+      return
+    }
+    if(disabled||done)return
+    if(!armed){
+      setArmed(true)
+      playUiSound('down')
+      return
+    }
+    complete()
   }
-  function onKeyUp(event:KeyboardEvent<HTMLButtonElement>){
-    if(event.key===' '||event.key==='Enter'){event.preventDefault();stop()}
+  function onKeyDown(event:KeyboardEvent<HTMLButtonElement>){
+    if(event.key==='Escape'&&armed){
+      event.preventDefault()
+      event.stopPropagation()
+      setArmed(false)
+      stop()
+    }
   }
   const holdStyle={...style,'--hold-progress':progress,'--hold-duration':`${durationMs}ms`} as CSSProperties
-  return <button {...props} type="button" disabled={disabled} aria-description={`按住 ${(durationMs/1000).toFixed(durationMs%1000===0?0:1)} 秒确认`} data-hold-tone={tone} className={cn(buttonVariants({variant,size}),'fy-hold',holding&&'is-holding',done&&'is-done',className)} style={holdStyle}
-    onPointerDown={onPointerDown} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop}
-    onLostPointerCapture={event=>{stop();props.onLostPointerCapture?.(event)}}
-    onBlur={event=>{stop();props.onBlur?.(event)}}
-    onKeyDown={onKeyDown} onKeyUp={onKeyUp} onClick={event=>event.preventDefault()}>
-    <span className="fy-hold-fill" aria-hidden="true"/><span className="fy-hold-label">{children}</span>
-  </button>
+  const seconds=(durationMs/1000).toFixed(durationMs%1000===0?0:1)
+  const describedBy=[ariaDescribedBy,hintId].filter(Boolean).join(' ')
+  const normalizedLabel=normalizeAriaLabel(ariaLabel)
+  const effectiveAriaLabel=normalizedLabel?(armed?`${normalizedLabel}，再次确认`:normalizedLabel):undefined
+  return <>
+    <button {...props} type="button" disabled={disabled} aria-label={effectiveAriaLabel} aria-describedby={describedBy} data-hold-tone={tone} data-armed={armed?'true':undefined} className={cn(buttonVariants({variant,size}),'fy-hold',holding&&'is-holding',armed&&'is-armed',done&&'is-done',className)} style={holdStyle}
+      onPointerDown={onPointerDown} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop}
+      onLostPointerCapture={event=>{stop();props.onLostPointerCapture?.(event)}}
+      onBlur={event=>{stop();setArmed(false);props.onBlur?.(event)}}
+      onKeyDown={onKeyDown} onClick={onClick}>
+      <span className="fy-hold-fill" aria-hidden="true"/>
+      <span className="fy-hold-label">
+        {armed?(armedLabel??<>{children} · 再次确认</>):children}
+        {srSuffix?<span className="sr-only"> {srSuffix}</span>:null}
+      </span>
+    </button>
+    <span id={hintId} className="sr-only">{`点击两次或按住 ${seconds} 秒确认`}</span>
+    <span className="sr-only" aria-live="polite">{armed?'已进入确认状态，再次激活执行，按 Escape 取消':''}</span>
+  </>
 }
 export function Status({tone='neutral',children}:{tone?:'neutral'|'success'|'warning'|'error';children:ReactNode}){
   return <span className={cn('status',tone)}><span className="status-dot" aria-hidden="true"/>{children}</span>
