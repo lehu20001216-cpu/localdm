@@ -420,7 +420,7 @@ export function ChatCore(p: ChatCoreProps) {
 
   const inputLiftStyle = useAnimatedStyle(() => ({
     bottom: Math.max(72 + db, keyboardInset.value + 12),
-  }));
+  }), [db, keyboardInset]);
 
   const placeholderText = p.placeholderOverride
     ? p.placeholderOverride
@@ -548,144 +548,150 @@ export function ChatCore(p: ChatCoreProps) {
           </ScrollView>
         </FadeMask>
 
-        {/* 回到最新按钮 .cap.jl */}
-        {readingHistory && (
-          <View style={[styles.backLatestWrap, { right: chatLeft, bottom: 150 + db }]}>
-            <Pressable
-              testID="chat-back-latest"
-              accessibilityRole="button"
-              accessibilityLabel="回到最新"
-              onPress={() => scrollToLatest(true)}
-            >
-              <Capsule radius={26} style={styles.backLatestCap}>
-                <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: c.ink }}>回到最新</Text>
-              </Capsule>
-            </Pressable>
-          </View>
-        )}
-
-        {/* 状态与推进控制浮条 .nb */}
-        {statusBarVisible && (
-          <View pointerEvents="box-none" style={[styles.nbWrap, { bottom: 150 + db }]}>
-            <Rise from={22} duration={APP_MOTION.ringEnter.duration}>
-              <Capsule
-                radius={26}
-                style={[
-                  styles.nbCap,
-                  { paddingLeft: 20, paddingRight: p.hostBusy ? 20 : 5 },
-                ]}
-              >
-                {p.hostBusy ? (
-                  <View accessibilityLabel="正在回应" accessibilityLiveRegion="polite">
-                    <WaveBars seed={3} count={5} height={30} running />
-                  </View>
-                ) : p.playback !== 'idle' ? (
-                  <View accessibilityLabel={p.playback === 'speaking' ? '主持人正在说' : '已暂停'} style={styles.nbInner}>
-                    <WaveBars seed={7} count={18} height={30} running={p.playback === 'speaking'} style={{ marginRight: 12 }} />
-                    <ExtraIconButton
-                      testID="talk-playback-toggle"
-                      icon={p.playback === 'speaking' ? 'pause' : 'play'}
-                      size={42}
-                      iconSize={19}
-                      label={p.playback === 'speaking' ? '暂停播报' : '继续播报'}
-                      onPress={p.onTogglePlayback}
-                    />
-                    <ExtraIconButton
-                      testID="talk-playback-stop"
-                      icon="stop"
-                      size={42}
-                      iconSize={19}
-                      label="停止播报"
-                      onPress={p.onStopPlayback}
-                    />
-                  </View>
-                ) : p.advanceProposal ? (
-                  <View style={styles.nbInner}>
-                    {p.isAdmin ? (
-                      <HoldRingInline
-                        testID="proposal-confirm-btn"
-                        key={p.advanceProposal.scope}
-                        text={p.advanceProposal.actionLabel ?? `按住进入${p.advanceProposal.phaseName}`}
-                        holdMs={p.advanceProposal.holdMs}
-                        disabled={p.advanceProposal.disabled}
-                        onStart={p.advanceProposal.onHoldStart}
-                        onCancel={p.advanceProposal.onHoldCancel}
-                        onDone={p.advanceProposal.onConfirm}
-                      />
-                    ) : (
-                      <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink2, paddingRight: 14 }}>
-                        {`等${p.advanceProposal.adminName || '管理员'}进入${p.advanceProposal.phaseName}`}
-                      </Text>
-                    )}
-                    <IconButton
-                      testID="proposal-dismiss-btn"
-                      icon="x"
-                      size={19}
-                      label="稍后"
-                      style={{ width: 42, height: 42 }}
-                      onPress={p.advanceProposal.onDismiss}
-                    />
-                  </View>
-                ) : null}
-              </Capsule>
-            </Rise>
-          </View>
-        )}
-
-        {/* @ 提及浮条 */}
-        {mentionBarOpen && (mentionCandidates.showHost || mentionCandidates.peers.length > 0) && (
-          <View
-            testID="talk-mention-bar"
-            style={[
-              styles.mentionBar,
-              {
-                left: Math.max(16, chatLeft - 25),
-                maxWidth: w - Math.max(16, chatLeft - 25) - 16,
-                bottom: 146 + db,
-                backgroundColor: c.pop,
-                boxShadow: `${SHADOW.toast}, 0 0 0 1px ${c.hair}`,
-              },
-            ]}
-          >
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 8, alignItems: 'center' }}>
-              {mentionCandidates.showHost && (
-                <Pressable
-                  testID="mention-item-host"
-                  accessibilityRole="button"
-                  accessibilityLabel="提及主持人"
-                  onPress={() => insertMentionByName(HOST_MENTION)}
-                  style={styles.mentionItem}
-                >
-                  <ChatAvatarThumb avatar={p.hostAvatar} size={36} />
-                  <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>主持人</Text>
-                </Pressable>
-              )}
-              {mentionCandidates.peers.map(peer => (
-                <Pressable
-                  key={peer.id}
-                  testID={`mention-item-${peer.id}`}
-                  accessibilityRole="button"
-                  accessibilityLabel={`提及${peer.name}`}
-                  onPress={() => insertMentionByName(peer.name)}
-                  style={styles.mentionItem}
-                >
-                  <ChatAvatarThumb avatar={peer.avatar} size={36} />
-                  <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>{peer.name}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-          </View>
-        )}
-
-        {/* + 更多菜单 .pl0 */}
+        {/* + 更多菜单点击外部关闭遮罩（置于抬升停靠层之下） */}
         {plusOpen && p.section === 'talk' && (
-          <>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="关闭更多操作"
-              onPress={() => setPlusOpen(false)}
-              style={StyleSheet.absoluteFill}
-            />
+          <Pressable
+            testID="talk-plus-backdrop"
+            accessibilityRole="button"
+            accessibilityLabel="关闭更多操作"
+            onPress={() => setPlusOpen(false)}
+            style={[StyleSheet.absoluteFill, styles.plusBackdrop]}
+          />
+        )}
+
+        {/* 随键盘同步抬升的底部停靠层：输入栏与全部底部浮层共用同一 bottom 动画 */}
+        <Animated.View testID="chat-bottom-dock" pointerEvents="box-none" style={[styles.bottomDock, inputLiftStyle]}>
+          {/* 回到最新按钮 .cap.jl */}
+          {readingHistory && (
+            <View style={[styles.backLatestWrap, { right: chatLeft, bottom: 78 }]}>
+              <Pressable
+                testID="chat-back-latest"
+                accessibilityRole="button"
+                accessibilityLabel="回到最新"
+                onPress={() => scrollToLatest(true)}
+              >
+                <Capsule radius={26} style={styles.backLatestCap}>
+                  <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: c.ink }}>回到最新</Text>
+                </Capsule>
+              </Pressable>
+            </View>
+          )}
+
+          {/* 状态与推进控制浮条 .nb */}
+          {statusBarVisible && (
+            <View pointerEvents="box-none" style={[styles.nbWrap, { bottom: 78 }]}>
+              <Rise from={22} duration={APP_MOTION.ringEnter.duration}>
+                <Capsule
+                  radius={26}
+                  style={[
+                    styles.nbCap,
+                    { paddingLeft: 20, paddingRight: p.hostBusy ? 20 : 5 },
+                  ]}
+                >
+                  {p.hostBusy ? (
+                    <View accessibilityLabel="正在回应" accessibilityLiveRegion="polite">
+                      <WaveBars seed={3} count={5} height={30} running />
+                    </View>
+                  ) : p.playback !== 'idle' ? (
+                    <View accessibilityLabel={p.playback === 'speaking' ? '主持人正在说' : '已暂停'} style={styles.nbInner}>
+                      <WaveBars seed={7} count={18} height={30} running={p.playback === 'speaking'} style={{ marginRight: 12 }} />
+                      <ExtraIconButton
+                        testID="talk-playback-toggle"
+                        icon={p.playback === 'speaking' ? 'pause' : 'play'}
+                        size={42}
+                        iconSize={19}
+                        label={p.playback === 'speaking' ? '暂停播报' : '继续播报'}
+                        onPress={p.onTogglePlayback}
+                      />
+                      <ExtraIconButton
+                        testID="talk-playback-stop"
+                        icon="stop"
+                        size={42}
+                        iconSize={19}
+                        label="停止播报"
+                        onPress={p.onStopPlayback}
+                      />
+                    </View>
+                  ) : p.advanceProposal ? (
+                    <View style={styles.nbInner}>
+                      {p.isAdmin ? (
+                        <HoldRingInline
+                          testID="proposal-confirm-btn"
+                          key={p.advanceProposal.scope}
+                          text={p.advanceProposal.actionLabel ?? `按住进入${p.advanceProposal.phaseName}`}
+                          holdMs={p.advanceProposal.holdMs}
+                          disabled={p.advanceProposal.disabled}
+                          onStart={p.advanceProposal.onHoldStart}
+                          onCancel={p.advanceProposal.onHoldCancel}
+                          onDone={p.advanceProposal.onConfirm}
+                        />
+                      ) : (
+                        <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink2, paddingRight: 14 }}>
+                          {`等${p.advanceProposal.adminName || '管理员'}进入${p.advanceProposal.phaseName}`}
+                        </Text>
+                      )}
+                      <IconButton
+                        testID="proposal-dismiss-btn"
+                        icon="x"
+                        size={19}
+                        label="稍后"
+                        style={{ width: 42, height: 42 }}
+                        onPress={p.advanceProposal.onDismiss}
+                      />
+                    </View>
+                  ) : null}
+                </Capsule>
+              </Rise>
+            </View>
+          )}
+
+          {/* @ 提及浮条 */}
+          {mentionBarOpen && (mentionCandidates.showHost || mentionCandidates.peers.length > 0) && (
+            <View
+              testID="talk-mention-bar"
+              style={[
+                styles.mentionBar,
+                {
+                  left: Math.max(16, chatLeft - 25),
+                  maxWidth: w - Math.max(16, chatLeft - 25) - 16,
+                  bottom: 74,
+                  backgroundColor: c.pop,
+                  boxShadow: `${SHADOW.toast}, 0 0 0 1px ${c.hair}`,
+                },
+              ]}
+            >
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 8, alignItems: 'center' }}>
+                {mentionCandidates.showHost && (
+                  <Pressable
+                    testID="mention-item-host"
+                    accessibilityRole="button"
+                    accessibilityLabel="提及主持人"
+                    onPress={() => insertMentionByName(HOST_MENTION)}
+                    style={styles.mentionItem}
+                  >
+                    <ChatAvatarThumb avatar={p.hostAvatar} size={36} />
+                    <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>主持人</Text>
+                  </Pressable>
+                )}
+                {mentionCandidates.peers.map(peer => (
+                  <Pressable
+                    key={peer.id}
+                    testID={`mention-item-${peer.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`提及${peer.name}`}
+                    onPress={() => insertMentionByName(peer.name)}
+                    style={styles.mentionItem}
+                  >
+                    <ChatAvatarThumb avatar={peer.avatar} size={36} />
+                    <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>{peer.name}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          {/* + 更多菜单 .pl0 */}
+          {plusOpen && p.section === 'talk' && (
             <Rise
               from={18}
               duration={APP_MOTION.fadeQuick.duration}
@@ -693,7 +699,7 @@ export function ChatCore(p: ChatCoreProps) {
                 styles.plusMenu,
                 {
                   right: Math.max(20, chatLeft + 50),
-                  bottom: 146 + db,
+                  bottom: 74,
                   backgroundColor: mix(c.pop, 0.94),
                   boxShadow: `${SHADOW.toast}, 0 0 0 0.5px ${c.hair}`,
                 },
@@ -726,11 +732,10 @@ export function ChatCore(p: ChatCoreProps) {
                 </Pressable>
               )}
             </Rise>
-          </>
-        )}
+          )}
 
-        {/* 底部输入栏 .ip */}
-        <Animated.View style={[styles.ipWrap, { left: chatLeft, width: chatW }, inputLiftStyle]}>
+          {/* 底部输入栏 .ip */}
+          <View style={[styles.ipWrap, { left: chatLeft, width: chatW, bottom: 0 }]}>
           <Capsule radius={32} style={styles.ipCap}>
             {p.section === 'talk' && (
               <ChatAvatarButton
@@ -867,9 +872,10 @@ export function ChatCore(p: ChatCoreProps) {
               />
             )}
           </Capsule>
-        </Animated.View>
+          </View>
 
-        {p.tip && <Toast text={p.tip} bottom={216 + db} onPress={p.onDismissTip} label={`关闭提示：${p.tip}`} />}
+          {p.tip && <Toast text={p.tip} bottom={144} onPress={p.onDismissTip} label={`关闭提示：${p.tip}`} />}
+        </Animated.View>
       </Frame>
 
       {/* 附卡抽屉 .sh */}
@@ -1599,6 +1605,16 @@ const styles = StyleSheet.create({
   resendBtn: {
     height: 36,
     justifyContent: 'center',
+  },
+  plusBackdrop: {
+    zIndex: 25,
+  },
+  bottomDock: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 30,
   },
   backLatestWrap: {
     position: 'absolute',
