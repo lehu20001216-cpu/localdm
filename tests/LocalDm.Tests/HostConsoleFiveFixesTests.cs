@@ -21,7 +21,6 @@ public sealed class HostConsoleFiveFixesTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
     }
 
@@ -314,7 +313,6 @@ public sealed class HostConsoleFiveFixesTests : IDisposable
         {
             Host.Dispose();
             Store.Dispose();
-            SqliteConnection.ClearAllPools();
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }

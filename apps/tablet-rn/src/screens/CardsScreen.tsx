@@ -19,7 +19,7 @@ import { V2Screen } from './V2Screen';
 
 export { RollingCount } from './CardStage';
 
-type Options = { justReconnected?: boolean; onDevices?: () => void };
+type Options = { justReconnected?: boolean; onDevices?: () => void; status?: React.ReactNode };
 type Layout = CluesViewProps['layout'];
 let cachedLayout: Layout = 'fan';
 
@@ -35,7 +35,7 @@ export function CardsScreen(props: Options) {
   return <V2Screen><TableCards key={scope} scope={scope} {...props} /></V2Screen>;
 }
 
-function TableCards({ scope, justReconnected, onDevices }: Options & { scope: string }) {
+function TableCards({ scope, justReconnected, onDevices, status }: Options & { scope: string }) {
   const app = useAppState();
   const reduced = useAppReducedMotion();
   const [layout, setLayout] = useState<Layout>(() => app.showDemoMode ? 'fan' : cachedLayout);
@@ -158,7 +158,9 @@ function TableCards({ scope, justReconnected, onDevices }: Options & { scope: st
   }, [app, scope]);
 
   const wasImmersive = useRef<boolean | null>(null);
+  const [viewerOpen, setViewerOpen] = useState(false);
   const onViewer = useCallback((open: boolean) => {
+    setViewerOpen(open);
     if (open && wasImmersive.current === null) {
       wasImmersive.current = app.immersive;
       app.setCardViewerOpen(true);
@@ -174,6 +176,7 @@ function TableCards({ scope, justReconnected, onDevices }: Options & { scope: st
   useEffect(() => () => onViewer(false), [onViewer]);
 
   const { frame, seatModal, controls } = useSessionFrame(justReconnected ?? false, onDevices ?? (() => {}));
+  const modalOpen = controls.settings.visible || seatModal.visible;
 
   return (
     <>
@@ -182,6 +185,7 @@ function TableCards({ scope, justReconnected, onDevices }: Options & { scope: st
         onFlip={onFlip} onToggleSeen={onToggleSeen} onShown={onShown} onViewer={onViewer}
         scope={scope} openId={dealt ? app.pendingFocusCardId : null}
         onOpened={onOpened} toast={toast} />
+      {!app.cardViewerOpen && !viewerOpen && !modalOpen && status}
       <ReadingSettingsModal {...controls.settings} />
       <RoleSeatModal {...seatModal} />
     </>

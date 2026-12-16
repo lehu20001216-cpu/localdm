@@ -53,7 +53,7 @@ describe('平板扫码入座面板', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
-    fireEvent.click(screen.getByRole('button', { name: '平板扫码' }))
+    fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
     const dialog = screen.getByRole('dialog', { name: '平板扫码连接' })
     expect(dialog.querySelectorAll('.fy-pair-slot')).toHaveLength(6)
     expect(dialog.querySelector('.fy-pair-count')?.textContent).toBe('0 / 6')
@@ -99,7 +99,7 @@ describe('平板扫码入座面板', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
-    fireEvent.click(screen.getByRole('button', { name: '平板扫码' }))
+    fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
     const dialog = screen.getByRole('dialog', { name: '平板扫码连接' })
     expect(dialog.querySelectorAll('.fy-pair-slot')).toHaveLength(6)
     fireEvent.click(screen.getByRole('button', { name: '选择本机地址' }))
@@ -124,7 +124,7 @@ describe('平板扫码入座面板', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
-    fireEvent.click(screen.getByRole('button', { name: '平板扫码' }))
+    fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
     const dialog = screen.getByRole('dialog', { name: '平板扫码连接' })
     expect(dialog.querySelector('.fy-pair-qr.is-ready')).toBeNull()
     expect(dialog.querySelector('.fy-pair-hint')?.textContent).not.toContain('0位到齐')
@@ -144,7 +144,7 @@ describe('平板扫码入座面板', () => {
 
     render(<ProductionShell adapter={adapter} />)
     const btn = screen.getByTestId('library-connect-tablet')
-    expect(btn.textContent).toBe('连接平板')
+    expect(btn.getAttribute('aria-label')).toBe('连接平板')
     fireEvent.click(btn)
     expect(screen.getByRole('dialog', { name: '平板扫码连接' })).toBeTruthy()
   }, 15000)

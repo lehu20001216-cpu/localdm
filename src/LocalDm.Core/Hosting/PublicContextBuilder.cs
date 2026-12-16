@@ -16,26 +16,43 @@ public sealed class PublicContextBuilder
     /// </summary>
     public string Build(ScriptPackage package, Session session, IReadOnlyList<string> allowedSegmentIds)
     {
-        var phase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId);
-        if (phase is null)
+        if (session.CurrentPhaseId is null)
         {
             return string.Empty;
         }
 
-        var allowed = new HashSet<string>(allowedSegmentIds.Count > 0 ? allowedSegmentIds : phase.PublicSegmentIds, StringComparer.Ordinal);
-        var lines = package.Segments
-            .Where(s => s.Visibility == SegmentVisibility.Public
-                        && allowed.Contains(s.SegmentId)
-                        && phase.PublicSegmentIds.Contains(s.SegmentId, StringComparer.Ordinal))
-            .Select(s => s.OriginalText)
-            .ToArray();
-
-        if (lines.Length == 0)
+        var index = ScriptPackageIndex.For(package);
+        if (!index.PublicSegmentsByPhase.TryGetValue(session.CurrentPhaseId, out var phasePublicSegments)
+            || phasePublicSegments.Count == 0)
         {
             return string.Empty;
         }
 
-        var text = string.Join('\n', lines);
+        string text;
+        if (allowedSegmentIds.Count == 0)
+        {
+            text = string.Join('\n', phasePublicSegments.Select(s => s.OriginalText));
+        }
+        else
+        {
+            var allowed = new HashSet<string>(allowedSegmentIds, StringComparer.Ordinal);
+            var lines = new List<string>(Math.Min(allowed.Count, phasePublicSegments.Count));
+            foreach (var segment in phasePublicSegments)
+            {
+                if (allowed.Contains(segment.SegmentId))
+                {
+                    lines.Add(segment.OriginalText);
+                }
+            }
+
+            if (lines.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            text = string.Join('\n', lines);
+        }
+
         return text.Length > MaxExcerptCharacters ? text[..MaxExcerptCharacters] : text;
     }
 }

@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
@@ -141,7 +141,11 @@ export function RolePickScreen() {
   const mySeatNumber = Math.max(1, roles.findIndex(r => r.roleId === app.myRoleId) + 1);
   const myRole = roles.find(r => r.roleId === app.myRoleId);
   const myRoleName = myRole?.displayName ?? '未选角色';
-  const myAvatar = allFaces && myRole?.seatImage ? images.seatImageSource(api, myRole.seatImage) ?? null : null;
+  const myFace = allFaces && myRole?.seatImage ? myRole.seatImage : null;
+  const myAvatar = useMemo(
+    () => (myFace ? images.seatImageSource(api, myFace) ?? null : null),
+    [api, myFace, app.networkImageVersion, app.taskIdentityEpoch, online],
+  );
 
   return (
     <V2Screen>

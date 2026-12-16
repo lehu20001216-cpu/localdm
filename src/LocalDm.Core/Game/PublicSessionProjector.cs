@@ -1,4 +1,5 @@
 using LocalDm.Core.Domain;
+using LocalDm.Core.Hosting;
 
 namespace LocalDm.Core.Game;
 
@@ -13,23 +14,22 @@ public static class PublicSessionProjector
 
     public static PublicSessionProjection Project(ScriptPackage package, Session session, DateTimeOffset now)
     {
-        var phase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId)
-                    ?? package.Phases.FirstOrDefault()
+        var index = ScriptPackageIndex.For(package);
+        var phase = (session.CurrentPhaseId is not null && index.PhaseById.TryGetValue(session.CurrentPhaseId, out var matchedPhase)
+                        ? matchedPhase
+                        : null)
+                    ?? (package.Phases.Count > 0 ? package.Phases[0] : null)
                     ?? throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "剧本包没有可用阶段。");
 
-        var phaseIndex = package.Phases
-            .Select((p, i) => (p.PhaseId, Index: i))
-            .FirstOrDefault(t => t.PhaseId == phase.PhaseId).Index;
+        var phaseIndex = index.PhaseIndexById.GetValueOrDefault(phase.PhaseId);
 
         // 只有 Public 段允许出现在公共投影里；Private / Truth 永远不进入
-        var publicSegmentIds = phase.PublicSegmentIds
-            .Where(id => package.Segments.Any(s =>
-                s.SegmentId == id && s.Visibility == SegmentVisibility.Public))
-            .ToArray();
+        var publicSegmentIds = index.PublicSegmentIdsByPhase.GetValueOrDefault(phase.PhaseId)
+            ?? Array.Empty<string>();
 
         var unlocked = TruthAccess.IsUnlocked(session);
         var revealed = unlocked
-            ? TruthAccess.RevealedTexts(package, session).ToArray()
+            ? index.RevealedTruthTexts
             : null;
 
         var projection = new PublicSessionProjection
@@ -55,20 +55,14 @@ public static class PublicSessionProjector
                 Index = phaseIndex + 1,
                 Count = package.Phases.Count,
             },
-            PhaseTrack = package.Phases
-                .Select(p => new PublicPhaseTrackItem { PhaseId = p.PhaseId, Title = p.Title })
-                .ToArray(),
+            PhaseTrack = index.PhaseTrack,
             ReleasedMaterialIds = session.ReleasedMaterialIds,
             VoteSummary = null,
             RevealedTexts = revealed,
         };
 
         // 防御：投影里的段落 ID 不允许出现在私有/真相段集合中
-        var secretIds = package.Segments
-            .Where(s => s.Visibility != SegmentVisibility.Public)
-            .Select(s => s.SegmentId)
-            .ToHashSet(StringComparer.Ordinal);
-        return projection.EnsureSecretFree(secretIds);
+        return projection.EnsureSecretFree(index.SecretSegmentIds);
     }
 
     /// <summary>

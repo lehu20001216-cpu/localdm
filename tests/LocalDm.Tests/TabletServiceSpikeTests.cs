@@ -144,13 +144,46 @@ public sealed class TabletServiceSpikeTests : IDisposable
 
         public void Stop()
         {
-            _cts?.Cancel();
-            try
+            var cts = Interlocked.Exchange(ref _cts, null);
+            if (cts is not null)
             {
-                _listener?.Stop();
+                try
+                {
+                    cts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                finally
+                {
+                    cts.Dispose();
+                }
             }
-            catch (HttpListenerException)
+
+            var listener = Interlocked.Exchange(ref _listener, null);
+            if (listener is not null)
             {
+                try
+                {
+                    listener.Stop();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (HttpListenerException)
+                {
+                }
+
+                try
+                {
+                    listener.Close();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (HttpListenerException)
+                {
+                }
             }
         }
 

@@ -23,7 +23,6 @@ public sealed class CheckpointChecklistAndProactiveSwitchTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
     }
 
@@ -127,7 +126,7 @@ public sealed class CheckpointChecklistAndProactiveSwitchTests : IDisposable
 
         var gateway = new TestGateway();
         var tts = new TestTts();
-        var host = new HostViewModel(
+        using var host = new HostViewModel(
             new HostDirector(gateway, tts),
             () => context.Settings.Load(),
             new HostIntentRouter(),

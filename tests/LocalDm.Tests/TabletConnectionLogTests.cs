@@ -23,7 +23,7 @@ public sealed class TabletConnectionLogTests
 
         var content = new SwitchableTabletContent();
         var feedSource = new StubFeedSource("sess-1");
-        var app = TabletWebHost.Create(
+        await using var app = TabletWebHost.Create(
             content,
             feedSource,
             ["--urls", TabletTestEndpoint.ListenUrl],

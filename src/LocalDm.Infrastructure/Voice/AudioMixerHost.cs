@@ -20,6 +20,7 @@ public sealed class AudioMixerHost : IDisposable
     private readonly DuckingGainSampleProvider _duckedBackground;
     private readonly MixingSampleProvider _output;
     private WaveOut? _outputDevice;
+    private int _disposed;
 
     public AudioMixerHost(bool openOutputDevice = true, Func<WaveOut>? outputDeviceFactory = null)
     {
@@ -336,6 +337,11 @@ public sealed class AudioMixerHost : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+        }
+
         lock (_deviceGate)
         {
             if (_outputDevice is null)

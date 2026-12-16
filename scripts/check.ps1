@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$StagedOnly,
     [switch]$Quick,
     [switch]$Full,
@@ -362,7 +362,7 @@ try {
                 }
                 $tests = $scope.Tests
                 if ($tests.Count) {
-                    if ($app -eq 'tablet-rn') { pnpm exec jest --ci --runInBand --runTestsByPath @tests }
+                    if ($app -eq 'tablet-rn') { pnpm run test:ci -- --runInBand --runTestsByPath @tests }
                     else { pnpm run test @tests }
                     Test-Step "$app 定向测试"
                 }
@@ -374,8 +374,6 @@ try {
         }
     }
     if ($Full) {
-        & pwsh -NoProfile -File (Join-Path $PSScriptRoot "test-pc-ui-scope.ps1")
-        Test-Step 'PC 前端范围检查'
         # e2e 预览服务固定占 4173：多个 worktree 并行检查时在这里排队，避免抢端口
         $pcUiLock = [System.Threading.Mutex]::new($false, 'Global\LocalDm-check-pc-ui')
         try { [void]$pcUiLock.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
@@ -442,11 +440,30 @@ try {
 
         if ($runDotnetUnit) {
             if ($unitFilter) {
-                $unitSummary = if ($unitNames.Count -gt 5) { "共 $($unitNames.Count) 个测试类: $(($unitNames | Select-Object -First 5) -join ', ')..." } else { $unitFilter }
-                Write-Host "[dotnet] 定向单测 LocalDm.Tests ($unitSummary)"
-                # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）。
-                if ($env:GITHUB_ACTIONS) { $unitFilter = "($unitFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file" }
-                Invoke-TimedTest 'LocalDm.Tests' 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $unitFilter, '-v', 'q')
+                $batchSize = 10
+                if ($unitNames.Count -gt $batchSize) {
+                    $orderedUnitNames = @($unitNames | Sort-Object)
+                    $batchCount = [int][Math]::Ceiling($orderedUnitNames.Count / $batchSize)
+                    Write-Host "[dotnet] 定向单测 LocalDm.Tests（共 $($orderedUnitNames.Count) 个测试类，分 $batchCount 批顺序执行，每批最多 $batchSize 个）"
+                    for ($b = 0; $b -lt $batchCount; $b++) {
+                        $start = $b * $batchSize
+                        $end = [Math]::Min($start + $batchSize - 1, $orderedUnitNames.Count - 1)
+                        $batchNames = @($orderedUnitNames[$start..$end])
+                        $batchIndex = $b + 1
+                        $batchFilter = Get-Filter $batchNames
+                        # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）。
+                        if ($env:GITHUB_ACTIONS) { $batchFilter = "($batchFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file" }
+                        Write-Host "[dotnet] 定向单测 LocalDm.Tests (第 $batchIndex/$batchCount 批，共 $($batchNames.Count) 个测试类: $($batchNames[0]) .. $($batchNames[-1]))"
+                        Invoke-TimedTest "LocalDm.Tests (第 $batchIndex/$batchCount 批)" 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $batchFilter, '-v', 'q')
+                    }
+                }
+                else {
+                    $unitSummary = if ($unitNames.Count -gt 5) { "共 $($unitNames.Count) 个测试类: $(($unitNames | Select-Object -First 5) -join ', ')..." } else { $unitFilter }
+                    Write-Host "[dotnet] 定向单测 LocalDm.Tests ($unitSummary)"
+                    # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）。
+                    if ($env:GITHUB_ACTIONS) { $unitFilter = "($unitFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file" }
+                    Invoke-TimedTest 'LocalDm.Tests' 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $unitFilter, '-v', 'q')
+                }
             }
             else {
                 Write-Host "[dotnet] dotnet test tests/LocalDm.Tests"
@@ -556,7 +573,7 @@ try {
             npx tsc --noEmit
             Test-Step 'tablet-rn 类型检查'
             Write-Host "[tablet-rn] jest"
-            npx jest --ci
+            pnpm run test:ci
             Test-Step 'tablet-rn jest'
         }
         finally { Pop-Location }

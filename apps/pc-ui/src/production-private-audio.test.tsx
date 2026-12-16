@@ -78,7 +78,8 @@ function dragSetup(locked = false) {
     { cardId: 'item-2', label: '卡片二', groupName: '第二组' },
   ]
   const { sent } = renderHost(snapshot)
-  const source = screen.getByRole('img', { name: /拖动已选线索/ })
+  fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
+  const source = screen.getByRole('button', { name: '第一组第1张，卡片一' })
   const dest = (label: string) => screen.getByRole('button', { name: '私发目标：' + label })
   const payload = new Map<string, string>()
   const dataTransfer = {
@@ -110,12 +111,14 @@ describe('线索私发拖放', () => {
     fireEvent.dragStart(source, { dataTransfer })
     fireEvent.dragEnd(source, { dataTransfer })
     fireEvent.drop(dest('二号位'), { dataTransfer })
+    fireEvent.click(screen.getByText('改选'))
     fireEvent.dragStart(source, { dataTransfer })
     fireEvent.change(screen.getByLabelText('选择私发线索卡'), { target: { value: 'item-2' } })
     fireEvent.drop(dest('二号位'), { dataTransfer })
     expect(sent).toHaveLength(0)
     fireEvent.change(screen.getByLabelText('选择私发线索卡'), { target: { value: 'item-1' } })
-    fireEvent.dragStart(source, { dataTransfer })
+    const reselectedSource = screen.getByRole('button', { name: '第一组第1张，卡片一' })
+    fireEvent.dragStart(reselectedSource, { dataTransfer })
     await act(async () => { fireEvent.drop(dest('二号位'), { dataTransfer }) })
     expect(sent).toEqual([{ command: 'session.send-private-clue', payload: { roleId: '二号位', cardId: 'item-1' } }])
   })
@@ -128,7 +131,8 @@ describe('生产主持台本幕专属音频', () => {
       '只给甲的录音：已听完 0/1',
     ))
 
-    expect(screen.getByTestId('private-audio-progress').textContent).toContain('已听完 0/1')
+    fireEvent.click(screen.getByRole('button', { name: '私密音频' }))
+    expect(screen.getByTestId('private-audio-progress').textContent).toContain('已播放 0/1')
     const button = screen.getByRole('button', { name: '发本幕专属音频' })
     expect(button).toBeEnabled()
     fireEvent.click(button)
@@ -147,6 +151,7 @@ describe('生产主持台本幕专属音频', () => {
       '森田木果（该角色进暗室时播放。）：已送达 · 已听完 0/1；小野可可（该角色进暗室时播放。）：已送达 · 已听完 1/1',
     ))
 
+    fireEvent.click(screen.getByRole('button', { name: '私密音频' }))
     expect(screen.getByTestId('private-audio-node-1').textContent).toContain('森田木果')
     expect(screen.getByTestId('private-audio-node-2').textContent).toContain('小野可可')
   })
@@ -158,8 +163,10 @@ describe('生产主持台本幕专属音频', () => {
       { cardId: 'item-1', label: '卡片一', groupName: '第一组', recipientRoleId: '二号位' },
     ]
     const { sent } = renderHost(snapshot)
+    fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
     const group = screen.getByRole('region', { name: '私发线索卡' })
     expect(group).toHaveTextContent('仅可私发给二号位')
+    fireEvent.click(screen.getByText('改选'))
     const recipient = screen.getByRole('combobox', { name: '选择私发目标角色' })
     expect(recipient).toBeDisabled()
     expect(recipient).toHaveValue('二号位')
@@ -185,8 +192,10 @@ describe('生产主持台本幕专属音频', () => {
       },
     }
     const { sent } = renderHost(snapshot)
-
+    fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
+    fireEvent.click(screen.getByText('已发 1 条'))
     expect(screen.getByTestId('private-clue-receipts').textContent).toContain('小野可可 · 小野可可')
+    fireEvent.click(screen.getByText('改选'))
     const cardSelect = screen.getByLabelText('选择私发线索卡') as HTMLSelectElement
     fireEvent.change(cardSelect, { target: { value: '搜索结果-3' } })
     const roleSelect = screen.getByLabelText('选择私发目标角色') as HTMLSelectElement

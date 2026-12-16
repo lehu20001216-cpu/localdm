@@ -32,13 +32,6 @@ public static class TruthAccess
             return Array.Empty<string>();
         }
 
-        // 段数不多，但每次投影/口播都要查一遍：用字典查比线性扫快。
-        var byId = package.Segments.ToDictionary(s => s.SegmentId, StringComparer.Ordinal);
-        return package.Truth.RevealedSegmentIds
-            .Select(id => byId.GetValueOrDefault(id))
-            .Where(s => s is not null && s.Visibility == SegmentVisibility.Truth)
-            .Select(s => s!.OriginalText)
-            .Where(t => !string.IsNullOrWhiteSpace(t))
-            .ToArray();
+        return LocalDm.Core.Hosting.ScriptPackageIndex.For(package).RevealedTruthTexts;
     }
 }

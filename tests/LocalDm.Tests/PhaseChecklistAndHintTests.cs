@@ -33,7 +33,6 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -818,35 +817,42 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
             speech: speechBridge,
             time: time);
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        using var client = new HttpClient(new HttpClientHandler { UseCookies = true })
+        try
         {
-            BaseAddress = new Uri($"http://127.0.0.1:{port}"),
-        };
-        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "hinttabletdevice123456");
+            using var client = new HttpClient(new HttpClientHandler { UseCookies = true })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+            };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "hinttabletdevice123456");
 
-        // 未认领角色请求 /tablet/hint -> 403 NO_ROLE
-        var noRoleResp = await client.PostAsJsonAsync("/tablet/hint", new { }, ct);
-        Assert.Equal(HttpStatusCode.Forbidden, noRoleResp.StatusCode);
+            // 未认领角色请求 /tablet/hint -> 403 NO_ROLE
+            var noRoleResp = await client.PostAsJsonAsync("/tablet/hint", new { }, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, noRoleResp.StatusCode);
 
-        // 认领角色后请求 /tablet/hint -> 202 ACCEPTED，且提示上公屏并朗读
-        var roleId = package.Roles[0].RoleId;
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roleId)}", null, ct)).StatusCode);
+            // 认领角色后请求 /tablet/hint -> 202 ACCEPTED，且提示上公屏并朗读
+            var roleId = package.Roles[0].RoleId;
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roleId)}", null, ct)).StatusCode);
 
-        fixture.Gateway.NextReply = "平板请求的轻提示内容。";
-        var okResp = await client.PostAsJsonAsync("/tablet/hint", new { }, ct);
-        Assert.Equal(HttpStatusCode.Accepted, okResp.StatusCode);
+            fixture.Gateway.NextReply = "平板请求的轻提示内容。";
+            var okResp = await client.PostAsJsonAsync("/tablet/hint", new { }, ct);
+            Assert.Equal(HttpStatusCode.Accepted, okResp.StatusCode);
 
-        // 冷却期内防连点 -> 429 TOO_FAST（不触发第二次请求）
-        var fastResp = await client.PostAsJsonAsync("/tablet/hint", new { }, ct);
-        Assert.True(fastResp.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Conflict);
+            // 冷却期内防连点 -> 429 TOO_FAST（不触发第二次请求）
+            var fastResp = await client.PostAsJsonAsync("/tablet/hint", new { }, ct);
+            Assert.True(fastResp.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Conflict);
 
-        await WaitUntilAsync(() => !host.IsBusy);
-        await WaitUntilAsync(async () =>
-            (await fixture.Store.ReadPublicMessagesAsync(sessionId, 0, 50, ct)).Any(m => m.Text == "平板请求的轻提示内容。"));
+            await WaitUntilAsync(() => !host.IsBusy);
+            await WaitUntilAsync(async () =>
+                (await fixture.Store.ReadPublicMessagesAsync(sessionId, 0, 50, ct)).Any(m => m.Text == "平板请求的轻提示内容。"));
 
-        Assert.Contains("平板请求的轻提示内容。", fixture.Tts.SpokenTexts);
-        var stored = Assert.Single(await fixture.Store.ReadCheckpointProgressAsync(sessionId, ct));
-        Assert.Equal(1, stored.HintLevelGiven);
+            Assert.Contains("平板请求的轻提示内容。", fixture.Tts.SpokenTexts);
+            var stored = Assert.Single(await fixture.Store.ReadCheckpointProgressAsync(sessionId, ct));
+            Assert.Equal(1, stored.HintLevelGiven);
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 
     private async Task<HintHostFixture> CreateHostFixtureAsync(
@@ -927,7 +933,6 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
         {
             Host.Dispose();
             Store.Dispose();
-            SqliteConnection.ClearAllPools();
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }

@@ -13,8 +13,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
-public sealed class TabletChatAvatarTests
+public sealed class TabletChatAvatarTests : IDisposable
 {
+    private readonly StaDispatcherHost _sta = StaDispatcherHost.Start();
+
+    public void Dispose() => _sta.Dispose();
+
     private static SpikeTabletContent CreateContent(string title = "合成局") =>
         new(new TabletSpikeData
         {
@@ -39,7 +43,7 @@ public sealed class TabletChatAvatarTests
         return client;
     }
 
-    private static byte[] CreateJpegWithExif(int width, int height)
+    private byte[] CreateJpegWithExif(int width, int height)
     {
         var stride = width * 3;
         var pixels = new byte[stride * height];
@@ -54,14 +58,17 @@ public sealed class TabletChatAvatarTests
             }
         }
 
-        var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Rgb24, null, pixels, stride);
-        var metadata = new BitmapMetadata("jpg");
-        metadata.SetQuery("/app1/ifd/{ushort=274}", (ushort)6);
-        using var ms = new MemoryStream();
-        var encoder = new JpegBitmapEncoder { QualityLevel = 90 };
-        encoder.Frames.Add(BitmapFrame.Create(bitmap, null, metadata, null));
-        encoder.Save(ms);
-        return ms.ToArray();
+        return _sta.Invoke(() =>
+        {
+            var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Rgb24, null, pixels, stride);
+            var metadata = new BitmapMetadata("jpg");
+            metadata.SetQuery("/app1/ifd/{ushort=274}", (ushort)6);
+            using var ms = new MemoryStream();
+            var encoder = new JpegBitmapEncoder { QualityLevel = 90 };
+            encoder.Frames.Add(BitmapFrame.Create(bitmap, null, metadata, null));
+            encoder.Save(ms);
+            return ms.ToArray();
+        });
     }
 
     private static byte[] CreateOversizedBmpHeader(int width, int height)
@@ -91,55 +98,59 @@ public sealed class TabletChatAvatarTests
             Path.GetTempPath(),
             imageScaler: new WicTabletImageScaler());
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-
-        using var anon = new HttpClient(new HttpClientHandler { UseCookies = false })
+        try
         {
-            BaseAddress = new Uri($"http://127.0.0.1:{port}"),
-        };
-        using var noSecret = CreateDevice(port, 'a', withSecret: false);
-        using var wrongSecret = CreateDevice(port, 'a', withSecret: false);
-        wrongSecret.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('z', 48));
-        using var devA = CreateDevice(port, 'a');
+            using var anon = new HttpClient(new HttpClientHandler { UseCookies = false })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+            };
+            using var noSecret = CreateDevice(port, 'a', withSecret: false);
+            using var wrongSecret = CreateDevice(port, 'a', withSecret: false);
+            wrongSecret.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('z', 48));
+            using var devA = CreateDevice(port, 'a');
 
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await noSecret.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anon.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await noSecret.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
 
-        // 未加入且未认领角色时禁止设置头像
-        Assert.Equal(HttpStatusCode.Forbidden, (await devA.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
+            // 未加入且未认领角色时禁止设置头像
+            Assert.Equal(HttpStatusCode.Forbidden, (await devA.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
 
-        await devA.GetStringAsync("/tablet/catalog", ct);
-        Assert.Equal(HttpStatusCode.Forbidden, (await devA.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await devA.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await wrongSecret.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
+            await devA.GetStringAsync("/tablet/catalog", ct);
+            Assert.Equal(HttpStatusCode.Forbidden, (await devA.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await devA.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await wrongSecret.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
 
-        // 无效内置参数
-        Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar?kind=role&roleId=missing", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar?kind=unknown", null, ct)).StatusCode);
+            // 无效内置参数
+            Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar?kind=role&roleId=missing", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar?kind=unknown", null, ct)).StatusCode);
 
-        // 超过 12 MB 返回 413
-        var oversizedBytes = new byte[12 * 1024 * 1024 + 1];
-        using (var content13M = new ByteArrayContent(oversizedBytes))
-        {
-            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await devA.PostAsync("/tablet/avatar", content13M, ct)).StatusCode);
+            // 超过 12 MB 返回 413
+            var oversizedBytes = new byte[12 * 1024 * 1024 + 1];
+            using (var content13M = new ByteArrayContent(oversizedBytes))
+            {
+                Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await devA.PostAsync("/tablet/avatar", content13M, ct)).StatusCode);
+            }
+
+            // 坏图返回 400
+            using (var badContent = new ByteArrayContent([1, 2, 3, 4, 5]))
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar", badContent, ct)).StatusCode);
+            }
+
+            // 像素超限（>12000 边长 或 >5000 万像素）返回 400
+            using (var tooWide = new ByteArrayContent(CreateOversizedBmpHeader(12_001, 100)))
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar", tooWide, ct)).StatusCode);
+            }
+            using (var tooManyPixels = new ByteArrayContent(CreateOversizedBmpHeader(8_000, 7_000)))
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar", tooManyPixels, ct)).StatusCode);
+            }
         }
-
-        // 坏图返回 400
-        using (var badContent = new ByteArrayContent([1, 2, 3, 4, 5]))
+        finally
         {
-            Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar", badContent, ct)).StatusCode);
+            await app.StopAsync(ct);
         }
-
-        // 像素超限（>12000 边长 或 >5000 万像素）返回 400
-        using (var tooWide = new ByteArrayContent(CreateOversizedBmpHeader(12_001, 100)))
-        {
-            Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar", tooWide, ct)).StatusCode);
-        }
-        using (var tooManyPixels = new ByteArrayContent(CreateOversizedBmpHeader(8_000, 7_000)))
-        {
-            Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar", tooManyPixels, ct)).StatusCode);
-        }
-
-        await app.StopAsync(ct);
     }
 
     [Fact]
@@ -153,66 +164,76 @@ public sealed class TabletChatAvatarTests
             Path.GetTempPath(),
             imageScaler: new WicTabletImageScaler());
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-
-        using var devA = CreateDevice(port, 'a');
-        using var devB = CreateDevice(port, 'b');
-        using var anon = new HttpClient(new HttpClientHandler { UseCookies = false })
+        try
         {
-            BaseAddress = new Uri($"http://127.0.0.1:{port}"),
-        };
+            using var devA = CreateDevice(port, 'a');
+            using var devB = CreateDevice(port, 'b');
+            using var anon = new HttpClient(new HttpClientHandler { UseCookies = false })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+            };
 
-        await devA.GetStringAsync("/tablet/catalog", ct);
-        await devB.GetStringAsync("/tablet/catalog", ct);
-        Assert.Equal(HttpStatusCode.OK, (await devA.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            await devA.GetStringAsync("/tablet/catalog", ct);
+            await devB.GetStringAsync("/tablet/catalog", ct);
+            Assert.Equal(HttpStatusCode.OK, (await devA.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
 
-        var catBeforeRes = await devB.GetAsync("/tablet/catalog", ct);
-        Assert.Equal(HttpStatusCode.OK, catBeforeRes.StatusCode);
-        var etagBefore = catBeforeRes.Headers.ETag!.Tag;
+            using var catBeforeRes = await devB.GetAsync("/tablet/catalog", ct);
+            Assert.Equal(HttpStatusCode.OK, catBeforeRes.StatusCode);
+            var etagBefore = catBeforeRes.Headers.ETag!.Tag;
 
-        using (var notModifiedReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/catalog"))
-        {
-            notModifiedReq.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Parse(etagBefore));
-            Assert.Equal(HttpStatusCode.NotModified, (await devB.SendAsync(notModifiedReq, ct)).StatusCode);
+            using (var notModifiedReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/catalog"))
+            {
+                notModifiedReq.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Parse(etagBefore));
+                using var notModifiedRes = await devB.SendAsync(notModifiedReq, ct);
+                Assert.Equal(HttpStatusCode.NotModified, notModifiedRes.StatusCode);
+            }
+
+            var sourceJpeg = CreateJpegWithExif(400, 300);
+            using var sourceContent = new ByteArrayContent(sourceJpeg);
+            using var uploadRes = await devA.PostAsync("/tablet/avatar", sourceContent, ct);
+            Assert.Equal(HttpStatusCode.OK, uploadRes.StatusCode);
+            using var uploadDoc = JsonDocument.Parse(await uploadRes.Content.ReadAsStringAsync(ct));
+            var sha = uploadDoc.RootElement.GetProperty("avatar").GetString()!;
+            Assert.Equal(64, sha.Length);
+
+            // ETag 必须变化，且另一台设备能在 avatars 里看到
+            using var checkAfterReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/catalog");
+            checkAfterReq.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Parse(etagBefore));
+            using var catAfterRes = await devB.SendAsync(checkAfterReq, ct);
+            Assert.Equal(HttpStatusCode.OK, catAfterRes.StatusCode);
+            Assert.NotEqual(etagBefore, catAfterRes.Headers.ETag!.Tag);
+
+            using var catDoc = JsonDocument.Parse(await catAfterRes.Content.ReadAsStringAsync(ct));
+            Assert.Equal(sha, catDoc.RootElement.GetProperty("avatars").GetProperty("r1").GetString());
+
+            // 匿名访问头像图片返回 401；另一台已接入设备可取到 256x256 无 EXIF JPEG
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync($"/tablet/avatar/{sha}", ct)).StatusCode);
+            using var avatarRes = await devB.GetAsync($"/tablet/avatar/{sha}", ct);
+            Assert.Equal(HttpStatusCode.OK, avatarRes.StatusCode);
+            Assert.Equal("image/jpeg", avatarRes.Content.Headers.ContentType?.MediaType);
+            Assert.NotNull(avatarRes.Headers.CacheControl);
+            Assert.True(avatarRes.Headers.CacheControl!.Private);
+            Assert.Equal(TimeSpan.FromDays(1), avatarRes.Headers.CacheControl.MaxAge);
+            Assert.Contains("immutable", avatarRes.Headers.CacheControl.Extensions.Select(e => e.Name));
+
+            var avatarBytes = await avatarRes.Content.ReadAsByteArrayAsync(ct);
+            Assert.Equal(sha, Convert.ToHexStringLower(SHA256.HashData(avatarBytes)));
+
+            var (decodedWidth, decodedHeight, orientation) = _sta.Invoke(() =>
+            {
+                using var ms = new MemoryStream(avatarBytes);
+                var decoded = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+                var meta = decoded.Metadata as BitmapMetadata;
+                return (decoded.PixelWidth, decoded.PixelHeight, meta?.GetQuery("/app1/ifd/{ushort=274}"));
+            });
+            Assert.Equal(256, decodedWidth);
+            Assert.Equal(256, decodedHeight);
+            Assert.Null(orientation);
         }
-
-        var sourceJpeg = CreateJpegWithExif(400, 300);
-        using var uploadRes = await devA.PostAsync("/tablet/avatar", new ByteArrayContent(sourceJpeg), ct);
-        Assert.Equal(HttpStatusCode.OK, uploadRes.StatusCode);
-        using var uploadDoc = JsonDocument.Parse(await uploadRes.Content.ReadAsStringAsync(ct));
-        var sha = uploadDoc.RootElement.GetProperty("avatar").GetString()!;
-        Assert.Equal(64, sha.Length);
-
-        // ETag 必须变化，且另一台设备能在 avatars 里看到
-        using var checkAfterReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/catalog");
-        checkAfterReq.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Parse(etagBefore));
-        using var catAfterRes = await devB.SendAsync(checkAfterReq, ct);
-        Assert.Equal(HttpStatusCode.OK, catAfterRes.StatusCode);
-        Assert.NotEqual(etagBefore, catAfterRes.Headers.ETag!.Tag);
-
-        using var catDoc = JsonDocument.Parse(await catAfterRes.Content.ReadAsStringAsync(ct));
-        Assert.Equal(sha, catDoc.RootElement.GetProperty("avatars").GetProperty("r1").GetString());
-
-        // 匿名访问头像图片返回 401；另一台已接入设备可取到 256x256 无 EXIF JPEG
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync($"/tablet/avatar/{sha}", ct)).StatusCode);
-        using var avatarRes = await devB.GetAsync($"/tablet/avatar/{sha}", ct);
-        Assert.Equal(HttpStatusCode.OK, avatarRes.StatusCode);
-        Assert.Equal("image/jpeg", avatarRes.Content.Headers.ContentType?.MediaType);
-        Assert.NotNull(avatarRes.Headers.CacheControl);
-        Assert.True(avatarRes.Headers.CacheControl!.Private);
-        Assert.Equal(TimeSpan.FromDays(1), avatarRes.Headers.CacheControl.MaxAge);
-        Assert.Contains("immutable", avatarRes.Headers.CacheControl.Extensions.Select(e => e.Name));
-
-        var avatarBytes = await avatarRes.Content.ReadAsByteArrayAsync(ct);
-        Assert.Equal(sha, Convert.ToHexStringLower(SHA256.HashData(avatarBytes)));
-
-        using var ms = new MemoryStream(avatarBytes);
-        var decoded = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
-        Assert.Equal(256, decoded.PixelWidth);
-        Assert.Equal(256, decoded.PixelHeight);
-        var meta = decoded.Metadata as BitmapMetadata;
-        Assert.Null(meta?.GetQuery("/app1/ifd/{ushort=274}"));
-
-        await app.StopAsync(ct);
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 
     [Fact]
@@ -229,46 +250,53 @@ public sealed class TabletChatAvatarTests
             Path.GetTempPath(),
             imageScaler: new WicTabletImageScaler());
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        var state = app.Services.GetRequiredService<TabletSpikeState>();
+        try
+        {
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
 
-        using var devA = CreateDevice(port, 'a');
-        using var devB = CreateDevice(port, 'b');
-        await devA.GetStringAsync("/tablet/catalog", ct);
-        await devB.GetStringAsync("/tablet/catalog", ct);
-        await devA.PostAsync("/tablet/claim?roleId=r1", null, ct);
+            using var devA = CreateDevice(port, 'a');
+            using var devB = CreateDevice(port, 'b');
+            await devA.GetStringAsync("/tablet/catalog", ct);
+            await devB.GetStringAsync("/tablet/catalog", ct);
+            await devA.PostAsync("/tablet/claim?roleId=r1", null, ct);
 
-        // 1. 选角色头像，释放后清掉
-        Assert.Equal(HttpStatusCode.OK, (await devA.PostAsync("/tablet/avatar?kind=role&roleId=r2", null, ct)).StatusCode);
-        Assert.Equal("role:r2", state.GetClaimedAvatarsSnapshot()["r1"]);
+            // 1. 选角色头像，释放后清掉
+            Assert.Equal(HttpStatusCode.OK, (await devA.PostAsync("/tablet/avatar?kind=role&roleId=r2", null, ct)).StatusCode);
+            Assert.Equal("role:r2", state.GetClaimedAvatarsSnapshot()["r1"]);
 
-        state.Release("app-" + new string('a', 20));
-        Assert.Empty(state.GetClaimedAvatarsSnapshot());
-        await devA.PostAsync("/tablet/claim?roleId=r2", null, ct);
-        Assert.Empty(state.GetClaimedAvatarsSnapshot());
+            state.Release("app-" + new string('a', 20));
+            Assert.Empty(state.GetClaimedAvatarsSnapshot());
+            await devA.PostAsync("/tablet/claim?roleId=r2", null, ct);
+            Assert.Empty(state.GetClaimedAvatarsSnapshot());
 
-        // 2. 选照片：释放后不对外可见且图片端点 404，再次认领后自动恢复
-        using var up = await devA.PostAsync("/tablet/avatar", new ByteArrayContent(CreateJpegWithExif(120, 120)), ct);
-        var sha = JsonDocument.Parse(await up.Content.ReadAsStringAsync(ct)).RootElement.GetProperty("avatar").GetString()!;
-        Assert.Equal(HttpStatusCode.OK, (await devB.GetAsync($"/tablet/avatar/{sha}", ct)).StatusCode);
+            // 2. 选照片：释放后不对外可见且图片端点 404，再次认领后自动恢复
+            using var photoContent = new ByteArrayContent(CreateJpegWithExif(120, 120));
+            using var up = await devA.PostAsync("/tablet/avatar", photoContent, ct);
+            using var upDoc = JsonDocument.Parse(await up.Content.ReadAsStringAsync(ct));
+            var sha = upDoc.RootElement.GetProperty("avatar").GetString()!;
+            Assert.Equal(HttpStatusCode.OK, (await devB.GetAsync($"/tablet/avatar/{sha}", ct)).StatusCode);
 
-        state.Release("app-" + new string('a', 20));
-        Assert.Empty(state.GetClaimedAvatarsSnapshot());
-        Assert.Equal(HttpStatusCode.NotFound, (await devB.GetAsync($"/tablet/avatar/{sha}", ct)).StatusCode);
+            state.Release("app-" + new string('a', 20));
+            Assert.Empty(state.GetClaimedAvatarsSnapshot());
+            Assert.Equal(HttpStatusCode.NotFound, (await devB.GetAsync($"/tablet/avatar/{sha}", ct)).StatusCode);
 
-        await devA.PostAsync("/tablet/claim?roleId=r3", null, ct);
-        Assert.Equal(sha, state.GetClaimedAvatarsSnapshot()["r3"]);
-        Assert.Equal(HttpStatusCode.OK, (await devB.GetAsync($"/tablet/avatar/{sha}", ct)).StatusCode);
+            await devA.PostAsync("/tablet/claim?roleId=r3", null, ct);
+            Assert.Equal(sha, state.GetClaimedAvatarsSnapshot()["r3"]);
+            Assert.Equal(HttpStatusCode.OK, (await devB.GetAsync($"/tablet/avatar/{sha}", ct)).StatusCode);
 
-        // 3. 选 codex 后换局：换局后重新认领依然保留 codex
-        Assert.Equal(HttpStatusCode.OK, (await devA.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
-        Assert.Equal("codex", state.GetClaimedAvatarsSnapshot()["r3"]);
+            // 3. 选 codex 后换局：换局后重新认领依然保留 codex
+            Assert.Equal(HttpStatusCode.OK, (await devA.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
+            Assert.Equal("codex", state.GetClaimedAvatarsSnapshot()["r3"]);
 
-        switchable.Set(CreateContent("第二本"));
-        await Task.Delay(50, ct);
-        Assert.Empty(state.GetClaimedAvatarsSnapshot());
-        await devA.PostAsync("/tablet/claim?roleId=r1", null, ct);
-        Assert.Equal("codex", state.GetClaimedAvatarsSnapshot()["r1"]);
-
-        await app.StopAsync(ct);
+            switchable.Set(CreateContent("第二本"));
+            await Task.Delay(50, ct);
+            Assert.Empty(state.GetClaimedAvatarsSnapshot());
+            await devA.PostAsync("/tablet/claim?roleId=r1", null, ct);
+            Assert.Equal("codex", state.GetClaimedAvatarsSnapshot()["r1"]);
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 }

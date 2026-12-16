@@ -18,10 +18,8 @@ public static partial class TabletWebHost
             HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
-            var identity = key is not null && source is IAuthoritativeSessionSource
-                ? await invokeWithAuthoritativeSessionAsync(source,
-                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
-                : state.CaptureCurrentTaskIdentity(key);
+            var identity = await CaptureAuthoritativeTaskIdentityAsync(
+                source, state, key, invokeWithAuthoritativeSessionAsync, context.RequestAborted);
             var result = await service.ReadAsync(key, identity, context.RequestAborted);
             if (result.StatusCode == StatusCodes.Status200OK && result.Body is TabletSubmissionsView view)
             {
@@ -46,10 +44,8 @@ public static partial class TabletWebHost
             HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
-            var identity = key is not null && source is IAuthoritativeSessionSource
-                ? await invokeWithAuthoritativeSessionAsync(source,
-                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
-                : state.CaptureCurrentTaskIdentity(key);
+            var identity = await CaptureAuthoritativeTaskIdentityAsync(
+                source, state, key, invokeWithAuthoritativeSessionAsync, context.RequestAborted);
             TabletSubmissionRequest? request;
             try
             {

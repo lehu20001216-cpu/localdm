@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using LocalDm.Core.Diagnostics;
+using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
@@ -16,54 +18,269 @@ public interface IDictationAudioSource : IDisposable
     void Stop();
 }
 
-internal static class WaveInDeviceCatalog
+internal static class WasapiDeviceCatalog
 {
+    internal const string NoMicrophoneMessage = "没有找到麦克风，请检查 Windows 设置 → 隐私 → 麦克风。";
+
     public static IReadOnlyList<string> ListDevices()
     {
-#pragma warning disable CS0618
-        int count = WaveInEvent.DeviceCount;
-        var list = new List<string>(count);
-        for (int i = 0; i < count; i++)
+        try
         {
-            var name = WaveInEvent.GetCapabilities(i).ProductName?.Trim();
-            list.Add(string.IsNullOrEmpty(name) ? $"麦克风 {i + 1}" : name);
+            using var enumerator = new MMDeviceEnumerator();
+            using var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
+            var list = new List<string>(endpoints.Count);
+            for (int i = 0; i < endpoints.Count; i++)
+            {
+                using var device = endpoints[i];
+                var name = device.FriendlyName?.Trim();
+                list.Add(string.IsNullOrEmpty(name) ? $"麦克风 {i + 1}" : name);
+            }
+            return list;
         }
-        return list;
-#pragma warning restore CS0618
+        catch (COMException)
+        {
+            return [];
+        }
     }
 
-    public static (int deviceIndex, string deviceName) ResolveDevice(string? preferredDeviceName)
+    internal static int ResolveDeviceIndex(
+        IReadOnlyList<string> deviceNames,
+        string? preferredDeviceName,
+        string? defaultDeviceName = null)
     {
-#pragma warning disable CS0618
-        int count = WaveInEvent.DeviceCount;
-        if (count <= 0)
+        if (deviceNames.Count == 0)
         {
-            throw new InvalidOperationException("没有找到麦克风，请检查 Windows 设置 → 隐私 → 麦克风。");
+            throw new InvalidOperationException(NoMicrophoneMessage);
         }
 
         if (!string.IsNullOrWhiteSpace(preferredDeviceName))
         {
-            for (int i = 0; i < count; i++)
+            var trimmed = preferredDeviceName.Trim();
+
+            // 1. Exact case-insensitive match on full WASAPI FriendlyName.
+            for (int i = 0; i < deviceNames.Count; i++)
             {
-                var capName = WaveInEvent.GetCapabilities(i).ProductName?.Trim();
-                if (string.Equals(capName, preferredDeviceName.Trim(), StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(deviceNames[i], trimmed, StringComparison.OrdinalIgnoreCase))
                 {
-                    return (i, capName ?? $"麦克风 {i + 1}");
+                    return i;
+                }
+            }
+
+            // 2. Legacy 31-character WaveInEvent product-name prefix match.
+            if (trimmed.Length <= 31)
+            {
+                for (int i = 0; i < deviceNames.Count; i++)
+                {
+                    if (deviceNames[i].Length > trimmed.Length
+                        && deviceNames[i].StartsWith(trimmed, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return i;
+                    }
                 }
             }
         }
 
-        var fallbackName = WaveInEvent.GetCapabilities(0).ProductName?.Trim();
-        return (0, string.IsNullOrEmpty(fallbackName) ? "系统默认麦克风" : fallbackName);
-#pragma warning restore CS0618
+        // 3. Fallback to the system default capture endpoint if present.
+        if (!string.IsNullOrWhiteSpace(defaultDeviceName))
+        {
+            var defaultTrimmed = defaultDeviceName.Trim();
+            for (int i = 0; i < deviceNames.Count; i++)
+            {
+                if (string.Equals(deviceNames[i], defaultTrimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    public static (MMDevice Device, string DeviceName) OpenDevice(string? preferredDeviceName)
+    {
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            using var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
+            var devices = new List<MMDevice>(endpoints.Count);
+            var names = new List<string>(endpoints.Count);
+            try
+            {
+                for (int i = 0; i < endpoints.Count; i++)
+                {
+                    var device = endpoints[i];
+                    devices.Add(device);
+                    var name = device.FriendlyName?.Trim();
+                    names.Add(string.IsNullOrEmpty(name) ? $"麦克风 {i + 1}" : name);
+                }
+
+                string? defaultName = TryGetDefaultCaptureName(enumerator);
+                var selectedIndex = ResolveDeviceIndex(names, preferredDeviceName, defaultName);
+                var selectedDevice = devices[selectedIndex];
+                var selectedName = names[selectedIndex];
+
+                for (int i = 0; i < devices.Count; i++)
+                {
+                    if (i != selectedIndex)
+                    {
+                        devices[i].Dispose();
+                    }
+                }
+
+                devices.Clear();
+                return (selectedDevice, selectedName);
+            }
+            finally
+            {
+                foreach (var device in devices)
+                {
+                    device.Dispose();
+                }
+            }
+        }
+        catch (COMException ex)
+        {
+            throw new InvalidOperationException(NoMicrophoneMessage, ex);
+        }
+    }
+
+    private static string? TryGetDefaultCaptureName(MMDeviceEnumerator enumerator)
+    {
+        try
+        {
+            using var comm = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications);
+            if (!string.IsNullOrWhiteSpace(comm.FriendlyName))
+            {
+                return comm.FriendlyName.Trim();
+            }
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            using var console = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
+            return console.FriendlyName?.Trim();
+        }
+        catch
+        {
+            return null;
+        }
     }
 }
 
-internal sealed class WaveInAudioSource : IDictationAudioSource
+/// <summary>
+/// 将 WASAPI 原生格式音频流（如 48 kHz 立体声 float、44.1 kHz 单声道 float 或 16 kHz 单声道 PCM16）
+/// 实时转换为 16 kHz 单声道 16-bit 有符号 PCM 帧。
+/// </summary>
+internal sealed class WasapiPcm16kConverter
 {
-#pragma warning disable CS0618
-    private WaveInEvent? _mic;
-#pragma warning restore CS0618
+    private readonly bool _isPassThroughPcm16kMono;
+    private readonly BufferedWaveProvider? _buffered;
+    private readonly ISampleProvider? _pipeline;
+    private readonly float[] _floatBuffer = new float[4096];
+
+    public WasapiPcm16kConverter(WaveFormat inputFormat)
+    {
+        ArgumentNullException.ThrowIfNull(inputFormat);
+
+        if (inputFormat.Encoding == WaveFormatEncoding.Pcm
+            && inputFormat.SampleRate == 16000
+            && inputFormat.BitsPerSample == 16
+            && inputFormat.Channels == 1)
+        {
+            _isPassThroughPcm16kMono = true;
+            return;
+        }
+
+        _buffered = new BufferedWaveProvider(inputFormat, TimeSpan.FromSeconds(2))
+        {
+            DiscardOnBufferOverflow = true,
+            ReadFully = false,
+        };
+
+        ISampleProvider provider = _buffered.ToSampleProvider();
+        if (provider.WaveFormat.Channels == 2)
+        {
+            provider = new StereoToMonoSampleProvider(provider);
+        }
+        else if (provider.WaveFormat.Channels > 2)
+        {
+            provider = new MultiplexingSampleProvider([provider], 1);
+        }
+
+        if (provider.WaveFormat.SampleRate != 16000)
+        {
+            provider = new WdlResamplingSampleProvider(provider, 16000);
+        }
+
+        _pipeline = provider;
+    }
+
+    public byte[] Convert(byte[] buffer, int bytesRecorded)
+    {
+        if (bytesRecorded <= 0)
+        {
+            return [];
+        }
+
+        return Convert(buffer.AsSpan(0, bytesRecorded));
+    }
+
+    public byte[] Convert(ReadOnlySpan<byte> buffer)
+    {
+        if (buffer.IsEmpty)
+        {
+            return [];
+        }
+
+        if (_isPassThroughPcm16kMono)
+        {
+            var evenBytes = buffer.Length & ~1;
+            if (evenBytes <= 0)
+            {
+                return [];
+            }
+
+            return buffer[..evenBytes].ToArray();
+        }
+
+        _buffered!.AddSamples(buffer);
+        var samples = new List<float>();
+        int read;
+        while ((read = _pipeline!.Read(_floatBuffer)) > 0)
+        {
+            for (int i = 0; i < read; i++)
+            {
+                samples.Add(_floatBuffer[i]);
+            }
+        }
+
+        if (samples.Count == 0)
+        {
+            return [];
+        }
+
+        var pcm = new byte[samples.Count * 2];
+        for (int i = 0; i < samples.Count; i++)
+        {
+            short sample = (short)Math.Clamp(MathF.Round(samples[i] * 32767f), short.MinValue, short.MaxValue);
+            BitConverter.TryWriteBytes(pcm.AsSpan(i * 2, 2), sample);
+        }
+
+        return pcm;
+    }
+}
+
+internal sealed class WasapiAudioSource : IDictationAudioSource
+{
+    private const int MaxEmitChunkBytes = 32000;
+
+    private readonly object _gate = new();
+    private MMDevice? _device;
+    private WasapiRecorder? _capture;
+    private WasapiPcm16kConverter? _converter;
     private bool _disposed;
 
     public event Action<byte[]>? PcmDataAvailable;
@@ -74,72 +291,176 @@ internal sealed class WaveInAudioSource : IDictationAudioSource
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var (deviceIndex, deviceName) = WaveInDeviceCatalog.ResolveDevice(preferredDeviceName);
-        ActiveDeviceName = deviceName;
-
-#pragma warning disable CS0618
-        _mic = new WaveInEvent
-#pragma warning restore CS0618
+        MMDevice? device = null;
+        WasapiRecorder? capture = null;
+        bool published = false;
+        try
         {
-            DeviceNumber = deviceIndex,
-            WaveFormat = new WaveFormat(16000, 16, 1),
-            BufferMilliseconds = 64,
-        };
+            string deviceName;
+            (device, deviceName) = WasapiDeviceCatalog.OpenDevice(preferredDeviceName);
+            capture = new WasapiRecorderBuilder()
+                .WithDevice(device)
+                .WithEventSync()
+                .WithBufferLength(40)
+                .Build();
+            var converter = new WasapiPcm16kConverter(capture.WaveFormat);
 
-        _mic.DataAvailable += (_, e) =>
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                _device = device;
+                _capture = capture;
+                _converter = converter;
+                ActiveDeviceName = deviceName;
+                published = true;
+            }
+
+            capture.DataAvailable += OnDataAvailable;
+            capture.StartRecording();
+            RunLog.Write("Dictation", $"开始录音（WASAPI）设备={deviceName} 格式={capture.WaveFormat.SampleRate}Hz/{capture.WaveFormat.Channels}ch");
+        }
+        catch
         {
-            if (e.BytesRecorded <= 0)
+            if (published)
+            {
+                Stop();
+            }
+            else
+            {
+                if (capture is not null)
+                {
+                    capture.DataAvailable -= OnDataAvailable;
+                    try { capture.StopRecording(); } catch { }
+                    capture.Dispose();
+                }
+
+                device?.Dispose();
+            }
+            throw;
+        }
+    }
+
+    private void OnDataAvailable(
+        ReadOnlySpan<byte> buffer,
+        AudioClientBufferFlags flags,
+        long devicePosition,
+        long qpcPosition)
+    {
+        if (buffer.IsEmpty)
+        {
+            return;
+        }
+
+        WasapiPcm16kConverter? converter;
+        lock (_gate)
+        {
+            if (_disposed || _capture is null)
             {
                 return;
             }
-            var copy = new byte[e.BytesRecorded];
-            Buffer.BlockCopy(e.Buffer, 0, copy, 0, e.BytesRecorded);
-            PcmDataAvailable?.Invoke(copy);
-        };
 
-        _mic.StartRecording();
-        RunLog.Write("Dictation", $"开始录音 设备=[{deviceIndex}] {deviceName}");
+            converter = _converter;
+        }
+
+        if (converter is null)
+        {
+            return;
+        }
+
+        try
+        {
+            byte[] pcm = (flags & AudioClientBufferFlags.Silent) != 0
+                ? converter.Convert(new byte[buffer.Length], buffer.Length)
+                : converter.Convert(buffer);
+            if (pcm.Length == 0)
+            {
+                return;
+            }
+
+            if (pcm.Length <= MaxEmitChunkBytes)
+            {
+                PcmDataAvailable?.Invoke(pcm);
+                return;
+            }
+
+            for (int offset = 0; offset < pcm.Length; offset += MaxEmitChunkBytes)
+            {
+                int len = Math.Min(MaxEmitChunkBytes, pcm.Length - offset);
+                var chunk = new byte[len];
+                Buffer.BlockCopy(pcm, offset, chunk, 0, len);
+                PcmDataAvailable?.Invoke(chunk);
+            }
+        }
+        catch
+        {
+            // Never let exceptions escape onto the native WASAPI capture thread.
+        }
     }
 
     public void Stop()
     {
-        if (_mic is not null)
+        WasapiRecorder? capture;
+        MMDevice? device;
+        lock (_gate)
         {
+            capture = _capture;
+            device = _device;
+            _capture = null;
+            _device = null;
+            _converter = null;
+        }
+
+        if (capture is not null)
+        {
+            capture.DataAvailable -= OnDataAvailable;
             try
             {
-                _mic.StopRecording();
+                capture.StopRecording();
             }
             catch
             {
             }
-            _mic.Dispose();
-            _mic = null;
+            capture.Dispose();
         }
+
+        device?.Dispose();
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        lock (_gate)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+            _disposed = true;
         }
         Stop();
-        _disposed = true;
     }
 }
 
-internal sealed class WaveInLevelMonitor : IDisposable
+internal sealed class DictationLevelMonitor : IDisposable
 {
-    private readonly WaveInAudioSource _source = new();
+    private readonly WasapiAudioSource _source = new();
     private readonly Action<double> _onLevel;
     private long _lastEmitTicks;
     private bool _disposed;
 
-    public WaveInLevelMonitor(string? deviceName, Action<double> onLevel)
+    public DictationLevelMonitor(string? deviceName, Action<double> onLevel)
     {
         _onLevel = onLevel;
         _source.PcmDataAvailable += OnData;
-        _source.Start(deviceName);
+        try
+        {
+            _source.Start(deviceName);
+        }
+        catch
+        {
+            _source.PcmDataAvailable -= OnData;
+            _source.Dispose();
+            throw;
+        }
     }
 
     private void OnData(byte[] pcm)

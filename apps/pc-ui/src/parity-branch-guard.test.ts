@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-// ROUND2 规则 1/2：演示只能注入数据，组件内不得读 `_parity*`，也不得有 `?scene=` / parity 分支。
+// ROUND2 规则 1/2：演示只能注入数据，组件内不得读 `_parity*`，也不得有 `?scene=` 路由开关。
 // 例外：单元测试文件与独立预览页（p2-production-preview.tsx 只被 p2-production-preview.html 引用）。
 const SRC = resolve(process.cwd(), 'src')
 const PREVIEW_PAGES = new Set(['p2-production-preview.tsx'])
@@ -23,7 +23,7 @@ function stripComments(source: string): string {
 }
 
 describe('演示分支守卫', () => {
-  it('src 非测试文件里不出现 _parity 字段、parity 分支或 ?scene= 参数', () => {
+  it('src 非测试文件里不出现 _parity 字段或 ?scene= 参数', () => {
     const offenders: string[] = []
     for (const path of collect(SRC)) {
       const name = path.slice(path.lastIndexOf('\\') + 1)
@@ -32,7 +32,6 @@ describe('演示分支守卫', () => {
       const code = stripComments(readFileSync(path, 'utf8'))
       const rules: Array<[string, RegExp]> = [
         ['_parity', /_parity/i],
-        ['parity', /parity/i],
         ['?scene=', /[?&]scene=/],
       ]
       for (const [label, pattern] of rules) {

@@ -499,25 +499,15 @@ public sealed class TabletSecurityAndConcurrencyTests
     [Fact]
     public async Task CurrentSessionPublicFeedSource_reads_session_on_dispatcher_thread()
     {
-        Dispatcher? dispatcher = null;
-        var ready = new ManualResetEventSlim();
-        var uiThread = new Thread(() =>
-        {
-            dispatcher = Dispatcher.CurrentDispatcher;
-            ready.Set();
-            Dispatcher.Run();
-        });
-        uiThread.SetApartmentState(ApartmentState.STA);
-        uiThread.IsBackground = true;
-        uiThread.Start();
-        ready.Wait(TestContext.Current.CancellationToken);
+        using var sta = StaDispatcherHost.Start(TestContext.Current.CancellationToken);
+        var dispatcher = sta.Dispatcher;
 
+        var tempDir = Path.Combine(Path.GetTempPath(), $"localdm-test-{Guid.NewGuid():N}");
         try
         {
             var observedThreads = new List<int>();
-            var store = new LocalDm.Infrastructure.Storage.SessionStore(
-                Path.Combine(Path.GetTempPath(), $"localdm-test-{Guid.NewGuid():N}"));
-            var sessionView = await dispatcher!.InvokeAsync(() => new SessionViewModel(new CommandDispatcher(store)));
+            using var store = new LocalDm.Infrastructure.Storage.SessionStore(tempDir);
+            var sessionView = await dispatcher.InvokeAsync(() => new SessionViewModel(new CommandDispatcher(store)));
             var feedSource = new CurrentSessionPublicFeedSource(
                 new EmptyFeed(),
                 () =>
@@ -532,12 +522,24 @@ public sealed class TabletSecurityAndConcurrencyTests
                 TestContext.Current.CancellationToken);
 
             Assert.NotEmpty(observedThreads);
-            Assert.All(observedThreads, id => Assert.Equal(uiThread.ManagedThreadId, id));
+            Assert.All(observedThreads, id => Assert.Equal(sta.ThreadId, id));
         }
         finally
         {
-            dispatcher!.InvokeShutdown();
-            uiThread.Join(TimeSpan.FromSeconds(5));
+            sta.Dispose();
+            try
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
     }
 

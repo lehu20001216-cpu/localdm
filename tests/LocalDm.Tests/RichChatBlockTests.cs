@@ -28,7 +28,6 @@ public sealed class RichChatBlockTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -298,57 +297,64 @@ public sealed class RichChatBlockTests : IDisposable
             contentRoot,
             speech: speechBridge,
             time: new SteppingTimeProvider());
-        var port = await TabletTestEndpoint.StartAsync(app, TestContext.Current.CancellationToken);
-        using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true })
-        {
-            BaseAddress = new Uri($"http://127.0.0.1:{port}"),
-        };
         var ct = TestContext.Current.CancellationToken;
-        Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
-
-        // 非法附卡：幻觉卡 -> 400；未发放卡 -> 403；专属卡 -> 403；混选未发放卡(Fail-Closed) -> 403；超过 3 张卡 -> 400
-        var badHallucinated = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看这张", attachedCardId = "nope" }, ct);
-        Assert.Equal(HttpStatusCode.BadRequest, badHallucinated.StatusCode);
-
-        var badUnreleased = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看这张", attachedCardId = "pub-m2-unreleased" }, ct);
-        Assert.Equal(HttpStatusCode.Forbidden, badUnreleased.StatusCode);
-
-        var badExclusive = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看这张", attachedCardId = "priv-role-a-m1" }, ct);
-        Assert.Equal(HttpStatusCode.Forbidden, badExclusive.StatusCode);
-
-        var badMixedUnreleased = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看两张", attachedCardIds = new[] { "pub-m1", "pub-m2-unreleased" } }, ct);
-        Assert.Equal(HttpStatusCode.Forbidden, badMixedUnreleased.StatusCode);
-
-        var badTooMany = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看四张", attachedCardIds = new[] { "pub-m1", "pub-m2-unreleased", "priv-role-a-m1", "priv-role-b-m1" } }, ct);
-        Assert.Equal(HttpStatusCode.BadRequest, badTooMany.StatusCode);
-
-        Assert.Empty(fixture.Gateway.Requests);
-
-        // 合法附卡：已发放公开卡
-        fixture.Gateway.NextReply = "这张账本记录了昨晚九点的货物。\n〔展示线索：id=pub-m1〕";
-        var okSay = await clientA.PostAsJsonAsync("/tablet/say", new
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
         {
-            text = "@主持人 这张账本上的数字是什么意思？",
-            attachedCardIds = new[] { "pub-m1" },
-        }, ct);
-        Assert.Equal(HttpStatusCode.Accepted, okSay.StatusCode);
-        await WaitUntilAsync(() => !fixture.Host.IsBusy && fixture.Gateway.Requests.Count == 1);
-        await WaitUntilAsync(async () =>
-            (await fixture.Store.ReadPublicMessagesAsync(fixture.Host.Session.Session!.SessionId, 0, 50, ct)).Count >= 2);
+            using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+            };
+            Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
 
-        // 1) AI user prompt 必须注入线索名与 cardId
-        var userPrompt = fixture.Gateway.Requests[0].Messages.Last(m => m.Role == "user").Content;
-        Assert.Contains("码头账本（权威名）", userPrompt, StringComparison.Ordinal);
-        Assert.Contains("pub-m1", userPrompt, StringComparison.Ordinal);
+            // 非法附卡：幻觉卡 -> 400；未发放卡 -> 403；专属卡 -> 403；混选未发放卡(Fail-Closed) -> 403；超过 3 张卡 -> 400
+            var badHallucinated = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看这张", attachedCardId = "nope" }, ct);
+            Assert.Equal(HttpStatusCode.BadRequest, badHallucinated.StatusCode);
 
-        // 2) /tablet/public 下发可选 blocks（玩家附卡 + DM 展示线索）
-        using var pubDoc = JsonDocument.Parse(await clientA.GetStringAsync("/tablet/public?after=0", ct));
-        var messages = pubDoc.RootElement.GetProperty("messages").EnumerateArray().ToArray();
-        var playerWire = messages.Last(m => m.GetProperty("kind").GetString() == "PlayerSpeech");
-        var playerCardId = playerWire.GetProperty("blocks")[1].GetProperty("cards")[0].GetProperty("cardId").GetString();
-        Assert.Equal("pub-m1", playerCardId);
-        var hostWire = messages.Last(m => m.GetProperty("kind").GetString() == "HostReply");
-        Assert.Equal("pub-m1", hostWire.GetProperty("blocks")[1].GetProperty("cards")[0].GetProperty("cardId").GetString());
+            var badUnreleased = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看这张", attachedCardId = "pub-m2-unreleased" }, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, badUnreleased.StatusCode);
+
+            var badExclusive = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看这张", attachedCardId = "priv-role-a-m1" }, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, badExclusive.StatusCode);
+
+            var badMixedUnreleased = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看两张", attachedCardIds = new[] { "pub-m1", "pub-m2-unreleased" } }, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, badMixedUnreleased.StatusCode);
+
+            var badTooMany = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看四张", attachedCardIds = new[] { "pub-m1", "pub-m2-unreleased", "priv-role-a-m1", "priv-role-b-m1" } }, ct);
+            Assert.Equal(HttpStatusCode.BadRequest, badTooMany.StatusCode);
+
+            Assert.Empty(fixture.Gateway.Requests);
+
+            // 合法附卡：已发放公开卡
+            fixture.Gateway.NextReply = "这张账本记录了昨晚九点的货物。\n〔展示线索：id=pub-m1〕";
+            var okSay = await clientA.PostAsJsonAsync("/tablet/say", new
+            {
+                text = "@主持人 这张账本上的数字是什么意思？",
+                attachedCardIds = new[] { "pub-m1" },
+            }, ct);
+            Assert.Equal(HttpStatusCode.Accepted, okSay.StatusCode);
+            await WaitUntilAsync(() => !fixture.Host.IsBusy && fixture.Gateway.Requests.Count == 1);
+            await WaitUntilAsync(async () =>
+                (await fixture.Store.ReadPublicMessagesAsync(fixture.Host.Session.Session!.SessionId, 0, 50, ct)).Count >= 2);
+
+            // 1) AI user prompt 必须注入线索名与 cardId
+            var userPrompt = fixture.Gateway.Requests[0].Messages.Last(m => m.Role == "user").Content;
+            Assert.Contains("码头账本（权威名）", userPrompt, StringComparison.Ordinal);
+            Assert.Contains("pub-m1", userPrompt, StringComparison.Ordinal);
+
+            // 2) /tablet/public 下发可选 blocks（玩家附卡 + DM 展示线索）
+            using var pubDoc = JsonDocument.Parse(await clientA.GetStringAsync("/tablet/public?after=0", ct));
+            var messages = pubDoc.RootElement.GetProperty("messages").EnumerateArray().ToArray();
+            var playerWire = messages.Last(m => m.GetProperty("kind").GetString() == "PlayerSpeech");
+            var playerCardId = playerWire.GetProperty("blocks")[1].GetProperty("cards")[0].GetProperty("cardId").GetString();
+            Assert.Equal("pub-m1", playerCardId);
+            var hostWire = messages.Last(m => m.GetProperty("kind").GetString() == "HostReply");
+            Assert.Equal("pub-m1", hostWire.GetProperty("blocks")[1].GetProperty("cards")[0].GetProperty("cardId").GetString());
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 
     [Fact]
@@ -368,64 +374,71 @@ public sealed class RichChatBlockTests : IDisposable
             ["--urls", TabletTestEndpoint.ListenUrl],
             contentRoot,
             whisper: whisperBridge);
-        var port = await TabletTestEndpoint.StartAsync(app, TestContext.Current.CancellationToken);
-        var baseUri = new Uri($"http://127.0.0.1:{port}");
-        using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
         var ct = TestContext.Current.CancellationToken;
-
-        Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/tablet/catalog", ct)).StatusCode);
-
-        // 订阅 SSE
-        using var eventsResponse = await clientA.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, ct);
-        Assert.Equal(HttpStatusCode.OK, eventsResponse.StatusCode);
-        await using var eventStream = await eventsResponse.Content.ReadAsStreamAsync(ct);
-        using var reader = new StreamReader(eventStream);
-
-        // 非法附卡：role-a 附带 role-b 专属卡 -> 403；附带未发放卡 -> 403；附带不存在卡 -> 400
-        Assert.Equal(HttpStatusCode.Forbidden, (await clientA.PostAsJsonAsync("/tablet/whisper", new { text = "看B卡", attachedCardId = "priv-role-b-m1" }, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await clientA.PostAsJsonAsync("/tablet/whisper", new { text = "看未发卡", attachedCardId = "pub-m2-unreleased" }, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await clientA.PostAsJsonAsync("/tablet/whisper", new { text = "看假卡", attachedCardId = "fake" }, ct)).StatusCode);
-        Assert.Empty(fixture.Gateway.Requests);
-
-        // 合法附卡：role-a 附带自己的已发放专属卡 priv-role-a-m1；模型回复混入跨角色越权卡 priv-role-b-m1 与非法提议，均须被裁掉
-        fixture.Gateway.NextReply = """
-            这是只有你收到的密钥。
-            〔展示线索：id=priv-role-a-m1〕
-            〔展示线索：id=priv-role-b-m1〕
-            〔提议：推进环节〕
-            """;
-        var okWhisper = await clientA.PostAsJsonAsync("/tablet/whisper", new
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
         {
-            text = "我自己的密信是什么意思？",
-            attachedCardId = "priv-role-a-m1",
-        }, ct);
-        Assert.Equal(HttpStatusCode.OK, okWhisper.StatusCode);
+            var baseUri = new Uri($"http://127.0.0.1:{port}");
+            using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
 
-        // 1) AI user prompt 注入了专属卡名字和 id
-        var userPrompt = fixture.Gateway.Requests[0].Messages.Last(m => m.Role == "user").Content;
-        Assert.Contains("甲的密信（权威名）", userPrompt, StringComparison.Ordinal);
-        Assert.Contains("priv-role-a-m1", userPrompt, StringComparison.Ordinal);
+            Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/tablet/catalog", ct)).StatusCode);
 
-        // 2) HTTP 响应、GET /tablet/whisper 历史与 SSE 事件均含 blocks 且已裁剪掉 priv-role-b-m1 和 action_card
-        var replyJson = await okWhisper.Content.ReadAsStringAsync(ct);
-        Assert.DoesNotContain("〔", replyJson, StringComparison.Ordinal);
-        Assert.DoesNotContain("priv-role-b-m1", replyJson, StringComparison.Ordinal);
-        Assert.DoesNotContain("action_card", replyJson, StringComparison.Ordinal);
-        Assert.Contains("priv-role-a-m1", replyJson, StringComparison.Ordinal);
+            // 订阅 SSE
+            using var eventsResponse = await clientA.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, ct);
+            Assert.Equal(HttpStatusCode.OK, eventsResponse.StatusCode);
+            await using var eventStream = await eventsResponse.Content.ReadAsStreamAsync(ct);
+            using var reader = new StreamReader(eventStream);
 
-        var sseChunk = await ReadUntilAsync(reader, "priv-role-a-m1", TimeSpan.FromSeconds(5), ct);
-        Assert.Contains("event: whisper", sseChunk, StringComparison.Ordinal);
-        Assert.Contains("\"blocks\"", sseChunk, StringComparison.Ordinal);
-        Assert.DoesNotContain("priv-role-b-m1", sseChunk, StringComparison.Ordinal);
+            // 非法附卡：role-a 附带 role-b 专属卡 -> 403；附带未发放卡 -> 403；附带不存在卡 -> 400
+            Assert.Equal(HttpStatusCode.Forbidden, (await clientA.PostAsJsonAsync("/tablet/whisper", new { text = "看B卡", attachedCardId = "priv-role-b-m1" }, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await clientA.PostAsJsonAsync("/tablet/whisper", new { text = "看未发卡", attachedCardId = "pub-m2-unreleased" }, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await clientA.PostAsJsonAsync("/tablet/whisper", new { text = "看假卡", attachedCardId = "fake" }, ct)).StatusCode);
+            Assert.Empty(fixture.Gateway.Requests);
 
-        using var historyDoc = JsonDocument.Parse(await clientA.GetStringAsync("/tablet/whisper", ct));
-        var historyMessages = historyDoc.RootElement.GetProperty("messages");
-        Assert.Equal(2, historyMessages.GetArrayLength());
-        Assert.Equal("user", historyMessages[0].GetProperty("role").GetString());
-        Assert.Equal("priv-role-a-m1", historyMessages[0].GetProperty("blocks")[1].GetProperty("cards")[0].GetProperty("cardId").GetString());
-        Assert.Equal("assistant", historyMessages[1].GetProperty("role").GetString());
-        Assert.Equal("priv-role-a-m1", historyMessages[1].GetProperty("blocks")[1].GetProperty("cards")[0].GetProperty("cardId").GetString());
+            // 合法附卡：role-a 附带自己的已发放专属卡 priv-role-a-m1；模型回复混入跨角色越权卡 priv-role-b-m1 与非法提议，均须被裁掉
+            fixture.Gateway.NextReply = """
+                这是只有你收到的密钥。
+                〔展示线索：id=priv-role-a-m1〕
+                〔展示线索：id=priv-role-b-m1〕
+                〔提议：推进环节〕
+                """;
+            var okWhisper = await clientA.PostAsJsonAsync("/tablet/whisper", new
+            {
+                text = "我自己的密信是什么意思？",
+                attachedCardId = "priv-role-a-m1",
+            }, ct);
+            Assert.Equal(HttpStatusCode.OK, okWhisper.StatusCode);
+
+            // 1) AI user prompt 注入了专属卡名字和 id
+            var userPrompt = fixture.Gateway.Requests[0].Messages.Last(m => m.Role == "user").Content;
+            Assert.Contains("甲的密信（权威名）", userPrompt, StringComparison.Ordinal);
+            Assert.Contains("priv-role-a-m1", userPrompt, StringComparison.Ordinal);
+
+            // 2) HTTP 响应、GET /tablet/whisper 历史与 SSE 事件均含 blocks 且已裁剪掉 priv-role-b-m1 和 action_card
+            var replyJson = await okWhisper.Content.ReadAsStringAsync(ct);
+            Assert.DoesNotContain("〔", replyJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("priv-role-b-m1", replyJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("action_card", replyJson, StringComparison.Ordinal);
+            Assert.Contains("priv-role-a-m1", replyJson, StringComparison.Ordinal);
+
+            var sseChunk = await ReadUntilAsync(reader, "priv-role-a-m1", TimeSpan.FromSeconds(5), ct);
+            Assert.Contains("event: whisper", sseChunk, StringComparison.Ordinal);
+            Assert.Contains("\"blocks\"", sseChunk, StringComparison.Ordinal);
+            Assert.DoesNotContain("priv-role-b-m1", sseChunk, StringComparison.Ordinal);
+
+            using var historyDoc = JsonDocument.Parse(await clientA.GetStringAsync("/tablet/whisper", ct));
+            var historyMessages = historyDoc.RootElement.GetProperty("messages");
+            Assert.Equal(2, historyMessages.GetArrayLength());
+            Assert.Equal("user", historyMessages[0].GetProperty("role").GetString());
+            Assert.Equal("priv-role-a-m1", historyMessages[0].GetProperty("blocks")[1].GetProperty("cards")[0].GetProperty("cardId").GetString());
+            Assert.Equal("assistant", historyMessages[1].GetProperty("role").GetString());
+            Assert.Equal("priv-role-a-m1", historyMessages[1].GetProperty("blocks")[1].GetProperty("cards")[0].GetProperty("cardId").GetString());
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 
     [Fact]
@@ -562,7 +575,7 @@ public sealed class RichChatBlockTests : IDisposable
     public async Task Legacy_sqlite_tables_without_blocks_json_migrate_idempotently_and_preserve_plaintext_messages()
     {
         var dbPath = Path.Combine(_root, "legacy-blocks.db");
-        await using (var conn = new SqliteConnection($"Data Source={dbPath}"))
+        await using (var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
         {
             await conn.OpenAsync(TestContext.Current.CancellationToken);
             await using var cmd = conn.CreateCommand();
@@ -732,75 +745,82 @@ public sealed class RichChatBlockTests : IDisposable
             contentRoot,
             whisper: new StoreTabletWhisper(fixture.Store),
             audioLibrary: library);
-        var port = await TabletTestEndpoint.StartAsync(app, TestContext.Current.CancellationToken);
-        var baseUri = new Uri($"http://127.0.0.1:{port}");
         var ct = TestContext.Current.CancellationToken;
-        using var anonymous = new HttpClient { BaseAddress = baseUri };
-        using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
-        using var clientB = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
-
-        // 没有设备会话：401，不泄露音频是否存在。
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/tablet/audio/cue-a", ct)).StatusCode);
-
-        Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await clientB.PostAsync("/tablet/claim?roleId=role-b", null, ct)).StatusCode);
-
-        // 仅知道 cueId 不构成实际私发记录：没有成功投递消息时，播放与完成回执都不可用。
-        Assert.Equal(HttpStatusCode.NotFound, (await clientA.GetAsync("/tablet/audio/cue-a", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await clientA.PostAsync("/tablet/audio/cue-a/played", null, ct)).StatusCode);
-
-        AudioClipChatBlock PrivateAudio() => new()
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
         {
-            CueId = "cue-a",
-            Label = "只给甲",
-            Url = "/tablet/audio/cue-a",
-            TargetRoleId = "role-a",
-        };
-        var firstDelivery = await fixture.Host.SendPrivateWhisperAsync("role-a", "第一条私发", [PrivateAudio()], ct);
-        var secondDelivery = await fixture.Host.SendPrivateWhisperAsync("role-a", "再次私发", [PrivateAudio()], ct);
+            var baseUri = new Uri($"http://127.0.0.1:{port}");
+            using var anonymous = new HttpClient { BaseAddress = baseUri };
+            using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
+            using var clientB = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
 
-        // 投递序号来自已落库的私聊消息；同一个 cue 的两次投递可分别读取。
-        Assert.Equal(HttpStatusCode.OK,
-            (await clientA.GetAsync($"/tablet/audio/cue-a?deliveryId={firstDelivery.Sequence}", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK,
-            (await clientA.GetAsync($"/tablet/audio/cue-a?deliveryId={secondDelivery.Sequence}", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound,
-            (await clientA.GetAsync($"/tablet/audio/cue-a?deliveryId={secondDelivery.Sequence + 100}", ct)).StatusCode);
+            // 没有设备会话：401，不泄露音频是否存在。
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/tablet/audio/cue-a", ct)).StatusCode);
 
-        using (var ranged = new HttpRequestMessage(HttpMethod.Get,
-                   $"/tablet/audio/cue-a?deliveryId={firstDelivery.Sequence}"))
-        {
-            ranged.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1);
-            var response = await clientA.SendAsync(ranged, ct);
-            Assert.Equal(HttpStatusCode.PartialContent, response.StatusCode);
-            Assert.Equal(2, (await response.Content.ReadAsByteArrayAsync(ct)).Length);
+            Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await clientB.PostAsync("/tablet/claim?roleId=role-b", null, ct)).StatusCode);
+
+            // 仅知道 cueId 不构成实际私发记录：没有成功投递消息时，播放与完成回执都不可用。
+            Assert.Equal(HttpStatusCode.NotFound, (await clientA.GetAsync("/tablet/audio/cue-a", ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await clientA.PostAsync("/tablet/audio/cue-a/played", null, ct)).StatusCode);
+
+            AudioClipChatBlock PrivateAudio() => new()
+            {
+                CueId = "cue-a",
+                Label = "只给甲",
+                Url = "/tablet/audio/cue-a",
+                TargetRoleId = "role-a",
+            };
+            var firstDelivery = await fixture.Host.SendPrivateWhisperAsync("role-a", "第一条私发", [PrivateAudio()], ct);
+            var secondDelivery = await fixture.Host.SendPrivateWhisperAsync("role-a", "再次私发", [PrivateAudio()], ct);
+
+            // 投递序号来自已落库的私聊消息；同一个 cue 的两次投递可分别读取。
+            Assert.Equal(HttpStatusCode.OK,
+                (await clientA.GetAsync($"/tablet/audio/cue-a?deliveryId={firstDelivery.Sequence}", ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK,
+                (await clientA.GetAsync($"/tablet/audio/cue-a?deliveryId={secondDelivery.Sequence}", ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound,
+                (await clientA.GetAsync($"/tablet/audio/cue-a?deliveryId={secondDelivery.Sequence + 100}", ct)).StatusCode);
+
+            using (var ranged = new HttpRequestMessage(HttpMethod.Get,
+                       $"/tablet/audio/cue-a?deliveryId={firstDelivery.Sequence}"))
+            {
+                ranged.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1);
+                var response = await clientA.SendAsync(ranged, ct);
+                Assert.Equal(HttpStatusCode.PartialContent, response.StatusCode);
+                Assert.Equal(2, (await response.Content.ReadAsByteArrayAsync(ct)).Length);
+            }
+
+            // 别的角色：403（防串号）；公放音频不绑定角色，任设备可读。
+            Assert.Equal(HttpStatusCode.Forbidden, (await clientB.GetAsync("/tablet/audio/cue-a", ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await clientB.GetAsync("/tablet/audio/cue-all", ct)).StatusCode);
+
+            // 回执幂等：重复上报不重复计数，也不接受别的角色替别人报。
+            Assert.Equal(HttpStatusCode.Forbidden,
+                (await clientB.PostAsync($"/tablet/audio/cue-a/played?deliveryId={firstDelivery.Sequence}", null, ct)).StatusCode);
+            using (var firstResponse = await clientA.PostAsync(
+                       $"/tablet/audio/cue-a/played?deliveryId={firstDelivery.Sequence}", null, ct))
+            using (var first = JsonDocument.Parse(await firstResponse.Content.ReadAsStringAsync(ct)))
+            {
+                Assert.Equal(1, first.RootElement.GetProperty("done").GetInt32());
+                Assert.Equal(1, first.RootElement.GetProperty("total").GetInt32());
+            }
+
+            using (var secondResponse = await clientA.PostAsync(
+                       $"/tablet/audio/cue-a/played?deliveryId={firstDelivery.Sequence}", null, ct))
+            using (var second = JsonDocument.Parse(await secondResponse.Content.ReadAsStringAsync(ct)))
+            {
+                Assert.Equal(1, second.RootElement.GetProperty("done").GetInt32());
+                Assert.Equal(["role-a"], second.RootElement.GetProperty("played").EnumerateArray().Select(e => e.GetString()).ToArray());
+            }
+
+            Assert.Equal(HttpStatusCode.NotFound,
+                (await clientA.PostAsync($"/tablet/audio/cue-a/played?deliveryId={secondDelivery.Sequence + 100}", null, ct)).StatusCode);
         }
-
-        // 别的角色：403（防串号）；公放音频不绑定角色，任设备可读。
-        Assert.Equal(HttpStatusCode.Forbidden, (await clientB.GetAsync("/tablet/audio/cue-a", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await clientB.GetAsync("/tablet/audio/cue-all", ct)).StatusCode);
-
-        // 回执幂等：重复上报不重复计数，也不接受别的角色替别人报。
-        Assert.Equal(HttpStatusCode.Forbidden,
-            (await clientB.PostAsync($"/tablet/audio/cue-a/played?deliveryId={firstDelivery.Sequence}", null, ct)).StatusCode);
-        using (var firstResponse = await clientA.PostAsync(
-                   $"/tablet/audio/cue-a/played?deliveryId={firstDelivery.Sequence}", null, ct))
-        using (var first = JsonDocument.Parse(await firstResponse.Content.ReadAsStringAsync(ct)))
+        finally
         {
-            Assert.Equal(1, first.RootElement.GetProperty("done").GetInt32());
-            Assert.Equal(1, first.RootElement.GetProperty("total").GetInt32());
+            await app.StopAsync(ct);
         }
-
-        using (var secondResponse = await clientA.PostAsync(
-                   $"/tablet/audio/cue-a/played?deliveryId={firstDelivery.Sequence}", null, ct))
-        using (var second = JsonDocument.Parse(await secondResponse.Content.ReadAsStringAsync(ct)))
-        {
-            Assert.Equal(1, second.RootElement.GetProperty("done").GetInt32());
-            Assert.Equal(["role-a"], second.RootElement.GetProperty("played").EnumerateArray().Select(e => e.GetString()).ToArray());
-        }
-
-        Assert.Equal(HttpStatusCode.NotFound,
-            (await clientA.PostAsync($"/tablet/audio/cue-a/played?deliveryId={secondDelivery.Sequence + 100}", null, ct)).StatusCode);
     }
 
     [Fact]
@@ -818,46 +838,53 @@ public sealed class RichChatBlockTests : IDisposable
             feedSource,
             ["--urls", TabletTestEndpoint.ListenUrl],
             contentRoot);
-        var port = await TabletTestEndpoint.StartAsync(app, TestContext.Current.CancellationToken);
-        var baseUri = new Uri($"http://127.0.0.1:{port}");
         var ct = TestContext.Current.CancellationToken;
-        using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
-        using var clientB = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
-        Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await clientB.PostAsync("/tablet/claim?roleId=role-b", null, ct)).StatusCode);
-
-        using var eventsA = await clientA.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, ct);
-        using var eventsB = await clientB.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, ct);
-        using var readerA = new StreamReader(await eventsA.Content.ReadAsStreamAsync(ct));
-        using var readerB = new StreamReader(await eventsB.Content.ReadAsStreamAsync(ct));
-
-        var state = app.Services.GetRequiredService<TabletSpikeState>();
-        var stream = app.Services.GetRequiredService<TabletEventStream>();
-        var pusher = new TabletPrivateWhisperPusher(state, stream);
-        var sessionId = state.CaptureCurrentTaskIdentity("app-placeholder").SessionId;
-        pusher.Publish(sessionId, "role-a", new PrivateMessage
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
         {
-            Sequence = 1,
-            Role = PrivateMessageRole.Assistant,
-            Content = "只给甲的录音",
-            CreatedAt = DateTimeOffset.UtcNow,
-            Blocks = [new AudioClipChatBlock
+            var baseUri = new Uri($"http://127.0.0.1:{port}");
+            using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
+            using var clientB = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
+            Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await clientB.PostAsync("/tablet/claim?roleId=role-b", null, ct)).StatusCode);
+
+            using var eventsA = await clientA.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, ct);
+            using var eventsB = await clientB.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, ct);
+            using var readerA = new StreamReader(await eventsA.Content.ReadAsStreamAsync(ct));
+            using var readerB = new StreamReader(await eventsB.Content.ReadAsStreamAsync(ct));
+
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            var stream = app.Services.GetRequiredService<TabletEventStream>();
+            var pusher = new TabletPrivateWhisperPusher(state, stream);
+            var sessionId = state.CaptureCurrentTaskIdentity("app-placeholder").SessionId;
+            pusher.Publish(sessionId, "role-a", new PrivateMessage
             {
-                CueId = "cue-a",
-                Label = "只给甲",
-                Url = "/tablet/audio/cue-a",
-                TargetRoleId = "role-a",
-            }],
-        });
+                Sequence = 1,
+                Role = PrivateMessageRole.Assistant,
+                Content = "只给甲的录音",
+                CreatedAt = DateTimeOffset.UtcNow,
+                Blocks = [new AudioClipChatBlock
+                {
+                    CueId = "cue-a",
+                    Label = "只给甲",
+                    Url = "/tablet/audio/cue-a",
+                    TargetRoleId = "role-a",
+                }],
+            });
 
-        var chunkA = await ReadUntilAsync(readerA, "cue-a", TimeSpan.FromSeconds(5), ct);
-        Assert.Contains("event: whisper", chunkA, StringComparison.Ordinal);
-        Assert.Contains("audio_clip", chunkA, StringComparison.Ordinal);
+            var chunkA = await ReadUntilAsync(readerA, "cue-a", TimeSpan.FromSeconds(5), ct);
+            Assert.Contains("event: whisper", chunkA, StringComparison.Ordinal);
+            Assert.Contains("audio_clip", chunkA, StringComparison.Ordinal);
 
-        // 另一个角色的设备不应该收到这条私发事件。
-        var chunkB = await ReadUntilAsync(readerB, "NEVER-APPEARS", TimeSpan.FromSeconds(1), ct);
-        Assert.DoesNotContain("cue-a", chunkB, StringComparison.Ordinal);
-        Assert.DoesNotContain("whisper", chunkB, StringComparison.Ordinal);
+            // 另一个角色的设备不应该收到这条私发事件。
+            var chunkB = await ReadUntilAsync(readerB, "NEVER-APPEARS", TimeSpan.FromSeconds(1), ct);
+            Assert.DoesNotContain("cue-a", chunkB, StringComparison.Ordinal);
+            Assert.DoesNotContain("whisper", chunkB, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 
     private sealed class FakeAudioLibrary(params TabletAudioCue[] cues) : ITabletAudioLibrary

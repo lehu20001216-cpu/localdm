@@ -300,7 +300,6 @@ public sealed class SetupViewModelBehaviorTests
         public string Path { get; }
         public void Dispose()
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(Path, recursive: true); } catch (IOException) { }
         }
     }
