@@ -62,7 +62,7 @@ jest.mock('expo-image', () => {
       testID,
       onError,
     }: {
-      source?: { uri?: string } | number;
+      source?: { uri?: string; headers?: Record<string, string> } | number;
       testID?: string;
       onError?: () => void;
     }) => {
@@ -70,6 +70,7 @@ jest.mock('expo-image', () => {
       return React.createElement('img', {
         'data-testid': testID ?? 'expo-image',
         src: typeof source === 'object' && source?.uri ? source.uri : 'local-asset',
+        'data-headers': typeof source === 'object' && source?.headers ? JSON.stringify(source.headers) : '',
       });
     },
   };
@@ -344,6 +345,28 @@ describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18, 19)', () => {
     });
     expect(dom.window.document.querySelector('[data-testid="reader-page-fallback"]')).toBeNull();
     expect(dom.window.document.querySelector('img')?.getAttribute('src')).toBe('https://example.test/role_2_std.jpg');
+    expect(dom.window.document.querySelector('img')?.getAttribute('data-headers')).toBe('');
+
+    // When deviceHeader / secretHeader are provided without placeholderSource, attach X-LocalDm-* headers
+    act(() => {
+      root.render(
+        <NativePencilCanvas
+          sessionKey="s1"
+          roleId="r1"
+          pageKey="role_2"
+          pageNum={2}
+          nightMode="off"
+          imageUrl="https://example.test/role_2_hd.jpg"
+          deviceHeader="dev-tablet-1"
+          secretHeader="sec-xyz"
+        />,
+      );
+    });
+    expect(dom.window.document.querySelector('img')?.getAttribute('src')).toBe('https://example.test/role_2_hd.jpg');
+    expect(JSON.parse(dom.window.document.querySelector('img')?.getAttribute('data-headers') || '{}')).toEqual({
+      'X-LocalDm-Device': 'dev-tablet-1',
+      'X-LocalDm-Secret': 'sec-xyz',
+    });
 
     act(() => root.unmount());
   });

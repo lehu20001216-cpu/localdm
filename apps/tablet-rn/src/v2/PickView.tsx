@@ -118,7 +118,7 @@ export function PickView(p: PickViewProps) {
               style={{ position: 'absolute', left: 0, top: 0, width: w, height: tall ? h * 0.72 : h, opacity: c.artAlpha }}
               fades={tall
                 ? [{ axis: 'y', stops: [[0, 0], [0.14, 1], [0.66, 1], [1, 0]] }]
-                : [{ axis: 'x', stops: [[0, 0], [0.06, 0], [0.34, 0.55], [0.58, 1], [1, 1]] }, { axis: 'y', stops: [[0, 1], [0.6, 1], [0.96, 0], [1, 0]] }]}
+                : [{ axis: 'x', stops: [[0, 0], [0.06, 0], [0.34, 0.55], [0.58, 1], [1, 1]] }, { axis: 'y', stops: [[0, 0.45], [0.12, 1], [0.6, 1], [0.96, 0], [1, 0]] }]}
             >
               <Image source={role.art} contentFit="cover" contentPosition={{ left: '62%', top: '50%' }} cachePolicy="memory-disk"
                 transition={reduced ? 0 : 700} style={StyleSheet.absoluteFill} />

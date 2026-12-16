@@ -127,8 +127,16 @@ export function NativePencilCanvas({
   const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [failedSourceKey, setFailedSourceKey] = useState<string | null>(null);
   const fallbackUri = placeholderUrl || imageUrl || null;
+  const fallbackHeaders =
+    deviceHeader || secretHeader
+      ? {
+          ...(deviceHeader ? { 'X-LocalDm-Device': deviceHeader } : {}),
+          ...(secretHeader ? { 'X-LocalDm-Secret': secretHeader } : {}),
+        }
+      : undefined;
   const resolvedFallbackSource: ExpoImageSource | null =
-    placeholderSource ?? (fallbackUri ? { uri: fallbackUri } : null);
+    placeholderSource ??
+    (fallbackUri ? { uri: fallbackUri, ...(fallbackHeaders ? { headers: fallbackHeaders } : {}) } : null);
   const nativeSourceKey = resolveSourceKey(placeholderSource);
   const fallbackSourceKey = resolveSourceKey(resolvedFallbackSource);
   const isNativeSourceFailed = Boolean(nativeSourceKey && failedSourceKey === nativeSourceKey);
