@@ -63,6 +63,36 @@ test.each([true, false])('第二版只消费当前局和代次授权的日夜颜
   }
 });
 
+test('平板默认日夜主题对齐第二版深墨绿基色，无酒红回退或酒红背景光斑', () => {
+  const defaultNight = mergePalette(true);
+  const defaultDay = mergePalette(false);
+  expect(defaultNight.bg).toBe('#090C0B');
+  expect(defaultNight.panel).toBe('#131816');
+  expect(defaultNight.glow).toBe('#46564F');
+  expect(defaultNight.brass).toBe('#EDD19A');
+  expect(defaultNight.blobA).toBe('#46564F');
+  expect(defaultNight.blobB).toBe('#1E2623');
+  expect(defaultNight.blobC).toBe('#131816');
+
+  expect(defaultDay.bg).toBe('#EBE8E1');
+  expect(defaultDay.panel).toBe('#F5F3ED');
+  expect(defaultDay.brass).toBe('#7C5A1C');
+
+  expect(resolveV2Colors(true, defaultNight)).toMatchObject({
+    bg: '#090C0B',
+    pop: '#131816',
+    glow: '#46564F',
+    acc: '#EDD19A',
+    on: '#1C150A',
+  });
+  expect(resolveV2Colors(false, defaultDay)).toMatchObject({
+    bg: '#EBE8E1',
+    pop: '#F5F3ED',
+    acc: '#7C5A1C',
+    on: '#FFFAF0',
+  });
+});
+
 test('语义纸色、封印字色、画笔色与封面降级色在日夜与自定义剧本色板下保持可读对比度', () => {
   const cases = [
     resolveV2Colors(true),

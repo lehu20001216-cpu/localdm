@@ -43,7 +43,7 @@ function lc(ink, surface) {
 }
 assert.equal(lc(rgb('#000000'), rgb('#ffffff')).toFixed(2), '106.04')
 assert.equal(lc(rgb('#ffffff'), rgb('#000000')).toFixed(2), '-107.88')
-assert.equal(lc(rgb('#9A8274'), rgb('#1B0A0E')).toFixed(2), '-37.55')
+assert.equal(lc(rgb('#ACA096'), rgb('#090C0B')).toFixed(2), '-51.72')
 
 function fraction(text, matcher, scale = 1) {
   const value = Number(matcher.exec(text)?.[1]) / scale

@@ -122,7 +122,7 @@ jest.mock('react-native', () => {
 jest.mock('../src/theme/ThemeContext', () => ({
   useTheme: () => mockPalette ?? ({
     isDark: true,
-    panel: '#2A1016',
+    panel: '#131816',
     line: '#4A2229',
     shade: 'rgba(0,0,0,0.55)',
     glassBorder: 'rgba(246,235,221,0.09)',
