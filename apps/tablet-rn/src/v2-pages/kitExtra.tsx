@@ -15,6 +15,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
+import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { APP_MOTION } from '../theme/appMotion';
 import { verticalColumns } from '../v2/fanLayout';
 import { Capsule, HoldDial, type HoldProps, Icon, Rise, V2Pressable, VerticalText, useHoldGesture } from '../v2/kit';
@@ -544,16 +545,17 @@ export function FloatingPill({
 }) {
   const { c } = useV2();
   const durMs = APP_MOTION.ringEnter.duration;
-  const content = (
+  const renderContent = (pressed = false) => (
     <Rise from={22} duration={durMs}>
       <Capsule
         radius={24}
+        pressed={pressed}
         style={[
           styles.floCap,
           {
             paddingLeft: 18,
             paddingRight: compactRight ? 8 : 20,
-            backgroundColor: mix(c.pop, 0.84),
+            ...(Platform.OS === 'android' ? null : { backgroundColor: mix(c.pop, 0.84) }),
           },
         ]}
       >
@@ -570,11 +572,11 @@ export function FloatingPill({
           accessibilityLabel={label}
           onPress={onPress}
         >
-          {content}
+          {({ pressed }) => renderContent(pressed)}
         </V2Pressable>
       ) : (
         <View testID={testID} accessibilityRole="text" accessibilityLiveRegion="polite" accessibilityLabel={label}>
-          {content}
+          {renderContent(false)}
         </View>
       )}
     </View>
@@ -639,21 +641,37 @@ export function BackdropBlur({
   onPress?: () => void;
   label?: string;
 }) {
-  const { c, dark, glass } = useV2();
+  const { c, dark, glass, reduced } = useV2();
   const webBlur = { backdropFilter: `blur(${blurPx}px)` } as object;
+  const androidGlassVeil = Platform.OS === 'android' && glass !== 'solid';
   return (
     <View pointerEvents={onPress ? 'box-none' : 'none'} style={StyleSheet.absoluteFill}>
-      {glass !== 'solid' &&
-        (Platform.OS === 'web' ? (
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, webBlur]} />
-        ) : (
-          <BlurView
-            intensity={blurPx > 16 ? 40 : 22}
-            tint={dark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'}
-            style={StyleSheet.absoluteFill}
-          />
-        ))}
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(${c.veil},${opacity})` }]} />
+      {androidGlassVeil ? (
+        <AndroidLiquidGlass
+          dark={dark}
+          variant={glass}
+          role="veil"
+          baseColor={c.bg}
+          solidColor={c.bg}
+          veilOpacity={opacity}
+          reduced={reduced}
+          showRim={false}
+        />
+      ) : (
+        <>
+          {glass !== 'solid' &&
+            (Platform.OS === 'web' ? (
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, webBlur]} />
+            ) : (
+              <BlurView
+                intensity={blurPx > 16 ? 40 : 22}
+                tint={dark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'}
+                style={StyleSheet.absoluteFill}
+              />
+            ))}
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(${c.veil},${opacity})` }]} />
+        </>
+      )}
       {onPress && (
         <Pressable
           accessibilityRole="button"
@@ -773,6 +791,7 @@ export function V2RoundButton({
   fontSize = 21,
   disabled = false,
   busy = false,
+  hollow: hollowProp,
   hitSlop,
   onPress,
   testID,
@@ -785,6 +804,7 @@ export function V2RoundButton({
   fontSize?: number;
   disabled?: boolean;
   busy?: boolean;
+  hollow?: boolean;
   hitSlop?: React.ComponentProps<typeof Pressable>['hitSlop'];
   onPress?: () => void;
   testID?: string;
@@ -793,7 +813,8 @@ export function V2RoundButton({
 }) {
   const { c, reduced } = useV2();
   const blocked = disabled || busy;
-  const hollow = disabled && !busy;
+  const hollow = hollowProp ?? (disabled && !busy);
+  const showSpinner = busy && !hollow;
   return (
     <Pressable
       testID={testID}
@@ -810,7 +831,7 @@ export function V2RoundButton({
           height: size,
           borderRadius: size / 2,
           boxShadow: hollow ? `inset 0 0 0 1px ${c.ink3}` : `0 12px 34px ${mix(c.acc, 0.28)}`,
-          opacity: busy ? 0.92 : 1,
+          opacity: showSpinner ? 0.92 : 1,
         },
         pressed && !blocked && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.94 }] }),
         style,
@@ -829,14 +850,14 @@ export function V2RoundButton({
         </Svg>
       )}
       <View style={styles.roundBtnContent}>
-        {busy && <V2BusySpinner color={c.on} testID={testID ? `${testID}-spinner` : 'v2-round-btn-spinner'} />}
+        {showSpinner && <V2BusySpinner color={c.on} testID={testID ? `${testID}-spinner` : 'v2-round-btn-spinner'} />}
         <Text
           allowFontScaling={false}
           style={{
             fontFamily: SONG,
             fontWeight: '700',
-            fontSize: busy ? Math.min(fontSize, 17) : fontSize,
-            letterSpacing: (busy ? Math.min(fontSize, 17) : fontSize) * 0.06,
+            fontSize: showSpinner ? Math.min(fontSize, 17) : fontSize,
+            letterSpacing: (showSpinner ? Math.min(fontSize, 17) : fontSize) * 0.06,
             color: hollow ? c.ink3 : c.on,
             textAlign: 'center',
           }}
@@ -1009,7 +1030,7 @@ export function StoryCoverArt({
 }) {
   const { c } = useV2();
   const [failed, setFailed] = useState<ImageSource | null>(null);
-  const colors = publicCover ? [c.pop, c.bg] as const : c.coverPalettes[Math.abs(paletteIndex) % c.coverPalettes.length]!;
+  const colors = c.coverPalettes[Math.abs(paletteIndex) % c.coverPalettes.length]!;
   const hasImage = Boolean(source && failed !== source);
 
   if (hasImage && source) {
@@ -1035,13 +1056,24 @@ export function StoryCoverArt({
         end={{ x: 0.15, y: 0.95 }}
         style={StyleSheet.absoluteFill}
       />
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            borderRadius: radius,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: mix(COVER.ink, 0.18),
+          },
+        ]}
+      />
       <View style={{ position: 'absolute', right: titleRight, top: titleTop }}>
         <VerticalText
           columns={verticalColumns(title, 6)}
           size={titleSize}
           pitch={titleSize * 1.06}
           columnWidth={titleSize * 1.15}
-          style={{ fontFamily: SONG, fontWeight: '600', color: publicCover ? c.ink : COVER.ink }}
+          style={{ fontFamily: SONG, fontWeight: '600', color: COVER.ink }}
         />
       </View>
     </View>

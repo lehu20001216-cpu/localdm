@@ -4,49 +4,99 @@ import { useMemo } from 'react';
 import type { PcmRecorder } from './pcmRecorderTypes';
 import { validPcmFormat } from './pcmRecorderTypes';
 
+function safeDeleteFile(uri: string | null | undefined) {
+  if (!uri) return;
+  try {
+    new File(uri).delete();
+  } catch {
+    /* best effort */
+  }
+}
+
 /** SDK 58 AudioStream writes actual PCM rather than MediaRecorder AAC. */
 export function useAndroidPcmRecorder(): PcmRecorder {
   const { stream } = useAudioStream({ sampleRate: 16000, channels: 1, encoding: 'int16' });
   return useMemo(() => {
     let uri: string | null = null;
     let recording = false;
+    let prepareEpoch = 0;
+
+    const safeStopStream = () => {
+      try {
+        stream.stop();
+      } catch {
+        /* best effort */
+      }
+    };
+
     return {
       get uri() { return uri; },
       async prepareToRecordAsync() {
+        const myEpoch = ++prepareEpoch;
         uri = null;
+        recording = false;
         try {
           await stream.start();
+          if (myEpoch !== prepareEpoch) {
+            safeStopStream();
+            return;
+          }
           if (!validPcmFormat(stream.sampleRate, stream.channels, 'int16')) {
             throw new Error('设备未提供 16 kHz 单声道 PCM');
           }
           const result = await stream.startFileRecordingAsync({ format: 'pcm' });
+          if (myEpoch !== prepareEpoch) {
+            try {
+              const finalized = await stream.stopFileRecordingAsync();
+              safeDeleteFile(finalized?.uri);
+            } catch {
+              /* best effort */
+            }
+            safeDeleteFile(result?.uri);
+            safeStopStream();
+            uri = null;
+            recording = false;
+            return;
+          }
+          if (!result?.uri) {
+            throw new Error('录音文件创建失败');
+          }
           uri = result.uri;
           recording = true;
         } catch (error) {
-          stream.stop();
+          uri = null;
+          recording = false;
+          safeStopStream();
           throw error;
         }
       },
       // The stream starts during async preparation, before the caller rechecks identity.
       record() {},
       async stop() {
+        prepareEpoch++;
+        const previousUri = uri;
         try {
           if (recording) {
             const result = await stream.stopFileRecordingAsync();
-            uri = result.uri;
-            if (!validPcmFormat(result.sampleRate, result.channels, result.encoding) ||
-                result.size <= 0 || result.size % 2 !== 0) {
-              try { new File(result.uri).delete(); } catch { /* best effort */ }
+            const finalUri = result?.uri || null;
+            uri = finalUri;
+            if (!finalUri ||
+                !validPcmFormat(result.sampleRate, result.channels, result.encoding) ||
+                !Number.isSafeInteger(result.size) ||
+                result.size <= 0 ||
+                result.size % 2 !== 0) {
+              safeDeleteFile(finalUri);
+              if (previousUri && previousUri !== finalUri) safeDeleteFile(previousUri);
               uri = null;
             }
           }
         } catch (error) {
-          if (uri) { try { new File(uri).delete(); } catch { /* best effort */ } }
+          safeDeleteFile(previousUri);
           uri = null;
           throw error;
         } finally {
           recording = false;
-          stream.stop();
+          safeStopStream();
         }
       },
     };
