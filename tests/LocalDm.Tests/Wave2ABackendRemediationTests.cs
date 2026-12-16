@@ -214,10 +214,15 @@ public sealed class Wave2ABackendRemediationTests : IDisposable
         switchable.Set(inner);
         var state = new TabletSpikeState(switchable);
 
+        Assert.True(state.AuthenticateDevice("dev-1", null));
         Assert.True(state.TryClaim("dev-1", "r1"));
         Assert.True(state.TryClaim("dev-2", "r2"));
         Assert.True(state.SetRoleAdmin("r1", true));
+        Assert.True(state.SetSessionStarted("restart-session", true, "restart-session"));
+        Assert.True(state.OpenPage("dev-1", 1));
+        Assert.True(state.OpenPage("dev-1", 2));
         Assert.True(state.OpenPage("dev-1", 3));
+        Assert.True(state.OpenPage("dev-2", 1));
         Assert.True(state.OpenPage("dev-2", 2));
         Assert.True(state.SetCardGrant("card-1", "r1", true));
 
