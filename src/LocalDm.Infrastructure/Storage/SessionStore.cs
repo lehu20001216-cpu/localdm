@@ -12,18 +12,19 @@ namespace LocalDm.Infrastructure.Storage;
 /// 事务失败时三者均不改变。单进程串行处理写操作（同一 SemaphoreSlim）。
 /// </summary>
 public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMessageHistory, IPrivateMessageStore,
-    IPrivateAssetDispatchStore, ISecretSubmissionStore, IDisposable
+    IPrivateAssetDispatchStore, ISecretSubmissionStore, IReadingProgressStore, IDisposable
 {
     private const int MaxPublicMessageTailCacheSize = 512;
 
     private readonly string _databasePath;
     private readonly string _readWriteConnectionString;
     private readonly string _readOnlyConnectionString;
+    private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly object _publicMessagesCacheGate = new();
     private readonly Dictionary<string, PublicMessageTailCache> _publicMessagesCache = new(StringComparer.Ordinal);
     private long _publicMessagesWriteEpoch;
-    private bool _initialized;
+    private volatile bool _initialized;
     private int _disposed;
 
     private sealed class PublicMessageTailCache
@@ -74,71 +75,84 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             return;
         }
 
-        var directory = Path.GetDirectoryName(_databasePath);
-        if (!string.IsNullOrEmpty(directory))
+        await _initLock.WaitAsync(cancellationToken);
+        try
         {
-            Directory.CreateDirectory(directory);
+            if (_initialized)
+            {
+                return;
+            }
+
+            var directory = Path.GetDirectoryName(_databasePath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = LoadSchema();
+            await command.ExecuteNonQueryAsync(cancellationToken);
+
+            await EnsureColumnAsync(
+                connection,
+                "sessions",
+                "vote_round_sequence",
+                "ALTER TABLE sessions ADD COLUMN vote_round_sequence INTEGER NOT NULL DEFAULT 0;",
+                cancellationToken);
+            await EnsureColumnAsync(
+                connection,
+                "sessions",
+                "backfillable_materials",
+                "ALTER TABLE sessions ADD COLUMN backfillable_materials TEXT NOT NULL DEFAULT '[]';",
+                cancellationToken);
+            await EnsureColumnAsync(
+                connection,
+                "sessions",
+                "fired_storylets",
+                "ALTER TABLE sessions ADD COLUMN fired_storylets TEXT NOT NULL DEFAULT '[]';",
+                cancellationToken);
+            await EnsureColumnAsync(
+                connection,
+                "sessions",
+                "elapsed_active_seconds",
+                "ALTER TABLE sessions ADD COLUMN elapsed_active_seconds INTEGER NOT NULL DEFAULT 0;",
+                cancellationToken);
+            await EnsureColumnAsync(
+                connection,
+                "sessions",
+                "active_since_utc",
+                "ALTER TABLE sessions ADD COLUMN active_since_utc TEXT NULL;",
+                cancellationToken);
+            await EnsureColumnAsync(
+                connection,
+                "sessions",
+                "updated_at",
+                "ALTER TABLE sessions ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;",
+                cancellationToken);
+            await using (var indexCommand = connection.CreateCommand())
+            {
+                indexCommand.CommandText = "CREATE INDEX IF NOT EXISTS ix_sessions_package_updated ON sessions (package_id, updated_at);";
+                await indexCommand.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken);
+            await EnsureColumnAsync(
+                connection,
+                "private_messages",
+                "blocks_json",
+                "ALTER TABLE private_messages ADD COLUMN blocks_json TEXT NULL;",
+                cancellationToken);
+
+            await using var wal = connection.CreateCommand();
+            wal.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;";
+            await wal.ExecuteNonQueryAsync(cancellationToken);
+
+            _initialized = true;
         }
-
-        await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = LoadSchema();
-        await command.ExecuteNonQueryAsync(cancellationToken);
-
-        await EnsureColumnAsync(
-            connection,
-            "sessions",
-            "vote_round_sequence",
-            "ALTER TABLE sessions ADD COLUMN vote_round_sequence INTEGER NOT NULL DEFAULT 0;",
-            cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "sessions",
-            "backfillable_materials",
-            "ALTER TABLE sessions ADD COLUMN backfillable_materials TEXT NOT NULL DEFAULT '[]';",
-            cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "sessions",
-            "fired_storylets",
-            "ALTER TABLE sessions ADD COLUMN fired_storylets TEXT NOT NULL DEFAULT '[]';",
-            cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "sessions",
-            "elapsed_active_seconds",
-            "ALTER TABLE sessions ADD COLUMN elapsed_active_seconds INTEGER NOT NULL DEFAULT 0;",
-            cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "sessions",
-            "active_since_utc",
-            "ALTER TABLE sessions ADD COLUMN active_since_utc TEXT NULL;",
-            cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "sessions",
-            "updated_at",
-            "ALTER TABLE sessions ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;",
-            cancellationToken);
-        await using (var indexCommand = connection.CreateCommand())
+        finally
         {
-            indexCommand.CommandText = "CREATE INDEX IF NOT EXISTS ix_sessions_package_updated ON sessions (package_id, updated_at);";
-            await indexCommand.ExecuteNonQueryAsync(cancellationToken);
+            _initLock.Release();
         }
-        await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "private_messages",
-            "blocks_json",
-            "ALTER TABLE private_messages ADD COLUMN blocks_json TEXT NULL;",
-            cancellationToken);
-
-        await using var wal = connection.CreateCommand();
-        wal.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;";
-        await wal.ExecuteNonQueryAsync(cancellationToken);
-
-        _initialized = true;
     }
 
     public async Task<Session?> LoadSessionAsync(string sessionId, CancellationToken cancellationToken)
@@ -544,12 +558,25 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     /// <summary>数据库完整性检查；恢复流程在读取会话前调用。</summary>
     public async Task<bool> CheckIntegrityAsync(CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "PRAGMA quick_check";
-        var result = (string?)await command.ExecuteScalarAsync(cancellationToken);
-        return string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!File.Exists(_databasePath))
+        {
+            return true;
+        }
+
+        try
+        {
+            await using var connection = new SqliteConnection(_readOnlyConnectionString);
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA quick_check";
+            var result = (string?)await command.ExecuteScalarAsync(cancellationToken);
+            return string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (SqliteException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -1719,6 +1746,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             return;
         }
 
+        _initLock.Dispose();
         _writeLock.Dispose();
     }
 
@@ -2232,6 +2260,137 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         {
             _writeLock.Release();
         }
+    }
+
+    public async Task SaveReadingProgressAsync(
+        string sessionId,
+        string roleId,
+        long characterOffset,
+        ReadingSettings settings,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(roleId))
+        {
+            return;
+        }
+
+        ArgumentNullException.ThrowIfNull(settings);
+        var clamped = ReadingSettings.Clamp(settings);
+        var safeOffset = Math.Max(0, characterOffset);
+
+        await InitializeAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                "INSERT INTO role_reading_progress " +
+                "(session_id, role_id, character_offset, font_size, line_spacing, focus_mode, prefer_text, source_page_number, columns, updated_at) " +
+                "VALUES ($session, $role, $offset, $fontSize, $lineSpacing, $focusMode, $preferText, $sourcePage, $columns, $updatedAt) " +
+                "ON CONFLICT (session_id, role_id) DO UPDATE SET " +
+                "character_offset = excluded.character_offset, " +
+                "font_size = excluded.font_size, " +
+                "line_spacing = excluded.line_spacing, " +
+                "focus_mode = excluded.focus_mode, " +
+                "prefer_text = excluded.prefer_text, " +
+                "source_page_number = excluded.source_page_number, " +
+                "columns = excluded.columns, " +
+                "updated_at = excluded.updated_at";
+            command.Parameters.AddWithValue("$session", sessionId);
+            command.Parameters.AddWithValue("$role", roleId);
+            command.Parameters.AddWithValue("$offset", safeOffset);
+            command.Parameters.AddWithValue("$fontSize", clamped.FontSize);
+            command.Parameters.AddWithValue("$lineSpacing", clamped.LineSpacing);
+            command.Parameters.AddWithValue("$focusMode", clamped.FocusMode ? 1 : 0);
+            command.Parameters.AddWithValue("$preferText", clamped.PreferText ? 1 : 0);
+            command.Parameters.AddWithValue("$sourcePage", clamped.SourcePageNumber);
+            command.Parameters.AddWithValue("$columns", clamped.Columns);
+            command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<RoleReadingProgressRecord?> LoadReadingProgressAsync(
+        string sessionId,
+        string roleId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(roleId))
+        {
+            return null;
+        }
+
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT session_id, role_id, character_offset, font_size, line_spacing, focus_mode, prefer_text, source_page_number, columns, updated_at " +
+            "FROM role_reading_progress WHERE session_id = $session AND role_id = $role";
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$role", roleId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return ReadRoleReadingProgress(reader);
+    }
+
+    public async Task<IReadOnlyDictionary<string, RoleReadingProgressRecord>> LoadSessionReadingProgressAsync(
+        string sessionId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return new Dictionary<string, RoleReadingProgressRecord>(StringComparer.Ordinal);
+        }
+
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT session_id, role_id, character_offset, font_size, line_spacing, focus_mode, prefer_text, source_page_number, columns, updated_at " +
+            "FROM role_reading_progress WHERE session_id = $session";
+        command.Parameters.AddWithValue("$session", sessionId);
+        var result = new Dictionary<string, RoleReadingProgressRecord>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var record = ReadRoleReadingProgress(reader);
+            result[record.RoleId] = record;
+        }
+
+        return result;
+    }
+
+    private static RoleReadingProgressRecord ReadRoleReadingProgress(SqliteDataReader reader)
+    {
+        var sessionId = reader.GetString(0);
+        var roleId = reader.GetString(1);
+        var offset = Math.Max(0, reader.GetInt64(2));
+        var settings = ReadingSettings.Clamp(new ReadingSettings
+        {
+            FontSize = reader.GetInt32(3),
+            LineSpacing = reader.GetString(4),
+            FocusMode = reader.GetInt32(5) != 0,
+            PreferText = reader.GetInt32(6) != 0,
+            SourcePageNumber = reader.GetInt32(7),
+            Columns = reader.GetInt32(8),
+        });
+        var updatedAt = DateTimeOffset.TryParse(
+            reader.GetString(9),
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.RoundtripKind,
+            out var parsed)
+            ? parsed
+            : DateTimeOffset.MinValue;
+        return new RoleReadingProgressRecord(sessionId, roleId, offset, settings, updatedAt);
     }
 
     private static string LoadSchema() => SqliteSchemaSql.Text;

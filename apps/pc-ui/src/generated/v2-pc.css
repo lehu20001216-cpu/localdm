@@ -559,12 +559,32 @@
   top: 18px;
   transform: translateX(-50%);
   z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
   font: 500 16px var(--song);
   color: var(--acc);
   padding: 8px 18px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--pop) 92%, transparent);
   box-shadow: 0 0 0 1px var(--hair);
+}
+.v2-pc-viewport .v2-lib-error-retry {
+  flex: none;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--acc) 45%, transparent);
+  background: color-mix(in srgb, var(--acc) 14%, transparent);
+  color: var(--acc);
+  font: 500 14px var(--song);
+  cursor: pointer;
+}
+.v2-pc-viewport .v2-lib-error-retry:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--acc) 24%, transparent);
+}
+.v2-pc-viewport .v2-lib-error-retry:disabled {
+  opacity: .6;
+  cursor: default;
 }
 
 /* ===== 看原件全屏页 (.dt) ===== */
@@ -788,6 +808,7 @@
 #dm-v2 .fy-log .log-hd{display:flex;align-items:center;justify-content:space-between;font:600 28px var(--song)}
 #dm-v2 .fy-log-scroll{flex:1;min-height:0}
 #dm-v2 .sc[data-live-scene=host] .fy-host-toast{position:absolute;top:auto;left:0;right:0;bottom:24px;width:fit-content;max-width:min(600px,38%);margin-inline:auto;padding:8px 20px;border-radius:24px;background:var(--pop);z-index:10;pointer-events:none}
+#dm-v2 .sc[data-live-scene=host] .fy-host-toast.is-warn{pointer-events:auto;display:inline-flex;align-items:center;gap:10px}
 #dm-v2 .v2-nav{display:contents}
 #dm-v2 .v2-host-empty{display:flex;align-items:center;justify-content:center}
 #dm-v2 .v2-empty-stage{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:18px;text-align:center;max-width:440px;padding:32px}

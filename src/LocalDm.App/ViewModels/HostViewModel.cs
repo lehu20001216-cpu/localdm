@@ -3059,7 +3059,12 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>记录并持久化平板侧上报的专属音频已听完回执。</summary>
-    public async Task RecordPrivateAudioPlayedAsync(string sessionId, string cueId, string roleId)
+    public async Task RecordPrivateAudioPlayedAsync(
+        string sessionId,
+        string cueId,
+        string roleId,
+        string? phaseId = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(sessionId)
             || string.IsNullOrWhiteSpace(cueId)
@@ -3074,30 +3079,34 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var resolvedPhaseId = !string.IsNullOrWhiteSpace(phaseId)
+            ? phaseId
+            : current.CurrentPhaseId ?? string.Empty;
+
+        if (_store is IPrivateAssetDispatchStore dispatchStore)
+        {
+            await dispatchStore.MarkPrivateAudioPlayedAsync(
+                sessionId,
+                resolvedPhaseId,
+                cueId,
+                roleId,
+                DateTimeOffset.UtcNow,
+                cancellationToken).ConfigureAwait(false);
+        }
+
         lock (_privateAudioGate)
         {
             _persistedPrivateAudioPlayed.Add($"{sessionId}|{cueId}|{roleId}");
         }
 
-        if (_store is IPrivateAssetDispatchStore dispatchStore)
+        if (System.Windows.Application.Current?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
         {
-            try
-            {
-                await dispatchStore.MarkPrivateAudioPlayedAsync(
-                    sessionId,
-                    current.CurrentPhaseId ?? string.Empty,
-                    cueId,
-                    roleId,
-                    DateTimeOffset.UtcNow,
-                    CancellationToken.None).ConfigureAwait(false);
-            }
-            catch
-            {
-                // 回执持久化异常不影响内存态与界面刷新。
-            }
+            _ = dispatcher.BeginInvoke(NotifyPrivateAudioChanged);
         }
-
-        NotifyPrivateAudioChanged();
+        else
+        {
+            NotifyPrivateAudioChanged();
+        }
     }
 
     public IReadOnlyList<PrivateClueReceipt> PrivateClueReceipts

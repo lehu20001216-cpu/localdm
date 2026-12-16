@@ -73,11 +73,18 @@ public sealed class ScriptedCueRunner
 
     public void Reset(string phaseId)
     {
-        CancelActive(pause: false, skipOne: false, skipAll: false);
+        CancellationTokenSource? previous;
         lock (_gate)
         {
+            _pauseRequested = false;
+            _skipOneRequested = false;
+            _skipAllRequested = false;
+            previous = _activeCts;
+            _activeCts = null;
             Cursor = CuePlaybackCursor.Standby(phaseId);
         }
+
+        CancelQuietly(previous);
     }
 
     public CuePlaybackCursor Pause(Action<CuePlaybackCursor>? onCursorChanged = null)
@@ -202,19 +209,21 @@ public sealed class ScriptedCueRunner
         ArgumentNullException.ThrowIfNull(speak);
         ArgumentNullException.ThrowIfNull(playAudio);
 
-        CancelActive(pause: false, skipOne: false, skipAll: false);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        CancellationTokenSource? previous;
         HashSet<int> committed;
         CuePlaybackCursor initial;
         lock (_gate)
         {
-            _activeCts = linked;
+            previous = _activeCts;
             _pauseRequested = false;
             _skipOneRequested = false;
             _skipAllRequested = false;
 
             var samePhase = string.Equals(Cursor.PhaseId, phaseId, StringComparison.Ordinal);
             var startIndex = resetIndexToZero || !samePhase ? 0 : Math.Clamp(Cursor.CurrentIndex, 0, sequence.Count);
+            var alreadyCompleted = startIndex >= sequence.Count;
+            _activeCts = alreadyCompleted ? null : linked;
             committed = samePhase
                 ? new HashSet<int>(Cursor.CommittedSpeechIndices)
                 : [];
@@ -222,13 +231,14 @@ public sealed class ScriptedCueRunner
             {
                 PhaseId = phaseId,
                 CurrentIndex = startIndex,
-                PlayheadStatus = startIndex >= sequence.Count ? CuePlayheadStatus.Completed : CuePlayheadStatus.Running,
+                PlayheadStatus = alreadyCompleted ? CuePlayheadStatus.Completed : CuePlayheadStatus.Running,
                 CommittedSpeechIndices = [.. committed.OrderBy(i => i)],
                 LastError = null,
             };
             initial = Cursor;
         }
 
+        CancelQuietly(previous);
         onCursorChanged?.Invoke(initial);
         if (initial.PlayheadStatus == CuePlayheadStatus.Completed)
         {
@@ -237,6 +247,7 @@ public sealed class ScriptedCueRunner
 
         try
         {
+            CuePlaybackCursor completed;
             while (true)
             {
                 int index;
@@ -251,6 +262,7 @@ public sealed class ScriptedCueRunner
                     if (index >= sequence.Count)
                     {
                         Cursor = Cursor with { PlayheadStatus = CuePlayheadStatus.Completed, LastError = null };
+                        completed = Cursor;
                         break;
                     }
                 }
@@ -272,6 +284,11 @@ public sealed class ScriptedCueRunner
                             CuePlaybackCursor committedCursor;
                             lock (_gate)
                             {
+                                if (!ReferenceEquals(_activeCts, linked))
+                                {
+                                    return Cursor;
+                                }
+
                                 Cursor = Cursor with
                                 {
                                     CommittedSpeechIndices = [.. committed.OrderBy(i => i)],
@@ -322,12 +339,6 @@ public sealed class ScriptedCueRunner
                 }
             }
 
-            CuePlaybackCursor completed;
-            lock (_gate)
-            {
-                completed = Cursor;
-            }
-
             onCursorChanged?.Invoke(completed);
             return completed;
         }
@@ -336,6 +347,11 @@ public sealed class ScriptedCueRunner
             CuePlaybackCursor cancelledCursor;
             lock (_gate)
             {
+                if (!ReferenceEquals(_activeCts, linked))
+                {
+                    return Cursor;
+                }
+
                 if (_skipAllRequested)
                 {
                     Cursor = Cursor with { CurrentIndex = sequence.Count, PlayheadStatus = CuePlayheadStatus.Skipped, LastError = null };
@@ -356,6 +372,11 @@ public sealed class ScriptedCueRunner
             CuePlaybackCursor faulted;
             lock (_gate)
             {
+                if (!ReferenceEquals(_activeCts, linked))
+                {
+                    return Cursor;
+                }
+
                 Cursor = Cursor with { PlayheadStatus = CuePlayheadStatus.Faulted, LastError = ex.PublicReason };
                 faulted = Cursor;
             }
@@ -368,6 +389,11 @@ public sealed class ScriptedCueRunner
             CuePlaybackCursor faulted;
             lock (_gate)
             {
+                if (!ReferenceEquals(_activeCts, linked))
+                {
+                    return Cursor;
+                }
+
                 Cursor = Cursor with { PlayheadStatus = CuePlayheadStatus.Faulted, LastError = ex.Message };
                 faulted = Cursor;
             }
@@ -398,15 +424,22 @@ public sealed class ScriptedCueRunner
             active = _activeCts;
         }
 
-        if (active is not null)
+        CancelQuietly(active);
+    }
+
+    private static void CancelQuietly(CancellationTokenSource? cts)
+    {
+        if (cts is null)
         {
-            try
-            {
-                active.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
         }
     }
 }

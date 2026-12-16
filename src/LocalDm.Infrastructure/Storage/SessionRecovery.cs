@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
 using LocalDm.Infrastructure.Storage;
+using Microsoft.Data.Sqlite;
 
 namespace LocalDm.Infrastructure.Storage;
 
@@ -25,15 +26,27 @@ public sealed class SessionRecovery
         string sessionId,
         CancellationToken cancellationToken)
     {
-        if (_concrete is not null && !await _concrete.CheckIntegrityAsync(cancellationToken))
+        Session? session;
+        try
+        {
+            if (_concrete is not null && !await _concrete.CheckIntegrityAsync(cancellationToken))
+            {
+                return RecoveryResult.Failed(
+                    DomainErrorCode.STORAGE_FAILED,
+                    "存档文件完整性检查未通过，未继续读取。",
+                    null);
+            }
+
+            session = await _store.LoadSessionAsync(sessionId, cancellationToken);
+        }
+        catch (SqliteException)
         {
             return RecoveryResult.Failed(
                 DomainErrorCode.STORAGE_FAILED,
-                "存档文件完整性检查未通过，未继续读取。",
+                "存档文件损坏或无法读取，未能恢复该局。",
                 null);
         }
 
-        var session = await _store.LoadSessionAsync(sessionId, cancellationToken);
         if (session is null)
         {
             return RecoveryResult.Failed(

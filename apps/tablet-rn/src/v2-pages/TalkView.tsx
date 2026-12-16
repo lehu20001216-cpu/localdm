@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { APP_MOTION } from '../theme/appMotion';
-import { Rise } from '../v2/kit';
+import { Rise, V2Pressable } from '../v2/kit';
 import { SHADOW, SONG, useV2 } from '../v2/theme';
 import { ChatCore, type ChatCoreProps } from './ChatCore';
 import { BackdropBlur } from './kitExtra';
@@ -55,22 +55,20 @@ export function TalkView({ hintTopics, onRequestHint, secret, question, ...rest 
         </Text>
         <ScrollView style={{ maxHeight: 340 }}>
           {hintTopics.map((topic, idx) => (
-            <Pressable
+            <V2Pressable
               key={topic}
               testID={`hint-topic-${idx}`}
+              feedback="soft"
               accessibilityRole="button"
               accessibilityLabel={topic}
               onPress={() => {
                 setHintModalOpen(false);
                 onRequestHint(topic);
               }}
-              style={({ pressed }) => [
-                styles.topicRow,
-                { borderTopColor: c.hair, backgroundColor: pressed ? c.soft : 'transparent' },
-              ]}
+              style={[styles.topicRow, { borderTopColor: c.hair }]}
             >
               <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 20, color: c.ink }}>{topic}</Text>
-            </Pressable>
+            </V2Pressable>
           ))}
         </ScrollView>
       </Rise>

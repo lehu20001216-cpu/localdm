@@ -1,5 +1,6 @@
-import { AppState } from '../src/data/appState';
+import { AppState, hasPendingWhisperUserMessage, isPendingWhisperConfirmed } from '../src/data/appState';
 import { TabletApi, type FetchLike, type HttpResponseLike } from '../src/data/api';
+import { getPref, resetMemoryKeyValueStore, setPref } from '../src/data/storage';
 
 function jsonResponse(body: unknown, status = 200): HttpResponseLike {
   const text = JSON.stringify(body);
@@ -123,5 +124,147 @@ describe('WhisperChannel 平板私聊', () => {
     await state.disconnect();
     expect(state.section).toBe('talk');
     state.dispose();
+  });
+
+  test('refreshWhispers clears pendingWhisper and streamingWhisper when polling confirms the turn, preventing 60s lock', async () => {
+    let rejectStalledPost!: (err: Error) => void;
+    const history: unknown[] = [
+      { sequence: 1, role: 'user', text: '旧问题', createdAt: '2026-12-01T10:00:00Z' },
+      { sequence: 2, role: 'assistant', text: '旧回复', createdAt: '2026-12-01T10:00:00Z' },
+    ];
+    const fetchImpl: FetchLike = async (input, init) => {
+      const url = new URL(input);
+      const method = init?.method ?? 'GET';
+      if (url.pathname === '/tablet/catalog') {
+        return jsonResponse({
+          storyTitle: '合成私聊测试本',
+          storyState: 'Ready',
+          generation: 4,
+          sessionId: 'synthetic-session',
+          roles: [{ roleId: 'role-a', displayName: '合成角色A' }],
+          cards: [],
+          claimedRoles: ['role-a'],
+          mine: 'role-a',
+          isAdmin: false,
+        });
+      }
+      if (url.pathname === '/tablet/role/book') {
+        return jsonResponse({ roleId: 'role-a', storyTitle: '合成私聊测试本', chapters: [], sourcePageCount: 0, openedPages: 0 });
+      }
+      if (url.pathname === '/tablet/role/progress') return jsonResponse({});
+      if (url.pathname === '/tablet/public') {
+        return jsonResponse({ sessionId: 'synthetic-session', generation: 4, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
+      }
+      if (url.pathname === '/tablet/ui') {
+        return jsonResponse({ sessionId: 'synthetic-session', contentGeneration: 4, phaseId: 'synthetic-phase', revision: 1, phaseTitle: '合成环节', phases: [], controls: [] });
+      }
+      if (url.pathname === '/tablet/whisper' && method === 'GET') {
+        return jsonResponse({ sessionId: 'synthetic-session', generation: 4, roleId: 'role-a', messages: history });
+      }
+      if (url.pathname === '/tablet/whisper' && method === 'POST') {
+        // Simulate a stalled HTTP POST that hangs until timeout after SSE drops
+        return new Promise((_resolve, reject) => {
+          rejectStalledPost = reject;
+        });
+      }
+      return jsonResponse({ ok: false }, 404);
+    };
+
+    const state = new AppState();
+    state.api = new TabletApi('http://pc:5188/', 'synthetic-device', fetchImpl, 'synthetic-secret');
+    state.stage = 'waitingStory';
+    await state.poll();
+    for (let i = 0; i < 100 && state.whisperMessages.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+
+    // Start a whisper whose HTTP POST stalls
+    const sendPromise = state.whisper('新私聊问题', { requestId: 'req-stalled-1' });
+    expect(state.pendingWhisper?.requestId).toBe('req-stalled-1');
+    expect(state.pendingWhisper?.baseSequence).toBe(2);
+    state.streamingWhisper = { requestId: 'req-stalled-1', text: '正在流式回复...' };
+
+    // Server has persisted both user message and assistant reply; polling fetches them
+    history.push(
+      { sequence: 3, role: 'user', text: '新私聊问题', createdAt: '2026-12-01T10:01:00Z' },
+      { sequence: 4, role: 'assistant', text: '已落盘的私聊回复', createdAt: '2026-12-01T10:01:01Z' },
+    );
+
+    await (state as unknown as { refreshWhispers: (api: TabletApi) => Promise<void> }).refreshWhispers(state.api);
+
+    expect(state.pendingWhisper).toBeNull();
+    expect(state.streamingWhisper).toBeNull();
+    expect(state.whisperMessages.map((m) => m.text)).toEqual(['旧问题', '旧回复', '新私聊问题', '已落盘的私聊回复']);
+
+    // Even when the stalled POST later rejects (e.g., 60s timeout), it resolves ok without false error
+    rejectStalledPost(new Error('timeout'));
+    const sendResult = await sendPromise;
+    expect(sendResult.ok).toBe(true);
+    expect(state.pendingWhisper).toBeNull();
+    state.dispose();
+  });
+
+  test('hasPendingWhisperUserMessage and isPendingWhisperConfirmed respect baseSequence', () => {
+    const messages = [
+      { sequence: 1, role: 'user' as const, text: '重复提问', createdAt: new Date() },
+      { sequence: 2, role: 'assistant' as const, text: '旧回复', createdAt: new Date() },
+    ];
+    expect(hasPendingWhisperUserMessage(messages, { text: '重复提问', baseSequence: 2 })).toBe(false);
+    expect(isPendingWhisperConfirmed(messages, { text: '重复提问', baseSequence: 2 })).toBe(false);
+
+    const withNewUser = [
+      ...messages,
+      { sequence: 3, role: 'user' as const, text: '重复提问', createdAt: new Date() },
+    ];
+    expect(hasPendingWhisperUserMessage(withNewUser, { text: '重复提问', baseSequence: 2 })).toBe(true);
+    expect(isPendingWhisperConfirmed(withNewUser, { text: '重复提问', baseSequence: 2 })).toBe(false);
+
+    const withNewReply = [
+      ...withNewUser,
+      { sequence: 4, role: 'assistant' as const, text: '新回复', createdAt: new Date() },
+    ];
+    expect(isPendingWhisperConfirmed(withNewReply, { text: '重复提问', baseSequence: 2 })).toBe(true);
+  });
+
+  test('readingLayout, paperTone, and flipMode persist via setPref and hydrate via getPref', async () => {
+    resetMemoryKeyValueStore();
+    const state = new AppState();
+    state.setReadingLayout('spread');
+    state.setPaperTone('dark');
+    state.setFlipMode('tap');
+    await Promise.resolve();
+
+    expect(await getPref('localdm.readingLayout')).toBe('spread');
+    expect(await getPref('localdm.paperTone')).toBe('dark');
+    expect(await getPref('localdm.flipMode')).toBe('tap');
+
+    // Demo mode must not overwrite persisted preferences
+    state.showDemoMode = true;
+    state.setReadingLayout('fit');
+    state.setPaperTone('eye');
+    state.setFlipMode('slide');
+    await Promise.resolve();
+    expect(await getPref('localdm.readingLayout')).toBe('spread');
+    expect(await getPref('localdm.paperTone')).toBe('dark');
+    expect(await getPref('localdm.flipMode')).toBe('tap');
+
+    // Hydrate into a fresh AppState instance
+    const reloaded = new AppState();
+    await reloaded.loadLocalPrefs();
+    expect(reloaded.readingLayout).toBe('spread');
+    expect(reloaded.paperTone).toBe('dark');
+    expect(reloaded.flipMode).toBe('tap');
+
+    // Invalid stored values fall back to defaults
+    await setPref('localdm.readingLayout', 'invalid');
+    await setPref('localdm.paperTone', 'invalid');
+    await setPref('localdm.flipMode', 'invalid');
+    const fallback = new AppState();
+    await fallback.loadLocalPrefs();
+    expect(fallback.readingLayout).toBe('orig');
+    expect(fallback.paperTone).toBe('orig');
+    expect(fallback.flipMode).toBe('slide');
+
+    state.dispose();
+    reloaded.dispose();
+    fallback.dispose();
   });
 });

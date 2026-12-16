@@ -548,7 +548,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             return false;
         }
 
-        _ = host.RequestProgressiveHintAsync(topic);
+        _ = ObserveSessionTaskAsync(host.RequestProgressiveHintAsync(topic), "获取提示未完成，请重试。");
         return true;
     }
 
@@ -623,20 +623,10 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private bool DispatchPrivateAudio()
     {
         if (!shell.Host.HasUndispatchedPrivateAudio) return false;
-        _ = ObservePrivateAudioDispatchAsync();
+        _ = ObserveSessionTaskAsync(
+            shell.Host.DispatchPhasePrivateAudioAsync(CancellationToken.None),
+            "专属音频分发未完成，请重试。");
         return true;
-    }
-
-    private async Task ObservePrivateAudioDispatchAsync()
-    {
-        try
-        {
-            await shell.Host.DispatchPhasePrivateAudioAsync(CancellationToken.None);
-        }
-        catch (DomainRuleException ex)
-        {
-            shell.Host.ReportProblem(ex.PublicReason);
-        }
     }
 
     private bool SendPrivateClue(string? roleId, string? cardId)
@@ -665,7 +655,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             return false;
         }
 
-        _ = shell.Host.SetCheckpointSolvedAsync(input.Index, input.Topic, input.Solved);
+        _ = ObserveSessionTaskAsync(
+            shell.Host.SetCheckpointSolvedAsync(input.Index, input.Topic, input.Solved),
+            "暗表进度更新未完成，请重试。");
         return true;
     }
 
@@ -704,7 +696,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         return true;
     }
 
-    private async Task ObserveSessionTaskAsync(Task task, string fallbackMessage)
+    internal async Task ObserveSessionTaskAsync(Task task, string fallbackMessage)
     {
         try { await task; }
         catch (DomainRuleException ex) { shell.Host.ReportProblem(ex.PublicReason); }
@@ -907,8 +899,15 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private bool PreviewVoice(string? voice)
     {
         if (!CanEditSetup || !shell.Setup.AvailableVoices.Any(v => v.Name == voice)) return false;
-        _ = shell.Setup.PreviewVoiceAsync(voice);
+        _ = ObservePreviewVoiceAsync(voice);
         return true;
+    }
+
+    private async Task ObservePreviewVoiceAsync(string? voice)
+    {
+        try { await shell.Setup.PreviewVoiceAsync(voice); }
+        catch (DomainRuleException ex) { shell.Host.ReportProblem(ex.PublicReason); }
+        catch (Exception) { shell.Host.ReportProblem("音色试听未完成，请重试。"); }
     }
 
     private bool ConfirmRestart(bool keepSeats)
