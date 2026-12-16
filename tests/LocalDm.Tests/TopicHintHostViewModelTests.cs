@@ -245,9 +245,20 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         using var fixture = await CreateFixtureAsync(pkg);
         var sessionId = fixture.Host.Session.Session!.SessionId;
 
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Gateway.Gate = gate;
         fixture.Host.TabletMentionOnly = false;
-        var first = fixture.Host.SubmitTabletSpeech(pkg.Roles[0].RoleId, "给个提示");
-        var second = fixture.Host.SubmitTabletSpeech(pkg.Roles[0].RoleId, "给个提示");
+        TabletSpeechAck first;
+        TabletSpeechAck second;
+        try
+        {
+            first = fixture.Host.SubmitTabletSpeech(pkg.Roles[0].RoleId, "给个提示");
+            second = fixture.Host.SubmitTabletSpeech(pkg.Roles[0].RoleId, "给个提示");
+        }
+        finally
+        {
+            gate.TrySetResult(true);
+        }
         await first.Completion;
         await second.Completion;
 
@@ -344,6 +355,7 @@ public sealed class TopicHintHostViewModelTests : IDisposable
     {
         public List<MagpieCompletionRequest> Requests { get; } = [];
         public string NextReply { get; set; } = "默认回复。";
+        public TaskCompletionSource<bool>? Gate { get; set; }
 
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<string>>(["test-model"]);
@@ -353,14 +365,27 @@ public sealed class TopicHintHostViewModelTests : IDisposable
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            await Task.Yield();
+            if (Gate is { } gate)
+            {
+                await gate.Task.WaitAsync(cancellationToken);
+            }
+            else
+            {
+                await Task.Yield();
+            }
+
             yield return new MagpieStreamChunk(NextReply);
         }
 
-        public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken)
+        public async Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            return Task.FromResult(NextReply);
+            if (Gate is { } gate)
+            {
+                await gate.Task.WaitAsync(cancellationToken);
+            }
+
+            return NextReply;
         }
     }
 
