@@ -1431,8 +1431,44 @@ public sealed class TabletSpikeState
         bool IsAdmin,
         bool IsSelf,
         string RoleName = "还没选角色",
-        bool Online = true, string? RoleId = null, string? TakeoverToken = null, string? TakenOverRoleId = null);
+        bool Online = true, string? RoleId = null, string? TakeoverToken = null, string? TakenOverRoleId = null,
+        int? LastSeenSecondsAgo = null, int? TakeoverAvailableInSeconds = null);
     private static readonly TimeSpan PresenceTimeout = TimeSpan.FromSeconds(45);
+
+    private static (int LastSeenSecondsAgo, bool Online, int TakeoverAvailableInSeconds) ComputePresence(
+        DateTimeOffset lastSeen,
+        DateTimeOffset now)
+    {
+        var elapsed = now - lastSeen;
+        if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
+        var lastSeenSecondsAgo = (int)Math.Floor(elapsed.TotalSeconds);
+        var online = elapsed <= PresenceTimeout;
+        var takeoverAvailableInSeconds = online
+            ? Math.Max(1, (int)Math.Ceiling((PresenceTimeout - elapsed).TotalSeconds))
+            : 0;
+        return (lastSeenSecondsAgo, online, takeoverAvailableInSeconds);
+    }
+
+    /// <summary>查询某角色当前被另一台设备占用时的在线距今秒数与预计可接管倒计时秒数。</summary>
+    public bool TryGetSeatOccupancy(string? roleId, string? viewerKey, out int lastSeenSecondsAgo, out int takeoverAvailableInSeconds)
+    {
+        lastSeenSecondsAgo = 0;
+        takeoverAvailableInSeconds = 0;
+        if (string.IsNullOrEmpty(roleId)) return false;
+
+        lock (_claimGate)
+        {
+            var owner = _sessions.FirstOrDefault(pair =>
+                string.Equals(pair.Value.RoleId, roleId, StringComparison.Ordinal)
+                && !string.Equals(pair.Key, viewerKey, StringComparison.Ordinal));
+            if (owner.Key is null || owner.Value.CredentialHash is null) return false;
+
+            var (seenAgo, _, retryAfter) = ComputePresence(owner.Value.LastSeen, _timeProvider.GetUtcNow());
+            lastSeenSecondsAgo = seenAgo;
+            takeoverAvailableInSeconds = retryAfter;
+            return true;
+        }
+    }
 
     public void TouchDevice(string key)
     {
@@ -1463,16 +1499,22 @@ public sealed class TabletSpikeState
                     var roleName = pair.Value.RoleId is { Length: > 0 } rid && roles.TryGetValue(rid, out var name)
                         ? name
                         : "还没选角色";
-                    var online = now - pair.Value.LastSeen <= PresenceTimeout;
+                    var (lastSeenSecondsAgo, online, takeoverInSeconds) = ComputePresence(pair.Value.LastSeen, now);
+                    var isSelf = pair.Key == self;
+                    int? takeoverAvailableInSeconds = !isSelf && pair.Value.RoleId is { Length: > 0 }
+                        ? takeoverInSeconds
+                        : null;
                     return new ConnectedDevice(
                         HashCredential(pair.Key),
                         "平板 " + Short(pair.Key),
                         IsAdmin(pair.Key),
-                        pair.Key == self,
+                        isSelf,
                         roleName,
                         online, pair.Value.RoleId,
                         online ? null : TakeoverTokenLocked(self, liveId, pair.Value, now),
-                        pair.Key == self ? pair.Value.TakenOverRoleId : null);
+                        isSelf ? pair.Value.TakenOverRoleId : null,
+                        lastSeenSecondsAgo,
+                        takeoverAvailableInSeconds);
                 })
                 .ToArray();
         }

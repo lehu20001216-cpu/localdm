@@ -43,16 +43,29 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
     private string? PublicModelLabel() =>
         PublicHostModel.Format(LocalDm.Infrastructure.NativeCli.ModelCatalog.Canonicalize(HostModelId?.Invoke()));
 
-    public async Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
+    public Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken) =>
+        ReadAsync(after, hostBusy, hostSpeaking, includeMessages: true, cancellationToken);
+
+    public async Task<TabletUiProjection?> ReadAsync(
+        long after,
+        bool hostBusy,
+        bool hostSpeaking,
+        bool includeMessages,
+        CancellationToken cancellationToken)
     {
-        var snapshot = await _feed.ReadAsync(after, cancellationToken);
-        if (string.IsNullOrEmpty(snapshot.SessionId)) return null;
+        PublicFeedSnapshot? snapshot = null;
+        if (includeMessages)
+        {
+            snapshot = await _feed.ReadAsync(after, cancellationToken);
+            if (string.IsNullOrEmpty(snapshot.SessionId)) return null;
+        }
 
         if (_directSession is not null)
         {
             var read = _directSession.ReadSnapshot();
             if (read.Package is not { } package || read.Session is not { } current
-                || !string.Equals(current.SessionId, snapshot.SessionId, StringComparison.Ordinal))
+                || string.IsNullOrEmpty(current.SessionId)
+                || (snapshot is not null && !string.Equals(current.SessionId, snapshot.SessionId, StringComparison.Ordinal)))
             {
                 return null;
             }
@@ -70,7 +83,15 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
                 }
             }
 
-            var result = TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking, progressMap);
+            var effectiveSnapshot = snapshot ?? new PublicFeedSnapshot
+            {
+                SessionId = current.SessionId,
+                PhaseId = current.CurrentPhaseId ?? string.Empty,
+                PhaseTitle = phase?.Title ?? string.Empty,
+                Messages = [],
+                NextSequence = after,
+            };
+            var result = TabletUiProjector.Project(package, current, effectiveSnapshot, hostBusy, hostSpeaking, progressMap);
             return result with
             {
                 HostModelLabel = PublicModelLabel(),
@@ -86,12 +107,21 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
         {
             var view = _session();
             if (view.Package is not { } package || view.Session is not { } current
-                || !string.Equals(current.SessionId, snapshot.SessionId, StringComparison.Ordinal))
+                || string.IsNullOrEmpty(current.SessionId)
+                || (snapshot is not null && !string.Equals(current.SessionId, snapshot.SessionId, StringComparison.Ordinal)))
             {
                 return null;
             }
 
-            var result = TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking);
+            var effectiveSnapshot = snapshot ?? new PublicFeedSnapshot
+            {
+                SessionId = current.SessionId,
+                PhaseId = current.CurrentPhaseId ?? string.Empty,
+                PhaseTitle = package.Phases.FirstOrDefault(p => string.Equals(p.PhaseId, current.CurrentPhaseId, StringComparison.Ordinal))?.Title ?? string.Empty,
+                Messages = [],
+                NextSequence = after,
+            };
+            var result = TabletUiProjector.Project(package, current, effectiveSnapshot, hostBusy, hostSpeaking);
             return result with
             {
                 HostModelLabel = PublicModelLabel(),
