@@ -32,7 +32,7 @@ export async function exportRolePdf(
   app: AppState,
   options?: RolePdfExportOptions,
 ): Promise<{ ok: boolean; message: string; cancelled?: boolean; uri?: string }> {
-  if (Platform.OS === 'web') return { ok: false, message: 'PDF 导出请在 iPad 上使用' };
+  if (Platform.OS === 'web') return { ok: false, message: 'PDF 导出请在平板端使用' };
   const nativePdf = getNativeRolePdfModule();
   const pencil = options?.includeLocalInk ? getNativePencilKitModule() : null;
   if (pencil && !pencil.renderRolePdfPage) {
@@ -95,6 +95,6 @@ export async function shareRolePdfFile(uri: string): Promise<void> {
  * 分享前按现有流程向电脑复核身份：换局、换角色、角色本材料变了就不该再打开旧那份。
  */
 export async function verifyRolePdfAccess(app: AppState): Promise<{ ok: boolean; message: string }> {
-  if (Platform.OS === 'web') return { ok: false, message: 'PDF 导出请在 iPad 上使用' };
+  if (Platform.OS === 'web') return { ok: false, message: 'PDF 导出请在平板端使用' };
   return verifyRolePdfIdentity(app);
 }
