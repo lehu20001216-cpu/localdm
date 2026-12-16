@@ -327,18 +327,20 @@ export function encodeQrMatrix(text: string): QrMatrix | null {
         }
       }
     }
-    // Format info for ECC Level M (indicator 0b00)
+    // Format info for ECC Level M (indicator 0b00) per ISO/IEC 18004 Figure 25
     const fmt = bchFormatBits(0b00, mask)
     const writeFmt = (r: number, c: number, i: number) => {
       candidate[r * size + c] = (fmt >>> i) & 1
     }
-    for (let i = 0; i <= 5; i++) writeFmt(8, i, i)
-    writeFmt(8, 7, 6)
+    // Copy 1 (around top-left finder pattern)
+    for (let i = 0; i <= 5; i++) writeFmt(i, 8, i)
+    writeFmt(7, 8, 6)
     writeFmt(8, 8, 7)
-    writeFmt(7, 8, 8)
-    for (let i = 9; i < 15; i++) writeFmt(14 - i, 8, i)
-    for (let i = 0; i < 8; i++) writeFmt(size - 1 - i, 8, i)
-    for (let i = 8; i < 15; i++) writeFmt(8, size - 15 + i, i)
+    writeFmt(8, 7, 8)
+    for (let i = 9; i < 15; i++) writeFmt(8, 14 - i, i)
+    // Copy 2 (around top-right and bottom-left finder patterns; preserves dark module at (size - 8, 8))
+    for (let i = 0; i < 8; i++) writeFmt(8, size - 1 - i, i)
+    for (let i = 8; i < 15; i++) writeFmt(size - 15 + i, 8, i)
 
     const score = penaltyScore(candidate, size)
     if (score < bestPenalty) {
@@ -350,7 +352,18 @@ export function encodeQrMatrix(text: string): QrMatrix | null {
   return bestGrid ? { size, modules: bestGrid } : null
 }
 
-export function QrCodeSvg({ value, className }: { value: string; className?: string }) {
+const DEFAULT_QUIET_ZONE = 4
+
+export function QrCodeSvg({
+  value,
+  className,
+  quietZone = DEFAULT_QUIET_ZONE,
+}: {
+  value: string
+  className?: string
+  quietZone?: number
+}) {
+  const safeQuietZone = Math.max(0, Math.floor(quietZone))
   const qr = useMemo(() => {
     const matrix = encodeQrMatrix(value)
     if (!matrix) return null
@@ -365,22 +378,23 @@ export function QrCodeSvg({ value, className }: { value: string; className?: str
         }
         const start = c
         while (c < size && modules[r * size + c]) c++
-        parts.push(`M${start} ${r}h${c - start}v1h-${c - start}z`)
+        parts.push(`M${start + safeQuietZone} ${r + safeQuietZone}h${c - start}v1h-${c - start}z`)
       }
     }
-    return { size, path: parts.join('') }
-  }, [value])
+    return { size, viewSize: size + safeQuietZone * 2, path: parts.join('') }
+  }, [value, safeQuietZone])
 
   if (!qr) return null
   return (
     <svg
       className={className}
-      viewBox={`0 0 ${qr.size} ${qr.size}`}
+      viewBox={`0 0 ${qr.viewSize} ${qr.viewSize}`}
       fill="currentColor"
       shapeRendering="crispEdges"
       aria-hidden="true"
       data-testid="dynamic-qr-svg"
       data-qr-size={qr.size}
+      data-qr-quiet-zone={safeQuietZone}
     >
       <path d={qr.path} />
     </svg>
