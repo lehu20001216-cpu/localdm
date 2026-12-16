@@ -259,11 +259,14 @@ describe('真相揭秘复盘时序', () => {
     expect(line2.className).toBe('on nw')
     expect(line3.getAttribute('aria-hidden')).toBe('true')
 
-    // 2. 逐段揭晓态底部 .rc0 保留 aria-hidden / inert，且当前终章按钮已高亮 .on
+    // 2. 逐段揭晓态底部 .rc0 保留 aria-hidden / inert，且相邻同幕前缀不重复渲染、当前终幕按钮已高亮 .on
     const recap = screen.getByTestId('truth-recap')
     expect(recap.getAttribute('aria-hidden')).toBe('true')
+    const recapLabels = Array.from(recap.querySelectorAll('button')).map(btn => btn.textContent?.trim())
+    expect(recapLabels).toEqual(['序章', '上篇', '下篇', '终幕'])
     const activeRecapBtn = recap.querySelector('button.on')
     expect(activeRecapBtn).not.toBeNull()
+    expect(activeRecapBtn?.textContent?.trim()).toBe('终幕')
 
     // 3. .tru .ctl 中不再出现裸文字「场控」按钮，入口迁至顶栏 .top .cap 图标按钮
     const truthCtl = container.querySelector('.tru .ctl')
@@ -286,5 +289,79 @@ describe('真相揭秘复盘时序', () => {
     fireEvent.click(backToRevealBtn)
     expect(container.querySelector('[data-live-scene="truth"]')).not.toBeNull()
     expect(within(topbarCap as HTMLElement).getByRole('button', { name: '返回主持场控' })).toBeTruthy()
+  })
+
+  it('PC 08 五段剧本（序章/上篇/下篇/终局/终章）在逐段揭晓与复盘态均无重复且高亮终章', async () => {
+    vi.useFakeTimers()
+    const phases = [
+      '序章 · 醒来',
+      '上篇 · 阅本',
+      '下篇 · 搜证',
+      '终局 · 核对',
+      '终局 · 还原',
+      '终章 · 揭晓',
+      '终章 · 复盘',
+    ].map((title, index) => ({
+      number: index + 1,
+      title,
+      isCurrent: index === 5,
+      isPast: index < 5,
+      status: index < 5 ? '已完成' : index === 5 ? '进行中' : '未开始',
+    }))
+    const snapshot: PcShellSnapshot = {
+      page: 'host',
+      session: {
+        hasSession: true, sessionId: 'session-truth-5act', revision: 1, state: 'Revealed', label: '12:40',
+        title: '请将我深埋', phaseTitle: '终章揭晓', guidance: '', status: '', statusIsSuccess: true,
+        phases, conditions: [], pendingMaterials: [], releasedMaterials: [],
+        revealedText: '第一段真相\n第二段真相', restartWarning: null,
+        actions: [{ command: 'session.complete', label: '复盘', enabled: true }],
+      },
+      host: {
+        isBusy: false, isGenerating: false, isSpeaking: false, canSend: false, dictationAvailable: false,
+        isListening: false, dictationHint: '', inputText: '', status: '', contextUsage: '',
+        pendingCorrection: null, messages: [], actions: [],
+      },
+      setup: {
+        modelId: '', voiceId: '', autoRead: false, lightTheme: false, zoom: 1, contextTokens: 32768,
+        busy: false, discovering: false, status: '', models: [], voices: [],
+      },
+      wizard: null,
+      tablet: null,
+    }
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: async (request: { command: string }) => ({ accepted: true, command: request.command }),
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+    await act(async () => { await Promise.resolve() })
+
+    const recap = screen.getByTestId('truth-recap')
+    const assertFiveActs = () => {
+      const labels = Array.from(recap.querySelectorAll('button')).map(btn => btn.textContent?.trim())
+      expect(labels).toEqual(['序章', '上篇', '下篇', '终局', '终章'])
+      for (let i = 1; i < labels.length; i++) {
+        expect(labels[i]).not.toBe(labels[i - 1])
+      }
+      expect(recap.querySelector('button.on')?.textContent?.trim()).toBe('终章')
+    }
+
+    // 逐段揭晓态
+    expect(recap.getAttribute('aria-hidden')).toBe('true')
+    assertFiveActs()
+
+    fireEvent.click(screen.getByTestId('truth-continue'))
+    assertFiveActs()
+
+    // 进入全部揭晓 / 复盘态
+    fireEvent.click(screen.getByTestId('truth-continue'))
+    expect(recap.getAttribute('aria-hidden')).toBe('false')
+    expect(screen.queryByTestId('truth-continue')).toBeNull()
+    expect(screen.getByTestId('end-cta')).toBeTruthy()
+    assertFiveActs()
   })
 })

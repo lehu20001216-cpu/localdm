@@ -623,10 +623,12 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
   const lastJumpTriggerRef = useRef<HTMLButtonElement | null>(null)
   const indexTrigger = useRef<HTMLButtonElement>(null)
   let groups = groupPhases(phases)
-  const explicitActs = phases.flatMap((phase, index) => {
-    const label = phase.title.match(/^(第一幕|上篇|下篇|第三幕|终幕)\s*[·:：]/)?.[1]
-    return label ? [{ label, index }] : []
-  })
+  const explicitActs: { label: string; index: number }[] = []
+  for (const [index, phase] of phases.entries()) {
+    const label = phase.title.match(/^(第一幕|上篇|下篇|第三幕|终局|终章|终幕)\s*[·:：]/)?.[1]
+    if (!label || explicitActs.at(-1)?.label === label) continue
+    explicitActs.push({ label, index })
+  }
   if (explicitActs.length > 1 && !groups.some(group => group.label === '终局')) {
     groups = explicitActs.map((act, index) => ({
       label: act.label,
