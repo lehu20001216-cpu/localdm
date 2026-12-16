@@ -251,7 +251,7 @@ type ClipProps = {
 type PrivateMedia = { uri: string; current: () => boolean };
 
 function isDeliveredCue(block: AudioClipChatBlock) {
-  return !block.url.startsWith('/tablet/audio/recording/') && !block.url.startsWith('parity://');
+  return !block.url.startsWith('/tablet/audio/recording/');
 }
 
 function AudioClipCard(props: ClipProps) {
