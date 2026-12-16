@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { digest } from './design-evidence.mjs'
+import { isSyntheticBookTitle, scanForSyntheticContent } from './real-book-guard.mjs'
 
 const scenes = {
   library: '[data-testid="production-library"]',
@@ -63,10 +64,24 @@ export async function assertScene(page, scene) {
 }
 
 export function catalog(root) {
+  const normRoot = path.resolve(root).replaceAll('\\', '/').toLowerCase()
+  if (normRoot.includes('/fixtures/synthetic') || normRoot.endsWith('/synthetic')) {
+    throw Error(`拒绝读取合成夹具目录：${root}`)
+  }
   const dir = path.join(root, 'packages')
+  if (!fs.existsSync(dir)) throw Error(`真实剧本包目录缺少 packages：${root}`)
   const books = fs.readdirSync(dir).filter(n => n.endsWith('.json') && !n.endsWith('.flow.json')).map(n => {
     const bytes = fs.readFileSync(path.join(dir, n))
-    return { title: JSON.parse(bytes.toString().replace(/^\uFEFF/, '')).Title, hash: digest(bytes) }
+    const parsed = JSON.parse(bytes.toString().replace(/^\uFEFF/, ''))
+    const title = parsed.Title
+    if (isSyntheticBookTitle(title)) {
+      throw Error(`拦截到合成剧本「${title}」(${n})，禁止用于实本验收`)
+    }
+    const scan = scanForSyntheticContent(parsed)
+    if (!scan.ok) {
+      throw Error(`剧本包 ${n} 命中合成/占位黑名单：${scan.hits.map(h => h.detail).join('；')}`)
+    }
+    return { title, hash: digest(bytes) }
   })
   if (!books.length || books.some(b => !b.title) || new Set(books.map(b => b.title)).size !== books.length)
     throw Error('真实包为空、缺标题或同名，无法唯一核对')

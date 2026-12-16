@@ -21,11 +21,18 @@ import { connectHost, assertScene, captureBooks } from './design-webview.mjs'
 import {
   assertActiveCandidate,
   buildCompareReportHtml,
+  buildVersionedEvidenceFilename,
   getGitProvenance,
   stampPngProvenance,
   verifyArtifactProvenance,
   writeProvenanceManifest,
 } from './provenance.mjs'
+import {
+  FALLBACK_MARKER_BLACKLIST,
+  SYNTHETIC_CHARACTER_BLACKLIST,
+  SYNTHETIC_SCRIPT_BLACKLIST,
+  validateRealBookPackage,
+} from './real-book-guard.mjs'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -54,7 +61,7 @@ export function computeUiHash(platform = 'pc') {
     ['ls-files', '-z', '-co', '--exclude-standard', '--', 'apps/pc-ui/src', 'apps/pc-ui/public', 'apps/pc-ui/index.html',
       'apps/pc-ui/e2e/visual-matrix-bridge.ts', 'apps/tablet-rn/src', 'apps/tablet-rn/App.tsx',
       'src/LocalDm.App', 'src/LocalDm.Core', 'src/LocalDm.Tablet', 'src/LocalDm.Infrastructure',
-      'scripts/design-*.mjs', 'scripts/design-waivers.json', 'scripts/verify-design-oracle.mjs', 'scripts/provenance.mjs', 'pnpm-lock.yaml'],
+      'scripts/design-*.mjs', 'scripts/design-waivers.json', 'scripts/verify-design-oracle.mjs', 'scripts/provenance.mjs', 'scripts/real-book-guard.mjs', 'pnpm-lock.yaml'],
     { cwd: repoRoot, encoding: 'utf8' },
   )
   if (ls.status !== 0 || !ls.stdout) throw Error('无法枚举验收源文件')
@@ -358,7 +365,7 @@ const LAYOUT_CORR_MIN = 0.48
 // ---------- 3. 实时 DOM 几何地标与「旧版废弃构件清零」契约（Playwright 页面内运行） ----------
 
 async function inspectRenderedPageContract(page, pageId) {
-  return page.evaluate(id => {
+  return page.evaluate(({ id, scriptTerms, charTerms, fallbackTerms }) => {
     const vw = window.innerWidth
     const vh = window.innerHeight
     const visible = el => {
@@ -379,6 +386,46 @@ async function inspectRenderedPageContract(page, pageId) {
 
     const legacyResidue = []
     const missingLandmarks = []
+    const syntheticViolations = []
+    const fallbackViolations = []
+
+    // 实本防伪与占位回退硬扫描（不可豁免，覆盖全部 PC 与平板页面）
+    const bodyText = (document.body?.innerText || '').toLowerCase()
+    for (const term of scriptTerms) {
+      if (bodyText.includes(term.toLowerCase())) {
+        syntheticViolations.push({ ruleId: 'real-book-synthetic-script', detail: `页面文本命中合成剧本黑名单「${term}」` })
+      }
+    }
+    for (const term of charTerms) {
+      if (bodyText.includes(term.toLowerCase())) {
+        syntheticViolations.push({ ruleId: 'real-book-synthetic-character', detail: `页面文本命中合成角色黑名单「${term}」` })
+      }
+    }
+    for (const term of fallbackTerms) {
+      if (bodyText.includes(term.toLowerCase())) {
+        fallbackViolations.push({ ruleId: 'real-book-fallback-text', detail: `页面文本命中占位回退标记「${term}」` })
+      }
+    }
+
+    const fallbackSelectors = [
+      { sel: '[data-fallback="true"]', detail: '检出 data-fallback="true" 纯色封面/背景降级表面' },
+      { sel: '.av-fallback, .avatar-fallback, .letter-circle', detail: '检出字母圆圈占位头像（.av-fallback / .letter-circle）' },
+      { sel: '.pg-placeholder, .placeholder-block, .cover-fallback, [data-placeholder="true"]', detail: '检出纯色块/占位封面回退节点' },
+    ]
+    for (const check of fallbackSelectors) {
+      const hits = q(check.sel)
+      if (hits.length) {
+        fallbackViolations.push({ ruleId: 'real-book-placeholder-dom', detail: `${check.detail}（命中 ${hits.length} 处）` })
+      }
+    }
+    const brokenImgs = q('img').filter(img => img.complete && img.naturalWidth === 0)
+    if (brokenImgs.length) {
+      fallbackViolations.push({ ruleId: 'real-book-broken-image', detail: `检出 ${brokenImgs.length} 张真实素材图片加载失败（naturalWidth === 0）` })
+    }
+    const syntheticImgs = q('img').filter(img => /synthetic:\/\/|fixtures\/synthetic/i.test(img.getAttribute('src') || ''))
+    if (syntheticImgs.length) {
+      syntheticViolations.push({ ruleId: 'real-book-synthetic-image', detail: `检出 ${syntheticImgs.length} 张合成夹具图片引用` })
+    }
 
     const buttons = q('button, [role="button"]')
     const findBtn = re => buttons.find(b => re.test((b.textContent || '').trim()) || re.test(b.getAttribute('aria-label') || ''))
@@ -518,8 +565,13 @@ async function inspectRenderedPageContract(page, pageId) {
       }
     }
 
-    return { legacyResidue, missingLandmarks }
-  }, pageId)
+    return { legacyResidue, missingLandmarks, syntheticViolations, fallbackViolations }
+  }, {
+    id: pageId,
+    scriptTerms: [...SYNTHETIC_SCRIPT_BLACKLIST],
+    charTerms: [...SYNTHETIC_CHARACTER_BLACKLIST],
+    fallbackTerms: [...FALLBACK_MARKER_BLACKLIST],
+  })
 }
 
 // ---------- 4. 拼装带红绿裁决色带的并排印样图（Proof Sheet） ----------
@@ -615,7 +667,7 @@ function auditExistingMatrixDir(matrixDir, outDir) {
       requireSsot: hasFlag('require-ssot'),
     })
   }
-  verifyArtifactProvenance(repoRoot, absDir, { allowDirty: hasFlag('allow-dirty') })
+  verifyArtifactProvenance(repoRoot, absDir, { allowDirty: hasFlag('allow-dirty'), requireRealBook: true })
   const provenance = { ...getGitProvenance(repoRoot), tool: 'verify-design-oracle:matrix-dir' }
   const waivers = loadApprovedWaivers()
   const subdirs = fs
@@ -763,8 +815,20 @@ async function runLiveAudit(outDir) {
 
   const cdp = argValue('cdp')
   const booksRoot = argValue('books-root')
-  const mode = booksRoot ? 'real-books' : cdp ? 'webview2' : rnWebDir ? 'rn-web' : 'synthetic'
+  if (!booksRoot) {
+    throw Error(
+      '实本硬门禁拒绝执行：缺少真实剧本包目录 --books-root <目录>（例如由 scripts/design-real-books.ps1 提供的真实剧本包）。禁止静默回退到 fixtures/synthetic 或合成种子数据。',
+    )
+  }
+  const realBook = validateRealBookPackage(booksRoot, argValue('book'))
+  const mode = 'real-books'
   const platform = rnWebDir ? 'rn' : 'pc'
+  const runId = crypto.randomBytes(4).toString('hex')
+  const bookSource = {
+    title: realBook.bookTitle,
+    packageHash: realBook.packageHash,
+    sourceType: 'real-book',
+  }
   if (!hasFlag('skip-ssot')) {
     assertActiveCandidate(repoRoot, {
       platform,
@@ -773,7 +837,15 @@ async function runLiveAudit(outDir) {
     })
   }
   const uiHash = computeUiHash(platform)
-  const provenance = { ...getGitProvenance(repoRoot), tool: `verify-design-oracle:${mode}`, platform, uiHash }
+  const provenance = {
+    ...getGitProvenance(repoRoot),
+    tool: `verify-design-oracle:${mode}`,
+    mode,
+    platform,
+    uiHash,
+    runId,
+    bookSource,
+  }
   if (fs.existsSync(path.join(outDir, 'verdict.json'))) throw Error('该目录已有验收记录，请用新目录避免覆盖印样')
   const filterPages = argValue('pages', '')
     .split(',')
@@ -788,9 +860,9 @@ async function runLiveAudit(outDir) {
       (!pcToRun.length && !rnToRun.length) || (filterPages.length && pcToRun.length + rnToRun.length !== filterPages.length))
     throw Error('验收页面缺失、重复或未知，或运行参数为空')
   if (pcToRun.length && rnWebDir) throw Error('PC 和平板请分开验收，平板使用 --rn-only')
-  if (booksRoot && (!cdp || !/^localdm-oracle-[a-f0-9]{32}$/.test(path.basename(booksRoot)) ||
-      pcToRun.map(x => x.scene).join() !== 'library,detail')) throw Error('实本请从 design-real-books.ps1 启动')
-  if (cdp && !booksRoot && pcToRun.length !== 1) throw Error('只读 CDP 每次需指定一个当前可见的 --pages pc/…')
+  if (pcToRun.length && !cdp) {
+    throw Error('PC 端实本验收必须连接真实 WebView2 宿主（--cdp http://127.0.0.1:<端口>）与真实剧本目录（--books-root），禁止回退到合成模拟桥')
+  }
   if (pcToRun.length && !fs.existsSync(pcDesignHtml)) {
     console.error(`找不到本机外部设计稿真值：${pcDesignHtml}`)
     process.exit(2)
@@ -832,7 +904,9 @@ async function runLiveAudit(outDir) {
       if (cdp) {
         host = await connectHost(chromium, cdp, distDir)
         viewport = host.viewport
-        if (booksRoot) books = await captureBooks(host.page, booksRoot, outDir, argValue('book'))
+        if (booksRoot && pcToRun.some(s => s.scene === 'library' || s.scene === 'detail')) {
+          books = await captureBooks(host.page, booksRoot, outDir, argValue('book') || realBook.bookTitle)
+        }
       }
       const refCtx = await browser.newContext({ viewport, locale: 'zh-CN', deviceScaleFactor: 1, reducedMotion: 'reduce' })
       await refCtx.route('**/*', async route => {
@@ -949,20 +1023,30 @@ async function runLiveAudit(outDir) {
         }
         const visualWaived = waivers.some(w => w.page === item.id && w.ruleId === 'visual-layout-similarity')
         const visualOk = (cmp.score >= VISUAL_SCORE_MIN && cmp.layoutCorr >= LAYOUT_CORR_MIN) || visualWaived
-        const passed = unwaivedResidue.length === 0 && unwaivedMissing.length === 0 && visualOk
+        const syntheticViolations = domAudit.syntheticViolations || []
+        const fallbackViolations = domAudit.fallbackViolations || []
+        const passed = unwaivedResidue.length === 0 &&
+          unwaivedMissing.length === 0 &&
+          syntheticViolations.length === 0 &&
+          fallbackViolations.length === 0 &&
+          visualOk
 
+        const pairFile = buildVersionedEvidenceFilename(`pc-${item.scene}-pair.png`, provenance)
         const pairBuf = stampPngProvenance(stitchPairPng(leftBuf, rightBuf), provenance)
-        fs.writeFileSync(path.join(outDir, `pc-${item.scene}-pair.png`), pairBuf)
+        fs.writeFileSync(path.join(outDir, pairFile), pairBuf)
         proofTiles.push({ scene: item.scene, pageId: item.id, passed, pairBuf })
 
         results.push({
           pageId: item.id,
           scene: item.scene,
+          pairFile,
           passed,
           visual: cmp,
           parity,
           unwaivedResidue,
           unwaivedMissing,
+          syntheticViolations,
+          fallbackViolations,
         })
       }
       await refCtx.close()
@@ -1059,19 +1143,29 @@ async function runLiveAudit(outDir) {
         )
         const visualWaived = waivers.some(w => w.page === item.id && w.ruleId === 'visual-layout-similarity')
         const visualOk = (cmp.score >= VISUAL_SCORE_MIN && cmp.layoutCorr >= LAYOUT_CORR_MIN) || visualWaived
-        const passed = unwaivedResidue.length === 0 && unwaivedMissing.length === 0 && visualOk
+        const syntheticViolations = domAudit.syntheticViolations || []
+        const fallbackViolations = domAudit.fallbackViolations || []
+        const passed = unwaivedResidue.length === 0 &&
+          unwaivedMissing.length === 0 &&
+          syntheticViolations.length === 0 &&
+          fallbackViolations.length === 0 &&
+          visualOk
 
+        const pairFile = buildVersionedEvidenceFilename(`rn-${item.scene}-pair.png`, provenance)
         const pairBuf = stampPngProvenance(stitchPairPng(leftBuf, rightBuf), provenance)
-        fs.writeFileSync(path.join(outDir, `rn-${item.scene}-pair.png`), pairBuf)
+        fs.writeFileSync(path.join(outDir, pairFile), pairBuf)
         rnProofTiles.push({ scene: item.scene, pageId: item.id, passed, pairBuf })
 
         results.push({
           pageId: item.id,
           scene: item.scene,
+          pairFile,
           passed,
           visual: cmp,
           unwaivedResidue,
           unwaivedMissing,
+          syntheticViolations,
+          fallbackViolations,
         })
       }
       await refRnCtx.close()
@@ -1082,8 +1176,14 @@ async function runLiveAudit(outDir) {
   }
 
   const proofSheets = []
-  if (proofTiles.length) proofSheets.push(buildProofSheetPng(proofTiles, path.join(outDir, 'proof-sheet-pc-live.png'), provenance))
-  if (rnProofTiles.length) proofSheets.push(buildProofSheetPng(rnProofTiles, path.join(outDir, 'proof-sheet-rn-live.png'), provenance))
+  if (proofTiles.length) {
+    const pcSheetName = buildVersionedEvidenceFilename('proof-sheet-pc-live.png', provenance)
+    proofSheets.push(buildProofSheetPng(proofTiles, path.join(outDir, pcSheetName), provenance))
+  }
+  if (rnProofTiles.length) {
+    const rnSheetName = buildVersionedEvidenceFilename('proof-sheet-rn-live.png', provenance)
+    proofSheets.push(buildProofSheetPng(rnProofTiles, path.join(outDir, rnSheetName), provenance))
+  }
   const proofSheet = proofSheets.join(', ')
   const failed = results.filter(r => !r.passed)
   if (computeUiHash(platform) !== uiHash) throw Error('采集期间源码已改变，不能登记该证据')
@@ -1112,6 +1212,7 @@ async function runLiveAudit(outDir) {
 
   const verdict = {
     mode, viewport, hostVersion: host?.version, books,
+    realBook: bookSource,
     uiHash,
     provenance,
     compareReportHtml: compareHtmlPath,
@@ -1124,7 +1225,7 @@ async function runLiveAudit(outDir) {
     results,
   }
   fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(verdict, null, 2))
-  const files = [...proofSheets, compareHtmlPath, ...results.map(r => path.join(outDir, r.pageId.replace('/', '-') + '-pair.png')),
+  const files = [...proofSheets, compareHtmlPath, ...results.map(r => path.join(outDir, r.pairFile)),
     ...books.map(b => path.join(outDir, b.file))]
   if (books.length) files.push(path.join(outDir, 'books.json'))
   writeProvenanceManifest(outDir, provenance, files.map(f => path.relative(outDir, f)))
@@ -1176,7 +1277,7 @@ function signoff(write) {
     const run = JSON.parse(fs.readFileSync(path.join(evidenceRoot, uiHash, id + '.json')))
     for (const f of run.files ?? []) {
       if (f.file.endsWith('.png') || f.file.endsWith('.html')) {
-        verifyArtifactProvenance(repoRoot, f.file, { allowDirty: hasFlag('allow-dirty') })
+        verifyArtifactProvenance(repoRoot, f.file, { allowDirty: hasFlag('allow-dirty'), requireRealBook: true })
       }
     }
   }

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// 架构合并门禁（Merge Gate）：合入 main 前执行无损冲突预演、已淘汰旧壳清零检查与 SSOT/证据溯源校验。
+// 架构合并门禁（Merge Gate）：合入 main 前执行无损冲突预演、已淘汰旧壳清零检查、实本证据溯源与 PR 附图防伪校验。
 //
 // 用法：
-//   node scripts/merge-gate.mjs --branch <待合入分支> [--base main] [--oracle-dir <dir>] [--skip-ssot] [--allow-dirty] [--json]
+//   node scripts/merge-gate.mjs --branch <待合入分支> [--base main] [--oracle-dir <dir>] [--pr-body <file>] [--skip-ssot] [--allow-dirty] [--json]
 
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -14,6 +14,8 @@ import {
   loadActiveCandidate,
   verifyArtifactProvenance,
 } from './provenance.mjs'
+import { validatePrEvidenceBody } from './real-book-guard.mjs'
+import { validateBlindReviewOracleDir } from './prepare-blind-review.mjs'
 
 function gitRun(repoRoot, args) {
   return spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 << 20 })
@@ -47,6 +49,12 @@ export function runMergeGate(repoRoot, options = {}) {
   const skipSsot = Boolean(options.skipSsot)
   const allowDirty = Boolean(options.allowDirty)
   const oracleDir = options.oracleDir || ''
+  const prBodyFile = options.prBodyFile || ''
+  const prBody = options.prBody !== undefined
+    ? String(options.prBody)
+    : (prBodyFile ? fs.readFileSync(path.resolve(prBodyFile), 'utf8') : null)
+  const requireRealBook = options.requireRealBook ?? true
+  const requireVersionedNames = options.requireVersionedNames ?? false
 
   const failures = []
   const checks = []
@@ -144,22 +152,55 @@ export function runMergeGate(repoRoot, options = {}) {
   })
   if (!retiredOk) failures.push(checks[checks.length - 1].detail)
 
-  // 4. 可选：核验验收产物溯源与待合入分支 commit 一致
+  // 4. 可选：核验验收产物实本溯源与待合入分支 commit 一致
   if (oracleDir) {
     try {
-      const res = verifyArtifactProvenance(repoRoot, oracleDir, {
-        expectedHead: branchSha,
-        allowDirty,
-      })
-      checks.push({
-        id: 'artifact-provenance',
-        passed: true,
-        detail: `验收证据溯源通过（共 ${res.checkedCount} 项，均匹配 ${branchSha.slice(0, 12)}）`,
-      })
+      const verdictPath = path.join(path.resolve(oracleDir), 'verdict.json')
+      if (requireRealBook && fs.existsSync(verdictPath)) {
+        const bundle = validateBlindReviewOracleDir(repoRoot, oracleDir, {
+          expectedHead: branchSha,
+          allowDirty,
+          requireVersionedNames,
+        })
+        checks.push({
+          id: 'artifact-provenance',
+          passed: true,
+          detail: `实本验收证据溯源通过（《${bundle.bookSource.title}》，${bundle.pairImages.length} 张印样，均匹配 ${branchSha.slice(0, 12)}）`,
+        })
+      } else {
+        const res = verifyArtifactProvenance(repoRoot, oracleDir, {
+          expectedHead: branchSha,
+          allowDirty,
+          requireRealBook,
+          requireVersionedNames,
+        })
+        checks.push({
+          id: 'artifact-provenance',
+          passed: true,
+          detail: `验收证据溯源通过（共 ${res.checkedCount} 项，均匹配 ${branchSha.slice(0, 12)}）`,
+        })
+      }
     } catch (e) {
       checks.push({ id: 'artifact-provenance', passed: false, detail: e.message })
       failures.push(e.message)
     }
+  }
+
+  // 5. 可选：核验 PR 正文附图链接（远程 HTTPS URL + 当前 commit SHA 防缓存穿透 + 零合成/占位黑名单）
+  if (prBody !== null) {
+    const prRes = validatePrEvidenceBody(prBody, {
+      expectedHead: branchSha,
+      requireImages: options.requirePrImages ?? true,
+    })
+    checks.push({
+      id: 'pr-evidence',
+      passed: prRes.ok,
+      detail: prRes.ok
+        ? `PR 附图与证据校验通过（共 ${prRes.images.length} 张远程 HTTPS 版本化截图，均匹配 ${branchSha.slice(0, 12)}）`
+        : `PR 附图与证据校验驳回（${prRes.errors.length} 项）：${prRes.errors.join('；')}`,
+      errors: prRes.errors,
+    })
+    if (!prRes.ok) failures.push(...prRes.errors)
   }
 
   return {
@@ -189,9 +230,11 @@ function runCli() {
     base: argValue('base', 'main'),
     branch: argValue('branch', ''),
     oracleDir: argValue('oracle-dir', ''),
+    prBodyFile: argValue('pr-body', ''),
     skipSsot: hasFlag('skip-ssot'),
     requireSsot: hasFlag('require-ssot'),
     allowDirty: hasFlag('allow-dirty'),
+    requireVersionedNames: hasFlag('require-versioned-names'),
   })
 
   if (hasFlag('json')) {

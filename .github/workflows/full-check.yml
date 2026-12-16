@@ -57,7 +57,7 @@ jobs:
           if changed '^(src/|tests/|tools/LocalDm\.Probe/|fixtures/|LocalDm.slnx|Directory\.|global.json|packaging/windows/)'; then echo 'dotnet=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(src/LocalDm\.App/|tests/LocalDm\.UiTests/|apps/pc-ui/|LocalDm\.slnx|Directory\.|global\.json|packaging/windows/)'; then echo 'dotnet_ui=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^packaging/windows/'; then echo 'windows_packaging=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^(apps/pc-ui/|design/tokens/|\.githooks/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(apps/pc-ui/|design/tokens/|\.githooks/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs|provenance.*\.mjs|merge-gate\.mjs|real-book-guard\.mjs|blind-review\.test\.mjs))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(apps/tablet-rn/|pnpm-lock\.yaml|pnpm-workspace\.yaml)'; then echo 'rn=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^apps/tablet/'; then echo 'flutter=true' >> "$GITHUB_OUTPUT"; fi
 
@@ -232,6 +232,9 @@ jobs:
         run: node scripts/check-app-source.mjs
       - working-directory: .
         run: pnpm install --frozen-lockfile
+      - name: 实本溯源、盲审与合并门禁防伪回归测试
+        working-directory: .
+        run: node --test scripts/provenance-merge-gate.test.mjs scripts/blind-review.test.mjs
       - if: needs.scope.outputs.base == ''
         run: npm run typecheck
       - run: npm run lint

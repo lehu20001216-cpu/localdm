@@ -12,6 +12,26 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import {
+  assertRealBookMetadata,
+  scanForSyntheticContent,
+  validateVersionedFilename,
+} from './real-book-guard.mjs'
+
+export { validateVersionedFilename }
+
+export function buildVersionedEvidenceFilename(baseName, { gitHead = '', shortHead = '', runId = '' } = {}) {
+  const sha = String(shortHead || gitHead || '').trim().toLowerCase()
+  if (!/^[a-f0-9]{7,40}$/.test(sha)) {
+    throw Error(`生成缓存穿透文件名需要有效 commit SHA：${shortHead || gitHead}`)
+  }
+  const tag = sha.slice(0, 8)
+  const cleanRun = String(runId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12)
+  const ext = path.extname(baseName)
+  const stem = ext ? baseName.slice(0, -ext.length) : baseName
+  const suffix = cleanRun ? `${tag}-${cleanRun}` : tag
+  return `${stem}-${suffix}${ext}`
+}
 
 export const CANDIDATE_REL_PATH = 'scripts/active-candidate.json'
 export const PNG_PROVENANCE_KEY = 'LocalDmProvenance'
@@ -329,7 +349,7 @@ export function buildCompareReportHtml({ title, provenance, results, outDir }) {
     ? `<span class="badge warn">工作区未提交改动：${provenance.dirtyCount} 项</span>`
     : '<span class="badge ok">工作区干净 (clean)</span>'
   const cards = results.map(r => {
-    const relImg = `${r.pageId.replace('/', '-')}-pair.png`
+    const relImg = r.pairFile || `${r.pageId.replace('/', '-')}-pair.png`
     const imgExists = fs.existsSync(path.join(outDir, relImg))
     const statusCls = r.passed ? 'ok' : 'fail'
     const statusText = r.passed ? '通过' : '驳回'
@@ -373,6 +393,7 @@ export function buildCompareReportHtml({ title, provenance, results, outDir }) {
     <strong>验收对照页</strong>
     <span>分支：<code>${escapeHtmlAttr(provenance.branch)}</code></span>
     <span>HEAD：<code>${escapeHtmlAttr(provenance.gitHead)}</code></span>
+    ${provenance.bookSource?.title ? `<span>实本来源：<code>${escapeHtmlAttr(provenance.bookSource.title)}</code> (${escapeHtmlAttr((provenance.bookSource.packageHash || '').slice(0, 10))})</span>` : ''}
     ${dirtyBadge}
     <span>生成时间：<code>${escapeHtmlAttr(provenance.capturedAt)}</code></span>
     ${provenance.uiHash ? `<span>UI 指纹：<code>${escapeHtmlAttr(provenance.uiHash.slice(0, 12))}</code></span>` : ''}
@@ -393,6 +414,8 @@ export function verifyArtifactProvenance(repoRoot, targetPath, options = {}) {
   const current = getGitProvenance(repoRoot)
   const expectedHead = (options.expectedHead || current.gitHead).toLowerCase()
   const allowDirty = options.allowDirty ?? false
+  const requireRealBook = options.requireRealBook ?? false
+  const requireVersionedNames = options.requireVersionedNames ?? false
 
   const errors = []
   let checkedCount = 0
@@ -408,6 +431,23 @@ export function verifyArtifactProvenance(repoRoot, targetPath, options = {}) {
     if (!allowDirty && prov.dirty === true) {
       errors.push(`${label} 生成时工作区为脏状态（${prov.dirtyCount ?? '?'} 项未提交改动），当前策略拒收脏图`)
     }
+    if (prov.mode === 'synthetic' || prov.tool?.includes(':synthetic')) {
+      errors.push(`${label} 来源为 synthetic 合成模式，验收门禁严禁放行合成截图`)
+    }
+    const provScan = scanForSyntheticContent(prov)
+    if (!provScan.ok) {
+      errors.push(`${label} 溯源元数据命中合成/占位黑名单：${provScan.hits.map(h => h.detail).join('；')}`)
+    }
+    if (requireRealBook) {
+      if (prov.mode && prov.mode !== 'real-books') {
+        errors.push(`${label} 的采集模式为 ${prov.mode}，实本硬门禁仅接受 real-books`)
+      }
+      try {
+        assertRealBookMetadata(prov.bookSource, label)
+      } catch (e) {
+        errors.push(e.message)
+      }
+    }
   }
 
   function inspectFile(filePath) {
@@ -417,6 +457,10 @@ export function verifyArtifactProvenance(repoRoot, targetPath, options = {}) {
       checkedCount++
       const prov = readPngProvenance(fs.readFileSync(filePath))
       checkRecord(`PNG[${rel}]`, prov)
+      if (requireVersionedNames) {
+        const ver = validateVersionedFilename(path.basename(filePath), expectedHead)
+        if (!ver.ok) errors.push(`PNG[${rel}] ${ver.reason}`)
+      }
     } else if (ext === '.html' || ext === '.htm') {
       checkedCount++
       const prov = readHtmlProvenance(fs.readFileSync(filePath, 'utf8'))
@@ -522,14 +566,23 @@ function runCli() {
   if (hasFlag('stamp-png')) {
     const file = path.resolve(argValue('stamp-png', ''))
     if (!file || !fs.existsSync(file)) throw Error(`找不到待写入溯源的 PNG：${file}`)
+    const bookTitle = argValue('book-title', '')
+    const bookHash = argValue('book-hash', '')
+    const mode = argValue('mode', bookTitle ? 'real-books' : '')
+    const bookSource = (bookTitle || bookHash)
+      ? { title: bookTitle, packageHash: bookHash, sourceType: 'real-book' }
+      : undefined
+    if (bookSource) assertRealBookMetadata(bookSource, 'stamp-png')
     const prov = {
       ...getGitProvenance(repoRoot),
       tool: argValue('tool', 'manual'),
+      ...(mode ? { mode } : {}),
+      ...(bookSource ? { bookSource } : {}),
       ...(argValue('ui-hash', '') ? { uiHash: argValue('ui-hash') } : {}),
     }
     const stamped = stampPngProvenance(fs.readFileSync(file), prov)
     fs.writeFileSync(file, stamped)
-    console.log(`✅ 已写入 PNG 溯源：${file} (HEAD=${prov.shortHead}, dirty=${prov.dirty})`)
+    console.log(`✅ 已写入 PNG 溯源：${file} (HEAD=${prov.shortHead}, dirty=${prov.dirty}${bookTitle ? `, book=${bookTitle}` : ''})`)
     return
   }
 
@@ -539,6 +592,8 @@ function runCli() {
     const res = verifyArtifactProvenance(repoRoot, target, {
       expectedHead: argValue('expected-head', ''),
       allowDirty: hasFlag('allow-dirty'),
+      requireRealBook: hasFlag('require-real-book'),
+      requireVersionedNames: hasFlag('require-versioned-names'),
     })
     console.log(`✅ 产物溯源校验通过：共核验 ${res.checkedCount} 项，均匹配 HEAD=${res.expectedHead.slice(0, 12)}`)
     return
