@@ -649,7 +649,7 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
             TargetRoleId: pkg.Roles[0].RoleId);
         var phaseWithCueAndCheckpoint = pkg.Phases[0] with
         {
-            Checkpoints = [new PhaseCheckpoint("cp-1", "核心动机", "先查时间线", RequiredToAdvance: false)],
+            Checkpoints = [new PhaseCheckpoint("cp-1", "核心动机", "先查时间线", RequiredToAdvance: false, TopicLabel: "核心动机")],
             AudioCues = [privateCue],
         };
         pkg = pkg with { Phases = [phaseWithCueAndCheckpoint, .. pkg.Phases.Skip(1)] };
