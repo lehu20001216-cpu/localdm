@@ -5,6 +5,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation, interpolate, runOnJS, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
+import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { WEB_NON_FOCUSABLE_PROPS, toggleButtonA11y } from '../components/webAria';
@@ -28,10 +29,26 @@ const seenLabel = (clue: V2Clue) => clue.seen ? '取消已看过' : '标为已�
 
 const AnimatedBlur = Animated.createAnimatedComponent(BlurView);
 function Veil({ p }: { p?: SharedValue<number> }) {
-  const { c, dark } = useV2();
+  const { c, dark, glass, reduced } = useV2();
   const fade = useAnimatedStyle(() => ({ opacity: p ? p.value : 1 }));
   // 模糊层的父级不能带透明度，否则系统不画模糊；渐入改强度
   const blur = useAnimatedProps(() => ({ intensity: 60 * (p ? p.value : 1) }));
+  if (Platform.OS === 'android') {
+    return (
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, fade]}>
+        <AndroidLiquidGlass
+          dark={dark}
+          variant={glass}
+          role="veil"
+          baseColor={c.bg}
+          solidColor={c.bg}
+          veilOpacity={0.9}
+          reduced={reduced}
+          showRim={false}
+        />
+      </Animated.View>
+    );
+  }
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       {Platform.OS === 'web'

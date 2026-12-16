@@ -212,4 +212,15 @@ describe('LobbyView', () => {
     expect(container.textContent).toContain('我的 iPad');
     act(() => root.unmount());
   });
+
+  it('相邻剧本有公开封面图时渲染实图，无图时渲染清晰竖排封面回退', () => {
+    const withCover: LobbyStoryItem[] = [
+      { ...STORIES[0]!, cover: { uri: 'data:image/jpeg;base64,/9j/4AAQ' } },
+      { ...STORIES[1]!, cover: null, paletteIndex: 2 },
+    ];
+    const { container, root } = renderLobby({ stories: withCover });
+    expect(container.querySelector('[data-testid="story-public-cover-image"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="story-cover-title-fallback"]')).not.toBeNull();
+    act(() => root.unmount());
+  });
 });

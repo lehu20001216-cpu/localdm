@@ -1229,6 +1229,9 @@ export function ReaderView(p: ReaderViewProps) {
         onChangeColor={p.onChangePenColor}
         onUndo={() => p.onUndo(zoomIndex !== null && p.pages[zoomIndex] ? pageKeyFor(p.pages[zoomIndex]!) : activeKey)}
         onRedo={() => p.onRedo(zoomIndex !== null && p.pages[zoomIndex] ? pageKeyFor(p.pages[zoomIndex]!) : activeKey)}
+        onClose={() => {
+          if (p.penBarOpen) p.onTogglePenBar();
+        }}
       />
 
       {p.settingsModal && <ReadingSettingsModal {...p.settingsModal} />}
