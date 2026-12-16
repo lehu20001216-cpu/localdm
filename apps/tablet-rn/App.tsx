@@ -18,7 +18,7 @@ import { RolePickScreen } from './src/screens/RolePickScreen';
 import { Shell } from './src/screens/Shell';
 import { WaitingScreen } from './src/screens/WaitingScreen';
 import { LobbyScreen } from './src/screens/LobbyScreen';
-import { ThemeProvider } from './src/theme/ThemeContext';
+import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { FONT } from './src/theme/fonts';
 import { ensureLocalFonts } from './src/theme/loadFonts';
 import { ensureWebFonts } from './src/theme/webFonts';
@@ -252,8 +252,9 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
     }
   }, [app.stage, waitingForCache, showDownload]);
 
+  const palette = useTheme();
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { backgroundColor: palette.bg }]}>
       {Platform.OS === 'android' ? <AndroidSystemUi /> : null}
       {Platform.OS !== 'web' && app.stage === 'inGame' && !app.showDemoMode && friction.epoch > 0
         ? <ExperienceSampler epoch={friction.epoch} /> : null}

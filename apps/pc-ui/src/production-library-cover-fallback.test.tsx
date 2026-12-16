@@ -5,16 +5,18 @@ import { ProductionLibrary } from './ProductionLibraryScreen'
 import { WebView2Adapter } from './webview2-adapter'
 import type { PcLibraryRow, PcTransport } from './webview2-adapter'
 
-const jpeg = 'data:image/jpeg;base64,/9j/2Q=='
+// 真实 1x1 PNG（用于 jsdom 触发 img onLoad / onError，不使用损坏截断图片字节）
+const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+// 真实剧本资产夹具：覆盖无封面、封面加载失败、及《请将我深埋》《年轮》《瑾园孤花》真实采样主色
 const rows: PcLibraryRow[] = [
-  { title: '不带海报甲', canStart: true },
-  { title: '不带海报乙', canStart: true },
-  { title: '海报原色不足', canStart: true, coverUrl: jpeg },
-  { title: '海报可取色', canStart: true, coverUrl: jpeg, accentColor: '#245367' },
-  { title: '海报绯红', canStart: true, coverUrl: jpeg, accentColor: '#8E2B33' },
-  { title: '海报墨绿', canStart: true, coverUrl: jpeg, accentColor: '#3B4A43' },
+  { title: '请将我深埋', canStart: true, coverUrl: validPng, accentColor: '#41574e' },
+  { title: '年轮', canStart: true, coverUrl: validPng, accentColor: '#8c3637' },
+  { title: '瑾园孤花', canStart: true, coverUrl: validPng, accentColor: '#654e36' },
+  { title: '请将我深埋·无封面', canStart: true },
+  { title: '年轮·封面加载失败', canStart: true, coverUrl: validPng },
 ].map((item, index) => ({
-  ...item, playerCount: 6, key: { packageId: 'v5-test-' + index, packageVersion: '1', identity: 'test-' + index },
+  ...item, playerCount: 6, key: { packageId: 'v2-real-fixture-' + index, packageVersion: '1', identity: 'real-' + index },
 }))
 
 function mountLibrary(day: boolean) {
@@ -44,68 +46,65 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-describe('书架无可用原画主色时的回退', () => {
-  it.each([false, true])('保留已加载海报，沿用日夜对应的标准底；其他书的原色不变（白天：%s）', async day => {
+describe('真实剧本动态封面取色与无封面/封面失败干净回退', () => {
+  it.each([false, true])('《请将我深埋》还原深墨绿，《年轮》《瑾园孤花》保留独立动态色，无封面与封面失败干净回退第二版默认底色（白天：%s）', async day => {
     mountLibrary(day)
     const shelf = await screen.findByTestId('production-library')
-    const noPosterA = await within(shelf).findByRole('option', { name: /不带海报甲/ })
-    const noPosterB = within(shelf).getByRole('option', { name: /不带海报乙/ })
-    const mutedPoster = within(shelf).getByRole('option', { name: /海报原色不足/ })
-    const tintedPoster = within(shelf).getByRole('option', { name: /海报可取色/ })
-
-    fireEvent.click(noPosterA)
-    const firstGlow = shelf.getAttribute('data-gl')
-    expect(shelf).not.toHaveAttribute('data-fallback')
-    fireEvent.click(noPosterB)
-    const secondGlow = shelf.getAttribute('data-gl')
-    expect(secondGlow).not.toBe(firstGlow)
-    expect(shelf).not.toHaveAttribute('data-fallback')
-
-    fireEvent.click(mutedPoster)
-    const poster = mutedPoster.querySelector('img')!
-    expect(poster).toHaveAttribute('src', jpeg)
-    fireEvent.load(poster)
-    expect(shelf).toHaveAttribute('data-fallback', 'true')
-    expect(mutedPoster.querySelector('img')).toBe(poster)
-
-    fireEvent.click(tintedPoster)
-    expect(shelf).not.toHaveAttribute('data-fallback')
-    expect(shelf.style.getPropertyValue('--glow')).toBe('#245367')
-    const oceanBg = shelf.style.getPropertyValue('--bg')
-    const oceanPop = shelf.style.getPropertyValue('--pop')
-    const oceanVeil = shelf.style.getPropertyValue('--veil')
-    expect(oceanBg).toMatch(/^#[0-9a-f]{6}$/i)
-    expect(oceanPop).toMatch(/^#[0-9a-f]{6}$/i)
-    expect(oceanVeil).toMatch(/^\d+,\d+,\d+$/)
     const shell = document.getElementById('dm-v2')!
-    expect(shell.style.getPropertyValue('--bg')).toBe(oceanBg)
-    expect(shell.style.getPropertyValue('--pop')).toBe(oceanPop)
 
-    const crimsonPoster = within(shelf).getByRole('option', { name: /海报绯红/ })
-    const inkGreenPoster = within(shelf).getByRole('option', { name: /海报墨绿/ })
-    fireEvent.click(crimsonPoster)
-    const crimsonBg = shelf.style.getPropertyValue('--bg')
-    expect(crimsonBg).toMatch(/^#[0-9a-f]{6}$/i)
-    expect(crimsonBg).not.toBe(oceanBg)
-    expect(shell.style.getPropertyValue('--bg')).toBe(crimsonBg)
+    const buryBook = await within(shelf).findByRole('option', { name: /^请将我深埋，/ })
+    const ringsBook = within(shelf).getByRole('option', { name: /^年轮，/ })
+    const flowerBook = within(shelf).getByRole('option', { name: /^瑾园孤花，/ })
+    const noCoverBook = within(shelf).getByRole('option', { name: /请将我深埋·无封面/ })
+    const brokenCoverBook = within(shelf).getByRole('option', { name: /年轮·封面加载失败/ })
 
-    fireEvent.click(inkGreenPoster)
-    const inkGreenBg = shelf.style.getPropertyValue('--bg')
-    expect(inkGreenBg).toMatch(/^#[0-9a-f]{6}$/i)
-    expect(inkGreenBg).not.toBe(crimsonBg)
-    expect(inkGreenBg).not.toBe(oceanBg)
-    expect(shell.style.getPropertyValue('--bg')).toBe(inkGreenBg)
+    // 1. 《请将我深埋》：计算为第二版沉静深墨绿（暗色 #0a0e0c / 浅色 #e8ebea）
+    fireEvent.click(buryBook)
+    expect(shelf).not.toHaveAttribute('data-fallback')
+    expect(shelf.style.getPropertyValue('--glow')).toBe('#41574e')
+    const buryBg = shelf.style.getPropertyValue('--bg')
+    const buryPop = shelf.style.getPropertyValue('--pop')
+    expect(buryBg).toBe(day ? '#e8ebea' : '#0a0e0c')
+    expect(buryPop).toBe(day ? '#f8f9f9' : '#141a17')
+    expect(shell.style.getPropertyValue('--bg')).toBe(buryBg)
+    expect(shell.style.getPropertyValue('--pop')).toBe(buryPop)
 
-    fireEvent.click(mutedPoster)
+    // 2. 《年轮》：保留自身独立动态封面主题
+    fireEvent.click(ringsBook)
+    expect(shelf).not.toHaveAttribute('data-fallback')
+    expect(shelf.style.getPropertyValue('--glow')).toBe('#8c3637')
+    const ringsBg = shelf.style.getPropertyValue('--bg')
+    expect(ringsBg).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(ringsBg).not.toBe(buryBg)
+    expect(shell.style.getPropertyValue('--bg')).toBe(ringsBg)
+
+    // 3. 《瑾园孤花》：保留自身独立动态封面主题
+    fireEvent.click(flowerBook)
+    expect(shelf).not.toHaveAttribute('data-fallback')
+    expect(shelf.style.getPropertyValue('--glow')).toBe('#654e36')
+    const flowerBg = shelf.style.getPropertyValue('--bg')
+    expect(flowerBg).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(flowerBg).not.toBe(buryBg)
+    expect(flowerBg).not.toBe(ringsBg)
+    expect(shell.style.getPropertyValue('--bg')).toBe(flowerBg)
+
+    // 4. 无封面回退：干净使用第二版默认语义背景，data-gl="0"，无行内覆盖，无红/紫杂色光斑
+    fireEvent.click(noCoverBook)
     expect(shelf).toHaveAttribute('data-fallback', 'true')
+    expect(shelf.getAttribute('data-gl')).toBe('0')
     expect(shell.style.getPropertyValue('--bg')).toBe('')
     expect(shell.style.getPropertyValue('--pop')).toBe('')
+    const noCoverSpine = noCoverBook.querySelector('.nc')
+    expect(noCoverSpine).toHaveAttribute('data-gl', '0')
 
-    fireEvent.click(noPosterA)
-    expect(shelf).not.toHaveAttribute('data-fallback')
-    expect(shelf.getAttribute('data-gl')).toBe(firstGlow)
+    // 5. 封面加载失败回退：干净使用第二版默认语义背景，data-gl="0"，无红边/杂色光斑
+    fireEvent.click(brokenCoverBook)
+    const poster = brokenCoverBook.querySelector('img')!
+    expect(poster).toHaveAttribute('src', validPng)
+    fireEvent.error(poster)
+    expect(shelf).toHaveAttribute('data-fallback', 'true')
+    expect(shelf.getAttribute('data-gl')).toBe('0')
     expect(shell.style.getPropertyValue('--bg')).toBe('')
-    fireEvent.click(noPosterB)
-    expect(shelf.getAttribute('data-gl')).toBe(secondGlow)
+    expect(shell.style.getPropertyValue('--pop')).toBe('')
   })
 })

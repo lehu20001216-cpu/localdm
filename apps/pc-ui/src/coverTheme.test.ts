@@ -172,13 +172,13 @@ describe('封面动态取色与自适应底色', () => {
   })
 
   it('coverThemeToCssVars 输出完整的日夜 CSS 自定义属性', () => {
-    const theme = deriveCoverSurfaceTheme('#8e2b33')!
+    const theme = deriveCoverSurfaceTheme('#8c3637')!
     const darkVars = coverThemeToCssVars(theme, false)
     const lightVars = coverThemeToCssVars(theme, true)
     expect(darkVars['--bg']).toBe(theme.dark.bg)
     expect(darkVars['--pop']).toBe(theme.dark.pop)
     expect(darkVars['--veil']).toBe(theme.dark.veil)
-    expect(darkVars['--glow']).toBe('#8e2b33')
+    expect(darkVars['--glow']).toBe('#8c3637')
     expect(lightVars['--bg']).toBe(theme.light.bg)
     expect(lightVars['--bg']).not.toBe(darkVars['--bg'])
   })

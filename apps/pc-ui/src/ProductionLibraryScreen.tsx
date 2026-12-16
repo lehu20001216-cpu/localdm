@@ -570,7 +570,7 @@ export function ProductionLibrary({
     })
   }
 
-  function renderCover(row: PcLibraryRow, index: number) {
+  function renderCover(row: PcLibraryRow) {
     const key = libraryRowKey(row.key)
     const url = shelfCoverUrl(row.coverUrl)
     const accent = row.accentColor && /^#[a-f0-9]{6}$/i.test(row.accentColor) ? row.accentColor : null
@@ -597,7 +597,7 @@ export function ProductionLibrary({
       <span className="pic">
         <span
           className="nc"
-          data-gl={accent ? undefined : String(index % 7)}
+          data-gl={accent ? undefined : '0'}
           style={accent ? ({ '--c': accent } as CSSProperties) : undefined}
         >
           <b style={{ fontSize: `${Math.min(30, 112 / chars)}cqw` }}>{row.title}</b>
@@ -613,9 +613,8 @@ export function ProductionLibrary({
   const selectedCoverFailed = Boolean(selectedCoverUrl && failedCovers[selectedKeyForSurface])
   const sampledAccent = selectedKeyForSurface ? sampledAccents[selectedKeyForSurface] ?? null : null
   const resolvedAccent = activeAccent ?? sampledAccent
-  // 无独立封面的书仍沿用自身位置色；已核准的原画取不出有效主色时才沿用标准主题底。
-  const coverWithoutAccent = Boolean(selectedCoverUrl && !resolvedAccent)
-  const useFallbackSurface = rows.length === 0 || !selected || selectedCoverFailed || coverWithoutAccent
+  // 无封面、封面加载失败或原画取不出有效主色时，统一回退到第二版默认语义底色，避免出现杂色/酒红光斑。
+  const useFallbackSurface = rows.length === 0 || !selected || selectedCoverFailed || !resolvedAccent
   const isLightMode = lightTheme ?? (typeof document !== 'undefined'
     && (document.documentElement.dataset.theme === 'light'
       || Boolean(document.getElementById('dm-v2')?.classList.contains('day'))))
@@ -823,7 +822,7 @@ export function ProductionLibrary({
                     onDoubleClick={event => { selectBook(row); openDrawer(event.currentTarget) }}
                     onKeyDown={event => handleBookKeyDown(event, index)}
                   >
-                    {renderCover(row, index)}
+                    {renderCover(row)}
                     <em>{row.title}</em>
                   </button>
                 )
@@ -905,7 +904,7 @@ export function ProductionLibrary({
             <p className="gd-empty" role="status">没找到符合条件的剧本</p>
           ) : (
             <ul className="gd" aria-label="剧本列表">
-              {allMatches.map(({ row, index }) => {
+              {allMatches.map(({ row }) => {
                 const key = libraryRowKey(row.key)
                 return (
                   <li key={key}>
@@ -916,7 +915,7 @@ export function ProductionLibrary({
                       aria-pressed={key === selectedKey}
                       onClick={() => { selectBook(row); setAllOpen(false) }}
                     >
-                      {renderCover(row, index)}
+                      {renderCover(row)}
                       {row.title}
                     </button>
                   </li>
@@ -961,7 +960,7 @@ export function ProductionLibrary({
                 onValueChange={next => { if (next) changeView(next as DrawerView) }}
               >
                 <div className="dt-aside">
-                  <div className="cover">{renderCover(selected, selIndex)}</div>
+                  <div className="cover">{renderCover(selected)}</div>
                   <h2 className="nm0" data-testid="shelf-detail-title" title={selected.title}>{selected.title}</h2>
                   <p className="fa" data-testid="shelf-detail-meta">{drawerSubtitle}</p>
                   {selected.canStart && (

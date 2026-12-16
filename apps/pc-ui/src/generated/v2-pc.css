@@ -490,6 +490,7 @@
 #dm-v2 .cvp .yes {flex-wrap:wrap}
 #dm-v2 .cover-picker-row .tx{display:inline-flex;align-items:center}
 #dm-v2 .v2-pc-viewport[data-fallback=true] .bd {background:var(--v2-fallback-bg);--glow:var(--v2-fallback-glow)}
+#dm-v2 .v2-pc-viewport[data-fallback=true] .bd::before {opacity:0}
 #dm-v2[data-motion="off"] *,#dm-v2[data-motion="off"] *::before,#dm-v2[data-motion="off"] *::after{animation:none!important;transition:none!important}
 .v2-pc-viewport[data-gl="0"], #dm-v2:has(.v2-pc-viewport[data-gl="0"]) { --v2-acc-n: #edd19a; --v2-acc-d: #7c5a1c; --glow: #46564f; }
 .v2-pc-viewport[data-gl="1"], #dm-v2:has(.v2-pc-viewport[data-gl="1"]) { --v2-acc-n: #f0a062; --v2-acc-d: #a83a1c; --glow: #6e1a0d; }

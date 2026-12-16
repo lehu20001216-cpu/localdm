@@ -185,7 +185,7 @@ jest.mock('../src/data/nativeBridge', () => ({
 }));
 jest.mock('../src/theme/ThemeContext', () => ({
   useTheme: () => ({
-    deep: '#12060A',
+    deep: '#010202',
     panel: '#2A1016',
     paper: '#E8DFCF',
     paperInk: '#3B2A22',

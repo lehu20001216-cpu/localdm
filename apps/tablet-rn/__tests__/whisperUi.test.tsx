@@ -196,7 +196,7 @@ jest.mock('../src/screens/TalkScreen', () => {
 });
 jest.mock('../src/theme/ThemeContext', () => ({
   useTheme: () => ({
-    bg: '#1B0A0E',
+    bg: '#090C0B',
     panel: '#2A1016',
     ink: '#fff',
     ink2: '#eee',

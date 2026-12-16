@@ -3,23 +3,23 @@
  * 非生成文件里不得再写设计用的颜色、px 字号、ms 时长、cubic-bezier。 */
 :root,
 :root[data-theme=dark] {
-  --bg: #1B0A0E;
-  --deep: #12060A;
-  --glow: #3A121B;
-  --panel: #2A1016;
-  --high: #3A1820;
-  --ink: #F6EBDD;
-  --ink2: #CDB9A8;
-  --ink3: #9A8274;
-  --line: #4A2229;
+  --bg: #090C0B;
+  --deep: #010202;
+  --glow: #46564F;
+  --panel: #131816;
+  --high: #1E2623;
+  --ink: #F4ECE1;
+  --ink2: #CFC4B8;
+  --ink3: #ACA096;
+  --line: #3D4C46;
   --paper: #E8DFCF;
   --paper-ink: #3B2A22;
-  --brass: #D9B26F;
-  --on-brass: #2A1405;
+  --brass: #EDD19A;
+  --on-brass: #1C150A;
   --warn: #F0A08C;
   --shade: rgba(0,0,0,.55);
-  --text: #2A1517;
-  --accent: #8E2B33;
+  --text: #241815;
+  --accent: #7C5A1C;
   --shelf-plank-top: #5A3420;
   --shelf-plank-bottom: #2A160C;
   --book-tone-0-hi: #8A2E3C;
@@ -32,23 +32,23 @@
   --book-tone-3-lo: #0E2219;
 }
 :root[data-theme=light] {
-  --bg: #F3ECE2;
-  --deep: #E9DFD2;
-  --glow: #FFF8EC;
-  --panel: #FFFBF5;
-  --high: #EADCCB;
-  --ink: #2A1517;
-  --ink2: #5E4740;
-  --ink3: #8A7366;
-  --line: #DCCBBB;
+  --bg: #EBE8E1;
+  --deep: #DFDCD3;
+  --glow: #F4F1EA;
+  --panel: #F5F3ED;
+  --high: #FCFBF7;
+  --ink: #241815;
+  --ink2: #594A43;
+  --ink3: #695A51;
+  --line: #C8C2B6;
   --paper: #FFFDF8;
   --paper-ink: #3B2A22;
-  --brass: #8E2B33;
-  --on-brass: #FFF6EC;
+  --brass: #7C5A1C;
+  --on-brass: #FFFAF0;
   --warn: #B3402A;
   --shade: rgba(60,30,20,.18);
-  --text: #2A1517;
-  --accent: #8E2B33;
+  --text: #241815;
+  --accent: #7C5A1C;
   --shelf-plank-top: #D6BF9E;
   --shelf-plank-bottom: #AD8B66;
   --book-tone-0-hi: #8A2E3C;
@@ -61,17 +61,17 @@
   --book-tone-3-lo: #0E2219;
 }
 :root {
-  --day-bg: #F3ECE2;
-  --day-deep: #E9DFD2;
-  --day-glow: #FFF8EC;
-  --day-panel: #FFFBF5;
-  --day-high: #EADCCB;
-  --day-ink2: #5E4740;
-  --day-ink3: #8A7366;
-  --day-line: #DCCBBB;
-  --day-on-brass: #FFF6EC;
+  --day-bg: #EBE8E1;
+  --day-deep: #DFDCD3;
+  --day-glow: #F4F1EA;
+  --day-panel: #F5F3ED;
+  --day-high: #FCFBF7;
+  --day-ink2: #594A43;
+  --day-ink3: #695A51;
+  --day-line: #C8C2B6;
+  --day-on-brass: #FFFAF0;
   --day-warn: #B3402A;
-  --book-ink: #F6EBDD;
+  --book-ink: #F4ECE1;
 }
 :root {
   --fs-9: 9px;
