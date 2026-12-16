@@ -16,10 +16,12 @@ export interface FrameProps {
   onSection: (section: V2Section) => void;
   /** 有新内容、要亮圆点的页 */
   fresh: readonly V2Section[];
+  /** 当前可用的底部页签；不传时默认全部展示 */
+  availableSections?: readonly V2Section[];
   seat: { name: string; avatar: ImageSource | null; admin: boolean };
   onSeat: () => void;
   onDevices: () => void;
-  /** 从 1 数起的环节序号和名字；还没开始传 null */
+  /** 从 1 数起的环节序号和名字；还没开始时传 number: 0（如「等待开局」），不显示序号；不展示时传 null */
   phase: { number: number; name: string } | null;
   onPhase: () => void;
   /** 断线时可点重连；其余只是状态 */
@@ -32,6 +34,7 @@ export function Frame({ tools, children, ...p }: FrameProps & { tools?: React.Re
   const { c, tall, dt, db } = useV2();
   const serif = { fontFamily: SONG, color: c.ink, fontWeight: '600' } as const;
   const notice = p.network === 'offline' ? '离线阅读中' : p.network === 'reconnecting' ? '重连中' : p.network === 'back' ? '已重新连上' : '';
+  const tabs = p.availableSections ? TABS.filter(([key]) => p.availableSections!.includes(key)) : TABS;
   return (
     <View style={StyleSheet.absoluteFill}>
       <Glow />
@@ -52,9 +55,12 @@ export function Frame({ tools, children, ...p }: FrameProps & { tools?: React.Re
           )}
         </View>
         {p.phase && (
-          <V2Pressable accessibilityRole="button" accessibilityLabel={`第 ${p.phase.number} 个环节 ${p.phase.name}，看全部环节`}
+          <V2Pressable testID="nav-phase" accessibilityRole="button"
+            accessibilityLabel={p.phase.number > 0 ? `第 ${p.phase.number} 个环节 ${p.phase.name}，看全部环节` : `${p.phase.name}，看全部环节`}
             onPress={p.onPhase} style={[styles.row, { height: 48, paddingHorizontal: tall ? 0 : 8, flexShrink: 1 }]}>
-            <Text allowFontScaling={false} style={[serif, { fontSize: 32, fontWeight: '900', color: c.acc }]}>{chineseNumber(p.phase.number)}</Text>
+            {p.phase.number > 0 && (
+              <Text allowFontScaling={false} numberOfLines={1} style={[serif, { fontSize: 32, fontWeight: '900', color: c.acc, flexShrink: 0 }]}>{chineseNumber(p.phase.number)}</Text>
+            )}
             <Text numberOfLines={1} style={[serif, { fontSize: tall ? 17 : 19, flexShrink: 1 }]}>{p.phase.name}</Text>
           </V2Pressable>
         )}
@@ -67,10 +73,14 @@ export function Frame({ tools, children, ...p }: FrameProps & { tools?: React.Re
           </V2Pressable>
         )}
         <View style={{ flex: 1 }} />
-        <Capsule>{tools}<IconButton testID="tool-settings-btn" icon="set" label="设置" onPress={p.onSettings} /></Capsule>
+        <Capsule>
+          {tools}
+          {p.seat.admin && tall && <IconButton testID="tool-devices-btn" icon="dev" label="查看平板设备" on onPress={p.onDevices} />}
+          <IconButton testID="tool-settings-btn" icon="set" label="设置" onPress={p.onSettings} />
+        </Capsule>
       </View>
       <View style={[styles.nav, { height: 64 + db, paddingBottom: db, gap: 56 }]} accessibilityRole="tablist">
-        {TABS.map(([key, label]) => (
+        {tabs.map(([key, label]) => (
           <V2Pressable key={key} testID={`nav-${key}`} accessibilityRole="tab" accessibilityLabel={p.fresh.includes(key) ? `${label}，有新内容` : label}
             accessibilityState={{ selected: key === p.section }} onPress={() => p.onSection(key)} style={styles.navItem}>
             <Text style={{ fontFamily: SONG, fontSize: 20, fontWeight: key === p.section ? '700' : '500',
