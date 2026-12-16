@@ -9,11 +9,11 @@ namespace LocalDm.Tests;
 /// </summary>
 internal static class AntiLeakJson
 {
-    /// <summary>默认防泄密序列化选项（保留中文原文）。</summary>
-    public static JsonSerializerOptions Options { get; } = CreateOptions();
+    /// <summary>默认防泄密序列化选项（保留中文原文，只读不可篡改）。</summary>
+    public static JsonSerializerOptions Options { get; } = CreateReadOnlyOptions();
 
-    /// <summary>Web 风格（camelCase）防泄密序列化选项（保留中文原文）。</summary>
-    public static JsonSerializerOptions WebOptions { get; } = CreateOptions(JsonSerializerDefaults.Web);
+    /// <summary>Web 风格（camelCase）防泄密序列化选项（保留中文原文，只读不可篡改）。</summary>
+    public static JsonSerializerOptions WebOptions { get; } = CreateReadOnlyOptions(JsonSerializerDefaults.Web);
 
     /// <summary>基于指定默认值创建保留中文原文的序列化选项。</summary>
     public static JsonSerializerOptions CreateOptions(JsonSerializerDefaults defaults = JsonSerializerDefaults.General) =>
@@ -21,6 +21,13 @@ internal static class AntiLeakJson
         {
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         };
+
+    private static JsonSerializerOptions CreateReadOnlyOptions(JsonSerializerDefaults defaults = JsonSerializerDefaults.General)
+    {
+        var options = CreateOptions(defaults);
+        options.MakeReadOnly(populateMissingResolver: true);
+        return options;
+    }
 
     /// <summary>使用保留中文原文的编码序列化对象，用于后续防泄密不含断言。</summary>
     public static string Serialize<T>(T value, JsonSerializerOptions? options = null)
