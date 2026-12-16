@@ -972,13 +972,11 @@
 #dm-v2 .tru .rc0 button:hover{color:var(--ink)}
 #dm-v2 .tru .go1{border:0;padding:0}
 #dm-v2.nw .tru .rc0{max-width:544px}
-#dm-v2 .tru .rc0[aria-hidden="true"]{visibility:hidden}
+#dm-v2 .tru .rc0[aria-hidden="true"]{pointer-events:none}
 #dm-v2 .tru .ctl{gap:18px}
 #dm-v2 .tru .ring{opacity:calc(var(--pic)*.0095)}
-#dm-v2 .tru .tx{white-space:nowrap}
 #dm-v2 .tru h1{transition:opacity .8s}
 #dm-v2 .tru[data-title-formed="false"] h1{opacity:0}
-#dm-v2 .tru .ln0 p:not(.on){visibility:hidden}
 @media (prefers-reduced-motion:reduce){#dm-v2 .tru h1,#dm-v2 .tru .ln0 p{transition:none}}
 #dm-v2 [data-live-scene="host"]:has(.ring) .say{background:color-mix(in srgb,var(--bg) 86%,transparent);box-shadow:0 0 28px 18px color-mix(in srgb,var(--bg) 86%,transparent);border-radius:12px;-webkit-mask-image:none;mask-image:none}
 #dm-v2 .pane>*{max-width:100%;box-sizing:border-box;overflow-x:hidden}

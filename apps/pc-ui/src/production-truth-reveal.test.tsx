@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
@@ -191,5 +193,98 @@ describe('真相揭秘复盘时序', () => {
     expect(endCta.classList.contains('go1')).toBe(true)
     fireEvent.click(endCta)
     expect(commands).toContain('session.complete')
+  })
+
+  it('PC 08 保留未揭晓柔焦预览与底部复盘高亮，并将返回主持场控迁至顶栏图标支持双向切换', async () => {
+    const v2Css = readFileSync(path.resolve(import.meta.dirname, 'generated/v2-pc.css'), 'utf8')
+    expect(v2Css).not.toContain('#dm-v2 .tru .ln0 p:not(.on){visibility:hidden}')
+    expect(v2Css).not.toContain('#dm-v2 .tru .rc0[aria-hidden="true"]{visibility:hidden}')
+    expect(v2Css).toContain('#dm-v2 .tru .ln0 p{font:600 40px/1.7 var(--song);opacity:.14;filter:blur(3px);transition:1.2s}')
+    expect(v2Css).toContain('#dm-v2 .tru .ln0 .on{opacity:1;filter:none}')
+    expect(v2Css).toContain('#dm-v2 .tru .ln0 .on:not(.nw){opacity:.5}')
+
+    vi.useFakeTimers()
+    const phases = ['序章 · 醒来', '上篇 · 调查', '下篇 · 对质', '终幕 · 终局', '终幕 · 真相'].map((title, index) => ({
+      number: index + 1, title, isCurrent: index === 4, isPast: index < 4, status: index < 4 ? '已完成' : '进行中',
+    }))
+    const snapshot: PcShellSnapshot = {
+      page: 'host',
+      session: {
+        hasSession: true, sessionId: 'session-truth-r2', revision: 1, state: 'Revealed', label: '12:40',
+        title: '请将我深埋', phaseTitle: '真相揭秘', guidance: '', status: '', statusIsSuccess: true,
+        phases, conditions: [], pendingMaterials: [], releasedMaterials: [],
+        revealedText: '深夜零点半，六个人在走廊里醒来。\n他们都忘了自己是谁。\n请翻到最后一页。', restartWarning: null,
+        actions: [{ command: 'session.complete', label: '复盘', enabled: true }],
+      },
+      host: {
+        isBusy: false, isGenerating: false, isSpeaking: false, canSend: true, dictationAvailable: false,
+        isListening: false, dictationHint: '', inputText: '', status: '', contextUsage: '',
+        pendingCorrection: null, messages: [], actions: [],
+      },
+      setup: {
+        modelId: '', voiceId: '', autoRead: false, lightTheme: false, zoom: 1, contextTokens: 32768,
+        busy: false, discovering: false, status: '', models: [], voices: [],
+      },
+      wizard: null,
+      tablet: null,
+    }
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: async (request: { command: string }) => ({ accepted: true, command: request.command }),
+    } as unknown as WebView2Adapter
+
+    const { container } = render(<ProductionShell adapter={adapter} />)
+    await act(async () => { await Promise.resolve() })
+
+    // 1. 逐段揭晓态：未揭晓段落仍渲染正文供柔焦预览，同时保留 aria-hidden="true"；当前段为 .on.nw，已读旧段为 .on
+    const line1 = screen.getByTestId('truth-line-1')
+    const line2 = screen.getByTestId('truth-line-2')
+    const line3 = screen.getByTestId('truth-line-3')
+    expect(line1.getAttribute('aria-hidden')).toBe('true')
+    expect(line1.textContent).toContain('深夜零点半，六个人在走廊里醒来。')
+    expect(line2.textContent).toContain('他们都忘了自己是谁。')
+    expect(line3.textContent).toContain('请翻到最后一页。')
+
+    fireEvent.click(screen.getByTestId('truth-continue'))
+    expect(line1.getAttribute('aria-hidden')).toBe('false')
+    expect(line1.className).toBe('on nw')
+    expect(line2.getAttribute('aria-hidden')).toBe('true')
+    expect(line2.className).toBe('')
+
+    fireEvent.click(screen.getByTestId('truth-continue'))
+    expect(line1.className).toBe('on')
+    expect(line2.className).toBe('on nw')
+    expect(line3.getAttribute('aria-hidden')).toBe('true')
+
+    // 2. 逐段揭晓态底部 .rc0 保留 aria-hidden / inert，且当前终章按钮已高亮 .on
+    const recap = screen.getByTestId('truth-recap')
+    expect(recap.getAttribute('aria-hidden')).toBe('true')
+    const activeRecapBtn = recap.querySelector('button.on')
+    expect(activeRecapBtn).not.toBeNull()
+
+    // 3. .tru .ctl 中不再出现裸文字「场控」按钮，入口迁至顶栏 .top .cap 图标按钮
+    const truthCtl = container.querySelector('.tru .ctl')
+    expect(truthCtl).not.toBeNull()
+    expect(truthCtl?.textContent).not.toContain('场控')
+
+    const topbarCap = container.querySelector('header.top .cap')
+    expect(topbarCap).not.toBeNull()
+    const returnHostBtn = within(topbarCap as HTMLElement).getByRole('button', { name: '返回主持场控' })
+    expect(returnHostBtn.classList.contains('ib')).toBe(true)
+    expect(returnHostBtn.getAttribute('title')).toBe('返回主持场控')
+
+    // 4. 真实双向切换：真相揭秘 -> 主持控台 -> 回到揭晓
+    fireEvent.click(returnHostBtn)
+    expect(container.querySelector('[data-live-scene="host"]')).not.toBeNull()
+    expect(container.querySelector('[data-live-scene="truth"]')).toBeNull()
+    expect(within(topbarCap as HTMLElement).queryByRole('button', { name: '返回主持场控' })).toBeNull()
+
+    const backToRevealBtn = screen.getByRole('button', { name: '回到揭晓' })
+    fireEvent.click(backToRevealBtn)
+    expect(container.querySelector('[data-live-scene="truth"]')).not.toBeNull()
+    expect(within(topbarCap as HTMLElement).getByRole('button', { name: '返回主持场控' })).toBeTruthy()
   })
 })

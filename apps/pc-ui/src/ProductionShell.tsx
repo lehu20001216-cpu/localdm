@@ -4106,7 +4106,7 @@ const HostComposerDock = memo(function HostComposerDock({
 function ProductionHost({
   state, run, logOpen, onCloseLog, logTriggerRef, narrowDrawer, showEdgeHandle, stageControlOpen, setStageControlOpen,
   model, effort, modelPicker, spaceHeldRef, pendingStopRef, onOpenQr, reducedMotion, enteredFromEmpty = false, pauseRevealing = false, qrOpen = false,
-  narrationSize, onNarrationSizeChange,
+  narrationSize, onNarrationSizeChange, truthConsole, setTruthConsole,
 }: {
   state: PcShellSnapshot
   run: Run
@@ -4129,6 +4129,8 @@ function ProductionHost({
   qrOpen?: boolean
   narrationSize: NarrationSizeKey
   onNarrationSizeChange: (next: NarrationSizeKey) => void
+  truthConsole: boolean
+  setTruthConsole: (next: boolean) => void
 }) {
   const [isDictating, setIsDictating] = useState(false)
 
@@ -4224,7 +4226,6 @@ function ProductionHost({
   const revealKick = currentPhase ? `终 · 第${toCnNum(currentPhase.number)}环` : '终章'
   const revealPhaseCount = session.phases.length
   const [revealLit, setRevealLit] = useState(false)
-  const [truthConsole, setTruthConsole] = useState(false)
   const [readAhead, setReadAhead] = useState(0)
   const [revealTitleFormed, setRevealTitleFormed] = useState(false)
   const [revealBeamOpen, setRevealBeamOpen] = useState(false)
@@ -4303,7 +4304,7 @@ function ProductionHost({
     at(5600, () => { setRevealRecapVisible(true); setRevealNodeCount(0) })
     for (let index = 0; index < revealPhaseCount; index++) at(11800 + index * 160, () => setRevealNodeCount(index + 1))
     return () => timers.forEach(window.clearTimeout)
-  }, [revealText, revealLineCount, revealPhaseCount, reducedMotion])
+  }, [revealText, revealLineCount, revealPhaseCount, reducedMotion, setTruthConsole])
 
 
   const startAction = session.actions.find(a => a.command === 'session.start')
@@ -4830,12 +4831,11 @@ function ProductionHost({
               const visible=index < shownLines
               return <p key={index} data-testid={'truth-line-'+(index+1)} data-page-number={index+1}
                 className={visible ? index===shownLines-1 ? 'on nw' : 'on' : ''}
-                aria-hidden={!visible}>{visible ? <><span className="sr-only">第 {index + 1} 页 / 共 {revealLineCount} 页：</span>{line}</> : null}</p>
+                aria-hidden={!visible}><span className="sr-only">第 {index + 1} 页 / 共 {revealLineCount} 页：</span>{line}</p>
             })}
           </div>
           <div className="ctl">
             {speechButtons}
-            <button type="button" className="tx" onClick={() => setTruthConsole(true)}>场控</button>
           </div>
           {shownLines < revealLineCount && <button className="cta go1" type="button" data-testid="truth-continue"
             title={`显示下一段（${shownLines}/${revealLineCount}）`}
@@ -5879,10 +5879,12 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   useLayoutEffect(() => applyPack(document.documentElement, experience, effectiveLight,
     paletteKey ? JSON.parse(paletteKey) : undefined), [experience, effectiveLight, paletteKey])
   const isP2Wizard = effectivePage === 'wizard' && !!state?.wizard && ['Folder','Groups','Extracting','Extract','Flow','Done'].includes(state.wizard.step)
+  const [truthConsole, setTruthConsole] = useState(false)
   const inActiveHost = !!state && effectivePage === 'host' && state.session.hasSession && state.session.state !== 'Prepared'
   const launchScreen = !!state && state.session.hasSession && state.session.state !== 'Prepared'
     && state.session.phases.find(phase => phase.isCurrent)?.number === 1 && state.session.label === '0:00' && !state.host.countdownStatus
   const showBackdropControl = !!(state && inActiveHost && !launchScreen && publicHostBackdropHash(state))
+  const showTruthTopbarReturn = !!(state && inActiveHost && !launchScreen && state.session.revealedText?.trim() && !truthConsole)
   const hasControls = !!state && hasStageControlContent(state)
   const showStageControlTrigger = inActiveHost && hasControls && narrowDrawer
   const showNarrowDrawerHandle = inActiveHost && hasControls && narrowDrawer && !logOpen
@@ -6244,6 +6246,18 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             <div className="cap">
               {inActiveHost && !launchScreen && (
                 <>
+                  {showTruthTopbarReturn && (
+                    <button
+                      type="button"
+                      className="ib"
+                      data-testid="truth-return-host"
+                      title="返回主持场控"
+                      aria-label="返回主持场控"
+                      onClick={() => setTruthConsole(true)}
+                    >
+                      <V2Icon name="back" />
+                    </button>
+                  )}
                   {showBackdropControl && (
                     <BackdropControl key={state.session.sessionId} />
                   )}
@@ -6550,6 +6564,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               onOpenQr={openQrModal}
               narrationSize={narrationSize}
               onNarrationSizeChange={setNarrationSize}
+              truthConsole={truthConsole}
+              setTruthConsole={setTruthConsole}
             />
           ) : effectivePage === 'settings' ? (
             <ProductionSettings
