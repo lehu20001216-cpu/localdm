@@ -252,12 +252,11 @@ public sealed class TabletFlowFullGameTests
             {
                 (await admin.PostAsync("tablet/claim?roleId=role-1", null)).EnsureSuccessStatusCode();
                 Assert.True(app.Services.GetRequiredService<TabletSpikeState>().SetRoleAdmin("role-1", true));
-                var dir = new DirectoryInfo(AppContext.BaseDirectory);
-                while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "scripts", "tablet-admin-full-game.ps1"))) dir = dir.Parent;
-                Assert.NotNull(dir);
+                var scriptPath = RepoRootPath.Combine("scripts", "tablet-admin-full-game.ps1");
+                Assert.True(File.Exists(scriptPath), $"找不到脚本：{scriptPath}");
                 var start = new ProcessStartInfo("pwsh") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
                 start.ArgumentList.Add("-File");
-                start.ArgumentList.Add(Path.Combine(dir.FullName, "scripts", "tablet-admin-full-game.ps1"));
+                start.ArgumentList.Add(scriptPath);
                 start.ArgumentList.Add("-BaseUrl");
                 start.ArgumentList.Add($"http://127.0.0.1:{port}");
                 start.ArgumentList.Add("-AdminDevice");

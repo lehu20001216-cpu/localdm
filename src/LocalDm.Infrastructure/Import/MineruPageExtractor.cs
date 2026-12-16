@@ -28,7 +28,6 @@ public sealed record MineruDiagnosticReport(
 /// 隐私预检、数据授权与续读都在 <see cref="ImportPipeline"/> 里，这一层只负责
 /// 「把哪个文件、按哪种文档类型、带哪份授权交给它」。
 /// </summary>
-[SupportedOSPlatform("windows")]
 public sealed class MineruPageExtractor : IPageExtractor, IDisposable
 {
     public const string ExpectedMineruVersion = "4.0.1";

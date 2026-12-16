@@ -10,7 +10,6 @@ namespace LocalDm.Infrastructure.Documents;
 /// 隐私预检：核对工具版本、app-owned MINERU_HOME、规则/引擎/遥测状态。
 /// 不复制用户全局规则与 key；本地边界不明确时拒绝解析（返回 TOOL_NOT_READY 或 Blocked）。
 /// </summary>
-[SupportedOSPlatform("windows")]
 public sealed class MineruPrivacyPreflight
 {
     public const string RequiredVersion = "4.0.1";

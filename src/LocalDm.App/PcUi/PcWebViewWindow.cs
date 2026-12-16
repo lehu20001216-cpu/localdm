@@ -877,9 +877,11 @@ public sealed class PcWebViewWindow : Window
     }
 
     /// <summary>终稿是 1600 宽画布定值 96px；窄窗按同一视觉尺度降到 40px，避免正文被挤成一列两三个字。</summary>
-    private void ApplyFailurePadding()
+    private void ApplyFailurePadding() => ApplyFailurePadding(_failureView.ActualWidth);
+
+    internal void ApplyFailurePadding(double width)
     {
-        var pad = _failureView.ActualWidth is > 0 and < 1100 ? FailureNarrowPadding : FailureWidePadding;
+        var pad = width is > 0 and < 1100 ? FailureNarrowPadding : FailureWidePadding;
         _failureBody.Margin = new Thickness(pad, 24, pad, 24);
     }
 

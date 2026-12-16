@@ -9,7 +9,6 @@ namespace LocalDm.Infrastructure.Storage;
 /// 恢复：检查包指纹与数据库完整性，恢复最后完整事务。
 /// 失配返回 PACKAGE_MISMATCH，不能换另一个包继续；未提交操作不补执行。
 /// </summary>
-[SupportedOSPlatform("windows")]
 public sealed class SessionRecovery
 {
     private readonly ISessionStore _store;

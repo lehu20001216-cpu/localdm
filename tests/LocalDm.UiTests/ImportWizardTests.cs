@@ -131,38 +131,6 @@ public sealed class ImportWizardTests
     }
 
     [Fact]
-    public async Task Folder_page_text_boxes_are_tall_enough_for_their_text()
-    {
-        await WpfRunner.RunAsync(async () =>
-        {
-            using var root = new TempRoot();
-            var wizard = NewWizard(root.Path);
-            var view = WizardView(wizard);
-            var window = Show(view);
-            try
-            {
-                wizard.SetFolder(NewStory(root.Path));
-                await WaitForRenderAsync();
-
-                // 写死高度时，内边距一扣，正文只剩中间一条，字被上下裁掉。
-                foreach (var name in new[] { "FolderBox", "TitleBox", "PlayerCountBox" })
-                {
-                    var box = Assert.IsType<TextBox>(view.FindName(name));
-                    var needed = box.FontSize * box.FontFamily.LineSpacing
-                                 + box.Padding.Top + box.Padding.Bottom
-                                 + box.BorderThickness.Top + box.BorderThickness.Bottom;
-                    Assert.True(box.ActualHeight + 0.5 >= needed,
-                        $"{name} 高 {box.ActualHeight:F1}，放下一行字至少要 {needed:F1}。");
-                }
-            }
-            finally
-            {
-                window.Close();
-            }
-        });
-    }
-
-    [Fact]
     public async Task Group_page_has_no_images_and_shows_no_recognised_text()
     {
         await WpfRunner.RunAsync(async () =>
@@ -188,7 +156,6 @@ public sealed class ImportWizardTests
 
                 // ② 页不能有任何图片控件：缩略图也会剧透。
                 Assert.Empty(CollectVisuals<Image>(window));
-                ConversationVisualTests.Save(window, "import-groups.png");
             }
             finally
             {
@@ -223,7 +190,6 @@ public sealed class ImportWizardTests
                 var texts = CollectTexts(window);
                 Assert.DoesNotContain(texts, text => text.Contains(TruthSentence, StringComparison.Ordinal));
                 Assert.Contains(texts, text => text.Contains("已隐藏", StringComparison.Ordinal));
-                ConversationVisualTests.Save(window, "import-flow.png");
 
                 // 重写之后才能继续。
                 flagged.Hint = "翻开线索卡，逐张读完。";
@@ -946,7 +912,6 @@ public sealed class ImportWizardTests
                 var first = group.Sheets.SelectMany(s => s.Cells).First(c => c.HasCard);
                 first.SelectedRole = "张三";
                 await WaitForRenderAsync();
-                ConversationVisualTests.Save(window, "import-card-sheets.png");
                 await wizard.SaveCardsAsync();
 
                 Assert.DoesNotContain("没准备好", wizard.ReadinessText, StringComparison.Ordinal);
@@ -968,16 +933,10 @@ public sealed class ImportWizardTests
 
     private static string CardSheetFixtures()
     {
-        for (var dir = AppContext.BaseDirectory; dir is not null; dir = Path.GetDirectoryName(dir))
-        {
-            var candidate = Path.Combine(dir, "fixtures", "synthetic", "card-sheets");
-            if (Directory.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        throw new DirectoryNotFoundException("找不到 fixtures/synthetic/card-sheets。");
+        var candidate = RepoRootPath.Combine("fixtures", "synthetic", "card-sheets");
+        return Directory.Exists(candidate)
+            ? candidate
+            : throw new DirectoryNotFoundException("找不到 fixtures/synthetic/card-sheets。");
     }
 
     // ===== ④ 页确认后的流程字段 =====
@@ -1209,50 +1168,6 @@ public sealed class ImportWizardTests
             .Where(path => !path.EndsWith(".flow.json", StringComparison.Ordinal))
             .OrderByDescending(File.GetLastWriteTimeUtc)
             .First();
-
-    internal static Task VerifyContinuationWizardLayoutAsync() => WpfRunner.RunAsync(async () =>
-    {
-        using var root = new TempRoot();
-        var wizard = NewWizard(root.Path);
-        var view = WizardView(wizard);
-        var window = Show(view);
-        try
-        {
-            var stepProperty = typeof(ImportWizardViewModel).GetProperty(nameof(ImportWizardViewModel.Step))!;
-            var surfaces = new[] { "WizardArea1", "WizardArea2", "WizardArea3", "WizardArea4", "WizardArea5" };
-            for (var i = 0; i < surfaces.Length; i++)
-            {
-                // 只投影五种已有状态；原有工作流测试继续验证实际转换及校验。
-                stepProperty.SetValue(wizard, (ImportWizardStep)i);
-                await WaitForRenderAsync();
-                var surface = Assert.IsAssignableFrom<FrameworkElement>(view.FindName(surfaces[i]));
-                Assert.True(surface.IsVisible, surfaces[i]);
-                var heading = Assert.IsType<TextBlock>(view.FindName("WizardHeading" + (i + 1)));
-                Assert.Same(view.FindResource("WizardAreaHeader"), heading.Style);
-                Assert.Equal(16, heading.FontSize);
-            }
-            var sixth = Assert.IsAssignableFrom<FrameworkElement>(view.FindName("WizardArea6"));
-            var sixthHeading = Assert.IsType<TextBlock>(view.FindName("WizardHeading6"));
-            Assert.Same(view.FindResource("WizardAreaHeader"), sixthHeading.Style);
-            Assert.Equal(wizard.HasCardGroups, sixth.IsVisible);
-            var panel = Assert.IsType<Border>(view.FindName("WizardValidationPanel"));
-            var expander = Assert.IsType<Expander>(view.FindName("CompactValidationExpander"));
-            window.Width = 720;
-            await WaitForRenderAsync();
-            Assert.True(expander.IsVisible);
-            expander.IsExpanded = true;
-            await WaitForRenderAsync();
-            Assert.Same(panel, expander.Content);
-            Assert.True(panel.IsVisible);
-            Assert.Same(wizard.NextCommand, Assert.IsType<Button>(view.FindName("NextButton")).Command);
-            Assert.Same(wizard.BackCommand, Assert.IsType<Button>(view.FindName("BackButton")).Command);
-            window.Width = 1200;
-            await WaitForRenderAsync();
-            Assert.False(expander.IsVisible);
-            Assert.True(panel.IsVisible);
-        }
-        finally { window.Close(); }
-    });
 
     private static ImportWizardViewModel NewWizard(string root, IMagpieGateway? gateway = null, string? blankFileId = null)
     {

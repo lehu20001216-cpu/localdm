@@ -9,6 +9,7 @@ namespace LocalDm.Tests;
 /// 百炼 CosyVoice 流式语音：事件状态机、PCM 转换、取消中断与降级路径。
 /// 全部用替身传输层驱动，不联网、不出声，也不需要真实密钥。
 /// </summary>
+[Trait("Category", "Heavy")]
 public sealed class DashScopeCosyVoiceTests
 {
     private static byte[] Pcm(params short[] samples)

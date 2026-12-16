@@ -15,6 +15,7 @@ using Microsoft.Data.Sqlite;
 
 namespace LocalDm.Tests;
 
+[Trait("Category", "Heavy")]
 public sealed class DmAdversarialRehearsalTests : IDisposable
 {
     private const string PublicTurn = "公共对话哨兵标记";

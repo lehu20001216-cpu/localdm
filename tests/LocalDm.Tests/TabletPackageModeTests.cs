@@ -15,6 +15,7 @@ namespace LocalDm.Tests;
 /// 全程用合成文件与合成文字，不碰任何真实剧本材料。
 /// 真的起服务、发请求、断言响应 —— 不是只测内部方法。
 /// </summary>
+[Trait("Category", "Heavy")]
 public sealed class TabletPackageModeTests : IDisposable
 {
     private readonly string _root = Path.Combine(

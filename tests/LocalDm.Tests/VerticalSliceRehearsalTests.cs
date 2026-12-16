@@ -24,6 +24,7 @@ namespace LocalDm.Tests;
 /// - 覆盖开场 → 第四环暗室私密音频派发与播放回执 → 模拟重启恢复存档不丢状态不重复 → 第五环私聊合法要卡 + 跨角色拦截 → PC 手动兜底发卡 → 推进与揭秘；
 /// - 当本机存在真实剧本包 pkg-37327a10beae-1.json（《请将我深埋》28 环）时，同步执行真实包静态校验、加载与恢复/状态机全流程验证。
 /// </summary>
+[Trait("Category", "Heavy")]
 public sealed class VerticalSliceRehearsalTests : IDisposable
 {
     private static readonly string[] SixRoles =

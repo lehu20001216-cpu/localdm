@@ -6,6 +6,7 @@ param(
     [switch]$Branch,
     [ValidateSet('pc-ui', 'tablet-rn', 'dotnet')][string]$Frontend,
     [switch]$ForceCheck,
+    [switch]$ExcludeHeavy,
     [string]$Since  # 复审：只按 <Since>..HEAD 改到的文件定向检查，规则同提交前检查
 )
 if ($Branch) {
@@ -50,6 +51,12 @@ function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments) {
     }
     Test-Step $name
 }
+
+function Get-Filter([string[]]$names) {
+    if ($names.Count -gt 0) { return ($names | ForEach-Object { "FullyQualifiedName~$_" }) -join '|' }
+    return $null
+}
+
 Push-Location $repoRoot
 try {
     # 发布只认完整检查过的干净树。旧记录混合了暂存与全量结果，不再读取。
@@ -70,12 +77,16 @@ try {
         }
     }
     $runDotnetFull = $Full
+    $runDotnetCore = $Full
     $runDotnetUnit = $Full
     $runDotnetUi = $Full
+    $coreFilter = $null
     $unitFilter = $null
     $uiFilter = $null
+    $coreNames = @()
     $unitNames = @()
     $uiNames = @()
+    $excludeHeavyTests = $ExcludeHeavy -or ($env:LOCALDM_EXCLUDE_HEAVY -eq '1')
     $flutterTestFiles = @()
     $runFlutterAnalyze = $Full
     $runAndroidKotlin = $false
@@ -236,7 +247,8 @@ try {
         $checkTokens = [bool]($staged -match '^design/tokens/|^apps/tablet/lib/generated/|^apps/pc-ui/tokens-build')
         $runPcUi = $checkTokens -or $pc.Typecheck -or $pc.Tests.Count
         $changedApp = [bool]($staged -match '^src/LocalDm\.App/.+\.(cs|xaml|csproj|resx|json)$')
-        $changedBuild = [bool]($staged | Where-Object { $_ -match '^LocalDm\.slnx$|^Directory\.(Build|Packages)\.props$|^global\.json$' })
+        $changedBuild = [bool]($staged | Where-Object { $_ -match '^LocalDm\.slnx$|^Directory\.(Build|Packages)\.(props|targets)$|^global\.json$' })
+        $changedCoreTests = @($staged | Where-Object { $_ -match '^tests/LocalDm\.Core\.Tests/.*\.cs$' })
         $changedUnitTests = @($staged | Where-Object { $_ -match '^tests/LocalDm\.Tests/.*\.cs$' })
         $changedUiTests = @($staged | Where-Object { $_ -match '^tests/LocalDm\.UiTests/.*\.cs$' })
 
@@ -264,18 +276,19 @@ try {
             return @($names | Select-Object -Unique)
         }
 
-        function Get-Filter([string[]]$names) {
-            if ($names.Count -gt 0) { return ($names | ForEach-Object { "FullyQualifiedName~$_" }) -join '|' }
-            return $null
-        }
-
         $changedSource = @($staged | Where-Object { $_ -match '^(src/|tools/LocalDm\.Probe/).+\.(cs|xaml|csproj|props|targets|resx|json)$' })
         $runDotnetFull = $changedBuild
         if ($changedBuild) {
+            $runDotnetCore = $true
             $runDotnetUnit = $true
             $runDotnetUi = $true
         }
         else {
+            $coreNames = @(Get-RelatedTests $changedSource $changedCoreTests 'tests/LocalDm.Core.Tests')
+            if ($coreNames.Count -gt 0) {
+                $runDotnetCore = $true
+                $coreFilter = Get-Filter $coreNames
+            }
             $unitNames = @(Get-RelatedTests $changedSource $changedUnitTests 'tests/LocalDm.Tests')
             if ($unitNames.Count -gt 0) {
                 $runDotnetUnit = $true
@@ -291,7 +304,7 @@ try {
 
         # 有定向测试时，构建测试项目会一并构建它依赖的源码。
         $buildTargets = @()
-        if (!$runDotnetFull -and !$runDotnetUnit -and !$runDotnetUi) {
+        if (!$runDotnetFull -and !$runDotnetCore -and !$runDotnetUnit -and !$runDotnetUi) {
             $buildTargets = @($changedSource | ForEach-Object {
                 if ($_ -match '^((src|tools)/[^/]+)/') { $Matches[1] }
             } | Sort-Object -Unique)
@@ -317,12 +330,12 @@ try {
 
         if ($Plan) {
             [ordered]@{ pc = $pc; rn = $rn; tokens = $checkTokens; dotnetBuild = $buildTargets
-                dotnetFull = $runDotnetFull; unit = $unitNames; ui = $uiNames
+                dotnetFull = $runDotnetFull; core = $coreNames; unit = $unitNames; ui = $uiNames
                 flutterAnalyze = $runFlutterAnalyze; flutterTests = $flutterTestFiles; kotlin = $runAndroidKotlin
             } | ConvertTo-Json -Depth 4
             exit 0
         }
-        if (!$buildTargets.Count -and -not $runDotnetFull -and -not $runDotnetUnit -and -not $runDotnetUi -and -not $runFlutterAnalyze -and -not $runAndroidKotlin -and -not $runPcUi -and -not $runTabletRn) {
+        if (!$buildTargets.Count -and -not $runDotnetFull -and -not $runDotnetCore -and -not $runDotnetUnit -and -not $runDotnetUi -and -not $runFlutterAnalyze -and -not $runAndroidKotlin -and -not $runPcUi -and -not $runTabletRn) {
             Write-Host "未匹配自动检查，按改动内容决定是否需要专项验证。"
             exit 0
         }
@@ -396,9 +409,9 @@ try {
         }
     }
 
-    if ($runDotnetFull -or $runDotnetUnit -or $runDotnetUi) {
+    if ($runDotnetFull -or $runDotnetCore -or $runDotnetUnit -or $runDotnetUi) {
         # 只清本仓库目录下的残留：多个 worktree 并行跑测试时，按进程名全杀会误杀别人的测试
-        $stale = Get-Process LocalDm.Tests, LocalDm.UiTests -ErrorAction SilentlyContinue |
+        $stale = Get-Process LocalDm.Core.Tests, LocalDm.Tests, LocalDm.UiTests -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -and $_.Path.StartsWith($repoRoot, [System.StringComparison]::OrdinalIgnoreCase) }
         if ($stale) {
             Write-Host "清理残留测试进程：$($stale.Id -join ', ')"
@@ -421,15 +434,27 @@ try {
             Test-Step 'dotnet restore LocalDm.slnx'
         }
 
+        $skipPcUiCopy = ($env:LOCALDM_SKIP_PC_UI_COPY -eq '1')
+        $skipCoreTests = ($env:LOCALDM_SKIP_CORE_TESTS -eq '1') -and (-not $Full)
+
         if ($runDotnetFull) {
             Write-Host "[dotnet] dotnet build LocalDm.slnx"
-            dotnet build LocalDm.slnx --no-restore -v q "-p:SkipPcUiBuild=$Full"
+            $buildArgs = @('build', 'LocalDm.slnx', '--no-restore', '-v', 'q', "-p:SkipPcUiBuild=$($Full -or $skipPcUiCopy)")
+            if ($skipPcUiCopy) { $buildArgs += '-p:SkipPcUiCopy=true' }
+            & dotnet @buildArgs
             Test-Step 'dotnet build LocalDm.slnx'
         }
         else {
+            if ($runDotnetCore -and -not $skipCoreTests) {
+                Write-Host "[dotnet] dotnet build tests/LocalDm.Core.Tests"
+                dotnet build tests/LocalDm.Core.Tests --no-restore -v q
+                Test-Step 'dotnet build LocalDm.Core.Tests'
+            }
             if ($runDotnetUnit) {
                 Write-Host "[dotnet] dotnet build tests/LocalDm.Tests"
-                dotnet build tests/LocalDm.Tests --no-restore -v q
+                $unitBuildArgs = @('build', 'tests/LocalDm.Tests', '--no-restore', '-v', 'q')
+                if ($skipPcUiCopy) { $unitBuildArgs += @('-p:SkipPcUiBuild=true', '-p:SkipPcUiCopy=true') }
+                & dotnet @unitBuildArgs
                 Test-Step 'dotnet build LocalDm.Tests'
             }
             if ($runDotnetUi) {
@@ -439,36 +464,70 @@ try {
             }
         }
 
+        if ($runDotnetCore -and -not $skipCoreTests) {
+            $coreArgs = @('test', 'tests/LocalDm.Core.Tests', '--no-build', '-v', 'q')
+            if ($coreFilter) {
+                $coreSummary = if ($coreNames.Count -gt 5) { "共 $($coreNames.Count) 个测试类: $(($coreNames | Select-Object -First 5) -join ', ')..." } else { $coreFilter }
+                Write-Host "[dotnet] 定向跨平台单测 LocalDm.Core.Tests ($coreSummary)"
+                $effectiveCoreFilter = "($coreFilter)"
+                if ($env:GITHUB_ACTIONS) { $effectiveCoreFilter += '&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file' }
+                if ($excludeHeavyTests) { $effectiveCoreFilter += '&Category!=Heavy' }
+                $coreArgs += @('--filter', $effectiveCoreFilter)
+            }
+            else {
+                Write-Host "[dotnet] dotnet test tests/LocalDm.Core.Tests"
+                if ($env:GITHUB_ACTIONS) { $coreArgs += @('--filter-not-method', 'LocalDm.Tests.ImportCoverageTests.Public_readiness_view_hides_secret_phrases_from_expected_file') }
+                if ($excludeHeavyTests) { $coreArgs += @('--filter-not-trait', 'Category=Heavy') }
+            }
+            Invoke-TimedTest 'LocalDm.Core.Tests' 10 $coreArgs
+        }
+
         if ($runDotnetUnit) {
+            if (-not $unitFilter) {
+                $unitNames = @(Get-ChildItem 'tests/LocalDm.Tests' -Recurse -Filter *.cs |
+                    Where-Object {
+                        $_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and
+                        (Select-String -Path $_.FullName -Pattern '\[(Fact|Theory|WpfFact|WpfTheory)\b' -Quiet)
+                    } |
+                    ForEach-Object { $_.BaseName -replace '\..*$', '' } |
+                    Sort-Object -Unique)
+                $unitFilter = Get-Filter $unitNames
+            }
+            $unitExtraArgs = if ($env:GITHUB_ACTIONS) { @('--max-threads', '2') } else { @() }
             if ($unitFilter) {
                 $batchSize = 10
                 if ($unitNames.Count -gt $batchSize) {
                     $orderedUnitNames = @($unitNames | Sort-Object)
                     $batchCount = [int][Math]::Ceiling($orderedUnitNames.Count / $batchSize)
-                    Write-Host "[dotnet] 定向单测 LocalDm.Tests（共 $($orderedUnitNames.Count) 个测试类，分 $batchCount 批顺序执行，每批最多 $batchSize 个）"
+                    Write-Host "[dotnet] 单测 LocalDm.Tests（共 $($orderedUnitNames.Count) 个测试类，分 $batchCount 批顺序执行，每批最多 $batchSize 个）"
                     for ($b = 0; $b -lt $batchCount; $b++) {
                         $start = $b * $batchSize
                         $end = [Math]::Min($start + $batchSize - 1, $orderedUnitNames.Count - 1)
                         $batchNames = @($orderedUnitNames[$start..$end])
                         $batchIndex = $b + 1
                         $batchFilter = Get-Filter $batchNames
-                        # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）。
-                        if ($env:GITHUB_ACTIONS) { $batchFilter = "($batchFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file" }
-                        Write-Host "[dotnet] 定向单测 LocalDm.Tests (第 $batchIndex/$batchCount 批，共 $($batchNames.Count) 个测试类: $($batchNames[0]) .. $($batchNames[-1]))"
-                        Invoke-TimedTest "LocalDm.Tests (第 $batchIndex/$batchCount 批)" 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $batchFilter, '-v', 'q')
+                        # 云端缺中文系统音色，这条只在本机跑（用户 11-29 授权）。
+                        if ($env:GITHUB_ACTIONS) { $batchFilter = "($batchFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine" }
+                        if ($excludeHeavyTests) { $batchFilter = "($batchFilter)&Category!=Heavy" }
+                        Write-Host "[dotnet] 单测 LocalDm.Tests (第 $batchIndex/$batchCount 批，共 $($batchNames.Count) 个测试类: $($batchNames[0]) .. $($batchNames[-1]))"
+                        Invoke-TimedTest "LocalDm.Tests (第 $batchIndex/$batchCount 批)" 10 (@('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $batchFilter, '-v', 'q') + $unitExtraArgs)
                     }
                 }
                 else {
                     $unitSummary = if ($unitNames.Count -gt 5) { "共 $($unitNames.Count) 个测试类: $(($unitNames | Select-Object -First 5) -join ', ')..." } else { $unitFilter }
                     Write-Host "[dotnet] 定向单测 LocalDm.Tests ($unitSummary)"
-                    # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）。
-                    if ($env:GITHUB_ACTIONS) { $unitFilter = "($unitFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file" }
-                    Invoke-TimedTest 'LocalDm.Tests' 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $unitFilter, '-v', 'q')
+                    # 云端缺中文系统音色，这条只在本机跑（用户 11-29 授权）。
+                    if ($env:GITHUB_ACTIONS) { $unitFilter = "($unitFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine" }
+                    if ($excludeHeavyTests) { $unitFilter = "($unitFilter)&Category!=Heavy" }
+                    Invoke-TimedTest 'LocalDm.Tests' 10 (@('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $unitFilter, '-v', 'q') + $unitExtraArgs)
                 }
             }
             else {
                 Write-Host "[dotnet] dotnet test tests/LocalDm.Tests"
-                Invoke-TimedTest 'LocalDm.Tests' 10 @('test', 'tests/LocalDm.Tests', '--no-build', '-v', 'q')
+                $unitFullArgs = @('test', 'tests/LocalDm.Tests', '--no-build', '-v', 'q') + $unitExtraArgs
+                if ($env:GITHUB_ACTIONS) { $unitFullArgs += @('--filter-not-method', 'LocalDm.Tests.TtsServiceTests.Enumerates_installed_chinese_voices_on_this_machine') }
+                if ($excludeHeavyTests) { $unitFullArgs += @('--filter-not-trait', 'Category=Heavy') }
+                Invoke-TimedTest 'LocalDm.Tests' 10 $unitFullArgs
             }
         }
 

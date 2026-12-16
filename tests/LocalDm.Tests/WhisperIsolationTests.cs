@@ -48,7 +48,7 @@ public sealed class WhisperIsolationTests : IDisposable
             new MagpieMessage { Role = "user", Content = RoleAHistory },
             new MagpieMessage { Role = "assistant", Content = "合成角色A私聊回复" },
         };
-        var messages = BuildPrivateWhisperMessages(SyntheticPackageWithTwoRoles(), PhaseFlowTests.Started(), "role-a", history, "合成角色A当前问题");
+        var messages = BuildPrivateWhisperMessages(SyntheticPackageWithTwoRoles(), SyntheticPackage.StartedSession(), "role-a", history, "合成角色A当前问题");
         var bytes = JsonSerializer.SerializeToUtf8Bytes(messages, RelaxedJson);
 
         AssertContains(bytes, SyntheticPackage.PublicIntro);
@@ -106,7 +106,7 @@ public sealed class WhisperIsolationTests : IDisposable
             },
         };
 
-        var session = PhaseFlowTests.Started() with
+        var session = SyntheticPackage.StartedSession() with
         {
             EpistemicLedger = new EpistemicLedger
             {
@@ -171,7 +171,7 @@ public sealed class WhisperIsolationTests : IDisposable
             Segments = [.. basePackage.Segments, truthSegment],
             Phases = [currentPhase, .. basePackage.Phases.Skip(1)],
         };
-        var session = PhaseFlowTests.Started() with { CurrentPhaseId = currentPhase.PhaseId };
+        var session = SyntheticPackage.StartedSession() with { CurrentPhaseId = currentPhase.PhaseId };
 
         var whisper = BuildPrivateWhisperMessages(package, session, "role-a", [], "这一环我该干嘛？");
         var bytes = JsonSerializer.SerializeToUtf8Bytes(whisper, RelaxedJson);

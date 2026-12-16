@@ -27,6 +27,7 @@ jobs:
     outputs:
       base: ${{ steps.diff.outputs.base }}
       dotnet: ${{ steps.diff.outputs.dotnet }}
+      dotnet_ui: ${{ steps.diff.outputs.dotnet_ui }}
       pc: ${{ steps.diff.outputs.pc }}
       rn: ${{ steps.diff.outputs.rn }}
       flutter: ${{ steps.diff.outputs.flutter }}
@@ -46,18 +47,51 @@ jobs:
             BASE=$(git rev-parse HEAD^)
           fi
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            printf '%s=true\n' dotnet pc rn flutter windows_packaging >> "$GITHUB_OUTPUT"
+            printf '%s=true\n' dotnet dotnet_ui pc rn flutter windows_packaging >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git -c core.quotepath=false diff --name-only --no-renames "$BASE" HEAD > "$RUNNER_TEMP/changed"
           changed() { grep -Eq "$1" "$RUNNER_TEMP/changed"; }
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           if changed '^scripts/check\.ps1$'; then pwsh -NoProfile -File scripts/check.ps1 -Since "$BASE" -Plan; fi
-          if changed '^(src/|tests/|tools/LocalDm.Probe/|fixtures/|LocalDm.slnx|Directory\.|global.json|packaging/windows/)'; then echo 'dotnet=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(src/|tests/|tools/LocalDm\.Probe/|fixtures/|LocalDm.slnx|Directory\.|global.json|packaging/windows/)'; then echo 'dotnet=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(src/LocalDm\.App/|tests/LocalDm\.UiTests/|apps/pc-ui/|LocalDm\.slnx|Directory\.|global\.json|packaging/windows/)'; then echo 'dotnet_ui=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^packaging/windows/'; then echo 'windows_packaging=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(apps/pc-ui/|design/tokens/|\.githooks/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(apps/tablet-rn/|pnpm-lock\.yaml|pnpm-workspace\.yaml)'; then echo 'rn=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^apps/tablet/'; then echo 'flutter=true' >> "$GITHUB_OUTPUT"; fi
+
+  dotnet-core:
+    needs: scope
+    if: needs.scope.outputs.dotnet == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+          cache: true
+          cache-dependency-path: |
+            **/packages.lock.json
+            !**/node_modules/**
+      - name: 构建跨平台核心测试
+        run: dotnet build tests/LocalDm.Core.Tests/LocalDm.Core.Tests.csproj -v minimal
+      - name: 跨平台核心测试（PR 快速门禁，跳过 Heavy）
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 10
+        run: >-
+          dotnet test tests/LocalDm.Core.Tests --no-build
+          --filter-not-trait "Category=Heavy"
+          --filter-not-method "LocalDm.Tests.ImportCoverageTests.Public_readiness_view_hides_secret_phrases_from_expected_file"
+      - name: 跨平台核心测试（含 Heavy 全量回归）
+        if: github.event_name != 'pull_request'
+        timeout-minutes: 12
+        run: >-
+          dotnet test tests/LocalDm.Core.Tests --no-build
+          --filter-not-method "LocalDm.Tests.ImportCoverageTests.Public_readiness_view_hides_secret_phrases_from_expected_file"
 
   dotnet:
     needs: scope
@@ -77,11 +111,14 @@ jobs:
             **/packages.lock.json
             !**/node_modules/**
       - uses: pnpm/action-setup@v4
+        if: needs.scope.outputs.dotnet_ui == 'true' || needs.scope.outputs.windows_packaging == 'true' || needs.scope.outputs.base == ''
       - uses: actions/setup-node@v4
+        if: needs.scope.outputs.dotnet_ui == 'true' || needs.scope.outputs.windows_packaging == 'true' || needs.scope.outputs.base == ''
         with:
           node-version: '24'
           cache: 'pnpm'
       - name: 构建 PC 前端（UI 测试要用它的产物）
+        if: needs.scope.outputs.dotnet_ui == 'true' || needs.scope.outputs.windows_packaging == 'true' || needs.scope.outputs.base == ''
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter localdm-pc-ui run build
@@ -90,18 +127,36 @@ jobs:
         shell: pwsh
         env:
           BASE: ${{ needs.scope.outputs.base }}
+          LOCALDM_EXCLUDE_HEAVY: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && '1' || '0' }}
+          LOCALDM_SKIP_CORE_TESTS: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          LOCALDM_SKIP_PC_UI_COPY: ${{ (needs.scope.outputs.dotnet_ui != 'true' && needs.scope.outputs.windows_packaging != 'true') && '1' || '0' }}
         run: ./scripts/check.ps1 -Since $env:BASE -Frontend dotnet
+      - name: 合入 main 后 Heavy 压力回归（LocalDm.Tests）
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.scope.outputs.base != ''
+        timeout-minutes: 15
+        run: >-
+          dotnet build tests/LocalDm.Tests -v q -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true &&
+          dotnet test tests/LocalDm.Tests --no-build
+          --max-threads 2
+          --filter-trait "Category=Heavy"
+          --filter-not-method "LocalDm.Tests.TtsServiceTests.Enumerates_installed_chinese_voices_on_this_machine"
       - name: 构建解决方案
         if: needs.scope.outputs.base == ''
         run: dotnet build LocalDm.slnx -p:SkipPcUiBuild=true
-      - name: 核心测试
+      - name: 跨平台核心测试（Windows 复验）
+        if: needs.scope.outputs.base == ''
+        timeout-minutes: 10
+        run: >-
+          dotnet test tests/LocalDm.Core.Tests --no-build
+          --filter-not-method "LocalDm.Tests.ImportCoverageTests.Public_readiness_view_hides_secret_phrases_from_expected_file"
+      - name: 核心测试（Windows 平台相关）
         if: needs.scope.outputs.base == ''
         timeout-minutes: 15
-        # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）
+        # 云端缺中文系统音色，这条只在本机跑（用户 11-29 授权）
         run: >-
           dotnet test tests/LocalDm.Tests --no-build
+          --max-threads 2
           --filter-not-method "LocalDm.Tests.TtsServiceTests.Enumerates_installed_chinese_voices_on_this_machine"
-          --filter-not-method "LocalDm.Tests.ImportCoverageTests.Public_readiness_view_hides_secret_phrases_from_expected_file"
       - name: 桌面 UI 测试
         if: needs.scope.outputs.base == ''
         timeout-minutes: 15

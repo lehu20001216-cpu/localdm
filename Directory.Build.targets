@@ -7,7 +7,7 @@
   <Target Name="_LocalDmPruneNonWinX64RuntimeAssets"
           AfterTargets="AssignTargetPaths;ResolvePackageAssets;ResolveReferences"
           BeforeTargets="CopyFilesToOutputDirectory;_CopyFilesMarkedCopyLocal;GetCopyToOutputDirectoryItems;_GetCopyToOutputDirectoryItemsFromThisProject;_CopyOutOfDateSourceItemsToOutputDirectory"
-          Condition="'$(RuntimeIdentifier)' == '' and '$(LocalDmKeepAllRids)' != 'true'">
+          Condition="'$(OS)' == 'Windows_NT' and '$(RuntimeIdentifier)' == '' and '$(LocalDmKeepAllRids)' != 'true'">
     <ItemGroup>
       <_LocalDmDropNative Include="@(NativeCopyLocalItems)"
                           Condition="($([System.String]::Copy('%(NativeCopyLocalItems.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/')) and !$([System.String]::Copy('%(NativeCopyLocalItems.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/win-x64/')) and !$([System.String]::Copy('%(NativeCopyLocalItems.DestinationSubDirectory)').Replace('\','/').StartsWith('runtimes/win/'))) or ($([System.String]::Copy('%(NativeCopyLocalItems.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/')) and !$([System.String]::Copy('%(NativeCopyLocalItems.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/win-x64/')) and !$([System.String]::Copy('%(NativeCopyLocalItems.DestinationSubPath)').Replace('\','/').StartsWith('runtimes/win/')))" />

@@ -10,7 +10,7 @@ public sealed class PcRebuildShellRuntimeTests
 {
     [Fact]
     public Task SessionActionsUseExistingViewModelAndAuthoritativeRevision() =>
-        UiScaleVisualTests.WithHostWindowAsync(async (_, shell) =>
+        HostWindowHarness.WithHostWindowAsync(async (_, shell) =>
         {
             var router = new PcShellCommandRouter(shell);
             var before = router.Snapshot();
@@ -31,7 +31,7 @@ public sealed class PcRebuildShellRuntimeTests
 
     [Fact]
     public Task HostSnapshotProjectsCountdownStatus() =>
-        UiScaleVisualTests.WithHostWindowAsync((_, shell) =>
+        HostWindowHarness.WithHostWindowAsync((_, shell) =>
         {
             var hostProperty = typeof(HostViewModel).GetProperty(nameof(HostViewModel.CountdownStatus));
             Assert.NotNull(hostProperty);
@@ -46,7 +46,7 @@ public sealed class PcRebuildShellRuntimeTests
 
     [Fact]
     public Task SettingsDictationProjectionAndSaveUpdateSetupViewModel() =>
-        UiScaleVisualTests.WithHostWindowAsync(async (_, shell) =>
+        HostWindowHarness.WithHostWindowAsync(async (_, shell) =>
         {
             var router = new PcShellCommandRouter(shell);
             if (shell.Setup.AvailableVoices.Count == 0)
@@ -81,9 +81,9 @@ public sealed class PcRebuildShellRuntimeTests
         });
     [Fact]
     public Task I17_RealWebView2HostRendersAuthoritativeStateAndPhysical200PercentChat() =>
-        UiScaleVisualTests.WithHostWindowAsync(async (_, shell) =>
+        HostWindowHarness.WithHostWindowAsync(async (_, shell) =>
         {
-            var assets = Path.Combine(WpfRunner.FindRepositoryRoot(), "apps", "pc-ui", "dist");
+            var assets = RepoRootPath.Combine("apps", "pc-ui", "dist");
             Assert.True(File.Exists(Path.Combine(assets, "index.html")), "先运行 PC 前端构建，运行时测试不得跳过。");
             var profile = Path.Combine(Path.GetTempPath(), "Paletale-Dom-" + Guid.NewGuid().ToString("N"));
             var pc = new PcWebViewWindow(assets, profile, () => shell.Library.Packages.ToArray(), () => shell.Host.Session.Revision);
@@ -139,7 +139,7 @@ public sealed class PcRebuildShellRuntimeTests
 
     [Fact]
     public Task WindowDragCommandIsForwardedToHostWindowHandler() =>
-        UiScaleVisualTests.WithHostWindowAsync((_, shell) =>
+        HostWindowHarness.WithHostWindowAsync((_, shell) =>
         {
             PcRequest? forwarded = null;
             var router = new PcShellCommandRouter(shell, windowCommands: req =>

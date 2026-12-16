@@ -13,7 +13,6 @@ namespace LocalDm.Infrastructure.Documents;
 /// PDF 显式 --pages all；图片不带 --pages；不加 --remote / --force。
 /// 只解析白名单 read/parse 参数，不执行来自输出的命令字符串。
 /// </summary>
-[SupportedOSPlatform("windows")]
 public sealed class MineruRunner : IDocumentTool, IDisposable
 {
     private readonly string _executable;

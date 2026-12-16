@@ -25,6 +25,9 @@ public sealed class SessionViewModel : ObservableObject
     private bool _narrationBusy;
     private bool _checkpointGateBlocked;
     private EpistemicLedger _epistemicLedger = EpistemicLedger.Empty;
+    private VoteSummary? _voteSummary;
+    private string? _voteSummaryPhaseId;
+    private IReadOnlyList<PhaseVoteRecord> _voteHistory = [];
     private volatile SessionReadSnapshot _readSnapshot = SessionReadSnapshot.Empty;
 
     /// <summary>由主持台注入当前自主模式；默认 Assisted 以兼容独立调用方。</summary>
@@ -48,7 +51,7 @@ public sealed class SessionViewModel : ObservableObject
         var package = _package;
         var projection = _projection;
         var ledger = _epistemicLedger;
-        var session = BuildSession(package, projection, ledger);
+        var session = BuildSession(package, projection, ledger, _voteSummary, _voteSummaryPhaseId, _voteHistory);
         _readSnapshot = new SessionReadSnapshot(
             package,
             projection,
@@ -221,12 +224,15 @@ public sealed class SessionViewModel : ObservableObject
     /// 由公共投影还原出的会话视图，只用于构造提示词与核对依据。
     /// 不含真相与私有段，确保主持台拿不到未公开内容。
     /// </summary>
-    public Session? Session => BuildSession(_package, _projection, _epistemicLedger);
+    public Session? Session => BuildSession(_package, _projection, _epistemicLedger, _voteSummary, _voteSummaryPhaseId, _voteHistory);
 
     private static Session? BuildSession(
         ScriptPackage? package,
         PublicSessionProjection? projection,
-        EpistemicLedger epistemicLedger) =>
+        EpistemicLedger epistemicLedger,
+        VoteSummary? voteSummary,
+        string? voteSummaryPhaseId,
+        IReadOnlyList<PhaseVoteRecord> voteHistory) =>
         package is null || projection is null
             ? null
             : new Session
@@ -241,6 +247,9 @@ public sealed class SessionViewModel : ObservableObject
                 ElapsedActiveSeconds = projection.ElapsedActiveSeconds,
                 ActiveSinceUtc = projection.ActiveSinceUtc,
                 ReleasedMaterialIds = projection.ReleasedMaterialIds,
+                VoteSummary = voteSummary,
+                VoteSummaryPhaseId = voteSummaryPhaseId,
+                VoteHistory = voteHistory,
                 EpistemicLedger = epistemicLedger,
                 // 投影里没有 ResumeState，但「投影里有真相」就等价于「已解锁」。
                 // 暂停态下必须把这件事带回去：否则真相会从提示词里消失，
@@ -488,6 +497,9 @@ public sealed class SessionViewModel : ObservableObject
         _projection = null;
         _submissionProgress = [];
         _epistemicLedger = EpistemicLedger.Empty;
+        _voteSummary = null;
+        _voteSummaryPhaseId = null;
+        _voteHistory = [];
         CheckpointGateBlocked = false;
         PublishReadSnapshot();
         PhaseRail.Clear();
@@ -509,6 +521,9 @@ public sealed class SessionViewModel : ObservableObject
         CheckpointGateBlocked = false;
         _package = package;
         _epistemicLedger = session.EpistemicLedger;
+        _voteSummary = session.VoteSummary;
+        _voteSummaryPhaseId = session.VoteSummaryPhaseId;
+        _voteHistory = session.VoteHistory;
         _projection = PublicSessionProjector.Project(package, GameEngine.RestoreMaterials(session, package));
         PublishReadSnapshot();
         RefreshView(package, _projection);

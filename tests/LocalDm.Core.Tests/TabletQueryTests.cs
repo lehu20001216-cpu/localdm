@@ -216,7 +216,8 @@ public sealed class TabletQueryTests
 
         // 返回的只是包内相对路径与资产 ID，不含任何绝对路径。
         Assert.DoesNotContain(':', front.RelativePath!);
-        Assert.DoesNotContain(Path.DirectorySeparatorChar, front.RelativePath!);
+        Assert.DoesNotContain('\\', front.RelativePath!);
+        Assert.False(Path.IsPathRooted(front.RelativePath!));
     }
 
     [Fact]

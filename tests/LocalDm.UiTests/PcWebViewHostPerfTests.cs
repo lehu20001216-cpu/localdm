@@ -63,7 +63,7 @@ public sealed class PcWebViewHostPerfTests
         Assert.Equal("claude/sonnet-5.5", setup.ModelId);
         Assert.True(host.CanSendWithModel);
 
-        var assets = Path.Combine(WpfRunner.FindRepositoryRoot(), "apps", "pc-ui", "dist");
+        var assets = RepoRootPath.Combine("apps", "pc-ui", "dist");
         Assert.True(File.Exists(Path.Combine(assets, "index.html")), "先构建 PC 前端，再运行真实 WebView2 忙态拒发回归。");
         var pc = new PcWebViewWindow(assets, Path.Combine(root.Path, "webview-profile"),
             () => shell.Library.Packages.ToArray(), () => shell.Host.Session.Revision);
@@ -184,7 +184,7 @@ public sealed class PcWebViewHostPerfTests
         var shell = await composition.CreateShellAsync(CancellationToken.None);
         shell.ShowHostCommand.Execute(null);
 
-        var assets = Path.Combine(WpfRunner.FindRepositoryRoot(), "apps", "pc-ui", "dist");
+        var assets = RepoRootPath.Combine("apps", "pc-ui", "dist");
         Assert.True(File.Exists(Path.Combine(assets, "index.html")), "先构建 PC 前端，再运行真实 WebView2 设置回归。");
 
         var pc = new PcWebViewWindow(assets, Path.Combine(root.Path, "webview-profile"),
@@ -238,7 +238,7 @@ public sealed class PcWebViewHostPerfTests
         await shell.Host.LoadPackageAsync(CreateSyntheticPackage());
         shell.ShowHostCommand.Execute(null);
 
-        var assets = Path.Combine(WpfRunner.FindRepositoryRoot(), "apps", "pc-ui", "dist");
+        var assets = RepoRootPath.Combine("apps", "pc-ui", "dist");
         Assert.True(File.Exists(Path.Combine(assets, "index.html")), "先构建 PC 前端，再运行真实 WebView2 回归采样。");
 
         var profile = Path.Combine(root.Path, "webview-profile");

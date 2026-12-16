@@ -17,6 +17,7 @@ namespace LocalDm.Tests;
 /// - 断言返回的是真实可解码 PNG，且内容与尺寸对应本人角色与页码；
 /// - 断言会话失效（无 Cookie）时取不到角色页。
 /// </summary>
+[Trait("Category", "Heavy")]
 public sealed class TabletAppTests : IDisposable
 {
     private readonly List<HttpClient> _clients = [];

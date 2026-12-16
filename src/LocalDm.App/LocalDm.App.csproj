@@ -62,7 +62,7 @@
     <Error Condition="!Exists('$(PcUiRoot)\dist\index.html')" Text="PC UI build did not produce index.html." />
   </Target>
   <Target Name="CopyPcUiForBuild" AfterTargets="Build" DependsOnTargets="BuildPcUiForBuild"
-          Condition="'$(DesignTimeBuild)' != 'true'">
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipPcUiCopy)' != 'true'">
     <Error Condition="!Exists('$(PcUiRoot)\dist\index.html')" Text="PC UI dist/index.html is missing." />
     <ItemGroup><PcUiBuildAssets Include="$(PcUiRoot)\dist\**\*" /></ItemGroup>
     <Copy SourceFiles="@(PcUiBuildAssets)" DestinationFiles="@(PcUiBuildAssets->'$(OutDir)pc-ui\%(RecursiveDir)%(Filename)%(Extension)')" />
@@ -81,5 +81,6 @@
   </Target>
   <ItemGroup>
     <InternalsVisibleTo Include="LocalDm.Tests" />
+    <InternalsVisibleTo Include="LocalDm.UiTests" />
   </ItemGroup>
 </Project>
