@@ -56,7 +56,7 @@ public sealed class EpistemicLedgerMergeAndCardSyncTests : IDisposable
                     new KeyValuePair<string, int>("role-1", 3),
                     new KeyValuePair<string, int>("role-2", 2),
                 }),
-            DeclaredFacts = ["Fact A", "Fact B"],
+            DeclaredFacts = ["Fact A", "", "   ", "Fact B", "Fact A"],
         };
 
         var firstMerged = await store.UpdateEpistemicLedgerAsync(session.SessionId, initial, ct);
@@ -313,6 +313,146 @@ public sealed class EpistemicLedgerMergeAndCardSyncTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Card_view_succeeds_and_broadcasts_when_restore_public_card_views_interleaves_after_persistence()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new ControllableCardFeedSource { NextPersistResult = true };
+        var app = TabletWebHost.Create(
+            new SingleCardTabletContent(),
+            source,
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            _root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+
+        try
+        {
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            var changedCount = 0;
+            state.Changed += () => Interlocked.Increment(ref changedCount);
+
+            using var client = CreateCookieClient(port);
+            _ = await client.GetAsync("/", ct);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+
+            var changedBefore = Volatile.Read(ref changedCount);
+            source.OnCardWrite = () =>
+            {
+                // Simulate a concurrent GET /tablet/catalog or another card's /view calling
+                // RestorePublicCardViews after SQLite + Session.EpistemicLedger committed (true, 1)
+                // and before CommitPreparedCardView acquires _claimGate.
+                var persistedLedger = new EpistemicLedger
+                {
+                    PubliclyOpenedCardIds = ImmutableHashSet.Create(StringComparer.Ordinal, "public-card"),
+                    PublicCardVersionsById = ImmutableDictionary.Create<string, long>(StringComparer.Ordinal)
+                        .Add("public-card", 1L),
+                };
+                state.RestorePublicCardViews(source.CurrentSessionId, persistedLedger);
+            };
+
+            using var okResponse = await client.PostAsJsonAsync(
+                "/tablet/cards/public-card/view",
+                new
+                {
+                    seen = true,
+                    expectedVersion = 0L,
+                    sessionId = source.CurrentSessionId,
+                    generation = state.ContentGeneration,
+                },
+                ct);
+
+            Assert.Equal(HttpStatusCode.OK, okResponse.StatusCode);
+            using var payload = JsonDocument.Parse(await okResponse.Content.ReadAsStringAsync(ct));
+            Assert.True(payload.RootElement.GetProperty("seen").GetBoolean());
+            Assert.Equal(1L, payload.RootElement.GetProperty("version").GetInt64());
+            Assert.Equal(new TabletSpikeState.TabletCardViewState(true, 1), state.CardViewsSnapshot()["public-card"]);
+            Assert.Equal(changedBefore + 1, Volatile.Read(ref changedCount));
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Card_view_returns_stale_session_conflict_and_preserves_new_session_when_session_switches_in_flight()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new ControllableCardFeedSource
+        {
+            CurrentSessionId = "session-A",
+            NextPersistResult = true,
+        };
+        var app = TabletWebHost.Create(
+            new SingleCardTabletContent(),
+            source,
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            _root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+
+        try
+        {
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            var changedCount = 0;
+            state.Changed += () => Interlocked.Increment(ref changedCount);
+
+            using var client = CreateCookieClient(port);
+            _ = await client.GetAsync("/", ct);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+
+            var changedAfterSwitch = 0;
+            source.OnCardWrite = () =>
+            {
+                // Simulate host switching from session-A to session-B while SetPublicCardOpenedAsync is in flight,
+                // and session-B already having its own persisted card view restored in TabletSpikeState.
+                source.CurrentSessionId = "session-B";
+                state.SyncSession("session-B");
+                state.RestorePublicCardViews(
+                    "session-B",
+                    new EpistemicLedger
+                    {
+                        PubliclyOpenedCardIds = ImmutableHashSet.Create(StringComparer.Ordinal, "session-b-card"),
+                        PublicCardVersionsById = ImmutableDictionary.Create<string, long>(StringComparer.Ordinal)
+                            .Add("session-b-card", 5L),
+                    });
+                changedAfterSwitch = Volatile.Read(ref changedCount);
+            };
+
+            using var conflictResponse = await client.PostAsJsonAsync(
+                "/tablet/cards/public-card/view",
+                new
+                {
+                    seen = true,
+                    expectedVersion = 0L,
+                    sessionId = "session-A",
+                    generation = state.ContentGeneration,
+                },
+                ct);
+
+            Assert.Equal(HttpStatusCode.Conflict, conflictResponse.StatusCode);
+            using var conflictBody = JsonDocument.Parse(await conflictResponse.Content.ReadAsStringAsync(ct));
+            Assert.Equal("StaleSession", conflictBody.RootElement.GetProperty("reason").GetString());
+
+            // Session-B state must remain completely intact (not rolled back or wiped by stale session-A).
+            var views = state.CardViewsSnapshot();
+            Assert.False(views.ContainsKey("public-card"));
+            Assert.Equal(new TabletSpikeState.TabletCardViewState(true, 5L), views["session-b-card"]);
+            Assert.Equal(changedAfterSwitch, Volatile.Read(ref changedCount));
+
+            // Confirm the active session reported by the host is still session-B.
+            using var catalogResponse = await client.GetAsync("/tablet/catalog", ct);
+            Assert.Equal(HttpStatusCode.OK, catalogResponse.StatusCode);
+            using var catalogBody = JsonDocument.Parse(await catalogResponse.Content.ReadAsStringAsync(ct));
+            Assert.Equal("session-B", catalogBody.RootElement.GetProperty("sessionId").GetString());
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+        }
+    }
+
     private static HttpClient CreateCookieClient(int port) =>
         new(new HttpClientHandler { CookieContainer = new CookieContainer() })
         {
@@ -326,16 +466,17 @@ public sealed class EpistemicLedgerMergeAndCardSyncTests : IDisposable
 
         private int _cardWriteCalls;
 
+        public string CurrentSessionId { get; set; } = SessionId;
         public int CardWriteCalls => Volatile.Read(ref _cardWriteCalls);
         public bool NextPersistResult { get; set; } = true;
         public Exception? ExceptionToThrow { get; set; }
         public Action? OnCardWrite { get; set; }
 
         public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) =>
-            Task.FromResult(new PublicFeedSnapshot { SessionId = SessionId, Messages = [], NextSequence = after });
+            Task.FromResult(new PublicFeedSnapshot { SessionId = CurrentSessionId, Messages = [], NextSequence = after });
 
         public Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken) =>
-            Task.FromResult(action(SessionId));
+            Task.FromResult(action(CurrentSessionId));
 
         public Task<bool> SetPublicCardOpenedAsync(
             string sessionId,

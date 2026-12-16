@@ -2028,7 +2028,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             RoleBookProgressByRole = raw.RoleBookProgressByRole ?? ImmutableDictionary.Create<string, int>(StringComparer.Ordinal),
             CardInspectedByRole = inspected,
             CardFirstInspectedAtByRole = raw.CardFirstInspectedAtByRole ?? EpistemicLedger.Empty.CardFirstInspectedAtByRole,
-            DeclaredFacts = raw.DeclaredFacts.IsDefault ? ImmutableArray<string>.Empty : raw.DeclaredFacts,
+            DeclaredFacts = MergeDeclaredFacts(ImmutableArray<string>.Empty, raw.DeclaredFacts),
         };
     }
 

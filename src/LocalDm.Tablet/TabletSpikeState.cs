@@ -1926,7 +1926,7 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>账本落盘成功后复核对局、代次与版本号，再提交内存卡片状态。</summary>
+    /// <summary>账本落盘成功后复核对局、代次与版本号，再提交内存卡片状态；若落盘后已被 RestorePublicCardViews 恢复到同一目标版本，同样视为提交成功以触发广播。</summary>
     public CardViewUpdateStatus CommitPreparedCardView(
         string sessionKey,
         string cardId,
@@ -1940,18 +1940,45 @@ public sealed class TabletSpikeState
         out TabletCardViewState? current,
         out string? reason)
     {
-        return TryUpdateCardView(
-            sessionKey,
-            cardId,
-            seen,
-            showBack,
-            expectedVersion,
-            sessionId,
-            generation,
-            authoritativeSessionId,
-            out updated,
-            out current,
-            out reason);
+        updated = null;
+        current = null;
+        reason = null;
+
+        if (!TryValidateCardViewInputs(cardId, expectedVersion, sessionId, generation, out var inputStatus, out reason))
+        {
+            return inputStatus;
+        }
+
+        lock (_claimGate)
+        {
+            var status = ValidateCardViewUpdateLocked(
+                sessionKey,
+                cardId,
+                seen,
+                showBack,
+                expectedVersion,
+                sessionId,
+                generation,
+                authoritativeSessionId,
+                out updated,
+                out current,
+                out reason,
+                allowAlreadyCommitted: true);
+            if (status != CardViewUpdateStatus.Updated || updated is null)
+            {
+                return status;
+            }
+
+            if (!_cardViews.TryGetValue(cardId, out var existing) || existing != updated)
+            {
+                _cardViews[cardId] = updated;
+                Interlocked.Increment(ref _cardViewsVersion);
+                Interlocked.Increment(ref _stateVersion);
+            }
+
+            current = updated;
+            return CardViewUpdateStatus.Updated;
+        }
     }
 
     private static bool TryValidateCardViewInputs(
@@ -1993,7 +2020,8 @@ public sealed class TabletSpikeState
         string? authoritativeSessionId,
         out TabletCardViewState? candidate,
         out TabletCardViewState? current,
-        out string? reason)
+        out string? reason,
+        bool allowAlreadyCommitted = false)
     {
         candidate = null;
         current = null;
@@ -2052,15 +2080,22 @@ public sealed class TabletSpikeState
         _cardViews.TryGetValue(cardId, out var prev);
         current = prev;
         var currentVersion = prev?.Version ?? 0L;
+        var nextSeen = seen;
+        _ = showBack; // 兼容旧请求的入参，但绝不广播或持久化。
+        var nextState = new TabletCardViewState(nextSeen, expectedVersion + 1);
         if (expectedVersion != currentVersion)
         {
+            if (allowAlreadyCommitted && prev == nextState)
+            {
+                candidate = prev;
+                return CardViewUpdateStatus.Updated;
+            }
+
             reason = "VersionConflict";
             return CardViewUpdateStatus.Conflict;
         }
 
-        var nextSeen = seen;
-        _ = showBack; // 兼容旧请求的入参，但绝不广播或持久化。
-        candidate = new TabletCardViewState(nextSeen, currentVersion + 1);
+        candidate = nextState;
         return CardViewUpdateStatus.Updated;
     }
 

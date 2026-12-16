@@ -558,6 +558,13 @@ public static partial class TabletWebHost
                     return Results.BadRequest();
                 }
 
+                if (string.IsNullOrWhiteSpace(cardId)
+                    || cardId.Contains('\\')
+                    || cardId.Contains(".."))
+                {
+                    return Results.NotFound();
+                }
+
                 return await state.WithCardViewLockAsync<IResult>(cardId, async () =>
                 {
                     var (liveId, status, prepared, current, reason) = await InvokeWithAuthoritativeSessionAsync(
@@ -620,18 +627,25 @@ public static partial class TabletWebHost
                         }
                     }
 
-                    var commitStatus = state.CommitPreparedCardView(
-                        key,
-                        cardId,
-                        body.Seen!.Value,
-                        body.ShowBack,
-                        body.ExpectedVersion!.Value,
-                        body.SessionId!,
-                        body.Generation!.Value,
-                        liveId,
-                        out var updated,
-                        out var committedCurrent,
-                        out var commitReason);
+                    var (commitStatus, updated, committedCurrent, commitReason) = await InvokeWithAuthoritativeSessionAsync(
+                        source,
+                        currentSessionId =>
+                        {
+                            var commitResult = state.CommitPreparedCardView(
+                                key,
+                                cardId,
+                                body.Seen!.Value,
+                                body.ShowBack,
+                                body.ExpectedVersion!.Value,
+                                body.SessionId!,
+                                body.Generation!.Value,
+                                currentSessionId,
+                                out var committed,
+                                out var cur,
+                                out var rsn);
+                            return (commitResult, committed, cur, rsn);
+                        },
+                        CancellationToken.None);
 
                     if (commitStatus == TabletSpikeState.CardViewUpdateStatus.Updated)
                     {
