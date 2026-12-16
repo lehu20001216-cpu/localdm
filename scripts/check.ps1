@@ -54,10 +54,15 @@ function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments, [s
 }
 
 # 临时诊断：仅在 GitHub Actions 下当 LocalDm.Tests 批次以原生崩溃负退出码退出时，二分递归定位触发崩溃的测试类。
-function Find-CrashingUnitBatch([string[]]$names, [int]$parentExitCode = 0) {
+function Find-CrashingUnitBatch([string[]]$names, [int]$parentExitCode = 0, [System.Collections.Generic.List[string]]$trace = $null) {
     if (-not $names -or $names.Count -eq 0) { return }
+    $isRoot = $null -eq $trace
+    if ($isRoot) {
+        $trace = [System.Collections.Generic.List[string]]::new()
+    }
     if ($names.Count -le 1) {
         Write-Host "[bisect] 锁定触发退场崩溃的测试类: $($names[0]) (退出码 $parentExitCode)"
+        Write-Host "::warning::[bisect] CULPRIT=$($names[0]) exit=$parentExitCode"
         return
     }
     $mid = [int][Math]::Floor($names.Count / 2)
@@ -65,29 +70,37 @@ function Find-CrashingUnitBatch([string[]]$names, [int]$parentExitCode = 0) {
     $right = @($names[$mid..($names.Count - 1)])
     $ciSkipSuffix = '&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file'
 
-    $leftRange = if ($left.Count -eq 1) { $left[0] } else { "$($left[0]) .. $($left[-1])" }
+    $leftRange = if ($left.Count -eq 1) { $left[0] } else { "$($left[0])..$($left[-1])" }
     $leftFilter = "($(Get-Filter $left))$ciSkipSuffix"
     Invoke-TimedTest "bisect 左半 ($leftRange)" 5 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $leftFilter, '-v', 'q') -NoFail
     $leftExit = $LASTEXITCODE
     Write-Host "[bisect] 左半 ($($left.Count) 个: $leftRange) 退出码=$leftExit"
 
-    $rightRange = if ($right.Count -eq 1) { $right[0] } else { "$($right[0]) .. $($right[-1])" }
+    $rightRange = if ($right.Count -eq 1) { $right[0] } else { "$($right[0])..$($right[-1])" }
     $rightFilter = "($(Get-Filter $right))$ciSkipSuffix"
     Invoke-TimedTest "bisect 右半 ($rightRange)" 5 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $rightFilter, '-v', 'q') -NoFail
     $rightExit = $LASTEXITCODE
     Write-Host "[bisect] 右半 ($($right.Count) 个: $rightRange) 退出码=$rightExit"
 
+    $trace.Add("L($($left.Count):$leftRange)=$leftExit | R($($right.Count):$rightRange)=$rightExit")
+
     if ($leftExit -lt 0) {
-        Find-CrashingUnitBatch $left $leftExit
+        Find-CrashingUnitBatch $left $leftExit $trace
     }
     if ($rightExit -lt 0) {
-        Find-CrashingUnitBatch $right $rightExit
+        Find-CrashingUnitBatch $right $rightExit $trace
     }
     if ($leftExit -eq 0 -and $rightExit -eq 0) {
         Write-Host "[bisect] 拆分为两半后均正常退出（退出码 0），说明崩溃需要跨类叠加触发: 左半($leftRange) / 右半($rightRange)"
+        Write-Host "::warning::[bisect] SPLIT_CLEAN L($($left.Count):$leftRange)=0 R($($right.Count):$rightRange)=0"
     }
     elseif ($leftExit -ge 0 -and $rightExit -ge 0) {
         Write-Host "[bisect] 拆分为两半后未复现负退出码崩溃: 左半($leftRange, 退出码=$leftExit) / 右半($rightRange, 退出码=$rightExit)"
+        Write-Host "::warning::[bisect] SPLIT_NO_CRASH L($($left.Count):$leftRange)=$leftExit R($($right.Count):$rightRange)=$rightExit"
+    }
+
+    if ($isRoot -and $trace.Count -gt 0) {
+        Write-Host "::warning::[bisect-trace] $($trace -join ' ; ')"
     }
 }
 Push-Location $repoRoot
