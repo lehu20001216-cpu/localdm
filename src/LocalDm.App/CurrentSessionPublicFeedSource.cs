@@ -127,7 +127,7 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
             : null;
     }
 
-    public Task SetPublicCardOpenedAsync(
+    public Task<bool> SetPublicCardOpenedAsync(
         string sessionId,
         string cardId,
         bool opened,
@@ -235,14 +235,15 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
                 return true;
             }
 
-            if (!await _store.UpdateEpistemicLedgerAsync(sessionId, next, cancellationToken))
+            var merged = await _store.UpdateEpistemicLedgerAsync(sessionId, next, cancellationToken);
+            if (merged is null)
             {
                 return false;
             }
 
             await InvokeOnDispatcherAsync(() =>
             {
-                (_directSession ?? _session()).SetEpistemicLedger(sessionId, next);
+                (_directSession ?? _session()).SetEpistemicLedger(sessionId, merged);
                 return true;
             }, cancellationToken);
             return true;

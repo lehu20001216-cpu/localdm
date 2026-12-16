@@ -558,53 +558,95 @@ public static partial class TabletWebHost
                     return Results.BadRequest();
                 }
 
-                var (liveId, status, updated, current, reason) = await InvokeWithAuthoritativeSessionAsync(
-                    source,
-                    currentSessionId =>
-                    {
-                        if (source is IEpistemicLedgerReader ledgerReader &&
-                            ledgerReader.ReadCurrentEpistemicLedger(currentSessionId) is { } ledger)
+                return await state.WithCardViewLockAsync<IResult>(cardId, async () =>
+                {
+                    var (liveId, status, prepared, current, reason) = await InvokeWithAuthoritativeSessionAsync(
+                        source,
+                        currentSessionId =>
                         {
-                            state.RestorePublicCardViews(currentSessionId, ledger);
+                            if (source is IEpistemicLedgerReader ledgerReader &&
+                                ledgerReader.ReadCurrentEpistemicLedger(currentSessionId) is { } ledger)
+                            {
+                                state.RestorePublicCardViews(currentSessionId, ledger);
+                            }
+
+                            var result = state.PrepareCardViewUpdate(
+                                key,
+                                cardId,
+                                body.Seen!.Value,
+                                body.ShowBack,
+                                body.ExpectedVersion!.Value,
+                                body.SessionId!,
+                                body.Generation!.Value,
+                                currentSessionId,
+                                out var prep,
+                                out var cur,
+                                out var rsn);
+                            return (currentSessionId, result, prep, cur, rsn);
+                        },
+                        context.RequestAborted);
+
+                    if (status != TabletSpikeState.CardViewUpdateStatus.Updated || prepared is null)
+                    {
+                        return status switch
+                        {
+                            TabletSpikeState.CardViewUpdateStatus.InvalidRequest => Results.BadRequest(),
+                            TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
+                            TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason, current }),
+                            _ => Results.NotFound(),
+                        };
+                    }
+
+                    if (source is IEpistemicLedgerWriter ledgerWriter)
+                    {
+                        bool persisted;
+                        try
+                        {
+                            persisted = await ledgerWriter.SetPublicCardOpenedAsync(
+                                liveId,
+                                cardId,
+                                prepared.Seen,
+                                prepared.Version,
+                                CancellationToken.None);
+                        }
+                        catch
+                        {
+                            persisted = false;
                         }
 
-                        var result = state.TryUpdateCardView(
-                            key,
-                            cardId,
-                            body.Seen!.Value,
-                            body.ShowBack,
-                            body.ExpectedVersion!.Value,
-                            body.SessionId!,
-                            body.Generation!.Value,
-                            currentSessionId,
-                            out var upd,
-                            out var cur,
-                            out var rsn);
-                        return (currentSessionId, result, upd, cur, rsn);
-                    },
-                    context.RequestAborted);
-
-                if (status == TabletSpikeState.CardViewUpdateStatus.Updated)
-                {
-                    state.RaiseChanged();
-                    if (source is IEpistemicLedgerWriter ledgerWriter && updated is not null)
-                    {
-                        await ledgerWriter.SetPublicCardOpenedAsync(
-                            liveId,
-                            cardId,
-                            updated.Seen,
-                            updated.Version,
-                            CancellationToken.None);
+                        if (!persisted)
+                        {
+                            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+                        }
                     }
-                }
-                return status switch
-                {
-                    TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
-                    TabletSpikeState.CardViewUpdateStatus.InvalidRequest => Results.BadRequest(),
-                    TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
-                    TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason, current }),
-                    _ => Results.NotFound(),
-                };
+
+                    var commitStatus = state.CommitPreparedCardView(
+                        key,
+                        cardId,
+                        body.Seen!.Value,
+                        body.ShowBack,
+                        body.ExpectedVersion!.Value,
+                        body.SessionId!,
+                        body.Generation!.Value,
+                        liveId,
+                        out var updated,
+                        out var committedCurrent,
+                        out var commitReason);
+
+                    if (commitStatus == TabletSpikeState.CardViewUpdateStatus.Updated)
+                    {
+                        state.RaiseChanged();
+                    }
+
+                    return commitStatus switch
+                    {
+                        TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
+                        TabletSpikeState.CardViewUpdateStatus.InvalidRequest => Results.BadRequest(),
+                        TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
+                        TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason = commitReason, current = committedCurrent }),
+                        _ => Results.NotFound(),
+                    };
+                }, context.RequestAborted);
             }
 
             if (TryParseCardRoute(context, cardRoute, "/inspect", out var inspectCardId))

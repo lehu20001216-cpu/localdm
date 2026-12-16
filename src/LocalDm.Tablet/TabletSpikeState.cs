@@ -76,6 +76,7 @@ public sealed class TabletSpikeState
 
     private readonly ConcurrentDictionary<string, SessionEntry> _sessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _roleBookProgressGates = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _cardViewUpdateGates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
     private readonly HashSet<(string CardId, string RoleId)> _cardGrants = [];
     private readonly object _claimGate = new();
@@ -1817,6 +1818,21 @@ public sealed class TabletSpikeState
         _activeSessionId = normalized;
     }
 
+    /// <summary>同一张公开卡的状态变更必须完成账本写盘后，才允许下一请求校验版本号。</summary>
+    public async Task<T> WithCardViewLockAsync<T>(string cardId, Func<Task<T>> action, CancellationToken cancellationToken)
+    {
+        var gate = _cardViewUpdateGates.GetOrAdd(cardId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
     /// <summary>
     /// 全桌只共享已看状态。旧客户端传入的 showBack 被忽略：翻面严格属于设备本地状态。
     /// 同一把锁内先同步权威对局身份，再强校验请求角色、对局/代次与状态版本号，无背面的卡强行置为正面。
@@ -1838,89 +1854,214 @@ public sealed class TabletSpikeState
         current = null;
         reason = null;
 
-        if (string.IsNullOrWhiteSpace(sessionId) || expectedVersion < 0 || generation < 0)
+        if (!TryValidateCardViewInputs(cardId, expectedVersion, sessionId, generation, out var inputStatus, out reason))
         {
-            reason = "InvalidCardViewRequest";
-            return CardViewUpdateStatus.InvalidRequest;
-        }
-
-        if (string.IsNullOrEmpty(cardId)
-            || cardId.Contains('\\')
-            || cardId.Contains(".."))
-        {
-            return CardViewUpdateStatus.NotFound;
+            return inputStatus;
         }
 
         lock (_claimGate)
         {
-            SyncSessionLocked(authoritativeSessionId);
-
-            var (storyState, activeContent) = ResolveActiveContent();
-            if (storyState != TabletStoryState.Ready || activeContent is null)
+            var status = ValidateCardViewUpdateLocked(
+                sessionKey,
+                cardId,
+                seen,
+                showBack,
+                expectedVersion,
+                sessionId,
+                generation,
+                authoritativeSessionId,
+                out updated,
+                out current,
+                out reason);
+            if (status != CardViewUpdateStatus.Updated || updated is null)
             {
-                reason = nameof(TabletQueryFailure.GroupNotReady);
-                return CardViewUpdateStatus.Conflict;
+                return status;
             }
 
-            if (!_sessions.TryGetValue(sessionKey, out var session)
-                || session.RoleId is not { } roleId
-                || !activeContent.RoleBooks.ContainsKey(roleId)
-                || activeContent.Roles.All(r => !string.Equals(r.RoleId, roleId, StringComparison.Ordinal)))
-            {
-                reason = "RoleRequired";
-                return CardViewUpdateStatus.UnauthorizedRole;
-            }
-
-            if (generation != ContentGeneration)
-            {
-                reason = "StaleGeneration";
-                return CardViewUpdateStatus.Conflict;
-            }
-
-            if (string.IsNullOrEmpty(_activeSessionId)
-                || !string.Equals(sessionId, _activeSessionId, StringComparison.Ordinal))
-            {
-                reason = "StaleSession";
-                return CardViewUpdateStatus.Conflict;
-            }
-
-            var card = activeContent.Cards.FirstOrDefault(c => string.Equals(c.CardId, cardId, StringComparison.Ordinal));
-            if (card is null)
-            {
-                return CardViewUpdateStatus.NotFound;
-            }
-
-            if (!card.IsAvailable)
-            {
-                reason = nameof(TabletQueryFailure.GroupNotReady);
-                return CardViewUpdateStatus.Conflict;
-            }
-
-            var requiresGrant = activeContent.RequiresCardGrant(cardId);
-            if (requiresGrant && !_cardGrants.Contains((cardId, roleId)))
-            {
-                reason = "RoleGrantRequired";
-                return CardViewUpdateStatus.UnauthorizedRole;
-            }
-
-            _cardViews.TryGetValue(cardId, out var prev);
-            current = prev;
-            var currentVersion = prev?.Version ?? 0L;
-            if (expectedVersion != currentVersion)
-            {
-                reason = "VersionConflict";
-                return CardViewUpdateStatus.Conflict;
-            }
-
-            var nextSeen = seen;
-            _ = showBack; // 兼容旧请求的入参，但绝不广播或持久化。
-            updated = new TabletCardViewState(nextSeen, currentVersion + 1);
             current = updated;
             _cardViews[cardId] = updated;
             Interlocked.Increment(ref _cardViewsVersion);
             Interlocked.Increment(ref _stateVersion);
             return CardViewUpdateStatus.Updated;
         }
+    }
+
+    /// <summary>在权威会话与认领锁内校验卡片翻看状态与版本号，算出待落盘版本但不提前修改内存。</summary>
+    public CardViewUpdateStatus PrepareCardViewUpdate(
+        string sessionKey,
+        string cardId,
+        bool seen,
+        bool? showBack,
+        long expectedVersion,
+        string sessionId,
+        int generation,
+        string? authoritativeSessionId,
+        out TabletCardViewState? prepared,
+        out TabletCardViewState? current,
+        out string? reason)
+    {
+        prepared = null;
+        current = null;
+        reason = null;
+
+        if (!TryValidateCardViewInputs(cardId, expectedVersion, sessionId, generation, out var inputStatus, out reason))
+        {
+            return inputStatus;
+        }
+
+        lock (_claimGate)
+        {
+            return ValidateCardViewUpdateLocked(
+                sessionKey,
+                cardId,
+                seen,
+                showBack,
+                expectedVersion,
+                sessionId,
+                generation,
+                authoritativeSessionId,
+                out prepared,
+                out current,
+                out reason);
+        }
+    }
+
+    /// <summary>账本落盘成功后复核对局、代次与版本号，再提交内存卡片状态。</summary>
+    public CardViewUpdateStatus CommitPreparedCardView(
+        string sessionKey,
+        string cardId,
+        bool seen,
+        bool? showBack,
+        long expectedVersion,
+        string sessionId,
+        int generation,
+        string? authoritativeSessionId,
+        out TabletCardViewState? updated,
+        out TabletCardViewState? current,
+        out string? reason)
+    {
+        return TryUpdateCardView(
+            sessionKey,
+            cardId,
+            seen,
+            showBack,
+            expectedVersion,
+            sessionId,
+            generation,
+            authoritativeSessionId,
+            out updated,
+            out current,
+            out reason);
+    }
+
+    private static bool TryValidateCardViewInputs(
+        string cardId,
+        long expectedVersion,
+        string sessionId,
+        int generation,
+        out CardViewUpdateStatus status,
+        out string? reason)
+    {
+        reason = null;
+        if (string.IsNullOrWhiteSpace(sessionId) || expectedVersion < 0 || generation < 0)
+        {
+            reason = "InvalidCardViewRequest";
+            status = CardViewUpdateStatus.InvalidRequest;
+            return false;
+        }
+
+        if (string.IsNullOrEmpty(cardId)
+            || cardId.Contains('\\')
+            || cardId.Contains(".."))
+        {
+            status = CardViewUpdateStatus.NotFound;
+            return false;
+        }
+
+        status = CardViewUpdateStatus.Updated;
+        return true;
+    }
+
+    private CardViewUpdateStatus ValidateCardViewUpdateLocked(
+        string sessionKey,
+        string cardId,
+        bool seen,
+        bool? showBack,
+        long expectedVersion,
+        string sessionId,
+        int generation,
+        string? authoritativeSessionId,
+        out TabletCardViewState? candidate,
+        out TabletCardViewState? current,
+        out string? reason)
+    {
+        candidate = null;
+        current = null;
+        reason = null;
+
+        SyncSessionLocked(authoritativeSessionId);
+
+        var (storyState, activeContent) = ResolveActiveContent();
+        if (storyState != TabletStoryState.Ready || activeContent is null)
+        {
+            reason = nameof(TabletQueryFailure.GroupNotReady);
+            return CardViewUpdateStatus.Conflict;
+        }
+
+        if (!_sessions.TryGetValue(sessionKey, out var session)
+            || session.RoleId is not { } roleId
+            || !activeContent.RoleBooks.ContainsKey(roleId)
+            || activeContent.Roles.All(r => !string.Equals(r.RoleId, roleId, StringComparison.Ordinal)))
+        {
+            reason = "RoleRequired";
+            return CardViewUpdateStatus.UnauthorizedRole;
+        }
+
+        if (generation != ContentGeneration)
+        {
+            reason = "StaleGeneration";
+            return CardViewUpdateStatus.Conflict;
+        }
+
+        if (string.IsNullOrEmpty(_activeSessionId)
+            || !string.Equals(sessionId, _activeSessionId, StringComparison.Ordinal))
+        {
+            reason = "StaleSession";
+            return CardViewUpdateStatus.Conflict;
+        }
+
+        var card = activeContent.Cards.FirstOrDefault(c => string.Equals(c.CardId, cardId, StringComparison.Ordinal));
+        if (card is null)
+        {
+            return CardViewUpdateStatus.NotFound;
+        }
+
+        if (!card.IsAvailable)
+        {
+            reason = nameof(TabletQueryFailure.GroupNotReady);
+            return CardViewUpdateStatus.Conflict;
+        }
+
+        var requiresGrant = activeContent.RequiresCardGrant(cardId);
+        if (requiresGrant && !_cardGrants.Contains((cardId, roleId)))
+        {
+            reason = "RoleGrantRequired";
+            return CardViewUpdateStatus.UnauthorizedRole;
+        }
+
+        _cardViews.TryGetValue(cardId, out var prev);
+        current = prev;
+        var currentVersion = prev?.Version ?? 0L;
+        if (expectedVersion != currentVersion)
+        {
+            reason = "VersionConflict";
+            return CardViewUpdateStatus.Conflict;
+        }
+
+        var nextSeen = seen;
+        _ = showBack; // 兼容旧请求的入参，但绝不广播或持久化。
+        candidate = new TabletCardViewState(nextSeen, currentVersion + 1);
+        return CardViewUpdateStatus.Updated;
     }
 
     public IReadOnlyDictionary<string, TabletCardViewState> CardViewsSnapshot(string? roleId = null)
