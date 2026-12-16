@@ -242,7 +242,7 @@ public sealed class TabletPublicFeedTests : IDisposable
         Assert.Equal("桌上公开说的话", feed[0].Text);
 
         // 公开消息里没有备忘，也不会从 AI 备忘重建
-        var serialized = System.Text.Json.JsonSerializer.Serialize(feed);
+        var serialized = AntiLeakJson.Serialize(feed);
         Assert.DoesNotContain("这是给模型看的备忘", serialized, StringComparison.Ordinal);
 
         // 两边各存各的：模型记忆还在
