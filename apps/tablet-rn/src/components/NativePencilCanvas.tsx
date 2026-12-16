@@ -230,7 +230,7 @@ export function NativePencilCanvas({
           pointerEvents="none"
           style={[
             svgContainerStyle,
-            { opacity: Platform.OS !== 'web' ? Math.max(0, 1 - eraseProgress) : 1 },
+            { opacity: Platform.OS !== 'web' ? Math.min(1, Math.max(0, 1 - eraseProgress)) : 1 },
             eraseMaskStyle as never,
           ]}
         >
@@ -242,17 +242,20 @@ export function NativePencilCanvas({
           >
             {strokes.map((s, idx) => {
               if (!s.points || s.points.length === 0) return null;
-              const d = s.points.length === 1
-                ? `M ${(s.points[0]!.x * 400).toFixed(1)} ${(s.points[0]!.y * 560).toFixed(1)} L ${(s.points[0]!.x * 400 + 0.1).toFixed(1)} ${(s.points[0]!.y * 560).toFixed(1)}`
-                : s.points
+              const pts = s.points.filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y));
+              if (pts.length === 0) return null;
+              const d = pts.length === 1
+                ? `M ${(pts[0]!.x * 400).toFixed(1)} ${(pts[0]!.y * 560).toFixed(1)} L ${(pts[0]!.x * 400 + 0.1).toFixed(1)} ${(pts[0]!.y * 560).toFixed(1)}`
+                : pts
                     .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${(pt.x * 400).toFixed(1)} ${(pt.y * 560).toFixed(1)}`)
                     .join(' ');
+              const strokeWidth = Number.isFinite(s.width) && s.width > 0 ? Math.max(1.5, s.width * 400) : 1.5;
               return (
                 <Path
                   key={idx}
                   d={d}
                   stroke={s.color}
-                  strokeWidth={Math.max(1.5, s.width * 400)}
+                  strokeWidth={strokeWidth}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   fill="none"

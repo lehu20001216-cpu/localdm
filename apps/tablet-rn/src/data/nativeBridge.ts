@@ -35,37 +35,63 @@ export interface AppleSpeechNativeModule {
   transcribeBase64(base64Audio: string, sampleRate: number, locale: string): Promise<string | null>;
 }
 
+export interface MetricsNativeModule {
+  readonly model?: string;
+  readonly build?: string;
+  readonly runtime?: string;
+}
+
 let cachedPencilKit: PencilKitNativeModule | null | undefined;
 let cachedRolePdf: RolePdfNativeModule | null | undefined;
 let cachedImageViewer: NativeImageViewerModule | null | undefined;
 let cachedAppleSpeech: AppleSpeechNativeModule | null | undefined;
+let cachedMetrics: MetricsNativeModule | null | undefined;
+
+function loadOptionalNativeModule<T>(name: string): T | null {
+  try {
+    return requireOptionalNativeModule<T>(name);
+  } catch {
+    return null;
+  }
+}
+
+export function getNativeMetricsModule(): MetricsNativeModule | null {
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') return null;
+  if (cachedMetrics !== undefined) return cachedMetrics;
+  cachedMetrics = loadOptionalNativeModule<MetricsNativeModule>('LocalDmMetrics');
+  return cachedMetrics;
+}
 
 export function getNativePencilKitModule(): PencilKitNativeModule | null {
   if (Platform.OS !== 'ios') return null;
   if (cachedPencilKit !== undefined) return cachedPencilKit;
-  cachedPencilKit = requireOptionalNativeModule<PencilKitNativeModule>('LocalDmPencilKit');
+  cachedPencilKit = loadOptionalNativeModule<PencilKitNativeModule>('LocalDmPencilKit');
   return cachedPencilKit;
 }
 
 export function getNativeRolePdfModule(): RolePdfNativeModule | null {
   if (Platform.OS !== 'ios') return null;
   if (cachedRolePdf !== undefined) return cachedRolePdf;
-  cachedRolePdf = requireOptionalNativeModule<RolePdfNativeModule>('LocalDmRolePdfExport');
+  cachedRolePdf = loadOptionalNativeModule<RolePdfNativeModule>('LocalDmRolePdfExport');
   return cachedRolePdf;
 }
 
 export function getNativeImageViewerModule(): NativeImageViewerModule | null {
   if (Platform.OS !== 'ios') return null;
   if (cachedImageViewer !== undefined) return cachedImageViewer;
-  cachedImageViewer = requireOptionalNativeModule<NativeImageViewerModule>('LocalDmImageViewer');
+  cachedImageViewer = loadOptionalNativeModule<NativeImageViewerModule>('LocalDmImageViewer');
   return cachedImageViewer;
 }
 
 export function getNativeAppleSpeechModule(): AppleSpeechNativeModule | null {
   if (Platform.OS !== 'ios') return null;
   if (cachedAppleSpeech !== undefined) return cachedAppleSpeech;
-  cachedAppleSpeech = requireOptionalNativeModule<AppleSpeechNativeModule>('LocalDmAppleSpeech');
+  cachedAppleSpeech = loadOptionalNativeModule<AppleSpeechNativeModule>('LocalDmAppleSpeech');
   return cachedAppleSpeech;
+}
+
+export function isNativeMetricsAvailable(): boolean {
+  return getNativeMetricsModule() != null;
 }
 
 export function isNativePencilKitAvailable(): boolean {
