@@ -8,7 +8,7 @@ import { computeContainedPageRect, DEFAULT_PAGE_ASPECT } from '../data/inkGeomet
 import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import type { DraftPaperStyle, NightMode } from '../data/models';
 import type { InkStroke, ReaderNotes } from '../data/readerNotes';
-import { FONT } from '../theme/tokens';
+import { FONT } from '../theme/fonts';
 import { useTheme } from '../theme/ThemeContext';
 import { NightFilterImage } from './NightFilterImage';
 import { alpha as designAlpha } from '../theme/design';
@@ -146,18 +146,21 @@ export function NativePencilCanvas({
   const fallbackPaperInk =
     paperTone === 'dark' ? palette.ink2 : palette.paperInk;
 
-  const renderMissingPageFallback = (failed: boolean) => (
-    <View testID="reader-page-fallback" pointerEvents="none" style={styles.missingFallback}>
-      {typeof pageNum === 'number' && pageNum > 0 ? (
-        <Text style={[styles.missingNum, { color: fallbackPaperInk, fontFamily: FONT.serif }, FONT.tabularNums]}>
-          {pageNum}
+  const renderMissingPageFallback = (failed: boolean) => {
+    if (!Text) return null;
+    return (
+      <View testID="reader-page-fallback" pointerEvents="none" style={styles.missingFallback}>
+        {typeof pageNum === 'number' && pageNum > 0 ? (
+          <Text style={[styles.missingNum, { color: fallbackPaperInk, fontFamily: FONT.serif }, FONT.tabularNums]}>
+            {pageNum}
+          </Text>
+        ) : null}
+        <Text style={[styles.missingHint, { color: fallbackPaperInk, fontFamily: FONT.serif }]}>
+          {failed ? '页面图片未能载入' : '正在载入页面'}
         </Text>
-      ) : null}
-      <Text style={[styles.missingHint, { color: fallbackPaperInk, fontFamily: FONT.serif }]}>
-        {failed ? '页面图片未能载入' : '正在载入页面'}
-      </Text>
-    </View>
-  );
+      </View>
+    );
+  };
 
   const handleLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
