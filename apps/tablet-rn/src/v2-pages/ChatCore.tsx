@@ -1539,7 +1539,7 @@ const styles = StyleSheet.create({
   },
   hostHead: {
     height: 22,
-    marginBottom: 26,
+    marginBottom: 6,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,

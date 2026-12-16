@@ -87,7 +87,8 @@ export function PickView(p: PickViewProps) {
   const nameRoom = (tall ? h * 0.6 : h - 300 * s) - dt;
   const nameSize = Math.min(size, nameRoom / Math.max(1, [...(role?.name ?? '')].length) / 1.04);
   const introSize = (tall ? 28 : 22) * s;
-  const introColumns = verticalColumns(role?.intro ?? '', Math.max(6, Math.floor((h - 320 * s - dt) / (introSize * 1.16))));
+  const introMaxChars = Math.min(10, Math.max(6, Math.floor((h - 360 * s - dt) / (introSize * 1.16))));
+  const introColumns = verticalColumns(role?.intro ?? '', introMaxChars);
 
   const claim = () => {
     if (!role || p.released) return null;
@@ -147,7 +148,7 @@ export function PickView(p: PickViewProps) {
       )}
 
       <View pointerEvents="box-none" style={[styles.top, { top: 14 + dt, gap: 24, paddingRight: 22 }]}>
-        <Text numberOfLines={1} style={{ marginLeft: 26, fontFamily: SONG, fontWeight: '600', fontSize: 24, color: c.ink, flexShrink: 1 }}>{p.title}</Text>
+        <Text numberOfLines={1} style={{ marginLeft: 26, fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink, flexShrink: 1 }}>{p.title}</Text>
         <Capsule><IconButton testID="rolepick-change-pc-btn" icon="pc" label="换电脑" onPress={p.onChangePc} /></Capsule>
         <View style={{ flex: 1 }} />
         <Capsule>

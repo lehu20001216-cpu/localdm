@@ -76,7 +76,7 @@ export function ClueFace({ clue, side, image, size, height, radius, groupName, g
   );
 }
 
-/** 扇形和平铺里的缩略卡。翻开了但还没标已看过、或刚发来的，右上角有一个圆点。 */
+/** 扇形和平铺里的缩略卡。翻开了但还没标已看过、或刚发来的，右上角有一个圆点；卡面保持整洁，已看过与编号不遮挡卡面正文。 */
 export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, image, groupName, grid, shadow, ring, onOpen }: {
   clue: V2Clue; height: number; radius: number; image: ClueImage; groupName: string; grid?: boolean; shadow?: boolean; ring?: boolean;
   onOpen: (clue: V2Clue, node: CardNode | null) => void;
@@ -85,6 +85,7 @@ export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, i
   const node = React.useRef<CardNode>(null);
   const side = faceSide(clue, clue.showBack);
   const dot = clue.fresh || (side !== 'cover' && !clue.seen);
+  const showSeen = clue.seen && !clue.fresh;
   return (
     <Pressable ref={node} testID={`grid-card-${clue.id}`} accessibilityRole="button"
       accessibilityLabel={`${groupName} 编号 ${clue.order}${clue.fresh || !clue.seen ? '，未读' : '，已看过'}${clue.hasBack && clue.showBack ? '，背面' : ''}`}
@@ -93,15 +94,31 @@ export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, i
         ring ? { boxShadow: `0 0 0 3px ${c.acc}` } : shadow && { boxShadow: SHADOW.card },
         pressed && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.97 }] })]}>
       <ClueFace clue={clue} side={side} image={image} size="thumb" height={height} radius={radius} groupName={groupName} grid={grid} />
-      <Text pointerEvents="none" testID={`grid-number-${clue.id}`} style={[styles.tag, { top: 4 }]}>{clue.order}</Text>
-      {clue.seen && !clue.fresh && <Text pointerEvents="none" testID={`${shadow ? 'wall' : 'grid'}-seen-mark-${clue.id}`} style={[styles.tag, { bottom: 4, width: 19 }]}>已看过</Text>}
       {dot && <View testID={`fresh-${clue.id}`} style={[styles.dot, { backgroundColor: c.acc }]} />}
+      {(grid || showSeen) && (
+        <View pointerEvents="none" style={[styles.captionRow, shadow ? styles.captionWall : styles.captionGrid]}>
+          {grid && (
+            <Text testID={`grid-number-${clue.id}`} style={[styles.captionText, { color: c.ink3 }]}>
+              {clue.order}
+            </Text>
+          )}
+          {showSeen && (
+            <Text testID={`${shadow ? 'wall' : 'grid'}-seen-mark-${clue.id}`} style={[styles.captionSeen, { color: c.ink3 }]}>
+              已看过
+            </Text>
+          )}
+        </View>
+      )}
     </Pressable>
   );
 });
 
 const styles = StyleSheet.create({
-  tag: { position: 'absolute', left: 4, paddingHorizontal: 2, borderRadius: 4, overflow: 'hidden', textAlign: 'center', fontFamily: SONG, fontWeight: '600', fontSize: 12, lineHeight: 16, color: COVER.ink, backgroundColor: COVER.lo },
+  captionRow: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  captionWall: { bottom: -22 },
+  captionGrid: { bottom: -18 },
+  captionText: { fontFamily: SONG, fontWeight: '500', fontSize: 12, lineHeight: 16, fontVariant: ['tabular-nums'] },
+  captionSeen: { fontFamily: SONG, fontWeight: '500', fontSize: 11, lineHeight: 16, opacity: 0.82 },
   center: { alignItems: 'center', justifyContent: 'center' },
   rule: { position: 'absolute', left: '5%', right: '5%', top: '5%', bottom: '5%', borderWidth: 1, borderRadius: 6 },
   dot: { position: 'absolute', right: 9, top: 9, width: 9, height: 9, borderRadius: 5, boxShadow: SHADOW.dot },

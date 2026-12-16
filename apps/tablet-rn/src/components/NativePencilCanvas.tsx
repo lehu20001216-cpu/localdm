@@ -1,13 +1,14 @@
 import { friction } from '../data/friction';
 import { requireNativeViewManager } from 'expo-modules-core';
 import React, { useState, useSyncExternalStore } from 'react';
-import { Platform, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Platform, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { ExpoImageSource } from '../data/fakeAssets';
 import { computeContainedPageRect, DEFAULT_PAGE_ASPECT } from '../data/inkGeometry';
 import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import type { DraftPaperStyle, NightMode } from '../data/models';
 import type { InkStroke, ReaderNotes } from '../data/readerNotes';
+import { FONT } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeContext';
 import { NightFilterImage } from './NightFilterImage';
 import { alpha as designAlpha } from '../theme/design';
@@ -28,6 +29,7 @@ export interface NativePencilCanvasProps {
   sessionKey: string;
   roleId: string;
   pageKey: string;
+  pageNum?: number;
   imageUrl?: string | null;
   placeholderUrl?: string | null;
   deviceHeader?: string | null;
@@ -71,6 +73,7 @@ export function NativePencilCanvas({
   sessionKey,
   roleId,
   pageKey,
+  pageNum,
   imageUrl,
   placeholderUrl,
   deviceHeader,
@@ -114,6 +117,23 @@ export function NativePencilCanvas({
   );
   const palette = useTheme();
   const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [failedSource, setFailedSource] = useState<ExpoImageSource | null>(null);
+  const hasVisiblePlaceholder = Boolean(placeholderSource && failedSource !== placeholderSource);
+  const fallbackPaperInk =
+    paperTone === 'dark' ? palette.ink2 : palette.paperInk;
+
+  const renderMissingPageFallback = () => (
+    <View testID="reader-page-fallback" pointerEvents="none" style={styles.missingFallback}>
+      {typeof pageNum === 'number' && pageNum > 0 ? (
+        <Text style={[styles.missingNum, { color: fallbackPaperInk, fontFamily: FONT.serif }, FONT.tabularNums]}>
+          {pageNum}
+        </Text>
+      ) : null}
+      <Text style={[styles.missingHint, { color: fallbackPaperInk, fontFamily: FONT.serif }]}>
+        {failedSource && failedSource === placeholderSource ? '页面图片未能载入' : '正在载入页面'}
+      </Text>
+    </View>
+  );
 
   const handleLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
@@ -126,14 +146,17 @@ export function NativePencilCanvas({
     const NativeComp = NativePencilView;
     return (
       <View style={styles.fill} pointerEvents={interactive ? 'auto' : 'none'}>
-        {placeholderSource ? (
+        {!backgroundStyle && hasVisiblePlaceholder ? (
           <NightFilterImage
-            source={placeholderSource}
+            source={placeholderSource ?? null}
             nightMode={nightMode}
             paperTone={paperTone}
             contentFit={contentFit}
+            onError={() => setFailedSource(placeholderSource ?? null)}
             style={StyleSheet.absoluteFill}
           />
+        ) : !backgroundStyle && !imageUrl ? (
+          renderMissingPageFallback()
         ) : null}
         <NativeComp
           style={StyleSheet.absoluteFill}
@@ -216,15 +239,18 @@ export function NativePencilCanvas({
     >
       {backgroundStyle ? (
         <DraftPaperPattern styleType={backgroundStyle} isDark={palette.isDark} />
-      ) : placeholderSource ? (
+      ) : hasVisiblePlaceholder ? (
         <NightFilterImage
-          source={placeholderSource}
+          source={placeholderSource ?? null}
           nightMode={nightMode}
           paperTone={paperTone}
           contentFit={contentFit}
+          onError={() => setFailedSource(placeholderSource ?? null)}
           style={StyleSheet.absoluteFill}
         />
-      ) : null}
+      ) : (
+        renderMissingPageFallback()
+      )}
       {strokes.length > 0 ? (
         <View
           pointerEvents="none"
@@ -324,5 +350,25 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     overflow: 'hidden',
+  },
+  missingFallback: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  missingNum: {
+    fontSize: 34,
+    fontWeight: '500',
+    opacity: 0.42,
+  },
+  missingHint: {
+    fontSize: 15,
+    fontWeight: '500',
+    opacity: 0.52,
   },
 });
