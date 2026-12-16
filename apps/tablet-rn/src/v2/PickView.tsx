@@ -6,7 +6,7 @@ import { runOnJS } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { FadeMask } from './FadeMask';
 import { verticalColumns } from './fanLayout';
-import { Avatar, Capsule, Dialog, Glow, HoldDial, IconButton, Rise, RoundButton, TextButton, Toast, VerticalText } from './kit';
+import { Avatar, Capsule, Dialog, Glow, HoldDial, IconButton, Rise, RoundButton, TextButton, Toast, V2Pressable, VerticalText } from './kit';
 import { SONG, useV2 } from './theme';
 
 export interface PickRole {
@@ -166,7 +166,7 @@ export function PickView(p: PickViewProps) {
           const on = r.id === role?.id;
           const note = r.state === 'takeover' ? '可接管' : '';
           return (
-            <Pressable key={r.id} testID={`role-seat-${i}`} accessibilityRole="button" accessibilityLabel={r.name}
+            <V2Pressable key={r.id} testID={`role-seat-${i}`} feedback="scale" dimWhenDisabled={false} accessibilityRole="button" accessibilityLabel={r.name}
               accessibilityHint={r.state === 'takeover' ? '已离线，可接管' : r.state === 'taken' ? r.owner || '已有人选' : '查看人物'}
               accessibilityState={{ selected: on, disabled: locked }} disabled={locked} onPress={() => p.onSelect(r.id)}
               style={{ alignItems: 'center', gap: 8, minWidth: faceSize }}>
@@ -175,7 +175,7 @@ export function PickView(p: PickViewProps) {
               </View>
               <Text style={{ fontFamily: SONG, fontSize: 17, fontWeight: on ? '700' : '500', color: on ? c.ink : r.state === 'taken' ? c.ink3 : c.ink2 }}>{r.name}</Text>
               {!!note && <Text style={{ fontFamily: SONG, fontSize: 13, color: c.ink3, marginTop: -6 }}>{note}</Text>}
-            </Pressable>
+            </V2Pressable>
           );
         })}
       </ScrollView>

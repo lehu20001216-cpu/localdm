@@ -1,12 +1,11 @@
 import { BlurView } from 'expo-blur';
 import { Image, type ImageSource } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
-  ReduceMotion,
   runOnJS,
   useAnimatedProps,
   useAnimatedStyle,
@@ -16,11 +15,10 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
-import { APP_COLORS } from '../theme/appColors';
 import { APP_MOTION } from '../theme/appMotion';
 import { verticalColumns } from '../v2/fanLayout';
-import { Capsule, HoldDial, type HoldProps, Icon, Rise, VerticalText } from '../v2/kit';
-import { COVER, MOTION, SHADOW, SONG, mix, useV2 } from '../v2/theme';
+import { Capsule, HoldDial, type HoldProps, Icon, Rise, V2Pressable, VerticalText, useHoldGesture } from '../v2/kit';
+import { COVER, SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { ExtraIcon, ExtraIconButton, type ExtraIconName, ModelLogo } from './icons';
 
 // ---------- 声纹波形 ----------
@@ -66,33 +64,77 @@ function AnimatedWaveBar({
   return <Animated.View style={[{ width: 3, borderRadius: 1.5, backgroundColor: color, height: barH }, anim]} />;
 }
 
+export const WAVE_BAR_WIDTH = 3;
+
+export function computeWaveBarCount(
+  width: number,
+  gap: number,
+  minCount = 8,
+  maxCount = 46,
+): number {
+  const safeMin = Math.max(1, Math.floor(minCount));
+  const safeMax = Math.max(safeMin, Math.floor(maxCount));
+  if (!Number.isFinite(width) || width <= 0) return safeMin;
+  const step = WAVE_BAR_WIDTH + Math.max(0, gap);
+  const fit = Math.floor((width + Math.max(0, gap)) / step);
+  return Math.max(safeMin, Math.min(safeMax, fit));
+}
+
 export function WaveBars({
   seed,
   count,
+  minCount = 8,
+  maxCount = 46,
   height = 30,
   gap = 4,
   running = false,
   expired = false,
   color,
   style,
+  testID,
 }: {
   seed: number;
-  count: number;
+  count?: number;
+  minCount?: number;
+  maxCount?: number;
   height?: number;
   gap?: number;
   running?: boolean;
   expired?: boolean;
   color?: string;
   style?: StyleProp<ViewStyle>;
+  testID?: string;
 }) {
   const { c } = useV2();
+  const responsive = count === undefined;
+  const [autoCount, setAutoCount] = useState(() => Math.max(1, Math.floor(minCount)));
+  const resolvedCount = responsive ? autoCount : count;
   const barColor = color ?? (expired ? c.ink3 : c.acc);
+  const maxTrackWidth = responsive
+    ? Math.max(1, Math.floor(maxCount)) * WAVE_BAR_WIDTH + Math.max(0, Math.floor(maxCount) - 1) * Math.max(0, gap)
+    : undefined;
+
   return (
-    <View style={[{ flexDirection: 'row', alignItems: 'center', height, gap }, style]}>
-      {Array.from({ length: count }, (_, k) => (
+    <View
+      testID={testID}
+      onLayout={
+        responsive
+          ? e => {
+              const next = computeWaveBarCount(e.nativeEvent.layout.width, gap, minCount, maxCount);
+              setAutoCount(prev => (prev === next ? prev : next));
+            }
+          : undefined
+      }
+      style={[
+        { flexDirection: 'row', alignItems: 'center', height, gap },
+        responsive ? { flex: 1, minWidth: 0, maxWidth: maxTrackWidth, overflow: 'hidden' } : null,
+        style,
+      ]}
+    >
+      {Array.from({ length: resolvedCount }, (_, k) => (
         <AnimatedWaveBar
           key={k}
-          amplitude={waveBarAmplitude(seed, k, count)}
+          amplitude={waveBarAmplitude(seed, k, resolvedCount)}
           delayIndex={(k * seed) % 13}
           height={height}
           running={running}
@@ -237,7 +279,7 @@ export function PageDots({
 
   return (
     <GestureDetector gesture={pan}>
-      <Pressable
+      <V2Pressable
         testID={testID}
         accessibilityRole="adjustable"
         accessibilityLabel={label ?? '页码，左右滑动翻页'}
@@ -248,7 +290,7 @@ export function PageDots({
         onPress={handlePress}
       >
         {capsule}
-      </Pressable>
+      </V2Pressable>
     </GestureDetector>
   );
 }
@@ -263,6 +305,7 @@ export function HoldRingInline({
   label,
   holdMs,
   disabled,
+  busy = false,
   testID,
   onStart,
   onCancel,
@@ -272,48 +315,15 @@ export function HoldRingInline({
   label?: string;
   holdMs: number;
   disabled?: boolean;
+  busy?: boolean;
   testID?: string;
   onStart?: () => void;
   onCancel?: () => void;
   onDone: () => void;
 }) {
   const { c } = useV2();
-  const p = useSharedValue(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latest = useRef({ onStart, onCancel, onDone });
-  latest.current = { onStart, onCancel, onDone };
-
-  const stop = useCallback(() => {
-    if (timer.current === null) return;
-    clearTimeout(timer.current);
-    timer.current = null;
-    p.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
-    latest.current.onCancel?.();
-  }, [p]);
-
-  useEffect(() => {
-    if (disabled) stop();
-  }, [disabled, stop]);
-
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', state => {
-      if (state !== 'active') stop();
-    });
-    return () => {
-      sub.remove();
-      stop();
-    };
-  }, [stop]);
-
-  const start = () => {
-    if (disabled || timer.current !== null) return;
-    p.value = withTiming(1, { duration: holdMs, easing: Easing.linear, reduceMotion: ReduceMotion.Never });
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      latest.current.onDone();
-    }, holdMs);
-    latest.current.onStart?.();
-  };
+  const { progress: p, start, release } = useHoldGesture({ holdMs, disabled, busy, onStart, onCancel, onDone });
+  const blocked = Boolean(disabled || busy);
 
   const ringProps = useAnimatedProps(() => ({
     strokeDashoffset: INLINE_CIRC * (1 - p.value),
@@ -324,11 +334,11 @@ export function HoldRingInline({
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label ?? text}
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
+      accessibilityState={{ disabled: blocked, busy }}
+      disabled={blocked}
       onPressIn={start}
-      onPressOut={stop}
-      style={[styles.holdInline, disabled && { opacity: 0.45 }]}
+      onPressOut={release}
+      style={[styles.holdInline, disabled && !busy && { opacity: 0.45 }]}
     >
       <Svg width={26} height={26} viewBox="0 0 30 30" style={{ transform: [{ rotate: '-90deg' }] }}>
         <Circle cx={15} cy={15} r={INLINE_R} fill="none" stroke={c.acc} strokeWidth={3} strokeOpacity={0.3} />
@@ -354,6 +364,7 @@ export function HoldUnderlineText({
   label,
   holdMs,
   disabled,
+  busy = false,
   testID,
   textStyle,
   onStart,
@@ -364,6 +375,7 @@ export function HoldUnderlineText({
   label?: string;
   holdMs: number;
   disabled?: boolean;
+  busy?: boolean;
   testID?: string;
   textStyle?: StyleProp<TextStyle>;
   onStart?: () => void;
@@ -371,42 +383,8 @@ export function HoldUnderlineText({
   onDone: () => void;
 }) {
   const { c, tall } = useV2();
-  const p = useSharedValue(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latest = useRef({ onStart, onCancel, onDone });
-  latest.current = { onStart, onCancel, onDone };
-
-  const stop = useCallback(() => {
-    if (timer.current === null) return;
-    clearTimeout(timer.current);
-    timer.current = null;
-    p.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
-    latest.current.onCancel?.();
-  }, [p]);
-
-  useEffect(() => {
-    if (disabled) stop();
-  }, [disabled, stop]);
-
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', state => {
-      if (state !== 'active') stop();
-    });
-    return () => {
-      sub.remove();
-      stop();
-    };
-  }, [stop]);
-
-  const start = () => {
-    if (disabled || timer.current !== null) return;
-    p.value = withTiming(1, { duration: holdMs, easing: Easing.linear, reduceMotion: ReduceMotion.Never });
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      latest.current.onDone();
-    }, holdMs);
-    latest.current.onStart?.();
-  };
+  const { progress: p, start, release } = useHoldGesture({ holdMs, disabled, busy, onStart, onCancel, onDone });
+  const blocked = Boolean(disabled || busy);
 
   const lineStyle = useAnimatedStyle(() => ({
     transform: [{ scaleX: p.value }],
@@ -418,11 +396,11 @@ export function HoldUnderlineText({
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label ?? text}
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
+      accessibilityState={{ disabled: blocked, busy }}
+      disabled={blocked}
       onPressIn={start}
-      onPressOut={stop}
-      style={[styles.holdTextBtn, disabled && { opacity: 0.4 }]}
+      onPressOut={release}
+      style={[styles.holdTextBtn, disabled && !busy && { opacity: 0.4 }]}
     >
       <Text style={[{ fontFamily: SONG, fontSize: tall ? 18 : 19, fontWeight: '500', color: c.ink2 }, textStyle]}>{text}</Text>
       <Animated.View
@@ -513,17 +491,16 @@ export function ChatAvatarButton({
     );
   }
   return (
-    <Pressable
+    <V2Pressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
       onLongPress={onLongPress}
       hitSlop={4}
-      style={({ pressed }) => [pressed && { opacity: 0.8 }]}
     >
       <ChatAvatarThumb avatar={avatar} size={size} ring={ring} />
-    </Pressable>
+    </V2Pressable>
   );
 }
 
@@ -587,15 +564,14 @@ export function FloatingPill({
   return (
     <View pointerEvents="box-none" style={[styles.floWrap, { top }]}>
       {onPress ? (
-        <Pressable
+        <V2Pressable
           testID={testID}
           accessibilityRole="button"
           accessibilityLabel={label}
           onPress={onPress}
-          style={({ pressed }) => [pressed && { opacity: 0.85 }]}
         >
           {content}
-        </Pressable>
+        </V2Pressable>
       ) : (
         <View testID={testID} accessibilityRole="text" accessibilityLiveRegion="polite" accessibilityLabel={label}>
           {content}
@@ -696,6 +672,7 @@ export function HoldIconButton({
   label,
   holdMs = APP_MOTION.afterRevealFade.duration,
   disabled,
+  busy = false,
   testID,
   onStart,
   onCancel,
@@ -705,49 +682,15 @@ export function HoldIconButton({
   label: string;
   holdMs?: number;
   disabled?: boolean;
+  busy?: boolean;
   testID?: string;
   onStart?: () => void;
   onCancel?: () => void;
   onDone: () => void;
 }) {
-  const { c } = useV2();
-  const p = useSharedValue(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latest = useRef({ onStart, onCancel, onDone });
-  latest.current = { onStart, onCancel, onDone };
-
-  const stop = useCallback(() => {
-    if (timer.current === null) return;
-    clearTimeout(timer.current);
-    timer.current = null;
-    p.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
-    latest.current.onCancel?.();
-  }, [p]);
-
-  useEffect(() => {
-    if (disabled) stop();
-  }, [disabled, stop]);
-
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', state => {
-      if (state !== 'active') stop();
-    });
-    return () => {
-      sub.remove();
-      stop();
-    };
-  }, [stop]);
-
-  const start = () => {
-    if (disabled || timer.current !== null) return;
-    p.value = withTiming(1, { duration: holdMs, easing: Easing.linear, reduceMotion: ReduceMotion.Never });
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      p.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
-      latest.current.onDone();
-    }, holdMs);
-    latest.current.onStart?.();
-  };
+  const { c, reduced } = useV2();
+  const { progress: p, start, release } = useHoldGesture({ holdMs, disabled, busy, onStart, onCancel, onDone });
+  const blocked = Boolean(disabled || busy);
 
   const lineStyle = useAnimatedStyle(() => ({
     transform: [{ scaleX: p.value }],
@@ -759,15 +702,15 @@ export function HoldIconButton({
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
+      accessibilityState={{ disabled: blocked, busy }}
+      disabled={blocked}
       onPressIn={start}
-      onPressOut={stop}
+      onPressOut={release}
       hitSlop={2}
       style={({ pressed }) => [
         styles.holdIconBtn,
-        pressed && !disabled && { transform: [{ scale: 0.9 }], backgroundColor: c.soft },
-        disabled && { opacity: 0.3 },
+        pressed && !blocked && (reduced ? { opacity: 0.72, backgroundColor: c.soft } : { transform: [{ scale: 0.9 }], backgroundColor: c.soft }),
+        disabled && !busy && { opacity: 0.3 },
       ]}
     >
       <ExtraIcon name={icon} size={23} color={c.ink} />
@@ -783,7 +726,46 @@ export function HoldIconButton({
   );
 }
 
-/** 补齐禁用空心圆态的通用主圆钮（对应 .cta 与 .cta:disabled）。 */
+const SPINNER_R = 8;
+const SPINNER_CIRC = 2 * Math.PI * SPINNER_R;
+
+function V2BusySpinner({ color, testID }: { color: string; testID?: string }) {
+  const { reduced } = useV2();
+  const deg = useSharedValue(0);
+
+  useEffect(() => {
+    if (reduced) {
+      deg.value = 0;
+      return;
+    }
+    deg.value = 0;
+    deg.value = withRepeat(withTiming(360, { duration: 900, easing: Easing.linear }), -1, false);
+  }, [reduced, deg]);
+
+  const spinStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${deg.value}deg` }],
+  }));
+
+  return (
+    <Animated.View testID={testID} pointerEvents="none" style={[styles.spinnerWrap, spinStyle]}>
+      <Svg width={20} height={20} viewBox="0 0 22 22">
+        <Circle cx={11} cy={11} r={SPINNER_R} fill="none" stroke={color} strokeWidth={2.2} strokeOpacity={0.28} />
+        <Circle
+          cx={11}
+          cy={11}
+          r={SPINNER_R}
+          fill="none"
+          stroke={color}
+          strokeWidth={2.2}
+          strokeLinecap="round"
+          strokeDasharray={[SPINNER_CIRC * 0.34, SPINNER_CIRC]}
+        />
+      </Svg>
+    </Animated.View>
+  );
+}
+
+/** 补齐禁用空心圆态与独立加载中态的通用主圆钮（对应 .cta 与 .cta:disabled）。 */
 export function V2RoundButton({
   text,
   label,
@@ -809,8 +791,9 @@ export function V2RoundButton({
   accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
 }) {
-  const { c } = useV2();
+  const { c, reduced } = useV2();
   const blocked = disabled || busy;
+  const hollow = disabled && !busy;
   return (
     <Pressable
       testID={testID}
@@ -826,13 +809,14 @@ export function V2RoundButton({
           width: size,
           height: size,
           borderRadius: size / 2,
-          boxShadow: blocked ? `inset 0 0 0 1px ${c.ink3}` : `0 12px 34px ${mix(c.acc, 0.28)}`,
+          boxShadow: hollow ? `inset 0 0 0 1px ${c.ink3}` : `0 12px 34px ${mix(c.acc, 0.28)}`,
+          opacity: busy ? 0.92 : 1,
         },
-        pressed && !blocked && { transform: [{ scale: 0.94 }] },
+        pressed && !blocked && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.94 }] }),
         style,
       ]}
     >
-      {!blocked && (
+      {!hollow && (
         <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
           <Defs>
             <RadialGradient id="v2ctaBtn" cx="36%" cy="26%" r="98%">
@@ -844,19 +828,22 @@ export function V2RoundButton({
           <Circle cx={size / 2} cy={size / 2} r={size / 2} fill="url(#v2ctaBtn)" />
         </Svg>
       )}
-      <Text
-        allowFontScaling={false}
-        style={{
-          fontFamily: SONG,
-          fontWeight: '700',
-          fontSize,
-          letterSpacing: fontSize * 0.06,
-          color: blocked ? c.ink3 : c.on,
-          textAlign: 'center',
-        }}
-      >
-        {text}
-      </Text>
+      <View style={styles.roundBtnContent}>
+        {busy && <V2BusySpinner color={c.on} testID={testID ? `${testID}-spinner` : 'v2-round-btn-spinner'} />}
+        <Text
+          allowFontScaling={false}
+          style={{
+            fontFamily: SONG,
+            fontWeight: '700',
+            fontSize: busy ? Math.min(fontSize, 17) : fontSize,
+            letterSpacing: (busy ? Math.min(fontSize, 17) : fontSize) * 0.06,
+            color: hollow ? c.ink3 : c.on,
+            textAlign: 'center',
+          }}
+        >
+          {text}
+        </Text>
+      </View>
     </Pressable>
   );
 }
@@ -1000,15 +987,6 @@ export function PhaseHoldDial({
   );
 }
 
-const FALLBACK_COVER_PALETTES: ReadonlyArray<readonly [string, string]> = [
-  [APP_COLORS.tint294957, APP_COLORS.tint0E1B22],
-  [APP_COLORS.tint6B2332, APP_COLORS.tint280B12],
-  [APP_COLORS.tint483358, APP_COLORS.tint1B1224],
-  [APP_COLORS.tint3B4A38, APP_COLORS.tint141C13],
-  [APP_COLORS.tint614223, APP_COLORS.tint26180B],
-  [APP_COLORS.tint3F6474, APP_COLORS.tint1B2C34],
-];
-
 /** 剧本封面组件：有图显图，无图或加载失败时降级为设计稿 .ncv 渐变竖排书名封面。 */
 export function StoryCoverArt({
   title,
@@ -1031,7 +1009,7 @@ export function StoryCoverArt({
 }) {
   const { c } = useV2();
   const [failed, setFailed] = useState<ImageSource | null>(null);
-  const colors = publicCover ? [c.pop, c.bg] as const : FALLBACK_COVER_PALETTES[Math.abs(paletteIndex) % FALLBACK_COVER_PALETTES.length]!;
+  const colors = publicCover ? [c.pop, c.bg] as const : c.coverPalettes[Math.abs(paletteIndex) % c.coverPalettes.length]!;
   const hasImage = Boolean(source && failed !== source);
 
   if (hasImage && source) {
@@ -1152,6 +1130,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+  },
+  roundBtnContent: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  spinnerWrap: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   reauthWrap: {
     zIndex: 15,

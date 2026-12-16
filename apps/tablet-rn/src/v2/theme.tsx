@@ -5,6 +5,21 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FONT } from '../theme/fonts';
 import type { Palette } from '../theme/tokens';
 
+export const V2_PEN = {
+  ink: '#121715',
+  brass: '#C49545',
+  red: '#C0392B',
+} as const;
+
+export const V2_COVER_PALETTES: ReadonlyArray<readonly [string, string]> = [
+  ['#294957', '#0E1B22'],
+  ['#6B2332', '#280B12'],
+  ['#483358', '#1B1224'],
+  ['#3B4A38', '#141C13'],
+  ['#614223', '#26180B'],
+  ['#3F6474', '#1B2C34'],
+];
+
 /** 第二版设计稿的颜色，只给 src/v2 用，不改全局主题。 */
 const NIGHT = {
   bg: '#090c0b', ink: '#f4ece1', ink2: '#bdb0a5', ink3: '#a3958c',
@@ -13,6 +28,12 @@ const NIGHT = {
   ctaHi: '#f2deb6', ctaLo: '#bea77b', artAlpha: 0.82,
   capFill: ['rgba(255,255,255,.1)', 'rgba(255,255,255,.045)'] as [string, string],
   capShadow: 'inset 0 0 0 0.5px rgba(255,255,255,.2), inset 0 1px 0 rgba(255,255,255,.12), 0 8px 26px rgba(0,0,0,.22)',
+  paper: '#e8dfcf', paperInk: '#3b2a22',
+  paperEye: '#d6bf9e', paperEyeInk: '#3b2a22',
+  paperNightRead: '#22160c', paperNightReadInk: '#d9c5b2',
+  pen: V2_PEN as { readonly ink: string; readonly brass: string; readonly red: string },
+  modelClaude: '#d96b5a',
+  coverPalettes: V2_COVER_PALETTES,
 };
 export type V2Colors = typeof NIGHT;
 const DAY: V2Colors = {
@@ -22,6 +43,12 @@ const DAY: V2Colors = {
   ctaHi: '#a0885c', ctaLo: '#634816', artAlpha: 1,
   capFill: ['rgba(255,255,255,.85)', 'rgba(255,255,255,.55)'],
   capShadow: 'inset 0 0 0 0.5px rgba(90,50,30,.16), 0 8px 24px rgba(80,45,25,.12)',
+  paper: '#fffdf8', paperInk: '#3b2a22',
+  paperEye: '#d6bf9e', paperEyeInk: '#3b2a22',
+  paperNightRead: '#22160c', paperNightReadInk: '#d9c5b2',
+  pen: V2_PEN,
+  modelClaude: '#c25646',
+  coverPalettes: V2_COVER_PALETTES,
 };
 
 /** 线索卡背：两种外观都用同一套，像同一副牌。 */
@@ -67,7 +94,7 @@ export interface V2Appearance {
 export function resolveV2Colors(dark: boolean, palette?: Palette): V2Colors {
   const base = dark ? NIGHT : DAY;
   if (!palette || palette.isDark !== dark) return base;
-  const { bg, ink, ink2, ink3, brass: acc, on, panel: pop, glow } = palette;
+  const { bg, ink, ink2, ink3, brass: acc, on, panel: pop, glow, paper, paperInk } = palette;
   const rgb = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
   // 过渡端只向远离按钮文字的亮度方向偏移，最小对比度仍由已校验的按钮底色保证。
   const luminance = (hex: string) => rgb(hex).reduce((sum, channel, i) => {
@@ -81,6 +108,9 @@ export function resolveV2Colors(dark: boolean, palette?: Palette): V2Colors {
   ).join('');
   return {
     ...base, bg, ink, ink2, ink3, acc, on, pop, glow, veil: rgb(bg).join(','),
+    paper: paper || base.paper,
+    paperInk: paperInk || base.paperInk,
+    paperEyeInk: paperInk || base.paperEyeInk,
     hair: mix(ink, dark ? 0.14 : 0.16), soft: mix(ink, dark ? 0.08 : 0.07),
     ctaHi: lighter ? end : acc, ctaLo: lighter ? acc : end,
   };

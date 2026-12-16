@@ -48,3 +48,13 @@
   .v2-boot .bt0.no p{font-size:18px}
 }
 @media(prefers-reduced-motion:reduce){.v2-boot .bt0 .lg0::before{animation:none!important}}
+.v2-boot button:not(:disabled):not([aria-busy="true"]):active,
+.v2-boot .tx:not(:disabled):not([aria-busy="true"]):active,
+.v2-boot .win button:not(:disabled):not([aria-busy="true"]):active{transform:scale(.96);opacity:.82}
+.v2-boot button:disabled{opacity:.42;cursor:default}
+.v2-boot button[aria-busy="true"]{opacity:.58;cursor:progress}
+@media(prefers-reduced-motion:reduce){
+  .v2-boot button:not(:disabled):active,
+  .v2-boot .tx:not(:disabled):active,
+  .v2-boot .win button:not(:disabled):active{transform:none;opacity:.76;filter:contrast(1.08)}
+}

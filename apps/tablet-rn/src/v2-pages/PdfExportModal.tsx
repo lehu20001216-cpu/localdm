@@ -33,8 +33,11 @@ const DIM_WEB_FILTER = { filter: 'grayscale(1) brightness(0.35)' } as ImageStyle
 export function PdfExportModal(p: PdfExportModalProps) {
   const { c, w } = useV2();
 
+  const isGenerating = p.stage === 'generating';
+  const isBusy = isGenerating || Boolean(p.busy);
+
   useAndroidBack(62, p.visible, () => {
-    p.onClose();
+    if (!isGenerating) p.onClose();
     return true;
   });
 
@@ -62,12 +65,12 @@ export function PdfExportModal(p: PdfExportModalProps) {
         ? p.error
         : `共 ${p.totalPages} 页`;
 
-  const actionLabel = p.stage === 'done' ? '分享' : nativeOnly ? '知道了' : p.stage === 'failed' ? '重试' : '生成';
+  const actionLabel = p.stage === 'done' ? '分享' : isGenerating ? '生成中' : nativeOnly ? '知道了' : p.stage === 'failed' ? '重试' : '生成';
   const handleAction = p.stage === 'done' ? p.onShare : nativeOnly ? p.onClose : p.stage === 'failed' ? p.onRetry : p.onExportAll;
 
   return (
     <View testID="pdf-export-modal" accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}>
-      <BackdropBlur opacity={0.6} blurPx={10} onPress={p.onClose} label="关闭导出" />
+      <BackdropBlur opacity={0.6} blurPx={10} onPress={isGenerating ? undefined : p.onClose} label="关闭导出" />
       <Rise
         from={22}
         duration={APP_MOTION.ringEnter.duration}
@@ -125,6 +128,7 @@ export function PdfExportModal(p: PdfExportModalProps) {
                 <TextButton
                   testID="pdf-export-opened-btn"
                   text={`分享已拆的 ${p.openedPages} 页，含手写批注`}
+                  disabled={Boolean(p.busy) || p.openedPages === 0}
                   onPress={p.onExportOpenedWithNotes}
                   textStyle={{ color: c.acc, fontSize: 18 }}
                 />
@@ -133,7 +137,7 @@ export function PdfExportModal(p: PdfExportModalProps) {
             <View style={styles.actions}>
               <TextButton
                 testID="pdf-cancel-btn"
-                text={p.stage === 'done' ? '关闭' : '取消'}
+                text={p.stage === 'done' ? '关闭' : isGenerating ? '取消生成' : '取消'}
                 onPress={p.onClose}
                 textStyle={{ fontSize: 19 }}
               />
@@ -141,8 +145,8 @@ export function PdfExportModal(p: PdfExportModalProps) {
                 testID="pdf-action-btn"
                 text={actionLabel}
                 size={104}
-                fontSize={21}
-                disabled={p.stage === 'generating' || p.busy}
+                fontSize={isGenerating ? 18 : 21}
+                busy={isBusy}
                 onPress={handleAction}
               />
             </View>

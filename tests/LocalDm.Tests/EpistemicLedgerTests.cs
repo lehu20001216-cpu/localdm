@@ -52,7 +52,7 @@ public sealed class EpistemicLedgerTests
             using (var store = new SessionStore(dbPath))
             {
                 await store.SaveSessionAsync(session, ct);
-                Assert.True(await store.UpdateEpistemicLedgerAsync(session.SessionId, ledger, ct));
+                Assert.NotNull(await store.UpdateEpistemicLedgerAsync(session.SessionId, ledger, ct));
             }
 
             using var reopened = new SessionStore(dbPath);
@@ -178,7 +178,7 @@ public sealed class EpistemicLedgerTests
             view.Attach(package, session);
             var source = new CurrentSessionPublicFeedSource(store, () => view);
 
-            await source.SetPublicCardOpenedAsync(session.SessionId, "public-card-id", true, 1, ct);
+            Assert.True(await source.SetPublicCardOpenedAsync(session.SessionId, "public-card-id", true, 1, ct));
             var afterCard = await store.LoadSessionAsync(session.SessionId, ct);
             Assert.NotNull(afterCard);
             Assert.Contains("public-card-id", afterCard.EpistemicLedger.PubliclyOpenedCardIds);
@@ -220,14 +220,61 @@ public sealed class EpistemicLedgerTests
                 PublicCardVersionsById = ImmutableDictionary.Create<string, long>(StringComparer.Ordinal).Add(cardId, 1),
             };
 
-            Assert.True(await store.UpdateEpistemicLedgerAsync(session.SessionId, latest, ct));
-            Assert.True(await store.UpdateEpistemicLedgerAsync(session.SessionId, stale, ct));
+            Assert.NotNull(await store.UpdateEpistemicLedgerAsync(session.SessionId, latest, ct));
+            Assert.NotNull(await store.UpdateEpistemicLedgerAsync(session.SessionId, stale, ct));
 
             var loaded = await store.LoadSessionAsync(session.SessionId, ct);
 
             Assert.NotNull(loaded);
             Assert.Contains(cardId, loaded.EpistemicLedger.PubliclyOpenedCardIds);
             Assert.Equal(2, loaded.EpistemicLedger.PublicCardVersionsById[cardId]);
+        }
+        finally
+        {
+            DeleteDatabaseFiles(dbPath);
+        }
+    }
+
+    [Fact]
+    public async Task Feed_source_caches_merged_ledger_returned_by_session_store_instead_of_unmerged_input()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = TempDatabasePath();
+        var package = SyntheticPackage.Create();
+        var session = SyntheticPackage.NewSession("feed-merged-cache-session") with
+        {
+            State = SessionState.Playing,
+            CurrentPhaseId = "phase-read",
+        };
+
+        try
+        {
+            using var store = new SessionStore(dbPath);
+            await store.SaveSessionAsync(session, ct);
+
+            // Persist role progress and declared facts directly in SQLite before the host's in-memory session sees them.
+            var persistedElsewhere = new EpistemicLedger
+            {
+                RoleBookProgressByRole = ImmutableDictionary.CreateRange(
+                    StringComparer.Ordinal,
+                    new[] { new KeyValuePair<string, int>("role-2", 4) }),
+                DeclaredFacts = ["桌上确认：书房暗门已被打开。"],
+            };
+            Assert.NotNull(await store.UpdateEpistemicLedgerAsync(session.SessionId, persistedElsewhere, ct));
+
+            var view = new SessionViewModel(new CommandDispatcher(store));
+            view.Attach(package, session);
+            Assert.Empty(view.Session!.EpistemicLedger.RoleBookProgressByRole);
+            Assert.Empty(view.Session.EpistemicLedger.DeclaredFacts);
+
+            var source = new CurrentSessionPublicFeedSource(store, view);
+            Assert.True(await source.SetPublicCardOpenedAsync(session.SessionId, "public-card-id", true, 1, ct));
+
+            var cached = view.Session!.EpistemicLedger;
+            Assert.Contains("public-card-id", cached.PubliclyOpenedCardIds);
+            Assert.Equal(1L, cached.PublicCardVersionsById["public-card-id"]);
+            Assert.Equal(4, cached.RoleBookProgressByRole["role-2"]);
+            Assert.Equal(["桌上确认：书房暗门已被打开。"], cached.DeclaredFacts);
         }
         finally
         {
@@ -840,7 +887,7 @@ public sealed class EpistemicLedgerTests
             Assert.Contains("public-card", recovered.Session.EpistemicLedger.CardInspectedByRole["role-1"]);
             Assert.Empty(recovered.Session.EpistemicLedger.PubliclyOpenedCardIds);
 
-            Assert.True(await reopenedStore.UpdateEpistemicLedgerAsync(
+            Assert.NotNull(await reopenedStore.UpdateEpistemicLedgerAsync(
                 session.SessionId,
                 new EpistemicLedger
                 {
@@ -1006,8 +1053,8 @@ public sealed class EpistemicLedgerTests
 
         public void BlockNextInvokeAfterCardInspectPreparation() => Interlocked.Exchange(ref _blockNextInspectAfterAction, 1);
 
-        public Task SetPublicCardOpenedAsync(string sessionId, string cardId, bool opened, long version,
-            CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<bool> SetPublicCardOpenedAsync(string sessionId, string cardId, bool opened, long version,
+            CancellationToken cancellationToken) => Task.FromResult(true);
 
         public async Task<bool> SetRoleBookPageProgressAsync(string sessionId, string roleId, int openedPages,
             CancellationToken cancellationToken)
@@ -1043,7 +1090,7 @@ public sealed class EpistemicLedgerTests
         public EpistemicLedger? ReadCurrentEpistemicLedger(string sessionId) =>
             inner.ReadCurrentEpistemicLedger(sessionId);
 
-        public Task SetPublicCardOpenedAsync(string sessionId, string cardId, bool opened, long version,
+        public Task<bool> SetPublicCardOpenedAsync(string sessionId, string cardId, bool opened, long version,
             CancellationToken cancellationToken) =>
             inner.SetPublicCardOpenedAsync(sessionId, cardId, opened, version, cancellationToken);
 

@@ -135,3 +135,19 @@
 #dm-v2 .import-screen .evidence-list label {display:block;padding:8px 0}
 #dm-v2 .import-screen .evidence-list .tx {margin:8px 16px}
 #dm-v2 .import-screen .evidence-list input,#dm-v2 .import-screen .msg input {accent-color:var(--acc)}
+#dm-v2 .import-screen button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .import-screen .drop:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .import-screen .cols .it:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .import-screen .mnu>button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .import-screen .fe li button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .import-screen .card-cell:not(:disabled):not([aria-busy="true"]):active{transform:scale(.97);opacity:.82}
+#dm-v2 .import-screen button:disabled{opacity:.42;cursor:default}
+#dm-v2 .import-screen button[aria-busy="true"]{opacity:.58;cursor:progress}
+@media(prefers-reduced-motion:reduce){
+  #dm-v2 .import-screen button:not(:disabled):active,
+  #dm-v2 .import-screen .drop:not(:disabled):active,
+  #dm-v2 .import-screen .cols .it:not(:disabled):active,
+  #dm-v2 .import-screen .mnu>button:not(:disabled):active,
+  #dm-v2 .import-screen .fe li button:not(:disabled):active,
+  #dm-v2 .import-screen .card-cell:not(:disabled):active{transform:none;opacity:.76;filter:contrast(1.08)}
+}

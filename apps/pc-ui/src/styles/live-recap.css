@@ -104,3 +104,26 @@
 @media (prefers-reduced-motion: reduce) {
   .dg-host[data-live-scene].is-reveal .fy-truth-reveal * { transition: none; animation: none; }
 }
+.dg-host[data-live-scene].is-reveal .fy-reveal-node:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .tru button:not(:disabled):not([aria-busy="true"]):active {
+  transform: scale(.96);
+  opacity: .82;
+}
+.dg-host[data-live-scene].is-reveal .fy-reveal-node:disabled,
+#dm-v2 .tru button:disabled {
+  opacity: .42;
+  cursor: default;
+}
+.dg-host[data-live-scene].is-reveal .fy-reveal-node[aria-busy="true"],
+#dm-v2 .tru button[aria-busy="true"] {
+  opacity: .58;
+  cursor: progress;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dg-host[data-live-scene].is-reveal .fy-reveal-node:not(:disabled):active,
+  #dm-v2 .tru button:not(:disabled):active {
+    transform: none;
+    opacity: .76;
+    filter: contrast(1.08);
+  }
+}

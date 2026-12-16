@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { isEmptyCommand, isShellSnapshot } from './pc-shell-contract'
+import {
+  deriveFallbackMineruReadiness,
+  getCommandRetrySafety,
+  isEmptyCommand,
+  isIdempotentRetrySafeCommand,
+  isMineruReadinessProbeData,
+  isSerializedSettingsOrZoomCommand,
+  isShellSnapshot,
+} from './pc-shell-contract'
 import { WebView2Adapter } from './webview2-adapter'
 import type { PcTransport } from './webview2-adapter'
 
@@ -90,4 +98,137 @@ it('只接受白名单座位字段及缩略图摘要',()=>{
   expect(isShellSnapshot({...snapshot,tablet})).toBe(true)
   expect(isShellSnapshot({...snapshot,tablet:{...tablet,seats:[{...seat,image:'file:///secret'}]}})).toBe(false)
   expect(isShellSnapshot({...snapshot,tablet:{...tablet,seats:[{...seat,roleBook:'secret'}]}})).toBe(false)
+})
+
+describe('命令重试安全分类、设置串行判定与 MinerU 探测契约',()=>{
+  it('显式白名单仅允许只读或幂等刷新命令自动重试，变更类命令一律归为非幂等',()=>{
+    for (const cmd of [
+      'state.get','nav.library','nav.host','nav.settings','host.load-earlier-messages',
+      'library.list','library.preview','library.intro-review','library.preview-source',
+      'settings.refresh-models','settings.refresh-enrollment','settings.check-voices',
+      'settings.check-updates','settings.refresh-microphones','settings.check-diagnostics',
+      'settings.check-mineru',
+    ]) {
+      expect(isIdempotentRetrySafeCommand(cmd)).toBe(true)
+      expect(getCommandRetrySafety(cmd)).toBe('safe-idempotent')
+    }
+    for (const cmd of [
+      'session.advance','session.revert','session.start','session.complete','session.restart',
+      'session.confirm-restart','session.send-private-clue','session.reveal-submission',
+      'host.send','host.request-hint','host.toggle-bgm','voice.toggle','voice.cancel',
+      'settings.save','settings.theme','settings.preview-voice','settings.preview-selected-voice',
+      'window.zoom','library.select','library.open','library.cover','library.confirm-intro',
+      'wizard.build','tablet.toggle',
+    ]) {
+      expect(isIdempotentRetrySafeCommand(cmd)).toBe(false)
+      expect(getCommandRetrySafety(cmd)).toBe('non-idempotent')
+    }
+    expect(isEmptyCommand('settings.check-mineru')).toBe(true)
+  })
+
+  it('将 settings.* 与 window.zoom 识别为需串行 FIFO 执行的命令',()=>{
+    expect(isSerializedSettingsOrZoomCommand('settings.save')).toBe(true)
+    expect(isSerializedSettingsOrZoomCommand('settings.check-diagnostics')).toBe(true)
+    expect(isSerializedSettingsOrZoomCommand('settings.check-mineru')).toBe(true)
+    expect(isSerializedSettingsOrZoomCommand('window.zoom')).toBe(true)
+    expect(isSerializedSettingsOrZoomCommand('window.minimize')).toBe(false)
+    expect(isSerializedSettingsOrZoomCommand('host.send')).toBe(false)
+    expect(isSerializedSettingsOrZoomCommand('session.advance')).toBe(false)
+  })
+
+  it('严格校验 MinerU 实时探测载荷，并诚实降级未验证状态而不伪造可用',()=>{
+    expect(isMineruReadinessProbeData({ available: true })).toBe(true)
+    expect(isMineruReadinessProbeData({
+      available: false,
+      status: 'warn',
+      errorCode: 'MINERU_MISSING',
+      summary: '未找到 MinerU',
+      detail: '请检查路径',
+      executablePath: null,
+      ocrPythonPath: '/usr/bin/python3',
+      elapsedMs: 42,
+    })).toBe(true)
+    expect(isMineruReadinessProbeData({ available: 'yes' })).toBe(false)
+    expect(isMineruReadinessProbeData({ available: true, extraField: 1 })).toBe(false)
+
+    // 仅有可执行路径字符串时绝不能伪造为可用或已验证
+    const unverified = deriveFallbackMineruReadiness({
+      mineruExecutable: 'C:\\tools\\mineru.exe',
+      ocrPythonPath: 'C:\\Python312\\python.exe',
+    })
+    expect(unverified).toMatchObject({
+      status: 'unverified',
+      available: null,
+      verified: false,
+      source: 'unverified',
+      supported: false,
+      executablePath: 'C:\\tools\\mineru.exe',
+      ocrPythonPath: 'C:\\Python312\\python.exe',
+    })
+
+    // 有快照布尔缓存时明确标注 cached + verified: false
+    const cachedBool = deriveFallbackMineruReadiness({
+      mineruAvailable: true,
+      mineruExecutable: 'C:\\tools\\mineru.exe',
+    })
+    expect(cachedBool).toMatchObject({
+      status: 'ready',
+      available: true,
+      verified: false,
+      source: 'cached',
+      supported: false,
+    })
+
+    // 有诊断缓存时明确标注 cached + verified: false
+    const cachedDiag = deriveFallbackMineruReadiness({
+      diagnostics: {
+        checking: false,
+        mineru: { status: 'error', errorCode: 'MISSING', summary: '缺失依赖', detail: '缺包', elapsedMs: 18 },
+      },
+    })
+    expect(cachedDiag).toMatchObject({
+      status: 'unavailable',
+      available: false,
+      verified: false,
+      source: 'cached',
+      supported: false,
+      errorCode: 'MISSING',
+      summary: '缺失依赖',
+      elapsedMs: 18,
+    })
+
+    // diagnostics.mineru.status === 'idle' 表示尚未执行诊断，不应误报为 unavailable
+    const idleWithoutBool = deriveFallbackMineruReadiness({
+      mineruExecutable: 'C:\\tools\\mineru.exe',
+      diagnostics: {
+        checking: false,
+        mineru: { status: 'idle', errorCode: '', summary: '未检测', detail: '', elapsedMs: 0 },
+      },
+    })
+    expect(idleWithoutBool).toMatchObject({
+      status: 'unverified',
+      available: null,
+      verified: false,
+      source: 'unverified',
+      supported: false,
+      executablePath: 'C:\\tools\\mineru.exe',
+    })
+
+    const idleWithBool = deriveFallbackMineruReadiness({
+      mineruAvailable: true,
+      mineruExecutable: 'C:\\tools\\mineru.exe',
+      diagnostics: {
+        checking: false,
+        mineru: { status: 'idle', errorCode: '', summary: '未检测', detail: '', elapsedMs: 0 },
+      },
+    })
+    expect(idleWithBool).toMatchObject({
+      status: 'ready',
+      available: true,
+      verified: false,
+      source: 'cached',
+      supported: false,
+      executablePath: 'C:\\tools\\mineru.exe',
+    })
+  })
 })

@@ -169,3 +169,25 @@
 #dm-v2 .settings-screen .p5-validation{position:absolute;bottom:12px;left:400px;right:96px;z-index:10;font-size:16px;line-height:1.5;color:var(--acc);padding:8px 14px;border-radius:10px;background:color-mix(in srgb,var(--pop) 94%,transparent);border:1px solid var(--hair);box-shadow:0 8px 24px color-mix(in srgb,var(--v2-shadow) 28%,transparent);overflow-y:auto;max-height:120px;overflow-wrap:anywhere;white-space:pre-wrap;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--ink3) 55%,transparent) transparent}
 #dm-v2 .settings-screen .p5-validation.is-status{color:var(--ink2)}
 @media(prefers-reduced-motion:reduce){#dm-v2 .settings-screen *,#dm-v2 .settings-screen *::before,#dm-v2 .settings-screen *::after{transition:none!important;animation:none!important}}
+#dm-v2 .settings-screen .side button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .vo:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .vo-select:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .vo-preview:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .gz:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .wd:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .th:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .pp button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .ok:not(:disabled):not([aria-busy="true"]):active{transform:scale(.97);opacity:.82}
+#dm-v2 .settings-screen button:disabled{opacity:.42;cursor:default}
+#dm-v2 .settings-screen button[aria-busy="true"]{opacity:.58;cursor:progress}
+@media(prefers-reduced-motion:reduce){
+  #dm-v2 .settings-screen .side button:not(:disabled):active,
+  #dm-v2 .settings-screen .vo:not(:disabled):active,
+  #dm-v2 .settings-screen .vo-select:not(:disabled):active,
+  #dm-v2 .settings-screen .vo-preview:not(:disabled):active,
+  #dm-v2 .settings-screen .gz:not(:disabled):active,
+  #dm-v2 .settings-screen .wd:not(:disabled):active,
+  #dm-v2 .settings-screen .th:not(:disabled):active,
+  #dm-v2 .settings-screen .pp button:not(:disabled):active,
+  #dm-v2 .settings-screen .ok:not(:disabled):active{transform:none;opacity:.76;filter:contrast(1.08)}
+}
