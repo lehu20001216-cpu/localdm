@@ -186,6 +186,7 @@ import { Dialog, Icon } from '../src/v2/kit';
 import { Frame } from '../src/v2/Frame';
 import { ClueZoom } from '../src/v2/ClueZoom';
 import { PenToolbar } from '../src/v2-pages/PenToolbar';
+import { ReaderView } from '../src/v2-pages/ReaderView';
 import { ChatCore } from '../src/v2-pages/ChatCore';
 import { ExtraIcon } from '../src/v2-pages/icons';
 
@@ -420,6 +421,148 @@ describe('Android v2 Visual & System Parity', () => {
     const dockClosed = JSON.parse(container.querySelector('[data-testid="chat-bottom-dock"]')!.getAttribute('data-style')!);
     expect(dockClosed.bottom).toBe(80);
     expect(container.querySelector('[data-testid="nav-talk"]')).not.toBeNull();
+  }));
+
+  test('ReaderView wires PenToolbar onClose so Android hardware back closes the open pen toolbar', withDom(async (container, root) => {
+    const onTogglePenBar = jest.fn();
+    const renderReader = (penBarOpen: boolean) => (
+      <V2Provider dark glass="regular" reduced>
+        <AndroidSystemUi />
+        <ReaderView
+          section="book"
+          frame={{
+            onSection: jest.fn(),
+            fresh: [],
+            seat: { name: '林晚', avatar: null, admin: false },
+            onSeat: jest.fn(),
+            onDevices: jest.fn(),
+            phase: { number: 1, name: '开场' },
+            onPhase: jest.fn(),
+            network: 'online',
+            onReconnect: jest.fn(),
+            onSettings: jest.fn(),
+          }}
+          pages={[{ index: 0, pageNum: 1, source: null }]}
+          currentIndex={0}
+          onChangeIndex={jest.fn()}
+          openedPages={1}
+          layout="orig"
+          onChangeLayout={jest.fn()}
+          paperTone="orig"
+          flipMode="swipe"
+          strokesByKey={{}}
+          penTool="pen"
+          penColor="#121715"
+          penBarOpen={penBarOpen}
+          fingerWriting={false}
+          canUndo={false}
+          canRedo={false}
+          onTogglePenBar={onTogglePenBar}
+          onChangePenTool={jest.fn()}
+          onChangePenColor={jest.fn()}
+          onCommitStroke={jest.fn()}
+          onEraseAt={jest.fn()}
+          onUndo={jest.fn()}
+          onRedo={jest.fn()}
+          onClearPage={jest.fn()}
+        />
+      </V2Provider>
+    );
+
+    await act(async () => {
+      root.render(renderReader(true));
+    });
+    expect(container.querySelector('[data-testid="pen-toolbar"]')).not.toBeNull();
+
+    await act(async () => {
+      expect(triggerAndroidBack()).toBe(true);
+    });
+    expect(onTogglePenBar).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.render(renderReader(false));
+    });
+    expect(container.querySelector('[data-testid="pen-toolbar"]')).toBeNull();
+    await act(async () => {
+      expect(triggerAndroidBack()).toBe(false);
+    });
+    expect(onTogglePenBar).toHaveBeenCalledTimes(1);
+  }));
+
+  test('ChatCore closes attachment sheet (priority 60) before @ mention bar (priority 55) on Android hardware back', withDom(async (container, root) => {
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <AndroidSystemUi />
+          <ChatCore
+            section="talk"
+            frame={{
+              onSection: jest.fn(),
+              fresh: [],
+              seat: { name: '林晚', avatar: null, admin: false },
+              onSeat: jest.fn(),
+              onDevices: jest.fn(),
+              phase: { number: 1, name: '开场' },
+              onPhase: jest.fn(),
+              network: 'online',
+              onReconnect: jest.fn(),
+              onSettings: jest.fn(),
+            }}
+            isAdmin={false}
+            online
+            hostBusy={false}
+            playback="idle"
+            onTogglePlayback={jest.fn()}
+            onStopPlayback={jest.fn()}
+            hostAvatar={{ kind: 'initials', name: '主' }}
+            meAvatar={{ kind: 'initials', name: '林' }}
+            roles={[{ id: 'r1', name: '沈墨', avatar: { kind: 'initials', name: '沈' } }]}
+            messages={[]}
+            draft="@"
+            onDraftChange={jest.fn()}
+            attachedCardIds={[]}
+            availableCards={[
+              { id: 'c1', group: 'g1', order: 1, ratio: 0.72, backRatio: 0.72, opened: true, hasBack: false, showBack: false, seen: false, fresh: false },
+            ]}
+            clueImage={() => null}
+            groupName={g => g}
+            onAttachCardsChange={jest.fn()}
+            onSend={jest.fn()}
+            voiceState="idle"
+            onMicPress={jest.fn()}
+            onFlipClue={jest.fn()}
+            onToggleClueSeen={jest.fn()}
+            onClueShown={jest.fn()}
+          />
+        </V2Provider>,
+      );
+    });
+
+    // Mention bar is open for draft="@"
+    expect(container.querySelector('[data-testid="talk-mention-bar"]')).not.toBeNull();
+
+    // Open + menu and then the attachment drawer (zIndex 61, above mention bar zIndex 30)
+    await act(async () => {
+      (container.querySelector('[data-testid="talk-more-btn"]') as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="talk-attach-btn"]') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('[data-testid="clue-attach-sheet"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="talk-mention-bar"]')).not.toBeNull();
+
+    // First Android back must close the topmost attachment sheet, keeping the mention bar open
+    await act(async () => {
+      expect(triggerAndroidBack()).toBe(true);
+    });
+    expect(container.querySelector('[data-testid="clue-attach-sheet"]')).toBeNull();
+    expect(container.querySelector('[data-testid="talk-mention-bar"]')).not.toBeNull();
+
+    // Second Android back closes the mention bar
+    await act(async () => {
+      expect(triggerAndroidBack()).toBe(true);
+    });
+    expect(container.querySelector('[data-testid="talk-mention-bar"]')).toBeNull();
   }));
 
   test('useV2 and Frame size cleanly across 16:10 (1280x800, 800x1280), 1194x834, and compact 600x960 tablets', withDom(async (container, root) => {

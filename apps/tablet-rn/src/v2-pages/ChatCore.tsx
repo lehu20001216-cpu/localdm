@@ -259,9 +259,12 @@ export function ChatCore(p: ChatCoreProps) {
     if (viewing) return () => p.onViewerChange?.(false);
   }, [viewing, p.onViewerChange]);
 
-  useAndroidBack(50, plusOpen || sheetOpen || Boolean(gallery), () => {
+  useAndroidBack(60, sheetOpen, () => {
+    setSheetOpen(false);
+    return true;
+  });
+  useAndroidBack(50, plusOpen || Boolean(gallery), () => {
     if (gallery) setGallery(null);
-    else if (sheetOpen) setSheetOpen(false);
     else if (plusOpen) setPlusOpen(false);
     return true;
   });
