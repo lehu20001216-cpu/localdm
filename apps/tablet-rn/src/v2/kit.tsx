@@ -12,6 +12,8 @@ import Animated, {
   Easing, ReduceMotion, useAnimatedProps, useAnimatedStyle, useSharedValue, withDelay, withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, Ellipse, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
+import { useAndroidBack } from '../components/androidSystemUi';
 import { MOTION, SHADOW, SONG, mix, useV2 } from './theme';
 
 
@@ -40,12 +42,18 @@ export type V2Icon = keyof typeof ICONS;
 
 export function Icon({ name, size = 23, color }: { name: V2Icon; size?: number; color: string }) {
   const icon: { sf: SFSymbol; shapes: Shape[] } = ICONS[name];
+  const strokeProps = {
+    fill: 'none' as const,
+    stroke: color,
+    strokeWidth: 1.65,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+  };
   const drawn = (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.65}
-      strokeLinecap="round" strokeLinejoin="round">
-      {icon.shapes.map((p, k) => p.d ? <Path key={k} d={p.d} fill={p.fill ? color : 'none'} />
-        : p.c ? <Circle key={k} cx={p.c[0]} cy={p.c[1]} r={p.c[2]} />
-          : <Rect key={k} x={p.r![0]} y={p.r![1]} width={p.r![2]} height={p.r![3]} rx={p.r![4]} />)}
+    <Svg width={size} height={size} viewBox="0 0 24 24" {...strokeProps}>
+      {icon.shapes.map((p, k) => p.d ? <Path key={k} d={p.d} {...strokeProps} fill={p.fill ? color : 'none'} />
+        : p.c ? <Circle key={k} cx={p.c[0]} cy={p.c[1]} r={p.c[2]} {...strokeProps} />
+          : <Rect key={k} x={p.r![0]} y={p.r![1]} width={p.r![2]} height={p.r![3]} rx={p.r![4]} {...strokeProps} />)}
     </Svg>
   );
   if (Platform.OS !== 'ios') return drawn;
@@ -133,13 +141,32 @@ export function TextButton({ text, label, on, style, textStyle, ...rest }: Omit<
 }
 
 const WEB_BLUR = { backdropFilter: 'blur(26px) saturate(1.5)' } as object;
-/** 半透明胶囊。iPadOS 26 用系统玻璃，旧系统和网页用模糊加渐变。 */
-export function Capsule({ children, style, radius = 28 }: { children: React.ReactNode; style?: StyleProp<ViewStyle>; radius?: number }) {
-  const { c, dark, glass } = useV2();
+/** 半透明胶囊。iPadOS 26 用系统玻璃，安卓用 Skia 液态玻璃，旧系统和网页用模糊加渐变。 */
+export function Capsule({ children, style, radius = 28, pressed = false }: {
+  children: React.ReactNode; style?: StyleProp<ViewStyle>; radius?: number; pressed?: boolean;
+}) {
+  const { c, dark, glass, reduced } = useV2();
   const box: StyleProp<ViewStyle> = [styles.capsule, { borderRadius: radius }, style];
   if (glass === 'solid') return <View style={[box, { backgroundColor: c.pop, boxShadow: c.capShadow }]}>{children}</View>;
   if (Platform.OS === 'ios' && isLiquidGlassAvailable()) {
     return <GlassView glassEffectStyle={glass} colorScheme={dark ? 'dark' : 'light'} isInteractive style={box}>{children}</GlassView>;
+  }
+  if (Platform.OS === 'android') {
+    return (
+      <View style={box}>
+        <AndroidLiquidGlass
+          dark={dark}
+          variant={glass}
+          role="capsule"
+          borderRadius={radius}
+          baseColor={c.pop}
+          solidColor={c.pop}
+          pressed={pressed}
+          reduced={reduced}
+        />
+        {children}
+      </View>
+    );
   }
   return (
     <View style={box}>
@@ -418,6 +445,7 @@ export function Toast({ text, bottom, onPress, label }: { text: string; bottom: 
 /** 居中的确认框，对应设计稿 .dg.m。 */
 export function Dialog({ title, body, children, onClose }: { title: string; body: string; children: React.ReactNode; onClose: () => void }) {
   const { c } = useV2();
+  useAndroidBack(60, true, () => { onClose(); return true; });
   return (
     <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.center, { zIndex: 60 }]}>
       <Pressable accessibilityRole="button" accessibilityLabel="取消" onPress={onClose}

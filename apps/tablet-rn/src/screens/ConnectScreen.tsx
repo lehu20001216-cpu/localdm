@@ -8,7 +8,7 @@ import { AppState } from '../data/appState';
 import { useAppState } from '../data/AppStateContext';
 import { decodeRoomCode, localIp } from '../data/discovery';
 import { playSfx } from '../utils/sfx';
-import { IconButton, TextButton } from '../v2/kit';
+import { Capsule, IconButton, TextButton } from '../v2/kit';
 import { ConnectView, type ConnectInputMode, type ConnectViewStatus } from '../v2-pages/ConnectView';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { useTabletControls } from './useTabletControls';
@@ -139,7 +139,7 @@ export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraU
     <V2Screen>
       <ScrollView testID="connect-scroll" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         contentContainerStyle={{ minHeight: Math.max(height, panelBottom + insetBottom + 12), flexGrow: 1 }}>
-        <ConnectView status={status} busy={busy} useAppBackground panelShift={panelShift}
+        <ConnectView status={status} busy={busy} panelShift={panelShift}
           noCamera={denied} webManual={web}
           cameraPreview={cameraLive
             ? <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
@@ -154,9 +154,12 @@ export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraU
       <View testID="connect-tbar" style={{ position: 'absolute', top: insets.top + 14,
         left: Math.max(36, insets.left + 20), right: Math.max(36, insets.right + 20),
         flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 12 }}>
-        {!web && <TextButton testID="connect-mode-scan" label={scan && !denied ? '手动输入' : '扫码'} text={scan && !denied ? '手动输入' : '扫码'}
-          onPress={() => scan && !denied ? setScan(false) : returnToScan()} />}
-        <IconButton icon="set" label="设置" onPress={() => { Keyboard.dismiss(); controls.openSettings(); }} />
+        <Capsule>
+          {!web && <TextButton testID="connect-mode-scan" label={scan && !denied ? '手动输入' : '扫码'} text={scan && !denied ? '手动输入' : '扫码'}
+            style={{ paddingHorizontal: 14 }}
+            onPress={() => scan && !denied ? setScan(false) : returnToScan()} />}
+          <IconButton icon="set" label="设置" onPress={() => { Keyboard.dismiss(); controls.openSettings(); }} />
+        </Capsule>
       </View>
       <ReadingSettingsModal {...controls.settings} />
     </V2Screen>

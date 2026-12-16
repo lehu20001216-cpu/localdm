@@ -37,9 +37,12 @@ export async function prepareAndroidRolePdf(
   print: (options: { html: string; width: number; height: number }) => Promise<PrintedPdf>,
   discard: (uri: string) => void,
 ): Promise<string> {
+  if (pages.length === 0) {
+    throw new Error('当前角色本没有可导出的原稿页');
+  }
   const result = await print({ html: androidRolePdfHtml(pages), width: 612, height: 792 });
   if (result.numberOfPages !== pages.length) {
-    discard(result.uri);
+    try { discard(result.uri); } catch { /* best effort */ }
     throw new Error(`PDF 页数不一致：预计 ${pages.length} 页，实际 ${result.numberOfPages} 页`);
   }
   return result.uri;

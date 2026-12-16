@@ -6,6 +6,7 @@ import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { SHAPE } from '../theme/tokens';
 import { androidGlassAlpha } from './androidLayout';
+import { AndroidLiquidGlass } from './AndroidLiquidGlass';
 import { alpha as designAlpha } from '../theme/design';
 import { APP_COLORS, APP_GLASS } from '../theme/appColors';
 
@@ -186,6 +187,23 @@ export function GlassSurface({
         } as unknown as ViewStyle)
       : {};
 
+  const flatStyle: ViewStyle | undefined =
+    typeof StyleSheet.flatten === 'function'
+      ? StyleSheet.flatten(style)
+      : (Array.isArray(style)
+          ? Object.assign({}, ...style.flat(Infinity).filter(Boolean))
+          : (style as ViewStyle | undefined));
+  const resolvedBorderRadius =
+    typeof flatStyle?.borderRadius === 'number' ? flatStyle.borderRadius : borderRadius;
+  const androidTopLeftRadius =
+    typeof flatStyle?.borderTopLeftRadius === 'number' ? flatStyle.borderTopLeftRadius : undefined;
+  const androidTopRightRadius =
+    typeof flatStyle?.borderTopRightRadius === 'number' ? flatStyle.borderTopRightRadius : undefined;
+  const androidBottomLeftRadius =
+    typeof flatStyle?.borderBottomLeftRadius === 'number' ? flatStyle.borderBottomLeftRadius : undefined;
+  const androidBottomRightRadius =
+    typeof flatStyle?.borderBottomRightRadius === 'number' ? flatStyle.borderBottomRightRadius : undefined;
+
   return (
     <View style={[containerBase, webBackdropStyle, style, opaque && { backgroundColor: palette.panel }]}>
       {Platform.OS === 'ios' && glassPref !== 'solid' ? (
@@ -200,6 +218,22 @@ export function GlassSurface({
         tintColor && !modal ? (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tintColor }]} />
         ) : null
+      ) : androidFallback ? (
+        <AndroidLiquidGlass
+          dark={palette.isDark}
+          variant={glassPref}
+          role={modal ? 'modal' : 'chrome'}
+          borderRadius={resolvedBorderRadius}
+          borderTopLeftRadius={androidTopLeftRadius}
+          borderTopRightRadius={androidTopRightRadius}
+          borderBottomLeftRadius={androidBottomLeftRadius}
+          borderBottomRightRadius={androidBottomRightRadius}
+          baseColor={palette.panel}
+          tintColor={modal ? modalTint : tintColor}
+          solidColor={palette.panel}
+          reduceTransparency={reduceTransparency}
+          showRim={chrome !== 'none'}
+        />
       ) : (
         <LinearGradient
           pointerEvents="none"
@@ -209,7 +243,7 @@ export function GlassSurface({
           style={StyleSheet.absoluteFill}
         />
       )}
-      {chrome !== 'none' && Platform.OS !== 'web' ? (
+      {chrome !== 'none' && Platform.OS !== 'web' && !androidFallback ? (
         <View
           pointerEvents="none"
           style={[

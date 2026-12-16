@@ -36,13 +36,13 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
   const opening = useRef(false);
   const epoch = useRef(0);
   const visible = packages.filter((_, n) =>
-    Math.abs(circularOffset(n, index, packages.length)) <= (selected ? 0 : 1));
+    Math.abs(circularOffset(n, index, packages.length)) <= (selected ? 0 : 3));
   const images = usePublicStoryCovers(app.online && !unavailable ? api : null, generation,
     'lobby:' + JSON.stringify([instance, sessionId]), visible.map(book => ({route: book.publicCoverUrl, packageId: book.id})));
   const stories = useMemo(() => publicStories(packages).map((story, n) => {
     const route = publicCoverRoute(packages[n]?.publicCoverUrl, generation, story.id);
-    // 轮到当前或相邻位才显示，旧位置异步回包不会串图。
-    const visibleNow = Math.abs(circularOffset(n, index, packages.length)) <= (selected ? 0 : 1);
+    // 轮到当前或可见相邻位才显示，旧位置异步回包不会串图。
+    const visibleNow = Math.abs(circularOffset(n, index, packages.length)) <= (selected ? 0 : 3);
     return route && visibleNow ? {...story, cover: images.get(route) ?? null} : story;
   }), [packages, generation, index, images, selected]);
 
@@ -104,7 +104,7 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
 
   return (
     <V2Screen>
-      <LobbyView useAppBackground adminNotice={adminNotice} stories={stories} activeIndex={index}
+      <LobbyView adminNotice={adminNotice} stories={stories} activeIndex={index}
         onChangeIndex={i => { if (!busy && i !== index) { action.current = null; playSfx('tap'); setIndex(i); } }}
         selected={selected} peers={controls.peers} isAdmin={app.isAdmin === true} hasAdmin={app.catalog.hasAdmin === true}
         loading={loading} unavailable={unavailable} busy={busy || controls.settings.visible} holdMs={900}
