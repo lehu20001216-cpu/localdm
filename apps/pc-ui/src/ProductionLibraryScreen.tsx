@@ -625,15 +625,24 @@ export function ProductionLibrary({
   useLayoutEffect(() => {
     const shell = viewportRef.current?.closest('.app-shell') as HTMLElement | null
     if (!shell) return
+    const frame = shell.closest('.v2-viewport-frame') as HTMLElement | null
     const managedProps = ['--bg', '--pop', '--veil', '--glow', '--v2-cover-acc-night', '--v2-cover-acc-day', '--on'] as const
     const activeVars = coverCssVars ?? (!useFallbackSurface && resolvedAccent ? { '--glow': resolvedAccent } : null)
     for (const prop of managedProps) {
       const val = activeVars?.[prop]
-      if (val) shell.style.setProperty(prop, val)
-      else shell.style.removeProperty(prop)
+      if (val) {
+        shell.style.setProperty(prop, val)
+        frame?.style.setProperty(prop, val)
+      } else {
+        shell.style.removeProperty(prop)
+        frame?.style.removeProperty(prop)
+      }
     }
     return () => {
-      for (const prop of managedProps) shell.style.removeProperty(prop)
+      for (const prop of managedProps) {
+        shell.style.removeProperty(prop)
+        frame?.style.removeProperty(prop)
+      }
     }
   }, [coverCssVars, useFallbackSurface, resolvedAccent])
 

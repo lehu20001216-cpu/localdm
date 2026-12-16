@@ -261,7 +261,7 @@ jest.mock('../src/theme/ThemeContext', () => ({
   useTheme: () => ({
     bg: '#090C0B',
     deep: '#010202',
-    panel: '#2A1016',
+    panel: '#131816',
     ink: '#F6EBDD',
     ink2: '#CDB9A8',
     ink3: '#9A8274',

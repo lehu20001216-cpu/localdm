@@ -2,6 +2,7 @@
  * 注意：不使用 !important，确保运行时封面主色/体验包行内样式（stageTone、scenePalette、--v2-cover-acc-*）优先。
  * .v2-boot:not(.v2-pc-viewport) 避免书架容器内的 .v2-pc-viewport.v2-boot 遮蔽 #dm-v2 的动态令牌。 */
 
+.v2-viewport-frame,
 #dm-v2,
 .v2-boot:not(.v2-pc-viewport),
 .app-shell.boot-shell,
@@ -48,6 +49,7 @@
   --v2-glass-shadow: rgba(0, 0, 0, .2);
 }
 
+.v2-viewport-frame.day,
 #dm-v2.day,
 :root[data-theme="light"] .v2-boot:not(.v2-pc-viewport),
 .v2-boot.day:not(.v2-pc-viewport),
