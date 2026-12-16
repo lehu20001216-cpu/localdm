@@ -205,7 +205,7 @@ public sealed class PcWebViewHostPerfTests
             await WaitForProductionHostAsync(browser, TimeSpan.FromSeconds(15));
 
             var opened = await browser.ExecuteScriptAsync("""
-                (()=>{const button=[...document.querySelectorAll('[role="button"]')].find(x=>x.textContent?.trim()==='设置');
+                (()=>{const button=[...document.querySelectorAll('button,[role="button"]')].find(x=>x.textContent?.trim()==='设置');
                 if(!button)return 'missing-settings-entry';button.click();return 'clicked';})()
                 """);
             Assert.Contains("clicked", opened, StringComparison.Ordinal);
@@ -219,7 +219,7 @@ public sealed class PcWebViewHostPerfTests
             await WaitForSelectorAsync(browser, "[data-testid='settings-nav-appearance'][aria-pressed='true']", TimeSpan.FromSeconds(5));
 
             var returned = await browser.ExecuteScriptAsync("""
-                (()=>{const button=[...document.querySelectorAll('[aria-label="主导航"] [role="button"]')].find(x=>x.textContent?.trim()==='主持');
+                (()=>{const button=[...document.querySelectorAll('[aria-label="主导航"] button,[aria-label="主导航"] [role="button"]')].find(x=>x.textContent?.trim()==='主持');
                 if(!button)return 'missing-host-entry';button.click();return 'clicked';})()
                 """);
             Assert.Contains("clicked", returned, StringComparison.Ordinal);
@@ -276,9 +276,9 @@ public sealed class PcWebViewHostPerfTests
             await browser.ExecuteScriptAsync("document.querySelector('[aria-label=\"更多主持操作\"]')?.click()");
             await Task.Delay(100);
             var click = await browser.ExecuteScriptAsync("""
-                (()=>{const button=[...document.querySelectorAll('button')].find(x=>x.textContent?.includes('重播本幕台词'));
-                if(!button)return 'missing:'+JSON.stringify({buttons:[...document.querySelectorAll('button')].map(x=>x.textContent?.trim()).filter(Boolean),body:document.body.innerText.slice(0,1200)});
-                if(button.disabled)return 'disabled';button.click();return 'clicked';})()
+                (()=>{const button=[...document.querySelectorAll('button,[role="menuitem"]')].find(x=>x.textContent?.includes('重播本幕台词'));
+                if(!button)return 'missing:'+JSON.stringify({buttons:[...document.querySelectorAll('button,[role="menuitem"]')].map(x=>x.textContent?.trim()).filter(Boolean),body:document.body.innerText.slice(0,1200)});
+                if(button.disabled||button.getAttribute('aria-disabled')==='true')return 'disabled';button.click();return 'clicked';})()
                 """);
             Assert.Contains("clicked", click, StringComparison.Ordinal);
             await tts.ReplayStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));

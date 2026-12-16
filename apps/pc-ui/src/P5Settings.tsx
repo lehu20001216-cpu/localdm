@@ -972,7 +972,7 @@ export function P5Settings({
     >
       <div className="settings-content">
         <div className="bd" aria-hidden="true" />
-        <h1 className="sr-only">设置</h1>
+        <h1 className="sr-only" data-testid="settings-title">设置</h1>
         <div className="v2-pc-stage">
           {inVoiceView ? (
             <>
