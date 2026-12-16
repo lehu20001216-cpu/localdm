@@ -187,7 +187,6 @@ jest.mock('../src/components/androidSystemUi', () => ({
   registerAndroidBackHandler: () => () => {},
 }));
 jest.mock('../src/components/AmbientBackdrop', () => ({ AmbientBackdrop: () => null }));
-jest.mock('../src/components/DevicesPopover', () => ({ DevicesPopover: () => null }));
 jest.mock('react-native-svg', () => {
   const React = require('react');
   const shape = (tag: string) => ({ children }: { children?: React.ReactNode }) => React.createElement(tag, null, children);
@@ -232,9 +231,6 @@ jest.mock('../src/data/friction', () => ({
   shareFriction: jest.fn(async () => {}),
 }));
 jest.mock('../src/screens/CardTitle', () => require('../src/screens/CardTitle.web'));
-jest.mock('../src/components/PhaseSheet', () => ({ PhaseSheet: () => null }));
-jest.mock('../src/components/ReadingSheet', () => ({ ReadingSheet: () => null }));
-jest.mock('../src/components/RoleSheet', () => ({ RoleSheet: () => null }));
 jest.mock('../src/screens/ReaderScreen', () => ({
   ReaderScreen: ({ mode, renderFrame }: { mode: 'role' | 'manual'; renderFrame?: (b: any) => React.ReactNode }) =>
     renderFrame ? renderFrame({

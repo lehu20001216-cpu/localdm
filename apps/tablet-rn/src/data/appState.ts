@@ -2015,6 +2015,8 @@ export class AppState {
     this._sessionId = null;
     this._generation = null;
     this._connectionHealth = 'offline';
+    this.linkFailure = null;
+    this.debugLastPollError = null;
     this.consecutiveControlFailures = 0;
     this.disconnectCount = 0;
     this.reconnectAttempt = 0;
@@ -2100,6 +2102,8 @@ export class AppState {
     this.resetCardViews();
     this.bookReloadPending = false;
     this._connectionHealth = 'online';
+    this.linkFailure = null;
+    this.debugLastPollError = null;
     this.consecutiveControlFailures = 0;
     this.disconnectCount = 0;
     this.reconnectAttempt = 0;

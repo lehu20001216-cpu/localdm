@@ -7,6 +7,9 @@ import type { TabletSubmissionClient, TabletSubmissionContext } from '../data/ap
 import type { TabletSubmissionItem, TabletSubmissionsSnapshot } from '../data/models';
 import { playSfx } from '../utils/sfx';
 
+export const PASSCODE_MAX_LENGTH = 128;
+export const SECRET_TEXT_MAX_LENGTH = 500;
+
 interface Props {
   renderQuestion?: (props: import('../v2-pages/SecretSubmissionOverlay').SecretSubmissionProps) => React.ReactElement | null;
   api: TabletSubmissionClient | null;
@@ -50,6 +53,7 @@ function ScopedQuestions({
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   const [showLastFor, setShowLastFor] = useState<string | null>(null);
   const maskTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const batch = useRef<object | null>(null);
@@ -163,6 +167,11 @@ function ScopedQuestions({
     });
   };
 
+  const allRevealed = Boolean(hasVisibleItems && snapshot?.items.every(item => item.revealed));
+  useEffect(() => {
+    if (allRevealed && editing) setEditing(false);
+  }, [allRevealed, editing]);
+
   if (!hasVisibleItems || !snapshot) return null;
   const items = snapshot.items;
   const index = Math.max(0, items.findIndex(item => item.submissionId === activeId));
@@ -178,33 +187,41 @@ function ScopedQuestions({
   const ready = items.every(item => {
     if (item.kind === 'SecretChoice') return selectedFor(item).length > 0;
     const value = textFor(item).trim();
-    return item.kind === 'Passcode' ? value.length === 4 : value.length > 0;
+    const maxLen = item.kind === 'Passcode' ? PASSCODE_MAX_LENGTH : SECRET_TEXT_MAX_LENGTH;
+    return value.length > 0 && value.length <= maxLen;
   });
   const sent = items.every(item => Boolean(item.mySubmission));
-  const changePage = (delta: number) => {
-    const target = items[index + delta];
-    if (!target || sent || batch.current) return;
+  const canEdit = items.some(item => !item.revealed);
+  const sealed = sent && (!editing || !canEdit);
+  const selectIndex = (nextIndex: number) => {
+    const target = items[nextIndex];
+    if (!target || sealed || batch.current) return;
     hideCode();
     setActiveId(target.submissionId);
   };
+  const changePage = (delta: number) => {
+    selectIndex(index + delta);
+  };
   const changeText = (text: string) => {
-    if (batch.current) return;
+    if (batch.current || primary.revealed || sealed) return;
     setSubmitError(null);
     if (primary.kind === 'Passcode') {
-      text = text.replace(/\s+/g, '').slice(0, 4);
+      text = text.replace(/\s+/g, '').slice(0, PASSCODE_MAX_LENGTH);
       hideCode();
       if (text.length > textFor(primary).length) {
         playSfx('tap');
         setShowLastFor(id);
         maskTimer.current = setTimeout(hideCode, 500);
       }
+      setDrafts(previous => ({ ...previous, [id]: text }));
+      return;
     }
-    setDrafts(previous => ({ ...previous, [id]: text.slice(0, 60) }));
+    setDrafts(previous => ({ ...previous, [id]: text.slice(0, SECRET_TEXT_MAX_LENGTH) }));
   };
 
   // 保留原先选项优先的顺序。请求过程中换身份或掉线，整个批次到此为止。
   const submitAll = async () => {
-    if (!ready || sent || !online || !api || !sessionId || generation === null || !roleId || batch.current) return;
+    if (!ready || sealed || !online || !api || !sessionId || generation === null || !roleId || batch.current) return;
     const signal = mountedRead.current;
     if (!signal || signal.aborted) return;
     const token = {};
@@ -218,6 +235,7 @@ function ScopedQuestions({
     let pending = id;
     try {
       for (const item of ordered) {
+        if (item.revealed) continue;
         const values = valuesFor(item);
         // 已接收且未经编辑的答案在重试时不重发。
         const saved = item.mySubmission?.values;
@@ -246,6 +264,7 @@ function ScopedQuestions({
         }
         setSnapshot(next);
       }
+      setEditing(false);
     } catch {
       if (!signal.aborted && batch.current === token) {
         setActiveId(pending);
@@ -264,19 +283,26 @@ function ScopedQuestions({
       items: items.map(item => ({ ...item, id: item.submissionId })),
       drafts: Object.fromEntries(items.map(item => [item.submissionId, textFor(item)])),
       selections: Object.fromEntries(items.map(item => [item.submissionId, selectedFor(item)])),
-      expanded, online, submitted: sent, sending: sendingId !== null, error: submitError,
+      activeIndex: index,
+      onChangeIndex: selectIndex,
+      expanded, online, submitted: sent, editing: editing && canEdit, canEdit,
+      sending: sendingId !== null, error: submitError,
       submittedCount: primary.submittedCount, requiredCount: primary.requiredCount,
       onToggleExpanded: open => { hideCode(); setExpanded(open); },
+      onStartEdit: canEdit ? () => { setSubmitError(null); setEditing(true); } : undefined,
+      onCancelEdit: () => { setSubmitError(null); setEditing(false); },
       onChangeDraft: (key, text) => {
         const item = items.find(row => row.submissionId === key);
-        if (!item || item.kind === 'SecretChoice' || batch.current || sent) return;
+        if (!item || item.kind === 'SecretChoice' || item.revealed || batch.current || sealed) return;
         setSubmitError(null);
-        const value = item.kind === 'Passcode' ? text.replace(/\s+/g, '').slice(0, 4) : text.slice(0, 60);
+        const value = item.kind === 'Passcode'
+          ? text.replace(/\s+/g, '').slice(0, PASSCODE_MAX_LENGTH)
+          : text.slice(0, SECRET_TEXT_MAX_LENGTH);
         setDrafts(previous => ({ ...previous, [key]: value }));
       },
       onToggleOption: (key, option) => {
         const item = items.find(row => row.submissionId === key);
-        if (!batch.current && !sent && item?.kind === 'SecretChoice' && item.options.includes(option))
+        if (!batch.current && !sealed && !item?.revealed && item?.kind === 'SecretChoice' && item.options.includes(option))
           updateSelection(item, option);
       },
       onSubmit: () => void submitAll(),
@@ -309,12 +335,14 @@ function ScopedQuestions({
           selected={selectedFor(primary)}
           draftVal={textFor(primary)}
           maskedCount={Math.max(0, textFor(primary).length - (showLastFor === id ? 1 : 0))}
-          sent={sent}
+          sent={sealed}
+          canEdit={canEdit}
+          onStartEdit={canEdit ? () => { setSubmitError(null); setEditing(true); } : undefined}
           online={online}
           sending={sendingId !== null}
           error={submitError}
           onPickOption={opt => {
-            if (!batch.current && primary.kind === 'SecretChoice') updateSelection(primary, opt);
+            if (!batch.current && !sealed && !primary.revealed && primary.kind === 'SecretChoice') updateSelection(primary, opt);
           }}
           onChangeCode={changeText}
           onChangeShort={changeText}
