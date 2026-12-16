@@ -64,8 +64,8 @@ function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments) {
         if ($errText) { Write-Host $errText }
         if ($global:LASTEXITCODE -ne 0) {
             $combined = ($outText + "`n" + $errText).Trim()
-            $lines = @($combined -split "`r?`n")
-            $tail = ($lines | Select-Object -Last 60) -join "`n"
+            $lines = @($combined -split "`r?`n" | Where-Object { $_ -notmatch '^\s*(info:|dbug:|trce:|Executing endpoint|Executed endpoint|Request starting|Request finished|Writing value|Setting HTTP|Application started|Application is shutting|Hosting environment|Content root path|Now listening on)' })
+            $tail = ($lines | Select-Object -Last 80) -join "`n"
             if ($tail.Length -gt 3500) { $tail = $tail.Substring($tail.Length - 3500) }
             $encoded = $tail.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
             Write-Host "::warning title=CI_FAIL $name (exit $global:LASTEXITCODE)::$encoded"
