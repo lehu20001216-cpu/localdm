@@ -493,8 +493,9 @@ export function ConnectView(p: ConnectViewProps) {
           style={[
             styles.errText,
             {
-              height: Math.round(28 * s),
+              minHeight: Math.round(28 * s),
               fontSize: Math.round(17 * s),
+              lineHeight: Math.round(26 * s),
               color: c.acc,
               textAlign: tall ? 'center' : 'left',
             },

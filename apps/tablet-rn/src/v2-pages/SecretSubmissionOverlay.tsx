@@ -192,6 +192,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                             style={{
                               fontFamily: SONG,
                               fontSize: on ? 32 : 27,
+                              lineHeight: on ? 42 : 36,
                               fontWeight: on ? '700' : '500',
                               color: on ? c.acc : c.ink2,
                               textAlign: 'center',
@@ -339,7 +340,13 @@ const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   closeBtn: { position: 'absolute', zIndex: 63 },
   questionBox: { minHeight: 118, justifyContent: 'center', width: '100%' },
-  optionRow: { height: 68, justifyContent: 'center', alignItems: 'center' },
+  optionRow: {
+    minHeight: 68,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   textArea: {
     width: '100%',
     height: 120,
