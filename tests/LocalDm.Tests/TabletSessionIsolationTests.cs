@@ -51,40 +51,45 @@ public sealed class TabletSessionIsolationTests : IDisposable
 
         // 6 个会话各自认领一个角色。
         var handlers = new HttpClient[6];
-        for (var i = 0; i < 6; i++)
+        try
         {
-            handlers[i] = new HttpClient();
-            var response = await handlers[i].PostAsync(
-                new Uri($"http://127.0.0.1:{port}/tablet/claim?roleId=role-{i + 1}"), null, ct);
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        }
-
-        // 各自取自己的 3 页：内容必须对应本人角色。
-        for (var i = 0; i < 6; i++)
-        {
-            for (var page = 1; page <= 3; page++)
+            for (var i = 0; i < 6; i++)
             {
-                var bytes = await handlers[i].GetByteArrayAsync(
-                    new Uri($"http://127.0.0.1:{port}/tablet/role/pages/{page}"), ct);
-                Assert.Equal(new byte[] { (byte)(i + 1), (byte)page, 0xCC }, bytes);
+                handlers[i] = new HttpClient();
+                using var response = await handlers[i].PostAsync(
+                    new Uri($"http://127.0.0.1:{port}/tablet/claim?roleId=role-{i + 1}"), null, ct);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }
+
+            // 各自取自己的 3 页：内容必须对应本人角色。
+            for (var i = 0; i < 6; i++)
+            {
+                for (var page = 1; page <= 3; page++)
+                {
+                    var bytes = await handlers[i].GetByteArrayAsync(
+                        new Uri($"http://127.0.0.1:{port}/tablet/role/pages/{page}"), ct);
+                    Assert.Equal(new byte[] { (byte)(i + 1), (byte)page, 0xCC }, bytes);
+                }
+            }
+
+            // 第 7 个会话不能再认领已被占用的 role-1：返回 409。
+            using var late = new HttpClient();
+            using var conflict = await late.PostAsync(
+                new Uri($"http://127.0.0.1:{port}/tablet/claim?roleId=role-1"), null, ct);
+            Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+
+            // 没有 Cookie 的会话取角色页必须失败。
+            using var anonymous = new HttpClient();
+            using var denied = await anonymous.GetAsync(
+                new Uri($"http://127.0.0.1:{port}/tablet/role/pages/1"), ct);
+            Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
         }
-
-        // 第 7 个会话不能再认领已被占用的 role-1：返回 409。
-        using var late = new HttpClient();
-        var conflict = await late.PostAsync(
-            new Uri($"http://127.0.0.1:{port}/tablet/claim?roleId=role-1"), null, ct);
-        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
-
-        // 没有 Cookie 的会话取角色页必须失败。
-        using var anonymous = new HttpClient();
-        var denied = await anonymous.GetAsync(
-            new Uri($"http://127.0.0.1:{port}/tablet/role/pages/1"), ct);
-        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
-
-        foreach (var handler in handlers)
+        finally
         {
-            handler.Dispose();
+            foreach (var handler in handlers)
+            {
+                handler?.Dispose();
+            }
         }
     }
 

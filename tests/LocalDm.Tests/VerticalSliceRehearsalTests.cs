@@ -135,8 +135,9 @@ public sealed class VerticalSliceRehearsalTests : IDisposable
                 foreach (var role in SixRoles)
                 {
                     var client = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
-                    Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(role)}", null, ct)).StatusCode);
                     clients[role] = client;
+                    using var claimResp = await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(role)}", null, ct);
+                    Assert.Equal(HttpStatusCode.OK, claimResp.StatusCode);
                 }
 
                 // 开局并推进到第四环 step-1.4（单独搜证）

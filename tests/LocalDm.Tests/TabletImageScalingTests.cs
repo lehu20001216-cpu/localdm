@@ -17,11 +17,13 @@ namespace LocalDm.Tests;
 public sealed class TabletImageScalingTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "localdm-tablet-scale-" + Guid.NewGuid().ToString("N"));
+    private readonly StaDispatcherHost _sta = StaDispatcherHost.Start();
 
     public TabletImageScalingTests() => Directory.CreateDirectory(_root);
 
     public void Dispose()
     {
+        _sta.Dispose();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -239,7 +241,7 @@ public sealed class TabletImageScalingTests : IDisposable
         var hostRoot = Path.Combine(_root, "host");
         Directory.CreateDirectory(hostRoot);
         var scaler = new WicTabletImageScaler();
-        var app = TabletWebHost.Create(
+        await using var app = TabletWebHost.Create(
             content,
             new EmptyPublicFeedSource(),
             ["--urls", TabletTestEndpoint.ListenUrl],
@@ -310,7 +312,6 @@ public sealed class TabletImageScalingTests : IDisposable
         finally
         {
             await app.StopAsync(ct);
-            await app.DisposeAsync();
         }
     }
 
@@ -338,25 +339,27 @@ public sealed class TabletImageScalingTests : IDisposable
         Assert.Equal(3200u, largeH);
     }
 
-    private static byte[] EncodePng(int width, int height, Color color)
-    {
-        var bmp = CreateSolidBitmap(width, height, color);
-        using var output = new MemoryStream();
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bmp));
-        encoder.Save(output);
-        return output.ToArray();
-    }
+    private byte[] EncodePng(int width, int height, Color color) =>
+        _sta.Invoke(() =>
+        {
+            var bmp = CreateSolidBitmap(width, height, color);
+            using var output = new MemoryStream();
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bmp));
+            encoder.Save(output);
+            return output.ToArray();
+        });
 
-    private static byte[] EncodeJpeg(int width, int height, Color color)
-    {
-        var bmp = CreateSolidBitmap(width, height, color);
-        using var output = new MemoryStream();
-        var encoder = new JpegBitmapEncoder { QualityLevel = 80 };
-        encoder.Frames.Add(BitmapFrame.Create(bmp));
-        encoder.Save(output);
-        return output.ToArray();
-    }
+    private byte[] EncodeJpeg(int width, int height, Color color) =>
+        _sta.Invoke(() =>
+        {
+            var bmp = CreateSolidBitmap(width, height, color);
+            using var output = new MemoryStream();
+            var encoder = new JpegBitmapEncoder { QualityLevel = 80 };
+            encoder.Frames.Add(BitmapFrame.Create(bmp));
+            encoder.Save(output);
+            return output.ToArray();
+        });
 
     private static WriteableBitmap CreateSolidBitmap(int width, int height, Color color)
     {
@@ -381,11 +384,12 @@ public sealed class TabletImageScalingTests : IDisposable
         return bmp;
     }
 
-    private static (int Width, int Height) DecodeDimensions(byte[] bytes)
-    {
-        using var input = new MemoryStream(bytes, writable: false);
-        var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-        var frame = decoder.Frames[0];
-        return (frame.PixelWidth, frame.PixelHeight);
-    }
+    private (int Width, int Height) DecodeDimensions(byte[] bytes) =>
+        _sta.Invoke(() =>
+        {
+            using var input = new MemoryStream(bytes, writable: false);
+            var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            var frame = decoder.Frames[0];
+            return (frame.PixelWidth, frame.PixelHeight);
+        });
 }

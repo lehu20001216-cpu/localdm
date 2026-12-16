@@ -30,9 +30,10 @@ public sealed class TabletEventStreamTests
             Assert.Equal(0, ui.ReadCount);
 
             using var subCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var body = new MemoryStream();
             var httpContext = new DefaultHttpContext { RequestAborted = subCts.Token };
             httpContext.Items[TabletSessions.CookieName] = "dev-1";
-            httpContext.Response.Body = new MemoryStream();
+            httpContext.Response.Body = body;
             var streamTask = stream.StreamAsync(httpContext);
 
             await Task.Delay(120, ct);
@@ -70,7 +71,7 @@ public sealed class TabletEventStreamTests
         try
         {
             using var subCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var body = new MemoryStream();
+            using var body = new MemoryStream();
             var httpContext = new DefaultHttpContext { RequestAborted = subCts.Token };
             httpContext.Items[TabletSessions.CookieName] = "dev-1";
             httpContext.Response.Body = body;

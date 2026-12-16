@@ -442,7 +442,7 @@ try {
 
         if ($runDotnetUnit) {
             if ($unitFilter) {
-                $batchSize = 20
+                $batchSize = 10
                 if ($unitNames.Count -gt $batchSize) {
                     $orderedUnitNames = @($unitNames | Sort-Object)
                     $batchCount = [int][Math]::Ceiling($orderedUnitNames.Count / $batchSize)

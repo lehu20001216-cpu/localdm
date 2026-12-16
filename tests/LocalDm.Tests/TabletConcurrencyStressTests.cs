@@ -47,7 +47,7 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
 
         var content = new StressTabletContent(cardCount: 2, payloadSizeBytes: 64 * 1024);
         var scaler = new SpyTabletImageScaler(delayMs: 40);
-        var app = TabletWebHost.Create(
+        await using var app = TabletWebHost.Create(
             content,
             new SpikePublicFeedSource(),
             ["--urls", TabletTestEndpoint.ListenUrl],
@@ -143,7 +143,7 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
         var webRoot = Path.Combine(_root, "web-bulkhead");
         Directory.CreateDirectory(webRoot);
 
-        var app = TabletWebHost.Create(
+        await using var app = TabletWebHost.Create(
             content,
             feedSource,
             ["--urls", TabletTestEndpoint.ListenUrl],
@@ -170,16 +170,16 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
 
                 // 建立 6 条常驻 SSE 订阅流
                 var sseConnections = new List<(HttpResponseMessage Response, Stream Stream, StreamReader Reader)>(6);
-                foreach (var client in clients)
-                {
-                    var resp = await client.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, ct);
-                    Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
-                    var stream = await resp.Content.ReadAsStreamAsync(ct);
-                    sseConnections.Add((resp, stream, new StreamReader(stream)));
-                }
-
                 try
                 {
+                    foreach (var client in clients)
+                    {
+                        var resp = await client.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, ct);
+                        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+                        var stream = await resp.Content.ReadAsStreamAsync(ct);
+                        sseConnections.Add((resp, stream, new StreamReader(stream)));
+                    }
+
                     // 先让 StreamAsync 全部完成初始状态监听注册
                     await Task.Delay(60, ct);
 
@@ -487,7 +487,7 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
         var webRoot = Path.Combine(_root, "web-prewarm");
         Directory.CreateDirectory(webRoot);
 
-        var app = TabletWebHost.Create(
+        await using var app = TabletWebHost.Create(
             content,
             feedSource,
             ["--urls", TabletTestEndpoint.ListenUrl],
@@ -500,15 +500,16 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
         try
         {
             var clients = await CreateSixClaimedClientsAsync(port, ct);
-            using (var catDoc = JsonDocument.Parse(await clients[0].GetStringAsync("/tablet/catalog", ct)))
-            {
-                var selfDeviceId = catDoc.RootElement.GetProperty("devices").EnumerateArray()
-                    .First(d => d.GetProperty("isSelf").GetBoolean())
-                    .GetProperty("id").GetString()!;
-                Assert.True(app.Services.GetRequiredService<TabletSpikeState>().SetDeviceAdmin(selfDeviceId, true));
-            }
             try
             {
+                using (var catDoc = JsonDocument.Parse(await clients[0].GetStringAsync("/tablet/catalog", ct)))
+                {
+                    var selfDeviceId = catDoc.RootElement.GetProperty("devices").EnumerateArray()
+                        .First(d => d.GetProperty("isSelf").GetBoolean())
+                        .GetProperty("id").GetString()!;
+                    Assert.True(app.Services.GetRequiredService<TabletSpikeState>().SetDeviceAdmin(selfDeviceId, true));
+                }
+
                 // 首次 /tablet/ui 同步对局状态
                 using var uiResp = await clients[0].GetAsync("/tablet/ui", ct);
                 Assert.Equal(HttpStatusCode.OK, uiResp.StatusCode);
@@ -604,18 +605,29 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
     private static async Task<HttpClient[]> CreateSixClaimedClientsAsync(int port, CancellationToken ct)
     {
         var clients = new HttpClient[6];
-        for (var i = 0; i < 6; i++)
+        try
         {
-            var handler = new HttpClientHandler { CookieContainer = new CookieContainer() };
-            var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, $"app-stress-seat-{i + 1:D2}");
-            client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string((char)('a' + i), 32));
-            var claimResp = await client.PostAsync($"/tablet/claim?roleId=r{i + 1}", null, ct);
-            Assert.Equal(HttpStatusCode.OK, claimResp.StatusCode);
-            clients[i] = client;
-        }
+            for (var i = 0; i < 6; i++)
+            {
+                var handler = new HttpClientHandler { CookieContainer = new CookieContainer() };
+                var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                clients[i] = client;
+                client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, $"app-stress-seat-{i + 1:D2}");
+                client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string((char)('a' + i), 32));
+                using var claimResp = await client.PostAsync($"/tablet/claim?roleId=r{i + 1}", null, ct);
+                Assert.Equal(HttpStatusCode.OK, claimResp.StatusCode);
+            }
 
-        return clients;
+            return clients;
+        }
+        catch
+        {
+            foreach (var client in clients)
+            {
+                client?.Dispose();
+            }
+            throw;
+        }
     }
 
     private static double Percentile(double[] sorted, double p)

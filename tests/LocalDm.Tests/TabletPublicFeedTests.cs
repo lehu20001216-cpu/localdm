@@ -289,8 +289,16 @@ public sealed class TabletPublicFeedTests : IDisposable
     private async Task<SessionStore> NewStoreAsync()
     {
         var store = new SessionStore(Path.Combine(_root, "sessions.db"));
-        await store.InitializeAsync(TestContext.Current.CancellationToken);
-        return store;
+        try
+        {
+            await store.InitializeAsync(TestContext.Current.CancellationToken);
+            return store;
+        }
+        catch
+        {
+            store.Dispose();
+            throw;
+        }
     }
 
     /// <summary>

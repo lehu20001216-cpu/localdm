@@ -140,7 +140,7 @@ public sealed class TabletCardViewStateTests : IDisposable
         {
             var content = new PrivateCardContent();
             var feed = new SwitchableFeed("session-private");
-            var app = TabletWebHost.Create(
+            await using var app = TabletWebHost.Create(
                 content,
                 feed,
                 ["--urls", TabletTestEndpoint.ListenUrl],
@@ -250,7 +250,7 @@ public sealed class TabletCardViewStateTests : IDisposable
         {
             var content = new TestCardContent();
             var feed = new SwitchableFeed("session-1");
-            var app = TabletWebHost.Create(
+            await using var app = TabletWebHost.Create(
                 content,
                 feed,
                 ["--urls", TabletTestEndpoint.ListenUrl],
@@ -375,7 +375,7 @@ public sealed class TabletCardViewStateTests : IDisposable
             var switchable = new SwitchableTabletContent();
             switchable.Set(new TestCardContent());
             var feed = new SwitchableFeed("session-1");
-            var app = TabletWebHost.Create(
+            await using var app = TabletWebHost.Create(
                 switchable,
                 feed,
                 ["--urls", TabletTestEndpoint.ListenUrl],
@@ -440,7 +440,7 @@ public sealed class TabletCardViewStateTests : IDisposable
         {
             var content = new TestCardContent();
             var feed = new SwitchableFeed("session-1");
-            var app = TabletWebHost.Create(
+            await using var app = TabletWebHost.Create(
                 content,
                 feed,
                 ["--urls", TabletTestEndpoint.ListenUrl],
@@ -512,7 +512,7 @@ public sealed class TabletCardViewStateTests : IDisposable
         {
             var content = new TestCardContent();
             var feed = new SwitchableFeed("session-1");
-            var app = TabletWebHost.Create(
+            await using var app = TabletWebHost.Create(
                 content,
                 feed,
                 ["--urls", TabletTestEndpoint.ListenUrl],
@@ -580,7 +580,7 @@ public sealed class TabletCardViewStateTests : IDisposable
         {
             var content = new TestCardContent();
             var feed = new SwitchableFeed("session-1");
-            var app = TabletWebHost.Create(
+            await using var app = TabletWebHost.Create(
                 content,
                 feed,
                 ["--urls", TabletTestEndpoint.ListenUrl],
@@ -665,7 +665,7 @@ public sealed class TabletCardViewStateTests : IDisposable
         {
             var content = new TestCardContent();
             var feed = new SwitchableFeed("session-1");
-            var app = TabletWebHost.Create(
+            await using var app = TabletWebHost.Create(
                 content,
                 feed,
                 ["--urls", TabletTestEndpoint.ListenUrl],
@@ -742,18 +742,10 @@ public sealed class TabletCardViewStateTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var root = TempDir();
-        Dispatcher? dispatcher = null;
-        var ready = new ManualResetEventSlim();
-        var uiThread = new Thread(() =>
-        {
-            dispatcher = Dispatcher.CurrentDispatcher;
-            ready.Set();
-            Dispatcher.Run();
-        });
-        uiThread.SetApartmentState(ApartmentState.STA);
-        uiThread.IsBackground = true;
-        uiThread.Start();
-        ready.Wait(ct);
+        using var sta = StaDispatcherHost.Start(ct);
+        var dispatcher = sta.Dispatcher;
+        using var holdingDispatcher = new ManualResetEventSlim();
+        using var releaseDispatcherSwitch = new ManualResetEventSlim();
 
         try
         {
@@ -762,7 +754,7 @@ public sealed class TabletCardViewStateTests : IDisposable
             var sessionB = SyntheticPackage.NewSession("session-B");
             var sessionC = SyntheticPackage.NewSession("session-C");
             using var store = new SessionStore(Path.Combine(root, "sessions"));
-            var sessionView = await dispatcher!.InvokeAsync(() =>
+            var sessionView = await dispatcher.InvokeAsync(() =>
             {
                 var vm = new SessionViewModel(new CommandDispatcher(store));
                 vm.Attach(pkg, sessionA);
@@ -775,7 +767,7 @@ public sealed class TabletCardViewStateTests : IDisposable
             var feedSource = new CurrentSessionPublicFeedSource(blockingFeed, () => sessionView, dispatcher);
 
             var content = new TestCardContent();
-            var app = TabletWebHost.Create(
+            await using var app = TabletWebHost.Create(
                 content,
                 feedSource,
                 ["--urls", TabletTestEndpoint.ListenUrl],
@@ -818,8 +810,6 @@ public sealed class TabletCardViewStateTests : IDisposable
                         ct)).StatusCode);
 
                 // 2) 若 B 局 POST 在 Dispatcher 切到 C 局期间进入队列，切局完成后旧 B 请求也必须返回 409 且 C 局卡片为空。
-                var holdingDispatcher = new ManualResetEventSlim();
-                var releaseDispatcherSwitch = new ManualResetEventSlim();
                 var switchOp = dispatcher.InvokeAsync(() =>
                 {
                     holdingDispatcher.Set();
@@ -844,14 +834,14 @@ public sealed class TabletCardViewStateTests : IDisposable
             finally
             {
                 releaseSessionARead.TrySetResult();
+                releaseDispatcherSwitch.Set();
                 await app.StopAsync(ct);
-                await app.DisposeAsync();
             }
         }
         finally
         {
-            dispatcher?.InvokeShutdown();
-            uiThread.Join(TimeSpan.FromSeconds(5));
+            releaseDispatcherSwitch.Set();
+            sta.Dispose();
             Directory.Delete(root, recursive: true);
         }
     }

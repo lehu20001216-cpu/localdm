@@ -13,8 +13,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
-public sealed class TabletChatAvatarTests
+public sealed class TabletChatAvatarTests : IDisposable
 {
+    private readonly StaDispatcherHost _sta = StaDispatcherHost.Start();
+
+    public void Dispose() => _sta.Dispose();
+
     private static SpikeTabletContent CreateContent(string title = "合成局") =>
         new(new TabletSpikeData
         {
@@ -39,7 +43,7 @@ public sealed class TabletChatAvatarTests
         return client;
     }
 
-    private static byte[] CreateJpegWithExif(int width, int height)
+    private byte[] CreateJpegWithExif(int width, int height)
     {
         var stride = width * 3;
         var pixels = new byte[stride * height];
@@ -54,14 +58,17 @@ public sealed class TabletChatAvatarTests
             }
         }
 
-        var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Rgb24, null, pixels, stride);
-        var metadata = new BitmapMetadata("jpg");
-        metadata.SetQuery("/app1/ifd/{ushort=274}", (ushort)6);
-        using var ms = new MemoryStream();
-        var encoder = new JpegBitmapEncoder { QualityLevel = 90 };
-        encoder.Frames.Add(BitmapFrame.Create(bitmap, null, metadata, null));
-        encoder.Save(ms);
-        return ms.ToArray();
+        return _sta.Invoke(() =>
+        {
+            var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Rgb24, null, pixels, stride);
+            var metadata = new BitmapMetadata("jpg");
+            metadata.SetQuery("/app1/ifd/{ushort=274}", (ushort)6);
+            using var ms = new MemoryStream();
+            var encoder = new JpegBitmapEncoder { QualityLevel = 90 };
+            encoder.Frames.Add(BitmapFrame.Create(bitmap, null, metadata, null));
+            encoder.Save(ms);
+            return ms.ToArray();
+        });
     }
 
     private static byte[] CreateOversizedBmpHeader(int width, int height)
@@ -170,18 +177,20 @@ public sealed class TabletChatAvatarTests
             await devB.GetStringAsync("/tablet/catalog", ct);
             Assert.Equal(HttpStatusCode.OK, (await devA.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
 
-            var catBeforeRes = await devB.GetAsync("/tablet/catalog", ct);
+            using var catBeforeRes = await devB.GetAsync("/tablet/catalog", ct);
             Assert.Equal(HttpStatusCode.OK, catBeforeRes.StatusCode);
             var etagBefore = catBeforeRes.Headers.ETag!.Tag;
 
             using (var notModifiedReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/catalog"))
             {
                 notModifiedReq.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Parse(etagBefore));
-                Assert.Equal(HttpStatusCode.NotModified, (await devB.SendAsync(notModifiedReq, ct)).StatusCode);
+                using var notModifiedRes = await devB.SendAsync(notModifiedReq, ct);
+                Assert.Equal(HttpStatusCode.NotModified, notModifiedRes.StatusCode);
             }
 
             var sourceJpeg = CreateJpegWithExif(400, 300);
-            using var uploadRes = await devA.PostAsync("/tablet/avatar", new ByteArrayContent(sourceJpeg), ct);
+            using var sourceContent = new ByteArrayContent(sourceJpeg);
+            using var uploadRes = await devA.PostAsync("/tablet/avatar", sourceContent, ct);
             Assert.Equal(HttpStatusCode.OK, uploadRes.StatusCode);
             using var uploadDoc = JsonDocument.Parse(await uploadRes.Content.ReadAsStringAsync(ct));
             var sha = uploadDoc.RootElement.GetProperty("avatar").GetString()!;
@@ -210,12 +219,16 @@ public sealed class TabletChatAvatarTests
             var avatarBytes = await avatarRes.Content.ReadAsByteArrayAsync(ct);
             Assert.Equal(sha, Convert.ToHexStringLower(SHA256.HashData(avatarBytes)));
 
-            using var ms = new MemoryStream(avatarBytes);
-            var decoded = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
-            Assert.Equal(256, decoded.PixelWidth);
-            Assert.Equal(256, decoded.PixelHeight);
-            var meta = decoded.Metadata as BitmapMetadata;
-            Assert.Null(meta?.GetQuery("/app1/ifd/{ushort=274}"));
+            var (decodedWidth, decodedHeight, orientation) = _sta.Invoke(() =>
+            {
+                using var ms = new MemoryStream(avatarBytes);
+                var decoded = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+                var meta = decoded.Metadata as BitmapMetadata;
+                return (decoded.PixelWidth, decoded.PixelHeight, meta?.GetQuery("/app1/ifd/{ushort=274}"));
+            });
+            Assert.Equal(256, decodedWidth);
+            Assert.Equal(256, decodedHeight);
+            Assert.Null(orientation);
         }
         finally
         {
@@ -257,8 +270,10 @@ public sealed class TabletChatAvatarTests
             Assert.Empty(state.GetClaimedAvatarsSnapshot());
 
             // 2. 选照片：释放后不对外可见且图片端点 404，再次认领后自动恢复
-            using var up = await devA.PostAsync("/tablet/avatar", new ByteArrayContent(CreateJpegWithExif(120, 120)), ct);
-            var sha = JsonDocument.Parse(await up.Content.ReadAsStringAsync(ct)).RootElement.GetProperty("avatar").GetString()!;
+            using var photoContent = new ByteArrayContent(CreateJpegWithExif(120, 120));
+            using var up = await devA.PostAsync("/tablet/avatar", photoContent, ct);
+            using var upDoc = JsonDocument.Parse(await up.Content.ReadAsStringAsync(ct));
+            var sha = upDoc.RootElement.GetProperty("avatar").GetString()!;
             Assert.Equal(HttpStatusCode.OK, (await devB.GetAsync($"/tablet/avatar/{sha}", ct)).StatusCode);
 
             state.Release("app-" + new string('a', 20));

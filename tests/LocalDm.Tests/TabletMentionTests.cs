@@ -21,11 +21,16 @@ namespace LocalDm.Tests;
 public sealed class TabletMentionTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "localdm-mention-" + Guid.NewGuid().ToString("N"));
+    private readonly List<SessionStore> _stores = [];
 
     public TabletMentionTests() => Directory.CreateDirectory(_root);
 
     public void Dispose()
     {
+        foreach (var store in _stores)
+        {
+            store.Dispose();
+        }
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -79,6 +84,7 @@ public sealed class TabletMentionTests : IDisposable
         string? modelId = "test-model")
     {
         var store = new SessionStore(Path.Combine(_root, $"s-{Guid.NewGuid():N}.db"));
+        _stores.Add(store);
         await store.InitializeAsync(TestContext.Current.CancellationToken);
         var settings = ToolSettings.Default with
         {
@@ -288,7 +294,7 @@ public sealed class TabletMentionTests : IDisposable
             Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar?kind=mbti&id=INFJ-x", null, ct)).StatusCode);
             Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar?kind=mbti", null, ct)).StatusCode);
 
-            var okResp = await devA.PostAsync("/tablet/avatar?kind=mbti&id=INFJ-m", null, ct);
+            using var okResp = await devA.PostAsync("/tablet/avatar?kind=mbti&id=INFJ-m", null, ct);
             Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
 
             var state = app.Services.GetRequiredService<TabletSpikeState>();

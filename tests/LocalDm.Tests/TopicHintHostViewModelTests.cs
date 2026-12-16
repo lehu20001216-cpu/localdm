@@ -299,32 +299,42 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         var dbRoot = Path.Combine(_root, "host-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dbRoot);
         var store = new SessionStore(Path.Combine(dbRoot, "sessions.db"));
-        var ct = TestContext.Current.CancellationToken;
-        await store.InitializeAsync(ct);
-
-        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
-        var gateway = new TestGateway();
-        var tts = new SilentTts();
-        var bus = new NoopBus();
-        var director = new HostDirector(gateway, tts, bus);
-        var host = new HostViewModel(
-            director,
-            () => settings,
-            new HostIntentRouter(),
-            new CommandDispatcher(store),
-            store,
-            tts,
-            showControlBus: bus)
+        HostViewModel? host = null;
+        try
         {
-            TabletContent = tabletContent,
-        };
+            var ct = TestContext.Current.CancellationToken;
+            await store.InitializeAsync(ct);
 
-        await host.LoadPackageAsync(package);
-        await host.Session.ExecuteAsync(GameCommandType.Start);
-        await WaitUntilAsync(() => !host.IsBusy);
-        gateway.Requests.Clear();
+            var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
+            var gateway = new TestGateway();
+            var tts = new SilentTts();
+            var bus = new NoopBus();
+            var director = new HostDirector(gateway, tts, bus);
+            host = new HostViewModel(
+                director,
+                () => settings,
+                new HostIntentRouter(),
+                new CommandDispatcher(store),
+                store,
+                tts,
+                showControlBus: bus)
+            {
+                TabletContent = tabletContent,
+            };
 
-        return new VmFixture(dbRoot, host, store, gateway);
+            await host.LoadPackageAsync(package);
+            await host.Session.ExecuteAsync(GameCommandType.Start);
+            await WaitUntilAsync(() => !host.IsBusy);
+            gateway.Requests.Clear();
+
+            return new VmFixture(dbRoot, host, store, gateway);
+        }
+        catch
+        {
+            host?.Dispose();
+            store.Dispose();
+            throw;
+        }
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
