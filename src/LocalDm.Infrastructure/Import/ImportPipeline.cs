@@ -11,7 +11,6 @@ namespace LocalDm.Infrastructure.Import;
 /// 导入管线：隐私预检 → 提取（含续读）→ 来源归一化 → 应用层校验 → 冻结包。
 /// 在未获资料目的地授权前只允许合成输入或已验证本地处理。
 /// </summary>
-[SupportedOSPlatform("windows")]
 public sealed class ImportPipeline
 {
     private readonly MineruRunner _runner;

@@ -12,6 +12,7 @@ using Microsoft.Data.Sqlite;
 
 namespace LocalDm.Tests;
 
+[Trait("Category", "Heavy")]
 public sealed partial class SecretSubmissionBoundaryTests
 {
     [Fact]

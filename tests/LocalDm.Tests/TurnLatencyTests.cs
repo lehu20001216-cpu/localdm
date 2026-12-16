@@ -8,6 +8,7 @@ using LocalDm.Infrastructure.Voice;
 
 namespace LocalDm.Tests;
 
+[Trait("Category", "Heavy")]
 public sealed class TurnLatencyTests
 {
     internal sealed class Trial

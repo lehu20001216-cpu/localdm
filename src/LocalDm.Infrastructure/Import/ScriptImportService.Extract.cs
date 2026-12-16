@@ -238,6 +238,7 @@ public sealed partial class ScriptImportService
 
         // 第一次导入就把平板材料备好；失败不拦导入，开局时还会再补一次。
         LocalDm.Core.Tablet.TabletManifest? tablet = null;
+#if LOCALDM_WINDOWS
         try
         {
             tablet = (await Task.Run(() => TabletMaterials.Ensure(built.Package, packagePath), cancellationToken)).Tablet;
@@ -246,6 +247,7 @@ public sealed partial class ScriptImportService
         {
             LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "导入时备平板材料失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
         }
+#endif
 
         return new ScriptImportResult { Build = built, PackagePath = packagePath, FlowPath = flowPath, Tablet = tablet };
     }

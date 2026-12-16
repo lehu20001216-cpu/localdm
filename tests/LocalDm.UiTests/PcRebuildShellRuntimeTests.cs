@@ -10,7 +10,7 @@ public sealed class PcRebuildShellRuntimeTests
 {
     [Fact]
     public Task SessionActionsUseExistingViewModelAndAuthoritativeRevision() =>
-        UiScaleVisualTests.WithHostWindowAsync(async (_, shell) =>
+        HostWindowHarness.WithHostWindowAsync(async (_, shell) =>
         {
             var router = new PcShellCommandRouter(shell);
             var before = router.Snapshot();
@@ -31,7 +31,7 @@ public sealed class PcRebuildShellRuntimeTests
 
     [Fact]
     public Task HostSnapshotProjectsCountdownStatus() =>
-        UiScaleVisualTests.WithHostWindowAsync((_, shell) =>
+        HostWindowHarness.WithHostWindowAsync((_, shell) =>
         {
             var hostProperty = typeof(HostViewModel).GetProperty(nameof(HostViewModel.CountdownStatus));
             Assert.NotNull(hostProperty);
@@ -46,7 +46,7 @@ public sealed class PcRebuildShellRuntimeTests
 
     [Fact]
     public Task SettingsDictationProjectionAndSaveUpdateSetupViewModel() =>
-        UiScaleVisualTests.WithHostWindowAsync(async (_, shell) =>
+        HostWindowHarness.WithHostWindowAsync(async (_, shell) =>
         {
             var router = new PcShellCommandRouter(shell);
             if (shell.Setup.AvailableVoices.Count == 0)
@@ -81,7 +81,7 @@ public sealed class PcRebuildShellRuntimeTests
         });
     [Fact]
     public Task I17_RealWebView2HostRendersAuthoritativeStateAndPhysical200PercentChat() =>
-        UiScaleVisualTests.WithHostWindowAsync(async (_, shell) =>
+        HostWindowHarness.WithHostWindowAsync(async (_, shell) =>
         {
             var repo = new DirectoryInfo(AppContext.BaseDirectory);
             while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "LocalDm.slnx"))) repo = repo.Parent;
@@ -133,7 +133,7 @@ public sealed class PcRebuildShellRuntimeTests
 
     [Fact]
     public Task WindowDragCommandIsForwardedToHostWindowHandler() =>
-        UiScaleVisualTests.WithHostWindowAsync((_, shell) =>
+        HostWindowHarness.WithHostWindowAsync((_, shell) =>
         {
             PcRequest? forwarded = null;
             var router = new PcShellCommandRouter(shell, windowCommands: req =>

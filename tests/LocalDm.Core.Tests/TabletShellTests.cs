@@ -11,6 +11,7 @@ namespace LocalDm.Tests;
 /// 多会话与图片内容的完整验证在 <see cref="TabletAppTests"/>；
 /// 根路径带 Cookie 跳 /app/ 也在 <see cref="TabletAppTests"/>。
 /// </summary>
+[Trait("Category", "Heavy")]
 public sealed class TabletShellTests
 {
     [Fact]

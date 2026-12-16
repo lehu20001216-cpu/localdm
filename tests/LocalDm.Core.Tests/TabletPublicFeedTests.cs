@@ -15,6 +15,7 @@ namespace LocalDm.Tests;
 /// 和给模型看的对话记忆分开：不存备忘，也不会从 AI 备忘重建。
 /// 序号在本局内单调递增，同一条消息只存一次，能按序号补发，按本局隔离。
 /// </summary>
+[Trait("Category", "Heavy")]
 public sealed class TabletPublicFeedTests : IDisposable
 {
     private readonly string _root = Path.Combine(

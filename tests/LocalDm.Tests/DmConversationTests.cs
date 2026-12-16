@@ -721,7 +721,7 @@ public sealed class DmConversationTests : IDisposable
 
         var messages = HostNarration.BuildAskMessages(
             SyntheticPackage.Create(),
-            PhaseFlowTests.Started(),
+            SyntheticPackage.StartedSession(),
             "现在的问题",
             conversation);
 
@@ -738,7 +738,7 @@ public sealed class DmConversationTests : IDisposable
 
         var messages = HostNarration.BuildAskMessages(
             SyntheticPackage.Create(),
-            PhaseFlowTests.Started(),
+            SyntheticPackage.StartedSession(),
             "现在该做什么？",
             conversation);
 

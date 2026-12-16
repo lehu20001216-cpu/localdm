@@ -159,8 +159,15 @@ public sealed class ScriptImportScanTests : IDisposable
         File.WriteAllBytes(junk, [0]);
         var desktop = Path.Combine(story, "组织", ".DS_Store");
         File.WriteAllBytes(desktop, [0]);
-        var hidden = WritePage(story, "组织/2.jpg");
-        File.SetAttributes(hidden, FileAttributes.Hidden);
+        if (OperatingSystem.IsWindows())
+        {
+            var hidden = WritePage(story, "组织/2.jpg");
+            File.SetAttributes(hidden, FileAttributes.Hidden);
+        }
+        else
+        {
+            WritePage(story, "组织/.2.jpg");
+        }
 
         var scan = NewService().Scan(story);
 

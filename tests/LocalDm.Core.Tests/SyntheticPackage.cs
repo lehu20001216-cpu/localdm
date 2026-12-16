@@ -158,6 +158,12 @@ public static class SyntheticPackage
         Visibility = visibility,
     };
 
+    public static Session StartedSession(ScriptPackage? package = null) =>
+        LocalDm.Core.Game.GameEngine.Apply(
+            NewSession(),
+            package ?? Create(),
+            Command(GameCommandType.Start, 0, "op-start"));
+
     private static SourceSpan Span(string id, int page) => new()
     {
         SpanId = id,

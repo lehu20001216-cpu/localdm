@@ -18,6 +18,7 @@ using Microsoft.Data.Sqlite;
 
 namespace LocalDm.Tests;
 
+[Trait("Category", "Heavy")]
 public sealed class EpistemicLedgerTests
 {
     private static readonly JsonSerializerOptions LeakCheckJson = new()

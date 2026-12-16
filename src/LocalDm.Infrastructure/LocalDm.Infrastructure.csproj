@@ -1,10 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetFrameworks>net10.0;net10.0-windows10.0.26100.0</TargetFrameworks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RootNamespace>LocalDm.Infrastructure</RootNamespace>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.26100.0'">
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
-    <RootNamespace>LocalDm.Infrastructure</RootNamespace>
+    <DefineConstants>$(DefineConstants);LOCALDM_WINDOWS</DefineConstants>
     <!-- 切片要解码 JPEG/PNG：用 Windows 自带的 WIC（System.Windows.Media.Imaging），不引第三方图片库。 -->
     <UseWPF>true</UseWPF>
     <!-- 启用 WPF 后 ProtectedData 由框架自带，原有的包引用变成可裁剪项；包引用本身留着不动。 -->
@@ -12,21 +17,57 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.26100.0'">
     <!-- UseWPF 会关掉隐式 using：只补回本工程原本依赖的那几项，不改变其他工程的编译行为。 -->
     <Using Include="System.IO" />
     <Using Include="System.Linq" />
     <Using Include="System.Net.Http" />
     <Using Include="System.Threading" />
     <Using Include="System.Threading.Tasks" />
-    <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
     <PackageReference Include="org.k2fsa.sherpa.onnx" />
     <PackageReference Include="NAudio" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <!-- 非 Windows 目标剔除依赖 WIC/WinRT PDF/DPAPI/NAudio/SherpaOnnx 的平台实现文件。 -->
+    <Compile Remove="Import\GridCardCropper.cs" />
+    <Compile Remove="Import\PublicIntroService.cs" />
+    <Compile Remove="Import\RoleSourceAssetBuilder.cs" />
+    <Compile Remove="Import\TabletPackagePreparer.cs" />
+    <Compile Remove="Import\WicTabletImageScaler.cs" />
+    <Compile Remove="Import\CardSheetDetector.cs" />
+    <Compile Remove="Import\CardSheetProposals.cs" />
+    <Compile Remove="Import\TabletAssetBuilder.cs" />
+    <Compile Remove="Import\TabletMaterials.cs" />
+    <Compile Remove="Voice\AudioMixerHost.cs" />
+    <Compile Remove="Voice\DashScopeApiKeyStore.cs" />
+    <Compile Remove="Voice\CloudVoiceConfigurator.cs" />
+    <Compile Remove="Voice\DashScopeCosyVoiceSynthesizer.cs" />
+    <Compile Remove="Voice\DashScopeSpeechTransport.cs" />
+    <Compile Remove="Voice\DuckingGainSampleProvider.cs" />
+    <Compile Remove="Voice\KokoroPcmSynthesizer.cs" />
+    <Compile Remove="Voice\MixerPcmSink.cs" />
+    <Compile Remove="Voice\Pcm16MonoConverter.cs" />
+    <Compile Remove="Voice\TtsService.cs" />
+    <Compile Remove="Voice\VoiceSample.cs" />
+    <Compile Remove="Voice\VoiceEnrollmentClient.cs" />
+    <Compile Remove="Voice\StreamingRecognitionSession.cs" />
+    <Compile Remove="Voice\Dictation\DictationRecognizer.cs" />
+    <Compile Remove="Voice\Dictation\IDictationAudioSource.cs" />
+    <Compile Remove="Voice\Dictation\IVadSegmenter.cs" />
+    <Compile Remove="Voice\Dictation\ZipformerSileroDecoder.cs" />
+    <Compile Remove="Voice\Dictation\DictationService.cs" />
+    <Compile Remove="Voice\Dictation\OnlineDictationService.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\LocalDm.Core\LocalDm.Core.csproj" />
     <InternalsVisibleTo Include="LocalDm.Tests" />
+    <InternalsVisibleTo Include="LocalDm.Core.Tests" />
   </ItemGroup>
 
 </Project>

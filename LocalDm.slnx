@@ -6,6 +6,7 @@
     <Project Path="src/LocalDm.Tablet/LocalDm.Tablet.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/LocalDm.Core.Tests/LocalDm.Core.Tests.csproj" />
     <Project Path="tests/LocalDm.Tests/LocalDm.Tests.csproj" />
     <Project Path="tests/LocalDm.UiTests/LocalDm.UiTests.csproj" />
   </Folder>

@@ -20,6 +20,7 @@ using System.Windows.Threading;
 namespace LocalDm.Tests;
 
 [CollectionDefinition("TimingSensitive", DisableParallelization = true)]
+[Trait("Category", "Heavy")]
 public sealed class TimingSensitiveCollectionDefinition;
 
 [Collection("TimingSensitive")]

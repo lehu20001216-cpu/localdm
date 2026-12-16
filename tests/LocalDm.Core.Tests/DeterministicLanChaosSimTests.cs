@@ -17,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
+[Trait("Category", "Heavy")]
 public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "localdm-chaos-" + Guid.NewGuid().ToString("N"));

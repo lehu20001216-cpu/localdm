@@ -74,7 +74,8 @@ public static class SessionExport
             return null;
         }
 
-        var safeTitle = string.Concat(title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        var invalidChars = Path.GetInvalidFileNameChars();
+        var safeTitle = string.Concat(title.Select(c => invalidChars.Contains(c) || c is '<' or '>' or ':' or '"' or '/' or '\\' or '|' or '?' or '*' ? '_' : c));
         var folder = Path.Combine(store.DataFolder, "playlogs");
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, $"{safeTitle}-{DateTime.Now:yyyyMMdd-HHmmss}.md");

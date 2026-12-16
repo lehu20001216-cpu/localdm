@@ -19,6 +19,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
+[Trait("Category", "Heavy")]
 public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "localdm-stress-" + Guid.NewGuid().ToString("N"));

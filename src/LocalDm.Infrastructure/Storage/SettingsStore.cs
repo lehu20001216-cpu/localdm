@@ -63,7 +63,6 @@ public sealed class SessionContext : IDisposable
 /// <summary>
 /// 普通设置存储；旧服务地址及凭据引用不再序列化，旧密文不读取或删除。
 /// </summary>
-[SupportedOSPlatform("windows")]
 public sealed class SettingsStore
 {
     /// <summary>

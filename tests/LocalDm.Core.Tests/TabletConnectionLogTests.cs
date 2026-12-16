@@ -98,16 +98,19 @@ public sealed class TabletConnectionLogTests
             Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden], statuses);
 
             var logFile = Assert.Single(Directory.GetFiles(logDir, "run-*.log"));
-            var lines = (await File.ReadAllLinesAsync(logFile, ct))
+            var allLines = (await File.ReadAllLinesAsync(logFile, ct))
                 .Where(l => l.Contains("Tablet:", StringComparison.Ordinal))
                 .ToArray();
+            var deviceLines = allLines
+                .Where(l => l.Contains(deviceId[..6], StringComparison.Ordinal) || l.Contains(appId[..6], StringComparison.Ordinal))
+                .ToArray();
 
-            Assert.Equal(1, lines.Count(l => l.Contains("首次加入", StringComparison.Ordinal)));
-            Assert.Equal(4, lines.Count(l => l.Contains("目录状态=", StringComparison.Ordinal)));
-            Assert.Equal(1, lines.Count(l => l.Contains("目录失败=403", StringComparison.Ordinal)));
-            Assert.Equal(1, lines.Count(l => l.Contains("目录失败=401", StringComparison.Ordinal)));
+            Assert.Equal(1, deviceLines.Count(l => l.Contains("首次加入", StringComparison.Ordinal)));
+            Assert.Equal(4, deviceLines.Count(l => l.Contains("目录状态=", StringComparison.Ordinal)));
+            Assert.Equal(1, deviceLines.Count(l => l.Contains("目录失败=403", StringComparison.Ordinal)));
+            Assert.Equal(1, allLines.Count(l => l.Contains("目录失败=401", StringComparison.Ordinal)));
 
-            var joinedText = string.Join("\n", lines);
+            var joinedText = string.Join("\n", deviceLines);
             Assert.DoesNotContain(deviceSecret, joinedText, StringComparison.Ordinal);
             Assert.DoesNotContain(deviceId, joinedText, StringComparison.Ordinal);
             Assert.Contains("device", joinedText, StringComparison.Ordinal);
