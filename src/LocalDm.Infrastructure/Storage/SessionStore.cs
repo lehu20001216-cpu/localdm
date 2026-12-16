@@ -12,7 +12,7 @@ namespace LocalDm.Infrastructure.Storage;
 /// 事务失败时三者均不改变。单进程串行处理写操作（同一 SemaphoreSlim）。
 /// </summary>
 public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMessageHistory, IPrivateMessageStore,
-    IPrivateAssetDispatchStore, ISecretSubmissionStore, IDisposable
+    IPrivateAssetDispatchStore, ISecretSubmissionStore, IReadingProgressStore, IDisposable
 {
     private const int MaxPublicMessageTailCacheSize = 512;
 
@@ -2232,6 +2232,137 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         {
             _writeLock.Release();
         }
+    }
+
+    public async Task SaveReadingProgressAsync(
+        string sessionId,
+        string roleId,
+        long characterOffset,
+        ReadingSettings settings,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(roleId))
+        {
+            return;
+        }
+
+        ArgumentNullException.ThrowIfNull(settings);
+        var clamped = ReadingSettings.Clamp(settings);
+        var safeOffset = Math.Max(0, characterOffset);
+
+        await InitializeAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                "INSERT INTO role_reading_progress " +
+                "(session_id, role_id, character_offset, font_size, line_spacing, focus_mode, prefer_text, source_page_number, columns, updated_at) " +
+                "VALUES ($session, $role, $offset, $fontSize, $lineSpacing, $focusMode, $preferText, $sourcePage, $columns, $updatedAt) " +
+                "ON CONFLICT (session_id, role_id) DO UPDATE SET " +
+                "character_offset = excluded.character_offset, " +
+                "font_size = excluded.font_size, " +
+                "line_spacing = excluded.line_spacing, " +
+                "focus_mode = excluded.focus_mode, " +
+                "prefer_text = excluded.prefer_text, " +
+                "source_page_number = excluded.source_page_number, " +
+                "columns = excluded.columns, " +
+                "updated_at = excluded.updated_at";
+            command.Parameters.AddWithValue("$session", sessionId);
+            command.Parameters.AddWithValue("$role", roleId);
+            command.Parameters.AddWithValue("$offset", safeOffset);
+            command.Parameters.AddWithValue("$fontSize", clamped.FontSize);
+            command.Parameters.AddWithValue("$lineSpacing", clamped.LineSpacing);
+            command.Parameters.AddWithValue("$focusMode", clamped.FocusMode ? 1 : 0);
+            command.Parameters.AddWithValue("$preferText", clamped.PreferText ? 1 : 0);
+            command.Parameters.AddWithValue("$sourcePage", clamped.SourcePageNumber);
+            command.Parameters.AddWithValue("$columns", clamped.Columns);
+            command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<RoleReadingProgressRecord?> LoadReadingProgressAsync(
+        string sessionId,
+        string roleId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(roleId))
+        {
+            return null;
+        }
+
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT session_id, role_id, character_offset, font_size, line_spacing, focus_mode, prefer_text, source_page_number, columns, updated_at " +
+            "FROM role_reading_progress WHERE session_id = $session AND role_id = $role";
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$role", roleId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return ReadRoleReadingProgress(reader);
+    }
+
+    public async Task<IReadOnlyDictionary<string, RoleReadingProgressRecord>> LoadSessionReadingProgressAsync(
+        string sessionId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return new Dictionary<string, RoleReadingProgressRecord>(StringComparer.Ordinal);
+        }
+
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT session_id, role_id, character_offset, font_size, line_spacing, focus_mode, prefer_text, source_page_number, columns, updated_at " +
+            "FROM role_reading_progress WHERE session_id = $session";
+        command.Parameters.AddWithValue("$session", sessionId);
+        var result = new Dictionary<string, RoleReadingProgressRecord>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var record = ReadRoleReadingProgress(reader);
+            result[record.RoleId] = record;
+        }
+
+        return result;
+    }
+
+    private static RoleReadingProgressRecord ReadRoleReadingProgress(SqliteDataReader reader)
+    {
+        var sessionId = reader.GetString(0);
+        var roleId = reader.GetString(1);
+        var offset = Math.Max(0, reader.GetInt64(2));
+        var settings = ReadingSettings.Clamp(new ReadingSettings
+        {
+            FontSize = reader.GetInt32(3),
+            LineSpacing = reader.GetString(4),
+            FocusMode = reader.GetInt32(5) != 0,
+            PreferText = reader.GetInt32(6) != 0,
+            SourcePageNumber = reader.GetInt32(7),
+            Columns = reader.GetInt32(8),
+        });
+        var updatedAt = DateTimeOffset.TryParse(
+            reader.GetString(9),
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.RoundtripKind,
+            out var parsed)
+            ? parsed
+            : DateTimeOffset.MinValue;
+        return new RoleReadingProgressRecord(sessionId, roleId, offset, settings, updatedAt);
     }
 
     private static string LoadSchema() => SqliteSchemaSql.Text;

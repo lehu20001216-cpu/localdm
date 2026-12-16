@@ -193,5 +193,20 @@ internal static class SqliteSchemaSql
             played_at     TEXT NULL,
             PRIMARY KEY (session_id, phase_id, asset_kind, asset_id, role_id)
         );
+
+        -- 角色阅读进度与设置：按 (session_id, role_id) 持久化，主机重启恢复存档后保留上次阅读位置。
+        CREATE TABLE IF NOT EXISTS role_reading_progress (
+            session_id         TEXT NOT NULL,
+            role_id            TEXT NOT NULL,
+            character_offset   INTEGER NOT NULL DEFAULT 0,
+            font_size          INTEGER NOT NULL DEFAULT 19,
+            line_spacing       TEXT NOT NULL DEFAULT '1.95',
+            focus_mode         INTEGER NOT NULL DEFAULT 0,
+            prefer_text        INTEGER NOT NULL DEFAULT 0,
+            source_page_number INTEGER NOT NULL DEFAULT 1,
+            columns            INTEGER NOT NULL DEFAULT 2,
+            updated_at         TEXT NOT NULL,
+            PRIMARY KEY (session_id, role_id)
+        );
         """;
 }
