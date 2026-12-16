@@ -82,17 +82,17 @@ describe('主持人朗读的原位句级高亮与实时语音控制', () => {
     render(<ProductionShell adapter={adapter} />)
     await act(async () => { await Promise.resolve() })
 
-    // 1. 直接绑定后端 isSpeaking：首帧即呈现实时声纹条与「停止朗读」主控
-    const stopBtn = screen.getByTestId('host-speech-wave')
+    // 1. 直接绑定后端 isSpeaking：首帧即呈现朗读声纹状态与「停止朗读」主控
+    const wave = screen.getByTestId('host-speech-wave')
+    expect(screen.getByRole('status', { name: '正在朗读' }).classList.contains('run')).toBe(true)
+    const stopBtn = wave
     expect(stopBtn.getAttribute('aria-label')).toBe('停止朗读')
-    const bars = screen.getByLabelText('正在朗读')
-    expect(bars.classList.contains('run')).toBe(true)
 
-    // 2. 任意普通句子（非硬编码例句）也可原位高亮，且切换句游标不重挂载字幕容器
+    // 2. 任意普通句子（非硬编码例句）也可原位高亮，推进句游标后更新当前句
     const subtitle = screen.getByTestId('current-subtitle')
-    const activeBefore = screen.getByTestId('current-speech-sentence')
-    expect(activeBefore.classList.contains('is-current')).toBe(true)
-    expect(activeBefore.textContent).toBe('第一句已读完。')
+    const currentSentenceBefore = subtitle.querySelector('[data-testid="current-speech-sentence"]')
+    expect(currentSentenceBefore?.classList.contains('is-current')).toBe(true)
+    expect(currentSentenceBefore?.textContent).toBe('第一句已读完。')
 
     // 推进到第 2 句
     const secondSentence = '第二句正在朗读中，地点甲和地点乙线索卡马上出现在你的平板上。'
@@ -110,10 +110,9 @@ describe('主持人朗读的原位句级高亮与实时语音控制', () => {
       await Promise.resolve()
     })
 
-    expect(screen.getByTestId('current-subtitle')).toBe(subtitle)
-    const activeAfter = screen.getByTestId('current-speech-sentence')
-    expect(activeAfter.classList.contains('is-current')).toBe(true)
-    expect(activeAfter.textContent).toBe(secondSentence)
+    const currentSentenceAfter = subtitle.querySelector('[data-testid="current-speech-sentence"]')
+    expect(currentSentenceAfter?.classList.contains('is-current')).toBe(true)
+    expect(currentSentenceAfter?.textContent).toBe(secondSentence)
 
     fireEvent.click(stopBtn)
     expect(sent).toContainEqual({ command: 'voice.stop-reading', payload: {} })

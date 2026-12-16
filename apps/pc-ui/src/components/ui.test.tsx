@@ -101,12 +101,20 @@ describe('共用按住与分段控件', () => {
       fireEvent.lostPointerCapture(button, { pointerId: 2 })
       vi.advanceTimersByTime(920)
       expect(confirm).not.toHaveBeenCalled()
-      fireEvent.keyDown(button, { key: 'Enter' })
-      fireEvent.blur(button)
-      vi.advanceTimersByTime(920)
+      // First activation arms without firing; blur cancels armed state
+      fireEvent.click(button)
       expect(confirm).not.toHaveBeenCalled()
-      fireEvent.keyDown(button, { key: 'Enter' })
-      vi.advanceTimersByTime(920)
+      fireEvent.blur(button)
+      expect(confirm).not.toHaveBeenCalled()
+      // Two-step confirmation: first click arms, second click confirms without holding
+      fireEvent.click(button)
+      expect(confirm).not.toHaveBeenCalled()
+      fireEvent.click(button)
+      expect(confirm).toHaveBeenCalledTimes(1)
+      // Escape cancels armed state
+      fireEvent.click(button)
+      fireEvent.keyDown(button, { key: 'Escape' })
+      fireEvent.click(button)
       expect(confirm).toHaveBeenCalledTimes(1)
     } finally { vi.useRealTimers() }
   })

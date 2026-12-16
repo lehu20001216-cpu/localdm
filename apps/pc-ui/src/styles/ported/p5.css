@@ -106,8 +106,8 @@
 
 /* ---------- P5S3: dictation & appearance (clip-path theme spread) ---------- */
 #p5s3 .sc-layer{position:absolute;inset:0;color:var(--ink);background:var(--deep)}
-#p5s3 .sc-layer[data-local="night"]{--bg:#1B0A0E;--deep:#12060A;--glow:#3A121B;--panel:#2A1016;--high:#3A1820;--ink:#F6EBDD;--ink2:#CDB9A8;--ink3:#9A8274;--line:#4A2229;--brass:#D9B26F;--on-brass:#2A1405;--warn:#F0A08C}
-#p5s3 .sc-layer[data-local="day"]{--bg:#F3ECE2;--deep:#E9DFD2;--glow:#FFF8EC;--panel:#FFFBF5;--high:#EADCCB;--ink:#2A1517;--ink2:#5E4740;--ink3:#8A7366;--line:#DCCBBB;--brass:#8E2B33;--on-brass:#FFF6EC;--warn:#B3402A}
+#p5s3 .sc-layer[data-local="night"]{--bg:#1B0A0E;--deep:#12060A;--glow:#3A121B;--panel:#2A1016;--high:#3A1820;--ink:#F6EBDD;--ink2:#CDB9A8;--ink3:#BA9E8D;--line:#4A2229;--brass:#D9B26F;--on-brass:#2A1405;--warn:#F0A08C}
+#p5s3 .sc-layer[data-local="day"]{--bg:#F3ECE2;--deep:#E9DFD2;--glow:#FFF8EC;--panel:#FFFBF5;--high:#EADCCB;--ink:#2A1517;--ink2:#5E4740;--ink3:#6B544A;--line:#DCCBBB;--brass:#8E2B33;--on-brass:#FFF6EC;--warn:#A63621}
 #p5s3 .sc-layer[data-local="day"] .bgx{background:radial-gradient(60% 55% at 45% 36%,var(--glow),transparent 72%),repeating-linear-gradient(90deg,rgba(120,80,50,.05) 0 1px,transparent 1px 24px),linear-gradient(180deg,var(--bg),var(--deep))}
 #p5s3 .sc-under{z-index:1;pointer-events:none}
 #p5s3 .sc-main{z-index:2}

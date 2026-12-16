@@ -155,10 +155,7 @@ describe('窄窗场控抽屉（<=1100px）对齐第二版原稿', () => {
     const first = mountHost(createHostSnapshot())
     const edge1040 = await screen.findByRole('button', { name: '展开场控抽屉' })
     expect(edge1040.getAttribute('aria-expanded')).toBe('false')
-    const drawer1040 = screen.getByTestId('host-control-drawer')
-    expect(drawer1040.classList.contains('ans')).toBe(true)
-    expect(drawer1040.classList.contains('sb')).toBe(true)
-    expect(drawer1040.getAttribute('aria-hidden')).toBe('true')
+    expect(screen.queryByTestId('host-control-drawer')).toBeNull()
     first.adapter.dispose()
     cleanup()
 
@@ -187,7 +184,6 @@ describe('窄窗场控抽屉（<=1100px）对齐第二版原稿', () => {
     expect(drawer.classList.contains('sb')).toBe(true)
     expect(drawer.classList.contains('open')).toBe(true)
     expect(drawer.classList.contains('in')).toBe(true)
-    expect(drawer.getAttribute('aria-hidden')).toBe('false')
     expect(within(drawer).getByText('本环主持指引')).toBeTruthy()
     expect(within(drawer).getAllByRole('button', { name: '收起' })).toHaveLength(1)
 
@@ -197,14 +193,14 @@ describe('窄窗场控抽屉（<=1100px）对齐第二版原稿', () => {
 
     // Esc 退出抽屉并将焦点归还给边缘把手
     fireEvent.keyDown(window, { key: 'Escape' })
-    await waitFor(() => expect(drawer.getAttribute('aria-hidden')).toBe('true'))
+    await waitFor(() => expect(screen.queryByTestId('host-control-drawer')).toBeNull())
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '展开场控抽屉' }))
 
     // 重新展开后推进到下一环，抽屉应自动收起
     fireEvent.click(screen.getByRole('button', { name: '展开场控抽屉' }))
-    expect(drawer.getAttribute('aria-hidden')).toBe('false')
+    expect(screen.getByTestId('host-control-drawer')).toBeTruthy()
     publish(createHostSnapshot(2))
-    await waitFor(() => expect(drawer.getAttribute('aria-hidden')).toBe('true'))
+    await waitFor(() => expect(screen.queryByTestId('host-control-drawer')).toBeNull())
 
     adapter.dispose()
   })

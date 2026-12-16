@@ -147,6 +147,70 @@ public sealed class DictationModelStore
         }
     }
 
+    public sealed record DictationDiagnosticReport(
+        bool Ready,
+        string Destination,
+        bool HasVadModel,
+        bool HasAsrModel,
+        IReadOnlyList<string> MissingItems,
+        string Summary);
+
+    /// <summary>只读检查本机语音识别所需的 VAD 与 Qwen3-ASR 模型文件状态，不执行任何下载或写盘。</summary>
+    public DictationDiagnosticReport InspectDiagnostics()
+    {
+        var missing = new List<string>();
+        var hasVad = IsVadReady;
+        if (!hasVad)
+        {
+            missing.Add(VadModelFileName);
+        }
+
+        var asrMissing = new List<string>();
+        if (!Directory.Exists(Destination))
+        {
+            asrMissing.Add($"{ModelName}/");
+        }
+        else
+        {
+            foreach (var file in RequiredFiles)
+            {
+                if (!File.Exists(Path.Combine(Destination, file)))
+                {
+                    asrMissing.Add(file);
+                }
+            }
+            var tokenizerDir = Path.Combine(Destination, "tokenizer");
+            if (!Directory.Exists(tokenizerDir) || !Directory.EnumerateFileSystemEntries(tokenizerDir).Any())
+            {
+                asrMissing.Add("tokenizer/");
+            }
+        }
+
+        var hasAsr = asrMissing.Count == 0 && File.Exists(Path.Combine(Destination, "ready.txt"));
+        if (!hasAsr)
+        {
+            if (asrMissing.Count > 0)
+            {
+                missing.AddRange(asrMissing);
+            }
+            else
+            {
+                missing.Add("ready.txt");
+            }
+        }
+
+        var ready = hasVad && hasAsr;
+        var summary = ready
+            ? "本机语音识别模型完整（VAD + Qwen3-ASR 0.6B Int8）"
+            : !hasAsr && !hasVad
+                ? "缺少本机语音模型与 VAD 文件"
+                : !hasAsr
+                    ? "缺少 Qwen3-ASR 0.6B Int8 语音模型文件"
+                    : "缺少 silero_vad.onnx 端点检测模型";
+
+        return new DictationDiagnosticReport(ready, Destination, hasVad, hasAsr, missing, summary);
+    }
+
     public bool IsReady
     {
         get

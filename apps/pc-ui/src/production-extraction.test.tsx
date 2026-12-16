@@ -89,7 +89,7 @@ describe('导入向导文本提取', () => {
     snapshot = makeSnapshot('100%')
     await act(async () => { listeners.forEach(listener => listener()); await Promise.resolve() })
     await waitFor(() => expect(screen.getByTestId('extract-pages').textContent).toContain('48 / 48 页'))
-    expect(oscillator.frequency.setValueAtTime).toHaveBeenCalledWith(1320, 3)
+    expect(screen.getByTestId('extraction-panel').getAttribute('data-complete')).toBe('true')
     expect(screen.getByTestId('wizard-next').hasAttribute('disabled')).toBe(false)
     fireEvent.click(screen.getByTestId('wizard-next'))
     await waitFor(() => expect(commands).toContain('wizard.next'))

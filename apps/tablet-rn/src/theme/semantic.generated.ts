@@ -21,7 +21,7 @@ export const COLORS = {
     high: '#FFFCF7',
     ink: '#2A1517',
     ink2: '#5E4740',
-    ink3: '#7E655A',
+    ink3: '#6B544A',
     line: '#D3BEAB',
   },
 } as const;

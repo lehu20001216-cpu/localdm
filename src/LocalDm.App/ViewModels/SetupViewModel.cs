@@ -74,7 +74,7 @@ public sealed partial class SetupViewModel : ObservableObject
 
         CheckConnectionCommand = new RelayCommand(CheckConnectionAsync, () => !Busy);
         CheckVoicesCommand = new RelayCommand(() => { RefreshVoices(); return Task.CompletedTask; }, () => !Busy);
-        PreviewVoiceCommand = new RelayCommand(PreviewVoiceAsync, () => !Busy && AvailableVoices.Count > 0);
+        PreviewVoiceCommand = new RelayCommand(() => PreviewVoiceAsync(null), () => !Busy && AvailableVoices.Count > 0);
         RefreshMicrophonesCommand = new RelayCommand(() => { RefreshMicrophones(); return Task.CompletedTask; }, () => !Busy);
         ToggleMicTestCommand = new RelayCommand(() => { ToggleMicTest(); return Task.CompletedTask; }, () => !Busy && _dictation is not null);
         SaveCommand = new RelayCommand(SaveAsync, () => !Busy);
@@ -691,8 +691,13 @@ public sealed partial class SetupViewModel : ObservableObject
             : $"检测到 {AvailableVoices.Count} 个中文声音。";
     }
 
-    private async Task PreviewVoiceAsync()
+    public async Task PreviewVoiceAsync(string? voiceIdOverride = null)
     {
+        if (Busy || AvailableVoices.Count == 0)
+        {
+            return;
+        }
+        var targetVoice = string.IsNullOrWhiteSpace(voiceIdOverride) ? VoiceId : voiceIdOverride;
         Busy = true;
         try
         {
@@ -703,7 +708,7 @@ public sealed partial class SetupViewModel : ObservableObject
                 GenerationId = "setup-preview",
                 SafeText = "这是音色试听，只读出这一句。",
             };
-            await _tts.SpeakAsync(item, string.IsNullOrWhiteSpace(VoiceId) ? null : VoiceId, CancellationToken.None);
+            await _tts.SpeakAsync(item, string.IsNullOrWhiteSpace(targetVoice) ? null : targetVoice, CancellationToken.None);
             Status = "试听完成。";
         }
         catch (DomainRuleException ex)
@@ -885,7 +890,7 @@ public sealed partial class SetupViewModel : ObservableObject
     }
 
     /// <summary>数据根目录（settings.json 所在目录的同级）；百炼密钥以 DPAPI 密文存在它下面。</summary>
-    private string DataRootPath => System.IO.Path.GetDirectoryName(_settingsStore.SettingsPath) ?? string.Empty;
+    internal string DataRootPath => System.IO.Path.GetDirectoryName(_settingsStore.SettingsPath) ?? string.Empty;
 
     private void ApplyCloudVoice(ToolSettings settings)
     {

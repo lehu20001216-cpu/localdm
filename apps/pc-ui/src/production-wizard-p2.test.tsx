@@ -58,10 +58,6 @@ function createMockAdapter(initial: PcShellSnapshot) {
     dispose: () => {},
     command: async (request: PcActionRequest) => {
       commands.push(request)
-      if (request.command === 'wizard.save-cards' && snapshot.wizard) {
-        snapshot = { ...snapshot, wizard: { ...snapshot.wizard, status: '线索卡已确认', busy: false } }
-        listeners.forEach(listener => listener())
-      }
       if (request.command === 'wizard.edit' && snapshot.wizard) {
         const { operation, value, row, column, cell } = request.payload
         const nextWizard = structuredClone(snapshot.wizard)
@@ -92,6 +88,10 @@ function createMockAdapter(initial: PcShellSnapshot) {
         snapshot = { ...snapshot, wizard: nextWizard }
         listeners.forEach(listener => listener())
       }
+      if (request.command === 'wizard.save-cards' && snapshot.wizard) {
+        snapshot = { ...snapshot, wizard: { ...snapshot.wizard, status: '线索卡已确认' } }
+        listeners.forEach(listener => listener())
+      }
       return { accepted: true, command: request.command }
     },
   } as unknown as WebView2Adapter
@@ -106,7 +106,7 @@ describe('生产壳 PC 导入向导 p2', () => {
     render(<ProductionShell adapter={adapter} />)
 
     expect(screen.getByTestId('p2-stage').id).toBe('p2s1')
-    fireEvent.click(screen.getByRole('button', { name: '选择剧本文件夹' }))
+    fireEvent.click(screen.getByRole('button', { name: /选一个剧本文件夹/ }))
     fireEvent.click(screen.getByRole('button', { name: '减少人数' }))
     await waitFor(() => {
       expect(commands.some(request => request.command === 'wizard.choose-folder')).toBe(true)
@@ -126,8 +126,8 @@ describe('生产壳 PC 导入向导 p2', () => {
     render(<ProductionShell adapter={adapter} />)
     expect(document.querySelectorAll('select')).toHaveLength(0)
     expect(screen.getByText('还有 1 组没归类')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '未命名 07.pdf 分类' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '归类为线索卡' }))
+    fireEvent.click(screen.getByRole('button', { name: /未命名 07\.pdf/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '线索卡' }))
     await waitFor(() => {
       expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'group-kind' && request.payload.value === 'Clue')).toBe(true)
       expect(screen.getByText('都归好类了')).toBeTruthy()
@@ -164,19 +164,19 @@ describe('生产壳 PC 导入向导 p2', () => {
     fireEvent.change(titleInput, { target: { value: '开场读本' } })
     fireEvent.blur(titleInput)
 
+    // 切换到第 2 环进行类别编辑、上移与依据展开
     fireEvent.click(screen.getByRole('button', { name: '第一轮搜证' }))
-    fireEvent.click(screen.getByRole('button', { name: '讨论' }))
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '将第一轮搜证上移' }))
-    })
-    fireEvent.click(screen.getByRole('button', { name: '查看第一轮搜证依据' }))
+    const kindGroup = screen.getByRole('group', { name: '环节2类别' })
+    fireEvent.click(Array.from(kindGroup.querySelectorAll('button')).find(b => b.textContent === '讨论')!)
+    fireEvent.click(screen.getByRole('button', { name: '将第一轮搜证上移' }))
 
     await waitFor(() => {
       expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'flow-title' && request.payload.value === '开场读本')).toBe(true)
       expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'flow-kind' && request.payload.value === 'Discuss')).toBe(true)
       expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'flow-move' && request.payload.value === 'up')).toBe(true)
     })
-    const evidenceDialog = screen.getByRole('dialog')
+    fireEvent.click(screen.getByRole('button', { name: /查看第一轮搜证依据/ }))
+    const evidenceDialog = screen.getByRole('dialog', { name: '核对依据页' })
     expect(evidenceDialog.textContent).toContain('组织者手册 · 第 2 页')
   })
 
@@ -221,17 +221,17 @@ describe('生产壳 PC 导入向导 p2', () => {
     const { adapter, commands } = createMockAdapter(snapshot)
 
     render(<ProductionShell adapter={adapter} />)
-    fireEvent.click(screen.getByRole('button', { name: '下一步 · 分配领取者' }))
+    fireEvent.click(screen.getByTestId('wizard-next'))
     expect(screen.getByTestId('p2-stage').id).toBe('p2s5')
 
-    fireEvent.click(screen.getByRole('button', { name: '选择线索 01' }))
-    fireEvent.click(screen.getByRole('button', { name: '分配到一号位' }))
+    fireEvent.click(screen.getByRole('button', { name: '线索 01' }))
+    fireEvent.click(screen.getByRole('button', { name: /分配到一号位/ }))
 
     await waitFor(() => {
       expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'card-recipient' && request.payload.value === '一号位')).toBe(true)
     })
 
-    const finishButton = screen.getByRole('button', { name: '完成导入' }) as HTMLButtonElement
+    const finishButton = screen.getByTestId('wizard-next') as HTMLButtonElement
     expect(finishButton.disabled).toBe(false)
     await act(async () => {
       fireEvent.click(finishButton)
@@ -336,16 +336,19 @@ describe('生产壳 PC 导入向导 p2', () => {
     fireEvent.keyDown(titleInput, { key: 'Enter', isComposing: true })
     expect(commands.some(c => c.command === 'wizard.edit' && c.payload.operation === 'flow-title')).toBe(false)
 
-    const evidenceTrigger = screen.getByRole('button', { name: '查看阅读剧本依据' })
+    const evidenceTrigger = screen.getByRole('button', { name: /查看阅读剧本依据/ })
     fireEvent.click(evidenceTrigger)
-    expect(screen.getByRole('dialog')).toBeTruthy()
-    fireEvent.keyDown(window, { key: 'Escape' })
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('dialog', { name: '核对依据页' })).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '核对依据页' })).toBeNull()
+    })
+    expect(document.activeElement).toBe(evidenceTrigger)
 
-    fireEvent.click(screen.getByRole('button', { name: '主持' }))
     fireEvent.click(screen.getByRole('button', { name: '最小化' }))
     fireEvent.click(screen.getByRole('button', { name: '最大化或还原' }))
     fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+    fireEvent.click(screen.getByRole('button', { name: '主持' }))
 
     await waitFor(() => {
       expect(commands).toContainEqual({ command: 'nav.host', payload: {} })

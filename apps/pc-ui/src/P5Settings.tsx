@@ -2,9 +2,11 @@ import { paletteVariables, readPack } from './runtimePack'
 import { BackdropControl } from './HostBackdrop'
 import { HostModelMark, displayHostModel } from './HostModelMark'
 import { ExperiencePanel } from './ExperiencePanel'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { HoldButton } from './components/ui'
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from './components/primitives/dialog'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/primitives/select'
 import { isUiSoundEnabled, playUiSound, setUiSoundEnabled } from './ui-sound'
 import type { PcActionRequest, PcSettingsInput, PcShellSnapshot } from './pc-shell-contract'
 import { durationMs } from './styles/designSpec.generated'
@@ -177,6 +179,15 @@ function hasValidNumbers(v: PcSettingsInput): boolean {
     Number.isSafeInteger(vad) && vad >= 300 && vad <= 3000
 }
 
+function formatContextTokens(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '0'
+  if (tokens < 10000 || (tokens < 100000 && tokens % 1024 === 0)) {
+    return `${Math.round(tokens / 1024)}K`
+  }
+  const wan = tokens / 10000
+  return Number.isInteger(wan) ? `${wan} 万` : `${wan.toFixed(1)} 万`
+}
+
 function V2PopupSelect({ id, label, value, options, disabled = false, onChange }: {
   id?: string
   label: string
@@ -185,71 +196,34 @@ function V2PopupSelect({ id, label, value, options, disabled = false, onChange }
   disabled?: boolean
   onChange: (value: string) => void
 }) {
-  const [open, setOpen] = useState(false)
-  const listboxId = useId()
-  const rootRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
   const current = options.find(o => o.value === value)
-
-  useEffect(() => {
-    const close = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
-    }
-    window.addEventListener('pointerdown', close)
-    return () => window.removeEventListener('pointerdown', close)
-  }, [])
-
   return (
-    <div className="sel" ref={rootRef}>
-      <button
-        ref={triggerRef}
-        id={id}
-        type="button"
-        aria-label={label}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={open ? listboxId : undefined}
+    <div className="sel">
+      <Select
+        value={value}
         disabled={disabled}
-        onClick={() => { if (!disabled) setOpen(o => !o) }}
-        onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); setOpen(false) } }}
-      >
-        <span>{current?.label ?? value}</span>
-        <V2Svg path={ICON_DOWN} className="i" />
-      </button>
-      <div
-        id={listboxId}
-        className="pop"
-        role="listbox"
-        aria-label={label}
-        aria-hidden={!open}
-        inert={!open}
-        hidden={!open}
-        onKeyDown={event => {
-          if (event.key === 'Escape') {
-            event.preventDefault()
-            setOpen(false)
-            triggerRef.current?.focus()
-          }
+        onValueChange={next => {
+          onChange(next)
+          playUiSound('tap')
         }}
       >
-        {options.map(option => (
-          <button
-            key={option.value}
-            type="button"
-            role="option"
-            aria-selected={value === option.value}
-            className={value === option.value ? 'on' : ''}
-            onClick={() => {
-              onChange(option.value)
-              setOpen(false)
-              playUiSound('tap')
-              triggerRef.current?.focus()
-            }}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
+        <SelectTrigger id={id} unstyled hideIcon aria-label={label} disabled={disabled}>
+          <SelectValue>{current?.label ?? value}</SelectValue>
+          <V2Svg path={ICON_DOWN} className="i" />
+        </SelectTrigger>
+        <SelectContent unstyled className="pop" aria-label={label} position="popper" sideOffset={6}>
+          {options.map(option => (
+            <SelectItem
+              key={option.value}
+              value={option.value}
+              unstyled
+              className={value === option.value ? 'on' : ''}
+            >
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   )
 }
@@ -272,10 +246,82 @@ function V2ModelPicker({
   const [open, setOpen] = useState(false)
   const [prov, setProv] = useState('')
   const [query, setQuery] = useState('')
+  const [panelStyle, setPanelStyle] = useState<CSSProperties | undefined>(undefined)
   const listboxId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const updatePosition = () => {
+      const trigger = triggerRef.current
+      const rect = trigger?.getBoundingClientRect()
+      if (!trigger || !rect || (rect.width === 0 && rect.height === 0)) return
+      const margin = 12
+      const portalEl = trigger.closest('#dm-v2') as HTMLElement | null
+      if (portalEl && portalEl.offsetWidth > 0 && portalEl.offsetHeight > 0) {
+        const portalRect = portalEl.getBoundingClientRect()
+        const scaleX = portalRect.width / portalEl.offsetWidth || 1
+        const scaleY = portalRect.height / portalEl.offsetHeight || 1
+        const stageW = portalEl.offsetWidth
+        const stageH = portalEl.offsetHeight
+        const localRight = (rect.right - portalRect.left) / scaleX
+        const localTop = (rect.top - portalRect.top) / scaleY
+        const localBottom = (rect.bottom - portalRect.top) / scaleY
+        const panelWidth = Math.min(610, Math.max(320, stageW - margin * 2))
+        const panelHeight = Math.min(372, Math.max(240, stageH - margin * 2))
+        const left = Math.max(margin, Math.min(stageW - panelWidth - margin, localRight - panelWidth))
+        const belowTop = localBottom + margin
+        const aboveTop = localTop - margin - panelHeight
+        const top = belowTop + panelHeight <= stageH - margin
+          ? belowTop
+          : aboveTop >= margin
+            ? aboveTop
+            : Math.max(margin, Math.min(stageH - panelHeight - margin, belowTop))
+        setPanelStyle({
+          position: 'absolute',
+          top: Math.round(top),
+          left: Math.round(left),
+          right: 'auto',
+          bottom: 'auto',
+          width: Math.round(panelWidth),
+          maxHeight: Math.round(panelHeight),
+          zIndex: 60,
+        })
+        return
+      }
+      const vw = window.innerWidth || 1600
+      const vh = window.innerHeight || 900
+      const panelWidth = Math.min(610, Math.max(320, vw - margin * 2))
+      const panelHeight = Math.min(372, Math.max(240, vh - margin * 2))
+      const left = Math.max(margin, Math.min(vw - panelWidth - margin, rect.right - panelWidth))
+      const belowTop = rect.bottom + margin
+      const aboveTop = rect.top - margin - panelHeight
+      const top = belowTop + panelHeight <= vh - margin
+        ? belowTop
+        : aboveTop >= margin
+          ? aboveTop
+          : Math.max(margin, Math.min(vh - panelHeight - margin, belowTop))
+      setPanelStyle({
+        position: 'fixed',
+        top: Math.round(top),
+        left: Math.round(left),
+        right: 'auto',
+        bottom: 'auto',
+        width: Math.round(panelWidth),
+        maxHeight: Math.round(panelHeight),
+        zIndex: 60,
+      })
+    }
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [open])
 
   const current = options.find(o => o.value === value)
   const providers = useMemo(() => {
@@ -295,14 +341,6 @@ function V2ModelPicker({
     })
   }, [options, prov, query])
 
-  useEffect(() => {
-    const close = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
-    }
-    window.addEventListener('pointerdown', close)
-    return () => window.removeEventListener('pointerdown', close)
-  }, [])
-
   function focusOption(target: 'selected' | 'first' | 'last' | number) {
     const items = [...(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])]
     if (!items.length) return
@@ -320,21 +358,14 @@ function V2ModelPicker({
       setOpen(true)
       const target = event.key === 'End' ? 'last' : event.key === 'Home' ? 'first' : 'selected'
       requestAnimationFrame(() => focusOption(target))
-    } else if (event.key === 'Escape' && open) {
-      event.preventDefault()
-      setOpen(false)
     }
   }
 
   function handleListKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     const items = [...(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])]
     const currentIndex = items.findIndex(el => el === document.activeElement)
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      setOpen(false)
-      triggerRef.current?.focus()
-    } else if (event.target instanceof HTMLInputElement && event.key !== 'ArrowDown') return
-    else if (event.key === 'ArrowDown') {
+    if (event.target instanceof HTMLInputElement && event.key !== 'ArrowDown') return
+    if (event.key === 'ArrowDown') {
       event.preventDefault()
       focusOption(currentIndex < 0 ? 0 : currentIndex + 1)
     } else if (event.key === 'ArrowUp') {
@@ -346,130 +377,134 @@ function V2ModelPicker({
     } else if (event.key === 'End') {
       event.preventDefault()
       focusOption('last')
-    } else if (event.key === 'Tab') {
-      setOpen(false)
     }
   }
 
   return (
     <div className="sel ms" ref={rootRef}>
-      <button
-        ref={triggerRef}
-        id="actual-model"
-        type="button"
-        role="combobox"
-        className="mt"
-        data-slot="select-trigger"
-        aria-label="模型选择"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={open ? listboxId : undefined}
-        disabled={disabled}
-        onClick={() => {
-          if (disabled) return
-          const next = !open
-          setOpen(next)
-          if (next) requestAnimationFrame(() => focusOption('selected'))
-        }}
-        onKeyDown={event => { if (!disabled) handleTriggerKeyDown(event) }}
-      >
-        {current?.value === 'none' || !current ? (
-          <span>未选择</span>
-        ) : (
-          <>
-            <ModelItemMark id={current.value} rawName={current.rawName} />
-            {current.disabled ? <em>（当前不可用）</em> : <em>{levels[effort ?? 'default']}</em>}
-          </>
-        )}
-        <V2Svg path={ICON_DOWN} className="i" />
-      </button>
-
-      <div
-        ref={listRef}
-        id={listboxId}
-        className="mp"
-        role="listbox"
-        aria-label="模型选择"
-        aria-hidden={!open}
-        inert={!open}
-        hidden={!open}
-        onKeyDown={handleListKeyDown}
-      >
-        <nav aria-label="模型提供方">
-          <button type="button" className={prov === '' ? 'on' : ''} aria-label="全部" onClick={() => setProv('')}>
-            <V2Svg path={ICON_GRID} className="i li" />
+      <Dialog open={open} onOpenChange={next => { if (!disabled) setOpen(next) }} modal={false}>
+        <DialogTrigger asChild>
+          <button
+            ref={triggerRef}
+            id="actual-model"
+            type="button"
+            className="mt"
+            data-slot="select-trigger"
+            aria-label="模型选择"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-controls={open ? listboxId : undefined}
+            disabled={disabled}
+            onKeyDown={event => { if (!disabled) handleTriggerKeyDown(event) }}
+          >
+            {current?.value === 'none' || !current ? (
+              <span>未选择</span>
+            ) : (
+              <>
+                <ModelItemMark id={current.value} rawName={current.rawName} />
+                {current.disabled ? <em>（当前不可用）</em> : <em>{levels[effort ?? 'default']}</em>}
+              </>
+            )}
+            <V2Svg path={ICON_DOWN} className="i" />
           </button>
-          {providers.map(p => (
-            <button
-              key={p}
-              type="button"
-              className={prov === p ? 'on' : ''}
-              aria-label={p}
-              onClick={() => setProv(p)}
-            >
-              <BrandLogo id={p} decorative />
-              {!p.toLowerCase().includes('claude') && !p.toLowerCase().includes('openai') ? <span>{p.slice(0, 2)}</span> : null}
+        </DialogTrigger>
+
+        <DialogContent
+          unstyled
+          hideOverlay
+          showCloseButton={false}
+          aria-describedby={undefined}
+          className="mp"
+          style={panelStyle}
+          aria-label="模型选择"
+          onOpenAutoFocus={event => {
+            event.preventDefault()
+            requestAnimationFrame(() => focusOption('selected'))
+          }}
+          onCloseAutoFocus={event => {
+            event.preventDefault()
+            triggerRef.current?.focus()
+          }}
+          onInteractOutside={event => {
+            if (rootRef.current?.contains(event.target as Node)) event.preventDefault()
+          }}
+          onKeyDown={handleListKeyDown}
+        >
+          <DialogTitle className="sr-only">选择模型与思考深度</DialogTitle>
+          <nav aria-label="模型提供方">
+            <button type="button" className={prov === '' ? 'on' : ''} aria-label="全部" onClick={() => setProv('')}>
+              <V2Svg path={ICON_GRID} className="i li" />
             </button>
-          ))}
-        </nav>
-        <div className="ml">
-          <label>
-            <V2Svg path={ICON_FIND} className="i li" />
-            <input
-              id="mq"
-              type="search"
-              placeholder="找模型"
-              aria-label="搜索模型"
-              tabIndex={open ? 0 : -1}
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-            />
-          </label>
-          {filtered.map(option => (
-            <button
-              key={option.value}
-              type="button"
-              role="option"
-              aria-label={option.label}
-              tabIndex={open ? 0 : -1}
-              aria-selected={value === option.value}
-              disabled={option.disabled}
-              className={value === option.value ? 'on' : ''}
-              onClick={() => {
-                onChange(option.value)
-                setOpen(false)
-                playUiSound('tap')
-                triggerRef.current?.focus()
-              }}
-            >
-              {option.value === 'none' ? (
-                <span>未选择</span>
-              ) : (
-                <>
-                  <ModelItemMark id={option.value} rawName={option.rawName} />
-                  {option.disabled ? <span>（当前不可用）</span> : null}
-                </>
-              )}
-            </button>
-          ))}
-        </div>
-        <div className="me">
-          <p>思考深度</p>
-          {(Object.keys(levels) as Effort[]).map(level => (
-            <button
-              key={level}
-              type="button"
-              className={effort === level ? 'on' : ''}
-              tabIndex={open ? 0 : -1}
-              aria-pressed={level === (effort ?? 'default')}
-              disabled={!onSelectEffort || disabled || (level !== 'default' && !supported?.includes(level))}
-              onClick={() => { onSelectEffort?.(level); setOpen(false); triggerRef.current?.focus() }}
-            >
-              {levels[level]}
-            </button>
-          ))}
-        </div>
-      </div>
+            {providers.map(p => (
+              <button
+                key={p}
+                type="button"
+                className={prov === p ? 'on' : ''}
+                aria-label={p}
+                onClick={() => setProv(p)}
+              >
+                <BrandLogo id={p} decorative />
+                {!hasBrandLogo(p) ? <span>{p.slice(0, 2)}</span> : null}
+              </button>
+            ))}
+          </nav>
+          <div className="ml">
+            <label>
+              <V2Svg path={ICON_FIND} className="i li" />
+              <input
+                id="mq"
+                type="search"
+                placeholder="找模型"
+                aria-label="搜索模型"
+                value={query}
+                onChange={event => setQuery(event.target.value)}
+              />
+            </label>
+            <div ref={listRef} id={listboxId} role="listbox" aria-label="模型列表" tabIndex={-1} className="ml-list">
+              {filtered.map(option => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="option"
+                  aria-label={option.label}
+                  aria-selected={value === option.value}
+                  disabled={option.disabled}
+                  className={value === option.value ? 'on' : ''}
+                  onClick={() => {
+                    onChange(option.value)
+                    setOpen(false)
+                    playUiSound('tap')
+                  }}
+                >
+                  {option.value === 'none' ? (
+                    <span>未选择</span>
+                  ) : (
+                    <>
+                      <ModelItemMark id={option.value} rawName={option.rawName} />
+                      {option.disabled ? <span>（当前不可用）</span> : null}
+                    </>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="me">
+            <p>思考深度</p>
+            {(Object.keys(levels) as Effort[]).map(level => (
+              <button
+                key={level}
+                type="button"
+                className={effort === level ? 'on' : ''}
+                aria-pressed={level === (effort ?? 'default')}
+                disabled={!onSelectEffort || disabled || (level !== 'default' && !supported?.includes(level))}
+                onClick={() => { onSelectEffort?.(level); setOpen(false) }}
+              >
+                {levels[level]}
+              </button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -531,10 +566,13 @@ export function P5Settings({
   const underRef = useRef<HTMLElement | null>(null)
   const [localTheme, setLocalTheme] = useState<'night' | 'day'>(activeLightTheme ? 'day' : 'night')
   const [voicePreviewingId, setVoicePreviewingId] = useState<string | null>(null)
+  const voicePreviewSeenSpeakingRef = useRef(false)
   const voiceTimerRef = useRef<number | null>(null)
+  const [voiceDeleteError, setVoiceDeleteError] = useState('')
   const [checks, setChecks] = useState<{ status: 'idle' | 'running' | 'ok' | 'warn'; detail: string; ms?: number; duration?: number }[]>([])
   const [checking, setChecking] = useState(false)
   const [checkSummary, setCheckSummary] = useState('尚未运行检查')
+  const [copiedRecovery, setCopiedRecovery] = useState<string | null>(null)
   const checkTimersRef = useRef<number[]>([])
   const [openPrompts, setOpenPrompts] = useState<string[]>([])
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null)
@@ -693,7 +731,7 @@ export function P5Settings({
   const contextMin = 8192
   const contextMax = 2000000
   const contextValue = Math.min(contextMax, Math.max(contextMin, value.contextTokens))
-  const contextLabel = `${value.contextTokens / 10000} 万`
+  const contextLabel = formatContextTokens(value.contextTokens)
   const contextPct = `${((contextValue - contextMin) / (contextMax - contextMin)) * 100}%`
   const vadValue = value.dictationVadSilenceMs ?? 420
   const vadMin = 300
@@ -823,21 +861,52 @@ export function P5Settings({
     }, 900)
   }
 
-  function selectAndPreviewVoice(voiceId: string) {
+  useEffect(() => {
+    if (!voicePreviewingId) {
+      voicePreviewSeenSpeakingRef.current = false
+      return
+    }
+    if (state.host.isSpeaking) {
+      voicePreviewSeenSpeakingRef.current = true
+    } else if (voicePreviewSeenSpeakingRef.current) {
+      voicePreviewSeenSpeakingRef.current = false
+      setVoicePreviewingId(null)
+    }
+  }, [state.host.isSpeaking, voicePreviewingId])
+
+  function selectVoice(voiceId: string) {
+    commitImmediate('voiceId', voiceId)
+    playUiSound('tap')
+  }
+
+  function previewVoiceOnly(voiceId: string) {
     if (voicePreviewingId === voiceId) {
       if (voiceTimerRef.current !== null) { window.clearTimeout(voiceTimerRef.current); voiceTimerRef.current = null }
+      voicePreviewSeenSpeakingRef.current = false
       setVoicePreviewingId(null)
       void run({ command: 'voice.stop-reading', payload: {} })
       return
     }
-    commitImmediate('voiceId', voiceId)
     if (!voiceId || voiceId === 'none' || voiceId === 'local-captions' || setup.busy || state.host.isBusy) return
     void run({ command: 'settings.preview-selected-voice', payload: { text: voiceId } }).then(ok => {
       if (!ok) return
+      voicePreviewSeenSpeakingRef.current = false
       setVoicePreviewingId(voiceId)
       if (voiceTimerRef.current !== null) window.clearTimeout(voiceTimerRef.current)
-      voiceTimerRef.current = window.setTimeout(() => setVoicePreviewingId(null), 3500)
+      voiceTimerRef.current = window.setTimeout(() => {
+        if (!voicePreviewSeenSpeakingRef.current) setVoicePreviewingId(null)
+      }, 6000)
     })
+  }
+
+  async function handleDeleteEnrollment() {
+    setVoiceDeleteError('')
+    try {
+      const ok = await run({ command: 'settings.delete-enrollment', payload: {} })
+      if (!ok) setVoiceDeleteError('删除云端音色未能完成，请稍后重试。')
+    } catch {
+      setVoiceDeleteError('删除云端音色失败，请稍后重试。')
+    }
   }
 
   function toggleTabletEdit(operation: 'device-admin' | 'grant' | 'release-role' | 'clear-admins', row: number, column = 0, desired = true, deviceId?: string) {
@@ -855,100 +924,94 @@ export function P5Settings({
   const currentModel = setup.models.find(model => model.id === value.modelId && model.availability !== 'Unavailable')
   const modelCheckDescription = currentModel ? `${displayHostModel(currentModel.label)} 响应测试` : '检查本机模型通道'
 
-  function runDiagnostics() {
+  async function runDiagnostics() {
     if (checking) return
-    const reduced = document.querySelector('[data-motion="off"]') !== null || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    const checkMineruExecutable = () => {
-      const currentSetup = latestInputRef.current.setup
-      const available = currentSetup.mineruAvailable ?? !!currentSetup.mineruExecutable
-      const source = currentSetup.mineruExecutable ? '自定义路径' : '默认路径'
-      return available
-        ? { ok: true, detail: `MinerU ${source}可用；导入仍检查版本、专用目录和遥测` }
-        : { ok: false, detail: currentSetup.mineruExecutable ? '指定路径下未找到 MinerU' : '默认位置未找到 MinerU；可指定文档工具路径' }
-    }
-    const rows = [
-      {
-        name: 'OCR 文字识别',
-        description: '扫描件与图片剧本提取',
-        runCheck: async () => true,
-        evaluate: checkMineruExecutable,
-      },
-      {
-        name: 'PDF 解析',
-        description: '页码拆分与版面读取',
-        runCheck: async () => true,
-        evaluate: checkMineruExecutable,
-      },
-      {
-        name: '语音合成',
-        description: '主持人台词朗读通道',
-        runCheck: () => run({ command: 'settings.check-voices', payload: {} }),
-        evaluate: (ranOk: boolean) => {
-          const currentSetup = latestInputRef.current.setup
-          if (!ranOk) return { ok: false, detail: '音色检测请求未通过' }
-          return { ok: currentSetup.voices.length > 0, detail: currentSetup.voices.length > 0 ? '可用音色已列出' : '未发现可用音色' }
-        },
-      },
-      {
-        name: '听写',
-        description: '本地语音转文字引擎',
-        runCheck: () => run({ command: 'settings.refresh-microphones', payload: {} }),
-        evaluate: (ranOk: boolean) => {
-          const { setup: currentSetup, micOptions: currentMics } = latestInputRef.current
-          if (!ranOk) return { ok: false, detail: '麦克风刷新请求未通过' }
-          return { ok: currentSetup.dictationAvailable !== false, detail: currentSetup.dictationAvailable === false ? '宿主报告当前不可用' : `${currentMics.length} 个麦克风设备` }
-        },
-      },
-      {
-        name: '模型连接',
-        description: modelCheckDescription,
-        runCheck: () => run({ command: 'settings.refresh-models', payload: {} }),
-        evaluate: (ranOk: boolean) => {
-          const currentSetup = latestInputRef.current.setup
-          if (!ranOk) return { ok: false, detail: '模型刷新请求未通过' }
-          const hasAvailable = currentSetup.models.some(model => model.availability !== 'Unavailable')
-          return { ok: hasAvailable, detail: hasAvailable ? '发现可用模型通道' : '未发现可用模型' }
-        },
-      },
-    ]
     setChecking(true)
     setCheckSummary('正在逐项检查本地依赖与接口')
-    setChecks(rows.map(() => ({ status: 'idle', detail: '排队中' })))
-    checkTimersRef.current.forEach(timer => window.clearTimeout(timer))
-    checkTimersRef.current = []
-    const results = Array<boolean>(rows.length).fill(false)
-    let completed = 0
-    rows.forEach((row, index) => {
-      const duration = 500 + (index % 3) * 260 + index * 110
-      const startTimer = window.setTimeout(() => {
-        setChecks(current => current.map((item, i) => i === index ? { ...item, status: 'running', detail: '检测中', duration } : item))
-        const start = performance.now()
-        const settle = (ranOk: boolean, elapsed: number, errorDetail?: string) => {
-          const ms = Math.max(0, Math.round(elapsed))
-          const remain = reduced ? 0 : Math.max(0, duration - elapsed)
-          const finish = () => {
-            const evaluated = errorDetail ? { ok: false, detail: errorDetail } : row.evaluate(ranOk)
-            results[index] = evaluated.ok
-            setChecks(current => current.map((item, i) => i === index ? { status: evaluated.ok ? 'ok' : 'warn', detail: evaluated.detail, ms, duration } : item))
-            completed += 1
-            if (completed === rows.length) {
-              const okCount = results.filter(Boolean).length
-              setCheckSummary(`${okCount} 项正常 · ${rows.length - okCount} 项需关注`)
-              setChecking(false)
-              playUiSound('done')
-            }
-          }
-          if (remain <= 0) finish()
-          else checkTimersRef.current.push(window.setTimeout(finish, remain))
-        }
-        void row.runCheck().then(
-          ranOk => settle(ranOk, performance.now() - start),
-          () => settle(false, performance.now() - start, '宿主检查未完成'),
-        )
-      }, reduced ? 0 : index * 180)
-      checkTimersRef.current.push(startTimer)
-    })
+    setChecks([
+      { status: 'running', detail: '正在检查 OCR 解释器…' },
+      { status: 'running', detail: '正在检查 MinerU 4.0.1 隐私预检…' },
+      { status: 'running', detail: '正在检查可用音色…' },
+      { status: 'running', detail: '正在检查本机听写与麦克风…' },
+      { status: 'running', detail: '正在检查模型通道…' },
+    ])
     playUiSound('tap')
+
+    const measure = async (fn: () => Promise<boolean>) => {
+      const start = performance.now()
+      try {
+        const ok = await fn()
+        return { ok, ms: Math.max(0, Math.round(performance.now() - start)), failed: false }
+      } catch {
+        return { ok: false, ms: Math.max(0, Math.round(performance.now() - start)), failed: true }
+      }
+    }
+
+    const [hostDiagRes, voiceRes, micRes, modelRes] = await Promise.all([
+      measure(() => run({ command: 'settings.check-diagnostics', payload: {} })),
+      measure(() => run({ command: 'settings.check-voices', payload: {} })),
+      measure(() => run({ command: 'settings.refresh-microphones', payload: {} })),
+      measure(() => run({ command: 'settings.refresh-models', payload: {} })),
+    ])
+
+    const { setup: currentSetup, micOptions: currentMics } = latestInputRef.current
+    const diag = currentSetup.diagnostics
+
+    const ocrEval = diag?.ocr
+      ? { ok: diag.ocr.status === 'ok', detail: diag.ocr.summary, ms: diag.ocr.elapsedMs }
+      : hostDiagRes.failed
+        ? { ok: false, detail: '宿主诊断未完成', ms: hostDiagRes.ms }
+        : {
+            ok: Boolean(currentSetup.ocrPythonPath),
+            detail: currentSetup.ocrPythonPath ? `已指定 OCR 解释器：${currentSetup.ocrPythonPath}` : '未单独指定 OCR 解释器（扫描件将尝试 MinerU 或系统 python）',
+            ms: hostDiagRes.ms,
+          }
+
+    const mineruEval = diag?.mineru
+      ? { ok: diag.mineru.status === 'ok', detail: `${diag.mineru.summary}${diag.mineru.errorCode && diag.mineru.errorCode !== 'OK' ? ` (${diag.mineru.errorCode})` : ''}`, ms: diag.mineru.elapsedMs }
+      : hostDiagRes.failed
+        ? { ok: false, detail: '宿主诊断未完成', ms: hostDiagRes.ms }
+        : (currentSetup.mineruAvailable ?? Boolean(currentSetup.mineruExecutable))
+          ? { ok: true, detail: `MinerU ${currentSetup.mineruExecutable ? '自定义路径' : '默认路径'}可用`, ms: hostDiagRes.ms }
+          : { ok: false, detail: currentSetup.mineruExecutable ? '指定路径下未找到 MinerU' : '默认位置未找到 MinerU 4.0.1；可指定文档工具路径', ms: hostDiagRes.ms }
+
+    const voiceEval = voiceRes.failed || !voiceRes.ok
+      ? { ok: false, detail: '音色检测请求未通过', ms: voiceRes.ms }
+      : { ok: currentSetup.voices.length > 0, detail: currentSetup.voices.length > 0 ? `${currentSetup.voices.length} 个可用音色已列出` : '未发现可用音色', ms: voiceRes.ms }
+
+    const dictationEval = diag?.dictation
+      ? { ok: diag.dictation.status === 'ok' && micRes.ok, detail: `${diag.dictation.summary} · ${currentMics.length} 个麦克风`, ms: Math.max(diag.dictation.elapsedMs, micRes.ms) }
+      : micRes.failed || !micRes.ok
+        ? { ok: false, detail: '麦克风刷新请求未通过', ms: micRes.ms }
+        : { ok: currentSetup.dictationAvailable !== false, detail: currentSetup.dictationAvailable === false ? '宿主报告当前不可用（请检查 Qwen3-ASR 0.6B 模型）' : `${currentMics.length} 个麦克风设备`, ms: micRes.ms }
+
+    const hasAvailableModel = currentSetup.models.some(model => model.availability !== 'Unavailable')
+    const modelEval = modelRes.failed || !modelRes.ok
+      ? { ok: false, detail: '模型刷新请求未通过', ms: modelRes.ms }
+      : { ok: hasAvailableModel, detail: hasAvailableModel ? '发现可用模型通道' : '未发现可用模型', ms: modelRes.ms }
+
+    const nextChecks = [ocrEval, mineruEval, voiceEval, dictationEval, modelEval].map(item => ({
+      status: (item.ok ? 'ok' : 'warn') as 'ok' | 'warn',
+      detail: item.detail,
+      ms: item.ms,
+    }))
+    const okCount = nextChecks.filter(item => item.status === 'ok').length
+    setChecks(nextChecks)
+    setCheckSummary(`${okCount} 项正常 · ${nextChecks.length - okCount} 项需关注`)
+    setChecking(false)
+    playUiSound('done')
+  }
+
+  async function copyRecoveryText(key: string, text: string) {
+    if (!text || !navigator.clipboard?.writeText) return
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedRecovery(key)
+      playUiSound('done')
+      window.setTimeout(() => setCopiedRecovery(prev => (prev === key ? null : prev)), 1600)
+    } catch {
+      setSaveError('剪贴板写入失败，请手动复制。')
+    }
   }
 
   async function copyPrompt(id: string, text: string) {
@@ -969,7 +1032,7 @@ export function P5Settings({
     ['OCR 文字识别', '扫描件与图片剧本提取'],
     ['PDF 解析', '页码拆分与版面读取'],
     ['语音合成', '主持人台词朗读通道'],
-    ['听写', setup.dictationAvailable === false ? '本地语音转文字引擎 · 未发现可用模型' : '本地语音转文字引擎'],
+    ['听写', '本地语音转文字引擎'],
     ['模型连接', modelCheckDescription],
   ] as const
 
@@ -983,6 +1046,7 @@ export function P5Settings({
     >
       <div className="settings-content">
         <div className="bd" aria-hidden="true" />
+        <h1 className="sr-only" data-testid="settings-title">设置</h1>
         <div className="v2-pc-stage">
           {inVoiceView ? (
             <>
@@ -1015,29 +1079,34 @@ export function P5Settings({
                     <span>取消录音</span>
                   </button>
                 ) : setup.ownVoice ? (
-                  <div className="mid">
-                    <button
-                      type="button"
-                      className="rg"
-                      aria-label="局后删除云端音色"
-                      disabled={setup.busy || ['Playing', 'Paused'].includes(state.session.state)}
-                      onClick={() => void run({ command: 'settings.delete-enrollment', payload: {} })}
-                    >
-                      <span className="o"><V2Svg path={ICON_BIN} /></span>
-                      <span>删除</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="cta"
-                      disabled={setup.busy}
-                      onClick={() => void run({ command: 'settings.refresh-enrollment', payload: {} })}
-                    >
-                      启用
-                    </button>
-                    <button type="button" className="tx" onClick={() => setVoiceOpen(false)}>
-                      返回设置
-                    </button>
-                  </div>
+                  <>
+                    <div className="mid">
+                      <HoldButton
+                        className="rg"
+                        variant="ghost"
+                        tone="warning"
+                        durationMs={900}
+                        srSuffix="局后删除云端音色"
+                        disabled={setup.busy || ['Playing', 'Paused'].includes(state.session.state)}
+                        onHoldComplete={() => void handleDeleteEnrollment()}
+                      >
+                        <span className="o"><V2Svg path={ICON_BIN} /></span>
+                        <span>按住删除</span>
+                      </HoldButton>
+                      <button
+                        type="button"
+                        className="cta"
+                        disabled={setup.busy}
+                        onClick={() => void run({ command: 'settings.refresh-enrollment', payload: {} })}
+                      >
+                        启用
+                      </button>
+                      <button type="button" className="tx" onClick={() => setVoiceOpen(false)}>
+                        返回设置
+                      </button>
+                    </div>
+                    {voiceDeleteError && <p role="alert" className="v2-line-note">{voiceDeleteError}</p>}
+                  </>
                 ) : (
                   <>
                     <button
@@ -1106,24 +1175,40 @@ export function P5Settings({
                         const [name, detail] = voice.label.split(/\s+·\s+/, 2)
                         const selectableOnly = voice.id === 'none' || voice.id === 'local-captions'
                         const isSelected = (value.voiceId || 'none') === voice.id
-                        const isSpeaking = voicePreviewingId === voice.id
+                        const isSpeaking = voicePreviewingId === voice.id && (state.host.isSpeaking || !voicePreviewSeenSpeakingRef.current)
                         return (
-                          <button
+                          <div
                             key={voice.id}
-                            type="button"
                             className={'vo' + (isSelected ? ' on' : '') + (isSpeaking ? ' spk' : '')}
-                            aria-pressed={isSelected}
-                            aria-label={(selectableOnly ? '选用 ' : isSpeaking ? '停止试听 ' : '试听并选用 ') + voice.label}
-                            title={voice.label}
-                            disabled={setup.busy}
-                            onClick={() => selectAndPreviewVoice(voice.id)}
                           >
-                            <div className="w" aria-hidden="true">
-                              {wavBars(voiceSeed(voice.id, index), 15)}
-                            </div>
-                            <b data-extended={Array.from(name).length > 4 ? Math.min(Array.from(name).length, 6) : undefined}>{name}</b>
-                            <span aria-live={isSpeaking ? 'polite' : undefined}>{isSpeaking ? '试听中' : detail || (isSelected ? '当前音色' : selectableOnly ? '不试听' : '点击试听')}</span>
-                          </button>
+                            <button
+                              type="button"
+                              className="vo-select"
+                              aria-pressed={isSelected}
+                              title={voice.label}
+                              disabled={setup.busy}
+                              onClick={() => selectVoice(voice.id)}
+                            >
+                              <div className="w" aria-hidden="true">
+                                {wavBars(voiceSeed(voice.id, index), 15)}
+                              </div>
+                              <b data-extended={Array.from(name).length > 4 ? Math.min(Array.from(name).length, 6) : undefined}>{name}</b>
+                              <span aria-live={isSpeaking ? 'polite' : undefined}>
+                                {isSpeaking ? '试听中' : detail || (isSelected ? '当前音色' : selectableOnly ? '仅选用' : '点击选用')}
+                              </span>
+                            </button>
+                            {!selectableOnly && (
+                              <button
+                                type="button"
+                                className="vo-preview tx"
+                                disabled={setup.busy || state.host.isBusy}
+                                onClick={() => previewVoiceOnly(voice.id)}
+                              >
+                                {isSpeaking ? '停止试听' : '试听'}
+                                <span className="sr-only"> {name}</span>
+                              </button>
+                            )}
+                          </div>
                         )
                       })}
                       <button
@@ -1280,8 +1365,12 @@ export function P5Settings({
                       </div>
                     </V2Row>
 
-                    <V2Row label="停多久算说完" description="说话停顿超过该时长即收句" testId="dictation-pause-threshold">
-                      <span className="rul" style={{ '--p': vadPct } as CSSProperties}>
+                    <V2Row
+                      label="停多久算说完"
+                      description={dictationMode === 'PushToTalk' ? '当前为按住说话模式，停顿分段阈值不生效' : '说话停顿超过该时长即收句'}
+                      testId="dictation-pause-threshold"
+                    >
+                      <span className={'rul' + (dictationMode === 'PushToTalk' ? ' is-disabled' : '')} style={{ '--p': vadPct } as CSSProperties}>
                         <input
                           aria-label="停顿分段阈值（毫秒）"
                           type="range"
@@ -1290,11 +1379,12 @@ export function P5Settings({
                           max={vadMax}
                           step={10}
                           value={vadValue}
+                          disabled={dictationMode === 'PushToTalk'}
                           onChange={event => commitNumber('dictationVadSilenceMs', Number(event.currentTarget.value))}
                           onBlur={() => commitFlushNumber('dictationVadSilenceMs')}
                         />
                       </span>
-                      <span className="val num">{(vadValue / 1000).toFixed(2)} 秒</span>
+                      <span className="val num">{dictationMode === 'PushToTalk' ? '未启用' : `${(vadValue / 1000).toFixed(2)} 秒`}</span>
                     </V2Row>
 
                     <V2Row label="麦克风" description="选择桌上收音使用的设备">
@@ -1529,16 +1619,61 @@ export function P5Settings({
                   </>
                 )}
 
-                {section === 'diagnostics' && (
+                {section === 'diagnostics' && (() => {
+                  const hostChecking = Boolean(setup.diagnostics?.checking)
+                  const resolvedChecks = diagRows.map(([, description], index) => {
+                    const liveItem = index === 0 ? setup.diagnostics?.ocr : index === 1 ? setup.diagnostics?.mineru : index === 3 ? setup.diagnostics?.dictation : undefined
+                    const isHostBackedRow = index === 0 || index === 1 || index === 3
+                    if (hostChecking && isHostBackedRow) {
+                      return {
+                        status: 'running' as const,
+                        detail: index === 0 ? '正在检查 OCR 解释器…' : index === 1 ? '正在检查 MinerU 4.0.1 隐私预检…' : '正在检查本机听写与麦克风…',
+                        ms: undefined as number | undefined,
+                        description,
+                      }
+                    }
+                    if (liveItem) {
+                      const summaryText = index === 1 && liveItem.errorCode && liveItem.errorCode !== 'OK'
+                        ? `${liveItem.summary} (${liveItem.errorCode})`
+                        : index === 3 && micOptions.length > 0
+                          ? `${liveItem.summary} · ${micOptions.length} 个麦克风`
+                          : liveItem.summary
+                      return {
+                        status: (liveItem.status === 'ok' ? 'ok' : liveItem.status === 'idle' ? 'idle' : 'warn') as 'idle' | 'ok' | 'warn',
+                        detail: summaryText,
+                        ms: liveItem.elapsedMs,
+                        description,
+                      }
+                    }
+                    const fallback = checks[index]
+                    if (fallback) {
+                      return { ...fallback, description }
+                    }
+                    return {
+                      status: 'idle' as const,
+                      detail: index === 3 && setup.dictationAvailable === false ? '未发现可用模型' : '待检查',
+                      ms: undefined as number | undefined,
+                      description,
+                    }
+                  })
+                  const hasMeasured = resolvedChecks.some(item => item.status === 'ok' || item.status === 'warn')
+                  const okCount = resolvedChecks.filter(item => item.status === 'ok').length
+                  const warnCount = resolvedChecks.filter(item => item.status === 'warn').length
+                  const headerSummary = hostChecking || checking
+                    ? '正在检查本机依赖…'
+                    : hasMeasured
+                      ? `${okCount} 项正常 · ${warnCount} 项需关注`
+                      : checkSummary
+                  return (
                   <>
                     <div className="p5-dhead-bar">
-                      <h3 data-testid="diagnostics-title">依赖与连接诊断</h3>
-                      <span>{checkSummary}</span>
+                      <h2 data-testid="diagnostics-title">依赖与连接诊断</h2>
+                      <span>{headerSummary}</span>
                     </div>
 
                     <div className="chk">
                       {diagRows.map(([label, description], index) => {
-                        const check = checks[index] ?? { status: 'idle' as const, detail: '待检查' }
+                        const check = resolvedChecks[index]
                         const detailLine = check.status === 'warn' || check.status === 'ok' ? `${description} · ${check.detail}` : description
                         const cls = check.status === 'ok' ? 'ok' : check.status === 'running' ? 'run' : check.status === 'warn' ? 'bad' : ''
                         return (
@@ -1556,6 +1691,67 @@ export function P5Settings({
                         )
                       })}
                     </div>
+
+                    {setup.diagnostics?.mineru && setup.diagnostics.mineru.status !== 'ok' && (
+                      <section className="p5-recovery-card" aria-label="MinerU 引导修复">
+                        <div className="p5-recovery-head">
+                          <strong>MinerU 4.0.1 修复指引</strong>
+                          <span className="p5-recovery-code">{setup.diagnostics.mineru.errorCode}</span>
+                        </div>
+                        <p>{setup.diagnostics.mineru.summary} — {setup.diagnostics.mineru.detail}</p>
+                        {setup.diagnostics.mineru.setupCommand && (
+                          <div className="p5-recovery-cmd">
+                            <code>{setup.diagnostics.mineru.setupCommand}</code>
+                            <button
+                              type="button"
+                              className="tx"
+                              onClick={() => void copyRecoveryText('mineru-cmd', setup.diagnostics?.mineru?.setupCommand ?? '')}
+                            >
+                              {copiedRecovery === 'mineru-cmd' ? '已复制命令' : '复制命令'}
+                            </button>
+                          </div>
+                        )}
+                        <div className="p5-recovery-actions">
+                          <button type="button" className="tx" disabled={checking} onClick={() => void runDiagnostics()}>
+                            重新检查
+                          </button>
+                        </div>
+                      </section>
+                    )}
+
+                    {setup.diagnostics?.dictation && setup.diagnostics.dictation.status !== 'ok' && (
+                      <section className="p5-recovery-card" aria-label="本机语音识别引导修复">
+                        <div className="p5-recovery-head">
+                          <strong>本机听写模型修复指引</strong>
+                          <span className="p5-recovery-code">{setup.diagnostics.dictation.errorCode}</span>
+                        </div>
+                        <p>{setup.diagnostics.dictation.summary} — {setup.diagnostics.dictation.detail}</p>
+                        {setup.diagnostics.dictation.missingItems && setup.diagnostics.dictation.missingItems.length > 0 && (
+                          <p className="v2-line-note">缺失文件：{setup.diagnostics.dictation.missingItems.join('、')}</p>
+                        )}
+                        <div className="p5-recovery-actions">
+                          <button
+                            type="button"
+                            className="tx"
+                            onClick={() => void run({ command: 'settings.open-dictation-folder', payload: {} })}
+                          >
+                            打开模型目录
+                          </button>
+                          {setup.diagnostics.dictation.folderPath && (
+                            <button
+                              type="button"
+                              className="tx"
+                              onClick={() => void copyRecoveryText('dictation-path', setup.diagnostics?.dictation?.folderPath ?? '')}
+                            >
+                              {copiedRecovery === 'dictation-path' ? '已复制路径' : '复制路径'}
+                            </button>
+                          )}
+                          <button type="button" className="tx" disabled={checking} onClick={() => void runDiagnostics()}>
+                            重新检查
+                          </button>
+                        </div>
+                      </section>
+                    )}
 
                     <V2Row label="文字识别">
                       {setup.ocrPythonPath && (
@@ -1649,14 +1845,15 @@ export function P5Settings({
                         type="button"
                         className="cta"
                         data-testid="diagnostics-rerun"
-                        disabled={checking}
+                        disabled={checking || hostChecking}
                         onClick={runDiagnostics}
                       >
-                        {checking ? '检查中…' : checks.length ? '重新检查' : '全部检查'}
+                        {checking || hostChecking ? '检查中…' : hasMeasured ? '重新检查' : '全部检查'}
                       </button>
                     </div>
                   </>
-                )}
+                  )
+                })()}
 
                 {section === 'prompts' && (
                   <>

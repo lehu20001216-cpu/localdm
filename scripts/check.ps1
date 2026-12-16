@@ -153,6 +153,7 @@ try {
             $staged += @(git -c core.quotepath=false ls-files --others --exclude-standard -- apps src tests tools design scripts)
         }
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $allStaged = $staged
         if ($Frontend) {
             $staged = @($staged | Where-Object {
                 if ($Frontend -eq 'dotnet') { $_ -notmatch '^(apps|design)/' }
@@ -183,7 +184,7 @@ try {
                 git cat-file -e $lockRef 2>$null
                 $LASTEXITCODE -eq 0
             }
-            if ($staged -notcontains $lock -or !$hasLock) {
+            if ($allStaged -notcontains $lock -or !$hasLock) {
                 Write-Host "依赖锁未同步：$pkg 已修改但 $lock 未一并提交"
                 $global:LASTEXITCODE = 1
                 Test-Step "$lock 同步检查"

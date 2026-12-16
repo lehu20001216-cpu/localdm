@@ -1479,6 +1479,7 @@
   background: transparent;
   border: 0;
   cursor: pointer;
+  white-space: nowrap;
 }
 .mdl-pop .think-labs > button.on {
   color: var(--brass);

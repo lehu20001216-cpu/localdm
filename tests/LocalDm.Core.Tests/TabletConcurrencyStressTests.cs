@@ -19,6 +19,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
+[Collection("TimingSensitive")]
 [Trait("Category", "Heavy")]
 public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDisposable
 {

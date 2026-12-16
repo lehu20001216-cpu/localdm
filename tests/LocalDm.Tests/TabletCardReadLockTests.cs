@@ -10,6 +10,7 @@ using LocalDm.Tablet;
 namespace LocalDm.Tests;
 
 /// <summary>读卡图（读盘+校验哈希）期间，心跳要用的全局状态不能被挡住：否则多台平板一起拉图时心跳超时、平板显示断开。</summary>
+[Collection("TimingSensitive")]
 public sealed class TabletCardReadLockTests
 {
     [Fact]

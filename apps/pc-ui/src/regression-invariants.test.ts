@@ -11,7 +11,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function openRoom(tablet: PcShellSnapshot['tablet'] = null) {
+function openRoom(tablet: PcShellSnapshot['tablet'] = null, roleIds?: string[]) {
   const snapshot: PcShellSnapshot = {
     page: 'host',
     session: {
@@ -23,6 +23,7 @@ function openRoom(tablet: PcShellSnapshot['tablet'] = null) {
       ],
       conditions: [], pendingMaterials: [], releasedMaterials: [], revealedText: null,
       restartWarning: null, actions: [{ command: 'session.revert', label: '退回上一环', enabled: true }],
+      ...(roleIds ? { roleIds } : {}),
     },
     host: {
       isBusy: false, isGenerating: false, isSpeaking: false, canSend: true,
@@ -93,7 +94,7 @@ describe('放映厅用户行为守卫', () => {
     const toggle = screen.getByRole('button', { name: '指引' })
     fireEvent.click(toggle)
     expect(within(panel).getByText('示例说明')).toBeVisible()
-    fireEvent.click(toggle)
+    fireEvent.click(within(panel).getByRole('button', { name: '收起' }))
     expect(within(panel).queryByText('示例说明')).toBeNull()
     fireEvent.click(toggle)
     expect(within(panel).getByText('示例说明')).toBeVisible()

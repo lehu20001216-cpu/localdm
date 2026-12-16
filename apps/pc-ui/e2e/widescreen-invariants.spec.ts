@@ -221,10 +221,12 @@ async function installProductionBridge(page: Page, initialPage: StartPage) {
           inputText: state.host.inputText,
         }),
         applyPatch: (patch: {
+          page?: StartPage | 'wizard'
           session?: Record<string, unknown>
           host?: Record<string, unknown>
           setup?: Record<string, unknown>
           tablet?: Record<string, unknown>
+          wizard?: Record<string, unknown> | null
         }) => {
           const assignDefined = (target: Record<string, unknown>, src?: Record<string, unknown>) => {
             if (!src) return
@@ -233,6 +235,8 @@ async function installProductionBridge(page: Page, initialPage: StartPage) {
               else target[k] = v
             }
           }
+          if (patch.page !== undefined) (state as unknown as Record<string, unknown>).page = patch.page
+          if (patch.wizard !== undefined) (state as unknown as Record<string, unknown>).wizard = patch.wizard
           assignDefined(state.session as unknown as Record<string, unknown>, patch.session)
           assignDefined(state.host as unknown as Record<string, unknown>, patch.host)
           assignDefined(state.setup as unknown as Record<string, unknown>, patch.setup)
@@ -473,15 +477,11 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await expect(page.getByTestId('chat-scroll')).toBeVisible()
     await expect(page.getByTestId('current-subtitle')).toContainText('自由交流环节')
 
-    // 1. reducedMotion: reduce 下关闭态目录不挂载，更多菜单、模型菜单保持 opacity: 0
+    // 1. reducedMotion: reduce 下关闭态目录、更多菜单、模型菜单均不挂载或保持隐藏
     expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true)
     await expect(page.getByTestId('catalog')).toHaveCount(0)
     for (const id of ['more-menu', 'composer-model-menu']) {
-      const layer = page.getByTestId(id)
-      await expect(layer).toHaveAttribute('aria-hidden', 'true')
-      await expect(layer).toBeHidden()
-      await expect(layer.getByRole('button')).toHaveCount(0)
-      await expect(layer.getByRole('menuitem')).toHaveCount(0)
+      await expect(page.getByTestId(id)).toHaveCount(0)
     }
 
     // 真实场控与字体渲染，不依赖某个字体名或 CSS 类。
@@ -560,19 +560,18 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     const moreMenu = page.getByTestId('more-menu')
     await moreBtn.click()
     await expect(moreBtn).toHaveAttribute('aria-expanded', 'true')
-    await expect(moreMenu.getByRole('menuitem').first()).toBeVisible()
-    await expect(moreMenu).toHaveAttribute('aria-hidden', 'false')
+    await expect(moreMenu).toBeVisible()
+    await expect(moreMenu.getByRole('menuitem').or(moreMenu.getByRole('menuitemcheckbox')).first()).toBeVisible()
     await expect(moreMenu).toHaveCSS('opacity', '1')
     await page.mouse.click(960, 200)
     await expect(moreBtn).toHaveAttribute('aria-expanded', 'false')
-    await expect(moreMenu.getByRole('menuitem')).toHaveCount(0)
-    await expect(moreMenu).toHaveAttribute('aria-hidden', 'true')
-    await expect(moreMenu).toBeHidden()
+    await expect(moreMenu).toHaveCount(0)
 
+    await moreBtn.focus()
     await moreBtn.press('ArrowDown')
-    await moreMenu.getByRole('menuitem').first().focus()
+    await expect(moreMenu).toBeVisible()
     await page.keyboard.press('Escape')
-    await expect(moreMenu).toBeHidden()
+    await expect(moreMenu).toHaveCount(0)
     await expect(moreBtn).toBeFocused()
 
     // 2C. 打开模型选择菜单 -> 点外部关闭
@@ -580,22 +579,20 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     const modelPop = page.getByTestId('composer-model-menu')
     await modelBtn.click()
     await expect(modelBtn).toHaveAttribute('aria-expanded', 'true')
-    await expect(modelPop.getByRole('menuitem').first()).toBeVisible()
-    await expect(modelPop).toHaveAttribute('aria-hidden', 'false')
+    await expect(modelPop).toBeVisible()
+    await expect(modelPop.getByRole('option').first()).toBeVisible()
     await expect(modelPop).toHaveCSS('opacity', '1')
     await page.mouse.click(960, 200)
     await expect(modelBtn).toHaveAttribute('aria-expanded', 'false')
-    await expect(modelPop.getByRole('menuitem')).toHaveCount(0)
-    await expect(modelPop).toHaveAttribute('aria-hidden', 'true')
-    await expect(modelPop).toBeHidden()
+    await expect(modelPop).toHaveCount(0)
 
     await modelBtn.focus()
     await modelBtn.press('ArrowDown')
-    const firstOption = modelPop.getByRole('menuitem').first()
+    const firstOption = modelPop.getByRole('option').first()
     await expect(firstOption).toBeVisible()
     await firstOption.focus()
     await page.keyboard.press('Escape')
-    await expect(modelPop).toBeHidden()
+    await expect(modelPop).toHaveCount(0)
     await expect(modelBtn).toBeFocused()
 
     // 2D. 记录已移入对话流。检查按需加载、请求次数、历史内容和读完后的收口。
@@ -929,5 +926,117 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     // 3. 窄屏抽屉保持原有布局
     await page.setViewportSize({ width: 1024, height: 768 })
     await expect(page.getByTestId('host-control-edge')).toBeVisible()
+  })
+
+  test('Round 2 修复不变量：预检卡零遮挡可点击、暂停/空态胶囊按钮单行不溢出、Codex 图标无重复字、Extra High 单行', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await installProductionBridge(page, 'host')
+    await page.goto('https://paletale.local/')
+    await expect(page.locator('#dm-v2')).toBeVisible()
+
+    // 1. Host 模型菜单 Extra High 单行不折行
+    await page.getByTestId('composer-model-pill').click()
+    const modelMenu = page.getByTestId('composer-model-menu')
+    await expect(modelMenu).toBeVisible()
+    const xhighMetrics = await modelMenu.getByRole('button', { name: 'Extra High' }).evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      const cs = getComputedStyle(el)
+      return { height: rect.height, whiteSpace: cs.whiteSpace, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }
+    })
+    expect(xhighMetrics.whiteSpace).toBe('nowrap')
+    expect(xhighMetrics.height).toBeLessThanOrEqual(32)
+    expect(xhighMetrics.scrollWidth).toBeLessThanOrEqual(xhighMetrics.clientWidth + 1)
+    await page.keyboard.press('Escape')
+
+    // 2. Host 暂停态「恢复本局」胶囊按钮单行居中不溢出
+    await page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
+      bridge.applyPatch({
+        session: {
+          state: 'Paused',
+          actions: [{ command: 'session.pause-resume', label: '恢复本局', enabled: true }],
+        },
+      })
+    })
+    const pauseResume = page.getByTestId('pause-overlay').getByRole('button', { name: '恢复本局' })
+    await expect(pauseResume).toBeVisible()
+    const pauseMetrics = await pauseResume.evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return { width: rect.width, height: rect.height, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }
+    })
+    expect(pauseMetrics.width).toBeGreaterThanOrEqual(140)
+    expect(pauseMetrics.height).toBeLessThanOrEqual(60)
+    expect(pauseMetrics.scrollWidth).toBeLessThanOrEqual(pauseMetrics.clientWidth + 1)
+
+    // 3. Host 空态「去剧本库」胶囊按钮单行居中不溢出
+    await page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
+      bridge.applyPatch({
+        session: { hasSession: false, state: 'Prepared', actions: [] },
+      })
+    })
+    const emptyCta = page.getByTestId('empty-cta')
+    await expect(emptyCta).toBeVisible()
+    const emptyMetrics = await emptyCta.evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return { width: rect.width, height: rect.height, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }
+    })
+    expect(emptyMetrics.width).toBeGreaterThanOrEqual(140)
+    expect(emptyMetrics.height).toBeLessThanOrEqual(60)
+    expect(emptyMetrics.scrollWidth).toBeLessThanOrEqual(emptyMetrics.clientWidth + 1)
+
+    // 4. 导入向导 MinerU 预检卡与 .drop 零重叠，真实点击「重新检查」和「前往设置诊断」不被拦截
+    await page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { clearCommands: () => void; applyPatch: (p: unknown) => void } }).__testBridge
+      bridge.clearCommands()
+      bridge.applyPatch({
+        page: 'wizard',
+        wizard: {
+          step: 'Folder',
+          label: '选文件夹',
+          title: '测试剧本',
+          playerCount: 5,
+          folderSelected: false,
+          busy: false,
+          progress: '',
+          status: '',
+          readiness: '',
+          groups: [],
+          flow: [],
+          actions: [{ command: 'wizard.choose-folder', label: '选文件夹', enabled: true }],
+          preflight: {
+            status: 'warn',
+            errorCode: 'MINERU_NOT_FOUND',
+            summary: '未检测到 MinerU 4.0.1',
+            detail: '请先安装 MinerU 4.0.1 并关闭遥测',
+            elapsedMs: 12,
+            setupCommand: 'pip install mineru==4.0.1',
+          },
+        },
+      })
+    })
+    const preflight = page.locator('.wz-preflight')
+    const drop = page.locator('button.drop')
+    await expect(preflight).toBeVisible()
+    await expect(drop).toBeVisible()
+    const preflightBox = await preflight.boundingBox()
+    const dropBox = await drop.boundingBox()
+    expect(preflightBox).not.toBeNull()
+    expect(dropBox).not.toBeNull()
+    expect(dropBox!.y).toBeGreaterThanOrEqual(preflightBox!.y + preflightBox!.height - 0.5)
+
+    await preflight.getByRole('button', { name: '重新检查' }).click()
+    await preflight.getByRole('button', { name: '前往设置诊断' }).click()
+    const cmds = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
+    expect(cmds).toContain('settings.check-diagnostics')
+    expect(cmds).toContain('nav.settings')
+
+    // 5. 设置页模型选择器 Codex CLI 仅显示图标，无重复 "Co" 文案
+    await expect(page.getByRole('button', { name: '模型选择' })).toBeVisible()
+    await page.getByRole('button', { name: '模型选择' }).click()
+    const codexBtn = page.getByRole('button', { name: 'Codex CLI' })
+    await expect(codexBtn).toBeVisible()
+    const codexText = await codexBtn.evaluate(el => el.textContent?.trim() ?? '')
+    expect(codexText).toBe('')
   })
 })

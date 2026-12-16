@@ -49,14 +49,14 @@
   --chip: #EFE5D8;
   --ink: #2A1517;
   --ink2: #5E4740;
-  --ink3: #7E655A;
+  --ink3: #6B544A;
   --line: #D3BEAB;
   --paper: #FFFDF8;
   --paper-ink: #3B2A22;
   --brass: #8E2B33;
   --on-brass: #FFF6EC;
-  --warn: #B3402A;
-  --ok: #3E7A3A;
+  --warn: #A63621;
+  --ok: #2F682C;
   --atmo-glow-color: #FFF6E6;
   --atmo-edge: #E4D7C6;
   --shelf-plank-top: #D6BF9E;
@@ -107,7 +107,7 @@
   --high: #FFFCF7;
   --ink: #2A1517;
   --ink2: #5E4740;
-  --ink3: #7E655A;
+  --ink3: #6B544A;
   --line: #D3BEAB;
   --glass-fill-pct: 86%;
   --glass-border-pct: 16%;
@@ -193,6 +193,6 @@
   --day-high: #FFFCF7;
   --day-ink: #2A1517;
   --day-ink2: #5E4740;
-  --day-ink3: #7E655A;
+  --day-ink3: #6B544A;
   --day-line: #D3BEAB;
 }

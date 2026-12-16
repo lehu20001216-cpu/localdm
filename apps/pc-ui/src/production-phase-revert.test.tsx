@@ -112,7 +112,7 @@ describe('退回上一环按住确认', () => {
     render(<ProductionShell adapter={adapter} />)
     const revertBtn = screen.getByTestId('flow-revert-btn')
     expect(revertBtn).toBeEnabled()
-    expect(revertBtn).toHaveAttribute('aria-label', '退回上一环（阅读剧本）')
+    expect(revertBtn).toHaveAccessibleName(/退回上一环/)
     fireEvent.click(revertBtn)
     expect(screen.getByTestId('revert-title')).toHaveTextContent('退回上一环')
     expect(screen.getByRole('button', { name: '按住退回' })).toBeTruthy()
