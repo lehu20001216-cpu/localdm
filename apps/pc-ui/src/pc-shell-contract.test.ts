@@ -196,5 +196,39 @@ describe('命令重试安全分类、设置串行判定与 MinerU 探测契约',
       summary: '缺失依赖',
       elapsedMs: 18,
     })
+
+    // diagnostics.mineru.status === 'idle' 表示尚未执行诊断，不应误报为 unavailable
+    const idleWithoutBool = deriveFallbackMineruReadiness({
+      mineruExecutable: 'C:\\tools\\mineru.exe',
+      diagnostics: {
+        checking: false,
+        mineru: { status: 'idle', errorCode: '', summary: '未检测', detail: '', elapsedMs: 0 },
+      },
+    })
+    expect(idleWithoutBool).toMatchObject({
+      status: 'unverified',
+      available: null,
+      verified: false,
+      source: 'unverified',
+      supported: false,
+      executablePath: 'C:\\tools\\mineru.exe',
+    })
+
+    const idleWithBool = deriveFallbackMineruReadiness({
+      mineruAvailable: true,
+      mineruExecutable: 'C:\\tools\\mineru.exe',
+      diagnostics: {
+        checking: false,
+        mineru: { status: 'idle', errorCode: '', summary: '未检测', detail: '', elapsedMs: 0 },
+      },
+    })
+    expect(idleWithBool).toMatchObject({
+      status: 'ready',
+      available: true,
+      verified: false,
+      source: 'cached',
+      supported: false,
+      executablePath: 'C:\\tools\\mineru.exe',
+    })
   })
 })

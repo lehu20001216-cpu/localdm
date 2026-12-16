@@ -246,7 +246,7 @@ export function deriveFallbackMineruReadiness(
   const executablePath=setup?.mineruExecutable??null
   const ocrPythonPath=setup?.ocrPythonPath??null
   const diag=setup?.diagnostics?.mineru
-  if(diag){
+  if(diag&&diag.status!=='idle'){
     const available=diag.status==='ok'
     return Object.freeze({
       status:available?'ready':'unavailable',

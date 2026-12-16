@@ -275,20 +275,23 @@ describe('命令重试安全、选书栅栏、设置串行与 MinerU 探测',()=
       receive({version:1,requestId:sent[2].requestId,epoch,revision:2,ok:true,data:reviewPayload})
       await expect(p).resolves.toEqual(reviewPayload)
 
-      // 宿主明确返回 unsupported-command 时不重试，立即洁净拒绝
-      const unsupported=adapter.getIntroReview(book)
-      await flushMicrotasks()
-      const unsupportedMsg=sent.at(-1)!
-      receive({version:1,requestId:unsupportedMsg.requestId,epoch,revision:2,ok:false,error:'unsupported-command'})
-      try {
-        await unsupported
-        expect.unreachable('should reject')
-      } catch (err: unknown) {
-        expect(err).toBeInstanceOf(Error)
-        expect((err as Error).message).toBe('host-rejected')
-        expect(isUnsupportedHostError(err)).toBe(true)
+      // 宿主明确返回 unsupported-command 或 invalid-command 时均不重试，立即洁净拒绝
+      for (const hostError of ['unsupported-command', 'invalid-command']) {
+        const beforeCount=sent.length
+        const unsupported=adapter.getIntroReview(book)
+        await flushMicrotasks()
+        const unsupportedMsg=sent.at(-1)!
+        receive({version:1,requestId:unsupportedMsg.requestId,epoch,revision:2,ok:false,error:hostError})
+        try {
+          await unsupported
+          expect.unreachable('should reject')
+        } catch (err: unknown) {
+          expect(err).toBeInstanceOf(Error)
+          expect((err as Error).message).toBe('host-rejected')
+          expect(isUnsupportedHostError(err)).toBe(true)
+        }
+        expect(sent).toHaveLength(beforeCount+1)
       }
-      expect(sent).toHaveLength(4)
     } finally {
       adapter.dispose()
     }
@@ -396,13 +399,13 @@ describe('命令重试安全、选书栅栏、设置串行与 MinerU 探测',()=
         ocrPythonPath:'C:\\py\\python.exe',
       })
 
-      // 3. 旧宿主缺少探测命令但快照带缓存 mineruAvailable 时，诚实返回 cached + verified: false
+      // 3. 旧宿主返回 unknown-command / invalid-command 且快照带缓存 mineruAvailable 时，诚实返回 cached + verified: false
       receive({
         kind:'snapshot',
         version:1,
         epoch,
         revision:3,
-        data:makeSnapshot(3,{mineruAvailable:true,mineruExecutable:'C:\\tools\\mineru.exe'}),
+        data:makeSnapshot(3,{mineruAvailable:true,mineruExecutable:'C:\\tools\\mineru.exe',ocrPythonPath:'C:\\py\\python.exe'}),
       })
       const cachedPromise=adapter.checkMineruReadiness()
       expect(sent).toHaveLength(3)
@@ -414,20 +417,93 @@ describe('命令重试安全、选书栅栏、设置串行与 MinerU 探测',()=
         source:'cached',
         supported:false,
       })
+
+      // 4. 真实 C# 宿主对未实现命令返回 invalid-command 时同样触发诚实降级
+      const invalidCmdPromise=adapter.checkMineruReadiness()
+      expect(sent).toHaveLength(4)
+      receive({version:1,requestId:sent[3].requestId,epoch,revision:3,ok:false,error:'invalid-command'})
+      await expect(invalidCmdPromise).resolves.toMatchObject({
+        status:'ready',
+        available:true,
+        verified:false,
+        source:'cached',
+        supported:false,
+        executablePath:'C:\\tools\\mineru.exe',
+        ocrPythonPath:'C:\\py\\python.exe',
+      })
+
+      // 5. 实时探测显式返回 executablePath: null 时不得回退到旧快照缓存路径，而省略 ocrPythonPath 时仍可回退到快照路径
+      const explicitNullPromise=adapter.checkMineruReadiness()
+      expect(sent).toHaveLength(5)
+      receive({
+        version:1,
+        requestId:sent[4].requestId,
+        epoch,
+        revision:3,
+        ok:true,
+        data:{
+          available:false,
+          status:'warn',
+          errorCode:'MINERU_CLEARED',
+          summary:'未配置 MinerU',
+          executablePath:null,
+        },
+      })
+      await expect(explicitNullPromise).resolves.toMatchObject({
+        status:'unavailable',
+        available:false,
+        verified:true,
+        source:'live',
+        supported:true,
+        executablePath:null,
+        ocrPythonPath:'C:\\py\\python.exe',
+      })
     } finally {
       adapter.dispose()
     }
   })
 
-  it('保留 32 个在途请求上限保护',async()=>{
+  it('保留 32 个在途请求上限保护（含 settings.* / window.zoom 排队请求）',async()=>{
     const {adapter}=setup()
     try {
       const pending=Array.from({length:32},()=>adapter.listLibrary())
       await expect(adapter.listLibrary()).rejects.toThrow('capacity')
+      await expect(adapter.command({command:'window.zoom',payload:{zoom:1.1}})).rejects.toThrow('capacity')
       adapter.dispose()
       await Promise.allSettled(pending)
     } finally {
       adapter.dispose()
+    }
+
+    // settings.* / window.zoom 并发入队同样受 32 上限约束，队满后拒绝并在排空后恢复
+    const q=setup()
+    try {
+      const queued=Array.from({length:32},(_,i)=>
+        i%2===0
+          ? q.adapter.command({command:'window.zoom',payload:{zoom:1+i*0.01}})
+          : q.adapter.command({command:'settings.check-diagnostics',payload:{}}),
+      )
+      expect(q.sent).toHaveLength(1)
+      await expect(q.adapter.command({command:'window.zoom',payload:{zoom:1.5}})).rejects.toThrow('capacity')
+      await expect(q.adapter.listLibrary()).rejects.toThrow('capacity')
+
+      // 依次响应所有 32 个排队命令，验证队列排空且后续请求恢复可用
+      for (let i=0;i<32;i++) {
+        await flushMicrotasks()
+        const msg=q.sent[i]
+        expect(msg).toBeDefined()
+        q.receive({version:1,requestId:msg.requestId,epoch,revision:1,ok:true,data:{accepted:true,command:msg.command}})
+      }
+      await expect(Promise.all(queued)).resolves.toHaveLength(32)
+
+      const afterDrain=q.adapter.command({command:'window.zoom',payload:{zoom:1.25}})
+      await flushMicrotasks()
+      const lastMsg=q.sent.at(-1)!
+      expect(lastMsg.command).toBe('window.zoom')
+      q.receive({version:1,requestId:lastMsg.requestId,epoch,revision:1,ok:true,data:{accepted:true,command:'window.zoom'}})
+      await expect(afterDrain).resolves.toEqual({accepted:true,command:'window.zoom'})
+    } finally {
+      q.adapter.dispose()
     }
   })
 })

@@ -40,7 +40,7 @@ class HostRejectedError extends Error{
   }
 }
 export function isUnsupportedHostError(error:unknown):boolean{
-  return error instanceof HostRejectedError&&/(?:unsupported|unknown[-_ ]?command|not[-_ ]?implemented|not[-_ ]?supported|unrecognized[-_ ]?command)/i.test(error.hostError)
+  return error instanceof HostRejectedError&&/(?:unsupported|unknown[-_ ]?command|invalid[-_ ]?command|not[-_ ]?implemented|not[-_ ]?supported|unrecognized[-_ ]?command)/i.test(error.hostError)
 }
 export function canAutoRetryCommand(command:string):boolean{
   return isIdempotentRetrySafeCommand(command)
@@ -106,6 +106,7 @@ export class WebView2Adapter {
   private selectionSequence=0
   private activeSelectionKey:PcPackageKey|null=null
   private settingsZoomQueue:Promise<void>|null=null
+  private settingsZoomQueued=0
   private context:PcContext
   private readonly pending=new Map<string,Pending>()
   private readonly unsubscribe:()=>void
@@ -159,8 +160,8 @@ export class WebView2Adapter {
               summary:raw.summary??(raw.available?'MinerU 实时探测可用':'MinerU 实时探测不可用'),
               detail:raw.detail,
               errorCode:raw.errorCode,
-              executablePath:raw.executablePath??this.shellState?.setup.mineruExecutable??null,
-              ocrPythonPath:raw.ocrPythonPath??this.shellState?.setup.ocrPythonPath??null,
+              executablePath:Object.hasOwn(raw,'executablePath')?(raw.executablePath??null):(this.shellState?.setup.mineruExecutable??null),
+              ocrPythonPath:Object.hasOwn(raw,'ocrPythonPath')?(raw.ocrPythonPath??null):(this.shellState?.setup.ocrPythonPath??null),
               elapsedMs:raw.elapsedMs,
             })
           }
@@ -180,6 +181,7 @@ export class WebView2Adapter {
   }
   private enqueueSettingsZoom<T>(fn:()=>Promise<T>):Promise<T>{
     if(this.disposed)return Promise.reject(new Error('disposed'))
+    if(this.pending.size+this.settingsZoomQueued>=32)return Promise.reject(new Error('capacity'))
     const startEpoch=this.context.epoch
     const previous=this.settingsZoomQueue
     let release!:()=>void
@@ -197,13 +199,23 @@ export class WebView2Adapter {
         return Promise.reject(err)
       }
     }
+    this.settingsZoomQueued++
     return (async()=>{
+      let dequeued=false
+      const dequeue=()=>{
+        if(!dequeued){
+          dequeued=true
+          this.settingsZoomQueued--
+        }
+      }
       try{
         await previous
+        dequeue()
         if(this.disposed)throw new Error('disposed')
         if(this.context.epoch!==startEpoch)throw new Error('context-changed')
         return await fn()
       }finally{
+        dequeue()
         finish()
       }
     })()
@@ -317,7 +329,7 @@ export class WebView2Adapter {
       }
     }
     if(this.disposed)return Promise.reject(new Error('disposed'))
-    if(this.pending.size>=32)return Promise.reject(new Error('capacity'))
+    if(this.pending.size+this.settingsZoomQueued>=32)return Promise.reject(new Error('capacity'))
     const requestId=crypto.randomUUID(),context=this.context
     if(command==='library.select'){
       let done!:()=>void
