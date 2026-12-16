@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
@@ -71,6 +71,67 @@ test('SSOT 单一真相指针校验分支、提交、工作树路径、平台范
   // 切换分支后拒收
   git('checkout', '-qb', 'feat/other')
   assert.throws(() => assertActiveCandidate(root, { platform: 'pc', allowDirty: true }), /唯一待验收分支/)
+})
+
+test('缺少 active-candidate.json 时默认跳过本地指针锁，仅在 requireSsot 时强制报错', t => {
+  const { root } = initTempRepo(t)
+  const skipped = assertActiveCandidate(root, { platform: 'pc' })
+  assert.equal(skipped.skipped, true)
+  assert.equal(skipped.candidate, null)
+  assert.equal(skipped.current.branch, 'main')
+
+  assert.throws(() => assertActiveCandidate(root, { platform: 'pc', requireSsot: true }), /缺少单一真相指针文件/)
+
+  // 复制脚本到临时仓库，验证 provenance.mjs --check 与 verify-design-oracle.mjs 在无 active-candidate.json 时不因缺少指针而崩溃
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  for (const name of ['provenance.mjs', 'verify-design-oracle.mjs', 'design-parity.mjs', 'design-evidence.mjs', 'design-webview.mjs']) {
+    fs.copyFileSync(path.join(here, name), path.join(scriptsDir, name))
+  }
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key]
+
+  const provOk = spawnSync(process.execPath, [path.join(scriptsDir, 'provenance.mjs'), '--check', '--platform', 'pc'], {
+    cwd: root,
+    encoding: 'utf8',
+    env,
+  })
+  assert.equal(provOk.status, 0, provOk.stderr || provOk.stdout)
+  assert.match(provOk.stdout, /已跳过本地单一真相指针校验/)
+
+  const provStrict = spawnSync(process.execPath, [path.join(scriptsDir, 'provenance.mjs'), '--check', '--platform', 'pc', '--require-ssot'], {
+    cwd: root,
+    encoding: 'utf8',
+    env,
+  })
+  assert.notEqual(provStrict.status, 0)
+  assert.match(provStrict.stderr, /缺少单一真相指针文件/)
+
+  // verify-design-oracle.mjs --check-signoff 在无 active-candidate.json 时应跳过 SSOT（不会报缺少指针文件），
+  // 而在显式传 --require-ssot 时应报缺少单一真相指针文件。
+  fs.mkdirSync(path.join(root, 'apps/pc-ui/dist'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'apps/pc-ui/dist/index.html'), '<!doctype html>\n')
+  fs.copyFileSync(path.join(here, '../apps/pc-ui/package.json'), path.join(root, 'apps/pc-ui/package.json'))
+  fs.symlinkSync(path.join(here, '../node_modules'), path.join(root, 'node_modules'), 'junction')
+  fs.symlinkSync(path.join(here, '../apps/pc-ui/node_modules'), path.join(root, 'apps/pc-ui/node_modules'), 'junction')
+
+  const oracleDefault = spawnSync(process.execPath, [path.join(scriptsDir, 'verify-design-oracle.mjs'), '--check-signoff', '--platform', 'pc'], {
+    cwd: root,
+    encoding: 'utf8',
+    env,
+  })
+  const oracleDefaultOut = `${oracleDefault.stdout}\n${oracleDefault.stderr}`
+  assert.doesNotMatch(oracleDefaultOut, /MODULE_NOT_FOUND/)
+  assert.doesNotMatch(oracleDefaultOut, /缺少单一真相指针文件/)
+  assert.match(oracleDefaultOut, /缺少|印样|签字|records-v2|未通过/)
+
+  const oracleStrict = spawnSync(process.execPath, [path.join(scriptsDir, 'verify-design-oracle.mjs'), '--check-signoff', '--platform', 'pc', '--require-ssot'], {
+    cwd: root,
+    encoding: 'utf8',
+    env,
+  })
+  assert.notEqual(oracleStrict.status, 0)
+  assert.match(`${oracleStrict.stdout}\n${oracleStrict.stderr}`, /缺少单一真相指针文件/)
 })
 
 test('PNG 与 HTML 溯源写入、读取与过期旧图拒收', t => {

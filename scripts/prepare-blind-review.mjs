@@ -19,7 +19,10 @@ const argValue = (name, fallback = '') => {
 
 if (!argValue('oracle-dir')) throw Error('请明确指定本次印样目录 --oracle-dir')
 if (!argv.includes('--skip-ssot')) {
-  assertActiveCandidate(repoRoot, { allowDirty: argv.includes('--allow-dirty') ? true : undefined })
+  assertActiveCandidate(repoRoot, {
+    allowDirty: argv.includes('--allow-dirty') ? true : undefined,
+    requireSsot: argv.includes('--require-ssot'),
+  })
 }
 const oracleDir = path.resolve(argValue('oracle-dir'))
 const verdictPath = path.join(oracleDir, 'verdict.json')

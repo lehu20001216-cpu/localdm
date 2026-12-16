@@ -5,9 +5,11 @@
 //   node scripts/merge-gate.mjs --branch <待合入分支> [--base main] [--oracle-dir <dir>] [--skip-ssot] [--allow-dirty] [--json]
 
 import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
+  CANDIDATE_REL_PATH,
   DEFAULT_RETIRED_PATTERNS,
   loadActiveCandidate,
   verifyArtifactProvenance,
@@ -52,17 +54,20 @@ export function runMergeGate(repoRoot, options = {}) {
   const baseSha = resolveCommit(repoRoot, baseRef)
   const branchSha = resolveCommit(repoRoot, branchRef)
 
-  // 1. 加载单一真相指针与已淘汰旧壳规则
+  // 1. 加载可选单一真相指针与已淘汰旧壳规则（未配置 active-candidate.json 时默认跳过本地指针锁）
   let retiredPatterns = [...DEFAULT_RETIRED_PATTERNS]
   let candidate = null
-  try {
-    const loaded = loadActiveCandidate(repoRoot)
-    candidate = loaded.data
-    if (Array.isArray(candidate.retiredPatterns) && candidate.retiredPatterns.length) {
-      retiredPatterns = [...new Set([...DEFAULT_RETIRED_PATTERNS, ...candidate.retiredPatterns])]
+  const candidateExists = fs.existsSync(path.join(repoRoot, CANDIDATE_REL_PATH))
+  if (candidateExists || options.requireSsot) {
+    try {
+      const loaded = loadActiveCandidate(repoRoot)
+      candidate = loaded.data
+      if (Array.isArray(candidate.retiredPatterns) && candidate.retiredPatterns.length) {
+        retiredPatterns = [...new Set([...DEFAULT_RETIRED_PATTERNS, ...candidate.retiredPatterns])]
+      }
+    } catch (e) {
+      if (!skipSsot) failures.push(e.message)
     }
-  } catch (e) {
-    if (!skipSsot) failures.push(e.message)
   }
 
   if (!skipSsot && candidate) {
@@ -185,6 +190,7 @@ function runCli() {
     branch: argValue('branch', ''),
     oracleDir: argValue('oracle-dir', ''),
     skipSsot: hasFlag('skip-ssot'),
+    requireSsot: hasFlag('require-ssot'),
     allowDirty: hasFlag('allow-dirty'),
   })
 
