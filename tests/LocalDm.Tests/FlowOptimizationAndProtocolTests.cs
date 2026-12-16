@@ -481,6 +481,312 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
         Assert.Contains("\"revision\":2", emitted[1], StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task PcSnapshotCoalescer_offloaded_drops_out_of_order_older_snapshot_and_allows_force_reemit_at_equal_revision()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var time = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var uiQueue = new Queue<Action>();
+        var uiSignal = new SemaphoreSlim(0);
+        var emitted = new List<string>();
+        var sentenceIndex = 0;
+
+        PcShellSnapshot MakeSnapshot() => new(
+            "host",
+            new PcSessionState(true, "s1", 1, "Playing", "0:05", "测试", "第一幕", "", "", true, [], [], [], [], null, null, []),
+            new PcHostState(
+                true, false, true, false, false, false, "", "", "状态", "0%", null, [], [],
+                CurrentSpeechSentenceIndex: sentenceIndex),
+            new PcSetupState("claude/sonnet", "v1", true, false, 1.0, 100000, false, false, "", [], []),
+            null,
+            null);
+
+        using var coalescer = new PcSnapshotCoalescer(
+            captureSnapshot: MakeSnapshot,
+            epochProvider: () => Guid.Parse("11111111-1111-1111-1111-111111111111"),
+            canEmit: () => true,
+            emitEnvelope: json => emitted.Add(json),
+            dispatchToUi: action =>
+            {
+                lock (uiQueue) { uiQueue.Enqueue(action); }
+                uiSignal.Release();
+            },
+            coalesceWindow: TimeSpan.FromMilliseconds(32),
+            timeProvider: time,
+            offloadSerialization: true);
+
+        async Task<Action> NextUiActionAsync()
+        {
+            await uiSignal.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            lock (uiQueue) { return uiQueue.Dequeue(); }
+        }
+
+        // 连续触发两次后台序列化（seq=1: sentence=1, seq=2: sentence=2）
+        sentenceIndex = 1;
+        coalescer.NotifyChange(nameof(HostViewModel.CurrentSpeechSentenceIndex));
+        time.Advance(TimeSpan.FromMilliseconds(32));
+        var flush1 = await NextUiActionAsync();
+        flush1();
+        var emit1 = await NextUiActionAsync();
+
+        sentenceIndex = 2;
+        coalescer.NotifyChange(nameof(HostViewModel.CurrentSpeechSentenceIndex));
+        time.Advance(TimeSpan.FromMilliseconds(32));
+        var flush2 = await NextUiActionAsync();
+        flush2();
+        var emit2 = await NextUiActionAsync();
+
+        // 模拟乱序完成：较新的 emit2 先在 UI 线程执行，较旧的 emit1 后执行
+        emit2();
+        Assert.Single(emitted);
+        Assert.Equal(1, coalescer.LastEmittedRevision);
+        Assert.Contains("\"revision\":1", emitted[0], StringComparison.Ordinal);
+        Assert.Contains("\"currentSpeechSentenceIndex\":2", emitted[0], StringComparison.Ordinal);
+
+        // 旧快照 emit1 必须被丢弃，绝不倒退推送
+        emit1();
+        Assert.Single(emitted);
+        Assert.Equal(1, coalescer.LastEmittedRevision);
+
+        // 相同版本号下 force: true 仍允许强制重发
+        coalescer.PublishNow(force: true);
+        Assert.Equal(2, emitted.Count);
+        Assert.Equal(1, coalescer.LastEmittedRevision);
+        Assert.Contains("\"revision\":1", emitted[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PcSnapshotCoalescer_offloaded_catches_dispatch_and_emit_faults_without_unobserved_exceptions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var time = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var sentenceIndex = 0;
+        var failEmit = true;
+        var emitted = new List<string>();
+        var firstError = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        PcShellSnapshot MakeSnapshot() => new(
+            "host",
+            new PcSessionState(true, "s1", 1, "Playing", "0:05", "测试", "第一幕", "", "", true, [], [], [], [], null, null, []),
+            new PcHostState(
+                true, false, true, false, false, false, "", "", "状态", "0%", null, [], [],
+                CurrentSpeechSentenceIndex: sentenceIndex),
+            new PcSetupState("claude/sonnet", "v1", true, false, 1.0, 100000, false, false, "", [], []),
+            null,
+            null);
+
+        using var coalescer = new PcSnapshotCoalescer(
+            captureSnapshot: MakeSnapshot,
+            epochProvider: () => Guid.Parse("11111111-1111-1111-1111-111111111111"),
+            canEmit: () => true,
+            emitEnvelope: json =>
+            {
+                if (failEmit) throw new InvalidOperationException("emit boom");
+                emitted.Add(json);
+            },
+            dispatchToUi: action => action(),
+            coalesceWindow: TimeSpan.FromMilliseconds(32),
+            timeProvider: time,
+            offloadSerialization: true,
+            onError: ex => firstError.TrySetResult(ex));
+
+        sentenceIndex = 1;
+        coalescer.NotifyChange(nameof(HostViewModel.CurrentSpeechSentenceIndex));
+        time.Advance(TimeSpan.FromMilliseconds(32));
+
+        var caught = await firstError.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.IsType<InvalidOperationException>(caught);
+        Assert.Equal("emit boom", caught.Message);
+        Assert.Equal(1, coalescer.OffloadErrorCount);
+
+        // 故障后后续正常推送仍可恢复
+        failEmit = false;
+        sentenceIndex = 2;
+        coalescer.PublishNow(force: true);
+        Assert.Single(emitted);
+        Assert.Contains("\"currentSpeechSentenceIndex\":2", emitted[0], StringComparison.Ordinal);
+
+        // 后台线程调用 dispatchToUi 自身抛出异常时也应被捕获，不产生未观察任务异常
+        var dispatchError = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var flushCount = 0;
+        using var dispatchFailCoalescer = new PcSnapshotCoalescer(
+            captureSnapshot: MakeSnapshot,
+            epochProvider: () => Guid.Parse("11111111-1111-1111-1111-111111111111"),
+            canEmit: () => true,
+            emitEnvelope: _ => { },
+            dispatchToUi: action =>
+            {
+                // 第 1 次为定时回调进入 FlushCaptured；第 2 次为后台序列化完成回调 UI 线程
+                if (Interlocked.Increment(ref flushCount) >= 2)
+                {
+                    throw new InvalidOperationException("dispatch boom");
+                }
+                action();
+            },
+            coalesceWindow: TimeSpan.FromMilliseconds(32),
+            timeProvider: time,
+            offloadSerialization: true,
+            onError: ex => dispatchError.TrySetResult(ex));
+
+        dispatchFailCoalescer.NotifyChange(nameof(HostViewModel.CurrentSpeechSentenceIndex));
+        time.Advance(TimeSpan.FromMilliseconds(32));
+        var caughtDispatch = await dispatchError.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.IsType<InvalidOperationException>(caughtDispatch);
+        Assert.Equal("dispatch boom", caughtDispatch.Message);
+        Assert.Equal(1, dispatchFailCoalescer.OffloadErrorCount);
+    }
+
+    [Fact]
+    public async Task PcShellCommandRouter_observes_async_hint_private_audio_and_checkpoint_failures_via_report_problem()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pkg = SyntheticPackage.Create();
+        var privateCue = new PhaseAudioCue(
+            CueId: "cue-priv-1",
+            Kind: "private",
+            RelativePath: "audio/priv.wav",
+            TriggerNote: "专属线索音频",
+            TargetRoleId: pkg.Roles[0].RoleId);
+        var phaseWithCueAndCheckpoint = pkg.Phases[0] with
+        {
+            Checkpoints = [new PhaseCheckpoint("cp-1", "核心动机", "先查时间线", RequiredToAdvance: false)],
+            AudioCues = [privateCue],
+        };
+        pkg = pkg with { Phases = [phaseWithCueAndCheckpoint, .. pkg.Phases.Skip(1)] };
+
+        using var innerStore = new SessionStore(Path.Combine(_root, "router-obs.db"));
+        await innerStore.InitializeAsync(ct);
+        var failingStore = new ThrowingPrivateMessageStore(innerStore);
+        var settingsPath = Path.Combine(_root, "router-settings.json");
+        var settingsStore = new SettingsStore(settingsPath, Path.Combine(_root, "router-secrets"));
+        await settingsStore.SaveAsync(ToolSettings.Default with { ModelId = "claude/sonnet" }, ct);
+
+        var session = GameEngine.Apply(
+            SyntheticPackage.NewSession() with
+            {
+                PackageId = pkg.PackageId,
+                PackageVersion = pkg.Version,
+                ManifestHash = pkg.ManifestHash,
+                CurrentPhaseId = pkg.Phases[0].PhaseId,
+            },
+            pkg,
+            SyntheticPackage.Command(GameCommandType.Start, 0, "op-start-router"));
+        await innerStore.SaveSessionAsync(session, ct);
+
+        var throwOnSettings = false;
+        var dispatcher = new CommandDispatcher(innerStore);
+        var director = new HostDirector(new ProtoStubGateway(), new ProtoSilentTts());
+        using var host = new HostViewModel(
+            director,
+            () => throwOnSettings ? throw new InvalidOperationException("settings boom") : settingsStore.Load(),
+            new HostIntentRouter(),
+            dispatcher,
+            failingStore,
+            new ProtoSilentTts());
+
+        host.Session.Attach(pkg, session);
+        var router = new PcShellCommandRouter(new ShellViewModel(
+            new LibraryViewModel(Path.Combine(_root, "router-pkgs")),
+            new SetupViewModel(settingsStore, new ProtoStubGateway(), new ProtoSilentTts(), director),
+            host));
+        var guard = new PcIpcGuard(Guid.NewGuid());
+        var epoch = GetGuardEpoch(guard);
+
+        async Task WaitForStatusAsync(string expected)
+        {
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
+            while (DateTimeOffset.UtcNow < deadline)
+            {
+                if (host.Status == expected) return;
+                await Task.Delay(15, ct);
+            }
+            Assert.Equal(expected, host.Status);
+        }
+
+        // 1. host.request-hint 异步异常通过 ObserveSessionTaskAsync 上报 ReportProblem
+        throwOnSettings = true;
+        var hintJson = JsonSerializer.Serialize(new
+        {
+            version = 1,
+            requestId = Guid.NewGuid(),
+            epoch,
+            revision = 1,
+            command = "host.request-hint",
+            payload = new { },
+        });
+        Assert.True(guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, hintJson, out var hintReq, out _));
+        Assert.NotNull(router.Dispatch(hintReq!));
+        await WaitForStatusAsync("获取提示未完成，请重试。");
+        throwOnSettings = false;
+
+        // 2. session.dispatch-private-audio 非 DomainRuleException 异常通过 ObserveSessionTaskAsync 上报 ReportProblem
+        Assert.True(host.HasUndispatchedPrivateAudio);
+        var audioJson = JsonSerializer.Serialize(new
+        {
+            version = 1,
+            requestId = Guid.NewGuid(),
+            epoch,
+            revision = 1,
+            command = "session.dispatch-private-audio",
+            payload = new { },
+        });
+        Assert.True(guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, audioJson, out var audioReq, out _));
+        Assert.NotNull(router.Dispatch(audioReq!));
+        await WaitForStatusAsync("专属音频分发未完成，请重试。");
+
+        // 3. host.set-checkpoint 走 ObserveSessionTaskAsync，并直接验证 ObserveSessionTaskAsync 对两类异常的上报行为
+        var cpJson = JsonSerializer.Serialize(new
+        {
+            version = 1,
+            requestId = Guid.NewGuid(),
+            epoch,
+            revision = 1,
+            command = "host.set-checkpoint",
+            payload = new { index = 0, topic = "核心动机", solved = true },
+        });
+        Assert.True(guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, cpJson, out var cpReq, out _));
+        Assert.NotNull(router.Dispatch(cpReq!));
+
+        await router.ObserveSessionTaskAsync(
+            Task.FromException(new InvalidOperationException("checkpoint boom")),
+            "暗表进度更新未完成，请重试。");
+        Assert.Equal("暗表进度更新未完成，请重试。", host.Status);
+
+        await router.ObserveSessionTaskAsync(
+            Task.FromException(new DomainRuleException(DomainErrorCode.INVALID_INPUT, "规则拒绝原因")),
+            "兜底文案");
+        Assert.Equal("规则拒绝原因", host.Status);
+    }
+
+    private sealed class ThrowingPrivateMessageStore(SessionStore inner) : ISessionStore, IPrivateMessageStore
+    {
+        public Task InitializeAsync(CancellationToken cancellationToken) => inner.InitializeAsync(cancellationToken);
+        public Task<Session?> LoadSessionAsync(string sessionId, CancellationToken cancellationToken) => inner.LoadSessionAsync(sessionId, cancellationToken);
+        public Task<OperationReceipt?> FindReceiptAsync(string sessionId, string operationId, CancellationToken cancellationToken) => inner.FindReceiptAsync(sessionId, operationId, cancellationToken);
+        public Task CommitAsync(Session current, Session next, GameCommand command, GameEvent gameEvent, OperationReceipt receipt, CancellationToken cancellationToken) =>
+            inner.CommitAsync(current, next, command, gameEvent, receipt, cancellationToken);
+        public Task<IReadOnlyList<GameEvent>> ReadEventsAsync(string sessionId, CancellationToken cancellationToken) => inner.ReadEventsAsync(sessionId, cancellationToken);
+        public Task SaveSessionAsync(Session session, CancellationToken cancellationToken) => inner.SaveSessionAsync(session, cancellationToken);
+        public Task<IReadOnlyList<StoredSessionRef>> ListSessionsAsync(CancellationToken cancellationToken) => inner.ListSessionsAsync(cancellationToken);
+        public Task SaveDmConversationAsync(string sessionId, DmConversationSnapshot snapshot, CancellationToken cancellationToken) =>
+            inner.SaveDmConversationAsync(sessionId, snapshot, cancellationToken);
+        public Task<DmConversationSnapshot?> LoadDmConversationAsync(string sessionId, CancellationToken cancellationToken) =>
+            inner.LoadDmConversationAsync(sessionId, cancellationToken);
+        public Task<IReadOnlyList<CheckpointProgress>> ReadCheckpointProgressAsync(string sessionId, CancellationToken cancellationToken) =>
+            inner.ReadCheckpointProgressAsync(sessionId, cancellationToken);
+        public Task UpsertCheckpointProgressAsync(string sessionId, CheckpointProgress progress, CancellationToken cancellationToken) =>
+            inner.UpsertCheckpointProgressAsync(sessionId, progress, cancellationToken);
+
+        public Task<PrivateMessage> AppendPrivateTurnAsync(string sessionId, string roleId, string userText, string assistantText, CancellationToken cancellationToken) =>
+            inner.AppendPrivateTurnAsync(sessionId, roleId, userText, assistantText, cancellationToken);
+        public Task<PrivateMessage?> TryAppendPrivateTurnAsync(string sessionId, string roleId, string userText, string assistantText, Func<bool> isCurrent, ConditionalPrivateMessageCommit commitIfCurrent, CancellationToken cancellationToken) =>
+            inner.TryAppendPrivateTurnAsync(sessionId, roleId, userText, assistantText, isCurrent, commitIfCurrent, cancellationToken);
+        public Task<IReadOnlyList<PrivateMessage>> ReadPrivateMessagesAsync(string sessionId, string roleId, CancellationToken cancellationToken) =>
+            inner.ReadPrivateMessagesAsync(sessionId, roleId, cancellationToken);
+        public Task<PrivateMessage> AppendPrivateHostMessageAsync(string sessionId, string roleId, string text, IReadOnlyList<ChatMessageBlock>? blocks, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("private message store boom");
+    }
+
     // ── 3. 5 项混合控流宿主/平板协议出口 + 多卡透传 ────────────────────────
 
     [Fact]
