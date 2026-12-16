@@ -3477,6 +3477,7 @@ const HostComposerDock = memo(function HostComposerDock({
         side="top"
         align="end"
         sideOffset={8}
+        collisionPadding={12}
         className={(stage ? 'mnu more0' : 'more-menu glass') + ' open'}
         data-testid="more-menu"
       >
@@ -3697,9 +3698,13 @@ const HostComposerDock = memo(function HostComposerDock({
                     unstyled
                     hideOverlay
                     showCloseButton={false}
+                    container={modelMenuRef.current}
                     aria-describedby={undefined}
                     className={(stage ? 'mnu model-tray' : 'mdl-pop glass') + ' open'}
                     data-testid="composer-model-menu"
+                    onInteractOutside={event => {
+                      if (modelMenuRef.current?.contains(event.target as Node)) event.preventDefault()
+                    }}
                     onCloseAutoFocus={event => {
                       event.preventDefault()
                     }}

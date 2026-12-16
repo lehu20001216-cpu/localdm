@@ -2,7 +2,7 @@ import { paletteVariables, readPack } from './runtimePack'
 import { BackdropControl } from './HostBackdrop'
 import { HostModelMark, displayHostModel } from './HostModelMark'
 import { ExperiencePanel } from './ExperiencePanel'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { HoldButton } from './components/ui'
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from './components/primitives/dialog'
@@ -246,10 +246,82 @@ function V2ModelPicker({
   const [open, setOpen] = useState(false)
   const [prov, setProv] = useState('')
   const [query, setQuery] = useState('')
+  const [panelStyle, setPanelStyle] = useState<CSSProperties | undefined>(undefined)
   const listboxId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const updatePosition = () => {
+      const trigger = triggerRef.current
+      const rect = trigger?.getBoundingClientRect()
+      if (!trigger || !rect || (rect.width === 0 && rect.height === 0)) return
+      const margin = 12
+      const portalEl = trigger.closest('#dm-v2') as HTMLElement | null
+      if (portalEl && portalEl.offsetWidth > 0 && portalEl.offsetHeight > 0) {
+        const portalRect = portalEl.getBoundingClientRect()
+        const scaleX = portalRect.width / portalEl.offsetWidth || 1
+        const scaleY = portalRect.height / portalEl.offsetHeight || 1
+        const stageW = portalEl.offsetWidth
+        const stageH = portalEl.offsetHeight
+        const localRight = (rect.right - portalRect.left) / scaleX
+        const localTop = (rect.top - portalRect.top) / scaleY
+        const localBottom = (rect.bottom - portalRect.top) / scaleY
+        const panelWidth = Math.min(610, Math.max(320, stageW - margin * 2))
+        const panelHeight = Math.min(372, Math.max(240, stageH - margin * 2))
+        const left = Math.max(margin, Math.min(stageW - panelWidth - margin, localRight - panelWidth))
+        const belowTop = localBottom + margin
+        const aboveTop = localTop - margin - panelHeight
+        const top = belowTop + panelHeight <= stageH - margin
+          ? belowTop
+          : aboveTop >= margin
+            ? aboveTop
+            : Math.max(margin, Math.min(stageH - panelHeight - margin, belowTop))
+        setPanelStyle({
+          position: 'absolute',
+          top: Math.round(top),
+          left: Math.round(left),
+          right: 'auto',
+          bottom: 'auto',
+          width: Math.round(panelWidth),
+          maxHeight: Math.round(panelHeight),
+          zIndex: 60,
+        })
+        return
+      }
+      const vw = window.innerWidth || 1600
+      const vh = window.innerHeight || 900
+      const panelWidth = Math.min(610, Math.max(320, vw - margin * 2))
+      const panelHeight = Math.min(372, Math.max(240, vh - margin * 2))
+      const left = Math.max(margin, Math.min(vw - panelWidth - margin, rect.right - panelWidth))
+      const belowTop = rect.bottom + margin
+      const aboveTop = rect.top - margin - panelHeight
+      const top = belowTop + panelHeight <= vh - margin
+        ? belowTop
+        : aboveTop >= margin
+          ? aboveTop
+          : Math.max(margin, Math.min(vh - panelHeight - margin, belowTop))
+      setPanelStyle({
+        position: 'fixed',
+        top: Math.round(top),
+        left: Math.round(left),
+        right: 'auto',
+        bottom: 'auto',
+        width: Math.round(panelWidth),
+        maxHeight: Math.round(panelHeight),
+        zIndex: 60,
+      })
+    }
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [open])
 
   const current = options.find(o => o.value === value)
   const providers = useMemo(() => {
@@ -340,8 +412,10 @@ function V2ModelPicker({
         <DialogContent
           unstyled
           hideOverlay
-          container={rootRef.current}
+          showCloseButton={false}
+          aria-describedby={undefined}
           className="mp"
+          style={panelStyle}
           aria-label="模型选择"
           onOpenAutoFocus={event => {
             event.preventDefault()
@@ -958,7 +1032,7 @@ export function P5Settings({
     ['OCR 文字识别', '扫描件与图片剧本提取'],
     ['PDF 解析', '页码拆分与版面读取'],
     ['语音合成', '主持人台词朗读通道'],
-    ['听写', setup.dictationAvailable === false ? '本地语音转文字引擎 · 未发现可用模型' : '本地语音转文字引擎'],
+    ['听写', '本地语音转文字引擎'],
     ['模型连接', modelCheckDescription],
   ] as const
 
@@ -1545,19 +1619,61 @@ export function P5Settings({
                   </>
                 )}
 
-                {section === 'diagnostics' && (
+                {section === 'diagnostics' && (() => {
+                  const hostChecking = Boolean(setup.diagnostics?.checking)
+                  const resolvedChecks = diagRows.map(([, description], index) => {
+                    const liveItem = index === 0 ? setup.diagnostics?.ocr : index === 1 ? setup.diagnostics?.mineru : index === 3 ? setup.diagnostics?.dictation : undefined
+                    const isHostBackedRow = index === 0 || index === 1 || index === 3
+                    if (hostChecking && isHostBackedRow) {
+                      return {
+                        status: 'running' as const,
+                        detail: index === 0 ? '正在检查 OCR 解释器…' : index === 1 ? '正在检查 MinerU 4.0.1 隐私预检…' : '正在检查本机听写与麦克风…',
+                        ms: undefined as number | undefined,
+                        description,
+                      }
+                    }
+                    if (liveItem) {
+                      const summaryText = index === 1 && liveItem.errorCode && liveItem.errorCode !== 'OK'
+                        ? `${liveItem.summary} (${liveItem.errorCode})`
+                        : index === 3 && micOptions.length > 0
+                          ? `${liveItem.summary} · ${micOptions.length} 个麦克风`
+                          : liveItem.summary
+                      return {
+                        status: (liveItem.status === 'ok' ? 'ok' : liveItem.status === 'idle' ? 'idle' : 'warn') as 'idle' | 'ok' | 'warn',
+                        detail: summaryText,
+                        ms: liveItem.elapsedMs,
+                        description,
+                      }
+                    }
+                    const fallback = checks[index]
+                    if (fallback) {
+                      return { ...fallback, description }
+                    }
+                    return {
+                      status: 'idle' as const,
+                      detail: index === 3 && setup.dictationAvailable === false ? '未发现可用模型' : '待检查',
+                      ms: undefined as number | undefined,
+                      description,
+                    }
+                  })
+                  const hasMeasured = resolvedChecks.some(item => item.status === 'ok' || item.status === 'warn')
+                  const okCount = resolvedChecks.filter(item => item.status === 'ok').length
+                  const warnCount = resolvedChecks.filter(item => item.status === 'warn').length
+                  const headerSummary = hostChecking || checking
+                    ? '正在检查本机依赖…'
+                    : hasMeasured
+                      ? `${okCount} 项正常 · ${warnCount} 项需关注`
+                      : checkSummary
+                  return (
                   <>
                     <div className="p5-dhead-bar">
                       <h2 data-testid="diagnostics-title">依赖与连接诊断</h2>
-                      <span>{setup.diagnostics?.checking ? '正在检查本机依赖…' : checkSummary}</span>
+                      <span>{headerSummary}</span>
                     </div>
 
                     <div className="chk">
                       {diagRows.map(([label, description], index) => {
-                        const liveItem = index === 0 ? setup.diagnostics?.ocr : index === 1 ? setup.diagnostics?.mineru : index === 3 ? setup.diagnostics?.dictation : undefined
-                        const check = checks[index] ?? (liveItem
-                          ? { status: (liveItem.status === 'ok' ? 'ok' : liveItem.status === 'idle' ? 'idle' : 'warn') as 'idle' | 'ok' | 'warn', detail: liveItem.summary, ms: liveItem.elapsedMs }
-                          : { status: 'idle' as const, detail: '待检查' })
+                        const check = resolvedChecks[index]
                         const detailLine = check.status === 'warn' || check.status === 'ok' ? `${description} · ${check.detail}` : description
                         const cls = check.status === 'ok' ? 'ok' : check.status === 'running' ? 'run' : check.status === 'warn' ? 'bad' : ''
                         return (
@@ -1729,14 +1845,15 @@ export function P5Settings({
                         type="button"
                         className="cta"
                         data-testid="diagnostics-rerun"
-                        disabled={checking}
+                        disabled={checking || hostChecking}
                         onClick={runDiagnostics}
                       >
-                        {checking ? '检查中…' : checks.length ? '重新检查' : '全部检查'}
+                        {checking || hostChecking ? '检查中…' : hasMeasured ? '重新检查' : '全部检查'}
                       </button>
                     </div>
                   </>
-                )}
+                  )
+                })()}
 
                 {section === 'prompts' && (
                   <>

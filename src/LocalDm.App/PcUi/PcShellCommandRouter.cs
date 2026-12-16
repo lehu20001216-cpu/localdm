@@ -279,9 +279,15 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         Add(hostActions, true, host.CanCompact, "host.compact", "整理上下文");
         Add(hostActions, host.HasPendingCorrection, host.ConfirmCorrectionCommand.CanExecute(null), "host.confirm-correction", "确认更正");
         Add(hostActions, host.HasPendingCorrection, host.DismissCorrectionCommand.CanExecute(null), "host.dismiss-correction", "取消更正");
+        var diagnostics = Volatile.Read(ref _diagnostics);
         PcWizardState? wizardState = null;
         if (wizard is not null)
         {
+            if (shell.Current == shell.Import && diagnostics is null)
+            {
+                CheckDiagnostics();
+                diagnostics = Volatile.Read(ref _diagnostics);
+            }
             List<PcAction> actions = [];
             Add(actions, wizard.IsFolderStep, !wizard.Busy, "wizard.choose-folder", "选择目录");
             Add(actions, !wizard.IsDoneStep, wizard.CanGoNext, "wizard.next", "下一步");
@@ -308,7 +314,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                     g.Sheets.Select(s => new PcCardSheet(s.Name, s.Rows, s.Columns, s.Mirrored, s.HasFace,
                         s.Cells.Select(c => new PcCardCell(c.Label, c.HasCard, c.SelectedRole)).ToArray())).ToArray())).ToArray(),
                 wizard.HasBlankFiles, wizard.BlankFilesConfirmed, wizard.PublicLayerReviewConfirmed,
-                _diagnostics?.Mineru is { Status: not "ok" } preflight ? preflight : null);
+                diagnostics?.Mineru is { Status: not "ok" } preflight ? preflight : null);
         }
         var cover = ActiveCover();
         var (seatedCount, unsealedPagesCount) = seats?.GetRestartSummary() ?? (0, 0);
@@ -375,7 +381,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 MineruPageExtractor.IsMineruExecutableAvailable(setup.MineruExecutable), setup.Motion,
                 setup.VoiceStep, setup.CanCancelVoice, setup.HasOwnedVoice, setup.FeedbackEnabled,
                 setup.CurrentSettings.Experience?.Export(), setup.ExperienceStatus,
-                ExperiencePack.Presets.Select(x => x.Export()).ToArray(), _diagnostics),
+                ExperiencePack.Presets.Select(x => x.Export()).ToArray(), diagnostics),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
@@ -506,7 +512,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SettingsOpenDictationFolder => OpenDictationFolder(),
             PcCommand.SettingsPreviewSelectedVoice => PreviewVoice(request.Text),
             PcCommand.TabletEdit => EditTablet(request.TabletEdit),
-            PcCommand.WizardOpen => Run(shell.ShowImportCommand, !host.IsBusy && wizard?.Busy != true),
+            PcCommand.WizardOpen => OpenWizard(host, wizard),
             PcCommand.WizardChooseFolder => ChooseFolder(),
             PcCommand.WizardNext => wizard is not null && Run(wizard.NextCommand, wizard.CanGoNext),
             PcCommand.WizardBack => wizard is not null && Run(wizard.BackCommand, wizard.CanGoBack),
@@ -913,15 +919,25 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         return true;
     }
 
+    private bool OpenWizard(HostViewModel host, ImportWizardViewModel? wizard)
+    {
+        if (!Run(shell.ShowImportCommand, !host.IsBusy && wizard?.Busy != true)) return false;
+        if (Volatile.Read(ref _diagnostics) is null)
+        {
+            CheckDiagnostics();
+        }
+        return true;
+    }
+
     private PcDiagnosticsState? _diagnostics;
-    private bool _diagnosticsBusy;
+    private int _diagnosticsBusy;
 
     private bool CheckDiagnostics()
     {
-        if (_diagnosticsBusy) return false;
-        _diagnosticsBusy = true;
-        _diagnostics = new PcDiagnosticsState(Checking: true, CheckedAt: _diagnostics?.CheckedAt,
-            Mineru: _diagnostics?.Mineru, Ocr: _diagnostics?.Ocr, Dictation: _diagnostics?.Dictation);
+        if (Interlocked.CompareExchange(ref _diagnosticsBusy, 1, 0) != 0) return false;
+        var prev = Volatile.Read(ref _diagnostics);
+        Volatile.Write(ref _diagnostics, new PcDiagnosticsState(Checking: true, CheckedAt: prev?.CheckedAt,
+            Mineru: prev?.Mineru, Ocr: prev?.Ocr, Dictation: prev?.Dictation));
         var mineruExe = shell.Setup.MineruExecutable;
         var ocrPython = shell.Setup.OcrPythonPath;
         var dataRoot = shell.Setup.DataRootPath;
@@ -969,23 +985,23 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 FolderPath: dictationReport.Destination,
                 MissingItems: dictationReport.MissingItems.Count > 0 ? dictationReport.MissingItems : null);
 
-            _diagnostics = new PcDiagnosticsState(
+            Volatile.Write(ref _diagnostics, new PcDiagnosticsState(
                 Checking: false,
                 CheckedAt: DateTimeOffset.Now.ToString("HH:mm:ss"),
                 Mineru: mineruItem,
                 Ocr: ocrItem,
-                Dictation: dictationItem);
+                Dictation: dictationItem));
         }
         catch (Exception)
         {
-            _diagnostics = new PcDiagnosticsState(
+            Volatile.Write(ref _diagnostics, new PcDiagnosticsState(
                 Checking: false,
                 CheckedAt: DateTimeOffset.Now.ToString("HH:mm:ss"),
-                Mineru: new PcDiagnosticItem("error", "DIAGNOSTICS_FAILED", "诊断执行失败", "请稍后重试。", 0));
+                Mineru: new PcDiagnosticItem("error", "DIAGNOSTICS_FAILED", "诊断执行失败", "请稍后重试。", 0)));
         }
         finally
         {
-            _diagnosticsBusy = false;
+            Volatile.Write(ref _diagnosticsBusy, 0);
         }
     }
 
@@ -998,7 +1014,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         {
             var store = new DictationModelStore(dataRoot);
             Directory.CreateDirectory(store.Destination);
-            Process.Start(new ProcessStartInfo("explorer.exe", store.Destination) { UseShellExecute = true });
+            var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+            psi.ArgumentList.Add(store.Destination);
+            Process.Start(psi);
             return true;
         }
         catch (Exception)

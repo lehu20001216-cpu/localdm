@@ -892,19 +892,47 @@ p { overflow-wrap: anywhere; }
 .fy-restart-summary { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
 .fy-restart-bar p.fy-restart-counts { font-size: var(--fs-12); color: var(--ink2); font-variant-numeric: tabular-nums; }
 .fy-restart-modes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
-.fy-restart-mode {
+.fy-restart-mode,
+#dm-v2 .fy-restart-mode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
   border: 1px solid var(--surface-hairline, var(--hair));
   border-radius: 999px;
-  background: transparent;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
   color: var(--ink2);
   font-size: var(--fs-12);
-  padding: 4px 10px;
+  font-weight: 500;
+  padding: 5px 12px;
   cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
-.fy-restart-mode.on {
+.fy-restart-mode:hover,
+#dm-v2 .fy-restart-mode:hover {
+  border-color: color-mix(in srgb, var(--brass, var(--acc)) 55%, var(--surface-hairline, var(--hair)));
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+.fy-restart-mode.on,
+.fy-restart-mode[aria-pressed="true"],
+#dm-v2 .fy-restart-mode.on,
+#dm-v2 .fy-restart-mode[aria-pressed="true"] {
   border-color: var(--brass, var(--acc));
   color: var(--ink);
-  background: color-mix(in srgb, var(--brass, var(--acc)) 14%, transparent);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--brass, var(--acc)) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brass, var(--acc)) 35%, transparent);
+}
+#dm-v2.day .fy-restart-mode {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+#dm-v2.day .fy-restart-mode.on,
+#dm-v2.day .fy-restart-mode[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--acc) 16%, transparent);
+  border-color: var(--acc);
+  color: var(--ink);
 }
 .fy-restart-acts { display: flex; align-items: center; gap: 8px; flex: none; }
 

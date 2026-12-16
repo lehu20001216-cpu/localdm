@@ -336,6 +336,15 @@ describe('生产壳 PC 导入向导 p2', () => {
     fireEvent.keyDown(titleInput, { key: 'Enter', isComposing: true })
     expect(commands.some(c => c.command === 'wizard.edit' && c.payload.operation === 'flow-title')).toBe(false)
 
+    const evidenceTrigger = screen.getByRole('button', { name: /查看阅读剧本依据/ })
+    fireEvent.click(evidenceTrigger)
+    expect(screen.getByRole('dialog', { name: '核对依据页' })).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '核对依据页' })).toBeNull()
+    })
+    expect(document.activeElement).toBe(evidenceTrigger)
+
     fireEvent.click(screen.getByRole('button', { name: '最小化' }))
     fireEvent.click(screen.getByRole('button', { name: '最大化或还原' }))
     fireEvent.click(screen.getByRole('button', { name: '关闭' }))

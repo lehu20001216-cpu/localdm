@@ -335,4 +335,57 @@ describe('Wave 2A PC UI Remediation', () => {
     expect(run).toHaveBeenCalledTimes(1)
     expect(await screen.findByRole('alert')).toBeInTheDocument()
   })
+
+  it('Audit Round 1: V2ModelPicker 不渲染多余的 dialog-close 按钮，且设置诊断收到异步宿主结果后立即刷新且不重复文案', async () => {
+    const run = vi.fn(async () => true)
+    const initialSnap = makeSnapshot({
+      setup: {
+        ...makeSnapshot().setup,
+        dictationAvailable: false,
+        diagnostics: undefined,
+      },
+    })
+    const { rerender } = render(
+      <div id="dm-v2">
+        <ProductionSettings state={initialSnap} run={run} />
+      </div>,
+    )
+
+    // 打开 V2ModelPicker，确认无多余 dialog-close 按钮
+    fireEvent.click(screen.getByRole('button', { name: '模型选择' }))
+    const mp = screen.getByRole('dialog')
+    expect(mp).toBeInTheDocument()
+    expect(mp.querySelector('[data-slot="dialog-close"]')).toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    // 切到诊断页并点击全部检查（宿主异步执行期间先返回 true）
+    fireEvent.click(screen.getByTestId('settings-nav-diagnostics'))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('diagnostics-rerun'))
+    })
+
+    // 宿主异步完成后推送真实 setup.diagnostics，UI 必须立即刷新而非被同步 fallback 永久遮蔽
+    const liveSnap = makeSnapshot({
+      setup: {
+        ...initialSnap.setup,
+        diagnostics: {
+          checking: false,
+          checkedAt: '12:00:00',
+          ocr: { status: 'ok', errorCode: 'OK', summary: '备用 OCR 解释器已配置', detail: '/usr/bin/python', elapsedMs: 12 },
+          mineru: { status: 'ok', errorCode: 'OK', summary: 'MinerU 4.0.1 就绪（专属目录，遥测已关闭）', detail: 'ok', elapsedMs: 42 },
+          dictation: { status: 'warn', errorCode: 'DICTATION_MODEL_MISSING', summary: '缺少本机语音模型与 VAD 文件', detail: '请放入模型', elapsedMs: 5 },
+        },
+      },
+    })
+    rerender(
+      <div id="dm-v2">
+        <ProductionSettings state={liveSnap} run={run} />
+      </div>,
+    )
+
+    const details = screen.getAllByTestId('diagnostics-check-detail').map(el => el.textContent ?? '')
+    expect(details[1]).toContain('MinerU 4.0.1 就绪')
+    expect(details[3]).toContain('缺少本机语音模型与 VAD 文件')
+    expect(details[3]).not.toContain('未发现可用模型')
+  })
 })
