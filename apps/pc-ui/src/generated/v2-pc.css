@@ -803,7 +803,7 @@
 #dm-v2 .sc[data-live-scene=host] .bd{--glow:var(--high,#6e1a0d)}
 #dm-v2 .sc[data-live-scene=host] .fy-log-backdrop{position:absolute;inset:0;z-index:60;background:rgba(var(--veil),.45);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .24s ease,visibility 0s linear .24s}
 #dm-v2 .sc[data-live-scene=host] .fy-log-backdrop.is-open{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .24s ease,visibility 0s}
-#dm-v2 .sc[data-live-scene=host] .fy-log{position:absolute;right:0;top:0;bottom:0;width:560px;z-index:61;background:var(--pop);box-shadow:-30px 0 80px rgba(0,0,0,.4);display:flex;flex-direction:column;padding:44px;transform:translateX(100%);opacity:0;visibility:hidden;pointer-events:none;transition:transform .32s cubic-bezier(.2,.9,.3,1),opacity .24s ease,visibility 0s linear .32s}
+#dm-v2 .sc[data-live-scene=host] .fy-log{position:absolute;left:auto;right:0;top:0;bottom:0;width:560px;max-width:100%;z-index:61;background:var(--pop);border:0;border-radius:0;box-shadow:-30px 0 80px rgba(0,0,0,.4);display:flex;flex-direction:column;padding:84px 44px 30px;animation:none;transform:translateX(100%);opacity:0;visibility:hidden;pointer-events:none;transition:transform .32s cubic-bezier(.2,.9,.3,1),opacity .24s ease,visibility 0s linear .32s}
 #dm-v2 .sc[data-live-scene=host] .fy-log.is-open{transform:translateX(0);opacity:1;visibility:visible;pointer-events:auto;transition:transform .32s cubic-bezier(.2,.9,.3,1),opacity .24s ease,visibility 0s}
 #dm-v2 .fy-log .log-hd{display:flex;align-items:center;justify-content:space-between;font:600 28px var(--song)}
 #dm-v2 .fy-log-scroll{flex:1;min-height:0}
