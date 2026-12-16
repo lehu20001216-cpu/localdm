@@ -36,6 +36,7 @@ export function NightFilterImage({
   onError?: () => void;
   style?: StyleProp<ViewStyle>;
 }) {
+  const palette = useTheme();
   if (!source) return null;
 
   const resolvedRecyclingKey =
@@ -44,7 +45,6 @@ export function NightFilterImage({
       ? source.uri
       : undefined);
 
-  const palette = useTheme();
   const baseNight: NightMode = palette.isDark ? nightMode : 'off';
   const effNight: NightMode =
     paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : baseNight;

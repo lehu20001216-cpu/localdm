@@ -12,10 +12,6 @@ export function useAppSelector<T>(
   isEqual: (a: T, b: T) => boolean = Object.is,
 ): T {
   const staticState = useContext(AppStateInstanceContext);
-  if (!staticState) {
-    // 测试环境仅 mock useAppState 且未挂 AppStateProvider 时走兜底路径（单次渲染生命周期内固定）。
-    return selector(useAppState());
-  }
 
   const selectorRef = useRef(selector);
   selectorRef.current = selector;
@@ -28,11 +24,12 @@ export function useAppSelector<T>(
   });
 
   const subscribe = useCallback(
-    (onStoreChange: () => void) => staticState.subscribe(onStoreChange),
+    (onStoreChange: () => void) => (staticState ? staticState.subscribe(onStoreChange) : () => {}),
     [staticState],
   );
 
   const getSnapshot = useCallback(() => {
+    if (!staticState) return undefined as T;
     const next = selectorRef.current(staticState);
     if (
       cachedRef.current.hasValue &&
@@ -45,12 +42,20 @@ export function useAppSelector<T>(
     return next;
   }, [staticState]);
 
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const selected = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  if (!staticState) {
+    // 测试环境仅 mock useAppState 且未挂 AppStateProvider 时走兜底路径（单次渲染生命周期内固定）。
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    return selector(useAppState());
+  }
+  return selected;
 }
 
 export function useAppStateRef(): AppState {
   const staticState = useContext(AppStateInstanceContext);
   if (!staticState) {
+    // 测试环境仅 mock useAppState 且未挂 AppStateProvider 时走兜底路径（单次渲染生命周期内固定）。
+    // eslint-disable-next-line react-hooks/rules-of-hooks
     return useAppState();
   }
   return staticState;

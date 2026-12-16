@@ -39,19 +39,25 @@ try {
   expoAudio = null;
 }
 
+const useAudioPlayerHook = expoAudio?.useAudioPlayer;
+const useAudioPlayerStatusHook = expoAudio?.useAudioPlayerStatus;
+
 /**
  * 取音频播放器与状态。模块是否存在对整个进程是常量，
- * 所以这里的条件不会在两次渲染之间改变钩子顺序。
+ * 在模块加载期选定实现，保证单次渲染内绝不条件调用钩子。
  */
-export function useAudioClipPlayback(source: AudioSourceLike): { player: AudioPlayerLike; status: AudioStatusLike } {
-  const usePlayer = expoAudio?.useAudioPlayer;
-  const useStatus = expoAudio?.useAudioPlayerStatus;
-  if (!usePlayer || !useStatus) return { player: silentPlayer, status: silentStatus };
-
-  // 原生模块存在时走真实播放器；见上方说明，模块存在性对进程是常量。
-  const player = usePlayer(source);
-  return { player, status: useStatus(player) as AudioStatusLike };
-}
+export const useAudioClipPlayback: (source: AudioSourceLike) => {
+  player: AudioPlayerLike;
+  status: AudioStatusLike;
+} =
+  useAudioPlayerHook && useAudioPlayerStatusHook
+    ? function useNativeAudioClipPlayback(source: AudioSourceLike) {
+        const player = useAudioPlayerHook(source);
+        return { player, status: useAudioPlayerStatusHook(player) as AudioStatusLike };
+      }
+    : function useSilentAudioClipPlayback() {
+        return { player: silentPlayer, status: silentStatus };
+      };
 
 /** 音频源：字符串或带设备凭据的 { uri, headers }。 */
 export type AudioSourceLike = string | { uri: string; headers: Record<string, string> };

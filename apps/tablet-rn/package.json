@@ -10,6 +10,7 @@
     "test": "jest",
     "test:ci": "node scripts/run-jest-ci.cjs",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
     "test:ios": "jest --selectProjects ios",
     "test:android": "jest --selectProjects android",
     "android": "expo run:android",
@@ -52,12 +53,17 @@
     "react-native-worklets": "0.13.0"
   },
   "devDependencies": {
+    "@eslint/js": "9.39.4",
     "@types/jest": "30.0.0",
     "@types/react": "^19.2.0",
+    "eslint": "9.39.4",
+    "eslint-plugin-react-hooks": "7.0.1",
+    "globals": "16.5.0",
     "jest": "~30.5.2",
     "jest-expo": "~58.0.16",
     "jsdom": "26.1.0",
-    "typescript": "~5.8.0"
+    "typescript": "~5.8.0",
+    "typescript-eslint": "8.57.1"
   },
   "overrides": {
     "@expo/fingerprint": {
