@@ -27,7 +27,7 @@ import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { TalkView, type TalkViewProps } from '../v2-pages/TalkView';
 import { WhisperView } from '../v2-pages/WhisperView';
-import { comparisonScope } from './utils/clueBindings';
+import { clueBookmarkScope, comparisonScope } from './utils/clueBindings';
 import { useSessionFrame } from './ReaderPort';
 
 type Session = ReturnType<typeof useAppState>;
@@ -84,7 +84,8 @@ function picker(app: Session, target: AvatarTarget, close: () => void): AvatarPi
 // 同一组可见性与背面判断用于线索页、附卡和大图。缩图、原图均走原会话和本座缓存。
 function useChatCards(app: Session, available: readonly ClueCard[], source: 'chat' | 'whisper') {
   const scope = comparisonScope(app);
-  const { bookmarkedIds, toggleBookmark } = useClueBookmarks(scope);
+  const bookmarkScope = clueBookmarkScope(app);
+  const { bookmarkedIds, toggleBookmark } = useClueBookmarks(bookmarkScope);
   const flags = available.map(card => {
     const view = app.cardView(card.cardId);
     return Number(view.showBack) + 2 * Number(view.seen);

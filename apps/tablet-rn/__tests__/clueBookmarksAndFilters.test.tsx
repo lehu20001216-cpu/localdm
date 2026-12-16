@@ -8,8 +8,9 @@ import {
   useClueBookmarks,
 } from '../src/data/clueBookmarks';
 import type { ClueCard } from '../src/data/models';
+import * as storage from '../src/data/storage';
 import { getPref, resetMemoryKeyValueStore } from '../src/data/storage';
-import { comparisonScope } from '../src/screens/utils/clueBindings';
+import { clueBookmarkScope } from '../src/screens/utils/clueBindings';
 import { groupLabel, matchesClue } from '../src/utils/clueIndex';
 import type { V2Clue } from '../src/v2/ClueCard';
 import { CluesView, type CluesViewProps } from '../src/v2/CluesView';
@@ -223,45 +224,110 @@ beforeEach(() => {
 });
 
 describe('本座线索收藏持久化与作用域隔离', () => {
-  it('按 comparisonScope 持久化到 getPref/setPref，重启可恢复，换局/换角色完全隔离', async () => {
-    const scopeA = comparisonScope({
+  it('按 clueBookmarkScope 持久化到 getPref/setPref，断线重连与重启可恢复，跨角色/跨局/换代/重领座位严格隔离', async () => {
+    const scopeInitial = clueBookmarkScope({
       taskIdentityEpoch: 1,
       networkImageVersion: 1,
-      catalog: { sessionId: 'sess-1', generation: 1 },
+      catalog: { sessionId: 'sess-1', generation: 1, taskIdentity: { claimEpoch: 1 } },
       myRoleId: 'role-a',
     } as any);
-    const scopeOtherRole = comparisonScope({
+    // 模拟局内断线重连（taskIdentityEpoch 与 networkImageVersion 自增）
+    const scopeAfterReconnect = clueBookmarkScope({
+      taskIdentityEpoch: 7,
+      networkImageVersion: 4,
+      catalog: { sessionId: 'sess-1', generation: 1, taskIdentity: { claimEpoch: 1 } },
+      myRoleId: 'role-a',
+    } as any);
+    // 模拟应用重启后首次连接（taskIdentityEpoch 归回初始值）
+    const scopeAfterRestart = clueBookmarkScope({
+      taskIdentityEpoch: 0,
+      networkImageVersion: 0,
+      catalog: { sessionId: 'sess-1', generation: 1, taskIdentity: { claimEpoch: 1 } },
+      myRoleId: 'role-a',
+    } as any);
+    expect(scopeAfterReconnect).toBe(scopeInitial);
+    expect(scopeAfterRestart).toBe(scopeInitial);
+
+    const scopeOtherRole = clueBookmarkScope({
       taskIdentityEpoch: 1,
       networkImageVersion: 1,
-      catalog: { sessionId: 'sess-1', generation: 1 },
+      catalog: { sessionId: 'sess-1', generation: 1, taskIdentity: { claimEpoch: 1 } },
       myRoleId: 'role-b',
     } as any);
-    const scopeNextSession = comparisonScope({
+    const scopeNextSession = clueBookmarkScope({
       taskIdentityEpoch: 1,
       networkImageVersion: 1,
-      catalog: { sessionId: 'sess-2', generation: 1 },
+      catalog: { sessionId: 'sess-2', generation: 1, taskIdentity: { claimEpoch: 1 } },
+      myRoleId: 'role-a',
+    } as any);
+    const scopeNextGeneration = clueBookmarkScope({
+      taskIdentityEpoch: 1,
+      networkImageVersion: 1,
+      catalog: { sessionId: 'sess-1', generation: 2, taskIdentity: { claimEpoch: 1 } },
+      myRoleId: 'role-a',
+    } as any);
+    const scopeReclaimedSeat = clueBookmarkScope({
+      taskIdentityEpoch: 1,
+      networkImageVersion: 1,
+      catalog: { sessionId: 'sess-1', generation: 1, taskIdentity: { claimEpoch: 2 } },
       myRoleId: 'role-a',
     } as any);
 
-    await saveClueBookmarks(scopeA, new Set(['c1', 'c3']));
-    expect(await getPref(clueBookmarkPrefKey(scopeA))).toBe(JSON.stringify(['c1', 'c3']));
+    await saveClueBookmarks(scopeInitial, new Set(['c1', 'c3']));
+    expect(await getPref(clueBookmarkPrefKey(scopeInitial))).toBe(JSON.stringify(['c1', 'c3']));
 
-    // 模拟应用重载（清空内存缓存，保留持久化存储）
+    // 模拟断线重连后直接复用与重启后从持久化存储恢复
+    expect(Array.from(await loadClueBookmarks(scopeAfterReconnect))).toEqual(['c1', 'c3']);
     resetClueBookmarkCache();
-    expect(Array.from(await loadClueBookmarks(scopeA))).toEqual(['c1', 'c3']);
+    expect(Array.from(await loadClueBookmarks(scopeAfterRestart))).toEqual(['c1', 'c3']);
     expect(Array.from(await loadClueBookmarks(scopeOtherRole))).toEqual([]);
     expect(Array.from(await loadClueBookmarks(scopeNextSession))).toEqual([]);
+    expect(Array.from(await loadClueBookmarks(scopeNextGeneration))).toEqual([]);
+    expect(Array.from(await loadClueBookmarks(scopeReclaimedSeat))).toEqual([]);
   });
 
-  it('useClueBookmarks 在切换 scope 时清空旧作用域收藏且不串局', async () => {
+  it('saveClueBookmarks 按 scope 串行写入，快速连续切换不会乱序覆盖持久化状态', async () => {
+    const scope = '["sess-serial",1,"role-a",1]';
+    const originalSetPref = storage.setPref;
+    const writeStarts: string[] = [];
+    let releaseFirstWrite: (() => void) | null = null;
+    const spy = jest.spyOn(storage, 'setPref').mockImplementation(async (key, value) => {
+      writeStarts.push(value);
+      if (writeStarts.length === 1) {
+        await new Promise<void>(resolve => { releaseFirstWrite = resolve; });
+      }
+      await originalSetPref(key, value);
+    });
+
+    try {
+      const p1 = saveClueBookmarks(scope, new Set(['c1']));
+      const p2 = saveClueBookmarks(scope, new Set(['c1', 'c2']));
+      // 等待微任务推进，确认第一次写入挂起期间第二次 setPref 尚未发出
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(writeStarts).toEqual([JSON.stringify(['c1'])]);
+
+      releaseFirstWrite!();
+      await Promise.all([p1, p2]);
+      expect(writeStarts).toEqual([JSON.stringify(['c1']), JSON.stringify(['c1', 'c2'])]);
+      expect(await getPref(clueBookmarkPrefKey(scope))).toBe(JSON.stringify(['c1', 'c2']));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('useClueBookmarks 在切换 scope 时零闪烁清空旧作用域收藏且不串局', async () => {
     const dom = setupDom();
     const root = createRoot(dom.window.document.getElementById('root'));
+    const observedRenders: Array<{ scope: string; ids: string }> = [];
 
     function Probe({ scope }: { scope: string }) {
       const { bookmarkedIds, toggleBookmark } = useClueBookmarks(scope);
+      const ids = Array.from(bookmarkedIds).sort().join(',');
+      observedRenders.push({ scope, ids });
       return (
         <div>
-          <span data-testid="probe-ids">{Array.from(bookmarkedIds).sort().join(',')}</span>
+          <span data-testid="probe-ids">{ids}</span>
           <button data-testid="probe-toggle" onClick={() => toggleBookmark('c1')}>toggle</button>
         </div>
       );
@@ -273,11 +339,16 @@ describe('本座线索收藏持久化与作用域隔离', () => {
     });
     expect(dom.window.document.querySelector('[data-testid="probe-ids"]')?.textContent).toBe('c1');
 
+    observedRenders.length = 0;
     await act(async () => { root.render(<Probe scope="scope-2" />); });
     expect(dom.window.document.querySelector('[data-testid="probe-ids"]')?.textContent).toBe('');
+    // 切换 scope 后的首帧渲染绝不能短暂闪现旧 scope-1 的 c1
+    expect(observedRenders.filter(r => r.scope === 'scope-2').every(r => r.ids === '')).toBe(true);
 
+    observedRenders.length = 0;
     await act(async () => { root.render(<Probe scope="scope-1" />); });
     expect(dom.window.document.querySelector('[data-testid="probe-ids"]')?.textContent).toBe('c1');
+    expect(observedRenders.filter(r => r.scope === 'scope-1').every(r => r.ids === 'c1')).toBe(true);
 
     act(() => root.unmount());
   });

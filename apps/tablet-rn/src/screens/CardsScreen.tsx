@@ -15,7 +15,7 @@ import type { ClueImage, V2Clue } from '../v2/ClueCard';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { useSessionFrame } from './ReaderPort';
-import { comparisonScope, orderCards } from './utils/clueBindings';
+import { clueBookmarkScope, comparisonScope, orderCards } from './utils/clueBindings';
 import { V2Screen } from './V2Screen';
 
 export { RollingCount } from './CardStage';
@@ -107,7 +107,8 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     return () => clearTimeout(reveal);
   }, [empty, dealt, reduced]);
 
-  const { bookmarkedIds, toggleBookmark } = useClueBookmarks(scope);
+  const bookmarkScope = clueBookmarkScope(app);
+  const { bookmarkedIds, toggleBookmark } = useClueBookmarks(bookmarkScope);
   // app.cardViews 为原地更新的 Map。仅在可见卡片状态变化时更新对象，
   // 避免无关的聊天通知不断重置放大图的「确已展示」计时。
   const faces = available.map(card => {
