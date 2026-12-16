@@ -4260,8 +4260,10 @@ function ProductionHost({
       setHostToastFading(false)
       return
     }
-    setHostToast({ text: toastSourceText, warn: isHostStatusWarning(toastSourceText) })
+    const warn = isHostStatusWarning(toastSourceText)
+    setHostToast({ text: toastSourceText, warn })
     setHostToastFading(false)
+    if (warn) return
     const fadeTimer = window.setTimeout(() => setHostToastFading(true), 2700)
     const clearTimer = window.setTimeout(() => {
       setHostToast(null)
@@ -4788,7 +4790,20 @@ function ProductionHost({
                   role={hostToast.warn ? 'alert' : 'status'}
                   className={'fy-host-toast glass' + (hostToast.warn ? ' is-warn' : '') + (hostToastFading ? ' is-fading' : '')}
                 >
-                  {hostToast.text}
+                  <span>{hostToast.text}</span>
+                  {hostToast.warn && (
+                    <button
+                      type="button"
+                      className="fy-host-toast-close"
+                      aria-label="关闭警告提示"
+                      onClick={() => {
+                        setHostToast(null)
+                        setHostToastFading(false)
+                      }}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               )}
         {logOpen && !prepared && (
@@ -4953,7 +4968,20 @@ function ProductionHost({
                   role={hostToast.warn ? 'alert' : 'status'}
                   className={'fy-host-toast glass' + (hostToast.warn ? ' is-warn' : '') + (hostToastFading ? ' is-fading' : '')}
                 >
-                  {hostToast.text}
+                  <span>{hostToast.text}</span>
+                  {hostToast.warn && (
+                    <button
+                      type="button"
+                      className="fy-host-toast-close"
+                      aria-label="关闭警告提示"
+                      onClick={() => {
+                        setHostToast(null)
+                        setHostToastFading(false)
+                      }}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -5568,6 +5596,11 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const keyboardInset = useKeyboardInset()
   const keyboardOpen = keyboardInset > 0
   const [error, setError] = useState('')
+  const [errorRetry, setErrorRetry] = useState<(() => void) | null>(null)
+  const clearError = useCallback(() => {
+    setError('')
+    setErrorRetry(null)
+  }, [])
   const [optimisticPage, setOptimisticPage] = useState<PcShellSnapshot['page'] | null>(null)
   const [optimisticLight, setOptimisticLight] = useState<boolean | null>(null)
   const themeRequestRef = useRef(0)
@@ -5620,7 +5653,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const prevHasSessionRef = useRef(state?.session.hasSession ?? false)
   const enteredFromEmpty = !!state?.session.hasSession && !prevHasSessionRef.current
   const zoomTargetRef = useRef(state?.setup.zoom ?? 1)
-  const errorTimerRef = useRef<number | null>(null)
+  const runRef = useRef<Run | null>(null)
 
   useEffect(() => {
     if (state) prevHasSessionRef.current = state.session.hasSession
@@ -5652,24 +5685,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     setEffort('default')
     setEffortManuallySelected(false)
   }, [state?.setup.modelId])
-
-  useEffect(() => {
-    if (errorTimerRef.current !== null) {
-      window.clearTimeout(errorTimerRef.current)
-      errorTimerRef.current = null
-    }
-    if (!error) return
-    errorTimerRef.current = window.setTimeout(() => {
-      errorTimerRef.current = null
-      setError('')
-    }, 6000)
-    return () => {
-      if (errorTimerRef.current !== null) {
-        window.clearTimeout(errorTimerRef.current)
-        errorTimerRef.current = null
-      }
-    }
-  }, [error])
 
   const shellPaused = state?.session.state === 'Paused'
   const [pauseRevealing, setPauseRevealing] = useState(false)
@@ -5753,7 +5768,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const openQrModal = useCallback(() => setQrOpen(true), [])
 
   const run: Run = useCallback(async request => {
-    setError('')
+    clearError()
     // 推进只执行本次点击。界面状态变化并不能证明写入未执行，不能按新环节重放。
     for (let attempt = 0; ; attempt++) {
       try { await adapter.command(request); return true }
@@ -5761,6 +5776,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
         const msg = err instanceof Error ? err.message : ''
         if (msg === 'context-changed' && request.command === 'session.advance') {
           setError('状态已更新，请核对当前环节。如果还没推进，再点一次。')
+          setErrorRetry(() => () => { void runRef.current?.(request) })
           return false
         }
         if (msg === 'context-changed' && attempt < 3) continue
@@ -5776,10 +5792,15 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   ? '宿主返回数据格式异常，请稍后再试。'
                   : '刚才的操作没有生效，请再试一次。'
         setError(readable)
+        setErrorRetry(() => () => { void runRef.current?.(request) })
         return false
       }
     }
-  }, [adapter])
+  }, [adapter, clearError])
+
+  useEffect(() => {
+    runRef.current = run
+  }, [run])
 
   useEffect(() => {
     if (state?.host.isListening && pendingStopRef.current) {
@@ -6251,7 +6272,20 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
         {error && (
           <div className="production-error" role="alert" data-testid="production-error">
             <span>{error}</span>
-            <button type="button" className="production-error-close" aria-label="关闭错误提示" onClick={() => setError('')}>
+            {errorRetry && (
+              <button
+                type="button"
+                className="production-error-retry"
+                onClick={() => {
+                  const retry = errorRetry
+                  clearError()
+                  retry()
+                }}
+              >
+                重试
+              </button>
+            )}
+            <button type="button" className="production-error-close" aria-label="关闭错误提示" onClick={clearError}>
               <X size={13} aria-hidden="true" />
             </button>
           </div>
