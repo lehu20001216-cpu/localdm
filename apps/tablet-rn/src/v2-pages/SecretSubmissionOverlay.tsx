@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { APP_MOTION } from '../theme/appMotion';
-import { IconButton, Rise, RoundButton } from '../v2/kit';
+import { IconButton, Rise, V2Pressable } from '../v2/kit';
 import { SONG, useV2 } from '../v2/theme';
-import { BackdropBlur, FloatingPill, PageDots } from './kitExtra';
+import { BackdropBlur, FloatingPill, PageDots, V2RoundButton } from './kitExtra';
 
 export type SecretQuestionItem =
   | {
@@ -106,7 +106,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
     const val = (p.drafts[item.id] ?? '').trim();
     return item.kind === 'Passcode' ? val.length === 4 : val.length > 0;
   });
-  const submitBlocked = p.submitted || Boolean(p.sending) || !p.online;
+  const submitDisabled = p.submitted || !p.online || !allReady;
 
   const leftHint = !p.online
     ? '网络连接异常，草稿已保留，请稍后重试'
@@ -179,9 +179,10 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                     {current.options.map((opt, idx) => {
                       const on = selected.includes(opt);
                       return (
-                        <Pressable
+                        <V2Pressable
                           key={opt}
                           testID={`secret-opt-press-${idx}`}
+                          feedback="soft"
                           accessibilityRole="button"
                           accessibilityLabel={opt}
                           accessibilityState={{ selected: on }}
@@ -199,7 +200,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                           >
                             {opt}
                           </Text>
-                        </Pressable>
+                        </V2Pressable>
                       );
                     })}
                   </ScrollView>
@@ -227,7 +228,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                 )}
 
                 {current.kind === 'Passcode' && (
-                  <Pressable
+                  <V2Pressable
                     testID="secret-code"
                     accessibilityRole="button"
                     accessibilityLabel={`输入密码，已输入 ${draft.length} 位`}
@@ -264,7 +265,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                       accessibilityLabel="输入密码"
                       style={styles.hiddenCodeInput}
                     />
-                  </Pressable>
+                  </V2Pressable>
                 )}
 
                 <View style={styles.footer}>
@@ -295,35 +296,22 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                   </View>
 
                   <View style={styles.footerRight}>
-                    {submitBlocked ? (
-                      <Pressable
-                        testID="secret-submit-btn"
-                        disabled
-                        accessibilityRole="button"
-                        accessibilityLabel="私密提交"
-                        accessibilityState={{ disabled: true, busy: !!p.sending }}
-                        style={[styles.disabledSubmitBtn, { borderColor: c.ink3 }]}
-                      >
-                        <Text allowFontScaling={false} style={[styles.disabledSubmitText, { color: c.ink3 }]}>
-                          提交
-                        </Text>
-                      </Pressable>
-                    ) : (
-                      <RoundButton
-                        testID="secret-submit-btn"
-                        text="提交"
-                        label="私密提交"
-                        size={96}
-                        fontSize={21}
-                        onPress={() => {
-                          if (!allReady) {
-                            setEmptyHint(true);
-                            return;
-                          }
-                          p.onSubmit();
-                        }}
-                      />
-                    )}
+                    <V2RoundButton
+                      testID="secret-submit-btn"
+                      text={p.sending ? '提交中' : '提交'}
+                      label="私密提交"
+                      size={96}
+                      fontSize={p.sending ? 18 : 21}
+                      disabled={submitDisabled}
+                      busy={Boolean(p.sending)}
+                      onPress={() => {
+                        if (!allReady) {
+                          setEmptyHint(true);
+                          return;
+                        }
+                        p.onSubmit();
+                      }}
+                    />
                   </View>
                 </View>
               </View>
@@ -396,18 +384,4 @@ const styles = StyleSheet.create({
   footerMid: { alignItems: 'center', justifyContent: 'center' },
   footerRight: { flex: 1, alignItems: 'flex-end' },
   pagerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  disabledSubmitBtn: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  disabledSubmitText: {
-    fontFamily: SONG,
-    fontWeight: '700',
-    fontSize: 21,
-    letterSpacing: 1.26,
-  },
 });

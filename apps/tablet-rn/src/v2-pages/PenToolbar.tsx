@@ -1,11 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import Svg, { Polyline } from 'react-native-svg';
 import { APP_COLORS } from '../theme/appColors';
 import { APP_MOTION } from '../theme/appMotion';
-import { Rise } from '../v2/kit';
+import { Rise, V2Pressable } from '../v2/kit';
 import { COVER, fade, mix, useV2 } from '../v2/theme';
 import { ExtraIconButton } from './icons';
 
@@ -96,14 +96,15 @@ export function PenToolbar(p: PenToolbarProps) {
         {PEN_COLORS.map(col => {
           const active = p.color === col.color;
           return (
-            <Pressable
+            <V2Pressable
               key={col.id}
               testID={`pen-color-${col.id}`}
+              feedback="scale"
               accessibilityRole="button"
               accessibilityLabel={col.label}
               accessibilityState={{ selected: active }}
               onPress={() => p.onChangeColor(col.color)}
-              style={({ pressed }) => [styles.colorBtn, pressed && { transform: [{ scale: 0.92 }] }]}
+              style={styles.colorBtn}
             >
               <View
                 style={{
@@ -116,13 +117,14 @@ export function PenToolbar(p: PenToolbarProps) {
                     : `0 0 0 1.5px ${c.ink3}`,
                 }}
               />
-            </Pressable>
+            </V2Pressable>
           );
         })}
         <ExtraIconButton
           testID="pen-undo"
           icon="undo"
           label="撤销"
+          disabled={!p.canUndo}
           accessibilityState={{ disabled: !p.canUndo }}
           onPress={() => {
             if (p.canUndo) p.onUndo();
@@ -132,6 +134,7 @@ export function PenToolbar(p: PenToolbarProps) {
           testID="pen-redo"
           icon="redo"
           label="重做"
+          disabled={!p.canRedo}
           accessibilityState={{ disabled: !p.canRedo }}
           onPress={() => {
             if (p.canRedo) p.onRedo();

@@ -1,6 +1,6 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -9,7 +9,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 import { APP_MOTION } from '../theme/appMotion';
-import { Glow, TextButton, Toast } from '../v2/kit';
+import { Glow, TextButton, Toast, V2Pressable } from '../v2/kit';
 import { COVER, MOTION, SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { ExtraIcon } from './icons';
 import { AdminNoticeBanner, V2RoundButton } from './kitExtra';
@@ -386,7 +386,7 @@ export function ConnectView(p: ConnectViewProps) {
         </Text>
 
         {inputMode === 'code' ? (
-          <Pressable
+          <V2Pressable
             testID="connect-room-code-box"
             onPress={() => codeInputRef.current?.focus?.()}
             style={[
@@ -440,7 +440,7 @@ export function ConnectView(p: ConnectViewProps) {
               accessibilityLabel="4 位房间码"
               style={styles.hiddenCodeInput}
             />
-          </Pressable>
+          </V2Pressable>
         ) : (
           <View
             testID="connect-ip-row"

@@ -4,6 +4,7 @@ import { Platform, Pressable, StyleSheet, Text, View, type PressableProps, type 
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { publicHostModelLabel } from '../../../hostModelName';
 import { APP_COLORS } from '../theme/appColors';
+import { V2Pressable } from '../v2/kit';
 import { SONG, useV2 } from '../v2/theme';
 
 type IconElem =
@@ -176,7 +177,7 @@ export function ExtraIconButton({
   style,
   ...rest
 }: ExtraIconButtonProps) {
-  const { c } = useV2();
+  const { c, reduced } = useV2();
   const outlineDisabled = Boolean(accent && rest.disabled === true);
   const fg = outlineDisabled ? c.ink3 : accent ? c.on : on ? c.acc : c.ink;
   const effectiveIconSize = iconSize ?? (icon === 'play' || icon === 'pause' || icon === 'stop' ? 19 : 23);
@@ -191,7 +192,7 @@ export function ExtraIconButton({
         { width: size, height: size, borderRadius: size / 2 },
         accent && !outlineDisabled && { backgroundColor: c.acc },
         outlineDisabled && { backgroundColor: 'transparent', borderWidth: 1, borderColor: c.ink3 },
-        pressed && !rest.disabled && { transform: [{ scale: 0.9 }], backgroundColor: accent ? c.acc : c.soft },
+        pressed && !rest.disabled && (reduced ? { opacity: 0.72, backgroundColor: accent ? c.acc : c.soft } : { transform: [{ scale: 0.9 }], backgroundColor: accent ? c.acc : c.soft }),
         rest.disabled === true && !outlineDisabled && { opacity: 0.3 },
         style,
       ]}
@@ -218,8 +219,10 @@ export function V2TextAction({
 }) {
   const { c, tall } = useV2();
   return (
-    <Pressable
+    <V2Pressable
       {...rest}
+      feedback="opacity"
+      dimWhenDisabled={false}
       accessibilityRole="button"
       accessibilityLabel={label ?? text}
       style={[styles.textBtn, rest.disabled === true && { opacity: 0.4 }, style]}
@@ -239,7 +242,7 @@ export function V2TextAction({
           {text}
         </Text>
       )}
-    </Pressable>
+    </V2Pressable>
   );
 }
 
