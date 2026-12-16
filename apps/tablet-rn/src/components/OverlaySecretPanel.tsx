@@ -13,6 +13,8 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import Animated, { runOnUI, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { swipeSpring } from '../utils/pagedPosition';
 import { GlassSurface } from './GlassSurface';
+import { WebDialogContainer } from './WebDialogContainer';
+import { toggleButtonA11y } from './webAria';
 import type { TabletSubmissionItem } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
@@ -264,7 +266,13 @@ function Question({
   });
 
   return (
-    <View style={styles.ovRoot} pointerEvents="box-none">
+    <WebDialogContainer
+      visible
+      dismissible={false}
+      accessibilityLabel={primary.title || '私密答题'}
+      style={styles.ovRoot}
+      pointerEvents="box-none"
+    >
       <View
         pointerEvents="none"
         style={[
@@ -568,7 +576,7 @@ function Question({
           </MotionView>
         </GlassSurface>
       </MotionView>
-    </View>
+    </WebDialogContainer>
   );
 }
 
@@ -609,9 +617,8 @@ function OptionCard({
     >
       <ActionPressable
         testID={`secret-opt-press-${index}`}
-        accessibilityRole="button"
+        {...toggleButtonA11y(picked)}
         accessibilityLabel={label}
-        accessibilityState={{ selected: picked }}
         onPress={onPress}
         style={[
           styles.ovOptInner,

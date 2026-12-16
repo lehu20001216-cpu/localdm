@@ -10,6 +10,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { GlassSurface } from './GlassSurface';
+import { WebDialogContainer } from './WebDialogContainer';
+import { WEB_NON_FOCUSABLE_PROPS } from './webAria';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION, SHAPE } from '../theme/tokens';
 import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
@@ -35,6 +37,8 @@ export function GlassModal({
   sheetInnerStyle,
   handleStyle,
   sheetStyle,
+  accessibilityLabel = '弹窗',
+  dismissible = true,
   children,
 }: {
   visible: boolean;
@@ -52,6 +56,8 @@ export function GlassModal({
   sheetInnerStyle?: StyleProp<ViewStyle>;
   handleStyle?: StyleProp<ViewStyle>;
   sheetStyle?: unknown;
+  accessibilityLabel?: string;
+  dismissible?: boolean;
   children: React.ReactNode;
 }) {
   const palette = useTheme();
@@ -105,7 +111,14 @@ export function GlassModal({
   if (!visible) return null;
 
   return (
-    <View style={styles.overlay} pointerEvents="box-none">
+    <WebDialogContainer
+      visible={visible}
+      onClose={onClose}
+      dismissible={dismissible}
+      accessibilityLabel={accessibilityLabel}
+      style={styles.overlay}
+      pointerEvents="box-none"
+    >
       <Animated.View
         style={[
           styles.dim,
@@ -127,7 +140,13 @@ export function GlassModal({
           dimStyle,
         ]}
       >
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="关闭弹窗"
+          {...WEB_NON_FOCUSABLE_PROPS}
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+        />
       </Animated.View>
 
       <KeyboardAvoidingView
@@ -185,7 +204,7 @@ export function GlassModal({
           </Animated.View>
         )}
       </KeyboardAvoidingView>
-    </View>
+    </WebDialogContainer>
   );
 }
 

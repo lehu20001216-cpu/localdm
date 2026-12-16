@@ -4,6 +4,8 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
+import { toggleButtonA11y } from '../components/webAria';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
 import { chineseNumber } from '../v2/fanLayout';
@@ -271,8 +273,15 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
   };
 
   return (
-    <View testID="phase-drawer-overlay" accessibilityViewIsModal
-      onTouchStart={event => { if (event.nativeEvent.touches.length > 1) cancel(); }} style={[StyleSheet.absoluteFill, { zIndex: 60 }]}>
+    <WebDialogContainer
+      visible={p.visible}
+      onClose={handleCloseTop}
+      accessibilityLabel="控场"
+      testID="phase-drawer-overlay"
+      accessibilityViewIsModal
+      onTouchStart={event => { if (event.nativeEvent.touches.length > 1) cancel(); }}
+      style={[StyleSheet.absoluteFill, { zIndex: 60 }]}
+    >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={handleCloseTop} label="关闭控场" />
 
       <GestureDetector gesture={swipeClose}>
@@ -569,9 +578,8 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
                   testID="phase-tool-devices"
                   feedback="soft"
                   disabled={occupied}
-                  accessibilityRole="button"
+                  {...toggleButtonA11y(tool === 'devices', { disabled: occupied })}
                   accessibilityLabel="设备"
-                  accessibilityState={{ selected: tool === 'devices', disabled: occupied }}
                   onPress={() => setTool(t => (t === 'devices' ? '' : 'devices'))}
                   style={styles.toolBtn}
                 >
@@ -583,9 +591,8 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
                   testID="phase-tool-more"
                   feedback="soft"
                   disabled={occupied}
-                  accessibilityRole="button"
+                  {...toggleButtonA11y(tool === 'more', { disabled: occupied })}
                   accessibilityLabel="更多"
-                  accessibilityState={{ selected: tool === 'more', disabled: occupied }}
                   onPress={() => setTool(t => (t === 'more' ? '' : 'more'))}
                   style={styles.toolBtn}
                 >
@@ -630,7 +637,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
         }}
         onClose={() => setStoryPickerOpen(false)}
       />
-    </View>
+    </WebDialogContainer>
   );
 }
 

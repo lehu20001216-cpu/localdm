@@ -5,6 +5,7 @@ import Animated, {
   runOnJS, useAnimatedStyle, useSharedValue, withDecay, withDelay, withRepeat, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { toggleButtonA11y } from '../components/webAria';
 import { ClueThumb, faceRatio, type CardNode, type ClueImage, type V2Clue } from './ClueCard';
 import { ClueCompare, ClueZoom, type Box } from './ClueZoom';
 import { FadeMask } from './FadeMask';
@@ -289,8 +290,8 @@ function GroupRail({ groups, active, groupName, fresh, opened, count, dim, onSel
           const on = key === active;
           const part = Math.round(opened(key) * 100);
           return (
-            <V2Pressable key={key} testID={`cards-toc-${key}`} accessibilityRole="button" disabled={paused}
-              accessibilityState={{ selected: on, disabled: paused }}
+            <V2Pressable key={key} testID={`cards-toc-${key}`} disabled={paused}
+              {...toggleButtonA11y(on, { disabled: paused })}
               accessibilityLabel={`${groupName(key)}，${paused ? '暂停' : `${count(key)} 张，已翻开 ${part}%`}${fresh(key) ? '，新线索' : ''}`}
               onLayout={e => { spots.current.set(key, e.nativeEvent.layout); if (on) center(false); }}
               onPress={() => onSelect(key)} style={[styles.railItem, !paused && dim(key) && { opacity: 0.42 }]}>

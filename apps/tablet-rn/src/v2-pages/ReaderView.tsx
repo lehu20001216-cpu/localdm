@@ -16,6 +16,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, runOnJS } from 'react-native-reanimated';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { toggleButtonA11y } from '../components/webAria';
 import { APP_MOTION } from '../theme/appMotion';
 import { Frame, type FrameProps } from '../v2/Frame';
 import { Capsule, IconButton, Rise, Tabs, Toast, V2Pressable } from '../v2/kit';
@@ -463,7 +464,12 @@ function DeckLeafSlot({
       ]}
     >
       {onPress ? (
-        <V2Pressable onPress={onPress} style={styles.leafInner}>
+        <V2Pressable
+          accessibilityRole="button"
+          accessibilityLabel="放大阅读当前页"
+          onPress={onPress}
+          style={styles.leafInner}
+        >
           {innerContent}
         </V2Pressable>
       ) : (
@@ -739,7 +745,12 @@ export function ReaderView(p: ReaderViewProps) {
             {activeSealed ? (
               <View style={{ width: fitW, height: fitH }}>{renderSinglePageContent(active, true)}</View>
             ) : (
-              <V2Pressable onPress={() => handleOpenPageZoom(active)} style={{ width: fitW, height: fitH }}>
+              <V2Pressable
+                accessibilityRole="button"
+                accessibilityLabel="放大阅读当前页"
+                onPress={() => handleOpenPageZoom(active)}
+                style={{ width: fitW, height: fitH }}
+              >
                 {renderSinglePageContent(active, true)}
               </V2Pressable>
             )}
@@ -1009,9 +1020,8 @@ export function ReaderView(p: ReaderViewProps) {
                     key={`${pageKeyFor(item)}-${item.index}`}
                     testID={`jump-cell-${item.isCover ? 'cover' : item.pageNum}`}
                     feedback="scale"
-                    accessibilityRole="button"
+                    {...toggleButtonA11y(active, { disabled })}
                     accessibilityLabel={sealed ? `第 ${item.pageNum} 页，还没拆封` : `跳转到${label}`}
-                    accessibilityState={{ disabled, selected: active }}
                     disabled={disabled}
                     onPress={() => {
                       p.onChangeIndex(item.index);

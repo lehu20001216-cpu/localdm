@@ -3,7 +3,7 @@ import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { Image, type ImageSource } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   AppState, Platform, Pressable, StyleSheet, Text, View,
   type PressableProps, type StyleProp, type TextStyle, type ViewStyle,
@@ -12,6 +12,8 @@ import Animated, {
   Easing, ReduceMotion, useAnimatedProps, useAnimatedStyle, useSharedValue, withDelay, withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, Ellipse, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { WebDialogContainer } from '../components/WebDialogContainer';
+import { WEB_NON_FOCUSABLE_PROPS, normalizeButtonA11yProps } from '../components/webAria';
 import { MOTION, SHADOW, SONG, mix, useV2 } from './theme';
 
 
@@ -68,9 +70,11 @@ export function V2Pressable({
 }: V2PressableProps) {
   const { c, reduced } = useV2();
   const isDisabled = disabled === true;
+  const a11yProps = normalizeButtonA11yProps(rest.accessibilityRole, rest.accessibilityState);
   return (
     <Pressable
       {...rest}
+      {...a11yProps}
       disabled={disabled}
       style={state => {
         const base = typeof style === 'function' ? style(state) : style;
@@ -160,7 +164,7 @@ export function Tabs<T extends string>({ items, value, onChange, testID }: {
   return (
     <View style={{ flexDirection: 'row', gap: 24 }} accessibilityRole="tablist">
       {items.map(([key, label]) => (
-        <V2Pressable key={key} testID={testID && `${testID}-${key}`} accessibilityRole="button" accessibilityLabel={label}
+        <V2Pressable key={key} testID={testID && `${testID}-${key}`} accessibilityRole="tab" accessibilityLabel={label}
           accessibilityState={{ selected: key === value }} hitSlop={{ left: 8, right: 8 }} onPress={() => onChange(key)}
           style={[styles.tab, { borderColor: key === value ? c.acc : 'transparent' }]}>
           <Text style={{ fontFamily: SONG, fontSize: 19, fontWeight: key === value ? '700' : '500',
@@ -415,16 +419,23 @@ export function Toast({ text, bottom, onPress, label }: { text: string; bottom: 
 /** 居中的确认框，对应设计稿 .dg.m。 */
 export function Dialog({ title, body, children, onClose }: { title: string; body: string; children: React.ReactNode; onClose: () => void }) {
   const { c } = useV2();
+  const titleId = useId();
   return (
-    <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.center, { zIndex: 60 }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="取消" onPress={onClose}
+    <WebDialogContainer
+      accessibilityViewIsModal
+      onClose={onClose}
+      labelledBy={titleId}
+      accessibilityLabel={title}
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 60 }]}
+    >
+      <Pressable accessibilityRole="button" accessibilityLabel="取消" {...WEB_NON_FOCUSABLE_PROPS} onPress={onClose}
         style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(${c.veil},.62)` }]} />
       <Rise from={22} duration={300} style={[styles.dialog, { backgroundColor: c.pop, boxShadow: `${SHADOW.dialog}, 0 0 0 1px ${c.hair}` }]}>
-        <Text accessibilityRole="header" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 30, color: c.ink }}>{title}</Text>
+        <Text id={titleId} nativeID={titleId} accessibilityRole="header" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 30, color: c.ink }}>{title}</Text>
         <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 18, lineHeight: 32, color: c.ink2, textAlign: 'center' }}>{body}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 40, marginTop: 12 }}>{children}</View>
       </Rise>
-    </View>
+    </WebDialogContainer>
   );
 }
 

@@ -166,9 +166,9 @@ export function PickView(p: PickViewProps) {
           const on = r.id === role?.id;
           const note = r.state === 'takeover' ? '可接管' : '';
           return (
-            <V2Pressable key={r.id} testID={`role-seat-${i}`} feedback="scale" dimWhenDisabled={false} accessibilityRole="button" accessibilityLabel={r.name}
+            <V2Pressable key={r.id} testID={`role-seat-${i}`} feedback="scale" dimWhenDisabled={false} accessibilityRole="radio" accessibilityLabel={r.name}
               accessibilityHint={r.state === 'takeover' ? '已离线，可接管' : r.state === 'taken' ? r.owner || '已有人选' : '查看人物'}
-              accessibilityState={{ selected: on, disabled: locked }} disabled={locked} onPress={() => p.onSelect(r.id)}
+              accessibilityState={{ checked: on, disabled: locked }} disabled={locked} onPress={() => p.onSelect(r.id)}
               style={{ alignItems: 'center', gap: 8, minWidth: faceSize }}>
               <View style={{ borderRadius: faceSize, boxShadow: on ? `0 0 0 3px ${c.bg}, 0 0 0 5px ${c.acc}` : undefined }}>
                 <Avatar source={r.face} name={r.name} size={faceSize} dim={on ? undefined : r.state === 'taken' ? 'taken' : 'idle'} />

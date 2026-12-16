@@ -25,6 +25,8 @@ import { AppIcon } from './AppIcon';
 import { mixHex, withAlpha } from './chatPalette';
 import type { PhotoViewerOpenRequest } from './ChatMessageBlocks';
 import { GlassSurface } from './GlassSurface';
+import { WebDialogContainer } from './WebDialogContainer';
+import { WEB_NON_FOCUSABLE_PROPS } from './webAria';
 import { NightFilterImage } from './NightFilterImage';
 import { usePresentedCard } from './usePresentedCard';
 import { SingleSideCardCover } from './SingleSideCardCover';
@@ -154,10 +156,17 @@ export function WhisperPhotoViewerModal({
       statusBarTranslucent
       onRequestClose={handleClose}
     >
-      <View style={styles.root} pointerEvents="box-none">
+      <WebDialogContainer
+        visible={mounted}
+        onClose={handleClose}
+        accessibilityLabel={activeReq.label}
+        style={styles.root}
+        pointerEvents="box-none"
+      >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="关闭看图"
+          {...WEB_NON_FOCUSABLE_PROPS}
           onPress={handleClose}
           style={StyleSheet.absoluteFill}
         >
@@ -268,7 +277,7 @@ export function WhisperPhotoViewerModal({
             </View>
           </Animated.View>
         </Pressable>
-      </View>
+      </WebDialogContainer>
     </Modal>
   );
 }
