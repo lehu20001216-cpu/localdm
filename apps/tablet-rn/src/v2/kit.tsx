@@ -282,12 +282,13 @@ function RoundFace({ text, size = 88, fontSize = 22, disabled }: { text: string;
 }
 
 /** 点一下就生效的圆钮。 */
-export function RoundButton({ text, label, size = 104, fontSize = 20, onPress, testID }: {
-  text: string; label?: string; size?: number; fontSize?: number; onPress: () => void; testID?: string;
+export function RoundButton({ text, label, size = 104, fontSize = 20, onPress, disabled, testID }: {
+  text: string; label?: string; size?: number; fontSize?: number; onPress: () => void; disabled?: boolean; testID?: string;
 }) {
   return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label ?? text} onPress={onPress}
-      style={({ pressed }) => pressed && { transform: [{ scale: 0.94 }] }}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label ?? text}
+      accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={disabled ? undefined : onPress}
+      style={({ pressed }) => [disabled && { opacity: 0.42 }, !disabled && pressed && { transform: [{ scale: 0.94 }] }]}>
       <RoundFace text={text} size={size} fontSize={fontSize} />
     </Pressable>
   );

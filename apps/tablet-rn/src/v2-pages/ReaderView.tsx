@@ -16,9 +16,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, runOnJS } from 'react-native-reanimated';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { useAndroidBack } from '../components/androidSystemUi';
-import { APP_COLORS } from '../theme/appColors';
 import { APP_MOTION } from '../theme/appMotion';
-import { COLORS } from '../theme/semantic.generated';
 import { Frame, type FrameProps } from '../v2/Frame';
 import { Capsule, IconButton, Rise, Tabs, Toast } from '../v2/kit';
 import { MOTION, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
@@ -120,6 +118,7 @@ const WEB_BLUR_22 = { backdropFilter: 'blur(22px)' } as ViewStyle;
 const WEB_PERSPECTIVE = { perspective: '1700px' } as ViewStyle;
 
 function usePageToneStyle(paperTone: PaperToneMode, dark: boolean, isCover: boolean) {
+  const { c } = useV2();
   const webFilter = useMemo(() => {
     if (isCover || Platform.OS !== 'web') return null;
     if (paperTone === 'eye') return WEB_TONE_EYE;
@@ -129,10 +128,10 @@ function usePageToneStyle(paperTone: PaperToneMode, dark: boolean, isCover: bool
 
   const nativeTint = useMemo(() => {
     if (isCover || Platform.OS === 'web') return null;
-    if (paperTone === 'eye') return mix(COLORS.day.plank1, 0.22);
-    if (paperTone === 'nr') return mix(APP_COLORS.tint22160C, 0.72);
-    return dark ? mix(COLORS.day.plank1, 0.14) : null;
-  }, [paperTone, dark, isCover]);
+    if (paperTone === 'eye') return mix(c.paperEye, 0.22);
+    if (paperTone === 'nr') return mix(c.paperNightRead, 0.72);
+    return dark ? mix(c.paperEye, 0.14) : null;
+  }, [paperTone, dark, isCover, c.paperEye, c.paperNightRead]);
 
   return { webFilter, nativeTint };
 }
@@ -159,7 +158,7 @@ function PagePaperImage({
       <View
         style={[
           styles.paperFallback,
-          { backgroundColor: isCover ? c.pop : dark ? COLORS.night.paper : COLORS.day.paper },
+          { backgroundColor: isCover ? c.pop : c.paper },
         ]}
       >
         {!isCover && dark && (
@@ -170,7 +169,7 @@ function PagePaperImage({
             fontFamily: SONG,
             fontSize: 28,
             fontWeight: '500',
-            color: dark && !isCover ? COLORS.night.paperInk : COLORS.day.ink3,
+            color: isCover ? c.ink2 : c.paperInk,
           }}
         >
           {isCover ? '封面' : fallbackNum}
@@ -249,23 +248,17 @@ function SealedFace({
 
   const bgColor =
     paperTone === 'nr'
-      ? APP_COLORS.tint22160C
+      ? c.paperNightRead
       : paperTone === 'eye'
-        ? COLORS.day.plank1
-        : dark
-          ? COLORS.night.paper
-          : COLORS.day.paper;
+        ? c.paperEye
+        : c.paper;
 
   const inkColor =
     paperTone === 'nr'
-      ? COLORS.day.ink3
+      ? c.paperNightReadInk
       : paperTone === 'eye'
-        ? dark
-          ? COLORS.day.ink2
-          : COLORS.night.ink3
-        : dark
-          ? COLORS.night.paperInk
-          : COLORS.night.ink3;
+        ? c.paperEyeInk
+        : c.paperInk;
 
   const numFontSize = Math.round(pw * 0.5);
   const numLineHeight = Math.round(pw * 0.52);

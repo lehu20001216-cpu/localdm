@@ -16,7 +16,6 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
-import { APP_COLORS } from '../theme/appColors';
 import { APP_MOTION } from '../theme/appMotion';
 import { verticalColumns } from '../v2/fanLayout';
 import { Capsule, HoldDial, type HoldProps, Icon, Rise, VerticalText } from '../v2/kit';
@@ -1000,15 +999,6 @@ export function PhaseHoldDial({
   );
 }
 
-const FALLBACK_COVER_PALETTES: ReadonlyArray<readonly [string, string]> = [
-  [APP_COLORS.tint294957, APP_COLORS.tint0E1B22],
-  [APP_COLORS.tint6B2332, APP_COLORS.tint280B12],
-  [APP_COLORS.tint483358, APP_COLORS.tint1B1224],
-  [APP_COLORS.tint3B4A38, APP_COLORS.tint141C13],
-  [APP_COLORS.tint614223, APP_COLORS.tint26180B],
-  [APP_COLORS.tint3F6474, APP_COLORS.tint1B2C34],
-];
-
 /** 剧本封面组件：有图显图，无图或加载失败时降级为设计稿 .ncv 渐变竖排书名封面。 */
 export function StoryCoverArt({
   title,
@@ -1031,7 +1021,7 @@ export function StoryCoverArt({
 }) {
   const { c } = useV2();
   const [failed, setFailed] = useState<ImageSource | null>(null);
-  const colors = publicCover ? [c.pop, c.bg] as const : FALLBACK_COVER_PALETTES[Math.abs(paletteIndex) % FALLBACK_COVER_PALETTES.length]!;
+  const colors = publicCover ? [c.pop, c.bg] as const : c.coverPalettes[Math.abs(paletteIndex) % c.coverPalettes.length]!;
   const hasImage = Boolean(source && failed !== source);
 
   if (hasImage && source) {
