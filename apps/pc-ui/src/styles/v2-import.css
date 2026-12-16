@@ -9,13 +9,11 @@
 #dm-v2 .import-screen .wz .msg{position:absolute;left:96px;bottom:66px;font:500 18px var(--song);color:var(--acc);display:flex;align-items:center;gap:16px}
 /* 146 */ #dm-v2 .import-screen .wz .pn{position:absolute;left:96px;right:96px;top:172px;bottom:150px}
 /* 147 */ #dm-v2 .import-screen .wz-drop-col{position:absolute;left:0;top:0;width:860px;height:100%;display:flex;flex-direction:column;gap:14px}
-#dm-v2 .import-screen #p2s1 .drop,
-#dm-v2 .import-screen .drop{position:relative;flex:1 1 0;min-height:220px;width:100%;z-index:1;text-align:left;border:0;border-radius:0;background:none;padding:0;overflow:visible;display:block;cursor:pointer;box-shadow:none}
-#dm-v2 .import-screen #p2s1 .drop:is(:hover,:focus-visible){border-color:transparent}
+#dm-v2 .import-screen .drop{position:relative;flex:1 1 0;min-height:220px;width:100%;z-index:1;text-align:left}
 #dm-v2 .import-screen .drop:hover:not(:disabled){--sp:3.2}
 #dm-v2 .import-screen .drop.is-dragover .fdr,
 #dm-v2 .import-screen .drop:focus-visible .fdr{box-shadow:0 -18px 50px color-mix(in srgb,var(--v2-shadow) 45%,transparent),inset 0 1px 0 color-mix(in srgb,var(--v2-tint-light) 22%,transparent),0 0 0 2px var(--acc)}
-#dm-v2 .import-screen .drop .pg0-stack{position:absolute;inset:0;pointer-events:none}
+#dm-v2 .import-screen .drop .pg0-stack{display:contents}
 #dm-v2 .import-screen .drop .pg0{position:absolute;width:186px;height:264px;object-fit:cover;border-radius:6px;left:50%;top:54px;margin-left:-93px;box-shadow:0 20px 44px color-mix(in srgb,var(--v2-shadow) 50%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--v2-day-ink) 12%,transparent);transform-origin:50% 130%;transition:transform .7s cubic-bezier(.2,.9,.25,1);transform:rotate(calc(var(--d)*var(--sp)*1deg)) translateY(calc(var(--d)*var(--d)*2px));display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:8px;padding:18px 16px 14px;background:linear-gradient(175deg,color-mix(in srgb,var(--v2-qr-bg) 96%,var(--v2-tint-light)),color-mix(in srgb,var(--v2-qr-bg) 86%,var(--ink3) 14%));color:var(--v2-day-ink);overflow:hidden;text-align:left}
 #dm-v2 .import-screen .drop .pg0-head{display:block;width:44%;height:6px;border-radius:2px;background:color-mix(in srgb,var(--v2-day-ink) 38%,transparent);margin-bottom:4px;flex:none}
 #dm-v2 .import-screen .drop .pg0-title{display:block;font:600 13px/1.35 var(--song);color:var(--v2-day-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}
@@ -32,7 +30,7 @@
 #dm-v2 .import-screen .drop .pg0-lines i.w78{width:78%}
 #dm-v2 .import-screen .drop .pg0-lines i.w70{width:70%}
 #dm-v2 .import-screen .drop .pg0-lines i.w64{width:64%}
-#dm-v2 .import-screen .drop .fdr{position:absolute;left:50%;bottom:10px;width:560px;height:190px;margin-left:-280px;z-index:2;border-radius:22px;background:linear-gradient(180deg,color-mix(in srgb,var(--pop) 74%,var(--v2-tint-light) 8%),var(--pop));box-shadow:0 -18px 50px color-mix(in srgb,var(--v2-shadow) 45%,transparent),inset 0 1px 0 color-mix(in srgb,var(--v2-tint-light) 22%,transparent);display:grid;place-items:center;align-content:center;font:600 30px var(--song);color:var(--ink);gap:8px;transition:box-shadow .25s ease}
+#dm-v2 .import-screen .drop .fdr{position:absolute;left:50%;bottom:10px;width:560px;height:190px;margin-left:-280px;border-radius:22px;background:linear-gradient(180deg,color-mix(in srgb,var(--pop) 74%,var(--v2-tint-light) 8%),var(--pop));box-shadow:0 -18px 50px color-mix(in srgb,var(--v2-shadow) 45%,transparent),inset 0 1px 0 color-mix(in srgb,var(--v2-tint-light) 22%,transparent);display:grid;place-items:center;align-content:center;font:600 30px var(--song);color:var(--ink);gap:8px;transition:box-shadow .25s ease}
 #dm-v2 .import-screen .drop .fdr::before{content:"";position:absolute;left:0;top:-20px;width:170px;height:40px;border-radius:16px 16px 0 0;background:inherit;z-index:-1}
 #dm-v2 .import-screen .drop .fdr small{font:500 17px var(--song);color:var(--ink2)}
 #dm-v2.day .import-screen .drop .fdr{border:1px solid var(--hair);box-shadow:0 -14px 36px color-mix(in srgb,var(--v2-shadow) 14%,transparent),inset 0 1px 0 var(--v2-tint-light)}

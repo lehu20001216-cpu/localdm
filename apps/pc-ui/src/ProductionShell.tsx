@@ -6581,7 +6581,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   <div className={'fy-pair-qr qr' + (pairReady ? ' is-ready' : '')}>
                     {state.tablet.qrCodeDataUrl
                       ? <TabletQrCard tablet={{ ...state.tablet, selectedAddress: pairAddress }} size={212} />
-                      : <span className="fy-pair-qr-pending">可复制下方局域网地址连接平板</span>}
+                      : pairAddress
+                        ? <div className="fy-qr-card"><div className="fy-qr-frame" style={{ color: 'var(--v2-day-ink)' }}><QrCodeSvg value={pairAddress} className="fy-qr-img" /></div><div className="fy-qr-url">{pairAddress}</div></div>
+                        : <span className="fy-pair-qr-pending">可复制下方局域网地址连接平板</span>}
                     <P5QrGrid address={pairAddress} />
                   </div>
                   <div className="fy-pair-addr-row">

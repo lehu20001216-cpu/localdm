@@ -409,4 +409,14 @@ describe('生产壳 PC 导入向导 p2', () => {
     expect(screen.getByTestId('import-file-name-2').textContent).toBe('线索卡一.pdf')
     expect(screen.getByTestId('import-paper-stack').querySelectorAll('.pg0')).toHaveLength(9)
   })
+
+  it('PC 04：v2-import.css 不含旧版 #p2s1 补丁覆盖，且旧版 p2.css 的 #p2s1 .drop 仅限 .p2-stage 作用域', async () => {
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    const v2ImportCss = fs.readFileSync(path.resolve(import.meta.dirname, 'styles/v2-import.css'), 'utf8')
+    const p2Css = fs.readFileSync(path.resolve(import.meta.dirname, 'styles/p2.css'), 'utf8')
+    expect(v2ImportCss).not.toMatch(/#p2s[1-5]\b/)
+    expect(p2Css).not.toMatch(/#p2s1\s+\.drop(?![-\w])/)
+    expect(p2Css).toMatch(/#p2s1\.p2-stage\s+\.drop(?![-\w])/)
+  })
 })

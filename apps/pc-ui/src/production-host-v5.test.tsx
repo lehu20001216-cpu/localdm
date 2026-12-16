@@ -499,6 +499,10 @@ it('PC 05：开局入座展示棋盘人物底图，宿主未提供二维码图�
   expect(dynamicSvg).not.toBeNull()
   expect(Number(dynamicSvg?.getAttribute('data-qr-size'))).toBeGreaterThanOrEqual(21)
 
+  fireEvent.click(qrButton)
+  const pairingDialog = screen.getByTestId('pairing-pane')
+  expect(pairingDialog.querySelector('[data-testid="dynamic-qr-svg"]')).not.toBeNull()
+
   cleanup()
   const hostQrSnapshot = makeV5Snapshot()
   hostQrSnapshot.session.state = 'Prepared'
