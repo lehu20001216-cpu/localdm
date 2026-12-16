@@ -37,7 +37,7 @@ test('I05_AllProductionSurfacesResolveApprovedDesignTokensAndAccessibleStates__p
     ['--brass', '--bg']
   ] as const
 
-  for (const [theme, bg] of [['dark', 'rgb(27, 10, 14)'], ['light', 'rgb(243, 236, 226)']] as const) {
+  for (const [theme, bg] of [['dark', 'rgb(9, 12, 11)'], ['light', 'rgb(235, 232, 225)']] as const) {
     if (theme === 'light') await page.getByRole('button', { name: '切换主题' }).click()
     await expect(page.getByTestId('app')).toHaveCSS('background-color', bg)
     await expect(page.getByTestId('app')).toHaveAttribute('data-theme', theme)

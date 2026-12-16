@@ -6,9 +6,9 @@
     "version": "1.0.0",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#1B0A0E",
+    "backgroundColor": "#090C0B",
     "splash": {
-      "backgroundColor": "#1B0A0E",
+      "backgroundColor": "#090C0B",
       "resizeMode": "contain"
     },
     "ios": {
