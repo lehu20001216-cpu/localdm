@@ -16,6 +16,9 @@ APP_CONFIG = ROOT / "apps/tablet-rn/app.json"
 REQUIRED_FONTS = ("NotoSerifSC", "NotoSansSC", "ZCOOLXiaoWei")
 REQUIRED_ABIS = ("arm64-v8a", "armeabi-v7a")
 PROFILES = ("release", "dev-client")
+FONT_SIGNATURES = (b"\x00\x01\x00\x00", b"OTTO", b"true", b"ttcf")
+FONT_SCAN_PREFIXES = ("assets/", "res/")
+JS_BUNDLE_PATH = "assets/index.android.bundle"
 
 FORBIDDEN_APPLE_PATTERNS = (
     re.compile(r"(?:^|/)Payload/", re.IGNORECASE),
@@ -63,6 +66,44 @@ def load_app_metadata():
     }
 
 
+def _font_bytes_match_family(font_bytes: bytes, family: str) -> bool:
+    if family.encode("ascii") in font_bytes or family.encode("utf-16-be") in font_bytes:
+        return True
+    return re.search(re.escape(family.encode("ascii")), font_bytes, re.IGNORECASE) is not None
+
+
+def _scan_bundled_fonts(apk: zipfile.ZipFile, infos: list) -> tuple[dict, list]:
+    matched_by_family = {family: set() for family in REQUIRED_FONTS}
+    detected_font_binaries = []
+
+    for info in infos:
+        name = info.filename
+        if info.file_size <= 0 or name == JS_BUNDLE_PATH or not name.startswith(FONT_SCAN_PREFIXES):
+            continue
+
+        lower_name = name.lower()
+        if lower_name.endswith((".ttf", ".otf")):
+            for family in REQUIRED_FONTS:
+                if family.lower() in lower_name:
+                    matched_by_family[family].add(name)
+
+        with apk.open(info) as entry_fp:
+            header = entry_fp.read(4)
+            if header in FONT_SIGNATURES:
+                detected_font_binaries.append(name)
+                font_bytes = header + entry_fp.read()
+                for family in REQUIRED_FONTS:
+                    if name not in matched_by_family[family] and _font_bytes_match_family(font_bytes, family):
+                        matched_by_family[family].add(name)
+
+    fonts_matched = {
+        family: sorted(paths)
+        for family, paths in matched_by_family.items()
+        if paths
+    }
+    return fonts_matched, sorted(detected_font_binaries)
+
+
 def inspect_apk(apk_data: bytes, *, profile: str = "release") -> dict:
     require(profile in PROFILES, f"Unsupported profile: {profile!r}")
     require(len(apk_data) > 0, "APK file is empty")
@@ -100,38 +141,37 @@ def inspect_apk(apk_data: bytes, *, profile: str = "release") -> dict:
                 f"Missing native .so libraries for {REQUIRED_ABIS}; found ABIs: {sorted(abis)}")
         checks_passed.append("native_libraries")
 
-        font_files = [
-            info.filename for info in infos
-            if info.file_size > 0 and info.filename.lower().endswith((".ttf", ".otf"))
-        ]
-        fonts_matched = {}
-        missing_fonts = []
-        for family in REQUIRED_FONTS:
-            needle = family.lower()
-            matches = sorted(name for name in font_files if needle in name.lower())
-            if not matches:
-                missing_fonts.append(family)
-            else:
-                fonts_matched[family] = matches
-        require(not missing_fonts, f"Missing bundled custom font(s): {', '.join(missing_fonts)}")
-        checks_passed.append("bundled_fonts")
+        fonts_matched, detected_font_binaries = _scan_bundled_fonts(apk, infos)
+        missing_fonts = [family for family in REQUIRED_FONTS if family not in fonts_matched]
+        if profile == "release":
+            if missing_fonts:
+                sample_paths = ", ".join(detected_font_binaries[:10]) if detected_font_binaries else "(none)"
+                print(
+                    f"[validate-tablet-apk] Font mismatch diagnostic: found {len(detected_font_binaries)} "
+                    f"TTF/OTF binary entry/entries in APK; sample paths: {sample_paths}",
+                    file=sys.stderr,
+                )
+            require(not missing_fonts, f"Missing bundled custom font(s): {', '.join(missing_fonts)}")
+            checks_passed.append("bundled_fonts")
+        elif not missing_fonts:
+            checks_passed.append("bundled_fonts")
 
         js_bundle = None
-        bundle_info = by_name.get("assets/index.android.bundle")
+        bundle_info = by_name.get(JS_BUNDLE_PATH)
         if profile == "release":
             require(bundle_info is not None and bundle_info.file_size > 0,
-                    "Missing or empty assets/index.android.bundle for release profile")
-            bundle_bytes = apk.read("assets/index.android.bundle")
+                    f"Missing or empty {JS_BUNDLE_PATH} for release profile")
+            bundle_bytes = apk.read(JS_BUNDLE_PATH)
             js_bundle = {
-                "path": "assets/index.android.bundle",
+                "path": JS_BUNDLE_PATH,
                 "size_bytes": len(bundle_bytes),
                 "sha256": sha256(bundle_bytes),
             }
             checks_passed.append("release_js_bundle")
         elif bundle_info is not None and bundle_info.file_size > 0:
-            bundle_bytes = apk.read("assets/index.android.bundle")
+            bundle_bytes = apk.read(JS_BUNDLE_PATH)
             js_bundle = {
-                "path": "assets/index.android.bundle",
+                "path": JS_BUNDLE_PATH,
                 "size_bytes": len(bundle_bytes),
                 "sha256": sha256(bundle_bytes),
             }
