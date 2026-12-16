@@ -50,6 +50,47 @@ export function Icon({ name, size = 23, color }: { name: V2Icon; size?: number; 
 }
 
 // ---------- 按钮 ----------
+export type V2PressFeedback = 'opacity' | 'scale' | 'soft' | 'none';
+export interface V2PressableProps extends PressableProps {
+  /** 按下反馈预设：opacity 轻暗化，scale 轻微缩放，soft 轻底色加暗化，none 仅保留禁用态 */
+  feedback?: V2PressFeedback;
+  /** 禁用时自动施加统一 0.45 透明度，默认 true */
+  dimWhenDisabled?: boolean;
+}
+
+/** 统一按下反馈与禁用暗化（0.45）的 v2 交互基础容器；减弱动态效果下缩放自动降级为透明反馈。 */
+export function V2Pressable({
+  feedback = 'opacity',
+  dimWhenDisabled = true,
+  disabled,
+  style,
+  ...rest
+}: V2PressableProps) {
+  const { c, reduced } = useV2();
+  const isDisabled = disabled === true;
+  return (
+    <Pressable
+      {...rest}
+      disabled={disabled}
+      style={state => {
+        const base = typeof style === 'function' ? style(state) : style;
+        const pressedStyle: ViewStyle | false =
+          state.pressed && !isDisabled && feedback !== 'none'
+            ? feedback === 'scale'
+              ? reduced
+                ? { opacity: 0.72 }
+                : { transform: [{ scale: 0.96 }], opacity: 0.88 }
+              : feedback === 'soft'
+                ? { backgroundColor: c.soft, opacity: 0.85 }
+                : { opacity: 0.72 }
+            : false;
+        const disabledStyle: ViewStyle | false = isDisabled && dimWhenDisabled ? { opacity: 0.45 } : false;
+        return [base, pressedStyle, disabledStyle];
+      }}
+    />
+  );
+}
+
 type ButtonProps = Pick<PressableProps, 'onPress' | 'disabled' | 'testID' | 'accessibilityState'> & {
   label: string;
   on?: boolean;
@@ -58,11 +99,15 @@ type ButtonProps = Pick<PressableProps, 'onPress' | 'disabled' | 'testID' | 'acc
 
 /** 46×46 裸图标按钮，放在 Capsule 里。 */
 export function IconButton({ icon, label, on, style, size, ...rest }: ButtonProps & { icon: V2Icon; size?: number }) {
-  const { c } = useV2();
+  const { c, reduced } = useV2();
   return (
     <Pressable {...rest} accessibilityRole="button" accessibilityLabel={label} hitSlop={2}
-      style={({ pressed }) => [styles.icon, pressed && { transform: [{ scale: 0.9 }], backgroundColor: c.soft },
-        rest.disabled === true && { opacity: 0.3 }, style]}>
+      style={({ pressed }) => [
+        styles.icon,
+        pressed && !rest.disabled && (reduced ? { opacity: 0.72, backgroundColor: c.soft } : { transform: [{ scale: 0.9 }], backgroundColor: c.soft }),
+        rest.disabled === true && { opacity: 0.3 },
+        style,
+      ]}>
       <Icon name={icon} size={size} color={on ? c.acc : c.ink} />
     </Pressable>
   );
@@ -74,13 +119,13 @@ export function TextButton({ text, label, on, style, textStyle, ...rest }: Omit<
 }) {
   const { c, tall } = useV2();
   return (
-    <Pressable {...rest} accessibilityRole="button" accessibilityLabel={label ?? text}
+    <V2Pressable {...rest} feedback="opacity" dimWhenDisabled={false} accessibilityRole="button" accessibilityLabel={label ?? text}
       style={[styles.textButton, rest.disabled === true && { opacity: 0.4 }, style]}>
       {({ pressed }) => (
         <Text style={[{ fontFamily: SONG, fontSize: tall ? 18 : 19, fontWeight: on ? '700' : '500',
           color: on ? c.acc : pressed ? c.ink : c.ink2 }, textStyle]}>{text}</Text>
       )}
-    </Pressable>
+    </V2Pressable>
   );
 }
 
@@ -115,12 +160,12 @@ export function Tabs<T extends string>({ items, value, onChange, testID }: {
   return (
     <View style={{ flexDirection: 'row', gap: 24 }} accessibilityRole="tablist">
       {items.map(([key, label]) => (
-        <Pressable key={key} testID={testID && `${testID}-${key}`} accessibilityRole="button" accessibilityLabel={label}
+        <V2Pressable key={key} testID={testID && `${testID}-${key}`} accessibilityRole="button" accessibilityLabel={label}
           accessibilityState={{ selected: key === value }} hitSlop={{ left: 8, right: 8 }} onPress={() => onChange(key)}
           style={[styles.tab, { borderColor: key === value ? c.acc : 'transparent' }]}>
           <Text style={{ fontFamily: SONG, fontSize: 19, fontWeight: key === value ? '700' : '500',
             color: key === value ? c.ink : c.ink3 }}>{label}</Text>
-        </Pressable>
+        </V2Pressable>
       ))}
     </View>
   );
@@ -212,54 +257,93 @@ export interface HoldProps {
   onDone: () => void;
 }
 
-/** 按住圆钮：松手退回，按满触发一次。 */
-export function HoldDial({ label, text = '按住', holdMs, disabled = false, busy = false, testID, onStart, onCancel, onDone }: HoldProps) {
-  const { c } = useV2();
-  const p = useSharedValue(0);
+export interface HoldGestureOptions {
+  holdMs: number;
+  disabled?: boolean;
+  busy?: boolean;
+  onStart?: () => void;
+  onCancel?: () => void;
+  onDone: () => void;
+}
+
+/** 共享长按手势状态机：统一计时器清理、AppState 退后台重置、busy 满格保持以及完成/松手回退。 */
+export function useHoldGesture({ holdMs, disabled = false, busy = false, onStart, onCancel, onDone }: HoldGestureOptions) {
+  const progress = useSharedValue(busy ? 1 : 0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latest = useRef({ onStart, onCancel, onDone });
-  latest.current = { onStart, onCancel, onDone };
+  const latest = useRef({ onStart, onCancel, onDone, busy });
+  latest.current = { onStart, onCancel, onDone, busy };
 
   const stop = useCallback(() => {
     if (timer.current === null) return;
     clearTimeout(timer.current);
     timer.current = null;
-    p.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+    progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
     latest.current.onCancel?.();
-  }, [p]);
-  useEffect(() => { if (disabled || busy) stop(); }, [disabled, busy, stop]);
+  }, [progress]);
+
   useEffect(() => {
-    p.value = busy ? 1 : withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
-  }, [busy, p]);
+    if (disabled || busy) stop();
+  }, [disabled, busy, stop]);
+
+  const prevBusy = useRef(busy);
   useEffect(() => {
-    const sub = AppState.addEventListener('change', state => { if (state !== 'active') stop(); });
-    return () => { sub.remove(); stop(); };
+    if (busy) {
+      progress.value = 1;
+    } else if (prevBusy.current) {
+      progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+    }
+    prevBusy.current = busy;
+  }, [busy, progress]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => {
+      if (state !== 'active') stop();
+    });
+    return () => {
+      sub.remove();
+      stop();
+    };
   }, [stop]);
 
-  const start = () => {
-    if (disabled || busy || timer.current !== null) return;
+  const start = useCallback(() => {
+    if (disabled || latest.current.busy || timer.current !== null) return;
     // 进度是操作反馈，开了「减弱动态效果」也要走完，所以不跟随系统设置。
-    p.value = withTiming(1, { duration: holdMs, easing: Easing.linear, reduceMotion: ReduceMotion.Never });
+    progress.value = withTiming(1, { duration: holdMs, easing: Easing.linear, reduceMotion: ReduceMotion.Never });
     timer.current = setTimeout(() => {
       timer.current = null;
       latest.current.onDone();
+      if (!latest.current.busy) {
+        progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+      }
     }, holdMs);
     latest.current.onStart?.();
-  };
-  const release = () => {
+  }, [disabled, holdMs, progress]);
+
+  const release = useCallback(() => {
     stop();
-    // 按满后没进入等待（比如断线没发出去），圆环要退回，不能停在满格
-    if (!busy) p.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
-  };
+    // 按满后没进入等待（比如未传 busy 或断线没发出去），进度要退回，不能停在满格
+    if (!latest.current.busy) {
+      progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+    }
+  }, [progress, stop]);
+
+  return { progress, start, release, stop };
+}
+
+/** 按住圆钮：松手退回，按满触发一次。 */
+export function HoldDial({ label, text = '按住', holdMs, disabled = false, busy = false, testID, onStart, onCancel, onDone }: HoldProps) {
+  const { c } = useV2();
+  const { progress: p, start, release } = useHoldGesture({ holdMs, disabled, busy, onStart, onCancel, onDone });
+  const blocked = disabled || busy;
   const ring = useAnimatedProps(() => ({ strokeDashoffset: RING * (1 - p.value), opacity: Math.min(1, p.value * 20) }));
   const shrink = useAnimatedStyle(() => ({ transform: [{ scale: 1 - p.value * 0.1 }] }));
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label}
-      accessibilityState={{ disabled, busy }} disabled={disabled} onPressIn={start} onPressOut={release} style={styles.dial}>
+      accessibilityState={{ disabled: blocked, busy }} disabled={blocked} onPressIn={start} onPressOut={release} style={styles.dial}>
       <Svg width={136} height={136} viewBox="0 0 148 148" style={[StyleSheet.absoluteFill, { transform: [{ rotate: '-90deg' }] }]}>
         <Ring cx={74} cy={74} r={56} fill="none" stroke={c.ink} strokeWidth={4} strokeDasharray={[RING, RING]} animatedProps={ring} />
       </Svg>
-      <Animated.View style={shrink}><RoundFace text={text} disabled={disabled} /></Animated.View>
+      <Animated.View style={shrink}><RoundFace text={text} disabled={disabled && !busy} /></Animated.View>
     </Pressable>
   );
 }
@@ -285,10 +369,11 @@ function RoundFace({ text, size = 88, fontSize = 22, disabled }: { text: string;
 export function RoundButton({ text, label, size = 104, fontSize = 20, onPress, disabled, testID }: {
   text: string; label?: string; size?: number; fontSize?: number; onPress: () => void; disabled?: boolean; testID?: string;
 }) {
+  const { reduced } = useV2();
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label ?? text}
       accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={disabled ? undefined : onPress}
-      style={({ pressed }) => [disabled && { opacity: 0.42 }, !disabled && pressed && { transform: [{ scale: 0.94 }] }]}>
+      style={({ pressed }) => [disabled && { opacity: 0.45 }, !disabled && pressed && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.94 }] })]}>
       <RoundFace text={text} size={size} fontSize={fontSize} />
     </Pressable>
   );
@@ -317,10 +402,11 @@ export function Toast({ text, bottom, onPress, label }: { text: string; bottom: 
   return (
     <View pointerEvents="box-none" style={[styles.toastRow, { bottom }]}>
       <Rise from={22} duration={300}>
-        <Pressable disabled={!onPress} onPress={onPress} accessibilityRole={onPress ? 'button' : 'alert'} accessibilityLabel={label ?? text}
+        <V2Pressable disabled={!onPress} dimWhenDisabled={false} feedback={onPress ? 'opacity' : 'none'}
+          onPress={onPress} accessibilityRole={onPress ? 'button' : 'alert'} accessibilityLabel={label ?? text}
           accessibilityLiveRegion="polite" style={[styles.toast, { backgroundColor: mix(c.pop, 0.94) }]}>
           <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>{text}</Text>
-        </Pressable>
+        </V2Pressable>
       </Rise>
     </View>
   );

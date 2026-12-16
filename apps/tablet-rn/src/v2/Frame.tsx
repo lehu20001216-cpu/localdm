@@ -1,7 +1,7 @@
 import type { ImageSource } from 'expo-image';
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Avatar, Capsule, Glow, Icon, IconButton } from './kit';
+import { StyleSheet, Text, View } from 'react-native';
+import { Avatar, Capsule, Glow, Icon, IconButton, V2Pressable } from './kit';
 import { chineseNumber } from './fanLayout';
 import { SONG, useV2 } from './theme';
 
@@ -38,45 +38,45 @@ export function Frame({ tools, children, ...p }: FrameProps & { tools?: React.Re
       {children}
       <View pointerEvents="box-none" style={[styles.top, { top: 14 + dt, gap: tall ? 14 : 24, paddingRight: tall ? 8 : 22 }]}>
         <View style={styles.row}>
-          <Pressable testID="nav-seat" accessibilityRole="button" accessibilityLabel={`当前角色 ${p.seat.name}，点击管理座位`}
+          <V2Pressable testID="nav-seat" accessibilityRole="button" accessibilityLabel={`当前角色 ${p.seat.name}，点击管理座位`}
             onPress={p.onSeat} hitSlop={6} style={[styles.row, { minHeight: 46 }]}>
             <View style={{ borderRadius: 22, boxShadow: p.seat.admin ? `0 0 0 2px ${c.bg}, 0 0 0 3.5px ${c.acc}` : undefined }}>
               <Avatar source={p.seat.avatar} name={p.seat.name} size={40} />
             </View>
             {!tall && <Text numberOfLines={1} style={[serif, { fontSize: 18 }]}>{p.seat.name}</Text>}
-          </Pressable>
+          </V2Pressable>
           {p.seat.admin && !tall && (
-            <Pressable accessibilityRole="button" accessibilityLabel="查看平板设备" onPress={p.onDevices} hitSlop={6} style={styles.admin}>
+            <V2Pressable accessibilityRole="button" accessibilityLabel="查看平板设备" onPress={p.onDevices} hitSlop={6} style={styles.admin}>
               <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 15, color: c.acc }}>管理员</Text>
-            </Pressable>
+            </V2Pressable>
           )}
         </View>
         {p.phase && (
-          <Pressable accessibilityRole="button" accessibilityLabel={`第 ${p.phase.number} 个环节 ${p.phase.name}，看全部环节`}
+          <V2Pressable accessibilityRole="button" accessibilityLabel={`第 ${p.phase.number} 个环节 ${p.phase.name}，看全部环节`}
             onPress={p.onPhase} style={[styles.row, { height: 48, paddingHorizontal: tall ? 0 : 8, flexShrink: 1 }]}>
             <Text allowFontScaling={false} style={[serif, { fontSize: 32, fontWeight: '900', color: c.acc }]}>{chineseNumber(p.phase.number)}</Text>
             <Text numberOfLines={1} style={[serif, { fontSize: tall ? 17 : 19, flexShrink: 1 }]}>{p.phase.name}</Text>
-          </Pressable>
+          </V2Pressable>
         )}
         {!!notice && (
-          <Pressable disabled={p.network !== 'offline'} onPress={p.onReconnect} accessibilityRole={p.network === 'offline' ? 'button' : 'text'}
+          <V2Pressable disabled={p.network !== 'offline'} dimWhenDisabled={false} onPress={p.onReconnect} accessibilityRole={p.network === 'offline' ? 'button' : 'text'}
             accessibilityLabel={p.network === 'offline' ? '离线阅读中，点击重连' : notice} accessibilityLiveRegion="polite"
             style={[styles.row, { height: 46, gap: 8 }]}>
             <Icon name={p.network === 'offline' ? 'off' : 're'} size={19} color={c.acc} />
             <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: c.ink2 }}>{notice}</Text>
-          </Pressable>
+          </V2Pressable>
         )}
         <View style={{ flex: 1 }} />
         <Capsule>{tools}<IconButton testID="tool-settings-btn" icon="set" label="设置" onPress={p.onSettings} /></Capsule>
       </View>
       <View style={[styles.nav, { height: 64 + db, paddingBottom: db, gap: 56 }]} accessibilityRole="tablist">
         {TABS.map(([key, label]) => (
-          <Pressable key={key} testID={`nav-${key}`} accessibilityRole="tab" accessibilityLabel={p.fresh.includes(key) ? `${label}，有新内容` : label}
+          <V2Pressable key={key} testID={`nav-${key}`} accessibilityRole="tab" accessibilityLabel={p.fresh.includes(key) ? `${label}，有新内容` : label}
             accessibilityState={{ selected: key === p.section }} onPress={() => p.onSection(key)} style={styles.navItem}>
             <Text style={{ fontFamily: SONG, fontSize: 20, fontWeight: key === p.section ? '700' : '500',
               color: key === p.section ? c.acc : c.ink2 }}>{label}</Text>
             {p.fresh.includes(key) && key !== p.section && <View style={[styles.dot, { backgroundColor: c.acc }]} />}
-          </Pressable>
+          </V2Pressable>
         ))}
       </View>
     </View>

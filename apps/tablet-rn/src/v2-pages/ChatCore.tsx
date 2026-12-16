@@ -32,7 +32,7 @@ import { ClueFace, ClueThumb, faceRatio, faceSide, type CardNode, type ClueImage
 import { ClueZoom, type Box } from '../v2/ClueZoom';
 import { FadeMask } from '../v2/FadeMask';
 import { Frame, type FrameProps, type V2Section } from '../v2/Frame';
-import { Capsule, Icon, IconButton, Rise, RoundButton, TextButton, Toast } from '../v2/kit';
+import { Capsule, Icon, IconButton, Rise, RoundButton, TextButton, Toast, V2Pressable } from '../v2/kit';
 import { SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
 import { ClueFanGallery } from './ClueFanGallery';
@@ -564,8 +564,9 @@ export function ChatCore(p: ChatCoreProps) {
           {/* 回到最新按钮 .cap.jl */}
           {readingHistory && (
             <View style={[styles.backLatestWrap, { right: chatLeft, bottom: 78 }]}>
-              <Pressable
+              <V2Pressable
                 testID="chat-back-latest"
+                feedback="scale"
                 accessibilityRole="button"
                 accessibilityLabel="回到最新"
                 onPress={() => scrollToLatest(true)}
@@ -573,7 +574,7 @@ export function ChatCore(p: ChatCoreProps) {
                 <Capsule radius={26} style={styles.backLatestCap}>
                   <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: c.ink }}>回到最新</Text>
                 </Capsule>
-              </Pressable>
+              </V2Pressable>
             </View>
           )}
 
@@ -662,8 +663,9 @@ export function ChatCore(p: ChatCoreProps) {
             >
               <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 8, alignItems: 'center' }}>
                 {mentionCandidates.showHost && (
-                  <Pressable
+                  <V2Pressable
                     testID="mention-item-host"
+                    feedback="soft"
                     accessibilityRole="button"
                     accessibilityLabel="提及主持人"
                     onPress={() => insertMentionByName(HOST_MENTION)}
@@ -671,12 +673,13 @@ export function ChatCore(p: ChatCoreProps) {
                   >
                     <ChatAvatarThumb avatar={p.hostAvatar} size={36} />
                     <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>主持人</Text>
-                  </Pressable>
+                  </V2Pressable>
                 )}
                 {mentionCandidates.peers.map(peer => (
-                  <Pressable
+                  <V2Pressable
                     key={peer.id}
                     testID={`mention-item-${peer.id}`}
+                    feedback="soft"
                     accessibilityRole="button"
                     accessibilityLabel={`提及${peer.name}`}
                     onPress={() => insertMentionByName(peer.name)}
@@ -684,7 +687,7 @@ export function ChatCore(p: ChatCoreProps) {
                   >
                     <ChatAvatarThumb avatar={peer.avatar} size={36} />
                     <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>{peer.name}</Text>
-                  </Pressable>
+                  </V2Pressable>
                 ))}
               </ScrollView>
             </View>
@@ -705,8 +708,9 @@ export function ChatCore(p: ChatCoreProps) {
                 },
               ]}
             >
-              <Pressable
+              <V2Pressable
                 testID="talk-attach-btn"
+                feedback="soft"
                 accessibilityRole="button"
                 accessibilityLabel="附卡"
                 onPress={openSheet}
@@ -714,10 +718,11 @@ export function ChatCore(p: ChatCoreProps) {
               >
                 <ExtraIcon name="card" size={22} color={c.ink} />
                 <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 19, color: c.ink }}>附卡</Text>
-              </Pressable>
+              </V2Pressable>
               {p.allowHints && (
-                <Pressable
+                <V2Pressable
                   testID="talk-hint-btn"
+                  feedback="soft"
                   accessibilityRole="button"
                   accessibilityLabel="要提示"
                   disabled={p.hintDisabled}
@@ -725,11 +730,11 @@ export function ChatCore(p: ChatCoreProps) {
                     setPlusOpen(false);
                     p.onOpenHints?.();
                   }}
-                  style={[styles.plusItem, p.hintDisabled && { opacity: 0.35 }]}
+                  style={styles.plusItem}
                 >
                   <ExtraIcon name="hint" size={22} color={c.ink} />
                   <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 19, color: c.ink }}>要提示</Text>
-                </Pressable>
+                </V2Pressable>
               )}
             </Rise>
           )}
@@ -756,9 +761,10 @@ export function ChatCore(p: ChatCoreProps) {
               const landscape = card.ratio > 1;
               const hCard = landscape ? 34 : 48;
               return (
-                <Pressable
+                <V2Pressable
                   key={card.id}
                   testID={`composer-attached-${card.id}`}
+                  feedback="scale"
                   accessibilityRole="button"
                   accessibilityLabel={`移除附卡 ${p.groupName(card.group)} 第 ${card.order} 张`}
                   onLongPress={() => openSingleClueById(card.id)}
@@ -776,7 +782,7 @@ export function ChatCore(p: ChatCoreProps) {
                       groupName={p.groupName(card.group)}
                     />
                   </View>
-                </Pressable>
+                </V2Pressable>
               );
             })}
 
@@ -1183,7 +1189,7 @@ const MessageItem = React.memo(function MessageItem({
                   <Text> </Text>
                 )}
                 {!streaming && msg.canReplay !== false && msg.onReplay && (
-                  <Pressable
+                  <V2Pressable
                     testID={`talk-replay-${msg.id}`}
                     accessibilityRole="button"
                     accessibilityLabel="重播"
@@ -1192,7 +1198,7 @@ const MessageItem = React.memo(function MessageItem({
                     style={styles.inlineReplayBtn}
                   >
                     <Icon name="re" size={18} color={msg.replaying ? c.acc : c.ink3} />
-                  </Pressable>
+                  </V2Pressable>
                 )}
               </Text>
             </View>
@@ -1200,8 +1206,9 @@ const MessageItem = React.memo(function MessageItem({
 
           {msg.clues && msg.clues.length > 0 && (
             msg.useFanGallery || msg.clues.length >= 3 ? (
-              <Pressable
+              <V2Pressable
                 testID="chat-fan-stack"
+                feedback="scale"
                 accessibilityRole="button"
                 accessibilityLabel={`查看 ${msg.clues.length} 张公开线索`}
                 onPress={() => onOpenGallery(msg.clues!)}
@@ -1234,7 +1241,7 @@ const MessageItem = React.memo(function MessageItem({
                     />
                   </View>
                 ))}
-              </Pressable>
+              </V2Pressable>
             ) : (
               <View style={styles.atsRow}>
                 {msg.clues.map((clue, i) => {
@@ -1271,18 +1278,19 @@ const MessageItem = React.memo(function MessageItem({
           {msg.entityLinks && msg.entityLinks.length > 0 && (
             <View style={styles.entityRow}>
               {msg.entityLinks.map((lnk, k) => (
-                <Pressable
+                <V2Pressable
                   key={`${lnk.targetId}-${k}`}
+                  feedback="soft"
                   accessibilityRole="button"
                   accessibilityLabel={`跳转引用 ${lnk.label}`}
                   disabled={lnk.disabled}
                   onPress={lnk.onPress}
-                  style={[styles.entityChip, { borderColor: c.hair, opacity: lnk.disabled ? 0.45 : 1 }]}
+                  style={[styles.entityChip, { borderColor: c.hair }]}
                 >
                   <Text style={{ fontFamily: SONG, fontSize: 15, color: lnk.disabled ? c.ink3 : c.ink2 }}>
                     {lnk.page && !lnk.label.includes(String(lnk.page)) ? `${lnk.label} · 第 ${lnk.page} 页` : lnk.label}
                   </Text>
-                </Pressable>
+                </V2Pressable>
               ))}
             </View>
           )}
@@ -1408,7 +1416,7 @@ const MessageItem = React.memo(function MessageItem({
           {msg.extra}
 
         {msg.sendState === 'failed' && msg.onResend && (
-          <Pressable
+          <V2Pressable
             testID={`resend-${msg.id}`}
             accessibilityRole="button"
             accessibilityLabel="发送失败，点击重发"
@@ -1416,7 +1424,7 @@ const MessageItem = React.memo(function MessageItem({
             style={styles.resendBtn}
           >
             <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 14, color: c.acc }}>没发出去，点击重发</Text>
-          </Pressable>
+          </V2Pressable>
         )}
       </View>
 

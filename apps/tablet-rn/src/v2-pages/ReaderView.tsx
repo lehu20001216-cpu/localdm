@@ -18,7 +18,7 @@ import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { APP_MOTION } from '../theme/appMotion';
 import { Frame, type FrameProps } from '../v2/Frame';
-import { Capsule, IconButton, Rise, Tabs, Toast } from '../v2/kit';
+import { Capsule, IconButton, Rise, Tabs, Toast, V2Pressable } from '../v2/kit';
 import { MOTION, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
 import { ExtraIconButton } from './icons';
@@ -463,9 +463,9 @@ function DeckLeafSlot({
       ]}
     >
       {onPress ? (
-        <Pressable onPress={onPress} style={styles.leafInner}>
+        <V2Pressable onPress={onPress} style={styles.leafInner}>
           {innerContent}
-        </Pressable>
+        </V2Pressable>
       ) : (
         <View style={styles.leafInner}>{innerContent}</View>
       )}
@@ -739,9 +739,9 @@ export function ReaderView(p: ReaderViewProps) {
             {activeSealed ? (
               <View style={{ width: fitW, height: fitH }}>{renderSinglePageContent(active, true)}</View>
             ) : (
-              <Pressable onPress={() => handleOpenPageZoom(active)} style={{ width: fitW, height: fitH }}>
+              <V2Pressable onPress={() => handleOpenPageZoom(active)} style={{ width: fitW, height: fitH }}>
                 {renderSinglePageContent(active, true)}
-              </Pressable>
+              </V2Pressable>
             )}
           </ScrollView>
         </View>
@@ -927,6 +927,7 @@ export function ReaderView(p: ReaderViewProps) {
               testID="zoom-undo-btn"
               icon="undo"
               label="撤销"
+              disabled={!p.canUndo}
               accessibilityState={{ disabled: !p.canUndo }}
               onPress={() => {
                 if (p.canUndo) p.onUndo(pageKey);
@@ -936,6 +937,7 @@ export function ReaderView(p: ReaderViewProps) {
               testID="zoom-redo-btn"
               icon="redo"
               label="重做"
+              disabled={!p.canRedo}
               accessibilityState={{ disabled: !p.canRedo }}
               onPress={() => {
                 if (p.canRedo) p.onRedo(pageKey);
@@ -1003,9 +1005,10 @@ export function ReaderView(p: ReaderViewProps) {
                 const active = item.index === p.currentIndex;
                 const label = item.isCover ? '封面' : String(item.pageNum);
                 return (
-                  <Pressable
+                  <V2Pressable
                     key={`${pageKeyFor(item)}-${item.index}`}
                     testID={`jump-cell-${item.isCover ? 'cover' : item.pageNum}`}
+                    feedback="scale"
                     accessibilityRole="button"
                     accessibilityLabel={sealed ? `第 ${item.pageNum} 页，还没拆封` : `跳转到${label}`}
                     accessibilityState={{ disabled, selected: active }}
@@ -1064,7 +1067,7 @@ export function ReaderView(p: ReaderViewProps) {
                     >
                       {sealed ? '还没拆封' : label}
                     </Text>
-                  </Pressable>
+                  </V2Pressable>
                 );
               })}
             </View>

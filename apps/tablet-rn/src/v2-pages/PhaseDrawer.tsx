@@ -1,13 +1,13 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
 import { chineseNumber } from '../v2/fanLayout';
-import { Dialog, Icon, TextButton } from '../v2/kit';
+import { Dialog, Icon, TextButton, V2Pressable } from '../v2/kit';
 import { MOTION, SONG, fade, mix, useV2 } from '../v2/theme';
 import { type DeviceItem } from './DevicesModal';
 import { ExtraIcon } from './icons';
@@ -524,7 +524,8 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
                     testID="phase-hold-dial"
                     label={`按住确认${dialActionLabel}`}
                     holdMs={holdDuration}
-                    disabled={Boolean(p.submitting) || p.phases.length === 0 || p.primaryAction?.disabled}
+                    disabled={p.phases.length === 0 || Boolean(p.primaryAction?.disabled)}
+                    busy={Boolean(p.submitting)}
                     onStart={() => start('dial')} onCancel={cancel}
                     totalPhases={p.phases.length}
                     activePhaseIndex={p.mode === 'pre' ? -1 : p.currentPhaseIndex}
@@ -534,36 +535,39 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
               )}
 
               <View style={[styles.toolBar, { borderTopColor: c.hair }]}>
-                <Pressable
+                <V2Pressable
                   testID="phase-tool-pause"
+                  feedback="soft"
                   disabled={occupied || p.disabled?.pause}
                   accessibilityRole="button"
                   accessibilityLabel={p.paused ? '继续本局' : '暂停'}
                   accessibilityState={{ disabled: Boolean(occupied || p.disabled?.pause) }}
                   onPress={p.onTogglePause}
-                  style={[styles.toolBtn, (occupied || p.disabled?.pause) && { opacity: 0.45 }]}
+                  style={styles.toolBtn}
                 >
                   <ExtraIcon name={p.paused ? 'play' : 'pause'} size={22} color={p.paused ? c.acc : c.ink2} />
                   <Text style={[styles.toolLabel, { color: p.paused ? c.acc : c.ink2 }]}>
                     {p.paused ? '继续本局' : '暂停'}
                   </Text>
-                </Pressable>
+                </V2Pressable>
 
-                <Pressable
+                <V2Pressable
                   testID="phase-tool-replay"
+                  feedback="soft"
                   disabled={occupied || p.disabled?.replay}
                   accessibilityRole="button"
                   accessibilityLabel="重播"
                   accessibilityState={{ disabled: Boolean(occupied || p.disabled?.replay) }}
                   onPress={p.onReplay}
-                  style={[styles.toolBtn, (occupied || p.disabled?.replay) && { opacity: 0.45 }]}
+                  style={styles.toolBtn}
                 >
                   <Icon name="re" size={22} color={c.ink2} />
                   <Text style={[styles.toolLabel, { color: c.ink2 }]}>重播</Text>
-                </Pressable>
+                </V2Pressable>
 
-                <Pressable
+                <V2Pressable
                   testID="phase-tool-devices"
+                  feedback="soft"
                   disabled={occupied}
                   accessibilityRole="button"
                   accessibilityLabel="设备"
@@ -573,10 +577,11 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
                 >
                   <ExtraIcon name="dev" size={22} color={tool === 'devices' ? c.acc : c.ink2} />
                   <Text style={[styles.toolLabel, { color: tool === 'devices' ? c.acc : c.ink2 }]}>设备</Text>
-                </Pressable>
+                </V2Pressable>
 
-                <Pressable
+                <V2Pressable
                   testID="phase-tool-more"
+                  feedback="soft"
                   disabled={occupied}
                   accessibilityRole="button"
                   accessibilityLabel="更多"
@@ -586,7 +591,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
                 >
                   <ExtraIcon name="more" size={22} color={tool === 'more' ? c.acc : c.ink2} />
                   <Text style={[styles.toolLabel, { color: tool === 'more' ? c.acc : c.ink2 }]}>更多</Text>
-                </Pressable>
+                </V2Pressable>
               </View>
             </>
           ) : (
