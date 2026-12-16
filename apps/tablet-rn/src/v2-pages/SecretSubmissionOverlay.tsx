@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { runOnJS } from 'react-native-reanimated';
+import Animated, { runOnJS, useAnimatedStyle } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { useKeyboardInset } from '../components/useKeyboardInset';
 import { APP_MOTION } from '../theme/appMotion';
 import { IconButton, Rise, RoundButton } from '../v2/kit';
 import { SONG, useV2 } from '../v2/theme';
@@ -50,10 +51,15 @@ export interface SecretSubmissionProps {
 
 /** 私密答题悬浮胶囊与全屏专注作答面板（支持多题左右翻题、草稿保留、4 位密码掩码与秘密抉择）。 */
 export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
-  const { c, w, tall, dt } = useV2();
+  const { c, w, tall, dt, db } = useV2();
+  const keyboardInset = useKeyboardInset();
   const [index, setIndex] = useState(0);
   const [emptyHint, setEmptyHint] = useState(false);
   const passcodeInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+
+  const keyboardPadStyle = useAnimatedStyle(() => ({
+    paddingBottom: keyboardInset.value > 0 ? keyboardInset.value + 12 : db,
+  }), [db, keyboardInset]);
 
   useEffect(() => {
     setEmptyHint(false);
@@ -139,9 +145,22 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
         <IconButton testID="secret-toggle" icon="x" label="收起" onPress={() => p.onToggleExpanded(false)} />
       </View>
 
-      <GestureDetector gesture={swipe}>
-        <View collapsable={false} style={{ width: cardW, alignItems: 'center' }}>
-          <Rise from={22} duration={APP_MOTION.ringEnter.duration} style={{ width: '100%', alignItems: 'center' }}>
+      <Animated.View
+        testID="secret-keyboard-avoid"
+        pointerEvents="box-none"
+        style={[styles.modalAvoid, keyboardPadStyle]}
+      >
+        <ScrollView
+          testID="secret-scroll"
+          style={[styles.modalScroll, { width: cardW }]}
+          contentContainerStyle={[styles.modalScrollContent, { paddingTop: 24 + dt, paddingBottom: 24 }]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          nestedScrollEnabled
+        >
+          <GestureDetector gesture={swipe}>
+            <View collapsable={false} style={{ width: '100%', alignItems: 'center' }}>
+              <Rise from={22} duration={APP_MOTION.ringEnter.duration} style={{ width: '100%', alignItems: 'center' }}>
             {p.submitted ? (
               <View testID="secret-sealed" style={{ alignItems: 'center', width: '100%' }}>
                 <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 38, lineHeight: 59, color: c.ink, textAlign: 'center' }}>
@@ -328,9 +347,11 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                 </View>
               </View>
             )}
-          </Rise>
-        </View>
-      </GestureDetector>
+              </Rise>
+            </View>
+          </GestureDetector>
+        </ScrollView>
+      </Animated.View>
     </View>
   );
 }
@@ -338,6 +359,9 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
 const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   closeBtn: { position: 'absolute', zIndex: 63 },
+  modalAvoid: { flex: 1, width: '100%', alignItems: 'center' },
+  modalScroll: { flex: 1, maxWidth: '100%' },
+  modalScrollContent: { flexGrow: 1, justifyContent: 'center', alignItems: 'center' },
   questionBox: { minHeight: 118, justifyContent: 'center', width: '100%' },
   optionRow: { height: 68, justifyContent: 'center', alignItems: 'center' },
   textArea: {
