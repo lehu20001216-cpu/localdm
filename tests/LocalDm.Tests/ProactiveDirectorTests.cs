@@ -403,6 +403,7 @@ public sealed class ProactiveDirectorTests : IDisposable
                 Assert.Equal(HttpStatusCode.Accepted, warmup.StatusCode);
             }
 
+            await ui.FlushAsync(cancellationToken);
             _ = host.RunProactiveCheckAsync();
             await gateway.ProactiveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
             var requestStartedAt = Stopwatch.GetTimestamp();
@@ -560,6 +561,7 @@ public sealed class ProactiveDirectorTests : IDisposable
             {
                 Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
             }
+            await ui.FlushAsync(cancellationToken);
             Assert.True(floor.IsTabletRecording(generation));
 
             await host.RunProactiveCheckAsync();
@@ -592,6 +594,9 @@ public sealed class ProactiveDirectorTests : IDisposable
         }
 
         public Dispatcher Dispatcher => _dispatcher;
+
+        public Task FlushAsync(CancellationToken cancellationToken) =>
+            _dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background).Task.WaitAsync(cancellationToken);
 
         public static StaDispatcherHost Start(CancellationToken cancellationToken)
         {
