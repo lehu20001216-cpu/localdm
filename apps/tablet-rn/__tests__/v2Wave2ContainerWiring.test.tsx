@@ -12,22 +12,37 @@ import { PhaseDrawer, type PhaseDrawerProps } from '../src/v2-pages/PhaseDrawer'
 let mockApp: Record<string, any>;
 let mockTheme: Record<string, any>;
 let lastPanHandlers: Record<string, (...args: any[]) => any> = {};
+let seatWallpaperHookCalls = 0;
 
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => mockTheme }));
 jest.mock('../src/screens/CardTitle', () => require('../src/screens/CardTitle.web'));
 jest.mock('../src/components/useKeyboardInset', () => ({ useKeyboardInset: () => ({ value: 0 }) }));
 jest.mock('../src/components/useSeatWallpaper', () => ({
-  useSeatWallpaper: () => ({
-    wallpaperUri: null,
-    wallpaperBusy: false,
-    wallpaperError: null,
-    onChooseWallpaper: jest.fn(),
-    onResetWallpaper: jest.fn(),
-  }),
+  useSeatWallpaper: () => {
+    const React = require('react');
+    seatWallpaperHookCalls += 1;
+    const [wallpaperUri, setWallpaperUri] = React.useState(null);
+    return {
+      wallpaperUri,
+      wallpaperBusy: false,
+      wallpaperError: null,
+      onChooseWallpaper: () => setWallpaperUri('file:///custom-wallpaper.jpg'),
+      onResetWallpaper: () => setWallpaperUri(null),
+    };
+  },
 }));
 jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
-jest.mock('../src/components/AmbientBackdrop', () => ({ AmbientBackdrop: () => null }));
+jest.mock('../src/components/AmbientBackdrop', () => {
+  const React = require('react');
+  return {
+    AmbientBackdrop: ({ wallpaperUri }: { wallpaperUri?: string | null }) =>
+      React.createElement('div', {
+        'data-testid': 'ambient-backdrop',
+        'data-wallpaper-uri': wallpaperUri ?? '',
+      }),
+  };
+});
 jest.mock('../src/components/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('../src/components/GlassSurface', () => ({
   GlassSurface: ({ children }: { children?: React.ReactNode }) => children ?? null,
@@ -162,8 +177,17 @@ jest.mock('react-native-gesture-handler', () => {
 });
 jest.mock('react-native-reanimated', () => {
   const React = require('react');
-  const AnimatedView = ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
-    React.createElement('div', { 'data-testid': testID }, children);
+  const flatten = (s: unknown): Record<string, any> =>
+    Array.isArray(s) ? Object.assign({}, ...s.filter(Boolean).map(flatten)) : (s && typeof s === 'object' ? (s as Record<string, any>) : {});
+  const AnimatedView = ({ children, testID, pointerEvents, style }: Record<string, any>) => {
+    const flat = flatten(style);
+    return React.createElement('div', {
+      'data-testid': testID,
+      'data-pointer-events': pointerEvents,
+      'data-z-index': flat.zIndex != null ? String(flat.zIndex) : undefined,
+      'data-opacity': flat.opacity != null ? String(flat.opacity) : undefined,
+    }, children);
+  };
   return {
     __esModule: true,
     default: { View: AnimatedView, Text: AnimatedView, createAnimatedComponent: (c: unknown) => c },
@@ -219,8 +243,18 @@ jest.mock('react-native', () => {
     Keyboard: { addListener: () => ({ remove() {} }), dismiss: jest.fn() },
     Linking: { openSettings: jest.fn(async () => {}) },
     useWindowDimensions: () => ({ width: 1194, height: 834 }),
-    View: ({ children, testID, accessibilityLabel }: Record<string, any>) =>
-      React.createElement('div', { 'data-testid': testID, 'aria-label': accessibilityLabel }, children),
+    View: ({ children, testID, accessibilityLabel, pointerEvents, style }: Record<string, any>) => {
+      const flatten = (s: unknown): Record<string, any> =>
+        Array.isArray(s) ? Object.assign({}, ...s.filter(Boolean).map(flatten)) : (s && typeof s === 'object' ? (s as Record<string, any>) : {});
+      const flat = flatten(style);
+      return React.createElement('div', {
+        'data-testid': testID,
+        'aria-label': accessibilityLabel,
+        'data-pointer-events': pointerEvents,
+        'data-z-index': flat.zIndex != null ? String(flat.zIndex) : undefined,
+        'data-opacity': flat.opacity != null ? String(flat.opacity) : undefined,
+      }, children);
+    },
     Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
       React.createElement('span', { 'data-testid': testID }, children),
     ScrollView: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
@@ -502,6 +536,7 @@ function makeApp(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   lastPanHandlers = {};
+  seatWallpaperHookCalls = 0;
   mockTheme = {
     isDark: true,
     bg: '#101418',
@@ -668,6 +703,113 @@ describe('Wave 2：Shell 消除 V1 弹层回退，全面接入 V2 弹窗与 Phas
     expect(container.querySelector('[data-testid="reading-settings-modal"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="role-seat-modal"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="phase-drawer-overlay"]')).not.toBeNull();
+  }));
+
+  test('Shell 壁纸状态单一来源：仅实例化一次 useSeatWallpaper 且阅读设置更换/重置同步更新 AmbientBackdrop', withDom(async (container, root) => {
+    mockApp = makeApp({
+      section: 'cards',
+      readingSheetOpen: true,
+      roleSheetOpen: false,
+      phaseSheetOpen: false,
+    });
+    await act(async () => root.render(<Shell />));
+
+    // Shell 仅通过 useTabletControls() 持有唯一一份 useSeatWallpaper() 实例
+    expect(seatWallpaperHookCalls).toBe(1);
+    const backdrop = () => container.querySelector('[data-testid="ambient-backdrop"]');
+    expect(backdrop()?.getAttribute('data-wallpaper-uri')).toBe('');
+
+    const moreToggle = container.querySelector<HTMLButtonElement>('[data-testid="rset-more-toggle"]');
+    expect(moreToggle).not.toBeNull();
+    await act(async () => {
+      moreToggle!.click();
+    });
+
+    const pickBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('选照片'));
+    expect(pickBtn).toBeDefined();
+    await act(async () => {
+      pickBtn!.click();
+    });
+    expect(backdrop()?.getAttribute('data-wallpaper-uri')).toBe('file:///custom-wallpaper.jpg');
+
+    const resetBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('恢复默认'));
+    expect(resetBtn).toBeDefined();
+    await act(async () => {
+      resetBtn!.click();
+    });
+    expect(backdrop()?.getAttribute('data-wallpaper-uri')).toBe('');
+  }));
+
+  test('Shell V2 浮层层级高于底部胶囊与提示条，且在 readerAuthorizationPending 时正确拦截与暗化底部胶囊', withDom(async (container, root) => {
+    const cases: Array<{
+      label: string;
+      flags: { roleSheetOpen: boolean; readingSheetOpen: boolean; phaseSheetOpen: boolean };
+      overlayTestId: string;
+      expectBackdropDim: boolean;
+    }> = [
+      {
+        label: 'roleSheetOpen',
+        flags: { roleSheetOpen: true, readingSheetOpen: false, phaseSheetOpen: false },
+        overlayTestId: 'role-seat-modal',
+        expectBackdropDim: true,
+      },
+      {
+        label: 'readingSheetOpen',
+        flags: { roleSheetOpen: false, readingSheetOpen: true, phaseSheetOpen: false },
+        overlayTestId: 'reading-settings-modal',
+        expectBackdropDim: false,
+      },
+      {
+        label: 'phaseSheetOpen',
+        flags: { roleSheetOpen: false, readingSheetOpen: false, phaseSheetOpen: true },
+        overlayTestId: 'phase-drawer-overlay',
+        expectBackdropDim: true,
+      },
+    ];
+
+    for (const c of cases) {
+      mockApp = makeApp({
+        section: 'book',
+        readerAuthorizationPending: true,
+        ...c.flags,
+      });
+      await act(async () => root.render(<Shell />));
+
+      const overlayHost = container.querySelector('[data-testid="shell-v2-overlay-host"]');
+      const bottomCapsule = container.querySelector('[data-testid="shell-bottom-capsule"]');
+      expect(overlayHost).not.toBeNull();
+      expect(bottomCapsule).not.toBeNull();
+
+      // 浮层容器 pointerEvents="box-none" 且 zIndex 高于 capWrap (65) 与 mentionToastWrap (70)
+      expect(overlayHost?.getAttribute('data-pointer-events')).toBe('box-none');
+      const hostZ = Number(overlayHost?.getAttribute('data-z-index'));
+      const capZ = Number(bottomCapsule?.getAttribute('data-z-index'));
+      expect(hostZ).toBeGreaterThan(70);
+      expect(hostZ).toBeGreaterThan(capZ);
+      expect(overlayHost?.querySelector(`[data-testid="${c.overlayTestId}"]`)).not.toBeNull();
+
+      // 底部胶囊在任意 V2 浮层打开时均禁用触控
+      expect(bottomCapsule?.getAttribute('data-pointer-events')).toBe('none');
+      if (c.expectBackdropDim) {
+        const innerDimWrap = bottomCapsule?.firstElementChild;
+        expect(innerDimWrap?.getAttribute('data-opacity')).toBe('0.42');
+      } else {
+        expect(bottomCapsule?.getAttribute('data-opacity')).toBe('0.25');
+      }
+    }
+
+    // 全部弹层关闭后底部胶囊恢复可交互且不暗化
+    mockApp = makeApp({
+      section: 'book',
+      readerAuthorizationPending: true,
+      roleSheetOpen: false,
+      readingSheetOpen: false,
+      phaseSheetOpen: false,
+    });
+    await act(async () => root.render(<Shell />));
+    const bottomCapsule = container.querySelector('[data-testid="shell-bottom-capsule"]');
+    expect(bottomCapsule?.getAttribute('data-pointer-events')).toBe('box-none');
+    expect(bottomCapsule?.firstElementChild?.getAttribute('data-opacity')).toBeNull();
   }));
 });
 

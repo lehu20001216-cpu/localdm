@@ -1,6 +1,5 @@
 import { ActionPressable } from '../components/ActionPressable';
 import * as Haptics from 'expo-haptics';
-import { useSeatWallpaper } from '../components/useSeatWallpaper';
 import { useKeepAwake } from 'expo-keep-awake';
 import { Image } from 'expo-image';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -120,9 +119,8 @@ export function Shell() {
   }, [conversationIdentity]);
   useAndroidBack(60, app.immersive, () => { app.toggleImmersive(false); return true; });
   const palette = useTheme();
-  const wallpaper = useSeatWallpaper();
-  const { wallpaperUri } = wallpaper;
   const shellControls = useTabletControls();
+  const wallpaperUri = shellControls.settings.wallpaperUri ?? null;
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [mentionToast, setMentionToast] = useState<string | null>(null);
   const mentionToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -632,7 +630,7 @@ export function Shell() {
         }} />
     </V2Screen>
   );
-  const backdropDimmed = (devicesOpen && app.isAdmin) || app.phaseSheetOpen;
+  const backdropDimmed = (devicesOpen && app.isAdmin) || app.phaseSheetOpen || app.roleSheetOpen;
   // 第二版查看器在页面内而非独立 Modal，不能连同舞台一起禁用触控。
   const wallBlurred = app.cardViewerOpen && !cardsFrame && !chatFrame;
   // 详情已有独立遮罩；底层只需一次性降亮，不插值整屏 blur。
@@ -1004,6 +1002,7 @@ export function Shell() {
 
       {/* 底部液态玻璃胶囊导航 */}
       {!chatFrame && !cardsFrame && !readingFrame && <Animated.View
+        testID="shell-bottom-capsule"
         style={[
           styles.capWrap,
           { bottom: 24 },
@@ -1114,54 +1113,60 @@ export function Shell() {
         </GlassModal>
       ) : null}
 
-      {/* 抽屉弹窗：V2 阅读设置 / V2 环节面板 / V2 我的座位 */}
-      {app.readingSheetOpen && (
-        <V2Screen>
-          <ReadingSettingsModal
-            {...shellControls.settings}
-            visible
-            onClose={() => {
-              app.readingSheetOpen = false;
-              app.notify();
-            }}
-          />
-        </V2Screen>
-      )}
-      <PhasePort
-        visible={app.phaseSheetOpen}
-        onClose={() => {
-          app.phaseSheetOpen = false;
-          app.notify();
-        }}
-      />
-      {app.roleSheetOpen && (
-        <V2Screen>
-          <RoleSeatModal
-            visible
-            storyTitle={app.catalog.storyTitle}
-            roleName={roleName}
-            seatNumber={roleNum}
-            hostAddress={app.serverAddress ?? ''}
-            holdReleaseMs={1100}
-            avatar={{ kind: 'initials', name: roleName }}
-            onClose={() => {
-              app.roleSheetOpen = false;
-              app.notify();
-            }}
-            onChangeHost={() => {
-              app.roleSheetOpen = false;
-              app.notify();
-              shellControls.changePc();
-            }}
-            onReleaseRole={() => {
-              app.setReleasedNotice('已退回选角界面 · ' + roleNum + ' 号座现可重新认领', app.myRoleId);
-              app.roleSheetOpen = false;
-              app.notify();
-              void app.release();
-            }}
-          />
-        </V2Screen>
-      )}
+      {/* 抽屉弹窗：V2 阅读设置 / V2 环节面板 / V2 我的座位（层级高于 capWrap 与 mentionToastWrap） */}
+      <View
+        testID="shell-v2-overlay-host"
+        pointerEvents="box-none"
+        style={[StyleSheet.absoluteFill, styles.v2OverlayHost]}
+      >
+        {app.readingSheetOpen && (
+          <V2Screen>
+            <ReadingSettingsModal
+              {...shellControls.settings}
+              visible
+              onClose={() => {
+                app.readingSheetOpen = false;
+                app.notify();
+              }}
+            />
+          </V2Screen>
+        )}
+        <PhasePort
+          visible={app.phaseSheetOpen}
+          onClose={() => {
+            app.phaseSheetOpen = false;
+            app.notify();
+          }}
+        />
+        {app.roleSheetOpen && (
+          <V2Screen>
+            <RoleSeatModal
+              visible
+              storyTitle={app.catalog.storyTitle}
+              roleName={roleName}
+              seatNumber={roleNum}
+              hostAddress={app.serverAddress ?? ''}
+              holdReleaseMs={1100}
+              avatar={{ kind: 'initials', name: roleName }}
+              onClose={() => {
+                app.roleSheetOpen = false;
+                app.notify();
+              }}
+              onChangeHost={() => {
+                app.roleSheetOpen = false;
+                app.notify();
+                shellControls.changePc();
+              }}
+              onReleaseRole={() => {
+                app.setReleasedNotice('已退回选角界面 · ' + roleNum + ' 号座现可重新认领', app.myRoleId);
+                app.roleSheetOpen = false;
+                app.notify();
+                void app.release();
+              }}
+            />
+          </V2Screen>
+        )}
+      </View>
       {devicesOpen && app.isAdmin && !chromeHidden && (
         <V2Screen>
           <DevicesModal visible onClose={() => setDevicesOpen(false)}
@@ -1615,5 +1620,8 @@ const styles = StyleSheet.create({
   mentionToastText: {
     fontSize: 13,
     fontWeight: '600',
+  },
+  v2OverlayHost: {
+    zIndex: 80,
   },
 });
