@@ -461,31 +461,35 @@ function V2ModelPicker({
               />
             </label>
             <div ref={listRef} id={listboxId} role="listbox" aria-label="模型列表" tabIndex={-1} className="ml-list">
-              {filtered.map(option => (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="option"
-                  aria-label={option.label}
-                  aria-selected={value === option.value}
-                  disabled={option.disabled}
-                  className={value === option.value ? 'on' : ''}
-                  onClick={() => {
-                    onChange(option.value)
-                    setOpen(false)
-                    playUiSound('tap')
-                  }}
-                >
-                  {option.value === 'none' ? (
-                    <span>未选择</span>
-                  ) : (
-                    <>
-                      <ModelItemMark id={option.value} rawName={option.rawName} />
-                      {option.disabled ? <span>（当前不可用）</span> : null}
-                    </>
-                  )}
-                </button>
-              ))}
+              {filtered.length === 0 ? (
+                <p className="ml-empty" role="status" data-testid="model-picker-empty">没找到符合条件的模型</p>
+              ) : (
+                filtered.map(option => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="option"
+                    aria-label={option.label}
+                    aria-selected={value === option.value}
+                    disabled={option.disabled}
+                    className={value === option.value ? 'on' : ''}
+                    onClick={() => {
+                      onChange(option.value)
+                      setOpen(false)
+                      playUiSound('tap')
+                    }}
+                  >
+                    {option.value === 'none' ? (
+                      <span>未选择</span>
+                    ) : (
+                      <>
+                        <ModelItemMark id={option.value} rawName={option.rawName} />
+                        {option.disabled ? <span>（当前不可用）</span> : null}
+                      </>
+                    )}
+                  </button>
+                ))
+              )}
             </div>
           </div>
           <div className="me">

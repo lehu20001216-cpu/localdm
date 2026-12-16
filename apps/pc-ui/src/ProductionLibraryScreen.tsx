@@ -769,65 +769,64 @@ export function ProductionLibrary({
         )}
 
       <Dialog open={allOpen} onOpenChange={open => { if (!open) setAllOpen(false) }}>
-        {allOpen && (
-          <DialogContent
-            unstyled
-            hideOverlay
-            showCloseButton={false}
-            container={viewportRef.current}
-            className="all"
-            aria-label="全部剧本"
-            aria-describedby={undefined}
-          >
-            <DialogTitle className="sr-only">全部剧本</DialogTitle>
-            <div className="hd">
-              <input
-                id="fq"
-                type="search"
-                aria-label="找剧本"
-                placeholder="找剧本"
-                autoFocus
-                value={allQuery}
-                onChange={event => setAllQuery(event.target.value)}
-              />
-              <button
-                type="button"
-                className="rg"
-                aria-label="收起全部剧本"
-                onClick={() => setAllOpen(false)}
-              >
-                <span className="o"><V2Svg path={ICON_X} /></span>
-              </button>
-            </div>
-            {allMatches.length === 0 ? (
-              <p className="gd-empty" role="status">没找到符合条件的剧本</p>
-            ) : (
-              <ul className="gd" aria-label="剧本列表">
-                {allMatches.map(({ row, index }) => {
-                  const key = libraryRowKey(row.key)
-                  return (
-                    <li key={key}>
-                      <button
-                        type="button"
-                        data-n={row.title}
-                        aria-label={`${row.title}，${row.playerCount} 人${row.canStart ? '' : '，准备未完成'}`}
-                        aria-pressed={key === selectedKey}
-                        onClick={() => { selectBook(row); setAllOpen(false) }}
-                      >
-                        {renderCover(row, index)}
-                        {row.title}
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </DialogContent>
-        )}
+        <DialogContent
+          unstyled
+          hideOverlay
+          showCloseButton={false}
+          container={viewportRef.current}
+          className="all"
+          aria-label="全部剧本"
+          aria-describedby={undefined}
+          onClick={event => { if (event.target === event.currentTarget) setAllOpen(false) }}
+        >
+          <DialogTitle className="sr-only">全部剧本</DialogTitle>
+          <div className="hd">
+            <input
+              id="fq"
+              type="search"
+              aria-label="找剧本"
+              placeholder="找剧本"
+              autoFocus
+              value={allQuery}
+              onChange={event => setAllQuery(event.target.value)}
+            />
+            <button
+              type="button"
+              className="rg"
+              aria-label="收起全部剧本"
+              onClick={() => setAllOpen(false)}
+            >
+              <span className="o"><V2Svg path={ICON_X} /></span>
+            </button>
+          </div>
+          {allMatches.length === 0 ? (
+            <p className="gd-empty" role="status">没找到符合条件的剧本</p>
+          ) : (
+            <ul className="gd" aria-label="剧本列表">
+              {allMatches.map(({ row, index }) => {
+                const key = libraryRowKey(row.key)
+                return (
+                  <li key={key}>
+                    <button
+                      type="button"
+                      data-n={row.title}
+                      aria-label={`${row.title}，${row.playerCount} 人${row.canStart ? '' : '，准备未完成'}`}
+                      aria-pressed={key === selectedKey}
+                      onClick={() => { selectBook(row); setAllOpen(false) }}
+                    >
+                      {renderCover(row, index)}
+                      {row.title}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </DialogContent>
       </Dialog>
 
       <Dialog open={!empty && Boolean(selected) && drawerOpen} onOpenChange={open => { if (!open) closeDrawer(true) }}>
-        {!empty && selected && drawerOpen && (
+        {!empty && selected && (
           <DialogContent
             unstyled
             hideOverlay
