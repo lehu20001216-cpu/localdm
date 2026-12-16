@@ -53,6 +53,7 @@ StyleDictionary.registerFormat({ name: 'localdm/css', format: ({ dictionary }) =
       declarations.push(`  --${name}: ${value};`)
     }
     if (rolesOnly) {
+      declarations.push(`  --on-brass: ${dictionary.tokens[group]['on-brass'].$value.hex};`)
       const recipe = glass(dictionary.tokens, group === 'dark' ? 'nightGlass' : 'dayGlass')
       for (const [k, value] of Object.entries(recipe)) {
         declarations.push(`  --glass-${k}-pct: ${Math.round(value * 10000) / 100}%;`)
@@ -96,6 +97,7 @@ StyleDictionary.registerFormat({ name: 'localdm/native', format: ({ dictionary }
   for (const [mode, group] of [['night', 'dark'], ['day', 'light']]) {
     lines.push(`  ${mode}: {`, `    ...PARITY.${mode},`)
     for (const name of productColors) lines.push(`    ${name}: '${values[group][name].$value.hex}',`)
+    lines.push(`    onBrass: '${values[group]['on-brass'].$value.hex}',`)
     lines.push('  },')
   }
   lines.push('} as const;', '', 'export const SURFACE = {')

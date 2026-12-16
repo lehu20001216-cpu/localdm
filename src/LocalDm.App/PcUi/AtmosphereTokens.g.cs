@@ -11,9 +11,9 @@ internal static class AtmosphereTokens
     internal const double DayChroma = 0.36;
     internal const double TextFloor = 4.5;
     internal static readonly RuntimePalette Dark = new(
-        "#1B0A0E", "#0A0306", "#32171E", "#46212A", "#F6EBDD", "#D9C2AF", "#BA9E8D",
-        "#D9B26F", "#2A1405", "#E8DFCF", "#3B2A22", "#F6EBDD", "#654049");
+        "#090C0B", "#010202", "#131816", "#1E2623", "#F4ECE1", "#CFC4B8", "#ACA096",
+        "#EDD19A", "#1C150A", "#E8DFCF", "#3B2A22", "#F4ECE1", "#3D4C46");
     internal static readonly RuntimePalette Light = new(
-        "#F3ECE2", "#EBDCCD", "#FBF4EB", "#FFFCF7", "#2A1517", "#5E4740", "#6B544A",
-        "#8E2B33", "#FFF6EC", "#FFFDF8", "#3B2A22", "#2A1517", "#D3BEAB");
+        "#EBE8E1", "#DFDCD3", "#F5F3ED", "#FCFBF7", "#241815", "#594A43", "#695A51",
+        "#7C5A1C", "#FFFAF0", "#FFFDF8", "#3B2A22", "#241815", "#C8C2B6");
 }

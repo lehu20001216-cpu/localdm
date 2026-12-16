@@ -1,27 +1,16 @@
 import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
-import Animated, {
-  Easing,
-  useDerivedValue,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from 'react-native-reanimated';
-import { AmbientBackdropSkia } from './AmbientBackdropSkia';
+import Svg, { Defs, Ellipse, RadialGradient, Stop } from 'react-native-svg';
 import type { ExpoImageSource } from '../data/fakeAssets';
 import { useTheme } from '../theme/ThemeContext';
-import { safeCancelAnimation, useAppReducedMotion } from '../theme/motion';
 import { alpha as designAlpha } from '../theme/design';
 import { timing } from '../theme/designEasing';
-import { designAnimation } from '../theme/designAnimation';
-import { MotionView } from '../theme/cssMotion';
 import { APP_COLORS } from '../theme/appColors';
 
 /**
- * 沉浸氛围底：对齐 base.src.html .tbg（170deg bg->deep + 3 团缓漂 80px 柔雾光斑 + 封面取色氛围图）。
- * Web 使用 CSS blur(80px)，iOS/Android 原生端使用 Skia Blur(blur=80) 绘制，不靠多层近似。
+ * 沉浸氛围底：无自定义壁纸时与 v2 `<Glow />`（`#p::before` 双径向椭圆）保持完全一致的几何与透明度，
+ * 使平板局前 11/12/15 与局内 13/16/18/19 在日夜模式与动态色板下无缝衔接。
  */
 export function AmbientBackdrop({
   ambientSource,
@@ -31,61 +20,8 @@ export function AmbientBackdrop({
   wallpaperUri?: string | null;
 }) {
   const palette = useTheme();
-  const reducedMotion = useAppReducedMotion();
   const { width: winW, height: winH } = useWindowDimensions();
-
-  const d1 = useSharedValue(0);
-  const d2 = useSharedValue(0);
-  const d3 = useSharedValue(0);
-
-  useEffect(() => {
-    if (reducedMotion || wallpaperUri) {
-      safeCancelAnimation(d1);
-      safeCancelAnimation(d2);
-      safeCancelAnimation(d3);
-      d1.value = 0;
-      d2.value = 0;
-      d3.value = 0;
-      return;
-    }
-    d1.value = withRepeat(withTiming(1, timing('common.ambientDrift1')), -1, true);
-    d2.value = withRepeat(withTiming(1, timing('common.ambientDrift2')), -1, true);
-    d3.value = withRepeat(withTiming(1, timing('common.ambientDrift3')), -1, true);
-  }, [d1, d2, d3, reducedMotion, wallpaperUri]);
-
-  // 设计稿 `.stage.t .tbg i { animation: drift 18s ease-in-out infinite alternate }`
-  // （另有 22s / 26s 两份同前缀变体）：`to{transform:translate(60px,40px) scale(1.12)}`。
-  // web 分支直接吃生成的关键帧；原生分支仍是 Skia 光斑（derived 值），数值同源、引擎不同。
-  const driftMotions = [
-    designAnimation('drift', '.stage.t .tbg i', { reducedMotion }),
-    designAnimation('drift', '.stage.t .tbg i:nth-child(2)', { reducedMotion }),
-    designAnimation('drift', '.stage.t .tbg i:nth-child(3)', { reducedMotion }),
-  ];
-
-  const skiaT1 = useDerivedValue(() => [
-    { translateX: 60 * d1.value },
-    { translateY: 40 * d1.value },
-    { scale: 1 + 0.12 * d1.value },
-  ]);
-
-  const skiaT2 = useDerivedValue(() => [
-    { translateX: 60 * d2.value },
-    { translateY: 40 * d2.value },
-    { scale: 1 + 0.12 * d2.value },
-  ]);
-
-  const skiaT3 = useDerivedValue(() => [
-    { translateX: 60 * d3.value },
-    { translateY: 40 * d3.value },
-    { scale: 1 + 0.12 * d3.value },
-  ]);
-
-  const stageW = winW + 120;
-  const stageH = winH + 120;
-  const blob2X = stageW - 520 + 60;
-  const blob2Y = stageH - 460 + 140;
-  const blob3X = stageW * 0.4;
-  const blob3Y = stageH * 0.3;
+  const glowAlpha = palette.isDark ? 0.72 : 0.15;
 
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: palette.bg, overflow: 'hidden' }]}>
@@ -107,72 +43,21 @@ export function AmbientBackdrop({
           />
         </>
       ) : (
-        <View style={styles.tbgWrap}>
-          <LinearGradient
-            colors={[palette.bg, palette.deep]}
-            start={{ x: 0.41, y: 0 }}
-            end={{ x: 0.59, y: 1 }}
-            style={StyleSheet.absoluteFill}
-          />
-          {Platform.OS === 'web' ? (
-            <>
-              {/* 左上深红/暖桃光斑（620×520, blur 80px, 18s） */}
-              <MotionView
-                style={[
-                  styles.blob,
-                  {
-                    width: 620,
-                    height: 520,
-                    left: -80,
-                    top: -120,
-                    backgroundColor: palette.blobA,
-                  },
-                  driftMotions[0] ?? null,
-                ]}
-              />
-              {/* 右下古铜/暖米光斑（520×460, blur 80px, 22s） */}
-              <MotionView
-                style={[
-                  styles.blob,
-                  {
-                    width: 520,
-                    height: 460,
-                    right: -60,
-                    bottom: -140,
-                    backgroundColor: palette.blobB,
-                  },
-                  driftMotions[1] ?? null,
-                ]}
-              />
-              {/* 中央底晕光斑（380×380, blur 80px, 26s） */}
-              <MotionView
-                style={[
-                  styles.blob,
-                  {
-                    width: 380,
-                    height: 380,
-                    left: '40%',
-                    top: '30%',
-                    backgroundColor: palette.blobC,
-                  },
-                  driftMotions[2] ?? null,
-                ]}
-              />
-            </>
-          ) : (
-            <AmbientBackdropSkia
-              blobA={palette.blobA}
-              blobB={palette.blobB}
-              blobC={palette.blobC}
-              blob2X={blob2X}
-              blob2Y={blob2Y}
-              blob3X={blob3X}
-              blob3Y={blob3Y}
-              skiaT1={skiaT1}
-              skiaT2={skiaT2}
-              skiaT3={skiaT3}
-            />
-          )}
+        <View style={StyleSheet.absoluteFill}>
+          <Svg width={winW} height={winH}>
+            <Defs>
+              <RadialGradient id="amb-v2g1">
+                <Stop offset="0" stopColor={palette.glow} stopOpacity={glowAlpha} />
+                <Stop offset="1" stopColor={palette.glow} stopOpacity={0} />
+              </RadialGradient>
+              <RadialGradient id="amb-v2g2">
+                <Stop offset="0" stopColor={palette.glow} stopOpacity={glowAlpha * 0.42} />
+                <Stop offset="1" stopColor={palette.glow} stopOpacity={0} />
+              </RadialGradient>
+            </Defs>
+            <Ellipse cx={winW * 0.02} cy={winH} rx={winW * 0.46} ry={winH * 0.5} fill="url(#amb-v2g2)" />
+            <Ellipse cx={winW * 0.62} cy={winH * 0.32} rx={winW * 0.6} ry={winH * 0.78} fill="url(#amb-v2g1)" />
+          </Svg>
           {ambientSource ? (
             <Image
               source={ambientSource}
@@ -195,22 +80,3 @@ export function AmbientBackdrop({
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  tbgWrap: {
-    position: 'absolute',
-    top: -60,
-    left: -60,
-    right: -60,
-    bottom: -60,
-    overflow: 'hidden',
-  },
-  blob: {
-    position: 'absolute',
-    borderRadius: 9999,
-    opacity: 0.55,
-    ...(Platform.OS === 'web'
-      ? ({ filter: 'blur(80px)' } as Record<string, unknown>)
-      : {}),
-  },
-});

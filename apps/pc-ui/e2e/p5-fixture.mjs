@@ -12,12 +12,12 @@ function makeQrFixture() {
     }
   }
   draw(0, 0, image.width, image.height, [251, 246, 238, 255])
-  for (let y = 0; y < 29; y++) for (let x = 0; x < 29; x++) if (random() > .52) draw(x, y, 1, 1, [27, 10, 14, 255])
+  for (let y = 0; y < 29; y++) for (let x = 0; x < 29; x++) if (random() > .52) draw(x, y, 1, 1, [9, 12, 11, 255])
   for (const [x, y] of [[0, 0], [22, 0], [0, 22]]) {
     draw(x - 1, y - 1, 9, 9, [251, 246, 238, 255])
-    draw(x, y, 7, 7, [27, 10, 14, 255])
+    draw(x, y, 7, 7, [9, 12, 11, 255])
     draw(x + 1, y + 1, 5, 5, [251, 246, 238, 255])
-    draw(x + 2, y + 2, 3, 3, [27, 10, 14, 255])
+    draw(x + 2, y + 2, 3, 3, [9, 12, 11, 255])
   }
   return 'data:image/png;base64,' + PNG.sync.write(image).toString('base64')
 }

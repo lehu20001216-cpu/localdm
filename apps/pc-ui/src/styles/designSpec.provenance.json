@@ -10,7 +10,7 @@
   "colors": {
     "--bg": {
       "night": {
-        "value": "#1B0A0E",
+        "value": "#090C0B",
         "source": {
           "scene": "sA",
           "theme": "night",
@@ -19,7 +19,7 @@
         }
       },
       "day": {
-        "value": "#F3ECE2",
+        "value": "#EBE8E1",
         "source": {
           "scene": "sA",
           "theme": "day",
@@ -30,7 +30,7 @@
     },
     "--deep": {
       "night": {
-        "value": "#12060A",
+        "value": "#010202",
         "source": {
           "scene": "sA",
           "theme": "night",
@@ -50,7 +50,7 @@
     },
     "--glow": {
       "night": {
-        "value": "#3A121B",
+        "value": "#46564F",
         "source": {
           "scene": "sA",
           "theme": "night",
@@ -59,7 +59,7 @@
         }
       },
       "day": {
-        "value": "#FFF8EC",
+        "value": "#F4F1EA",
         "source": {
           "scene": "sA",
           "theme": "day",
@@ -239,7 +239,7 @@
         }
       },
       "day": {
-        "value": "#8E2B33",
+        "value": "#7C5A1C",
         "source": {
           "scene": "sA",
           "theme": "day",
@@ -330,7 +330,7 @@
     },
     "--accent": {
       "night": {
-        "value": "#8E2B33",
+        "value": "#7C5A1C",
         "source": {
           "scene": "sA",
           "theme": "night",
@@ -339,7 +339,7 @@
         }
       },
       "day": {
-        "value": "#8E2B33",
+        "value": "#7C5A1C",
         "source": {
           "scene": "sA",
           "theme": "day",
@@ -1873,7 +1873,7 @@
   },
   "pinned": {
     "--day-bg": {
-      "value": "#F3ECE2",
+      "value": "#EBE8E1",
       "source": {
         "scene": "sA",
         "theme": "day",
@@ -1891,7 +1891,7 @@
       }
     },
     "--day-glow": {
-      "value": "#FFF8EC",
+      "value": "#F4F1EA",
       "source": {
         "scene": "sA",
         "theme": "day",
