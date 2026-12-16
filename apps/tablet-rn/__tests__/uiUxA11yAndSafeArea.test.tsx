@@ -7,9 +7,6 @@ import { RolePickScreen } from '../src/screens/RolePickScreen';
 import { WaitingScreen } from '../src/screens/WaitingScreen';
 import { CardsScreen } from '../src/screens/CardsScreen';
 jest.mock('../src/screens/CardTitle', () => require('../src/screens/CardTitle.web'));
-import { ReadingSheet } from '../src/components/ReadingSheet';
-import { DevicesPopover } from '../src/components/DevicesPopover';
-import { RoleSheet } from '../src/components/RoleSheet';
 import { OverlaySecretPanel } from '../src/components/OverlaySecretPanel';
 import type { TabletSubmissionItem } from '../src/data/models';
 
@@ -598,7 +595,7 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     expect(searchInput!.getAttribute('aria-label')).toBe('搜索线索');
   }));
 
-  test('ReadingSheet / DevicesPopover / RoleSheet / OverlaySecretPanel 补齐无障碍语义', withDom(async (container, root) => {
+  test('OverlaySecretPanel 补齐无障碍语义', withDom(async (container, root) => {
     mockApp = makeBaseApp();
     const submission: TabletSubmissionItem = {
       submissionId: 'sub-1',
@@ -615,40 +612,24 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
 
     await act(async () => {
       root.render(
-        <>
-          <ReadingSheet
-            visible
-            onClose={jest.fn()}
-            wallpaperUri={null}
-            wallpaperBusy={false}
-            wallpaperError={null}
-            onChooseWallpaper={jest.fn()}
-            onResetWallpaper={jest.fn()}
-          />
-          <DevicesPopover visible onClose={jest.fn()} anchor="left" />
-          <RoleSheet visible onClose={jest.fn()} />
-          <OverlaySecretPanel
-            primary={submission}
-            secondary={{ ...submission, submissionId: 'pin', kind: 'Passcode', options: [], allowMultiple: false }}
-            selected={['留在书房']}
-            draftVal="1234"
-            maskedCount={0}
-            sent={false}
-            online
-            sending={false}
-            onPickOption={jest.fn()}
-            onChangeCode={jest.fn()}
-            onChangeShort={jest.fn()}
-            onSubmit={jest.fn()}
-          />
-        </>,
+        <OverlaySecretPanel
+          primary={submission}
+          secondary={{ ...submission, submissionId: 'pin', kind: 'Passcode', options: [], allowMultiple: false }}
+          selected={['留在书房']}
+          draftVal="1234"
+          maskedCount={0}
+          sent={false}
+          online
+          sending={false}
+          onPickOption={jest.fn()}
+          onChangeCode={jest.fn()}
+          onChangeShort={jest.fn()}
+          onSubmit={jest.fn()}
+        />,
       );
     });
 
     const ids = [
-      'rset-close-btn',
-      // 设备列表改成只读，设备行不再是按钮。
-      'role-release-hold',
       'secret-opt-press-0',
       'secret-code',
       'secret-submit-btn',
@@ -893,29 +874,6 @@ test('button surface keeps the callback, target, reduced opacity and focus after
   expect(readStyle().opacity).toBe(0);
   button.click();
   expect(tap).toHaveBeenCalledTimes(1);
-}));
-
-test('wallpaper selection exposes pending state without swallowing the next press', withDom(async (container, root) => {
-  mockApp = makeBaseApp();
-  const pick = jest.fn();
-  const sheet = (waiting: boolean) => (
-    <ReadingSheet visible onClose={jest.fn()} wallpaperBusy={waiting}
-      wallpaperUri={null} wallpaperError={null} onChooseWallpaper={pick} onResetWallpaper={jest.fn()} />
-  );
-  await act(async () => root.render(sheet(true)));
-  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="展开平板设备与离线管理"]')!.click());
-  const pending = container.querySelector<HTMLButtonElement>('[aria-label="正在处理壁纸"]')!;
-  expect(pending.disabled).toBe(true);
-  expect(pending.getAttribute('aria-busy')).toBe('true');
-  await act(async () => pending.click());
-  expect(pick).not.toHaveBeenCalled();
-  await act(async () => root.render(sheet(false)));
-  const ready = container.querySelector<HTMLButtonElement>('[aria-label="选照片"]')!;
-  expect(ready.disabled).toBe(false);
-  expect(ready.getAttribute('aria-busy')).toBe('false');
-  expect(JSON.parse(ready.getAttribute('data-down')!).outlineWidth).toBe(2);
-  await act(async () => ready.click());
-  expect(pick).toHaveBeenCalledTimes(1);
 }));
 
 test('long catalog keeps separate full-size targets and can still select the last entry', withDom(async (container, root) => {

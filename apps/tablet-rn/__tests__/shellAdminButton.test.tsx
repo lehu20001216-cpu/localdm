@@ -176,9 +176,6 @@ jest.mock('../src/data/friction', () => ({
   friction: { tap: jest.fn() },
   shareFriction: jest.fn(async () => {}),
 }));
-jest.mock('../src/components/ReadingSheet', () => ({ ReadingSheet: () => null }));
-jest.mock('../src/components/PhaseSheet', () => ({ PhaseSheet: () => null }));
-jest.mock('../src/components/RoleSheet', () => ({ RoleSheet: () => null }));
 jest.mock('../src/screens/ReaderScreen', () => ({
   ReaderScreen: ({ mode, renderFrame }: { mode: 'role' | 'manual'; renderFrame?: (b: any) => React.ReactNode }) =>
     renderFrame ? renderFrame({
