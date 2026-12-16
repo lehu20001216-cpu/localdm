@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogTitle } from './components/primitives/dial
 import type { Theme } from './Wizard'
 import { playUiSound } from './ui-sound'
 import type { PcActionRequest, PcShellSnapshot, PcWizardEdit, PcWizardState } from './pc-shell-contract'
+import { usePendingActions } from './usePendingActions'
 import './styles/v2-import.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
@@ -170,6 +171,7 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
   const [doneMessage, setDoneMessage] = useState('')
   const [copiedPreflight, setCopiedPreflight] = useState(false)
   const [assignmentTarget, setAssignmentTarget] = useState<string | null>(null)
+  const { isPending, fireLocked } = usePendingActions()
   const menuRef = useRef<HTMLDivElement>(null)
   const groupButtons = useRef(new Map<number, HTMLButtonElement>())
   const stage = useRef<HTMLDivElement>(null)
@@ -428,10 +430,22 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                     </div>
                   )}
                   <div className="wz-preflight-actions">
-                    <button type="button" className="tx" onClick={() => void run({ command: 'nav.settings', payload: {} })}>
+                    <button
+                      type="button"
+                      className="tx"
+                      disabled={isPending('nav.settings')}
+                      aria-busy={isPending('nav.settings') || undefined}
+                      onClick={() => fireLocked('nav.settings', () => run({ command: 'nav.settings', payload: {} }))}
+                    >
                       前往设置诊断
                     </button>
-                    <button type="button" className="tx" onClick={() => void run({ command: 'settings.check-diagnostics', payload: {} })}>
+                    <button
+                      type="button"
+                      className="tx"
+                      disabled={isPending('settings.check-diagnostics')}
+                      aria-busy={isPending('settings.check-diagnostics') || undefined}
+                      onClick={() => fireLocked('settings.check-diagnostics', () => run({ command: 'settings.check-diagnostics', payload: {} }))}
+                    >
                       重新检查
                     </button>
                   </div>

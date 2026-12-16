@@ -19,6 +19,7 @@ import bootLogoUrl from './assets/paletale.ico?url'
 import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow } from './webview2-adapter'
 import type { WebView2Adapter } from './webview2-adapter'
 import type { PcActionRequest } from './pc-shell-contract'
+import { usePendingActions } from './usePendingActions'
 import './generated/v2-pc.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
@@ -234,6 +235,9 @@ export function ProductionLibrary({
   }, [arrivalKey, schedule])
 
   const selectedKey = selected ? libraryRowKey(selected.key) : ''
+  const { isPending, fireLocked } = usePendingActions()
+  const startPending = isPending('library.start')
+  const openWizardPending = isPending('wizard.open')
   const preview = selectedKey ? previewCache[selectedKey] ?? null : null
   const introReview = selectedKey ? introReviewCache[selectedKey] ?? null : null
 
@@ -492,11 +496,13 @@ export function ProductionLibrary({
 
   function startOrContinue(row: PcLibraryRow) {
     if (!row.canStart) {
-      void run({ command: 'wizard.open', payload: {} })
+      fireLocked('library.start', () => run({ command: 'wizard.open', payload: {} }))
       return
     }
-    setLocalLastPlayed(recordLocalLastPlayed(row.key.packageId))
-    void run({ command: 'library.open', payload: row.key })
+    fireLocked('library.start', () => {
+      setLocalLastPlayed(recordLocalLastPlayed(row.key.packageId))
+      return run({ command: 'library.open', payload: row.key })
+    })
   }
 
   function renderCover(row: PcLibraryRow, index: number) {
@@ -646,7 +652,9 @@ export function ProductionLibrary({
               className="cta"
               data-testid="shelf-empty-cta"
               aria-label="导入剧本"
-              onClick={() => void run({ command: 'wizard.open', payload: {} })}
+              disabled={openWizardPending}
+              aria-busy={openWizardPending || undefined}
+              onClick={() => fireLocked('wizard.open', () => run({ command: 'wizard.open', payload: {} }))}
             >
               导入
             </button>
@@ -759,6 +767,8 @@ export function ProductionLibrary({
                   id="gocta"
                   data-testid="shelf-detail-cta"
                   aria-label={selected.canStart ? '开局' : '继续准备'}
+                  disabled={startPending}
+                  aria-busy={startPending || undefined}
                   onClick={() => startOrContinue(selected)}
                 >
                   {selected.canStart ? '开局' : '继续'}
@@ -1079,6 +1089,8 @@ export function ProductionLibrary({
                   <button
                     type="button"
                     className="cta go1"
+                    disabled={startPending}
+                    aria-busy={startPending || undefined}
                     onClick={() => startOrContinue(selected)}
                   >
                     {selected.canStart ? '开局' : '继续'}
