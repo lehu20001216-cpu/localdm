@@ -1,9 +1,10 @@
 import { Image, type ImageSource } from 'expo-image';
 import React, { useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
+import Svg, { Circle, Defs, Line, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { Glow, TextButton, Toast } from '../v2/kit';
-import { COVER, SONG, fade, useV2 } from '../v2/theme';
-import { AdminNoticeBanner, StoryCoverArt, V2RoundButton } from './kitExtra';
+import { COVER, SONG, mix, useV2 } from '../v2/theme';
+import { AdminNoticeBanner, V2RoundButton } from './kitExtra';
 
 export type DownloadViewStatus = 'downloading' | 'shortage' | 'disconnected' | 'done';
 
@@ -37,6 +38,159 @@ export interface DownloadViewProps {
 const GREY_NIGHT = { filter: 'grayscale(1) brightness(0.3)' } as object;
 const GREY_DAY = { filter: 'grayscale(1) opacity(0.28)' } as object;
 
+const HANDBOOK_LINES: ReadonlyArray<readonly [number, number, number]> = [
+  [26, 62, 148],
+  [26, 73, 148],
+  [26, 84, 136],
+  [26, 95, 148],
+  [26, 106, 118],
+  [26, 126, 148],
+  [26, 137, 148],
+  [26, 148, 142],
+  [26, 159, 148],
+  [26, 170, 96],
+  [26, 190, 148],
+  [26, 201, 144],
+  [26, 212, 148],
+  [26, 223, 124],
+  [26, 234, 88],
+];
+
+const TRUTH_LINES: ReadonlyArray<readonly [number, number, number, boolean?]> = [
+  [22, 34, 72, true],
+  [22, 48, 156],
+  [22, 58, 156],
+  [22, 68, 144],
+  [22, 78, 156],
+  [22, 88, 126],
+  [22, 106, 86, true],
+  [22, 120, 156],
+  [22, 130, 152],
+  [22, 140, 156],
+  [22, 150, 138],
+  [22, 160, 156],
+  [22, 170, 108],
+  [22, 188, 68, true],
+  [22, 202, 156],
+  [22, 212, 156],
+  [22, 222, 146],
+  [22, 232, 156],
+  [22, 242, 114],
+];
+
+/** 四叠材料无实图时的逼真内页/封底缩略图，对齐第二版下载页设计稿。 */
+function MaterialPageThumbnail({ kind, paper, paperInk }: { kind: string; paper: string; paperInk: string }) {
+  const inkHi = mix(paperInk, 0.72);
+  const inkMid = mix(paperInk, 0.42);
+  const inkSoft = mix(paperInk, 0.24);
+  const inkRule = mix(paperInk, 0.16);
+
+  if (kind === 'cards') {
+    return (
+      <View testID="download-material-thumb-cards" style={[StyleSheet.absoluteFill, styles.thumbFrame]}>
+        <Svg width="100%" height="100%" viewBox="0 0 200 284" preserveAspectRatio="none">
+          <Defs>
+            <RadialGradient id="v2dlCard" cx="55%" cy="22%" r="85%">
+              <Stop offset="0" stopColor={COVER.hi} stopOpacity={0.7} />
+              <Stop offset="0.55" stopColor={COVER.mid} stopOpacity={0.96} />
+              <Stop offset="1" stopColor={COVER.lo} stopOpacity={1} />
+            </RadialGradient>
+          </Defs>
+          <Rect x={0} y={0} width={200} height={284} rx={6} fill="url(#v2dlCard)" />
+          <Rect x={10} y={10} width={180} height={264} rx={4} fill="none" stroke={COVER.rule} strokeWidth={1} />
+          {/* 顶部线索标题印记 */}
+          <Rect x={48} y={42} width={104} height={12} rx={3} fill={mix(COVER.ink, 0.62)} />
+          <Rect x={76} y={64} width={48} height={7} rx={2} fill={mix(COVER.ink, 0.34)} />
+          {/* 中央证物框与正文行 */}
+          <Rect x={24} y={92} width={152} height={116} rx={4} fill={mix(COVER.lo, 0.45)} stroke={COVER.rule} strokeWidth={1} />
+          <Rect x={38} y={112} width={124} height={7} rx={2} fill={mix(COVER.ink, 0.45)} />
+          <Rect x={38} y={128} width={118} height={7} rx={2} fill={mix(COVER.ink, 0.38)} />
+          <Rect x={38} y={144} width={124} height={7} rx={2} fill={mix(COVER.ink, 0.38)} />
+          <Rect x={38} y={160} width={110} height={7} rx={2} fill={mix(COVER.ink, 0.38)} />
+          <Rect x={38} y={176} width={82} height={7} rx={2} fill={mix(COVER.ink, 0.32)} />
+          {/* 底部编号印记 */}
+          <Line x1={64} y1={236} x2={136} y2={236} stroke={COVER.rule} strokeWidth={1} />
+          <Rect x={82} y={246} width={36} height={5} rx={2} fill={mix(COVER.ink, 0.25)} />
+        </Svg>
+      </View>
+    );
+  }
+
+  if (kind === 'role') {
+    return (
+      <View testID="download-material-thumb-role" style={[StyleSheet.absoluteFill, styles.thumbFrame]}>
+        <Svg width="100%" height="100%" viewBox="0 0 200 284" preserveAspectRatio="none">
+          <Rect x={0} y={0} width={200} height={284} rx={6} fill={paper} />
+          <Rect x={0} y={0} width={200} height={6} fill={mix(paperInk, 0.08)} />
+          {/* 顶部书名排版区 */}
+          <Rect x={54} y={24} width={92} height={6} rx={2} fill={inkSoft} />
+          <Rect x={30} y={38} width={140} height={16} rx={3} fill={inkHi} />
+          <Rect x={66} y={61} width={68} height={6} rx={2} fill={inkMid} />
+          {/* 中央插画框 */}
+          <Defs>
+            <RadialGradient id="v2dlRoleArt" cx="50%" cy="45%" r="65%">
+              <Stop offset="0" stopColor={COVER.hi} stopOpacity={0.85} />
+              <Stop offset="0.7" stopColor={COVER.mid} stopOpacity={0.96} />
+              <Stop offset="1" stopColor={COVER.lo} stopOpacity={1} />
+            </RadialGradient>
+          </Defs>
+          <Rect x={24} y={84} width={152} height={114} rx={3} fill="url(#v2dlRoleArt)" stroke={inkRule} strokeWidth={1} />
+          <Circle cx={100} cy={138} r={34} fill={mix(COVER.ink, 0.14)} />
+          <Path d="M44 198 C66 164, 134 164, 156 198 Z" fill={mix(COVER.lo, 0.78)} />
+          <Circle cx={88} cy={146} r={11} fill={mix(COVER.ink, 0.52)} />
+          <Circle cx={114} cy={150} r={9} fill={mix(COVER.ink, 0.42)} />
+          {/* 角色名与底部出版落款 */}
+          <Rect x={76} y={214} width={48} height={8} rx={2} fill={inkMid} />
+          <Line x1={24} y1={246} x2={176} y2={246} stroke={inkRule} strokeWidth={1} />
+          <Rect x={24} y={256} width={34} height={5} rx={2} fill={inkSoft} />
+          <Rect x={72} y={256} width={56} height={5} rx={2} fill={inkSoft} />
+          <Rect x={142} y={256} width={34} height={5} rx={2} fill={inkSoft} />
+        </Svg>
+      </View>
+    );
+  }
+
+  if (kind === 'truth') {
+    return (
+      <View testID="download-material-thumb-truth" style={[StyleSheet.absoluteFill, styles.thumbFrame]}>
+        <Svg width="100%" height="100%" viewBox="0 0 200 284" preserveAspectRatio="none">
+          <Rect x={0} y={0} width={200} height={284} rx={6} fill={paper} />
+          <Line x1={22} y1={22} x2={178} y2={22} stroke={inkRule} strokeWidth={1} />
+          {TRUTH_LINES.map(([x, y, w, heading], idx) => (
+            <Rect
+              key={idx}
+              x={x}
+              y={y}
+              width={w}
+              height={heading ? 7 : 4.5}
+              rx={2}
+              fill={heading ? inkHi : inkSoft}
+            />
+          ))}
+          <Rect x={92} y={264} width={16} height={4} rx={2} fill={inkSoft} />
+        </Svg>
+      </View>
+    );
+  }
+
+  // handbook (流程手册) 及默认内页样式
+  return (
+    <View testID="download-material-thumb-handbook" style={[StyleSheet.absoluteFill, styles.thumbFrame]}>
+      <Svg width="100%" height="100%" viewBox="0 0 200 284" preserveAspectRatio="none">
+        <Rect x={0} y={0} width={200} height={284} rx={6} fill={paper} />
+        {/* 居中章标题 */}
+        <Rect x={76} y={28} width={48} height={9} rx={2} fill={inkHi} />
+        <Line x1={42} y1={48} x2={158} y2={48} stroke={inkRule} strokeWidth={1} />
+        {HANDBOOK_LINES.map(([x, y, w], idx) => (
+          <Rect key={idx} x={x} y={y} width={w} height={5} rx={2} fill={inkSoft} />
+        ))}
+        <Line x1={26} y1={256} x2={174} y2={256} stroke={inkRule} strokeWidth={1} />
+        <Rect x={90} y={264} width={20} height={4} rx={2} fill={inkSoft} />
+      </Svg>
+    </View>
+  );
+}
+
 function StackPreview({
   item,
   width,
@@ -45,6 +199,8 @@ function StackPreview({
   accColor,
   inkColor,
   ink2Color,
+  paperColor,
+  paperInkColor,
   gapBottom,
 }: {
   item: DownloadStackItem;
@@ -54,6 +210,8 @@ function StackPreview({
   accColor: string;
   inkColor: string;
   ink2Color: string;
+  paperColor: string;
+  paperInkColor: string;
   gapBottom: number;
 }) {
   const [failed, setFailed] = useState<ImageSource | null>(null);
@@ -62,6 +220,11 @@ function StackPreview({
   const activeLine = pct > 0 && pct < 100;
   const hasImg = Boolean(item.image && failed !== item.image);
   const clipH = Math.round((height * pct) / 100);
+  const dimStyle = Platform.OS === 'web'
+    ? isDay
+      ? GREY_DAY
+      : GREY_NIGHT
+    : { opacity: isDay ? 0.28 : 0.3 };
 
   return (
     <View
@@ -70,7 +233,19 @@ function StackPreview({
       accessibilityLabel={item.empty ? item.label + '无需下载' : `${item.label}已存 ${Math.round(pct)}%`}
       style={{ width, alignItems: 'center' }}
     >
-      <View style={[styles.stackMedia, { width, height, marginBottom: gapBottom }]}>
+      <View
+        style={[
+          styles.stackMedia,
+          {
+            width,
+            height,
+            marginBottom: gapBottom,
+            boxShadow: isDay
+              ? '0 10px 26px rgba(60,38,24,.14), 0 0 0 0.5px rgba(90,50,30,.14)'
+              : '0 14px 34px rgba(0,0,0,.42), 0 0 0 0.5px rgba(255,255,255,.12)',
+          },
+        ]}
+      >
         {/* 底层暗化未下载部分 */}
         {hasImg && item.image ? (
           <Image
@@ -82,24 +257,12 @@ function StackPreview({
             style={[
               StyleSheet.absoluteFill,
               { borderRadius: 6 },
-              Platform.OS === 'web'
-                ? isDay
-                  ? GREY_DAY
-                  : GREY_NIGHT
-                : { opacity: isDay ? 0.28 : 0.3 },
+              dimStyle,
             ]}
           />
         ) : (
-          <View style={[StyleSheet.absoluteFill, { opacity: 0.32 }]}>
-            <StoryCoverArt
-              title={item.label}
-              source={null}
-              paletteIndex={item.paletteIndex ?? 0}
-              radius={6}
-              titleSize={24}
-              titleTop={16}
-              titleRight={14}
-            />
+          <View style={[StyleSheet.absoluteFill, dimStyle]}>
+            <MaterialPageThumbnail kind={item.key} paper={paperColor} paperInk={paperInkColor} />
           </View>
         )}
 
@@ -116,15 +279,7 @@ function StackPreview({
                   style={[StyleSheet.absoluteFill, { borderRadius: 6 }]}
                 />
               ) : (
-                <StoryCoverArt
-                  title={item.label}
-                  source={null}
-                  paletteIndex={item.paletteIndex ?? 0}
-                  radius={6}
-                  titleSize={24}
-                  titleTop={16}
-                  titleRight={14}
-                />
+                <MaterialPageThumbnail kind={item.key} paper={paperColor} paperInk={paperInkColor} />
               )}
             </View>
           </View>
@@ -281,6 +436,8 @@ export function DownloadView(p: DownloadViewProps) {
             accColor={c.acc}
             inkColor={c.ink}
             ink2Color={c.ink2}
+            paperColor={c.paper}
+            paperInkColor={c.paperInk}
             gapBottom={Math.round(20 * s)}
           />
         ))}
@@ -354,6 +511,10 @@ const styles = StyleSheet.create({
   stackMedia: {
     position: 'relative',
     borderRadius: 6,
+  },
+  thumbFrame: {
+    borderRadius: 6,
+    overflow: 'hidden',
   },
   clipMask: {
     position: 'absolute',

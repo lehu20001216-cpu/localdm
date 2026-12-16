@@ -136,5 +136,7 @@ export function useV2() {
     /** 状态栏和底部横条比设计稿多占的高度 */
     dt: Math.max(0, insets.top - 12),
     db: Math.max(0, insets.bottom - 8),
+    dl: Math.max(0, insets.left),
+    dr: Math.max(0, insets.right),
   };
 }
