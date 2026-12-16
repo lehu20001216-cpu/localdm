@@ -167,6 +167,243 @@ public sealed class SpeechLifecycleTests
         Assert.Null(capture.LastCompleteEffort);
     }
 
+    [Fact]
+    public async Task StreamGenerateAndSpeak_tts_cancellation_resets_state_to_cancelled_without_clobbering_newer_request()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        // 1. OperationCanceledException during streaming TTS resets State from Speaking -> Cancelled
+        var cancelStream = new ControllableTtsStream();
+        var director = new HostDirector(new EffortCapturingGateway(), new StreamingControlTts(cancelStream));
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        var run = director.StreamGenerateAndSpeakAsync(
+            "m",
+            [new MagpieMessage { Role = "user", Content = "流式播音取消" }],
+            autoRead: true,
+            voiceId: null,
+            onAccumulatedText: null,
+            cancellationToken: cts.Token);
+        await cancelStream.CompleteEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(SpeechState.Speaking, director.State);
+
+        cts.Cancel();
+        cancelStream.FailComplete(new OperationCanceledException(cts.Token));
+        var result = await run;
+        Assert.False(result.Spoken);
+        Assert.Equal(SpeechState.Cancelled, director.State);
+
+        // 2. DomainErrorCode.REQUEST_CANCELLED during streaming TTS resets State -> Cancelled
+        var domainCancelStream = new ControllableTtsStream();
+        var director2 = new HostDirector(new EffortCapturingGateway(), new StreamingControlTts(domainCancelStream));
+        var run2 = director2.StreamGenerateAndSpeakAsync(
+            "m",
+            [new MagpieMessage { Role = "user", Content = "领域取消" }],
+            autoRead: true,
+            voiceId: null,
+            onAccumulatedText: null,
+            cancellationToken: ct);
+        await domainCancelStream.CompleteEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        domainCancelStream.FailComplete(new DomainRuleException(DomainErrorCode.REQUEST_CANCELLED, "已停止播音。"));
+        var result2 = await run2;
+        Assert.False(result2.Spoken);
+        Assert.Equal(SpeechState.Cancelled, director2.State);
+
+        // 3. Superseded streaming TTS cancellation must NOT clobber a newer active request's State
+        var supersededStream = new ControllableTtsStream();
+        var gate = new SequentialGateGateway();
+        var director3 = new HostDirector(new StreamThenGateGateway(gate), new StreamingControlTts(supersededStream));
+        var first = director3.StreamGenerateAndSpeakAsync(
+            "m",
+            [new MagpieMessage { Role = "user", Content = "旧流式请求" }],
+            autoRead: true,
+            voiceId: null,
+            onAccumulatedText: null,
+            cancellationToken: ct);
+        await supersededStream.CompleteEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        var second = director3.GenerateOnlyAsync(
+            "m",
+            [new MagpieMessage { Role = "user", Content = "新请求" }],
+            ct);
+        await gate.FirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(SpeechState.GeneratingText, director3.State);
+
+        supersededStream.FailComplete(new OperationCanceledException());
+        await first;
+        Assert.Equal(SpeechState.GeneratingText, director3.State);
+
+        gate.CompleteFirst("新请求完成");
+        var secondResult = await second;
+        Assert.False(secondResult.Late);
+        Assert.Equal("新请求完成", secondResult.Text);
+    }
+
+    [Fact]
+    public async Task ReplayAsync_and_ReplayItemAsync_cancellation_reset_state_and_do_not_clobber_newer_request()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var item = new SpeechItem
+        {
+            SpeechId = "sp-1",
+            RequestId = "req-1",
+            GenerationId = "gen-1",
+            SafeText = "重播测试文本",
+        };
+
+        // 1. ReplayAsync OperationCanceledException -> Cancelled
+        var tts1 = new RecordingTts { BlockUntilCancelled = true };
+        var director1 = new HostDirector(new ImmediateGateway("保存的文本"), new RecordingTts());
+        await director1.SpeakPublicAsync("m", "输入", null, ct);
+
+        var replayTts = new ControllableReplayTts();
+        var director = new HostDirector(new ImmediateGateway("保存的文本"), replayTts);
+        await director.SpeakPublicAsync("m", "输入", null, ct);
+        replayTts.BlockNextReplay();
+
+        using var cts1 = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var replayTask = director.ReplayAsync(null, cts1.Token);
+        await replayTts.ReplayEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(SpeechState.Speaking, director.State);
+        cts1.Cancel();
+        replayTts.FailReplay(new OperationCanceledException(cts1.Token));
+        var replayResult = await replayTask;
+        Assert.Null(replayResult.Item);
+        Assert.Equal(SpeechState.Cancelled, replayResult.State);
+        Assert.Equal(SpeechState.Cancelled, director.State);
+
+        // 2. ReplayAsync DomainErrorCode.REQUEST_CANCELLED -> Cancelled (not Error)
+        replayTts.BlockNextReplay();
+        var replayDomainTask = director.ReplayAsync(null, ct);
+        await replayTts.ReplayEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        replayTts.FailReplay(new DomainRuleException(DomainErrorCode.REQUEST_CANCELLED, "重播已取消。"));
+        var replayDomainResult = await replayDomainTask;
+        Assert.Null(replayDomainResult.Item);
+        Assert.Equal(SpeechState.Cancelled, replayDomainResult.State);
+        Assert.Equal(SpeechState.Cancelled, director.State);
+
+        // 3. ReplayItemAsync OperationCanceledException & REQUEST_CANCELLED -> Cancelled
+        replayTts.BlockNextReplay();
+        using var cts2 = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var itemTask = director.ReplayItemAsync(item, null, cts2.Token);
+        await replayTts.ReplayEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(SpeechState.Speaking, director.State);
+        cts2.Cancel();
+        replayTts.FailReplay(new OperationCanceledException(cts2.Token));
+        var itemResult = await itemTask;
+        Assert.Null(itemResult.Item);
+        Assert.Equal(SpeechState.Cancelled, itemResult.State);
+        Assert.Equal(SpeechState.Cancelled, director.State);
+
+        // 4. Superseded ReplayItemAsync must not clobber a newer active request's State
+        var gate = new SequentialGateGateway();
+        var replayTts2 = new ControllableReplayTts();
+        var directorSuperseded = new HostDirector(gate, replayTts2);
+        replayTts2.BlockNextReplay();
+        var oldReplay = directorSuperseded.ReplayItemAsync(item, null, ct);
+        await replayTts2.ReplayEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        var newerGen = directorSuperseded.GenerateOnlyAsync(
+            "m",
+            [new MagpieMessage { Role = "user", Content = "新请求" }],
+            ct);
+        await gate.FirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(SpeechState.GeneratingText, directorSuperseded.State);
+
+        replayTts2.FailReplay(new OperationCanceledException());
+        var oldReplayResult = await oldReplay;
+        Assert.True(oldReplayResult.Late);
+        Assert.Equal(SpeechState.GeneratingText, directorSuperseded.State);
+
+        gate.CompleteFirst("完成");
+        var newerResult = await newerGen;
+        Assert.False(newerResult.Late);
+        Assert.Equal("完成", newerResult.Text);
+    }
+
+    private sealed class StreamThenGateGateway(SequentialGateGateway inner) : IMagpieGateway
+    {
+        public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
+            inner.ListModelsAsync(cancellationToken);
+
+        public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken) =>
+            inner.CompleteAsync(request, cancellationToken);
+
+        public Task<MagpieCompletion> CompleteWithUsageAsync(MagpieCompletionRequest request, CancellationToken cancellationToken) =>
+            inner.CompleteWithUsageAsync(request, cancellationToken);
+
+        public async IAsyncEnumerable<MagpieStreamChunk> StreamAsync(
+            MagpieCompletionRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            yield return new MagpieStreamChunk("测试流式播音。");
+            await Task.CompletedTask;
+        }
+    }
+
+    private sealed class ControllableTtsStream : ITtsStreamSession
+    {
+        private readonly TaskCompletionSource _completeTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource CompleteEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Silent => false;
+
+        public Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task EnqueueSentenceAsync(string text, string? voiceId, CancellationToken cancellationToken, Action? onPlaybackStarted = null, bool explicitVoiceCue = false) =>
+            Task.CompletedTask;
+
+        public Task CompleteAsync(CancellationToken cancellationToken)
+        {
+            CompleteEntered.TrySetResult();
+            return _completeTcs.Task;
+        }
+
+        public void FailComplete(Exception ex) => _completeTcs.TrySetException(ex);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class StreamingControlTts(ITtsStreamSession stream) : ITtsService
+    {
+        public bool IsSpeaking => false;
+        public IReadOnlyList<TtsVoice> GetChineseVoices() => [new TtsVoice { Name = "合成音色", Culture = "zh-CN" }];
+        public Task SpeakAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => Task.CompletedTask;
+        public ITtsStreamSession BeginStream(string? defaultVoiceId, LocalDm.Core.Diagnostics.TurnTimingRecorder? timing = null) => stream;
+        public void Stop() { }
+    }
+
+    private sealed class ControllableReplayTts : ITtsService
+    {
+        private TaskCompletionSource? _replayTcs;
+        public TaskCompletionSource ReplayEntered { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool IsSpeaking => false;
+        public IReadOnlyList<TtsVoice> GetChineseVoices() => [new TtsVoice { Name = "合成音色", Culture = "zh-CN" }];
+        public Task SpeakAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public void BlockNextReplay()
+        {
+            ReplayEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _replayTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        public void FailReplay(Exception ex) => _replayTcs?.TrySetException(ex);
+
+        public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken)
+        {
+            if (_replayTcs is null)
+            {
+                return Task.CompletedTask;
+            }
+
+            ReplayEntered.TrySetResult();
+            return _replayTcs.Task;
+        }
+
+        public void Stop() { }
+    }
+
     private sealed class EffortCapturingGateway : IMagpieGateway
     {
         public string? LastStreamEffort { get; private set; }
@@ -204,6 +441,7 @@ public sealed class SpeechLifecycleTests
         public TaskCompletionSource SecondStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void FailFirst(Exception ex) => _first.TrySetException(ex);
+        public void CompleteFirst(string text) => _first.TrySetResult(new MagpieCompletion(text, null));
         public void CompleteSecond(string text) => _second.TrySetResult(new MagpieCompletion(text, null));
 
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
