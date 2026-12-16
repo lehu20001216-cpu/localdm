@@ -38,7 +38,16 @@ function Test-Step([string]$name) {
 
 # 测试进程卡死（例如 UI 线程死锁）时按时限杀掉整棵进程树，记为失败而不是一直挂着。
 function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments) {
-    $process = Start-Process dotnet -ArgumentList $arguments -NoNewWindow -PassThru
+    $outFile = $null
+    $errFile = $null
+    if ($env:GITHUB_ACTIONS) {
+        $outFile = [System.IO.Path]::GetTempFileName()
+        $errFile = [System.IO.Path]::GetTempFileName()
+        $process = Start-Process dotnet -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+    }
+    else {
+        $process = Start-Process dotnet -ArgumentList $arguments -NoNewWindow -PassThru
+    }
     $null = $process.Handle  # 先取句柄，进程结束后才读得到 ExitCode
     if ($process.WaitForExit($minutes * 60000)) {
         $global:LASTEXITCODE = $process.ExitCode
@@ -47,6 +56,21 @@ function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments) {
         taskkill /F /T /PID $process.Id | Out-Null
         Write-Host "超时 $minutes 分钟：$name。定位卡住的测试：运行该测试项目 bin 下的 exe，加 -parallel none -longRunning 60"
         $global:LASTEXITCODE = 124
+    }
+    if ($outFile) {
+        $outText = if (Test-Path $outFile) { Get-Content -LiteralPath $outFile -Raw -ErrorAction SilentlyContinue } else { '' }
+        $errText = if (Test-Path $errFile) { Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue } else { '' }
+        if ($outText) { Write-Host $outText }
+        if ($errText) { Write-Host $errText }
+        if ($global:LASTEXITCODE -ne 0) {
+            $combined = ($outText + "`n" + $errText).Trim()
+            $lines = @($combined -split "`r?`n")
+            $tail = ($lines | Select-Object -Last 60) -join "`n"
+            if ($tail.Length -gt 3500) { $tail = $tail.Substring($tail.Length - 3500) }
+            $encoded = $tail.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            Write-Host "::warning title=CI_FAIL $name (exit $global:LASTEXITCODE)::$encoded"
+        }
+        Remove-Item -LiteralPath $outFile, $errFile -Force -ErrorAction SilentlyContinue
     }
     Test-Step $name
 }
