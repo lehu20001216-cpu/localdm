@@ -19,11 +19,12 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     private readonly string _databasePath;
     private readonly string _readWriteConnectionString;
     private readonly string _readOnlyConnectionString;
+    private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly object _publicMessagesCacheGate = new();
     private readonly Dictionary<string, PublicMessageTailCache> _publicMessagesCache = new(StringComparer.Ordinal);
     private long _publicMessagesWriteEpoch;
-    private bool _initialized;
+    private volatile bool _initialized;
     private int _disposed;
 
     private sealed class PublicMessageTailCache
@@ -74,71 +75,84 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             return;
         }
 
-        var directory = Path.GetDirectoryName(_databasePath);
-        if (!string.IsNullOrEmpty(directory))
+        await _initLock.WaitAsync(cancellationToken);
+        try
         {
-            Directory.CreateDirectory(directory);
+            if (_initialized)
+            {
+                return;
+            }
+
+            var directory = Path.GetDirectoryName(_databasePath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = LoadSchema();
+            await command.ExecuteNonQueryAsync(cancellationToken);
+
+            await EnsureColumnAsync(
+                connection,
+                "sessions",
+                "vote_round_sequence",
+                "ALTER TABLE sessions ADD COLUMN vote_round_sequence INTEGER NOT NULL DEFAULT 0;",
+                cancellationToken);
+            await EnsureColumnAsync(
+                connection,
+                "sessions",
+                "backfillable_materials",
+                "ALTER TABLE sessions ADD COLUMN backfillable_materials TEXT NOT NULL DEFAULT '[]';",
+                cancellationToken);
+            await EnsureColumnAsync(
+                connection,
+                "sessions",
+                "fired_storylets",
+                "ALTER TABLE sessions ADD COLUMN fired_storylets TEXT NOT NULL DEFAULT '[]';",
+                cancellationToken);
+            await EnsureColumnAsync(
+                connection,
+                "sessions",
+                "elapsed_active_seconds",
+                "ALTER TABLE sessions ADD COLUMN elapsed_active_seconds INTEGER NOT NULL DEFAULT 0;",
+                cancellationToken);
+            await EnsureColumnAsync(
+                connection,
+                "sessions",
+                "active_since_utc",
+                "ALTER TABLE sessions ADD COLUMN active_since_utc TEXT NULL;",
+                cancellationToken);
+            await EnsureColumnAsync(
+                connection,
+                "sessions",
+                "updated_at",
+                "ALTER TABLE sessions ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;",
+                cancellationToken);
+            await using (var indexCommand = connection.CreateCommand())
+            {
+                indexCommand.CommandText = "CREATE INDEX IF NOT EXISTS ix_sessions_package_updated ON sessions (package_id, updated_at);";
+                await indexCommand.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken);
+            await EnsureColumnAsync(
+                connection,
+                "private_messages",
+                "blocks_json",
+                "ALTER TABLE private_messages ADD COLUMN blocks_json TEXT NULL;",
+                cancellationToken);
+
+            await using var wal = connection.CreateCommand();
+            wal.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;";
+            await wal.ExecuteNonQueryAsync(cancellationToken);
+
+            _initialized = true;
         }
-
-        await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = LoadSchema();
-        await command.ExecuteNonQueryAsync(cancellationToken);
-
-        await EnsureColumnAsync(
-            connection,
-            "sessions",
-            "vote_round_sequence",
-            "ALTER TABLE sessions ADD COLUMN vote_round_sequence INTEGER NOT NULL DEFAULT 0;",
-            cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "sessions",
-            "backfillable_materials",
-            "ALTER TABLE sessions ADD COLUMN backfillable_materials TEXT NOT NULL DEFAULT '[]';",
-            cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "sessions",
-            "fired_storylets",
-            "ALTER TABLE sessions ADD COLUMN fired_storylets TEXT NOT NULL DEFAULT '[]';",
-            cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "sessions",
-            "elapsed_active_seconds",
-            "ALTER TABLE sessions ADD COLUMN elapsed_active_seconds INTEGER NOT NULL DEFAULT 0;",
-            cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "sessions",
-            "active_since_utc",
-            "ALTER TABLE sessions ADD COLUMN active_since_utc TEXT NULL;",
-            cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "sessions",
-            "updated_at",
-            "ALTER TABLE sessions ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;",
-            cancellationToken);
-        await using (var indexCommand = connection.CreateCommand())
+        finally
         {
-            indexCommand.CommandText = "CREATE INDEX IF NOT EXISTS ix_sessions_package_updated ON sessions (package_id, updated_at);";
-            await indexCommand.ExecuteNonQueryAsync(cancellationToken);
+            _initLock.Release();
         }
-        await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken);
-        await EnsureColumnAsync(
-            connection,
-            "private_messages",
-            "blocks_json",
-            "ALTER TABLE private_messages ADD COLUMN blocks_json TEXT NULL;",
-            cancellationToken);
-
-        await using var wal = connection.CreateCommand();
-        wal.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;";
-        await wal.ExecuteNonQueryAsync(cancellationToken);
-
-        _initialized = true;
     }
 
     public async Task<Session?> LoadSessionAsync(string sessionId, CancellationToken cancellationToken)
@@ -544,12 +558,25 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     /// <summary>数据库完整性检查；恢复流程在读取会话前调用。</summary>
     public async Task<bool> CheckIntegrityAsync(CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "PRAGMA quick_check";
-        var result = (string?)await command.ExecuteScalarAsync(cancellationToken);
-        return string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!File.Exists(_databasePath))
+        {
+            return true;
+        }
+
+        try
+        {
+            await using var connection = new SqliteConnection(_readOnlyConnectionString);
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA quick_check";
+            var result = (string?)await command.ExecuteScalarAsync(cancellationToken);
+            return string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (SqliteException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -1719,6 +1746,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             return;
         }
 
+        _initLock.Dispose();
         _writeLock.Dispose();
     }
 
