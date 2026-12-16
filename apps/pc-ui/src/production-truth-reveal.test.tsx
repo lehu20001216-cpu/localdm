@@ -101,4 +101,95 @@ describe('真相揭秘复盘时序', () => {
     fireEvent.click(screen.getByRole('button', { name: '结束本局' }))
     expect(commands).toContain('session.complete')
   })
+
+  it('PC 08 真相揭秘默认收起本局记录抽屉且可开关，继续按钮绑定真实逐段揭晓与复盘进度', async () => {
+    vi.useFakeTimers()
+    const phases = ['序章 · 醒来', '上篇 · 调查', '下篇 · 对质', '终幕 · 真相'].map((title, index) => ({
+      number: index + 1, title, isCurrent: index === 3, isPast: index < 3, status: index < 3 ? '已完成' : '进行中',
+    }))
+    const snapshot: PcShellSnapshot = {
+      page: 'host',
+      session: {
+        hasSession: true, sessionId: 'session-truth', revision: 1, state: 'Revealed', label: '12:40',
+        title: '示例剧目一', phaseTitle: '真相揭秘', guidance: '', status: '', statusIsSuccess: true,
+        phases, conditions: [], pendingMaterials: [], releasedMaterials: [],
+        revealedText: '第一段真相\n第二段真相\n第三段真相', restartWarning: null,
+        actions: [{ command: 'session.complete', label: '复盘', enabled: true }],
+      },
+      host: {
+        isBusy: false, isGenerating: false, isSpeaking: false, canSend: false, dictationAvailable: false,
+        isListening: false, dictationHint: '', inputText: '', status: '', contextUsage: '',
+        pendingCorrection: null,
+        messages: [{ id: 'm1', author: 'DM', text: '测试记录条目', speechState: 'Done', speechNote: '', canReplay: false }],
+        actions: [],
+      },
+      setup: {
+        modelId: '', voiceId: '', autoRead: false, lightTheme: false, zoom: 1, contextTokens: 32768,
+        busy: false, discovering: false, status: '', models: [], voices: [],
+      },
+      wizard: null,
+      tablet: null,
+    }
+    const commands: string[] = []
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: async (request: { command: string }) => {
+        commands.push(request.command)
+        return { accepted: true, command: request.command }
+      },
+    } as unknown as WebView2Adapter
+
+    const { container } = render(<ProductionShell adapter={adapter} />)
+    await act(async () => { await Promise.resolve() })
+
+    const truthScene = container.querySelector('[data-live-scene="truth"]')
+    expect(truthScene).not.toBeNull()
+
+    // 默认收起 .fy-log，不遮挡顶栏与竖排「终章揭晓」标题
+    const logPane = screen.getByTestId('log-pane')
+    const logBackdrop = screen.getByTestId('log-backdrop')
+    expect(logPane.getAttribute('aria-hidden')).toBe('true')
+    expect(logPane.classList.contains('is-open')).toBe(false)
+    expect(logBackdrop.classList.contains('is-open')).toBe(false)
+
+    // 点击「本局记录」按钮可正常展开与收起
+    const logToggle = screen.getByRole('button', { name: '本局记录' })
+    fireEvent.click(logToggle)
+    expect(logPane.getAttribute('aria-hidden')).toBe('false')
+    expect(logPane.classList.contains('is-open')).toBe(true)
+    expect(logBackdrop.classList.contains('is-open')).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭本局记录' }))
+    expect(logPane.getAttribute('aria-hidden')).toBe('true')
+    expect(logPane.classList.contains('is-open')).toBe(false)
+
+    // 点击圆形「继续」按钮按真实段落逐段揭晓，并在末段解锁复盘进度条与真实结束按钮
+    const recap = screen.getByTestId('truth-recap')
+    expect(recap.getAttribute('aria-hidden')).toBe('true')
+    const continueBtn = screen.getByTestId('truth-continue')
+    expect(continueBtn.classList.contains('cta')).toBe(true)
+    expect(continueBtn.classList.contains('go1')).toBe(true)
+
+    fireEvent.click(continueBtn)
+    expect(screen.getByTestId('truth-line-1').getAttribute('aria-hidden')).toBe('false')
+    expect(screen.getByTestId('truth-line-2').getAttribute('aria-hidden')).toBe('true')
+
+    fireEvent.click(screen.getByTestId('truth-continue'))
+    expect(screen.getByTestId('truth-line-2').getAttribute('aria-hidden')).toBe('false')
+    expect(screen.getByTestId('truth-line-3').getAttribute('aria-hidden')).toBe('true')
+
+    fireEvent.click(screen.getByTestId('truth-continue'))
+    expect(screen.getByTestId('truth-line-3').getAttribute('aria-hidden')).toBe('false')
+    expect(screen.queryByTestId('truth-continue')).toBeNull()
+    expect(recap.getAttribute('aria-hidden')).toBe('false')
+
+    const endCta = screen.getByTestId('end-cta')
+    expect(endCta.classList.contains('cta')).toBe(true)
+    expect(endCta.classList.contains('go1')).toBe(true)
+    fireEvent.click(endCta)
+    expect(commands).toContain('session.complete')
+  })
 })

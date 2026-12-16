@@ -196,9 +196,15 @@ function hasStageControlContent(state: PcShellSnapshot): boolean {
   )
 }
 
-const cnNumerals = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二']
+const cnDigits = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九']
 function toCnNum(n: number): string {
-  return cnNumerals[n - 1] ?? String(n)
+  if (!Number.isInteger(n) || n < 1 || n > 99) return String(n)
+  if (n < 10) return cnDigits[n]
+  if (n === 10) return '十'
+  if (n < 20) return `十${cnDigits[n - 10]}`
+  const tens = Math.floor(n / 10)
+  const ones = n % 10
+  return `${cnDigits[tens]}十${cnDigits[ones]}`
 }
 
 // 设计稿 #p4s1 .wave-live 的 15 条声纹：--h 与 animation-delay 取自设计稿演示值（原文）。
@@ -4795,12 +4801,12 @@ function ProductionHost({
             })()}
           </div>
           <BgmChannelStrip stage host={host} run={run}/>
-          {!!released.length && <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>
+          {!!released.length && <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} title={`已公开 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>
             {released.slice(-9).map((label,k) => {
               const url = approved.get(label)
               return url ? <img src={url} alt="" key={k} draggable={false} onError={()=>failed(url)} style={{'--k': k} as CSSProperties}/>
               : <span key={k} className="card-name">{label}</span>
-            })}<b>{released.length}</b>
+            })}
           </button>}
           {narrowDrawer && stageControlOpen && <div className="ex">
             <p className="gd2">{session.guidance || '本环暂无指引'}</p>
@@ -4831,8 +4837,13 @@ function ProductionHost({
             {speechButtons}
             <button type="button" className="tx" onClick={() => setTruthConsole(true)}>场控</button>
           </div>
-          {shownLines < revealLineCount && <button className="cta go1" type="button"
-            onClick={()=>setReadAhead(shownLines+1)}>继续</button>}
+          {shownLines < revealLineCount && <button className="cta go1" type="button" data-testid="truth-continue"
+            title={`显示下一段（${shownLines}/${revealLineCount}）`}
+            onClick={() => {
+              const next = Math.min(revealLineCount, shownLines + 1)
+              setReadAhead(next)
+              if (next >= revealLineCount) setRevealRecapVisible(true)
+            }}>继续</button>}
           <PhaseTimeline stage phases={session.phases} stageGuidance={session.guidance} run={run}
             revealMode revealActive revealNodeCount={revealNodeCount}
             revealRecapVisible={revealRecapVisible} completeAction={shownLines >= revealLineCount ? completeAction : undefined}/>
