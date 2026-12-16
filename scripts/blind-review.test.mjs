@@ -504,12 +504,12 @@ test('merge-gate rejects reviewSignoff headSha mismatch and requires non-empty o
   assert.equal(emptyReason.passed, false)
   assert.ok(emptyReason.checks.some(c => c.id === 'review-signoff' && !c.passed && c.mode === 'override-invalid'))
 
-  // CLI --hotfix-override without --override-reason fails closed
+  // CLI --hotfix-override without --override-reason fails closed (against isolated temp repo)
   const mergeGateScript = path.join(here, 'merge-gate.mjs')
   const cliRes = spawnSync(
     process.execPath,
-    [mergeGateScript, '--branch', 'HEAD', '--base', 'main', '--skip-ssot', '--hotfix-override', '--json'],
-    { encoding: 'utf8', env },
+    [mergeGateScript, '--repo-root', root, '--branch', 'HEAD', '--base', 'main', '--skip-ssot', '--hotfix-override', '--json'],
+    { cwd: root, encoding: 'utf8', env },
   )
   assert.equal(cliRes.status, 1)
   const parsed = JSON.parse(cliRes.stdout)

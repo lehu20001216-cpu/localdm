@@ -2,7 +2,7 @@
 // 架构合并门禁（Merge Gate）：合入 main 前执行无损冲突预演、已淘汰旧壳清零检查、盲审签字门禁与 SSOT/证据溯源校验。
 //
 // 用法：
-//   node scripts/merge-gate.mjs --branch <待合入分支> [--base main] [--oracle-dir <dir>] [--skip-ssot] [--allow-dirty] [--json]
+//   node scripts/merge-gate.mjs [--repo-root <dir>] --branch <待合入分支> [--base main] [--oracle-dir <dir>] [--skip-ssot] [--allow-dirty] [--json]
 //     [--pr <number>] [--repo <owner/repo>] [--review-signoff-file <json>] [--skip-review-signoff]
 //     [--hotfix-override] [--override-reason "<reason>"]
 
@@ -282,7 +282,6 @@ async function fetchPrSignoffFromGitHub(repoRoot, prNumber, explicitRepo) {
 
 async function runCli() {
   const here = path.dirname(fileURLToPath(import.meta.url))
-  const repoRoot = path.resolve(here, '..')
   const argv = process.argv.slice(2)
   const hasFlag = name => argv.includes(`--${name}`)
   const argValue = (name, fallback = '') => {
@@ -291,6 +290,7 @@ async function runCli() {
     const val = argv[idx + 1]
     return val.startsWith('--') ? fallback : val
   }
+  const repoRoot = path.resolve(argValue('repo-root', path.resolve(here, '..')))
 
   const hotfixOverride = hasFlag('hotfix-override')
   const skipReviewSignoff = hasFlag('skip-review-signoff')
