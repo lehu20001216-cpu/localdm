@@ -58,7 +58,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
   const passcodeInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
 
   const keyboardPadStyle = useAnimatedStyle(() => ({
-    paddingBottom: keyboardInset.value > 0 ? keyboardInset.value + 12 : db,
+    paddingBottom: keyboardInset.value > 0 ? Math.max(db, keyboardInset.value + 12) : db,
   }), [db, keyboardInset]);
 
   useEffect(() => {
@@ -148,12 +148,12 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
       <Animated.View
         testID="secret-keyboard-avoid"
         pointerEvents="box-none"
-        style={[styles.modalAvoid, keyboardPadStyle]}
+        style={[styles.modalAvoid, { paddingTop: 24 + dt }, keyboardPadStyle]}
       >
         <ScrollView
           testID="secret-scroll"
           style={[styles.modalScroll, { width: cardW }]}
-          contentContainerStyle={[styles.modalScrollContent, { paddingTop: 24 + dt, paddingBottom: 24 }]}
+          contentContainerStyle={styles.modalScrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           nestedScrollEnabled
@@ -359,9 +359,9 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
 const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   closeBtn: { position: 'absolute', zIndex: 63 },
-  modalAvoid: { flex: 1, width: '100%', alignItems: 'center' },
-  modalScroll: { flex: 1, maxWidth: '100%' },
-  modalScrollContent: { flexGrow: 1, justifyContent: 'center', alignItems: 'center' },
+  modalAvoid: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' },
+  modalScroll: { flexGrow: 0, flexShrink: 1, maxWidth: '100%', maxHeight: '100%' },
+  modalScrollContent: { alignItems: 'center', paddingVertical: 16 },
   questionBox: { minHeight: 118, justifyContent: 'center', width: '100%' },
   optionRow: { height: 68, justifyContent: 'center', alignItems: 'center' },
   textArea: {

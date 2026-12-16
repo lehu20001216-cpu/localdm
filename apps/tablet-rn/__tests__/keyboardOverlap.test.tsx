@@ -439,6 +439,7 @@ describe('Tablet software keyboard inset avoidance', () => {
   ])('SecretSubmissionOverlay pads by keyboardInset and scrolls with handled taps in $label', ({ width, height }) => {
     mockDimensions = { width, height };
     const onSubmit = jest.fn();
+    const onToggleExpanded = jest.fn();
     const dom = setupDom();
     const root = createRoot(dom.window.document.getElementById('root'));
 
@@ -446,7 +447,7 @@ describe('Tablet software keyboard inset avoidance', () => {
       act(() => {
         root.render(
           <V2Provider dark glass="regular" reduced>
-            <SecretSubmissionOverlay {...makeSecretProps({ onSubmit, ...overrides })} />
+            <SecretSubmissionOverlay {...makeSecretProps({ onSubmit, onToggleExpanded, ...overrides })} />
           </V2Provider>,
         );
       });
@@ -456,8 +457,19 @@ describe('Tablet software keyboard inset avoidance', () => {
     renderOverlay({ drafts: { q1: '管家', q2: '1234' } });
     const avoid = dom.window.document.querySelector('[data-testid="secret-keyboard-avoid"]')!;
     const scroll = dom.window.document.querySelector('[data-testid="secret-scroll"]')!;
+    const scrollStyle = readRnStyle(scroll);
     expect(avoid.getAttribute('data-pointer-events')).toBe('box-none');
-    expect(readRnStyle(avoid)).toMatchObject({ paddingBottom: 12 });
+    expect(readRnStyle(avoid)).toMatchObject({
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingBottom: 12,
+    });
+    expect(scrollStyle).toMatchObject({
+      flexGrow: 0,
+      flexShrink: 1,
+      maxHeight: '100%',
+    });
+    expect(scrollStyle.flex).toBeUndefined();
     expect(scroll.getAttribute('data-keyboard-taps')).toBe('handled');
 
     // Keyboard open (380px): paddingBottom = 380 + 12 = 392
@@ -466,6 +478,17 @@ describe('Tablet software keyboard inset avoidance', () => {
     expect(readRnStyle(dom.window.document.querySelector('[data-testid="secret-keyboard-avoid"]'))).toMatchObject({
       paddingBottom: 392,
     });
+
+    // Dismiss animation with small keyboardInset when db > 12 never dips below db
+    mockSafeAreaBottom = 32; // V2Provider computes db = Math.max(0, 32 - 8) = 24
+    mockKeyboardInset.value = 4;
+    renderOverlay({ drafts: { q1: '管家', q2: '1234' } });
+    expect(readRnStyle(dom.window.document.querySelector('[data-testid="secret-keyboard-avoid"]'))).toMatchObject({
+      paddingBottom: 24,
+    });
+    mockSafeAreaBottom = 20;
+    mockKeyboardInset.value = 380;
+    renderOverlay({ drafts: { q1: '管家', q2: '1234' } });
 
     // Text input, error banner, pager, and submit button are all inside the scrollable wrapper
     const textInput = dom.window.document.querySelector('[data-testid="secret-text-input"]')!;
@@ -489,6 +512,14 @@ describe('Tablet software keyboard inset avoidance', () => {
       (dom.window.document.querySelector('[data-testid="secret-submit-btn"]') as HTMLButtonElement).click();
     });
     expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    // Tapping BackdropBlur dismiss target calls onToggleExpanded(false)
+    const backdropDismiss = dom.window.document.querySelector('[aria-label="收起私密答题"]') as HTMLButtonElement;
+    expect(backdropDismiss).toBeTruthy();
+    act(() => {
+      backdropDismiss.click();
+    });
+    expect(onToggleExpanded).toHaveBeenCalledWith(false);
 
     // Closing keyboard returns paddingBottom to resting db (12)
     mockKeyboardInset.value = 0;
