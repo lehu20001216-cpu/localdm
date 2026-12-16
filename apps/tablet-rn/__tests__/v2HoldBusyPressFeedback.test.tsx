@@ -138,6 +138,13 @@ jest.mock('react-native', () => {
   const React = require('react');
   return {
     Platform: { OS: 'ios' },
+    Dimensions: {
+      get: () => ({ width: 1024, height: 768 }),
+    },
+    Keyboard: {
+      addListener: () => ({ remove: () => {} }),
+      dismiss: () => {},
+    },
     AppState: {
       addEventListener: (_type: string, handler: AppStateHandler) => {
         mockAppStateListeners.add(handler);

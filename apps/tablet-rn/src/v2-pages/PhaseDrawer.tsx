@@ -4,7 +4,6 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
-import { APP_COLORS } from '../theme/appColors';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
 import { chineseNumber } from '../v2/fanLayout';
@@ -598,7 +597,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
           ) : (
             <View testID="phase-player-footer" style={styles.footerPlayer}>
               <ChatAvatarThumb avatar={p.adminAvatar} size={56} />
-              <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 21, color: c.ink }}>
+              <Text style={[styles.footerPlayerLabel, { color: c.ink }]}>
                 {p.adminName ? '管理员是' + p.adminName : '还没有管理员，请在电脑上选一位'}
               </Text>
             </View>
@@ -780,6 +779,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 20,
     paddingTop: 20,
+  },
+  footerPlayerLabel: {
+    flex: 1,
+    flexShrink: 1,
+    fontFamily: SONG,
+    fontWeight: '600',
+    fontSize: 21,
+    lineHeight: 30,
   },
   toolBar: {
     flexDirection: 'row',

@@ -3,7 +3,6 @@ import React from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { publicHostModelLabel } from '../../../hostModelName';
-import { APP_COLORS } from '../theme/appColors';
 import { V2Pressable } from '../v2/kit';
 import { SONG, useV2 } from '../v2/theme';
 
@@ -276,7 +275,7 @@ export function ModelLogo({ vendor = 'codex', size = 23 }: { vendor?: 'codex' | 
   if (vendor === 'claude') {
     return (
       <Svg width={size} height={size} viewBox={MODEL_LOGO_PATHS.claude.viewBox} accessibilityRole="image" accessibilityLabel="Claude 模型图标">
-        <Path fillRule="evenodd" fill={APP_COLORS.tintD96B5A} d={MODEL_LOGO_PATHS.claude.d} />
+        <Path fillRule="evenodd" fill={c.modelClaude} d={MODEL_LOGO_PATHS.claude.d} />
       </Svg>
     );
   }

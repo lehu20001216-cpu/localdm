@@ -15,7 +15,6 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
-import { APP_COLORS } from '../theme/appColors';
 import { APP_MOTION } from '../theme/appMotion';
 import { verticalColumns } from '../v2/fanLayout';
 import { Capsule, HoldDial, type HoldProps, Icon, Rise, V2Pressable, VerticalText, useHoldGesture } from '../v2/kit';
@@ -65,33 +64,77 @@ function AnimatedWaveBar({
   return <Animated.View style={[{ width: 3, borderRadius: 1.5, backgroundColor: color, height: barH }, anim]} />;
 }
 
+export const WAVE_BAR_WIDTH = 3;
+
+export function computeWaveBarCount(
+  width: number,
+  gap: number,
+  minCount = 8,
+  maxCount = 46,
+): number {
+  const safeMin = Math.max(1, Math.floor(minCount));
+  const safeMax = Math.max(safeMin, Math.floor(maxCount));
+  if (!Number.isFinite(width) || width <= 0) return safeMin;
+  const step = WAVE_BAR_WIDTH + Math.max(0, gap);
+  const fit = Math.floor((width + Math.max(0, gap)) / step);
+  return Math.max(safeMin, Math.min(safeMax, fit));
+}
+
 export function WaveBars({
   seed,
   count,
+  minCount = 8,
+  maxCount = 46,
   height = 30,
   gap = 4,
   running = false,
   expired = false,
   color,
   style,
+  testID,
 }: {
   seed: number;
-  count: number;
+  count?: number;
+  minCount?: number;
+  maxCount?: number;
   height?: number;
   gap?: number;
   running?: boolean;
   expired?: boolean;
   color?: string;
   style?: StyleProp<ViewStyle>;
+  testID?: string;
 }) {
   const { c } = useV2();
+  const responsive = count === undefined;
+  const [autoCount, setAutoCount] = useState(() => Math.max(1, Math.floor(minCount)));
+  const resolvedCount = responsive ? autoCount : count;
   const barColor = color ?? (expired ? c.ink3 : c.acc);
+  const maxTrackWidth = responsive
+    ? Math.max(1, Math.floor(maxCount)) * WAVE_BAR_WIDTH + Math.max(0, Math.floor(maxCount) - 1) * Math.max(0, gap)
+    : undefined;
+
   return (
-    <View style={[{ flexDirection: 'row', alignItems: 'center', height, gap }, style]}>
-      {Array.from({ length: count }, (_, k) => (
+    <View
+      testID={testID}
+      onLayout={
+        responsive
+          ? e => {
+              const next = computeWaveBarCount(e.nativeEvent.layout.width, gap, minCount, maxCount);
+              setAutoCount(prev => (prev === next ? prev : next));
+            }
+          : undefined
+      }
+      style={[
+        { flexDirection: 'row', alignItems: 'center', height, gap },
+        responsive ? { flex: 1, minWidth: 0, maxWidth: maxTrackWidth, overflow: 'hidden' } : null,
+        style,
+      ]}
+    >
+      {Array.from({ length: resolvedCount }, (_, k) => (
         <AnimatedWaveBar
           key={k}
-          amplitude={waveBarAmplitude(seed, k, count)}
+          amplitude={waveBarAmplitude(seed, k, resolvedCount)}
           delayIndex={(k * seed) % 13}
           height={height}
           running={running}
@@ -944,15 +987,6 @@ export function PhaseHoldDial({
   );
 }
 
-const FALLBACK_COVER_PALETTES: ReadonlyArray<readonly [string, string]> = [
-  [APP_COLORS.tint294957, APP_COLORS.tint0E1B22],
-  [APP_COLORS.tint6B2332, APP_COLORS.tint280B12],
-  [APP_COLORS.tint483358, APP_COLORS.tint1B1224],
-  [APP_COLORS.tint3B4A38, APP_COLORS.tint141C13],
-  [APP_COLORS.tint614223, APP_COLORS.tint26180B],
-  [APP_COLORS.tint3F6474, APP_COLORS.tint1B2C34],
-];
-
 /** 剧本封面组件：有图显图，无图或加载失败时降级为设计稿 .ncv 渐变竖排书名封面。 */
 export function StoryCoverArt({
   title,
@@ -975,7 +1009,7 @@ export function StoryCoverArt({
 }) {
   const { c } = useV2();
   const [failed, setFailed] = useState<ImageSource | null>(null);
-  const colors = publicCover ? [c.pop, c.bg] as const : FALLBACK_COVER_PALETTES[Math.abs(paletteIndex) % FALLBACK_COVER_PALETTES.length]!;
+  const colors = publicCover ? [c.pop, c.bg] as const : c.coverPalettes[Math.abs(paletteIndex) % c.coverPalettes.length]!;
   const hasImage = Boolean(source && failed !== source);
 
   if (hasImage && source) {

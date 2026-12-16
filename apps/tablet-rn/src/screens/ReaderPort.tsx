@@ -104,6 +104,12 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const { h, w, dt, db } = useV2();
   const notes = app.readerNotes;
   const native = isNativePencilKitAvailable();
+  const [fingerWriting, setFingerWriting] = useState(false);
+  const onToggleFingerWriting = useCallback(() => {
+    const next = !fingerWriting;
+    setFingerWriting(next);
+    if (next && notes.tool === 'off') notes.selectTool('pen');
+  }, [fingerWriting, notes]);
   const isRole = b.pageKind === 'role';
   const page = b.displayPage;
   const paging = readerPaging(app, b.pageKind);
@@ -160,9 +166,10 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       onChangeManualTab={tab => { playSfx('tap'); app.setViewingTruthInHandbook(tab === 'truth'); }}
       layout={layout} onChangeLayout={onLayout} paperTone={controls.settings.paperTone} flipMode={controls.settings.flipMode}
       strokesByKey={{ [inkKey]: ink }} penTool={tool === 'eraser' ? 'rub' : tool === 'highlighter' ? 'hl' : 'pen'}
-      penColor={shade?.color ?? PEN_COLORS[0]!.color} penBarOpen={!native && b.penOpen} fingerWriting={false}
+      penColor={shade?.color ?? PEN_COLORS[0]!.color} penBarOpen={!native && b.penOpen} fingerWriting={fingerWriting}
       canUndo={writable && notes.canUndo(inkPage)} canRedo={writable && notes.canRedo(inkPage)}
       onTogglePenBar={() => pen(native ? !app.pencilToolPickerVisible : !b.penOpen)}
+      onToggleFingerWriting={onToggleFingerWriting}
       onChangePenTool={t => notes.selectTool(t === 'rub' ? 'eraser' : t === 'hl' ? 'highlighter' : 'pen')}
       onChangePenColor={color => {
         const id = PEN_COLORS.find(n => color === n.color)?.id;
@@ -170,6 +177,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       }}
       onCommitStroke={(id, stroke) => {
         if (!writable || id !== inkKey || !stroke.points.length) return;
+        if (notes.tool === 'off') notes.selectTool('pen');
         const [start, ...rest] = stroke.points;
         notes.beginStroke(inkPage, start![0], start![1], 100, 141.4);
         for (const [x, y] of rest) notes.extendStroke(x, y, 100, 141.4);
