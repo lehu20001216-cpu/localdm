@@ -9,10 +9,14 @@ namespace LocalDm.Tests;
 
 public sealed class PhaseSubmissionPackageTests
 {
-    private static readonly JsonSerializerOptions PackageJson = new(JsonSerializerDefaults.Web)
+    private static readonly JsonSerializerOptions PackageJson = CreatePackageJson();
+
+    private static JsonSerializerOptions CreatePackageJson()
     {
-        Converters = { new JsonStringEnumConverter() },
-    };
+        var options = AntiLeakJson.CreateOptions(JsonSerializerDefaults.Web);
+        options.Converters.Add(new JsonStringEnumConverter());
+        return options;
+    }
 
     [Fact]
     public void Configured_submissions_survive_package_roundtrip_without_leaking_to_public_projections()

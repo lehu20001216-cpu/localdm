@@ -201,24 +201,7 @@ public sealed partial class RepoGovernanceContractTests
     public void AntiLeak_and_secret_tests_use_unsafe_relaxed_json_escaping()
     {
         var root = FindRepoRoot();
-        var violations = new List<string>();
-
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(root, "tests"), "*Secret*Tests.cs", SearchOption.AllDirectories)
-            .Concat(Directory.EnumerateFiles(Path.Combine(root, "tests"), "*Projection*Tests.cs", SearchOption.AllDirectories))
-            .Concat(Directory.EnumerateFiles(Path.Combine(root, "tests"), "*Leak*Tests.cs", SearchOption.AllDirectories))
-            .Distinct())
-        {
-            var normalized = file.Replace('\\', '/');
-            if (normalized.Contains("/obj/") || normalized.Contains("/bin/"))
-                continue;
-
-            var text = File.ReadAllText(file);
-            if (text.Contains("JsonSerializer.Serialize(", StringComparison.Ordinal) &&
-                !text.Contains("UnsafeRelaxedJsonEscaping", StringComparison.Ordinal))
-            {
-                violations.Add($"{Path.GetRelativePath(root, file)}: 调用 JsonSerializer.Serialize 时必须使用 JavaScriptEncoder.UnsafeRelaxedJsonEscaping");
-            }
-        }
+        var violations = AntiLeakGuardScanner.ScanTestsDirectory(root);
 
         Assert.Empty(violations);
     }

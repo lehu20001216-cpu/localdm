@@ -90,6 +90,8 @@ export interface Catalog {
     online?: boolean;
     takeoverToken?: string | null;
     takenOverRoleId?: string | null;
+    lastSeenSecondsAgo?: number | null;
+    takeoverAvailableInSeconds?: number | null;
   }[];
   hasCardViews: boolean;
   cardViews: Record<string, CardViewState>;

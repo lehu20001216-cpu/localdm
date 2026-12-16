@@ -113,8 +113,8 @@
 #p2s1 .work{position:absolute;left:var(--p2-edge);right:calc(var(--p2-edge) + 344px);top:128px;width:auto;height:clamp(320px,calc(100% - 200px),660px);border-radius:var(--shape-glass);padding:24px 28px;display:flex;flex-direction:column}
 #p2s1 .work h3{margin:0 0 var(--space-4);font-size: var(--fs-26);letter-spacing:.2em;display:flex;align-items:baseline;gap:var(--space-4)}
 #p2s1 .work h3 small{font:13px "Noto Sans SC",sans-serif;letter-spacing:.05em;color:var(--ink3)}
-#p2s1 .drop{position:relative;flex:1;border-radius:16px;border:1.5px dashed color-mix(in srgb,var(--ink) 20%,transparent);background:color-mix(in srgb,var(--ink) 2.5%,transparent);padding:var(--space-6) 24px;display:flex;flex-direction:column;transition: border-color var(--dur-500),background var(--dur-500),box-shadow var(--dur-500);cursor:pointer;overflow:hidden}
-#p2s1.loaded .drop{border-color:color-mix(in srgb,var(--brass) 70%,transparent);background:color-mix(in srgb,var(--brass) 5%,transparent);box-shadow:inset 0 0 40px -20px color-mix(in srgb,var(--brass) 35%,transparent)}
+#p2s1.p2-stage .drop{position:relative;flex:1;border-radius:16px;border:1.5px dashed color-mix(in srgb,var(--ink) 20%,transparent);background:color-mix(in srgb,var(--ink) 2.5%,transparent);padding:var(--space-6) 24px;display:flex;flex-direction:column;transition: border-color var(--dur-500),background var(--dur-500),box-shadow var(--dur-500);cursor:pointer;overflow:hidden}
+#p2s1.p2-stage.loaded .drop{border-color:color-mix(in srgb,var(--brass) 70%,transparent);background:color-mix(in srgb,var(--brass) 5%,transparent);box-shadow:inset 0 0 40px -20px color-mix(in srgb,var(--brass) 35%,transparent)}
 #p2s1 .drop-head{display:flex;align-items:center;gap:16px;transition: transform var(--dur-600) var(--ease-0d2-0d8-0d2-1)}
 #p2s1:not(.loaded) .drop-head{flex-direction:column;justify-content:center;margin:auto;text-align:center}
 #p2s1 .fslot{position:relative;width:64px;height:56px;display:grid;place-items:center;border-radius:14px;background:color-mix(in srgb,var(--ink) 5%,transparent);color:var(--ink3);transition: color var(--dur-400),background var(--dur-400),transform var(--dur-500) var(--ease-0d3-1d4-0d45-1)}
@@ -257,10 +257,10 @@
 #p2s4 .sval{width:32px;text-align:center;font:300 32px/1 "Noto Serif SC",serif;font-variant-numeric:tabular-nums;color:var(--ink);transition: transform var(--dur-300) var(--ease-0d3-1d6-0d45-1),color var(--dur-300)}
 #p2s4 .sval.pop{transform:scale(1.18);color:var(--brass)}
 
-#p2s4 .sw{position:relative;width:56px;height:32px;border-radius: var(--shape-cap);background:color-mix(in srgb,var(--ink) 12%,transparent);border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);transition: background var(--dur-350),border-color var(--dur-350)}
-#p2s4 .sw i{position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:var(--ink2);transition: transform var(--dur-400) var(--ease-0d3-1d4-0d45-1),background var(--dur-350)}
-#p2s4 .sw[aria-pressed="true"]{background:color-mix(in srgb,var(--brass) 26%,transparent);border-color:var(--brass)}
-#p2s4 .sw[aria-pressed="true"] i{transform:translateX(24px);background:var(--brass);box-shadow:0 0 10px color-mix(in srgb,var(--brass) 65%,transparent)}
+#p2s4.p2-stage .sw{position:relative;width:56px;height:32px;border-radius: var(--shape-cap);background:color-mix(in srgb,var(--ink) 12%,transparent);border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);transition: background var(--dur-350),border-color var(--dur-350)}
+#p2s4.p2-stage .sw i{position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:var(--ink2);transition: transform var(--dur-400) var(--ease-0d3-1d4-0d45-1),background var(--dur-350)}
+#p2s4.p2-stage .sw[aria-pressed="true"]{background:color-mix(in srgb,var(--brass) 26%,transparent);border-color:var(--brass)}
+#p2s4.p2-stage .sw[aria-pressed="true"] i{transform:translateX(24px);background:var(--brass);box-shadow:0 0 10px color-mix(in srgb,var(--brass) 65%,transparent)}
 
 #p2s4 .cfg-stat{margin-top:auto;padding:16px var(--space-4);border-radius:var(--shape-card);background:color-mix(in srgb,var(--ink) 4.5%,transparent);border:1px solid color-mix(in srgb,var(--ink) 8%,transparent);display:flex;align-items:center;justify-content:space-between;font-size: var(--fs-13);color:var(--ink2);font-variant-numeric:tabular-nums}
 #p2s4 .cfg-stat b{font:300 28px/1 "Noto Serif SC",serif;color:var(--brass);margin:0 4px}
@@ -359,12 +359,12 @@
 #p2s3 .pinfo .p2-flow-title { min-width: 0; text-overflow: ellipsis; }
 #p2s2 .mrow { grid-template-columns: minmax(0,1fr) 4em 9em; }
 #p2s1 .frow { grid-template-columns: var(--space-7) minmax(0,1fr) auto; }
-#p2s1 .work .drop {
+#p2s1.p2-stage .work .drop {
   border-radius: var(--shape-panel);
   border: var(--frame-rim) dashed var(--line);
   background: linear-gradient(150deg, color-mix(in srgb, var(--high) 66%, transparent), transparent);
 }
-#p2s1 .drop:is(:hover, :focus-visible) { border-color: var(--brass); }
+#p2s1.p2-stage .drop:is(:hover, :focus-visible) { border-color: var(--brass); }
 #p2s1 .side .pnum { font-family: var(--token-font-display); }
 #p2s2 .mgrp-h, #p2s3 .pinfo .p2-flow-title, #p2s4 .opt-row .lb,
 #p2s5 .slots-pane .sh, .fy-extract-title {

@@ -958,7 +958,7 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
             configured = id;
             var projection = Assert.IsType<TabletUiProjection>(await uiSource.ReadAsync(0, false, false, ct));
             Assert.Equal(label, projection.HostModelLabel);
-            Assert.DoesNotContain("private-label", JsonSerializer.Serialize(projection), StringComparison.Ordinal);
+            Assert.DoesNotContain("private-label", AntiLeakJson.Serialize(projection), StringComparison.Ordinal);
         }
         configured = null;
         var tabletProj = await uiSource.ReadAsync(0, false, false, ct);

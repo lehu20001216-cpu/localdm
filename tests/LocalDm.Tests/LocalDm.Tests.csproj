@@ -29,6 +29,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\LocalDm.Core.Tests\AntiLeakGuardScanner.cs" Link="Shared\AntiLeakGuardScanner.cs" />
+    <Compile Include="..\LocalDm.Core.Tests\AntiLeakJson.cs" Link="Shared\AntiLeakJson.cs" />
     <Compile Include="..\LocalDm.Core.Tests\FixturePath.cs" Link="Shared\FixturePath.cs" />
     <Compile Include="..\LocalDm.Core.Tests\SyntheticPackage.cs" Link="Shared\SyntheticPackage.cs" />
     <Compile Include="..\LocalDm.Core.Tests\SyntheticPng.cs" Link="Shared\SyntheticPng.cs" />

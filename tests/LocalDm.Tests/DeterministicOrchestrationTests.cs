@@ -169,7 +169,7 @@ public sealed class DeterministicOrchestrationTests : IDisposable
             "pkg-37327a10beae-1.json");
         if (!File.Exists(pkgPath))
         {
-            return;
+            Assert.Skip($"未找到外部实本包 {pkgPath}，跳过实包校验（非本机环境无版权剧本文件）。");
         }
 
         await using var stream = File.OpenRead(pkgPath);

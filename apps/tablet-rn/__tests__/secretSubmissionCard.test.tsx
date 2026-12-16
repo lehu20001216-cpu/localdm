@@ -180,7 +180,6 @@ test('按题签逐题填写：选齐且暗号完整才能提交，交完只剩�
     const code = () => document.querySelector<HTMLInputElement>('input[aria-label="输入密码"]')!;
     expect(submit().disabled).toBe(true);
     expect(nav('上一题').disabled).toBe(true);
-    await act(async () => typeInto(code(), '274'));
     await turn('下一题');
     expect(container.textContent).toContain('秘密抉择');
     expect(container.textContent).toContain(choiceBefore.title);
@@ -192,7 +191,7 @@ test('按题签逐题填写：选齐且暗号完整才能提交，交完只剩�
     await act(async () => optionA.click());
     expect(submit().disabled).toBe(true);
     await turn('上一题');
-    expect(code().value).toBe('274');
+    expect(code().value).toBe('');
     await act(async () => typeInto(code(), '2741'));
     expect(submit().disabled).toBe(false);
 
@@ -676,4 +675,147 @@ test.each(['原生', '网页'])('%s题签横划不抢纵向滚动，第二指与
     await gesture(64, 0);
     expect(document.body.textContent).toContain('middle');
   });
+});
+
+test('密码上限对齐后端 128 字、简答上限对齐后端 500 字', async () => {
+  const longCode = 'A'.repeat(128);
+  const overCode = 'A'.repeat(140);
+  const longText = '测'.repeat(500);
+  const overText = '测'.repeat(540);
+  let current: TabletSubmissionsSnapshot = {
+    ...before,
+    items: [passcodeBefore, short('long-text')],
+  };
+  const post = jest.fn<
+    ReturnType<TabletSubmissionClient['submitSubmission']>,
+    Parameters<TabletSubmissionClient['submitSubmission']>
+  >(async (id, _context, values) => {
+    current = {
+      ...current,
+      items: current.items.map(item =>
+        item.submissionId === id
+          ? { ...item, mySubmission: { values: [...values], submittedAt }, submittedCount: 1 }
+          : item,
+      ),
+    };
+    return { status: 200, body: { ok: true, code: 'SUBMITTED', message: '已私密提交。', item: null } };
+  });
+  await exercise({ readSubmissions: async () => ({ status: 200, body: current }), submitSubmission: post }, async () => {
+    await typeAnswer(overCode);
+    expect(document.querySelector('input')!.value).toHaveLength(128);
+    expect(document.querySelector('input')!.value).toBe(longCode);
+    await turn('下一题');
+    await typeAnswer(overText);
+    expect(document.querySelector('input')!.value).toHaveLength(500);
+    expect(document.querySelector('input')!.value).toBe(longText);
+    await turn('私密提交');
+    expect(post).toHaveBeenCalledWith('door-code', expect.any(Object), [longCode]);
+    expect(post).toHaveBeenCalledWith('long-text', expect.any(Object), [longText]);
+  });
+});
+
+test('揭晓前允许修改已提交答案并重新提交，揭晓后锁定修改入口', async () => {
+  let current: TabletSubmissionsSnapshot = {
+    ...before,
+    items: [
+      { ...short('editable-q'), mySubmission: { values: ['初版答案'], submittedAt }, submittedCount: 1, revealed: false },
+    ],
+  };
+  const post = jest.fn<
+    ReturnType<TabletSubmissionClient['submitSubmission']>,
+    Parameters<TabletSubmissionClient['submitSubmission']>
+  >(async (id, _context, values) => {
+    current = {
+      ...current,
+      items: current.items.map(item =>
+        item.submissionId === id
+          ? { ...item, mySubmission: { values: [...values], submittedAt }, submittedCount: 1 }
+          : item,
+      ),
+    };
+    return { status: 200, body: { ok: true, code: 'SUBMITTED', message: '已私密提交。', item: null } };
+  });
+  await exercise({ readSubmissions: async () => ({ status: 200, body: current }), submitSubmission: post }, async (render) => {
+    // 已提交但未揭晓：显示回执并提供「修改答案」
+    const editBtn = document.querySelector<HTMLButtonElement>('[data-testid="secret-edit-btn"]');
+    expect(editBtn).not.toBeNull();
+    await act(async () => editBtn!.click());
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="秘密回答"]')!;
+    expect(input.value).toBe('初版答案');
+    await act(async () => typeInto(input, '修订后的答案'));
+    await turn('私密提交');
+    expect(post).toHaveBeenCalledWith('editable-q', expect.any(Object), ['修订后的答案']);
+    expect(document.querySelector('input')).toBeNull();
+
+    // 主持人揭晓后：不再提供修改入口
+    current = {
+      ...current,
+      items: current.items.map(item => ({ ...item, revealed: true })),
+    };
+    await render('a', 1);
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="secret-toggle"]')!.click());
+    expect(document.querySelector('[data-testid="secret-edit-btn"]')).toBeNull();
+  });
+});
+
+test('renderQuestion 模式下多题报错同步 activeIndex 定位到出错题', async () => {
+  const current: TabletSubmissionsSnapshot = {
+    ...before,
+    items: [short('q1'), passcodeBefore],
+  };
+  const post = jest.fn<
+    ReturnType<TabletSubmissionClient['submitSubmission']>,
+    Parameters<TabletSubmissionClient['submitSubmission']>
+  >(async (id) => {
+    if (id === 'door-code') {
+      return { status: 200, body: { ok: false, code: 'INCORRECT_PASSCODE', message: '密码不对，请再试一次。', item: null } };
+    }
+    return { status: 200, body: { ok: true, code: 'SUBMITTED', message: '已提交', item: null } };
+  });
+  const captured: Array<{ activeIndex?: number; error?: string | null; onChangeDraft?: (id: string, v: string) => void; onSubmit?: () => void; onChangeIndex?: (i: number) => void }> = [];
+  const dom = new JSDOM('<!doctype html><div id="root"></div>');
+  const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const old = Object.keys(globals).map(name => Object.getOwnPropertyDescriptor(globalThis, name));
+  Object.entries(globals).forEach(([name, value]) => Object.defineProperty(globalThis, name, { configurable: true, value }));
+  const root = createRoot(document.getElementById('root')!);
+  try {
+    await act(async () => {
+      root.render(
+        <SecretSubmissionCard
+          api={{ readSubmissions: async () => ({ status: 200, body: current }), submitSubmission: post }}
+          online
+          sessionId={before.sessionId}
+          generation={4}
+          phaseId={before.phaseId}
+          revision={7}
+          roleId="role-a"
+          renderQuestion={(props) => {
+            captured.push(props);
+            return null;
+          }}
+        />,
+      );
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const latest = () => captured[captured.length - 1]!;
+    expect(latest().activeIndex).toBe(0);
+    await act(async () => {
+      latest().onChangeDraft?.('q1', '线索推理');
+      latest().onChangeDraft?.('door-code', 'WRONGPASSCODE');
+    });
+    // 玩家留在第 0 题点击提交，第 1 题密码报错时 activeIndex 自动同步跳到 1
+    await act(async () => {
+      latest().onSubmit?.();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(latest().activeIndex).toBe(1);
+    expect(latest().error).toBe('密码不对，请再试一次。');
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    Object.keys(globals).forEach((name, i) => {
+      if (old[i]) Object.defineProperty(globalThis, name, old[i]!);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
 });

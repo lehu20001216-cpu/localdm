@@ -1,8 +1,10 @@
 import { PrivateClueCards } from './components/PrivateClueCards'
 import { HostDial, Spectrum } from './components/HostDial'
 import { V2Icon } from './components/V2Icon'
+import { QrCodeSvg } from './components/QrCodeSvg'
 import { SeatArc, seatImages } from './SeatArc'
 import bootLogoUrl from './assets/paletale.ico?url'
+import prepChessboardUrl from './assets/prep-chessboard.webp?url'
 import { applyPack, paletteVariables, readPack } from './runtimePack'
 import { hexToRgbTuple } from './coverTheme'
 import { readPalette } from '../../../design/tokens/runtimePalette'
@@ -196,9 +198,15 @@ function hasStageControlContent(state: PcShellSnapshot): boolean {
   )
 }
 
-const cnNumerals = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二']
+const cnDigits = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九']
 function toCnNum(n: number): string {
-  return cnNumerals[n - 1] ?? String(n)
+  if (!Number.isInteger(n) || n < 1 || n > 99) return String(n)
+  if (n < 10) return cnDigits[n]
+  if (n === 10) return '十'
+  if (n < 20) return `十${cnDigits[n - 10]}`
+  const tens = Math.floor(n / 10)
+  const ones = n % 10
+  return `${cnDigits[tens]}十${cnDigits[ones]}`
 }
 
 // 设计稿 #p4s1 .wave-live 的 15 条声纹：--h 与 animation-delay 取自设计稿演示值（原文）。
@@ -617,10 +625,12 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
   const lastJumpTriggerRef = useRef<HTMLButtonElement | null>(null)
   const indexTrigger = useRef<HTMLButtonElement>(null)
   let groups = groupPhases(phases)
-  const explicitActs = phases.flatMap((phase, index) => {
-    const label = phase.title.match(/^(第一幕|上篇|下篇|第三幕|终幕)\s*[·:：]/)?.[1]
-    return label ? [{ label, index }] : []
-  })
+  const explicitActs: { label: string; index: number }[] = []
+  for (const [index, phase] of phases.entries()) {
+    const label = phase.title.match(/^(第一幕|上篇|下篇|第三幕|终局|终章|终幕)\s*[·:：]/)?.[1]
+    if (!label || explicitActs.at(-1)?.label === label) continue
+    explicitActs.push({ label, index })
+  }
   if (explicitActs.length > 1 && !groups.some(group => group.label === '终局')) {
     groups = explicitActs.map((act, index) => ({
       label: act.label,
@@ -2574,7 +2584,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
       />
       <aside
         ref={paneRef}
-        className={'fy-log fy-glass glass log' + (open ? ' is-open' : '')}
+        className={'fy-log glass log' + (open ? ' is-open' : '')}
         aria-label="本局记录"
         aria-hidden={!open}
         inert={!open}
@@ -4100,7 +4110,7 @@ const HostComposerDock = memo(function HostComposerDock({
 function ProductionHost({
   state, run, logOpen, onCloseLog, logTriggerRef, narrowDrawer, showEdgeHandle, stageControlOpen, setStageControlOpen,
   model, effort, modelPicker, spaceHeldRef, pendingStopRef, onOpenQr, reducedMotion, enteredFromEmpty = false, pauseRevealing = false, qrOpen = false,
-  narrationSize, onNarrationSizeChange,
+  narrationSize, onNarrationSizeChange, truthConsole, setTruthConsole,
 }: {
   state: PcShellSnapshot
   run: Run
@@ -4123,6 +4133,8 @@ function ProductionHost({
   qrOpen?: boolean
   narrationSize: NarrationSizeKey
   onNarrationSizeChange: (next: NarrationSizeKey) => void
+  truthConsole: boolean
+  setTruthConsole: (next: boolean) => void
 }) {
   const [isDictating, setIsDictating] = useState(false)
 
@@ -4218,7 +4230,6 @@ function ProductionHost({
   const revealKick = currentPhase ? `终 · 第${toCnNum(currentPhase.number)}环` : '终章'
   const revealPhaseCount = session.phases.length
   const [revealLit, setRevealLit] = useState(false)
-  const [truthConsole, setTruthConsole] = useState(false)
   const [readAhead, setReadAhead] = useState(0)
   const [revealTitleFormed, setRevealTitleFormed] = useState(false)
   const [revealBeamOpen, setRevealBeamOpen] = useState(false)
@@ -4297,7 +4308,7 @@ function ProductionHost({
     at(5600, () => { setRevealRecapVisible(true); setRevealNodeCount(0) })
     for (let index = 0; index < revealPhaseCount; index++) at(11800 + index * 160, () => setRevealNodeCount(index + 1))
     return () => timers.forEach(window.clearTimeout)
-  }, [revealText, revealLineCount, revealPhaseCount, reducedMotion])
+  }, [revealText, revealLineCount, revealPhaseCount, reducedMotion, setTruthConsole])
 
 
   const startAction = session.actions.find(a => a.command === 'session.start')
@@ -4614,7 +4625,7 @@ function ProductionHost({
       <section className="sc on" data-live-scene="prep" data-testid="chat-scroll" aria-label="准备开局">
         <div className="bd" aria-hidden="true" />
         <div className="prep v2-prep" role="group" aria-label="入座席位与开局" data-testid="prep-state" data-many={arrivalSeats.length>(narrowDrawer?7:10)||undefined}>
-          <div className="ring" aria-hidden="true" />
+          <div className="ring" aria-hidden="true" data-testid="prep-backdrop" style={{ backgroundImage: `url(${prepChessboardUrl})` }} />
           <div className="tt0"><h1 className="h" data-testid="prep-title">{session.title || '准备开始这一局'}</h1>
             <p data-testid="prep-meta">{totalSeats ? toCnNum(totalSeats)+'人' : '待入座'}{'\u3000'}{toCnNum(session.phases.length)}环</p>
           </div>
@@ -4631,10 +4642,18 @@ function ProductionHost({
               } })
             }} />
           <div className="ctr" style={{top:590}}>
-            {tablet?.running && onOpenQr && (tablet.qrCodeDataUrl || url) &&
-              <button type="button" className={tablet.qrCodeDataUrl?'qr':'tx'} onClick={onOpenQr} aria-label={tablet.qrCodeDataUrl?'平板扫码，点开放大':'连接平板，查看地址'}>
-                {tablet.qrCodeDataUrl ? <img src={tablet.qrCodeDataUrl} alt="" /> : '查看连接地址'}
-              </button>}
+            {tablet?.running && (tablet.qrCodeDataUrl || url) && (
+              <button
+                type="button"
+                className="qr"
+                data-testid="prep-qr"
+                disabled={!onOpenQr}
+                onClick={onOpenQr}
+                aria-label="平板扫码，点开放大"
+              >
+                {tablet.qrCodeDataUrl ? <img src={tablet.qrCodeDataUrl} alt="" /> : <QrCodeSvg value={url!} />}
+              </button>
+            )}
             {code && <b><span className="sr-only">房间码 </span>{code}</b>}
           </div>
           <div className="prep-feedback">
@@ -4795,12 +4814,12 @@ function ProductionHost({
             })()}
           </div>
           <BgmChannelStrip stage host={host} run={run}/>
-          {!!released.length && <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>
+          {!!released.length && <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} title={`已公开 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>
             {released.slice(-9).map((label,k) => {
               const url = approved.get(label)
               return url ? <img src={url} alt="" key={k} draggable={false} onError={()=>failed(url)} style={{'--k': k} as CSSProperties}/>
               : <span key={k} className="card-name">{label}</span>
-            })}<b>{released.length}</b>
+            })}
           </button>}
           {narrowDrawer && stageControlOpen && <div className="ex">
             <p className="gd2">{session.guidance || '本环暂无指引'}</p>
@@ -4824,15 +4843,19 @@ function ProductionHost({
               const visible=index < shownLines
               return <p key={index} data-testid={'truth-line-'+(index+1)} data-page-number={index+1}
                 className={visible ? index===shownLines-1 ? 'on nw' : 'on' : ''}
-                aria-hidden={!visible}>{visible ? <><span className="sr-only">第 {index + 1} 页 / 共 {revealLineCount} 页：</span>{line}</> : null}</p>
+                aria-hidden={!visible}><span className="sr-only">第 {index + 1} 页 / 共 {revealLineCount} 页：</span>{line}</p>
             })}
           </div>
           <div className="ctl">
             {speechButtons}
-            <button type="button" className="tx" onClick={() => setTruthConsole(true)}>场控</button>
           </div>
-          {shownLines < revealLineCount && <button className="cta go1" type="button"
-            onClick={()=>setReadAhead(shownLines+1)}>继续</button>}
+          {shownLines < revealLineCount && <button className="cta go1" type="button" data-testid="truth-continue"
+            title={`显示下一段（${shownLines}/${revealLineCount}）`}
+            onClick={() => {
+              const next = Math.min(revealLineCount, shownLines + 1)
+              setReadAhead(next)
+              if (next >= revealLineCount) setRevealRecapVisible(true)
+            }}>继续</button>}
           <PhaseTimeline stage phases={session.phases} stageGuidance={session.guidance} run={run}
             revealMode revealActive revealNodeCount={revealNodeCount}
             revealRecapVisible={revealRecapVisible} completeAction={shownLines >= revealLineCount ? completeAction : undefined}/>
@@ -5868,10 +5891,12 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   useLayoutEffect(() => applyPack(document.documentElement, experience, effectiveLight,
     paletteKey ? JSON.parse(paletteKey) : undefined), [experience, effectiveLight, paletteKey])
   const isP2Wizard = effectivePage === 'wizard' && !!state?.wizard && ['Folder','Groups','Extracting','Extract','Flow','Done'].includes(state.wizard.step)
+  const [truthConsole, setTruthConsole] = useState(false)
   const inActiveHost = !!state && effectivePage === 'host' && state.session.hasSession && state.session.state !== 'Prepared'
   const launchScreen = !!state && state.session.hasSession && state.session.state !== 'Prepared'
     && state.session.phases.find(phase => phase.isCurrent)?.number === 1 && state.session.label === '0:00' && !state.host.countdownStatus
   const showBackdropControl = !!(state && inActiveHost && !launchScreen && publicHostBackdropHash(state))
+  const showTruthTopbarReturn = !!(state && inActiveHost && !launchScreen && state.session.revealedText?.trim() && !truthConsole)
   const hasControls = !!state && hasStageControlContent(state)
   const showStageControlTrigger = inActiveHost && hasControls && narrowDrawer
   const showNarrowDrawerHandle = inActiveHost && hasControls && narrowDrawer && !logOpen
@@ -6232,6 +6257,18 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             <div className="cap">
               {inActiveHost && !launchScreen && (
                 <>
+                  {showTruthTopbarReturn && (
+                    <button
+                      type="button"
+                      className="ib"
+                      data-testid="truth-return-host"
+                      title="返回主持场控"
+                      aria-label="返回主持场控"
+                      onClick={() => setTruthConsole(true)}
+                    >
+                      <V2Icon name="back" />
+                    </button>
+                  )}
                   {showBackdropControl && (
                     <BackdropControl key={state.session.sessionId} />
                   )}
@@ -6538,6 +6575,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               onOpenQr={openQrModal}
               narrationSize={narrationSize}
               onNarrationSizeChange={setNarrationSize}
+              truthConsole={truthConsole}
+              setTruthConsole={setTruthConsole}
             />
           ) : effectivePage === 'settings' ? (
             <ProductionSettings
@@ -6570,7 +6609,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   <div className={'fy-pair-qr qr' + (pairReady ? ' is-ready' : '')}>
                     {state.tablet.qrCodeDataUrl
                       ? <TabletQrCard tablet={{ ...state.tablet, selectedAddress: pairAddress }} size={212} />
-                      : <span className="fy-pair-qr-pending">可复制下方局域网地址连接平板</span>}
+                      : pairAddress
+                        ? <div className="fy-qr-card"><div className="fy-qr-frame" style={{ color: 'var(--v2-day-ink)' }}><QrCodeSvg value={pairAddress} className="fy-qr-img" /></div><div className="fy-qr-url">{pairAddress}</div></div>
+                        : <span className="fy-pair-qr-pending">可复制下方局域网地址连接平板</span>}
                     <P5QrGrid address={pairAddress} />
                   </div>
                   <div className="fy-pair-addr-row">

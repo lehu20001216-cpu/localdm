@@ -426,6 +426,53 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
 
     expect(screen.getByText('待发线索A')).toBeVisible()
   })
+
+  it('PC 06 主持主控台线索卡区不渲染孤立计数数字且保留全部真实场控入口', async () => {
+    const released = ['线索1', '线索2', '线索3', '线索4', '线索5', '线索6']
+    const snapshot = makeV5Snapshot()
+    snapshot.session = {
+      ...snapshot.session,
+      releasedMaterials: released,
+      releasedMaterialImages: released.map((materialId, index) => ({
+        materialId,
+        imageUrl: `/public-card-image/${'0'.repeat(63)}${index}`,
+      })),
+      actions: [
+        { command: 'session.advance', label: '进入下一环', enabled: true },
+        { command: 'session.revert', label: '退回上一环', enabled: true },
+        { command: 'session.pause-resume', label: '暂停本局', enabled: true },
+      ],
+    }
+    snapshot.host = {
+      ...snapshot.host,
+      currentBgmId: 'bgm-1',
+      currentBgmName: 'Cruel night',
+      bgmPaused: false,
+      bgmMuted: false,
+      bgmVolume: 70,
+      canToggleBgmMute: true,
+      bgmTracks: [{ id: 'bgm-1', title: 'Cruel night', phaseTitle: '序章' }],
+    }
+
+    renderV5(snapshot)
+    const scene = document.querySelector('[data-live-scene="host"]')
+    expect(scene).not.toBeNull()
+
+    const clueStrip = screen.getByRole('button', { name: '看已公开的 6 项线索' })
+    expect(clueStrip.querySelector('b')).toBeNull()
+    expect(clueStrip.textContent?.trim()).toBe('')
+    expect(clueStrip.querySelectorAll('img')).toHaveLength(6)
+
+    // 保留全部真实主控台入口：BGM、朗读播控、流程推进、本局记录抽屉
+    expect(screen.getByTestId('bgm-channel-strip')).toBeTruthy()
+    expect(screen.getByTestId('bgm-play-toggle')).toBeTruthy()
+    expect(screen.getByTestId('flow-cta')).toBeTruthy()
+    expect(screen.getByTestId('catalog-pill')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '本局记录' })).toBeTruthy()
+
+    fireEvent.click(clueStrip)
+    expect(screen.getByRole('heading', { name: /已公开的线索/ })).toBeTruthy()
+  })
 })
 
 it('A5 已入座但没有在线管理员时禁止开局，电脑可从座位授权', async () => {
@@ -472,4 +519,51 @@ it.each([false,true])('入座准备保留原始座位顺序，必须人工开局
   expect(screen.getByTestId('prep-start')).toBeEnabled()
   await act(async()=>{fireEvent.click(screen.getByTestId('prep-start'))})
   expect(sent.filter(x=>x.command==='session.start')).toHaveLength(1)
+})
+
+it('PC 05：开局入座展示棋盘人物底图，宿主未提供二维码图片时按真实连接地址动态生成二维码', () => {
+  const snapshot = makeV5Snapshot()
+  snapshot.session.state = 'Prepared'
+  snapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
+  snapshot.tablet = {
+    ...snapshot.tablet!,
+    running: true,
+    qrCodeDataUrl: null,
+    selectedAddress: 'http://192.168.1.108:5188/',
+    localUrl: 'http://127.0.0.1:5188/',
+    joinedRoles: [],
+    seats: [],
+    devices: [],
+  }
+  renderV5(snapshot)
+
+  const backdrop = screen.getByTestId('prep-backdrop')
+  expect(backdrop.style.backgroundImage).toMatch(/url\(/)
+
+  const qrButton = screen.getByTestId('prep-qr')
+  expect(qrButton.className).toContain('qr')
+  const dynamicSvg = qrButton.querySelector('[data-testid="dynamic-qr-svg"]')
+  expect(dynamicSvg).not.toBeNull()
+  expect(Number(dynamicSvg?.getAttribute('data-qr-size'))).toBeGreaterThanOrEqual(21)
+
+  fireEvent.click(qrButton)
+  const pairingDialog = screen.getByTestId('pairing-pane')
+  expect(pairingDialog.querySelector('[data-testid="dynamic-qr-svg"]')).not.toBeNull()
+
+  cleanup()
+  const hostQrSnapshot = makeV5Snapshot()
+  hostQrSnapshot.session.state = 'Prepared'
+  hostQrSnapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
+  hostQrSnapshot.tablet = {
+    ...hostQrSnapshot.tablet!,
+    running: true,
+    qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    selectedAddress: 'http://192.168.1.108:5188/',
+    joinedRoles: [],
+    seats: [],
+    devices: [],
+  }
+  renderV5(hostQrSnapshot)
+  const img = screen.getByTestId('prep-qr').querySelector('img')
+  expect(img?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=')
 })

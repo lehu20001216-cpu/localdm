@@ -154,4 +154,106 @@ public sealed class SeatTakeoverTests
             await app.StopAsync(ct);
         }
     }
+
+    [Fact]
+    public async Task Catalog_and_claim_conflict_expose_presence_and_takeover_countdown_metadata()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new Clock();
+        var content = new SpikeTabletContent(new TabletSpikeData
+        {
+            Roles = [new("r1", "甲"), new("r2", "乙")],
+            Cards = [],
+            RoleBooks = new Dictionary<string, RoleBookText>(),
+            AssetRoot = Path.GetTempPath(),
+            StoryTitle = "倒计时测试",
+        });
+        await using var app = TabletWebHost.Create(
+            content,
+            new Feed(),
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            Path.GetTempPath(),
+            time: clock);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            HttpClient Device(char id, char secret)
+            {
+                var client = new HttpClient(new HttpClientHandler { UseCookies = false })
+                {
+                    BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+                };
+                client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, new string(id, 20));
+                client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string(secret, 48));
+                return client;
+            }
+
+            async Task<JsonElement> Catalog(HttpClient client)
+            {
+                using var doc = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+                return doc.RootElement.Clone();
+            }
+
+            static JsonElement OwnerDevice(JsonElement catalog, string roleId) =>
+                catalog.GetProperty("devices").EnumerateArray().Single(d => d.GetProperty("roleId").GetString() == roleId);
+
+            using var a = Device('a', 'a');
+            using var b = Device('b', 'b');
+            using var c = Device('c', 'c');
+
+            Assert.Equal(HttpStatusCode.OK, (await a.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            _ = await Catalog(a);
+            Assert.Equal(HttpStatusCode.OK, (await c.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
+
+            // At t=0, unseated backup tablet B sees 0s ago and 45s remaining.
+            var cat0 = OwnerDevice(await Catalog(b), "r1");
+            Assert.True(cat0.GetProperty("online").GetBoolean());
+            Assert.Equal(0, cat0.GetProperty("lastSeenSecondsAgo").GetInt32());
+            Assert.Equal(45, cat0.GetProperty("takeoverAvailableInSeconds").GetInt32());
+
+            // Seated tablet C caches catalog ETag and still receives 304 as seconds pass (no in-game ETag churn).
+            using var cFirst = await c.GetAsync("/tablet/catalog", ct);
+            Assert.Equal(HttpStatusCode.OK, cFirst.StatusCode);
+            var cEtag = Assert.IsType<System.Net.Http.Headers.EntityTagHeaderValue>(cFirst.Headers.ETag);
+
+            // Advance 12s: B sees 12s ago / 33s remaining in both /tablet/catalog and 409 /tablet/claim.
+            clock.Advance(TimeSpan.FromSeconds(12));
+
+            using var cSecondReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/catalog");
+            cSecondReq.Headers.IfNoneMatch.Add(cEtag);
+            using var cSecond = await c.SendAsync(cSecondReq, ct);
+            Assert.Equal(HttpStatusCode.NotModified, cSecond.StatusCode);
+
+            var cat12 = OwnerDevice(await Catalog(b), "r1");
+            Assert.True(cat12.GetProperty("online").GetBoolean());
+            Assert.Equal(12, cat12.GetProperty("lastSeenSecondsAgo").GetInt32());
+            Assert.Equal(33, cat12.GetProperty("takeoverAvailableInSeconds").GetInt32());
+
+            using var conflictResp = await b.PostAsync("/tablet/claim?roleId=r1", null, ct);
+            Assert.Equal(HttpStatusCode.Conflict, conflictResp.StatusCode);
+            using var conflictDoc = JsonDocument.Parse(await conflictResp.Content.ReadAsStringAsync(ct));
+            Assert.Equal("TAKEN", conflictDoc.RootElement.GetProperty("reason").GetString());
+            Assert.Equal(12, conflictDoc.RootElement.GetProperty("lastSeenSecondsAgo").GetInt32());
+            Assert.Equal(33, conflictDoc.RootElement.GetProperty("takeoverAvailableInSeconds").GetInt32());
+
+            // Advance to 44s: still locked with 1s remaining.
+            clock.Advance(TimeSpan.FromSeconds(32));
+            var cat44 = OwnerDevice(await Catalog(b), "r1");
+            Assert.True(cat44.GetProperty("online").GetBoolean());
+            Assert.Equal(44, cat44.GetProperty("lastSeenSecondsAgo").GetInt32());
+            Assert.Equal(1, cat44.GetProperty("takeoverAvailableInSeconds").GetInt32());
+
+            // Advance past 45s (to 46s): offline, 0s remaining, takeover token issued.
+            clock.Advance(TimeSpan.FromSeconds(2));
+            var cat46 = OwnerDevice(await Catalog(b), "r1");
+            Assert.False(cat46.GetProperty("online").GetBoolean());
+            Assert.Equal(46, cat46.GetProperty("lastSeenSecondsAgo").GetInt32());
+            Assert.Equal(0, cat46.GetProperty("takeoverAvailableInSeconds").GetInt32());
+            Assert.False(string.IsNullOrEmpty(cat46.GetProperty("takeoverToken").GetString()));
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+        }
+    }
 }
