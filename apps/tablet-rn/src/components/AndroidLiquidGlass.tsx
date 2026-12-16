@@ -23,6 +23,10 @@ export interface AndroidLiquidGlassProps {
   variant?: AndroidGlassVariant;
   role?: AndroidGlassRole;
   borderRadius?: number;
+  borderTopLeftRadius?: number;
+  borderTopRightRadius?: number;
+  borderBottomLeftRadius?: number;
+  borderBottomRightRadius?: number;
   /** Base panel/background hex color used to harmonize depth tinting */
   baseColor?: string;
   /** Optional explicit tint override */

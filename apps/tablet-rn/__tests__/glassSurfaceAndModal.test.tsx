@@ -118,6 +118,7 @@ jest.mock('react-native', () => {
     },
     StyleSheet: {
       create: (s: unknown) => s,
+      flatten,
       absoluteFill: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 },
     },
     View: ({ children, style, testID, pointerEvents }: any) =>
@@ -523,5 +524,55 @@ describe('GlassSurface / GlassModal 原生 Apple Liquid Glass 与回退一致性
     const dimIos = container.querySelector('[data-testid="glass-modal-dim"]')!;
     expect(dimIos.querySelector('[data-testid="android-liquid-glass"]')).toBeNull();
     expect(JSON.parse(dimIos.getAttribute('data-style') || '{}').backgroundColor).not.toBe('transparent');
+  }));
+
+  test('Android GlassModal variant="sheet" (sheetRoundAll=false) passes square bottom corners to AndroidLiquidGlass', withDom(async (container, root) => {
+    const { SHAPE } = require('../src/theme/tokens');
+    mockPlatformOS = 'android';
+    mockApp = { glassStyle: 'regular' };
+
+    await act(async () => {
+      root.render(
+        <GlassModal visible onClose={jest.fn()} variant="sheet">
+          <span>bottom sheet</span>
+        </GlassModal>,
+      );
+    });
+
+    const glassLayer = container.querySelector('[data-testid="android-liquid-glass"]')!;
+    expect(glassLayer).not.toBeNull();
+    const glassStyle = JSON.parse(glassLayer.getAttribute('data-style') || '{}');
+    expect(glassStyle.borderTopLeftRadius).toBe(SHAPE.sheet);
+    expect(glassStyle.borderTopRightRadius).toBe(SHAPE.sheet);
+    expect(glassStyle.borderBottomLeftRadius).toBe(0);
+    expect(glassStyle.borderBottomRightRadius).toBe(0);
+
+    // Fallback rim inside AndroidLiquidGlass also keeps square bottom corners
+    const rimNode = Array.from(glassLayer.querySelectorAll('div')).find((el) => {
+      const st = JSON.parse(el.getAttribute('data-style') || '{}');
+      return st.borderWidth === 1;
+    });
+    expect(rimNode).toBeDefined();
+    const rimStyle = JSON.parse(rimNode!.getAttribute('data-style') || '{}');
+    expect(rimStyle.borderTopLeftRadius).toBe(SHAPE.sheet);
+    expect(rimStyle.borderTopRightRadius).toBe(SHAPE.sheet);
+    expect(rimStyle.borderBottomLeftRadius).toBe(0);
+    expect(rimStyle.borderBottomRightRadius).toBe(0);
+
+    // When sheetRoundAll=true, all four corners use SHAPE.sheet
+    await act(async () => {
+      root.render(
+        <GlassModal visible onClose={jest.fn()} variant="sheet" sheetRoundAll>
+          <span>rounded sheet</span>
+        </GlassModal>,
+      );
+    });
+    const roundedStyle = JSON.parse(
+      container.querySelector('[data-testid="android-liquid-glass"]')!.getAttribute('data-style') || '{}',
+    );
+    expect(roundedStyle.borderTopLeftRadius).toBe(SHAPE.sheet);
+    expect(roundedStyle.borderTopRightRadius).toBe(SHAPE.sheet);
+    expect(roundedStyle.borderBottomLeftRadius).toBe(SHAPE.sheet);
+    expect(roundedStyle.borderBottomRightRadius).toBe(SHAPE.sheet);
   }));
 });

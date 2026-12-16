@@ -5,13 +5,22 @@ const { createRoot } = require('react-dom/client');
 
 let mockPlatformOS: 'ios' | 'android' | 'web' = 'android';
 let mockLiquidGlassAvailable = true;
+const mockLayoutHandlers = new Set<(e: { nativeEvent: { layout: { width: number; height: number } } }) => void>();
+
+async function fireAllLayouts(width: number, height: number) {
+  await act(async () => {
+    for (const cb of Array.from(mockLayoutHandlers)) {
+      cb({ nativeEvent: { layout: { width, height } } });
+    }
+  });
+}
 
 jest.mock('@shopify/react-native-skia', () => {
   const React = require('react');
   return {
     Canvas: ({ children, style }: any) =>
       React.createElement('div', { 'data-testid': 'skia-canvas', 'data-style': JSON.stringify(style ?? {}) }, children),
-    RoundedRect: ({ children, style, strokeWidth, color, r, x, y, width, height }: any) =>
+    RoundedRect: ({ children, style, strokeWidth, color, r, x, y, width, height, rect }: any) =>
       React.createElement(
         'div',
         {
@@ -21,6 +30,7 @@ jest.mock('@shopify/react-native-skia', () => {
           'data-color': color ?? '',
           'data-r': r ?? '',
           'data-rect': JSON.stringify({ x, y, width, height }),
+          'data-rrect': rect ? JSON.stringify(rect) : '',
         },
         children,
       ),
@@ -162,15 +172,24 @@ jest.mock('react-native', () => {
     AppState: { addEventListener: () => ({ remove: () => {} }) },
     StyleSheet: {
       create: (s: unknown) => s,
+      flatten,
       absoluteFill: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 },
     },
     useWindowDimensions: () => ({ width: 1280, height: 800 }),
-    View: ({ children, style, testID, pointerEvents }: any) =>
-      React.createElement(
+    View: ({ children, style, testID, pointerEvents, onLayout }: any) => {
+      React.useEffect(() => {
+        if (!onLayout) return;
+        mockLayoutHandlers.add(onLayout);
+        return () => {
+          mockLayoutHandlers.delete(onLayout);
+        };
+      }, [onLayout]);
+      return React.createElement(
         'div',
         { 'data-testid': testID, 'data-style': JSON.stringify(flatten(style)), 'data-events': pointerEvents },
         children,
-      ),
+      );
+    },
     Text: ({ children }: any) => React.createElement('span', null, children),
     Pressable: ({ children, onPress, testID }: any) =>
       React.createElement(
@@ -215,6 +234,7 @@ describe('Android Skia Liquid Glass (0kzh/glisse recipe)', () => {
   beforeEach(() => {
     mockPlatformOS = 'android';
     mockLiquidGlassAvailable = true;
+    mockLayoutHandlers.clear();
   });
 
   test('resolveAndroidGlassRecipe adapts day (#ebe8e1) and night (#090c0b) themes across clear/regular/solid', () => {
@@ -237,13 +257,30 @@ describe('Android Skia Liquid Glass (0kzh/glisse recipe)', () => {
     expect(reducedTrans.fillTop).toBe('#faf8f3');
   });
 
-  test('renders Skia Canvas with depth gradient, radial refraction bloom, specular rim bevel, and press sheen', withDom(async (container, root) => {
+  test('defers Skia Canvas until onLayout reports valid dimensions (no 120x48 flash) and renders all layers after layout', withDom(async (container, root) => {
     await act(async () => {
       root.render(<AndroidSkiaGlass dark variant="regular" role="capsule" borderRadius={28} baseColor="#131816" pressed={false} reduced={false} />);
     });
 
+    // Before onLayout fires: no Skia Canvas and no placeholder 120x48 rect is mounted
+    expect(container.querySelector('[data-testid="skia-canvas"]')).toBeNull();
+    expect(container.querySelector('[data-testid="skia-rounded-rect"]')).toBeNull();
+    const preLayoutShell = container.querySelector('[data-testid="android-liquid-glass"]')!;
+    expect(preLayoutShell).not.toBeNull();
+    expect(JSON.parse(preLayoutShell.getAttribute('data-style')!)).toMatchObject({
+      borderTopLeftRadius: 28,
+      borderTopRightRadius: 28,
+      borderBottomRightRadius: 28,
+      borderBottomLeftRadius: 28,
+    });
+
+    // Trigger onLayout with real dimensions
+    await fireAllLayouts(240, 64);
+
     expect(container.querySelector('[data-testid="skia-canvas"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="skia-radial-gradient"]')).not.toBeNull();
+    const firstRect = JSON.parse(container.querySelector('[data-testid="skia-rounded-rect"]')!.getAttribute('data-rect')!);
+    expect(firstRect).toEqual({ x: 0, y: 0, width: 240, height: 64 });
     const strokes = container.querySelectorAll('[data-paint-style="stroke"]');
     expect(strokes.length).toBe(1);
     const rectsUnpressed = container.querySelectorAll('[data-testid="skia-rounded-rect"]').length;
@@ -261,6 +298,54 @@ describe('Android Skia Liquid Glass (0kzh/glisse recipe)', () => {
     });
     const rectsReduced = container.querySelectorAll('[data-testid="skia-rounded-rect"]').length;
     expect(rectsReduced).toBe(rectsUnpressed);
+  }));
+
+  test('supports per-corner radii with clamped NonUniformRRect geometry and stroke inset (bottom sheet square corners)', withDom(async (container, root) => {
+    await act(async () => {
+      root.render(
+        <AndroidSkiaGlass
+          dark
+          variant="regular"
+          role="modal"
+          borderRadius={28}
+          borderBottomLeftRadius={0}
+          borderBottomRightRadius={0}
+          baseColor="#131816"
+        />,
+      );
+    });
+
+    // Wrapper applies exact per-corner radii before layout
+    const shell = container.querySelector('[data-testid="android-liquid-glass"]')!;
+    expect(JSON.parse(shell.getAttribute('data-style')!)).toMatchObject({
+      borderTopLeftRadius: 28,
+      borderTopRightRadius: 28,
+      borderBottomLeftRadius: 0,
+      borderBottomRightRadius: 0,
+    });
+
+    // Layout height 40 clamps top radii to Math.min(28, 40/2) = 20 while bottom stays 0
+    await fireAllLayouts(320, 40);
+
+    const fillRectNode = container.querySelector('[data-testid="skia-rounded-rect"][data-paint-style="fill"]')!;
+    const fillRRect = JSON.parse(fillRectNode.getAttribute('data-rrect')!);
+    expect(fillRRect).toEqual({
+      rect: { x: 0, y: 0, width: 320, height: 40 },
+      topLeft: { x: 20, y: 20 },
+      topRight: { x: 20, y: 20 },
+      bottomRight: { x: 0, y: 0 },
+      bottomLeft: { x: 0, y: 0 },
+    });
+
+    const strokeRectNode = container.querySelector('[data-testid="skia-rounded-rect"][data-paint-style="stroke"]')!;
+    const strokeRRect = JSON.parse(strokeRectNode.getAttribute('data-rrect')!);
+    expect(strokeRRect).toEqual({
+      rect: { x: 0.5, y: 0.5, width: 319, height: 39 },
+      topLeft: { x: 19.5, y: 19.5 },
+      topRight: { x: 19.5, y: 19.5 },
+      bottomRight: { x: 0, y: 0 },
+      bottomLeft: { x: 0, y: 0 },
+    });
   }));
 
   test('solid mode and Reduce Transparency render clean opaque View without Skia Canvas', withDom(async (container, root) => {
@@ -334,8 +419,10 @@ describe('Android Skia Liquid Glass (0kzh/glisse recipe)', () => {
       );
     });
 
-    // Zero Expo BlurView instances on Android; all floating glass surfaces use Skia Canvas
+    // Zero Expo BlurView instances on Android; all floating glass surfaces mount Skia Canvas once laid out
     expect(container.querySelector('[data-testid="expo-blur-view"]')).toBeNull();
+    expect(container.querySelector('[data-testid="skia-canvas"]')).toBeNull();
+    await fireAllLayouts(320, 64);
     expect(container.querySelectorAll('[data-testid="skia-canvas"]').length).toBeGreaterThanOrEqual(4);
   }));
 

@@ -187,6 +187,23 @@ export function GlassSurface({
         } as unknown as ViewStyle)
       : {};
 
+  const flatStyle: ViewStyle | undefined =
+    typeof StyleSheet.flatten === 'function'
+      ? StyleSheet.flatten(style)
+      : (Array.isArray(style)
+          ? Object.assign({}, ...style.flat(Infinity).filter(Boolean))
+          : (style as ViewStyle | undefined));
+  const resolvedBorderRadius =
+    typeof flatStyle?.borderRadius === 'number' ? flatStyle.borderRadius : borderRadius;
+  const androidTopLeftRadius =
+    typeof flatStyle?.borderTopLeftRadius === 'number' ? flatStyle.borderTopLeftRadius : undefined;
+  const androidTopRightRadius =
+    typeof flatStyle?.borderTopRightRadius === 'number' ? flatStyle.borderTopRightRadius : undefined;
+  const androidBottomLeftRadius =
+    typeof flatStyle?.borderBottomLeftRadius === 'number' ? flatStyle.borderBottomLeftRadius : undefined;
+  const androidBottomRightRadius =
+    typeof flatStyle?.borderBottomRightRadius === 'number' ? flatStyle.borderBottomRightRadius : undefined;
+
   return (
     <View style={[containerBase, webBackdropStyle, style, opaque && { backgroundColor: palette.panel }]}>
       {Platform.OS === 'ios' && glassPref !== 'solid' ? (
@@ -206,7 +223,11 @@ export function GlassSurface({
           dark={palette.isDark}
           variant={glassPref}
           role={modal ? 'modal' : 'chrome'}
-          borderRadius={borderRadius}
+          borderRadius={resolvedBorderRadius}
+          borderTopLeftRadius={androidTopLeftRadius}
+          borderTopRightRadius={androidTopRightRadius}
+          borderBottomLeftRadius={androidBottomLeftRadius}
+          borderBottomRightRadius={androidBottomRightRadius}
           baseColor={palette.panel}
           tintColor={modal ? modalTint : tintColor}
           solidColor={palette.panel}

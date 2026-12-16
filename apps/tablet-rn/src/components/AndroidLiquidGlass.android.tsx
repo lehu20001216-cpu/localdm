@@ -24,7 +24,10 @@ interface SkiaApi {
   vec: (x: number, y: number) => unknown;
 }
 
+let cachedSkia: SkiaApi | null | undefined;
+
 function loadSkia(): SkiaApi | null {
+  if (cachedSkia !== undefined) return cachedSkia;
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require('@shopify/react-native-skia');
@@ -35,18 +38,25 @@ function loadSkia(): SkiaApi | null {
       mod?.RadialGradient &&
       typeof mod?.vec === 'function'
     ) {
-      return {
+      cachedSkia = {
         Canvas: mod.Canvas,
         RoundedRect: mod.RoundedRect,
         LinearGradient: mod.LinearGradient,
         RadialGradient: mod.RadialGradient,
         vec: mod.vec,
       };
+      return cachedSkia;
     }
   } catch {
     // Skia native bindings may be absent in unit-test environments that do not mock Skia.
   }
+  cachedSkia = null;
   return null;
+}
+
+/** @internal Test helper to reset cached Skia lookup between mocked modules. */
+export function resetSkiaCacheForTests(): void {
+  cachedSkia = undefined;
 }
 
 function parseHexRgb(color: string | undefined, fallback: [number, number, number]): [number, number, number] {
@@ -175,6 +185,10 @@ export const AndroidLiquidGlass = React.memo(function AndroidLiquidGlass({
   variant = 'regular',
   role = 'chrome',
   borderRadius = 0,
+  borderTopLeftRadius,
+  borderTopRightRadius,
+  borderBottomLeftRadius,
+  borderBottomRightRadius,
   baseColor,
   tintColor,
   solidColor,
@@ -209,6 +223,20 @@ export const AndroidLiquidGlass = React.memo(function AndroidLiquidGlass({
     [dark, variant, role, baseColor, tintColor, solidColor, veilOpacity, reduceTransparency],
   );
 
+  const rawTL = Math.max(0, borderTopLeftRadius ?? borderRadius);
+  const rawTR = Math.max(0, borderTopRightRadius ?? borderRadius);
+  const rawBR = Math.max(0, borderBottomRightRadius ?? borderRadius);
+  const rawBL = Math.max(0, borderBottomLeftRadius ?? borderRadius);
+  const cornerRadiusStyle = useMemo(
+    () => ({
+      borderTopLeftRadius: rawTL,
+      borderTopRightRadius: rawTR,
+      borderBottomRightRadius: rawBR,
+      borderBottomLeftRadius: rawBL,
+    }),
+    [rawTL, rawTR, rawBR, rawBL],
+  );
+
   // Clean opaque surface when solid or Reduce Transparency is active.
   if (recipe.opaque) {
     return (
@@ -217,7 +245,8 @@ export const AndroidLiquidGlass = React.memo(function AndroidLiquidGlass({
         pointerEvents="none"
         style={[
           StyleSheet.absoluteFill,
-          { borderRadius, backgroundColor: recipe.solidColor },
+          cornerRadiusStyle,
+          { backgroundColor: recipe.solidColor },
         ]}
       />
     );
@@ -225,16 +254,13 @@ export const AndroidLiquidGlass = React.memo(function AndroidLiquidGlass({
 
   const skia = loadSkia();
   const showSheen = pressed && !reduced;
-  const clampedRadius = size.w > 0 && size.h > 0
-    ? Math.min(borderRadius, Math.min(size.w, size.h) / 2)
-    : borderRadius;
 
   if (!skia) {
     return (
       <View
         testID={testID}
         pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { borderRadius, overflow: 'hidden' }]}
+        style={[StyleSheet.absoluteFill, cornerRadiusStyle, { overflow: 'hidden' }]}
       >
         <ExpoLinearGradient
           pointerEvents="none"
@@ -248,8 +274,8 @@ export const AndroidLiquidGlass = React.memo(function AndroidLiquidGlass({
             pointerEvents="none"
             style={[
               styles.fallbackRim,
+              cornerRadiusStyle,
               {
-                borderRadius,
                 borderColor: recipe.rimMid,
                 borderTopColor: recipe.rimTop,
               },
@@ -267,20 +293,64 @@ export const AndroidLiquidGlass = React.memo(function AndroidLiquidGlass({
     );
   }
 
+  // Avoid mounting Skia Canvas or drawing a placeholder 120x48 rect before real layout dimensions are known.
+  if (size.w <= 0 || size.h <= 0) {
+    return (
+      <View
+        testID={testID}
+        pointerEvents="none"
+        onLayout={onLayout}
+        style={[
+          StyleSheet.absoluteFill,
+          cornerRadiusStyle,
+          { overflow: 'hidden', backgroundColor: recipe.fillTop },
+        ]}
+      />
+    );
+  }
+
   const { Canvas, RoundedRect, LinearGradient: SkiaLinearGradient, RadialGradient: SkiaRadialGradient, vec } = skia;
-  const drawW = size.w > 0 ? size.w : 120;
-  const drawH = size.h > 0 ? size.h : 48;
+  const drawW = size.w;
+  const drawH = size.h;
+  const maxCorner = Math.min(drawW, drawH) / 2;
+  const tl = Math.min(rawTL, maxCorner);
+  const tr = Math.min(rawTR, maxCorner);
+  const br = Math.min(rawBR, maxCorner);
+  const bl = Math.min(rawBL, maxCorner);
+  const uniformCorners = tl === tr && tr === br && br === bl;
+
+  const makeRectProps = (x: number, y: number, width: number, height: number, inset = 0) => {
+    if (uniformCorners) {
+      return { x, y, width, height, r: Math.max(0, tl - inset) };
+    }
+    const rtl = Math.max(0, tl - inset);
+    const rtr = Math.max(0, tr - inset);
+    const rbr = Math.max(0, br - inset);
+    const rbl = Math.max(0, bl - inset);
+    return {
+      rect: {
+        rect: { x, y, width, height },
+        topLeft: { x: rtl, y: rtl },
+        topRight: { x: rtr, y: rtr },
+        bottomRight: { x: rbr, y: rbr },
+        bottomLeft: { x: rbl, y: rbl },
+      },
+    };
+  };
+
+  const fillRectProps = makeRectProps(0, 0, drawW, drawH, 0);
+  const rimRectProps = makeRectProps(0.5, 0.5, drawW - 1, drawH - 1, 0.5);
 
   return (
     <View
       testID={testID}
       pointerEvents="none"
       onLayout={onLayout}
-      style={[StyleSheet.absoluteFill, { borderRadius, overflow: 'hidden' }]}
+      style={[StyleSheet.absoluteFill, cornerRadiusStyle, { overflow: 'hidden' }]}
     >
       <Canvas style={StyleSheet.absoluteFill}>
         {/* 1. Depth tint & vertical glass gradient */}
-        <RoundedRect x={0} y={0} width={drawW} height={drawH} r={clampedRadius}>
+        <RoundedRect {...fillRectProps}>
           <SkiaLinearGradient
             start={vec(0, 0)}
             end={vec(0, drawH)}
@@ -289,7 +359,7 @@ export const AndroidLiquidGlass = React.memo(function AndroidLiquidGlass({
         </RoundedRect>
 
         {/* 2. Inner refraction radial bloom (0kzh/glisse upper-edge refraction) */}
-        <RoundedRect x={0} y={0} width={drawW} height={drawH} r={clampedRadius}>
+        <RoundedRect {...fillRectProps}>
           <SkiaRadialGradient
             c={vec(drawW * 0.28, drawH * 0.08)}
             r={Math.max(drawW, drawH) * 0.85}
@@ -299,7 +369,7 @@ export const AndroidLiquidGlass = React.memo(function AndroidLiquidGlass({
 
         {/* 3. Subtle interactive press/release light sheen (disabled under Reduce Motion) */}
         {showSheen && (
-          <RoundedRect x={0} y={0} width={drawW} height={drawH} r={clampedRadius}>
+          <RoundedRect {...fillRectProps}>
             <SkiaLinearGradient
               start={vec(0, 0)}
               end={vec(drawW, drawH)}
@@ -312,11 +382,7 @@ export const AndroidLiquidGlass = React.memo(function AndroidLiquidGlass({
         {showRim && drawW > 2 && drawH > 2 && (
           <>
             <RoundedRect
-              x={0.5}
-              y={0.5}
-              width={drawW - 1}
-              height={drawH - 1}
-              r={Math.max(0, clampedRadius - 0.5)}
+              {...rimRectProps}
               style="stroke"
               strokeWidth={1}
             >
