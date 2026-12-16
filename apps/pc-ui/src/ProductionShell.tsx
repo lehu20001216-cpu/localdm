@@ -1,8 +1,10 @@
 import { PrivateClueCards } from './components/PrivateClueCards'
 import { HostDial, Spectrum } from './components/HostDial'
 import { V2Icon } from './components/V2Icon'
+import { QrCodeSvg } from './components/QrCodeSvg'
 import { SeatArc, seatImages } from './SeatArc'
 import bootLogoUrl from './assets/paletale.ico?url'
+import prepChessboardUrl from './assets/prep-chessboard.webp?url'
 import { applyPack, paletteVariables, readPack } from './runtimePack'
 import { hexToRgbTuple } from './coverTheme'
 import { readPalette } from '../../../design/tokens/runtimePalette'
@@ -4623,7 +4625,7 @@ function ProductionHost({
       <section className="sc on" data-live-scene="prep" data-testid="chat-scroll" aria-label="准备开局">
         <div className="bd" aria-hidden="true" />
         <div className="prep v2-prep" role="group" aria-label="入座席位与开局" data-testid="prep-state" data-many={arrivalSeats.length>(narrowDrawer?7:10)||undefined}>
-          <div className="ring" aria-hidden="true" />
+          <div className="ring" aria-hidden="true" data-testid="prep-backdrop" style={{ backgroundImage: `url(${prepChessboardUrl})` }} />
           <div className="tt0"><h1 className="h" data-testid="prep-title">{session.title || '准备开始这一局'}</h1>
             <p data-testid="prep-meta">{totalSeats ? toCnNum(totalSeats)+'人' : '待入座'}{'\u3000'}{toCnNum(session.phases.length)}环</p>
           </div>
@@ -4640,10 +4642,18 @@ function ProductionHost({
               } })
             }} />
           <div className="ctr" style={{top:590}}>
-            {tablet?.running && onOpenQr && (tablet.qrCodeDataUrl || url) &&
-              <button type="button" className={tablet.qrCodeDataUrl?'qr':'tx'} onClick={onOpenQr} aria-label={tablet.qrCodeDataUrl?'平板扫码，点开放大':'连接平板，查看地址'}>
-                {tablet.qrCodeDataUrl ? <img src={tablet.qrCodeDataUrl} alt="" /> : '查看连接地址'}
-              </button>}
+            {tablet?.running && (tablet.qrCodeDataUrl || url) && (
+              <button
+                type="button"
+                className="qr"
+                data-testid="prep-qr"
+                disabled={!onOpenQr}
+                onClick={onOpenQr}
+                aria-label="平板扫码，点开放大"
+              >
+                {tablet.qrCodeDataUrl ? <img src={tablet.qrCodeDataUrl} alt="" /> : <QrCodeSvg value={url!} />}
+              </button>
+            )}
             {code && <b><span className="sr-only">房间码 </span>{code}</b>}
           </div>
           <div className="prep-feedback">
@@ -6599,7 +6609,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   <div className={'fy-pair-qr qr' + (pairReady ? ' is-ready' : '')}>
                     {state.tablet.qrCodeDataUrl
                       ? <TabletQrCard tablet={{ ...state.tablet, selectedAddress: pairAddress }} size={212} />
-                      : <span className="fy-pair-qr-pending">可复制下方局域网地址连接平板</span>}
+                      : pairAddress
+                        ? <div className="fy-qr-card"><div className="fy-qr-frame" style={{ color: 'var(--v2-day-ink)' }}><QrCodeSvg value={pairAddress} className="fy-qr-img" /></div><div className="fy-qr-url">{pairAddress}</div></div>
+                        : <span className="fy-pair-qr-pending">可复制下方局域网地址连接平板</span>}
                     <P5QrGrid address={pairAddress} />
                   </div>
                   <div className="fy-pair-addr-row">

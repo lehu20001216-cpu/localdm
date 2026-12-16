@@ -520,3 +520,50 @@ it.each([false,true])('入座准备保留原始座位顺序，必须人工开局
   await act(async()=>{fireEvent.click(screen.getByTestId('prep-start'))})
   expect(sent.filter(x=>x.command==='session.start')).toHaveLength(1)
 })
+
+it('PC 05：开局入座展示棋盘人物底图，宿主未提供二维码图片时按真实连接地址动态生成二维码', () => {
+  const snapshot = makeV5Snapshot()
+  snapshot.session.state = 'Prepared'
+  snapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
+  snapshot.tablet = {
+    ...snapshot.tablet!,
+    running: true,
+    qrCodeDataUrl: null,
+    selectedAddress: 'http://192.168.1.108:5188/',
+    localUrl: 'http://127.0.0.1:5188/',
+    joinedRoles: [],
+    seats: [],
+    devices: [],
+  }
+  renderV5(snapshot)
+
+  const backdrop = screen.getByTestId('prep-backdrop')
+  expect(backdrop.style.backgroundImage).toMatch(/url\(/)
+
+  const qrButton = screen.getByTestId('prep-qr')
+  expect(qrButton.className).toContain('qr')
+  const dynamicSvg = qrButton.querySelector('[data-testid="dynamic-qr-svg"]')
+  expect(dynamicSvg).not.toBeNull()
+  expect(Number(dynamicSvg?.getAttribute('data-qr-size'))).toBeGreaterThanOrEqual(21)
+
+  fireEvent.click(qrButton)
+  const pairingDialog = screen.getByTestId('pairing-pane')
+  expect(pairingDialog.querySelector('[data-testid="dynamic-qr-svg"]')).not.toBeNull()
+
+  cleanup()
+  const hostQrSnapshot = makeV5Snapshot()
+  hostQrSnapshot.session.state = 'Prepared'
+  hostQrSnapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
+  hostQrSnapshot.tablet = {
+    ...hostQrSnapshot.tablet!,
+    running: true,
+    qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    selectedAddress: 'http://192.168.1.108:5188/',
+    joinedRoles: [],
+    seats: [],
+    devices: [],
+  }
+  renderV5(hostQrSnapshot)
+  const img = screen.getByTestId('prep-qr').querySelector('img')
+  expect(img?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=')
+})
