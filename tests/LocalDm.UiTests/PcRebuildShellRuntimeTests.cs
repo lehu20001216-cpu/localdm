@@ -83,10 +83,7 @@ public sealed class PcRebuildShellRuntimeTests
     public Task I17_RealWebView2HostRendersAuthoritativeStateAndPhysical200PercentChat() =>
         UiScaleVisualTests.WithHostWindowAsync(async (_, shell) =>
         {
-            var repo = new DirectoryInfo(AppContext.BaseDirectory);
-            while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "LocalDm.slnx"))) repo = repo.Parent;
-            Assert.NotNull(repo);
-            var assets = Path.Combine(repo!.FullName, "apps", "pc-ui", "dist");
+            var assets = Path.Combine(WpfRunner.FindRepositoryRoot(), "apps", "pc-ui", "dist");
             Assert.True(File.Exists(Path.Combine(assets, "index.html")), "先运行 PC 前端构建，运行时测试不得跳过。");
             var profile = Path.Combine(Path.GetTempPath(), "Paletale-Dom-" + Guid.NewGuid().ToString("N"));
             var pc = new PcWebViewWindow(assets, profile, () => shell.Library.Packages.ToArray(), () => shell.Host.Session.Revision);

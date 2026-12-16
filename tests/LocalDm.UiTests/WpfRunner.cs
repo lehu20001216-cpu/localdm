@@ -1,5 +1,9 @@
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
 
 namespace LocalDm.UiTests;
 
@@ -9,9 +13,34 @@ namespace LocalDm.UiTests;
 /// </summary>
 internal static class WpfRunner
 {
+    private const int WmGetMinMaxInfo = 0x0024;
+    private const int OffscreenMaxTrackExtent = 4096;
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static Application? _app;
     private static System.Windows.Threading.Dispatcher? _dispatcher;
+
+    /// <summary>
+    /// 定位仓库根目录（含 LocalDm.slnx）。树外 artifacts 模式下 AppContext.BaseDirectory 不在仓库内，
+    /// 优先从编译期源文件路径向上查找，再回退到运行目录与当前工作目录。
+    /// </summary>
+    public static string FindRepositoryRoot([CallerFilePath] string sourceFile = "")
+    {
+        foreach (var start in new[]
+        {
+            string.IsNullOrEmpty(sourceFile) ? null : Path.GetDirectoryName(sourceFile),
+            AppContext.BaseDirectory,
+            Directory.GetCurrentDirectory(),
+        })
+        {
+            if (string.IsNullOrEmpty(start)) continue;
+            for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "LocalDm.slnx"))) return dir.FullName;
+            }
+        }
+
+        throw new DirectoryNotFoundException("找不到仓库根目录 LocalDm.slnx。");
+    }
 
     public static async Task RunAsync(Func<Task> body)
     {
@@ -56,8 +85,34 @@ internal static class WpfRunner
     public static void ShowOffscreen(Window window)
     {
         // 尺寸可能还没成型（没设 Width 时取 XAML 或默认值），两个都兜住。
-        var width = window.Width is double w && !double.IsNaN(w) && w > 0 ? w : 800;
-        var height = window.Height is double h && !double.IsNaN(h) && h > 0 ? h : 600;
+        var requestedWidth = window.Width;
+        var requestedHeight = window.Height;
+        var width = requestedWidth is double w && !double.IsNaN(w) && w > 0 ? w : 800;
+        var height = requestedHeight is double h && !double.IsNaN(h) && h > 0 ? h : 600;
+
+        // 云端无头 Windows 运行机默认虚拟分辨率为 1024x768，Win32 WM_GETMINMAXINFO 会把
+        // 宽屏测试窗口（1280x720 / 2000x900）夹窄到屏幕尺寸；放宽离屏测试窗口的最大跟踪尺寸。
+        window.SourceInitialized += (_, _) =>
+        {
+            if (PresentationSource.FromVisual(window) is HwndSource source)
+            {
+                source.AddHook((IntPtr _, int msg, IntPtr _, IntPtr lParam, ref bool handled) =>
+                {
+                    if (msg == WmGetMinMaxInfo && lParam != IntPtr.Zero)
+                    {
+                        var info = Marshal.PtrToStructure<Win32MinMaxInfo>(lParam);
+                        info.MaxSize.X = Math.Max(info.MaxSize.X, OffscreenMaxTrackExtent);
+                        info.MaxSize.Y = Math.Max(info.MaxSize.Y, OffscreenMaxTrackExtent);
+                        info.MaxTrackSize.X = Math.Max(info.MaxTrackSize.X, OffscreenMaxTrackExtent);
+                        info.MaxTrackSize.Y = Math.Max(info.MaxTrackSize.Y, OffscreenMaxTrackExtent);
+                        Marshal.StructureToPtr(info, lParam, fDeleteOld: false);
+                        handled = true;
+                    }
+
+                    return IntPtr.Zero;
+                });
+            }
+        };
 
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Left = SystemParameters.VirtualScreenLeft - width - 100;
@@ -65,6 +120,34 @@ internal static class WpfRunner
         window.ShowInTaskbar = false;
         window.ShowActivated = false;
         window.Show();
+
+        if (!double.IsNaN(requestedWidth) && requestedWidth > 0 && Math.Abs(window.ActualWidth - requestedWidth) > 1)
+        {
+            window.Width = requestedWidth + 1;
+            window.Width = requestedWidth;
+        }
+        if (!double.IsNaN(requestedHeight) && requestedHeight > 0 && Math.Abs(window.ActualHeight - requestedHeight) > 1)
+        {
+            window.Height = requestedHeight + 1;
+            window.Height = requestedHeight;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Win32Point
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Win32MinMaxInfo
+    {
+        public Win32Point Reserved;
+        public Win32Point MaxSize;
+        public Win32Point MaxPosition;
+        public Win32Point MinTrackSize;
+        public Win32Point MaxTrackSize;
     }
 
     private static void EnsureApp()
