@@ -131,7 +131,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     const raw = shouldResolve ? resolveImageSource(pageImageSource(app, b.pageKind, paging.sourcePage(n))) : null;
     const resolved: ImageSource | null =
       typeof raw === 'number'
-        ? (typeof Image.resolveAssetSource === 'function' ? Image.resolveAssetSource(raw) ?? null : null)
+        ? (typeof Image?.resolveAssetSource === 'function' ? Image.resolveAssetSource(raw) ?? null : null)
         : raw;
     pages.push({ index: pages.length, pageNum: n, source: resolved, offlineMissing: !available });
   }

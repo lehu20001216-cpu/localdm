@@ -76,7 +76,7 @@ export function ClueFace({ clue, side, image, size, height, radius, groupName, g
   );
 }
 
-/** 扇形和平铺里的缩略卡。翻开了但还没标已看过、或刚发来的，右上角有一个圆点；卡面保持整洁，已看过与编号不遮挡卡面正文。 */
+/** 扇形和平铺里的缩略卡。翻开了但还没标已看过、或刚发来的，右上角有一个圆点；卡面保持整洁，已看过与编号位于卡面下方正常流中，不遮挡卡面正文也不越界裁切。 */
 export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, image, groupName, grid, shadow, ring, onOpen }: {
   clue: V2Clue; height: number; radius: number; image: ClueImage; groupName: string; grid?: boolean; shadow?: boolean; ring?: boolean;
   onOpen: (clue: V2Clue, node: CardNode | null) => void;
@@ -86,15 +86,18 @@ export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, i
   const side = faceSide(clue, clue.showBack);
   const dot = clue.fresh || (side !== 'cover' && !clue.seen);
   const showSeen = clue.seen && !clue.fresh;
+  const width = height * faceRatio(clue);
   return (
-    <Pressable ref={node} testID={`grid-card-${clue.id}`} accessibilityRole="button"
+    <Pressable testID={`grid-card-${clue.id}`} accessibilityRole="button"
       accessibilityLabel={`${groupName} 编号 ${clue.order}${clue.fresh || !clue.seen ? '，未读' : '，已看过'}${clue.hasBack && clue.showBack ? '，背面' : ''}`}
       onPress={() => onOpen(clue, node.current)}
-      style={({ pressed }) => [{ height, width: height * faceRatio(clue), borderRadius: radius },
-        ring ? { boxShadow: `0 0 0 3px ${c.acc}` } : shadow && { boxShadow: SHADOW.card },
+      style={({ pressed }) => [styles.thumbWrap, { width },
         pressed && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.97 }] })]}>
-      <ClueFace clue={clue} side={side} image={image} size="thumb" height={height} radius={radius} groupName={groupName} grid={grid} />
-      {dot && <View testID={`fresh-${clue.id}`} style={[styles.dot, { backgroundColor: c.acc }]} />}
+      <View ref={node} style={[{ height, width, borderRadius: radius },
+        ring ? { boxShadow: `0 0 0 3px ${c.acc}` } : shadow && { boxShadow: SHADOW.card }]}>
+        <ClueFace clue={clue} side={side} image={image} size="thumb" height={height} radius={radius} groupName={groupName} grid={grid} />
+        {dot && <View testID={`fresh-${clue.id}`} style={[styles.dot, { backgroundColor: c.acc }]} />}
+      </View>
       {(grid || showSeen) && (
         <View pointerEvents="none" style={[styles.captionRow, shadow ? styles.captionWall : styles.captionGrid]}>
           {grid && (
@@ -114,9 +117,10 @@ export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, i
 });
 
 const styles = StyleSheet.create({
-  captionRow: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  captionWall: { bottom: -22 },
-  captionGrid: { bottom: -18 },
+  thumbWrap: { alignItems: 'center' },
+  captionRow: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  captionWall: { marginTop: 6 },
+  captionGrid: { marginTop: 4 },
   captionText: { fontFamily: SONG, fontWeight: '500', fontSize: 12, lineHeight: 16, fontVariant: ['tabular-nums'] },
   captionSeen: { fontFamily: SONG, fontWeight: '500', fontSize: 11, lineHeight: 16, opacity: 0.82 },
   center: { alignItems: 'center', justifyContent: 'center' },

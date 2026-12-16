@@ -3256,6 +3256,7 @@ function FullscreenReaderOverlay({
                 sessionKey={app.pencilSessionKey}
                 roleId={app.pencilRoleKey}
                 pageKey={pageKey}
+                pageNum={page}
                 imageUrl={fullUri ?? stdUri}
                 placeholderUrl={stdUri}
                 deviceHeader={app.api?.device}
@@ -3357,6 +3358,7 @@ function FullscreenReaderOverlay({
                   sessionKey={app.pencilSessionKey}
                   roleId={app.pencilRoleKey}
                   pageKey={pageKey}
+                  pageNum={page}
                   imageUrl={fullUri ?? stdUri}
                   placeholderUrl={stdUri}
                   deviceHeader={app.api?.device}

@@ -918,6 +918,7 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
         borderRadius={26}
         style={[
           styles.actionCard,
+          !actionState.isAdmin && styles.actionCardReadonly,
           {
             borderColor: palette.isDark ? designAlpha(COLORS.night.ink, 0.14) : designAlpha(COLORS.night.text, 0.12),
             backgroundColor: palette.isDark ? designAlpha(COLORS.night.panel, 0.56) : designAlpha(APP_COLORS.dayPanel, 0.84),
@@ -925,7 +926,7 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
         ]}
       >
         <View style={styles.actionRow}>
-          <Text style={[styles.actionBadgeText, { color: palette.ink3, fontFamily: FONT.serif }]}>主持提议</Text>
+          <Text style={[styles.actionBadgeText, { color: palette.ink2, fontFamily: FONT.serif }]}>主持提议</Text>
           <Text style={[styles.actionLabel, { color: palette.ink, fontFamily: FONT.serif }]}>{block.label}</Text>
           {!actionState.isAdmin ? (
             <Text style={[styles.actionReadonly, { color: palette.ink3, fontFamily: FONT.serif }]}>仅管理员可确认</Text>
@@ -1174,6 +1175,9 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderWidth: 1,
     maxWidth: '100%',
+  },
+  actionCardReadonly: {
+    paddingRight: 20,
   },
   actionRow: {
     flexDirection: 'row',

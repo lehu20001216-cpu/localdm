@@ -412,9 +412,10 @@ export function ChatCore(p: ChatCoreProps) {
   }, []);
 
   const whisperHeaderShifted = p.section === 'whisper' && p.frame.network !== 'online';
+  const adminBannerVisible = Boolean(p.adminNotice);
   const chatW = Math.min(tall ? 738 : 880, w - 48);
   const chatLeft = (w - chatW) / 2;
-  const chTop = 66 + dt + (whisperHeaderShifted ? 34 : 0);
+  const chTop = 66 + dt + (whisperHeaderShifted ? 34 : 0) + (adminBannerVisible ? 54 : 0);
   const chBottom = 208 + db;
   const chHeight = Math.max(200, h - chTop - chBottom);
 
@@ -507,7 +508,11 @@ export function ChatCore(p: ChatCoreProps) {
               if (plusOpen) setPlusOpen(false);
               if (mentionBarOpen && mentionQuery) setDismissedAt(mentionQuery.start);
             }}
-            contentContainerStyle={[styles.chatContent, p.messages.length === 0 && styles.chatContentEmpty]}
+            contentContainerStyle={[
+              styles.chatContent,
+              adminBannerVisible && styles.chatContentAdminBanner,
+              p.messages.length === 0 && styles.chatContentEmpty,
+            ]}
           >
             {p.messages.length === 0 ? (
               <View testID="chat-empty-state" style={styles.emptyState}>
@@ -1493,6 +1498,9 @@ const styles = StyleSheet.create({
     gap: 46,
     paddingTop: 90,
     paddingBottom: 26,
+  },
+  chatContentAdminBanner: {
+    paddingTop: 108,
   },
   chatContentEmpty: {
     justifyContent: 'center',

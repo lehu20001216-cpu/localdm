@@ -4,9 +4,39 @@ import { V2Provider } from '../src/v2/theme';
 import { ClueThumb, type V2Clue } from '../src/v2/ClueCard';
 import { PickView, type PickViewProps } from '../src/v2/PickView';
 import { NativePencilCanvas } from '../src/components/NativePencilCanvas';
+import { ChatMessageBlocks } from '../src/components/ChatMessageBlocks';
 
 const { createRoot } = require('react-dom/client');
 
+const mockAdminAction = jest.fn(async () => ({ ok: true, message: '' }));
+const mockAppState: any = {
+  api: {},
+  online: true,
+  hostBusy: false,
+  isAdmin: true,
+  myRoleId: 'r1',
+  night: 'off',
+  showDemoMode: false,
+  catalog: { cards: [] },
+  ui: {
+    hostActions: {
+      confirmCorrection: true,
+      dismissCorrection: true,
+    },
+  },
+  adminActionContext: () => ({ phase: 'discuss' }),
+  adminAction: mockAdminAction,
+  cardView: () => ({ showBack: false, seen: false }),
+  jumpToCard: jest.fn(),
+  jumpToPage: jest.fn(),
+};
+
+let lastExpoImageOnError: (() => void) | undefined;
+
+jest.mock('../src/data/useAppSelector', () => ({
+  useAppStateRef: () => mockAppState,
+  useAppSelector: (selector: (s: any) => any) => selector(mockAppState),
+}));
 jest.mock('expo-modules-core', () => ({
   requireNativeViewManager: () => null,
   requireOptionalNativeModule: () => null,
@@ -27,11 +57,21 @@ jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 jest.mock('expo-image', () => {
   const React = require('react');
   return {
-    Image: ({ source, testID }: { source?: { uri?: string } | number; testID?: string }) =>
-      React.createElement('img', {
+    Image: ({
+      source,
+      testID,
+      onError,
+    }: {
+      source?: { uri?: string } | number;
+      testID?: string;
+      onError?: () => void;
+    }) => {
+      lastExpoImageOnError = onError;
+      return React.createElement('img', {
         'data-testid': testID ?? 'expo-image',
         src: typeof source === 'object' && source?.uri ? source.uri : 'local-asset',
-      }),
+      });
+    },
   };
 });
 jest.mock('expo-linear-gradient', () => ({ LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null }));
@@ -39,6 +79,41 @@ jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {}
 jest.mock('../src/data/nativeBridge', () => ({
   isNativePencilKitAvailable: () => false,
 }));
+jest.mock('../src/components/GlassSurface', () => {
+  const React = require('react');
+  return {
+    GlassSurface: ({ children, style }: { children?: React.ReactNode; style?: any }) => {
+      const flat = Array.isArray(style) ? Object.assign({}, ...style.filter(Boolean)) : style;
+      return React.createElement(
+        'div',
+        {
+          'data-testid': 'glass-surface',
+          'data-padding-left': flat?.paddingLeft ?? '',
+          'data-padding-right': flat?.paddingRight ?? '',
+        },
+        children,
+      );
+    },
+  };
+});
+jest.mock('../src/components/ActionPressable', () => {
+  const React = require('react');
+  return {
+    ActionPressable: ({ children, onPress, disabled, accessibilityLabel, testID }: any) =>
+      React.createElement(
+        'button',
+        {
+          'data-testid': testID,
+          'aria-label': accessibilityLabel,
+          disabled: Boolean(disabled),
+          onClick: () => {
+            if (!disabled) onPress?.();
+          },
+        },
+        typeof children === 'function' ? children({ pressed: false }) : children,
+      ),
+  };
+});
 jest.mock('../src/theme/ThemeContext', () => ({
   useTheme: () => ({
     bg: '#121715',
@@ -48,6 +123,9 @@ jest.mock('../src/theme/ThemeContext', () => ({
     ink2: '#b8b3a6',
     ink3: '#8a867c',
     brass: '#d9b26f',
+    on: '#121715',
+    line: '#2a302d',
+    warn: '#d97757',
     paper: '#f5f0e5',
     paperInk: '#2c1e16',
     isDark: true,
@@ -93,6 +171,8 @@ jest.mock('react-native-reanimated', () => {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
     Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Extrapolation: { CLAMP: 'clamp' },
+    interpolate: (v: number) => v,
     runOnJS: (fn: any) => fn,
     useSharedValue: (v: any) => ({ value: v }),
     useAnimatedStyle: () => ({}),
@@ -115,7 +195,13 @@ jest.mock('react-native', () => {
       const flat = Array.isArray(style) ? Object.assign({}, ...style.filter(Boolean)) : style;
       return React.createElement(
         'div',
-        { 'data-testid': testID, 'data-bottom': flat?.bottom ?? '', 'data-height': flat?.height ?? '' },
+        {
+          'data-testid': testID,
+          'data-position': flat?.position ?? '',
+          'data-bottom': flat?.bottom ?? '',
+          'data-height': flat?.height ?? '',
+          'data-margin-top': flat?.marginTop ?? '',
+        },
         children,
       );
     },
@@ -123,7 +209,11 @@ jest.mock('react-native', () => {
       const flat = Array.isArray(style) ? Object.assign({}, ...style.filter(Boolean)) : style;
       return React.createElement(
         'span',
-        { 'data-testid': testID, 'data-bg': flat?.backgroundColor ?? '' },
+        {
+          'data-testid': testID,
+          'data-bg': flat?.backgroundColor ?? '',
+          'data-color': flat?.color ?? '',
+        },
         children,
       );
     },
@@ -146,10 +236,25 @@ function setupDom() {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
   (global as any).window = dom.window;
   (global as any).document = dom.window.document;
+  lastExpoImageOnError = undefined;
   return dom;
 }
 
-describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18)', () => {
+describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18, 19)', () => {
+  beforeEach(() => {
+    mockAdminAction.mockClear();
+    mockAppState.api = {};
+    mockAppState.online = true;
+    mockAppState.hostBusy = false;
+    mockAppState.isAdmin = true;
+    mockAppState.ui = {
+      hostActions: {
+        confirmCorrection: true,
+        dismissCorrection: true,
+      },
+    };
+  });
+
   it('Screen 13: PickView renders vertical intro cleanly and tightens whitespace gaps in VerticalText', () => {
     const dom = setupDom();
     const root = createRoot(dom.window.document.getElementById('root'));
@@ -196,7 +301,6 @@ describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18)', () => {
     expect(text).toContain('雨停之前');
     expect(text).toContain('合成角色1');
     expect(text).toContain('站在廊下躲雨的旅人');
-    // Whitespace character should render as a tightened spacer View (height ~ 28% of pitch, < 40px)
     const compactSpacer = Array.from(dom.window.document.querySelectorAll('div[data-height]'))
       .map(el => Number(el.getAttribute('data-height')))
       .find(h => h > 0 && h < 45);
@@ -205,7 +309,7 @@ describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18)', () => {
     act(() => root.unmount());
   });
 
-  it('Screen 16: NativePencilCanvas never renders an empty blank sheet when source is missing, and displays image when provided', () => {
+  it('Screen 16: NativePencilCanvas never renders an empty blank sheet when source is missing, and falls back to placeholderUrl/imageUrl', () => {
     const dom = setupDom();
     const root = createRoot(dom.window.document.getElementById('root'));
 
@@ -225,6 +329,7 @@ describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18)', () => {
     expect(fallback).not.toBeNull();
     expect(fallback?.textContent).toContain('2');
 
+    // Non-native fallback branch should fall back to placeholderUrl/imageUrl when placeholderSource is omitted
     act(() => {
       root.render(
         <NativePencilCanvas
@@ -233,18 +338,79 @@ describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18)', () => {
           pageKey="role_2"
           pageNum={2}
           nightMode="off"
-          placeholderSource={{ uri: 'https://example.test/role_2.jpg' }}
+          placeholderUrl="https://example.test/role_2_std.jpg"
         />,
       );
     });
     expect(dom.window.document.querySelector('[data-testid="reader-page-fallback"]')).toBeNull();
-    const img = dom.window.document.querySelector('img');
-    expect(img?.getAttribute('src')).toBe('https://example.test/role_2.jpg');
+    expect(dom.window.document.querySelector('img')?.getAttribute('src')).toBe('https://example.test/role_2_std.jpg');
 
     act(() => root.unmount());
   });
 
-  it('Screen 18: ClueThumb keeps card face clean without black box overlays while preserving seen and grid metadata', () => {
+  it('Screen 16: NativePencilCanvas keeps showing reader-page-fallback across re-renders with new { uri } objects for same URL, and resets on URL change', () => {
+    const dom = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root'));
+
+    act(() => {
+      root.render(
+        <NativePencilCanvas
+          sessionKey="s1"
+          roleId="r1"
+          pageKey="role_2"
+          pageNum={2}
+          nightMode="off"
+          placeholderSource={{ uri: 'https://example.test/role_2.jpg', headers: { 'X-Test': '1' } }}
+        />,
+      );
+    });
+    expect(dom.window.document.querySelector('img')?.getAttribute('src')).toBe('https://example.test/role_2.jpg');
+    expect(typeof lastExpoImageOnError).toBe('function');
+
+    // Trigger image error
+    act(() => {
+      lastExpoImageOnError?.();
+    });
+    const failedFallback = dom.window.document.querySelector('[data-testid="reader-page-fallback"]');
+    expect(failedFallback).not.toBeNull();
+    expect(failedFallback?.textContent).toContain('页面图片未能载入');
+
+    // Re-render with a brand-new object reference pointing to the SAME URL: fallback MUST remain stable
+    act(() => {
+      root.render(
+        <NativePencilCanvas
+          sessionKey="s1"
+          roleId="r1"
+          pageKey="role_2"
+          pageNum={2}
+          nightMode="off"
+          placeholderSource={{ uri: 'https://example.test/role_2.jpg', headers: { 'X-Test': '2' } }}
+        />,
+      );
+    });
+    expect(dom.window.document.querySelector('[data-testid="reader-page-fallback"]')).not.toBeNull();
+    expect(dom.window.document.querySelector('img')).toBeNull();
+
+    // Re-render with a DIFFERENT URL: fallback MUST reset cleanly and render the new image
+    act(() => {
+      root.render(
+        <NativePencilCanvas
+          sessionKey="s1"
+          roleId="r1"
+          pageKey="role_3"
+          pageNum={3}
+          nightMode="off"
+          placeholderSource={{ uri: 'https://example.test/role_3.jpg' }}
+        />,
+      );
+    });
+    expect(dom.window.document.querySelector('[data-testid="reader-page-fallback"]')).toBeNull();
+    expect(dom.window.document.querySelector('img')?.getAttribute('src')).toBe('https://example.test/role_3.jpg');
+
+    act(() => root.unmount());
+  });
+
+  it('Screen 18: ClueThumb renders caption row in normal vertical flow (no negative bottom) in both wall and grid modes', () => {
     const dom = setupDom();
     const root = createRoot(dom.window.document.getElementById('root'));
     const clue: V2Clue = {
@@ -260,7 +426,7 @@ describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18)', () => {
       fresh: false,
     };
 
-    // Wall mode: seen mark sits below the card (negative bottom), no black background over card text
+    // Wall mode: caption row sits in normal flex flow inside Pressable (no absolute/negative bottom)
     act(() => {
       root.render(
         <V2Provider dark glass="regular" reduced>
@@ -279,9 +445,13 @@ describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18)', () => {
     const wallMark = dom.window.document.querySelector('[data-testid="wall-seen-mark-c1"]');
     expect(wallMark?.textContent).toBe('已看过');
     expect(wallMark?.getAttribute('data-bg')).toBe('');
+    const wallCaptionRow = wallMark?.parentElement;
+    expect(wallCaptionRow?.getAttribute('data-position')).toBe('');
+    expect(wallCaptionRow?.getAttribute('data-bottom')).toBe('');
+    expect(Number(wallCaptionRow?.getAttribute('data-margin-top'))).toBeGreaterThan(0);
     expect(dom.window.document.querySelector('[data-testid="grid-number-c1"]')).toBeNull();
 
-    // Grid mode: both number and seen mark sit in non-occluding below-card caption without opaque black background
+    // Grid mode: both number and seen mark sit in normal-flow caption row (no negative bottom)
     act(() => {
       root.render(
         <V2Provider dark glass="regular" reduced>
@@ -303,6 +473,92 @@ describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18)', () => {
     expect(gridNum?.getAttribute('data-bg')).toBe('');
     expect(gridSeen?.textContent).toBe('已看过');
     expect(gridSeen?.getAttribute('data-bg')).toBe('');
+    const gridCaptionRow = gridNum?.parentElement;
+    expect(gridCaptionRow?.getAttribute('data-position')).toBe('');
+    expect(gridCaptionRow?.getAttribute('data-bottom')).toBe('');
+    expect(Number(gridCaptionRow?.getAttribute('data-margin-top'))).toBeGreaterThan(0);
+
+    act(() => root.unmount());
+  });
+
+  it('Screen 19: ActionProposalCard renders cleanly for admin and non-admin states while preserving isAdmin/online/busy guards', () => {
+    const dom = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root'));
+    const actionBlock = {
+      kind: 'action_card' as const,
+      proposalKind: 'advance_phase',
+      label: '推进到「集中讨论」环节',
+    };
+
+    // 1) Admin online & idle: buttons enabled, label uses legible ink2
+    act(() => {
+      root.render(
+        <ChatMessageBlocks
+          blocks={[actionBlock]}
+          source="chat"
+          isHost
+          textColor="#e8e4da"
+        />,
+      );
+    });
+    const badge = Array.from(dom.window.document.querySelectorAll('span')).find(el => el.textContent === '主持提议');
+    expect(badge?.getAttribute('data-color')).toBe('#b8b3a6');
+    const confirmBtn = dom.window.document.querySelector('button[aria-label="确认提案"]') as HTMLButtonElement | null;
+    const dismissBtn = dom.window.document.querySelector('button[aria-label="忽略提案"]') as HTMLButtonElement | null;
+    expect(confirmBtn).not.toBeNull();
+    expect(dismissBtn).not.toBeNull();
+    expect(confirmBtn?.disabled).toBe(false);
+    expect(dismissBtn?.disabled).toBe(false);
+
+    // 2) Admin offline or hostBusy: buttons must be disabled
+    mockAppState.online = false;
+    act(() => {
+      root.render(
+        <ChatMessageBlocks
+          blocks={[actionBlock]}
+          source="chat"
+          isHost
+          textColor="#e8e4da"
+        />,
+      );
+    });
+    expect((dom.window.document.querySelector('button[aria-label="确认提案"]') as HTMLButtonElement | null)?.disabled).toBe(true);
+    expect((dom.window.document.querySelector('button[aria-label="忽略提案"]') as HTMLButtonElement | null)?.disabled).toBe(true);
+
+    mockAppState.online = true;
+    mockAppState.hostBusy = true;
+    act(() => {
+      root.render(
+        <ChatMessageBlocks
+          blocks={[actionBlock]}
+          source="chat"
+          isHost
+          textColor="#e8e4da"
+        />,
+      );
+    });
+    expect((dom.window.document.querySelector('button[aria-label="确认提案"]') as HTMLButtonElement | null)?.disabled).toBe(true);
+    expect((dom.window.document.querySelector('button[aria-label="忽略提案"]') as HTMLButtonElement | null)?.disabled).toBe(true);
+
+    // 3) Non-admin: action buttons hidden, readonly notice shown, left/right padding balanced
+    mockAppState.hostBusy = false;
+    mockAppState.isAdmin = false;
+    act(() => {
+      root.render(
+        <ChatMessageBlocks
+          blocks={[actionBlock]}
+          source="chat"
+          isHost
+          textColor="#e8e4da"
+        />,
+      );
+    });
+    expect(dom.window.document.querySelector('button[aria-label="确认提案"]')).toBeNull();
+    expect(dom.window.document.querySelector('button[aria-label="忽略提案"]')).toBeNull();
+    expect(dom.window.document.body.textContent).toContain('仅管理员可确认');
+    const glass = dom.window.document.querySelector('[data-testid="glass-surface"]');
+    expect(glass?.getAttribute('data-padding-left')).toBe('20');
+    expect(glass?.getAttribute('data-padding-right')).toBe('20');
 
     act(() => root.unmount());
   });

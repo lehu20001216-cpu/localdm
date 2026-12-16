@@ -16,6 +16,14 @@ import { APP_COLORS } from '../theme/appColors';
 
 const noSubscription = () => () => {};
 
+function resolveSourceKey(src: ExpoImageSource | null | undefined): string {
+  if (src == null) return '';
+  if (typeof src === 'number') return String(src);
+  if (typeof src === 'string') return src;
+  if (typeof src === 'object' && 'uri' in src && typeof src.uri === 'string') return src.uri;
+  return '';
+}
+
 let NativePencilView: React.ComponentType<Record<string, unknown>> | null = null;
 if (Platform.OS === 'ios' && isNativePencilKitAvailable()) {
   try {
@@ -117,12 +125,20 @@ export function NativePencilCanvas({
   );
   const palette = useTheme();
   const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
-  const [failedSource, setFailedSource] = useState<ExpoImageSource | null>(null);
-  const hasVisiblePlaceholder = Boolean(placeholderSource && failedSource !== placeholderSource);
+  const [failedSourceKey, setFailedSourceKey] = useState<string | null>(null);
+  const fallbackUri = placeholderUrl || imageUrl || null;
+  const resolvedFallbackSource: ExpoImageSource | null =
+    placeholderSource ?? (fallbackUri ? { uri: fallbackUri } : null);
+  const nativeSourceKey = resolveSourceKey(placeholderSource);
+  const fallbackSourceKey = resolveSourceKey(resolvedFallbackSource);
+  const isNativeSourceFailed = Boolean(nativeSourceKey && failedSourceKey === nativeSourceKey);
+  const hasVisibleNativePlaceholder = Boolean(placeholderSource && !isNativeSourceFailed);
+  const isFallbackSourceFailed = Boolean(fallbackSourceKey && failedSourceKey === fallbackSourceKey);
+  const hasVisibleFallbackPlaceholder = Boolean(resolvedFallbackSource && !isFallbackSourceFailed);
   const fallbackPaperInk =
     paperTone === 'dark' ? palette.ink2 : palette.paperInk;
 
-  const renderMissingPageFallback = () => (
+  const renderMissingPageFallback = (failed: boolean) => (
     <View testID="reader-page-fallback" pointerEvents="none" style={styles.missingFallback}>
       {typeof pageNum === 'number' && pageNum > 0 ? (
         <Text style={[styles.missingNum, { color: fallbackPaperInk, fontFamily: FONT.serif }, FONT.tabularNums]}>
@@ -130,7 +146,7 @@ export function NativePencilCanvas({
         </Text>
       ) : null}
       <Text style={[styles.missingHint, { color: fallbackPaperInk, fontFamily: FONT.serif }]}>
-        {failedSource && failedSource === placeholderSource ? '页面图片未能载入' : '正在载入页面'}
+        {failed ? '页面图片未能载入' : '正在载入页面'}
       </Text>
     </View>
   );
@@ -146,17 +162,17 @@ export function NativePencilCanvas({
     const NativeComp = NativePencilView;
     return (
       <View style={styles.fill} pointerEvents={interactive ? 'auto' : 'none'}>
-        {!backgroundStyle && hasVisiblePlaceholder ? (
+        {!backgroundStyle && hasVisibleNativePlaceholder ? (
           <NightFilterImage
             source={placeholderSource ?? null}
             nightMode={nightMode}
             paperTone={paperTone}
             contentFit={contentFit}
-            onError={() => setFailedSource(placeholderSource ?? null)}
+            onError={() => setFailedSourceKey(nativeSourceKey || '__error__')}
             style={StyleSheet.absoluteFill}
           />
         ) : !backgroundStyle && !imageUrl ? (
-          renderMissingPageFallback()
+          renderMissingPageFallback(isNativeSourceFailed)
         ) : null}
         <NativeComp
           style={StyleSheet.absoluteFill}
@@ -239,17 +255,17 @@ export function NativePencilCanvas({
     >
       {backgroundStyle ? (
         <DraftPaperPattern styleType={backgroundStyle} isDark={palette.isDark} />
-      ) : hasVisiblePlaceholder ? (
+      ) : hasVisibleFallbackPlaceholder ? (
         <NightFilterImage
-          source={placeholderSource ?? null}
+          source={resolvedFallbackSource}
           nightMode={nightMode}
           paperTone={paperTone}
           contentFit={contentFit}
-          onError={() => setFailedSource(placeholderSource ?? null)}
+          onError={() => setFailedSourceKey(fallbackSourceKey || '__error__')}
           style={StyleSheet.absoluteFill}
         />
       ) : (
-        renderMissingPageFallback()
+        renderMissingPageFallback(isFallbackSourceFailed)
       )}
       {strokes.length > 0 ? (
         <View
