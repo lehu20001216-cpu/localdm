@@ -31,8 +31,8 @@
   --v2-cover-ink: #f6efe4;
   --v2-qr-bg: #f1ece2;
   --v2-brand-claude: #d97757;
-  --v2-fallback-bg: #1b0a0e;
-  --v2-fallback-glow: #6e1a0d;
+  --v2-fallback-bg: #090c0b;
+  --v2-fallback-glow: #46564f;
 
   /* Fixed theme-preview tile tokens (for Settings -> Appearance preview cards) */
   --v2-night-bg: #090c0b;
@@ -66,7 +66,7 @@
 
   /* Day-mode high-contrast danger & fallback tokens */
   --v2-danger: #b3402a;
-  --v2-fallback-bg: #f3ece2;
+  --v2-fallback-bg: #ebe8e1;
 
   /* Day-mode glass pill & composer surface tokens */
   --v2-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, .85), rgba(255, 255, 255, .55));

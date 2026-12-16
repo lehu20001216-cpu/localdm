@@ -124,8 +124,8 @@ export function sampleCoverHexFromPixels(rgba: ArrayLike<number>): string | null
   const pixels = Math.floor(rgba.length / 4)
   if (pixels <= 0) return null
 
-  type Bin = { weight: number; r: number; g: number; b: number }
-  const makeBins = (): Bin[] => Array.from({ length: 24 }, () => ({ weight: 0, r: 0, g: 0, b: 0 }))
+  type Bin = { weight: number; r: number; g: number; b: number; satSum: number }
+  const makeBins = (): Bin[] => Array.from({ length: 24 }, () => ({ weight: 0, r: 0, g: 0, b: 0, satSum: 0 }))
   const bins = makeBins()
   const subtleBins = makeBins()
   let active = 0
@@ -145,6 +145,9 @@ export function sampleCoverHexFromPixels(rgba: ArrayLike<number>): string | null
 
     const sector = hi === r ? (g - b) / d : hi === g ? 2 + (b - r) / d : 4 + (r - g) / d
     const slot = (Math.round((sector + 6) * 4) % 24 + 24) % 24
+    const l255 = (hi + lo) * 0.5
+    const denom = 255 - Math.abs(2 * l255 - 255)
+    const sat = denom > 0 ? d / denom : 0
 
     if (d >= 255 * MINIMUM_CHROMA) {
       const bin = bins[slot]
@@ -152,6 +155,7 @@ export function sampleCoverHexFromPixels(rgba: ArrayLike<number>): string | null
       bin.r += r - lo
       bin.g += g - lo
       bin.b += b - lo
+      bin.satSum += sat * d
       active++
     }
     if (d >= 6 && hi >= 16 && d / hi >= 0.08) {
@@ -160,12 +164,14 @@ export function sampleCoverHexFromPixels(rgba: ArrayLike<number>): string | null
       sbin.r += r - lo
       sbin.g += g - lo
       sbin.b += b - lo
+      sbin.satSum += sat * d
       subtleTotalWeight += d
       subtleActive++
     }
   }
 
   let chosen: Bin | null = null
+  let isSubtlePass = false
   if (active > 0 && active >= pixels * MINIMUM_COVERAGE) {
     chosen = bins.reduce((best, cur) => (cur.weight > best.weight ? cur : best), bins[0])
   } else if (subtleActive > 0 && subtleActive >= pixels * 0.12 && subtleTotalWeight > 0) {
@@ -178,6 +184,7 @@ export function sampleCoverHexFromPixels(rgba: ArrayLike<number>): string | null
     const clusterWeight = subtleBins[prev].weight + subtleBins[peak].weight + subtleBins[next].weight
     if (clusterWeight < subtleTotalWeight * 0.5) return null
     chosen = subtleBins[peak]
+    isSubtlePass = true
   } else {
     return null
   }
@@ -187,8 +194,13 @@ export function sampleCoverHexFromPixels(rgba: ArrayLike<number>): string | null
   const hg = chosen.g / chosen.weight
   const hb = chosen.b / chosen.weight
   const [h] = rgbToHsl([hr / 255, hg / 255, hb / 255])
-  // 归一化为稳定的中等明度氛围主色，保证作为 --glow 与后续表面派生时既有辨识度又不刺眼
-  return solveLightness(h, 0.42, 0.085)
+  const meanSat = chosen.satSum / chosen.weight
+  // 按真实封面彩度校准饱和度：低彩度暗调封面（如《请将我深埋》）保持沉静深墨色，
+  // 较高彩度封面（如《年轮》《瑾园孤花》）保留可辨识的动态色相与氛围层次。
+  const targetSat = isSubtlePass
+    ? Math.min(0.16, Math.max(0.10, meanSat * 0.48))
+    : Math.min(0.44, Math.max(0.16, meanSat * 0.72))
+  return solveLightness(h, targetSat, 0.085)
 }
 
 /**
@@ -235,18 +247,21 @@ export function deriveCoverSurfaceTheme(accentHex: string): CoverSurfaceTheme | 
   const hueDeg = h * 360
   const isDeepInkGreen = hueDeg >= 115 && hueDeg <= 185 && s <= 0.55
 
-  // 暗色表面：保留封面色相的深邃底色与弹层色，严格控制亮度使 ink/ink2/ink3 均 >= 4.5:1
-  const darkSurfaceSat = Math.min(0.52, Math.max(0.24, s * 0.72))
-  const darkBg = solveLightness(h, darkSurfaceSat, 0.009)
-  const darkPop = solveLightness(h, Math.min(0.48, darkSurfaceSat * 0.92), 0.022)
+  // 暗色表面：按封面真实彩度平滑缩放底色饱和度与明度。
+  // 低彩度封面（如《请将我深埋》）落回第二版沉静深墨底（~#090c0b / #131816），
+  // 高彩度封面（如《年轮》《瑾园孤花》）仍保持各自鲜明但克制的深色氛围，且 ink/ink2/ink3 均 >= 4.5:1。
+  const satNorm = Math.min(1, Math.max(0, (s - 0.10) / 0.35))
+  const darkSurfaceSat = Math.min(0.46, Math.max(0.12, s * 0.92))
+  const darkBg = solveLightness(h, darkSurfaceSat, 0.0034 + satNorm * 0.0046)
+  const darkPop = solveLightness(h, Math.min(0.42, darkSurfaceSat * 0.9), 0.0080 + satNorm * 0.0110)
   const darkAcc = isDeepInkGreen
     ? '#edd19a'
     : solveLightness(h, Math.min(0.84, Math.max(s, 0.56)), 0.52)
 
-  // 浅色表面：柔和纸面融入封面色相，确保所有浅色文字与控件均 >= 4.5:1
-  const lightSurfaceSat = Math.min(0.32, Math.max(0.16, s * 0.44))
-  const lightBg = solveLightness(h, lightSurfaceSat, 0.845)
-  const lightPop = solveLightness(h, Math.min(0.24, lightSurfaceSat * 0.7), 0.945)
+  // 浅色表面：低彩度封面保持柔和温润石纸感，高彩度封面自然带入封面色相，所有浅色文字与控件均 >= 4.5:1
+  const lightSurfaceSat = Math.min(0.26, Math.max(0.06, s * 0.42))
+  const lightBg = solveLightness(h, lightSurfaceSat, 0.825)
+  const lightPop = solveLightness(h, Math.min(0.18, lightSurfaceSat * 0.65), 0.945)
   const lightAcc = isDeepInkGreen
     ? '#7c5a1c'
     : solveLightness(h, Math.min(0.82, Math.max(s, 0.58)), 0.125)

@@ -168,7 +168,7 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
           nowFont: now ? getComputedStyle(now).fontFamily : ''
         }
       })
-      const expectedBg = theme === 'dark' ? '#1b0a0e' : '#f3ece2'
+      const expectedBg = theme === 'dark' ? '#090c0b' : '#ebe8e1'
       expect(anchor.bg, `检测到 ${theme} 主题底色漂移（若已获用户批准改色并确认前后对比图，请更新基线）`).toBe(expectedBg)
       expect(anchor.drawerIsGlass, '右侧场控面板应保持圆角玻璃卡片（未批准不得改版）').toBe(true)
       expect(anchor.drawerWidth, '右侧场控面板宽度异常偏窄（未批准不得压扁）').toBeGreaterThanOrEqual(240)

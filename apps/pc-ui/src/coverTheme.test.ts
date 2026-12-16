@@ -48,10 +48,16 @@ describe('封面动态取色与自适应底色', () => {
     const theme = deriveCoverSurfaceTheme(hex!)
     expect(theme).not.toBeNull()
 
-    // 深墨绿底色：绿通道高于红通道
+    // 深墨绿底色：绿通道高于红通道，且整体保持第二版沉静低彩度深墨绿（不偏亮/不刺眼）
     const [dr, dg, db] = parseHexRgb(theme!.dark.bg)!
     expect(dg).toBeGreaterThan(dr)
     expect(dg).toBeGreaterThanOrEqual(db)
+    expect(dg * 255).toBeLessThanOrEqual(20)
+    expect((dg - dr) * 255).toBeLessThanOrEqual(8)
+
+    const [gr, gg, gb] = parseHexRgb(theme!.dark.glow)!
+    expect(gg).toBeGreaterThan(gr)
+    expect((gg - gr) / Math.max(gr, gg, gb)).toBeLessThan(0.32)
 
     // 暖金黄强调色（日夜均保持暖黄/琥珀调）
     expect(theme!.dark.acc).toBe('#edd19a')
