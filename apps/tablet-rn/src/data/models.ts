@@ -371,6 +371,14 @@ import { readPalette, type PalettePair } from '../../../../design/tokens/runtime
 // 旧主机可以不传。拒绝把动态发现的供应商 ID、说明、地址等当作公开名称。
 export type HostModelLabel = string;
 
+export interface HintTopicState {
+  topicLabel: string;
+  hintLevelGiven: number;
+  maxHintLevel: number;
+  isExhausted: boolean;
+  isSolved: boolean;
+}
+
 export interface TableUi {
   hostModelLabel?: HostModelLabel;
   paletteOverrides?: PalettePair;
@@ -395,6 +403,7 @@ export interface TableUi {
   reviewUnlocked: boolean;
   reviewPageCount: number;
   hintTopics?: string[];
+  hintTopicStates?: HintTopicState[];
   hostActions?: { opening: boolean; askStatus: boolean; askRules: boolean; replay: boolean; confirmCorrection: boolean; dismissCorrection: boolean; correctionId: string | null; correctionText: string | null } | null;
 }
 
@@ -682,11 +691,36 @@ export function parseTableUi(j: Record<string, unknown>): TableUi {
     reviewUnlocked: j.reviewUnlocked === true,
     reviewPageCount: typeof j.reviewPageCount === 'number' ? Math.trunc(j.reviewPageCount) : 0,
     hintTopics: parseStringArray(j.hintTopics) ?? [],
+    hintTopicStates: parseHintTopicStates(j.hintTopicStates),
   };
 }
 
 function parseStringArray(raw: unknown): string[] | null {
   return Array.isArray(raw) && raw.every((value) => typeof value === 'string') ? raw : null;
+}
+
+function parseHintTopicStates(raw: unknown): HintTopicState[] {
+  if (!Array.isArray(raw)) return [];
+  const out: HintTopicState[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    if (
+      typeof item.topicLabel === 'string' &&
+      typeof item.hintLevelGiven === 'number' && Number.isSafeInteger(item.hintLevelGiven) &&
+      typeof item.maxHintLevel === 'number' && Number.isSafeInteger(item.maxHintLevel) &&
+      typeof item.isExhausted === 'boolean' &&
+      typeof item.isSolved === 'boolean'
+    ) {
+      out.push({
+        topicLabel: item.topicLabel,
+        hintLevelGiven: item.hintLevelGiven,
+        maxHintLevel: item.maxHintLevel,
+        isExhausted: item.isExhausted,
+        isSolved: item.isSolved,
+      });
+    }
+  }
+  return out;
 }
 
 function parseSubmissionItem(raw: unknown): TabletSubmissionItem | null {

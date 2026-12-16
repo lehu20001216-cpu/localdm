@@ -402,4 +402,86 @@ describe('生产主持台常驻输入框', () => {
     expect(sent).toContainEqual({ command: 'host.set-mention-only', payload: { enabled: false } })
     expect(screen.getByTestId('more-menu')).toHaveAttribute('data-state', 'open')
   })
+
+  it('底部输入栏直接提供裸提示图标（保留模型图标与规整名），并触发 host.request-hint', () => {
+    const snapshot = createHostSnapshot([
+      { command: 'host.request-hint', label: '要一条提示', enabled: true },
+    ])
+    snapshot.host.hintTopicStates = [
+      { topicLabel: '动机', hintLevelGiven: 0, maxHintLevel: 3, isExhausted: false, isSolved: false },
+    ]
+    const { sent } = renderHost(snapshot)
+    const composer = within(screen.getByTestId('composer'))
+    const modelPill = composer.getByTestId('composer-model-pill')
+    expect(modelPill).toBeVisible()
+    expect(modelPill).toHaveTextContent(/Sonnet 5\.5/i)
+    expect(modelPill.querySelector('svg')).not.toBeNull()
+
+    const hintBtn = composer.getByTestId('composer-hint-btn')
+    expect(hintBtn).toBeVisible()
+    expect(hintBtn).toBeEnabled()
+    expect(hintBtn.textContent).toBe('')
+    fireEvent.click(hintBtn)
+    expect(sent).toContainEqual({ command: 'host.request-hint', payload: {} })
+  })
+
+  it('无暗表节点时隐藏裸提示图标，忙碌时禁用', () => {
+    const emptyPhase = createHostSnapshot([
+      { command: 'host.request-hint', label: '要一条提示', enabled: true },
+    ])
+    emptyPhase.host.hintTopicStates = []
+    renderHost(emptyPhase)
+    expect(within(screen.getByTestId('composer')).queryByTestId('composer-hint-btn')).toBeNull()
+
+    cleanup()
+    const busyPhase = createHostSnapshot([
+      { command: 'host.request-hint', label: '要一条提示', enabled: false },
+    ], true)
+    busyPhase.host.hintTopicStates = [
+      { topicLabel: '动机', hintLevelGiven: 1, maxHintLevel: 3, isExhausted: false, isSolved: false },
+    ]
+    const { sent } = renderHost(busyPhase)
+    const busyBtn = within(screen.getByTestId('composer')).getByTestId('composer-hint-btn')
+    expect(busyBtn).toBeDisabled()
+    fireEvent.click(busyBtn)
+    expect(sent).toEqual([])
+  })
+
+  it('选题弹窗展示 3 点档位进度、单议题已给提示先弹确认、已耗尽行置灰禁用', () => {
+    const singleEscalating = createHostSnapshot([
+      { command: 'host.request-hint', label: '要一条提示', enabled: true },
+    ])
+    singleEscalating.host.hintTopicStates = [
+      { topicLabel: '动机', hintLevelGiven: 1, maxHintLevel: 3, isExhausted: false, isSolved: false },
+    ]
+    const first = renderHost(singleEscalating)
+    fireEvent.click(within(screen.getByTestId('composer')).getByTestId('composer-hint-btn'))
+    expect(first.sent).toEqual([])
+    const singleDialog = screen.getByRole('dialog')
+    const singleDots = within(singleDialog).getByTestId('hint-topic-dots-0')
+    expect(singleDots).toHaveAttribute('data-filled', '1')
+    expect(singleDots).toHaveAttribute('data-max', '3')
+
+    cleanup()
+    const multiTopics = createHostSnapshot([
+      { command: 'host.request-hint', label: '要一条提示', enabled: true },
+    ])
+    multiTopics.host.hintTopicStates = [
+      { topicLabel: '动机', hintLevelGiven: 1, maxHintLevel: 3, isExhausted: false, isSolved: false },
+      { topicLabel: '凶器', hintLevelGiven: 2, maxHintLevel: 2, isExhausted: true, isSolved: false },
+    ]
+    const second = renderHost(multiTopics)
+    fireEvent.click(within(screen.getByTestId('composer')).getByTestId('composer-hint-btn'))
+    const dialog = screen.getByRole('dialog')
+    const exhaustedBtn = within(dialog).getByRole('button', { name: /凶器/ })
+    expect(exhaustedBtn).toBeDisabled()
+    expect(exhaustedBtn).toHaveTextContent('已用完')
+    expect(within(dialog).getByTestId('hint-topic-dots-1')).toHaveAttribute('data-filled', '2')
+    expect(within(dialog).getByTestId('hint-topic-dots-1')).toHaveAttribute('data-max', '2')
+    fireEvent.click(exhaustedBtn)
+    expect(second.sent).toEqual([])
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '动机' }))
+    expect(second.sent).toContainEqual({ command: 'host.request-hint', payload: { topic: '动机' } })
+  })
 })

@@ -373,4 +373,126 @@ describe('TalkView 第二版对话页行为校验', () => {
 
     act(() => root.unmount());
   });
+
+  it('底部胶囊直接显示裸提示图标；无节点时隐藏，忙碌时禁用', () => {
+    const dom = new JSDOM('<!doctype html><div id="root"></div>');
+    const root = createRoot(dom.window.document.getElementById('root')!);
+
+    // 无提示议题时隐藏裸图标
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <TalkView {...makeProps({ hintTopics: [], hintTopicStates: [] })} />
+        </V2Provider>,
+      );
+    });
+    expect(dom.window.document.querySelector('[data-testid="talk-hint-btn"]')).toBeNull();
+
+    // 有提示议题时直接出现在底部胶囊内（无需点开 + 菜单）
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <TalkView
+            {...makeProps({
+              hintTopicStates: [
+                { topicLabel: '动机', hintLevelGiven: 0, maxHintLevel: 3, isExhausted: false, isSolved: false },
+              ],
+              hostBusy: false,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    const hintBtn = dom.window.document.querySelector('[data-testid="talk-hint-btn"]') as HTMLButtonElement;
+    expect(hintBtn).not.toBeNull();
+    expect(hintBtn.disabled).toBe(false);
+
+    // 主持忙碌时禁用
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <TalkView
+            {...makeProps({
+              hintTopicStates: [
+                { topicLabel: '动机', hintLevelGiven: 0, maxHintLevel: 3, isExhausted: false, isSolved: false },
+              ],
+              hostBusy: true,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    const busyHintBtn = dom.window.document.querySelector('[data-testid="talk-hint-btn"]') as HTMLButtonElement;
+    expect(busyHintBtn).not.toBeNull();
+    expect(busyHintBtn.disabled).toBe(true);
+
+    act(() => root.unmount());
+  });
+
+  it('仅 1 个议题且已给过提示时也弹选题层展示档位；已耗尽行置灰禁用不触发请求', () => {
+    const dom = new JSDOM('<!doctype html><div id="root"></div>');
+    const root = createRoot(dom.window.document.getElementById('root')!);
+    const onRequestHint = jest.fn();
+
+    // 单议题且 hintLevelGiven > 0 -> 先弹对话层确认档位
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <TalkView
+            {...makeProps({
+              onRequestHint,
+              hintTopicStates: [
+                { topicLabel: '作案动机', hintLevelGiven: 1, maxHintLevel: 3, isExhausted: false, isSolved: false },
+              ],
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    act(() => {
+      (dom.window.document.querySelector('[data-testid="talk-hint-btn"]') as HTMLButtonElement).click();
+    });
+    expect(onRequestHint).not.toHaveBeenCalled();
+    const singleDialog = dom.window.document.querySelector('[data-testid="talk-hint-dialog"]');
+    expect(singleDialog).not.toBeNull();
+    expect(singleDialog?.querySelector('[data-testid="hint-topic-0-dot-0-filled"]')).not.toBeNull();
+    expect(singleDialog?.querySelector('[data-testid="hint-topic-0-dot-1-open"]')).not.toBeNull();
+    expect(singleDialog?.querySelector('[data-testid="hint-topic-0-dot-2-open"]')).not.toBeNull();
+
+    // 多议题含已耗尽项：已耗尽项展示全部实心点、置灰禁用且点击不触发请求
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <TalkView
+            {...makeProps({
+              onRequestHint,
+              hintTopicStates: [
+                { topicLabel: '作案动机', hintLevelGiven: 1, maxHintLevel: 3, isExhausted: false, isSolved: false },
+                { topicLabel: '凶器去向', hintLevelGiven: 2, maxHintLevel: 2, isExhausted: true, isSolved: false },
+              ],
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    const exhaustedRow = dom.window.document.querySelector('[data-testid="hint-topic-1"]') as HTMLButtonElement;
+    expect(exhaustedRow.disabled).toBe(true);
+    expect(dom.window.document.querySelector('[data-testid="hint-topic-status-1"]')?.textContent).toBe('已用完');
+    expect(dom.window.document.querySelector('[data-testid="hint-topic-1-dot-0-filled"]')).not.toBeNull();
+    expect(dom.window.document.querySelector('[data-testid="hint-topic-1-dot-1-filled"]')).not.toBeNull();
+    act(() => {
+      exhaustedRow.click();
+    });
+    expect(onRequestHint).not.toHaveBeenCalled();
+
+    // 点击未耗尽项触发请求并关闭弹窗
+    const activeRow = dom.window.document.querySelector('[data-testid="hint-topic-0"]') as HTMLButtonElement;
+    act(() => {
+      activeRow.click();
+    });
+    expect(onRequestHint).toHaveBeenCalledWith('作案动机');
+    expect(dom.window.document.querySelector('[data-testid="talk-hint-dialog"]')).toBeNull();
+
+    act(() => root.unmount());
+  });
 });

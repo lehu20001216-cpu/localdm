@@ -2048,10 +2048,20 @@ html[data-theme] .dg.dg-host.is-narrow-drawer.drawer-open > .main-wrap {
   cursor: pointer;
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 .fy-hint-topic-item:first-child { border-top: 0; }
-.fy-hint-topic-item:hover { background: var(--layer-hover); }
+.fy-hint-topic-item:hover:not(:disabled) { background: var(--layer-hover); }
 .fy-hint-topic-item:focus-visible { outline-offset: -2px; }
+.fy-hint-topic-item:disabled { cursor: not-allowed; opacity: 0.55; color: var(--ink3); }
+.fy-hint-topic-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fy-hint-topic-meta { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.fy-hint-topic-status { font-size: var(--fs-12); color: var(--ink3); }
+.fy-hint-topic-dots { display: inline-flex; align-items: center; gap: 5px; }
+.fy-hint-topic-dot { width: 7px; height: 7px; border-radius: 50%; border: 1.2px solid var(--ink3); background: transparent; }
+.fy-hint-topic-dot.is-filled { background: var(--acc, var(--ink)); border-color: var(--acc, var(--ink)); }
+.fy-hint-topic-item:disabled .fy-hint-topic-dot.is-filled { background: var(--ink3); border-color: var(--ink3); }
 .fy-checkpoint-item { justify-content: space-between; gap: 12px; }
 .fy-checkpoint-label { color: var(--ink); }
 .fy-checkpoint-label.is-solved { color: var(--ink3); }
