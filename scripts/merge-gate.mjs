@@ -10,7 +10,11 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { evaluateReviewSignoff, parseGitHubRepoSlug } from './blind-review-lib.mjs'
+import {
+  evaluateReviewSignoff,
+  fetchPaginatedGitHubJson,
+  parseGitHubRepoSlug,
+} from './blind-review-lib.mjs'
 import {
   CANDIDATE_REL_PATH,
   DEFAULT_RETIRED_PATTERNS,
@@ -170,34 +174,58 @@ export function runMergeGate(repoRoot, options = {}) {
   const hotfixOverride = Boolean(options.hotfixOverride)
   let overrideMetadata = null
   if (hotfixOverride) {
-    overrideMetadata = {
-      enabled: true,
-      label: 'hotfix-override',
-      reason: String(options.overrideReason || '').trim() || 'emergency hotfix override',
-      actor: String(options.overrideActor || process.env.GITHUB_ACTOR || process.env.USER || process.env.USERNAME || 'local'),
-      timestamp: new Date().toISOString(),
-      headSha: branchSha,
+    const reason = String(options.overrideReason || '').trim()
+    if (!reason) {
+      const msg = '启用 --hotfix-override 紧急热修豁免时必须提供非空的 --override-reason "<原因>"（按 docs/BLIND_REVIEW_POLICY.md 拒绝空原因豁免）。'
+      checks.push({
+        id: 'review-signoff',
+        passed: false,
+        mode: 'override-invalid',
+        detail: msg,
+      })
+      failures.push(msg)
+    } else {
+      overrideMetadata = {
+        enabled: true,
+        label: 'hotfix-override',
+        reason,
+        actor: String(options.overrideActor || process.env.GITHUB_ACTOR || process.env.USER || process.env.USERNAME || 'local'),
+        timestamp: new Date().toISOString(),
+        headSha: branchSha,
+      }
+      checks.push({
+        id: 'review-signoff',
+        passed: true,
+        bypassed: true,
+        detail: `盲审签字门禁已按紧急热修豁免放行（actor=${overrideMetadata.actor}，reason=${overrideMetadata.reason}；merge-tree 与 retired-shells 仍严格执行）`,
+        override: overrideMetadata,
+      })
     }
-    checks.push({
-      id: 'review-signoff',
-      passed: true,
-      bypassed: true,
-      detail: `盲审签字门禁已按紧急热修豁免放行（actor=${overrideMetadata.actor}，reason=${overrideMetadata.reason}；merge-tree 与 retired-shells 仍严格执行）`,
-      override: overrideMetadata,
-    })
   } else if (options.reviewSignoff && typeof options.reviewSignoff === 'object') {
-    const verdict = evaluateReviewSignoff({
-      ...options.reviewSignoff,
-      headSha: options.reviewSignoff.headSha || branchSha,
-    })
-    checks.push({
-      id: 'review-signoff',
-      passed: verdict.passed,
-      mode: verdict.mode,
-      detail: verdict.message,
-      override: verdict.override?.valid ? verdict.override : undefined,
-    })
-    if (!verdict.passed) failures.push(verdict.message)
+    const providedSha = String(options.reviewSignoff.headSha || '').trim()
+    if (providedSha && providedSha.toLowerCase() !== branchSha.toLowerCase()) {
+      const msg = `盲审签字提交 SHA 不匹配：评审记录 headSha (${providedSha.slice(0, 12)}) 与本地分支 ${branchRef} 当前提交 (${branchSha.slice(0, 12)}) 不一致，请针对最新提交重新盲审签字。`
+      checks.push({
+        id: 'review-signoff',
+        passed: false,
+        mode: 'sha-mismatch',
+        detail: msg,
+      })
+      failures.push(msg)
+    } else {
+      const verdict = evaluateReviewSignoff({
+        ...options.reviewSignoff,
+        headSha: branchSha,
+      })
+      checks.push({
+        id: 'review-signoff',
+        passed: verdict.passed,
+        mode: verdict.mode,
+        detail: verdict.message,
+        override: verdict.override?.valid ? verdict.override : undefined,
+      })
+      if (!verdict.passed) failures.push(verdict.message)
+    }
   } else if (options.requireReviewSignoff) {
     const msg = `缺少针对当前提交 ${branchSha.slice(0, 12)} 的非作者盲审签字（review-signoff）；请通过 --pr <编号>（配合 GITHUB_TOKEN）或 --review-signoff-file <json> 提供评审记录，紧急故障请传 --hotfix-override --override-reason "<原因>"。`
     checks.push({ id: 'review-signoff', passed: false, mode: 'missing-context', detail: msg })
@@ -237,20 +265,18 @@ async function fetchPrSignoffFromGitHub(repoRoot, prNumber, explicitRepo) {
     'User-Agent': 'localdm-merge-gate',
   }
   const baseUrl = `https://api.github.com/repos/${slug}/pulls/${prNumber}`
-  const [prRes, revRes] = await Promise.all([
+  const [prRes, reviews] = await Promise.all([
     fetch(baseUrl, { headers }),
-    fetch(`${baseUrl}/reviews?per_page=100`, { headers }),
+    fetchPaginatedGitHubJson(`${baseUrl}/reviews?per_page=100`, { headers }),
   ])
   if (!prRes.ok) throw new Error(`读取 PR #${prNumber} 失败：HTTP ${prRes.status}`)
-  if (!revRes.ok) throw new Error(`读取 PR #${prNumber} reviews 失败：HTTP ${revRes.status}`)
   const pr = await prRes.json()
-  const reviews = await revRes.json()
   return {
     prAuthor: pr?.user?.login || '',
     headSha: pr?.head?.sha || '',
     labels: pr?.labels || [],
     body: pr?.body || '',
-    reviews: Array.isArray(reviews) ? reviews : [],
+    reviews,
   }
 }
 
@@ -261,7 +287,9 @@ async function runCli() {
   const hasFlag = name => argv.includes(`--${name}`)
   const argValue = (name, fallback = '') => {
     const idx = argv.indexOf(`--${name}`)
-    return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : fallback
+    if (idx < 0 || idx + 1 >= argv.length) return fallback
+    const val = argv[idx + 1]
+    return val.startsWith('--') ? fallback : val
   }
 
   const hotfixOverride = hasFlag('hotfix-override')

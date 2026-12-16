@@ -8,9 +8,12 @@ import { fileURLToPath } from 'node:url'
 import {
   evaluateOverride,
   evaluateReviewSignoff,
+  fetchPaginatedGitHubJson,
   lintPrMetadata,
   makeOverrideAuditKey,
   parseGitHubRepoSlug,
+  parseNextLinkHeader,
+  redactMetadataText,
   sanitizeUnifiedDiff,
   scanForMetadataLeaks,
 } from './blind-review-lib.mjs'
@@ -372,4 +375,243 @@ test('merge-gate enforces review-signoff and --hotfix-override never skips merge
   })
   assert.equal(hotfixConflictFail.passed, false)
   assert.ok(hotfixConflictFail.checks.some(c => c.id === 'merge-tree' && !c.passed))
+})
+
+test('markdown-linked Stitch Loop footer is caught by lint, stripped by redaction/bundle, and detected by leak scanner', t => {
+  const linkedFooter =
+    '*Automated PR from [Stitch Loop](https://stitch.google.com/loop/c8addacb-b24b-46bd-849b-72a283bbfdec/insights/1188562a-a92e-4a92-8d12-d49981c83a0d?utm_source=github_pr&utm_medium=referral).*'
+
+  // 1) lintPrMetadata catches markdown-linked bot footer
+  const lint = lintPrMetadata({
+    headBranch: 'feat/neutral-name',
+    title: 'Neutral title',
+    body: `## Change Scope\n- Clean change\n\n---\n${linkedFooter}`,
+    commits: [{ sha: 'abcdef1', message: 'feat: clean change' }],
+    labels: [],
+  })
+  assert.equal(lint.passed, false)
+  assert.ok(lint.findings.some(f => f.field === 'pr.body' && f.rule === 'bot-footer'))
+
+  // 2) redactMetadataText strips attribution and URL completely
+  const redacted = redactMetadataText(`Summary line.\n\n---\n${linkedFooter}`)
+  assert.equal(redacted.includes('Automated PR from'), false)
+  assert.equal(redacted.includes('Stitch Loop'), false)
+  assert.equal(redacted.includes('stitch.google.com'), false)
+
+  // 3) scanForMetadataLeaks detects markdown-linked bot footer in packet
+  const leaks = scanForMetadataLeaks(`Summary\n${linkedFooter}\n`, { kind: 'packet' })
+  assert.ok(leaks.some(l => l.rule === 'bot-footer'))
+
+  // 4) buildBlindReviewBundle strips markdown-linked footer + URL from packet.md and passes leak check
+  const { root, git } = initTempGitRepo(t)
+  git('checkout', '-qb', 'feat/footer-regression')
+  fs.writeFileSync(path.join(root, 'sample.js'), 'export const ok = true\n')
+  git('add', 'sample.js')
+  git('commit', '-qm', 'feat: test footer redaction')
+
+  const outDir = path.join(root, 'bundle-out')
+  const res = buildBlindReviewBundle({
+    repoRoot: root,
+    baseRef: 'main',
+    headRef: 'HEAD',
+    outDir,
+    prTitle: 'Test footer redaction',
+    prBody: `Neutral description.\n\n---\n${linkedFooter}`,
+    headBranch: 'feat/footer-regression',
+    prAuthor: 'bot-user',
+  })
+  assert.equal(res.manifest.leakCheckPassed, true)
+  const packetText = fs.readFileSync(path.join(outDir, 'packet.md'), 'utf8')
+  assert.equal(packetText.includes('Stitch Loop'), false)
+  assert.equal(packetText.includes('stitch.google.com'), false)
+})
+
+test('evaluateReviewSignoff fails closed on empty headSha and tie-breaks identical timestamps by review id', () => {
+  const headSha = 'aaaabbbbccccddddeeeeffff1111222233334444'
+
+  // Empty or missing headSha must fail closed even with a non-author APPROVED review
+  for (const badSha of ['', '   ', undefined, null]) {
+    const res = evaluateReviewSignoff({
+      prAuthor: 'author1',
+      headSha: badSha,
+      reviews: [{ id: 1, user: { login: 'reviewer1' }, state: 'APPROVED', commit_id: headSha, submitted_at: '2026-12-01T00:00:00Z' }],
+    })
+    assert.equal(res.passed, false)
+    assert.equal(res.mode, 'missing-head-sha')
+  }
+
+  // Deterministic tie-breaker by numeric id when submitted_at timestamps are equal
+  const sameTs = '2026-12-01T12:00:00Z'
+  const revokedSameTs = evaluateReviewSignoff({
+    prAuthor: 'author1',
+    headSha,
+    reviews: [
+      { id: 202, user: { login: 'reviewer1' }, state: 'CHANGES_REQUESTED', commit_id: headSha, submitted_at: sameTs },
+      { id: 101, user: { login: 'reviewer1' }, state: 'APPROVED', commit_id: headSha, submitted_at: sameTs },
+    ],
+  })
+  assert.equal(revokedSameTs.passed, false)
+  assert.equal(revokedSameTs.mode, 'changes-requested')
+
+  const reapprovedSameTs = evaluateReviewSignoff({
+    prAuthor: 'author1',
+    headSha,
+    reviews: [
+      { id: 303, user: { login: 'reviewer1' }, state: 'APPROVED', commit_id: headSha, submitted_at: sameTs },
+      { id: 202, user: { login: 'reviewer1' }, state: 'CHANGES_REQUESTED', commit_id: headSha, submitted_at: sameTs },
+    ],
+  })
+  assert.equal(reapprovedSameTs.passed, true)
+  assert.equal(reapprovedSameTs.mode, 'approved')
+})
+
+test('merge-gate rejects reviewSignoff headSha mismatch and requires non-empty overrideReason on --hotfix-override', t => {
+  const { root, git, env } = initTempGitRepo(t)
+  git('checkout', '-qb', 'feat/sha-mismatch-test')
+  fs.writeFileSync(path.join(root, 'a.txt'), 'v1\n')
+  git('add', 'a.txt')
+  git('commit', '-qm', 'v1')
+  const approvedOldSha = git('rev-parse', 'HEAD')
+
+  fs.writeFileSync(path.join(root, 'a.txt'), 'v2\n')
+  git('add', 'a.txt')
+  git('commit', '-qm', 'v2 unapproved commit')
+
+  // Passing an older approved headSha in reviewSignoff MUST fail against newer local branchSha
+  const mismatch = runMergeGate(root, {
+    base: 'main',
+    branch: 'feat/sha-mismatch-test',
+    skipSsot: true,
+    reviewSignoff: {
+      prAuthor: 'author1',
+      headSha: approvedOldSha,
+      reviews: [
+        { id: 1, user: { login: 'reviewer1' }, state: 'APPROVED', commit_id: approvedOldSha, submitted_at: '2026-12-01T00:00:00Z' },
+      ],
+    },
+  })
+  assert.equal(mismatch.passed, false)
+  assert.ok(mismatch.checks.some(c => c.id === 'review-signoff' && !c.passed && c.mode === 'sha-mismatch'))
+
+  // Programmatic hotfixOverride without overrideReason fails closed
+  const emptyReason = runMergeGate(root, {
+    base: 'main',
+    branch: 'feat/sha-mismatch-test',
+    skipSsot: true,
+    hotfixOverride: true,
+    overrideReason: '   ',
+  })
+  assert.equal(emptyReason.passed, false)
+  assert.ok(emptyReason.checks.some(c => c.id === 'review-signoff' && !c.passed && c.mode === 'override-invalid'))
+
+  // CLI --hotfix-override without --override-reason fails closed
+  const mergeGateScript = path.join(here, 'merge-gate.mjs')
+  const cliRes = spawnSync(
+    process.execPath,
+    [mergeGateScript, '--branch', 'HEAD', '--base', 'main', '--skip-ssot', '--hotfix-override', '--json'],
+    { encoding: 'utf8', env },
+  )
+  assert.equal(cliRes.status, 1)
+  const parsed = JSON.parse(cliRes.stdout)
+  assert.equal(parsed.passed, false)
+  assert.ok(parsed.checks.some(c => c.id === 'review-signoff' && !c.passed && c.mode === 'override-invalid'))
+})
+
+test('fetchPaginatedGitHubJson traverses multi-page Link headers and enforces maxPages guard', async () => {
+  assert.equal(
+    parseNextLinkHeader('<https://api.github.com/items?page=2>; rel="next", <https://api.github.com/items?page=5>; rel="last"'),
+    'https://api.github.com/items?page=2',
+  )
+  assert.equal(parseNextLinkHeader('<https://api.github.com/items?page=1>; rel="prev"'), null)
+
+  const pages = new Map([
+    [
+      'https://api.github.com/repos/o/r/pulls/1/reviews?per_page=100',
+      {
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          link: '<https://api.github.com/repos/o/r/pulls/1/reviews?per_page=100&page=2>; rel="next"',
+        }),
+        json: async () => [{ id: 1, user: { login: 'rev1' }, state: 'APPROVED', commit_id: 'sha1', submitted_at: '2026-12-01T00:00:00Z' }],
+      },
+    ],
+    [
+      'https://api.github.com/repos/o/r/pulls/1/reviews?per_page=100&page=2',
+      {
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          link: '<https://api.github.com/repos/o/r/pulls/1/reviews?per_page=100&page=3>; rel="next"',
+        }),
+        json: async () => [{ id: 2, user: { login: 'rev2' }, state: 'COMMENTED', commit_id: 'sha1', submitted_at: '2026-12-01T01:00:00Z' }],
+      },
+    ],
+    [
+      'https://api.github.com/repos/o/r/pulls/1/reviews?per_page=100&page=3',
+      {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => [{ id: 3, user: { login: 'rev1' }, state: 'CHANGES_REQUESTED', commit_id: 'sha1', submitted_at: '2026-12-01T02:00:00Z' }],
+      },
+    ],
+  ])
+
+  const visited = []
+  const mockFetch = async url => {
+    visited.push(url)
+    return pages.get(url) || { ok: false, status: 404, headers: new Headers(), json: async () => ({}) }
+  }
+
+  const allReviews = await fetchPaginatedGitHubJson(
+    'https://api.github.com/repos/o/r/pulls/1/reviews?per_page=100',
+    { fetchImpl: mockFetch },
+  )
+  assert.equal(visited.length, 3)
+  assert.equal(allReviews.length, 3)
+
+  // Page 3 revocation overrides page 1 approval
+  const verdict = evaluateReviewSignoff({ prAuthor: 'author1', headSha: 'sha1', reviews: allReviews })
+  assert.equal(verdict.passed, false)
+  assert.equal(verdict.mode, 'changes-requested')
+
+  // maxPages guard prevents runaway loops
+  await assert.rejects(
+    () =>
+      fetchPaginatedGitHubJson('https://api.github.com/repos/o/r/pulls/1/reviews?per_page=100', {
+        fetchImpl: mockFetch,
+        maxPages: 2,
+      }),
+    /maxPages/,
+  )
+
+  // Non-2xx response rejects
+  await assert.rejects(
+    () =>
+      fetchPaginatedGitHubJson('https://api.github.com/repos/o/r/pulls/999/reviews?per_page=100', {
+        fetchImpl: mockFetch,
+      }),
+    /HTTP 404/,
+  )
+})
+
+test('prepare-blind-review.mjs --code does not write diff.patch when leak scan fails', t => {
+  const { root, git, env } = initTempGitRepo(t)
+  git('checkout', '-qb', 'feat/leak-before-write')
+  // Embed the commit author's email inside the diff content so diff leak scan fails
+  fs.writeFileSync(path.join(root, 'sample.js'), 'export const contact = "alice.dev@corp.example"\n')
+  git('add', 'sample.js')
+  git('commit', '-qm', 'add leaked email')
+
+  const prepScript = path.join(here, 'prepare-blind-review.mjs')
+  const outDir = path.join(root, 'leak-out')
+  const res = spawnSync(
+    process.execPath,
+    [prepScript, '--code', '--repo-root', root, '--base', 'main', '--head', 'HEAD', '--out-dir', outDir],
+    { encoding: 'utf8', env },
+  )
+  assert.equal(res.status, 1)
+  assert.equal(fs.existsSync(path.join(outDir, 'diff.patch')), false, 'diff.patch must not be written when leak scan fails')
+  assert.equal(fs.existsSync(path.join(outDir, 'packet.md')), false, 'packet.md must not be written when leak scan fails')
 })

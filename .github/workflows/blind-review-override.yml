@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           node --input-type=module <<'EOF'
           import fs from 'node:fs'
-          import { evaluateOverride, makeOverrideAuditKey } from './scripts/blind-review-lib.mjs'
+          import { evaluateOverride, fetchPaginatedGitHubJson, makeOverrideAuditKey } from './scripts/blind-review-lib.mjs'
 
           const labels = JSON.parse(process.env.PR_LABELS_JSON || '[]')
           const body = process.env.PR_BODY || ''
@@ -71,15 +71,11 @@ jobs:
             'User-Agent': 'localdm-blind-review-override',
           }
 
-          const commentsRes = await fetch(
+          const comments = await fetchPaginatedGitHubJson(
             `https://api.github.com/repos/${repo}/issues/${prNumber}/comments?per_page=100`,
             { headers },
           )
-          if (!commentsRes.ok) {
-            throw new Error(`Failed to list PR comments: HTTP ${commentsRes.status}`)
-          }
-          const comments = await commentsRes.json()
-          const alreadyLogged = Array.isArray(comments) && comments.some(
+          const alreadyLogged = comments.some(
             c => typeof c?.body === 'string' && c.body.includes(auditKey),
           )
 

@@ -13,7 +13,7 @@ if [ -n "$branch" ] && [ "$branch" != "main" ]; then
       ;;
   esac
 fi
-if git diff --cached -- . ':!.githooks/*' ':!.github/workflows/*' ':!scripts/blind-review*' ':!docs/BLIND_REVIEW_POLICY.md' 2>/dev/null | grep -Eqi '^\+.*(Co-Authored-By:|Automated PR from Stitch Loop)'; then
+if git diff --cached -- . ':!.githooks/*' ':!.github/workflows/*' ':!scripts/blind-review*' ':!docs/BLIND_REVIEW_POLICY.md' 2>/dev/null | grep -Eqi '^\+.*(Co-Authored-By:|Automated PR from \[?Stitch Loop\]?)'; then
   printf '[blind-review warn] 暂存改动中检测到疑似 Co-Authored-By 或机器人归属脚注，请确认不会泄漏至 PR 盲审面。\n' >&2
 fi
 if grep -q 'switch\]\$Quick' scripts/check.ps1 2>/dev/null; then

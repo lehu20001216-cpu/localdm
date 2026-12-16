@@ -8,8 +8,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
-  issues: write
+  pull-requests: write
 
 concurrency:
   group: review-signoff-${{ github.event.pull_request.number }}
@@ -40,7 +39,7 @@ jobs:
           set -euo pipefail
           node --input-type=module <<'EOF'
           import fs from 'node:fs'
-          import { evaluateReviewSignoff } from './scripts/blind-review-lib.mjs'
+          import { evaluateReviewSignoff, fetchPaginatedGitHubJson } from './scripts/blind-review-lib.mjs'
 
           const token = process.env.GITHUB_TOKEN
           const repo = process.env.GITHUB_REPOSITORY
@@ -57,11 +56,10 @@ jobs:
             'User-Agent': 'localdm-review-signoff',
           }
 
-          const revRes = await fetch(`https://api.github.com/repos/${repo}/pulls/${prNumber}/reviews?per_page=100`, { headers })
-          if (!revRes.ok) {
-            throw new Error(`Failed to fetch pull request reviews: HTTP ${revRes.status}`)
-          }
-          const reviews = await revRes.json()
+          const reviews = await fetchPaginatedGitHubJson(
+            `https://api.github.com/repos/${repo}/pulls/${prNumber}/reviews?per_page=100`,
+            { headers },
+          )
 
           const verdict = evaluateReviewSignoff({ prAuthor, headSha, reviews, labels, body })
 
@@ -93,27 +91,28 @@ jobs:
               '_Neutral status notice: pre-merge blind review sign-off was bypassed under emergency override. Post-merge Git commit history retains full attribution._',
             ].join('\n')
 
-            const commentsRes = await fetch(
+            const comments = await fetchPaginatedGitHubJson(
               `https://api.github.com/repos/${repo}/issues/${prNumber}/comments?per_page=100`,
               { headers },
             )
-            if (commentsRes.ok) {
-              const comments = await commentsRes.json()
-              const existing = Array.isArray(comments)
-                ? comments.find(c => typeof c?.body === 'string' && c.body.includes(marker))
-                : null
-              if (existing) {
-                await fetch(`https://api.github.com/repos/${repo}/issues/comments/${existing.id}`, {
-                  method: 'PATCH',
-                  headers: { ...headers, 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ body: commentBody }),
-                })
-              } else {
-                await fetch(`https://api.github.com/repos/${repo}/issues/${prNumber}/comments`, {
-                  method: 'POST',
-                  headers: { ...headers, 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ body: commentBody }),
-                })
+            const existing = comments.find(c => typeof c?.body === 'string' && c.body.includes(marker))
+            if (existing) {
+              const patchRes = await fetch(`https://api.github.com/repos/${repo}/issues/comments/${existing.id}`, {
+                method: 'PATCH',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ body: commentBody }),
+              })
+              if (!patchRes.ok) {
+                throw new Error(`Failed to update review sign-off override comment: HTTP ${patchRes.status}`)
+              }
+            } else {
+              const postRes = await fetch(`https://api.github.com/repos/${repo}/issues/${prNumber}/comments`, {
+                method: 'POST',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ body: commentBody }),
+              })
+              if (!postRes.ok) {
+                throw new Error(`Failed to post review sign-off override comment: HTTP ${postRes.status}`)
               }
             }
           }

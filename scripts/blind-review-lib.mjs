@@ -22,9 +22,8 @@ const HANDLE_RE = /(?:^|[\s([{"'])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38}))(?=$|[\s.,
 const CO_AUTHORED_RE = /^\s*Co-authored-by\s*:/im
 const TRAILER_LINE_RE = /^\s*(?:Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Author|Committer)\s*:.*$/gim
 const BOT_FOOTER_RES = [
-  /\*Automated PR from Stitch Loop\*/gi,
-  /Automated PR from Stitch Loop/gi,
-  /Generated with \[?Claude Code\]?(?:\([^)]*\))?/gi,
+  /\*?Automated PR from \[?Stitch Loop\]?(?:\([^)]*\))?\.?\*?/gi,
+  /\*?Generated with \[?Claude Code\]?(?:\([^)]*\))?\.?\*?/gi,
   /🤖\s*Generated with[^\n]*/gi,
 ]
 const SELF_ID_SIGNATURE_RES = [
@@ -531,11 +530,23 @@ export function evaluateReviewSignoff({ prAuthor = '', headSha = '', reviews = [
   const authorLower = String(prAuthor || '').trim().toLowerCase()
   const targetSha = String(headSha || '').trim().toLowerCase()
 
+  if (!targetSha) {
+    return {
+      passed: false,
+      mode: 'missing-head-sha',
+      override,
+      validApprovalCount: 0,
+      staleApprovalCount: 0,
+      message: 'Review sign-off failed: head commit SHA is empty or missing.',
+    }
+  }
+
   // Sort chronologically so latest decisive review per reviewer wins
   const sorted = [...(reviews || [])].sort((a, b) => {
     const ta = Date.parse(a?.submitted_at || '') || 0
     const tb = Date.parse(b?.submitted_at || '') || 0
-    return ta - tb
+    if (ta !== tb) return ta - tb
+    return Number(a?.id || 0) - Number(b?.id || 0)
   })
 
   const latestByReviewer = new Map()
@@ -559,7 +570,7 @@ export function evaluateReviewSignoff({ prAuthor = '', headSha = '', reviews = [
     if (entry.state === 'CHANGES_REQUESTED') {
       changesRequestedCount += 1
     } else if (entry.state === 'APPROVED') {
-      if (!targetSha || entry.commitId === targetSha) {
+      if (Boolean(targetSha) && entry.commitId === targetSha) {
         validApprovalCount += 1
       } else {
         staleApprovalCount += 1
@@ -620,4 +631,46 @@ export function parseGitHubRepoSlug(remoteUrl) {
   const sshProtoMatch = raw.match(/^ssh:\/\/git@github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)
   if (sshProtoMatch) return `${sshProtoMatch[1]}/${sshProtoMatch[2]}`
   return null
+}
+
+export function parseNextLinkHeader(linkHeader) {
+  const raw = String(linkHeader || '')
+  if (!raw) return null
+  for (const part of raw.split(',')) {
+    const match = part.match(/<([^>]+)>\s*;\s*rel\s*=\s*"?next"?/i)
+    if (match) return match[1]
+  }
+  return null
+}
+
+export async function fetchPaginatedGitHubJson(
+  initialUrl,
+  { headers = {}, fetchImpl = globalThis.fetch, maxPages = 20 } = {},
+) {
+  if (typeof fetchImpl !== 'function') {
+    throw new Error('fetch implementation is not available')
+  }
+  const items = []
+  let nextUrl = initialUrl
+  let pageCount = 0
+
+  while (nextUrl) {
+    if (pageCount >= maxPages) {
+      throw new Error(`GitHub API pagination exceeded maxPages (${maxPages}) for ${initialUrl}`)
+    }
+    pageCount += 1
+    const res = await fetchImpl(nextUrl, { headers })
+    if (!res.ok) {
+      throw new Error(`GitHub API request failed (${nextUrl}): HTTP ${res.status}`)
+    }
+    const data = await res.json()
+    if (!Array.isArray(data)) {
+      throw new Error(`Expected array response from GitHub API (${nextUrl})`)
+    }
+    items.push(...data)
+    const linkHeader = typeof res.headers?.get === 'function' ? res.headers.get('link') : res.headers?.link
+    nextUrl = parseNextLinkHeader(linkHeader)
+  }
+
+  return items
 }

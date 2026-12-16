@@ -66,10 +66,7 @@ if (argv.includes('--code')) {
   const outDir = path.resolve(
     argValue('out-dir', path.join(repoRoot, '.dev-data', 'blind-review-code', reviewToken)),
   )
-  fs.mkdirSync(outDir, { recursive: true })
-
   const patchPath = path.join(outDir, 'diff.patch')
-  fs.writeFileSync(patchPath, sanitizedDiff, 'utf8')
 
   const rawRequest =
     argValue('request', '') ||
@@ -126,6 +123,8 @@ if (argv.includes('--code')) {
     process.exit(1)
   }
 
+  fs.mkdirSync(outDir, { recursive: true })
+  fs.writeFileSync(patchPath, sanitizedDiff, 'utf8')
   fs.writeFileSync(path.join(outDir, 'packet.md'), codePacket + '\n', 'utf8')
   console.log(codePacket)
   console.log(`\n[blind-review] 脱敏补丁已写入：${patchPath}`)

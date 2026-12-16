@@ -47,8 +47,12 @@ jobs:
             ['log', '--format=%H%x1f%B%x1e', `${baseSha}..${headSha}`],
             { encoding: 'utf8', maxBuffer: 16 << 20 },
           )
+          if (logRes.status !== 0) {
+            console.error(`Failed to read commit history (${baseSha}..${headSha}): ${logRes.stderr || logRes.stdout || `exit ${logRes.status}`}`)
+            process.exit(1)
+          }
           const commits = []
-          if (logRes.status === 0 && logRes.stdout) {
+          if (logRes.stdout) {
             for (const record of logRes.stdout.split('\x1e')) {
               const trimmed = record.trim()
               if (!trimmed) continue
