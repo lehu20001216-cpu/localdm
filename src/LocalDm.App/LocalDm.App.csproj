@@ -81,5 +81,6 @@
   </Target>
   <ItemGroup>
     <InternalsVisibleTo Include="LocalDm.Tests" />
+    <InternalsVisibleTo Include="LocalDm.UiTests" />
   </ItemGroup>
 </Project>

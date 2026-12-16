@@ -391,7 +391,10 @@ public sealed class TabletSpeechE2ETests
         });
     }
 
-    internal static async Task<(HostViewModel Host, GatedGateway Gateway, QuietTts Tts)> CreateHostAsync(string root, bool autoRead = false)
+    internal static async Task<(HostViewModel Host, GatedGateway Gateway, QuietTts Tts)> CreateHostAsync(
+        string root,
+        bool autoRead = false,
+        bool tabletMentionOnly = false)
     {
         var dbPath = Path.Combine(root, "sessions.db");
         var store = new SessionStore(dbPath);
@@ -399,7 +402,12 @@ public sealed class TabletSpeechE2ETests
 
         var gateway = new GatedGateway();
         var tts = new QuietTts();
-        var settings = ToolSettings.Default with { ModelId = "ui-test-model", AutoRead = autoRead };
+        var settings = ToolSettings.Default with
+        {
+            ModelId = "ui-test-model",
+            AutoRead = autoRead,
+            TabletMentionOnly = tabletMentionOnly,
+        };
         var host = new HostViewModel(
             new HostDirector(gateway, tts),
             () => settings,

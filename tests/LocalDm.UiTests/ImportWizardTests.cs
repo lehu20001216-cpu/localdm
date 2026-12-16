@@ -933,16 +933,10 @@ public sealed class ImportWizardTests
 
     private static string CardSheetFixtures()
     {
-        for (var dir = AppContext.BaseDirectory; dir is not null; dir = Path.GetDirectoryName(dir))
-        {
-            var candidate = Path.Combine(dir, "fixtures", "synthetic", "card-sheets");
-            if (Directory.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        throw new DirectoryNotFoundException("找不到 fixtures/synthetic/card-sheets。");
+        var candidate = RepoRootPath.Combine("fixtures", "synthetic", "card-sheets");
+        return Directory.Exists(candidate)
+            ? candidate
+            : throw new DirectoryNotFoundException("找不到 fixtures/synthetic/card-sheets。");
     }
 
     // ===== ④ 页确认后的流程字段 =====

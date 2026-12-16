@@ -65,6 +65,14 @@ public sealed class PcFailureViewLayoutTests
                         Assert.Equal(20, code.FontSize);
                         Assert.Contains("Cascadia", code.FontFamily.Source, StringComparison.Ordinal);
 
+                        var targetWidth = wide ? 1600d : 1040d;
+                        // 在 1024x768 虚拟桌面（如 GitHub Actions Windows runner）上，Win32 WM_GETMINMAXINFO
+                        // 会把超过桌面宽度的 Window.ActualWidth 钳制到 ~1044px；此时仍按目标视口宽度验证响应断点。
+                        if (Math.Abs(window.ActualWidth - targetWidth) > 1)
+                        {
+                            window.ApplyFailurePadding(targetWidth);
+                        }
+
                         var host = Descendants<StackPanel>(window).Single(p => p.Children.Contains(title));
                         var expected = wide ? 96 : 40;
                         Assert.Equal(expected, host.Margin.Left);
