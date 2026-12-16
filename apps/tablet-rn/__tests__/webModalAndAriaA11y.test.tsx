@@ -509,10 +509,12 @@ describe('Static Accessibility Regression Checks', () => {
     const expectedModalFiles = [
       'components/GlassModal.tsx',
       'v2/kit.tsx',
+      'v2/PickView.tsx',
       'v2-pages/AvatarPickerModal.tsx',
       'v2-pages/DevicesModal.tsx',
       'v2-pages/PdfExportModal.tsx',
       'v2-pages/ReadingSettingsModal.tsx',
+      'v2-pages/ReaderView.tsx',
       'v2-pages/RoleSeatModal.tsx',
       'v2-pages/StoryPickerModal.tsx',
       'v2-pages/SecretSubmissionOverlay.tsx',
@@ -522,6 +524,7 @@ describe('Static Accessibility Regression Checks', () => {
       'components/ClueAttachmentControl.tsx',
       'components/FullscreenCardViewer.tsx',
       'screens/CardStage.tsx',
+      'screens/ReaderScreen.tsx',
       'components/OverlaySecretPanel.tsx',
     ];
 
@@ -529,6 +532,52 @@ describe('Static Accessibility Regression Checks', () => {
       const content = fs.readFileSync(path.join(srcRoot, rel), 'utf8');
       expect(content).toContain('WebDialogContainer');
     }
+  });
+
+  test('ReaderView zoom and jump overlays use WebDialogContainer, non-focusable backdrops, and no duplicate Escape branch', () => {
+    const readerView = fs.readFileSync(path.join(srcRoot, 'v2-pages/ReaderView.tsx'), 'utf8');
+    expect(readerView).toMatch(/<WebDialogContainer[\s\S]*?accessibilityLabel="放大阅读"[\s\S]*?testID="reader-zoom-overlay"/);
+    expect(readerView).toMatch(/<WebDialogContainer[\s\S]*?accessibilityLabel="跳页"[\s\S]*?testID="reader-jump-overlay"/);
+    expect(readerView).toMatch(/testID="zoom-backdrop-close"[\s\S]*?\.\.\.WEB_NON_FOCUSABLE_PROPS/);
+    expect(readerView).toMatch(/testID="jump-backdrop-close"[\s\S]*?\.\.\.WEB_NON_FOCUSABLE_PROPS/);
+    expect(readerView).not.toMatch(/e\.key\s*===\s*['"]Escape['"]/);
+  });
+
+  test('zero raw <View accessibilityViewIsModal> overlays remain outside WebDialogContainer', () => {
+    const violations: string[] = [];
+    const rawViewModalRe = /<View\b[^>]*\baccessibilityViewIsModal\b[^>]*>/g;
+    for (const fullPath of walkTsx(srcRoot)) {
+      const rel = path.relative(srcRoot, fullPath);
+      if (DEAD_V1_FILES.has(rel)) continue;
+      if (rel === path.join('components', 'WebDialogContainer.tsx') || rel === path.join('components', 'WebDialogContainer.web.tsx')) {
+        continue;
+      }
+      const content = fs.readFileSync(fullPath, 'utf8');
+      let match: RegExpExecArray | null;
+      while ((match = rawViewModalRe.exec(content)) !== null) {
+        violations.push(`${rel}: ${match[0].replace(/\s+/g, ' ').slice(0, 120)}`);
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  test('every active TSX file with accessibilityRole="tab" also declares a parent accessibilityRole="tablist"', () => {
+    const violations: string[] = [];
+    for (const fullPath of walkTsx(srcRoot)) {
+      const rel = path.relative(srcRoot, fullPath);
+      if (DEAD_V1_FILES.has(rel)) continue;
+      const content = fs.readFileSync(fullPath, 'utf8');
+      if (/accessibilityRole\s*=\s*['"]tab['"]/.test(content) && !/accessibilityRole\s*=\s*['"]tablist['"]/.test(content)) {
+        violations.push(rel);
+      }
+    }
+    expect(violations).toEqual([]);
+
+    const shell = fs.readFileSync(path.join(srcRoot, 'screens/Shell.tsx'), 'utf8');
+    expect(shell).toMatch(/style=\{styles\.capRow\}[^>]*accessibilityRole="tablist"[^>]*accessibilityLabel="主导航"/);
+
+    const readerScreen = fs.readFileSync(path.join(srcRoot, 'screens/ReaderScreen.tsx'), 'utf8');
+    expect(readerScreen).toMatch(/accessibilityRole="tablist"[\s\S]*?accessibilityLabel="手册切换"[\s\S]*?styles\.handbookSwitch/);
   });
 
   test('TalkScreen and WhisperScreen chat TextInputs have explicit accessibilityLabel', () => {

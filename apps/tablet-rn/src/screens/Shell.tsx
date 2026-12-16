@@ -1290,7 +1290,7 @@ function BottomCapsule({
 
   return (
     <GlassSurface borderRadius={999} style={styles.capsule}>
-      <View style={styles.capRow}>
+      <View style={styles.capRow} accessibilityRole="tablist" accessibilityLabel="主导航">
         {curLayout ? (
           <Animated.View
             testID="bottom-capsule-indicator"

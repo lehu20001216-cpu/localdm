@@ -1,5 +1,6 @@
 import { ActionPressable } from '../components/ActionPressable';
 import { toggleButtonA11y } from '../components/webAria';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { hitArea, targetFor } from '../theme/touch';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -1482,6 +1483,8 @@ export function ReaderScreen({
       {/* 手册顶部分段切换：流程手册 / 真相复盘 */}
       {!isRole && hasTruth && !hideChrome ? (
         <View
+          accessibilityRole="tablist"
+          accessibilityLabel="手册切换"
           onLayout={(e) => {
             const w = Math.round(e.nativeEvent.layout.width);
             if (w > 40 && Math.abs(w - msegW) > 1) setMsegW(w);
@@ -3208,17 +3211,23 @@ function FullscreenReaderOverlay({
   };
 
   return (
-    <View
-      style={[styles.fsRoot, { backgroundColor: designAlpha(palette.deep, 0.97) }]}
-      testID="fullscreen-reader-overlay"
-      onAccessibilityEscape={onClose}
-      accessibilityActions={[{ name: 'escape', label: '关闭全屏阅读' }]}
-      onAccessibilityAction={(event) => {
-        if (event.nativeEvent.actionName === 'escape') {
-          onClose();
-        }
-      }}
+    <WebDialogContainer
+      visible
+      accessibilityLabel="全屏阅读"
+      onClose={onClose}
+      style={Platform.OS === 'web' ? [StyleSheet.absoluteFill, { zIndex: 50 }] : undefined}
     >
+      <View
+        style={[styles.fsRoot, { backgroundColor: designAlpha(palette.deep, 0.97) }]}
+        testID="fullscreen-reader-overlay"
+        onAccessibilityEscape={onClose}
+        accessibilityActions={[{ name: 'escape', label: '关闭全屏阅读' }]}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === 'escape') {
+            onClose();
+          }
+        }}
+      >
       <View
         ref={stageContainerRef}
         style={[
@@ -3606,7 +3615,8 @@ function FullscreenReaderOverlay({
           </View>
         </View>
       ) : null}
-    </View>
+      </View>
+    </WebDialogContainer>
   );
 }
 

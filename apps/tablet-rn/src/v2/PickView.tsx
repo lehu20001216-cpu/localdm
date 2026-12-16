@@ -4,6 +4,8 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { FadeMask } from './FadeMask';
 import { verticalColumns } from './fanLayout';
 import { Avatar, Capsule, Dialog, Glow, HoldDial, IconButton, Rise, RoundButton, TextButton, Toast, V2Pressable, VerticalText } from './kit';
@@ -197,8 +199,20 @@ export function PickView(p: PickViewProps) {
       </View>
 
       {intro && role && (
-        <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 50, backgroundColor: c.bg }]}>
-          <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="关闭人物介绍" onPress={() => setIntro(false)} />
+        <WebDialogContainer
+          visible
+          accessibilityLabel={`人物介绍：${role.name}`}
+          onClose={() => setIntro(false)}
+          accessibilityViewIsModal
+          style={[StyleSheet.absoluteFill, { zIndex: 50, backgroundColor: c.bg }]}
+        >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            accessibilityRole="button"
+            accessibilityLabel="关闭人物介绍"
+            onPress={() => setIntro(false)}
+            {...WEB_NON_FOCUSABLE_PROPS}
+          />
           <View pointerEvents="box-none" style={{ flex: 1, alignItems: 'center', paddingTop: 70 + dt, paddingBottom: 190 + db }}>
             {role.page && <Rise from={22} duration={350} style={{ flex: 1, aspectRatio: 0.7071, maxWidth: '88%' }}>
               <Image source={role.page} contentFit="contain" cachePolicy="memory-disk" style={{ flex: 1 }} />
@@ -216,7 +230,7 @@ export function PickView(p: PickViewProps) {
           <View style={{ position: 'absolute', right: 44, top: 14 + dt }}>
             <Capsule><IconButton testID="role-intro-close" icon="x" label="关闭" onPress={() => setIntro(false)} /></Capsule>
           </View>
-        </View>
+        </WebDialogContainer>
       )}
 
       {!!p.error && !seated && <Toast text={p.error} label="关闭认领提示" bottom={216 + db} onPress={p.onDismissError} />}
