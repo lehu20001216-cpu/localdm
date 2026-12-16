@@ -235,6 +235,10 @@ export function VerticalText({ columns, size, pitch, columnWidth, style, animate
       {columns.map((column, i) => (
         <View key={i} style={{ width: columnWidth }}>
           {[...column].map((char, k) => {
+            if (/\s/.test(char)) {
+              const gap = <View style={{ width: columnWidth, height: Math.round(pitch * 0.28) }} />;
+              return animateFrom == null ? <View key={k}>{gap}</View> : <Rise key={k} delay={animateFrom + k * 70}>{gap}</Rise>;
+            }
             // 竖排时句读在字格右上角
             const mark = '，。、'.includes(char);
             const text = (
