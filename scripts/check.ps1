@@ -64,9 +64,23 @@ function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments) {
         if ($errText) { Write-Host $errText }
         if ($global:LASTEXITCODE -ne 0) {
             $combined = ($outText + "`n" + $errText).Trim()
-            $lines = @($combined -split "`r?`n" | Where-Object { $_ -notmatch '^\s*(info:|dbug:|trce:|Executing endpoint|Executed endpoint|Request starting|Request finished|Writing value|Setting HTTP|Application started|Application is shutting|Hosting environment|Content root path|Now listening on)' })
-            $tail = ($lines | Select-Object -Last 80) -join "`n"
-            if ($tail.Length -gt 3500) { $tail = $tail.Substring($tail.Length - 3500) }
+            $allLines = @($combined -split "`r?`n" | ForEach-Object { $_ -replace '\x1b\[[0-9;]*m', '' })
+            $picked = [System.Collections.Generic.List[string]]::new()
+            for ($i = 0; $i -lt $allLines.Count; $i++) {
+                $ln = $allLines[$i]
+                if ($ln -match '^\s*(failed\s|Failed\s|Test run summary|  failed:|  total:|  succeeded:|Assert\.|Xunit\.Sdk\.|System\.TimeoutException|Error Message)') {
+                    $picked.Add($ln)
+                    for ($j = 1; $j -le 4 -and ($i + $j) -lt $allLines.Count; $j++) {
+                        $next = $allLines[$i + $j]
+                        if ($next -notmatch '^\s*(info:|dbug:|trce:|fail: Microsoft\.Extensions\.Hosting)') {
+                            $picked.Add($next)
+                        }
+                    }
+                }
+            }
+            $tail = ($picked | Select-Object -Unique) -join "`n"
+            if (-not $tail) { $tail = ($allLines | Select-Object -Last 60) -join "`n" }
+            if ($tail.Length -gt 3500) { $tail = $tail.Substring(0, 3500) }
             $encoded = $tail.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
             Write-Host "::warning title=CI_FAIL $name (exit $global:LASTEXITCODE)::$encoded"
         }
