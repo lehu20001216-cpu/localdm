@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace LocalDm.UiTests;
 
@@ -13,7 +14,11 @@ namespace LocalDm.UiTests;
 /// </summary>
 internal static class WpfRunner
 {
-    private const int WmGetMinMaxInfo = 0x0024;
+    private const uint WmGetMinMaxInfo = 0x0024;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
+    private const nuint OffscreenSubclassId = 0x4C444D01;
     private const int OffscreenMaxTrackExtent = 4096;
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static Application? _app;
@@ -91,26 +96,48 @@ internal static class WpfRunner
         var height = requestedHeight is double h && !double.IsNaN(h) && h > 0 ? h : 600;
 
         // 云端无头 Windows 运行机默认虚拟分辨率为 1024x768，Win32 WM_GETMINMAXINFO 会把
-        // 宽屏测试窗口（1280x720 / 2000x900）夹窄到屏幕尺寸；放宽离屏测试窗口的最大跟踪尺寸。
+        // 宽屏测试窗口（1280x720 / 2000x900）夹窄到屏幕尺寸；使用 Win32 子类化在 DefWindowProc
+        // 与窗口自有 HwndSourceHook（如 PcWebViewWindow 的最大化裁剪）之后放宽最大跟踪尺寸。
+        IntPtr subclassHwnd = IntPtr.Zero;
+        SubclassProc? subclassProc = null;
         window.SourceInitialized += (_, _) =>
         {
-            if (PresentationSource.FromVisual(window) is HwndSource source)
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero || subclassProc is not null)
             {
-                source.AddHook((IntPtr _, int msg, IntPtr _, IntPtr lParam, ref bool handled) =>
-                {
-                    if (msg == WmGetMinMaxInfo && lParam != IntPtr.Zero)
-                    {
-                        var info = Marshal.PtrToStructure<Win32MinMaxInfo>(lParam);
-                        info.MaxSize.X = Math.Max(info.MaxSize.X, OffscreenMaxTrackExtent);
-                        info.MaxSize.Y = Math.Max(info.MaxSize.Y, OffscreenMaxTrackExtent);
-                        info.MaxTrackSize.X = Math.Max(info.MaxTrackSize.X, OffscreenMaxTrackExtent);
-                        info.MaxTrackSize.Y = Math.Max(info.MaxTrackSize.Y, OffscreenMaxTrackExtent);
-                        Marshal.StructureToPtr(info, lParam, fDeleteOld: false);
-                        handled = true;
-                    }
+                return;
+            }
 
+            SubclassProc proc = (hWnd, uMsg, wParam, lParam, _, _) =>
+            {
+                var result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+                if (uMsg == WmGetMinMaxInfo && lParam != IntPtr.Zero)
+                {
+                    var info = Marshal.PtrToStructure<Win32MinMaxInfo>(lParam);
+                    info.MaxSize.X = Math.Max(info.MaxSize.X, OffscreenMaxTrackExtent);
+                    info.MaxSize.Y = Math.Max(info.MaxSize.Y, OffscreenMaxTrackExtent);
+                    info.MaxTrackSize.X = Math.Max(info.MaxTrackSize.X, OffscreenMaxTrackExtent);
+                    info.MaxTrackSize.Y = Math.Max(info.MaxTrackSize.Y, OffscreenMaxTrackExtent);
+                    Marshal.StructureToPtr(info, lParam, fDeleteOld: false);
                     return IntPtr.Zero;
-                });
+                }
+
+                return result;
+            };
+
+            if (SetWindowSubclass(hwnd, proc, OffscreenSubclassId, 0))
+            {
+                subclassHwnd = hwnd;
+                subclassProc = proc;
+            }
+        };
+        window.Closed += (_, _) =>
+        {
+            if (subclassHwnd != IntPtr.Zero && subclassProc is not null)
+            {
+                RemoveWindowSubclass(subclassHwnd, subclassProc, OffscreenSubclassId);
+                subclassHwnd = IntPtr.Zero;
+                subclassProc = null;
             }
         };
 
@@ -121,17 +148,65 @@ internal static class WpfRunner
         window.ShowActivated = false;
         window.Show();
 
-        if (!double.IsNaN(requestedWidth) && requestedWidth > 0 && Math.Abs(window.ActualWidth - requestedWidth) > 1)
+        var hasRequestedWidth = !double.IsNaN(requestedWidth) && requestedWidth > 0;
+        var hasRequestedHeight = !double.IsNaN(requestedHeight) && requestedHeight > 0;
+        if ((hasRequestedWidth && Math.Abs(window.ActualWidth - requestedWidth) > 1) ||
+            (hasRequestedHeight && Math.Abs(window.ActualHeight - requestedHeight) > 1))
         {
-            window.Width = requestedWidth + 1;
-            window.Width = requestedWidth;
-        }
-        if (!double.IsNaN(requestedHeight) && requestedHeight > 0 && Math.Abs(window.ActualHeight - requestedHeight) > 1)
-        {
-            window.Height = requestedHeight + 1;
-            window.Height = requestedHeight;
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                var dpi = VisualTreeHelper.GetDpi(window);
+                var targetWidth = hasRequestedWidth ? requestedWidth : window.ActualWidth;
+                var targetHeight = hasRequestedHeight ? requestedHeight : window.ActualHeight;
+                var pixelWidth = Math.Max(1, (int)Math.Round(targetWidth * dpi.DpiScaleX));
+                var pixelHeight = Math.Max(1, (int)Math.Round(targetHeight * dpi.DpiScaleY));
+                SetWindowPos(hwnd, IntPtr.Zero, 0, 0, pixelWidth, pixelHeight, SwpNoMove | SwpNoZOrder | SwpNoActivate);
+                window.UpdateLayout();
+            }
         }
     }
+
+    private delegate IntPtr SubclassProc(
+        IntPtr hWnd,
+        uint uMsg,
+        IntPtr wParam,
+        IntPtr lParam,
+        nuint uIdSubclass,
+        nuint dwRefData);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowSubclass(
+        IntPtr hWnd,
+        SubclassProc pfnSubclass,
+        nuint uIdSubclass,
+        nuint dwRefData);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RemoveWindowSubclass(
+        IntPtr hWnd,
+        SubclassProc pfnSubclass,
+        nuint uIdSubclass);
+
+    [DllImport("comctl32.dll")]
+    private static extern IntPtr DefSubclassProc(
+        IntPtr hWnd,
+        uint uMsg,
+        IntPtr wParam,
+        IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(
+        IntPtr hWnd,
+        IntPtr hWndInsertAfter,
+        int x,
+        int y,
+        int cx,
+        int cy,
+        uint uFlags);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Win32Point
