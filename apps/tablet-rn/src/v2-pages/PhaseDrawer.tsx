@@ -186,6 +186,9 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
         .maxPointers(1)
         .activeOffsetX(18)
         .failOffsetY([-14, 14])
+        .onStart(() => {
+          runOnJS(cancel)();
+        })
         .onUpdate(e => {
           swipeX.value = Math.max(0, e.translationX);
         })
@@ -206,7 +209,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
         .onFinalize((_, ok) => {
           if (!ok) swipeX.value = reduced ? 0 : withSpring(0);
         }),
-    [p.visible, p.onClose, confirmKind, storyPickerOpen, drawerW, reduced, swipeX],
+    [p.visible, p.onClose, confirmKind, storyPickerOpen, drawerW, reduced, swipeX, cancel],
   );
 
   const panelAnimStyle = useAnimatedStyle(() => ({
@@ -537,6 +540,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
                   disabled={occupied || p.disabled?.pause}
                   accessibilityRole="button"
                   accessibilityLabel={p.paused ? '继续本局' : '暂停'}
+                  accessibilityState={{ disabled: Boolean(occupied || p.disabled?.pause) }}
                   onPress={p.onTogglePause}
                   style={[styles.toolBtn, (occupied || p.disabled?.pause) && { opacity: 0.45 }]}
                 >
@@ -551,6 +555,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
                   disabled={occupied || p.disabled?.replay}
                   accessibilityRole="button"
                   accessibilityLabel="重播"
+                  accessibilityState={{ disabled: Boolean(occupied || p.disabled?.replay) }}
                   onPress={p.onReplay}
                   style={[styles.toolBtn, (occupied || p.disabled?.replay) && { opacity: 0.45 }]}
                 >
@@ -563,7 +568,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
                   disabled={occupied}
                   accessibilityRole="button"
                   accessibilityLabel="设备"
-                  accessibilityState={{ selected: tool === 'devices' }}
+                  accessibilityState={{ selected: tool === 'devices', disabled: occupied }}
                   onPress={() => setTool(t => (t === 'devices' ? '' : 'devices'))}
                   style={styles.toolBtn}
                 >
@@ -576,7 +581,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
                   disabled={occupied}
                   accessibilityRole="button"
                   accessibilityLabel="更多"
-                  accessibilityState={{ selected: tool === 'more' }}
+                  accessibilityState={{ selected: tool === 'more', disabled: occupied }}
                   onPress={() => setTool(t => (t === 'more' ? '' : 'more'))}
                   style={styles.toolBtn}
                 >
