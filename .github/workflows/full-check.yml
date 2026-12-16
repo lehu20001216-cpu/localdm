@@ -291,6 +291,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - if: needs.scope.outputs.pc != 'true'
         run: node ../../scripts/check-app-source.mjs
+      - run: npm run lint
       - if: needs.scope.outputs.base == ''
         run: npx tsc --noEmit
       - if: needs.scope.outputs.base == ''

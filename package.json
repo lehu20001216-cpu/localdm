@@ -8,6 +8,7 @@
     "pc:test": "pnpm --filter localdm-pc-ui run test",
     "pc:build": "pnpm --filter localdm-pc-ui run build",
     "tablet:typecheck": "pnpm --filter localdm-tablet run typecheck",
+    "tablet:lint": "pnpm --filter localdm-tablet run lint",
     "tablet:test": "pnpm --filter localdm-tablet run test",
     "task:cached": "node scripts/cached-task.mjs"
   }
