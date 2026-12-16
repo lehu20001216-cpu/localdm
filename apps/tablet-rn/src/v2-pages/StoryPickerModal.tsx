@@ -1,10 +1,10 @@
 import { type ImageSource } from 'expo-image';
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { APP_MOTION } from '../theme/appMotion';
 import { chineseNumber } from '../v2/fanLayout';
-import { IconButton, Rise } from '../v2/kit';
+import { IconButton, Rise, V2Pressable } from '../v2/kit';
 import { SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { BackdropBlur, StoryCoverArt } from './kitExtra';
 
@@ -69,13 +69,14 @@ export function StoryPickerModal({ visible, stories, onSelectStory, onClose }: S
             contentContainerStyle={styles.listContent}
           >
             {stories.map((story, idx) => (
-              <Pressable
+              <V2Pressable
                 key={story.id}
                 testID={`story-pick-${story.id}`}
+                feedback="scale"
                 accessibilityRole="button"
                 accessibilityLabel={`选择剧本 ${story.title}，${story.playerCount} 人`}
                 onPress={() => onSelectStory(story.id)}
-                style={({ pressed }) => [styles.card, pressed && { opacity: 0.8 }]}
+                style={styles.card}
               >
                 <View style={styles.coverWrap}>
                   <StoryCoverArt
@@ -94,7 +95,7 @@ export function StoryPickerModal({ visible, stories, onSelectStory, onClose }: S
                 <Text style={[styles.storyMeta, { color: c.ink2 }]}>
                   {chineseNumber(story.playerCount)}人
                 </Text>
-              </Pressable>
+              </V2Pressable>
             ))}
           </ScrollView>
         )}

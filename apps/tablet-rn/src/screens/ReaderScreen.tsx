@@ -821,7 +821,11 @@ export function ReaderScreen({
 
   // 左右滑翻页：三页跟手平移，到不了的方向橡皮筋阻尼（仅手指；开笔工具绘图中暂禁滑动翻页）
   const penDrawingActiveOnStage =
-    (!renderFrame || Platform.OS === 'web') && isRole && !effectiveShowingCover && penBarOpen && (app.readerNotes?.tool ?? 'off') !== 'off';
+    !isNativePencilKitAvailable() &&
+    !effectiveShowingCover &&
+    !(isRole && displayPage > openedPages) &&
+    penBarOpen &&
+    (app.readerNotes?.tool ?? 'off') !== 'off';
   const penDrawingSV = useSharedValue(penDrawingActiveOnStage ? 1 : 0);
   useEffect(() => {
     penDrawingSV.value = penDrawingActiveOnStage ? 1 : 0;
@@ -1219,7 +1223,7 @@ export function ReaderScreen({
                 spreadPreviewSide={isSpreadPreview ? (delta === 0 ? 'left' : delta === 1 ? 'right' : null) : null}
                 previewFooter={isPreviewSettings ? `${p} / ${pageCount}` : null}
                 offlineMissing={!cachedOnDevice}
-                penDrawing={(!renderFrame || Platform.OS === 'web') && !isCoverSlot && isRole && isCenter && !sealed && penBarOpen && (app.readerNotes?.tool ?? 'off') !== 'off'}
+                penDrawing={!isNativePencilKitAvailable() && !isCoverSlot && isCenter && !sealed && penBarOpen && (app.readerNotes?.tool ?? 'off') !== 'off'}
                 eraseProgress={isCenter && !isCoverSlot ? effectiveEraseProgress : 0}
                 flashRim={isCenter && !isCoverSlot && flashRimOn}
                 flashRimKey={flashTick}
@@ -1295,7 +1299,10 @@ export function ReaderScreen({
                 onPencilTouch={() => {
                   if (isCoverSlot) return;
                   if (isNativePencilKitAvailable()) app.setPencilToolPickerVisible(true);
-                  else if (isRole && Platform.OS !== 'ios') setPenBarOpen(true);
+                  else {
+                    app.setReaderPenOpen?.(true);
+                    setPenBarOpen(true);
+                  }
                 }}
               />
             );
@@ -2490,7 +2497,7 @@ function TrioPageSlot({
               style={StyleSheet.absoluteFill}
             />
           )}
-          {!isCover && isCenter && (!isManual || Platform.OS === 'ios') && !offlineMissing && !sealed && ((Platform.OS !== 'web' && !isNativePencilKitAvailable()) || (Platform.OS === 'web' && penDrawing)) ? (
+          {!isCover && isCenter && !offlineMissing && !sealed && ((Platform.OS !== 'web' && !isNativePencilKitAvailable()) || (Platform.OS === 'web' && penDrawing)) ? (
             <FallbackInkPad
               pageNum={inkPage}
               width={width}

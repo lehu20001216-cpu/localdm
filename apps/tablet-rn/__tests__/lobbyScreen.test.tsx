@@ -5,49 +5,108 @@ let mockApp: unknown;
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 jest.mock('../src/theme/designAnimation', () => ({ designAnimation: () => null, designTransition: () => null }));
 jest.mock('../src/theme/motion', () => ({ useAppReducedMotion: () => false }));
-jest.mock('../src/theme/cssMotion', () => {
+jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
+jest.mock('../src/utils/sfx', () => ({ playSfx: () => {} }));
+jest.mock('../src/data/friction', () => ({ shareFriction: jest.fn(async () => {}) }));
+jest.mock('../src/components/useSeatWallpaper', () => ({
+  useSeatWallpaper: () => ({
+    wallpaperBusy: false,
+    wallpaperError: null,
+    wallpaperUri: null,
+    onChooseWallpaper: jest.fn(),
+    onResetWallpaper: jest.fn(),
+  }),
+}));
+
+jest.mock('expo-blur', () => ({ BlurView: ({ children }: { children?: React.ReactNode }) => children ?? null }));
+jest.mock('expo-glass-effect', () => ({
+  GlassView: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  isLiquidGlassAvailable: () => false,
+}));
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-image', () => ({ Image: () => null }));
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null }));
+
+jest.mock('react-native-svg', () => {
   const React = require('react');
-  const RN = require('react-native');
+  const box = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
+  const shape = () => React.createElement('div');
   return {
-    MotionView: RN.View,
-    MotionText: RN.Text,
-    MotionPressable: RN.Pressable,
-    designPalette: (palette: unknown) => palette,
+    __esModule: true,
+    default: box,
+    Circle: shape,
+    Ellipse: shape,
+    Line: shape,
+    Path: shape,
+    Polyline: shape,
+    Rect: shape,
+    Defs: box,
+    RadialGradient: box,
+    Stop: shape,
   };
 });
 
 const mockPan: Record<string, (e: { translationX: number; velocityX: number }) => void> = {};
 jest.mock('react-native-gesture-handler', () => ({
-  GestureDetector: ({ children }: { children: React.ReactNode }) => children,
-  Gesture: { Pan: () => {
-    const chain: Record<string, unknown> = {};
-    for (const key of ['enabled', 'activeOffsetX', 'failOffsetY', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
-      chain[key] = (fn: typeof mockPan[string]) => { mockPan[key] = fn; return chain; };
-    }
-    return chain;
-  } },
+  GestureHandlerRootView: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  Gesture: {
+    Pan: () => {
+      const chain: Record<string, unknown> = {};
+      for (const key of ['enabled', 'minDistance', 'activeOffsetX', 'failOffsetY', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
+        chain[key] = (fn: any) => {
+          if (typeof fn === 'function') mockPan[key] = fn;
+          return chain;
+        };
+      }
+      return chain;
+    },
+  },
 }));
-jest.mock('react-native-reanimated', () => ({
-  __esModule: true, default: { View: require('react-native').View },
-  Easing: { linear: (x: number) => x, bezier: () => (x: number) => x },
-  useSharedValue: (value: number) => require('react').useRef({ value }).current,
-  useAnimatedStyle: (fn: () => unknown) => fn(),
-  withSpring: (n: number) => n,
-  runOnJS: (fn: unknown) => fn,
-}));
+
+jest.mock('react-native-reanimated', () => {
+  const React = require('react');
+  const AnimatedView = ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
+    React.createElement('div', { 'data-testid': testID }, children);
+  return {
+    __esModule: true,
+    default: { View: AnimatedView, createAnimatedComponent: (C: unknown) => C },
+    Easing: { linear: (x: number) => x, bezier: () => (x: number) => x, inOut: () => (x: number) => x, ease: (x: number) => x },
+    Extrapolation: { CLAMP: 'clamp' },
+    ReduceMotion: { Never: 'never' },
+    useSharedValue: (value: number) => require('react').useRef({ value }).current,
+    useAnimatedStyle: () => ({}),
+    useAnimatedProps: () => ({}),
+    withTiming: (n: number) => n,
+    withDelay: (_d: number, n: number) => n,
+    withRepeat: (n: number) => n,
+    withSpring: (n: number) => n,
+    runOnJS: (fn: unknown) => fn,
+  };
+});
 
 jest.mock('react-native', () => {
   const React = require('react');
   return {
+    Platform: { OS: 'ios', select: (spec: Record<string, unknown>) => spec.ios ?? spec.default },
+    AppState: { addEventListener: () => ({ remove: () => {} }) },
+    AccessibilityInfo: {
+      isReduceTransparencyEnabled: () => Promise.resolve(false),
+      addEventListener: () => ({ remove: () => {} }),
+    },
+    Alert: { alert: jest.fn() },
     StyleSheet: {
       create: (styles: unknown) => styles,
       absoluteFill: {},
       absoluteFillObject: {},
       hairlineWidth: 1,
     },
-    View: ({ children }: { children: React.ReactNode }) => React.createElement('div', null, children),
-    Text: ({ children }: { children: React.ReactNode }) => React.createElement('span', null, children),
-    ScrollView: ({ children }: { children: React.ReactNode }) => React.createElement('div', null, children),
+    View: ({ children, testID, accessibilityLabel }: { children?: React.ReactNode; testID?: string; accessibilityLabel?: string }) =>
+      React.createElement('div', { 'data-testid': testID, 'aria-label': accessibilityLabel }, children),
+    Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
+      React.createElement('span', { 'data-testid': testID }, children),
+    ScrollView: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
+      React.createElement('div', { 'data-testid': testID }, children),
     Pressable: ({
       children,
       onPress,
@@ -57,7 +116,7 @@ jest.mock('react-native', () => {
       onPressOut,
       testID,
     }: {
-      children: React.ReactNode;
+      children: React.ReactNode | ((state: { pressed: boolean }) => React.ReactNode);
       onPress?: () => void;
       onPressIn?: () => void;
       onPressOut?: () => void;
@@ -68,47 +127,44 @@ jest.mock('react-native', () => {
       React.createElement(
         'button',
         {
-          onClick: onPress,
-          onPointerDown: onPressIn,
-          onPointerUp: onPressOut,
-          disabled,
+          onClick: () => !disabled && onPress?.(),
+          onPointerDown: () => !disabled && onPressIn?.(),
+          onPointerUp: () => !disabled && onPressOut?.(),
+          disabled: !!disabled,
           'aria-label': accessibilityLabel,
           'data-testid': testID,
         },
-        children,
+        typeof children === 'function' ? children({ pressed: false }) : children,
       ),
     useWindowDimensions: () => ({ width: 1180, height: 820 }),
   };
 });
 
-jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('react-native-safe-area-context', () => {
   const React = require('react');
   return {
     SafeAreaInsetsContext: React.createContext({ top: 0, right: 0, bottom: 0, left: 0 }),
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
   };
 });
-jest.mock('../src/components/AppIcon', () => ({ AppIcon: () => null }));
-jest.mock('../src/components/GlassModal', () => ({
-  GlassModal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? children : null),
-}));
-jest.mock('../src/components/GlassSurface', () => ({
-  GlassSurface: ({ children }: { children: React.ReactNode }) => children,
-}));
+
 jest.mock('../src/theme/ThemeContext', () => ({
   useTheme: () => ({
-    ink: '#fff',
-    ink2: '#eee',
-    ink3: '#ddd',
-    brass: '#aa0',
-    brassHi: '#cc0',
-    glassFillTop: '#440',
-    on: '#000',
-    ok: '#0a0',
-    warn: '#fa0',
-    panel: '#222',
-    line: '#555',
-    glassBorder: '#666',
+    isDark: true,
+    bg: '#101012',
+    ink: '#ffffff',
+    ink2: '#eeeeee',
+    ink3: '#dddddd',
+    brass: '#aaaa00',
+    brassHi: '#cccc00',
+    glassFillTop: '#444400',
+    on: '#000000',
+    ok: '#00aa00',
+    warn: '#ffaa00',
+    panel: '#222222',
+    glow: '#332211',
+    line: '#555555',
+    glassBorder: '#666666',
   }),
 }));
 
@@ -130,12 +186,14 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
     api: {},
     serverAddress: 'pc:5188',
     online: true,
+    stage: 'waitingStory',
     isAdmin,
     adminActionContext: () => ({ sessionId: '', contentGeneration: 1, phaseId: '', expectedRevision: 0 }),
     adminAction,
     catalog: {
       storyState: 'None',
       generation: 1,
+      hasAdmin: isAdmin,
       taskIdentity: {
         sessionId: '',
         generation: 1,
@@ -159,7 +217,9 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
       },
       { id: 'p2', title: '第二本', playerCount: 4, synopsis: '第二段简介', roles: [] },
       ...Array.from({ length: 22 }, (_, i) => ({
-        id: 'bulk-' + i, title: '剧本编号' + (i + 3), playerCount: 12,
+        id: 'bulk-' + i,
+        title: '剧本编号' + (i + 3),
+        playerCount: 12,
         synopsis: '公开长简介'.repeat(48) + (i + 3),
         roles: Array.from({ length: 12 }, (_, slot) => ({ name: '第' + (slot + 1) + '位' })),
       })),
@@ -177,30 +237,30 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
     expect(container.textContent).toContain('合成公开简介');
 
     await act(async () => {
-      const flick = { translationX: -48, velocityX: -850 };
-      mockPan.onStart!(flick);
-      mockPan.onUpdate!(flick);
+      const flick = { translationX: -64, velocityX: -850 };
       mockPan.onEnd!(flick);
     });
     expect(container.textContent).toContain('第二段简介');
-    const end = container.querySelector('button[aria-label^="切换到第 24 本剧本"]') as HTMLButtonElement;
-    expect(end).not.toBeNull();
-    await act(async () => end.click());
+
+    const endCover = container.querySelector('[data-testid="lobby-cover-bulk-21"]') as HTMLButtonElement | null;
+    expect(endCover).not.toBeNull();
+    await act(async () => endCover!.click());
     expect(container.textContent).toContain('公开长简介'.repeat(48) + '24');
     expect(container.textContent).toContain('第12位');
     expect(container.textContent).not.toContain('第二段简介');
     expect(adminAction).not.toHaveBeenCalled();
 
-    const buttonsBeforePopover = Array.from(
-      container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
-    ).map((b) => b.textContent);
-    expect(buttonsBeforePopover.includes('按住选定，开始选角')).toBe(isAdmin);
-    if (!isAdmin) expect(container.textContent).toContain('请在电脑上选剧本');
+    const holdBtn = container.querySelector('[data-testid="lobby-hold-select"]') as HTMLButtonElement | null;
+    expect(holdBtn !== null).toBe(isAdmin);
+    if (isAdmin) {
+      expect(holdBtn?.getAttribute('aria-label')).toBe('按住选定，开始选角');
+    } else {
+      expect(container.textContent).toContain('请在电脑上选剧本');
+    }
 
-    const devicesBtn = Array.from(
-      container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
-    ).find((b) => b.textContent?.includes('台平板'));
-    expect(devicesBtn).toBeDefined();
+    const devicesBtn = container.querySelector('[data-testid="lobby-devices-btn"]') as HTMLButtonElement | null;
+    expect(devicesBtn).not.toBeNull();
+    expect(devicesBtn?.textContent).toContain('台平板');
     await act(async () => {
       devicesBtn!.click();
     });
@@ -236,7 +296,7 @@ test('A1 连上后所有人都能看剧本和角色介绍，但只有管理员�
     title: '合成测试剧本',
     synopsis: '一段公开剧情简介',
     playerCount: 4,
-    roles: [{ name: '角色甲', intro: '角色甲简介' }, { name: '角色乙', intro: '角色乙简介' }],
+    roles: [{ name: '角色甲', description: '角色甲简介' }, { name: '角色乙', description: '角色乙简介' }],
   };
   const adminAction = jest.fn(async () => ({ ok: true, message: '已开局' }));
   const container = dom.window.document.getElementById('root')!;
@@ -248,8 +308,9 @@ test('A1 连上后所有人都能看剧本和角色介绍，但只有管理员�
       api: {},
       serverAddress: '192.168.1.25:5188',
       online: true,
+      stage: 'waitingStory',
       isAdmin: false,
-      catalog: { devices: [] },
+      catalog: { generation: 1, devices: [] },
       fetchPackages: jest.fn(async () => [pkg]),
       adminActionContext: jest.fn(() => ({})),
       adminAction,
@@ -261,7 +322,7 @@ test('A1 连上后所有人都能看剧本和角色介绍，但只有管理员�
     expect(container.textContent).toContain('合成测试剧本');
     expect(container.textContent).toContain('一段公开剧情简介');
     expect(container.textContent).toContain('角色甲');
-    expect(container.querySelector('[data-testid="lobby-hold-open"]')).toBeNull();
+    expect(container.querySelector('[data-testid="lobby-hold-select"]')).toBeNull();
     expect(adminAction).not.toHaveBeenCalled();
 
     // 管理员：可以看到并按住选开剧本
@@ -270,7 +331,7 @@ test('A1 连上后所有人都能看剧本和角色介绍，但只有管理员�
       root.render(<LobbyScreen />);
       await Promise.resolve();
     });
-    const openBtn = container.querySelector('[data-testid="lobby-hold-open"]') as HTMLButtonElement | null;
+    const openBtn = container.querySelector('[data-testid="lobby-hold-select"]') as HTMLButtonElement | null;
     expect(openBtn).not.toBeNull();
     await act(async () => {
       openBtn!.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }));
@@ -297,15 +358,20 @@ test('已连电脑但没有剧本时显示大厅空态和刷新入口', async ()
   globalThis.document = dom.window.document;
   actGlobal.IS_REACT_ACT_ENVIRONMENT = true;
   mockApp = {
-    api: {}, serverAddress: '192.168.1.25:5188', online: true, isAdmin: false,
-    catalog: { devices: [] }, fetchPackages: jest.fn(async () => []),
+    api: {},
+    serverAddress: '192.168.1.25:5188',
+    online: true,
+    stage: 'waitingStory',
+    isAdmin: false,
+    catalog: { generation: 1, devices: [] },
+    fetchPackages: jest.fn(async () => []),
   };
 
   const container = dom.window.document.getElementById('root')!;
   const root = createRoot(container);
   try {
     await act(async () => root.render(<LobbyScreen />));
-    expect(container.textContent).toContain('已连 · 192.168.1.25');
+    expect(container.textContent).toContain('已连 192.168.1.25');
     expect(container.textContent).toContain('电脑上还没有导入剧本');
     expect(container.querySelector('button[aria-label="刷新剧本列表"]')).not.toBeNull();
   } finally {

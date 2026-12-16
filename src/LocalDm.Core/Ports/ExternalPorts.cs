@@ -531,3 +531,31 @@ public interface IPrivateAssetDispatchStore
         DateTimeOffset playedAt,
         CancellationToken cancellationToken);
 }
+
+/// <summary>一条角色本阅读进度与阅读设置的持久化记录（按 session_id + role_id 键控）。</summary>
+public sealed record RoleReadingProgressRecord(
+    string SessionId,
+    string RoleId,
+    long CharacterOffset,
+    LocalDm.Core.Tablet.ReadingSettings Settings,
+    DateTimeOffset UpdatedAt);
+
+/// <summary>角色本阅读进度与阅读设置存储契约。</summary>
+public interface IReadingProgressStore
+{
+    Task SaveReadingProgressAsync(
+        string sessionId,
+        string roleId,
+        long characterOffset,
+        LocalDm.Core.Tablet.ReadingSettings settings,
+        CancellationToken cancellationToken);
+
+    Task<RoleReadingProgressRecord?> LoadReadingProgressAsync(
+        string sessionId,
+        string roleId,
+        CancellationToken cancellationToken);
+
+    Task<IReadOnlyDictionary<string, RoleReadingProgressRecord>> LoadSessionReadingProgressAsync(
+        string sessionId,
+        CancellationToken cancellationToken);
+}

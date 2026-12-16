@@ -1,9 +1,9 @@
 import { Image, type ImageSource } from 'expo-image';
 import React from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { APP_MOTION } from '../theme/appMotion';
-import { IconButton, Rise, TextButton } from '../v2/kit';
+import { IconButton, Rise, TextButton, V2Pressable } from '../v2/kit';
 import { SHADOW, SONG, useV2 } from '../v2/theme';
 import { formatModelName, inferModelVendor, ModelLogo } from './icons';
 import { BackdropBlur } from './kitExtra';
@@ -51,7 +51,7 @@ export function AvatarPickerModal(p: AvatarPickerModalProps) {
     const selected = opt.id === p.selectedId;
     const vendor = opt.vendor ?? inferModelVendor(p.modelLabel);
     return (
-      <Pressable
+      <V2Pressable
         key={opt.id}
         testID={`avatar-option-${opt.id}`}
         accessibilityRole="button"
@@ -59,10 +59,7 @@ export function AvatarPickerModal(p: AvatarPickerModalProps) {
         accessibilityState={{ selected, disabled: !!p.busy }}
         disabled={p.busy}
         onPress={() => p.onSelect(opt.id)}
-        style={({ pressed }) => [
-          styles.cell,
-          { width: cellW, opacity: p.busy ? 0.5 : pressed ? 0.8 : 1 },
-        ]}
+        style={[styles.cell, { width: cellW }]}
       >
         <View
           style={[
@@ -100,7 +97,7 @@ export function AvatarPickerModal(p: AvatarPickerModalProps) {
         >
           {opt.kind === 'model' && p.modelLabel ? formatModelName(p.modelLabel) : opt.label}
         </Text>
-      </Pressable>
+      </V2Pressable>
     );
   };
 

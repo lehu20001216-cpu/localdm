@@ -23,6 +23,16 @@ public static class TabletUiProjector
         var p = PublicSessionProjector.Project(package, session);
         var phase = package.Phases.First(x => x.PhaseId == p.CurrentPhase.PhaseId);
 
+        var currentPhaseIndex = -1;
+        for (var i = 0; i < p.PhaseTrack.Count; i++)
+        {
+            if (string.Equals(p.PhaseTrack[i].PhaseId, p.CurrentPhase.PhaseId, StringComparison.Ordinal))
+            {
+                currentPhaseIndex = i;
+                break;
+            }
+        }
+
         var playing = string.Equals(p.State, nameof(SessionState.Playing), StringComparison.Ordinal);
 
         var startVisible = string.Equals(p.State, nameof(SessionState.Prepared), StringComparison.Ordinal);
@@ -87,7 +97,7 @@ public static class TabletUiProjector
             Enabled = pauseResumeVisible && !hostBusy,
         };
 
-        var revertVisible = playing && p.CurrentPhase.Index > 0;
+        var revertVisible = playing && currentPhaseIndex > 0;
         var revertPhase = new TabletUiControl
         {
             Kind = TabletUiControlKind.RevertPhase,
@@ -105,16 +115,6 @@ public static class TabletUiProjector
             pauseResume,
             revertPhase,
         };
-
-        var currentPhaseIndex = -1;
-        for (var i = 0; i < p.PhaseTrack.Count; i++)
-        {
-            if (string.Equals(p.PhaseTrack[i].PhaseId, p.CurrentPhase.PhaseId, StringComparison.Ordinal))
-            {
-                currentPhaseIndex = i;
-                break;
-            }
-        }
 
         var phases = new List<TabletUiPhaseItem>(p.PhaseTrack.Count);
         for (var i = 0; i < p.PhaseTrack.Count; i++)
@@ -152,7 +152,9 @@ public static class TabletUiProjector
             Controls = controls,
             ControlsNote = ControlsNote,
             ReleasedMaterialCount = p.ReleasedMaterialIds.Count,
-            PreviousPhaseTitle = p.CurrentPhase.Index > 0 ? package.Phases[p.CurrentPhase.Index - 1].Title : null,
+            PreviousPhaseTitle = currentPhaseIndex > 0 && currentPhaseIndex - 1 < package.Phases.Count
+                ? package.Phases[currentPhaseIndex - 1].Title
+                : null,
             ReviewUnlocked = TruthAccess.IsUnlocked(session),
             RevealedTexts = p.RevealedTexts,
             Messages = feed.Messages,

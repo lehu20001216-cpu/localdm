@@ -5,7 +5,7 @@ export const emptyCommands=[
   'host.confirm-correction','host.dismiss-correction','host.load-earlier-messages','session.start','session.advance','session.revert','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','session.dispatch-private-audio','settings.refresh-models',
   'settings.cancel-enrollment','settings.refresh-enrollment','settings.delete-enrollment','settings.toggle-feedback',
-  'settings.check-voices','settings.check-updates','settings.cancel-update-check','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','settings.check-diagnostics','settings.open-dictation-folder','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
+  'settings.check-voices','settings.check-updates','settings.cancel-update-check','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','settings.check-diagnostics','settings.check-mineru','settings.open-dictation-folder','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
   'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open',
   'voice.toggle','voice.cancel','voice.stop-reading','voice.pause-reading','voice.discard-clip','window.minimize','window.maximize','window.close','window.drag'
 ] as const
@@ -64,6 +64,42 @@ export type PcSeat={roleId:string;name:string;image:string|null;joined:boolean;h
 export type PcTabletState={seats?:PcSeat[]|null;running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[]}
 export type PcShellSnapshot={page:'library'|'host'|'settings'|'wizard';session:PcSessionState;host:PcHostState;setup:PcSetupState;wizard:PcWizardState|null;tablet:PcTabletState|null}
 export type PcCommandReceipt={accepted:true;command:string}
+export const idempotentRetrySafeCommands=[
+  'state.get',
+  'nav.library','nav.host','nav.settings',
+  'host.load-earlier-messages',
+  'library.list','library.preview','library.intro-review','library.preview-source',
+  'settings.refresh-models','settings.refresh-enrollment','settings.check-voices',
+  'settings.check-updates','settings.refresh-microphones','settings.check-diagnostics',
+  'settings.check-mineru',
+] as const
+export type IdempotentRetrySafeCommand=typeof idempotentRetrySafeCommands[number]
+export type CommandRetrySafety='safe-idempotent'|'non-idempotent'
+export type PcReadinessVerification='live'|'cached'|'unverified'
+export type PcReadinessStatus='ready'|'unavailable'|'unverified'
+export type PcMineruReadinessProbeData=Readonly<{
+  available:boolean
+  status?:'ok'|'warn'|'error'|'idle'
+  errorCode?:string
+  summary?:string
+  detail?:string
+  executablePath?:string|null
+  ocrPythonPath?:string|null
+  elapsedMs?:number
+}>
+export type PcMineruReadinessResult=Readonly<{
+  status:PcReadinessStatus
+  available:boolean|null
+  verified:boolean
+  source:PcReadinessVerification
+  supported:boolean
+  summary:string
+  detail?:string
+  errorCode?:string
+  executablePath?:string|null
+  ocrPythonPath?:string|null
+  elapsedMs?:number
+}>
 type Validator=(value:unknown)=>boolean
 const str:Validator=v=>typeof v==='string'
 const bool:Validator=v=>typeof v==='boolean'
@@ -185,6 +221,68 @@ const seatImage:Validator=v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v)
 const seat=strictObject({roleId:str,name:str,image:nullable(seatImage),joined:bool,holding:bool,device:nullable(str),admin:bool,online:bool},{deviceId:nullable(str)})
 const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice),seats:nullable(array(seat))})(v)
 const snapshot=object({page:v=>v==='library'||v==='host'||v==='settings'||v==='wizard',session,host,setup,wizard:nullable(wizard),tablet:nullable(tablet)})
+const mineruReadinessProbeData:Validator=strictObject(
+  {available:bool},
+  {
+    status:x=>x==='ok'||x==='warn'||x==='error'||x==='idle',
+    errorCode:str,
+    summary:str,
+    detail:str,
+    executablePath:nullable(str),
+    ocrPythonPath:nullable(str),
+    elapsedMs:int,
+  },
+)
 export function isShellSnapshot(v:unknown):v is PcShellSnapshot{return snapshot(v)}
 export function isReceipt(v:unknown):v is PcCommandReceipt{return object({accepted:x=>x===true,command:str})(v)}
 export function isEmptyCommand(v:string):v is EmptyCommand{return (emptyCommands as readonly string[]).includes(v)}
+export function isIdempotentRetrySafeCommand(v:string):v is IdempotentRetrySafeCommand{return (idempotentRetrySafeCommands as readonly string[]).includes(v)}
+export function getCommandRetrySafety(v:string):CommandRetrySafety{return isIdempotentRetrySafeCommand(v)?'safe-idempotent':'non-idempotent'}
+export function isSerializedSettingsOrZoomCommand(v:string):boolean{return v.startsWith('settings.')||v==='window.zoom'}
+export function isMineruReadinessProbeData(v:unknown):v is PcMineruReadinessProbeData{return mineruReadinessProbeData(v)}
+export function deriveFallbackMineruReadiness(
+  setup?:Pick<PcSetupState,'mineruAvailable'|'mineruExecutable'|'ocrPythonPath'|'diagnostics'>|null,
+):PcMineruReadinessResult{
+  const executablePath=setup?.mineruExecutable??null
+  const ocrPythonPath=setup?.ocrPythonPath??null
+  const diag=setup?.diagnostics?.mineru
+  if(diag&&diag.status!=='idle'){
+    const available=diag.status==='ok'
+    return Object.freeze({
+      status:available?'ready':'unavailable',
+      available,
+      verified:false,
+      source:'cached',
+      supported:false,
+      summary:diag.summary,
+      detail:diag.detail,
+      errorCode:diag.errorCode,
+      executablePath,
+      ocrPythonPath,
+      elapsedMs:diag.elapsedMs,
+    })
+  }
+  if(typeof setup?.mineruAvailable==='boolean'){
+    const available=setup.mineruAvailable
+    return Object.freeze({
+      status:available?'ready':'unavailable',
+      available,
+      verified:false,
+      source:'cached',
+      supported:false,
+      summary:available?'宿主不支持实时探测，沿用上次缓存状态：MinerU 可用':'宿主不支持实时探测，沿用上次缓存状态：MinerU 不可用',
+      executablePath,
+      ocrPythonPath,
+    })
+  }
+  return Object.freeze({
+    status:'unverified',
+    available:null,
+    verified:false,
+    source:'unverified',
+    supported:false,
+    summary:'宿主不支持 MinerU 实时探测，当前 OCR/PDF 就绪状态未验证',
+    executablePath,
+    ocrPythonPath,
+  })
+}

@@ -1,11 +1,11 @@
 import { type ImageSource } from 'expo-image';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { APP_MOTION } from '../theme/appMotion';
 import { chineseNumber } from '../v2/fanLayout';
-import { Capsule, Glow, HoldDial, IconButton, TextButton, Toast } from '../v2/kit';
+import { Capsule, Glow, HoldDial, IconButton, TextButton, Toast, V2Pressable } from '../v2/kit';
 import { MOTION, SHADOW, SONG, fade, useV2 } from '../v2/theme';
 import { DevicesModal, type DeviceItem } from './DevicesModal';
 import { ExtraIconButton } from './icons';
@@ -135,7 +135,7 @@ function LobbyCoverCard({
         animStyle,
       ]}
     >
-      <Pressable
+      <V2Pressable
         testID={`lobby-cover-${story.id}`}
         accessibilityRole="button"
         accessibilityLabel={countLabel}
@@ -162,7 +162,7 @@ function LobbyCoverCard({
             ]}
           />
         )}
-      </Pressable>
+      </V2Pressable>
     </Animated.View>
   );
 }
@@ -405,7 +405,7 @@ export function LobbyView(p: LobbyViewProps) {
                     {activeStory.roles.map((role, rIdx) => {
                       const active = rIdx === selectedRoleIdx;
                       return (
-                        <Pressable
+                        <V2Pressable
                           key={`${role.name}-${rIdx}`}
                           testID={`lobby-role-${rIdx}`}
                           accessibilityRole="button"
@@ -425,7 +425,7 @@ export function LobbyView(p: LobbyViewProps) {
                           >
                             {role.name}
                           </Text>
-                        </Pressable>
+                        </V2Pressable>
                       );
                     })}
                   </ScrollView>

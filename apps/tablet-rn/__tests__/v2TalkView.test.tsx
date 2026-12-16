@@ -295,4 +295,82 @@ describe('TalkView 第二版对话页行为校验', () => {
     expect(onResend).toHaveBeenCalledTimes(1);
     act(() => root.unmount());
   });
+
+  it('空消息列表展示居中提示，空线索抽屉展示空提示并禁用附上按钮', () => {
+    const onAttachCardsChange = jest.fn();
+    const dom = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root'));
+
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <TalkView
+            {...makeProps({
+              messages: [],
+              availableCards: [],
+              attachedCardIds: [],
+              onAttachCardsChange,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+
+    const emptyState = dom.window.document.querySelector('[data-testid="chat-empty-state"]');
+    expect(emptyState).not.toBeNull();
+    expect(emptyState?.textContent).toContain('还没有对话记录');
+    expect(emptyState?.textContent).not.toMatch(/[✓✔→←›]/);
+
+    // 打开更多菜单 -> 附卡抽屉
+    act(() => {
+      (dom.window.document.querySelector('[data-testid="talk-more-btn"]') as HTMLButtonElement).click();
+    });
+    act(() => {
+      (dom.window.document.querySelector('[data-testid="talk-attach-btn"]') as HTMLButtonElement).click();
+    });
+
+    const sheet = dom.window.document.querySelector('[data-testid="clue-attach-sheet"]');
+    expect(sheet).not.toBeNull();
+    const pickerEmpty = dom.window.document.querySelector('[data-testid="clue-picker-empty"]');
+    expect(pickerEmpty).not.toBeNull();
+    expect(pickerEmpty?.textContent).toContain('还没有可附上的线索卡');
+    expect(sheet?.textContent).toContain('暂无可附线索');
+
+    const confirmBtn = dom.window.document.querySelector('[data-testid="clue-picker-confirm"]') as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+    act(() => {
+      confirmBtn.click();
+    });
+    expect(onAttachCardsChange).not.toHaveBeenCalled();
+
+    // 有卡但未选中时同样禁用附上按钮，选中后可确认
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <TalkView
+            {...makeProps({
+              messages: [],
+              attachedCardIds: [],
+              onAttachCardsChange,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    const confirmWithCards = dom.window.document.querySelector('[data-testid="clue-picker-confirm"]') as HTMLButtonElement;
+    expect(confirmWithCards.disabled).toBe(true);
+
+    const cardBtn = dom.window.document.querySelector('[data-testid="clue-attach-sheet"] button[aria-label*="警方卷宗"]') as HTMLButtonElement;
+    expect(cardBtn).not.toBeNull();
+    act(() => {
+      cardBtn.click();
+    });
+    expect(confirmWithCards.disabled).toBe(false);
+    act(() => {
+      confirmWithCards.click();
+    });
+    expect(onAttachCardsChange).toHaveBeenCalledWith(['c1']);
+
+    act(() => root.unmount());
+  });
 });
