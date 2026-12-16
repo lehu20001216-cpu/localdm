@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { digest } from './design-evidence.mjs'
+import { buildVersionedEvidenceFilename } from './provenance.mjs'
 import { isSyntheticBookTitle, scanForSyntheticContent } from './real-book-guard.mjs'
 
 const scenes = {
@@ -88,8 +89,14 @@ export function catalog(root) {
   return books
 }
 
+export function buildBookDetailFilename(book, index, provenance) {
+  const shortTag = String(book?.hash || '').replace(/[^a-f0-9]/gi, '').slice(0, 6).toLowerCase()
+  const baseName = `detail-book${index + 1}${shortTag ? `-k${shortTag}` : ''}.png`
+  return buildVersionedEvidenceFilename(baseName, provenance)
+}
+
 // Only the isolated runner may change the selected book. Regular CDP capture is read-only.
-export async function captureBooks(page, root, outDir, preferred) {
+export async function captureBooks(page, root, outDir, preferred, provenance) {
   const books = catalog(root)
   const chosen = books.find(b => b.title === preferred)
   if (!chosen) throw Error('未找到指定对照剧本')
@@ -97,7 +104,9 @@ export async function captureBooks(page, root, outDir, preferred) {
   await page.waitForFunction(n => document.querySelectorAll('[data-testid^="shelf-book-"]').length === n,
     books.length, { timeout: 30000 })
   const results = []
-  for (const book of [...books.filter(b => b !== chosen), chosen]) {
+  const ordered = [...books.filter(b => b !== chosen), chosen]
+  for (let idx = 0; idx < ordered.length; idx++) {
+    const book = ordered[idx]
     const index = await cards.evaluateAll((els, title) => els.findIndex(el =>
       el.getAttribute('aria-label')?.startsWith(title + '，')), book.title)
     if (index < 0) throw Error('真实库缺少剧本 ' + book.hash.slice(0, 10))
@@ -110,7 +119,7 @@ export async function captureBooks(page, root, outDir, preferred) {
     await page.waitForTimeout(500)
     const images = await page.getByTestId('shelf-detail').locator('img').evaluateAll(async els =>
       Promise.all(els.map(img => img.decode().then(() => img.naturalWidth > 0, () => false))))
-    const file = 'detail-' + book.hash.slice(0, 16) + '.png'
+    const file = buildBookDetailFilename(book, idx, provenance)
     await page.screenshot({ path: path.join(outDir, file), scale: 'css' })
     results.push({ packageHash: book.hash, file, images: images.length, failed: images.filter(x => !x).length })
     await page.keyboard.press('Escape')

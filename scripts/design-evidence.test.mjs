@@ -4,8 +4,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { saveRun, requiredChecks, verifiedRuns, assertSignoff } from './design-evidence.mjs'
-import { endpoint, catalog } from './design-webview.mjs'
-import { validateRealBookPackage, scanForSyntheticContent } from './real-book-guard.mjs'
+import { endpoint, catalog, buildBookDetailFilename } from './design-webview.mjs'
+import {
+  validateRealBookPackage,
+  scanForSyntheticContent,
+  validateVersionedFilename,
+  validateTabletRealBookCatalog,
+} from './real-book-guard.mjs'
 
 const SAMPLE_REAL_BOOK = {
   title: '雪夜庄园实本测试卷',
@@ -13,16 +18,15 @@ const SAMPLE_REAL_BOOK = {
   sourceType: 'real-book',
 }
 
-test('同一版本的实本、宿主和子集不能互相覆盖，且拒绝 synthetic 模式', async t => {
+test('PC requiredChecks 无 webview2 死锁，saveRun/verifiedRuns 拦截 synthetic 与 webview2 等非 real-books 模式', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'evidence-'))
   t.after(() => fs.rmSync(root, { force: true, recursive: true }))
   const file = path.join(root, 'proof.png')
   fs.writeFileSync(file, 'original')
   const pages = ['pc/library', 'pc/host']
   const required = requiredChecks('pc', pages)
-  assert.ok(required.includes('real-books:pc/library'))
-  assert.ok(required.includes('real-books:pc/host'))
-  assert.ok(required.every(k => !k.startsWith('synthetic:')))
+  assert.deepEqual(required, ['real-books:pc/library', 'real-books:pc/host'])
+  assert.ok(required.every(k => k.startsWith('real-books:')))
 
   const check = () => verifiedRuns(root, 'version', required)
   const add = (mode, list, passed = true, extra = {}) => saveRun(root, {
@@ -33,19 +37,22 @@ test('同一版本的实本、宿主和子集不能互相覆盖，且拒绝 synt
     results: list.map(pageId => ({ pageId, passed })),
   }, [file])
 
-  // 合成模式在保存与校验阶段均被硬拦截
-  assert.throws(() => add('synthetic', pages), /synthetic/)
-  assert.throws(() => verifiedRuns(root, 'version', ['synthetic:pc/library']), /synthetic/)
+  // synthetic、webview2、空模式在 saveRun 与 verifiedRuns 均被硬拦截（杜绝绕过 bookSource 校验）
+  assert.throws(() => add('synthetic', pages), /real-books/)
+  assert.throws(() => add('webview2', pages), /real-books/)
+  assert.throws(() => add('webview2', pages, true, { realBook: SAMPLE_REAL_BOOK }), /real-books/)
+  assert.throws(() => add('', pages), /real-books/)
+  assert.throws(() => verifiedRuns(root, 'version', ['synthetic:pc/library']), /real-books/)
+  assert.throws(() => verifiedRuns(root, 'version', ['webview2:pc/library']), /real-books/)
 
   // 仅覆盖部分页面的实本记录不能放行全部页面
   add('real-books', pages.slice(0, 1))
-  add('webview2', pages.slice(0, 1))
   assert.throws(check, /real-books:pc\/host/)
+  // 补齐其余 PC 页面 real-books 后直接通过，不再被 webview2:* 死锁
   add('real-books', pages.slice(1))
-  assert.throws(check, /webview2:pc\/host/)
-  add('webview2', pages.slice(1))
 
   const runs = check()
+  assert.equal(runs.length, 2)
   const sign = { userQuote: '同意这组印样', review: 'review', platform: 'pc', uiHash: 'version', runs }
   assertSignoff(sign, 'version', 'pc', runs)
   assert.throws(() => assertSignoff(sign, 'version', 'rn', runs))
@@ -59,6 +66,28 @@ test('同一版本的实本、宿主和子集不能互相覆盖，且拒绝 synt
   assert.throws(() => assertSignoff(sign, 'version', 'pc', check()))
   fs.writeFileSync(file, 'changed')
   assert.throws(check, /印样/)
+})
+
+test('captureBooks 输出文件名含当前 HEAD SHA 且不与 book.hash/runId 冲突，平板实本目录校验拦截合成数据', () => {
+  const headSha = 'e44e495715c8f2849f7ea76ca5a79bdce876001e'
+  const file = buildBookDetailFilename(
+    { title: '雪夜庄园实本测试卷', hash: 'deadbeefcafebabe1234567890abcdef1234567890abcdef1234567890abcdef' },
+    0,
+    { gitHead: headSha, runId: 'a1b2c3d4' },
+  )
+  const ver = validateVersionedFilename(file, headSha)
+  assert.equal(ver.ok, true, `captureBooks filename ${file} failed validation: ${ver.reason}`)
+  assert.ok(file.includes(headSha.slice(0, 7)))
+
+  // 平板 /api/catalog 实本校验：拒绝雨停之前、合成角色、空剧名、与 --books-root 不一致
+  const realBook = { bookTitle: '雪夜庄园实本测试卷' }
+  assert.throws(() => validateTabletRealBookCatalog({ storyTitle: '雨停之前', roles: [{ name: '林默' }] }, realBook), /合成剧本/)
+  assert.throws(() => validateTabletRealBookCatalog({ storyTitle: '雪夜庄园实本测试卷', roles: [{ name: '合成角色 1' }] }, realBook), /黑名单/)
+  assert.throws(() => validateTabletRealBookCatalog({ storyTitle: '其他剧本', roles: [{ name: '林默' }] }, realBook), /不一致/)
+  assert.throws(() => validateTabletRealBookCatalog({ storyTitle: '雪夜庄园实本测试卷', roles: [] }, realBook), /角色列表/)
+  const okCat = validateTabletRealBookCatalog({ storyTitle: '雪夜庄园实本测试卷', roles: [{ name: '林默' }, { name: '苏禾' }] }, realBook)
+  assert.equal(okCat.storyTitle, '雪夜庄园实本测试卷')
+  assert.equal(okCat.roleCount, 2)
 })
 
 test('全量 PC 与平板所有页面均强制要求 real-books，拦截合成角色/占位标记与缺失实本资产', t => {

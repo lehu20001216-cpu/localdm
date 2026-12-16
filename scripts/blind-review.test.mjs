@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import http from 'node:http'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
@@ -151,7 +152,19 @@ test('prepare-blind-review 放行实本带水印印样，拒绝 synthetic/缺水
   })
   assert.throws(() => prepareBlindReview(root, { oracleDir: fallbackDir, skipSsot: true }), /av-fallback|字母圆圈|占位/)
 
-  // 6) 推进 HEAD 后，过期旧图被拒收
+  // 6) 默认 CLI / API 拒绝无版本号 PNG 文件名（requireVersionedNames 默认开启）
+  const unverDir = path.join(scratchRoot, 'oracle-unversioned')
+  writeOracleBundle(root, unverDir, { pngName: 'pc-library-pair.png' })
+  assert.throws(() => prepareBlindReview(root, { oracleDir: unverDir, skipSsot: true }), /缺少当前提交版本号/)
+  const cliUnver = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'prepare-blind-review.mjs'), '--oracle-dir', unverDir, '--skip-ssot'],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(cliUnver.status, 0)
+  assert.equal(cliUnver.stdout.trim(), '')
+
+  // 7) 推进 HEAD 后，过期旧图被拒收
   fs.writeFileSync(path.join(root, 'README.md'), 'updated\n')
   git('add', 'README.md')
   git('commit', '-qm', 'advance head')
@@ -208,4 +221,85 @@ test('verify-design-oracle --live 零静默回退：缺 --books-root、指向合
   const noCdpRun = runOracle('--live', '--books-root', missingAssetsDir, '--pages', 'pc/host', '--skip-ssot')
   assert.notEqual(noCdpRun.status, 0)
   assert.match(`${noCdpRun.stdout}\n${noCdpRun.stderr}`, /必须连接真实 WebView2 宿主/)
+
+  // 6) 平板 --rn-only 提供了 --books-root，但未提供 --tablet-host -> 拒绝（禁止回退到合成 parityShowcase）
+  const rnWebDir = path.join(root, 'rn-web')
+  fs.mkdirSync(rnWebDir, { recursive: true })
+  fs.writeFileSync(path.join(rnWebDir, 'index.html'), '<!doctype html>\n')
+  const rnNoHost = runOracle('--live', '--rn-only', '--rn-web-dir', rnWebDir, '--books-root', missingAssetsDir, '--skip-ssot')
+  assert.notEqual(rnNoHost.status, 0)
+  assert.match(`${rnNoHost.stdout}\n${rnNoHost.stderr}`, /--tablet-host|parityShowcase/)
+
+  // 7) 源码合约验证：verify-design-oracle.mjs 不得再通过 ?parity= 打开合成 parityShowcase
+  const oracleSrc = fs.readFileSync(path.join(scriptsDir, 'verify-design-oracle.mjs'), 'utf8')
+  assert.doesNotMatch(oracleSrc, /goto\([^)]*\?parity=/)
+})
+
+test('verify-design-oracle --live --rn-only 拒绝返回合成剧本（雨停之前）或剧本不匹配的 --tablet-host', async t => {
+  const { root, env } = initTempRepo(t)
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  for (const name of ['verify-design-oracle.mjs', 'design-parity.mjs', 'design-evidence.mjs', 'design-webview.mjs', 'provenance.mjs', 'real-book-guard.mjs']) {
+    fs.copyFileSync(path.join(here, name), path.join(scriptsDir, name))
+  }
+  fs.mkdirSync(path.join(root, 'apps/pc-ui'), { recursive: true })
+  fs.copyFileSync(path.join(here, '../apps/pc-ui/package.json'), path.join(root, 'apps/pc-ui/package.json'))
+  fs.symlinkSync(path.join(here, '../node_modules'), path.join(root, 'node_modules'), 'junction')
+  fs.symlinkSync(path.join(here, '../apps/pc-ui/node_modules'), path.join(root, 'apps/pc-ui/node_modules'), 'junction')
+
+  const booksDir = path.join(root, 'real-books')
+  fs.mkdirSync(path.join(booksDir, 'packages'), { recursive: true })
+  fs.mkdirSync(path.join(booksDir, 'assets'), { recursive: true })
+  fs.writeFileSync(path.join(booksDir, 'packages', 'real.json'), JSON.stringify({ Title: '山海实本测试卷' }))
+  fs.writeFileSync(path.join(booksDir, 'assets', 'cover.png'), MINIMAL_PNG)
+
+  const rnWebDir = path.join(root, 'rn-web')
+  fs.mkdirSync(rnWebDir, { recursive: true })
+  fs.writeFileSync(path.join(rnWebDir, 'index.html'), '<!doctype html>\n')
+
+  let catalogPayload = { storyTitle: '雨停之前', storyState: 'Ready', roles: [{ id: 'r1', name: '合成角色 1' }] }
+  const server = http.createServer((req, res) => {
+    if (req.url === '/api/catalog') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(catalogPayload))
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const { port } = server.address()
+
+  const runAsync = args => new Promise(resolve => {
+    const child = spawn(process.execPath, args, { cwd: root, env })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', d => { stdout += d })
+    child.stderr.on('data', d => { stderr += d })
+    child.on('close', status => resolve({ status, stdout, stderr }))
+  })
+
+  const synthHostRes = await runAsync([
+    path.join(scriptsDir, 'verify-design-oracle.mjs'),
+    '--live', '--rn-only',
+    '--rn-web-dir', rnWebDir,
+    '--books-root', booksDir,
+    '--tablet-host', `http://127.0.0.1:${port}`,
+    '--skip-ssot',
+  ])
+  assert.notEqual(synthHostRes.status, 0)
+  assert.match(`${synthHostRes.stdout}\n${synthHostRes.stderr}`, /合成剧本|雨停之前/)
+
+  catalogPayload = { storyTitle: '另一本无关剧本', storyState: 'Ready', roles: [{ id: 'r1', name: '林默' }] }
+  const mismatchHostRes = await runAsync([
+    path.join(scriptsDir, 'verify-design-oracle.mjs'),
+    '--live', '--rn-only',
+    '--rn-web-dir', rnWebDir,
+    '--books-root', booksDir,
+    '--tablet-host', `http://127.0.0.1:${port}`,
+    '--skip-ssot',
+  ])
+  assert.notEqual(mismatchHostRes.status, 0)
+  assert.match(`${mismatchHostRes.stdout}\n${mismatchHostRes.stderr}`, /不一致/)
 })

@@ -13,13 +13,11 @@ export function evidenceFiles(files) {
 
 function assertRunRealBookIntegrity(run, label = '验收记录') {
   if (!run || typeof run !== 'object') throw Error(`${label} 非法`)
-  if (run.mode === 'synthetic') {
-    throw Error(`${label} 禁止使用 synthetic 合成模式，必须使用真实剧本包（real-books）`)
+  if (run.mode !== 'real-books') {
+    throw Error(`${label} 仅允许 real-books 实本模式（禁止 ${run.mode || '空模式'} / synthetic / webview2 等非实本模式）`)
   }
-  if (run.mode === 'real-books') {
-    const bookSource = run.realBook || run.provenance?.bookSource
-    assertRealBookMetadata(bookSource, label)
-  }
+  const bookSource = run.realBook || run.provenance?.bookSource
+  assertRealBookMetadata(bookSource, label)
   const scan = scanForSyntheticContent({
     mode: run.mode,
     realBook: run.realBook,
@@ -55,19 +53,17 @@ export function saveRun(root, verdict, files) {
   return id
 }
 
-// 全量 PC 与平板页面均强制要求真实剧本（real-books），彻底移除 synthetic 合成回退项。
+// 全量 PC 与平板页面均强制要求真实剧本（real-books），彻底移除 synthetic 合成回退项与多余 webview2 死锁项。
+// PC 端 real-books 实跑本身已通过 --cdp 连接真实 WebView2 宿主。
 export function requiredChecks(platform, pages) {
   if (!['pc', 'rn'].includes(platform)) throw Error(`未知平台：${platform}`)
-  return pages.flatMap(page => platform === 'rn'
-    ? ['real-books:' + page]
-    : ['real-books:' + page, 'webview2:' + page],
-  )
+  return pages.map(page => 'real-books:' + page)
 }
 
 export function verifiedRuns(root, uiHash, required) {
   if (!required.length) throw Error('验收范围为空')
-  if (required.some(key => key.startsWith('synthetic:'))) {
-    throw Error('验收硬门禁禁止将 synthetic:* 作为放行条件，必须全部基于真实剧本包（real-books）')
+  if (required.some(key => !key.startsWith('real-books:'))) {
+    throw Error('验收硬门禁仅接受 real-books:* 作为放行条件，禁止 synthetic:* 或其他非实本模式')
   }
   const dir = path.join(root, uiHash)
   const byPage = new Map()
@@ -76,7 +72,7 @@ export function verifiedRuns(root, uiHash, required) {
     const raw = fs.readFileSync(path.join(dir, name))
     const run = JSON.parse(raw)
     if (run.uiHash !== uiHash || name !== run.id + '.json') throw Error('验收记录与版本不匹配')
-    if (run.mode === 'synthetic') continue
+    if (run.mode !== 'real-books') continue
     for (const result of run.results) {
       const key = run.mode + ':' + result.pageId
       const prior = byPage.get(key)

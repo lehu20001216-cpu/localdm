@@ -26,7 +26,11 @@ export function buildVersionedEvidenceFilename(baseName, { gitHead = '', shortHe
     throw Error(`生成缓存穿透文件名需要有效 commit SHA：${shortHead || gitHead}`)
   }
   const tag = sha.slice(0, 8)
-  const cleanRun = String(runId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12)
+  let cleanRun = String(runId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12)
+  // 若 runId 本身是 7 位以上十六进制串，加前缀 r 避免被 validateVersionedFilename 误判为过期提交 SHA
+  if (cleanRun && /^[a-f0-9]{7,}$/i.test(cleanRun)) {
+    cleanRun = `r${cleanRun}`.slice(0, 12)
+  }
   const ext = path.extname(baseName)
   const stem = ext ? baseName.slice(0, -ext.length) : baseName
   const suffix = cleanRun ? `${tag}-${cleanRun}` : tag
@@ -452,7 +456,7 @@ export function verifyArtifactProvenance(repoRoot, targetPath, options = {}) {
 
   function inspectFile(filePath) {
     const ext = path.extname(filePath).toLowerCase()
-    const rel = path.relative(abs, filePath) || path.basename(filePath)
+    const rel = (path.relative(abs, filePath) || path.basename(filePath)).replaceAll('\\', '/')
     if (ext === '.png') {
       checkedCount++
       const prov = readPngProvenance(fs.readFileSync(filePath))
@@ -463,8 +467,24 @@ export function verifyArtifactProvenance(repoRoot, targetPath, options = {}) {
       }
     } else if (ext === '.html' || ext === '.htm') {
       checkedCount++
-      const prov = readHtmlProvenance(fs.readFileSync(filePath, 'utf8'))
+      const htmlText = fs.readFileSync(filePath, 'utf8')
+      const prov = readHtmlProvenance(htmlText)
       checkRecord(`HTML[${rel}]`, prov)
+      const htmlScan = scanForSyntheticContent(htmlText)
+      if (!htmlScan.ok) {
+        errors.push(`HTML[${rel}] 正文命中合成/占位黑名单：${htmlScan.hits.map(h => h.detail).join('；')}`)
+      }
+    }
+  }
+
+  function walkAndInspect(dirPath) {
+    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      const full = path.join(dirPath, entry.name)
+      if (entry.isDirectory()) {
+        walkAndInspect(full)
+      } else if (entry.isFile()) {
+        inspectFile(full)
+      }
     }
   }
 
@@ -496,9 +516,7 @@ export function verifyArtifactProvenance(repoRoot, targetPath, options = {}) {
       const verdict = JSON.parse(fs.readFileSync(verdictFile, 'utf8'))
       checkRecord('verdict.json', verdict.provenance)
     }
-    for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
-      if (entry.isFile()) inspectFile(path.join(abs, entry.name))
-    }
+    walkAndInspect(abs)
   }
 
   if (checkedCount === 0) {
@@ -566,23 +584,24 @@ function runCli() {
   if (hasFlag('stamp-png')) {
     const file = path.resolve(argValue('stamp-png', ''))
     if (!file || !fs.existsSync(file)) throw Error(`找不到待写入溯源的 PNG：${file}`)
+    const mode = argValue('mode', 'real-books')
+    if (mode !== 'real-books') {
+      throw Error(`--stamp-png 仅允许 --mode real-books（拒绝非实本模式：${mode}）`)
+    }
     const bookTitle = argValue('book-title', '')
     const bookHash = argValue('book-hash', '')
-    const mode = argValue('mode', bookTitle ? 'real-books' : '')
-    const bookSource = (bookTitle || bookHash)
-      ? { title: bookTitle, packageHash: bookHash, sourceType: 'real-book' }
-      : undefined
-    if (bookSource) assertRealBookMetadata(bookSource, 'stamp-png')
+    const bookSource = { title: bookTitle, packageHash: bookHash, sourceType: 'real-book' }
+    assertRealBookMetadata(bookSource, 'stamp-png')
     const prov = {
       ...getGitProvenance(repoRoot),
       tool: argValue('tool', 'manual'),
-      ...(mode ? { mode } : {}),
-      ...(bookSource ? { bookSource } : {}),
+      mode,
+      bookSource,
       ...(argValue('ui-hash', '') ? { uiHash: argValue('ui-hash') } : {}),
     }
     const stamped = stampPngProvenance(fs.readFileSync(file), prov)
     fs.writeFileSync(file, stamped)
-    console.log(`✅ 已写入 PNG 溯源：${file} (HEAD=${prov.shortHead}, dirty=${prov.dirty}${bookTitle ? `, book=${bookTitle}` : ''})`)
+    console.log(`✅ 已写入 PNG 溯源：${file} (HEAD=${prov.shortHead}, dirty=${prov.dirty}, book=${bookTitle})`)
     return
   }
 

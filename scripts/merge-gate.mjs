@@ -54,7 +54,7 @@ export function runMergeGate(repoRoot, options = {}) {
     ? String(options.prBody)
     : (prBodyFile ? fs.readFileSync(path.resolve(prBodyFile), 'utf8') : null)
   const requireRealBook = options.requireRealBook ?? true
-  const requireVersionedNames = options.requireVersionedNames ?? false
+  const requireVersionedNames = options.requireVersionedNames ?? true
 
   const failures = []
   const checks = []
@@ -234,7 +234,7 @@ function runCli() {
     skipSsot: hasFlag('skip-ssot'),
     requireSsot: hasFlag('require-ssot'),
     allowDirty: hasFlag('allow-dirty'),
-    requireVersionedNames: hasFlag('require-versioned-names'),
+    requireVersionedNames: !hasFlag('allow-unversioned-names'),
   })
 
   if (hasFlag('json')) {

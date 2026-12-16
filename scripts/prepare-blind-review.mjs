@@ -24,7 +24,7 @@ export function validateBlindReviewOracleDir(repoRoot, oracleDir, options = {}) 
     expectedHead: options.expectedHead || '',
     allowDirty: Boolean(options.allowDirty),
     requireRealBook: true,
-    requireVersionedNames: Boolean(options.requireVersionedNames),
+    requireVersionedNames: options.requireVersionedNames ?? true,
   })
 
   const verdict = JSON.parse(fs.readFileSync(verdictPath, 'utf8'))
@@ -89,7 +89,7 @@ export function prepareBlindReview(repoRoot, options = {}) {
     allowDirty = false,
     requireSsot = false,
     expectedHead = '',
-    requireVersionedNames = false,
+    requireVersionedNames = true,
   } = options
 
   if (!oracleDir) throw Error('请明确指定本次印样目录 --oracle-dir')
@@ -153,7 +153,7 @@ function runCli() {
     allowDirty: argv.includes('--allow-dirty'),
     requireSsot: argv.includes('--require-ssot'),
     expectedHead: argValue('expected-head', ''),
-    requireVersionedNames: argv.includes('--require-versioned-names'),
+    requireVersionedNames: !argv.includes('--allow-unversioned-names'),
   })
   console.log(packet)
 }

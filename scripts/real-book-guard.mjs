@@ -249,8 +249,10 @@ export function validateRealBookPackage(booksRoot, preferredBook = '') {
 
 /**
  * 校验缓存穿透版本号文件名：
- * - 必须包含当前提交的短 SHA（至少 7 位十六进制前缀，不区分大小写）
- * - 拒绝无版本号文件名（如 pc-library-pair.png）或过期旧 SHA 文件名
+ * - 仅校验文件名本身（baseName），禁止用 URL 路径前缀中的当前 SHA 伪造版本化文件名
+ * - 文件名本身必须包含当前提交的短 SHA（至少 7 位十六进制前缀，不区分大小写）
+ * - 拒绝文件名中包含其他不匹配的十六进制 SHA（判定为过期旧提交截图）
+ * - 拒绝无版本号文件名（如 pc-library-pair.png）
  */
 export function validateVersionedFilename(nameOrUrl, expectedHead) {
   const sha = String(expectedHead || '').trim().toLowerCase()
@@ -271,21 +273,21 @@ export function validateVersionedFilename(nameOrUrl, expectedHead) {
     return { ok: false, reason: `无法解析 URL：${target}` }
   }
   const baseName = path.posix.basename(pathname.replaceAll('\\', '/'))
-  const lowerFull = pathname.toLowerCase()
   const lowerBase = baseName.toLowerCase()
 
-  if (lowerBase.includes(short7) || lowerFull.includes(short7)) {
-    return { ok: true, baseName, matchedSha: short7 }
-  }
-
-  // 检查是否包含其他 7~40 位十六进制 SHA（判定为过期旧提交截图）
-  const hexTokens = lowerFull.match(/(?<![a-f0-9])[a-f0-9]{7,40}(?![a-f0-9])/g) || []
-  const staleToken = hexTokens.find(tok => /[a-f]/.test(tok) && /\d/.test(tok) && !sha.startsWith(tok) && !tok.startsWith(short7))
+  // 仅检查 baseName 中的独立十六进制 SHA 片段（排除纯数字日期，捕获含 a-f 的 hex SHA 如 deadbeef / 9a8b7c6d）
+  const hexTokens = lowerBase.match(/(?<![a-z0-9])[a-f0-9]{7,40}(?![a-z0-9])/g) || []
+  const isCurrentShaToken = tok => sha.startsWith(tok) || tok.startsWith(short7)
+  const staleToken = hexTokens.find(tok => /[a-f]/.test(tok) && !isCurrentShaToken(tok))
   if (staleToken) {
     return {
       ok: false,
       reason: `图片链接「${baseName}」包含过期旧提交 SHA (${staleToken.slice(0, 12)})，与当前提交 (${short7}) 不一致`,
     }
+  }
+
+  if (lowerBase.includes(short7)) {
+    return { ok: true, baseName, matchedSha: short7 }
   }
 
   return {
@@ -294,10 +296,14 @@ export function validateVersionedFilename(nameOrUrl, expectedHead) {
   }
 }
 
+function normalizeMarkdownRefLabel(label) {
+  return String(label || '').trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
 /**
  * 解析并强校验 PR 正文中的所有图片引用：
  * 1) 必须是合法远程 https:// URL（显式拒收 /tmp/...、file://、盘符路径、相对路径、data:、localhost）
- * 2) 文件名/URL 必须包含当前提交 SHA（拒收无版本同名图与过期旧 SHA 图）
+ * 2) 文件名本身必须包含当前提交 SHA（拒收无版本同名图、路径前缀伪造与过期旧 SHA 图）
  * 3) PR 图片说明、文件名、URL 与证据段落不得包含合成剧本/角色/占位符黑名单
  */
 export function validatePrEvidenceBody(markdownBody, options = {}) {
@@ -310,11 +316,41 @@ export function validatePrEvidenceBody(markdownBody, options = {}) {
   const errors = []
   const images = []
 
-  // 提取 Markdown 图片 ![alt](url "optional title")
-  const mdRe = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g
+  // 解析 Markdown 链接引用定义 [ref]: url / <url> ["title" | 'title' | (title)]
+  const refDefs = new Map()
+  const refDefRe = /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(?:\r?\n[ \t]*)?(?:<([^>\r\n]+)>|([^\s]+))(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/gm
   let m
-  while ((m = mdRe.exec(body)) !== null) {
-    images.push({ kind: 'markdown', alt: m[1] || '', url: m[2] || '' })
+  while ((m = refDefRe.exec(body)) !== null) {
+    const key = normalizeMarkdownRefLabel(m[1])
+    const url = (m[2] ?? m[3] ?? '').trim()
+    if (key && !refDefs.has(key)) {
+      refDefs.set(key, url)
+    }
+  }
+
+  // 提取行内 Markdown 图片：支持双引号、单引号、圆括号标题与尖括号 URL
+  const mdInlineRe = /!\[([^\]]*)\]\(\s*(?:<([^>\r\n]+)>|([^)\s]+))(?:\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?\s*\)/g
+  while ((m = mdInlineRe.exec(body)) !== null) {
+    images.push({ kind: 'markdown', alt: m[1] || '', url: m[2] ?? m[3] ?? '' })
+  }
+
+  // 提取引用式 Markdown 图片：![alt][ref] / ![alt][]
+  const mdRefRe = /!\[([^\]]*)\]\[([^\]]*)\]/g
+  while ((m = mdRefRe.exec(body)) !== null) {
+    const alt = m[1] || ''
+    const refKey = normalizeMarkdownRefLabel(m[2] || alt)
+    const url = refDefs.get(refKey) ?? ''
+    images.push({ kind: 'markdown-ref', alt, url })
+  }
+
+  // 提取简写引用式 Markdown 图片：![ref]（后不跟 ( 或 [，且在 refDefs 中存在定义）
+  const mdShortcutRe = /!\[([^\]]+)\](?![(\[])/g
+  while ((m = mdShortcutRe.exec(body)) !== null) {
+    const alt = m[1] || ''
+    const refKey = normalizeMarkdownRefLabel(alt)
+    if (refDefs.has(refKey)) {
+      images.push({ kind: 'markdown-ref', alt, url: refDefs.get(refKey) || '' })
+    }
   }
 
   // 提取 HTML <img ... src="...">
@@ -425,4 +461,34 @@ export function assertRealBookMetadata(bookSource, label = '证据') {
   if (!scan.ok) {
     throw Error(`${label} 的 bookSource 命中合成/占位黑名单：${scan.hits.map(h => h.detail).join('；')}`)
   }
+}
+
+/**
+ * 校验平板宿主实时 /api/catalog 返回的剧本数据是否真实匹配 --books-root 实本，
+ * 拦截 parityShowcase 合成数据（雨停之前 / 合成角色 1..6）或未开实本的宿主。
+ */
+export function validateTabletRealBookCatalog(catalogJson, realBook) {
+  if (!catalogJson || typeof catalogJson !== 'object') {
+    throw Error('平板宿主 /api/catalog 响应非法（禁止回退到合成 parityShowcase）')
+  }
+  const storyTitle = String(catalogJson.storyTitle || '').trim()
+  if (!storyTitle) {
+    throw Error('平板宿主尚未载入真实剧本（storyTitle 为空）：请先在 PC 宿主打开 --books-root 对应的真实剧本')
+  }
+  if (isSyntheticBookTitle(storyTitle)) {
+    throw Error(`平板宿主返回了合成剧本「${storyTitle}」：禁止对合成数据写入 real-books 溯源水印`)
+  }
+  const expectedTitle = String(realBook?.bookTitle || '').trim()
+  if (expectedTitle && storyTitle !== expectedTitle) {
+    throw Error(`平板宿主当前剧本「${storyTitle}」与 --books-root 校验实本「${expectedTitle}」不一致`)
+  }
+  const scan = scanForSyntheticContent(catalogJson)
+  if (!scan.ok) {
+    throw Error(`平板宿主 /api/catalog 命中合成/占位黑名单：${scan.hits.map(h => h.detail).join('；')}`)
+  }
+  const roles = Array.isArray(catalogJson.roles) ? catalogJson.roles : []
+  if (!roles.length) {
+    throw Error(`平板宿主真实剧本「${storyTitle}」缺少角色列表（roles 为空）`)
+  }
+  return { storyTitle, roleCount: roles.length }
 }

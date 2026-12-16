@@ -17,7 +17,7 @@
 
 import { inspectParity } from './design-parity.mjs'
 import { saveRun, requiredChecks, verifiedRuns, assertSignoff, digest } from './design-evidence.mjs'
-import { connectHost, assertScene, captureBooks } from './design-webview.mjs'
+import { connectHost, assertScene, captureBooks, endpoint } from './design-webview.mjs'
 import {
   assertActiveCandidate,
   buildCompareReportHtml,
@@ -32,6 +32,7 @@ import {
   SYNTHETIC_CHARACTER_BLACKLIST,
   SYNTHETIC_SCRIPT_BLACKLIST,
   validateRealBookPackage,
+  validateTabletRealBookCatalog,
 } from './real-book-guard.mjs'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
@@ -426,6 +427,12 @@ async function inspectRenderedPageContract(page, pageId) {
     if (syntheticImgs.length) {
       syntheticViolations.push({ ruleId: 'real-book-synthetic-image', detail: `检出 ${syntheticImgs.length} 张合成夹具图片引用` })
     }
+    if (window.__tabletShowcase || window.__tabletParity) {
+      syntheticViolations.push({
+        ruleId: 'real-book-tablet-parity-showcase',
+        detail: '平板页面处于合成 parityShowcase 模式（window.__tabletShowcase / __tabletParity 非空），禁止用于 real-books 验收',
+      })
+    }
 
     const buttons = q('button, [role="button"]')
     const findBtn = re => buttons.find(b => re.test((b.textContent || '').trim()) || re.test(b.getAttribute('aria-label') || ''))
@@ -814,6 +821,7 @@ async function runLiveAudit(outDir) {
   const rnWebDir = rnWebDirRaw ? path.resolve(rnWebDirRaw) : ''
 
   const cdp = argValue('cdp')
+  const tabletHostRaw = argValue('tablet-host', '')
   const booksRoot = argValue('books-root')
   if (!booksRoot) {
     throw Error(
@@ -823,7 +831,7 @@ async function runLiveAudit(outDir) {
   const realBook = validateRealBookPackage(booksRoot, argValue('book'))
   const mode = 'real-books'
   const platform = rnWebDir ? 'rn' : 'pc'
-  const runId = crypto.randomBytes(4).toString('hex')
+  const runId = 'r' + crypto.randomBytes(4).toString('hex')
   const bookSource = {
     title: realBook.bookTitle,
     packageHash: realBook.packageHash,
@@ -871,6 +879,24 @@ async function runLiveAudit(outDir) {
     console.error(`找不到 PC 前端构建产物 ${distDir}\\index.html，请先运行 npm --prefix apps/pc-ui run build`)
     process.exit(2)
   }
+  if (rnToRun.length && !tabletHostRaw) {
+    throw Error('平板端实本验收必须连接真实剧本驱动的平板宿主接口（--tablet-host http://127.0.0.1:<端口>）并与 --books-root 匹配，禁止渲染合成 parityShowcase（?parity=）或将 real-books 水印盖到合成展示页')
+  }
+  let tabletHostOrigin = ''
+  if (rnToRun.length) {
+    tabletHostOrigin = endpoint(tabletHostRaw)
+    let catalogRes
+    try {
+      catalogRes = await fetch(tabletHostOrigin + '/api/catalog', { redirect: 'error', signal: AbortSignal.timeout(4000) })
+    } catch (e) {
+      throw Error(`无法连接平板实本宿主接口 ${tabletHostOrigin}/api/catalog：${e.message}`)
+    }
+    if (!catalogRes.ok) {
+      throw Error(`平板实本宿主接口 ${tabletHostOrigin}/api/catalog 返回 HTTP ${catalogRes.status}`)
+    }
+    const catalogJson = await catalogRes.json()
+    validateTabletRealBookCatalog(catalogJson, realBook)
+  }
   if (rnToRun.length && (!fs.existsSync(rnDesignHtml) || !fs.existsSync(path.join(rnWebDir, 'index.html')))) {
     console.error(`找不到平板设计稿或 Expo Web 导出产物：${rnWebDir}`)
     process.exit(2)
@@ -905,7 +931,7 @@ async function runLiveAudit(outDir) {
         host = await connectHost(chromium, cdp, distDir)
         viewport = host.viewport
         if (booksRoot && pcToRun.some(s => s.scene === 'library' || s.scene === 'detail')) {
-          books = await captureBooks(host.page, booksRoot, outDir, argValue('book') || realBook.bookTitle)
+          books = await captureBooks(host.page, booksRoot, outDir, argValue('book') || realBook.bookTitle, provenance)
         }
       }
       const refCtx = await browser.newContext({ viewport, locale: 'zh-CN', deviceScaleFactor: 1, reducedMotion: 'reduce' })
@@ -1025,6 +1051,9 @@ async function runLiveAudit(outDir) {
         const visualOk = (cmp.score >= VISUAL_SCORE_MIN && cmp.layoutCorr >= LAYOUT_CORR_MIN) || visualWaived
         const syntheticViolations = domAudit.syntheticViolations || []
         const fallbackViolations = domAudit.fallbackViolations || []
+        if (syntheticViolations.length) {
+          throw Error(`页面 ${item.id} 检出合成剧本/角色违规（拒绝写入 real-books 溯源水印）：${syntheticViolations.map(v => v.detail).join('；')}`)
+        }
         const passed = unwaivedResidue.length === 0 &&
           unwaivedMissing.length === 0 &&
           syntheticViolations.length === 0 &&
@@ -1109,6 +1138,7 @@ async function runLiveAudit(outDir) {
         const rnCtx = await browser.newContext({ viewport: rnViewport, locale: 'zh-CN', deviceScaleFactor: 1, reducedMotion: 'reduce' })
         await rnCtx.route('**/*', async route => {
           const u = new URL(route.request().url())
+          if (u.origin === tabletHostOrigin) return route.continue()
           if (u.origin !== 'http://127.0.0.1:39751') return route.abort()
           const rel = decodeURIComponent(u.pathname === '/' ? '/index.html' : u.pathname).replace(/^\/+/, '')
           const file = path.resolve(rnWebDir, rel)
@@ -1119,17 +1149,9 @@ async function runLiveAudit(outDir) {
           return route.fulfill({ path: file })
         })
         const rnPage = await rnCtx.newPage()
-        await rnPage.goto(`http://127.0.0.1:39751/?parity=${item.parity}&settled=${item.scene === 'download' ? '0' : '1'}&theme=dark`)
-        await rnPage.waitForFunction(() => !!window.__tabletShowcase)
-        await rnPage.evaluate(({ scene }) => {
-          const app = window.__tabletShowcase
-          if (scene === 'lobby') app.catalog = { ...app.catalog, storyState: 'None' }
-          if (scene === 'wait') { app.stage = 'waitingStory'; app.api = null; app.online = true }
-          if (scene === 'download') app.applyDownloadShowcase('running')
-          app.notify()
-        }, { scene: item.scene })
+        await rnPage.goto(`http://127.0.0.1:39751/?server=${encodeURIComponent(tabletHostOrigin)}&theme=dark`, { waitUntil: 'domcontentloaded' })
         await rnPage.evaluate(() => document.fonts.ready)
-        await rnPage.waitForTimeout(220)
+        await rnPage.waitForTimeout(400)
         const domAudit = await inspectRenderedPageContract(rnPage, item.id)
         const rightBuf = await rnPage.screenshot({ animations: 'disabled', caret: 'hide' })
         await rnCtx.close()
@@ -1145,6 +1167,9 @@ async function runLiveAudit(outDir) {
         const visualOk = (cmp.score >= VISUAL_SCORE_MIN && cmp.layoutCorr >= LAYOUT_CORR_MIN) || visualWaived
         const syntheticViolations = domAudit.syntheticViolations || []
         const fallbackViolations = domAudit.fallbackViolations || []
+        if (syntheticViolations.length) {
+          throw Error(`平板页面 ${item.id} 检出合成数据或 parityShowcase 违规（拒绝写入 real-books 溯源水印）：${syntheticViolations.map(v => v.detail).join('；')}`)
+        }
         const passed = unwaivedResidue.length === 0 &&
           unwaivedMissing.length === 0 &&
           syntheticViolations.length === 0 &&
@@ -1277,7 +1302,11 @@ function signoff(write) {
     const run = JSON.parse(fs.readFileSync(path.join(evidenceRoot, uiHash, id + '.json')))
     for (const f of run.files ?? []) {
       if (f.file.endsWith('.png') || f.file.endsWith('.html')) {
-        verifyArtifactProvenance(repoRoot, f.file, { allowDirty: hasFlag('allow-dirty'), requireRealBook: true })
+        verifyArtifactProvenance(repoRoot, f.file, {
+          allowDirty: hasFlag('allow-dirty'),
+          requireRealBook: true,
+          requireVersionedNames: !hasFlag('allow-unversioned-names'),
+        })
       }
     }
   }
@@ -1320,7 +1349,11 @@ if (hasFlag('stage-gate')) {
 } else if (hasFlag('verify-provenance')) {
   const target = argValue('verify-provenance', '')
   if (!target) throw Error('请指定 --verify-provenance <截图/HTML/目录>')
-  const res = verifyArtifactProvenance(repoRoot, target, { allowDirty: hasFlag('allow-dirty') })
+  const res = verifyArtifactProvenance(repoRoot, target, {
+    allowDirty: hasFlag('allow-dirty'),
+    requireRealBook: true,
+    requireVersionedNames: !hasFlag('allow-unversioned-names'),
+  })
   console.log(`✅ 验收产物溯源校验通过（共 ${res.checkedCount} 项，匹配 HEAD=${res.expectedHead.slice(0, 12)}）`)
 } else if (hasFlag('review-packet')) {
   signoff(false)
