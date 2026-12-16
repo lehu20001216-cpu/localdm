@@ -1,7 +1,7 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { V2Provider } from '../src/v2/theme';
-import { WaitingView, type WaitingViewProps } from '../src/v2-pages/WaitingView';
+import { RECONNECT_STALL_MS, WaitingView, type WaitingViewProps } from '../src/v2-pages/WaitingView';
 
 const { createRoot } = require('react-dom/client');
 
@@ -234,5 +234,100 @@ describe('WaitingView', () => {
       (dom.window.document.querySelector('[aria-label="关闭平板列表"]') as HTMLButtonElement).click();
     });
     expect(dom.window.document.querySelector('[data-testid="devices-modal"]')).toBeNull();
+  });
+
+  it('重连超时后显示排查提示与恢复操作，切模式或卸载时清理定时器', () => {
+    jest.useFakeTimers();
+    const dom = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root'));
+    const onRetryReconnect = jest.fn();
+    const onChangePc = jest.fn();
+
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <WaitingView {...makeProps({ mode: 'reconnecting', onRetryReconnect, onChangePc })} />
+        </V2Provider>,
+      );
+    });
+
+    // 超时前不展示恢复提示
+    expect(dom.window.document.querySelector('[data-testid="waiting-reconnect-recovery"]')).toBeNull();
+    act(() => {
+      jest.advanceTimersByTime(RECONNECT_STALL_MS - 100);
+    });
+    expect(dom.window.document.querySelector('[data-testid="waiting-reconnect-recovery"]')).toBeNull();
+
+    // 达到阈值后展示排查提示、重试与换电脑按钮
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    const recovery = dom.window.document.querySelector('[data-testid="waiting-reconnect-recovery"]');
+    expect(recovery).not.toBeNull();
+    expect(dom.window.document.querySelector('[data-testid="waiting-reconnect-hint"]')?.textContent).toContain('重连时间较长');
+    expect(recovery?.textContent).not.toMatch(/[✓✔→←›]/);
+
+    // 点击重新连接：触发回调并重置超时计时器
+    const retryBtn = dom.window.document.querySelector('[data-testid="waiting-retry-reconnect-btn"]') as HTMLButtonElement;
+    expect(retryBtn).not.toBeNull();
+    act(() => {
+      retryBtn.click();
+    });
+    expect(onRetryReconnect).toHaveBeenCalledTimes(1);
+    expect(dom.window.document.querySelector('[data-testid="waiting-reconnect-recovery"]')).toBeNull();
+
+    // 再次超时后点击换一台电脑
+    act(() => {
+      jest.advanceTimersByTime(RECONNECT_STALL_MS);
+    });
+    const switchBtn = dom.window.document.querySelector('[data-testid="waiting-reconnect-change-pc-btn"]') as HTMLButtonElement;
+    expect(switchBtn).not.toBeNull();
+    act(() => {
+      switchBtn.click();
+    });
+    expect(onChangePc).toHaveBeenCalledTimes(1);
+
+    // 切离 reconnecting 模式立即隐藏并清理定时器
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <WaitingView {...makeProps({ mode: 'waiting', onRetryReconnect, onChangePc })} />
+        </V2Provider>,
+      );
+    });
+    expect(dom.window.document.querySelector('[data-testid="waiting-reconnect-recovery"]')).toBeNull();
+
+    // 重新进入 reconnecting 后不传 onRetryReconnect 也能正常渲染换电脑操作，并在卸载时清理定时器
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <WaitingView {...makeProps({ mode: 'reconnecting', onChangePc })} />
+        </V2Provider>,
+      );
+    });
+    act(() => {
+      jest.advanceTimersByTime(RECONNECT_STALL_MS);
+    });
+    expect(dom.window.document.querySelector('[data-testid="waiting-retry-reconnect-btn"]')).toBeNull();
+    expect(dom.window.document.querySelector('[data-testid="waiting-reconnect-change-pc-btn"]')).not.toBeNull();
+
+    // 未到超时前卸载，推进定时器不应报错
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <WaitingView {...makeProps({ mode: 'waiting', onChangePc })} />
+        </V2Provider>,
+      );
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <WaitingView {...makeProps({ mode: 'reconnecting', onChangePc })} />
+        </V2Provider>,
+      );
+    });
+    act(() => {
+      root.unmount();
+      jest.advanceTimersByTime(RECONNECT_STALL_MS * 2);
+    });
+    jest.useRealTimers();
   });
 });

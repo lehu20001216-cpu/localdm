@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import presets from '../../../design/tokens/runtime-presets.json';
 import { currentTablePalette, mergePalette } from '../src/theme/ThemeContext';
 import { parseTableUi } from '../src/data/models';
@@ -6,6 +8,29 @@ import { resolveV2Colors } from '../src/v2/theme';
 
 jest.mock('../src/theme/designEasing', () => ({ EASE: {} }));
 jest.mock('react-native-reanimated', () => ({ Easing: { bezier: () => () => 0 } }));
+
+function hexLuminance(hex: string): number {
+  const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const [r, g, b] = rgb.map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+function contrastRatio(a: string, b: string): number {
+  const l1 = hexLuminance(a);
+  const l2 = hexLuminance(b);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function collectTsFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'demo') continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) results.push(...collectTsFiles(full));
+    else if (/\.(ts|tsx)$/.test(entry.name)) results.push(full);
+  }
+  return results;
+}
 
 test('铺开的卡背组名始终在内框中居中一列，保留完整字符', () => {
   for (const height of [113.25, 151, 178, 271.8, 320.4]) {
@@ -24,7 +49,10 @@ test.each([true, false])('第二版只消费当前局和代次授权的日夜颜
   const active = mergePalette(dark, currentTablePalette('inGame', 'live', 7, ui));
   const tone = dark ? night : light;
   const colors = resolveV2Colors(dark, active);
-  expect(colors).toMatchObject({bg: tone.bg, pop: tone.panel, glow: tone.high, acc: tone.brass, on: tone.onBrass, ink: tone.ink});
+  expect(colors).toMatchObject({
+    bg: tone.bg, pop: tone.panel, glow: tone.high, acc: tone.brass, on: tone.onBrass, ink: tone.ink,
+    paper: tone.paper, paperInk: tone.paperInk,
+  });
   for (const p of [
     currentTablePalette('inGame', 'live', 8, ui),
     currentTablePalette('inGame', 'other', 7, ui),
@@ -33,4 +61,41 @@ test.each([true, false])('第二版只消费当前局和代次授权的日夜颜
     const fallback = mergePalette(dark);
     expect(resolveV2Colors(dark, mergePalette(dark, p))).toMatchObject({bg: fallback.bg, glow: fallback.glow});
   }
+});
+
+test('语义纸色、封印字色、画笔色与封面降级色在日夜与自定义剧本色板下保持可读对比度', () => {
+  const cases = [
+    resolveV2Colors(true),
+    resolveV2Colors(false),
+    ...presets.flatMap(preset => [
+      resolveV2Colors(true, mergePalette(true, { dark: preset.themes.dark, light: preset.themes.light })),
+      resolveV2Colors(false, mergePalette(false, { dark: preset.themes.dark, light: preset.themes.light })),
+    ]),
+  ];
+  for (const c of cases) {
+    expect(contrastRatio(c.paper, c.paperInk)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(c.paperEye, c.paperEyeInk)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(c.paperNightRead, c.paperNightReadInk)).toBeGreaterThanOrEqual(4.5);
+    expect(c.pen.ink).toMatch(/^#[0-9a-fA-F]{6}$/);
+    expect(c.pen.brass).toMatch(/^#[0-9a-fA-F]{6}$/);
+    expect(c.pen.red).toMatch(/^#[0-9a-fA-F]{6}$/);
+    expect(c.modelClaude).toMatch(/^#[0-9a-fA-F]{6}$/);
+    expect(c.coverPalettes.length).toBeGreaterThanOrEqual(6);
+  }
+});
+
+test('src/v2 与 src/v2-pages 非 demo 文件除 theme.tsx 外零残留 APP_COLORS / COLORS 引用', () => {
+  const files = [
+    ...collectTsFiles(join(__dirname, '../src/v2')),
+    ...collectTsFiles(join(__dirname, '../src/v2-pages')),
+  ].filter(f => !f.endsWith('/src/v2/theme.tsx') && !f.endsWith('\\src\\v2\\theme.tsx'));
+
+  const violations: string[] = [];
+  for (const file of files) {
+    const content = readFileSync(file, 'utf8');
+    if (/\b(APP_COLORS|COLORS)\b/.test(content)) {
+      violations.push(file);
+    }
+  }
+  expect(violations).toEqual([]);
 });

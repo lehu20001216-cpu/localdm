@@ -3,10 +3,9 @@ import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-nat
 import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import Svg, { Polyline } from 'react-native-svg';
-import { APP_COLORS } from '../theme/appColors';
 import { APP_MOTION } from '../theme/appMotion';
 import { Rise } from '../v2/kit';
-import { COVER, fade, mix, useV2 } from '../v2/theme';
+import { V2_PEN, fade, mix, useV2 } from '../v2/theme';
 import { ExtraIconButton } from './icons';
 
 export type PenTool = 'pen' | 'hl' | 'rub';
@@ -21,9 +20,9 @@ export interface InkStroke {
 }
 
 export const PEN_COLORS: ReadonlyArray<{ id: PenColorId; label: string; color: string }> = [
-  { id: 'ink', label: '墨黑', color: COVER.lo },
-  { id: 'brass', label: '黄铜', color: APP_COLORS.tintC49545 },
-  { id: 'red', label: '朱红', color: APP_COLORS.tintC0392B },
+  { id: 'ink', label: '墨黑', color: V2_PEN.ink },
+  { id: 'brass', label: '黄铜', color: V2_PEN.brass },
+  { id: 'red', label: '朱红', color: V2_PEN.red },
 ];
 
 const STYLUS_POINTER_TYPE = PointerType?.STYLUS ?? 1;
@@ -94,7 +93,8 @@ export function PenToolbar(p: PenToolbarProps) {
           />
         ))}
         {PEN_COLORS.map(col => {
-          const active = p.color === col.color;
+          const swatchColor = c.pen[col.id];
+          const active = p.color === col.color || p.color === swatchColor;
           return (
             <Pressable
               key={col.id}
@@ -110,9 +110,9 @@ export function PenToolbar(p: PenToolbarProps) {
                   width: active ? 32 : 24,
                   height: active ? 32 : 24,
                   borderRadius: active ? 16 : 12,
-                  backgroundColor: col.color,
+                  backgroundColor: swatchColor,
                   boxShadow: active
-                    ? `0 0 0 3px ${c.pop}, 0 0 0 5px ${col.color}`
+                    ? `0 0 0 3px ${c.pop}, 0 0 0 5px ${swatchColor}`
                     : `0 0 0 1.5px ${c.ink3}`,
                 }}
               />

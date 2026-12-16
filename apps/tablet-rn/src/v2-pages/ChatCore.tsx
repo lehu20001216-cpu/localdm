@@ -368,6 +368,7 @@ export function ChatCore(p: ChatCoreProps) {
   }, [p.attachedCardIds]);
 
   const commitSheet = useCallback(() => {
+    if (p.availableCards.length === 0 || sheetDraftIds.length === 0) return;
     p.onAttachCardsChange(sheetDraftIds.slice(0, MAX_ATTACHED));
     setSheetOpen(false);
   }, [p, sheetDraftIds]);
@@ -506,33 +507,44 @@ export function ChatCore(p: ChatCoreProps) {
               if (plusOpen) setPlusOpen(false);
               if (mentionBarOpen && mentionQuery) setDismissedAt(mentionQuery.start);
             }}
-            contentContainerStyle={styles.chatContent}
+            contentContainerStyle={[styles.chatContent, p.messages.length === 0 && styles.chatContentEmpty]}
           >
-            {p.messages.map((msg, idx) => {
-              const prev = idx > 0 ? p.messages[idx - 1] : undefined;
-              return (
-                <MessageItem
-                  key={msg.id}
-                  msg={msg}
-                  prev={prev}
-                  chatW={chatW}
-                  hostAvatar={p.hostAvatar}
-                  meAvatar={p.meAvatar}
-                  hostModelLabel={p.hostModelLabel}
-                  mentionNames={mentionNames}
-                  clueIndexCards={p.clueIndexCards}
-                  allCardsById={allCardsById}
-                  clueImage={p.clueImage}
-                  groupName={p.groupName}
-                  onPressHostAvatar={p.onPressHostAvatar}
-                  onPressMeAvatar={p.onPressMeAvatar}
-                  onLongPressAvatar={p.section === 'talk' ? insertMentionByName : undefined}
-                  onOpenClues={(clues, atIndex, node) => openClueZoom(clues, atIndex, node)}
-                  onOpenSingleClueId={openSingleClueById}
-                  onOpenGallery={clues => setGallery({ clues, side: 'front' })}
-                />
-              );
-            })}
+            {p.messages.length === 0 ? (
+              <View testID="chat-empty-state" style={styles.emptyState}>
+                <Text style={[styles.emptyTitle, { color: c.ink2 }]}>
+                  {p.section === 'whisper' ? '还没有私聊记录' : '还没有对话记录'}
+                </Text>
+                <Text style={[styles.emptyHint, { color: c.ink3 }]}>
+                  {p.section === 'whisper' ? '在下方输入内容，消息仅你和主持人可见' : '在下方发一句话，或等主持人开场'}
+                </Text>
+              </View>
+            ) : (
+              p.messages.map((msg, idx) => {
+                const prev = idx > 0 ? p.messages[idx - 1] : undefined;
+                return (
+                  <MessageItem
+                    key={msg.id}
+                    msg={msg}
+                    prev={prev}
+                    chatW={chatW}
+                    hostAvatar={p.hostAvatar}
+                    meAvatar={p.meAvatar}
+                    hostModelLabel={p.hostModelLabel}
+                    mentionNames={mentionNames}
+                    clueIndexCards={p.clueIndexCards}
+                    allCardsById={allCardsById}
+                    clueImage={p.clueImage}
+                    groupName={p.groupName}
+                    onPressHostAvatar={p.onPressHostAvatar}
+                    onPressMeAvatar={p.onPressMeAvatar}
+                    onLongPressAvatar={p.section === 'talk' ? insertMentionByName : undefined}
+                    onOpenClues={(clues, atIndex, node) => openClueZoom(clues, atIndex, node)}
+                    onOpenSingleClueId={openSingleClueById}
+                    onOpenGallery={clues => setGallery({ clues, side: 'front' })}
+                  />
+                );
+              })
+            )}
           </ScrollView>
         </FadeMask>
 
@@ -880,45 +892,63 @@ export function ChatCore(p: ChatCoreProps) {
             <View style={styles.sheetHd}>
               <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>选择要引用的线索</Text>
               <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink2 }}>
-                {sheetDraftIds.length ? `已选 ${sheetDraftIds.length} / ${MAX_ATTACHED}` : `最多选 ${MAX_ATTACHED} 张`}
+                {p.availableCards.length === 0
+                  ? '暂无可附线索'
+                  : sheetDraftIds.length
+                    ? `已选 ${sheetDraftIds.length} / ${MAX_ATTACHED}`
+                    : `最多选 ${MAX_ATTACHED} 张`}
               </Text>
               <View style={{ flex: 1 }} />
-              <RoundButton testID="clue-picker-confirm" text="附上" size={72} fontSize={19} onPress={commitSheet} />
+              <RoundButton
+                testID="clue-picker-confirm"
+                text="附上"
+                size={72}
+                fontSize={19}
+                disabled={p.availableCards.length === 0 || sheetDraftIds.length === 0}
+                onPress={commitSheet}
+              />
             </View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.sheetRow}
-              style={styles.sheetScroll}
-            >
-              {p.availableCards.map(card => {
-                const picked = sheetDraftIds.includes(card.id);
-                const cardH = card.ratio > 1 ? 164 : 230;
-                return (
-                    <View
-                      key={card.id}
-                      style={[
-                        picked && {
-                          transform: [{ translateY: -20 }],
-                          borderRadius: 10,
-                          boxShadow: `0 0 0 4px ${c.acc}`,
-                        },
-                      ]}
-                    >
-                      <ClueThumb
-                        clue={card}
-                        height={cardH}
-                        radius={10}
-                        ring={false}
-                        shadow={!picked}
-                        image={p.clueImage}
-                        groupName={p.groupName(card.group)}
-                        onOpen={() => toggleSheetCard(card.id)}
-                      />
-                    </View>
-                );
-              })}
-            </ScrollView>
+            {p.availableCards.length === 0 ? (
+              <View testID="clue-picker-empty" style={[styles.sheetScroll, styles.sheetEmpty]}>
+                <Text style={[styles.emptyTitle, { color: c.ink2 }]}>还没有可附上的线索卡</Text>
+                <Text style={[styles.emptyHint, { color: c.ink3 }]}>等搜证获得线索后，可在这里选择并引用</Text>
+              </View>
+            ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.sheetRow}
+                style={styles.sheetScroll}
+              >
+                {p.availableCards.map(card => {
+                  const picked = sheetDraftIds.includes(card.id);
+                  const cardH = card.ratio > 1 ? 164 : 230;
+                  return (
+                      <View
+                        key={card.id}
+                        style={[
+                          picked && {
+                            transform: [{ translateY: -20 }],
+                            borderRadius: 10,
+                            boxShadow: `0 0 0 4px ${c.acc}`,
+                          },
+                        ]}
+                      >
+                        <ClueThumb
+                          clue={card}
+                          height={cardH}
+                          radius={10}
+                          ring={false}
+                          shadow={!picked}
+                          image={p.clueImage}
+                          groupName={p.groupName(card.group)}
+                          onOpen={() => toggleSheetCard(card.id)}
+                        />
+                      </View>
+                  );
+                })}
+              </ScrollView>
+            )}
           </Rise>
         </View>
       )}
@@ -1442,6 +1472,29 @@ const styles = StyleSheet.create({
     paddingTop: 90,
     paddingBottom: 26,
   },
+  chatContentEmpty: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  emptyState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 28,
+  },
+  emptyTitle: {
+    fontFamily: SONG,
+    fontWeight: '600',
+    fontSize: 22,
+    textAlign: 'center',
+  },
+  emptyHint: {
+    fontFamily: SONG,
+    fontWeight: '500',
+    fontSize: 16,
+    lineHeight: 24,
+    textAlign: 'center',
+  },
   flowRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1663,5 +1716,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 48,
     gap: 16,
+  },
+  sheetEmpty: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 36,
   },
 });
