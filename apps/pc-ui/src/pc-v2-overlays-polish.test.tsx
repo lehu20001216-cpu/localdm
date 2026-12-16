@@ -398,5 +398,10 @@ describe('PC v2 overlays & chat log polish', () => {
     expect(v2Css).toMatch(/#dm-v2\s+\.sc\[data-live-scene=truth\]\s+\.fy-log\.is-open\s*,[^{]*\{[^}]*transform\s*:\s*translateX\(0\)/)
     expect(v2Css).toMatch(/#dm-v2\s+\.pop\s*\{[^}]*transition\s*:/)
     expect(v2Css).toMatch(/@media\s*\(prefers-reduced-motion\s*:\s*reduce\)\s*\{[^}]*\.v2-dt-backdrop[^}]*transition\s*:\s*none/)
+    // 保真换皮：已删除 PC 06 遗留的 .tab b 数字角标样式，以及 styles.css 中旧版左侧 .fy-log 冲突样式
+    expect(v2Css).not.toMatch(/#dm-v2\s+\.tab\s+b\b/)
+    const legacyStyles = readFileSync(path.resolve(import.meta.dirname, 'styles.css'), 'utf8')
+    expect(legacyStyles).not.toMatch(/^\.fy-log\s*\{/m)
+    expect(legacyStyles).not.toMatch(/@keyframes\s+fyDrawerIn\b/)
   })
 })

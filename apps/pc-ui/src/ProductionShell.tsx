@@ -2580,7 +2580,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
       />
       <aside
         ref={paneRef}
-        className={'fy-log fy-glass glass log' + (open ? ' is-open' : '')}
+        className={'fy-log glass log' + (open ? ' is-open' : '')}
         aria-label="本局记录"
         aria-hidden={!open}
         inert={!open}
