@@ -110,19 +110,15 @@ internal static class WpfRunner
 
             SubclassProc proc = (hWnd, uMsg, wParam, lParam, _, _) =>
             {
-                var result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
                 if (uMsg == WmGetMinMaxInfo && lParam != IntPtr.Zero)
                 {
-                    var info = Marshal.PtrToStructure<Win32MinMaxInfo>(lParam);
-                    info.MaxSize.X = Math.Max(info.MaxSize.X, OffscreenMaxTrackExtent);
-                    info.MaxSize.Y = Math.Max(info.MaxSize.Y, OffscreenMaxTrackExtent);
-                    info.MaxTrackSize.X = Math.Max(info.MaxTrackSize.X, OffscreenMaxTrackExtent);
-                    info.MaxTrackSize.Y = Math.Max(info.MaxTrackSize.Y, OffscreenMaxTrackExtent);
-                    Marshal.StructureToPtr(info, lParam, fDeleteOld: false);
+                    ExpandMinMaxInfo(lParam);
+                    _ = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+                    ExpandMinMaxInfo(lParam);
                     return IntPtr.Zero;
                 }
 
-                return result;
+                return DefSubclassProc(hWnd, uMsg, wParam, lParam);
             };
 
             if (SetWindowSubclass(hwnd, proc, OffscreenSubclassId, 0))
@@ -150,8 +146,7 @@ internal static class WpfRunner
 
         var hasRequestedWidth = !double.IsNaN(requestedWidth) && requestedWidth > 0;
         var hasRequestedHeight = !double.IsNaN(requestedHeight) && requestedHeight > 0;
-        if ((hasRequestedWidth && Math.Abs(window.ActualWidth - requestedWidth) > 1) ||
-            (hasRequestedHeight && Math.Abs(window.ActualHeight - requestedHeight) > 1))
+        if (hasRequestedWidth || hasRequestedHeight)
         {
             var hwnd = new WindowInteropHelper(window).Handle;
             if (hwnd != IntPtr.Zero)
@@ -162,9 +157,20 @@ internal static class WpfRunner
                 var pixelWidth = Math.Max(1, (int)Math.Round(targetWidth * dpi.DpiScaleX));
                 var pixelHeight = Math.Max(1, (int)Math.Round(targetHeight * dpi.DpiScaleY));
                 SetWindowPos(hwnd, IntPtr.Zero, 0, 0, pixelWidth, pixelHeight, SwpNoMove | SwpNoZOrder | SwpNoActivate);
+                window.InvalidateMeasure();
                 window.UpdateLayout();
             }
         }
+    }
+
+    private static void ExpandMinMaxInfo(IntPtr lParam)
+    {
+        var info = Marshal.PtrToStructure<Win32MinMaxInfo>(lParam);
+        info.MaxSize.X = Math.Max(info.MaxSize.X, OffscreenMaxTrackExtent);
+        info.MaxSize.Y = Math.Max(info.MaxSize.Y, OffscreenMaxTrackExtent);
+        info.MaxTrackSize.X = Math.Max(info.MaxTrackSize.X, OffscreenMaxTrackExtent);
+        info.MaxTrackSize.Y = Math.Max(info.MaxTrackSize.Y, OffscreenMaxTrackExtent);
+        Marshal.StructureToPtr(info, lParam, fDeleteOld: false);
     }
 
     private delegate IntPtr SubclassProc(
