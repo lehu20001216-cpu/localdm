@@ -58,21 +58,24 @@ describe('真实剧本动态封面取色与无封面/封面失败干净回退', 
     const noCoverBook = within(shelf).getByRole('option', { name: /请将我深埋·无封面/ })
     const brokenCoverBook = within(shelf).getByRole('option', { name: /年轮·封面加载失败/ })
 
-    // 1. 《请将我深埋》：计算为第二版沉静深墨绿（暗色 #0a0e0c / 浅色 #e8ebea）
+    // 1. 《请将我深埋》：计算为第二版沉静深墨绿（暗色 #0a0c0b / 日场温润石纸 #ebe8e1）
     fireEvent.click(buryBook)
     expect(shelf).not.toHaveAttribute('data-fallback')
     expect(shelf.style.getPropertyValue('--glow')).toBe('#41574e')
     const buryBg = shelf.style.getPropertyValue('--bg')
     const buryPop = shelf.style.getPropertyValue('--pop')
-    expect(buryBg).toBe(day ? '#e8ebea' : '#0a0e0c')
-    expect(buryPop).toBe(day ? '#f8f9f9' : '#141a17')
+    expect(buryBg).toBe(day ? '#ebe8e1' : '#0a0c0b')
+    expect(buryPop).toBe(day ? '#faf8f3' : '#131816')
     expect(shell.style.getPropertyValue('--bg')).toBe(buryBg)
     expect(shell.style.getPropertyValue('--pop')).toBe(buryPop)
 
-    // 2. 《年轮》：保留自身独立动态封面主题
+    // 2. 《年轮》：保留自身独立动态封面主题（暗色光晕压稳防过亮，日场保留原封面光晕色）
     fireEvent.click(ringsBook)
     expect(shelf).not.toHaveAttribute('data-fallback')
-    expect(shelf.style.getPropertyValue('--glow')).toBe('#8c3637')
+    const ringsGlow = shelf.style.getPropertyValue('--glow')
+    expect(ringsGlow).toMatch(/^#[0-9a-f]{6}$/i)
+    if (day) expect(ringsGlow).toBe('#8c3637')
+    else expect(ringsGlow).not.toBe('#41574e')
     const ringsBg = shelf.style.getPropertyValue('--bg')
     expect(ringsBg).toMatch(/^#[0-9a-f]{6}$/i)
     expect(ringsBg).not.toBe(buryBg)
@@ -81,7 +84,10 @@ describe('真实剧本动态封面取色与无封面/封面失败干净回退', 
     // 3. 《瑾园孤花》：保留自身独立动态封面主题
     fireEvent.click(flowerBook)
     expect(shelf).not.toHaveAttribute('data-fallback')
-    expect(shelf.style.getPropertyValue('--glow')).toBe('#654e36')
+    const flowerGlow = shelf.style.getPropertyValue('--glow')
+    expect(flowerGlow).toMatch(/^#[0-9a-f]{6}$/i)
+    if (day) expect(flowerGlow).toBe('#654e36')
+    else expect(flowerGlow).not.toBe(ringsGlow)
     const flowerBg = shelf.style.getPropertyValue('--bg')
     expect(flowerBg).toMatch(/^#[0-9a-f]{6}$/i)
     expect(flowerBg).not.toBe(buryBg)

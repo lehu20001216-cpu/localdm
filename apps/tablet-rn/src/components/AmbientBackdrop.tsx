@@ -82,10 +82,14 @@ export function AmbientBackdrop({
 
   const stageW = winW + 120;
   const stageH = winH + 120;
-  const blob2X = stageW - 520 + 60;
-  const blob2Y = stageH - 460 + 140;
-  const blob3X = stageW * 0.4;
-  const blob3Y = stageH * 0.3;
+  const blob1X = stageW * 0.42;
+  const blob1Y = stageH * 0.26;
+  const blob2X = stageW - 520 + 40;
+  const blob2Y = stageH - 460 + 80;
+  const blob3X = stageW * 0.28;
+  const blob3Y = stageH * 0.36;
+  const primaryBlobOpacity = palette.isDark ? 0.28 : 0.42;
+  const secondaryBlobOpacity = palette.isDark ? 0.36 : 0.42;
 
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: palette.bg, overflow: 'hidden' }]}>
@@ -108,51 +112,55 @@ export function AmbientBackdrop({
         </>
       ) : (
         <View style={styles.tbgWrap}>
+          {/* 保持四角沉静落回 palette.bg（夜场 #090C0B / 日场 #EBE8E1），避免深色模式向 palette.deep (#010202) 塌陷成死黑 */}
           <LinearGradient
-            colors={[palette.bg, palette.deep]}
+            colors={palette.isDark ? [palette.bg, palette.bg] : [palette.bg, palette.bg]}
             start={{ x: 0.41, y: 0 }}
             end={{ x: 0.59, y: 1 }}
             style={StyleSheet.absoluteFill}
           />
           {Platform.OS === 'web' ? (
             <>
-              {/* 左上深红/暖桃光斑（620×520, blur 80px, 18s） */}
+              {/* 中右沉静墨绿主氛围光（560×480, blur 100px, 18s），避开左上角避免出现亮斑 */}
               <MotionView
                 style={[
                   styles.blob,
                   {
-                    width: 620,
-                    height: 520,
-                    left: -80,
-                    top: -120,
+                    width: 560,
+                    height: 480,
+                    left: '42%',
+                    top: '26%',
+                    opacity: primaryBlobOpacity,
                     backgroundColor: palette.blobA,
                   },
                   driftMotions[0] ?? null,
                 ]}
               />
-              {/* 右下古铜/暖米光斑（520×460, blur 80px, 22s） */}
+              {/* 右下柔和深墨绿光晕（520×460, blur 100px, 22s） */}
               <MotionView
                 style={[
                   styles.blob,
                   {
                     width: 520,
                     height: 460,
-                    right: -60,
-                    bottom: -140,
+                    right: -40,
+                    bottom: -80,
+                    opacity: secondaryBlobOpacity,
                     backgroundColor: palette.blobB,
                   },
                   driftMotions[1] ?? null,
                 ]}
               />
-              {/* 中央底晕光斑（380×380, blur 80px, 26s） */}
+              {/* 中央偏下柔和底晕（440×420, blur 100px, 26s） */}
               <MotionView
                 style={[
                   styles.blob,
                   {
-                    width: 380,
-                    height: 380,
-                    left: '40%',
-                    top: '30%',
+                    width: 440,
+                    height: 420,
+                    left: '28%',
+                    top: '36%',
+                    opacity: secondaryBlobOpacity,
                     backgroundColor: palette.blobC,
                   },
                   driftMotions[2] ?? null,
@@ -164,10 +172,14 @@ export function AmbientBackdrop({
               blobA={palette.blobA}
               blobB={palette.blobB}
               blobC={palette.blobC}
+              blob1X={blob1X}
+              blob1Y={blob1Y}
               blob2X={blob2X}
               blob2Y={blob2Y}
               blob3X={blob3X}
               blob3Y={blob3Y}
+              primaryOpacity={primaryBlobOpacity}
+              secondaryOpacity={secondaryBlobOpacity}
               skiaT1={skiaT1}
               skiaT2={skiaT2}
               skiaT3={skiaT3}
@@ -208,9 +220,9 @@ const styles = StyleSheet.create({
   blob: {
     position: 'absolute',
     borderRadius: 9999,
-    opacity: 0.55,
+    opacity: 0.36,
     ...(Platform.OS === 'web'
-      ? ({ filter: 'blur(80px)' } as Record<string, unknown>)
+      ? ({ filter: 'blur(100px)' } as Record<string, unknown>)
       : {}),
   },
 });

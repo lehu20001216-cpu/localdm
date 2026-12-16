@@ -227,9 +227,24 @@ export function sampleCoverHexFromImage(img: HTMLImageElement): string | null {
   }
 }
 
+const LIGHT_PAPER_BG = '#ebe8e1'
+const LIGHT_PAPER_POP = '#faf8f3'
+
+function mixHex(aHex: string, bHex: string, t: number): string {
+  const a = parseHexRgb(aHex)
+  const b = parseHexRgb(bHex)
+  if (!a || !b) return aHex
+  return toHex([
+    a[0] * (1 - t) + b[0] * t,
+    a[1] * (1 - t) + b[1] * t,
+    a[2] * (1 - t) + b[2] * t,
+  ])
+}
+
 /**
  * 根据封面主色派生日夜两套完整底色与强调色。
- * - 深墨绿系封面（如《请将我深埋》）在暗色下配暖金黄强调色 + 深墨绿底色；
+ * - 深墨绿系封面（如《请将我深埋》）在暗色下配暖金黄强调色 + 深墨绿底色，日场锚定第二版温润石纸色 #ebe8e1；
+ * - 高彩度暗调封面（如《年轮》）保持克制的深锈红/红木底色与暖琥珀强调色，避免过亮或偏粉；
  * - 其余色相各自生成辨识度清晰、对比度均 >= 4.5:1 的日夜背景与弹层表面色。
  */
 export function deriveCoverSurfaceTheme(accentHex: string): CoverSurfaceTheme | null {
@@ -246,22 +261,35 @@ export function deriveCoverSurfaceTheme(accentHex: string): CoverSurfaceTheme | 
 
   const hueDeg = h * 360
   const isDeepInkGreen = hueDeg >= 115 && hueDeg <= 185 && s <= 0.55
+  const isWarmRed = hueDeg <= 24 || hueDeg >= 332
 
   // 暗色表面：按封面真实彩度平滑缩放底色饱和度与明度。
   // 低彩度封面（如《请将我深埋》）落回第二版沉静深墨底（~#090c0b / #131816），
-  // 高彩度封面（如《年轮》《瑾园孤花》）仍保持各自鲜明但克制的深色氛围，且 ink/ink2/ink3 均 >= 4.5:1。
+  // 高彩度封面（如《年轮》《瑾园孤花》）保持深沉克制的暗色氛围（bg 0.0034–0.0048, pop 0.0080–0.0112），
+  // 并同步压稳暗色氛围光亮度，避免大面积过亮。
   const satNorm = Math.min(1, Math.max(0, (s - 0.10) / 0.35))
-  const darkSurfaceSat = Math.min(0.46, Math.max(0.12, s * 0.92))
-  const darkBg = solveLightness(h, darkSurfaceSat, 0.0034 + satNorm * 0.0046)
-  const darkPop = solveLightness(h, Math.min(0.42, darkSurfaceSat * 0.9), 0.0080 + satNorm * 0.0110)
+  const darkSurfaceSat = Math.min(0.42, Math.max(0.12, s * 0.85))
+  const darkBg = solveLightness(h, darkSurfaceSat, 0.0034 + satNorm * 0.0014)
+  const darkPop = solveLightness(h, Math.min(0.38, darkSurfaceSat * 0.88), 0.0080 + satNorm * 0.0032)
+  const darkGlow = isDeepInkGreen
+    ? accentHex
+    : solveLightness(h, Math.min(0.44, s), 0.085 - satNorm * 0.068)
+  // 暖红/朱红色相在暗色高亮度下直接求解会褪成淡粉色，改向暖陶金/琥珀方向收束以保持沉稳质感
   const darkAcc = isDeepInkGreen
     ? '#edd19a'
-    : solveLightness(h, Math.min(0.84, Math.max(s, 0.56)), 0.52)
+    : isWarmRed
+      ? solveLightness(30 / 360, 0.68, 0.50)
+      : solveLightness(h, Math.min(0.84, Math.max(s, 0.56)), 0.52)
 
-  // 浅色表面：低彩度封面保持柔和温润石纸感，高彩度封面自然带入封面色相，所有浅色文字与控件均 >= 4.5:1
-  const lightSurfaceSat = Math.min(0.26, Math.max(0.06, s * 0.42))
-  const lightBg = solveLightness(h, lightSurfaceSat, 0.825)
-  const lightPop = solveLightness(h, Math.min(0.18, lightSurfaceSat * 0.65), 0.945)
+  // 浅色表面：深墨绿封面锚定第二版温润石纸色 #ebe8e1 / #faf8f3（与外层壳体零冷暖接缝），
+  // 其他封面在保持每本差异的同时轻度向温润石纸色靠拢，避免把浅色纸面拉偏成冷灰绿。
+  const lightSurfaceSat = Math.min(0.22, Math.max(0.06, s * 0.36))
+  const lightBg = isDeepInkGreen
+    ? LIGHT_PAPER_BG
+    : mixHex(solveLightness(h, lightSurfaceSat, 0.825), LIGHT_PAPER_BG, 0.45)
+  const lightPop = isDeepInkGreen
+    ? LIGHT_PAPER_POP
+    : mixHex(solveLightness(h, Math.min(0.15, lightSurfaceSat * 0.65), 0.945), LIGHT_PAPER_POP, 0.45)
   const lightAcc = isDeepInkGreen
     ? '#7c5a1c'
     : solveLightness(h, Math.min(0.82, Math.max(s, 0.58)), 0.125)
@@ -270,7 +298,7 @@ export function deriveCoverSurfaceTheme(accentHex: string): CoverSurfaceTheme | 
     bg: darkBg,
     pop: darkPop,
     veil: hexToRgbTuple(darkBg) ?? '9,12,11',
-    glow: accentHex,
+    glow: darkGlow,
     acc: darkAcc,
     on: DARK_ON,
     ink: DARK_INK,

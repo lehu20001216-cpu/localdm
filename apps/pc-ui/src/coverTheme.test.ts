@@ -59,9 +59,30 @@ describe('封面动态取色与自适应底色', () => {
     expect(gg).toBeGreaterThan(gr)
     expect((gg - gr) / Math.max(gr, gg, gb)).toBeLessThan(0.32)
 
-    // 暖金黄强调色（日夜均保持暖黄/琥珀调）
+    // 暖金黄强调色（日夜均保持暖黄/琥珀调），日场底色锚定第二版温润石纸色 #ebe8e1（无冷灰绿接缝）
     expect(theme!.dark.acc).toBe('#edd19a')
     expect(theme!.light.acc).toBe('#7c5a1c')
+    expect(theme!.light.bg).toBe('#ebe8e1')
+    expect(theme!.light.pop).toBe('#faf8f3')
+    expect(theme!.light.veil).toBe('235,232,225')
+  })
+
+  it('《年轮》高彩度暗红封面保持深沉克制的暗锈红底色与暖陶金强调色（不偏亮、不偏粉）', () => {
+    const theme = deriveCoverSurfaceTheme('#8c3637')
+    expect(theme).not.toBeNull()
+    const [br, bg] = parseHexRgb(theme!.dark.bg)!
+    expect(br).toBeGreaterThan(bg)
+    expect(br * 255).toBeLessThanOrEqual(28)
+
+    const [glr, glg] = parseHexRgb(theme!.dark.glow)!
+    expect(glr).toBeGreaterThan(glg)
+    expect(glr * 255).toBeLessThanOrEqual(84)
+
+    // 暖红封面暗色主按钮收敛为暖陶金/琥珀（g 明显高于 b，不褪成淡粉色）
+    const [ar, ag, ab] = parseHexRgb(theme!.dark.acc)!
+    expect(ar).toBeGreaterThan(ag)
+    expect((ag - ab) * 255).toBeGreaterThanOrEqual(35)
+    expect(contrastRatio(theme!.dark.on, theme!.dark.acc)).toBeGreaterThanOrEqual(4.5)
   })
 
   it('不同风格真实封面生成互不相同的日夜自适应背景，不再全部写死深绿', () => {
@@ -178,7 +199,8 @@ describe('封面动态取色与自适应底色', () => {
     expect(darkVars['--bg']).toBe(theme.dark.bg)
     expect(darkVars['--pop']).toBe(theme.dark.pop)
     expect(darkVars['--veil']).toBe(theme.dark.veil)
-    expect(darkVars['--glow']).toBe('#8c3637')
+    expect(darkVars['--glow']).toBe(theme.dark.glow)
+    expect(lightVars['--glow']).toBe(theme.light.glow)
     expect(lightVars['--bg']).toBe(theme.light.bg)
     expect(lightVars['--bg']).not.toBe(darkVars['--bg'])
   })
