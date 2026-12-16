@@ -4,6 +4,7 @@ import { V2Icon } from './components/V2Icon'
 import { SeatArc, seatImages } from './SeatArc'
 import bootLogoUrl from './assets/paletale.ico?url'
 import { applyPack, paletteVariables, readPack } from './runtimePack'
+import { hexToRgbTuple } from './coverTheme'
 import { readPalette } from '../../../design/tokens/runtimePalette'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
@@ -5986,8 +5987,12 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   }, [hasRestartWarning, restartSeatedCount])
   const palettePair = readPack(experience)?.themes ?? readPalette(state?.session.paletteOverrides)
   const palette = palettePair?.[effectiveLight ? 'light' : 'dark']
-  const stageTone = isV2PilotPage && inActiveHost && palette ? {
-    ...paletteVariables(palette), '--acc': palette.brass, '--on': palette.onBrass
+  const stageTone = isV2PilotPage && effectivePage === 'host' && state?.session.hasSession && palette ? {
+    ...paletteVariables(palette),
+    '--pop': palette.panel,
+    '--veil': hexToRgbTuple(palette.bg) ?? (effectiveLight ? '235,232,225' : '9,12,11'),
+    '--acc': palette.brass,
+    '--on': palette.onBrass,
   } as CSSProperties : undefined
   const compactView = narrowDrawer && effectivePage === 'host'
   useLayoutEffect(() => {
@@ -6550,7 +6555,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           ) : effectivePage === 'wizard' ? (
             isP2Wizard ? <ProductionWizardP2 state={state} run={run} sharedHeader onOpenQr={tabletDialogAvailable ? openQrModal : undefined} /> : <ProductionWizard state={state} run={run} />
           ) : (
-            <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} />
+            <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} lightTheme={effectiveLight} />
           )}
         </main>
         </div>
