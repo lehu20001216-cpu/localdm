@@ -527,3 +527,55 @@ for (const transition of ['换人', '换局', '代次变化', '同人重领', '�
     }
   }));
 }
+
+test('WhisperScreen unlocks sending immediately when polling clears pendingWhisper before 60s timeout', withDom(async (container, root) => {
+  let resolveFirst!: (v: { ok: boolean; message: string }) => void;
+  const whisper = jest.fn()
+    .mockImplementationOnce((_text: string, opts?: { requestId?: string }) => {
+      mockApp = {
+        ...mockApp,
+        pendingWhisper: {
+          requestId: opts?.requestId ?? 'req-1',
+          text: '第一条私聊',
+          attachedCardIds: [],
+          createdAt: new Date(),
+        },
+      };
+      return new Promise((resolve) => {
+        resolveFirst = resolve;
+      });
+    })
+    .mockImplementationOnce(async () => ({ ok: true, message: '已发送私聊' }));
+
+  mockApp = createBaseApp({ whisper, pendingWhisper: null });
+  await act(async () => { root.render(<WhisperScreen />); });
+
+  // Send first whisper (HTTP request stays pending/stalled)
+  await act(async () => { latestOnChangeText?.('第一条私聊'); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="发送私聊"]')!.click(); });
+  expect(whisper).toHaveBeenCalledTimes(1);
+
+  // Re-render with pendingWhisper active
+  await act(async () => { root.render(<WhisperScreen />); });
+
+  // Polling confirms reply and clears pendingWhisper while first HTTP request is still in-flight
+  mockApp = {
+    ...mockApp,
+    pendingWhisper: null,
+    whisperMessages: [
+      { sequence: 1, role: 'user', text: '第一条私聊', createdAt: new Date() },
+      { sequence: 2, role: 'assistant', text: '主持回复一', createdAt: new Date() },
+    ],
+  };
+  await act(async () => { root.render(<WhisperScreen />); });
+
+  // User can immediately type and send a second whisper without waiting for the first HTTP request to time out
+  await act(async () => { latestOnChangeText?.('第二条私聊'); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="发送私聊"]')!.click(); });
+  expect(whisper).toHaveBeenCalledTimes(2);
+  expect(whisper).toHaveBeenLastCalledWith('第二条私聊', expect.objectContaining({ requestId: expect.any(String) }));
+
+  // Even if the first stalled HTTP request later rejects/fails, it does not restore the old draft or show an error
+  await act(async () => { resolveFirst({ ok: false, message: '没连上电脑，请稍后再私聊。' }); });
+  expect(container.textContent).not.toContain('没连上电脑，请稍后再私聊。');
+}));

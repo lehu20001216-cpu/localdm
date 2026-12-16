@@ -77,6 +77,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private readonly string? _grantStorePath;
     private readonly string _hostId;
     private readonly ITabletImageScaler _imageScaler;
+    private readonly LocalDm.Core.Ports.IReadingProgressStore? _readingProgressStore;
     private readonly object _dictationGate = new();
     private DictationRecognizer? _dictationRecognizer;
     private TabletRecordingGate? _recordingGate;
@@ -95,10 +96,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         ITabletFlow? flow = null,
         string? grantStorePath = null,
         ITabletImageScaler? imageScaler = null,
-        ITabletWhisper? whisper = null)
+        ITabletWhisper? whisper = null,
+        LocalDm.Core.Ports.IReadingProgressStore? readingProgressStore = null)
     {
         _feed = feed;
         _grantStorePath = grantStorePath;
+        _readingProgressStore = readingProgressStore;
         _hostId = TabletHostIdentity.LoadOrCreate(string.IsNullOrEmpty(grantStorePath) ? null : Path.GetDirectoryName(grantStorePath));
         _imageScaler = imageScaler ?? new WicTabletImageScaler();
         _webRoot = contentRoot ?? AppContext.BaseDirectory;
@@ -136,6 +139,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public RelayCommand ClearAdminsCommand { get; }
     public ITabletAdministration? Administration { get; set; }
     public event Action<string, string, string>? PrivateAudioPlayed;
+    public Func<string, string, string, string, CancellationToken, Task>? PrivateAudioPlayedAsync { get; set; }
     public string ToggleLabel => IsRunning ? "关闭平板连接" : "开启平板连接";
     public RelayCommand OpenCommand { get; }
     public RelayCommand CopyCommand { get; }
@@ -383,7 +387,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://{BindAddress}:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
                         transcribe: TranscribeAudio, administration: Administration, imageScaler: _imageScaler, whisper: _whisper,
                         audioLibrary: _audioLibrary, recordingCache: _recordingCache,
-                        hostId: _hostId);
+                        hostId: _hostId,
+                        readingProgressStore: _readingProgressStore,
+                        persistPrivateAudioPlayed: (sessionId, phaseId, cueId, roleId, ct) =>
+                            PrivateAudioPlayedAsync is { } handler
+                                ? handler(sessionId, phaseId, cueId, roleId, ct)
+                                : Task.CompletedTask);
                     await server.StartAsync();
                     started = server;
                     fellBack = port != preferredPort;

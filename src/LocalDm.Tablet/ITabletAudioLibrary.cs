@@ -10,9 +10,33 @@ public sealed record TabletAudioCue(
     string ContentType,
     string? TargetRoleId = null,
     string? Label = null,
-    double? DurationSeconds = null)
+    double? DurationSeconds = null,
+    string? PhaseId = null)
 {
     public bool IsPrivate => !string.IsNullOrWhiteSpace(TargetRoleId);
+}
+
+/// <summary>专属音频已听完回执的异步持久化契约（由宿主接入 SQLite 存储）。</summary>
+public interface IPrivateAudioReceiptPersistence
+{
+    Task RecordPrivateAudioPlayedAsync(
+        string sessionId,
+        string phaseId,
+        string cueId,
+        string roleId,
+        CancellationToken cancellationToken);
+}
+
+internal sealed class DelegatePrivateAudioReceiptPersistence(
+    Func<string, string, string, string, CancellationToken, Task> handler) : IPrivateAudioReceiptPersistence
+{
+    public Task RecordPrivateAudioPlayedAsync(
+        string sessionId,
+        string phaseId,
+        string cueId,
+        string roleId,
+        CancellationToken cancellationToken) =>
+        handler(sessionId, phaseId, cueId, roleId, cancellationToken);
 }
 
 /// <summary>按 cueId 找音频文件的只读索引；找不到就 404，不拿别的音频顶替。</summary>

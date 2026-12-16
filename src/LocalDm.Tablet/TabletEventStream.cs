@@ -14,11 +14,12 @@ public sealed class TabletEventStream(
     IHostApplicationLifetime? lifetime = null,
     TimeSpan? fallbackPollInterval = null) : BackgroundService
 {
+    private const int MaxEphemeralFramesPerSubscriber = 128;
     private readonly IPublicFeedSource _source = source;
     private readonly TimeSpan _fallbackPollInterval = fallbackPollInterval ?? TimeSpan.FromMilliseconds(500);
     private readonly object _gate = new();
     private readonly Queue<(long Id, string Type, string? Data, string? TargetDeviceKey, TabletTaskIdentity? TargetIdentity)> _history = new();
-    private readonly List<WhisperStreamSubscriber> _whisperSubscribers = [];
+    private readonly List<EphemeralStreamSubscriber> _ephemeralSubscribers = [];
     private readonly CancellationTokenSource _shutdownCts = new();
     private CancellationTokenRegistration _stoppingRegistration;
     private int _disposed;
@@ -136,7 +137,14 @@ public sealed class TabletEventStream(
             text,
             done,
         }, ChatMessageBlockJson.Options);
-        Publish("public_stream", data);
+        var frame = $"event: public_stream\ndata: {data}\n\n";
+        lock (_gate)
+        {
+            foreach (var subscriber in _ephemeralSubscribers)
+            {
+                subscriber.Enqueue(frame);
+            }
+        }
     }
 
     public void PublishWhisper(string deviceKey, TabletTaskIdentity identity, PrivateMessage message)
@@ -178,7 +186,7 @@ public sealed class TabletEventStream(
         var frame = $"event: whisper_stream\ndata: {data}\n\n";
         lock (_gate)
         {
-            foreach (var subscriber in _whisperSubscribers)
+            foreach (var subscriber in _ephemeralSubscribers)
             {
                 if (string.Equals(subscriber.DeviceKey, deviceKey, StringComparison.Ordinal))
                 {
@@ -188,7 +196,7 @@ public sealed class TabletEventStream(
         }
     }
 
-    private sealed class WhisperStreamSubscriber(string deviceKey)
+    private sealed class EphemeralStreamSubscriber(string deviceKey)
     {
         public string DeviceKey { get; } = deviceKey;
         public ConcurrentQueue<string> Frames { get; } = new();
@@ -207,9 +215,13 @@ public sealed class TabletEventStream(
 
         public void Enqueue(string frame)
         {
-            Frames.Enqueue(frame);
             lock (Frames)
             {
+                Frames.Enqueue(frame);
+                while (Frames.Count > MaxEphemeralFramesPerSubscriber)
+                {
+                    Frames.TryDequeue(out _);
+                }
                 var old = _signal;
                 _signal = NewSignal();
                 old.TrySetResult();
@@ -355,6 +367,8 @@ public sealed class TabletEventStream(
         context.Response.Headers.CacheControl = "no-cache";
         context.Response.Headers["X-Accel-Buffering"] = "no";
         var hasLast = long.TryParse(context.Request.Headers["Last-Event-ID"], out var cursor);
+        var needsResync = false;
+        var ephemeralSub = new EphemeralStreamSubscriber(deviceKey);
         lock (_gate)
         {
             if (!hasLast)
@@ -363,35 +377,37 @@ public sealed class TabletEventStream(
             }
             else if (cursor > _version || (_history.Count > 0 && cursor < _history.Peek().Id - 1))
             {
-                // 服务重启或历史已被淘汰时重新发送当前可用事件，客户端据此刷新全量状态。
-                cursor = 0;
+                // 服务重启或历史已被淘汰时不再重放整段历史，直接推进游标并下发单条 state 重同步事件。
+                cursor = _version;
+                needsResync = true;
             }
-        }
-        using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, _shutdownCts.Token);
-        var streamToken = streamCts.Token;
-        // RN aborts a pending connection after 6s. Flush an SSE comment immediately,
-        // even at an idle table where the first heartbeat is 15s away.
-        await context.Response.WriteAsync(": connected\n\n", streamToken);
-        await context.Response.Body.FlushAsync(streamToken);
-        Task? heartbeat = null;
-        CancellationTokenSource? heartbeatCts = null;
-        var cancelledTask = Task.Delay(Timeout.Infinite, streamToken);
-        var whisperSub = new WhisperStreamSubscriber(deviceKey);
-        lock (_gate)
-        {
-            _whisperSubscribers.Add(whisperSub);
+            _ephemeralSubscribers.Add(ephemeralSub);
             if (++_activeSubscribers == 1)
             {
                 _subscribersActive.TrySetResult();
             }
         }
+        using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, _shutdownCts.Token);
+        var streamToken = streamCts.Token;
+        Task? heartbeat = null;
+        CancellationTokenSource? heartbeatCts = null;
+        var cancelledTask = Task.Delay(Timeout.Infinite, streamToken);
         try
         {
+            // RN aborts a pending connection after 6s. Flush an SSE comment immediately,
+            // even at an idle table where the first heartbeat is 15s away.
+            await context.Response.WriteAsync(": connected\n\n", streamToken);
+            if (needsResync)
+            {
+                var resyncData = JsonSerializer.Serialize(new { type = "state", version = cursor, resyncRequired = true });
+                await context.Response.WriteAsync($"id: {cursor}\nevent: state\ndata: {resyncData}\n\n", streamToken);
+            }
+            await context.Response.Body.FlushAsync(streamToken);
             while (!streamToken.IsCancellationRequested)
             {
                 (long Id, string Type, string? Data, string? TargetDeviceKey, TabletTaskIdentity? TargetIdentity)[] events;
                 Task signal;
-                var whisperSignal = whisperSub.WaitSignal;
+                var ephemeralSignal = ephemeralSub.WaitSignal;
                 lock (_gate)
                 {
                     events = cursor >= _version ? [] : _history.Where(e => e.Id > cursor).ToArray();
@@ -412,7 +428,7 @@ public sealed class TabletEventStream(
                     await context.Response.WriteAsync($"id: {item.Id}\nevent: {item.Type}\ndata: {data}\n\n", streamToken);
                 }
                 var wroteEphemeral = false;
-                while (whisperSub.Frames.TryDequeue(out var frame))
+                while (ephemeralSub.Frames.TryDequeue(out var frame))
                 {
                     await context.Response.WriteAsync(frame, streamToken);
                     wroteEphemeral = true;
@@ -424,7 +440,7 @@ public sealed class TabletEventStream(
                     heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(streamToken);
                     heartbeat = Task.Delay(TimeSpan.FromSeconds(15), heartbeatCts.Token);
                 }
-                var completed = await Task.WhenAny(signal, whisperSignal, heartbeat, cancelledTask);
+                var completed = await Task.WhenAny(signal, ephemeralSignal, heartbeat, cancelledTask);
                 if (completed == cancelledTask || streamToken.IsCancellationRequested)
                 {
                     break;
@@ -448,7 +464,7 @@ public sealed class TabletEventStream(
         {
             lock (_gate)
             {
-                _whisperSubscribers.Remove(whisperSub);
+                _ephemeralSubscribers.Remove(ephemeralSub);
                 if (--_activeSubscribers == 0)
                 {
                     _subscribersActive = NewSignal();

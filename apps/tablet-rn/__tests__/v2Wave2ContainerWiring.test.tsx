@@ -987,5 +987,49 @@ describe('Wave 2：Waiting / Lobby / Download / ReaderPort / ChatPort 容器接�
     expect(sendBtn).not.toBeNull();
     await act(async () => sendBtn!.click());
     expect(onSendWhisper).not.toHaveBeenCalled();
+
+    // 当 whisperMessages 已经包含已确认的用户发言与主持回复时，PrivateChatPort 绝不重复渲染 pending 或 streaming 气泡
+    mockApp = makeApp({
+      section: 'whisper',
+      whisperMessages: [
+        { sequence: 10, role: 'user', text: '去重验证私聊', createdAt: new Date() },
+        { sequence: 11, role: 'assistant', text: '去重验证主持回复', createdAt: new Date() },
+      ],
+      pendingWhisper: { requestId: 'req-dedup', text: '去重验证私聊', attachedCardIds: [], baseSequence: 9 },
+      streamingWhisper: { requestId: 'req-dedup', text: '去重验证流式草稿' },
+    });
+    await act(async () => root.render(
+      <V2Screen>
+        <PrivateChatPort
+          chrome={{ offlineTabs: null, justReconnected: false, onDevices: jest.fn(), onDownload: jest.fn() }}
+          binding={{
+            available: mockApp.catalog.cards,
+            failed: null,
+            retry: jest.fn(),
+            composer: {
+              draft: '',
+              onDraftChange: jest.fn(),
+              attachedCardIds: [],
+              onAttachCardsChange: jest.fn(),
+              onSend: onSendWhisper,
+              onOfflineSend: jest.fn(),
+              voiceState: 'idle',
+              voiceSeconds: 0,
+              canUndoVoice: false,
+              onMicPress: jest.fn(),
+              onUndoVoice: jest.fn(),
+              inputLocked: false,
+              pendingReply: false,
+              tip: null,
+              onDismissTip: jest.fn(),
+            },
+          }}
+        />
+      </V2Screen>,
+    ));
+    const text = container.textContent ?? '';
+    expect(text.split('去重验证私聊').length - 1).toBe(1);
+    expect(text).toContain('去重验证主持回复');
+    expect(text).not.toContain('去重验证流式草稿');
   }));
 });
