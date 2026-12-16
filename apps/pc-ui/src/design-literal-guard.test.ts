@@ -84,12 +84,13 @@ describe('主题对比度与 CSS 变量完整性守卫', () => {
   })
 
   it('v2-pc.css 与 p5.css 浅色文本对比度及 v2 focus-visible 规则符合 WCAG 2.2 AA', () => {
+    const v2TokensCss = readFileSync(path.join(SRC_ROOT, 'styles/v2-tokens.css'), 'utf8')
     const v2Css = readFileSync(path.join(SRC_ROOT, 'generated/v2-pc.css'), 'utf8')
     const v2ImportCss = readFileSync(path.join(SRC_ROOT, 'styles/v2-import.css'), 'utf8')
     const p5Css = readFileSync(path.join(SRC_ROOT, 'styles/ported/p5.css'), 'utf8')
     // Light theme tokens darkened for >= 4.5:1 contrast
-    expect(v2Css).toContain('#dm-v2.day{')
-    expect(v2Css).toContain('--ink3:#695A51')
+    expect(v2TokensCss).toContain('#dm-v2.day,')
+    expect(v2TokensCss).toMatch(/--ink3:\s*#695A51/)
     expect(v2Css).toContain('--v2-acc-d: #AC2468')
     expect(p5Css).toContain('#p5s3 .sc-layer[data-local="day"]{')
     expect(p5Css).toContain('--ink3:#6B544A')

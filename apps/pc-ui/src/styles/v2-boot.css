@@ -1,8 +1,6 @@
+@import './v2-tokens.css';
 /* 第二版-电脑全部.html：启动、启动失败，早于宿主连接运行。 */
-.v2-boot{--ink:#f4ece1;--ink2:#bdb0a5;--ink3:#a3958c;--hair:rgba(244,236,225,.13);--soft:rgba(244,236,225,.07);--acc:#f0a062;--on:#220d02;--pop:#191213;--veil:12,9,10;
- --song:"Noto Serif SC","Source Han Serif SC","Songti SC",STSong,serif;
- width:100%;height:100vh;transform-origin:0 0;position:relative;overflow:hidden;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.5;user-select:none;transition:background .6s}
-:root[data-theme=light] .v2-boot,.v2-boot.day{--ink:#241815;--ink2:#63534b;--ink3:#736359;--hair:rgba(36,24,21,.16);--soft:rgba(36,24,21,.06);--acc:#a83a1c;--on:#fff8ef;--pop:#fffaf2;--veil:241,235,225}
+.v2-boot{width:100%;height:100vh;transform-origin:0 0;position:relative;overflow:hidden;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.5;user-select:none;transition:background .6s}
 .v2-boot *{box-sizing:border-box;margin:0}
 .v2-boot button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
 /* 17–19：启动层先于主界面加载，背景沿用未选本的日夜底色。 */
