@@ -370,8 +370,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         }
     }
 
-    /// <summary>只更新账本表；平板状态写入不覆盖同一会话的阶段事务。</summary>
-    public async Task<bool> UpdateEpistemicLedgerAsync(
+    /// <summary>只更新账本表；平板状态写入不覆盖同一会话的阶段事务。返回已落盘的权威合并账本，会话不存在时返回 null。</summary>
+    public async Task<EpistemicLedger?> UpdateEpistemicLedgerAsync(
         string sessionId,
         EpistemicLedger ledger,
         CancellationToken cancellationToken)
@@ -391,7 +391,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 exists.Parameters.AddWithValue("$id", sessionId);
                 if (await exists.ExecuteScalarAsync(cancellationToken) is null)
                 {
-                    return false;
+                    return null;
                 }
             }
 
@@ -422,13 +422,21 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                     var inspectedByRole = MergeInspectedCards(
                         currentLedger.CardInspectedByRole,
                         ledgerToPersist.CardInspectedByRole);
+                    var roleBookProgress = MergeRoleBookProgress(
+                        currentLedger.RoleBookProgressByRole,
+                        ledgerToPersist.RoleBookProgressByRole);
+                    var declaredFacts = MergeDeclaredFacts(
+                        currentLedger.DeclaredFacts,
+                        ledgerToPersist.DeclaredFacts);
 
                     ledgerToPersist = ledgerToPersist with
                     {
                         PubliclyOpenedCardIds = openedCards,
                         PublicCardVersionsById = cardVersions,
+                        RoleBookProgressByRole = roleBookProgress,
                         CardInspectedByRole = inspectedByRole,
                         CardFirstInspectedAtByRole = MergeInspectionTimes(currentLedger, ledgerToPersist),
+                        DeclaredFacts = declaredFacts,
                     };
                 }
             }
@@ -436,7 +444,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             var nextJson = JsonSerializer.Serialize(ledgerToPersist);
             if (string.Equals(nextJson, currentJson, StringComparison.Ordinal))
             {
-                return true;
+                return ledgerToPersist;
             }
 
             await using var command = connection.CreateCommand();
@@ -448,7 +456,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             command.Parameters.AddWithValue("$json", nextJson);
             await command.ExecuteNonQueryAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-            return true;
+            return ledgerToPersist;
         }
         finally
         {
@@ -2048,7 +2056,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             RoleBookProgressByRole = raw.RoleBookProgressByRole ?? ImmutableDictionary.Create<string, int>(StringComparer.Ordinal),
             CardInspectedByRole = inspected,
             CardFirstInspectedAtByRole = raw.CardFirstInspectedAtByRole ?? EpistemicLedger.Empty.CardFirstInspectedAtByRole,
-            DeclaredFacts = raw.DeclaredFacts.IsDefault ? ImmutableArray<string>.Empty : raw.DeclaredFacts,
+            DeclaredFacts = MergeDeclaredFacts(ImmutableArray<string>.Empty, raw.DeclaredFacts),
         };
     }
 
@@ -2129,6 +2137,76 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             builder[roleId] = builder.TryGetValue(roleId, out var current)
                 ? current.Union(cards)
                 : cards;
+        }
+
+        return builder.ToImmutable();
+    }
+
+    private static ImmutableDictionary<string, int> MergeRoleBookProgress(
+        ImmutableDictionary<string, int> existing,
+        ImmutableDictionary<string, int> incoming)
+    {
+        if (existing.Count == 0)
+        {
+            return incoming;
+        }
+
+        if (incoming.Count == 0)
+        {
+            return existing;
+        }
+
+        var builder = existing.ToBuilder();
+        foreach (var (roleId, pages) in incoming)
+        {
+            if (builder.TryGetValue(roleId, out var current))
+            {
+                if (pages > current)
+                {
+                    builder[roleId] = pages;
+                }
+            }
+            else
+            {
+                builder[roleId] = pages;
+            }
+        }
+
+        return builder.ToImmutable();
+    }
+
+    private static ImmutableArray<string> MergeDeclaredFacts(
+        ImmutableArray<string> existing,
+        ImmutableArray<string> incoming)
+    {
+        var capacity = (existing.IsDefault ? 0 : existing.Length) + (incoming.IsDefault ? 0 : incoming.Length);
+        if (capacity == 0)
+        {
+            return ImmutableArray<string>.Empty;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var builder = ImmutableArray.CreateBuilder<string>(capacity);
+        if (!existing.IsDefaultOrEmpty)
+        {
+            foreach (var fact in existing)
+            {
+                if (!string.IsNullOrWhiteSpace(fact) && seen.Add(fact))
+                {
+                    builder.Add(fact);
+                }
+            }
+        }
+
+        if (!incoming.IsDefaultOrEmpty)
+        {
+            foreach (var fact in incoming)
+            {
+                if (!string.IsNullOrWhiteSpace(fact) && seen.Add(fact))
+                {
+                    builder.Add(fact);
+                }
+            }
         }
 
         return builder.ToImmutable();
