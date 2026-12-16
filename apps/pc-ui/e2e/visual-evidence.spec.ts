@@ -73,12 +73,12 @@ function makeQrFixture() {
     }
   }
   draw(0, 0, image.width, image.height, [251, 246, 238, 255])
-  for (let y = 0; y < 29; y++) for (let x = 0; x < 29; x++) if (random() > .52) draw(x, y, 1, 1, [27, 10, 14, 255])
+  for (let y = 0; y < 29; y++) for (let x = 0; x < 29; x++) if (random() > .52) draw(x, y, 1, 1, [9, 12, 11, 255])
   for (const [x, y] of [[0, 0], [22, 0], [0, 22]]) {
     draw(x - 1, y - 1, 9, 9, [251, 246, 238, 255])
-    draw(x, y, 7, 7, [27, 10, 14, 255])
+    draw(x, y, 7, 7, [9, 12, 11, 255])
     draw(x + 1, y + 1, 5, 5, [251, 246, 238, 255])
-    draw(x + 2, y + 2, 3, 3, [27, 10, 14, 255])
+    draw(x + 2, y + 2, 3, 3, [9, 12, 11, 255])
   }
   return 'data:image/png;base64,' + PNG.sync.write(image).toString('base64')
 }
@@ -168,7 +168,7 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
           nowFont: now ? getComputedStyle(now).fontFamily : ''
         }
       })
-      const expectedBg = theme === 'dark' ? '#1b0a0e' : '#f3ece2'
+      const expectedBg = theme === 'dark' ? '#090c0b' : '#ebe8e1'
       expect(anchor.bg, `检测到 ${theme} 主题底色漂移（若已获用户批准改色并确认前后对比图，请更新基线）`).toBe(expectedBg)
       expect(anchor.drawerIsGlass, '右侧场控面板应保持圆角玻璃卡片（未批准不得改版）').toBe(true)
       expect(anchor.drawerWidth, '右侧场控面板宽度异常偏窄（未批准不得压扁）').toBeGreaterThanOrEqual(240)

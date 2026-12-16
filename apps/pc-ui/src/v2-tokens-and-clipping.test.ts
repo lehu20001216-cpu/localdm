@@ -90,4 +90,13 @@ describe('PC v2 统一主题令牌与防裁切容器守卫', () => {
     expect(importCss).not.toMatch(/\.wz \.msg\s*\{[^}]*max-width:\s*1060px/)
     expect(importCss).toMatch(/\.wz \.msg\s*\{[^}]*left:96px;right:380px;max-width:calc\(100% - 476px\)/)
   })
+
+  it('全视口 .v2-viewport-frame 承接连续氛围光，无封面回退与主持页均保留沉静深墨绿光晕', () => {
+    expect(tokensCss).toContain('.v2-viewport-frame,')
+    expect(tokensCss).toContain('.v2-viewport-frame.day,')
+    expect(pcCss).toMatch(/\.v2-viewport-frame::before\{[^}]*radial-gradient\(58% 78% at 62% 34%/)
+    expect(pcCss).toContain('.v2-viewport-frame>#dm-v2{background:transparent}')
+    expect(pcCss).not.toMatch(/\[data-fallback=true\]\s*\.bd::before\s*\{[^}]*opacity\s*:\s*0/)
+    expect(pcCss).not.toMatch(/\[data-live-scene=host\]\s*\.bd\s*\{[^}]*--glow\s*:\s*var\(--high/)
+  })
 })
