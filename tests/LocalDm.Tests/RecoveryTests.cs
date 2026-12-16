@@ -16,7 +16,6 @@ public sealed class RecoveryTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -41,7 +40,6 @@ public sealed class RecoveryTests : IDisposable
                 TestContext.Current.CancellationToken);
         }
 
-        SqliteConnection.ClearAllPools();
 
         // 重新打开 = 强退后重启
         using var reopened = new SessionStore(dbPath);

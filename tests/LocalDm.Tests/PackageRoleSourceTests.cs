@@ -300,6 +300,56 @@ public sealed partial class PackageRoleSourceTests : IDisposable
     }
 
     [Fact]
+    public void Verified_asset_stamp_reuses_for_aged_file_and_rejects_aged_tamper_and_racy_overwrite()
+    {
+        var assetRoot = Path.Combine(_root, "stamp-reuse-assets");
+        Directory.CreateDirectory(assetRoot);
+        var aBytes = SolidPng(0x21);
+        var cardPath = Path.Combine(assetRoot, "card-a.png");
+        File.WriteAllBytes(cardPath, aBytes);
+        // Backdate file beyond the 2-second racy-mtime guard window.
+        File.SetLastWriteTimeUtc(cardPath, DateTime.UtcNow.AddSeconds(-10));
+
+        var manifest = TabletManifest.Empty with
+        {
+            AssetRootFingerprint = new string('c', 64),
+            Cards = new Dictionary<string, TabletCard>(StringComparer.Ordinal)
+            {
+                ["card-a"] = Card("card-a", "asset-a"),
+            },
+            Groups = new Dictionary<string, TabletGroupPreparationState>(StringComparer.Ordinal)
+            {
+                ["group"] = new TabletGroupPreparationState { GroupName = "group", Readiness = TabletGroupReadiness.Ready },
+            },
+            Assets = new Dictionary<string, TabletAsset>(StringComparer.Ordinal)
+            {
+                ["asset-a"] = CardAsset("asset-a", "card-a.png", aBytes, "card-a"),
+            },
+        };
+        var content = new PackageTabletContent(CreatePackage([], [], [], []) with { Roles = [], Tablet = manifest }, assetRoot);
+
+        // First read populates verified stamp; second read reuses stamp for unchanged aged file.
+        Assert.True(content.TryGetCardImage("card-a", TabletCardSide.Front, out var first, out _, out _));
+        Assert.Equal(aBytes, first);
+        Assert.True(content.TryGetCardImage("card-a", TabletCardSide.Front, out var second, out _, out _));
+        Assert.Equal(aBytes, second);
+
+        // Tampering with the aged file changes mtime and must be rejected.
+        File.WriteAllBytes(cardPath, SolidPng(0x55));
+        Assert.False(content.TryGetCardImage("card-a", TabletCardSide.Front, out _, out _, out _));
+
+        // Restore valid file with fresh mtime (within 2s guard window) and verify rapid same-length overwrite is still caught.
+        File.WriteAllBytes(cardPath, aBytes);
+        Assert.True(content.TryGetCardImage("card-a", TabletCardSide.Front, out _, out _, out _));
+        var tamperedSameLength = SolidPng(0x77);
+        Assert.Equal(aBytes.Length, tamperedSameLength.Length);
+        var originalMtime = File.GetLastWriteTimeUtc(cardPath);
+        File.WriteAllBytes(cardPath, tamperedSameLength);
+        File.SetLastWriteTimeUtc(cardPath, originalMtime);
+        Assert.False(content.TryGetCardImage("card-a", TabletCardSide.Front, out _, out _, out _));
+    }
+
+    [Fact]
     public void Package_content_preserves_has_back_flag_from_manifest()
     {
         var cards = new Dictionary<string, TabletCard>(StringComparer.Ordinal)
@@ -413,7 +463,7 @@ public sealed partial class PackageRoleSourceTests : IDisposable
     private static byte[] SolidPng(byte marker)
     {
         var pixels = Enumerable.Repeat(marker, 20 * 12 * 3).ToArray();
-        return TestPngWriter.Encode(pixels, 20, 12);
+        return LocalDm.Core.RgbPngEncoder.Encode(pixels, 20, 12);
     }
 
     internal static void WriteTwoPagePdf(string path)

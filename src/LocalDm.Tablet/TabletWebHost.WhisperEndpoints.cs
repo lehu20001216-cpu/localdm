@@ -19,10 +19,8 @@ public static partial class TabletWebHost
             HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
-            var identity = key is not null && source is IAuthoritativeSessionSource
-                ? await invokeWithAuthoritativeSessionAsync(source,
-                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
-                : state.CaptureCurrentTaskIdentity(key);
+            var identity = await CaptureAuthoritativeTaskIdentityAsync(
+                source, state, key, invokeWithAuthoritativeSessionAsync, context.RequestAborted);
             var result = await service.ReadAsync(key, identity, context.RequestAborted);
             if (result.Ok)
             {
@@ -52,10 +50,8 @@ public static partial class TabletWebHost
             HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
-            var identity = key is not null && source is IAuthoritativeSessionSource
-                ? await invokeWithAuthoritativeSessionAsync(source,
-                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
-                : state.CaptureCurrentTaskIdentity(key);
+            var identity = await CaptureAuthoritativeTaskIdentityAsync(
+                source, state, key, invokeWithAuthoritativeSessionAsync, context.RequestAborted);
             WhisperRequest? request = null;
             try
             {
@@ -67,15 +63,15 @@ public static partial class TabletWebHost
             }
 
             if (request is not null
-                && (request.SessionId is not null || request.Generation is not null || request.RoleId is not null)
-                && (request.SessionId != identity.SessionId
-                    || request.Generation != identity.Generation
-                    || request.RoleId != identity.RoleId))
+                && TryCreateStaleSessionResult(
+                    request.SessionId,
+                    request.Generation,
+                    request.RoleId,
+                    identity,
+                    "对局或角色已变化，请重新同步后再私聊。",
+                    UiJson) is { } staleWhisper)
             {
-                return Results.Json(
-                    new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步后再私聊。" },
-                    statusCode: 409,
-                    options: UiJson);
+                return staleWhisper;
             }
 
             var attachedCardIds = NormalizeAttachedCards(request?.AttachedCardIds, request?.AttachedCardId);

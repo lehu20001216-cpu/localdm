@@ -444,15 +444,26 @@ public sealed class TabletPackageModeTests : IDisposable
             pixels[i] = (byte)((i + marker) % 256);
         }
 
-        File.WriteAllBytes(path, TestPngWriter.Encode(pixels, 24, 16));
+        File.WriteAllBytes(path, LocalDm.Core.RgbPngEncoder.Encode(pixels, 24, 16));
     }
 
-    private static string Project(string projectFileName)
+    private static string Project(
+        string projectFileName,
+        [System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "")
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        var dir = new FileInfo(sourceFile).Directory;
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "LocalDm.slnx")))
         {
             dir = dir.Parent;
+        }
+
+        if (dir is null)
+        {
+            dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "LocalDm.slnx")))
+            {
+                dir = dir.Parent;
+            }
         }
 
         var root = dir?.FullName ?? throw new InvalidOperationException("找不到仓库根目录。");

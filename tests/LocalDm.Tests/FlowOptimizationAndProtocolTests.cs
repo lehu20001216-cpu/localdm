@@ -30,7 +30,6 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -524,7 +523,7 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
 
         var dispatcher = new CommandDispatcher(store);
         var director = new HostDirector(new ProtoStubGateway(), new ProtoSilentTts());
-        var host = new HostViewModel(
+        using var host = new HostViewModel(
             director,
             () => settingsStore.Load(),
             new HostIntentRouter(),

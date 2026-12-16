@@ -35,7 +35,7 @@ public sealed class TabletPublicCoverTests
         using var root = new TestDir();
         var content = new SwitchableTabletContent();
         var admin = new CoverAdministration();
-        var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(),
+        await using var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(),
             ["--urls", TabletTestEndpoint.ListenUrl], root.Path, administration: admin);
         try
         {
@@ -96,7 +96,6 @@ public sealed class TabletPublicCoverTests
         finally
         {
             await app.StopAsync(ct);
-            await app.DisposeAsync();
         }
     }
 

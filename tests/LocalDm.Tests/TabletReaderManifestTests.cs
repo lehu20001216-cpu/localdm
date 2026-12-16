@@ -38,19 +38,25 @@ public sealed class TabletReaderManifestTests
         content.Set(new PackageTabletContent(Package(), root.Path));
         await using var web = TabletWebHost.Create(content, feed, ["--urls", TabletTestEndpoint.ListenUrl], root.Path);
         var port = await TabletTestEndpoint.StartAsync(web, ct);
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        await client.GetAsync("/", ct);
-        async Task<JsonElement> Catalog()
+        try
         {
-            using var doc = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
-            return doc.RootElement.Clone();
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            await client.GetAsync("/", ct);
+            async Task<JsonElement> Catalog()
+            {
+                using var doc = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+                return doc.RootElement.Clone();
+            }
+            Assert.Equal(original, (await Catalog()).GetProperty("sessionId").GetString());
+            if (end) await tablet.SetPackageAsync(null, null, host.EndSessionAsync, endedSessionId: host.Session.Session?.SessionId);
+            else host.Session.Detach();
+            var after = await Catalog();
+            Assert.Equal(end ? original : null, after.TryGetProperty("endedSessionId", out var marker) ? marker.GetString() : null);
         }
-        Assert.Equal(original, (await Catalog()).GetProperty("sessionId").GetString());
-        if (end) await tablet.SetPackageAsync(null, null, host.EndSessionAsync, endedSessionId: host.Session.Session?.SessionId);
-        else host.Session.Detach();
-        var after = await Catalog();
-        Assert.Equal(end ? original : null, after.TryGetProperty("endedSessionId", out var marker) ? marker.GetString() : null);
-        await web.StopAsync(ct);
+        finally
+        {
+            await web.StopAsync(ct);
+        }
     }
 
     [Fact]
@@ -63,17 +69,23 @@ public sealed class TabletReaderManifestTests
             var content = new PackageTabletContent(Package(), root.Path);
             await using var web = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root.Path);
             var port = await TabletTestEndpoint.StartAsync(web, ct);
-            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-            await client.GetAsync("/", ct);
-            Assert.False((await client.GetAsync("/tablet/reader/manifest", ct)).IsSuccessStatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=a", null, ct)).StatusCode);
-            using var doc = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct));
-            var item = Assert.Single(doc.RootElement.GetProperty("items").EnumerateArray());
-            Assert.Equal("/tablet/role/source/1", item.GetProperty("path").GetString());
-            var actual = item.GetProperty("version").GetString()!;
-            Assert.Equal(TabletReaderManifestVersions.Resolve(new string('a', 64), false), actual);
-            await web.StopAsync(ct);
-            return actual;
+            try
+            {
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                await client.GetAsync("/", ct);
+                Assert.False((await client.GetAsync("/tablet/reader/manifest", ct)).IsSuccessStatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=a", null, ct)).StatusCode);
+                using var doc = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct));
+                var item = Assert.Single(doc.RootElement.GetProperty("items").EnumerateArray());
+                Assert.Equal("/tablet/role/source/1", item.GetProperty("path").GetString());
+                var actual = item.GetProperty("version").GetString()!;
+                Assert.Equal(TabletReaderManifestVersions.Resolve(new string('a', 64), false), actual);
+                return actual;
+            }
+            finally
+            {
+                await web.StopAsync(ct);
+            }
         }
         Assert.Equal(await Read(), await Read());
     }

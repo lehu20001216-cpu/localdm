@@ -1261,18 +1261,9 @@ public static partial class TabletWebHost
         app.MapPost("/tablet/say/stop", (TabletSpeechService service, TabletEventStream events, HttpContext context) =>
         {
             var stopped = service.Stop(TabletSessions.KeyFor(context), out var failure);
-            if (failure is TabletSayCode.NoSessionKey)
+            if (TryMapSpeechControlFailure(failure) is { } authFailure)
             {
-                return Results.Json(
-                    new { ok = false, code = "NO_SESSION_KEY", message = "请先从电脑上的二维码或网址重新打开本页。" },
-                    statusCode: 401);
-            }
-
-            if (failure is TabletSayCode.NoRole)
-            {
-                return Results.Json(
-                    new { ok = false, code = "NO_ROLE", message = "请先认领角色" },
-                    statusCode: 403);
+                return authFailure;
             }
 
             if (stopped)
@@ -1285,18 +1276,9 @@ public static partial class TabletWebHost
         app.MapPost("/tablet/say/pause", (TabletSpeechService service, TabletEventStream events, HttpContext context) =>
         {
             var ok = service.Pause(TabletSessions.KeyFor(context), out var failure, out var paused);
-            if (failure is TabletSayCode.NoSessionKey)
+            if (TryMapSpeechControlFailure(failure) is { } authFailure)
             {
-                return Results.Json(
-                    new { ok = false, code = "NO_SESSION_KEY", message = "请先从电脑上的二维码或网址重新打开本页。" },
-                    statusCode: 401);
-            }
-
-            if (failure is TabletSayCode.NoRole)
-            {
-                return Results.Json(
-                    new { ok = false, code = "NO_ROLE", message = "请先认领角色" },
-                    statusCode: 403);
+                return authFailure;
             }
 
             if (!ok)
@@ -1311,18 +1293,9 @@ public static partial class TabletWebHost
         app.MapPost("/tablet/say/resume", (TabletSpeechService service, TabletEventStream events, HttpContext context) =>
         {
             var ok = service.Resume(TabletSessions.KeyFor(context), out var failure, out var paused);
-            if (failure is TabletSayCode.NoSessionKey)
+            if (TryMapSpeechControlFailure(failure) is { } authFailure)
             {
-                return Results.Json(
-                    new { ok = false, code = "NO_SESSION_KEY", message = "请先从电脑上的二维码或网址重新打开本页。" },
-                    statusCode: 401);
-            }
-
-            if (failure is TabletSayCode.NoRole)
-            {
-                return Results.Json(
-                    new { ok = false, code = "NO_ROLE", message = "请先认领角色" },
-                    statusCode: 403);
+                return authFailure;
             }
 
             if (!ok)
@@ -2095,6 +2068,51 @@ public static partial class TabletWebHost
         normalizedOrigin = uri.GetLeftPart(UriPartial.Authority);
         return true;
     }
+
+    private static Task<TabletTaskIdentity> CaptureAuthoritativeTaskIdentityAsync(
+        IPublicFeedSource source,
+        TabletSpikeState state,
+        string? key,
+        Func<IPublicFeedSource, Func<string, TabletTaskIdentity>, CancellationToken, Task<TabletTaskIdentity>> invokeWithAuthoritativeSessionAsync,
+        CancellationToken cancellationToken) =>
+        key is not null && source is IAuthoritativeSessionSource
+            ? invokeWithAuthoritativeSessionAsync(source, liveId => state.CaptureTaskIdentity(liveId, key), cancellationToken)
+            : Task.FromResult(state.CaptureCurrentTaskIdentity(key));
+
+    private static IResult? TryCreateStaleSessionResult(
+        string? requestSessionId,
+        int? requestGeneration,
+        string? requestRoleId,
+        TabletTaskIdentity identity,
+        string message,
+        JsonSerializerOptions? options = null,
+        bool forceStale = false)
+    {
+        var hasClientContext = requestSessionId is not null || requestGeneration is not null || requestRoleId is not null;
+        var mismatched = hasClientContext
+            && (requestSessionId != identity.SessionId
+                || requestGeneration != identity.Generation
+                || requestRoleId != identity.RoleId);
+        if (!mismatched && !forceStale)
+        {
+            return null;
+        }
+
+        return options is null
+            ? Results.Json(new { ok = false, code = "STALE_SESSION", message }, statusCode: StatusCodes.Status409Conflict)
+            : Results.Json(new { ok = false, code = "STALE_SESSION", message }, statusCode: StatusCodes.Status409Conflict, options: options);
+    }
+
+    private static IResult? TryMapSpeechControlFailure(TabletSayCode failure) => failure switch
+    {
+        TabletSayCode.NoSessionKey => Results.Json(
+            new { ok = false, code = "NO_SESSION_KEY", message = "请先从电脑上的二维码或网址重新打开本页。" },
+            statusCode: StatusCodes.Status401Unauthorized),
+        TabletSayCode.NoRole => Results.Json(
+            new { ok = false, code = "NO_ROLE", message = "请先认领角色" },
+            statusCode: StatusCodes.Status403Forbidden),
+        _ => null,
+    };
 
     private sealed class NoTabletFlow : ITabletFlow
     {

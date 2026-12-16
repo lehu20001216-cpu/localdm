@@ -21,7 +21,6 @@ public sealed class TopicHintHostViewModelTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
     }
 
@@ -246,9 +245,20 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         using var fixture = await CreateFixtureAsync(pkg);
         var sessionId = fixture.Host.Session.Session!.SessionId;
 
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Gateway.Gate = gate;
         fixture.Host.TabletMentionOnly = false;
-        var first = fixture.Host.SubmitTabletSpeech(pkg.Roles[0].RoleId, "给个提示");
-        var second = fixture.Host.SubmitTabletSpeech(pkg.Roles[0].RoleId, "给个提示");
+        TabletSpeechAck first;
+        TabletSpeechAck second;
+        try
+        {
+            first = fixture.Host.SubmitTabletSpeech(pkg.Roles[0].RoleId, "给个提示");
+            second = fixture.Host.SubmitTabletSpeech(pkg.Roles[0].RoleId, "给个提示");
+        }
+        finally
+        {
+            gate.TrySetResult(true);
+        }
         await first.Completion;
         await second.Completion;
 
@@ -289,32 +299,42 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         var dbRoot = Path.Combine(_root, "host-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dbRoot);
         var store = new SessionStore(Path.Combine(dbRoot, "sessions.db"));
-        var ct = TestContext.Current.CancellationToken;
-        await store.InitializeAsync(ct);
-
-        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
-        var gateway = new TestGateway();
-        var tts = new SilentTts();
-        var bus = new NoopBus();
-        var director = new HostDirector(gateway, tts, bus);
-        var host = new HostViewModel(
-            director,
-            () => settings,
-            new HostIntentRouter(),
-            new CommandDispatcher(store),
-            store,
-            tts,
-            showControlBus: bus)
+        HostViewModel? host = null;
+        try
         {
-            TabletContent = tabletContent,
-        };
+            var ct = TestContext.Current.CancellationToken;
+            await store.InitializeAsync(ct);
 
-        await host.LoadPackageAsync(package);
-        await host.Session.ExecuteAsync(GameCommandType.Start);
-        await WaitUntilAsync(() => !host.IsBusy);
-        gateway.Requests.Clear();
+            var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
+            var gateway = new TestGateway();
+            var tts = new SilentTts();
+            var bus = new NoopBus();
+            var director = new HostDirector(gateway, tts, bus);
+            host = new HostViewModel(
+                director,
+                () => settings,
+                new HostIntentRouter(),
+                new CommandDispatcher(store),
+                store,
+                tts,
+                showControlBus: bus)
+            {
+                TabletContent = tabletContent,
+            };
 
-        return new VmFixture(dbRoot, host, store, gateway);
+            await host.LoadPackageAsync(package);
+            await host.Session.ExecuteAsync(GameCommandType.Start);
+            await WaitUntilAsync(() => !host.IsBusy);
+            gateway.Requests.Clear();
+
+            return new VmFixture(dbRoot, host, store, gateway);
+        }
+        catch
+        {
+            host?.Dispose();
+            store.Dispose();
+            throw;
+        }
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
@@ -337,7 +357,6 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         {
             Host.Dispose();
             Store.Dispose();
-            SqliteConnection.ClearAllPools();
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }
@@ -346,6 +365,7 @@ public sealed class TopicHintHostViewModelTests : IDisposable
     {
         public List<MagpieCompletionRequest> Requests { get; } = [];
         public string NextReply { get; set; } = "默认回复。";
+        public TaskCompletionSource<bool>? Gate { get; set; }
 
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<string>>(["test-model"]);
@@ -355,14 +375,27 @@ public sealed class TopicHintHostViewModelTests : IDisposable
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            await Task.Yield();
+            if (Gate is { } gate)
+            {
+                await gate.Task.WaitAsync(cancellationToken);
+            }
+            else
+            {
+                await Task.Yield();
+            }
+
             yield return new MagpieStreamChunk(NextReply);
         }
 
-        public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken)
+        public async Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            return Task.FromResult(NextReply);
+            if (Gate is { } gate)
+            {
+                await gate.Task.WaitAsync(cancellationToken);
+            }
+
+            return NextReply;
         }
     }
 

@@ -22,7 +22,6 @@ public sealed class HostConversationTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -37,7 +36,7 @@ public sealed class HostConversationTests : IDisposable
     {
         var gateway = new CountingGateway();
         var tts = new CountingTts();
-        var host = await NewHostAsync(gateway, tts, autoRead: true);
+        using var host = await NewHostAsync(gateway, tts, autoRead: true);
         await host.LoadDemoAsync();
 
         var before = host.Messages.Count;
@@ -121,7 +120,7 @@ public sealed class HostConversationTests : IDisposable
         {
             SpeakGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
         };
-        var host = await NewHostAsync(gateway, tts, autoRead: false);
+        using var host = await NewHostAsync(gateway, tts, autoRead: false);
         await host.LoadPackageAsync(OpeningSpeechPackage(
             scriptedSequence:
             [
@@ -149,7 +148,7 @@ public sealed class HostConversationTests : IDisposable
         {
             SpeakGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
         };
-        var host = await NewHostAsync(new CountingGateway(), tts, autoRead: false);
+        using var host = await NewHostAsync(new CountingGateway(), tts, autoRead: false);
         Assert.False(host.PauseSpeakingForTablet());
         await host.LoadPackageAsync(OpeningSpeechPackage(
             scriptedSequence:
@@ -178,7 +177,7 @@ public sealed class HostConversationTests : IDisposable
         const string sentence = "夜色落下，玩家们听见远处的钟声。";
         var gateway = new StreamingCueGateway("〔cue:bgm:night", $"〕{sentence}");
         var tts = new CountingTts();
-        var host = await NewHostAsync(gateway, tts, autoRead: true);
+        using var host = await NewHostAsync(gateway, tts, autoRead: true);
         await host.LoadDemoAsync();
 
         host.InputText = "请开始讲述。";
@@ -208,7 +207,7 @@ public sealed class HostConversationTests : IDisposable
     {
         var gateway = new CountingGateway();
         var tts = new CountingTts();
-        var host = await NewHostAsync(gateway, tts, autoRead: false);
+        using var host = await NewHostAsync(gateway, tts, autoRead: false);
         await host.LoadDemoAsync();
 
         host.InputText = "再讲一次规则。";
@@ -237,7 +236,7 @@ public sealed class HostConversationTests : IDisposable
     {
         var gateway = new CountingGateway { Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
         var tts = new CountingTts();
-        var host = await NewHostAsync(gateway, tts, autoRead: true);
+        using var host = await NewHostAsync(gateway, tts, autoRead: true);
         await host.LoadDemoAsync();
 
         var revisionBefore = host.Session.Revision;
@@ -276,7 +275,7 @@ public sealed class HostConversationTests : IDisposable
                 null,
             ],
         };
-        var host = await NewHostAsync(gateway, tts, autoRead: false);
+        using var host = await NewHostAsync(gateway, tts, autoRead: false);
         await host.LoadDemoAsync();
         host.InputText = "先生成一条可重播的合成回复。";
         await host.SendAsync();
@@ -318,7 +317,7 @@ public sealed class HostConversationTests : IDisposable
         var firstGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gateway = new CountingGateway { Gates = [firstGate, secondGate] };
-        var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
+        using var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
         await host.LoadDemoAsync();
 
         host.InputText = "第一个问题";
@@ -368,7 +367,7 @@ public sealed class HostConversationTests : IDisposable
     {
         var gateway = new CountingGateway();
         var tts = new CountingTts();
-        var host = await NewHostAsync(gateway, tts, autoRead: true);
+        using var host = await NewHostAsync(gateway, tts, autoRead: true);
         await host.LoadDemoAsync();
         await host.Session.ExecuteAsync(GameCommandType.Start);
         await host.Session.ExecuteAsync(GameCommandType.Advance);
@@ -394,7 +393,7 @@ public sealed class HostConversationTests : IDisposable
     public async Task Follow_up_includes_previous_player_and_model_turns_once()
     {
         var gateway = new CountingGateway();
-        var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
+        using var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
         await host.LoadDemoAsync();
         host.InputText = "请介绍故事背景，不要复述时长。";
         await host.SendAsync();
@@ -414,7 +413,7 @@ public sealed class HostConversationTests : IDisposable
     public async Task Switching_script_keeps_previous_players_out_of_the_new_conversation()
     {
         var gateway = new CountingGateway();
-        var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
+        using var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
         await host.LoadDemoAsync();
         host.InputText = "上一局玩家的独有提问。";
         await host.SendAsync();
@@ -440,12 +439,12 @@ public sealed class HostConversationTests : IDisposable
         await store.InitializeAsync(TestContext.Current.CancellationToken);
 
         // 先有一局演示存档：没装载剧本时「继续一局」恢复的就是它。
-        var setup = NewHost(new CountingGateway(), new CountingTts(), store, autoRead: false);
+        using var setup = NewHost(new CountingGateway(), new CountingTts(), store, autoRead: false);
         await setup.LoadDemoAsync();
 
         // 重启后什么都没装载，直接「继续一局」。
         var gateway = new CountingGateway();
-        var host = NewHost(gateway, new CountingTts(), store, autoRead: false);
+        using var host = NewHost(gateway, new CountingTts(), store, autoRead: false);
         await host.ResumeAsync();
 
         host.InputText = "记住这句话：门后是仓库。";
@@ -460,7 +459,7 @@ public sealed class HostConversationTests : IDisposable
 
         // 再重启一次：记忆要接得上，新一轮请求里带着上一轮的原话
         var reopenedGateway = new CountingGateway();
-        var reopened = NewHost(reopenedGateway, new CountingTts(), store, autoRead: false);
+        using var reopened = NewHost(reopenedGateway, new CountingTts(), store, autoRead: false);
         await reopened.ResumeAsync();
 
         reopened.InputText = "我刚才说了什么？";
@@ -477,7 +476,7 @@ public sealed class HostConversationTests : IDisposable
         var gateway = new CountingGateway();
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var tts = new CountingTts { ReplayGate = gate };
-        var host = await NewHostAsync(gateway, tts, autoRead: true);
+        using var host = await NewHostAsync(gateway, tts, autoRead: true);
         await host.LoadDemoAsync();
         await host.Session.ExecuteAsync(GameCommandType.Start);
         await WaitUntilAsync(() => !host.IsBusy);
@@ -514,7 +513,7 @@ public sealed class HostConversationTests : IDisposable
     {
         var gateway = new CountingGateway();
         var tts = new CountingTts { ReplayError = DomainErrorCode.TTS_UNAVAILABLE };
-        var host = await NewHostAsync(gateway, tts, autoRead: true);
+        using var host = await NewHostAsync(gateway, tts, autoRead: true);
         await host.LoadDemoAsync();
 
         host.InputText = "再讲一次规则。";
@@ -538,7 +537,7 @@ public sealed class HostConversationTests : IDisposable
     {
         var gateway = new CountingGateway();
         var tts = new CountingTts();
-        var host = await NewHostAsync(gateway, tts, autoRead: true);
+        using var host = await NewHostAsync(gateway, tts, autoRead: true);
 
         var store = new SessionStore(Path.Combine(_root, "sessions-op.sqlite"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
@@ -573,7 +572,7 @@ public sealed class HostConversationTests : IDisposable
     public async Task Tablet_speech_is_signed_in_the_timeline_and_in_the_memory()
     {
         var gateway = new CountingGateway();
-        var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
+        using var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
         await host.LoadDemoAsync();
 
         host.InputText = "电脑草稿";
@@ -601,7 +600,7 @@ public sealed class HostConversationTests : IDisposable
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gateway = new CountingGateway { Gate = gate };
-        var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
+        using var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
         await host.LoadDemoAsync();
 
         var ack1 = host.SubmitTabletSpeech("甲", "一");
@@ -628,7 +627,7 @@ public sealed class HostConversationTests : IDisposable
         {
             var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var gateway = new CountingGateway { Gate = gate };
-            var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
+            using var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
             await host.LoadDemoAsync();
 
             host.InputText = "电脑的话";
@@ -647,7 +646,7 @@ public sealed class HostConversationTests : IDisposable
         {
             var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var gateway = new CountingGateway { Gate = gate };
-            var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
+            using var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
             await host.LoadDemoAsync();
 
             var ack = host.SubmitTabletSpeech("甲", "平板的话");
@@ -671,7 +670,7 @@ public sealed class HostConversationTests : IDisposable
         var speakGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gateway = new CountingGateway { Gate = modelGate };
         var tts = new CountingTts { SpeakGate = speakGate };
-        var host = await NewHostAsync(gateway, tts, autoRead: true);
+        using var host = await NewHostAsync(gateway, tts, autoRead: true);
         await host.LoadDemoAsync();
 
         // 1. 生成中
@@ -701,7 +700,7 @@ public sealed class HostConversationTests : IDisposable
     public async Task Tablet_advance_phrase_is_only_a_proposal()
     {
         var gateway = new CountingGateway();
-        var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
+        using var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
         await host.LoadDemoAsync();
 
         var revisionBefore = host.Session.Revision;
@@ -722,7 +721,7 @@ public sealed class HostConversationTests : IDisposable
     public async Task Tablet_compact_phrases_are_plain_speech(string phrase)
     {
         var gateway = new CountingGateway();
-        var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
+        using var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
         await host.LoadDemoAsync();
 
         var ack = host.SubmitTabletSpeech("甲", phrase);
@@ -737,7 +736,7 @@ public sealed class HostConversationTests : IDisposable
     public async Task Tablet_submit_rejects_empty_no_session_and_no_model()
     {
         var gateway = new CountingGateway();
-        var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
+        using var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
 
         // 未 LoadDemoAsync 时 NoSession
         var noSessionAck = host.SubmitTabletSpeech("甲", "你好");
@@ -755,7 +754,7 @@ public sealed class HostConversationTests : IDisposable
         var store = new SessionStore(Path.Combine(_root, "sessions-nomodel.db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
         var noModelSettings = ToolSettings.Default with { ModelId = "", AutoRead = false, TabletMentionOnly = false };
-        var noModelHost = new HostViewModel(
+        using var noModelHost = new HostViewModel(
             new HostDirector(gateway, new CountingTts()),
             () => noModelSettings,
             new HostIntentRouter(),

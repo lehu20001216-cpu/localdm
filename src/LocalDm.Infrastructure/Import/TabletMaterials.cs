@@ -32,9 +32,9 @@ public static class TabletMaterials
         }
 
         var assetsDir = AssetsDirectory(packagePath);
-        var sidecar = Path.Combine(assetsDir, package.PackageId + ".tablet.json");
+        var sidecar = TabletPathValidation.ResolveSidecarPath(assetsDir, package.PackageId);
         // 老版本只认识普通旁路文件，避免它忽略授权字段而公开专属卡。
-        var accessControlledSidecar = Path.Combine(assetsDir, package.PackageId + ".tablet.private.json");
+        var accessControlledSidecar = TabletPathValidation.ResolveSidecarPath(assetsDir, package.PackageId, isPrivate: true);
 
         lock (GateFor(package.PackageId))
         {
@@ -82,14 +82,15 @@ public static class TabletMaterials
         var mergedAssets = new Dictionary<string, TabletAsset>(ensured.Tablet.Assets, StringComparer.Ordinal);
         if (preservedIntroAssets is not null)
         {
-            var newAssetRoot = Path.Combine(assetsDir, ensured.Tablet.AssetRootFingerprint);
+            var newAssetRoot = TabletPathValidation.ResolveAssetRoot(assetsDir, ensured.Tablet.AssetRootFingerprint);
             foreach (var asset in preservedIntroAssets)
             {
                 // 如果新指纹目录还没有旧目录里的立绘文件，尝试从旧指纹目录复制过来。
                 if (!mergedAssets.ContainsKey(asset.AssetId) && package.Tablet?.AssetRootFingerprint is { Length: > 0 } oldFp)
                 {
-                    var oldFile = Path.Combine(assetsDir, oldFp, asset.RelativePath.Replace('/', Path.DirectorySeparatorChar));
-                    var newFile = Path.Combine(newAssetRoot, asset.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+                    var oldAssetRoot = TabletPathValidation.ResolveAssetRoot(assetsDir, oldFp);
+                    var oldFile = TabletPathValidation.ResolveContainedPath(oldAssetRoot, asset.RelativePath);
+                    var newFile = TabletPathValidation.ResolveContainedPath(newAssetRoot, asset.RelativePath);
                     if (File.Exists(oldFile))
                     {
                         Directory.CreateDirectory(Path.GetDirectoryName(newFile)!);
@@ -111,10 +112,10 @@ public static class TabletMaterials
 
     internal static void SyncSidecarIfPresent(string packageId, string assetsDir, TabletManifest manifest)
     {
+        var sidecar = TabletPathValidation.ResolveSidecarPath(assetsDir, packageId);
+        var privateSidecar = TabletPathValidation.ResolveSidecarPath(assetsDir, packageId, isPrivate: true);
         lock (GateFor(packageId))
         {
-            var sidecar = Path.Combine(assetsDir, packageId + ".tablet.json");
-            var privateSidecar = Path.Combine(assetsDir, packageId + ".tablet.private.json");
             var hasPrivate = manifest.Cards.Values.Any(card => card.RequiresGrant);
             if (File.Exists(sidecar) || File.Exists(privateSidecar))
             {
@@ -199,7 +200,8 @@ public static class TabletMaterials
         {
             LocalDm.Core.Diagnostics.RunLog.Write("Import", $"平板材料 {packageId} 受限清单源已变化，需要在向导里重新确认；保留人工结果和原文件。");
         }
-        if (!Directory.Exists(Path.Combine(assetsDir, manifest.AssetRootFingerprint)))
+        var assetRoot = TabletPathValidation.ResolveAssetRoot(assetsDir, manifest.AssetRootFingerprint);
+        if (!Directory.Exists(assetRoot))
             LocalDm.Core.Diagnostics.RunLog.Write("Import", $"平板材料 {packageId} 受限清单资产目录缺失，需要在向导里重新确认；保留原文件。");
         return manifest with { SidecarSourceFingerprint = null };
     }
@@ -238,10 +240,22 @@ public static class TabletMaterials
     private static TabletManifest? TryRead(string sidecar, string assetsDir, string fingerprint)
     {
         var manifest = ReadManifest(sidecar);
-        return manifest is { ManifestVersion: TabletManifest.CurrentManifestVersion }
-            && string.Equals(manifest.SidecarSourceFingerprint, fingerprint, StringComparison.Ordinal)
-            && Directory.Exists(Path.Combine(assetsDir, manifest.AssetRootFingerprint))
-            ? manifest with { SidecarSourceFingerprint = null }
-            : null;
+        if (manifest is not { ManifestVersion: TabletManifest.CurrentManifestVersion }
+            || !string.Equals(manifest.SidecarSourceFingerprint, fingerprint, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        try
+        {
+            var assetRoot = TabletPathValidation.ResolveAssetRoot(assetsDir, manifest.AssetRootFingerprint);
+            return Directory.Exists(assetRoot)
+                ? manifest with { SidecarSourceFingerprint = null }
+                : null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 }

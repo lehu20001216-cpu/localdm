@@ -30,7 +30,6 @@ public sealed class DmConversationTests : IDisposable
 
     public void Dispose()
     {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -177,7 +176,7 @@ public sealed class DmConversationTests : IDisposable
     {
         // 对话不长，占用一直低于 80%：一轮都不整理。
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         for (var i = 0; i < 4; i++)
@@ -195,7 +194,7 @@ public sealed class DmConversationTests : IDisposable
     {
         // 一直聊到占用越过 80%：整理会自动发生，而且发生在越线那一轮之前。
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         await TalkUntilFirstCompactionAsync(host);
@@ -212,7 +211,7 @@ public sealed class DmConversationTests : IDisposable
     {
         // 靠对话本身变长把占用顶上去，不用假用量。
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         await TalkUntilAsync(host, h => h.Conversation.CompactionCount >= 1);
@@ -235,7 +234,7 @@ public sealed class DmConversationTests : IDisposable
     {
         // 靠对话变长连续整理两次，第二份备忘里要能看到第一份。
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         await TalkUntilAsync(host, h => h.Conversation.CompactionCount >= 1);
@@ -257,7 +256,7 @@ public sealed class DmConversationTests : IDisposable
     public async Task Compaction_request_uses_the_same_system_message_as_a_normal_turn()
     {
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         await TalkUntilAsync(host, h => h.Conversation.CompactionCount >= 1);
@@ -272,7 +271,7 @@ public sealed class DmConversationTests : IDisposable
     {
         // 人工验收里备忘把未发放的卡面细节写了进去：整理请求必须明确禁止从主持资料补充。
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         await TalkUntilAsync(host, h => h.Conversation.CompactionCount >= 1);
@@ -283,14 +282,14 @@ public sealed class DmConversationTests : IDisposable
             "只能写【要整理的对话】和【之前的备忘】里实际出现过的内容，不能从主持资料补充任何细节",
             prompt,
             StringComparison.Ordinal);
-        Assert.Contains("玩家没有亲口读出来的卡面内容一律不写", prompt, StringComparison.Ordinal);
+        Assert.Contains("已经当众讲解过的卡面内容可按当时原话记，未提及的正文不写", prompt, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task Tablet_and_desktop_submits_are_busy_while_automatic_compaction_is_pending()
     {
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         var compactionGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -347,7 +346,7 @@ public sealed class DmConversationTests : IDisposable
     public async Task Failed_compaction_keeps_the_conversation_and_still_sends_the_turn()
     {
         var gateway = new ScriptedGateway { FailCompaction = true };
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         var before = gateway.Requests.Count;
@@ -367,7 +366,7 @@ public sealed class DmConversationTests : IDisposable
     {
         // 用量按请求内容算：一轮真实占用就靠说话的长短堆出来。
         var gateway = new ScriptedGateway { FailCompaction = true };
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         // 每轮说很多话：聊够几轮就真的把窗口占满了。
@@ -403,7 +402,7 @@ public sealed class DmConversationTests : IDisposable
     public async Task Manual_compaction_keeps_only_the_last_two_rounds()
     {
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         for (var i = 0; i < 4; i++)
@@ -427,7 +426,7 @@ public sealed class DmConversationTests : IDisposable
     public async Task Manual_compaction_can_retry_after_stop_without_a_late_failure_overwriting_state()
     {
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         for (var i = 0; i < 4; i++)
@@ -495,7 +494,7 @@ public sealed class DmConversationTests : IDisposable
     [Fact]
     public async Task Compact_command_is_unavailable_when_there_is_nothing_left_to_compact()    {
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         Assert.False(host.CompactCommand.CanExecute(null));
@@ -522,7 +521,7 @@ public sealed class DmConversationTests : IDisposable
     public async Task Manual_compaction_sends_the_rounds_before_the_last_two()
     {
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         for (var i = 0; i < 3; i++)
@@ -550,7 +549,7 @@ public sealed class DmConversationTests : IDisposable
         // 只聊了一轮，从没整理过：这时候点「压缩上下文」，要说清是对话太短，
         // 不能说她「最近 2 轮之前的对话都整理过了」—— 那一次都没发生过。
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         await SendAsync(host, "第一问");
@@ -573,7 +572,7 @@ public sealed class DmConversationTests : IDisposable
         // 先真整理一次，再聊到「最近 2 轮之前又没有新内容」时再点一次：
         // 这种情况才该说「之前的对话都整理过了」，而且同样不发请求。
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         for (var i = 0; i < 3; i++)
@@ -607,7 +606,7 @@ public sealed class DmConversationTests : IDisposable
         // 主持资料自己就占了九成以上：最近 2 轮之外没有可整理的内容，
         // 压缩帮不上忙，只能提示调大窗口，而且不丢任何轮次。
         var gateway = new ScriptedGateway();
-        var host = await NewHostAsync(gateway, TinyWindow);
+        using var host = await NewHostAsync(gateway, TinyWindow);
         await host.LoadPackageAsync(HeavyHandbookPackage());
 
         Assert.True(LastRatio(host) >= 1.0, "这一组用例要求主持资料自己就把窗口占满。");
@@ -703,7 +702,7 @@ public sealed class DmConversationTests : IDisposable
     public async Task A_failed_turn_does_not_put_the_player_words_into_the_memory()
     {
         var gateway = new ScriptedGateway { FailTurn = true };
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         host.InputText = "这一句不该进记忆";
@@ -882,6 +881,7 @@ public sealed class DmConversationTests : IDisposable
             ModelId = "test-model",
             AutoRead = false,
             ContextWindowTokens = contextWindow,
+            TabletMentionOnly = false,
         };
 
         var host = new HostViewModel(

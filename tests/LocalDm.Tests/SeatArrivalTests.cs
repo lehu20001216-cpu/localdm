@@ -110,47 +110,53 @@ public sealed class SeatArrivalTests
         });
         await using var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], Path.GetTempPath());
         int port = await TabletTestEndpoint.StartAsync(app, ct);
-        var state = app.Services.GetRequiredService<TabletSpikeState>();
-        HttpClient Device(char id, bool secret = true)
+        try
         {
-            var client = new HttpClient(new HttpClientHandler { UseCookies = false }) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, new string(id, 20));
-            if (secret) client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string(id, 48));
-            return client;
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            HttpClient Device(char id, bool secret = true)
+            {
+                var client = new HttpClient(new HttpClientHandler { UseCookies = false }) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, new string(id, 20));
+                if (secret) client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string(id, 48));
+                return client;
+            }
+            using var a = Device('a');
+            using var b = Device('b');
+            using var missing = Device('c', false);
+            const string press = "/tablet/seat-hold?roleId=r2&active=true&token=token0001";
+            const string release = "/tablet/seat-hold?roleId=r2&active=false&token=token0001";
+            Assert.Equal(HttpStatusCode.Forbidden, (await missing.PostAsync(press, null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await a.PostAsync(press, null, ct)).StatusCode);
+            using var catalog = JsonDocument.Parse(await a.GetStringAsync("/tablet/catalog", ct));
+            Assert.False(catalog.RootElement.GetProperty("sessionStarted").GetBoolean());
+            Assert.DoesNotContain("book", catalog.RootElement.GetProperty("roles").GetRawText(), StringComparison.OrdinalIgnoreCase);
+            await b.GetStringAsync("/tablet/catalog", ct);
+            using var wrong = Device('a', false);
+            wrong.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('z',48));
+            Assert.Equal(HttpStatusCode.Forbidden, (await wrong.PostAsync(press,null,ct)).StatusCode);
+            Assert.Empty(state.HeldSeats);
+            Assert.Equal(HttpStatusCode.OK, (await a.PostAsync(press, null, ct)).StatusCode);
+            Assert.Equal(new[]{"r2"}, state.HeldSeats);
+            Assert.Empty(state.ClaimedRoles);
+            Assert.Equal(HttpStatusCode.TooManyRequests, (await a.PostAsync(press, null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await a.PostAsync(release, null, ct)).StatusCode);
+            Assert.Empty(state.HeldSeats);
+            await Task.Delay(250, ct);
+            await a.PostAsync(press.Replace("0001","0002"), null, ct);
+            await a.PostAsync(release, null, ct);
+            Assert.Single(state.HeldSeats);
+            await Task.Delay(2550, ct);
+            Assert.Empty(state.HeldSeats);
+            await a.PostAsync(press.Replace("0001","0003"), null, ct);
+            Assert.Equal(HttpStatusCode.OK, (await b.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
+            Assert.Empty(state.HeldSeats);
+            var race = await Task.WhenAll(a.PostAsync("/tablet/claim?roleId=r4", null, ct), b.PostAsync("/tablet/claim?roleId=r4", null, ct));
+            Assert.Single(race, res => res.StatusCode == HttpStatusCode.OK);
+            Assert.Single(race, res => res.StatusCode == HttpStatusCode.Conflict);
         }
-        using var a = Device('a');
-        using var b = Device('b');
-        using var missing = Device('c', false);
-        const string press = "/tablet/seat-hold?roleId=r2&active=true&token=token0001";
-        const string release = "/tablet/seat-hold?roleId=r2&active=false&token=token0001";
-        Assert.Equal(HttpStatusCode.Forbidden, (await missing.PostAsync(press, null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await a.PostAsync(press, null, ct)).StatusCode);
-        using var catalog = JsonDocument.Parse(await a.GetStringAsync("/tablet/catalog", ct));
-        Assert.False(catalog.RootElement.GetProperty("sessionStarted").GetBoolean());
-        Assert.DoesNotContain("book", catalog.RootElement.GetProperty("roles").GetRawText(), StringComparison.OrdinalIgnoreCase);
-        await b.GetStringAsync("/tablet/catalog", ct);
-        using var wrong = Device('a', false);
-        wrong.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('z',48));
-        Assert.Equal(HttpStatusCode.Forbidden, (await wrong.PostAsync(press,null,ct)).StatusCode);
-        Assert.Empty(state.HeldSeats);
-        Assert.Equal(HttpStatusCode.OK, (await a.PostAsync(press, null, ct)).StatusCode);
-        Assert.Equal(new[]{"r2"}, state.HeldSeats);
-        Assert.Empty(state.ClaimedRoles);
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await a.PostAsync(press, null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await a.PostAsync(release, null, ct)).StatusCode);
-        Assert.Empty(state.HeldSeats);
-        await Task.Delay(250, ct);
-        await a.PostAsync(press.Replace("0001","0002"), null, ct);
-        await a.PostAsync(release, null, ct);
-        Assert.Single(state.HeldSeats);
-        await Task.Delay(2550, ct);
-        Assert.Empty(state.HeldSeats);
-        await a.PostAsync(press.Replace("0001","0003"), null, ct);
-        Assert.Equal(HttpStatusCode.OK, (await b.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
-        Assert.Empty(state.HeldSeats);
-        var race = await Task.WhenAll(a.PostAsync("/tablet/claim?roleId=r4", null, ct), b.PostAsync("/tablet/claim?roleId=r4", null, ct));
-        Assert.Single(race, res => res.StatusCode == HttpStatusCode.OK);
-        Assert.Single(race, res => res.StatusCode == HttpStatusCode.Conflict);
-        await app.StopAsync(ct);
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 }

@@ -21,12 +21,16 @@ namespace LocalDm.Tests;
 public sealed class TabletMentionTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "localdm-mention-" + Guid.NewGuid().ToString("N"));
+    private readonly List<SessionStore> _stores = [];
 
     public TabletMentionTests() => Directory.CreateDirectory(_root);
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
+        foreach (var store in _stores)
+        {
+            store.Dispose();
+        }
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -80,6 +84,7 @@ public sealed class TabletMentionTests : IDisposable
         string? modelId = "test-model")
     {
         var store = new SessionStore(Path.Combine(_root, $"s-{Guid.NewGuid():N}.db"));
+        _stores.Add(store);
         await store.InitializeAsync(TestContext.Current.CancellationToken);
         var settings = ToolSettings.Default with
         {
@@ -273,32 +278,38 @@ public sealed class TabletMentionTests : IDisposable
             ["--urls", TabletTestEndpoint.ListenUrl],
             Path.GetTempPath());
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-
-        using var devA = new HttpClient(new HttpClientHandler { UseCookies = false })
+        try
         {
-            BaseAddress = new Uri($"http://127.0.0.1:{port}"),
-        };
-        devA.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, new string('m', 20));
-        devA.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('m', 48));
+            using var devA = new HttpClient(new HttpClientHandler { UseCookies = false })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+            };
+            devA.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, new string('m', 20));
+            devA.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('m', 48));
 
-        await devA.PostAsync("/tablet/join", null, ct);
-        await devA.PostAsync("/tablet/claim?roleId=r1", null, ct);
+            await devA.PostAsync("/tablet/join", null, ct);
+            await devA.PostAsync("/tablet/claim?roleId=r1", null, ct);
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar?kind=mbti&id=INVALID-m", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar?kind=mbti&id=INFJ-x", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar?kind=mbti", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar?kind=mbti&id=INVALID-m", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar?kind=mbti&id=INFJ-x", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await devA.PostAsync("/tablet/avatar?kind=mbti", null, ct)).StatusCode);
 
-        var okResp = await devA.PostAsync("/tablet/avatar?kind=mbti&id=INFJ-m", null, ct);
-        Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
+            using var okResp = await devA.PostAsync("/tablet/avatar?kind=mbti&id=INFJ-m", null, ct);
+            Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
 
-        var state = app.Services.GetRequiredService<TabletSpikeState>();
-        Assert.Equal("mbti:INFJ-m", state.Session("app-" + new string('m', 20)).AvatarToken);
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            Assert.Equal("mbti:INFJ-m", state.Session("app-" + new string('m', 20)).AvatarToken);
 
-        await devA.PostAsync("/tablet/release", null, ct);
-        Assert.Equal("mbti:INFJ-m", state.Session("app-" + new string('m', 20)).AvatarToken);
+            await devA.PostAsync("/tablet/release", null, ct);
+            Assert.Equal("mbti:INFJ-m", state.Session("app-" + new string('m', 20)).AvatarToken);
 
-        await devA.PostAsync("/tablet/claim?roleId=r2", null, ct);
-        var catalogJson = await devA.GetFromJsonAsync<JsonElement>("/tablet/catalog", ct);
-        Assert.Equal("mbti:INFJ-m", catalogJson.GetProperty("avatars").GetProperty("r2").GetString());
+            await devA.PostAsync("/tablet/claim?roleId=r2", null, ct);
+            var catalogJson = await devA.GetFromJsonAsync<JsonElement>("/tablet/catalog", ct);
+            Assert.Equal("mbti:INFJ-m", catalogJson.GetProperty("avatars").GetProperty("r2").GetString());
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 }

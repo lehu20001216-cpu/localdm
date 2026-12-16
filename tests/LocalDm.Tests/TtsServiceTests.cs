@@ -117,7 +117,8 @@ public sealed class TtsServiceTests
     [Fact]
     public void Empty_text_is_rejected_before_playback()
     {
-        using var tts = new TtsService();
+        using var mixer = new AudioMixerHost(openOutputDevice: false);
+        using var tts = new TtsService(null, mixer);
         var item = new SpeechItem
         {
             SpeechId = "s1",
@@ -132,7 +133,8 @@ public sealed class TtsServiceTests
     [Fact]
     public async Task Stop_before_speak_does_not_throw()
     {
-        using var tts = new TtsService();
+        using var mixer = new AudioMixerHost(openOutputDevice: false);
+        await using var tts = new TtsService(null, mixer);
         tts.Stop();
         await Task.CompletedTask;
         Assert.False(tts.IsSpeaking);

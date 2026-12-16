@@ -28,7 +28,6 @@ public sealed class HostPublicFeedTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -42,7 +41,7 @@ public sealed class HostPublicFeedTests : IDisposable
     public async Task T5_reply_keeps_actual_per_turn_label_after_reload()
     {
         using var store = await NewStoreAsync();
-        var host = NewHost(store, out _);
+        using var host = NewHost(store, out _);
         await host.LoadDemoAsync();
         await host.SendWithModelAsync("本轮测试一", "claude/opus-5.5", null);
         await WaitForFeedAsync(store, "session-demo", 2);
@@ -76,7 +75,7 @@ public sealed class HostPublicFeedTests : IDisposable
     {
         var path = Path.Combine(_root, "legacy.db");
         var ct = TestContext.Current.CancellationToken;
-        await using (var old = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString()))
+        await using (var old = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
         {
             await old.OpenAsync(ct);
             await using var cmd = old.CreateCommand();
@@ -115,7 +114,7 @@ public sealed class HostPublicFeedTests : IDisposable
             Assert.Null(saved.HostModelLabel);
             Assert.False(System.Text.Json.JsonSerializer.SerializeToElement(saved).TryGetProperty("hostModelLabel", out _));
         }
-        await using var verify = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString());
+        await using var verify = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
         await verify.OpenAsync(ct);
         await using var count = verify.CreateCommand();
         count.CommandText = "SELECT COUNT(*) FROM public_messages WHERE host_model_label IS NOT NULL";
@@ -126,7 +125,7 @@ public sealed class HostPublicFeedTests : IDisposable
     public async Task A_chat_turn_lands_in_the_public_feed()
     {
         using var store = await NewStoreAsync();
-        var host = NewHost(store, out var gateway);
+        using var host = NewHost(store, out var gateway);
 
         await host.LoadDemoAsync();
         host.InputText = "我们去检查一下码头。";
@@ -153,7 +152,7 @@ public sealed class HostPublicFeedTests : IDisposable
     public async Task Local_hints_do_not_enter_the_public_feed()
     {
         using var store = await NewStoreAsync();
-        var host = NewHost(store, out _);
+        using var host = NewHost(store, out _);
 
         await host.LoadDemoAsync();
 
@@ -177,7 +176,7 @@ public sealed class HostPublicFeedTests : IDisposable
         await store.InitializeAsync(TestContext.Current.CancellationToken);
         await BreakPublicMessageTableAsync(path);
 
-        var host = NewHost(store, out _);
+        using var host = NewHost(store, out _);
         await host.LoadDemoAsync();
 
         host.InputText = "记住这句话。";
@@ -213,7 +212,7 @@ public sealed class HostPublicFeedTests : IDisposable
         await store.InitializeAsync(TestContext.Current.CancellationToken);
         await BreakPublicMessageTableAsync(path);
 
-        var host = NewHost(store, out _);
+        using var host = NewHost(store, out _);
         await host.LoadDemoAsync();
         host.InputText = "上一局的话。";
         await host.SendAsync();
@@ -235,7 +234,7 @@ public sealed class HostPublicFeedTests : IDisposable
     public async Task Two_sessions_keep_their_own_public_feeds()
     {
         using var store = await NewStoreAsync();
-        var host = NewHost(store, out _);
+        using var host = NewHost(store, out _);
 
         await host.LoadDemoAsync();
         host.InputText = "演示这一局说的话。";
@@ -301,7 +300,7 @@ public sealed class HostPublicFeedTests : IDisposable
         var saved = await store.ReadPublicMessagesAsync(sessionId, 0, 1000, TestContext.Current.CancellationToken);
         var latestPageFirst = saved[^500].Text;
         var earlierPageLast = saved[^501].Text;
-        var resumedHost = NewHost(store, out _);
+        using var resumedHost = NewHost(store, out _);
         await resumedHost.LoadPackageAsync(package);
 
         Assert.True(resumedHost.HasEarlierMessages);
@@ -319,7 +318,7 @@ public sealed class HostPublicFeedTests : IDisposable
     public async Task Local_diagnostics_do_not_enter_the_public_feed()
     {
         using var store = await NewStoreAsync();
-        var host = NewHost(store, out _);
+        using var host = NewHost(store, out _);
 
         await host.LoadDemoAsync();
 
@@ -388,7 +387,7 @@ public sealed class HostPublicFeedTests : IDisposable
     /// <summary>把公开消息表换成一条永远不通过的约束：写进去就失败。</summary>
     private static async Task BreakPublicMessageTableAsync(string path)
     {
-        await using var connection = new SqliteConnection($"Data Source={path}");
+        await using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
         await connection.OpenAsync(TestContext.Current.CancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText =
@@ -404,7 +403,7 @@ public sealed class HostPublicFeedTests : IDisposable
     /// <summary>把约束去掉，恢复成能写的表。</summary>
     private static async Task RepairPublicMessageTableAsync(string path)
     {
-        await using var connection = new SqliteConnection($"Data Source={path}");
+        await using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
         await connection.OpenAsync(TestContext.Current.CancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText =

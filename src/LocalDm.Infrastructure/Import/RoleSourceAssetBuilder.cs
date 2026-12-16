@@ -358,7 +358,8 @@ public static class RoleSourceAssetBuilder
         });
 
         rendered.Seek(0);
-        using var reader = new DataReader(rendered.GetInputStreamAt(0));
+        using var inputStream = rendered.GetInputStreamAt(0);
+        using var reader = new DataReader(inputStream);
         var renderedLength = checked((uint)rendered.Size);
         await reader.LoadAsync(renderedLength);
         var renderedBytes = new byte[checked((int)renderedLength)];

@@ -83,69 +83,76 @@ public sealed partial class PackageRoleSourceTests
         }));
         await using var app = TabletWebHost.Create(content, feed, ["--urls", TabletTestEndpoint.ListenUrl], _root, time: clock);
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        var state = app.Services.GetRequiredService<TabletSpikeState>();
-        using var owner = RoundClient(port, 'a');
-        using var peer = RoundClient(port, 'b');
-        using var replacement = RoundClient(port, 'c');
-        const string claim = "/tablet/claim?roleId=role";
-        const string open = "/tablet/role/open-round/";
-        const string book = "/tablet/role/book";
-        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync(claim, null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await peer.PostAsync("/tablet/claim?roleId=peer", null, ct)).StatusCode);
-        _ = await owner.GetStringAsync("/tablet/catalog", ct);
-        var response = await owner.GetFromJsonAsync<JsonElement>(book, ct);
-        var entry = response.GetProperty("roundUnseal");
-        var binding = entry.GetProperty("binding").GetString();
-        Assert.Equal(3, response.GetProperty("sourcePageCount").GetInt32());
-        var ends = entry.GetProperty("rounds").EnumerateArray().ToArray();
-        Assert.Equal(["round-1", "round-2"], ends.Select(x => x.GetProperty("roundId").GetString()).ToArray());
-        Assert.Equal([2, 3], ends.Select(x => x.GetProperty("endPage").GetInt32()).ToArray());
-        var peerBook = await peer.GetFromJsonAsync<JsonElement>(book, ct);
-        var peerRound = Assert.Single(peerBook.GetProperty("roundUnseal").GetProperty("rounds").EnumerateArray());
-        Assert.Equal(1, peerRound.GetProperty("endPage").GetInt32());
-        var identity = entry.GetProperty("identity").Deserialize<TabletTaskIdentity>(JsonSerializerOptions.Web)!;
-        var key = "app-" + new string('a', 20);
-        Assert.True(state.TryUpdateReadingProgress(key, identity, 177, 19, "1.5", false, false, 1, 1, out _));
-
-        Task<HttpResponseMessage> Open(string id) => owner.PostAsJsonAsync(open + id, new { identity, binding, page = 3 }, ct);
-        Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await Open("unknown")).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await peer.PostAsJsonAsync(open + "round-1", new { identity, binding }, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(open + "round-1",
-            new { binding, identity = identity with { ClaimEpoch = identity.ClaimEpoch - 1 } }, ct)).StatusCode);
-        Assert.Empty(feed.Writes);
-
-        var both = await Task.WhenAll(Open("round-1"), Open("round-1"));
-        Assert.All(both, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
-        Assert.Equal(("role", 2), Assert.Single(feed.Writes));
-        Assert.Equal(2, (await owner.GetFromJsonAsync<JsonElement>(book, ct)).GetProperty("openedPages").GetInt32());
-        feed.Accept = false;
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Open("round-2")).StatusCode);
-        Assert.Equal(2, (await owner.GetFromJsonAsync<JsonElement>(book, ct)).GetProperty("openedPages").GetInt32());
-        feed.Accept = true;
-        Assert.Equal(HttpStatusCode.OK, (await Open("round-2")).StatusCode);
-        var retry = await (await Open("round-1")).Content.ReadFromJsonAsync<JsonElement>(ct);
-        Assert.Equal(3, retry.GetProperty("openedPages").GetInt32());
-        Assert.Equal([2, 3, 3], feed.Writes.Select(w => w.Page).ToArray());
-        var progress = await owner.GetFromJsonAsync<JsonElement>("/tablet/role/progress", ct);
-        Assert.Equal(177, progress.GetProperty("characterOffset").GetInt64());
-        Assert.Equal(1, progress.GetProperty("settings").GetProperty("sourcePageNumber").GetInt32());
-
-        clock.Advance();
-        var catalog = await replacement.GetFromJsonAsync<JsonElement>("/tablet/catalog", ct);
-        var token = catalog.GetProperty("devices").EnumerateArray().Single(d =>
-            d.GetProperty("roleId").GetString() == "role").GetProperty("takeoverToken").GetString();
-        Assert.Equal(HttpStatusCode.OK, (await replacement.PostAsync(claim + "&takeoverToken=" + token, null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await Open("round-1")).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await replacement.PostAsJsonAsync(open + "round-1", new { identity, binding }, ct)).StatusCode);
-        var newEntry = (await replacement.GetFromJsonAsync<JsonElement>(book, ct)).GetProperty("roundUnseal");
-        Assert.NotEqual(binding, newEntry.GetProperty("binding").GetString());
-        var recovered = await replacement.PostAsJsonAsync(open + "round-1", new
+        try
         {
-            identity = newEntry.GetProperty("identity"), binding = newEntry.GetProperty("binding"),
-        }, ct);
-        Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
-        Assert.Equal(3, feed.Writes.Count);
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            using var owner = RoundClient(port, 'a');
+            using var peer = RoundClient(port, 'b');
+            using var replacement = RoundClient(port, 'c');
+            const string claim = "/tablet/claim?roleId=role";
+            const string open = "/tablet/role/open-round/";
+            const string book = "/tablet/role/book";
+            Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync(claim, null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await peer.PostAsync("/tablet/claim?roleId=peer", null, ct)).StatusCode);
+            _ = await owner.GetStringAsync("/tablet/catalog", ct);
+            var response = await owner.GetFromJsonAsync<JsonElement>(book, ct);
+            var entry = response.GetProperty("roundUnseal");
+            var binding = entry.GetProperty("binding").GetString();
+            Assert.Equal(3, response.GetProperty("sourcePageCount").GetInt32());
+            var ends = entry.GetProperty("rounds").EnumerateArray().ToArray();
+            Assert.Equal(["round-1", "round-2"], ends.Select(x => x.GetProperty("roundId").GetString()).ToArray());
+            Assert.Equal([2, 3], ends.Select(x => x.GetProperty("endPage").GetInt32()).ToArray());
+            var peerBook = await peer.GetFromJsonAsync<JsonElement>(book, ct);
+            var peerRound = Assert.Single(peerBook.GetProperty("roundUnseal").GetProperty("rounds").EnumerateArray());
+            Assert.Equal(1, peerRound.GetProperty("endPage").GetInt32());
+            var identity = entry.GetProperty("identity").Deserialize<TabletTaskIdentity>(JsonSerializerOptions.Web)!;
+            var key = "app-" + new string('a', 20);
+            Assert.True(state.TryUpdateReadingProgress(key, identity, 177, 19, "1.5", false, false, 1, 1, out _));
+
+            Task<HttpResponseMessage> Open(string id) => owner.PostAsJsonAsync(open + id, new { identity, binding, page = 3 }, ct);
+            Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await Open("unknown")).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await peer.PostAsJsonAsync(open + "round-1", new { identity, binding }, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(open + "round-1",
+                new { binding, identity = identity with { ClaimEpoch = identity.ClaimEpoch - 1 } }, ct)).StatusCode);
+            Assert.Empty(feed.Writes);
+
+            var both = await Task.WhenAll(Open("round-1"), Open("round-1"));
+            Assert.All(both, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+            Assert.Equal(("role", 2), Assert.Single(feed.Writes));
+            Assert.Equal(2, (await owner.GetFromJsonAsync<JsonElement>(book, ct)).GetProperty("openedPages").GetInt32());
+            feed.Accept = false;
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Open("round-2")).StatusCode);
+            Assert.Equal(2, (await owner.GetFromJsonAsync<JsonElement>(book, ct)).GetProperty("openedPages").GetInt32());
+            feed.Accept = true;
+            Assert.Equal(HttpStatusCode.OK, (await Open("round-2")).StatusCode);
+            var retry = await (await Open("round-1")).Content.ReadFromJsonAsync<JsonElement>(ct);
+            Assert.Equal(3, retry.GetProperty("openedPages").GetInt32());
+            Assert.Equal([2, 3, 3], feed.Writes.Select(w => w.Page).ToArray());
+            var progress = await owner.GetFromJsonAsync<JsonElement>("/tablet/role/progress", ct);
+            Assert.Equal(177, progress.GetProperty("characterOffset").GetInt64());
+            Assert.Equal(1, progress.GetProperty("settings").GetProperty("sourcePageNumber").GetInt32());
+
+            clock.Advance();
+            var catalog = await replacement.GetFromJsonAsync<JsonElement>("/tablet/catalog", ct);
+            var token = catalog.GetProperty("devices").EnumerateArray().Single(d =>
+                d.GetProperty("roleId").GetString() == "role").GetProperty("takeoverToken").GetString();
+            Assert.Equal(HttpStatusCode.OK, (await replacement.PostAsync(claim + "&takeoverToken=" + token, null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await Open("round-1")).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await replacement.PostAsJsonAsync(open + "round-1", new { identity, binding }, ct)).StatusCode);
+            var newEntry = (await replacement.GetFromJsonAsync<JsonElement>(book, ct)).GetProperty("roundUnseal");
+            Assert.NotEqual(binding, newEntry.GetProperty("binding").GetString());
+            var recovered = await replacement.PostAsJsonAsync(open + "round-1", new
+            {
+                identity = newEntry.GetProperty("identity"), binding = newEntry.GetProperty("binding"),
+            }, ct);
+            Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+            Assert.Equal(3, feed.Writes.Count);
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 
     [Theory]
@@ -185,16 +192,23 @@ public sealed partial class PackageRoleSourceTests
         var feed = new RoundFeed();
         await using var app = TabletWebHost.Create(content, feed, ["--urls", TabletTestEndpoint.ListenUrl], _root);
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        using var owner = RoundClient(port, 'a');
-        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=role", null, ct)).StatusCode);
-        _ = await owner.GetStringAsync("/tablet/catalog", ct);
-        var book = await owner.GetFromJsonAsync<JsonElement>("/tablet/role/book", ct);
-        Assert.False(book.TryGetProperty("roundUnseal", out var map) && map.ValueKind != JsonValueKind.Null);
-        var identity = app.Services.GetRequiredService<TabletSpikeState>().CaptureCurrentTaskIdentity("app-" + new string('a', 20));
-        var request = await owner.PostAsJsonAsync("/tablet/role/open-round/round-1", new { identity }, ct);
-        Assert.Equal(HttpStatusCode.Conflict, request.StatusCode);
-        Assert.Empty(feed.Writes);
-        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
-        Assert.Equal(("role", 1), Assert.Single(feed.Writes));
+        try
+        {
+            using var owner = RoundClient(port, 'a');
+            Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=role", null, ct)).StatusCode);
+            _ = await owner.GetStringAsync("/tablet/catalog", ct);
+            var book = await owner.GetFromJsonAsync<JsonElement>("/tablet/role/book", ct);
+            Assert.False(book.TryGetProperty("roundUnseal", out var map) && map.ValueKind != JsonValueKind.Null);
+            var identity = app.Services.GetRequiredService<TabletSpikeState>().CaptureCurrentTaskIdentity("app-" + new string('a', 20));
+            var request = await owner.PostAsJsonAsync("/tablet/role/open-round/round-1", new { identity }, ct);
+            Assert.Equal(HttpStatusCode.Conflict, request.StatusCode);
+            Assert.Empty(feed.Writes);
+            Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
+            Assert.Equal(("role", 1), Assert.Single(feed.Writes));
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 }
