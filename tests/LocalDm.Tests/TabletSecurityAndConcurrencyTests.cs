@@ -500,7 +500,7 @@ public sealed class TabletSecurityAndConcurrencyTests
     public async Task CurrentSessionPublicFeedSource_reads_session_on_dispatcher_thread()
     {
         Dispatcher? dispatcher = null;
-        var ready = new ManualResetEventSlim();
+        using var ready = new ManualResetEventSlim();
         var uiThread = new Thread(() =>
         {
             dispatcher = Dispatcher.CurrentDispatcher;
@@ -512,11 +512,11 @@ public sealed class TabletSecurityAndConcurrencyTests
         uiThread.Start();
         ready.Wait(TestContext.Current.CancellationToken);
 
+        var tempDir = Path.Combine(Path.GetTempPath(), $"localdm-test-{Guid.NewGuid():N}");
         try
         {
             var observedThreads = new List<int>();
-            var store = new LocalDm.Infrastructure.Storage.SessionStore(
-                Path.Combine(Path.GetTempPath(), $"localdm-test-{Guid.NewGuid():N}"));
+            using var store = new LocalDm.Infrastructure.Storage.SessionStore(tempDir);
             var sessionView = await dispatcher!.InvokeAsync(() => new SessionViewModel(new CommandDispatcher(store)));
             var feedSource = new CurrentSessionPublicFeedSource(
                 new EmptyFeed(),
@@ -538,6 +538,19 @@ public sealed class TabletSecurityAndConcurrencyTests
         {
             dispatcher!.InvokeShutdown();
             uiThread.Join(TimeSpan.FromSeconds(5));
+            try
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
     }
 

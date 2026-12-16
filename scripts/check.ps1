@@ -37,7 +37,7 @@ function Test-Step([string]$name) {
 }
 
 # 测试进程卡死（例如 UI 线程死锁）时按时限杀掉整棵进程树，记为失败而不是一直挂着。
-function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments, [switch]$NoFail) {
+function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments) {
     $process = Start-Process dotnet -ArgumentList $arguments -NoNewWindow -PassThru
     $null = $process.Handle  # 先取句柄，进程结束后才读得到 ExitCode
     if ($process.WaitForExit($minutes * 60000)) {
@@ -48,60 +48,7 @@ function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments, [s
         Write-Host "超时 $minutes 分钟：$name。定位卡住的测试：运行该测试项目 bin 下的 exe，加 -parallel none -longRunning 60"
         $global:LASTEXITCODE = 124
     }
-    if (-not $NoFail) {
-        Test-Step $name
-    }
-}
-
-# 临时诊断：仅在 GitHub Actions 下当 LocalDm.Tests 批次以原生崩溃负退出码退出时，二分递归定位触发崩溃的测试类。
-function Find-CrashingUnitBatch([string[]]$names, [int]$parentExitCode = 0, [System.Collections.Generic.List[string]]$trace = $null) {
-    if (-not $names -or $names.Count -eq 0) { return }
-    $isRoot = $null -eq $trace
-    if ($isRoot) {
-        $trace = [System.Collections.Generic.List[string]]::new()
-    }
-    if ($names.Count -le 1) {
-        Write-Host "[bisect] 锁定触发退场崩溃的测试类: $($names[0]) (退出码 $parentExitCode)"
-        Write-Host "::warning::[bisect] CULPRIT=$($names[0]) exit=$parentExitCode"
-        return
-    }
-    $mid = [int][Math]::Floor($names.Count / 2)
-    $left = @($names[0..($mid - 1)])
-    $right = @($names[$mid..($names.Count - 1)])
-    $ciSkipSuffix = '&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file'
-
-    $leftRange = if ($left.Count -eq 1) { $left[0] } else { "$($left[0])..$($left[-1])" }
-    $leftFilter = "($(Get-Filter $left))$ciSkipSuffix"
-    Invoke-TimedTest "bisect 左半 ($leftRange)" 5 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $leftFilter, '-v', 'q') -NoFail
-    $leftExit = $LASTEXITCODE
-    Write-Host "[bisect] 左半 ($($left.Count) 个: $leftRange) 退出码=$leftExit"
-
-    $rightRange = if ($right.Count -eq 1) { $right[0] } else { "$($right[0])..$($right[-1])" }
-    $rightFilter = "($(Get-Filter $right))$ciSkipSuffix"
-    Invoke-TimedTest "bisect 右半 ($rightRange)" 5 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $rightFilter, '-v', 'q') -NoFail
-    $rightExit = $LASTEXITCODE
-    Write-Host "[bisect] 右半 ($($right.Count) 个: $rightRange) 退出码=$rightExit"
-
-    $trace.Add("L($($left.Count):$leftRange)=$leftExit | R($($right.Count):$rightRange)=$rightExit")
-
-    if ($leftExit -lt 0) {
-        Find-CrashingUnitBatch $left $leftExit $trace
-    }
-    if ($rightExit -lt 0) {
-        Find-CrashingUnitBatch $right $rightExit $trace
-    }
-    if ($leftExit -eq 0 -and $rightExit -eq 0) {
-        Write-Host "[bisect] 拆分为两半后均正常退出（退出码 0），说明崩溃需要跨类叠加触发: 左半($leftRange) / 右半($rightRange)"
-        Write-Host "::warning::[bisect] SPLIT_CLEAN L($($left.Count):$leftRange)=0 R($($right.Count):$rightRange)=0"
-    }
-    elseif ($leftExit -ge 0 -and $rightExit -ge 0) {
-        Write-Host "[bisect] 拆分为两半后未复现负退出码崩溃: 左半($leftRange, 退出码=$leftExit) / 右半($rightRange, 退出码=$rightExit)"
-        Write-Host "::warning::[bisect] SPLIT_NO_CRASH L($($left.Count):$leftRange)=$leftExit R($($right.Count):$rightRange)=$rightExit"
-    }
-
-    if ($isRoot -and $trace.Count -gt 0) {
-        Write-Host "::warning::[bisect-trace] $($trace -join ' ; ')"
-    }
+    Test-Step $name
 }
 Push-Location $repoRoot
 try {
@@ -495,9 +442,9 @@ try {
 
         if ($runDotnetUnit) {
             if ($unitFilter) {
-                if ($unitNames.Count -gt 45) {
+                $batchSize = 20
+                if ($unitNames.Count -gt $batchSize) {
                     $orderedUnitNames = @($unitNames | Sort-Object)
-                    $batchSize = 45
                     $batchCount = [int][Math]::Ceiling($orderedUnitNames.Count / $batchSize)
                     Write-Host "[dotnet] 定向单测 LocalDm.Tests（共 $($orderedUnitNames.Count) 个测试类，分 $batchCount 批顺序执行，每批最多 $batchSize 个）"
                     for ($b = 0; $b -lt $batchCount; $b++) {
@@ -509,15 +456,7 @@ try {
                         # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）。
                         if ($env:GITHUB_ACTIONS) { $batchFilter = "($batchFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file" }
                         Write-Host "[dotnet] 定向单测 LocalDm.Tests (第 $batchIndex/$batchCount 批，共 $($batchNames.Count) 个测试类: $($batchNames[0]) .. $($batchNames[-1]))"
-                        $batchStepName = "LocalDm.Tests (第 $batchIndex/$batchCount 批)"
-                        Invoke-TimedTest $batchStepName 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $batchFilter, '-v', 'q') -NoFail
-                        $batchExit = $LASTEXITCODE
-                        if ($env:GITHUB_ACTIONS -and $batchExit -lt 0) {
-                            Write-Host "[bisect] 批次 $batchIndex/$batchCount 发生原生崩溃 (退出码 $batchExit)，开始二分排查 $($batchNames.Count) 个测试类: $($batchNames[0]) .. $($batchNames[-1])"
-                            Find-CrashingUnitBatch $batchNames $batchExit
-                        }
-                        $global:LASTEXITCODE = $batchExit
-                        Test-Step $batchStepName
+                        Invoke-TimedTest "LocalDm.Tests (第 $batchIndex/$batchCount 批)" 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $batchFilter, '-v', 'q')
                     }
                 }
                 else {
@@ -525,15 +464,7 @@ try {
                     Write-Host "[dotnet] 定向单测 LocalDm.Tests ($unitSummary)"
                     # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）。
                     if ($env:GITHUB_ACTIONS) { $unitFilter = "($unitFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file" }
-                    Invoke-TimedTest 'LocalDm.Tests' 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $unitFilter, '-v', 'q') -NoFail
-                    $unitExit = $LASTEXITCODE
-                    if ($env:GITHUB_ACTIONS -and $unitExit -lt 0) {
-                        $orderedUnitNames = @($unitNames | Sort-Object)
-                        Write-Host "[bisect] LocalDm.Tests 发生原生崩溃 (退出码 $unitExit)，开始二分排查 $($orderedUnitNames.Count) 个测试类: $($orderedUnitNames[0]) .. $($orderedUnitNames[-1])"
-                        Find-CrashingUnitBatch $orderedUnitNames $unitExit
-                    }
-                    $global:LASTEXITCODE = $unitExit
-                    Test-Step 'LocalDm.Tests'
+                    Invoke-TimedTest 'LocalDm.Tests' 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $unitFilter, '-v', 'q')
                 }
             }
             else {
