@@ -1,7 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { ProductionShell } from './ProductionShell'
+import { ProductionSettings, ProductionShell } from './ProductionShell'
+import { TooltipProvider } from './components/primitives/tooltip'
 import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 
@@ -509,6 +510,7 @@ describe('生产主持台 P3', () => {
 
     const hostEl = document.getElementById('dm-v2') as HTMLElement
     expect(hostEl).not.toBeNull()
+    expect(screen.getByTestId('host-reading-column')).toHaveAttribute('data-size', 'comfort')
 
     const sentenceSpans = [...document.querySelectorAll('[data-testid="current-subtitle"] span.l')] as HTMLElement[]
     expect(sentenceSpans.length).toBeGreaterThanOrEqual(1)
@@ -518,6 +520,57 @@ describe('生产主持台 P3', () => {
     await waitFor(() => expect(sent).toContainEqual({ command: 'window.zoom', payload: { zoom: 1.1 } }))
     fireEvent.keyDown(window, { key: '0', ctrlKey: true })
     await waitFor(() => expect(sent).toContainEqual({ command: 'window.zoom', payload: { zoom: 1 } }))
+    localStorage.removeItem('localdm.pc.narrationSize')
+  })
+
+  it('主持舞台兼容旧数字字号并与设置页外观字号双向即时同步', () => {
+    localStorage.setItem('localdm.pc.narrationSize', '30')
+    const snapshot = makeSnapshot()
+    const settingsSnapshot: PcShellSnapshot = { ...snapshot, page: 'settings' }
+    const run = vi.fn(async () => true)
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: vi.fn(async (request: PcActionRequest) => ({ accepted: true, command: request.command })),
+    } as unknown as WebView2Adapter
+
+    render(
+      <>
+        <ProductionShell adapter={adapter} />
+        <TooltipProvider>
+          <ProductionSettings state={settingsSnapshot} run={run} />
+        </TooltipProvider>
+      </>
+    )
+
+    const readingCol = screen.getByTestId('host-reading-column')
+    expect(readingCol).toHaveAttribute('data-size', 'theater')
+
+    fireEvent.click(screen.getByRole('button', { name: '外观' }))
+    expect(screen.getByTestId('appearance-narration-30')).toHaveAttribute('aria-pressed', 'true')
+
+    // Settings -> Stage immediate sync
+    fireEvent.click(screen.getByTestId('appearance-narration-16'))
+    expect(localStorage.getItem('localdm.pc.narrationSize')).toBe('compact')
+    expect(readingCol).toHaveAttribute('data-size', 'compact')
+    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-16')
+
+    // Stage -> Settings immediate sync via custom event and storage event
+    act(() => {
+      window.dispatchEvent(new CustomEvent('localdm:narration-size', { detail: 'comfort' }))
+    })
+    expect(readingCol).toHaveAttribute('data-size', 'comfort')
+    expect(screen.getByTestId('appearance-narration-24')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-24')
+
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'localdm.pc.narrationSize', newValue: '20px' }))
+    })
+    expect(readingCol).toHaveAttribute('data-size', 'standard')
+    expect(screen.getByTestId('appearance-narration-20')).toHaveAttribute('aria-pressed', 'true')
+
     localStorage.removeItem('localdm.pc.narrationSize')
   })
 

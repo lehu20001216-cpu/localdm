@@ -14,6 +14,7 @@ import './generated/v2-pc.css'
 import './styles/v2-settings.css'
 import { V2Icon } from './components/V2Icon'
 import { seatImages } from './SeatArc'
+import { NARRATION_SIZE_OPTIONS, NARRATION_SIZE_PX, useNarrationSize } from './narration-size'
 
 // 设置页的滑轨由 .rul 绘制，只取消旧文本框的边线、内边距，保留原生焦点环。
 const settingsRangeStyle: CSSProperties = { border: 0, padding: 0 }
@@ -136,38 +137,12 @@ function voiceSeed(id: string, index: number): number {
   return Math.max(3, acc)
 }
 
-const NARRATION_SIZE_KEY = 'localdm.pc.narrationSize'
-const NARRATION_SIZE_EVENT = 'localdm:narration-size'
-type NarrationSize = '16' | '20' | '24' | '30'
-const narrationSizeOptions: { value: NarrationSize; label: string }[] = [
-  { value: '16', label: '紧凑 16px' },
-  { value: '20', label: '标准 20px' },
-  { value: '24', label: '舒适 24px' },
-  { value: '30', label: '剧场 30px' },
-]
 const zoomOptions = [
   { value: '0.8', label: '80%' },
   { value: '1', label: '100%' },
   { value: '1.25', label: '125%' },
   { value: '1.5', label: '150%' },
 ] as const
-
-function normalizeNarrationSize(raw: string | null): NarrationSize {
-  if (!raw) return '20'
-  const v = raw.trim().toLowerCase()
-  if (v === '16' || v === '16px' || v === 'compact') return '16'
-  if (v === '24' || v === '24px' || v === 'comfortable') return '24'
-  if (v === '30' || v === '30px' || v === 'theater') return '30'
-  return '20'
-}
-
-function readNarrationSize(): NarrationSize {
-  try {
-    return typeof window !== 'undefined' ? normalizeNarrationSize(window.localStorage.getItem(NARRATION_SIZE_KEY)) : '20'
-  } catch {
-    return '20'
-  }
-}
 
 function isModelVoiceSelected(v: PcSettingsInput): boolean {
   return !!v.modelId && v.modelId !== 'none' && !!v.voiceId && v.voiceId !== 'none'
@@ -577,7 +552,7 @@ export function P5Settings({
   const [openPrompts, setOpenPrompts] = useState<string[]>([])
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null)
   const copyTimerRef = useRef<number | null>(null)
-  const [narrationSize, setNarrationSize] = useState<NarrationSize>(readNarrationSize)
+  const [narrationSize, setNarrationSize] = useNarrationSize()
   const [saveError, setSaveError] = useState('')
   const [tabletError, setTabletError] = useState('')
   const [holdAttemptKeys, setHoldAttemptKeys] = useState<Record<string, number>>({})
@@ -672,12 +647,6 @@ export function P5Settings({
   useEffect(() => {
     setLocalTheme(activeLightTheme ? 'day' : 'night')
   }, [activeLightTheme])
-
-  useEffect(() => {
-    const onExternalNarrationSize = () => setNarrationSize(readNarrationSize())
-    window.addEventListener(NARRATION_SIZE_EVENT, onExternalNarrationSize)
-    return () => window.removeEventListener(NARRATION_SIZE_EVENT, onExternalNarrationSize)
-  }, [])
 
   useEffect(() => () => {
     if (voiceTimerRef.current !== null) window.clearTimeout(voiceTimerRef.current)
@@ -804,14 +773,6 @@ export function P5Settings({
       }
     }
     flushNumber(key)
-  }
-
-  function changeNarrationSize(nextSize: NarrationSize) {
-    setNarrationSize(nextSize)
-    try {
-      window.localStorage.setItem(NARRATION_SIZE_KEY, nextSize)
-    } catch { /* 忽略无持久化存储的环境 */ }
-    window.dispatchEvent(new Event(NARRATION_SIZE_EVENT))
   }
 
   function changeZoom(nextZoomValue: string) {
@@ -1434,17 +1395,17 @@ export function P5Settings({
                     {!advanced && <>
 
                     <div className="line">
-                      <b className={`song preview-fs-${narrationSize}`}>第一轮搜证开始。</b>
+                      <b className={`song preview-fs-${NARRATION_SIZE_PX[narrationSize]}`}>第一轮搜证开始。</b>
                       <div className="opt" role="group" aria-label="主持字幕字号">
-                        {narrationSizeOptions.map(opt => (
+                        {NARRATION_SIZE_OPTIONS.map(opt => (
                           <button
                             key={opt.value}
                             type="button"
-                            data-testid={`appearance-narration-${opt.value}`}
-                            aria-label={opt.label}
+                            data-testid={`appearance-narration-${opt.px}`}
+                            aria-label={opt.settingsLabel}
                             aria-pressed={narrationSize === opt.value}
-                            className={`gz gz-${opt.value}` + (narrationSize === opt.value ? ' on' : '')}
-                            onClick={() => { changeNarrationSize(opt.value); playUiSound('tap') }}
+                            className={`gz gz-${opt.px}` + (narrationSize === opt.value ? ' on' : '')}
+                            onClick={() => { setNarrationSize(opt.value); playUiSound('tap') }}
                           >
                             字
                           </button>
