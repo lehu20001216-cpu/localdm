@@ -430,6 +430,42 @@ function newRandomHex32(): string {
   return out;
 }
 
+export function hasPendingWhisperUserMessage(
+  messages: readonly PrivateMessage[],
+  pending: { text: string; baseSequence?: number },
+): boolean {
+  const minSeq = pending.baseSequence ?? 0;
+  const normalized = pending.text.trim();
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (!msg) continue;
+    if (msg.sequence <= minSeq) break;
+    if (msg.role === 'user' && msg.text.trim() === normalized) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isPendingWhisperConfirmed(
+  messages: readonly PrivateMessage[],
+  pending: { text: string; baseSequence?: number },
+): boolean {
+  const minSeq = pending.baseSequence ?? 0;
+  const normalized = pending.text.trim();
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (!msg) continue;
+    if (msg.sequence <= minSeq) break;
+    if (msg.role === 'user' && msg.text.trim() === normalized) {
+      for (let j = i + 1; j < messages.length; j += 1) {
+        if (messages[j]?.role === 'assistant') return true;
+      }
+    }
+  }
+  return false;
+}
+
 export class AppState {
   static readonly pollEveryMs = 2000;
   static readonly pollHealthySseMs = 10000;
@@ -467,8 +503,10 @@ export class AppState {
     text: string;
     attachedCardIds: string[];
     createdAt: Date;
+    baseSequence?: number;
   } | null = null;
   streamingWhisper: { requestId: string; text: string } | null = null;
+  private readonly confirmedWhisperRequests = new Set<string>();
   readonly readerNotes = new ReaderNotes();
   readonly cardViews = new Map<string, CardViewState>();
   private readonly lastServerCardViews = new Map<string, CardViewState>();
@@ -1414,6 +1452,18 @@ export class AppState {
       if (glass === 'clear' || glass === 'regular' || glass === 'solid') {
         this.glassStyle = glass;
       }
+      const readingLayout = await getPref('localdm.readingLayout');
+      if (readingLayout === 'orig' || readingLayout === 'fit' || readingLayout === 'spread') {
+        this.readingLayout = readingLayout;
+      }
+      const paperTone = await getPref('localdm.paperTone');
+      if (paperTone === 'orig' || paperTone === 'eye' || paperTone === 'dark') {
+        this.paperTone = paperTone;
+      }
+      const flipMode = await getPref('localdm.flipMode');
+      if (flipMode === 'slide' || flipMode === 'tap') {
+        this.flipMode = flipMode;
+      }
     } catch {
       // ignore
     }
@@ -1526,6 +1576,7 @@ export class AppState {
               if (!privateMessagesEqual(this.whisperMessages, merged)) {
                 this.whisperMessages = merged;
                 if (confirmsPending) {
+                  this.recordConfirmedWhisperRequest(pending.requestId);
                   this.pendingWhisper = null;
                   this.streamingWhisper = null;
                 }
@@ -2451,8 +2502,18 @@ export class AppState {
           whisper.sessionId !== identity.sessionId || whisper.generation !== identity.generation ||
           whisper.roleId !== identity.roleId) return;
       const merged = mergePrivateMessages(this.whisperMessages, parsePrivateMessages(whisper.messages));
-      if (!privateMessagesEqual(this.whisperMessages, merged)) {
+      const messagesChanged = !privateMessagesEqual(this.whisperMessages, merged);
+      let pendingCleared = false;
+      if (this.pendingWhisper && isPendingWhisperConfirmed(merged, this.pendingWhisper)) {
+        this.recordConfirmedWhisperRequest(this.pendingWhisper.requestId);
+        this.pendingWhisper = null;
+        this.streamingWhisper = null;
+        pendingCleared = true;
+      }
+      if (messagesChanged) {
         this.whisperMessages = merged;
+      }
+      if (messagesChanged || pendingCleared) {
         this.notify();
       }
     } catch {
@@ -2986,12 +3047,14 @@ export class AppState {
     }
 
     const requestId = options?.requestId?.trim() || undefined;
+    const baseSequence = this.whisperMessages.reduce((max, m) => Math.max(max, m.sequence), 0);
     if (requestId) {
       this.pendingWhisper = {
         requestId,
         text: trimmed,
         attachedCardIds: cardIds,
         createdAt: new Date(),
+        baseSequence,
       };
       this.streamingWhisper = null;
       this.notify();
@@ -3035,6 +3098,10 @@ export class AppState {
         clearPending();
         return { ok: false, message: '对局或角色已变化，请重新同步后再私聊。' };
       }
+      if (requestId && this.confirmedWhisperRequests.delete(requestId)) {
+        clearPending();
+        return { ok: true, message: '已发送私聊' };
+      }
       const record = isRecord(payload) ? payload : null;
       if (record?.code === 'STALE_SESSION') this.requestTableResync();
       const httpFailed = typeof response.status === 'number' && response.status >= 400;
@@ -3074,8 +3141,20 @@ export class AppState {
       this.notify();
       return { ok: true, message: '已发送私聊' };
     } catch {
+      if (requestId && this.confirmedWhisperRequests.delete(requestId)) {
+        clearPending();
+        return { ok: true, message: '已发送私聊' };
+      }
       clearPending();
       return { ok: false, message: '没连上电脑，请稍后再私聊。' };
+    }
+  }
+
+  private recordConfirmedWhisperRequest(requestId: string): void {
+    this.confirmedWhisperRequests.add(requestId);
+    if (this.confirmedWhisperRequests.size > 64) {
+      const oldest = this.confirmedWhisperRequests.values().next().value;
+      if (oldest !== undefined) this.confirmedWhisperRequests.delete(oldest);
     }
   }
 
@@ -3555,16 +3634,19 @@ export class AppState {
 
   setReadingLayout(layout: 'orig' | 'fit' | 'spread'): void {
     this.readingLayout = layout;
+    if (!this.showDemoMode) void setPref('localdm.readingLayout', layout);
     this.notify();
   }
 
   setPaperTone(tone: 'orig' | 'eye' | 'dark'): void {
     this.paperTone = tone;
+    if (!this.showDemoMode) void setPref('localdm.paperTone', tone);
     this.notify();
   }
 
   setFlipMode(mode: 'slide' | 'tap'): void {
     this.flipMode = mode;
+    if (!this.showDemoMode) void setPref('localdm.flipMode', mode);
     this.notify();
   }
 

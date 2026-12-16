@@ -94,6 +94,123 @@ public sealed class TabletEventStreamTests
         }
     }
 
+    [Fact]
+    public async Task Five_hundred_public_stream_chunks_do_not_evict_earlier_whisper_or_public_message_from_history()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ui = new CountingUiSource();
+        var feed = new EmptyPublicFeedSource();
+        var content = new SpikeTabletContent(new TabletSpikeData
+        {
+            Roles = [new TabletRole("role-a", "角色甲")],
+            Cards = [],
+            AssetRoot = Path.GetTempPath(),
+            StoryTitle = "测试",
+            RoleBooks = new Dictionary<string, RoleBookText>
+            {
+                ["role-a"] = new() { RoleId = "role-a", Chapters = [] },
+            },
+        });
+        var state = new TabletSpikeState(content);
+        Assert.True(state.TryClaim("dev-1", "role-a"));
+        var identity = state.CaptureTaskIdentity("s-test", "dev-1");
+        var speech = new TabletSpeechService(state, new NoopTabletSpeech(), TimeProvider.System, feed);
+        using var stream = new TabletEventStream(
+            ui,
+            feed,
+            speech,
+            state,
+            fallbackPollInterval: TimeSpan.FromMinutes(5));
+
+        // Publish durable public_message and whisper events before a 500-chunk public_stream burst.
+        stream.PublishPublicMessage(new PublicMessage
+        {
+            SessionId = "s-test",
+            Sequence = 1,
+            MessageId = "msg-durable-1",
+            Author = PublicMessageAuthor.Host,
+            Kind = PublicMessageKind.HostReply,
+            Text = "持久公屏消息",
+            CreatedAt = DateTimeOffset.UtcNow,
+        });
+        stream.PublishWhisper(
+            "dev-1",
+            identity,
+            new LocalDm.Core.Domain.PrivateMessage
+            {
+                Sequence = 2,
+                Role = LocalDm.Core.Domain.PrivateMessageRole.Assistant,
+                Content = "持久私聊回复",
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+
+        for (var i = 0; i < 500; i++)
+        {
+            stream.PublishPublicStream("s-test", "msg-stream-1", $"chunk-{i}", done: i == 499);
+        }
+
+        // Reconnect with Last-Event-ID: 0 — durable events 1 and 2 must still be in _history and replayed.
+        using var subCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var body = new MemoryStream();
+        var httpContext = new DefaultHttpContext { RequestAborted = subCts.Token };
+        httpContext.Items[TabletSessions.CookieName] = "dev-1";
+        httpContext.Request.Headers["Last-Event-ID"] = "0";
+        httpContext.Response.Body = body;
+
+        var streamTask = stream.StreamAsync(httpContext);
+        await Task.Delay(80, ct);
+        subCts.Cancel();
+        try { await streamTask; } catch (OperationCanceledException) { }
+
+        var sseOutput = Encoding.UTF8.GetString(body.ToArray());
+        Assert.Contains("event: public_message", sseOutput, StringComparison.Ordinal);
+        Assert.Contains("持久公屏消息", sseOutput, StringComparison.Ordinal);
+        Assert.Contains("event: whisper", sseOutput, StringComparison.Ordinal);
+        Assert.Contains("持久私聊回复", sseOutput, StringComparison.Ordinal);
+        Assert.DoesNotContain("event: public_stream", sseOutput, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"resyncRequired\":true", sseOutput, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Evicted_last_event_id_emits_single_state_resync_event_instead_of_replaying_256_frames()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ui = new CountingUiSource();
+        var feed = new EmptyPublicFeedSource();
+        var state = new TabletSpikeState(NewContent());
+        var speech = new TabletSpeechService(state, new NoopTabletSpeech(), TimeProvider.System, feed);
+        using var stream = new TabletEventStream(
+            ui,
+            feed,
+            speech,
+            state,
+            fallbackPollInterval: TimeSpan.FromMinutes(5));
+
+        // Publish 300 durable events so _history (cap 256) evicts IDs 1..44.
+        for (var i = 1; i <= 300; i++)
+        {
+            stream.PublishEvent("state");
+        }
+
+        using var subCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var body = new MemoryStream();
+        var httpContext = new DefaultHttpContext { RequestAborted = subCts.Token };
+        httpContext.Items[TabletSessions.CookieName] = "dev-1";
+        httpContext.Request.Headers["Last-Event-ID"] = "1";
+        httpContext.Response.Body = body;
+
+        var streamTask = stream.StreamAsync(httpContext);
+        await Task.Delay(80, ct);
+        subCts.Cancel();
+        try { await streamTask; } catch (OperationCanceledException) { }
+
+        var sseOutput = Encoding.UTF8.GetString(body.ToArray());
+        var stateEventCount = sseOutput.Split("event: state", StringSplitOptions.None).Length - 1;
+        Assert.Equal(1, stateEventCount);
+        Assert.Contains("id: 300\nevent: state\n", sseOutput, StringComparison.Ordinal);
+        Assert.Contains("\"resyncRequired\":true", sseOutput, StringComparison.Ordinal);
+    }
+
     private static SpikeTabletContent NewContent() => new(new TabletSpikeData
     {
         Roles = [],

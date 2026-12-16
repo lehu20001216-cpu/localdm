@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS, useAnimatedStyle, useSharedValue, withDecay, withDelay, withRepeat, withTiming, type SharedValue,
@@ -10,7 +10,7 @@ import { ClueCompare, ClueZoom, type Box } from './ClueZoom';
 import { FadeMask } from './FadeMask';
 import { Frame, type FrameProps } from './Frame';
 import { FAN_STATIC_MAX, slidingFan, slidingSlot, staticFan, type FanSlot } from './fanLayout';
-import { Icon, IconButton, Rise, Tabs, TextButton, Toast } from './kit';
+import { Icon, IconButton, Rise, Tabs, TextButton, Toast, V2Pressable } from './kit';
 import { MOTION, SONG, mix, useV2 } from './theme';
 
 export type ClueFilter = 'all' | 'new' | 'opened';
@@ -289,18 +289,18 @@ function GroupRail({ groups, active, groupName, fresh, opened, count, dim, onSel
           const on = key === active;
           const part = Math.round(opened(key) * 100);
           return (
-            <Pressable key={key} testID={`cards-toc-${key}`} accessibilityRole="button" disabled={paused}
+            <V2Pressable key={key} testID={`cards-toc-${key}`} accessibilityRole="button" disabled={paused}
               accessibilityState={{ selected: on, disabled: paused }}
               accessibilityLabel={`${groupName(key)}，${paused ? '暂停' : `${count(key)} 张，已翻开 ${part}%`}${fresh(key) ? '，新线索' : ''}`}
               onLayout={e => { spots.current.set(key, e.nativeEvent.layout); if (on) center(false); }}
-              onPress={() => onSelect(key)} style={[styles.railItem, (paused || dim(key)) && { opacity: 0.42 }]}>
+              onPress={() => onSelect(key)} style={[styles.railItem, !paused && dim(key) && { opacity: 0.42 }]}>
               <Text style={{ fontFamily: SONG, fontSize: 20, fontWeight: on ? '700' : '500', color: on ? c.ink : c.ink2 }}>{groupName(key)}</Text>
               {/* 选中组的下划线亮到已翻开的比例 */}
               {on && <View style={[styles.line, { backgroundColor: mix(c.acc, 0.3) }]}>
                 <View style={{ width: `${part}%`, height: 2, backgroundColor: c.acc }} />
               </View>}
               {fresh(key) && <View testID={`fresh-group-${key}`} style={[styles.dot, { backgroundColor: c.acc }]} />}
-            </Pressable>
+            </V2Pressable>
           );
         })}
       </ScrollView>

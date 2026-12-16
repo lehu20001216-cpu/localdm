@@ -2,6 +2,7 @@ import { useRef, useState, type CSSProperties } from 'react'
 import { V2Icon } from './components/V2Icon'
 import type { PcActionRequest, PcSetupState } from './pc-shell-contract'
 import { readPack, type Experience } from './runtimePack'
+import { usePendingActions } from './usePendingActions'
 
 type Props = { onExpand?:(expanded:boolean)=>void; setup: PcSetupState; run:(request:PcActionRequest)=>Promise<boolean> }
 
@@ -13,6 +14,7 @@ export function ExperiencePanel({setup, run, onExpand}: Props) {
   const [expanded,setExpanded] = useState(false)
   const [saving,setSaving] = useState(false)
   const [draft,setDraft] = useState<Experience|null>(null)
+  const { isPending, fireLocked } = usePendingActions()
   const current = draft ?? active ?? choices[0]
   const fileRef=useRef<HTMLInputElement>(null)
   const openButton=useRef<HTMLButtonElement>(null)
@@ -61,7 +63,7 @@ export function ExperiencePanel({setup, run, onExpand}: Props) {
   function save() {
     // WebView2 deliberately denies web downloads. The desktop validates the
     // same strongly typed pack and chooses the destination outside the page.
-    void run({command:'settings.export-experience',payload:{text:JSON.stringify(current)}})
+    fireLocked('settings.export-experience', () => run({command:'settings.export-experience',payload:{text:JSON.stringify(current)}}))
   }
   function tabs<T extends string>(label:string, selected:T, options:[T,string][], change:(value:T)=>void) {
     return <div className="line"><b>{label}</b>
@@ -116,7 +118,7 @@ export function ExperiencePanel({setup, run, onExpand}: Props) {
           if(file) void load(file)
         }}/>
         <button type="button" className="tx" onClick={()=>fileRef.current?.click()}>导入主题包</button>
-        <button type="button" className="tx" onClick={save}>导出主题包</button>
+        <button type="button" className="tx" disabled={isPending('settings.export-experience')} aria-busy={isPending('settings.export-experience') || undefined} onClick={save}>导出主题包</button>
         <button type="button" className="tx" onClick={()=>{setDraft(null);changeExpanded(false)}}>放弃微调</button>
         <button type="button" className="cta s" aria-label="应用预设" onClick={()=>send(JSON.stringify(current))}>应用</button>
       </div>

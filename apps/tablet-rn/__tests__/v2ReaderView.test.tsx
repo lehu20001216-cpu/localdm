@@ -1,6 +1,8 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
-import { V2Provider } from '../src/v2/theme';
+import presets from '../../../design/tokens/runtime-presets.json';
+import { mergePalette } from '../src/theme/ThemeContext';
+import { V2Provider, resolveV2Colors } from '../src/v2/theme';
 import { shouldCaptureInk } from '../src/v2-pages/PenToolbar';
 import { ReaderView, type ReaderPageItem, type ReaderViewProps } from '../src/v2-pages/ReaderView';
 
@@ -103,15 +105,22 @@ jest.mock('react-native', () => {
       absoluteFillObject: {},
       hairlineWidth: 1,
     },
-    View: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
-      React.createElement('div', { 'data-testid': testID }, children),
-    Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
-      React.createElement('span', { 'data-testid': testID }, children),
-    Pressable: ({ children, testID, onPress, onPressIn, onPressOut, disabled, accessibilityLabel }: any) =>
-      React.createElement(
+    View: ({ children, testID, style }: { children?: React.ReactNode; testID?: string; style?: any }) => {
+      const flat = Array.isArray(style) ? Object.assign({}, ...style.filter(Boolean)) : style;
+      return React.createElement('div', { 'data-testid': testID, 'data-bg': flat?.backgroundColor }, children);
+    },
+    Text: ({ children, testID, style }: { children?: React.ReactNode; testID?: string; style?: any }) => {
+      const flat = Array.isArray(style) ? Object.assign({}, ...style.filter(Boolean)) : style;
+      return React.createElement('span', { 'data-testid': testID, 'data-color': flat?.color }, children);
+    },
+    Pressable: ({ children, testID, onPress, onPressIn, onPressOut, disabled, accessibilityLabel, style }: any) => {
+      const resolvedStyle = typeof style === 'function' ? style({ pressed: false }) : style;
+      const flat = Array.isArray(resolvedStyle) ? Object.assign({}, ...resolvedStyle.filter(Boolean)) : resolvedStyle;
+      return React.createElement(
         'button',
         {
           'data-testid': testID,
+          'data-bg': flat?.backgroundColor,
           'aria-label': accessibilityLabel,
           disabled: !!disabled,
           onClick: () => !disabled && onPress?.(),
@@ -119,7 +128,8 @@ jest.mock('react-native', () => {
           onMouseUp: () => onPressOut?.(),
         },
         typeof children === 'function' ? children({ pressed: false }) : children,
-      ),
+      );
+    },
     ScrollView: React.forwardRef(({ children }: { children?: React.ReactNode }, ref: any) => {
       if (ref && typeof ref === 'object') {
         ref.current = { scrollTo: () => {} };
@@ -342,5 +352,51 @@ describe('ReaderView', () => {
       closeBg.click();
     });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('封印页在日夜、护眼、夜读与自定义剧本色板下均消费 V2 主题语义色', () => {
+    const dom = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root'));
+    const customLight = mergePalette(false, { dark: presets[0]!.themes.dark, light: presets[0]!.themes.light });
+    const resolvedLight = resolveV2Colors(false, customLight);
+
+    act(() => {
+      root.render(
+        <V2Provider dark={false} glass="regular" reduced palette={customLight}>
+          <ReaderView {...makeProps({ currentIndex: 4, openedPages: 3, paperTone: 'orig' })} />
+        </V2Provider>,
+      );
+    });
+    let seal = dom.window.document.querySelector('[data-testid="reader-seal-4"]')!;
+    expect(seal.getAttribute('data-bg')).toBe(resolvedLight.paper);
+    const promptDay = Array.from(seal.querySelectorAll('span')).find(el => el.textContent === '长按拆开');
+    expect(promptDay?.getAttribute('data-color')).toBe(resolvedLight.paperInk);
+
+    const resolvedNight = resolveV2Colors(true);
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView {...makeProps({ currentIndex: 4, openedPages: 3, paperTone: 'nr' })} />
+        </V2Provider>,
+      );
+    });
+    seal = dom.window.document.querySelector('[data-testid="reader-seal-4"]')!;
+    expect(seal.getAttribute('data-bg')).toBe(resolvedNight.paperNightRead);
+    const promptNr = Array.from(seal.querySelectorAll('span')).find(el => el.textContent === '长按拆开');
+    expect(promptNr?.getAttribute('data-color')).toBe(resolvedNight.paperNightReadInk);
+
+    act(() => {
+      root.render(
+        <V2Provider dark={false} glass="regular" reduced palette={customLight}>
+          <ReaderView {...makeProps({ currentIndex: 4, openedPages: 3, paperTone: 'eye' })} />
+        </V2Provider>,
+      );
+    });
+    seal = dom.window.document.querySelector('[data-testid="reader-seal-4"]')!;
+    expect(seal.getAttribute('data-bg')).toBe(resolvedLight.paperEye);
+    const promptEye = Array.from(seal.querySelectorAll('span')).find(el => el.textContent === '长按拆开');
+    expect(promptEye?.getAttribute('data-color')).toBe(resolvedLight.paperEyeInk);
+
+    act(() => root.unmount());
   });
 });

@@ -170,3 +170,25 @@
 #dm-v2 .settings-screen .p5-validation{position:absolute;bottom:6px;left:400px;right:96px;font-size:16px;color:var(--acc);overflow:auto;max-height:30px}
 #dm-v2 .settings-screen .p5-validation.is-status{color:var(--ink2)}
 @media(prefers-reduced-motion:reduce){#dm-v2 .settings-screen *,#dm-v2 .settings-screen *::before,#dm-v2 .settings-screen *::after{transition:none!important;animation:none!important}}
+#dm-v2 .settings-screen .side button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .vo:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .vo-select:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .vo-preview:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .gz:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .wd:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .th:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .pp button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .settings-screen .ok:not(:disabled):not([aria-busy="true"]):active{transform:scale(.97);opacity:.82}
+#dm-v2 .settings-screen button:disabled{opacity:.42;cursor:default}
+#dm-v2 .settings-screen button[aria-busy="true"]{opacity:.58;cursor:progress}
+@media(prefers-reduced-motion:reduce){
+  #dm-v2 .settings-screen .side button:not(:disabled):active,
+  #dm-v2 .settings-screen .vo:not(:disabled):active,
+  #dm-v2 .settings-screen .vo-select:not(:disabled):active,
+  #dm-v2 .settings-screen .vo-preview:not(:disabled):active,
+  #dm-v2 .settings-screen .gz:not(:disabled):active,
+  #dm-v2 .settings-screen .wd:not(:disabled):active,
+  #dm-v2 .settings-screen .th:not(:disabled):active,
+  #dm-v2 .settings-screen .pp button:not(:disabled):active,
+  #dm-v2 .settings-screen .ok:not(:disabled):active{transform:none;opacity:.76;filter:contrast(1.08)}
+}

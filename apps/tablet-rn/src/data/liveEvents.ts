@@ -23,7 +23,12 @@ export interface LiveEventsOptions {
   rng?: () => number;
   baseReconnectMs?: number;
   maxReconnectMs?: number;
+  idleTimeoutMs?: number;
+  xhrMaxBufferBytes?: number;
 }
+
+const DEFAULT_IDLE_TIMEOUT_MS = 40000;
+const DEFAULT_XHR_MAX_BUFFER_BYTES = 256 * 1024;
 
 /**
  * 独立 SSE 连接，断开时通知调用方启用 2 秒轮询；重新连接沿用事件编号 Last-Event-ID 与随机抖动退避。
@@ -42,6 +47,8 @@ export class LiveEvents {
   private readonly rng: () => number;
   private readonly baseReconnectMs: number;
   private readonly maxReconnectMs: number;
+  private readonly idleTimeoutMs: number;
+  private readonly xhrMaxBufferBytes: number;
 
   get isConnected(): boolean {
     return this.connected && !this.closed;
@@ -65,6 +72,8 @@ export class LiveEvents {
     this.rng = options?.rng ?? Math.random;
     this.baseReconnectMs = options?.baseReconnectMs ?? 1000;
     this.maxReconnectMs = options?.maxReconnectMs ?? 10000;
+    this.idleTimeoutMs = options?.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    this.xhrMaxBufferBytes = options?.xhrMaxBufferBytes ?? DEFAULT_XHR_MAX_BUFFER_BYTES;
   }
 
   start(): void {
@@ -109,24 +118,29 @@ export class LiveEvents {
   }
 
   private async run(): Promise<void> {
+    let nextIsRotation = false;
     while (!this.closed) {
+      let rotated = false;
       try {
         if (this.connector || typeof XMLHttpRequest === 'undefined') {
           await this.runFetchStream();
         } else {
-          await this.runXhrStream();
+          rotated = await this.runXhrStream(nextIsRotation);
         }
       } catch {
         // 连接中断后启用轮询并重新尝试。
       } finally {
         this.activeAbort = null;
         this.activeXhr = null;
-        this.connected = false;
-        if (!this.closed) {
-          this.onDisconnected();
+        if (!rotated) {
+          this.connected = false;
+          if (!this.closed) {
+            this.onDisconnected();
+          }
         }
       }
-      if (!this.closed) {
+      nextIsRotation = rotated;
+      if (!this.closed && !rotated) {
         this.reconnectAttempt += 1;
         const delayMs = computeJitteredBackoffMs({
           attempt: this.reconnectAttempt,
@@ -212,11 +226,13 @@ export class LiveEvents {
     while (!this.closed) {
       let idleTimer: ReturnType<typeof setTimeout> | undefined;
       const readPromise = reader.read();
+      // Attach a no-op rejection handler so aborting on idle timeout never causes an unhandled rejection.
+      readPromise.catch(() => {});
       const timeoutPromise = new Promise<never>((_, reject) => {
         idleTimer = setTimeout(() => {
           controller.abort();
           reject(new Error('sse idle timeout'));
-        }, 40000);
+        }, this.idleTimeoutMs);
       });
       let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
@@ -252,12 +268,13 @@ export class LiveEvents {
     }
   }
 
-  private runXhrStream(): Promise<void> {
+  private runXhrStream(isRotation = false): Promise<boolean> {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       this.activeXhr = xhr;
       const dispatch = this.connectionDispatch();
       let connectedNotified = false;
+      let rotating = false;
       let processed = 0;
       let buffer = '';
       let hasEvent = false;
@@ -275,7 +292,7 @@ export class LiveEvents {
         idleTimer = setTimeout(() => {
           xhr.abort();
           reject(new Error('sse idle timeout'));
-        }, 40000);
+        }, this.idleTimeoutMs);
       };
 
       const consumeText = (chunkText: string) => {
@@ -321,47 +338,68 @@ export class LiveEvents {
           }
           connectedNotified = true;
           if (!this.closed) {
+            const wasConnected = this.connected;
             this.connected = true;
             this.reconnectAttempt = 0;
-            this.onConnected();
-            this.onEvent();
+            if (!isRotation || !wasConnected) {
+              this.onConnected();
+              this.onEvent();
+            }
           }
           resetIdle();
         }
       };
 
-      const drain = () => {
-        if (this.closed || this.activeXhr !== xhr || !connectedNotified) return;
+      const drain = (): boolean => {
+        if (this.closed || this.activeXhr !== xhr || !connectedNotified || rotating) return false;
         const text = xhr.responseText ?? '';
         if (text.length > processed) {
           consumeText(text.slice(processed));
           processed = text.length;
         }
+        if (this.xhrMaxBufferBytes > 0 && processed >= this.xhrMaxBufferBytes && !this.closed) {
+          rotating = true;
+          clearTimeout(connectTimer);
+          if (idleTimer) clearTimeout(idleTimer);
+          if (this.activeXhr === xhr) this.activeXhr = null;
+          try {
+            xhr.abort();
+          } catch {
+            // ignore
+          }
+          resolve(true);
+          return true;
+        }
+        return false;
       };
 
       xhr.onprogress = () => {
-        if (this.closed || this.activeXhr !== xhr || !connectedNotified) return;
+        if (this.closed || this.activeXhr !== xhr || !connectedNotified || rotating) return;
         resetIdle();
         drain();
       };
 
       xhr.onload = () => {
-        drain();
+        if (drain()) return;
         clearTimeout(connectTimer);
         if (idleTimer) clearTimeout(idleTimer);
-        resolve();
+        resolve(rotating);
       };
 
       xhr.onerror = () => {
         clearTimeout(connectTimer);
         if (idleTimer) clearTimeout(idleTimer);
+        if (rotating) {
+          resolve(true);
+          return;
+        }
         reject(new Error('sse error'));
       };
 
       xhr.onabort = () => {
         clearTimeout(connectTimer);
         if (idleTimer) clearTimeout(idleTimer);
-        resolve();
+        resolve(rotating);
       };
 
       xhr.send();

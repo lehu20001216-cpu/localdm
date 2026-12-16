@@ -71,6 +71,42 @@ public static partial class TabletWebHost
             if (failure is not null) return failure;
             var (deviceKey, cue, identity, roleId, deliveryId) = authorized!.Value;
 
+            var identityValid = await invokeWithCurrentSession(source, liveId => state.TryCommitAudioIdentity(
+                identity,
+                deviceKey,
+                liveId,
+                requireLiveSession: cue.IsPrivate,
+                commit: () => true),
+                context.RequestAborted);
+            if (!identityValid) return StaleAudioIdentity();
+
+            if (cue.IsPrivate)
+            {
+                var persistence = context.RequestServices.GetService<IPrivateAudioReceiptPersistence>();
+                if (persistence is not null)
+                {
+                    try
+                    {
+                        await persistence.RecordPrivateAudioPlayedAsync(
+                            identity.SessionId,
+                            cue.PhaseId ?? string.Empty,
+                            cueId,
+                            roleId,
+                            context.RequestAborted);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        LocalDm.Core.Diagnostics.RunLog.Write(
+                            "Tablet",
+                            $"保存专属音频回执失败 ({cueId}/{roleId})：{ex.GetType().Name}");
+                        return Results.Json(
+                            new { ok = false, code = "STORAGE_FAILED", message = "保存音频收听回执失败，请稍后重试。" },
+                            statusCode: StatusCodes.Status500InternalServerError,
+                            options: UiJson);
+                    }
+                }
+            }
+
             var committed = await invokeWithCurrentSession(source, liveId => state.TryCommitAudioIdentity(
                 identity,
                 deviceKey,

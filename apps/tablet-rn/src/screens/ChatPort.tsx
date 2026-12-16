@@ -6,6 +6,7 @@ import { SecretSubmissionOverlay } from '../v2-pages/SecretSubmissionOverlay';
 import type { SecretSubmissionCard } from '../components/SecretSubmissionCard';
 import { ChatMessageBlocks } from '../components/ChatMessageBlocks';
 import { useAppState } from '../data/AppStateContext';
+import { hasPendingWhisperUserMessage, isPendingWhisperConfirmed } from '../data/appState';
 import { resolveImageSource } from '../data/fakeAssets';
 import { avatarImageSource, cardImageSource, cardThumbImageSource, isCardFaceVisible, seatImageSource } from '../data/pageImages';
 import { buildPublicMessagePresentations, computeWhisperShowHeaders, listBuiltinAvatarOptions, resolveHostAvatar, resolveMyAvatar, resolvePeerAvatar,
@@ -187,6 +188,8 @@ export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; bindin
   const messages = useMemo<ChatMessage[]>(() => {
     if (!mine || app.readerAuthorizationPending) return [];
     const source = app.whisperMessages;
+    const pendingUserConfirmed = pending != null && hasPendingWhisperUserMessage(source, pending);
+    const pendingReplyConfirmed = pending != null && isPendingWhisperConfirmed(source, pending);
     const headers = computeWhisperShowHeaders(source);
     const rows = source.map((m, n): ChatMessage => {
       const host = m.role === 'assistant';
@@ -194,10 +197,10 @@ export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; bindin
       const meta = { ...body, id: String(m.sequence), showHeader: headers[n] ?? true };
       // 私聊语音只交给本座播放器和原回执链；绝不调用公屏重播。
       return host
-        ? { ...meta, kind: 'host', isLatest: n === source.length - 1 && !pending, canReplay: false }
+        ? { ...meta, kind: 'host', isLatest: n === source.length - 1 && (!pending || pendingReplyConfirmed), canReplay: false }
         : { ...meta, kind: 'me', sendState: m.pending ? 'pending' : 'sent' };
     });
-    const tail = pending ?? b.failed;
+    const tail = pending ? (pendingUserConfirmed ? null : pending) : b.failed;
     if (tail) {
       rows.push({
         id: pending?.requestId ?? b.failed!.id, kind: 'me', text: tail.text, showHeader: rows.at(-1)?.kind !== 'me',
@@ -205,7 +208,7 @@ export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; bindin
         sendState: pending ? 'pending' : 'failed', onResend: pending ? undefined : b.retry,
       });
     }
-    if (pending && stream?.requestId === pending.requestId && stream.text.trim()) {
+    if (pending && !pendingReplyConfirmed && stream?.requestId === pending.requestId && stream.text.trim()) {
       rows.push({ id: 'reply-' + pending.requestId, kind: 'host', text: stream.text, showHeader: true,
         revealedCount: [...stream.text].length, isLatest: true, canReplay: false });
     }

@@ -337,6 +337,116 @@ public sealed class SessionStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task CheckIntegrityAsync_returns_false_for_corrupt_file_without_mutating_it()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(_root, "corrupt.db");
+        var corruptBytes = System.Text.Encoding.UTF8.GetBytes("not-a-valid-sqlite-database-header-payload");
+        await File.WriteAllBytesAsync(dbPath, corruptBytes, ct);
+
+        using var store = new SessionStore(dbPath);
+        var intact = await store.CheckIntegrityAsync(ct);
+
+        Assert.False(intact);
+        Assert.Equal(corruptBytes, await File.ReadAllBytesAsync(dbPath, ct));
+        Assert.False(File.Exists(dbPath + "-wal"));
+        Assert.False(File.Exists(dbPath + "-shm"));
+    }
+
+    [Fact]
+    public async Task CheckIntegrityAsync_on_missing_database_returns_true_without_creating_file()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(_root, "not-yet-created.db");
+
+        using var store = new SessionStore(dbPath);
+        var intact = await store.CheckIntegrityAsync(ct);
+
+        Assert.True(intact);
+        Assert.False(File.Exists(dbPath));
+    }
+
+    [Fact]
+    public async Task CheckIntegrityAsync_propagates_cancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        using var store = NewStore();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.CheckIntegrityAsync(cts.Token));
+    }
+
+    [Fact]
+    public async Task Concurrent_InitializeAsync_on_fresh_and_legacy_databases_succeeds_without_errors()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        // 1. Fresh database: 16 concurrent InitializeAsync callers contend on startup.
+        var freshPath = Path.Combine(_root, "concurrent-fresh.db");
+        using (var freshStore = new SessionStore(freshPath))
+        {
+            var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tasks = Enumerable.Range(0, 16)
+                .Select(_ => Task.Run(async () =>
+                {
+                    await startGate.Task;
+                    await freshStore.InitializeAsync(ct);
+                }, ct))
+                .ToArray();
+
+            startGate.SetResult();
+            await Task.WhenAll(tasks);
+
+            await freshStore.SaveSessionAsync(NewSession("s-fresh"), ct);
+            Assert.NotNull(await freshStore.LoadSessionAsync("s-fresh", ct));
+        }
+
+        // 2. Legacy schema missing migrated columns: 16 concurrent InitializeAsync callers must run ALTER TABLE once.
+        var legacyPath = Path.Combine(_root, "concurrent-legacy.db");
+        await using (var conn = new SqliteConnection($"Data Source={legacyPath};Pooling=False"))
+        {
+            await conn.OpenAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE sessions (
+                    session_id         TEXT NOT NULL PRIMARY KEY,
+                    package_id         TEXT NOT NULL,
+                    package_version    TEXT NOT NULL,
+                    manifest_hash      TEXT NOT NULL,
+                    state              INTEGER NOT NULL,
+                    current_phase_id   TEXT,
+                    revision           INTEGER NOT NULL,
+                    released_materials TEXT NOT NULL DEFAULT '[]',
+                    vote_summary       TEXT,
+                    resume_state       INTEGER,
+                    updated_at         INTEGER NOT NULL
+                );
+                INSERT INTO sessions (session_id, package_id, package_version, manifest_hash, state, current_phase_id, revision, released_materials, updated_at)
+                VALUES ('s-legacy-concurrent', 'pkg-1', '1.0.0', 'hash-1', 1, 'phase-1', 3, '["m1"]', 12345);
+                """;
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        using var legacyStore = new SessionStore(legacyPath);
+        var legacyGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var legacyTasks = Enumerable.Range(0, 16)
+            .Select(_ => Task.Run(async () =>
+            {
+                await legacyGate.Task;
+                await legacyStore.InitializeAsync(ct);
+            }, ct))
+            .ToArray();
+
+        legacyGate.SetResult();
+        await Task.WhenAll(legacyTasks);
+
+        var loaded = await legacyStore.LoadSessionAsync("s-legacy-concurrent", ct);
+        Assert.NotNull(loaded);
+        Assert.Equal(3, loaded!.Revision);
+        Assert.Equal(["m1"], loaded.ReleasedMaterialIds);
+    }
+
+    [Fact]
     public async Task Dm_conversation_snapshot_round_trips()
     {
         using var store = NewStore();

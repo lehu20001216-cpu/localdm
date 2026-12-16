@@ -1,5 +1,5 @@
 import { type ImageSource } from 'expo-image';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { chineseNumber } from '../v2/fanLayout';
 import { Capsule, Glow, IconButton, TextButton, Toast } from '../v2/kit';
@@ -43,6 +43,7 @@ export interface WaitingViewProps {
   readiness?: WaitingReadiness;
   openedStory?: WaitingOpenedStory | null;
   onChangePc?: () => void;
+  onRetryReconnect?: () => void;
   onEnterRolePick?: () => void;
   onOpenDevices?: () => void;
   onOpenSettings?: () => void;
@@ -59,10 +60,31 @@ const READINESS_LABELS: ReadonlyArray<readonly [keyof WaitingReadiness, string]>
   ['truth', '真相'],
 ];
 
+export const RECONNECT_STALL_MS = 8_000;
+
 /** 第 5 页：等待主持人开本与准备材料（对应设计稿 wait0 与 WaitingScreen.tsx）。 */
 export function WaitingView(p: WaitingViewProps) {
   const { c, w, s, tall, insets, db } = useV2();
   const [devicesOpen, setDevicesOpen] = useState(false);
+  const [reconnectStalled, setReconnectStalled] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  useEffect(() => {
+    if (p.mode !== 'reconnecting') {
+      setReconnectStalled(false);
+      return;
+    }
+    setReconnectStalled(false);
+    const timer = setTimeout(() => {
+      setReconnectStalled(true);
+    }, RECONNECT_STALL_MS);
+    return () => clearTimeout(timer);
+  }, [p.mode, retryNonce]);
+
+  const handleRetryReconnect = () => {
+    setRetryNonce(n => n + 1);
+    p.onRetryReconnect?.();
+  };
 
   const onlineCount =
     p.deviceCount ?? (p.modalDevices ? p.modalDevices.filter(d => d.online).length : p.peers.length);
@@ -236,6 +258,40 @@ export function WaitingView(p: WaitingViewProps) {
               {p.mode === 'reconnecting' ? '正在连接主持电脑' : '等主持人打开剧本'}
             </Text>
 
+            {p.mode === 'reconnecting' && reconnectStalled && (
+              <View testID="waiting-reconnect-recovery" style={[styles.recoveryBox, { maxWidth: Math.min(680, w - 72) }]}>
+                <Text testID="waiting-reconnect-hint" style={[styles.recoveryHint, { color: c.ink2 }]}>
+                  重连时间较长，请确认主持电脑仍在运行且与平板在同一网络
+                </Text>
+                {(p.onRetryReconnect || p.onChangePc) && (
+                  <View style={styles.recoveryActions}>
+                    {p.onRetryReconnect && (
+                      <Capsule>
+                        <TextButton
+                          testID="waiting-retry-reconnect-btn"
+                          text="重新连接"
+                          label="重新连接主持电脑"
+                          onPress={handleRetryReconnect}
+                          style={{ paddingHorizontal: 18 }}
+                        />
+                      </Capsule>
+                    )}
+                    {p.onChangePc && (
+                      <Capsule>
+                        <TextButton
+                          testID="waiting-reconnect-change-pc-btn"
+                          text="换一台电脑"
+                          label="换一台主持电脑"
+                          onPress={p.onChangePc}
+                          style={{ paddingHorizontal: 18 }}
+                        />
+                      </Capsule>
+                    )}
+                  </View>
+                )}
+              </View>
+            )}
+
             <View testID="waiting-peers-row" style={[styles.peersRow, { maxWidth: Math.min(820, w - 72) }]}>
               {p.peers.length === 0 ? (
                 <Text style={[styles.peerText, { color: c.ink3 }]}>等待其他平板加入</Text>
@@ -329,6 +385,23 @@ const styles = StyleSheet.create({
     fontFamily: SONG,
     fontWeight: '600',
     textAlign: 'center',
+  },
+  recoveryBox: {
+    alignItems: 'center',
+    gap: 14,
+  },
+  recoveryHint: {
+    fontFamily: SONG,
+    fontWeight: '500',
+    fontSize: 16,
+    lineHeight: 24,
+    textAlign: 'center',
+  },
+  recoveryActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 12,
   },
   peersRow: {
     flexDirection: 'row',
