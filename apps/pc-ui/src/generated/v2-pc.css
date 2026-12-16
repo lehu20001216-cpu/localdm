@@ -746,7 +746,8 @@
 #dm-v2 .model-tray .mdl-opt small,#dm-v2 .more0 .p3-size-label{color:var(--ink2)}
 #dm-v2 .more0 .p3-size-label{flex:1}
 #dm-v2 .model-tray .mdl-opt.on,#dm-v2 .model-tray .think-labs .on,#dm-v2 .more0 .gz.on{color:var(--acc)}
-#dm-v2 .model-tray .think-labs{justify-content:space-between}
+#dm-v2 .model-tray .think-labs{justify-content:space-between;gap:8px;font-size:15px}
+#dm-v2 .model-tray .think-labs>button{white-space:nowrap;flex:0 0 auto}
 #dm-v2 .model-tray .think-track{position:relative;height:28px;margin:0 16px}
 #dm-v2 .model-tray .think-track input{height:28px;width:100%;position:static;opacity:1;appearance:auto}
 #dm-v2 .more0 .m-grp+.m-grp{border-top:1px solid var(--hair)}
@@ -796,6 +797,10 @@
 #dm-v2[data-motion=off] .v2-live-stage.is-dimmed > main{transition:none}
 @media (prefers-reduced-motion:reduce){#dm-v2 .v2-live-stage.is-dimmed > main{transition:none}}
 #dm-v2 .pause-ui{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:rgba(var(--veil),.72);backdrop-filter:blur(8px);z-index:18}
+#dm-v2 .pause-ui .pause-resume,#dm-v2 .v2-empty-stage .cta{width:auto;min-width:168px;height:52px;padding:0 32px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font:600 18px/1 var(--song);letter-spacing:.08em;text-indent:.08em;text-align:center;white-space:nowrap;box-shadow:0 14px 34px color-mix(in srgb,var(--acc) 26%,transparent),0 0 0 1px color-mix(in srgb,var(--acc) 45%,transparent)}
+#dm-v2 .pause-ui .pause-resume:hover,#dm-v2 .v2-empty-stage .cta:hover{box-shadow:0 16px 38px color-mix(in srgb,var(--acc) 36%,transparent),0 0 0 6px color-mix(in srgb,var(--acc) 20%,transparent)}
+#dm-v2 .pause-ui .pause-resume::after,#dm-v2 .v2-empty-stage .cta::after{display:none}
+#dm-v2 .pause-ui .pause-resume:disabled,#dm-v2 .v2-empty-stage .cta:disabled{border:1px solid var(--ink3);box-shadow:none}
 #dm-v2 .fy-restart-bar{position:absolute;z-index:32;background:var(--pop);top:80px;bottom:auto;left:50%;right:auto;transform:translateX(-50%);width:min(640px,calc(100% - 48px));padding:16px 20px;border-radius:14px;border:1px solid var(--hair);display:flex;align-items:center;justify-content:space-between;gap:16px}
 #dm-v2 .fy-restart-bar button{padding:8px 14px}
 #dm-v2 .public-material-view{object-fit:contain;max-height:78vh;max-width:100%}

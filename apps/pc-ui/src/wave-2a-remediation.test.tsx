@@ -388,4 +388,77 @@ describe('Wave 2A PC UI Remediation', () => {
     expect(details[3]).toContain('缺少本机语音模型与 VAD 文件')
     expect(details[3]).not.toContain('未发现可用模型')
   })
+
+  it('Audit Round 2: 导入向导 MinerU 预检卡与 drop 区域分栏排布且按钮可正常点击，Codex CLI 不重复显示 Co 文本', async () => {
+    const preflightSnap = makeSnapshot({
+      page: 'wizard',
+      wizard: {
+        step: 'Folder',
+        title: '测试剧本',
+        playerCount: 5,
+        folderSelected: false,
+        busy: false,
+        canBack: false,
+        canNext: false,
+        error: '',
+        progress: '',
+        status: '',
+        readiness: '',
+        groups: [],
+        flow: [],
+        review: null,
+        sheet: null,
+        assignments: [],
+        actions: [{ command: 'wizard.choose-folder', label: '选文件夹', enabled: true }],
+        preflight: {
+          status: 'warn',
+          errorCode: 'MINERU_NOT_FOUND',
+          summary: '未检测到 MinerU 4.0.1',
+          detail: '请先安装 MinerU 4.0.1 并关闭遥测',
+          setupCommand: 'pip install mineru==4.0.1',
+        },
+      },
+    } as unknown as Partial<PcShellSnapshot>)
+    const { adapter, commands } = makeAdapter(preflightSnap)
+    render(
+      <TooltipProvider>
+        <ProductionShell adapter={adapter as unknown as WebView2Adapter} />
+      </TooltipProvider>,
+    )
+
+    const preflight = await screen.findByRole('region', { name: 'MinerU 隐私预检指引' })
+    const dropCol = preflight.closest('.wz-drop-col')
+    expect(dropCol).not.toBeNull()
+    expect(dropCol?.querySelector('button.drop')).not.toBeNull()
+
+    await act(async () => {
+      fireEvent.click(within(preflight).getByRole('button', { name: '重新检查' }))
+      fireEvent.click(within(preflight).getByRole('button', { name: '前往设置诊断' }))
+    })
+    expect(commands.map(c => c.command)).toContain('settings.check-diagnostics')
+    expect(commands.map(c => c.command)).toContain('nav.settings')
+
+    cleanup()
+
+    // Settings V2ModelPicker: Codex CLI should render icon without duplicate "Co" fallback span
+    const run = vi.fn(async () => true)
+    const settingsSnap = makeSnapshot({
+      setup: {
+        ...makeSnapshot().setup,
+        models: [
+          { id: 'claude/sonnet-4', provider: 'Claude CLI', label: 'Sonnet 4', availability: 'Available', supportedReasoningEfforts: ['medium', 'high'] },
+          { id: 'codex/gpt-5.4', provider: 'Codex CLI', label: 'GPT-5.4', availability: 'Available', supportedReasoningEfforts: ['medium', 'high', 'xhigh'] },
+        ],
+      },
+    })
+    render(
+      <div id="dm-v2">
+        <ProductionSettings state={settingsSnap} run={run} />
+      </div>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '模型选择' }))
+    const codexBtn = screen.getByRole('button', { name: 'Codex CLI' })
+    expect(codexBtn.querySelector('svg.lg.codex')).not.toBeNull()
+    expect(codexBtn.textContent?.trim()).toBe('')
+  })
 })

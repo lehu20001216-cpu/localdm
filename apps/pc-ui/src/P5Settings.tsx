@@ -444,7 +444,7 @@ function V2ModelPicker({
                 onClick={() => setProv(p)}
               >
                 <BrandLogo id={p} decorative />
-                {!p.toLowerCase().includes('claude') && !p.toLowerCase().includes('openai') ? <span>{p.slice(0, 2)}</span> : null}
+                {!hasBrandLogo(p) ? <span>{p.slice(0, 2)}</span> : null}
               </button>
             ))}
           </nav>
