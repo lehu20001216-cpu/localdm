@@ -30,17 +30,33 @@ public sealed class TabletHttpCacheContractTests
     {
         byte[] bytes = [137, 80, 78, 71, 13, 10, 26, 10];
         var first = Context();
-        await AuthorizedImage(first, bytes).ExecuteAsync(first);
-        Assert.Equal(StatusCodes.Status200OK, first.Response.StatusCode);
-        Assert.Equal("private, max-age=3600", first.Response.Headers.CacheControl.ToString());
-        var etag = first.Response.Headers.ETag.ToString();
-        Assert.NotEmpty(etag);
+        try
+        {
+            await AuthorizedImage(first, bytes).ExecuteAsync(first);
+            Assert.Equal(StatusCodes.Status200OK, first.Response.StatusCode);
+            Assert.Equal("private, max-age=3600", first.Response.Headers.CacheControl.ToString());
+            var etag = first.Response.Headers.ETag.ToString();
+            Assert.NotEmpty(etag);
 
-        var second = Context();
-        second.Request.Headers.IfNoneMatch = etag;
-        await AuthorizedImage(second, bytes).ExecuteAsync(second);
-        Assert.Equal(StatusCodes.Status304NotModified, second.Response.StatusCode);
-        Assert.Equal("private, max-age=3600", second.Response.Headers.CacheControl.ToString());
-        Assert.Equal(0, second.Response.Body.Length);
+            var second = Context();
+            try
+            {
+                second.Request.Headers.IfNoneMatch = etag;
+                await AuthorizedImage(second, bytes).ExecuteAsync(second);
+                Assert.Equal(StatusCodes.Status304NotModified, second.Response.StatusCode);
+                Assert.Equal("private, max-age=3600", second.Response.Headers.CacheControl.ToString());
+                Assert.Equal(0, second.Response.Body.Length);
+            }
+            finally
+            {
+                second.Response.Body.Dispose();
+                (second.RequestServices as IDisposable)?.Dispose();
+            }
+        }
+        finally
+        {
+            first.Response.Body.Dispose();
+            (first.RequestServices as IDisposable)?.Dispose();
+        }
     }
 }

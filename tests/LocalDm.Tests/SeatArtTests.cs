@@ -153,22 +153,28 @@ public sealed class SeatArtTests : IDisposable
         sw.Set(Load(book));
         await using var app = TabletWebHost.Create(sw, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], _root.FullName);
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        using var client = new HttpClient(new HttpClientHandler { UseCookies = false })
-            { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        var url = "/tablet/seat-image/" + sw.Roles[0].SeatArtImageKey;
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(url, ct)).StatusCode);
-        client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, new string('a', 20));
-        client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('a', 48));
-        using var cat = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
-        Assert.Equal(sw.Roles[0].SeatArtImageKey, cat.RootElement.GetProperty("roles")[0].GetProperty("seatArtImageKey").GetString());
-        var reply = await client.GetAsync(url, ct);
-        Assert.Equal(HttpStatusCode.OK, reply.StatusCode);
-        Assert.Equal("image/jpeg", reply.Content.Headers.ContentType?.MediaType);
-        Assert.True(reply.Headers.CacheControl?.NoStore);
-        sw.Set(Load(book with { PackageId = "test-b" }));
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(url, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/seat-image/" + sw.Roles[0].SeatArtImageKey, ct)).StatusCode);
-        await app.StopAsync(ct);
+        try
+        {
+            using var client = new HttpClient(new HttpClientHandler { UseCookies = false })
+                { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            var url = "/tablet/seat-image/" + sw.Roles[0].SeatArtImageKey;
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(url, ct)).StatusCode);
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, new string('a', 20));
+            client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('a', 48));
+            using var cat = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            Assert.Equal(sw.Roles[0].SeatArtImageKey, cat.RootElement.GetProperty("roles")[0].GetProperty("seatArtImageKey").GetString());
+            var reply = await client.GetAsync(url, ct);
+            Assert.Equal(HttpStatusCode.OK, reply.StatusCode);
+            Assert.Equal("image/jpeg", reply.Content.Headers.ContentType?.MediaType);
+            Assert.True(reply.Headers.CacheControl?.NoStore);
+            sw.Set(Load(book with { PackageId = "test-b" }));
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(url, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/seat-image/" + sw.Roles[0].SeatArtImageKey, ct)).StatusCode);
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 
     public void Dispose() => _root.Delete(recursive: true);

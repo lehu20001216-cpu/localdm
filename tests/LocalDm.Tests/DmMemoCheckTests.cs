@@ -24,7 +24,6 @@ public sealed class DmMemoCheckTests : IDisposable
 
     public void Dispose()
     {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -123,7 +122,7 @@ public sealed class DmMemoCheckTests : IDisposable
             // 模型把没读过的卡面细节写了进去：这份备忘不许采用。
             CompactionMemo = "本局备忘：一把断掉的银钥匙，剩下一半大家自己看。",
         };
-        var host = await NewHostAsync(gateway, package);
+        using var host = await NewHostAsync(gateway, package);
         await host.LoadPackageAsync(package);
 
         for (var i = 0; i < 40 && host.Conversation.CompactionCount == 0; i++)
@@ -145,7 +144,7 @@ public sealed class DmMemoCheckTests : IDisposable
     public async Task Sourced_memo_is_adopted()
     {
         var gateway = new ScriptedGateway { CompactionMemo = "本局备忘：大家商量过去大厅看钥匙。" };
-        var host = await NewHostAsync(gateway);
+        using var host = await NewHostAsync(gateway);
         await host.LoadDemoAsync();
 
         for (var i = 0; i < 40 && host.Conversation.CompactionCount == 0; i++)

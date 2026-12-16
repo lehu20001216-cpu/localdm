@@ -62,25 +62,32 @@ public sealed class TabletAppContractTests
                 ["--urls", TabletTestEndpoint.ListenUrl], secondRoot);
             var ports = await Task.WhenAll(TabletTestEndpoint.StartAsync(first, ct),
                 TabletTestEndpoint.StartAsync(second, ct));
-            Assert.NotEqual(ports[0], ports[1]);
-            Assert.All(ports, port => Assert.InRange(port, 1, 65535));
-            using var firstClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{ports[0]}") };
-            using var secondClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{ports[1]}") };
-            // 端口隔离不能绕过设备身份契约：匿名请求仍须被拒绝。
-            using var anonymousFirst = await firstClient.GetAsync("/tablet/catalog", ct);
-            using var anonymousSecond = await secondClient.GetAsync("/tablet/catalog", ct);
-            Assert.Equal(HttpStatusCode.Unauthorized, anonymousFirst.StatusCode);
-            Assert.Equal(HttpStatusCode.Unauthorized, anonymousSecond.StatusCode);
-            firstClient.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "portisolationfirst001");
-            secondClient.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "portisolationsecond002");
-            using var firstResponse = await firstClient.GetAsync("/tablet/catalog", ct);
-            using var secondResponse = await secondClient.GetAsync("/tablet/catalog", ct);
-            Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
-            Assert.Equal(HttpStatusCode.OK, secondResponse.StatusCode);
-            await first.StopAsync(ct);
-            using var stillRunning = await secondClient.GetAsync("/tablet/catalog", ct);
-            Assert.Equal(HttpStatusCode.OK, stillRunning.StatusCode);
-            await second.StopAsync(ct);
+            try
+            {
+                Assert.NotEqual(ports[0], ports[1]);
+                Assert.All(ports, port => Assert.InRange(port, 1, 65535));
+                using var firstClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{ports[0]}") };
+                using var secondClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{ports[1]}") };
+                // 端口隔离不能绕过设备身份契约：匿名请求仍须被拒绝。
+                using var anonymousFirst = await firstClient.GetAsync("/tablet/catalog", ct);
+                using var anonymousSecond = await secondClient.GetAsync("/tablet/catalog", ct);
+                Assert.Equal(HttpStatusCode.Unauthorized, anonymousFirst.StatusCode);
+                Assert.Equal(HttpStatusCode.Unauthorized, anonymousSecond.StatusCode);
+                firstClient.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "portisolationfirst001");
+                secondClient.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "portisolationsecond002");
+                using var firstResponse = await firstClient.GetAsync("/tablet/catalog", ct);
+                using var secondResponse = await secondClient.GetAsync("/tablet/catalog", ct);
+                Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
+                Assert.Equal(HttpStatusCode.OK, secondResponse.StatusCode);
+                await first.StopAsync(ct);
+                using var stillRunning = await secondClient.GetAsync("/tablet/catalog", ct);
+                Assert.Equal(HttpStatusCode.OK, stillRunning.StatusCode);
+            }
+            finally
+            {
+                await first.StopAsync(ct);
+                await second.StopAsync(ct);
+            }
         }
         finally
         {

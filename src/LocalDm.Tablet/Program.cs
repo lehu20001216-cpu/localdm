@@ -19,7 +19,8 @@ if (!string.IsNullOrWhiteSpace(packagePath))
         ?? throw new InvalidOperationException("剧本包读不出来。");
     // 软件导入的包把清单放在 assets/<包标识>.tablet.json（规则同 Infrastructure 的 TabletMaterials；
     // 那边是 Windows 目标框架，这里引用不了，只读不生成）。
-    var sidecar = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(packagePath))!, "..", "assets", package.PackageId + ".tablet.json");
+    var assetsDir = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(packagePath))!, "..", "assets"));
+    var sidecar = TabletPathValidation.ResolveSidecarPath(assetsDir, package.PackageId);
     var manifest = package.Tablet
         ?? (File.Exists(sidecar) ? System.Text.Json.JsonSerializer.Deserialize<TabletManifest>(File.ReadAllText(sidecar)) : null)
         ?? throw new InvalidOperationException("这个剧本包没有平板清单：先在软件里打开一次这本剧本，让它准备好。");
@@ -160,7 +161,7 @@ internal static class SyntheticAssets
             }
         }
 
-        File.WriteAllBytes(path, PngWriter.Encode(pixels, width, height));
+        File.WriteAllBytes(path, LocalDm.Core.RgbPngEncoder.Encode(pixels, width, height));
     }
 
     /// <summary>跨进程稳定的哈希：string.GetHashCode 每次进程都不同，会让两张卡恰好同色。</summary>
@@ -176,110 +177,5 @@ internal static class SyntheticAssets
 
             return hash;
         }
-    }
-}
-
-/// <summary>最小 PNG 编码器：RGB8、无交错、zlib 压缩。合成图片用，不引第三方库。</summary>
-internal static class PngWriter
-{
-    public static byte[] Encode(byte[] rgb, int width, int height)
-    {
-        var raw = new byte[height * (1 + width * 3)];
-        for (var y = 0; y < height; y++)
-        {
-            var target = y * (1 + width * 3);
-            raw[target] = 0; // filter: none
-            Array.Copy(rgb, y * width * 3, raw, target + 1, width * 3);
-        }
-
-        using var buffer = new MemoryStream();
-        buffer.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);
-        WriteChunk(buffer, "IHDR", BuildIhdr(width, height));
-        WriteChunk(buffer, "IDAT", Compress(raw));
-        WriteChunk(buffer, "IEND", []);
-        return buffer.ToArray();
-    }
-
-    private static byte[] BuildIhdr(int width, int height)
-    {
-        var header = new byte[13];
-        WriteUInt32(header, 0, (uint)width);
-        WriteUInt32(header, 4, (uint)height);
-        header[8] = 8;  // bit depth
-        header[9] = 2;  // color type: truecolor
-        header[10] = 0; // deflate
-        header[11] = 0; // adaptive filtering
-        header[12] = 0; // no interlace
-        return header;
-    }
-
-    private static byte[] Compress(byte[] raw)
-    {
-        // PNG 的 IDAT 装的是 zlib 流，不是裸 deflate：裸 deflate 时 Windows 的 WIC 会容错解出来，
-        // 浏览器却解成全透明/全黑，于是「HTTP 200 + 自然尺寸正确 + 截图一片白」会同时成立。
-        using var output = new MemoryStream();
-        using (var zlib = new System.IO.Compression.ZLibStream(output, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
-        {
-            zlib.Write(raw, 0, raw.Length);
-        }
-
-        return output.ToArray();
-    }
-
-    private static void WriteChunk(Stream stream, string type, byte[] data)
-    {
-        var length = new byte[4];
-        WriteUInt32(length, 0, (uint)data.Length);
-        stream.Write(length);
-        var typed = new byte[4 + data.Length];
-        for (var i = 0; i < 4; i++)
-        {
-            typed[i] = (byte)type[i];
-        }
-
-        Array.Copy(data, 0, typed, 4, data.Length);
-        stream.Write(typed);
-
-        var crc = new byte[4];
-        WriteUInt32(crc, 0, Crc32(typed));
-        stream.Write(crc);
-    }
-
-    private static void WriteUInt32(byte[] target, int offset, uint value)
-    {
-        target[offset] = (byte)(value >> 24);
-        target[offset + 1] = (byte)(value >> 16);
-        target[offset + 2] = (byte)(value >> 8);
-        target[offset + 3] = (byte)value;
-    }
-
-    private static readonly uint[] CrcTable = BuildTable();
-
-    private static uint[] BuildTable()
-    {
-        var table = new uint[256];
-        for (var n = 0; n < 256; n++)
-        {
-            var c = (uint)n;
-            for (var k = 0; k < 8; k++)
-            {
-                c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
-            }
-
-            table[n] = c;
-        }
-
-        return table;
-    }
-
-    private static uint Crc32(byte[] data)
-    {
-        var crc = 0xFFFFFFFF;
-        foreach (var b in data)
-        {
-            crc = CrcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
-        }
-
-        return crc ^ 0xFFFFFFFF;
     }
 }

@@ -17,10 +17,8 @@ public static partial class TabletWebHost
             var key = TabletSessions.KeyFor(context);
             // 认领后可能还没有轮询目录或公开消息，不能把尚未同步的空会话 ID 当作请求身份。
             // 与公开消息入口一样，真实宿主在权威会话边界内捕获；静态探针保持原有方式。
-            var identity = key is not null && source is IAuthoritativeSessionSource
-                ? await invokeWithAuthoritativeSessionAsync(source,
-                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
-                : state.CaptureCurrentTaskIdentity(key);
+            var identity = await CaptureAuthoritativeTaskIdentityAsync(
+                source, state, key, invokeWithAuthoritativeSessionAsync, context.RequestAborted);
             SayRequest? request = null;
             try
             {
@@ -32,11 +30,15 @@ public static partial class TabletWebHost
             }
 
             // 新平板绑定发送时的身份；旧平板未传字段时仍以请求入口快照为准。
-            if (key is not null && request is not null &&
-                (request.SessionId is not null || request.Generation is not null || request.RoleId is not null) &&
-                (request.SessionId != identity.SessionId || request.Generation != identity.Generation || request.RoleId != identity.RoleId))
+            if (key is not null && request is not null
+                && TryCreateStaleSessionResult(
+                    request.SessionId,
+                    request.Generation,
+                    request.RoleId,
+                    identity,
+                    "对局或角色已变化，请重新同步后再发言。") is { } staleSay)
             {
-                return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步后再发言。" }, statusCode: 409);
+                return staleSay;
             }
 
             if (key is not null && state.IsTaskIdentityCurrent(identity, key))
@@ -66,10 +68,8 @@ public static partial class TabletWebHost
         app.MapPost("/tablet/hint", async (TabletSpeechService service, TabletSpikeState state, TabletEventStream events, IPublicFeedSource source, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
-            var identity = key is not null && source is IAuthoritativeSessionSource
-                ? await invokeWithAuthoritativeSessionAsync(source,
-                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
-                : state.CaptureCurrentTaskIdentity(key);
+            var identity = await CaptureAuthoritativeTaskIdentityAsync(
+                source, state, key, invokeWithAuthoritativeSessionAsync, context.RequestAborted);
             HintRequest? request = null;
             var hasBody = context.Request.ContentLength is > 0;
             try
@@ -93,11 +93,15 @@ public static partial class TabletWebHost
                 return Results.BadRequest(new { ok = false, code = "INVALID_TOPIC", message = "提示议题格式无效。" });
             }
 
-            if (key is not null && request is not null &&
-                (request.SessionId is not null || request.Generation is not null || request.RoleId is not null) &&
-                (request.SessionId != identity.SessionId || request.Generation != identity.Generation || request.RoleId != identity.RoleId))
+            if (key is not null && request is not null
+                && TryCreateStaleSessionResult(
+                    request.SessionId,
+                    request.Generation,
+                    request.RoleId,
+                    identity,
+                    "对局或角色已变化，请重新同步后再试。") is { } staleHint)
             {
-                return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步后再试。" }, statusCode: 409);
+                return staleHint;
             }
 
             var result = await service.RequestHintAsync(key, identity, request?.Topic);
@@ -124,10 +128,8 @@ public static partial class TabletWebHost
         {
             var key = TabletSessions.KeyFor(context);
             if (key is null) return Results.Unauthorized();
-            var identity = source is IAuthoritativeSessionSource
-                ? await invokeWithAuthoritativeSessionAsync(source,
-                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
-                : state.CaptureCurrentTaskIdentity(key);
+            var identity = await CaptureAuthoritativeTaskIdentityAsync(
+                source, state, key, invokeWithAuthoritativeSessionAsync, context.RequestAborted);
             if (identity.RoleId is null)
             {
                 return Results.Json(new { ok = false, code = "NO_ROLE", message = "请先认领角色。" }, statusCode: 403);
@@ -147,10 +149,15 @@ public static partial class TabletWebHost
             {
                 return Results.BadRequest(new { ok = false, code = "INVALID_REQUEST" });
             }
-            if (request.SessionId != identity.SessionId || request.Generation != identity.Generation || request.RoleId != identity.RoleId
-                || !state.IsTaskIdentityCurrent(identity, key))
+            if (TryCreateStaleSessionResult(
+                    request.SessionId,
+                    request.Generation,
+                    request.RoleId,
+                    identity,
+                    "对局或角色已变化，请重新同步。",
+                    forceStale: !state.IsTaskIdentityCurrent(identity, key)) is { } staleStarted)
             {
-                return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步。" }, statusCode: 409);
+                return staleStarted;
             }
 
             if (recordingGate.StartTabletRecording(key, identity.Generation, request.RecordingId, request.RecordingSeq))

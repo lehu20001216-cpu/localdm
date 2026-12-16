@@ -25,7 +25,13 @@ public sealed class ScriptPackageIndex
 
     public ScriptPackage Package { get; }
     public IReadOnlyDictionary<string, SourceSpan> SpanById { get; }
+    public IReadOnlyDictionary<string, ScriptPhase> PhaseById { get; }
     public IReadOnlyDictionary<string, int> PhaseIndexById { get; }
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> PublicSegmentIdsByPhase { get; }
+    public IReadOnlyDictionary<string, IReadOnlyList<CanonicalSegment>> PublicSegmentsByPhase { get; }
+    public IReadOnlySet<string> SecretSegmentIds { get; }
+    public IReadOnlyList<PublicPhaseTrackItem> PhaseTrack { get; }
+    public IReadOnlyList<string> RevealedTruthTexts { get; }
     public IReadOnlyDictionary<string, Material> MaterialById { get; }
     public IReadOnlyDictionary<string, string> RoleBySpanId { get; }
     public HashSet<string> RoleSpanIds { get; }
@@ -35,8 +41,10 @@ public sealed class ScriptPackageIndex
     public IReadOnlyList<IndexedSegment> TruthSegments { get; }
     public IReadOnlyDictionary<string, IReadOnlyList<IndexedSegment>> ClueSegmentsByMaterialId { get; }
     public IReadOnlyDictionary<string, IReadOnlyList<IndexedSegment>> RoleBookSegmentsByRoleId { get; }
-    public string CompactSystemPrompt { get; }
-    public int EstimatedSystemTokens { get; }
+    private readonly Lazy<string> _compactSystemPrompt;
+    private readonly Lazy<int> _estimatedSystemTokens;
+    public string CompactSystemPrompt => _compactSystemPrompt.Value;
+    public int EstimatedSystemTokens => _estimatedSystemTokens.Value;
 
     private ScriptPackageIndex(ScriptPackage package)
     {
@@ -49,12 +57,39 @@ public sealed class ScriptPackageIndex
         }
         SpanById = spanById;
 
+        var phaseById = new Dictionary<string, ScriptPhase>(package.Phases.Count, StringComparer.Ordinal);
         var phaseIndexById = new Dictionary<string, int>(package.Phases.Count, StringComparer.Ordinal);
+        var phaseTrack = new PublicPhaseTrackItem[package.Phases.Count];
+        var segmentToPhaseIds = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var publicSegmentsByPhaseLists = new Dictionary<string, List<CanonicalSegment>>(package.Phases.Count, StringComparer.Ordinal);
         for (var i = 0; i < package.Phases.Count; i++)
         {
-            phaseIndexById[package.Phases[i].PhaseId] = i;
+            var phase = package.Phases[i];
+            phaseTrack[i] = new PublicPhaseTrackItem { PhaseId = phase.PhaseId, Title = phase.Title };
+            if (!phaseById.TryAdd(phase.PhaseId, phase))
+            {
+                continue;
+            }
+
+            phaseIndexById.TryAdd(phase.PhaseId, i);
+            publicSegmentsByPhaseLists[phase.PhaseId] = [];
+            var seenInPhase = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var segId in phase.PublicSegmentIds)
+            {
+                if (seenInPhase.Add(segId))
+                {
+                    if (!segmentToPhaseIds.TryGetValue(segId, out var phaseList))
+                    {
+                        phaseList = [];
+                        segmentToPhaseIds[segId] = phaseList;
+                    }
+                    phaseList.Add(phase.PhaseId);
+                }
+            }
         }
+        PhaseById = phaseById;
         PhaseIndexById = phaseIndexById;
+        PhaseTrack = phaseTrack;
 
         var materialById = new Dictionary<string, Material>(package.Materials.Count, StringComparer.Ordinal);
         var materialSpans = new HashSet<string>(StringComparer.Ordinal);
@@ -94,9 +129,31 @@ public sealed class ScriptPackageIndex
         var truth = new List<IndexedSegment>();
         var cluesByMat = new Dictionary<string, List<IndexedSegment>>(StringComparer.Ordinal);
         var rolesByRole = new Dictionary<string, List<IndexedSegment>>(StringComparer.Ordinal);
+        var publicSegmentIdSet = new HashSet<string>(StringComparer.Ordinal);
+        var secretSegmentIds = new HashSet<string>(StringComparer.Ordinal);
+        var truthSegmentById = new Dictionary<string, CanonicalSegment>(StringComparer.Ordinal);
 
         foreach (var segment in package.Segments)
         {
+            if (segment.Visibility == SegmentVisibility.Public)
+            {
+                publicSegmentIdSet.Add(segment.SegmentId);
+                if (segmentToPhaseIds.TryGetValue(segment.SegmentId, out var owningPhases))
+                {
+                    foreach (var phaseId in owningPhases)
+                    {
+                        publicSegmentsByPhaseLists[phaseId].Add(segment);
+                    }
+                }
+            }
+            else
+            {
+                secretSegmentIds.Add(segment.SegmentId);
+                if (segment.Visibility == SegmentVisibility.Truth)
+                {
+                    truthSegmentById.TryAdd(segment.SegmentId, segment);
+                }
+            }
             var matIds = new HashSet<string>(StringComparer.Ordinal);
             string? roleId = null;
             foreach (var spanId in segment.SourceSpanIds)
@@ -184,8 +241,38 @@ public sealed class ScriptPackageIndex
         ClueSegmentsByMaterialId = cluesByMat.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<IndexedSegment>)kv.Value, StringComparer.Ordinal);
         RoleBookSegmentsByRoleId = rolesByRole.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<IndexedSegment>)kv.Value, StringComparer.Ordinal);
 
-        CompactSystemPrompt = BuildCompactSystemPrompt(package, handbook);
-        EstimatedSystemTokens = ContextBudget.EstimateTokens(CompactSystemPrompt);
+        var publicSegmentIdsByPhase = new Dictionary<string, IReadOnlyList<string>>(phaseById.Count, StringComparer.Ordinal);
+        foreach (var (phaseId, phase) in phaseById)
+        {
+            var filtered = new List<string>(phase.PublicSegmentIds.Count);
+            foreach (var segId in phase.PublicSegmentIds)
+            {
+                if (publicSegmentIdSet.Contains(segId))
+                {
+                    filtered.Add(segId);
+                }
+            }
+            publicSegmentIdsByPhase[phaseId] = filtered.Count == 0 ? Array.Empty<string>() : filtered.ToArray();
+        }
+        PublicSegmentIdsByPhase = publicSegmentIdsByPhase;
+        PublicSegmentsByPhase = publicSegmentsByPhaseLists.ToDictionary(
+            kv => kv.Key,
+            kv => (IReadOnlyList<CanonicalSegment>)(kv.Value.Count == 0 ? Array.Empty<CanonicalSegment>() : kv.Value.ToArray()),
+            StringComparer.Ordinal);
+        SecretSegmentIds = secretSegmentIds;
+
+        var revealedTruthTexts = new List<string>(package.Truth.RevealedSegmentIds.Count);
+        foreach (var segId in package.Truth.RevealedSegmentIds)
+        {
+            if (truthSegmentById.TryGetValue(segId, out var seg) && !string.IsNullOrWhiteSpace(seg.OriginalText))
+            {
+                revealedTruthTexts.Add(seg.OriginalText);
+            }
+        }
+        RevealedTruthTexts = revealedTruthTexts.Count == 0 ? Array.Empty<string>() : revealedTruthTexts.ToArray();
+
+        _compactSystemPrompt = new Lazy<string>(() => BuildCompactSystemPrompt(package, handbook), LazyThreadSafetyMode.ExecutionAndPublication);
+        _estimatedSystemTokens = new Lazy<int>(() => ContextBudget.EstimateTokens(_compactSystemPrompt.Value), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     private static string BuildCompactSystemPrompt(ScriptPackage package, IReadOnlyList<IndexedSegment> handbookSegments)

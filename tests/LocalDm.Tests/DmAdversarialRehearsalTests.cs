@@ -385,7 +385,6 @@ public sealed class DmAdversarialRehearsalTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         Directory.Delete(_root, recursive: true);
     }
 

@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\LocalDm.Core\LocalDm.Core.csproj" />
+    <InternalsVisibleTo Include="LocalDm.Tests" />
   </ItemGroup>
 
 </Project>

@@ -21,7 +21,6 @@ public sealed class FaultMatrixTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -106,7 +105,6 @@ public sealed class FaultMatrixTests : IDisposable
                 TestContext.Current.CancellationToken);
         }
 
-        SqliteConnection.ClearAllPools();
 
         using var reopened = new SessionStore(dbPath);
         var tts = new ThrowingTts(throwOnSpeak: true);

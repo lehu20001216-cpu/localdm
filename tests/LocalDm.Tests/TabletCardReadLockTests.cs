@@ -22,7 +22,8 @@ public sealed class TabletCardReadLockTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var writes = 0;
         var storePath = Path.Combine(root, "grants.json");
-        var state = new TabletSpikeState(new BlockingCardContent(), storePath, (path, json) =>
+        using var blockingContent = new BlockingCardContent();
+        var state = new TabletSpikeState(blockingContent, storePath, (path, json) =>
         {
             if (Interlocked.Increment(ref writes) == 1)
             {
@@ -52,7 +53,8 @@ public sealed class TabletCardReadLockTests
             finally { release.TrySetResult(); }
             Assert.True(await granting);
             Assert.True(await revoking);
-            var reopened = new TabletSpikeState(new BlockingCardContent(), storePath);
+            using var reopenedContent = new BlockingCardContent();
+            var reopened = new TabletSpikeState(reopenedContent, storePath);
             Assert.Equal(0, reopened.AdminCount);
         }
         finally
@@ -66,7 +68,7 @@ public sealed class TabletCardReadLockTests
     public async Task Slow_card_read_does_not_block_heartbeat_state()
     {
         var ct = TestContext.Current.CancellationToken;
-        var content = new BlockingCardContent();
+        using var content = new BlockingCardContent();
         var state = new TabletSpikeState(content);
 
         var read = Task.Run(() => state.TryGetCardImage("app-device0000000001", "card-1", TabletCardSide.Front, out _, out _, out _), ct);
@@ -85,29 +87,19 @@ public sealed class TabletCardReadLockTests
     public async Task Direct_session_feed_and_ui_source_do_not_block_when_wpf_dispatcher_is_frozen()
     {
         var ct = TestContext.Current.CancellationToken;
-        Dispatcher? dispatcher = null;
-        var ready = new ManualResetEventSlim();
-        var uiThread = new Thread(() =>
-        {
-            dispatcher = Dispatcher.CurrentDispatcher;
-            ready.Set();
-            Dispatcher.Run();
-        });
-        uiThread.SetApartmentState(ApartmentState.STA);
-        uiThread.IsBackground = true;
-        uiThread.Start();
-        ready.Wait(ct);
+        using var sta = StaDispatcherHost.Start(ct);
+        var dispatcher = sta.Dispatcher;
 
         var root = Path.Combine(Path.GetTempPath(), "localdm-dispatcher-freeze-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var uiBlocked = new ManualResetEventSlim();
-        var releaseUi = new ManualResetEventSlim();
+        using var uiBlocked = new ManualResetEventSlim();
+        using var releaseUi = new ManualResetEventSlim();
         try
         {
             using var store = new SessionStore(Path.Combine(root, "sessions"));
             var pkg = SyntheticPackage.Create();
             var session = SyntheticPackage.NewSession("session-freeze");
-            var sessionView = await dispatcher!.InvokeAsync(() =>
+            var sessionView = await dispatcher.InvokeAsync(() =>
             {
                 var vm = new SessionViewModel(new CommandDispatcher(store));
                 vm.Attach(pkg, session);
@@ -146,16 +138,22 @@ public sealed class TabletCardReadLockTests
         finally
         {
             releaseUi.Set();
-            dispatcher!.InvokeShutdown();
-            uiThread.Join(TimeSpan.FromSeconds(5));
+            sta.Dispose();
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }
 
-    private sealed class BlockingCardContent : ITabletContent
+    private sealed class BlockingCardContent : ITabletContent, IDisposable
     {
         public ManualResetEventSlim Entered { get; } = new();
         public ManualResetEventSlim Release { get; } = new();
+
+        public void Dispose()
+        {
+            Release.Set();
+            Entered.Dispose();
+            Release.Dispose();
+        }
 
         public string StoryTitle => "读卡锁测试";
 

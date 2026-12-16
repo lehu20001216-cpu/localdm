@@ -78,7 +78,6 @@ public sealed class EpistemicLedgerTests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             DeleteDatabaseFiles(dbPath);
         }
     }
@@ -91,7 +90,7 @@ public sealed class EpistemicLedgerTests
 
         try
         {
-            await using (var connection = new SqliteConnection($"Data Source={dbPath}"))
+            await using (var connection = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
             {
                 await connection.OpenAsync(ct);
                 await using var command = connection.CreateCommand();
@@ -128,7 +127,7 @@ public sealed class EpistemicLedgerTests
             Assert.Equal(0, loaded.EpistemicLedger.PhaseElapsedSeconds);
             Assert.Empty(loaded.EpistemicLedger.DeclaredFacts);
 
-            await using var verify = new SqliteConnection($"Data Source={dbPath}");
+            await using var verify = new SqliteConnection($"Data Source={dbPath};Pooling=False");
             await verify.OpenAsync(ct);
             await using var table = verify.CreateCommand();
             table.CommandText = "SELECT ledger_json FROM epistemic_ledger WHERE session_id = 'legacy-session';";
@@ -136,7 +135,6 @@ public sealed class EpistemicLedgerTests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             DeleteDatabaseFiles(dbPath);
         }
     }
@@ -195,7 +193,6 @@ public sealed class EpistemicLedgerTests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             DeleteDatabaseFiles(dbPath);
         }
     }
@@ -234,7 +231,6 @@ public sealed class EpistemicLedgerTests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             DeleteDatabaseFiles(dbPath);
         }
     }
@@ -274,7 +270,7 @@ public sealed class EpistemicLedgerTests
                 _ = await client.GetAsync("/", ct);
                 Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
 
-                await using (var connection = new SqliteConnection($"Data Source={dbPath}"))
+                await using (var connection = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
                 {
                     await connection.OpenAsync(ct);
                     await using var command = connection.CreateCommand();
@@ -291,7 +287,7 @@ public sealed class EpistemicLedgerTests
                 Assert.Equal(HttpStatusCode.InternalServerError,
                     (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
 
-                await using (var connection = new SqliteConnection($"Data Source={dbPath}"))
+                await using (var connection = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
                 {
                     await connection.OpenAsync(ct);
                     await using var command = connection.CreateCommand();
@@ -314,7 +310,6 @@ public sealed class EpistemicLedgerTests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             DeleteDatabaseFiles(dbPath);
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
@@ -374,7 +369,6 @@ public sealed class EpistemicLedgerTests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             DeleteDatabaseFiles(dbPath);
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
@@ -468,7 +462,6 @@ public sealed class EpistemicLedgerTests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             DeleteDatabaseFiles(dbPath);
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
@@ -864,7 +857,7 @@ public sealed class EpistemicLedgerTests
             Assert.False(afterMerge.EpistemicLedger.CardFirstInspectedAtByRole.ContainsKey("role-2"));
 
             // 旧 JSON 存档（有其它字段、无 CardInspectedByRole）无缝加载
-            await using (var conn = new SqliteConnection($"Data Source={dbPath}"))
+            await using (var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
             {
                 await conn.OpenAsync(ct);
                 await using var cmd = conn.CreateCommand();
@@ -885,7 +878,6 @@ public sealed class EpistemicLedgerTests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
             DeleteDatabaseFiles(dbPath);
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
@@ -1111,7 +1103,7 @@ public sealed class EpistemicLedgerTests
 
     private static async Task InstallLedgerWriteCounterAsync(string dbPath, CancellationToken ct)
     {
-        await using var conn = new SqliteConnection($"Data Source={dbPath}");
+        await using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
         await conn.OpenAsync(ct);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
@@ -1131,7 +1123,7 @@ public sealed class EpistemicLedgerTests
 
     private static async Task<long> ReadLedgerWriteCountAsync(string dbPath, CancellationToken ct)
     {
-        await using var conn = new SqliteConnection($"Data Source={dbPath}");
+        await using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
         await conn.OpenAsync(ct);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT n FROM test_ledger_writes LIMIT 1";

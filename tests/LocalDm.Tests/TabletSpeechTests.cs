@@ -364,72 +364,76 @@ public sealed class TabletSpeechTests
 
             var ct = TestContext.Current.CancellationToken;
             var freePort = await TabletTestEndpoint.StartAsync(app, ct);
-
-            var cookies = new CookieContainer();
-            using var handler = new HttpClientHandler { CookieContainer = cookies };
-            using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{freePort}") };
-
-            // 1. 未认领状态 POST /tablet/say 返回 403 NO_ROLE
-            // 直接 POST /tablet/say 会自动因为没有 session cookie 先被拒绝，或者若通过 claim 发 cookie
-            var noCookieSay = await client.PostAsJsonAsync("/tablet/say", new { text = "你好" }, ct);
-            Assert.Equal(HttpStatusCode.Unauthorized, noCookieSay.StatusCode);
-            var noCookieJson = await noCookieSay.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct);
-            Assert.Equal("NO_SESSION_KEY", noCookieJson?["code"]?.ToString());
-
-            // 让服务发 Cookie：POST /tablet/claim?roleId=role-1 会发 Cookie 并认领，或者认领前测试 403
-            // 先尝试认领一个不存在的，看是否发了 cookie
-            // 参照 TabletSessions.Issue(context) 在 / 会发 cookie
-            // 但如果 GET / 没有静态文件可能报 404/500，我们也可以用 GET /tablet/public 或 claim
-            // 试一下 GET / 拿 Cookie
             try
             {
-                await client.GetAsync("/", ct);
+                var cookies = new CookieContainer();
+                using var handler = new HttpClientHandler { CookieContainer = cookies };
+                using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{freePort}") };
+
+                // 1. 未认领状态 POST /tablet/say 返回 403 NO_ROLE
+                // 直接 POST /tablet/say 会自动因为没有 session cookie 先被拒绝，或者若通过 claim 发 cookie
+                var noCookieSay = await client.PostAsJsonAsync("/tablet/say", new { text = "你好" }, ct);
+                Assert.Equal(HttpStatusCode.Unauthorized, noCookieSay.StatusCode);
+                var noCookieJson = await noCookieSay.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct);
+                Assert.Equal("NO_SESSION_KEY", noCookieJson?["code"]?.ToString());
+
+                // 让服务发 Cookie：POST /tablet/claim?roleId=role-1 会发 Cookie 并认领，或者认领前测试 403
+                // 先尝试认领一个不存在的，看是否发了 cookie
+                // 参照 TabletSessions.Issue(context) 在 / 会发 cookie
+                // 但如果 GET / 没有静态文件可能报 404/500，我们也可以用 GET /tablet/public 或 claim
+                // 试一下 GET / 拿 Cookie
+                try
+                {
+                    await client.GetAsync("/", ct);
+                }
+                catch
+                {
+                    // 若 GET / 渲染失败，由 claim 处理
+                }
+
+                // 如果此时有 cookie 了，但没认领角色，测试 POST /tablet/say → 403 NO_ROLE
+                if (cookies.GetCookies(new Uri($"http://127.0.0.1:{freePort}")).Count == 0)
+                {
+                    // 通过让认领一个合法角色，然后 release，保留 cookie 但未认领角色
+                    var claimTemp = await client.PostAsync("/tablet/claim?roleId=role-1", null, ct);
+                    Assert.Equal(HttpStatusCode.OK, claimTemp.StatusCode);
+                    var releaseTemp = await client.PostAsync("/tablet/release", null, ct);
+                    Assert.Equal(HttpStatusCode.OK, releaseTemp.StatusCode);
+                }
+
+                var unclaimedSay = await client.PostAsJsonAsync("/tablet/say", new { text = "你好" }, ct);
+                Assert.Equal(HttpStatusCode.Forbidden, unclaimedSay.StatusCode);
+                var unclaimedJson = await unclaimedSay.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct);
+                Assert.Equal("NO_ROLE", unclaimedJson?["code"]?.ToString());
+
+                // 2. 认领后发 {"text":"你好"} → 202
+                var claimResponse = await client.PostAsync("/tablet/claim?roleId=role-1", null, ct);
+                Assert.Equal(HttpStatusCode.OK, claimResponse.StatusCode);
+
+                var sayResponse = await client.PostAsJsonAsync("/tablet/say", new { text = "你好" }, ct);
+                Assert.Equal(HttpStatusCode.Accepted, sayResponse.StatusCode);
+                var sayJson = await sayResponse.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct);
+                Assert.Equal(true, sayJson?["ok"]?.GetValue<bool>());
+                Assert.Equal("ACCEPTED", sayJson?["code"]?.ToString());
+
+                // 3. fakeSpeech.Busy = true 后 GET /tablet/public 的 host.busy == true
+                fakeSpeech.Busy = true;
+                var publicResponse = await client.GetFromJsonAsync<System.Text.Json.Nodes.JsonObject>("/tablet/public", ct);
+                Assert.NotNull(publicResponse);
+                var hostObj = publicResponse?["host"];
+                Assert.NotNull(hostObj);
+                Assert.Equal(true, hostObj?["busy"]?.GetValue<bool>());
+
+                // 4. POST /tablet/say/stop → 200
+                var stopResponse = await client.PostAsync("/tablet/say/stop", null, ct);
+                Assert.Equal(HttpStatusCode.OK, stopResponse.StatusCode);
+                var stopJson = await stopResponse.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct);
+                Assert.Equal(true, stopJson?["stopped"]?.GetValue<bool>());
             }
-            catch
+            finally
             {
-                // 若 GET / 渲染失败，由 claim 处理
+                await app.StopAsync(ct);
             }
-
-            // 如果此时有 cookie 了，但没认领角色，测试 POST /tablet/say → 403 NO_ROLE
-            if (cookies.GetCookies(new Uri($"http://127.0.0.1:{freePort}")).Count == 0)
-            {
-                // 通过让认领一个合法角色，然后 release，保留 cookie 但未认领角色
-                var claimTemp = await client.PostAsync("/tablet/claim?roleId=role-1", null, ct);
-                Assert.Equal(HttpStatusCode.OK, claimTemp.StatusCode);
-                var releaseTemp = await client.PostAsync("/tablet/release", null, ct);
-                Assert.Equal(HttpStatusCode.OK, releaseTemp.StatusCode);
-            }
-
-            var unclaimedSay = await client.PostAsJsonAsync("/tablet/say", new { text = "你好" }, ct);
-            Assert.Equal(HttpStatusCode.Forbidden, unclaimedSay.StatusCode);
-            var unclaimedJson = await unclaimedSay.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct);
-            Assert.Equal("NO_ROLE", unclaimedJson?["code"]?.ToString());
-
-            // 2. 认领后发 {"text":"你好"} → 202
-            var claimResponse = await client.PostAsync("/tablet/claim?roleId=role-1", null, ct);
-            Assert.Equal(HttpStatusCode.OK, claimResponse.StatusCode);
-
-            var sayResponse = await client.PostAsJsonAsync("/tablet/say", new { text = "你好" }, ct);
-            Assert.Equal(HttpStatusCode.Accepted, sayResponse.StatusCode);
-            var sayJson = await sayResponse.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct);
-            Assert.Equal(true, sayJson?["ok"]?.GetValue<bool>());
-            Assert.Equal("ACCEPTED", sayJson?["code"]?.ToString());
-
-            // 3. fakeSpeech.Busy = true 后 GET /tablet/public 的 host.busy == true
-            fakeSpeech.Busy = true;
-            var publicResponse = await client.GetFromJsonAsync<System.Text.Json.Nodes.JsonObject>("/tablet/public", ct);
-            Assert.NotNull(publicResponse);
-            var hostObj = publicResponse?["host"];
-            Assert.NotNull(hostObj);
-            Assert.Equal(true, hostObj?["busy"]?.GetValue<bool>());
-
-            // 4. POST /tablet/say/stop → 200
-            var stopResponse = await client.PostAsync("/tablet/say/stop", null, ct);
-            Assert.Equal(HttpStatusCode.OK, stopResponse.StatusCode);
-            var stopJson = await stopResponse.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct);
-            Assert.Equal(true, stopJson?["stopped"]?.GetValue<bool>());
-
-            await app.StopAsync(ct);
         }
         finally
         {
@@ -461,26 +465,31 @@ public sealed class TabletSpeechTests
                 new ManualTime(DateTimeOffset.UtcNow));
             var ct = TestContext.Current.CancellationToken;
             var freePort = await TabletTestEndpoint.StartAsync(app, ct);
+            try
+            {
+                using var handler = new HttpClientHandler { UseCookies = false };
+                using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{freePort}") };
+                client.DefaultRequestHeaders.Add("X-LocalDm-Device", "device0123456789abcdef");
 
-            using var handler = new HttpClientHandler { UseCookies = false };
-            using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{freePort}") };
-            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "device0123456789abcdef");
+                var unclaimed = await client.PostAsJsonAsync("/tablet/say", new { text = "你好" }, ct);
+                Assert.Equal(HttpStatusCode.Forbidden, unclaimed.StatusCode);
+                Assert.Equal("NO_ROLE", (await unclaimed.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct))?["code"]?.ToString());
 
-            var unclaimed = await client.PostAsJsonAsync("/tablet/say", new { text = "你好" }, ct);
-            Assert.Equal(HttpStatusCode.Forbidden, unclaimed.StatusCode);
-            Assert.Equal("NO_ROLE", (await unclaimed.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct))?["code"]?.ToString());
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+                var said = await client.PostAsJsonAsync("/tablet/say", new { text = "你好" }, ct);
+                Assert.Equal(HttpStatusCode.Accepted, said.StatusCode);
+                var json = await said.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct);
+                // App 读这三个字段（apps/tablet/lib/data/app_state.dart 的 say）
+                Assert.Equal(true, json?["ok"]?.GetValue<bool>());
+                Assert.Equal("ACCEPTED", json?["code"]?.ToString());
+                Assert.Equal("已发送", json?["message"]?.ToString());
 
-            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
-            var said = await client.PostAsJsonAsync("/tablet/say", new { text = "你好" }, ct);
-            Assert.Equal(HttpStatusCode.Accepted, said.StatusCode);
-            var json = await said.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct);
-            // App 读这三个字段（apps/tablet/lib/data/app_state.dart 的 say）
-            Assert.Equal(true, json?["ok"]?.GetValue<bool>());
-            Assert.Equal("ACCEPTED", json?["code"]?.ToString());
-            Assert.Equal("已发送", json?["message"]?.ToString());
-
-            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/say/stop", null, ct)).StatusCode);
-            await app.StopAsync(ct);
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/say/stop", null, ct)).StatusCode);
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+            }
         }
         finally
         {

@@ -55,49 +55,55 @@ public sealed class TabletRecordingGateTests
         await using var app = TabletWebHost.Create(new FakeTabletContent(), new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root, speech,
             transcribe: samples => { captured = samples; return "大家好"; });
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "audio-test-device-123456789");
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-        var floor = app.Services.GetRequiredService<TabletRecordingGate>();
-        var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
-        using (var started = await client.PostAsJsonAsync(
-            "/tablet/say/started",
-            new { sessionId = "", generation, roleId = "r1" },
-            ct))
+        try
         {
-            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "audio-test-device-123456789");
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            var floor = app.Services.GetRequiredService<TabletRecordingGate>();
+            var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
+            using (var started = await client.PostAsJsonAsync(
+                "/tablet/say/started",
+                new { sessionId = "", generation, roleId = "r1" },
+                ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+            }
+            Assert.True(floor.IsTabletRecording(generation));
+            using var wav = new MemoryStream();
+            using (var writer = new BinaryWriter(wav, System.Text.Encoding.ASCII, true))
+            {
+                writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF")); writer.Write(38);
+                writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt ")); writer.Write(16);
+                writer.Write((short)1); writer.Write((short)1); writer.Write(16000); writer.Write(32000);
+                writer.Write((short)2); writer.Write((short)16);
+                writer.Write(System.Text.Encoding.ASCII.GetBytes("data")); writer.Write(2); writer.Write((short)16384);
+            }
+            using var audio = new ByteArrayContent(wav.ToArray());
+            audio.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+            using var recognized = await client.PostAsync("/tablet/say/audio", audio, ct);
+            Assert.Equal(HttpStatusCode.OK, recognized.StatusCode);
+            Assert.False(floor.IsTabletRecording(generation));
+            Assert.Equal(new[] { 0.5f }, captured);
+            Assert.Null(speech.Text);
+            Assert.Contains("大家好", await recognized.Content.ReadAsStringAsync(ct));
+            using (var started = await client.PostAsJsonAsync(
+                "/tablet/say/started",
+                new { sessionId = "", generation, roleId = "r1" },
+                ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+            }
+            Assert.True(floor.IsTabletRecording(generation));
+            Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsJsonAsync("/tablet/say", new { text = "大家好" }, ct)).StatusCode);
+            Assert.False(floor.IsTabletRecording(generation));
+            Assert.Equal("甲", speech.Speaker);
+            Assert.Equal("大家好", speech.Text);
         }
-        Assert.True(floor.IsTabletRecording(generation));
-        using var wav = new MemoryStream();
-        using (var writer = new BinaryWriter(wav, System.Text.Encoding.ASCII, true))
+        finally
         {
-            writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF")); writer.Write(38);
-            writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt ")); writer.Write(16);
-            writer.Write((short)1); writer.Write((short)1); writer.Write(16000); writer.Write(32000);
-            writer.Write((short)2); writer.Write((short)16);
-            writer.Write(System.Text.Encoding.ASCII.GetBytes("data")); writer.Write(2); writer.Write((short)16384);
+            await app.StopAsync(ct);
         }
-        using var audio = new ByteArrayContent(wav.ToArray());
-        audio.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-        using var recognized = await client.PostAsync("/tablet/say/audio", audio, ct);
-        Assert.Equal(HttpStatusCode.OK, recognized.StatusCode);
-        Assert.False(floor.IsTabletRecording(generation));
-        Assert.Equal(new[] { 0.5f }, captured);
-        Assert.Null(speech.Text);
-        Assert.Contains("大家好", await recognized.Content.ReadAsStringAsync(ct));
-        using (var started = await client.PostAsJsonAsync(
-            "/tablet/say/started",
-            new { sessionId = "", generation, roleId = "r1" },
-            ct))
-        {
-            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
-        }
-        Assert.True(floor.IsTabletRecording(generation));
-        Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsJsonAsync("/tablet/say", new { text = "大家好" }, ct)).StatusCode);
-        Assert.False(floor.IsTabletRecording(generation));
-        Assert.Equal("甲", speech.Speaker);
-        Assert.Equal("大家好", speech.Text);
-        await app.StopAsync(ct);
     }
 
     [Fact]
@@ -111,33 +117,39 @@ public sealed class TabletRecordingGateTests
             new FakeTabletContent(), new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root, speech,
             transcribe: _ => "私聊语音草稿");
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "whisper-audio-device-123456");
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-
-        var floor = app.Services.GetRequiredService<TabletRecordingGate>();
-        var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
-        using (var started = await client.PostAsJsonAsync(
-            "/tablet/say/started",
-            new { sessionId = "", generation, roleId = "r1" },
-            ct))
+        try
         {
-            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "whisper-audio-device-123456");
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+            var floor = app.Services.GetRequiredService<TabletRecordingGate>();
+            var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
+            using (var started = await client.PostAsJsonAsync(
+                "/tablet/say/started",
+                new { sessionId = "", generation, roleId = "r1" },
+                ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+            }
+            Assert.True(floor.IsTabletRecording(generation));
+
+            using var wav = BuildWav(16000, 1, [1000, -1000]);
+            using var privateAudio = new ByteArrayContent(wav.ToArray());
+            privateAudio.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+            privateAudio.Headers.Add("x-localdm-whisper-transcription", "1");
+            using var recognized = await client.PostAsync("/tablet/say/audio", privateAudio, ct);
+
+            Assert.Equal(HttpStatusCode.OK, recognized.StatusCode);
+            Assert.Contains("私聊语音草稿", await recognized.Content.ReadAsStringAsync(ct));
+            Assert.True(floor.IsTabletRecording(generation));
+            Assert.Equal(0, app.Services.GetRequiredService<TabletRecordingCache>().Count);
+            Assert.Null(speech.Text);
         }
-        Assert.True(floor.IsTabletRecording(generation));
-
-        using var wav = BuildWav(16000, 1, [1000, -1000]);
-        using var privateAudio = new ByteArrayContent(wav.ToArray());
-        privateAudio.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-        privateAudio.Headers.Add("x-localdm-whisper-transcription", "1");
-        using var recognized = await client.PostAsync("/tablet/say/audio", privateAudio, ct);
-
-        Assert.Equal(HttpStatusCode.OK, recognized.StatusCode);
-        Assert.Contains("私聊语音草稿", await recognized.Content.ReadAsStringAsync(ct));
-        Assert.True(floor.IsTabletRecording(generation));
-        Assert.Equal(0, app.Services.GetRequiredService<TabletRecordingCache>().Count);
-        Assert.Null(speech.Text);
-        await app.StopAsync(ct);
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 
     [Fact]
@@ -153,62 +165,69 @@ public sealed class TabletRecordingGateTests
             root,
             new RecordingSpeech());
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-end-device-123456");
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-
-        var floor = app.Services.GetRequiredService<TabletRecordingGate>();
-        var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
-        using (var oldStarted = await client.PostAsJsonAsync(
-            "/tablet/say/started",
-            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old", recordingSeq = 1 },
-            ct))
+        try
         {
-            Assert.Equal(HttpStatusCode.Accepted, oldStarted.StatusCode);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-end-device-123456");
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+            var floor = app.Services.GetRequiredService<TabletRecordingGate>();
+            var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
+            using (var oldStarted = await client.PostAsJsonAsync(
+                "/tablet/say/started",
+                new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old", recordingSeq = 1 },
+                ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, oldStarted.StatusCode);
+            }
+            using (var newStarted = await client.PostAsJsonAsync(
+                "/tablet/say/started",
+                new { sessionId = "", generation, roleId = "r1", recordingId = "recording-new", recordingSeq = 2 },
+                ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, newStarted.StatusCode);
+            }
+            using (var lateStarted = await client.PostAsJsonAsync(
+                "/tablet/say/started",
+                new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old", recordingSeq = 1 },
+                ct))
+            {
+                Assert.Equal(HttpStatusCode.Accepted, lateStarted.StatusCode);
+            }
+
+            using var lateEnded = await client.PostAsJsonAsync(
+                "/tablet/say/ended",
+                new { recordingId = "recording-old", recordingSeq = 1 },
+                ct);
+
+            Assert.Equal(HttpStatusCode.Accepted, lateEnded.StatusCode);
+            Assert.True(floor.IsTabletRecording(generation));
+
+            using var lateAudio = await client.PostAsync(
+                "/tablet/say/audio?recordingId=recording-old&recordingSeq=1",
+                new ByteArrayContent([0, 0]),
+                ct);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, lateAudio.StatusCode);
+            Assert.True(floor.IsTabletRecording(generation));
+
+            using var lateText = await client.PostAsJsonAsync(
+                "/tablet/say",
+                new { text = "旧录音转写", recordingId = "recording-old", recordingSeq = 1 },
+                ct);
+            Assert.Equal(HttpStatusCode.Accepted, lateText.StatusCode);
+            Assert.True(floor.IsTabletRecording(generation));
+
+            using var newEnded = await client.PostAsJsonAsync(
+                "/tablet/say/ended",
+                new { recordingId = "recording-new", recordingSeq = 2 },
+                ct);
+            Assert.Equal(HttpStatusCode.Accepted, newEnded.StatusCode);
+            Assert.False(floor.IsTabletRecording(generation));
         }
-        using (var newStarted = await client.PostAsJsonAsync(
-            "/tablet/say/started",
-            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-new", recordingSeq = 2 },
-            ct))
+        finally
         {
-            Assert.Equal(HttpStatusCode.Accepted, newStarted.StatusCode);
+            await app.StopAsync(ct);
         }
-        using (var lateStarted = await client.PostAsJsonAsync(
-            "/tablet/say/started",
-            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old", recordingSeq = 1 },
-            ct))
-        {
-            Assert.Equal(HttpStatusCode.Accepted, lateStarted.StatusCode);
-        }
-
-        using var lateEnded = await client.PostAsJsonAsync(
-            "/tablet/say/ended",
-            new { recordingId = "recording-old", recordingSeq = 1 },
-            ct);
-
-        Assert.Equal(HttpStatusCode.Accepted, lateEnded.StatusCode);
-        Assert.True(floor.IsTabletRecording(generation));
-
-        using var lateAudio = await client.PostAsync(
-            "/tablet/say/audio?recordingId=recording-old&recordingSeq=1",
-            new ByteArrayContent([0, 0]),
-            ct);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, lateAudio.StatusCode);
-        Assert.True(floor.IsTabletRecording(generation));
-
-        using var lateText = await client.PostAsJsonAsync(
-            "/tablet/say",
-            new { text = "旧录音转写", recordingId = "recording-old", recordingSeq = 1 },
-            ct);
-        Assert.Equal(HttpStatusCode.Accepted, lateText.StatusCode);
-        Assert.True(floor.IsTabletRecording(generation));
-
-        using var newEnded = await client.PostAsJsonAsync(
-            "/tablet/say/ended",
-            new { recordingId = "recording-new", recordingSeq = 2 },
-            ct);
-        Assert.Equal(HttpStatusCode.Accepted, newEnded.StatusCode);
-        Assert.False(floor.IsTabletRecording(generation));
     }
 
     [Fact]
@@ -221,17 +240,24 @@ public sealed class TabletRecordingGateTests
             await using var app = TabletWebHost.Create(new FakeTabletContent(), new EmptyPublicFeedSource(),
                 ["--urls", TabletTestEndpoint.ListenUrl], root.FullName);
             var port = await TabletTestEndpoint.StartAsync(app, ct);
-            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "idle-stream-device-123456789");
-            var role = app.Services.GetRequiredService<TabletSpikeState>().Roles[0];
-            (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(role.RoleId)}", null, ct))
-                .EnsureSuccessStatusCode();
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(6));
-            using var response = await client.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
-            Assert.Equal(": connected", await reader.ReadLineAsync(timeout.Token));
-            Assert.Equal("", await reader.ReadLineAsync(timeout.Token));
+            try
+            {
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client.DefaultRequestHeaders.Add("X-LocalDm-Device", "idle-stream-device-123456789");
+                var role = app.Services.GetRequiredService<TabletSpikeState>().Roles[0];
+                (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(role.RoleId)}", null, ct))
+                    .EnsureSuccessStatusCode();
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(6));
+                using var response = await client.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+                Assert.Equal(": connected", await reader.ReadLineAsync(timeout.Token));
+                Assert.Equal("", await reader.ReadLineAsync(timeout.Token));
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+            }
         }
         finally
         {
@@ -247,13 +273,19 @@ public sealed class TabletRecordingGateTests
         Directory.CreateDirectory(root);
         await using var app = TabletWebHost.Create(new FakeTabletContent(), new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root);
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "floor-test-device-123456789");
-        var role = app.Services.GetRequiredService<TabletSpikeState>().Roles[0];
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(role.RoleId)}", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/floor", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/tablet/floor/raise", null, ct)).StatusCode);
-        await app.StopAsync(ct);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "floor-test-device-123456789");
+            var role = app.Services.GetRequiredService<TabletSpikeState>().Roles[0];
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(role.RoleId)}", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/floor", ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/tablet/floor/raise", null, ct)).StatusCode);
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 
     [Fact]
@@ -298,61 +330,67 @@ public sealed class TabletRecordingGateTests
         var speech = new MutableSpeech();
         await using var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root, speech, ui: ui);
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        using var adminClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        adminClient.DefaultRequestHeaders.Add("X-LocalDm-Device", "sse-admin-device-123456");
-        using var playerClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        playerClient.DefaultRequestHeaders.Add("X-LocalDm-Device", "sse-player-device-123456");
-
-        Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await playerClient.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
-        app.Services.GetRequiredService<TabletSpikeState>().SetRoleAdmin("r1", true);
-
-        using var sseRequest = new HttpRequestMessage(HttpMethod.Get, "/tablet/events");
-        using var sseResponse = await playerClient.SendAsync(sseRequest, HttpCompletionOption.ResponseHeadersRead, ct);
-        Assert.Equal("text/event-stream", sseResponse.Content.Headers.ContentType?.MediaType);
-        using var reader = new StreamReader(await sseResponse.Content.ReadAsStreamAsync(ct));
-
-        // 1. 阶段变化
-        ui.SetPhase("p2", "第二幕", 2);
-        var ev1 = await ReadNextEventAsync(reader, ct);
-        Assert.Equal("state", ev1.Type);
-        Assert.True(ev1.DataKeys.SetEquals(["type", "version"]));
-
-        // 2. 主持人开始与结束朗读
-        speech.IsSpeaking = true;
-        var ev2 = await ReadNextEventAsync(reader, ct);
-        Assert.Equal("state", ev2.Type);
-        Assert.True(ev2.Version > ev1.Version);
-
-        speech.IsSpeaking = false;
-        var ev3 = await ReadNextEventAsync(reader, ct);
-        Assert.Equal("state", ev3.Type);
-        Assert.True(ev3.Version > ev2.Version);
-
-        // Speech state still reaches SSE while a card request is blocked.
-        var cardTask = Task.Run(() => playerClient.GetAsync("/tablet/cards/c1/front", ct), ct);
-        Assert.True(content.Entered.Wait(TimeSpan.FromSeconds(5), ct));
         try
         {
+            using var adminClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            adminClient.DefaultRequestHeaders.Add("X-LocalDm-Device", "sse-admin-device-123456");
+            using var playerClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            playerClient.DefaultRequestHeaders.Add("X-LocalDm-Device", "sse-player-device-123456");
+
+            Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await playerClient.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
+            app.Services.GetRequiredService<TabletSpikeState>().SetRoleAdmin("r1", true);
+
+            using var sseRequest = new HttpRequestMessage(HttpMethod.Get, "/tablet/events");
+            using var sseResponse = await playerClient.SendAsync(sseRequest, HttpCompletionOption.ResponseHeadersRead, ct);
+            Assert.Equal("text/event-stream", sseResponse.Content.Headers.ContentType?.MediaType);
+            using var reader = new StreamReader(await sseResponse.Content.ReadAsStreamAsync(ct));
+
+            // 1. 阶段变化
+            ui.SetPhase("p2", "第二幕", 2);
+            var ev1 = await ReadNextEventAsync(reader, ct);
+            Assert.Equal("state", ev1.Type);
+            Assert.True(ev1.DataKeys.SetEquals(["type", "version"]));
+
+            // 2. 主持人开始与结束朗读
             speech.IsSpeaking = true;
-            var ev4 = await ReadNextEventAsync(reader, ct);
-            Assert.Equal("state", ev4.Type);
-            Assert.True(ev4.Version > ev3.Version);
+            var ev2 = await ReadNextEventAsync(reader, ct);
+            Assert.Equal("state", ev2.Type);
+            Assert.True(ev2.Version > ev1.Version);
 
             speech.IsSpeaking = false;
-            var ev5 = await ReadNextEventAsync(reader, ct);
-            Assert.Equal("state", ev5.Type);
-            Assert.True(ev5.Version > ev4.Version);
+            var ev3 = await ReadNextEventAsync(reader, ct);
+            Assert.Equal("state", ev3.Type);
+            Assert.True(ev3.Version > ev2.Version);
 
+            // Speech state still reaches SSE while a card request is blocked.
+            var cardTask = Task.Run(() => playerClient.GetAsync("/tablet/cards/c1/front", ct), ct);
+            Assert.True(content.Entered.Wait(TimeSpan.FromSeconds(5), ct));
+            try
+            {
+                speech.IsSpeaking = true;
+                var ev4 = await ReadNextEventAsync(reader, ct);
+                Assert.Equal("state", ev4.Type);
+                Assert.True(ev4.Version > ev3.Version);
+
+                speech.IsSpeaking = false;
+                var ev5 = await ReadNextEventAsync(reader, ct);
+                Assert.Equal("state", ev5.Type);
+                Assert.True(ev5.Version > ev4.Version);
+
+            }
+            finally
+            {
+                content.Release.Set();
+            }
+            Assert.Equal(HttpStatusCode.OK, (await cardTask).StatusCode);
+
+            sseResponse.Dispose();
         }
         finally
         {
-            content.Release.Set();
+            await app.StopAsync(ct);
         }
-        Assert.Equal(HttpStatusCode.OK, (await cardTask).StatusCode);
-
-        sseResponse.Dispose();
-        await app.StopAsync(ct);
     }
 
     [Fact]
@@ -365,48 +403,54 @@ public sealed class TabletRecordingGateTests
         await using var app = TabletWebHost.Create(new FakeTabletContent(), new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root, speech,
             transcribe: samples => samples.Length == 4 ? "验证语音" : throw new InvalidOperationException("模型未就绪"));
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "audioerrdevice1234567890");
-
-        // 未认领角色返回 403
-        using (var noRoleAudio = new ByteArrayContent([1, 2]))
+        try
         {
-            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync("/tablet/say/audio", noRoleAudio, ct)).StatusCode);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "audioerrdevice1234567890");
+
+            // 未认领角色返回 403
+            using (var noRoleAudio = new ByteArrayContent([1, 2]))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync("/tablet/say/audio", noRoleAudio, ct)).StatusCode);
+            }
+
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+            // 非法的 44.1kHz WAV 返回 400
+            using (var badWav = BuildWav(44100, 1, [100, 200]))
+            using (var badContent = new ByteArrayContent(badWav.ToArray()))
+            {
+                badContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+                Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/tablet/say/audio", badContent, ct)).StatusCode);
+            }
+
+            // 模型未就绪（抛出 InvalidOperationException）返回 503
+            using (var unreadyWav = BuildWav(16000, 1, [100, 200]))
+            using (var unreadyContent = new ByteArrayContent(unreadyWav.ToArray()))
+            {
+                unreadyContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.PostAsync("/tablet/say/audio", unreadyContent, ct)).StatusCode);
+            }
+
+            // 合法 16kHz 单声道 WAV 成功识别并回显，随后提交 /tablet/say 走同路径且出队
+            using (var okWav = BuildWav(16000, 1, [1000, -1000, 2000, -2000]))
+            using (var okContent = new ByteArrayContent(okWav.ToArray()))
+            {
+                okContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+                using var res = await client.PostAsync("/tablet/say/audio", okContent, ct);
+                Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+                Assert.Contains("验证语音", await res.Content.ReadAsStringAsync(ct));
+                Assert.Null(speech.Text);
+            }
+
+            Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsJsonAsync("/tablet/say", new { text = "验证语音" }, ct)).StatusCode);
+            Assert.Equal("甲", speech.Speaker);
+            Assert.Equal("验证语音", speech.Text);
         }
-
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-
-        // 非法的 44.1kHz WAV 返回 400
-        using (var badWav = BuildWav(44100, 1, [100, 200]))
-        using (var badContent = new ByteArrayContent(badWav.ToArray()))
+        finally
         {
-            badContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/tablet/say/audio", badContent, ct)).StatusCode);
+            await app.StopAsync(ct);
         }
-
-        // 模型未就绪（抛出 InvalidOperationException）返回 503
-        using (var unreadyWav = BuildWav(16000, 1, [100, 200]))
-        using (var unreadyContent = new ByteArrayContent(unreadyWav.ToArray()))
-        {
-            unreadyContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.PostAsync("/tablet/say/audio", unreadyContent, ct)).StatusCode);
-        }
-
-        // 合法 16kHz 单声道 WAV 成功识别并回显，随后提交 /tablet/say 走同路径且出队
-        using (var okWav = BuildWav(16000, 1, [1000, -1000, 2000, -2000]))
-        using (var okContent = new ByteArrayContent(okWav.ToArray()))
-        {
-            okContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-            using var res = await client.PostAsync("/tablet/say/audio", okContent, ct);
-            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-            Assert.Contains("验证语音", await res.Content.ReadAsStringAsync(ct));
-            Assert.Null(speech.Text);
-        }
-
-        Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsJsonAsync("/tablet/say", new { text = "验证语音" }, ct)).StatusCode);
-        Assert.Equal("甲", speech.Speaker);
-        Assert.Equal("验证语音", speech.Text);
-        await app.StopAsync(ct);
     }
 
     [Fact]
@@ -418,40 +462,46 @@ public sealed class TabletRecordingGateTests
         await using var app = TabletWebHost.Create(new FakeTabletContent(), new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root,
             transcribe: _ => "已验凭据");
         var port = await TabletTestEndpoint.StartAsync(app, ct);
-        const string device = "secfloordevice1234567890";
-        const string goodSecret = "goodsecret0123456789abcdef01234567";
-        const string badSecret = "wrongsecret123456789abcdef01234567";
-
-        using var owner = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        owner.DefaultRequestHeaders.Add("X-LocalDm-Device", device);
-        owner.DefaultRequestHeaders.Add("X-LocalDm-Secret", goodSecret);
-        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-
-        using var forged = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        forged.DefaultRequestHeaders.Add("X-LocalDm-Device", device);
-        forged.DefaultRequestHeaders.Add("X-LocalDm-Secret", badSecret);
-
-        Assert.Equal(HttpStatusCode.Forbidden, (await forged.GetAsync("/tablet/events", ct)).StatusCode);
-        using (var forgedWav = BuildWav(16000, 1, [100, 200]))
-        using (var forgedAudio = new ByteArrayContent(forgedWav.ToArray()))
+        try
         {
-            forgedAudio.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-            Assert.Equal(HttpStatusCode.Forbidden, (await forged.PostAsync("/tablet/say/audio", forgedAudio, ct)).StatusCode);
-        }
+            const string device = "secfloordevice1234567890";
+            const string goodSecret = "goodsecret0123456789abcdef01234567";
+            const string badSecret = "wrongsecret123456789abcdef01234567";
 
-        using (var okWav = BuildWav(16000, 1, [100, 200]))
-        using (var okAudio = new ByteArrayContent(okWav.ToArray()))
-        {
-            okAudio.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-            var audioResp = await owner.PostAsync("/tablet/say/audio", okAudio, ct);
-            Assert.Equal(HttpStatusCode.OK, audioResp.StatusCode);
-            Assert.Contains("已验凭据", await audioResp.Content.ReadAsStringAsync(ct));
+            using var owner = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            owner.DefaultRequestHeaders.Add("X-LocalDm-Device", device);
+            owner.DefaultRequestHeaders.Add("X-LocalDm-Secret", goodSecret);
+            Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+            using var forged = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            forged.DefaultRequestHeaders.Add("X-LocalDm-Device", device);
+            forged.DefaultRequestHeaders.Add("X-LocalDm-Secret", badSecret);
+
+            Assert.Equal(HttpStatusCode.Forbidden, (await forged.GetAsync("/tablet/events", ct)).StatusCode);
+            using (var forgedWav = BuildWav(16000, 1, [100, 200]))
+            using (var forgedAudio = new ByteArrayContent(forgedWav.ToArray()))
+            {
+                forgedAudio.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+                Assert.Equal(HttpStatusCode.Forbidden, (await forged.PostAsync("/tablet/say/audio", forgedAudio, ct)).StatusCode);
+            }
+
+            using (var okWav = BuildWav(16000, 1, [100, 200]))
+            using (var okAudio = new ByteArrayContent(okWav.ToArray()))
+            {
+                okAudio.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+                var audioResp = await owner.PostAsync("/tablet/say/audio", okAudio, ct);
+                Assert.Equal(HttpStatusCode.OK, audioResp.StatusCode);
+                Assert.Contains("已验凭据", await audioResp.Content.ReadAsStringAsync(ct));
+            }
+            using var eventsReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/events");
+            using var eventsResp = await owner.SendAsync(eventsReq, HttpCompletionOption.ResponseHeadersRead, ct);
+            Assert.Equal(HttpStatusCode.OK, eventsResp.StatusCode);
+            eventsResp.Dispose();
         }
-        using var eventsReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/events");
-        using var eventsResp = await owner.SendAsync(eventsReq, HttpCompletionOption.ResponseHeadersRead, ct);
-        Assert.Equal(HttpStatusCode.OK, eventsResp.StatusCode);
-        eventsResp.Dispose();
-        await app.StopAsync(ct);
+        finally
+        {
+            await app.StopAsync(ct);
+        }
     }
 
     private static MemoryStream BuildWav(int sampleRate, short channels, short[] pcm)

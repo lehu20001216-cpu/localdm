@@ -26,6 +26,8 @@ public sealed partial class PackageTabletContent : ITabletContent
     private readonly SingleflightGroup<string, (bool Ok, byte[] Bytes, string Path)> _assetReadFlight = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
+    private static readonly long RacyMtimeGuardTicks = TimeSpan.FromSeconds(2).Ticks;
+
     private readonly record struct VerifiedAssetStamp(long Length, long LastWriteTicksUtc, string ContentHash);
 
     public PackageTabletContent(ScriptPackage package, string assetRoot, string? gameId = null,
@@ -54,8 +56,9 @@ public sealed partial class PackageTabletContent : ITabletContent
         Roles = package.Roles.Select(role => PublicRole(role.RoleId)).ToArray();
         if (thumbnail is not null)
         {
-            if (TryPrepareSeats(thumbnail, out var framed)) Roles = framed;
-            Roles = PrepareSeatArt(thumbnail);
+            var startupRoleImages = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            if (TryPrepareSeats(thumbnail, startupRoleImages, out var framed)) Roles = framed;
+            Roles = PrepareSeatArt(thumbnail, startupRoleImages);
         }
         _roleSourcePages = RoleBookSourceIndex.For(package).Pages;
         RoleBooks = BuildRoleBooks(package, _roleSourcePages);
@@ -67,7 +70,9 @@ public sealed partial class PackageTabletContent : ITabletContent
     public byte[]? GetSeatImage(string key) => _seatImages.GetValueOrDefault(key);
 
     // 方形头像仍是整桌一组；矩形图按人取得，失败不影响同桌或该角色头像。
-    private IReadOnlyList<TabletRole> PrepareSeatArt(Func<byte[], ISeatCrop, byte[]?> crop)
+    private IReadOnlyList<TabletRole> PrepareSeatArt(
+        Func<byte[], ISeatCrop, byte[]?> crop,
+        Dictionary<string, byte[]> roleImageCache)
     {
         if (_manifest.PublicRoleIntroductions is not { } introductions) return Roles;
         var result = Roles.ToArray();
@@ -81,7 +86,7 @@ public sealed partial class PackageTabletContent : ITabletContent
                 continue;
             try
             {
-                if (!TryGetPublicRoleImage(role.RoleId, out var bytes, out _) ||
+                if (!TryGetCachedStartupRoleImage(role.RoleId, roleImageCache, out var bytes) ||
                     crop(bytes, frame) is not { Length: > 0 } jpeg) continue;
                 // 纳入包身份，两个剧本即使恰好裁出逐字节相同的图，也不能互用旧键。
                 var scope = System.Text.Encoding.UTF8.GetBytes(
@@ -98,7 +103,10 @@ public sealed partial class PackageTabletContent : ITabletContent
         return result;
     }
 
-    private bool TryPrepareSeats(Func<byte[], ISeatCrop, byte[]?> thumbnail, out TabletRole[] framed)
+    private bool TryPrepareSeats(
+        Func<byte[], ISeatCrop, byte[]?> thumbnail,
+        Dictionary<string, byte[]> roleImageCache,
+        out TabletRole[] framed)
     {
         framed = Roles.ToArray();
         if (_manifest.PublicRoleIntroductions is not { } introductions) return false;
@@ -110,7 +118,7 @@ public sealed partial class PackageTabletContent : ITabletContent
                 || !info.ApprovedForSelection || info.SeatFrame is not { } frame) return false;
             try
             {
-                if (!TryGetPublicRoleImage(role.RoleId, out var bytes, out _) ||
+                if (!TryGetCachedStartupRoleImage(role.RoleId, roleImageCache, out var bytes) ||
                     thumbnail(bytes, frame) is not { Length: > 0 } jpg) return false;
                 var key = Convert.ToHexStringLower(SHA256.HashData(jpg));
                 pending[key] = jpg;
@@ -123,6 +131,23 @@ public sealed partial class PackageTabletContent : ITabletContent
             }
         }
         foreach (var item in pending) _seatImages[item.Key] = item.Value;
+        return true;
+    }
+
+    private bool TryGetCachedStartupRoleImage(string roleId, Dictionary<string, byte[]> roleImageCache, out byte[] bytes)
+    {
+        if (roleImageCache.TryGetValue(roleId, out var cached))
+        {
+            bytes = cached;
+            return true;
+        }
+
+        if (!TryGetPublicRoleImage(roleId, out bytes, out _))
+        {
+            return false;
+        }
+
+        roleImageCache[roleId] = bytes;
         return true;
     }
 
@@ -550,19 +575,68 @@ public sealed partial class PackageTabletContent : ITabletContent
 
     private (bool Ok, byte[] Bytes, string Path) ReadAndVerifyAssetCore(string resolved, string expectedHash)
     {
+        var canSkipHash = false;
+        VerifiedAssetStamp matchedStamp = default;
+        if (_verifiedAssets.TryGetValue(resolved, out var stamp)
+            && string.Equals(stamp.ContentHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var preInfo = new FileInfo(resolved);
+                if (!preInfo.Exists)
+                {
+                    _verifiedAssets.TryRemove(resolved, out _);
+                    return (false, [], string.Empty);
+                }
+
+                var mtimeTicks = preInfo.LastWriteTimeUtc.Ticks;
+                if (preInfo.Length == stamp.Length
+                    && mtimeTicks == stamp.LastWriteTicksUtc
+                    && (DateTime.UtcNow.Ticks - mtimeTicks) >= RacyMtimeGuardTicks)
+                {
+                    canSkipHash = true;
+                    matchedStamp = stamp;
+                }
+            }
+            catch (IOException)
+            {
+                // Fall back to full hash verification on stat error.
+            }
+        }
+
         byte[] content;
         try
         {
-            // Read once so the bytes returned are exactly the bytes whose hash was checked.
+            // Read once so the bytes returned are exactly the bytes whose metadata/hash was checked.
             content = File.ReadAllBytes(resolved);
         }
         catch (FileNotFoundException)
         {
+            _verifiedAssets.TryRemove(resolved, out _);
             return (false, [], string.Empty);
         }
         catch (DirectoryNotFoundException)
         {
+            _verifiedAssets.TryRemove(resolved, out _);
             return (false, [], string.Empty);
+        }
+
+        if (canSkipHash && content.Length == matchedStamp.Length)
+        {
+            try
+            {
+                var postInfo = new FileInfo(resolved);
+                if (postInfo.Exists
+                    && postInfo.Length == matchedStamp.Length
+                    && postInfo.LastWriteTimeUtc.Ticks == matchedStamp.LastWriteTicksUtc)
+                {
+                    return (true, content, resolved);
+                }
+            }
+            catch (IOException)
+            {
+                // Fall back to full hash verification on post-read stat error.
+            }
         }
 
         var actualHash = Convert.ToHexStringLower(SHA256.HashData(content));

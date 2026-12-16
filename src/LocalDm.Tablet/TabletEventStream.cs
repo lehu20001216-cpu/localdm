@@ -11,15 +11,22 @@ public sealed class TabletEventStream(
     IPublicFeedSource source,
     TabletSpeechService speech,
     TabletSpikeState state,
-    IHostApplicationLifetime? lifetime = null) : BackgroundService
+    IHostApplicationLifetime? lifetime = null,
+    TimeSpan? fallbackPollInterval = null) : BackgroundService
 {
+    private readonly IPublicFeedSource _source = source;
+    private readonly TimeSpan _fallbackPollInterval = fallbackPollInterval ?? TimeSpan.FromMilliseconds(500);
     private readonly object _gate = new();
     private readonly Queue<(long Id, string Type, string? Data, string? TargetDeviceKey, TabletTaskIdentity? TargetIdentity)> _history = new();
     private readonly List<WhisperStreamSubscriber> _whisperSubscribers = [];
     private readonly CancellationTokenSource _shutdownCts = new();
     private CancellationTokenRegistration _stoppingRegistration;
+    private int _disposed;
     private long _version;
+    private int _activeSubscribers;
     private TaskCompletionSource _changed = NewSignal();
+    private TaskCompletionSource _subscribersActive = NewSignal();
+    private TaskCompletionSource _pollReset = NewSignal();
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private void OnSessionChanged() => Publish("state");
 
@@ -43,11 +50,34 @@ public sealed class TabletEventStream(
 
     private void SignalShutdown()
     {
-        _shutdownCts.Cancel();
+        try
+        {
+            _shutdownCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
         lock (_gate)
         {
             _changed.TrySetResult();
+            _subscribersActive.TrySetResult();
+            _pollReset.TrySetResult();
         }
+    }
+
+    public override void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        state.Changed -= OnSessionChanged;
+        _stoppingRegistration.Dispose();
+        SignalShutdown();
+        _shutdownCts.Dispose();
+        base.Dispose();
     }
 
     public void PublishEvent(string type, string? data = null) => Publish(type, data);
@@ -61,6 +91,12 @@ public sealed class TabletEventStream(
             var old = _changed;
             _changed = NewSignal();
             old.TrySetResult();
+            if (type is "state" or "public_message")
+            {
+                var oldReset = _pollReset;
+                _pollReset = NewSignal();
+                oldReset.TrySetResult();
+            }
         }
     }
 
@@ -201,16 +237,69 @@ public sealed class TabletEventStream(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        _ = _source;
+        using var loopCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _shutdownCts.Token);
+        var loopToken = loopCts.Token;
         string? last = null;
         string? session = null;
         long sequence = 0;
         var generation = state.ContentGeneration;
-        while (!stoppingToken.IsCancellationRequested)
+        while (!loopToken.IsCancellationRequested)
         {
+            Task waitActive;
+            Task resetSignal;
+            lock (_gate)
+            {
+                waitActive = _activeSubscribers > 0 ? Task.CompletedTask : _subscribersActive.Task;
+                resetSignal = _pollReset.Task;
+            }
+
+            if (!waitActive.IsCompleted)
+            {
+                try
+                {
+                    await waitActive.WaitAsync(loopToken);
+                }
+                catch (OperationCanceledException) when (loopToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                // A subscriber just connected; loop back to pick up a fresh resetSignal and wait one fallback interval
+                // (or capture immediately on the next cycle if no push event arrives).
+                continue;
+            }
+
+            try
+            {
+                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(loopToken);
+                var delayTask = Task.Delay(_fallbackPollInterval, delayCts.Token);
+                var completed = await Task.WhenAny(delayTask, resetSignal);
+                if (completed == resetSignal)
+                {
+                    delayCts.Cancel();
+                    continue;
+                }
+
+                await delayTask;
+            }
+            catch (OperationCanceledException) when (loopToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            lock (_gate)
+            {
+                if (_activeSubscribers <= 0)
+                {
+                    continue;
+                }
+            }
+
             try
             {
                 if (generation != state.ContentGeneration) { generation = state.ContentGeneration; sequence = 0; }
-                var projection = await ui.ReadAsync(sequence, speech.HostBusy, speech.HostSpeaking, stoppingToken);
+                var projection = await ui.ReadAsync(sequence, speech.HostBusy, speech.HostSpeaking, loopToken);
                 if (projection?.SessionId != session)
                 {
                     session = projection?.SessionId;
@@ -223,8 +312,7 @@ public sealed class TabletEventStream(
                 string current;
                 if (projection is null)
                 {
-                    var feed = await source.ReadAsync(long.MaxValue, stoppingToken);
-                    current = $"{state.ContentGeneration}:{state.StateVersion}:{speech.HostBusy}:{speech.HostSpeaking}:{speech.HostPaused}:{speech.MentionOnly}:{feed.SessionId}:{feed.PhaseId}:{feed.NextSequence}";
+                    current = $"{state.ContentGeneration}:{state.StateVersion}:{speech.HostBusy}:{speech.HostSpeaking}:{speech.HostPaused}:{speech.MentionOnly}";
                 }
                 else
                 {
@@ -249,16 +337,8 @@ public sealed class TabletEventStream(
                 }
                 if (current != last) { last = current; Publish("state"); }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (OperationCanceledException) when (loopToken.IsCancellationRequested) { break; }
             catch (Exception) { /* 下一次采样重试。 */ }
-            try
-            {
-                await Task.Delay(250, stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
         }
     }
 
@@ -300,6 +380,10 @@ public sealed class TabletEventStream(
         lock (_gate)
         {
             _whisperSubscribers.Add(whisperSub);
+            if (++_activeSubscribers == 1)
+            {
+                _subscribersActive.TrySetResult();
+            }
         }
         try
         {
@@ -310,7 +394,7 @@ public sealed class TabletEventStream(
                 var whisperSignal = whisperSub.WaitSignal;
                 lock (_gate)
                 {
-                    events = _history.Where(e => e.Id > cursor).ToArray();
+                    events = cursor >= _version ? [] : _history.Where(e => e.Id > cursor).ToArray();
                     signal = _changed.Task;
                 }
                 foreach (var item in events)
@@ -365,6 +449,13 @@ public sealed class TabletEventStream(
             lock (_gate)
             {
                 _whisperSubscribers.Remove(whisperSub);
+                if (--_activeSubscribers == 0)
+                {
+                    _subscribersActive = NewSignal();
+                    var oldReset = _pollReset;
+                    _pollReset = NewSignal();
+                    oldReset.TrySetResult();
+                }
             }
             heartbeatCts?.Cancel();
             heartbeatCts?.Dispose();
