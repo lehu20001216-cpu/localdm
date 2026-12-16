@@ -7,7 +7,7 @@ import { applyPack, paletteVariables, readPack } from './runtimePack'
 import { readPalette } from '../../../design/tokens/runtimePalette'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode } from 'react'
+import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode, RefObject } from 'react'
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, Lightbulb, ListChecks,
   Mic, Monitor, Network, Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, Square, Volume2, VolumeX, Wifi, X
@@ -2430,6 +2430,7 @@ const HostChatLogItem = memo(function HostChatLogItem({
 })
 
 const HostChatLogPane = memo(function HostChatLogPane({
+  open,
   messages,
   sessionLabel,
   hasEarlierMessages,
@@ -2439,7 +2440,9 @@ const HostChatLogPane = memo(function HostChatLogPane({
   onLoadEarlier,
   onReplay,
   onCloseLog,
+  triggerRef,
 }: {
+  open: boolean
   messages: PcShellSnapshot['host']['messages']
   sessionLabel: string
   hasEarlierMessages: boolean
@@ -2449,70 +2452,176 @@ const HostChatLogPane = memo(function HostChatLogPane({
   onLoadEarlier: () => void
   onReplay: (messageId: string) => void
   onCloseLog?: () => void
+  triggerRef?: RefObject<HTMLButtonElement | null>
 }) {
+  const paneRef = useRef<HTMLElement>(null)
   const logScrollRef = useRef<HTMLDivElement>(null)
-  const logWasOpenRef = useRef(false)
+  const wasOpenRef = useRef(false)
   const followLogRef = useRef(true)
+  const pendingPrependRef = useRef(false)
+  const prevCountRef = useRef(messages.length)
+  const prevFirstIdRef = useRef<string | undefined>(messages[0]?.id)
+  const prevLastIdRef = useRef<string | undefined>(messages[messages.length - 1]?.id)
+  const prevScrollHeightRef = useRef(0)
+
+  const firstMessageId = messages[0]?.id
+  const lastMessageId = messages[messages.length - 1]?.id
+
+  const handleLoadEarlierClick = useCallback(() => {
+    const viewport = logScrollRef.current
+    if (viewport) {
+      prevScrollHeightRef.current = viewport.scrollHeight
+    }
+    pendingPrependRef.current = true
+    onLoadEarlier()
+  }, [onLoadEarlier])
 
   useLayoutEffect(() => {
     const viewport = logScrollRef.current
     if (!viewport) return
-    if (!logWasOpenRef.current) {
-      logWasOpenRef.current = true
-      followLogRef.current = true
+
+    const wasOpen = wasOpenRef.current
+    wasOpenRef.current = open
+
+    const prevCount = prevCountRef.current
+    const prevFirstId = prevFirstIdRef.current
+    const prevLastId = prevLastIdRef.current
+    const prevScrollHeight = prevScrollHeightRef.current
+
+    if (open) {
+      const isPrepend = pendingPrependRef.current
+        || (
+          wasOpen
+          && prevCount > 0
+          && messages.length > prevCount
+          && prevFirstId !== undefined
+          && firstMessageId !== prevFirstId
+          && lastMessageId === prevLastId
+        )
+
+      if (!wasOpen) {
+        followLogRef.current = true
+        viewport.scrollTop = viewport.scrollHeight
+      } else if (isPrepend && messages.length > prevCount) {
+        const delta = viewport.scrollHeight - prevScrollHeight
+        if (delta > 0) {
+          viewport.scrollTop = Math.max(0, viewport.scrollTop + delta)
+        }
+        followLogRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48
+        pendingPrependRef.current = false
+      } else if (followLogRef.current && !pendingPrependRef.current) {
+        viewport.scrollTop = viewport.scrollHeight
+      }
+    } else {
+      pendingPrependRef.current = false
     }
-    if (followLogRef.current) viewport.scrollTop = viewport.scrollHeight
-  }, [messages.length])
+
+    prevCountRef.current = messages.length
+    prevFirstIdRef.current = firstMessageId
+    prevLastIdRef.current = lastMessageId
+    prevScrollHeightRef.current = viewport.scrollHeight
+  }, [open, messages.length, firstMessageId, lastMessageId])
+
+  useEffect(() => {
+    if (!isLoadingEarlierMessages) {
+      pendingPrependRef.current = false
+    }
+  }, [isLoadingEarlierMessages])
 
   useEffect(() => {
     const viewport = logScrollRef.current
     if (!viewport) return
     const updateFollow = () => {
       followLogRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48
+      prevScrollHeightRef.current = viewport.scrollHeight
     }
     viewport.addEventListener('scroll', updateFollow, { passive: true })
     updateFollow()
     return () => viewport.removeEventListener('scroll', updateFollow)
   }, [])
 
+  useEffect(() => {
+    if (!open || !onCloseLog) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      event.stopPropagation()
+      onCloseLog()
+    }
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node | null
+      if (!target) return
+      if (paneRef.current?.contains(target)) return
+      if (triggerRef?.current?.contains(target)) return
+      onCloseLog()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [open, onCloseLog, triggerRef])
+
   return (
-    <aside className="fy-log fy-glass glass log" aria-label="本局记录" data-testid="log-pane">
-      <div className="log-hd">
-        <span>本局记录</span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <span>{sessionLabel}</span>
-          {onCloseLog && (
-            <button type="button" className="log-close press" aria-label="关闭本局记录" onClick={onCloseLog}>
-              <X size={13} aria-hidden="true" />
-            </button>
-          )}
-        </span>
-      </div>
-      <ScrollArea className="fy-log-scroll" viewportRef={logScrollRef} viewportTestId="history-scroll">
-        <div>
-          {hasEarlierMessages && (
-            <button
-              type="button"
-              className="fy-text-link fy-history-more"
-              disabled={isLoadingEarlierMessages}
-              onClick={onLoadEarlier}
-            >
-              {isLoadingEarlierMessages ? '正在读取更早记录…' : '读取更早记录'}
-            </button>
-          )}
-          {messages.map(m => (
-            <HostChatLogItem
-              key={m.id}
-              message={m}
-              sessionLabel={sessionLabel}
-              lineIndex={logLineIndex.get(m.id)}
-              isHostSpeaking={isHostSpeaking}
-              onReplay={onReplay}
-            />
-          ))}
+    <>
+      <div
+        className={'fy-log-backdrop' + (open ? ' is-open' : '')}
+        aria-hidden="true"
+        data-testid="log-backdrop"
+        onClick={open ? onCloseLog : undefined}
+      />
+      <aside
+        ref={paneRef}
+        className={'fy-log fy-glass glass log' + (open ? ' is-open' : '')}
+        aria-label="本局记录"
+        aria-hidden={!open}
+        inert={!open}
+        data-testid="log-pane"
+      >
+        <div className="log-hd">
+          <span>本局记录</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <span>{sessionLabel}</span>
+            {onCloseLog && (
+              <button type="button" className="log-close press" aria-label="关闭本局记录" onClick={onCloseLog}>
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
+          </span>
         </div>
-      </ScrollArea>
-    </aside>
+        <ScrollArea className="fy-log-scroll" viewportRef={logScrollRef} viewportTestId="history-scroll">
+          <div>
+            {hasEarlierMessages && (
+              <button
+                type="button"
+                className="fy-text-link fy-history-more"
+                disabled={isLoadingEarlierMessages}
+                onClick={handleLoadEarlierClick}
+              >
+                {isLoadingEarlierMessages ? '正在读取更早记录…' : '读取更早记录'}
+              </button>
+            )}
+            {messages.length === 0 ? (
+              <div className="fy-log-empty" role="status" data-testid="log-empty">
+                <p>本局还没有对话记录</p>
+              </div>
+            ) : (
+              messages.map(m => (
+                <HostChatLogItem
+                  key={m.id}
+                  message={m}
+                  sessionLabel={sessionLabel}
+                  lineIndex={logLineIndex.get(m.id)}
+                  isHostSpeaking={isHostSpeaking}
+                  onReplay={onReplay}
+                />
+              ))
+            )}
+          </div>
+        </ScrollArea>
+      </aside>
+    </>
   )
 })
 
@@ -3988,7 +4097,7 @@ const HostComposerDock = memo(function HostComposerDock({
 })
 
 function ProductionHost({
-  state, run, logOpen, onCloseLog, narrowDrawer, showEdgeHandle, stageControlOpen, setStageControlOpen,
+  state, run, logOpen, onCloseLog, logTriggerRef, narrowDrawer, showEdgeHandle, stageControlOpen, setStageControlOpen,
   model, effort, modelPicker, spaceHeldRef, pendingStopRef, onOpenQr, reducedMotion, enteredFromEmpty = false, pauseRevealing = false, qrOpen = false,
   narrationSize, onNarrationSizeChange,
 }: {
@@ -3996,6 +4105,7 @@ function ProductionHost({
   run: Run
   logOpen: boolean
   onCloseLog: () => void
+  logTriggerRef?: RefObject<HTMLButtonElement | null>
   narrowDrawer: boolean
   showEdgeHandle: boolean
   stageControlOpen: boolean
@@ -4807,8 +4917,9 @@ function ProductionHost({
                   )}
                 </div>
               )}
-        {logOpen && !prepared && (
+        {!prepared && (
           <HostChatLogPane
+            open={logOpen}
             messages={host.messages}
             sessionLabel={session.label}
             hasEarlierMessages={!!host.hasEarlierMessages}
@@ -4818,6 +4929,7 @@ function ProductionHost({
             onLoadEarlier={handleLoadEarlierMessages}
             onReplay={handleReplayMessage}
             onCloseLog={onCloseLog}
+            triggerRef={logTriggerRef}
           />
         )}
         {side === '私发线索' && <Dialog open onOpenChange={value=>{if (!value) setSide(null)}}>
@@ -4844,8 +4956,9 @@ function ProductionHost({
     >
       <div className="main-wrap">
       <div className="fy-host-main">
-        {logOpen && !prepared && (
+        {!prepared && (
           <HostChatLogPane
+            open={logOpen}
             messages={host.messages}
             sessionLabel={session.label}
             hasEarlierMessages={!!host.hasEarlierMessages}
@@ -4855,6 +4968,7 @@ function ProductionHost({
             onLoadEarlier={handleLoadEarlierMessages}
             onReplay={handleReplayMessage}
             onCloseLog={onCloseLog}
+            triggerRef={logTriggerRef}
           />
         )}
 
@@ -5606,6 +5720,15 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [optimisticLight, setOptimisticLight] = useState<boolean | null>(null)
   const themeRequestRef = useRef(0)
   const [logOpen, setLogOpen] = useState(false)
+  const logTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const prevLogOpenRef = useRef(false)
+  const handleCloseLog = useCallback(() => setLogOpen(false), [])
+  useEffect(() => {
+    if (prevLogOpenRef.current && !logOpen) {
+      logTriggerRef.current?.focus({ preventScroll: true })
+    }
+    prevLogOpenRef.current = logOpen
+  }, [logOpen])
   const [stageControlOpen, setStageControlOpen] = useState(false)
   const [qrOpen, setQrOpen] = useState(false)
   // 弹层（扫码弹窗 / 剧本详情侧板 / 出处预览）挂在 app 外壳内，与设计稿的舞台层级一致；
@@ -6108,7 +6231,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   {showBackdropControl && (
                     <BackdropControl key={state.session.sessionId} />
                   )}
-                  <button type="button" className="ib" title="本局记录" aria-label="本局记录" onClick={() => setLogOpen(true)}>
+                  <button ref={logTriggerRef} type="button" className="ib" title="本局记录" aria-label="本局记录" aria-expanded={logOpen} onClick={() => setLogOpen(v => !v)}>
                     <V2Icon name="log" />
                   </button>
                   {pauseResumeAction && isEmptyCommand(pauseResumeAction.command) && (
@@ -6379,7 +6502,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               state={state}
               run={run}
               logOpen={logOpen}
-              onCloseLog={() => setLogOpen(false)}
+              onCloseLog={handleCloseLog}
+              logTriggerRef={logTriggerRef}
               narrowDrawer={narrowDrawer}
               showEdgeHandle={showNarrowDrawerHandle}
               stageControlOpen={stageControlOpen}
