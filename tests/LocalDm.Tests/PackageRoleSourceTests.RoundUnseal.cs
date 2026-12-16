@@ -26,8 +26,8 @@ public sealed partial class PackageRoleSourceTests
         public bool Accept { get; set; } = true;
         public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) =>
             Task.FromResult(new PublicFeedSnapshot { SessionId = "round-session", Messages = [], NextSequence = after });
-        public Task SetPublicCardOpenedAsync(string sessionId, string cardId, bool opened, long version,
-            CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<bool> SetPublicCardOpenedAsync(string sessionId, string cardId, bool opened, long version,
+            CancellationToken cancellationToken) => Task.FromResult(Accept);
         public Task<bool> SetRoleBookPageProgressAsync(string sessionId, string roleId, int openedPages,
             CancellationToken cancellationToken)
         {

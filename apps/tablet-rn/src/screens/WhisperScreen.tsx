@@ -758,11 +758,16 @@ const WhisperComposer = React.memo(function WhisperComposer({
     }
   }, []);
 
+  const activeRequestIdRef = useRef<string | null>(null);
+  const sawPendingForRequestRef = useRef(false);
+
   const prevIdentityRef = useRef(`${sessionId}|${generation}|${myRoleId}`);
   useEffect(() => {
     const nextIdentity = `${sessionId}|${generation}|${myRoleId}`;
     if (prevIdentityRef.current !== nextIdentity) {
       prevIdentityRef.current = nextIdentity;
+      activeRequestIdRef.current = null;
+      sawPendingForRequestRef.current = false;
       if (!isDraftControlled) setDraftState(initialDraftState ?? EMPTY_WHISPER_DRAFT);
       setError(null);
       setSending(false);
@@ -770,6 +775,18 @@ const WhisperComposer = React.memo(function WhisperComposer({
       setPickerDraftIds([]);
     }
   }, [sessionId, generation, myRoleId, initialDraftState, isDraftControlled, setDraftState]);
+
+  useEffect(() => {
+    const activeId = activeRequestIdRef.current;
+    if (!activeId) return;
+    if (pendingWhisper?.requestId === activeId) {
+      sawPendingForRequestRef.current = true;
+    } else if (sawPendingForRequestRef.current && pendingWhisper === null) {
+      activeRequestIdRef.current = null;
+      sawPendingForRequestRef.current = false;
+      setSending(false);
+    }
+  }, [pendingWhisper]);
 
   const draft = draftState.text;
   const draftRef = useRef(draft);
@@ -1021,7 +1038,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
     [updateAttachedCardIds],
   );
 
-  const isPendingReply = Boolean(pendingWhisper) || sending;
+  const isPendingReply = Boolean(pendingWhisper) || (sending && (!sawPendingForRequestRef.current || Boolean(app.pendingWhisper)));
 
   const handleSend = async () => {
     const trimmed = draft.trim();
@@ -1037,6 +1054,8 @@ const WhisperComposer = React.memo(function WhisperComposer({
           ? { attachedCardId: savedCardIds[0] }
           : undefined;
     if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    activeRequestIdRef.current = requestId;
+    sawPendingForRequestRef.current = false;
     setSending(true);
     setError(null);
     onWhisperStarted?.();
@@ -1046,6 +1065,11 @@ const WhisperComposer = React.memo(function WhisperComposer({
     setPickerDraftIds([]);
     onScrolledAfterSend();
     const result = await app.whisper(trimmed, { ...attachOpts, requestId });
+    if (activeRequestIdRef.current !== requestId) {
+      return;
+    }
+    activeRequestIdRef.current = null;
+    sawPendingForRequestRef.current = false;
     if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) {
       setSending(false);
       return;

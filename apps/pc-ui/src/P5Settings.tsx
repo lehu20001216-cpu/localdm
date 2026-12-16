@@ -14,6 +14,8 @@ import './generated/v2-pc.css'
 import './styles/v2-settings.css'
 import { V2Icon } from './components/V2Icon'
 import { seatImages } from './SeatArc'
+import { usePendingActions } from './usePendingActions'
+import { NARRATION_SIZE_OPTIONS, NARRATION_SIZE_PX, useNarrationSize } from './narration-size'
 
 // 设置页的滑轨由 .rul 绘制，只取消旧文本框的边线、内边距，保留原生焦点环。
 const settingsRangeStyle: CSSProperties = { border: 0, padding: 0 }
@@ -136,38 +138,12 @@ function voiceSeed(id: string, index: number): number {
   return Math.max(3, acc)
 }
 
-const NARRATION_SIZE_KEY = 'localdm.pc.narrationSize'
-const NARRATION_SIZE_EVENT = 'localdm:narration-size'
-type NarrationSize = '16' | '20' | '24' | '30'
-const narrationSizeOptions: { value: NarrationSize; label: string }[] = [
-  { value: '16', label: '紧凑 16px' },
-  { value: '20', label: '标准 20px' },
-  { value: '24', label: '舒适 24px' },
-  { value: '30', label: '剧场 30px' },
-]
 const zoomOptions = [
   { value: '0.8', label: '80%' },
   { value: '1', label: '100%' },
   { value: '1.25', label: '125%' },
   { value: '1.5', label: '150%' },
 ] as const
-
-function normalizeNarrationSize(raw: string | null): NarrationSize {
-  if (!raw) return '20'
-  const v = raw.trim().toLowerCase()
-  if (v === '16' || v === '16px' || v === 'compact') return '16'
-  if (v === '24' || v === '24px' || v === 'comfortable') return '24'
-  if (v === '30' || v === '30px' || v === 'theater') return '30'
-  return '20'
-}
-
-function readNarrationSize(): NarrationSize {
-  try {
-    return typeof window !== 'undefined' ? normalizeNarrationSize(window.localStorage.getItem(NARRATION_SIZE_KEY)) : '20'
-  } catch {
-    return '20'
-  }
-}
 
 function isModelVoiceSelected(v: PcSettingsInput): boolean {
   return !!v.modelId && v.modelId !== 'none' && !!v.voiceId && v.voiceId !== 'none'
@@ -581,7 +557,7 @@ export function P5Settings({
   const [openPrompts, setOpenPrompts] = useState<string[]>([])
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null)
   const copyTimerRef = useRef<number | null>(null)
-  const [narrationSize, setNarrationSize] = useState<NarrationSize>(readNarrationSize)
+  const [narrationSize, setNarrationSize] = useNarrationSize()
   const [saveError, setSaveError] = useState('')
   const [tabletError, setTabletError] = useState('')
   const [holdAttemptKeys, setHoldAttemptKeys] = useState<Record<string, number>>({})
@@ -677,12 +653,6 @@ export function P5Settings({
     setLocalTheme(activeLightTheme ? 'day' : 'night')
   }, [activeLightTheme])
 
-  useEffect(() => {
-    const onExternalNarrationSize = () => setNarrationSize(readNarrationSize())
-    window.addEventListener(NARRATION_SIZE_EVENT, onExternalNarrationSize)
-    return () => window.removeEventListener(NARRATION_SIZE_EVENT, onExternalNarrationSize)
-  }, [])
-
   useEffect(() => () => {
     if (voiceTimerRef.current !== null) window.clearTimeout(voiceTimerRef.current)
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
@@ -702,6 +672,7 @@ export function P5Settings({
   }, [])
 
   const isAppearance = section === 'appearance'
+  const { isPending, fireLocked } = usePendingActions()
   const scenePalette = useMemo(() => {
     const t = isAppearance && readPack(setup.experienceJson)?.themes
     if (!t) return undefined
@@ -808,14 +779,6 @@ export function P5Settings({
       }
     }
     flushNumber(key)
-  }
-
-  function changeNarrationSize(nextSize: NarrationSize) {
-    setNarrationSize(nextSize)
-    try {
-      window.localStorage.setItem(NARRATION_SIZE_KEY, nextSize)
-    } catch { /* 忽略无持久化存储的环境 */ }
-    window.dispatchEvent(new Event(NARRATION_SIZE_EVENT))
   }
 
   function changeZoom(nextZoomValue: string) {
@@ -1077,7 +1040,9 @@ export function P5Settings({
                   <button
                     type="button"
                     className="rg"
-                    onClick={() => void run({ command: 'settings.cancel-enrollment', payload: {} })}
+                    disabled={isPending('settings.cancel-enrollment')}
+                    aria-busy={isPending('settings.cancel-enrollment') || undefined}
+                    onClick={() => fireLocked('settings.cancel-enrollment', () => run({ command: 'settings.cancel-enrollment', payload: {} }))}
                   >
                     <span className="o"><V2Svg path={ICON_X} /></span>
                     <span>取消录音</span>
@@ -1100,8 +1065,9 @@ export function P5Settings({
                       <button
                         type="button"
                         className="cta"
-                        disabled={setup.busy}
-                        onClick={() => void run({ command: 'settings.refresh-enrollment', payload: {} })}
+                        disabled={setup.busy || isPending('settings.refresh-enrollment')}
+                        aria-busy={isPending('settings.refresh-enrollment') || undefined}
+                        onClick={() => fireLocked('settings.refresh-enrollment', () => run({ command: 'settings.refresh-enrollment', payload: {} }))}
                       >
                         启用
                       </button>
@@ -1136,10 +1102,13 @@ export function P5Settings({
                       <button
                         type="button"
                         className="cta"
-                        disabled={!consent || setup.busy || setup.micTesting || state.host.isBusy}
+                        disabled={!consent || setup.busy || setup.micTesting || state.host.isBusy || isPending('settings.enroll')}
+                        aria-busy={isPending('settings.enroll') || undefined}
                         onClick={() => {
-                          setConsent(false)
-                          void run({ command: 'settings.enroll', payload: { consent: true } })
+                          fireLocked('settings.enroll', () => {
+                            setConsent(false)
+                            return run({ command: 'settings.enroll', payload: { consent: true } })
+                          })
                         }}
                       >
                         {/小|失败/.test(setup.voiceStep ?? '') ? '重录' : '录音'}
@@ -1234,8 +1203,9 @@ export function P5Settings({
                         data-testid="settings-row-refresh"
                         aria-label="刷新模型"
                         title="刷新模型"
-                        disabled={setup.busy || setup.discovering}
-                        onClick={() => void run({ command: 'settings.refresh-models', payload: {} })}
+                        disabled={setup.busy || setup.discovering || isPending('settings.refresh-models')}
+                        aria-busy={isPending('settings.refresh-models') || undefined}
+                        onClick={() => fireLocked('settings.refresh-models', () => run({ command: 'settings.refresh-models', payload: {} }))}
                       >
                         <V2Svg path={ICON_RE} />
                       </button>
@@ -1254,8 +1224,9 @@ export function P5Settings({
                         className="ib"
                         aria-label="检测声音"
                         title="检测声音"
-                        disabled={setup.busy}
-                        onClick={() => void run({ command: 'settings.check-voices', payload: {} })}
+                        disabled={setup.busy || isPending('settings.check-voices')}
+                        aria-busy={isPending('settings.check-voices') || undefined}
+                        onClick={() => fireLocked('settings.check-voices', () => run({ command: 'settings.check-voices', payload: {} }))}
                       >
                         <V2Svg path={ICON_EAR} />
                       </button>
@@ -1279,8 +1250,9 @@ export function P5Settings({
                         role="switch"
                         aria-label="等待提示音"
                         aria-checked={Boolean(setup.feedback)}
-                        disabled={setup.busy || setup.feedback === undefined}
-                        onClick={() => void run({ command: 'settings.toggle-feedback', payload: {} })}
+                        disabled={setup.busy || setup.feedback === undefined || isPending('settings.toggle-feedback')}
+                        aria-busy={isPending('settings.toggle-feedback') || undefined}
+                        onClick={() => fireLocked('settings.toggle-feedback', () => run({ command: 'settings.toggle-feedback', payload: {} }))}
                       >
                         <i />
                       </button>
@@ -1339,8 +1311,9 @@ export function P5Settings({
                         className="cta s"
                         data-testid="dictation-mic-test"
                         aria-label={setup.micTesting ? '停止测试' : '测试麦克风'}
-                        disabled={setup.busy || setup.dictationAvailable === false}
-                        onClick={() => void run({ command: 'settings.toggle-mic-test', payload: { device: activeMic } })}
+                        disabled={setup.busy || setup.dictationAvailable === false || isPending('settings.toggle-mic-test')}
+                        aria-busy={isPending('settings.toggle-mic-test') || undefined}
+                        onClick={() => fireLocked('settings.toggle-mic-test', () => run({ command: 'settings.toggle-mic-test', payload: { device: activeMic } }))}
                       >
                         {setup.micTesting ? '停' : '试音'}
                       </button>
@@ -1397,8 +1370,9 @@ export function P5Settings({
                         className="ib"
                         aria-label="刷新"
                         title="刷新麦克风"
-                        disabled={setup.busy}
-                        onClick={() => void run({ command: 'settings.refresh-microphones', payload: {} })}
+                        disabled={setup.busy || isPending('settings.refresh-microphones')}
+                        aria-busy={isPending('settings.refresh-microphones') || undefined}
+                        onClick={() => fireLocked('settings.refresh-microphones', () => run({ command: 'settings.refresh-microphones', payload: {} }))}
                       >
                         <V2Svg path={ICON_RE} />
                       </button>
@@ -1438,17 +1412,17 @@ export function P5Settings({
                     {!advanced && <>
 
                     <div className="line">
-                      <b className={`song preview-fs-${narrationSize}`}>第一轮搜证开始。</b>
+                      <b className={`song preview-fs-${NARRATION_SIZE_PX[narrationSize]}`}>第一轮搜证开始。</b>
                       <div className="opt" role="group" aria-label="主持字幕字号">
-                        {narrationSizeOptions.map(opt => (
+                        {NARRATION_SIZE_OPTIONS.map(opt => (
                           <button
                             key={opt.value}
                             type="button"
-                            data-testid={`appearance-narration-${opt.value}`}
-                            aria-label={opt.label}
+                            data-testid={`appearance-narration-${opt.px}`}
+                            aria-label={opt.settingsLabel}
                             aria-pressed={narrationSize === opt.value}
-                            className={`gz gz-${opt.value}` + (narrationSize === opt.value ? ' on' : '')}
-                            onClick={() => { changeNarrationSize(opt.value); playUiSound('tap') }}
+                            className={`gz gz-${opt.px}` + (narrationSize === opt.value ? ' on' : '')}
+                            onClick={() => { setNarrationSize(opt.value); playUiSound('tap') }}
                           >
                             字
                           </button>
@@ -1570,7 +1544,9 @@ export function P5Settings({
                         role="switch"
                         aria-label="平板连接"
                         aria-checked={Boolean(state.tablet?.running)}
-                        onClick={() => void run({ command: 'tablet.toggle', payload: {} })}
+                        disabled={isPending('tablet.toggle')}
+                        aria-busy={isPending('tablet.toggle') || undefined}
+                        onClick={() => fireLocked('tablet.toggle', () => run({ command: 'tablet.toggle', payload: {} }))}
                       >
                         <i />
                       </button>
@@ -1737,7 +1713,9 @@ export function P5Settings({
                           <button
                             type="button"
                             className="tx"
-                            onClick={() => void run({ command: 'settings.open-dictation-folder', payload: {} })}
+                            disabled={isPending('settings.open-dictation-folder')}
+                            aria-busy={isPending('settings.open-dictation-folder') || undefined}
+                            onClick={() => fireLocked('settings.open-dictation-folder', () => run({ command: 'settings.open-dictation-folder', payload: {} }))}
                           >
                             打开模型目录
                           </button>
@@ -1765,8 +1743,9 @@ export function P5Settings({
                             type="button"
                             className="tx"
                             data-testid="diagnostics-clear-ocr"
-                            disabled={setup.busy}
-                            onClick={() => void run({ command: 'settings.clear-ocr', payload: {} })}
+                            disabled={setup.busy || isPending('settings.clear-ocr')}
+                            aria-busy={isPending('settings.clear-ocr') || undefined}
+                            onClick={() => fireLocked('settings.clear-ocr', () => run({ command: 'settings.clear-ocr', payload: {} }))}
                           >
                             清除 OCR
                           </button>
@@ -1776,8 +1755,9 @@ export function P5Settings({
                         type="button"
                         className="tx"
                         data-testid="diagnostics-ocr-path"
-                        disabled={setup.busy}
-                        onClick={() => void run({ command: 'settings.pick-ocr', payload: {} })}
+                        disabled={setup.busy || isPending('settings.pick-ocr')}
+                        aria-busy={isPending('settings.pick-ocr') || undefined}
+                        onClick={() => fireLocked('settings.pick-ocr', () => run({ command: 'settings.pick-ocr', payload: {} }))}
                       >
                         指定 OCR 路径
                       </button>
@@ -1791,8 +1771,9 @@ export function P5Settings({
                             type="button"
                             className="tx"
                             data-testid="diagnostics-clear-mineru"
-                            disabled={setup.busy}
-                            onClick={() => void run({ command: 'settings.clear-mineru', payload: {} })}
+                            disabled={setup.busy || isPending('settings.clear-mineru')}
+                            aria-busy={isPending('settings.clear-mineru') || undefined}
+                            onClick={() => fireLocked('settings.clear-mineru', () => run({ command: 'settings.clear-mineru', payload: {} }))}
                           >
                             清除文档工具
                           </button>
@@ -1802,8 +1783,9 @@ export function P5Settings({
                         type="button"
                         className="tx"
                         data-testid="diagnostics-mineru-path"
-                        disabled={setup.busy}
-                        onClick={() => void run({ command: 'settings.pick-mineru', payload: {} })}
+                        disabled={setup.busy || isPending('settings.pick-mineru')}
+                        aria-busy={isPending('settings.pick-mineru') || undefined}
+                        onClick={() => fireLocked('settings.pick-mineru', () => run({ command: 'settings.pick-mineru', payload: {} }))}
                       >
                         指定文档工具
                       </button>
@@ -1813,8 +1795,9 @@ export function P5Settings({
                       <button
                         type="button"
                         className="tx"
-                        disabled={!setup.canExportLogs || setup.busy}
-                        onClick={() => void run({ command: 'settings.export-logs', payload: {} })}
+                        disabled={!setup.canExportLogs || setup.busy || isPending('settings.export-logs')}
+                        aria-busy={isPending('settings.export-logs') || undefined}
+                        onClick={() => fireLocked('settings.export-logs', () => run({ command: 'settings.export-logs', payload: {} }))}
                       >
                         导出日志
                       </button>
@@ -1828,7 +1811,9 @@ export function P5Settings({
                         <button
                           type="button"
                           className="tx"
-                          onClick={() => void run({ command: 'settings.cancel-update-check', payload: {} })}
+                          disabled={isPending('settings.cancel-update-check')}
+                          aria-busy={isPending('settings.cancel-update-check') || undefined}
+                          onClick={() => fireLocked('settings.cancel-update-check', () => run({ command: 'settings.cancel-update-check', payload: {} }))}
                         >
                           取消检查
                         </button>
@@ -1836,8 +1821,9 @@ export function P5Settings({
                         <button
                           type="button"
                           className="tx"
-                          disabled={setup.busy}
-                          onClick={() => void run({ command: 'settings.check-updates', payload: {} })}
+                          disabled={setup.busy || isPending('settings.check-updates')}
+                          aria-busy={isPending('settings.check-updates') || undefined}
+                          onClick={() => fireLocked('settings.check-updates', () => run({ command: 'settings.check-updates', payload: {} }))}
                         >
                           检查更新
                         </button>

@@ -81,7 +81,7 @@ export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, i
   clue: V2Clue; height: number; radius: number; image: ClueImage; groupName: string; grid?: boolean; shadow?: boolean; ring?: boolean;
   onOpen: (clue: V2Clue, node: CardNode | null) => void;
 }) {
-  const { c } = useV2();
+  const { c, reduced } = useV2();
   const node = React.useRef<CardNode>(null);
   const side = faceSide(clue, clue.showBack);
   const dot = clue.fresh || (side !== 'cover' && !clue.seen);
@@ -91,7 +91,7 @@ export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, i
       onPress={() => onOpen(clue, node.current)}
       style={({ pressed }) => [{ height, width: height * faceRatio(clue), borderRadius: radius },
         ring ? { boxShadow: `0 0 0 3px ${c.acc}` } : shadow && { boxShadow: SHADOW.card },
-        pressed && { transform: [{ scale: 0.97 }] }]}>
+        pressed && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.97 }] })]}>
       <ClueFace clue={clue} side={side} image={image} size="thumb" height={height} radius={radius} groupName={groupName} grid={grid} />
       <Text pointerEvents="none" testID={`grid-number-${clue.id}`} style={[styles.tag, { top: 4 }]}>{clue.order}</Text>
       {clue.seen && !clue.fresh && <Text pointerEvents="none" testID={`${shadow ? 'wall' : 'grid'}-seen-mark-${clue.id}`} style={[styles.tag, { bottom: 4, width: 19 }]}>已看过</Text>}

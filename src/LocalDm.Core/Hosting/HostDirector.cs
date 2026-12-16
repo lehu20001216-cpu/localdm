@@ -341,11 +341,13 @@ public sealed class HostDirector
             }
             catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
             {
+                TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
                 status = "tts_cancelled";
                 return new HostStreamResult(text, ex.PublicReason, Late: false, Spoken: false, ex.PublicReason);
             }
             catch (OperationCanceledException)
             {
+                TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
                 status = "tts_cancelled";
                 return new HostStreamResult(text, "已停止播音。", Late: false, Spoken: false, "已停止播音。");
             }
@@ -569,18 +571,41 @@ public sealed class HostDirector
             return new HostTurnResult(null, State, "还没有可重播的口播。", Late: false);
         }
 
-        SetState(SpeechState.Speaking);
+        var (context, linked) = StartRequest(cancellationToken, SpeechState.Speaking);
         try
         {
-            await _tts.ReplayAsync(item, voiceId, cancellationToken);
-            SetState(SpeechState.Idle);
+            await _tts.ReplayAsync(item, voiceId, linked.Token);
+            lock (_stateLock)
+            {
+                if (!IsLiveLocked(context.RequestId, linked))
+                {
+                    return new HostTurnResult(null, SpeechState.Cancelled, "已取消播音。", Late: true);
+                }
+
+                _state = SpeechState.Idle;
+            }
+
             return new HostTurnResult(item, SpeechState.Idle, null, Late: false);
+        }
+        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
+        {
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            return new HostTurnResult(null, SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
         }
         catch (DomainRuleException ex)
         {
             // 没有真的念出来就不算成功：Item 归 null，调用方据此显示失败而不是「已重播」。
-            SetState(SpeechState.Error);
-            return new HostTurnResult(null, SpeechState.Error, ex.PublicReason, Late: false);
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Error);
+            return new HostTurnResult(null, wasLive ? SpeechState.Error : SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
+        }
+        catch (OperationCanceledException)
+        {
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            return new HostTurnResult(null, SpeechState.Cancelled, "已取消。", Late: !wasLive);
+        }
+        finally
+        {
+            FinishRequest(context.RequestId, linked);
         }
     }
 
@@ -632,18 +657,40 @@ public sealed class HostDirector
         CancellationToken cancellationToken = default)
     {
         item.Validate();
-        SetState(SpeechState.Speaking);
+        var (context, linked) = StartRequest(cancellationToken, SpeechState.Speaking);
         try
         {
-            await _tts.ReplayAsync(item, voiceId, cancellationToken);
-            SetState(SpeechState.Idle);
+            await _tts.ReplayAsync(item, voiceId, linked.Token);
+            lock (_stateLock)
+            {
+                if (!IsLiveLocked(context.RequestId, linked))
+                {
+                    return new HostTurnResult(null, SpeechState.Cancelled, "已取消播音。", Late: true);
+                }
+
+                _state = SpeechState.Idle;
+            }
+
             return new HostTurnResult(item, SpeechState.Idle, null, Late: false);
+        }
+        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
+        {
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            return new HostTurnResult(null, SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
         }
         catch (DomainRuleException ex)
         {
-            var cancelled = ex.Code == DomainErrorCode.REQUEST_CANCELLED;
-            SetState(cancelled ? SpeechState.Cancelled : SpeechState.Error);
-            return new HostTurnResult(null, State, ex.PublicReason, Late: false);
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Error);
+            return new HostTurnResult(null, wasLive ? SpeechState.Error : SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
+        }
+        catch (OperationCanceledException)
+        {
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            return new HostTurnResult(null, SpeechState.Cancelled, "已取消。", Late: !wasLive);
+        }
+        finally
+        {
+            FinishRequest(context.RequestId, linked);
         }
     }
 

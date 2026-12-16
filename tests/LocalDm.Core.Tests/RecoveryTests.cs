@@ -1,6 +1,7 @@
 using System.IO;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
+using LocalDm.Core.Ports;
 using LocalDm.Infrastructure.Storage;
 using Microsoft.Data.Sqlite;
 
@@ -127,5 +128,110 @@ public sealed class RecoveryTests : IDisposable
         Assert.False(result.Recovered);
         Assert.Equal(DomainErrorCode.INVALID_INPUT, result.ErrorCode);
         Assert.Null(result.Session);
+    }
+
+    [Fact]
+    public async Task Corrupt_database_header_returns_storage_failed_without_mutating_file()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(_root, "corrupt-header.db");
+        var corruptBytes = System.Text.Encoding.UTF8.GetBytes("corrupt-sqlite-archive-header-bytes");
+        await File.WriteAllBytesAsync(dbPath, corruptBytes, ct);
+
+        using var store = new SessionStore(dbPath);
+        var result = await new SessionRecovery(store).RecoverAsync(_package, "session-1", ct);
+
+        Assert.False(result.Recovered);
+        Assert.Equal(DomainErrorCode.STORAGE_FAILED, result.ErrorCode);
+        Assert.Null(result.Session);
+        Assert.Equal(corruptBytes.Length, new FileInfo(dbPath).Length);
+        Assert.Equal(corruptBytes, await File.ReadAllBytesAsync(dbPath, ct));
+    }
+
+    [Fact]
+    public async Task Truncated_database_returns_storage_failed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(_root, "truncated.db");
+        using (var store = new SessionStore(dbPath))
+        {
+            await store.InitializeAsync(ct);
+            await store.SaveSessionAsync(SyntheticPackage.NewSession(), ct);
+        }
+
+        // Truncate the valid SQLite archive mid-header/page to simulate a torn write or truncated disk file.
+        var fullBytes = await File.ReadAllBytesAsync(dbPath, ct);
+        Assert.True(fullBytes.Length > 512);
+        await File.WriteAllBytesAsync(dbPath, fullBytes[..512], ct);
+
+        using var reopened = new SessionStore(dbPath);
+        var result = await new SessionRecovery(reopened).RecoverAsync(_package, "session-1", ct);
+
+        Assert.False(result.Recovered);
+        Assert.Equal(DomainErrorCode.STORAGE_FAILED, result.ErrorCode);
+        Assert.Null(result.Session);
+    }
+
+    [Fact]
+    public async Task SqliteException_during_LoadSessionAsync_returns_storage_failed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new FaultyLoadSessionStore(_ => throw new SqliteException("database disk image is malformed", 11));
+
+        var result = await new SessionRecovery(store).RecoverAsync(_package, "session-1", ct);
+
+        Assert.False(result.Recovered);
+        Assert.Equal(DomainErrorCode.STORAGE_FAILED, result.ErrorCode);
+        Assert.Null(result.Session);
+    }
+
+    [Fact]
+    public async Task OperationCanceledException_during_LoadSessionAsync_is_not_swallowed()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var store = new FaultyLoadSessionStore(ct =>
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult<Session?>(null);
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new SessionRecovery(store).RecoverAsync(_package, "session-1", cts.Token));
+    }
+
+    private sealed class FaultyLoadSessionStore(Func<CancellationToken, Task<Session?>> onLoad) : ISessionStore
+    {
+        public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<Session?> LoadSessionAsync(string sessionId, CancellationToken cancellationToken) =>
+            onLoad(cancellationToken);
+
+        public Task<OperationReceipt?> FindReceiptAsync(string sessionId, string operationId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task CommitAsync(
+            Session current,
+            Session next,
+            GameCommand command,
+            GameEvent gameEvent,
+            OperationReceipt receipt,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<GameEvent>> ReadEventsAsync(string sessionId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task SaveSessionAsync(Session session, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<StoredSessionRef>> ListSessionsAsync(CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task SaveDmConversationAsync(string sessionId, DmConversationSnapshot snapshot, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<DmConversationSnapshot?> LoadDmConversationAsync(string sessionId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 }

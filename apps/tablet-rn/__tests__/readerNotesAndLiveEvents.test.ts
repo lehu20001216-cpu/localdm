@@ -280,3 +280,162 @@ test('native SSE drains a final frame once and ignores progress after close', as
     jest.useRealTimers();
   }
 });
+
+test('fetch idle timeout triggers clean reconnect with zero unhandled rejections', async () => {
+  jest.useFakeTimers();
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandled);
+
+  let attempts = 0;
+  let resolveSecondConnect!: () => void;
+  const secondConnected = new Promise<void>((r) => {
+    resolveSecondConnect = r;
+  });
+
+  const connector: LiveEventsConnector = async (_url, opts) => {
+    attempts += 1;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        opts.signal.addEventListener('abort', () => {
+          controller.error(new Error('aborted by idle timeout'));
+        });
+      },
+    });
+    return { status: 200, body };
+  };
+
+  let connectedCount = 0;
+  let disconnectedCount = 0;
+  const live = new LiveEvents(
+    'http://127.0.0.1:5188/',
+    'device-idle-test',
+    () => {
+      connectedCount += 1;
+      if (connectedCount >= 2) resolveSecondConnect();
+    },
+    () => {
+      disconnectedCount += 1;
+    },
+    () => {},
+    'secret',
+    connector,
+    { rng: () => 0, baseReconnectMs: 100, maxReconnectMs: 100, idleTimeoutMs: 40000 },
+  );
+
+  try {
+    live.start();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(connectedCount).toBe(1);
+
+    // Advance past the 40s idle timeout to abort reader.read() and trigger reconnect
+    await jest.advanceTimersByTimeAsync(40000);
+    // Advance past the reconnect backoff
+    await jest.advanceTimersByTimeAsync(200);
+    await secondConnected;
+
+    expect(attempts).toBeGreaterThanOrEqual(2);
+    expect(disconnectedCount).toBeGreaterThanOrEqual(1);
+    expect(unhandled).toEqual([]);
+  } finally {
+    live.close();
+    process.off('unhandledRejection', onUnhandled);
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  }
+});
+
+test('runXhrStream silently rotates when responseText exceeds byte cap and resumes with Last-Event-ID', async () => {
+  jest.useFakeTimers();
+  const original = globalThis.XMLHttpRequest;
+  const requests: MockRequest[] = [];
+  const received: string[] = [];
+  let connectedCount = 0;
+  let disconnectedCount = 0;
+  let emptyEventCount = 0;
+
+  class MockRequest {
+    status = 200;
+    readyState = 2;
+    responseText = '';
+    headers: Record<string, string> = {};
+    aborted = false;
+    onreadystatechange = () => {};
+    onprogress = () => {};
+    onload = () => {};
+    onerror = () => {};
+    onabort = () => {};
+    open() {
+      requests.push(this);
+    }
+    setRequestHeader(k: string, v: string) {
+      this.headers[k] = v;
+    }
+    send() {
+      this.onreadystatechange();
+    }
+    abort() {
+      this.aborted = true;
+      this.onabort();
+    }
+  }
+
+  globalThis.XMLHttpRequest = MockRequest as unknown as typeof XMLHttpRequest;
+  const live = new LiveEvents(
+    'http://synthetic.invalid/',
+    'device-xhr-rotate',
+    () => {
+      connectedCount += 1;
+    },
+    () => {
+      disconnectedCount += 1;
+    },
+    (e) => {
+      if (!e) {
+        emptyEventCount += 1;
+      } else {
+        received.push(e.data);
+      }
+    },
+    'secret',
+    undefined,
+    { xhrMaxBufferBytes: 64 },
+  );
+
+  try {
+    live.start();
+    expect(requests).toHaveLength(1);
+    expect(connectedCount).toBe(1);
+    expect(emptyEventCount).toBe(1);
+
+    const first = requests[0]!;
+    first.responseText = `id: 10\nevent: state\ndata: ${'x'.repeat(60)}\n\n`;
+    first.onprogress();
+
+    // Flush microtasks so run() immediately opens the rotated XHR connection
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(first.aborted).toBe(true);
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.headers['Last-Event-ID']).toBe('10');
+    // Planned rotation must not trigger false offline banners or redundant full-refresh triggers
+    expect(disconnectedCount).toBe(0);
+    expect(connectedCount).toBe(1);
+    expect(emptyEventCount).toBe(1);
+    expect(live.isConnected).toBe(true);
+
+    const second = requests[1]!;
+    second.responseText = 'id: 11\nevent: state\ndata: after-rotate\n\n';
+    second.onprogress();
+    expect(received).toEqual(['x'.repeat(60), 'after-rotate']);
+  } finally {
+    live.close();
+    globalThis.XMLHttpRequest = original;
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  }
+});

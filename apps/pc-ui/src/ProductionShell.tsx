@@ -35,6 +35,7 @@ import { TooltipProvider } from './components/primitives/tooltip'
 import { OverlayRootProvider } from './components/primitives/overlay-root'
 import { ProductionBoot } from './ProductionBoot'
 import { P5Settings } from './P5Settings'
+import { NARRATION_SIZE_OPTIONS, useNarrationSize, type NarrationSizeKey } from './narration-size'
 import { groupPhases } from './phase-groups'
 import { HostModelMark } from './HostModelMark'
 import { BackdropControl, HostBackdrop, publicHostBackdropHash } from './HostBackdrop'
@@ -43,6 +44,7 @@ import { ProductionWizardP2 } from './ProductionWizardP2'
 import { ProductionLibrary } from './ProductionLibraryScreen'
 import { isEmptyCommand } from './pc-shell-contract'
 import { isUiSoundEnabled, playUiSound, setUiSoundEnabled } from './ui-sound'
+import { usePendingActions } from './usePendingActions'
 import type { PcAction, PcActionRequest, PcCheckpointItem, PcSeat, PcShellSnapshot, PcSettingsInput, PcWizardEdit } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 import './styles/ported/reveal.css'
@@ -368,59 +370,6 @@ function cnCount(value: number): string {
 
 const BOOK_TONE_COUNT = 4
 
-type NarrationSizeKey = 'compact' | 'standard' | 'comfort' | 'theater'
-const NARRATION_SIZE_STORAGE_KEY = 'localdm.pc.narrationSize'
-const NARRATION_SIZE_EVENT = 'localdm:narration-size'
-const NARRATION_SIZE_OPTIONS: ReadonlyArray<{ value: NarrationSizeKey; label: string; cssVar: string }> = [
-  { value: 'compact', label: '紧凑', cssVar: 'var(--fs-16)' },
-  { value: 'standard', label: '标准', cssVar: 'var(--fs-20)' },
-  { value: 'comfort', label: '舒适', cssVar: 'var(--fs-24)' },
-  { value: 'theater', label: '剧场', cssVar: 'var(--fs-30)' },
-]
-function isNarrationSizeKey(value: unknown): value is NarrationSizeKey {
-  return value === 'compact' || value === 'standard' || value === 'comfort' || value === 'theater'
-}
-function readNarrationSize(): NarrationSizeKey {
-  try {
-    const raw = window.localStorage.getItem(NARRATION_SIZE_STORAGE_KEY)
-    return isNarrationSizeKey(raw) ? raw : 'standard'
-  } catch {
-    return 'standard'
-  }
-}
-function writeNarrationSize(next: NarrationSizeKey): void {
-  try {
-    window.localStorage.setItem(NARRATION_SIZE_STORAGE_KEY, next)
-  } catch { /* ignore storage restrictions */ }
-  try {
-    window.dispatchEvent(new CustomEvent<NarrationSizeKey>(NARRATION_SIZE_EVENT, { detail: next }))
-  } catch { /* ignore */ }
-}
-function useNarrationSize(): [NarrationSizeKey, (next: NarrationSizeKey) => void] {
-  const [size, setSize] = useState<NarrationSizeKey>(readNarrationSize)
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== NARRATION_SIZE_STORAGE_KEY) return
-      setSize(isNarrationSizeKey(event.newValue) ? event.newValue : 'standard')
-    }
-    const onCustom = (event: Event) => {
-      const detail = (event as CustomEvent<unknown>).detail
-      setSize(isNarrationSizeKey(detail) ? detail : readNarrationSize())
-    }
-    window.addEventListener('storage', onStorage)
-    window.addEventListener(NARRATION_SIZE_EVENT, onCustom)
-    return () => {
-      window.removeEventListener('storage', onStorage)
-      window.removeEventListener(NARRATION_SIZE_EVENT, onCustom)
-    }
-  }, [])
-  const update = useCallback((next: NarrationSizeKey) => {
-    setSize(next)
-    writeNarrationSize(next)
-  }, [])
-  return [size, update]
-}
-
 // 书封配色按架上位置循环，四档就是设计稿 sA 的四本书（红/紫/褐/绿，端色见生成变量）
 export function bookToneIndex(position: number): number {
   return ((position % BOOK_TONE_COUNT) + BOOK_TONE_COUNT) % BOOK_TONE_COUNT
@@ -613,16 +562,19 @@ function ActionButton({ action, run, variant = 'outline', size = 'default', clas
   className?: string
   testId?: string
 }) {
+  const { isPending, fireLocked } = usePendingActions()
   if (!isEmptyCommand(action.command)) return null
   const cmd = action.command
+  const pending = isPending(cmd)
   return (
     <Button
       variant={variant}
       size={size}
       className={className}
       data-testid={testId}
-      disabled={!action.enabled}
-      onClick={() => void run({ command: cmd, payload: {} })}
+      disabled={!action.enabled || pending}
+      aria-busy={pending || undefined}
+      onClick={() => fireLocked(cmd, () => run({ command: cmd, payload: {} }))}
     >
       {action.label}
     </Button>
@@ -1332,6 +1284,7 @@ function SubmissionProgressSection({
   run: Run
   showHeading?: boolean
 }) {
+  const { isPending, fireLocked } = usePendingActions()
   if (submissionProgress.length === 0) return null
   return (
     <>
@@ -1362,9 +1315,14 @@ function SubmissionProgressSection({
                   className="rev-btn press"
                   aria-label={item.revealed ? '该项已完成' : '揭晓'}
                   disabled={item.revealed || state.host.isBusy || !state.host.canSend
-                    || (state.session.state !== 'Playing' && state.session.state !== 'Paused')}
+                    || (state.session.state !== 'Playing' && state.session.state !== 'Paused')
+                    || isPending(`session.reveal-submission:${item.submissionId}`)}
+                  aria-busy={isPending(`session.reveal-submission:${item.submissionId}`) || undefined}
                   onClick={() => {
-                    if (!item.revealed) void run({ command: 'session.reveal-submission', payload: { submissionId: item.submissionId } })
+                    if (!item.revealed) {
+                      fireLocked(`session.reveal-submission:${item.submissionId}`, () =>
+                        run({ command: 'session.reveal-submission', payload: { submissionId: item.submissionId } }))
+                    }
                   }}
                 >
                   {item.revealed ? '已揭晓' : '揭晓'}
@@ -1872,6 +1830,7 @@ function BgmChannelStrip({
   const [volumeDraft, setVolumeDraft] = useState(serverVolume)
   const [popOpen, setPopOpen] = useState(false)
   const [popStyle, setPopStyle] = useState<CSSProperties | undefined>(undefined)
+  const { isPending, fireLocked } = usePendingActions()
   const rootRef = useRef<HTMLDivElement>(null)
   const listBtnRef = useRef<HTMLButtonElement>(null)
   const popRef = useRef<HTMLDivElement>(null)
@@ -1967,11 +1926,13 @@ function BgmChannelStrip({
           data-testid="bgm-play-toggle"
           aria-label={bgmPaused ? '播放背景音乐' : '暂停背景音乐'}
           title={bgmPaused ? '播放' : '暂停'}
-          disabled={!hasAnyTrack}
+          disabled={!hasAnyTrack || isPending('host.toggle-bgm-play')}
+          aria-busy={isPending('host.toggle-bgm-play') || undefined}
           onClick={() => {
-            void run({ command: 'host.toggle-bgm-play', payload: {} }).then(accepted => {
-              if (accepted) playUiSound('tap')
-            })
+            fireLocked('host.toggle-bgm-play', () =>
+              run({ command: 'host.toggle-bgm-play', payload: {} }).then(accepted => {
+                if (accepted) playUiSound('tap')
+              }))
           }}
         >
           <V2Icon name={bgmPaused || !hasAnyTrack ? 'play' : 'pause'} />
@@ -3270,6 +3231,7 @@ const HostComposerDock = memo(function HostComposerDock({
   const [moreOpen, setMoreOpen] = useState(false)
   const [hintTopicsOpen, setHintTopicsOpen] = useState(false)
   const [checkpointsOpen, setCheckpointsOpen] = useState(false)
+  const { isPending, fireLocked } = usePendingActions()
   const proactiveLabelId = useId()
   const mentionOnlyLabelId = useId()
   const [dictationUsed, setDictationUsed] = useState('')
@@ -3594,12 +3556,13 @@ const HostComposerDock = memo(function HostComposerDock({
           <DropdownMenuItem
             unstyled
             className={stage ? 'it2' : 'm-item press'}
-            disabled={!hintAction?.enabled}
+            disabled={!hintAction?.enabled || isPending('host.request-hint')}
+            aria-busy={isPending('host.request-hint') || undefined}
             onSelect={() => {
               if (hintTopics.length >= 2) {
                 setHintTopicsOpen(true)
               } else {
-                void run({ command: 'host.request-hint', payload: {} })
+                fireLocked('host.request-hint', () => run({ command: 'host.request-hint', payload: {} }))
               }
             }}
           >
@@ -3617,9 +3580,12 @@ const HostComposerDock = memo(function HostComposerDock({
           <DropdownMenuItem
             unstyled
             className={stage ? 'it2' : 'm-item press'}
-            disabled={!replayableMessageId || isBusy}
+            disabled={!replayableMessageId || isBusy || isPending('host.replay')}
+            aria-busy={isPending('host.replay') || undefined}
             onSelect={() => {
-              if (replayableMessageId) void run({ command: 'host.replay', payload: { text: replayableMessageId } })
+              if (replayableMessageId) {
+                fireLocked('host.replay', () => run({ command: 'host.replay', payload: { text: replayableMessageId } }))
+              }
             }}
           >
             <RotateCcw size={15} /><span className="lbl" data-testid="more-menu-item-2">重播</span>
@@ -3630,8 +3596,11 @@ const HostComposerDock = memo(function HostComposerDock({
             unstyled
             className={stage ? 'ln' : 'p3-narration-size-row'}
             checked={proactiveSpeechEnabled}
+            disabled={isPending('host.set-proactive')}
+            aria-busy={isPending('host.set-proactive') || undefined}
             onSelect={event => event.preventDefault()}
-            onCheckedChange={checked => void run({ command: 'host.set-proactive', payload: { enabled: Boolean(checked) } })}
+            onCheckedChange={checked =>
+              fireLocked('host.set-proactive', () => run({ command: 'host.set-proactive', payload: { enabled: Boolean(checked) } }))}
           >
             <span className="p3-size-label" id={proactiveLabelId}>AI 主动说话</span>
             <span aria-hidden="true" className={(stage ? 'sw' : 'p5-sw sw') + (proactiveSpeechEnabled ? ' on' : '')}>
@@ -3642,8 +3611,11 @@ const HostComposerDock = memo(function HostComposerDock({
             unstyled
             className={stage ? 'ln' : 'p3-narration-size-row'}
             checked={tabletMentionOnly}
+            disabled={isPending('host.set-mention-only')}
+            aria-busy={isPending('host.set-mention-only') || undefined}
             onSelect={event => event.preventDefault()}
-            onCheckedChange={checked => void run({ command: 'host.set-mention-only', payload: { enabled: Boolean(checked) } })}
+            onCheckedChange={checked =>
+              fireLocked('host.set-mention-only', () => run({ command: 'host.set-mention-only', payload: { enabled: Boolean(checked) } }))}
           >
             <span className="p3-size-label" id={mentionOnlyLabelId}>只在被 @ 时回应</span>
             <span aria-hidden="true" className={(stage ? 'sw' : 'p5-sw sw') + (tabletMentionOnly ? ' on' : '')}>
@@ -3679,7 +3651,9 @@ const HostComposerDock = memo(function HostComposerDock({
               <DropdownMenuItem
                 unstyled
                 className={stage ? 'it2' : 'm-item press'}
-                onSelect={() => void run({ command: 'host.replay-script', payload: {} })}
+                disabled={isPending('host.replay-script')}
+                aria-busy={isPending('host.replay-script') || undefined}
+                onSelect={() => fireLocked('host.replay-script', () => run({ command: 'host.replay-script', payload: {} }))}
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M5 7h14M5 12h10M5 17h12" />
@@ -3691,7 +3665,9 @@ const HostComposerDock = memo(function HostComposerDock({
               <DropdownMenuItem
                 unstyled
                 className={stage ? 'it2' : 'm-item press'}
-                onSelect={() => void run({ command: 'host.skip-script', payload: {} })}
+                disabled={isPending('host.skip-script')}
+                aria-busy={isPending('host.skip-script') || undefined}
+                onSelect={() => fireLocked('host.skip-script', () => run({ command: 'host.skip-script', payload: {} }))}
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <rect x="4" y="6" width="5" height="12" rx="1" />
@@ -3706,9 +3682,13 @@ const HostComposerDock = memo(function HostComposerDock({
                 key={a.command}
                 unstyled
                 className={stage ? 'it2' : 'm-item press'}
-                disabled={!a.enabled}
+                disabled={!a.enabled || isPending(a.command)}
+                aria-busy={isPending(a.command) || undefined}
                 onSelect={() => {
-                  if (isEmptyCommand(a.command)) void run({ command: a.command, payload: {} })
+                  if (isEmptyCommand(a.command)) {
+                    const cmd = a.command
+                    fireLocked(cmd, () => run({ command: cmd, payload: {} }))
+                  }
                 }}
               >
                 <span className="lbl">{a.label}</span>
@@ -3718,9 +3698,13 @@ const HostComposerDock = memo(function HostComposerDock({
               <DropdownMenuItem
                 unstyled
                 className={stage ? 'it2' : 'm-item press'}
-                disabled={!restartAction.enabled}
+                disabled={!restartAction.enabled || isPending(restartAction.command)}
+                aria-busy={isPending(restartAction.command) || undefined}
                 onSelect={() => {
-                  if (isEmptyCommand(restartAction.command)) void run({ command: restartAction.command, payload: {} })
+                  if (isEmptyCommand(restartAction.command)) {
+                    const cmd = restartAction.command
+                    fireLocked(cmd, () => run({ command: cmd, payload: {} }))
+                  }
                 }}
               >
                 <RotateCcw size={15} aria-hidden="true" />
@@ -3751,9 +3735,13 @@ const HostComposerDock = memo(function HostComposerDock({
                 <DropdownMenuItem
                   unstyled
                   className="m-item press ctx-compact"
-                  disabled={!compactAction.enabled}
+                  disabled={!compactAction.enabled || isPending(compactAction.command)}
+                  aria-busy={isPending(compactAction.command) || undefined}
                   onSelect={() => {
-                    if (isEmptyCommand(compactAction.command)) void run({ command: compactAction.command, payload: {} })
+                    if (isEmptyCommand(compactAction.command)) {
+                      const cmd = compactAction.command
+                      fireLocked(cmd, () => run({ command: cmd, payload: {} }))
+                    }
                   }}
                 >
                   <span className="lbl">{compactAction.label || '整理上下文'}</span>
@@ -3942,7 +3930,9 @@ const HostComposerDock = memo(function HostComposerDock({
               )}
               {(isGenerating || (isBusy && !isSpeaking)) ? (
                 <button type="button" className="ib go0" aria-label="停止" title="停止生成"
-                  onClick={() => void run({ command: 'host.stop', payload: {} })}>
+                  disabled={isPending('host.stop')}
+                  aria-busy={isPending('host.stop') || undefined}
+                  onClick={() => fireLocked('host.stop', () => run({ command: 'host.stop', payload: {} }))}>
                   <V2Icon name="stop" />
                 </button>
               ) : isSpeaking && !canSendHost ? null : (
@@ -3950,7 +3940,10 @@ const HostComposerDock = memo(function HostComposerDock({
                   disabled={!canSend} onClick={() => void send()}><V2Icon name="send"/></button>
               )}
               {isSpeaking && !isGenerating && <button type="button" className={canSendHost ? 'ib' : 'ib go0'}
-                aria-label="停止朗读" onClick={() => void run({command:'voice.stop-reading',payload:{}})}><V2Icon name="stop"/></button>}
+                aria-label="停止朗读"
+                disabled={isPending('voice.stop-reading')}
+                aria-busy={isPending('voice.stop-reading') || undefined}
+                onClick={() => fireLocked('voice.stop-reading', () => run({command:'voice.stop-reading',payload:{}}))}><V2Icon name="stop"/></button>}
       </>}
     </div>
     {(dictationHint || dictationClip || dictTokenList?.length) ? <div className="voice-note">
@@ -4363,6 +4356,7 @@ function ProductionHost({
   )
   const [hostToastFading, setHostToastFading] = useState(false)
   const [floatPills, setFloatPills] = useState<HostFloatPillsState | null>(null)
+  const { isPending, fireLocked } = usePendingActions()
 
   useEffect(() => {
     if (!toastSourceText) {
@@ -4370,8 +4364,10 @@ function ProductionHost({
       setHostToastFading(false)
       return
     }
-    setHostToast({ text: toastSourceText, warn: isHostStatusWarning(toastSourceText) })
+    const warn = isHostStatusWarning(toastSourceText)
+    setHostToast({ text: toastSourceText, warn })
     setHostToastFading(false)
+    if (warn) return
     const fadeTimer = window.setTimeout(() => setHostToastFading(true), 2700)
     const clearTimer = window.setTimeout(() => {
       setHostToast(null)
@@ -4594,7 +4590,9 @@ function ProductionHost({
             type="button"
             className="cta"
             data-testid="empty-cta"
-            onClick={() => void run({ command: 'nav.library', payload: {} })}
+            disabled={isPending('nav.library')}
+            aria-busy={isPending('nav.library') || undefined}
+            onClick={() => fireLocked('nav.library', () => run({ command: 'nav.library', payload: {} }))}
           >
             去剧本库
           </button>
@@ -4648,9 +4646,10 @@ function ProductionHost({
           <div className="go1">
             {prepared && startAction
               ? <button type="button" className="cta" data-testid="prep-start"
-                  disabled={!startAction.enabled || requiresAdmin}
+                  disabled={!startAction.enabled || requiresAdmin || isPending('session.start')}
+                  aria-busy={isPending('session.start') || undefined}
                   aria-label={startAction.label || '开始这一局'}
-                  onClick={()=>void run({command:'session.start',payload:{}})}>开始</button>
+                  onClick={() => fireLocked('session.start', () => run({command:'session.start',payload:{}}))}>开始</button>
               : <span role="status">{prepared ? '等待开局操作' : '已开局'}</span>}
           </div>
         </div>
@@ -4688,7 +4687,9 @@ function ProductionHost({
         <Spectrum seed={7} n={14}/>
       </span>
       <button type="button" className="ib" aria-label={host.speechPaused ? '继续朗读' : '暂停朗读'}
-        disabled={!host.isSpeaking && !host.speechPaused} onClick={() => void run({ command:'voice.pause-reading',payload:{} })}>
+        disabled={(!host.isSpeaking && !host.speechPaused) || isPending('voice.pause-reading')}
+        aria-busy={isPending('voice.pause-reading') || undefined}
+        onClick={() => fireLocked('voice.pause-reading', () => run({ command:'voice.pause-reading',payload:{} }))}>
         <V2Icon name={host.speechPaused ? 'play' : 'pause'} />
       </button>
       <button type="button" className="ib" data-testid={host.isSpeaking ? 'host-speech-wave' : undefined} aria-label="停止朗读"
@@ -4731,7 +4732,9 @@ function ProductionHost({
             />}
             {side === '推理进度' && host.checkpointItems?.map(item => (
               <button key={item.index} className="it2 goal" role="checkbox" type="button" aria-checked={item.solved}
-                onClick={() => void run({command:'host.set-checkpoint',payload:{index:item.index,topic:item.label,solved:!item.solved}})}>
+                disabled={isPending(`host.set-checkpoint:${item.index}`)}
+                aria-busy={isPending(`host.set-checkpoint:${item.index}`) || undefined}
+                onClick={() => fireLocked(`host.set-checkpoint:${item.index}`, () => run({command:'host.set-checkpoint',payload:{index:item.index,topic:item.label,solved:!item.solved}}))}>
                 <span/>{item.label}
               </button>))}
           </div>
@@ -4898,7 +4901,20 @@ function ProductionHost({
                   role={hostToast.warn ? 'alert' : 'status'}
                   className={'fy-host-toast glass' + (hostToast.warn ? ' is-warn' : '') + (hostToastFading ? ' is-fading' : '')}
                 >
-                  {hostToast.text}
+                  <span>{hostToast.text}</span>
+                  {hostToast.warn && (
+                    <button
+                      type="button"
+                      className="fy-host-toast-close"
+                      aria-label="关闭警告提示"
+                      onClick={() => {
+                        setHostToast(null)
+                        setHostToastFading(false)
+                      }}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               )}
         {!prepared && (
@@ -5067,7 +5083,20 @@ function ProductionHost({
                   role={hostToast.warn ? 'alert' : 'status'}
                   className={'fy-host-toast glass' + (hostToast.warn ? ' is-warn' : '') + (hostToastFading ? ' is-fading' : '')}
                 >
-                  {hostToast.text}
+                  <span>{hostToast.text}</span>
+                  {hostToast.warn && (
+                    <button
+                      type="button"
+                      className="fy-host-toast-close"
+                      aria-label="关闭警告提示"
+                      onClick={() => {
+                        setHostToast(null)
+                        setHostToastFading(false)
+                      }}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -5682,6 +5711,11 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const keyboardInset = useKeyboardInset()
   const keyboardOpen = keyboardInset > 0
   const [error, setError] = useState('')
+  const [errorRetry, setErrorRetry] = useState<(() => void) | null>(null)
+  const clearError = useCallback(() => {
+    setError('')
+    setErrorRetry(null)
+  }, [])
   const [optimisticPage, setOptimisticPage] = useState<PcShellSnapshot['page'] | null>(null)
   const [optimisticLight, setOptimisticLight] = useState<boolean | null>(null)
   const themeRequestRef = useRef(0)
@@ -5743,7 +5777,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const prevHasSessionRef = useRef(state?.session.hasSession ?? false)
   const enteredFromEmpty = !!state?.session.hasSession && !prevHasSessionRef.current
   const zoomTargetRef = useRef(state?.setup.zoom ?? 1)
-  const errorTimerRef = useRef<number | null>(null)
+  const runRef = useRef<Run | null>(null)
 
   useEffect(() => {
     if (state) prevHasSessionRef.current = state.session.hasSession
@@ -5775,24 +5809,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     setEffort('default')
     setEffortManuallySelected(false)
   }, [state?.setup.modelId])
-
-  useEffect(() => {
-    if (errorTimerRef.current !== null) {
-      window.clearTimeout(errorTimerRef.current)
-      errorTimerRef.current = null
-    }
-    if (!error) return
-    errorTimerRef.current = window.setTimeout(() => {
-      errorTimerRef.current = null
-      setError('')
-    }, 6000)
-    return () => {
-      if (errorTimerRef.current !== null) {
-        window.clearTimeout(errorTimerRef.current)
-        errorTimerRef.current = null
-      }
-    }
-  }, [error])
 
   const shellPaused = state?.session.state === 'Paused'
   const [pauseRevealing, setPauseRevealing] = useState(false)
@@ -5874,9 +5890,10 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   }, [state, effectiveLight])
 
   const openQrModal = useCallback(() => setQrOpen(true), [])
+  const { isPending: isShellPending, fireLocked: fireShellLocked } = usePendingActions()
 
   const run: Run = useCallback(async request => {
-    setError('')
+    clearError()
     // 推进只执行本次点击。界面状态变化并不能证明写入未执行，不能按新环节重放。
     for (let attempt = 0; ; attempt++) {
       try { await adapter.command(request); return true }
@@ -5884,6 +5901,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
         const msg = err instanceof Error ? err.message : ''
         if (msg === 'context-changed' && request.command === 'session.advance') {
           setError('状态已更新，请核对当前环节。如果还没推进，再点一次。')
+          setErrorRetry(() => () => { void runRef.current?.(request) })
           return false
         }
         if (msg === 'context-changed' && attempt < 3) continue
@@ -5899,10 +5917,15 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   ? '宿主返回数据格式异常，请稍后再试。'
                   : '刚才的操作没有生效，请再试一次。'
         setError(readable)
+        setErrorRetry(() => () => { void runRef.current?.(request) })
         return false
       }
     }
-  }, [adapter])
+  }, [adapter, clearError])
+
+  useEffect(() => {
+    runRef.current = run
+  }, [run])
 
   useEffect(() => {
     if (state?.host.isListening && pendingStopRef.current) {
@@ -6191,13 +6214,17 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               {effectivePage === 'host' && <>{state.session.title}{state.session.phaseTitle && <> · <strong>{state.session.phaseTitle}</strong></>}</>}
             </span>
             {effectivePage === 'library' && (
-              <button type="button" className="rg" onClick={() => void run({ command: 'wizard.open', payload: {} })}>
+              <button type="button" className="rg"
+                disabled={isShellPending('wizard.open')}
+                aria-busy={isShellPending('wizard.open') || undefined}
+                onClick={() => fireShellLocked('wizard.open', () => run({ command: 'wizard.open', payload: {} }))}>
                 <span className="o"><V2Icon name="plus" /></span>导入剧本
               </button>
             )}
             {isP2Wizard && <button type="button" className="tx"
-              disabled={!state.wizard?.actions.some(a=>a.command==='wizard.cancel' && a.enabled)}
-              onClick={()=>void run({command:'wizard.cancel',payload:{}})}>取消导入</button>}
+              disabled={!state.wizard?.actions.some(a=>a.command==='wizard.cancel' && a.enabled) || isShellPending('wizard.cancel')}
+              aria-busy={isShellPending('wizard.cancel') || undefined}
+              onClick={() => fireShellLocked('wizard.cancel', () => run({command:'wizard.cancel',payload:{}}))}>取消导入</button>}
             <div className="cap">
               {inActiveHost && !launchScreen && (
                 <>
@@ -6209,14 +6236,17 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   </button>
                   {pauseResumeAction && isEmptyCommand(pauseResumeAction.command) && (
                     <button type="button" className="ib" data-testid="topbar-pause-pill" aria-label={pauseResumeAction.label}
-                      title={pauseResumeAction.label} disabled={!pauseResumeAction.enabled}
-                      onClick={() => void run({ command: 'session.pause-resume', payload: {} })}>
+                      title={pauseResumeAction.label} disabled={!pauseResumeAction.enabled || isShellPending('session.pause-resume')}
+                      aria-busy={isShellPending('session.pause-resume') || undefined}
+                      onClick={() => fireShellLocked('session.pause-resume', () => run({ command: 'session.pause-resume', payload: {} }))}>
                       <V2Icon name={shellPaused ? 'play' : 'pause'} />
                     </button>
                   )}
                   {restartAction && isEmptyCommand(restartAction.command) && (
                     <button type="button" className="ib" title="重启本局" aria-label="重启本局" data-testid="topbar-restart-pill"
-                      disabled={!restartAction.enabled} onClick={() => void run({ command: 'session.restart', payload: {} })}>
+                      disabled={!restartAction.enabled || isShellPending('session.restart')}
+                      aria-busy={isShellPending('session.restart') || undefined}
+                      onClick={() => fireShellLocked('session.restart', () => run({ command: 'session.restart', payload: {} }))}>
                       <V2Icon name="re" />
                     </button>
                   )}
@@ -6225,7 +6255,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               {state.tablet && (
                 <button type="button" className="ib" data-testid={effectivePage === 'library' ? 'library-connect-tablet' : 'host-connect-tablet'}
                   aria-label={tabletDialogAvailable ? '连接平板' : '开启平板服务'} title={tabletDialogAvailable ? '连接平板' : '开启平板服务'}
-                  onClick={() => { if (tabletDialogAvailable) openQrModal(); else void run({ command: 'tablet.toggle', payload: {} }) }}>
+                  disabled={!tabletDialogAvailable && isShellPending('tablet.toggle')}
+                  aria-busy={(!tabletDialogAvailable && isShellPending('tablet.toggle')) || undefined}
+                  onClick={() => { if (tabletDialogAvailable) openQrModal(); else fireShellLocked('tablet.toggle', () => run({ command: 'tablet.toggle', payload: {} })) }}>
                   <V2Icon name="pad" />
                 </button>
               )}
@@ -6374,7 +6406,20 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
         {error && (
           <div className="production-error" role="alert" data-testid="production-error">
             <span>{error}</span>
-            <button type="button" className="production-error-close" aria-label="关闭错误提示" onClick={() => setError('')}>
+            {errorRetry && (
+              <button
+                type="button"
+                className="production-error-retry"
+                onClick={() => {
+                  const retry = errorRetry
+                  clearError()
+                  retry()
+                }}
+              >
+                重试
+              </button>
+            )}
+            <button type="button" className="production-error-close" aria-label="关闭错误提示" onClick={clearError}>
               <X size={13} aria-hidden="true" />
             </button>
           </div>
@@ -6390,8 +6435,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             <button
               type="button"
               className="cta press pause-resume"
-              disabled={!pauseResumeAction?.enabled}
-              onClick={() => void run({ command: 'session.pause-resume', payload: {} })}
+              disabled={!pauseResumeAction?.enabled || isShellPending('session.pause-resume')}
+              aria-busy={isShellPending('session.pause-resume') || undefined}
+              onClick={() => fireShellLocked('session.pause-resume', () => run({ command: 'session.pause-resume', payload: {} }))}
             >
               恢复本局
             </button>

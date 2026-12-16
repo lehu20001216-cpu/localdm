@@ -19,12 +19,14 @@ internal sealed class CurrentPackageAudioLibrary(Func<ScriptPackage?> package, s
         if (current is null || string.IsNullOrEmpty(dataRoot) || string.IsNullOrWhiteSpace(cueId)) return false;
 
         PhaseAudioCue? match = null;
+        string? matchPhaseId = null;
         foreach (var phase in current.Phases)
         {
             foreach (var candidate in phase.AudioCues ?? [])
             {
                 if (!string.Equals(candidate.CueId, cueId, StringComparison.Ordinal)) continue;
                 match = candidate;
+                matchPhaseId = phase.PhaseId;
                 break;
             }
 
@@ -45,7 +47,8 @@ internal sealed class CurrentPackageAudioLibrary(Func<ScriptPackage?> package, s
             full,
             ContentTypeFor(full),
             match.TargetRoleId,
-            string.IsNullOrWhiteSpace(match.TriggerNote) ? match.CueId : match.TriggerNote);
+            string.IsNullOrWhiteSpace(match.TriggerNote) ? match.CueId : match.TriggerNote,
+            PhaseId: matchPhaseId);
         return true;
     }
 

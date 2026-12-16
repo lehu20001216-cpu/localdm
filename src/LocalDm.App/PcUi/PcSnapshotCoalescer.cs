@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using LocalDm.Core.Diagnostics;
 
 namespace LocalDm.App.PcUi;
 
@@ -39,9 +40,11 @@ public sealed class PcSnapshotCoalescer : IDisposable
     private readonly TimeSpan _coalesceWindow;
     private readonly TimeProvider _timeProvider;
     private readonly bool _offloadSerialization;
+    private readonly Action<Exception>? _onError;
     private readonly JsonSerializerOptions _wireJson = new(JsonSerializerDefaults.Web);
 
     private readonly object _gate = new();
+    private readonly object _emitGate = new();
     private ITimer? _coalesceTimer;
     private bool _timerArmed;
     private bool _dirty = true;
@@ -49,6 +52,7 @@ public sealed class PcSnapshotCoalescer : IDisposable
     private long _captureSeq;
     private long _appliedSeq;
     private long _snapshotRevision;
+    private long _lastEmittedRevision;
     private byte[]? _lastSnapshotBytes;
 
     private long _requestedCount;
@@ -56,6 +60,7 @@ public sealed class PcSnapshotCoalescer : IDisposable
     private long _deduplicatedSkippedCount;
     private long _publishedCount;
     private long _immediateCount;
+    private long _offloadErrorCount;
 
     public PcSnapshotCoalescer(
         Func<PcShellSnapshot> captureSnapshot,
@@ -65,7 +70,8 @@ public sealed class PcSnapshotCoalescer : IDisposable
         Action<Action> dispatchToUi,
         TimeSpan? coalesceWindow = null,
         TimeProvider? timeProvider = null,
-        bool offloadSerialization = true)
+        bool offloadSerialization = true,
+        Action<Exception>? onError = null)
     {
         _captureSnapshot = captureSnapshot ?? throw new ArgumentNullException(nameof(captureSnapshot));
         _epochProvider = epochProvider ?? throw new ArgumentNullException(nameof(epochProvider));
@@ -75,6 +81,7 @@ public sealed class PcSnapshotCoalescer : IDisposable
         _coalesceWindow = coalesceWindow ?? DefaultCoalesceWindow;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _offloadSerialization = offloadSerialization;
+        _onError = onError;
     }
 
     public long RequestedCount => Interlocked.Read(ref _requestedCount);
@@ -82,7 +89,9 @@ public sealed class PcSnapshotCoalescer : IDisposable
     public long DeduplicatedSkippedCount => Interlocked.Read(ref _deduplicatedSkippedCount);
     public long PublishedCount => Interlocked.Read(ref _publishedCount);
     public long ImmediateCount => Interlocked.Read(ref _immediateCount);
+    public long OffloadErrorCount => Interlocked.Read(ref _offloadErrorCount);
     public long SnapshotRevision { get { lock (_gate) return _snapshotRevision; } }
+    public long LastEmittedRevision { get { lock (_gate) return _lastEmittedRevision; } }
 
     /// <summary>标记状态已变化；按属性名决定走合批窗口（32ms）还是 0 延迟直通。</summary>
     public void NotifyChange(string? propertyName)
@@ -210,7 +219,17 @@ public sealed class PcSnapshotCoalescer : IDisposable
 
         if (_offloadSerialization && !force)
         {
-            _ = Task.Run(() => ProcessAndEmit(snapshot, epoch, seq, force: false));
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    ProcessAndEmit(snapshot, epoch, seq, force: false);
+                }
+                catch (Exception ex)
+                {
+                    ReportOffloadError(ex);
+                }
+            });
         }
         else
         {
@@ -228,7 +247,17 @@ public sealed class PcSnapshotCoalescer : IDisposable
             // 版本号递增必须与 _emitEnvelope 在同一 UI 线程原子执行：
             // 否则后台线程先递增 _snapshotRevision、UI 线程后投递快照期间，
             // WebMessageReceived 调用 RefreshRevision() 会读到前端尚未收到的新版本而误拒 stale-context。
-            _dispatchToUi(() => CommitAndEmitOnUi(epoch, seq, bytes, force: false));
+            _dispatchToUi(() =>
+            {
+                try
+                {
+                    CommitAndEmitOnUi(epoch, seq, bytes, force: false);
+                }
+                catch (Exception ex)
+                {
+                    ReportOffloadError(ex);
+                }
+            });
             return;
         }
 
@@ -266,8 +295,41 @@ public sealed class PcSnapshotCoalescer : IDisposable
         }
 
         var envelope = BuildEnvelopeJson(epoch, revision, bytes);
-        Interlocked.Increment(ref _publishedCount);
-        _emitEnvelope(envelope);
+        lock (_emitGate)
+        {
+            lock (_gate)
+            {
+                if (_disposed || revision < _lastEmittedRevision || (!force && revision <= _lastEmittedRevision))
+                {
+                    return;
+                }
+
+                _lastEmittedRevision = revision;
+            }
+
+            Interlocked.Increment(ref _publishedCount);
+            _emitEnvelope(envelope);
+        }
+    }
+
+    private void ReportOffloadError(Exception ex)
+    {
+        Interlocked.Increment(ref _offloadErrorCount);
+        try
+        {
+            RunLog.Write("PcUi", "Offloaded snapshot publish failed: " + ex.GetType().Name);
+        }
+        catch (Exception)
+        {
+        }
+
+        try
+        {
+            _onError?.Invoke(ex);
+        }
+        catch (Exception)
+        {
+        }
     }
 
     /// <summary>单次直拼快照信封，完全绕过 JsonDocument.Parse 二次解析。</summary>

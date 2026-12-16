@@ -459,6 +459,27 @@ body,
 .fy-host-toast.is-warn {
   border-color: color-mix(in srgb, var(--warn) 45%, transparent);
   color: var(--warn);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fy-host-toast-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+  cursor: pointer;
+}
+
+.fy-host-toast-close:hover {
+  background: color-mix(in srgb, var(--warn) 28%, transparent);
 }
 
 .fy-host-toast.is-fading {

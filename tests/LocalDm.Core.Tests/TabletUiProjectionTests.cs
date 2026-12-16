@@ -223,18 +223,30 @@ public sealed class TabletUiProjectionTests
         Assert.DoesNotContain(started.Controls, c => c.Kind == TabletUiControlKind.SubmitVote);
         Assert.False(Ctl(started, TabletUiControlKind.Reveal).Visible);
         Assert.False(Ctl(started, TabletUiControlKind.Complete).Visible);
+        var revertStarted = Ctl(started, TabletUiControlKind.RevertPhase);
+        Assert.False(revertStarted.Visible);
+        Assert.False(revertStarted.Enabled);
+        Assert.Equal(1, started.PhaseIndex);
+        Assert.Null(started.PreviousPhaseTitle);
 
         // AdvancedTo(2)
         var s2 = Proj(PhaseFlowTests.AdvancedTo(2));
         Assert.DoesNotContain(s2.Controls, c => c.Kind is TabletUiControlKind.ReleaseMaterials or TabletUiControlKind.BackfillMaterials);
         Assert.True(Ctl(s2, TabletUiControlKind.Advance).Enabled);
         Assert.Equal(2, s2.ReleasedMaterialCount);
+        var revert2 = Ctl(s2, TabletUiControlKind.RevertPhase);
+        Assert.True(revert2.Visible);
+        Assert.True(revert2.Enabled);
+        Assert.Equal(2, s2.PhaseIndex);
+        Assert.Equal(Package.Phases[0].Title, s2.PreviousPhaseTitle);
 
         // AdvancedTo(4)
         var s4 = Proj(PhaseFlowTests.AdvancedTo(4));
         Assert.DoesNotContain(s4.Controls, c => c.Kind == TabletUiControlKind.SubmitVote);
         Assert.True(Ctl(s4, TabletUiControlKind.Advance).Visible);
         Assert.True(Ctl(s4, TabletUiControlKind.Advance).Enabled);
+        Assert.True(Ctl(s4, TabletUiControlKind.RevertPhase).Visible);
+        Assert.Equal(Package.Phases[2].Title, s4.PreviousPhaseTitle);
 
         // AdvancedTo(5)
         var s5 = Proj(PhaseFlowTests.AdvancedTo(5));
@@ -242,6 +254,8 @@ public sealed class TabletUiProjectionTests
         Assert.True(rev5.Visible);
         Assert.Equal("公开真相", rev5.Label);
         Assert.False(Ctl(s5, TabletUiControlKind.Advance).Visible);
+        Assert.True(Ctl(s5, TabletUiControlKind.RevertPhase).Visible);
+        Assert.Equal(Package.Phases[3].Title, s5.PreviousPhaseTitle);
 
         // RevealPhase()
         var rev = PhaseFlowTests.RevealPhase();
@@ -250,6 +264,8 @@ public sealed class TabletUiProjectionTests
         Assert.True(compRev.Visible);
         Assert.True(compRev.Enabled);
         Assert.True(Ctl(sRev, TabletUiControlKind.PauseResume).Visible);
+        Assert.False(Ctl(sRev, TabletUiControlKind.RevertPhase).Visible);
+        Assert.False(Ctl(sRev, TabletUiControlKind.RevertPhase).Enabled);
 
         // 揭秘后暂停
         var paused = GameEngine.Apply(rev, Package, SyntheticPackage.Command(GameCommandType.Pause, rev.Revision, "op-pause"));
@@ -258,6 +274,33 @@ public sealed class TabletUiProjectionTests
         Assert.True(pauseCtl.Visible);
         Assert.Equal("继续本局", pauseCtl.Label);
         Assert.True(Ctl(sPaused, TabletUiControlKind.Complete).Visible);
+        Assert.False(Ctl(sPaused, TabletUiControlKind.RevertPhase).Visible);
+        Assert.False(Ctl(sPaused, TabletUiControlKind.RevertPhase).Enabled);
+    }
+
+    [Fact]
+    public void Revert_phase_is_hidden_when_paused_on_later_phase_and_in_single_phase_package()
+    {
+        // Paused on Phase 2 hides RevertPhase even though currentPhaseIndex > 0
+        var phase2 = PhaseFlowTests.AdvancedTo(2);
+        var pausedPhase2 = GameEngine.Apply(phase2, Package, SyntheticPackage.Command(GameCommandType.Pause, phase2.Revision, "op-pause-p2"));
+        var projPaused = Proj(pausedPhase2);
+        var revertPaused = Ctl(projPaused, TabletUiControlKind.RevertPhase);
+        Assert.False(revertPaused.Visible);
+        Assert.False(revertPaused.Enabled);
+        Assert.Equal(2, projPaused.PhaseIndex);
+        Assert.Equal(Package.Phases[0].Title, projPaused.PreviousPhaseTitle);
+
+        // Single-phase package never exposes RevertPhase and keeps PreviousPhaseTitle null
+        var singlePhasePack = Package with { Phases = [Package.Phases[0]] };
+        var started = PhaseFlowTests.Started();
+        var singleProj = TabletUiProjector.Project(singlePhasePack, started, Feed(started.SessionId), false, false);
+        var revertSingle = Ctl(singleProj, TabletUiControlKind.RevertPhase);
+        Assert.False(revertSingle.Visible);
+        Assert.False(revertSingle.Enabled);
+        Assert.Equal(1, singleProj.PhaseIndex);
+        Assert.Equal(1, singleProj.PhaseCount);
+        Assert.Null(singleProj.PreviousPhaseTitle);
     }
 
     [Fact]
@@ -267,11 +310,14 @@ public sealed class TabletUiProjectionTests
         var adv = Ctl(projBusy, TabletUiControlKind.Advance);
         Assert.DoesNotContain(projBusy.Controls, c => c.Kind == TabletUiControlKind.ReleaseMaterials);
         var pause = Ctl(projBusy, TabletUiControlKind.PauseResume);
+        var revert = Ctl(projBusy, TabletUiControlKind.RevertPhase);
 
         Assert.True(adv.Visible);
         Assert.False(adv.Enabled);
         Assert.True(pause.Visible);
         Assert.False(pause.Enabled);
+        Assert.True(revert.Visible);
+        Assert.False(revert.Enabled);
         Assert.True(projBusy.HostBusy);
 
         var projSpeaking = Proj(PhaseFlowTests.AdvancedTo(2), speaking: true);

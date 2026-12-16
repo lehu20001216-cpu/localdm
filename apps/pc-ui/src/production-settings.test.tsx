@@ -527,9 +527,15 @@ describe('生产设置页即时生效与二维码展示', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: '外观' }))
-    fireEvent.click(screen.getByTestId('appearance-narration-30'))
-    expect(localStorage.getItem('localdm.pc.narrationSize')).toBe('30')
+    const theaterBtn = screen.getByTestId('appearance-narration-30')
+    fireEvent.click(theaterBtn)
+    expect(localStorage.getItem('localdm.pc.narrationSize')).toBe('theater')
     expect(onNarrationSize).toHaveBeenCalledTimes(1)
+    expect((onNarrationSize.mock.calls[0][0] as CustomEvent).detail).toBe('theater')
+    expect(theaterBtn.className).toContain('gz-30')
+    expect(theaterBtn.className).toContain('on')
+    expect(theaterBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-30')
 
     fireEvent.click(screen.getByTestId('appearance-zoom-125'))
     expect(sent).toContainEqual({ command: 'window.zoom', payload: { zoom: 1.25 } })
@@ -548,6 +554,44 @@ describe('生产设置页即时生效与二维码展示', () => {
     })
 
     window.removeEventListener('localdm:narration-size', onNarrationSize)
+  })
+
+  it('外观页字幕字号兼容旧值并在收到自定义事件与 storage 事件时立即同步', () => {
+    const run = vi.fn(async () => true)
+    localStorage.setItem('localdm.pc.narrationSize', 'comfortable')
+
+    const { unmount } = render(
+      <TooltipProvider>
+        <ProductionSettings state={createSnapshot({ modelId: '', voiceId: '', zoom: 1 })} run={run} />
+      </TooltipProvider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '外观' }))
+    expect(screen.getByTestId('appearance-narration-24').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-24')
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('localdm:narration-size', { detail: 'compact' }))
+    })
+    expect(screen.getByTestId('appearance-narration-16').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-16')
+
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'localdm.pc.narrationSize', newValue: '30' }))
+    })
+    expect(screen.getByTestId('appearance-narration-30').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-30')
+
+    unmount()
+    localStorage.setItem('localdm.pc.narrationSize', 'comfort')
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={createSnapshot({ modelId: '', voiceId: '', zoom: 1 })} run={run} />
+      </TooltipProvider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: '外观' }))
+    expect(screen.getByTestId('appearance-narration-24').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-24')
   })
 
   it('提示词仅保留真实宿主项且 HoldButton 撤销失败后可重新按住重试', async () => {

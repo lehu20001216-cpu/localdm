@@ -201,7 +201,7 @@
 /* 118 */ #dm-v2 .cap{display:flex;align-items:center;gap:4px;padding:3px 8px;border-radius:27px;flex:none;background:linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,.045));backdrop-filter:blur(26px) saturate(1.5);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.2),inset 0 1px 0 rgba(255,255,255,.12),0 8px 26px rgba(0,0,0,.2)}
 #dm-v2.day .cap,#dm-v2.day .ask{background:linear-gradient(180deg,rgba(255,255,255,.85),rgba(255,255,255,.55));box-shadow:inset 0 0 0 .5px rgba(90,60,30,.18),0 8px 24px rgba(80,55,25,.1)}
 /* 119 */ #dm-v2 .rg,#dm-v2 .top .rg{gap:10px}
-#dm-v2 .rg .o,#dm-v2 .top .rg .o{width:auto;height:auto;background:none!important;box-shadow:none!important;color:inherit!important;scale:none!important}
+#dm-v2 .rg .o,#dm-v2 .top .rg .o{width:auto;height:auto;background:none!important;box-shadow:none!important;color:inherit!important}
 #dm-v2 .rg{height:44px;font:500 18px var(--song);color:var(--ink2);transition:color .2s}
 #dm-v2 .rg:hover,#dm-v2 .rg.on{color:var(--ink)}
 #dm-v2 .rg.on{color:var(--acc)}
@@ -566,12 +566,32 @@
   top: 18px;
   transform: translateX(-50%);
   z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
   font: 500 16px var(--song);
   color: var(--acc);
   padding: 8px 18px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--pop) 92%, transparent);
   box-shadow: 0 0 0 1px var(--hair);
+}
+.v2-pc-viewport .v2-lib-error-retry {
+  flex: none;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--acc) 45%, transparent);
+  background: color-mix(in srgb, var(--acc) 14%, transparent);
+  color: var(--acc);
+  font: 500 14px var(--song);
+  cursor: pointer;
+}
+.v2-pc-viewport .v2-lib-error-retry:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--acc) 24%, transparent);
+}
+.v2-pc-viewport .v2-lib-error-retry:disabled {
+  opacity: .6;
+  cursor: default;
 }
 
 /* ===== 看原件全屏页 (.dt) ===== */
@@ -812,6 +832,7 @@
 #dm-v2[data-motion=off] .v2-dt-backdrop,#dm-v2[data-motion=off] .all,#dm-v2[data-motion=off] .fy-log,#dm-v2[data-motion=off] .fy-log-backdrop,#dm-v2[data-motion=off] .pop,#dm-v2[data-motion=off] .mp{animation:none;transition:none}
 @media (prefers-reduced-motion:reduce){#dm-v2 .v2-dt-backdrop,#dm-v2 .all,#dm-v2 .fy-log,#dm-v2 .fy-log-backdrop,#dm-v2 .pop,#dm-v2 .mp{animation:none;transition:none}}
 #dm-v2 .sc[data-live-scene=host] .fy-host-toast{position:absolute;top:auto;left:0;right:0;bottom:24px;width:fit-content;max-width:min(600px,38%);margin-inline:auto;padding:8px 20px;border-radius:24px;background:var(--pop);z-index:10;pointer-events:none}
+#dm-v2 .sc[data-live-scene=host] .fy-host-toast.is-warn{pointer-events:auto;display:inline-flex;align-items:center;gap:10px}
 #dm-v2 .v2-nav{display:contents}
 #dm-v2 .v2-host-empty{display:flex;align-items:center;justify-content:center}
 #dm-v2 .v2-empty-stage{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:18px;text-align:center;max-width:440px;padding:32px}
@@ -984,3 +1005,60 @@
 @media (prefers-reduced-motion:reduce){#dm-v2 .tru h1,#dm-v2 .tru .ln0 p{transition:none}}
 #dm-v2 [data-live-scene="host"]:has(.ring) .say{background:color-mix(in srgb,var(--bg) 86%,transparent);box-shadow:0 0 28px 18px color-mix(in srgb,var(--bg) 86%,transparent);border-radius:12px}
 #dm-v2 .pane>*{max-width:100%;box-sizing:border-box;overflow-x:hidden}
+/* PC v2 standardized press, disabled, and busy states */
+#dm-v2 .rg:not(:disabled):not([aria-busy="true"]):active{opacity:.84}
+#dm-v2 .rg:disabled .o,#dm-v2 .rg[aria-busy="true"] .o{scale:none}
+#dm-v2 .rg:disabled{opacity:.42;cursor:default}
+#dm-v2 .tx:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .top .nav:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .top .win button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .tabs button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .mnu>button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .more0 .ln:not([data-disabled]):not([aria-busy="true"]):active,
+#dm-v2 .more0 .m-grp>.it2:not([data-disabled]):not([aria-busy="true"]):active,
+#dm-v2 .pop button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .sel>.mt:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .all .gd button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .rls button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .six button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .v2-send .rc:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .goal:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .cat .cl button:not(:disabled):not([aria-busy="true"]):active,
+#dm-v2 .dg .it:not(:disabled):not([aria-busy="true"]):active,
+.v2-pc-viewport .cvp .ac .ghost:not(:disabled):not([aria-busy="true"]):active,
+.v2-pc-viewport .cover-picker-row .ghost:not(:disabled):not([aria-busy="true"]):active{transform:scale(.97);opacity:.82}
+#dm-v2 .sw:not(:disabled):not([aria-busy="true"]):active{transform:scale(.95)}
+#dm-v2 .cta:disabled:active,#dm-v2 .cta[aria-busy="true"]:active{transform:none}
+#dm-v2 .ib:disabled:active,#dm-v2 .ib[aria-busy="true"]:active{scale:none}
+#dm-v2 button:disabled,#dm-v2 .sw:disabled,#dm-v2 .more0 [data-disabled]{cursor:default}
+#dm-v2 .sw:disabled,#dm-v2 .more0 [data-disabled]{opacity:.45}
+#dm-v2 button[aria-busy="true"],#dm-v2 [role="menuitem"][aria-busy="true"],#dm-v2 [role="menuitemcheckbox"][aria-busy="true"]{opacity:.58;cursor:progress}
+@media (prefers-reduced-motion:reduce){
+  #dm-v2 .cta:not(:disabled):active,
+  #dm-v2 .ib:not(:disabled):active,
+  #dm-v2 .rg:not(:disabled):active .o,
+  #dm-v2 .rg:hover .o,
+  #dm-v2 .tx:not(:disabled):active,
+  #dm-v2 .top .nav:not(:disabled):active,
+  #dm-v2 .top .win button:not(:disabled):active,
+  #dm-v2 .tabs button:not(:disabled):active,
+  #dm-v2 .mnu>button:not(:disabled):active,
+  #dm-v2 .more0 .ln:not([data-disabled]):active,
+  #dm-v2 .more0 .m-grp>.it2:not([data-disabled]):active,
+  #dm-v2 .pop button:not(:disabled):active,
+  #dm-v2 .sel>.mt:not(:disabled):active,
+  #dm-v2 .all .gd button:not(:disabled):active,
+  #dm-v2 .rls button:not(:disabled):active,
+  #dm-v2 .six button:not(:disabled):active,
+  #dm-v2 .v2-send .rc:not(:disabled):active,
+  #dm-v2 .goal:not(:disabled):active,
+  #dm-v2 .cat .cl button:not(:disabled):active,
+  #dm-v2 .dg .it:not(:disabled):active,
+  #dm-v2 .sw:not(:disabled):active,
+  .v2-pc-viewport .cvp .ac .ghost:not(:disabled):active,
+  .v2-pc-viewport .cover-picker-row .ghost:not(:disabled):active{transform:none;scale:none;opacity:.76;filter:contrast(1.08)}
+}
+#dm-v2[data-motion="off"] .cta:not(:disabled):active,
+#dm-v2[data-motion="off"] .ib:not(:disabled):active,
+#dm-v2[data-motion="off"] .rg:not(:disabled):active .o,
+#dm-v2[data-motion="off"] .rg:hover .o{transform:none;scale:none;opacity:.76;filter:contrast(1.08)}

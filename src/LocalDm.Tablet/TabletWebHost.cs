@@ -38,7 +38,9 @@ public static partial class TabletWebHost
         ITabletWhisper? whisper = null,
         ITabletAudioLibrary? audioLibrary = null,
         TabletRecordingCache? recordingCache = null,
-        string? hostId = null)
+        string? hostId = null,
+        IReadingProgressStore? readingProgressStore = null,
+        Func<string, string, string, string, CancellationToken, Task>? persistPrivateAudioPlayed = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -52,8 +54,15 @@ public static partial class TabletWebHost
             builder.WebHost.UseUrls("http://127.0.0.1:5099");
         }
 
+        var resolvedReadingProgressStore = readingProgressStore ?? source as IReadingProgressStore;
         builder.Services.AddSingleton(content);
-        builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath, File.WriteAllText, time));
+        builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath, File.WriteAllText, time, resolvedReadingProgressStore));
+        if (resolvedReadingProgressStore is not null) builder.Services.AddSingleton(resolvedReadingProgressStore);
+        if (persistPrivateAudioPlayed is not null)
+        {
+            builder.Services.AddSingleton<IPrivateAudioReceiptPersistence>(
+                new DelegatePrivateAudioReceiptPersistence(persistPrivateAudioPlayed));
+        }
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddSingleton(source);
         builder.Services.AddSingleton<ISecretSubmissionStore>(source is ISecretSubmissionStore submissionStore
@@ -384,6 +393,17 @@ public static partial class TabletWebHost
 
             if (result == TabletSpikeState.ClaimResult.Claimed)
             {
+                if (takeoverToken is null
+                    && resolvedReadingProgressStore is not null
+                    && !string.IsNullOrEmpty(sessionId)
+                    && !string.IsNullOrEmpty(roleId))
+                {
+                    var persisted = await resolvedReadingProgressStore.LoadReadingProgressAsync(sessionId, roleId, context.RequestAborted);
+                    if (persisted is not null)
+                    {
+                        state.TryApplyRestoredReadingProgress(key, sessionId, roleId, claimEpoch, persisted.CharacterOffset, persisted.Settings);
+                    }
+                }
                 state.RaiseChanged();
                 return Results.Json(new { claimed = true, roleId, sessionId, claimEpoch, sessionStarted });
             }
@@ -558,53 +578,109 @@ public static partial class TabletWebHost
                     return Results.BadRequest();
                 }
 
-                var (liveId, status, updated, current, reason) = await InvokeWithAuthoritativeSessionAsync(
-                    source,
-                    currentSessionId =>
-                    {
-                        if (source is IEpistemicLedgerReader ledgerReader &&
-                            ledgerReader.ReadCurrentEpistemicLedger(currentSessionId) is { } ledger)
+                if (string.IsNullOrWhiteSpace(cardId)
+                    || cardId.Contains('\\')
+                    || cardId.Contains(".."))
+                {
+                    return Results.NotFound();
+                }
+
+                return await state.WithCardViewLockAsync<IResult>(cardId, async () =>
+                {
+                    var (liveId, status, prepared, current, reason) = await InvokeWithAuthoritativeSessionAsync(
+                        source,
+                        currentSessionId =>
                         {
-                            state.RestorePublicCardViews(currentSessionId, ledger);
+                            if (source is IEpistemicLedgerReader ledgerReader &&
+                                ledgerReader.ReadCurrentEpistemicLedger(currentSessionId) is { } ledger)
+                            {
+                                state.RestorePublicCardViews(currentSessionId, ledger);
+                            }
+
+                            var result = state.PrepareCardViewUpdate(
+                                key,
+                                cardId,
+                                body.Seen!.Value,
+                                body.ShowBack,
+                                body.ExpectedVersion!.Value,
+                                body.SessionId!,
+                                body.Generation!.Value,
+                                currentSessionId,
+                                out var prep,
+                                out var cur,
+                                out var rsn);
+                            return (currentSessionId, result, prep, cur, rsn);
+                        },
+                        context.RequestAborted);
+
+                    if (status != TabletSpikeState.CardViewUpdateStatus.Updated || prepared is null)
+                    {
+                        return status switch
+                        {
+                            TabletSpikeState.CardViewUpdateStatus.InvalidRequest => Results.BadRequest(),
+                            TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
+                            TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason, current }),
+                            _ => Results.NotFound(),
+                        };
+                    }
+
+                    if (source is IEpistemicLedgerWriter ledgerWriter)
+                    {
+                        bool persisted;
+                        try
+                        {
+                            persisted = await ledgerWriter.SetPublicCardOpenedAsync(
+                                liveId,
+                                cardId,
+                                prepared.Seen,
+                                prepared.Version,
+                                CancellationToken.None);
+                        }
+                        catch
+                        {
+                            persisted = false;
                         }
 
-                        var result = state.TryUpdateCardView(
-                            key,
-                            cardId,
-                            body.Seen!.Value,
-                            body.ShowBack,
-                            body.ExpectedVersion!.Value,
-                            body.SessionId!,
-                            body.Generation!.Value,
-                            currentSessionId,
-                            out var upd,
-                            out var cur,
-                            out var rsn);
-                        return (currentSessionId, result, upd, cur, rsn);
-                    },
-                    context.RequestAborted);
-
-                if (status == TabletSpikeState.CardViewUpdateStatus.Updated)
-                {
-                    state.RaiseChanged();
-                    if (source is IEpistemicLedgerWriter ledgerWriter && updated is not null)
-                    {
-                        await ledgerWriter.SetPublicCardOpenedAsync(
-                            liveId,
-                            cardId,
-                            updated.Seen,
-                            updated.Version,
-                            CancellationToken.None);
+                        if (!persisted)
+                        {
+                            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+                        }
                     }
-                }
-                return status switch
-                {
-                    TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
-                    TabletSpikeState.CardViewUpdateStatus.InvalidRequest => Results.BadRequest(),
-                    TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
-                    TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason, current }),
-                    _ => Results.NotFound(),
-                };
+
+                    var (commitStatus, updated, committedCurrent, commitReason) = await InvokeWithAuthoritativeSessionAsync(
+                        source,
+                        currentSessionId =>
+                        {
+                            var commitResult = state.CommitPreparedCardView(
+                                key,
+                                cardId,
+                                body.Seen!.Value,
+                                body.ShowBack,
+                                body.ExpectedVersion!.Value,
+                                body.SessionId!,
+                                body.Generation!.Value,
+                                currentSessionId,
+                                out var committed,
+                                out var cur,
+                                out var rsn);
+                            return (commitResult, committed, cur, rsn);
+                        },
+                        CancellationToken.None);
+
+                    if (commitStatus == TabletSpikeState.CardViewUpdateStatus.Updated)
+                    {
+                        state.RaiseChanged();
+                    }
+
+                    return commitStatus switch
+                    {
+                        TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
+                        TabletSpikeState.CardViewUpdateStatus.InvalidRequest => Results.BadRequest(),
+                        TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
+                        TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason = commitReason, current = committedCurrent }),
+                        _ => Results.NotFound(),
+                    };
+                }, context.RequestAborted);
             }
 
             if (TryParseCardRoute(context, cardRoute, "/inspect", out var inspectCardId))
@@ -1031,9 +1107,10 @@ public static partial class TabletWebHost
             });
         });
 
-        app.MapPost("/tablet/role/progress", (
+        app.MapPost("/tablet/role/progress", async (
             global::ReadingProgressRequest? request,
             TabletSpikeState state,
+            IPublicFeedSource source,
             HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
@@ -1047,7 +1124,7 @@ public static partial class TabletWebHost
                 return Results.Json(new { saved = false, code = "STALE_CONTEXT", message = "阅读身份已变化，请重新同步。" }, statusCode: 409);
             }
 
-            return state.TryUpdateReadingProgress(
+            if (!state.TryUpdateReadingProgress(
                 key,
                 identity,
                 request.CharacterOffset,
@@ -1057,9 +1134,34 @@ public static partial class TabletWebHost
                 request.PreferText,
                 request.SourcePageNumber,
                 request.Columns,
-                out var savedOffset)
-                ? Results.Json(new { saved = true, characterOffset = savedOffset })
-                : Results.Json(new { saved = false, code = "STALE_CONTEXT", message = "阅读身份已变化，请重新同步。" }, statusCode: 409);
+                out var savedOffset,
+                out var savedSettings,
+                out var savedSessionId,
+                out var savedRoleId))
+            {
+                return Results.Json(new { saved = false, code = "STALE_CONTEXT", message = "阅读身份已变化，请重新同步。" }, statusCode: 409);
+            }
+
+            if (resolvedReadingProgressStore is not null && !string.IsNullOrWhiteSpace(savedRoleId))
+            {
+                var persistSessionId = savedSessionId;
+                if (string.IsNullOrWhiteSpace(persistSessionId))
+                {
+                    persistSessionId = (await source.ReadAsync(0, context.RequestAborted)).SessionId;
+                }
+
+                if (!string.IsNullOrWhiteSpace(persistSessionId))
+                {
+                    await resolvedReadingProgressStore.SaveReadingProgressAsync(
+                        persistSessionId,
+                        savedRoleId,
+                        savedOffset,
+                        savedSettings,
+                        context.RequestAborted);
+                }
+            }
+
+            return Results.Json(new { saved = true, characterOffset = savedOffset });
         });
 
         // 原稿页核对入口：返回本人角色的原稿图，不给别人的，也不给物理路径。

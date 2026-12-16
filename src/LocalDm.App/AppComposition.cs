@@ -202,7 +202,8 @@ public sealed class AppComposition : IDisposable
             },
             flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher),
             grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"),
-            whisper: new TabletWhisperBridge(host, System.Windows.Application.Current.Dispatcher));
+            whisper: new TabletWhisperBridge(host, System.Windows.Application.Current.Dispatcher),
+            readingProgressStore: _context.Store as LocalDm.Core.Ports.IReadingProgressStore);
         host.Session.SetSeatStartGuard(() => tablet.CanStartWithSeats);
         host.AdminRoleNames = () => tablet.CurrentSeatState?.ConnectedDevices()
             .Where(d => d.IsAdmin && d.RoleId is not null)
@@ -216,9 +217,8 @@ public sealed class AppComposition : IDisposable
         host.HasCardGrant = tablet.HasCardGrant;
         host.SetPrivateWhisperPusherSource(() => tablet.WhisperPusher);
         host.SetPrivateAudioReceiptSource(tablet.PlayedRoles);
-        tablet.PrivateAudioPlayed += (sessionId, cueId, roleId) =>
-            System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
-                _ = host.RecordPrivateAudioPlayedAsync(sessionId, cueId, roleId));
+        tablet.PrivateAudioPlayedAsync = (sessionId, phaseId, cueId, roleId, ct) =>
+            host.RecordPrivateAudioPlayedAsync(sessionId, cueId, roleId, phaseId, ct);
         host.SetTabletRecordingSource(() => tablet.IsTabletRecording, tablet.TryRunIfNoTabletRecording);
         host.Session.Committed += (_, _) =>
         {

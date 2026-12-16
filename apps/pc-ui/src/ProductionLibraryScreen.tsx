@@ -19,6 +19,7 @@ import bootLogoUrl from './assets/paletale.ico?url'
 import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow } from './webview2-adapter'
 import type { WebView2Adapter } from './webview2-adapter'
 import type { PcActionRequest } from './pc-shell-contract'
+import { usePendingActions } from './usePendingActions'
 import './generated/v2-pc.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
@@ -110,6 +111,8 @@ const ICON_NX2 = '<path d="m9 18 6-6-6-6" />'
 const CAROUSEL_OFFSETS = [0, 321, 524, 692, 820] as const
 const CAROUSEL_SCALES = [1, 0.52, 0.42, 0.36, 0.3] as const
 const NO_ROWS: readonly PcLibraryRow[] = []
+export const CATALOG_LOAD_TIMEOUT_MS = 10_000
+export const PREVIEW_LOAD_TIMEOUT_MS = 10_000
 
 export function ProductionLibrary({
   adapter,
@@ -138,7 +141,17 @@ export function ProductionLibrary({
   const [localLastPlayed, setLocalLastPlayed] = useState<Record<string, number>>(() => readLocalLastPlayed())
   const [error, setError] = useState('')
   const [loadingCatalog, setLoadingCatalog] = useState(false)
+  const [catalogFailed, setCatalogFailed] = useState(false)
   const catalogReqRef = useRef(0)
+  const catalogTimeoutRef = useRef<number | null>(null)
+  const catalogRetryTimerRef = useRef<number | null>(null)
+  const [previewError, setPreviewError] = useState('')
+  const [loadingPreview, setLoadingPreview] = useState(false)
+  const [previewFailed, setPreviewFailed] = useState(false)
+  const previewReqRef = useRef(0)
+  const previewTimeoutRef = useRef<number | null>(null)
+  const previewRetryTimerRef = useRef<number | null>(null)
+  const introRetryTimerRef = useRef<number | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [view, setView] = useState<DrawerView>('ov')
   const [coverOpen, setCoverOpen] = useState(false)
@@ -173,14 +186,50 @@ export function ProductionLibrary({
 
   useEffect(() => () => { timersRef.current.forEach(window.clearTimeout) }, [])
 
+  const clearCatalogTimers = useCallback(() => {
+    if (catalogTimeoutRef.current !== null) {
+      window.clearTimeout(catalogTimeoutRef.current)
+      catalogTimeoutRef.current = null
+    }
+    if (catalogRetryTimerRef.current !== null) {
+      window.clearTimeout(catalogRetryTimerRef.current)
+      catalogRetryTimerRef.current = null
+    }
+  }, [])
+
+  const clearPreviewTimers = useCallback(() => {
+    if (previewTimeoutRef.current !== null) {
+      window.clearTimeout(previewTimeoutRef.current)
+      previewTimeoutRef.current = null
+    }
+    if (previewRetryTimerRef.current !== null) {
+      window.clearTimeout(previewRetryTimerRef.current)
+      previewRetryTimerRef.current = null
+    }
+    if (introRetryTimerRef.current !== null) {
+      window.clearTimeout(introRetryTimerRef.current)
+      introRetryTimerRef.current = null
+    }
+  }, [])
+
   const loadCatalog = useCallback((attempt = 0) => {
+    clearCatalogTimers()
     const seq = attempt === 0 ? ++catalogReqRef.current : catalogReqRef.current
     if (attempt === 0) {
       setError('')
       setLoadingCatalog(true)
     }
+    catalogTimeoutRef.current = window.setTimeout(() => {
+      if (catalogReqRef.current !== seq) return
+      catalogReqRef.current += 1
+      catalogTimeoutRef.current = null
+      setLoadingCatalog(false)
+      setCatalogFailed(true)
+      setError('目录读取超时，请重试。')
+    }, CATALOG_LOAD_TIMEOUT_MS)
     void adapter.listLibrary().then(list => {
       if (catalogReqRef.current !== seq) return
+      clearCatalogTimers()
       const previousCountText = window.sessionStorage.getItem('paletale-pc-library-count')
       const previousCount = previousCountText === null ? null : Number(previousCountText)
       if (previousCount === 0 && list.length === 1) {
@@ -196,6 +245,7 @@ export function ProductionLibrary({
       window.sessionStorage.setItem('paletale-pc-library-count', String(list.length))
       setRows(list)
       setError('')
+      setCatalogFailed(false)
       setLoadingCatalog(false)
       if (list.length === 0) { setSelected(null); setDrawerOpen(false); return }
       setSelected(previous => {
@@ -209,20 +259,28 @@ export function ProductionLibrary({
       })
     }).catch((err: unknown) => {
       if (catalogReqRef.current !== seq) return
+      clearCatalogTimers()
       const message = err instanceof Error ? err.message : ''
       if ((message === 'context-changed' || message === 'host-rejected' || message === 'selection-superseded') && attempt < 3) {
-        window.setTimeout(() => { if (catalogReqRef.current === seq) loadCatalog(attempt + 1) }, 40)
+        catalogRetryTimerRef.current = window.setTimeout(() => {
+          catalogRetryTimerRef.current = null
+          if (catalogReqRef.current === seq) loadCatalog(attempt + 1)
+        }, 40)
         return
       }
       setLoadingCatalog(false)
-      setError('目录读取失败，请重试。')
+      setCatalogFailed(true)
+      setError(message === 'timeout' ? '目录读取超时，请重试。' : '目录读取失败，请重试。')
     })
-  }, [adapter, lastSelectedPackageId])
+  }, [adapter, clearCatalogTimers, lastSelectedPackageId])
 
   useEffect(() => {
     loadCatalog()
-    return () => { catalogReqRef.current += 1 }
-  }, [loadCatalog])
+    return () => {
+      catalogReqRef.current += 1
+      clearCatalogTimers()
+    }
+  }, [clearCatalogTimers, loadCatalog])
 
   useEffect(() => {
     if (!arrivalKey) return
@@ -234,26 +292,78 @@ export function ProductionLibrary({
   }, [arrivalKey, schedule])
 
   const selectedKey = selected ? libraryRowKey(selected.key) : ''
+  const { isPending, fireLocked } = usePendingActions()
+  const startPending = isPending('library.start')
+  const openWizardPending = isPending('wizard.open')
   const preview = selectedKey ? previewCache[selectedKey] ?? null : null
   const introReview = selectedKey ? introReviewCache[selectedKey] ?? null : null
 
+  const loadPreviewForRow = useCallback((row: PcLibraryRow, attempt = 0) => {
+    const key = libraryRowKey(row.key)
+    if (previewTimeoutRef.current !== null) {
+      window.clearTimeout(previewTimeoutRef.current)
+      previewTimeoutRef.current = null
+    }
+    if (previewRetryTimerRef.current !== null) {
+      window.clearTimeout(previewRetryTimerRef.current)
+      previewRetryTimerRef.current = null
+    }
+    const seq = attempt === 0 ? ++previewReqRef.current : previewReqRef.current
+    if (attempt === 0) {
+      setPreviewError('')
+      setLoadingPreview(true)
+    }
+    previewTimeoutRef.current = window.setTimeout(() => {
+      if (previewReqRef.current !== seq) return
+      previewReqRef.current += 1
+      previewTimeoutRef.current = null
+      setLoadingPreview(false)
+      setPreviewFailed(true)
+      setPreviewError('预览读取超时，请重试。')
+    }, PREVIEW_LOAD_TIMEOUT_MS)
+    void adapter.previewLibrary(row.key).then(data => {
+      if (previewReqRef.current !== seq) return
+      if (previewTimeoutRef.current !== null) {
+        window.clearTimeout(previewTimeoutRef.current)
+        previewTimeoutRef.current = null
+      }
+      setPreviewCache(prev => ({ ...prev, [key]: data }))
+      setPreviewError('')
+      setPreviewFailed(false)
+      setLoadingPreview(false)
+    }).catch((err: unknown) => {
+      if (previewReqRef.current !== seq) return
+      if (previewTimeoutRef.current !== null) {
+        window.clearTimeout(previewTimeoutRef.current)
+        previewTimeoutRef.current = null
+      }
+      const message = err instanceof Error ? err.message : ''
+      if ((message === 'context-changed' || message === 'host-rejected' || message === 'selection-superseded') && attempt < 3) {
+        previewRetryTimerRef.current = window.setTimeout(() => {
+          previewRetryTimerRef.current = null
+          if (previewReqRef.current === seq) loadPreviewForRow(row, attempt + 1)
+        }, 40)
+        return
+      }
+      setLoadingPreview(false)
+      setPreviewFailed(true)
+      setPreviewError(message === 'timeout' ? '预览读取超时，请重试。' : '预览读取失败，请重试。')
+    })
+  }, [adapter])
+
   useEffect(() => {
-    if (!selected) return
+    if (!selected) {
+      previewReqRef.current += 1
+      clearPreviewTimers()
+      setPreviewError('')
+      setPreviewFailed(false)
+      setLoadingPreview(false)
+      return
+    }
     const key = libraryRowKey(selected.key)
     let live = true
-    const loadPreview = (attempt = 0) => {
-      void adapter.previewLibrary(selected.key).then(data => {
-        if (live) setPreviewCache(prev => ({ ...prev, [key]: data }))
-      }).catch((err: unknown) => {
-        if (!live) return
-        const message = err instanceof Error ? err.message : ''
-        if ((message === 'context-changed' || message === 'host-rejected' || message === 'selection-superseded') && attempt < 3) {
-          window.setTimeout(() => { if (live) loadPreview(attempt + 1) }, 40)
-          return
-        }
-        setError('预览读取失败，请重新选择。')
-      })
-    }
+    setPreviewFailed(false)
+    loadPreviewForRow(selected)
     const loadIntroReview = (attempt = 0) => {
       void adapter.getIntroReview(selected.key)
         .then(review => { if (live) setIntroReviewCache(prev => ({ ...prev, [key]: review })) })
@@ -261,16 +371,22 @@ export function ProductionLibrary({
           if (!live) return
           const message = err instanceof Error ? err.message : ''
           if ((message === 'context-changed' || message === 'selection-superseded') && attempt < 3) {
-            window.setTimeout(() => { if (live) loadIntroReview(attempt + 1) }, 40)
+            introRetryTimerRef.current = window.setTimeout(() => {
+              introRetryTimerRef.current = null
+              if (live) loadIntroReview(attempt + 1)
+            }, 40)
             return
           }
           /* 旧宿主未实现 intro-review 时静默降级 */
         })
     }
-    loadPreview()
     loadIntroReview()
-    return () => { live = false }
-  }, [adapter, selected])
+    return () => {
+      live = false
+      previewReqRef.current += 1
+      clearPreviewTimers()
+    }
+  }, [adapter, clearPreviewTimers, loadPreviewForRow, selected])
 
   const displayedRows = useMemo(
     () => sortShelfRows(rows, rows.length > 4, localLastPlayed),
@@ -492,11 +608,13 @@ export function ProductionLibrary({
 
   function startOrContinue(row: PcLibraryRow) {
     if (!row.canStart) {
-      void run({ command: 'wizard.open', payload: {} })
+      fireLocked('library.start', () => run({ command: 'wizard.open', payload: {} }))
       return
     }
-    setLocalLastPlayed(recordLocalLastPlayed(row.key.packageId))
-    void run({ command: 'library.open', payload: row.key })
+    fireLocked('library.start', () => {
+      setLocalLastPlayed(recordLocalLastPlayed(row.key.packageId))
+      return run({ command: 'library.open', payload: row.key })
+    })
   }
 
   function renderCover(row: PcLibraryRow, index: number) {
@@ -591,8 +709,14 @@ export function ProductionLibrary({
         <div className="bt0" role={error ? 'alert' : 'status'}>
           <div className="lg0"><img src={bootLogoUrl} alt="" /></div>
           <h1>{error || '正在连接宿主服务'}</h1>
-          {error && (
-            <button type="button" className="tx on" disabled={loadingCatalog} onClick={() => loadCatalog()}>
+          {(error || catalogFailed) && (
+            <button
+              type="button"
+              className="tx on"
+              disabled={loadingCatalog}
+              aria-busy={loadingCatalog || undefined}
+              onClick={() => loadCatalog()}
+            >
               {loadingCatalog ? '正在读取…' : '重新读取目录'}
             </button>
           )}
@@ -611,7 +735,22 @@ export function ProductionLibrary({
       data-testid="production-library"
     >
       <div className="bd" aria-hidden="true" />
-      {error && <p role="alert" className="v2-lib-error">{error}</p>}
+      {(error || previewError || (previewFailed && loadingPreview)) && (
+        <div role={error || previewError ? 'alert' : 'status'} className="v2-lib-error">
+          <span>{error || previewError || '正在重新读取预览…'}</span>
+          {selected && (previewError || (previewFailed && loadingPreview)) && (
+            <button
+              type="button"
+              className="v2-lib-error-retry"
+              disabled={loadingPreview}
+              aria-busy={loadingPreview || undefined}
+              onClick={() => loadPreviewForRow(selected)}
+            >
+              {loadingPreview ? '正在读取…' : '重试'}
+            </button>
+          )}
+        </div>
+      )}
 
         {empty ? (
           <div className="none" data-testid="shelf-empty">
@@ -646,7 +785,9 @@ export function ProductionLibrary({
               className="cta"
               data-testid="shelf-empty-cta"
               aria-label="导入剧本"
-              onClick={() => void run({ command: 'wizard.open', payload: {} })}
+              disabled={openWizardPending}
+              aria-busy={openWizardPending || undefined}
+              onClick={() => fireLocked('wizard.open', () => run({ command: 'wizard.open', payload: {} }))}
             >
               导入
             </button>
@@ -759,6 +900,8 @@ export function ProductionLibrary({
                   id="gocta"
                   data-testid="shelf-detail-cta"
                   aria-label={selected.canStart ? '开局' : '继续准备'}
+                  disabled={startPending}
+                  aria-busy={startPending || undefined}
                   onClick={() => startOrContinue(selected)}
                 >
                   {selected.canStart ? '开局' : '继续'}
@@ -1078,6 +1221,8 @@ export function ProductionLibrary({
                   <button
                     type="button"
                     className="cta go1"
+                    disabled={startPending}
+                    aria-busy={startPending || undefined}
                     onClick={() => startOrContinue(selected)}
                   >
                     {selected.canStart ? '开局' : '继续'}
