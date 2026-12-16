@@ -217,11 +217,25 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     snapshot.session.paletteOverrides = { dark, light }
     renderV5(snapshot)
     expect(bg()).toBe(dark.bg)
+    const appShell = screen.getByTestId('production-app')
+    expect(appShell.style.getPropertyValue('--bg')).toBe(dark.bg)
+    expect(appShell.style.getPropertyValue('--pop')).toBe(dark.panel)
+    expect(appShell.style.getPropertyValue('--veil')).toMatch(/^\d+,\d+,\d+$/)
     cleanup()
     expect(bg()).toBe(original)
+    // 备场（Prepared）同样跟随当前剧本封面色板，不写死深绿
+    const prepared = makeV5Snapshot()
+    prepared.session.state = 'Prepared'
+    prepared.session.paletteOverrides = { dark, light }
+    renderV5(prepared)
+    expect(screen.getByTestId('production-app').style.getPropertyValue('--bg')).toBe(dark.bg)
+    expect(screen.getByTestId('production-app').style.getPropertyValue('--pop')).toBe(dark.panel)
+    cleanup()
     snapshot.setup.lightTheme = true
     renderV5(snapshot)
     expect(bg()).toBe(light.bg)
+    expect(screen.getByTestId('production-app').style.getPropertyValue('--bg')).toBe(light.bg)
+    expect(screen.getByTestId('production-app').style.getPropertyValue('--pop')).toBe(light.panel)
     cleanup()
     snapshot.page = 'settings'
     renderV5(snapshot)
