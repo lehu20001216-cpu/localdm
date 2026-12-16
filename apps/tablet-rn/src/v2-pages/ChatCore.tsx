@@ -1289,8 +1289,8 @@ const MessageItem = React.memo(function MessageItem({
 
           {msg.proposal && !msg.proposal.handled && !streaming && (
             <Capsule radius={28} style={styles.proposalCap}>
-              <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 15, color: c.acc, marginRight: 8 }}>主持提议</Text>
-              <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, color: c.ink }}>{msg.proposal.label}</Text>
+              <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 15, color: c.acc, marginRight: 8, flexShrink: 0 }}>主持提议</Text>
+              <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, lineHeight: 28, color: c.ink, flexShrink: 1 }}>{msg.proposal.label}</Text>
               {msg.proposal.onConfirm ? (
                 <>
                   {msg.proposal.onDismiss && (
@@ -1444,7 +1444,15 @@ function MessageAudioBlock({ audio }: { audio: ChatAudioPayload }) {
           label={expired ? '语音已过期' : audio.playing ? '暂停这段音频' : '播放这段音频'}
           onPress={audio.onTogglePlay}
         />
-        <WaveBars seed={5} count={46} height={44} gap={5} running={audio.playing && !expired} expired={expired} />
+        <WaveBars
+          testID={`audio-clip-${audio.id}-wave`}
+          seed={5}
+          maxCount={46}
+          height={44}
+          gap={5}
+          running={audio.playing && !expired}
+          expired={expired}
+        />
         {!!tag && (
           <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: expired ? c.ink3 : c.ink2 }}>{tag}</Text>
         )}
@@ -1515,6 +1523,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 20,
     alignSelf: 'flex-start',
+    width: '100%',
   },
   hostAvatarCol: {
     width: 48,
@@ -1555,6 +1564,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 18,
     height: 60,
+    width: '100%',
   },
   receiptRow: {
     flexDirection: 'row',
@@ -1576,6 +1586,7 @@ const styles = StyleSheet.create({
   },
   proposalCap: {
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     marginTop: 16,
     paddingLeft: 24,
     paddingRight: 6,

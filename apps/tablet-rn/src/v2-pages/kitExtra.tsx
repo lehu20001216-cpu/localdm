@@ -65,33 +65,77 @@ function AnimatedWaveBar({
   return <Animated.View style={[{ width: 3, borderRadius: 1.5, backgroundColor: color, height: barH }, anim]} />;
 }
 
+export const WAVE_BAR_WIDTH = 3;
+
+export function computeWaveBarCount(
+  width: number,
+  gap: number,
+  minCount = 8,
+  maxCount = 46,
+): number {
+  const safeMin = Math.max(1, Math.floor(minCount));
+  const safeMax = Math.max(safeMin, Math.floor(maxCount));
+  if (!Number.isFinite(width) || width <= 0) return safeMin;
+  const step = WAVE_BAR_WIDTH + Math.max(0, gap);
+  const fit = Math.floor((width + Math.max(0, gap)) / step);
+  return Math.max(safeMin, Math.min(safeMax, fit));
+}
+
 export function WaveBars({
   seed,
   count,
+  minCount = 8,
+  maxCount = 46,
   height = 30,
   gap = 4,
   running = false,
   expired = false,
   color,
   style,
+  testID,
 }: {
   seed: number;
-  count: number;
+  count?: number;
+  minCount?: number;
+  maxCount?: number;
   height?: number;
   gap?: number;
   running?: boolean;
   expired?: boolean;
   color?: string;
   style?: StyleProp<ViewStyle>;
+  testID?: string;
 }) {
   const { c } = useV2();
+  const responsive = count === undefined;
+  const [autoCount, setAutoCount] = useState(() => Math.max(1, Math.floor(minCount)));
+  const resolvedCount = responsive ? autoCount : count;
   const barColor = color ?? (expired ? c.ink3 : c.acc);
+  const maxTrackWidth = responsive
+    ? Math.max(1, Math.floor(maxCount)) * WAVE_BAR_WIDTH + Math.max(0, Math.floor(maxCount) - 1) * Math.max(0, gap)
+    : undefined;
+
   return (
-    <View style={[{ flexDirection: 'row', alignItems: 'center', height, gap }, style]}>
-      {Array.from({ length: count }, (_, k) => (
+    <View
+      testID={testID}
+      onLayout={
+        responsive
+          ? e => {
+              const next = computeWaveBarCount(e.nativeEvent.layout.width, gap, minCount, maxCount);
+              setAutoCount(prev => (prev === next ? prev : next));
+            }
+          : undefined
+      }
+      style={[
+        { flexDirection: 'row', alignItems: 'center', height, gap },
+        responsive ? { flex: 1, minWidth: 0, maxWidth: maxTrackWidth, overflow: 'hidden' } : null,
+        style,
+      ]}
+    >
+      {Array.from({ length: resolvedCount }, (_, k) => (
         <AnimatedWaveBar
           key={k}
-          amplitude={waveBarAmplitude(seed, k, count)}
+          amplitude={waveBarAmplitude(seed, k, resolvedCount)}
           delayIndex={(k * seed) % 13}
           height={height}
           running={running}

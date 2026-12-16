@@ -167,14 +167,20 @@ export function ReadingSettingsModal(p: ReadingSettingsModalProps) {
                 <TextButton disabled={p.wallpaperBusy} text={p.wallpaperBusy ? '处理中' : '选照片'} onPress={p.onPickWallpaper} textStyle={styles.optionText} />
                 <TextButton disabled={p.wallpaperBusy || !p.wallpaperUri} text="恢复默认" onPress={p.onResetWallpaper} textStyle={styles.optionText} />
               </View>
-              {p.wallpaperError ? <Text accessibilityRole="alert" style={{ color: c.ink }}>{p.wallpaperError}</Text> : null}
-              <View style={[styles.row, { borderTopColor: c.hair }]}>
-                <Text style={[styles.rowLabel, { color: c.ink }]}>离线阅读</Text>
-                <Text style={{ flexShrink: 1, maxWidth: 190, fontFamily: SONG, fontSize: 16, color: c.ink2 }}>
+              {p.wallpaperError ? (
+                <Text testID="rset-wallpaper-error" accessibilityRole="alert" style={[styles.errorText, { color: c.acc }]}>
+                  {p.wallpaperError}
+                </Text>
+              ) : null}
+              <View testID="rset-offline-row" style={[styles.row, styles.offlineRow, { borderTopColor: c.hair }]}>
+                <Text style={[styles.rowLabel, styles.offlineLabel, { color: c.ink }]}>离线阅读</Text>
+                <Text style={[styles.offlineStatus, { color: c.ink2 }]}>
                   {p.offlineStatusText ?? '都存好了'}
                 </Text>
-                <TextButton disabled={!p.offlineBusy && p.canCheck === false} text={p.offlineBusy ? '取消下载' : '检查'} onPress={p.onCheckOffline} textStyle={styles.optionText} />
-                <TextButton disabled={p.offlineBusy} text="清除" onPress={p.onClearOffline} textStyle={styles.optionText} />
+                <View style={styles.offlineActions}>
+                  <TextButton disabled={!p.offlineBusy && p.canCheck === false} text={p.offlineBusy ? '取消下载' : '检查'} onPress={p.onCheckOffline} textStyle={styles.optionText} />
+                  <TextButton disabled={p.offlineBusy} text="清除" onPress={p.onClearOffline} textStyle={styles.optionText} />
+                </View>
               </View>
               <View style={[styles.row, { borderTopColor: c.hair }]}>
                 <Text style={[styles.rowLabel, { color: c.ink }]}>本局体验记录</Text>
@@ -234,5 +240,32 @@ const styles = StyleSheet.create({
   },
   optionText: {
     fontSize: 18,
+  },
+  errorText: {
+    fontFamily: SONG,
+    fontSize: 15,
+    lineHeight: 22,
+    paddingBottom: 10,
+  },
+  offlineRow: {
+    flexWrap: 'wrap',
+    rowGap: 6,
+    columnGap: 16,
+    paddingVertical: 8,
+  },
+  offlineLabel: {
+    flexShrink: 0,
+  },
+  offlineStatus: {
+    flexShrink: 1,
+    fontFamily: SONG,
+    fontSize: 16,
+    lineHeight: 22,
+  },
+  offlineActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    flexShrink: 0,
   },
 });
