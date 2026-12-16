@@ -368,7 +368,7 @@ export class TabletApi implements TabletSubmissionClient {
     try {
       // Fixed routes only: never forward a URL, query, payload, identifier or credential.
       const zone = path === '/tablet/catalog' ? 'catalog' : path.startsWith('/tablet/public?') ? 'public'
-        : path === '/tablet/ui' ? 'ui' : path === '/tablet/say' ? 'speech'
+        : path === '/tablet/ui' || path.startsWith('/tablet/ui?') ? 'ui' : path === '/tablet/say' ? 'speech'
         : method === 'POST' && path === '/tablet/role/progress' ? 'progress' : null;
       const observe = zone ? friction.request(zone) : null;
       const response = await this.fetchImpl(this.resolve(path), {

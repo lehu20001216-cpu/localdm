@@ -265,7 +265,9 @@ function catalogEquals(a: Catalog, b: Catalog): boolean {
       da.roleName !== db.roleName ||
       da.online !== db.online ||
       da.takeoverToken !== db.takeoverToken ||
-      da.takenOverRoleId !== db.takenOverRoleId
+      da.takenOverRoleId !== db.takenOverRoleId ||
+      da.lastSeenSecondsAgo !== db.lastSeenSecondsAgo ||
+      da.takeoverAvailableInSeconds !== db.takeoverAvailableInSeconds
     ) {
       return false;
     }
@@ -2190,7 +2192,7 @@ export class AppState {
         ? this.nextSequence : 0;
       const tableBatch = needsTable ? await Promise.all([
         api.jsonConditional<Record<string, unknown>>(`/tablet/public?after=${after}`),
-        api.jsonConditional<Record<string, unknown>>('/tablet/ui'),
+        api.jsonConditional<Record<string, unknown>>('/tablet/ui?includeMessages=0'),
       ]) : null;
       if (!isTaskIdentityCurrent(this, identity)) return;
       let pubPayload: Record<string, unknown> | 'notModified' | null = null;
