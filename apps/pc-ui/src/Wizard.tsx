@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { ChevronDown, FolderOpen, Minus, Moon, Plus, Square, Sun, X } from 'lucide-react'
+import { SeatDots, TopNavItem } from './components/ui'
 import { playUiSound } from './ui-sound'
 import { durationMs, ease as designEase } from './styles/designSpec.generated'
 
@@ -36,7 +37,7 @@ const filePages = [24, 36, 18, 2]
 
 export function StageRail({ active }: { active: number }) {
   const progress = `${Math.max(0, Math.min(100, active / (steps.length - 1) * 100))}%`
-  return <div className="steps"><div className="rail" aria-label="导入进度">
+  return <div className="steps"><div className="rail" role="group" aria-label="导入进度">
     <div className="ln"><i style={{ width: progress }} /></div>
     {steps.map((label, index) => <div key={label} className={`node${index < active ? ' done' : ''}${index === active ? ' cur' : ''}`} style={{ left: `calc(6px + (100% - 12px) * ${index / (steps.length - 1)})` }}>
       <b aria-hidden="true" />{label}
@@ -45,9 +46,13 @@ export function StageRail({ active }: { active: number }) {
 }
 
 export function Topbar({ theme, onThemeChange, onCancel, onOpenQr }: { theme: Theme; onThemeChange: (theme: Theme) => void; onCancel: () => void; onOpenQr?: () => void }) {
-  return <div className="topbar" aria-label="应用工具栏">
+  return <div className="topbar" role="toolbar" aria-label="应用工具栏">
     <i className="logo" aria-hidden="true" />
-    <nav aria-label="主导航"><b className="on" aria-current="page">剧本库</b><b>主持</b><b>设置</b></nav>
+    <nav aria-label="主导航">
+      <TopNavItem active onClick={onCancel}>剧本库</TopNavItem>
+      <TopNavItem disabled>主持</TopNavItem>
+      <TopNavItem disabled>设置</TopNavItem>
+    </nav>
     <span className="ctr" />
     <button className="pill p2-top-action" type="button" onClick={onCancel}>取消导入</button>
     {onOpenQr ? <button className="pill p2-top-action" type="button" aria-label="平板扫码" onClick={onOpenQr}>平板扫码</button> : <span className="pill p2-top-action">平板扫码</span>}
@@ -59,7 +64,7 @@ export function Topbar({ theme, onThemeChange, onCancel, onOpenQr }: { theme: Th
 }
 
 export function PageThumb({ page, cited }: { page: number; cited: boolean }) {
-  return <div className={`pg-thumb${cited ? ' cited' : ''}`} aria-label={`组织者手册第 ${page} 页`}>
+  return <div className={`pg-thumb${cited ? ' cited' : ''}`} role="img" aria-label={`组织者手册第 ${page} 页`}>
     <i /><i className="sh" /><i /><span>第 {page} 页</span>
   </div>
 }
@@ -110,6 +115,22 @@ export function Wizard({ onCancel, onFinish, theme, onThemeChange }: {
     timers.current.push(timer)
     return timer
   }
+
+  useEffect(() => {
+    if (!openCategory) return
+    const onDocClick = (event: MouseEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('.cpill,.dd')) setOpenCategory(null)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenCategory(null)
+    }
+    document.addEventListener('click', onDocClick)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('click', onDocClick)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [openCategory])
 
   useEffect(() => {
     const activeTimers = timers.current
@@ -290,7 +311,7 @@ export function Wizard({ onCancel, onFinish, theme, onThemeChange }: {
       {step === 1 && <>
         <div className="work glass">
           <h3 className="disp">选文件夹 <small>{folderPhase === 'loaded' ? '已扫描 4 组材料' : '等待选入材料'}</small></h3>
-          <div id="p2s1Drop" className="drop" role="button" tabIndex={0} aria-label="选择示例文件夹" onClick={loadFolder} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); loadFolder() } }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); loadFolder() }}>
+          <div id="p2s1Drop" className="drop" role="button" tabIndex={0} onClick={loadFolder} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); loadFolder() } }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); loadFolder() }}>
             <div className="drop-head">
               <div className="fslot"><FolderOpen className="ghost-ic" size={28} strokeWidth={1.6} /><div className="fly-folder"><FolderOpen size={30} strokeWidth={1.6} /></div></div>
               <div className="fmeta"><b>{folderPhase === 'loaded' ? '示例剧目一' : '拖入剧本文件夹'}</b><span>{folderPhase === 'loaded' ? '4 份文件 · 共 80 页' : '自动扫描角色本、线索与手册'}</span></div>
@@ -306,13 +327,13 @@ export function Wizard({ onCancel, onFinish, theme, onThemeChange }: {
             <button type="button" className={`cbtn press${hitCountButton === 'plus' ? ' hit' : ''}`} aria-label="增加人数" onClick={() => changePlayerCount(1, 'plus')}><Plus size={18} strokeWidth={1.6} /></button>
           </div>
           <div className="punit">位玩家</div>
-          <div className="pdots" aria-label={`${playerCount} 个席位`}>{Array.from({ length: playerCount }, (_, index) => <i key={`${dotKey}-${index}`} />)}</div>
+          <SeatDots key={dotKey} count={playerCount} label={`${playerCount} 位玩家`} className="pdots" />
           <div className="foot"><span>已识别</span><span>{folderPhase === 'loaded' ? '4 组 · 80 页' : '0 组 · 0 页'}</span></div>
         </aside>
       </>}
 
       {step === 2 && <>
-        <div className="work glass" onClick={event => { if (!(event.target as HTMLElement).closest('.cpill,.dd')) setOpenCategory(null) }}>
+        <div className="work glass">
           <div className="whead"><h3 className="disp">分清材料</h3><div className={`stat${unclassifiedCount ? ' warn' : ''}`}><i /><span>{unclassifiedCount ? `还有 ${unclassifiedCount} 组没归类` : '都归好类了'}</span></div></div>
           <div className="groups">
             {categories.map(category => {
@@ -322,11 +343,11 @@ export function Wizard({ onCancel, onFinish, theme, onThemeChange }: {
                 <div className="mgrp-list">{rows.map(material => <div key={material.id} ref={element => { if (element) fileRefs.current.set(material.id, element); else fileRefs.current.delete(material.id) }} className={`mrow${openCategory === material.id ? ' open' : ''}`} data-cat={category.id} data-pages={material.pages}>
                   <span className="mn">{material.name}</span><span className="mp">{material.pages} 页</span>
                   <div className="cat-wrap">
-                    <button className="cpill press" type="button" data-cat={category.id} aria-label={`${material.name} 分类`} aria-expanded={openCategory === material.id} onClick={event => { event.stopPropagation(); setOpenCategory(current => current === material.id ? null : material.id); playUiSound('tap') }}>
-                      <i /><span>{category.label}</span><ChevronDown size={12} strokeWidth={1.6} />
+                    <button className="cpill press" type="button" data-cat={category.id} aria-expanded={openCategory === material.id} onClick={event => { event.stopPropagation(); setOpenCategory(current => current === material.id ? null : material.id); playUiSound('tap') }}>
+                      <i /><span>{category.label}</span><span className="sr-only">（{material.name} 分类）</span><ChevronDown size={12} strokeWidth={1.6} />
                     </button>
                     <div className="dd glass" role="menu" aria-hidden={openCategory !== material.id} aria-label={`${material.name} 分类选项`}>
-                      {categories.map(option => <button key={option.id} className={`dd-item${category.id === option.id ? ' cur' : ''}`} type="button" role="menuitem" aria-label={`归类为${option.label}`} onClick={event => { event.stopPropagation(); moveMaterial(material.id, option.id) }}><span>{option.label}</span><i className="cur-dot" /></button>)}
+                      {categories.map(option => <button key={option.id} className={`dd-item${category.id === option.id ? ' cur' : ''}`} type="button" role="menuitem" onClick={event => { event.stopPropagation(); moveMaterial(material.id, option.id) }}><span>{option.label}</span><i className="cur-dot" /></button>)}
                     </div>
                   </div>
                 </div>)}</div>
@@ -349,13 +370,14 @@ export function Wizard({ onCancel, onFinish, theme, onThemeChange }: {
       {step === 3 && <>
         <div className="work glass">
           <div className="whead"><h3 className="disp">核对流程</h3><span>共 5 环</span></div>
+          {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Draggable phase card; keyboard reordering uses the grip button */}
           <div className="plist">{phases.map((phase, index) => <div key={phase.id} ref={element => { if (element) phaseRefs.current.set(phase.id, element); else phaseRefs.current.delete(phase.id) }} className={`pcard${pickedPhase === phase.id ? ' picked' : ''}${evidenceFor === phase.id ? ' ev-open' : ''}`} data-testid={`phase-card-${phase.id}`} data-pid={phase.id} draggable onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', String(phase.id)); setPickedPhase(phase.id); playUiSound('tap') }} onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'move' }} onDrop={event => { event.preventDefault(); const sourceId = Number(event.dataTransfer.getData('text/plain')); if (sourceId) movePhase(sourceId, phase.id) }} onDragEnd={() => schedule(() => setPickedPhase(null), 700)}>
             <div className="prow">
               <button className="grip" type="button" aria-label={`将${phase.title}上移`} onClick={() => { if (index > 0) movePhase(phase.id, phases[index - 1].id) }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M5 7h14M5 12h14M5 17h14" /></svg></button>
               <span className="pidx">{String(index + 1).padStart(2, '0')}</span>
               <div className="pinfo"><b data-testid="phase-title">{phase.title}</b><span className="ptag">{phase.tag}</span></div>
               <span className="pdur">{phase.duration}</span>
-              <button className="press ev-btn" type="button" aria-label={`查看${phase.title}依据`} aria-expanded={evidenceFor === phase.id} onClick={() => { setEvidenceFor(current => current === phase.id ? null : phase.id); setActivePhase(phase.id); playUiSound('tap') }}>依据</button>
+              <button className="press ev-btn" type="button" aria-expanded={evidenceFor === phase.id} onClick={() => { setEvidenceFor(current => current === phase.id ? null : phase.id); setActivePhase(phase.id); playUiSound('tap') }}>依据<span className="sr-only">（{phase.title}）</span></button>
             </div>
             <div className="ev-wrap"><div className="ev-inner"><div className="ev-strip"><span className="ev-label">组织者手册</span>{phase.pages.map(page => <PageThumb key={page} page={page} cited={page === phase.cited} />)}</div></div></div>
           </div>)}</div>
@@ -400,7 +422,7 @@ export function Wizard({ onCancel, onFinish, theme, onThemeChange }: {
       {step === 5 && <>
         <div className="cards-pane glass">
           <div className="pane-h"><h3 className="disp">线索卡 第一轮</h3><small data-testid="remaining-cards">{remainingCount ? `待分配 ${remainingCount} 张` : '已全部分配'}</small></div>
-          <div className="cgrid">{Object.entries(assignments).map(([cardId, seat]) => <button key={cardId} ref={element => { if (element) cardRefs.current.set(cardId, element); else cardRefs.current.delete(cardId) }} className={`ccard press${seat !== null ? ' sent' : ''}${selectedCard === cardId ? ' lift' : ''}`} type="button" aria-label={seat === null ? `选择线索 ${cardId}` : `线索 ${cardId}，已分配给${seatNames[seat]}`} disabled={seat !== null} onClick={() => { if (seat !== null) return; setSelectedCard(cardId); playUiSound('tap') }}>
+          <div className="cgrid">{Object.entries(assignments).map(([cardId, seat]) => <button key={cardId} ref={element => { if (element) cardRefs.current.set(cardId, element); else cardRefs.current.delete(cardId) }} className={`ccard press${seat !== null ? ' sent' : ''}${selectedCard === cardId ? ' lift' : ''}`} type="button" disabled={seat !== null} onClick={() => { if (seat !== null) return; setSelectedCard(cardId); playUiSound('tap') }}>
             <div className="ctop"><div className="mini-p"><i /><i /><i /></div><span className="stag">{seat === null ? '待分配' : seatNames[seat]}</span></div><div className="cname">线索 {cardId}</div>
           </button>)}</div>
         </div>
@@ -408,8 +430,8 @@ export function Wizard({ onCancel, onFinish, theme, onThemeChange }: {
           <div className="pane-h"><h3 className="disp">座位槽</h3><small>{playerCount} 人局 · 按角色领取</small></div>
           <div className="sgrid">{seatNames.map((name, seat) => {
             const cardsForSeat = Object.entries(assignments).filter(([, assignedSeat]) => assignedSeat === seat).map(([cardId]) => cardId)
-            return <button key={name} ref={element => { if (element) seatRefs.current.set(seat, element); else seatRefs.current.delete(seat) }} className={`sslot${cardsForSeat.length ? ' lit' : ''}${pulsingSeat === seat ? ' pulse' : ''}`} type="button" aria-label={`分配到${name}`} disabled={!selectedCard} onClick={() => { if (selectedCard) assignCard(selectedCard, seat) }}>
-              <div className="sh"><span>{name}</span><span className="scnt" data-testid={`seat-count-${seat}`}>{seatCounts[seat]}</span></div><div className="schips">{cardsForSeat.map(cardId => <span key={cardId} className="chip">线索 {cardId}</span>)}</div>
+            return <button key={name} ref={element => { if (element) seatRefs.current.set(seat, element); else seatRefs.current.delete(seat) }} className={`sslot${cardsForSeat.length ? ' lit' : ''}${pulsingSeat === seat ? ' pulse' : ''}`} type="button" disabled={!selectedCard} onClick={() => { if (selectedCard) assignCard(selectedCard, seat) }}>
+              <div className="sh"><span>{name}</span><span className="scnt" data-testid={`seat-count-${seat}`}>{seatCounts[seat]}</span></div><div className="schips">{cardsForSeat.map(cardId => <span key={cardId} className="chip">线索 {cardId}</span>)}</div><span className="sr-only">（分配到此座位）</span>
             </button>
           })}</div>
         </div>

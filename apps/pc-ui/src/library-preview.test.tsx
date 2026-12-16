@@ -48,7 +48,7 @@ describe('只读合成预览投影',()=>{
       onOpen={()=>{}}
     />)
 
-    const players = screen.getByLabelText('玩家数量')
+    const players = screen.getByTestId('preview-stat-1')
     expect(players.textContent).toBe('0')
     act(() => { vi.advanceTimersByTime(800) })
     expect(players.textContent).toBe('4')

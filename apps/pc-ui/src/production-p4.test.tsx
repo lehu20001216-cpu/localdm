@@ -120,7 +120,7 @@ describe('主持台 p4 场景', () => {
 
     const dictation = await screen.findByTestId('dictation-status')
     expect(dictation).toHaveTextContent('整理中')
-    await waitFor(() => expect(screen.getByText('把地点甲的线索卡发给三号位')).toBeVisible())
+    expect(screen.getByTestId('dictation-wave')).toHaveClass('s')
     expect(screen.queryByRole('button', { name: '填入听写结果' })).toBeNull()
   })
 
@@ -202,12 +202,11 @@ describe('主持台 p4 场景', () => {
     renderHost(snapshot)
 
     fireEvent.click(await screen.findByRole('button', { name: '展开场控抽屉' }))
-    const drawer = await screen.findByRole('complementary', { name: '场控抽屉' })
+    const drawer = await screen.findByTestId('host-control-drawer')
     expect(drawer).toBeVisible()
-    expect(drawer).toHaveClass('ans', 'sb', 'open', 'in')
     expect(within(drawer).getByText('地点甲 · 3 张')).toBeVisible()
     fireEvent.click(within(drawer).getByRole('button', { name: '收起' }))
-    await waitFor(() => expect(drawer).toHaveAttribute('aria-hidden', 'true'))
+    await waitFor(() => expect(screen.queryByTestId('host-control-drawer')).toBeNull())
   })
 
   it('p4s6 逐个回填六人提交并在收齐后开放揭晓', async () => {

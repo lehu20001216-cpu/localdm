@@ -18,15 +18,15 @@ function advance(milliseconds: number) {
 }
 
 function chooseFolder() {
-  fireEvent.click(screen.getByRole('button', { name: '选择示例文件夹' }))
+  fireEvent.click(screen.getByRole('button', { name: /拖入剧本文件夹/ }))
   advance(1800)
 }
 
 function enterScene3() {
   chooseFolder()
   fireEvent.click(screen.getByRole('button', { name: '下一步 · 分清材料' }))
-  fireEvent.click(screen.getByRole('button', { name: '未命名 07.pdf 分类' }))
-  fireEvent.click(screen.getByRole('menuitem', { name: '归类为线索卡' }))
+  fireEvent.click(screen.getByRole('button', { name: /未命名 07\.pdf 分类/ }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '线索卡' }))
   fireEvent.click(screen.getByRole('button', { name: '下一步 · 提取文本' }))
 }
 
@@ -56,8 +56,8 @@ describe('PC 导入向导 p2', () => {
     chooseFolder()
     fireEvent.click(screen.getByRole('button', { name: '下一步 · 分清材料' }))
 
-    fireEvent.click(screen.getByRole('button', { name: '未命名 07.pdf 分类' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '归类为线索卡' }))
+    fireEvent.click(screen.getByRole('button', { name: /未命名 07\.pdf 分类/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '线索卡' }))
 
     expect(screen.getByTestId('summary-clue').textContent).toContain('2组 · 20 页')
     expect(screen.getByTestId('summary-unclassified').textContent).toContain('0组 · 0 页')
@@ -103,14 +103,14 @@ describe('PC 导入向导 p2', () => {
     const onFinish = renderWizard()
     enterScene5()
 
-    fireEvent.click(screen.getByRole('button', { name: '选择线索 01' }))
-    fireEvent.click(screen.getByRole('button', { name: '分配到一号位' }))
+    fireEvent.click(screen.getByRole('button', { name: /线索 01/ }))
+    fireEvent.click(screen.getByRole('button', { name: /一号位.*分配到此座位/ }))
     advance(700)
     expect(screen.getByTestId('remaining-cards').textContent).toBe('待分配 1 张')
     expect(screen.getByTestId('seat-count-0').textContent).toBe('1')
 
-    fireEvent.click(screen.getByRole('button', { name: '选择线索 02' }))
-    fireEvent.click(screen.getByRole('button', { name: '分配到二号位' }))
+    fireEvent.click(screen.getByRole('button', { name: /线索 02/ }))
+    fireEvent.click(screen.getByRole('button', { name: /二号位.*分配到此座位/ }))
     advance(700)
     const done = screen.getByRole('button', { name: '完成导入' }) as HTMLButtonElement
     expect(done.disabled).toBe(false)

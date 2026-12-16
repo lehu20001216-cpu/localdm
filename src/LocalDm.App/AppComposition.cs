@@ -276,13 +276,13 @@ public sealed class AppComposition : IDisposable
             });
         }
 
-        host.Session.RestartRequested += async (_, package) =>
+        host.Session.RestartWithOptionsRequested += async (_, args) =>
         {
             try
             {
-                // 和换剧本走同一把锁：平板先回等待页、清掉认领，再按新局重开。
-                var row = library.AllPackages.FirstOrDefault(p => p.PackageId == package.PackageId);
-                await tablet.SetPackageAsync(package, row?.FilePath, () => host.RestartPackageAsync(package), restart: true);
+                // 和换剧本走同一把锁：先归档再复位平板（支持保留座位重玩或完全重置）。
+                var row = library.AllPackages.FirstOrDefault(p => p.PackageId == args.Package.PackageId);
+                await tablet.SetPackageAsync(args.Package, row?.FilePath, () => host.RestartPackageAsync(args.Package), restart: true, keepSeats: args.KeepSeats);
             }
             catch (Exception ex)
             {

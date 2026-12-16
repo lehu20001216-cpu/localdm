@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace LocalDm.Tests;
 
+[Collection("TimingSensitive")]
 public sealed class TabletEventStreamTests
 {
     [Fact]

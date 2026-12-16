@@ -70,8 +70,7 @@ public sealed class SessionViewModel : ObservableObject
         CancelRestartCommand = new RelayCommand(() => { SetRestartConfirming(false); return Task.CompletedTask; });
         ConfirmRestartCommand = new RelayCommand(() =>
         {
-            SetRestartConfirming(false);
-            if (_package is not null) { RestartRequested?.Invoke(this, _package); }
+            ConfirmRestart(keepSeats: false);
             return Task.CompletedTask;
         });
     }
@@ -80,6 +79,21 @@ public sealed class SessionViewModel : ObservableObject
 
     /// <summary>确认后触发；参数是当前包。清存档、复位平板由外层做。</summary>
     public event EventHandler<ScriptPackage>? RestartRequested;
+
+    /// <summary>带重开选项（是否保留平板座位）的确认事件。</summary>
+    public event EventHandler<(ScriptPackage Package, bool KeepSeats)>? RestartWithOptionsRequested;
+
+    public void ConfirmRestart(bool keepSeats = false)
+    {
+        SetRestartConfirming(false);
+        if (_package is null) return;
+        if (RestartWithOptionsRequested is { } handler)
+        {
+            handler.Invoke(this, (_package, keepSeats));
+            return;
+        }
+        RestartRequested?.Invoke(this, _package);
+    }
 
     public RelayCommand RestartCommand { get; }
 

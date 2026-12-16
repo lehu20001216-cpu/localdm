@@ -112,6 +112,10 @@ document.documentElement.dataset.theme = lightTheme ? 'light' : 'dark'
 function Preview() {
   const current = useSyncExternalStore(adapter.subscribeShell, adapter.getShellState, adapter.getShellState)
   if (!current) return null
-  return <ProductionWizardP2 state={current} initialDonePane={initialDonePane} run={request => adapter.command(request).then(result => result.accepted)} />
+  return (
+    <div className="p2-stage">
+      <ProductionWizardP2 state={current} initialDonePane={initialDonePane} run={request => adapter.command(request).then(result => result.accepted)} />
+    </div>
+  )
 }
 createRoot(document.getElementById('root')!).render(<Preview />)

@@ -121,6 +121,7 @@ public sealed class TabletSpikeState
         {
             // 换剧本：所有设备的认领与阅读状态一并清掉，页面自动回到选角色页或等待页。
             switchable.Changed += () => _ = ResetAllAndRaiseChangedAsync();
+            switchable.ChangedKeepingSeats += () => _ = ResetForReplayKeepingSeatsAsync();
         }
     }
 
@@ -373,6 +374,69 @@ public sealed class TabletSpikeState
                     session.OpenedPages = 0;
                     session.Settings = session.Settings with { SourcePageNumber = 1 };
                     ClearRoleBoundAvatar(session);
+                }
+
+                _cardViews.Clear();
+                Interlocked.Increment(ref _cardViewsVersion);
+                Interlocked.Increment(ref _stateVersion);
+                _cardGrants.Clear();
+                _activeSessionId = null;
+                _startedSessionId = null;
+                var (storyState, inner) = ResolveActiveContent();
+                if (storyState == TabletStoryState.Ready && inner is not null)
+                {
+                    readyInner = inner;
+                }
+            }
+        }
+        finally { _claimMutationGate.Release(); }
+
+        RaiseChanged();
+        if (readyInner is not null)
+        {
+            CardsPrewarmRequested?.Invoke(readyInner, readyGeneration, null);
+        }
+    }
+
+    /// <summary>返回当前已入座角色数与所有平板累计已翻开角色本页数，供重启确认条实时展示。</summary>
+    public (int SeatedCount, int UnsealedPagesCount) GetRestartSummary()
+    {
+        lock (_claimGate)
+        {
+            var seated = new HashSet<string>(StringComparer.Ordinal);
+            var unsealed = 0;
+            foreach (var session in _sessions.Values)
+            {
+                if (!string.IsNullOrEmpty(session.RoleId))
+                {
+                    seated.Add(session.RoleId);
+                }
+                if (session.OpenedPages > 0)
+                {
+                    unsealed += session.OpenedPages;
+                }
+            }
+            return (seated.Count, unsealed);
+        }
+    }
+
+    /// <summary>保留玩家已认领的座位与管理员身份，仅重置翻页进度、线索状态与卡面授权。</summary>
+    public async Task ResetForReplayKeepingSeatsAsync()
+    {
+        ITabletContent? readyInner = null;
+        int readyGeneration = 0;
+        await _claimMutationGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            lock (_claimGate)
+            {
+                readyGeneration = Interlocked.Increment(ref _contentGeneration);
+                foreach (var session in _sessions.Values)
+                {
+                    session.SelectedCardId = null;
+                    session.ReadingOffset = 0;
+                    session.OpenedPages = 0;
+                    session.Settings = session.Settings with { SourcePageNumber = 1 };
                 }
 
                 _cardViews.Clear();

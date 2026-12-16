@@ -5,6 +5,7 @@ import { Check, Edit3, Eye, FileText, ShieldCheck, X } from 'lucide-react'
 import { Button, SegmentedControl, Status } from './components/ui'
 import { Textarea } from './components/primitives/textarea'
 import { Tabs, TabsContent } from './components/primitives/tabs'
+import { Dialog, DialogContent, DialogTitle } from './components/primitives/dialog'
 import { overlayContainer, useOverlayRoot } from './components/primitives/overlay-root'
 import { ScrollArea } from './components/primitives/scroll-area'
 import { getLibraryPreview } from './library-preview'
@@ -41,7 +42,7 @@ function SourceChips({ sources, onOpen, onPreview, testId }: { sources: readonly
     setHovered(src)
   }
   const active = hovered && preview && preview.fileId === hovered.fileId && preview.pageNumber === hovered.pageNumber ? hovered : null
-  return <div className="preview-sources" aria-label="原件出处">
+  return <div className="preview-sources" role="group" aria-label="原件出处">
     {sources.map(src => <span key={`${src.fileId}-${src.pageNumber}`} className="preview-source-wrap" onPointerEnter={event => show(src, event.currentTarget.querySelector('button') ?? event.currentTarget)} onPointerLeave={() => setHovered(null)}>
       <button type="button" className="preview-source-chip" data-testid={testId && sources.length === 1 ? testId : undefined} onFocus={event => show(src, event.currentTarget)} onBlur={() => setHovered(null)} onClick={() => onOpen?.(src)}><FileText size={13} /><span>{src.fileName} · 第 {src.pageNumber} 页</span><Eye size={13} /></button>
     </span>)}
@@ -111,7 +112,6 @@ function PreviewFlow({ phases, isActive }: { phases: PreviewData['phases']; isAc
 type SourcePage={category:string;source:PcIntroSource}
 function sourcePageKey(page:SourcePage){return `${page.category}:${page.source.fileId}:${page.source.pageNumber}`}
 function SourcePageGallery({pages,onPreview,onClose}:{pages:readonly SourcePage[];onPreview:(src:PcIntroSource)=>Promise<string|null>;onClose:()=>void}){
-  const overlayRoot = useOverlayRoot()
   const [images,setImages]=useState<Map<string,string>>(new Map())
   const [loading,setLoading]=useState(true)
   const [hovered,setHovered]=useState<SourcePage|null>(null)
@@ -174,15 +174,9 @@ function SourcePageGallery({pages,onPreview,onClose}:{pages:readonly SourcePage[
     animation.onfinish=()=>{setSelected(null);setClosing(false);thumb.focus()}
     playUiSound('tap')
   },[selected,closing])
-  useEffect(()=>{
-    if(!selected)return
-    const onKeyDown=(event:KeyboardEvent)=>{if(event.key==='Escape')closePage()}
-    window.addEventListener('keydown',onKeyDown)
-    return()=>window.removeEventListener('keydown',onKeyDown)
-  },[selected,closePage])
 
   const groups=useMemo(()=>Array.from(new Set(pages.map(page=>page.category))),[pages])
-  return <div ref={gallery} className="source-gallery" aria-label="原件源页浏览">
+  return <div ref={gallery} className="source-gallery" role="region" aria-label="原件源页浏览">
     <header className="source-gallery-head"><div><h3>原件源页</h3><span>按分类浏览 · {pages.length} 页</span></div><Button variant="ghost" size="sm" onClick={onClose}>返回剧本详情</Button></header>
     {loading&&<p role="status" className="preview-caption">正在渲染原件缩略图…</p>}
     {!loading&&!images.size&&<p className="preview-empty">暂无可展示的已引用原件页</p>}
@@ -204,13 +198,24 @@ function SourcePageGallery({pages,onPreview,onClose}:{pages:readonly SourcePage[
       })}
     </div>
     {hovered&&images.get(sourcePageKey(hovered))&&<div className="source-page-loupe" data-testid="loupe-page" style={{left:loupe.left,top:loupe.top}} aria-hidden="true"><img src={images.get(sourcePageKey(hovered))} alt=""/><span data-testid="loupe-caption">{hovered.category} · 第 {hovered.source.pageNumber} 页</span></div>}
-    {selected&&selectedImage&&(() => {
-      const lightboxNode = <div className={'source-lightbox'+(closing?'':' is-open')} role="dialog" aria-modal="true" aria-label={`${selected.category} · 第 ${selected.source.pageNumber} 页`} onClick={event=>{if(event.target===event.currentTarget)closePage()}}>
-        <div ref={lightboxPage} className="source-lightbox-page"><img src={selectedImage} alt={`${selected.category} · 第 ${selected.source.pageNumber} 页`}/><span>{String(selected.source.pageNumber).padStart(2,'0')}</span></div>
-        <div className="source-lightbox-bar"><strong data-testid="lightbox-caption">{selected.category} · 第 {selected.source.pageNumber} 页</strong><Button variant="ghost" size="icon" aria-label="关闭原件页" onClick={closePage}><X size={16}/></Button></div>
-      </div>
-      return typeof document !== 'undefined' ? createPortal(lightboxNode, overlayContainer(overlayRoot) ?? document.body) : lightboxNode
-    })()}
+    <Dialog open={Boolean(selected && selectedImage)} onOpenChange={open => { if (!open) closePage() }}>
+      {selected && selectedImage && (
+        <DialogContent
+          unstyled
+          hideOverlay
+          showCloseButton={false}
+          className={'source-lightbox'+(closing?'':' is-open')}
+          aria-describedby={undefined}
+          onEscapeKeyDown={event => { event.preventDefault(); closePage() }}
+          onPointerDownOutside={event => { event.preventDefault(); closePage() }}
+          onClick={event=>{if(event.target===event.currentTarget)closePage()}}
+        >
+          <DialogTitle className="sr-only">{selected.category} · 第 {selected.source.pageNumber} 页</DialogTitle>
+          <div ref={lightboxPage} className="source-lightbox-page"><img src={selectedImage} alt={`${selected.category} · 第 ${selected.source.pageNumber} 页`}/><span>{String(selected.source.pageNumber).padStart(2,'0')}</span></div>
+          <div className="source-lightbox-bar"><strong data-testid="lightbox-caption">{selected.category} · 第 {selected.source.pageNumber} 页</strong><Button variant="ghost" size="icon" aria-label="关闭原件页" onClick={closePage}><X size={16}/></Button></div>
+        </DialogContent>
+      )}
+    </Dialog>
   </div>
 }
 
@@ -383,7 +388,7 @@ export function LibraryPreview({project,preview:externalPreview,introReview,onCo
       {!sourcePagesOpen&&sourcePages.length>0&&onPreviewSource&&<Button size="sm" variant="outline" onClick={()=>setSourcePagesOpen(true)}>查看原件源页</Button>}
       <Button size="sm" className="preview-open-cta" data-testid="preview-cta" disabled={project.status!=='已准备'} onClick={onOpen}>进入主持台</Button>
     </div>
-    {!sourcePagesOpen&&<div className="preview-stats">{stats.map((stat,index)=><div key={stat.label}><strong data-testid={`preview-stat-${index+1}`} aria-label={`${stat.label}数量`}>{stat.value}</strong><span>{stat.label}</span></div>)}</div>}
+    {!sourcePagesOpen&&<div className="preview-stats">{stats.map((stat,index)=><div key={stat.label}><strong data-testid={`preview-stat-${index+1}`}>{stat.value}</strong><span>{stat.label}</span></div>)}</div>}
     {actionError&&<p role="alert" className="preview-action-error">{actionError}</p>}
     {thumbLoading&&<p role="status" className="preview-caption" style={{padding:'0 var(--s4) var(--s2)'}}>正在渲染原件缩略图…</p>}
     {thumbPreview&&<div className="preview-thumb-viewer" role="region" aria-label="原件页缩略图">

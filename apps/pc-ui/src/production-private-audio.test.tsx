@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcAction, PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
@@ -79,7 +79,7 @@ function dragSetup(locked = false) {
   ]
   const { sent } = renderHost(snapshot)
   fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
-  const source = screen.getByRole('button', { name: '第一组第1张，卡片一' })
+  const source = () => screen.getByRole('button', { name: /第一组第1张，卡片一/ })
   const dest = (label: string) => screen.getByRole('button', { name: '私发目标：' + label })
   const payload = new Map<string, string>()
   const dataTransfer = {
@@ -94,7 +94,7 @@ describe('线索私发拖放', () => {
     const { sent, source, dest, dataTransfer, payload } = dragSetup()
     const row = dest('二号位')
     fireEvent.drop(row, { dataTransfer })
-    fireEvent.dragStart(source, { dataTransfer })
+    fireEvent.dragStart(source(), { dataTransfer })
     expect(Array.from(payload.values()).join('')).not.toMatch(/item-1|卡片一|一号位|二号位/)
     fireEvent.dragOver(row, { dataTransfer })
     expect(sent).toHaveLength(0)
@@ -106,19 +106,17 @@ describe('线索私发拖放', () => {
   it('锁定目标不能改投，取消拖动或途中改选卡片也不发出', async () => {
     const { sent, source, dest, dataTransfer } = dragSetup(true)
     expect(dest('一号位')).toBeDisabled()
-    fireEvent.dragStart(source, { dataTransfer })
+    fireEvent.dragStart(source(), { dataTransfer })
     fireEvent.drop(dest('一号位'), { dataTransfer })
-    fireEvent.dragStart(source, { dataTransfer })
-    fireEvent.dragEnd(source, { dataTransfer })
+    fireEvent.dragStart(source(), { dataTransfer })
+    fireEvent.dragEnd(source(), { dataTransfer })
     fireEvent.drop(dest('二号位'), { dataTransfer })
-    fireEvent.click(screen.getByText('改选'))
-    fireEvent.dragStart(source, { dataTransfer })
+    fireEvent.dragStart(source(), { dataTransfer })
     fireEvent.change(screen.getByLabelText('选择私发线索卡'), { target: { value: 'item-2' } })
     fireEvent.drop(dest('二号位'), { dataTransfer })
     expect(sent).toHaveLength(0)
     fireEvent.change(screen.getByLabelText('选择私发线索卡'), { target: { value: 'item-1' } })
-    const reselectedSource = screen.getByRole('button', { name: '第一组第1张，卡片一' })
-    fireEvent.dragStart(reselectedSource, { dataTransfer })
+    fireEvent.dragStart(source(), { dataTransfer })
     await act(async () => { fireEvent.drop(dest('二号位'), { dataTransfer }) })
     expect(sent).toEqual([{ command: 'session.send-private-clue', payload: { roleId: '二号位', cardId: 'item-1' } }])
   })
@@ -166,12 +164,11 @@ describe('生产主持台本幕专属音频', () => {
     fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
     const group = screen.getByRole('region', { name: '私发线索卡' })
     expect(group).toHaveTextContent('仅可私发给二号位')
-    fireEvent.click(screen.getByText('改选'))
-    const recipient = screen.getByRole('combobox', { name: '选择私发目标角色' })
+    const recipient = within(group).getByRole('combobox', { name: '选择私发目标角色' })
     expect(recipient).toBeDisabled()
     expect(recipient).toHaveValue('二号位')
     expect(sent).toHaveLength(0)
-    fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
+    fireEvent.click(within(group).getByRole('button', { name: '私发线索' }))
     expect(sent).toEqual([{ command: 'session.send-private-clue', payload: { cardId: 'item-1', roleId: '二号位' } }])
   })
 
@@ -192,10 +189,9 @@ describe('生产主持台本幕专属音频', () => {
       },
     }
     const { sent } = renderHost(snapshot)
+
     fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
-    fireEvent.click(screen.getByText('已发 1 条'))
     expect(screen.getByTestId('private-clue-receipts').textContent).toContain('小野可可 · 小野可可')
-    fireEvent.click(screen.getByText('改选'))
     const cardSelect = screen.getByLabelText('选择私发线索卡') as HTMLSelectElement
     fireEvent.change(cardSelect, { target: { value: '搜索结果-3' } })
     const roleSelect = screen.getByLabelText('选择私发目标角色') as HTMLSelectElement

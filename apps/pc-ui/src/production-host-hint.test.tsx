@@ -250,7 +250,7 @@ describe('生产主持台常驻输入框', () => {
     expect(menu.getByRole('progressbar', { name: '上下文用量' })).toHaveAttribute('aria-valuenow', '41')
   })
 
-  it('28 环常态折叠在当前环胶囊中，可展开完整目录且沿用推进命令', () => {
+  it('28 环常态只显示五段丝线，可展开完整目录且沿用推进命令', () => {
     const snapshot = createHostSnapshot([])
     snapshot.session.phases = Array.from({ length: 28 }, (_, index) => ({
       number: index + 1, title: `测试环节 ${index + 1}`, isCurrent: index === 13, isPast: index < 13, status: '',
@@ -258,7 +258,6 @@ describe('生产主持台常驻输入框', () => {
     snapshot.session.actions = [{ command: 'session.advance', label: '进入测试环节 15', enabled: true }]
     const { sent } = renderHost(snapshot)
     const toggle = screen.getByTestId('catalog-pill')
-    expect(toggle).toHaveTextContent('测试环节 14')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('region', { name: '全部环节目录' })).toBeNull()
 
@@ -273,7 +272,7 @@ describe('生产主持台常驻输入框', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(sent).toEqual([])
 
-    fireEvent.click(screen.getByRole('button', { name: '进入测试环节 15' }))
+    fireEvent.click(screen.getByTestId('flow-cta'))
     expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
   })
 
@@ -384,23 +383,23 @@ describe('生产主持台常驻输入框', () => {
     snapshot.host.proactiveSpeechEnabled = false
     const { sent } = renderHost(snapshot)
     const menu = openComposerMenu()
-    const sw = menu.getByRole('switch', { name: 'AI 主动说话' })
+    const sw = menu.getByRole('menuitemcheckbox', { name: 'AI 主动说话' })
     expect(sw).toHaveAttribute('aria-checked', 'false')
 
     fireEvent.click(sw)
     expect(sent).toContainEqual({ command: 'host.set-proactive', payload: { enabled: true } })
-    expect(screen.getByTestId('more-menu')).toHaveClass('open')
+    expect(screen.getByTestId('more-menu')).toHaveAttribute('data-state', 'open')
   })
 
   it('只在被 @ 时回应开关默认开，点击发 host.set-mention-only', () => {
     const snapshot = createHostSnapshot([])
     const { sent } = renderHost(snapshot)
     const menu = openComposerMenu()
-    const sw = menu.getByRole('switch', { name: '只在被 @ 时回应' })
+    const sw = menu.getByRole('menuitemcheckbox', { name: '只在被 @ 时回应' })
     expect(sw).toHaveAttribute('aria-checked', 'true')
 
     fireEvent.click(sw)
     expect(sent).toContainEqual({ command: 'host.set-mention-only', payload: { enabled: false } })
-    expect(screen.getByTestId('more-menu')).toHaveClass('open')
+    expect(screen.getByTestId('more-menu')).toHaveAttribute('data-state', 'open')
   })
 })

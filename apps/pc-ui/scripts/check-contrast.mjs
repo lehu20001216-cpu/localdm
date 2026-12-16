@@ -26,6 +26,14 @@ function apcaY(channels) {
   const y = linearY(channels, c => c ** 2.4)
   return y + Math.max(0, 0.022 - y) ** 1.414
 }
+function wcagLuminance(channels) {
+  return linearY(channels, c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+}
+function wcagRatio(fore, back) {
+  const l1 = wcagLuminance(fore), l2 = wcagLuminance(back)
+  const lighter = Math.max(l1, l2), darker = Math.min(l1, l2)
+  return (lighter + 0.05) / (darker + 0.05)
+}
 function lc(ink, surface) {
   const a = apcaY(ink), b = apcaY(surface)
   if (Math.abs(a - b) < 0.0005) return 0
@@ -73,6 +81,12 @@ for (const theme of ['dark', 'light']) {
         const value = lc(c[key], surface)
         assert((theme === 'dark' ? -value : value) >= floor, [theme, role, layer, key, value].join(' '))
         row[key] = value
+      }
+      for (const fg of ['ink', 'ink2', 'ink3', 'warn', 'ok']) {
+        const fgHex = dtcg[theme][fg]?.$value?.hex
+        if (!fgHex) continue
+        const ratio = wcagRatio(rgb(fgHex), surface)
+        assert(ratio >= 4.5, `WCAG 2.2 contrast failure: ${theme}.${fg} on ${role} (${layer}) = ${ratio.toFixed(2)}:1 < 4.5:1`)
       }
       row.line = lc(layer === 'solid' ? c.line : blend(c.ink, surface, stroke), surface)
       assert(block.includes('--surface-hairline: color-mix(in srgb, var(--ink) var(--glass-border-pct), transparent)'))

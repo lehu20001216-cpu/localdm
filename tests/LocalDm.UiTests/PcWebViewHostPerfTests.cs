@@ -63,10 +63,7 @@ public sealed class PcWebViewHostPerfTests
         Assert.Equal("claude/sonnet-5.5", setup.ModelId);
         Assert.True(host.CanSendWithModel);
 
-        var repo = new DirectoryInfo(AppContext.BaseDirectory);
-        while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "LocalDm.slnx"))) repo = repo.Parent;
-        Assert.NotNull(repo);
-        var assets = Path.Combine(repo!.FullName, "apps", "pc-ui", "dist");
+        var assets = Path.Combine(WpfRunner.FindRepositoryRoot(), "apps", "pc-ui", "dist");
         Assert.True(File.Exists(Path.Combine(assets, "index.html")), "先构建 PC 前端，再运行真实 WebView2 忙态拒发回归。");
         var pc = new PcWebViewWindow(assets, Path.Combine(root.Path, "webview-profile"),
             () => shell.Library.Packages.ToArray(), () => shell.Host.Session.Revision);
@@ -187,10 +184,7 @@ public sealed class PcWebViewHostPerfTests
         var shell = await composition.CreateShellAsync(CancellationToken.None);
         shell.ShowHostCommand.Execute(null);
 
-        var repo = new DirectoryInfo(AppContext.BaseDirectory);
-        while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "LocalDm.slnx"))) repo = repo.Parent;
-        Assert.NotNull(repo);
-        var assets = Path.Combine(repo!.FullName, "apps", "pc-ui", "dist");
+        var assets = Path.Combine(WpfRunner.FindRepositoryRoot(), "apps", "pc-ui", "dist");
         Assert.True(File.Exists(Path.Combine(assets, "index.html")), "先构建 PC 前端，再运行真实 WebView2 设置回归。");
 
         var pc = new PcWebViewWindow(assets, Path.Combine(root.Path, "webview-profile"),
@@ -205,7 +199,7 @@ public sealed class PcWebViewHostPerfTests
             await WaitForProductionHostAsync(browser, TimeSpan.FromSeconds(15));
 
             var opened = await browser.ExecuteScriptAsync("""
-                (()=>{const button=[...document.querySelectorAll('[role="button"]')].find(x=>x.textContent?.trim()==='设置');
+                (()=>{const button=[...document.querySelectorAll('button,[role="button"]')].find(x=>x.textContent?.trim()==='设置');
                 if(!button)return 'missing-settings-entry';button.click();return 'clicked';})()
                 """);
             Assert.Contains("clicked", opened, StringComparison.Ordinal);
@@ -219,7 +213,7 @@ public sealed class PcWebViewHostPerfTests
             await WaitForSelectorAsync(browser, "[data-testid='settings-nav-appearance'][aria-pressed='true']", TimeSpan.FromSeconds(5));
 
             var returned = await browser.ExecuteScriptAsync("""
-                (()=>{const button=[...document.querySelectorAll('[aria-label="主导航"] [role="button"]')].find(x=>x.textContent?.trim()==='主持');
+                (()=>{const button=[...document.querySelectorAll('[aria-label="主导航"] button,[aria-label="主导航"] [role="button"]')].find(x=>x.textContent?.trim()==='主持');
                 if(!button)return 'missing-host-entry';button.click();return 'clicked';})()
                 """);
             Assert.Contains("clicked", returned, StringComparison.Ordinal);
@@ -244,10 +238,7 @@ public sealed class PcWebViewHostPerfTests
         await shell.Host.LoadPackageAsync(CreateSyntheticPackage());
         shell.ShowHostCommand.Execute(null);
 
-        var repo = new DirectoryInfo(AppContext.BaseDirectory);
-        while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "LocalDm.slnx"))) repo = repo.Parent;
-        Assert.NotNull(repo);
-        var assets = Path.Combine(repo!.FullName, "apps", "pc-ui", "dist");
+        var assets = Path.Combine(WpfRunner.FindRepositoryRoot(), "apps", "pc-ui", "dist");
         Assert.True(File.Exists(Path.Combine(assets, "index.html")), "先构建 PC 前端，再运行真实 WebView2 回归采样。");
 
         var profile = Path.Combine(root.Path, "webview-profile");
@@ -276,9 +267,9 @@ public sealed class PcWebViewHostPerfTests
             await browser.ExecuteScriptAsync("document.querySelector('[aria-label=\"更多主持操作\"]')?.click()");
             await Task.Delay(100);
             var click = await browser.ExecuteScriptAsync("""
-                (()=>{const button=[...document.querySelectorAll('button')].find(x=>x.textContent?.includes('重播本幕台词'));
-                if(!button)return 'missing:'+JSON.stringify({buttons:[...document.querySelectorAll('button')].map(x=>x.textContent?.trim()).filter(Boolean),body:document.body.innerText.slice(0,1200)});
-                if(button.disabled)return 'disabled';button.click();return 'clicked';})()
+                (()=>{const button=[...document.querySelectorAll('button,[role="menuitem"]')].find(x=>x.textContent?.includes('重播本幕台词'));
+                if(!button)return 'missing:'+JSON.stringify({buttons:[...document.querySelectorAll('button,[role="menuitem"]')].map(x=>x.textContent?.trim()).filter(Boolean),body:document.body.innerText.slice(0,1200)});
+                if(button.disabled||button.getAttribute('aria-disabled')==='true')return 'disabled';button.click();return 'clicked';})()
                 """);
             Assert.Contains("clicked", click, StringComparison.Ordinal);
             await tts.ReplayStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));

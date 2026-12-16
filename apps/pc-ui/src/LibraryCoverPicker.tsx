@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { PcCoverInput, PcCoverResult, PcPackageKey, WebView2Adapter } from './webview2-adapter'
 
@@ -9,6 +9,7 @@ export type CoverPickerState = {
   onChange: (choice: PcCoverResult) => void
   /** 传了 host 就把面板挂到详情体里，触发器仍留在书名下方。 */
   host?: HTMLElement | null
+  open?: boolean
   onOpenChange?: (open: boolean) => void
 }
 
@@ -27,9 +28,15 @@ type Picker = {
 }
 
 /** 触发器与面板共用同一份状态，面板由详情体托管时也只有一个来源。 */
-export function useCoverPicker({ adapter, book, onChange }: CoverPickerState): Picker {
+export function useCoverPicker({ adapter, book, onChange, open: controlledOpen, onOpenChange }: CoverPickerState): Picker {
   const [choice, setChoice] = useState<PcCoverResult | null>(null)
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const isControlled = controlledOpen !== undefined
+  const open = isControlled ? controlledOpen : uncontrolledOpen
+  const setOpen = useCallback((next: boolean) => {
+    if (!isControlled) setUncontrolledOpen(next)
+    onOpenChange?.(next)
+  }, [isControlled, onOpenChange])
   const [phase, setPhase] = useState<Phase>('')
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
@@ -145,6 +152,7 @@ export function CoverPickerTrigger({ picker }: { picker: Picker }) {
 
 /** 面板按第二版补稿排在右侧详情体：左预览、右说明，确认块贴右下。 */
 export function CoverPickerPanel({ picker }: { picker: Picker }) {
+  const confirmId = useId()
   const { choice, phase, pending, notice } = picker
   const external = Boolean(choice?.external)
   const failed = phase === 'failed'
@@ -154,7 +162,7 @@ export function CoverPickerPanel({ picker }: { picker: Picker }) {
   const showConfirm = !external && !failed && !pending && browsing && Boolean(choice?.ticket)
   const message = failed ? LABEL.failed : notice || LABEL[phase] || (pending ? LABEL.reading : '')
   const wide = !showFigure
-  return <div className="cvp" aria-label="公开封面" aria-busy={pending}>
+  return <div className="cvp" role="region" aria-label="公开封面" aria-busy={pending}>
     {showFigure && <figure>
       <img alt="待确认封面" src={choice?.preview ?? ''} style={pending ? { opacity: .35 } : undefined} />
       <figcaption>
@@ -183,24 +191,18 @@ export function CoverPickerPanel({ picker }: { picker: Picker }) {
       </>}
     </div>
     {showConfirm && <div className="yes">
-      <p>确认有权公开，选作封面</p>
-      <button type="button" className="cta press" aria-label="确认有权公开，选作封面" onClick={() => void picker.request('apply')}>选用</button>
+      <p id={confirmId}>确认有权公开，选作封面</p>
+      <button type="button" className="cta press" aria-describedby={confirmId} onClick={() => void picker.request('apply')}>选用</button>
     </div>}
   </div>
 }
 
 /** 独立使用（含自带触发器与内联面板）的兼容形态；给了 host 则把面板送到详情体。 */
-export function LibraryCoverPicker({ adapter, book, onChange, host, onOpenChange }: CoverPickerState) {
-  const picker = useCoverPicker({ adapter, book, onChange })
-  const toggle = picker.toggle
-  const wrapped: Picker = {
-    ...picker,
-    toggle: () => { toggle(); onOpenChange?.(!picker.open) },
-    close: () => { picker.close(); onOpenChange?.(false) },
-  }
-  const panel = wrapped.open ? <CoverPickerPanel picker={wrapped} /> : null
+export function LibraryCoverPicker({ adapter, book, onChange, host, open, onOpenChange }: CoverPickerState) {
+  const picker = useCoverPicker({ adapter, book, onChange, open, onOpenChange })
+  const panel = picker.open ? <CoverPickerPanel picker={picker} /> : null
   return <section className="ov-sec" aria-label="公开封面">
-    <CoverPickerTrigger picker={wrapped} />
+    <CoverPickerTrigger picker={picker} />
     {host ? panel && createPortal(panel, host) : panel}
   </section>
 }

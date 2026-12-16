@@ -57,7 +57,7 @@ export function VoiceStatus({state,adapter,onTranscript}:{state:Snapshot;adapter
       {d.status==='ready'&&<Button variant="secondary" size="sm" onClick={()=>{const text=adapter.takeDictation();if(text)onTranscript(text)}}>填入输入框</Button>}
       <Button variant="ghost" size="icon" aria-label="取消听写" onClick={()=>adapter.cancelDictation()}><X size={14}/></Button>
     </div>}
-    {a.status!=='idle'&&<div className="audio-status" data-testid="audio-status" aria-label={audioLabel}>
+    {a.status!=='idle'&&<div className="audio-status" data-testid="audio-status" role="status" aria-label={audioLabel}>
       <AudioLines size={15} aria-hidden="true"/><span>{audioLabel}</span><span className="speech-rate">{rateLabel(state.speechRate)}</span>
       {active&&<><span className="audio-progress" role="progressbar" aria-label="模拟朗读进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={a.available?Math.round(a.played/a.available*100):0}><span style={{width:(a.available?100*a.played/a.available:0)+'%'}}/></span><Button variant="ghost" size="sm" onClick={()=>adapter.stopReading()}>停止朗读</Button></>}
     </div>}

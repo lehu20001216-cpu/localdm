@@ -268,7 +268,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     /// 平板材料由 <see cref="TabletMaterials.Ensure"/> 保证（读旁路文件，没有才准备）。
     /// </summary>
     public async Task SetPackageAsync(ScriptPackage? package, string? packagePath, Func<Task>? loadDesktop = null,
-        string? endedSessionId = null, bool restart = false)
+        string? endedSessionId = null, bool restart = false, bool keepSeats = false)
     {
         await _gate.WaitAsync();
         try
@@ -279,6 +279,29 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             {
                 // 先完成桌面切局/归档，再让平板离开旧剧本：若归档失败中止重启，平板仍留在原局。
                 if (loadDesktop is not null) { await loadDesktop(); }
+                if (keepSeats && restart && package is not null && !string.IsNullOrEmpty(packagePath)
+                    && !(package.Tablet is null && package.PackageId == LocalDm.App.Demo.DemoPackage.PackageId))
+                {
+                    _package = package;
+                    PrivateGrantStatus = string.Empty;
+                    OnPropertyChanged(nameof(StoryTitle));
+                    try
+                    {
+                        var ready = await Task.Run(() => TabletMaterials.Ensure(package, packagePath));
+                        var gameId = ReaderGameId(PackageTabletContent.ReaderStoryId(ready), restart: true);
+                        _content.SetKeepingSeats(await Task.Run(() => new PackageTabletContent(ready,
+                            TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail, packagePath)));
+                        SetReady($"已保留原座位重新开局，当前剧本：《{package.Title}》。");
+                        return;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "保留座位重开备材料失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
+                        _content.SetNone();
+                        SetReady("这本剧本的平板材料没有备好，这一局请用纸质材料。电脑端主持不受影响。");
+                        return;
+                    }
+                }
                 if (endedSessionId is not null && _package is not null)
                     ReaderGameId(PackageTabletContent.ReaderStoryId(_package), restart: true);
                 _package = null;
