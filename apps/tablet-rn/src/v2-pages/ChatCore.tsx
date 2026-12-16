@@ -13,6 +13,7 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { v2ChatInputBottom } from '../components/androidLayout';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import {
@@ -226,9 +227,20 @@ export function ChatCore(p: ChatCoreProps) {
   const [cursorPos, setCursorPos] = useState(p.draft.length);
   const [controlledSel, setControlledSel] = useState<{ start: number; end: number } | undefined>(undefined);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+  const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
   const composingRef = useRef(false);
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', () => setAndroidKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardVisible(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   // 回滚历史与回到最新状态
   const followingRef = useRef(true);
@@ -294,6 +306,10 @@ export function ChatCore(p: ChatCoreProps) {
   }, [dismissedAt, mentionQuery]);
 
   const mentionBarOpen = Boolean(mentionQuery && dismissedAt !== mentionQuery.start);
+  useAndroidBack(55, mentionBarOpen, () => {
+    if (mentionQuery) setDismissedAt(mentionQuery.start);
+    return true;
+  });
   const mentionCandidates = useMemo(() => {
     if (!mentionQuery) return { showHost: false, peers: [] as readonly TalkRoleOption[] };
     const q = mentionQuery.query.trim().toLowerCase();
@@ -415,12 +431,12 @@ export function ChatCore(p: ChatCoreProps) {
   const chatW = Math.min(tall ? 738 : 880, w - 48);
   const chatLeft = (w - chatW) / 2;
   const chTop = 66 + dt + (whisperHeaderShifted ? 34 : 0);
-  const chBottom = 208 + db;
+  const chBottom = androidKeyboardVisible ? 148 : 208 + db;
   const chHeight = Math.max(200, h - chTop - chBottom);
 
   const inputLiftStyle = useAnimatedStyle(() => ({
-    bottom: Math.max(72 + db, keyboardInset.value + 12),
-  }), [db, keyboardInset]);
+    bottom: v2ChatInputBottom(androidKeyboardVisible, keyboardInset.value, db),
+  }), [androidKeyboardVisible, db, keyboardInset]);
 
   const placeholderText = p.placeholderOverride
     ? p.placeholderOverride
@@ -454,7 +470,7 @@ export function ChatCore(p: ChatCoreProps) {
 
   return (
     <View style={StyleSheet.absoluteFill}>
-      <Frame {...p.frame} section={p.section}>
+      <Frame {...p.frame} section={p.section} hideNav={androidKeyboardVisible}>
         {/* 私聊专属顶部居中副标题 */}
         {p.section === 'whisper' && (
           <View
@@ -571,9 +587,11 @@ export function ChatCore(p: ChatCoreProps) {
                 accessibilityLabel="回到最新"
                 onPress={() => scrollToLatest(true)}
               >
-                <Capsule radius={26} style={styles.backLatestCap}>
-                  <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: c.ink }}>回到最新</Text>
-                </Capsule>
+                {({ pressed }) => (
+                  <Capsule radius={26} pressed={pressed} style={styles.backLatestCap}>
+                    <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: c.ink }}>回到最新</Text>
+                  </Capsule>
+                )}
               </V2Pressable>
             </View>
           )}

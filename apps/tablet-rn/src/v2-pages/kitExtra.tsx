@@ -15,6 +15,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
+import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { APP_MOTION } from '../theme/appMotion';
 import { verticalColumns } from '../v2/fanLayout';
 import { Capsule, HoldDial, type HoldProps, Icon, Rise, V2Pressable, VerticalText, useHoldGesture } from '../v2/kit';
@@ -544,16 +545,17 @@ export function FloatingPill({
 }) {
   const { c } = useV2();
   const durMs = APP_MOTION.ringEnter.duration;
-  const content = (
+  const renderContent = (pressed = false) => (
     <Rise from={22} duration={durMs}>
       <Capsule
         radius={24}
+        pressed={pressed}
         style={[
           styles.floCap,
           {
             paddingLeft: 18,
             paddingRight: compactRight ? 8 : 20,
-            backgroundColor: mix(c.pop, 0.84),
+            ...(Platform.OS === 'android' ? null : { backgroundColor: mix(c.pop, 0.84) }),
           },
         ]}
       >
@@ -570,11 +572,11 @@ export function FloatingPill({
           accessibilityLabel={label}
           onPress={onPress}
         >
-          {content}
+          {({ pressed }) => renderContent(pressed)}
         </V2Pressable>
       ) : (
         <View testID={testID} accessibilityRole="text" accessibilityLiveRegion="polite" accessibilityLabel={label}>
-          {content}
+          {renderContent(false)}
         </View>
       )}
     </View>
@@ -639,21 +641,37 @@ export function BackdropBlur({
   onPress?: () => void;
   label?: string;
 }) {
-  const { c, dark, glass } = useV2();
+  const { c, dark, glass, reduced } = useV2();
   const webBlur = { backdropFilter: `blur(${blurPx}px)` } as object;
+  const androidGlassVeil = Platform.OS === 'android' && glass !== 'solid';
   return (
     <View pointerEvents={onPress ? 'box-none' : 'none'} style={StyleSheet.absoluteFill}>
-      {glass !== 'solid' &&
-        (Platform.OS === 'web' ? (
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, webBlur]} />
-        ) : (
-          <BlurView
-            intensity={blurPx > 16 ? 40 : 22}
-            tint={dark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'}
-            style={StyleSheet.absoluteFill}
-          />
-        ))}
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(${c.veil},${opacity})` }]} />
+      {androidGlassVeil ? (
+        <AndroidLiquidGlass
+          dark={dark}
+          variant={glass}
+          role="veil"
+          baseColor={c.bg}
+          solidColor={c.bg}
+          veilOpacity={opacity}
+          reduced={reduced}
+          showRim={false}
+        />
+      ) : (
+        <>
+          {glass !== 'solid' &&
+            (Platform.OS === 'web' ? (
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, webBlur]} />
+            ) : (
+              <BlurView
+                intensity={blurPx > 16 ? 40 : 22}
+                tint={dark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'}
+                style={StyleSheet.absoluteFill}
+              />
+            ))}
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(${c.veil},${opacity})` }]} />
+        </>
+      )}
       {onPress && (
         <Pressable
           accessibilityRole="button"

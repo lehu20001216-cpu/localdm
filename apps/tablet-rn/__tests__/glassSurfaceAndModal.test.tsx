@@ -88,6 +88,9 @@ jest.mock('react-native-reanimated', () => {
 });
 
 jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
+jest.mock('../src/components/AndroidLiquidGlass', () =>
+  jest.requireActual('../src/components/AndroidLiquidGlass.android'),
+);
 
 jest.mock('react-native', () => {
   const React = require('react');

@@ -1,9 +1,24 @@
-import { androidGlassAlpha, talkInputBottom } from '../src/components/androidLayout';
+import { androidGlassAlpha, talkInputBottom, v2ChatInputBottom, v2NavGap } from '../src/components/androidLayout';
 
 test('adjustResize avoids adding Android keyboard height twice', () => {
   expect(talkInputBottom(true, 0)).toBe(12);
   expect(talkInputBottom(false, 0)).toBe(94);
   expect(talkInputBottom(false, 300)).toBe(312);
+});
+
+test('v2ChatInputBottom drops bottom-nav gap when Android IME is open and preserves iOS inset', () => {
+  expect(v2ChatInputBottom(true, 0, 16)).toBe(12);
+  expect(v2ChatInputBottom(false, 0, 0)).toBe(72);
+  expect(v2ChatInputBottom(false, 0, 16)).toBe(88);
+  expect(v2ChatInputBottom(false, 300, 16)).toBe(312);
+});
+
+test('v2NavGap stays 56 on standard/16:10 tablets and tightens on compact Android widths', () => {
+  expect(v2NavGap(1280)).toBe(56);
+  expect(v2NavGap(1194)).toBe(56);
+  expect(v2NavGap(800)).toBe(56);
+  expect(v2NavGap(700)).toBe(36);
+  expect(v2NavGap(600)).toBe(24);
 });
 
 test.each([false, true])('Android clear and regular glass remain distinct, dark=%s', dark => {

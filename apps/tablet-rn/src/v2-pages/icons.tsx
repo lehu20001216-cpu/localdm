@@ -126,28 +126,31 @@ export type ExtraIconName = keyof typeof EXTRA_ICONS;
 export function ExtraIcon({ name, size = 23, color }: { name: ExtraIconName; size?: number; color: string }) {
   const def: { sf: SFSymbol; els: IconElem[] } = EXTRA_ICONS[name];
   const resolvedSize = (name === 'play' || name === 'pause' || name === 'stop') && size === 23 ? 19 : size;
+  const strokeProps = {
+    stroke: color,
+    strokeWidth: 1.65,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+  };
   const drawn = (
     <Svg
       width={resolvedSize}
       height={resolvedSize}
       viewBox="0 0 24 24"
       fill="none"
-      stroke={color}
-      strokeWidth={1.65}
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      {...strokeProps}
     >
       {def.els.map((el, k) => {
         if (el.kind === 'path') {
-          return <Path key={k} d={el.d} fill={el.fill ? color : 'none'} />;
+          return <Path key={k} d={el.d} fill={el.fill ? color : 'none'} {...strokeProps} />;
         }
         if (el.kind === 'circle') {
-          return <Circle key={k} cx={el.cx} cy={el.cy} r={el.r} fill={el.fill ? color : 'none'} />;
+          return <Circle key={k} cx={el.cx} cy={el.cy} r={el.r} fill={el.fill ? color : 'none'} {...strokeProps} />;
         }
         if (el.kind === 'line') {
-          return <Line key={k} x1={el.x1} y1={el.y1} x2={el.x2} y2={el.y2} />;
+          return <Line key={k} x1={el.x1} y1={el.y1} x2={el.x2} y2={el.y2} {...strokeProps} />;
         }
-        return <Rect key={k} x={el.x} y={el.y} width={el.w} height={el.h} rx={el.rx ?? 0} fill={el.fill ? color : 'none'} />;
+        return <Rect key={k} x={el.x} y={el.y} width={el.w} height={el.h} rx={el.rx ?? 0} fill={el.fill ? color : 'none'} {...strokeProps} />;
       })}
     </Svg>
   );

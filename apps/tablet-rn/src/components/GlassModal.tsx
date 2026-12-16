@@ -9,6 +9,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { AndroidLiquidGlass } from './AndroidLiquidGlass';
 import { GlassSurface } from './GlassSurface';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION, SHAPE } from '../theme/tokens';
@@ -127,6 +128,16 @@ export function GlassModal({
           dimStyle,
         ]}
       >
+        {Platform.OS === 'android' && blurDim && !transparentDim ? (
+          <AndroidLiquidGlass
+            dark={palette.isDark}
+            variant="regular"
+            role="veil"
+            baseColor={palette.isDark ? APP_COLORS.nightDeep : COLORS.day.bg}
+            veilOpacity={palette.isDark ? 0.56 : 0.28}
+            showRim={false}
+          />
+        ) : null}
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
       </Animated.View>
 

@@ -62,7 +62,9 @@
       [
         "expo-navigation-bar",
         {
-          "hidden": true
+          "hidden": true,
+          "style": "auto",
+          "enforceContrast": false
         }
       ]
     ],
@@ -79,7 +81,8 @@
     },
     "androidStatusBar": {
       "hidden": true,
-      "translucent": false
+      "translucent": true,
+      "backgroundColor": "#00000000"
     }
   }
 }

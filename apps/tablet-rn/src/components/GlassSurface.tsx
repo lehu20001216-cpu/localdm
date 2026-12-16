@@ -6,6 +6,7 @@ import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { SHAPE } from '../theme/tokens';
 import { androidGlassAlpha } from './androidLayout';
+import { AndroidLiquidGlass } from './AndroidLiquidGlass';
 import { alpha as designAlpha } from '../theme/design';
 import { APP_COLORS, APP_GLASS } from '../theme/appColors';
 
@@ -200,6 +201,18 @@ export function GlassSurface({
         tintColor && !modal ? (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tintColor }]} />
         ) : null
+      ) : androidFallback ? (
+        <AndroidLiquidGlass
+          dark={palette.isDark}
+          variant={glassPref}
+          role={modal ? 'modal' : 'chrome'}
+          borderRadius={borderRadius}
+          baseColor={palette.panel}
+          tintColor={modal ? modalTint : tintColor}
+          solidColor={palette.panel}
+          reduceTransparency={reduceTransparency}
+          showRim={chrome !== 'none'}
+        />
       ) : (
         <LinearGradient
           pointerEvents="none"
@@ -209,7 +222,7 @@ export function GlassSurface({
           style={StyleSheet.absoluteFill}
         />
       )}
-      {chrome !== 'none' && Platform.OS !== 'web' ? (
+      {chrome !== 'none' && Platform.OS !== 'web' && !androidFallback ? (
         <View
           pointerEvents="none"
           style={[
