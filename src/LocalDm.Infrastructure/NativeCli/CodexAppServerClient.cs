@@ -24,12 +24,18 @@ namespace LocalDm.Infrastructure.NativeCli;
 /// </summary>
 public sealed class CodexAppServerClient : IDisposable
 {
+    internal static readonly TimeSpan DefaultTurnTimeout = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan DefaultInterruptDrainTimeout = TimeSpan.FromSeconds(2);
+
     private readonly Func<string, string?> _resolve;
     private readonly IReadOnlyDictionary<string, string?> _env;
     private readonly IProcessJobTracker _jobTracker;
+    private readonly Func<string, string, IReadOnlyDictionary<string, string?>, ICodexAppServerProcess> _processFactory;
+    private readonly TimeSpan _turnTimeout;
+    private readonly TimeSpan _interruptDrainTimeout;
     private readonly SemaphoreSlim _turnLock = new(1, 1);
     private readonly object _procGate = new();
-    private Process? _process;
+    private ICodexAppServerProcess? _process;
     private CliSandbox? _sandbox;
     private int _nextRequestId;
     private bool _initialized;
@@ -54,6 +60,25 @@ public sealed class CodexAppServerClient : IDisposable
         _resolve = executableResolver;
         _env = safeEnvironment;
         _jobTracker = jobTracker ?? new WindowsProcessJobTracker();
+        _processFactory = StartTrackedAppServerProcess;
+        _turnTimeout = DefaultTurnTimeout;
+        _interruptDrainTimeout = DefaultInterruptDrainTimeout;
+    }
+
+    internal CodexAppServerClient(
+        Func<string, string?> executableResolver,
+        IReadOnlyDictionary<string, string?> safeEnvironment,
+        Func<string, string, IReadOnlyDictionary<string, string?>, ICodexAppServerProcess> processFactory,
+        TimeSpan? turnTimeout = null,
+        TimeSpan? interruptDrainTimeout = null,
+        IProcessJobTracker? jobTracker = null)
+    {
+        _resolve = executableResolver;
+        _env = safeEnvironment;
+        _jobTracker = jobTracker ?? new WindowsProcessJobTracker();
+        _processFactory = processFactory;
+        _turnTimeout = turnTimeout ?? DefaultTurnTimeout;
+        _interruptDrainTimeout = interruptDrainTimeout ?? DefaultInterruptDrainTimeout;
     }
 
     /// <summary>
@@ -146,18 +171,36 @@ public sealed class CodexAppServerClient : IDisposable
 
         await _turnLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         var emittedAnyDelta = false;
-        Process? proc = null;
+        ICodexAppServerProcess? proc = null;
         string? threadId = null;
         string? turnId = null;
         var completed = false;
+        var interruptHandled = false;
         try
         {
+            using var turnTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            turnTimeoutCts.CancelAfter(_turnTimeout);
+            var turnToken = turnTimeoutCts.Token;
+
             var systemHash = ComputeSystemHash(request.Messages);
             var currentPhaseMarker = ExtractPhaseMarker(request.Messages.Count > 0 ? request.Messages[^1].Content : null);
             var currentPhaseNumber = ParsePhaseNumber(currentPhaseMarker);
             var (assistantCount, lastAssistantContent) = InspectAssistantHistory(request.Messages);
             var reusedActiveThread = false;
-            proc = await EnsureInitializedAsync(executable, request.Timing, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                proc = await EnsureInitializedAsync(executable, request.Timing, turnToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                interruptHandled = true;
+                throw new DomainRuleException(DomainErrorCode.REQUEST_CANCELLED, "模型请求已取消。");
+            }
+            catch (OperationCanceledException)
+            {
+                interruptHandled = true;
+                throw new CodexAppServerFallbackException("app-server 初始化超时。");
+            }
             lock (_procGate)
             {
                 var phaseValid = _activePhaseNumber is null || (currentPhaseNumber is not null && currentPhaseNumber >= _activePhaseNumber);
@@ -223,10 +266,23 @@ public sealed class CodexAppServerClient : IDisposable
             {
                 try
                 {
-                    threadId = await StartEphemeralThreadAsync(proc, modelArg, request.Timing, cancellationToken).ConfigureAwait(false);
+                    threadId = await StartEphemeralThreadAsync(proc, modelArg, request.Timing, turnToken).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException && ex is not DomainRuleException)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
+                    interruptHandled = true;
+                    ResetProcess();
+                    throw new DomainRuleException(DomainErrorCode.REQUEST_CANCELLED, "模型请求已取消。");
+                }
+                catch (OperationCanceledException)
+                {
+                    interruptHandled = true;
+                    ResetProcess();
+                    throw new CodexAppServerFallbackException("app-server 创建线程超时。");
+                }
+                catch (Exception ex) when (ex is not DomainRuleException && ex is not CodexAppServerFallbackException)
+                {
+                    interruptHandled = true;
                     ResetProcess();
                     throw new CodexAppServerFallbackException("app-server 创建线程失败：" + ex.GetType().Name);
                 }
@@ -255,10 +311,23 @@ public sealed class CodexAppServerClient : IDisposable
 
             try
             {
-                await WriteJsonLineAsync(proc, turnPayload, cancellationToken).ConfigureAwait(false);
+                await WriteJsonLineAsync(proc, turnPayload, turnToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                interruptHandled = true;
+                ResetProcess();
+                throw new DomainRuleException(DomainErrorCode.REQUEST_CANCELLED, "模型请求已取消。");
+            }
+            catch (OperationCanceledException)
+            {
+                interruptHandled = true;
+                ResetProcess();
+                throw new CodexAppServerFallbackException("app-server 发送请求超时。");
+            }
+            catch (Exception ex)
+            {
+                interruptHandled = true;
                 ResetProcess();
                 throw new CodexAppServerFallbackException("app-server 发送请求失败：" + ex.GetType().Name);
             }
@@ -272,15 +341,28 @@ public sealed class CodexAppServerClient : IDisposable
                 string? line;
                 try
                 {
-                    line = await proc.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                    line = await proc.ReadLineAsync(turnToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
+                    interruptHandled = true;
                     await InterruptOrResetAsync(proc, threadId!, turnId).ConfigureAwait(false);
                     throw new DomainRuleException(DomainErrorCode.REQUEST_CANCELLED, "模型请求已取消。");
                 }
+                catch (OperationCanceledException)
+                {
+                    interruptHandled = true;
+                    ResetProcess();
+                    if (!emittedAnyDelta)
+                    {
+                        throw new CodexAppServerFallbackException("app-server 响应超时（120 秒）。");
+                    }
+
+                    throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, "Codex 常驻通道请求超时（120 秒）。");
+                }
                 catch (Exception ex)
                 {
+                    interruptHandled = true;
                     ResetProcess();
                     if (!emittedAnyDelta)
                     {
@@ -292,6 +374,7 @@ public sealed class CodexAppServerClient : IDisposable
 
                 if (line is null)
                 {
+                    interruptHandled = true;
                     ResetProcess();
                     if (!emittedAnyDelta)
                     {
@@ -306,8 +389,23 @@ public sealed class CodexAppServerClient : IDisposable
                     continue;
                 }
 
-                using var doc = JsonDocument.Parse(line);
-                var step = ParseTurnMessage(doc.RootElement, turnReqId, emittedAnyDelta);
+                AppServerStep step;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    step = ParseTurnMessage(doc.RootElement, turnReqId, emittedAnyDelta);
+                }
+                catch (JsonException)
+                {
+                    interruptHandled = true;
+                    ResetProcess();
+                    if (!emittedAnyDelta)
+                    {
+                        throw new CodexAppServerFallbackException("app-server 返回无效 JSON。");
+                    }
+
+                    throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, "Codex 常驻通道 JSON 格式无效。");
+                }
                 if (step.EventKind is not null)
                 {
                     request.Timing?.MarkFirstEvent(step.EventKind);
@@ -320,6 +418,7 @@ public sealed class CodexAppServerClient : IDisposable
 
                 if (step.FallbackError is not null)
                 {
+                    interruptHandled = true;
                     ResetProcess();
                     throw new CodexAppServerFallbackException(step.FallbackError);
                 }
@@ -333,7 +432,12 @@ public sealed class CodexAppServerClient : IDisposable
                     }
                     if (step.KillProcess)
                     {
+                        interruptHandled = true;
                         ResetProcess();
+                    }
+                    else if (step.EventKind is "turn/completed" or "turn.start.ack")
+                    {
+                        interruptHandled = true;
                     }
 
                     throw new DomainRuleException(step.DomainErrorCode, step.DomainError);
@@ -412,7 +516,7 @@ public sealed class CodexAppServerClient : IDisposable
                 {
                     ClearActiveThreadLocked();
                 }
-                if (proc is not null && threadId is not null)
+                if (!interruptHandled && proc is not null && threadId is not null)
                 {
                     await InterruptOrResetAsync(proc, threadId, turnId).ConfigureAwait(false);
                 }
@@ -421,12 +525,12 @@ public sealed class CodexAppServerClient : IDisposable
         }
     }
 
-    private async Task<Process> EnsureInitializedAsync(
+    private async Task<ICodexAppServerProcess> EnsureInitializedAsync(
         string executable,
         TurnTimingRecorder? timing,
         CancellationToken cancellationToken)
     {
-        Process? proc;
+        ICodexAppServerProcess? proc;
         bool needInit;
         lock (_procGate)
         {
@@ -445,8 +549,7 @@ public sealed class CodexAppServerClient : IDisposable
             if (_process is null)
             {
                 _sandbox ??= CliSandbox.Create();
-                var started = StartAppServerProcess(executable, _sandbox.Path, _env);
-                _jobTracker.Attach(started);
+                var started = _processFactory(executable, _sandbox.Path, _env);
                 _process = started;
                 _initialized = false;
                 _warmedThreadId = null;
@@ -507,7 +610,7 @@ public sealed class CodexAppServerClient : IDisposable
     }
 
     private async Task<string> StartEphemeralThreadAsync(
-        Process proc,
+        ICodexAppServerProcess proc,
         string modelArg,
         TurnTimingRecorder? timing,
         CancellationToken cancellationToken)
@@ -538,38 +641,51 @@ public sealed class CodexAppServerClient : IDisposable
             ?? throw new InvalidOperationException("missing thread id");
     }
 
-    private static async Task<JsonElement> ReadResponseForIdAsync(
-        Process proc,
+    private async Task<JsonElement> ReadResponseForIdAsync(
+        ICodexAppServerProcess proc,
         int expectedId,
         CancellationToken cancellationToken)
     {
         while (true)
         {
-            var line = await proc.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false)
+            var line = await proc.ReadLineAsync(cancellationToken).ConfigureAwait(false)
                 ?? throw new EndOfStreamException("app-server stdout closed");
             if (string.IsNullOrWhiteSpace(line) || !line.TrimStart().StartsWith('{'))
             {
                 continue;
             }
 
-            using var doc = JsonDocument.Parse(line);
-            if (doc.RootElement.TryGetProperty("id", out var idEl) &&
-                idEl.ValueKind == JsonValueKind.Number &&
-                idEl.GetInt32() == expectedId)
+            JsonDocument doc;
+            try
             {
-                return doc.RootElement.Clone();
+                doc = JsonDocument.Parse(line);
+            }
+            catch (JsonException)
+            {
+                ResetProcess();
+                throw new CodexAppServerFallbackException("app-server 响应 JSON 格式无效。");
+            }
+
+            using (doc)
+            {
+                if (doc.RootElement.TryGetProperty("id", out var idEl) &&
+                    idEl.ValueKind == JsonValueKind.Number &&
+                    idEl.TryGetInt32(out var idVal) &&
+                    idVal == expectedId)
+                {
+                    return doc.RootElement.Clone();
+                }
             }
         }
     }
 
-    private static async Task WriteJsonLineAsync(Process proc, object payload, CancellationToken cancellationToken)
+    private static async Task WriteJsonLineAsync(ICodexAppServerProcess proc, object payload, CancellationToken cancellationToken)
     {
         var json = JsonSerializer.Serialize(payload);
-        await proc.StandardInput.WriteLineAsync(json.AsMemory(), cancellationToken).ConfigureAwait(false);
-        await proc.StandardInput.FlushAsync(cancellationToken).ConfigureAwait(false);
+        await proc.WriteLineAsync(json, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task InterruptOrResetAsync(Process proc, string threadId, string? turnId)
+    private async Task InterruptOrResetAsync(ICodexAppServerProcess proc, string threadId, string? turnId)
     {
         if (string.IsNullOrEmpty(turnId))
         {
@@ -579,7 +695,7 @@ public sealed class CodexAppServerClient : IDisposable
 
         try
         {
-            using var drainCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            using var drainCts = new CancellationTokenSource(_interruptDrainTimeout);
             await WriteJsonLineAsync(proc, new
             {
                 jsonrpc = "2.0",
@@ -590,7 +706,7 @@ public sealed class CodexAppServerClient : IDisposable
 
             while (true)
             {
-                var line = await proc.StandardOutput.ReadLineAsync(drainCts.Token).ConfigureAwait(false);
+                var line = await proc.ReadLineAsync(drainCts.Token).ConfigureAwait(false);
                 if (line is null)
                 {
                     ResetProcess();
@@ -607,6 +723,16 @@ public sealed class CodexAppServerClient : IDisposable
         {
             ResetProcess();
         }
+    }
+
+    private ICodexAppServerProcess StartTrackedAppServerProcess(
+        string executable,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?> safeEnv)
+    {
+        var started = StartAppServerProcess(executable, workingDirectory, safeEnv);
+        _jobTracker.Attach(started);
+        return new ProcessCodexAppServerProcess(started);
     }
 
     private static Process StartAppServerProcess(
@@ -709,7 +835,7 @@ public sealed class CodexAppServerClient : IDisposable
             {
                 if (!proc.HasExited)
                 {
-                    proc.Kill(entireProcessTree: true);
+                    proc.Kill();
                 }
             }
             catch
@@ -1021,6 +1147,37 @@ public sealed class CodexAppServerClient : IDisposable
 
         return int.TryParse(phaseMarker.AsSpan(numStart, slash - numStart), out var num) ? num : null;
     }
+    private sealed class ProcessCodexAppServerProcess(Process process) : ICodexAppServerProcess
+    {
+        public bool HasExited => process.HasExited;
+
+        public async ValueTask WriteLineAsync(string line, CancellationToken cancellationToken)
+        {
+            await process.StandardInput.WriteLineAsync(line.AsMemory(), cancellationToken).ConfigureAwait(false);
+            await process.StandardInput.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        public ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) =>
+            process.StandardOutput.ReadLineAsync(cancellationToken);
+
+        public void Kill()
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+
+        public void Dispose() => process.Dispose();
+    }
+}
+
+internal interface ICodexAppServerProcess : IDisposable
+{
+    bool HasExited { get; }
+    ValueTask WriteLineAsync(string line, CancellationToken cancellationToken);
+    ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken);
+    void Kill();
 }
 
 internal sealed class CodexAppServerFallbackException(string reason) : Exception(reason);
