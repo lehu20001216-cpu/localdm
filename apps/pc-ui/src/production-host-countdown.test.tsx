@@ -43,7 +43,7 @@ describe('生产主持台倒计时', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    expect(screen.getByText('04:59')).toBeVisible()
-    expect(document.querySelector('.p3-countdown-hero')).not.toBeNull()
+    expect(screen.getByTestId('countdown-ring')).toBeVisible()
+    expect(screen.getByTestId('countdown-timer')).toHaveTextContent('04:59')
   })
 })

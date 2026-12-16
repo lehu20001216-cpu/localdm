@@ -91,7 +91,8 @@ describe('生产主持台单行语音胶囊', () => {
     expect(subtitle).toHaveTextContent('合成测试文本 b')
     expect(within(subtitle).getByRole('status')).toHaveTextContent('语音暂不可用，请看字幕')
     expect(screen.getAllByText('语音暂不可用，请看字幕')).toHaveLength(1)
-    fireEvent.click(within(subtitle).getByRole('button', { name: '重播这一段' }))
+    const replayButtons = screen.getAllByRole('button', { name: '重播这一段' })
+    fireEvent.click(replayButtons[replayButtons.length - 1])
     expect(sent).toContainEqual({ command: 'host.replay', payload: { text: 'b' } })
   })
 

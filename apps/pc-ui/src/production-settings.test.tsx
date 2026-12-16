@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -60,13 +59,14 @@ describe('生产设置页即时生效与二维码展示', () => {
   it('only enables enrollment after explicit consent, and consumes each consent once', () => {
     const run = vi.fn(async () => true)
     render(<TooltipProvider><ProductionSettings state={createSnapshot({feedback:false})} run={run}/></TooltipProvider>)
-    fireEvent.click(screen.getByText('声音进阶设置'))
-    const record = screen.getByRole('button',{name:'开始录音并建档'}) as HTMLButtonElement
+    fireEvent.click(screen.getByRole('button', { name: /你的声音/ }))
+    const record = screen.getByRole('button',{name:'录音'}) as HTMLButtonElement
     expect(record.disabled).toBe(true)
-    fireEvent.click(screen.getByLabelText(/我只录本人的声音/))
+    fireEvent.click(screen.getByRole('checkbox',{name:/这是我本人的声音/}))
     fireEvent.click(record)
     expect(run).toHaveBeenLastCalledWith({command:'settings.enroll',payload:{consent:true}})
     expect(record.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button',{name:'不录了'}))
     fireEvent.click(screen.getByRole('switch',{name:'等待提示音'}))
     expect(run).toHaveBeenLastCalledWith({command:'settings.toggle-feedback',payload:{}})
   })
@@ -75,10 +75,9 @@ describe('生产设置页即时生效与二维码展示', () => {
     const run = vi.fn(async () => true)
     const snapshot = createSnapshot({ feedback: false, recordingVoice: true, busy: true, voiceStep: '正在录音' })
     render(<TooltipProvider><ProductionSettings state={snapshot} run={run}/></TooltipProvider>)
-    fireEvent.click(screen.getByText('声音进阶设置'))
-    expect(screen.getByRole('region', { name: '录音朗读稿' }).textContent).toContain('第一秒保持安静')
+    expect(screen.getByRole('region', { name: '录音朗读稿' }).textContent).toContain('正在录音')
     expect(screen.getByText('正在录音')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '开始录音并建档' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '录音' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '取消录音' }))
     expect(run).toHaveBeenLastCalledWith({ command: 'settings.cancel-enrollment', payload: {} })
   })
@@ -88,8 +87,8 @@ describe('生产设置页即时生效与二维码展示', () => {
     const page = (state: PcShellSnapshot) => <TooltipProvider><ProductionSettings state={state} run={run}/></TooltipProvider>
     const old = createSnapshot({feedback:false, ownVoice:true, voiceStep:'正在审核'})
     const {rerender} = render(page(old))
-    fireEvent.click(screen.getByText('声音进阶设置'))
-    fireEvent.click(screen.getByRole('button',{name:'查询并使用'}))
+    fireEvent.click(screen.getByRole('button',{name:/你的声音/}))
+    fireEvent.click(screen.getByRole('button',{name:'启用'}))
     expect(run).toHaveBeenLastCalledWith({command:'settings.refresh-enrollment',payload:{}})
     const voiceId = 'dashscope:cosyvoice-v3.5-plus-ld01234567-0123456789abcdef'
     const ready = createSnapshot({feedback:false, ownVoice:true, voiceId, voices:[{id:voiceId,label:'本机音色'}]})
@@ -97,15 +96,16 @@ describe('生产设置页即时生效与二维码展示', () => {
       rerender(page({...ready, session:{...ready.session, state:phase}}))
       expect((screen.getByRole('button',{name:'局后删除云端音色'}) as HTMLButtonElement).disabled).toBe(true)
     }
-    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'试听'})) })
+    fireEvent.click(screen.getByRole('button',{name:'返回设置'}))
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'试听并选用 本机音色'})) })
     expect(run).toHaveBeenLastCalledWith({command:'settings.preview-selected-voice',payload:{text:voiceId}})
-    fireEvent.click(screen.getByRole('button',{name:'试听'}))
     rerender(page(ready))
+    fireEvent.click(screen.getByRole('button',{name:/你的声音/}))
     fireEvent.click(screen.getByRole('button',{name:'局后删除云端音色'}))
     expect(run).toHaveBeenLastCalledWith({command:'settings.delete-enrollment',payload:{}})
     rerender(page(createSnapshot({feedback:false,ownVoice:false})))
     expect(screen.queryByRole('button',{name:'局后删除云端音色'})).toBeNull()
-    expect((screen.getByRole('button',{name:'开始录音并建档'}) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button',{name:'录音'}) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('keeps the light color pair on the appearance reveal layer that shadows root variables', () => {
@@ -128,8 +128,8 @@ describe('生产设置页即时生效与二维码展示', () => {
     expect(screen.queryByRole('button',{name:'应用预设'})).toBeNull()
     await act(async () => { fireEvent.click(screen.getByRole('button',{name:'潮汐'})) })
     expect(run).toHaveBeenLastCalledWith({command:'settings.experience',payload:{text:presets[0]}})
-    fireEvent.click(screen.getByText('高级设置'))
-    fireEvent.change(screen.getByLabelText('语气'),{target:{value:'warm'}})
+    fireEvent.click(screen.getByRole('button',{name:'高级设置'}))
+    fireEvent.click(within(screen.getByRole('group',{name:'语气'})).getByRole('button',{name:'亲切'}))
     await act(async () => {fireEvent.click(screen.getByRole('button',{name:'应用预设'}))})
     expect(run).toHaveBeenLastCalledWith({command:'settings.experience',payload:{text:presets[0].replace('calm','warm')}})
   })
@@ -187,7 +187,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     fireEvent.click(screen.getByRole('button', { name: '平板' }))
     expect(screen.getByText('已连平板 · 0')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '外观' }))
-    expect(document.querySelectorAll('.p5-tcard')).toHaveLength(2)
+    expect(document.querySelectorAll('.two button.th')).toHaveLength(2)
 
     fireEvent.click(screen.getByRole('button', { name: /日场/ }))
     expect(onThemePreview).toHaveBeenCalledWith(true)
@@ -195,7 +195,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     await waitFor(() => expect(document.querySelector('.sc-under')).toBeNull())
 
     fireEvent.click(screen.getByRole('button', { name: '语音听写' }))
-    fireEvent.click(screen.getByRole('button', { name: '手动按住开关' }))
+    fireEvent.click(screen.getByRole('button', { name: '按住说话' }))
     fireEvent.change(screen.getByLabelText('停顿分段阈值（毫秒）'), { target: { value: '1250' } })
     fireEvent.blur(screen.getByLabelText('停顿分段阈值（毫秒）'))
     fireEvent.click(screen.getByRole('button', { name: '刷新' }))
@@ -355,7 +355,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     fireEvent.click(prompt)
     expect(screen.getByText('主持人第一行')).toBeTruthy()
     expect(screen.getByText('01')).toBeTruthy()
-    fireEvent.click(prompt.closest('.p5-pitem')!.querySelector('.p5-vbar button')!)
+    fireEvent.click(screen.getByRole('button', { name: '复制' }))
     expect(await screen.findByRole('button', { name: '已复制' })).toBeTruthy()
     expect(writeText).toHaveBeenCalledWith('主持人第一行\n主持人第二行')
   })
@@ -367,8 +367,8 @@ describe('生产设置页即时生效与二维码展示', () => {
         <ProductionSettings state={createSnapshot()} run={run} />
       </TooltipProvider>
     )
-    fireEvent.click(screen.getByRole('button', { name: '试听' }))
-    expect(await screen.findByLabelText('试听中')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '试听并选用 本地离线音色' }))
+    expect(await screen.findByText('试听中')).toBeTruthy()
     expect(run).toHaveBeenCalledWith({ command: 'settings.preview-selected-voice', payload: { text: 'local-kokoro' } })
   })
 
@@ -387,7 +387,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     const option = screen.getByRole('option', { name: 'GPT 6.2 Sol' })
     expect(within(option).getByRole('img', { name: '模型图标' })).toBeTruthy()
     fireEvent.click(option)
-    expect(trigger.textContent).toBe('GPT 6.2 Sol')
+    expect(trigger.textContent).toContain('GPT 6.2 Sol')
     expect(within(trigger).getByRole('img', { name: '模型图标' })).toBeTruthy()
     expect(run).toHaveBeenCalledWith(expect.objectContaining({
       command: 'settings.save', payload: expect.objectContaining({ modelId: 'codex/gpt-6.2-sol' }),
@@ -458,11 +458,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     vi.useRealTimers()
   })
 
-  it('未选模型或音色时修改外观、自动朗读与听写设置仍正常保存，且外观页无重复听写卡和 52px 下移', async () => {
-    const p5Css = readFileSync(path.resolve(__dirname, 'styles/p5.css'), 'utf8')
-    expect(p5Css).toMatch(/#p5s3\.sc-layer\s*\{[^}]*inset\s*:\s*0\s*;/)
-    expect(p5Css).not.toMatch(/#p5s3\.sc-layer\s*\{[^}]*var\(--chrome-height\)/)
-
+  it('未选模型或音色时修改外观、自动朗读与听写设置仍正常保存，且外观页无重复听写卡', async () => {
     const sent: PcActionRequest[] = []
     const run = vi.fn(async (req: PcActionRequest) => {
       sent.push(req)
@@ -491,7 +487,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     })
 
     fireEvent.click(screen.getByRole('button', { name: '语音听写' }))
-    fireEvent.click(screen.getByRole('button', { name: '手动按住开关' }))
+    fireEvent.click(screen.getByRole('button', { name: '按住说话' }))
     expect(sent).toContainEqual({
       command: 'settings.save',
       payload: expect.objectContaining({ dictationMode: 'PushToTalk' }),

@@ -1,7 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import React, { act } from 'react';
-import { CardsScreen } from '../src/screens/CardsScreen';
+import { CardStage, CardTiming } from '../src/screens/CardStage';
+import { timing } from '../src/theme/designEasing';
+const cardStageMotion = {
+  arrival: timing('common.actRise'),
+  flip: timing('common.spring380'),
+  reset: timing('common.settle320'),
+};
+function CardsScreen() {
+  return <CardTiming.Provider value={cardStageMotion}><CardStage /></CardTiming.Provider>;
+}
 jest.mock('../src/screens/CardTitle', () => require('../src/screens/CardTitle.web'));
 import { FullscreenCardViewer } from '../src/components/FullscreenCardViewer';
 import '../src/components/ClueSeenMark';
@@ -54,6 +63,49 @@ jest.mock('expo-haptics', () => ({
 jest.mock('expo-blur', () => ({
   BlurView: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
+jest.mock('expo-glass-effect', () => ({
+  GlassView: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  isLiquidGlassAvailable: () => false,
+}));
+jest.mock('expo-symbols', () => ({
+  SymbolView: () => null,
+}));
+jest.mock('expo-crypto', () => ({}));
+jest.mock('expo-file-system', () => ({}));
+jest.mock('expo-image-picker', () => ({}));
+jest.mock('../src/components/useSeatWallpaper', () => ({
+  useSeatWallpaper: () => ({
+    wallpaperUri: null,
+    wallpaperBusy: false,
+    wallpaperError: null,
+    onChooseWallpaper: jest.fn(),
+    onResetWallpaper: jest.fn(),
+  }),
+}));
+jest.mock('@react-native-masked-view/masked-view', () => ({
+  __esModule: true,
+  default: ({ children }: { children?: React.ReactNode }) => children ?? null,
+}));
+jest.mock('react-native-svg', () => {
+  const React = require('react');
+  const shape = (tag: string) => ({ children }: { children?: React.ReactNode }) =>
+    React.createElement(tag, null, children);
+  return {
+    __esModule: true,
+    default: shape('svg'),
+    Svg: shape('svg'),
+    Circle: shape('circle'),
+    Defs: shape('defs'),
+    Ellipse: shape('ellipse'),
+    G: shape('g'),
+    Line: shape('line'),
+    LinearGradient: shape('linearGradient'),
+    Path: shape('path'),
+    RadialGradient: shape('radialGradient'),
+    Rect: shape('rect'),
+    Stop: shape('stop'),
+  };
+});
 jest.mock('expo-linear-gradient', () => ({
   LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
@@ -245,13 +297,17 @@ jest.mock('react-native-reanimated', () => {
   );
   return {
     __esModule: true,
-    default: { View: AnimatedView },
+    default: { View: AnimatedView, createAnimatedComponent: (c: unknown) => c },
     SensorType: { GRAVITY: 3 },
     useAnimatedSensor: () => { mockSensor();return {sensor:{value:{x:0,y:0,z:9.8}}}; },
     Extrapolation: { CLAMP: 'clamp' },
     interpolate: (v: number) => v,
     runOnJS: (fn: (...args: any[]) => any) => fn,
     Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    ReduceMotion: { Never: 'never', Always: 'always', System: 'system' },
+    useAnimatedProps: () => ({}),
+    cancelAnimation: jest.fn(),
+    withDelay: (_d: number, v: unknown) => v,
     useSharedValue: (v: any) => {
       const ref = React.useRef(null as { value: any } | null);
       if (!ref.current) {
@@ -293,7 +349,8 @@ jest.mock('react-native', () => {
     return {};
   };
   return {
-    Platform: { OS: 'ios' },
+    Platform: { OS: 'ios', select: (v: { ios?: unknown; default?: unknown }) => v.ios ?? v.default },
+    AppState: { addEventListener: () => ({ remove: () => {} }) },
     StyleSheet: {
       create: (styles: unknown) => styles,
       absoluteFill: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },

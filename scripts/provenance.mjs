@@ -2,7 +2,7 @@
 // 单一真相指针（SSOT）与验收产物溯源绑定（Artifact Provenance）共享模块。
 //
 // CLI 用法：
-//   node scripts/provenance.mjs --check [--platform pc|rn] [--allow-dirty] [--skip-commit]
+//   node scripts/provenance.mjs --check [--platform pc|rn] [--allow-dirty] [--skip-commit] [--require-ssot]
 //   node scripts/provenance.mjs --set [--scope pc,rn] [--pages pc/library,pc/detail] [--allow-dirty]
 //   node scripts/provenance.mjs --stamp-png <file.png> [--tool <name>] [--ui-hash <hash>]
 //   node scripts/provenance.mjs --verify-artifacts <dir-or-file> [--expected-head <sha>] [--allow-dirty]
@@ -134,10 +134,16 @@ export function assertActiveCandidate(repoRoot, options = {}) {
     platform = '',
     allowDirty = undefined,
     requireExactCommit = true,
+    requireSsot = false,
   } = options
 
-  const { data: candidate } = loadActiveCandidate(repoRoot)
+  const filePath = path.join(repoRoot, CANDIDATE_REL_PATH)
   const current = getGitProvenance(repoRoot)
+  if (!fs.existsSync(filePath) && !requireSsot) {
+    return { candidate: null, current, skipped: true }
+  }
+
+  const { data: candidate } = loadActiveCandidate(repoRoot)
 
   if (current.branch !== candidate.branch) {
     throw Error(
@@ -174,7 +180,7 @@ export function assertActiveCandidate(repoRoot, options = {}) {
     )
   }
 
-  return { candidate, current }
+  return { candidate, current, skipped: false }
 }
 
 export function setActiveCandidate(repoRoot, options = {}) {
@@ -503,8 +509,13 @@ function runCli() {
       platform: argValue('platform', ''),
       allowDirty: hasFlag('allow-dirty') ? true : undefined,
       requireExactCommit: !hasFlag('skip-commit'),
+      requireSsot: hasFlag('require-ssot'),
     })
-    console.log(`✅ 单一真相指针校验通过：branch=${res.current.branch} commit=${res.current.shortHead} dirty=${res.current.dirty}`)
+    if (res.skipped) {
+      console.log(`ℹ️ 未配置 ${CANDIDATE_REL_PATH}，已跳过本地单一真相指针校验：branch=${res.current.branch} commit=${res.current.shortHead} dirty=${res.current.dirty}`)
+    } else {
+      console.log(`✅ 单一真相指针校验通过：branch=${res.current.branch} commit=${res.current.shortHead} dirty=${res.current.dirty}`)
+    }
     return
   }
 

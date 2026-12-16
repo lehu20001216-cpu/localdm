@@ -1,9 +1,6 @@
 import * as Haptics from 'expo-haptics';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-import { ReadingSheet } from '../components/ReadingSheet';
-import { RoleSheet } from '../components/RoleSheet';
-import { useSeatWallpaper } from '../components/useSeatWallpaper';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { friction } from '../data/friction';
@@ -12,15 +9,18 @@ import * as images from '../data/pageImages';
 import { dur } from '../theme/design';
 import { playSfx } from '../utils/sfx';
 import { PickView, type PickRole, type PickViewProps } from '../v2/PickView';
+import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
+import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import { useTabletControls } from './useTabletControls';
 import { V2Screen } from './V2Screen';
 
 const holdMs = dur('sF.holdClaim');
 
 export function RolePickScreen() {
   const app = useAppState();
-  const wallpaper = useSeatWallpaper();
+  const controls = useTabletControls();
   const [picked, setPicked] = useState<string | null>(null);
-  const [settings, setSettings] = useState(false);
+  const settings = controls.settings.visible;
   const [mySeat, setMySeat] = useState(false);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
@@ -138,6 +138,15 @@ export function RolePickScreen() {
     };
   });
 
+  const mySeatNumber = Math.max(1, roles.findIndex(r => r.roleId === app.myRoleId) + 1);
+  const myRole = roles.find(r => r.roleId === app.myRoleId);
+  const myRoleName = myRole?.displayName ?? '未选角色';
+  const myFace = allFaces && myRole?.seatImage ? myRole.seatImage : null;
+  const myAvatar = useMemo(
+    () => (myFace ? images.seatImageSource(api, myFace) ?? null : null),
+    [api, myFace, app.networkImageVersion, app.taskIdentityEpoch, online],
+  );
+
   return (
     <V2Screen>
       <PickView key={prompt.id} title={app.catalog.storyTitle} roles={seats}
@@ -154,9 +163,24 @@ export function RolePickScreen() {
         onRetry={() => { playSfx('tap'); void app.refreshNow(); }}
         onChangePc={() => { stop(); playSfx('tap'); void app.disconnect(); }}
         onSeat={() => { stop(); playSfx('tap'); setMySeat(true); }}
-        onSettings={() => { stop(); playSfx('tap'); setSettings(true); }} />
-      {settings && <ReadingSheet visible {...wallpaper} onClose={() => setSettings(false)} />}
-      {mySeat && admitted && <RoleSheet visible onClose={() => setMySeat(false)} />}
+        onSettings={() => { stop(); controls.openSettings(); }} />
+      <ReadingSettingsModal {...controls.settings} />
+      <RoleSeatModal
+        visible={mySeat && admitted}
+        storyTitle={app.catalog.storyTitle}
+        roleName={myRoleName}
+        seatNumber={mySeatNumber}
+        hostAddress={app.serverAddress ?? ''}
+        holdReleaseMs={1100}
+        avatar={myAvatar ? { kind: 'image', source: myAvatar, fallbackName: myRoleName } : { kind: 'initials', name: myRoleName }}
+        onClose={() => setMySeat(false)}
+        onChangeHost={() => { setMySeat(false); controls.changePc(); }}
+        onReleaseRole={() => {
+          app.setReleasedNotice('已退回选角界面 · ' + mySeatNumber + ' 号座现可重新认领', app.myRoleId);
+          setMySeat(false);
+          void app.release();
+        }}
+      />
     </V2Screen>
   );
 }

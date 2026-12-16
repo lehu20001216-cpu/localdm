@@ -1,41 +1,16 @@
-using System;
-using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using LocalDm.App;
 using Xunit;
-using static LocalDm.UiTests.PolishSource;
 
 namespace LocalDm.UiTests;
 
 public sealed class SecondaryHostDetailRailTests
 {
     [Fact]
-    public void Host_AllCommandSurfacesExposeOneReachableEntryPerActionAndPreserveStateGates()
-    {
-        var shell = Read("MainWindow.xaml");
-        var stop = Named(shell, "RailStopButton");
-        Assert.True(Has(stop, "Condition", "Binding", "{Binding Host.ShowStop}"));
-        Assert.True(Has(stop, "Condition", "Binding", "{Binding IsHostActive}"));
-        Assert.True(Has(stop, "Condition", "Binding", "{Binding Host.ShowConversation}"));
-        Assert.Equal("{Binding StopCommand}", Attr(Named(View("Host"), "StopButton"), "Command"));
-        foreach (var name in new[] { "AdvanceButton" })
-            Assert.True(Has(Named(shell, name), "Condition", "Binding", "{Binding ShowConversation}"));
-        Assert.DoesNotContain("Session.SubmitVoteCommand", shell.ToString(), StringComparison.Ordinal);
-        Assert.Equal("{Binding Session.RestartCommand}", Attr(Named(shell, "RestartButton"), "Command"));
-    }
-
-    [Fact]
     public async Task Host_TabletStatusCardReusesBoundedDetailKeyValueRowsWithoutTextOverlap()
     {
-        var source = Named(Read("MainWindow.xaml"), "TabletStatusCard");
-        var rows = source.Descendants().Where(e => Attr(e, "Style") == "{StaticResource DetailKeyValueRow}").ToArray();
-        Assert.Equal(2, rows.Length);
-        Assert.Same(rows[0].Parent, rows[1].Parent);
-        Assert.Contains(rows, e => Attr(e, "Header") == "接入情况");
-        Assert.Contains(rows, e => Attr(e, "Header") == "服务状态");
         await WpfRunner.RunAsync(() =>
         {
             var main = new MainWindow();

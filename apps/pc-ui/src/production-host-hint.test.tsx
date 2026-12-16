@@ -250,22 +250,20 @@ describe('生产主持台常驻输入框', () => {
     expect(menu.getByRole('progressbar', { name: '上下文用量' })).toHaveAttribute('aria-valuenow', '41')
   })
 
-  it('28 环常态只显示五段丝线，可展开完整目录且沿用推进命令', () => {
+  it('28 环常态折叠在当前环胶囊中，可展开完整目录且沿用推进命令', () => {
     const snapshot = createHostSnapshot([])
     snapshot.session.phases = Array.from({ length: 28 }, (_, index) => ({
       number: index + 1, title: `测试环节 ${index + 1}`, isCurrent: index === 13, isPast: index < 13, status: '',
     }))
     snapshot.session.actions = [{ command: 'session.advance', label: '进入测试环节 15', enabled: true }]
     const { sent } = renderHost(snapshot)
-    const timeline = within(screen.getByRole('navigation', { name: '流程章节' }))
-    expect(timeline.getAllByTestId('phase-rail-segment')).toHaveLength(5)
-    expect(timeline.getByText('测试环节 13', { selector: '.fy-step-prev' })).toBeVisible()
-    const toggle = timeline.getByRole('button', { name: '打开全剧目录 · 14 / 28' })
+    const toggle = screen.getByTestId('catalog-pill')
+    expect(toggle).toHaveTextContent('测试环节 14')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(timeline.queryByRole('region', { name: '全部环节目录' })).toBeNull()
+    expect(screen.queryByRole('region', { name: '全部环节目录' })).toBeNull()
 
     fireEvent.click(toggle)
-    const directory = timeline.getByRole('region', { name: '全部环节目录' })
+    const directory = screen.getByRole('region', { name: '全部环节目录' })
     const items = within(directory).getAllByTestId('phase-directory-item')
     expect(items).toHaveLength(28)
     expect(items[13]).toHaveAttribute('aria-current', 'step')
@@ -275,7 +273,7 @@ describe('生产主持台常驻输入框', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(sent).toEqual([])
 
-    fireEvent.click(timeline.getByRole('button', { name: '进入测试环节 15' }))
+    fireEvent.click(screen.getByRole('button', { name: '进入测试环节 15' }))
     expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
   })
 
@@ -290,8 +288,7 @@ describe('生产主持台常驻输入框', () => {
       { command: 'session.advance', label: '进入测试环节 3', enabled: true },
     ]
     const { sent } = renderHost(snapshot)
-    const timeline = within(screen.getByRole('navigation', { name: '流程章节' }))
-    const currentNode = timeline.getByRole('button', { name: /第 2 环：测试环节 2/ })
+    const currentNode = screen.getByTestId('catalog-pill')
     expect(sent).toEqual([])
     // 按住不足 0.9 秒松手：不弹窗、不发命令
     fireEvent.pointerDown(currentNode, { button: 0, pointerId: 1 })

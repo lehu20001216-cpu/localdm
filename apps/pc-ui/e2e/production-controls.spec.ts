@@ -240,7 +240,7 @@ async function bootProductionHost(page: Page) {
   await page.goto('https://paletale.local/index.html')
   await page.evaluate(() => document.fonts.ready)
   await expect(page.getByTestId('production-app')).toBeVisible()
-  await expect(page.getByRole('heading', { name: '第一轮搜证' })).toBeVisible()
+  await expect(page.getByTestId('topbar-timer')).toContainText('第一轮搜证')
 }
 
 test('P0-1: 960x640 高缩放窄屏下顶栏提供场控入口且能完成发材料与进入下一环', async ({ page }) => {

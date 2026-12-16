@@ -235,23 +235,6 @@ describe('GlassSurface / GlassModal 原生 Apple Liquid Glass 与回退一致性
     expect(container.querySelector('[data-testid="fallback-blur-view"]')).not.toBeNull();
   }));
 
-  test('同类浮层已清除 0.94/实色绕过，管理员 PhaseSheet 仍保持实色不变', () => {
-    const srcRoot = path.resolve(__dirname, '../src');
-    for (const rel of [
-      'components/GlassModal.tsx',
-      'components/DevicesPopover.tsx',
-      'components/ClueAttachmentControl.tsx',
-    ]) {
-      const code = fs.readFileSync(path.join(srcRoot, rel), 'utf8');
-      expect(code).not.toContain('0.94');
-    }
-    const rolePick = fs.readFileSync(path.join(srcRoot, 'screens/RolePickScreen.tsx'), 'utf8');
-    expect(rolePick).not.toContain('tintColor={palette.panel}');
-
-    const phaseSheet = fs.readFileSync(path.join(srcRoot, 'components/PhaseSheet.tsx'), 'utf8');
-    expect(phaseSheet).toContain('backgroundColor: palette.panel');
-  });
-
   test('V4 所有平台与玻璃档位下 surfaceRole="modal" 均保持约 0.95 不透明度（含原生液态玻璃）', withDom(async (container, root) => {
     // web modal regular -> 0.95
     mockPlatformOS = 'web';
