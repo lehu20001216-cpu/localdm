@@ -35,6 +35,7 @@ import { TooltipProvider } from './components/primitives/tooltip'
 import { OverlayRootProvider } from './components/primitives/overlay-root'
 import { ProductionBoot } from './ProductionBoot'
 import { P5Settings } from './P5Settings'
+import { NARRATION_SIZE_OPTIONS, useNarrationSize, type NarrationSizeKey } from './narration-size'
 import { groupPhases } from './phase-groups'
 import { HostModelMark } from './HostModelMark'
 import { BackdropControl, HostBackdrop, publicHostBackdropHash } from './HostBackdrop'
@@ -367,59 +368,6 @@ function cnCount(value: number): string {
 }
 
 const BOOK_TONE_COUNT = 4
-
-type NarrationSizeKey = 'compact' | 'standard' | 'comfort' | 'theater'
-const NARRATION_SIZE_STORAGE_KEY = 'localdm.pc.narrationSize'
-const NARRATION_SIZE_EVENT = 'localdm:narration-size'
-const NARRATION_SIZE_OPTIONS: ReadonlyArray<{ value: NarrationSizeKey; label: string; cssVar: string }> = [
-  { value: 'compact', label: '紧凑', cssVar: 'var(--fs-16)' },
-  { value: 'standard', label: '标准', cssVar: 'var(--fs-20)' },
-  { value: 'comfort', label: '舒适', cssVar: 'var(--fs-24)' },
-  { value: 'theater', label: '剧场', cssVar: 'var(--fs-30)' },
-]
-function isNarrationSizeKey(value: unknown): value is NarrationSizeKey {
-  return value === 'compact' || value === 'standard' || value === 'comfort' || value === 'theater'
-}
-function readNarrationSize(): NarrationSizeKey {
-  try {
-    const raw = window.localStorage.getItem(NARRATION_SIZE_STORAGE_KEY)
-    return isNarrationSizeKey(raw) ? raw : 'standard'
-  } catch {
-    return 'standard'
-  }
-}
-function writeNarrationSize(next: NarrationSizeKey): void {
-  try {
-    window.localStorage.setItem(NARRATION_SIZE_STORAGE_KEY, next)
-  } catch { /* ignore storage restrictions */ }
-  try {
-    window.dispatchEvent(new CustomEvent<NarrationSizeKey>(NARRATION_SIZE_EVENT, { detail: next }))
-  } catch { /* ignore */ }
-}
-function useNarrationSize(): [NarrationSizeKey, (next: NarrationSizeKey) => void] {
-  const [size, setSize] = useState<NarrationSizeKey>(readNarrationSize)
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== NARRATION_SIZE_STORAGE_KEY) return
-      setSize(isNarrationSizeKey(event.newValue) ? event.newValue : 'standard')
-    }
-    const onCustom = (event: Event) => {
-      const detail = (event as CustomEvent<unknown>).detail
-      setSize(isNarrationSizeKey(detail) ? detail : readNarrationSize())
-    }
-    window.addEventListener('storage', onStorage)
-    window.addEventListener(NARRATION_SIZE_EVENT, onCustom)
-    return () => {
-      window.removeEventListener('storage', onStorage)
-      window.removeEventListener(NARRATION_SIZE_EVENT, onCustom)
-    }
-  }, [])
-  const update = useCallback((next: NarrationSizeKey) => {
-    setSize(next)
-    writeNarrationSize(next)
-  }, [])
-  return [size, update]
-}
 
 // 书封配色按架上位置循环，四档就是设计稿 sA 的四本书（红/紫/褐/绿，端色见生成变量）
 export function bookToneIndex(position: number): number {
