@@ -78,7 +78,7 @@ function DownloadPanel() {
   const spin = designAnimation('t2_spin', '#t2s5 .status .arc svg', { reducedMotion });
   return (
     <View testID="download-panel" style={{ flex: 1 }}>
-      <DownloadView useAppBackground status={status} percent={app.downloadPercent} stacks={stacks}
+      <DownloadView status={status} percent={app.downloadPercent} stacks={stacks}
         availableMb={shortage ? Math.floor(shortage.availableBytes / MB) : undefined}
         requiredMb={shortage ? Math.ceil(shortage.requiredBytes / MB) : undefined}
         localOnly={Platform.OS === 'web'}
