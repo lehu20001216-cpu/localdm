@@ -68,6 +68,19 @@ public sealed class Wave2ABackendRemediationTests : IDisposable
     }
 
     [Fact]
+    public async Task Mineru_diagnostics_escapes_single_quotes_in_powershell_setup_command()
+    {
+        var quotedExe = Path.Combine(_root, "O'Brien", "mineru.exe");
+        var quotedHome = Path.Combine(_root, "dm's-home", "mineru");
+
+        var report = await MineruPageExtractor.CheckDiagnosticsAsync(
+            quotedExe, quotedHome, configuredOcrPython: null, TestContext.Current.CancellationToken);
+
+        Assert.Contains(quotedHome.Replace("'", "''", StringComparison.Ordinal), report.SetupCommand, StringComparison.Ordinal);
+        Assert.Contains(quotedExe.Replace("'", "''", StringComparison.Ordinal), report.SetupCommand, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Mineru_diagnostics_detects_configured_ocr_python_existing_and_missing()
     {
         var missingExe = Path.Combine(_root, "missing", "mineru.exe");

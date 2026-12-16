@@ -16,6 +16,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
+[Collection("TimingSensitive")]
 public sealed class TabletCardViewStateTests : IDisposable
 {
     private readonly List<HttpClient> _clients = [];

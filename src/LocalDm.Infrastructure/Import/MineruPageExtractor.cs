@@ -63,7 +63,9 @@ public sealed class MineruPageExtractor : IPageExtractor, IDisposable
     {
         var sw = Stopwatch.StartNew();
         var mineruExe = ResolveMineruExecutable(configuredMineru);
-        var setupCommand = $"$env:MINERU_HOME = '{appOwnedHome}'; & '{mineruExe}' telemetry disable; & '{mineruExe}' server start";
+        var escapedHome = appOwnedHome.Replace("'", "''", StringComparison.Ordinal);
+        var escapedExe = mineruExe.Replace("'", "''", StringComparison.Ordinal);
+        var setupCommand = $"$env:MINERU_HOME = '{escapedHome}'; & '{escapedExe}' telemetry disable; & '{escapedExe}' server start";
         var (ocrAvailable, ocrSummary, ocrDetail) = CheckOcrPython(configuredOcrPython);
 
         if (!File.Exists(mineruExe))
