@@ -6,6 +6,7 @@ import { SecretSubmissionOverlay } from '../v2-pages/SecretSubmissionOverlay';
 import type { SecretSubmissionCard } from '../components/SecretSubmissionCard';
 import { ChatMessageBlocks } from '../components/ChatMessageBlocks';
 import { useAppState } from '../data/AppStateContext';
+import { useClueBookmarks } from '../data/clueBookmarks';
 import { hasPendingWhisperUserMessage, isPendingWhisperConfirmed } from '../data/appState';
 import { resolveImageSource } from '../data/fakeAssets';
 import { avatarImageSource, cardImageSource, cardThumbImageSource, isCardFaceVisible, seatImageSource } from '../data/pageImages';
@@ -83,6 +84,7 @@ function picker(app: Session, target: AvatarTarget, close: () => void): AvatarPi
 // 同一组可见性与背面判断用于线索页、附卡和大图。缩图、原图均走原会话和本座缓存。
 function useChatCards(app: Session, available: readonly ClueCard[], source: 'chat' | 'whisper') {
   const scope = comparisonScope(app);
+  const { bookmarkedIds, toggleBookmark } = useClueBookmarks(scope);
   const flags = available.map(card => {
     const view = app.cardView(card.cardId);
     return Number(view.showBack) + 2 * Number(view.seen);
@@ -92,7 +94,8 @@ function useChatCards(app: Session, available: readonly ClueCard[], source: 'cha
     ratio: cardFaceAspectRatio(card, false), backRatio: cardFaceAspectRatio(card, true),
     hasBack: card.hasBack, showBack: (Number(flags[i]) & 1) !== 0,
     opened: app.hasInspectedCard(card.cardId), seen: (Number(flags[i]) & 2) !== 0, fresh: false,
-  })), [available, flags, app, app.cardInspectionRevision, app.readerAuthorizationPending, scope]);
+    bookmarked: bookmarkedIds.has(card.cardId),
+  })), [available, flags, app, app.cardInspectionRevision, app.readerAuthorizationPending, scope, bookmarkedIds]);
   const byId = useMemo(() => new Map(availableCards.map(c => [c.id, c])), [availableCards]);
   const current = useCallback((id: string) => {
     if (scope !== comparisonScope(app) || app.readerAuthorizationPending) return;
@@ -116,6 +119,7 @@ function useChatCards(app: Session, available: readonly ClueCard[], source: 'cha
     availableCards, clueImage, groupName: groupLabel, onViewerChange: app.setCardViewerOpen, onClueShown, onFlipClue,
     clueIndexCards: app.readerAuthorizationPending ? [] : available,
     onToggleClueSeen: (id: string) => { if (current(id)) { playSfx('tap'); void app.toggleCardSeen(id); } },
+    onToggleClueBookmark: (id: string) => { if (current(id)) { playSfx('tap'); toggleBookmark(id); } },
     onJumpToClues: (id?: string) => { if (id && current(id)) app.jumpToCard(id); else app.select('cards'); },
   } };
 }
