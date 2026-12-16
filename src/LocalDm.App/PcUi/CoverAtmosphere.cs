@@ -8,26 +8,68 @@ internal static class CoverAtmosphere
 {
     internal static TabletPalettePair? Sample(ReadOnlySpan<byte> bgra)
     {
-        // 色轮分区按色度加权，避免大块白底或少数噪点决定整场颜色。
+        var pixels = bgra.Length / 4;
+        if (pixels == 0) return null;
+
+        // 第一轮：色轮分区按色度加权，避免大块白底或少数噪点决定整场颜色。
         var bins = new (double Weight, double R, double G, double B)[24];
+        // 第二轮：兼容低彩度暗调封面（如《请将我深埋》深墨绿），要求大面积且色相集中，纯灰或杂色仍回退。
+        var subtleBins = new (double Weight, double R, double G, double B)[24];
         int active = 0;
+        int subtleActive = 0;
+        double subtleTotalWeight = 0;
         for (var i = 0; i + 3 < bgra.Length; i += 4)
         {
             int b = bgra[i], g = bgra[i + 1], r = bgra[i + 2];
             int hi = Math.Max(r, Math.Max(g, b)), lo = Math.Min(r, Math.Min(g, b));
             double d = hi - lo;
-            if (d < 255 * AtmosphereTokens.MinimumChroma) continue;
+            if (d <= 0) continue;
             var sector = hi == r ? (g - b) / d : hi == g ? 2 + (b - r) / d : 4 + (r - g) / d;
-            ref var bin = ref bins[(int)Math.Round((sector + 6) * 4) % bins.Length];
-            bin.Weight += d;
-            bin.R += r - lo;
-            bin.G += g - lo;
-            bin.B += b - lo;
-            active++;
+            var slot = (int)Math.Round((sector + 6) * 4) % bins.Length;
+            if (d >= 255 * AtmosphereTokens.MinimumChroma)
+            {
+                ref var bin = ref bins[slot];
+                bin.Weight += d;
+                bin.R += r - lo;
+                bin.G += g - lo;
+                bin.B += b - lo;
+                active++;
+            }
+            if (d >= 6 && hi >= 16 && d / hi >= 0.08)
+            {
+                ref var subtle = ref subtleBins[slot];
+                subtle.Weight += d;
+                subtle.R += r - lo;
+                subtle.G += g - lo;
+                subtle.B += b - lo;
+                subtleTotalWeight += d;
+                subtleActive++;
+            }
         }
-        if (active == 0 || active < bgra.Length / 4 * AtmosphereTokens.MinimumCoverage) return null;
-        var main = bins.MaxBy(x => x.Weight);
-        var hue = new Rgb(main.R / main.Weight, main.G / main.Weight, main.B / main.Weight);
+
+        Rgb hue;
+        if (active > 0 && active >= pixels * AtmosphereTokens.MinimumCoverage)
+        {
+            var main = bins.MaxBy(x => x.Weight);
+            hue = new Rgb(main.R / main.Weight, main.G / main.Weight, main.B / main.Weight);
+        }
+        else if (subtleActive > 0 && subtleActive >= pixels * 0.12 && subtleTotalWeight > 0)
+        {
+            var peak = 0;
+            for (var i = 1; i < subtleBins.Length; i++)
+                if (subtleBins[i].Weight > subtleBins[peak].Weight) peak = i;
+            var prev = (peak + subtleBins.Length - 1) % subtleBins.Length;
+            var next = (peak + 1) % subtleBins.Length;
+            var clusterWeight = subtleBins[prev].Weight + subtleBins[peak].Weight + subtleBins[next].Weight;
+            if (clusterWeight < subtleTotalWeight * 0.5) return null;
+            var main = subtleBins[peak];
+            hue = new Rgb(main.R / main.Weight, main.G / main.Weight, main.B / main.Weight);
+        }
+        else
+        {
+            return null;
+        }
+
         var dark = Tint(AtmosphereTokens.Dark, hue, false);
         var light = Tint(AtmosphereTokens.Light, hue, true);
         return dark.Accessible() && light.Accessible() ? new TabletPalettePair(dark, light) : null;

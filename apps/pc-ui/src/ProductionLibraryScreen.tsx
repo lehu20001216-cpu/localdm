@@ -12,6 +12,11 @@ import {
   sortShelfRows,
   writePersistedSelection,
 } from './shelf-layout'
+import {
+  coverThemeToCssVars,
+  deriveCoverSurfaceTheme,
+  sampleCoverHexFromImage,
+} from './coverTheme'
 import { LibraryCoverPicker } from './LibraryCoverPicker'
 import { Dialog, DialogContent, DialogTitle } from './components/primitives/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/primitives/tabs'
@@ -37,61 +42,6 @@ function statusLabel(status: 'confirmed' | 'pending' | 'missing' | undefined) {
 
 const normalizeSearch = (text: string) => text.normalize('NFKC').trim().toLowerCase()
 
-function parseHexRgb(hex: string): [number, number, number] | null {
-  const match = /^#([a-f0-9]{2})([a-f0-9]{2})([a-f0-9]{2})$/i.exec(hex.trim())
-  if (!match) return null
-  return [parseInt(match[1], 16) / 255, parseInt(match[2], 16) / 255, parseInt(match[3], 16) / 255]
-}
-
-function hslToRgb(h: number, s: number, l: number): [number, number, number] {
-  if (s === 0) return [l, l, l]
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s
-  const p = 2 * l - q
-  const hue = (t: number) => {
-    const n = ((t % 1) + 1) % 1
-    if (n < 1 / 6) return p + (q - p) * 6 * n
-    if (n < 1 / 2) return q
-    if (n < 2 / 3) return p + (q - p) * (2 / 3 - n) * 6
-    return p
-  }
-  return [hue(h + 1 / 3), hue(h), hue(h - 1 / 3)]
-}
-
-function relLuminance([r, g, b]: [number, number, number]): number {
-  const linear = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
-  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-}
-
-function solveLightness(h: number, s: number, targetLum: number): string {
-  let lo = 0
-  let hi = 1
-  for (let iter = 0; iter < 16; iter++) {
-    const mid = (lo + hi) * 0.5
-    if (relLuminance(hslToRgb(h, s, mid)) < targetLum) lo = mid
-    else hi = mid
-  }
-  const [r, g, b] = hslToRgb(h, s, (lo + hi) * 0.5)
-  return `#${[r, g, b].map(c => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('')}`
-}
-
-function deriveCoverAccents(accentHex: string): { night: string; day: string } | null {
-  const rgb = parseHexRgb(accentHex)
-  if (!rgb) return null
-  const [r, g, b] = rgb
-  const max = Math.max(r, g, b)
-  const min = Math.min(r, g, b)
-  const delta = max - min
-  if (delta < 0.06) return null
-  const l = (max + min) * 0.5
-  const s = delta / (1 - Math.abs(2 * l - 1))
-  if (s < 0.14) return null
-  const h = (max === r ? (g - b) / delta + (g < b ? 6 : 0) : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4) / 6
-  return {
-    night: solveLightness(h, Math.min(0.84, Math.max(s, 0.56)), 0.52),
-    day: solveLightness(h, Math.min(0.82, Math.max(s, 0.58)), 0.125),
-  }
-}
-
 function V2Svg({ path, className = 'i li' }: { path: string; className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
@@ -115,16 +65,19 @@ export function ProductionLibrary({
   adapter,
   run,
   lastSelectedPackageId,
+  lightTheme,
 }: {
   adapter: WebView2Adapter
   run: Run
   lastSelectedPackageId?: string | null
+  lightTheme?: boolean
 }) {
   // null 表示还没收到有效目录；只有宿主成功返回 [] 才是空书架。
   const [catalog, setRows] = useState<readonly PcLibraryRow[] | null>(null)
   const rows = catalog ?? NO_ROWS
   const [selected, setSelected] = useState<PcLibraryRow | null>(null)
   const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({})
+  const [sampledAccents, setSampledAccents] = useState<Record<string, string | null>>({})
   const allOpener = useRef<HTMLButtonElement | null>(null)
   const [allOpen, setAllOpen] = useState(false)
   const [allQuery, setAllQuery] = useState('')
@@ -510,6 +463,12 @@ export function ProductionLibrary({
             src={url}
             alt=""
             draggable={false}
+            onLoad={event => {
+              if (!accent && sampledAccents[key] === undefined) {
+                const sampled = sampleCoverHexFromImage(event.currentTarget)
+                setSampledAccents(prev => (prev[key] === undefined ? { ...prev, [key]: sampled } : prev))
+              }
+            }}
             onError={() => setFailedCovers(prev => ({ ...prev, [key]: true }))}
           />
         </span>
@@ -534,32 +493,32 @@ export function ProductionLibrary({
   const selectedKeyForSurface = selected ? libraryRowKey(selected.key) : ''
   const selectedCoverUrl = selected ? shelfCoverUrl(selected.coverUrl) : null
   const selectedCoverFailed = Boolean(selectedCoverUrl && failedCovers[selectedKeyForSurface])
+  const sampledAccent = selectedKeyForSurface ? sampledAccents[selectedKeyForSurface] ?? null : null
+  const resolvedAccent = activeAccent ?? sampledAccent
   // 无独立封面的书仍沿用自身位置色；已核准的原画取不出有效主色时才沿用标准主题底。
-  const coverWithoutAccent = Boolean(selectedCoverUrl && !activeAccent)
+  const coverWithoutAccent = Boolean(selectedCoverUrl && !resolvedAccent)
   const useFallbackSurface = rows.length === 0 || !selected || selectedCoverFailed || coverWithoutAccent
-  const coverAccents = !useFallbackSurface && activeAccent ? deriveCoverAccents(activeAccent) : null
-  const viewportGlow = !useFallbackSurface && activeAccent ? activeAccent : null
-  const viewportStyle = ({
-    ...(viewportGlow ? { '--glow': viewportGlow } : {}),
-    ...(coverAccents ? { '--v2-cover-acc-night': coverAccents.night, '--v2-cover-acc-day': coverAccents.day } : {}),
-  }) as CSSProperties
+  const isLightMode = lightTheme ?? (typeof document !== 'undefined'
+    && (document.documentElement.dataset.theme === 'light'
+      || Boolean(document.getElementById('dm-v2')?.classList.contains('day'))))
+  const coverTheme = !useFallbackSurface && resolvedAccent ? deriveCoverSurfaceTheme(resolvedAccent) : null
+  const coverCssVars = coverTheme ? coverThemeToCssVars(coverTheme, isLightMode) : null
+  const viewportStyle = (coverCssVars ?? (!useFallbackSurface && resolvedAccent ? { '--glow': resolvedAccent } : {})) as CSSProperties
 
   useLayoutEffect(() => {
     const shell = viewportRef.current?.closest('.app-shell') as HTMLElement | null
     if (!shell) return
-    const entries: Array<[string, string | null]> = [
-      ['--glow', viewportGlow],
-      ['--v2-cover-acc-night', coverAccents?.night ?? null],
-      ['--v2-cover-acc-day', coverAccents?.day ?? null],
-    ]
-    for (const [prop, val] of entries) {
+    const managedProps = ['--bg', '--pop', '--veil', '--glow', '--v2-cover-acc-night', '--v2-cover-acc-day', '--on'] as const
+    const activeVars = coverCssVars ?? (!useFallbackSurface && resolvedAccent ? { '--glow': resolvedAccent } : null)
+    for (const prop of managedProps) {
+      const val = activeVars?.[prop]
       if (val) shell.style.setProperty(prop, val)
       else shell.style.removeProperty(prop)
     }
     return () => {
-      for (const [prop] of entries) shell.style.removeProperty(prop)
+      for (const prop of managedProps) shell.style.removeProperty(prop)
     }
-  }, [viewportGlow, coverAccents?.night, coverAccents?.day])
+  }, [coverCssVars, useFallbackSurface, resolvedAccent])
 
   const needle = normalizeSearch(allQuery)
   const allMatches = useMemo(

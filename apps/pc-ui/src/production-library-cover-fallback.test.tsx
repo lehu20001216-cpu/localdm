@@ -11,6 +11,8 @@ const rows: PcLibraryRow[] = [
   { title: '不带海报乙', canStart: true },
   { title: '海报原色不足', canStart: true, coverUrl: jpeg },
   { title: '海报可取色', canStart: true, coverUrl: jpeg, accentColor: '#245367' },
+  { title: '海报绯红', canStart: true, coverUrl: jpeg, accentColor: '#8E2B33' },
+  { title: '海报墨绿', canStart: true, coverUrl: jpeg, accentColor: '#3B4A43' },
 ].map((item, index) => ({
   ...item, playerCount: 6, key: { packageId: 'v5-test-' + index, packageVersion: '1', identity: 'test-' + index },
 }))
@@ -69,9 +71,40 @@ describe('书架无可用原画主色时的回退', () => {
     fireEvent.click(tintedPoster)
     expect(shelf).not.toHaveAttribute('data-fallback')
     expect(shelf.style.getPropertyValue('--glow')).toBe('#245367')
+    const oceanBg = shelf.style.getPropertyValue('--bg')
+    const oceanPop = shelf.style.getPropertyValue('--pop')
+    const oceanVeil = shelf.style.getPropertyValue('--veil')
+    expect(oceanBg).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(oceanPop).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(oceanVeil).toMatch(/^\d+,\d+,\d+$/)
+    const shell = document.getElementById('dm-v2')!
+    expect(shell.style.getPropertyValue('--bg')).toBe(oceanBg)
+    expect(shell.style.getPropertyValue('--pop')).toBe(oceanPop)
+
+    const crimsonPoster = within(shelf).getByRole('option', { name: /海报绯红/ })
+    const inkGreenPoster = within(shelf).getByRole('option', { name: /海报墨绿/ })
+    fireEvent.click(crimsonPoster)
+    const crimsonBg = shelf.style.getPropertyValue('--bg')
+    expect(crimsonBg).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(crimsonBg).not.toBe(oceanBg)
+    expect(shell.style.getPropertyValue('--bg')).toBe(crimsonBg)
+
+    fireEvent.click(inkGreenPoster)
+    const inkGreenBg = shelf.style.getPropertyValue('--bg')
+    expect(inkGreenBg).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(inkGreenBg).not.toBe(crimsonBg)
+    expect(inkGreenBg).not.toBe(oceanBg)
+    expect(shell.style.getPropertyValue('--bg')).toBe(inkGreenBg)
+
+    fireEvent.click(mutedPoster)
+    expect(shelf).toHaveAttribute('data-fallback', 'true')
+    expect(shell.style.getPropertyValue('--bg')).toBe('')
+    expect(shell.style.getPropertyValue('--pop')).toBe('')
+
     fireEvent.click(noPosterA)
     expect(shelf).not.toHaveAttribute('data-fallback')
     expect(shelf.getAttribute('data-gl')).toBe(firstGlow)
+    expect(shell.style.getPropertyValue('--bg')).toBe('')
     fireEvent.click(noPosterB)
     expect(shelf.getAttribute('data-gl')).toBe(secondGlow)
   })
