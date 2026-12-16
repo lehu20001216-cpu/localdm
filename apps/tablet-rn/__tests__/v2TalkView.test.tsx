@@ -495,4 +495,69 @@ describe('TalkView 第二版对话页行为校验', () => {
 
     act(() => root.unmount());
   });
+
+  it('选题层打开期间阶段切换导致不可弹窗后，再恢复可弹窗时不会自动重新弹出', () => {
+    const dom = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root')!);
+
+    // 1. 多议题阶段打开选题层
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <TalkView
+            {...makeProps({
+              hintTopicStates: [
+                { topicLabel: '作案动机', hintLevelGiven: 0, maxHintLevel: 3, isExhausted: false, isSolved: false },
+                { topicLabel: '凶器去向', hintLevelGiven: 0, maxHintLevel: 3, isExhausted: false, isSolved: false },
+              ],
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    act(() => {
+      (dom.window.document.querySelector('[data-testid="talk-hint-btn"]') as HTMLButtonElement).click();
+    });
+    expect(dom.window.document.querySelector('[data-testid="talk-hint-dialog"]')).not.toBeNull();
+
+    // 2. 阶段推进到单个未提示议题（shouldOpenDialog 变为 false）
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <TalkView
+            {...makeProps({
+              hintTopicStates: [
+                { topicLabel: '新线索', hintLevelGiven: 0, maxHintLevel: 3, isExhausted: false, isSolved: false },
+              ],
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    expect(dom.window.document.querySelector('[data-testid="talk-hint-dialog"]')).toBeNull();
+
+    // 3. 之后该议题给出第 1 档提示（shouldOpenDialog 再次变为 true），弹窗应保持关闭不自动弹出
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <TalkView
+            {...makeProps({
+              hintTopicStates: [
+                { topicLabel: '新线索', hintLevelGiven: 1, maxHintLevel: 3, isExhausted: false, isSolved: false },
+              ],
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    expect(dom.window.document.querySelector('[data-testid="talk-hint-dialog"]')).toBeNull();
+
+    // 4. 玩家主动点击提示按钮后仍可正常打开
+    act(() => {
+      (dom.window.document.querySelector('[data-testid="talk-hint-btn"]') as HTMLButtonElement).click();
+    });
+    expect(dom.window.document.querySelector('[data-testid="talk-hint-dialog"]')).not.toBeNull();
+
+    act(() => root.unmount());
+  });
 });

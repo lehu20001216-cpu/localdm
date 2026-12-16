@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
 import type { HintTopicState } from '../data/models';
@@ -44,6 +44,12 @@ export function TalkView({ hintTopics, hintTopicStates, onRequestHint, secret, q
     effectiveTopics.length >= 2 ||
     (effectiveTopics.length === 1 &&
       (effectiveTopics[0]!.hintLevelGiven > 0 || effectiveTopics[0]!.isExhausted || effectiveTopics[0]!.isSolved));
+
+  useEffect(() => {
+    if (hintModalOpen && !shouldOpenDialog) {
+      setHintModalOpen(false);
+    }
+  }, [hintModalOpen, shouldOpenDialog]);
 
   useAndroidBack(64, hintModalOpen, () => {
     setHintModalOpen(false);
