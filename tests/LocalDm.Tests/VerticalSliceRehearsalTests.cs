@@ -299,10 +299,7 @@ public sealed class VerticalSliceRehearsalTests : IDisposable
             "pkg-37327a10beae-1.json");
         if (!File.Exists(realPkgPath))
         {
-            // 非开发机无外部版权剧本文件时，以包构建校验测试替代。
-            var fallback = CreateSixRoleRehearsalPackage();
-            Assert.False(PackageStaticLinter.Lint(fallback).HasErrors);
-            return;
+            Assert.Skip($"未找到外部实本包 {realPkgPath}，跳过真实剧本包端到端契约校验（合成六人包已由主彩排用例覆盖）。");
         }
 
         var ct = TestContext.Current.CancellationToken;
