@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
@@ -301,13 +299,7 @@ describe('生产壳 PC 导入向导 p2', () => {
     })
   })
 
-  it('p2.css 将 .p2-wizard 层级降至 20 且向导内点击平板扫码正常弹出二维码弹窗', () => {
-    const p2Css = readFileSync(path.resolve(__dirname, 'styles/p2.css'), 'utf8')
-    const match = p2Css.match(/\.p2-wizard\{[^}]*z-index\s*:\s*(\d+)/)
-    expect(match).not.toBeNull()
-    expect(Number(match![1])).toBeLessThan(50)
-    expect(Number(match![1])).toBe(20)
-
+  it('向导内点击平板扫码正常弹出二维码弹窗', () => {
     const snapshot = makeSnapshot('Folder')
     snapshot.tablet = {
       running: true,

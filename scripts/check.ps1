@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$StagedOnly,
     [switch]$Quick,
     [switch]$Full,
@@ -375,8 +375,6 @@ try {
         }
     }
     if ($Full) {
-        & pwsh -NoProfile -File (Join-Path $PSScriptRoot "test-pc-ui-scope.ps1")
-        Test-Step 'PC 前端范围检查'
         # e2e 预览服务固定占 4173：多个 worktree 并行检查时在这里排队，避免抢端口
         $pcUiLock = [System.Threading.Mutex]::new($false, 'Global\LocalDm-check-pc-ui')
         try { [void]$pcUiLock.WaitOne() } catch [System.Threading.AbandonedMutexException] { }

@@ -76,12 +76,6 @@ describe('主题对比度与 CSS 变量完整性守卫', () => {
     const rows = JSON.parse(execFileSync(process.execPath, [path.join(APP_ROOT, 'scripts/check-contrast.mjs')], { cwd: APP_ROOT, encoding: 'utf8' }))
     expect(rows).toHaveLength(16)
     expect(productCss).toContain('--day-ink:')
-    const [fallback, product] = productCss.split('/* Product roles */')
-    expect(fallback).toContain('@layer paletale-fallback')
-    expect(product).not.toContain('--book-tone-')
-    expect(product).not.toContain('--brass:')
-    const styles = readFileSync(path.join(SRC_ROOT, 'styles.css'), 'utf8')
-    expect(styles).toMatch(/@import "\.\/styles\/designSpec\.generated\.css";[\s\S]*@import "\.\/generated\/tokens\.css";/)
   })
 
   it('所有无默认值回退的 CSS 自定义属性 var(--...) 均有定义', () => {

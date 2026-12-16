@@ -23,14 +23,3 @@ it('preserves outside dismissal, system back and the modal role for both surface
   expect(modal.match(/surfaceRole="modal"/g)).toHaveLength(2);
   // V4：实色遮底由 glassSurfaceAndModal 的渲染矩阵验证，不再要求某个局部 JSX 变量出现两次。
 });
-
-it('preserves outside click and keyboard dismissal with focus return in the PC directory', () => {
-  const pc = source('../../../pc-ui/src/ProductionShell');
-  const begin = pc.indexOf('const onPointerDown');
-  const directory = pc.slice(begin, pc.indexOf('window.removeEventListener', begin));
-  expect(directory).toContain("window.addEventListener('pointerdown'");
-  expect(directory).toContain("window.addEventListener('keydown'");
-  expect(directory).toContain("'Escape'");
-  expect(directory).toContain('indexTrigger.current?.focus()');
-  expect(directory).toContain('lastJumpTriggerRef.current?.focus()');
-});

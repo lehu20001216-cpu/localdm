@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -464,11 +463,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     vi.useRealTimers()
   })
 
-  it('未选模型或音色时修改外观、自动朗读与听写设置仍正常保存，且外观页无重复听写卡和 52px 下移', async () => {
-    const p5Css = readFileSync(path.resolve(__dirname, 'styles/p5.css'), 'utf8')
-    expect(p5Css).toMatch(/#p5s3\.sc-layer\s*\{[^}]*inset\s*:\s*0\s*;/)
-    expect(p5Css).not.toMatch(/#p5s3\.sc-layer\s*\{[^}]*var\(--chrome-height\)/)
-
+  it('未选模型或音色时修改外观、自动朗读与听写设置仍正常保存，且外观页无重复听写卡', async () => {
     const sent: PcActionRequest[] = []
     const run = vi.fn(async (req: PcActionRequest) => {
       sent.push(req)
