@@ -900,7 +900,8 @@
 #dm-v2 .v2-send .rc.hot .f>span{box-shadow:0 0 0 4px var(--bg),0 0 0 7px var(--acc)}
 
 /* prep，来自设计原件，限定场景避免覆盖其他已移植页面。 */
-/* 159 */ #dm-v2 .prep .ring{opacity:.32}
+/* 159 */ #dm-v2 .prep .ring{opacity:.32;pointer-events:none}
+#dm-v2.day .prep .ring{opacity:.24;filter:none}
 #dm-v2 .prep .arc{position:absolute;left:50%;top:500px;width:0;height:0}
 #dm-v2 .prep .st0{position:absolute;width:190px;margin:-96px 0 0 -95px;text-align:center;font:600 23px var(--song);transition:.4s}
 #dm-v2 .prep .st0 .f{width:124px;height:124px;border-radius:50%;margin:0 auto 12px;position:relative}
@@ -915,7 +916,7 @@
 /* 160 */ #dm-v2 .prep .ctr{position:absolute;left:50%;top:560px;translate:-50% -50%;text-align:center}
 #dm-v2 .prep .ctr b{display:block;font:500 120px/1.1 var(--song);letter-spacing:.08em;margin-right:-.08em}
 #dm-v2 .prep .ctr .qr{width:150px;height:150px;margin:0 auto 8px}
-#dm-v2 .prep .qr{background:var(--v2-qr-bg);border-radius:14px;padding:12px;display:block}
+#dm-v2 .prep .qr{background:var(--v2-qr-bg);color:var(--v2-day-ink);border-radius:14px;padding:12px;display:block}
 #dm-v2 .prep .qr svg{width:100%;height:100%;display:block}
 
 /* 161 */ #dm-v2 .prep .tt0{position:absolute;left:96px;top:120px}

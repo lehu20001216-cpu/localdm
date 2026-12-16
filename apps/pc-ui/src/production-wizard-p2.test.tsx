@@ -375,4 +375,38 @@ describe('生产壳 PC 导入向导 p2', () => {
     fireEvent.click(screen.getByTestId('wizard-prev'))
     expect(screen.getByTestId('p2-stage').id).toBe('p2s4')
   })
+
+  it('PC 04：未选目录时展示一叠剧本纸张插画，支持拖拽触发选目录，选完目录后展示真实分组名称', async () => {
+    const snapshot = makeSnapshot('Folder')
+    const { adapter, commands } = createMockAdapter(snapshot)
+    render(<ProductionShell adapter={adapter} />)
+
+    const stack = screen.getByTestId('import-paper-stack')
+    expect(stack.querySelectorAll('.pg0')).toHaveLength(9)
+    expect(stack.querySelectorAll('.pg0[aria-hidden="true"]')).toHaveLength(9)
+
+    const dropButton = screen.getByRole('button', { name: /选一个剧本文件夹/ })
+    fireEvent.dragOver(dropButton)
+    expect(dropButton.className).toContain('is-dragover')
+    fireEvent.drop(dropButton)
+    await waitFor(() => {
+      expect(commands.some(request => request.command === 'wizard.choose-folder')).toBe(true)
+    })
+    expect(dropButton.className).not.toContain('is-dragover')
+
+    cleanup()
+    const pickedSnap = makeSnapshot('Folder')
+    pickedSnap.wizard!.folderSelected = true
+    pickedSnap.wizard!.title = '深埋剧本'
+    pickedSnap.wizard!.groups = [
+      { name: '角色本甲.pdf', pageCount: 8, kind: 'Role' },
+      { name: '线索卡一.pdf', pageCount: 6, kind: 'Material' },
+    ]
+    const { adapter: pickedAdapter } = createMockAdapter(pickedSnap)
+    render(<ProductionShell adapter={pickedAdapter} />)
+
+    expect(screen.getByTestId('import-file-name-1').textContent).toBe('角色本甲.pdf')
+    expect(screen.getByTestId('import-file-name-2').textContent).toBe('线索卡一.pdf')
+    expect(screen.getByTestId('import-paper-stack').querySelectorAll('.pg0')).toHaveLength(9)
+  })
 })
