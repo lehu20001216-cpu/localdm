@@ -62,10 +62,11 @@ describe('PC v2 统一主题令牌与防裁切容器守卫', () => {
     expect(violations).toEqual([])
   })
 
-  it('#dm-v2 .say 使用细滚动条与底部渐隐提示，并为 comfort/theater 提高高度上限且不越过 .ctl (top: 500px)', () => {
+  it('#dm-v2 .say 使用细滚动条与透明遮罩底部渐隐提示，并为 comfort/theater 提高高度上限且不越过 .ctl (top: 500px)', () => {
     expect(pcCss).toMatch(/#dm-v2 \.say\{[^}]*scrollbar-width:thin/)
     expect(pcCss).not.toMatch(/#dm-v2 \.say\{[^}]*scrollbar-width:none/)
-    expect(pcCss).toMatch(/#dm-v2 \.say::after\{[^}]*position:sticky[^}]*linear-gradient\(to bottom,transparent/)
+    expect(pcCss).toMatch(/#dm-v2 \.say\{[^}]*padding-bottom:22px[^}]*-webkit-mask-image:linear-gradient\(to bottom,var\(--v2-mask-solid\) calc\(100% - 22px\),transparent\);mask-image:linear-gradient\(to bottom,var\(--v2-mask-solid\) calc\(100% - 22px\),transparent\)/)
+    expect(pcCss).not.toMatch(/#dm-v2 \.say::after/)
     expect(pcCss).toMatch(/#dm-v2 \[data-size=comfort\] \.say\{[^}]*top:230px;max-height:260px/)
     expect(pcCss).toMatch(/#dm-v2 \[data-size=theater\] \.say\{[^}]*top:210px;max-height:280px/)
     // 230 + 260 = 490 <= 500, 210 + 280 = 490 <= 500 -> preserves clearance above .ctl
