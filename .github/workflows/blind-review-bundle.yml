@@ -1,0 +1,124 @@
+name: Blind Review Bundle
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blind-review-bundle-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check emergency override and build anonymized review bundle
+        id: bundle
+        shell: bash
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels) }}
+          PR_HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          OUT_DIR: ${{ runner.temp }}/blind-review-bundle
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs'
+          import path from 'node:path'
+          import { evaluateOverride } from './scripts/blind-review-lib.mjs'
+          import { buildBlindReviewBundle } from './scripts/build-blind-review-bundle.mjs'
+
+          const labels = JSON.parse(process.env.PR_LABELS_JSON || '[]')
+          const body = process.env.PR_BODY || ''
+          const override = evaluateOverride(labels, body)
+          const summaryFile = process.env.GITHUB_STEP_SUMMARY
+          const outputFile = process.env.GITHUB_OUTPUT
+
+          if (override.hasOverrideLabel) {
+            if (!override.valid) {
+              console.error(override.error)
+              if (summaryFile) {
+                fs.appendFileSync(summaryFile, `### Blind Review Bundle — Override Invalid\n\n${override.error}\n`)
+              }
+              process.exit(1)
+            }
+            const now = new Date().toISOString()
+            const note = [
+              '### Blind Review Bundle — Emergency Override Bypass',
+              '',
+              `- Label: \`${override.label}\``,
+              `- Reason: ${override.reason}`,
+              `- Timestamp (UTC): ${now}`,
+              `- Head SHA: \`${process.env.HEAD_SHA}\``,
+              '',
+              'Bundle generation skipped due to audited emergency override.',
+            ].join('\n') + '\n'
+            if (summaryFile) fs.appendFileSync(summaryFile, note)
+            if (outputFile) fs.appendFileSync(outputFile, 'bypassed=true\n')
+            console.log(`Emergency override active (${override.label}); skipping bundle generation.`)
+            process.exit(0)
+          }
+
+          const result = buildBlindReviewBundle({
+            repoRoot: process.cwd(),
+            baseRef: process.env.BASE_SHA,
+            headRef: process.env.HEAD_SHA,
+            outDir: process.env.OUT_DIR,
+            prTitle: process.env.PR_TITLE || '',
+            prBody: body,
+            headBranch: process.env.PR_HEAD_BRANCH || '',
+            prAuthor: process.env.PR_AUTHOR || '',
+          })
+
+          if (!result.manifest.leakCheckPassed) {
+            console.error(`Metadata leak scanner failed (${result.leaks.length} finding(s)):`)
+            for (const leak of result.leaks) {
+              console.error(`  - ${leak.file}:${leak.line} [${leak.rule}] ${leak.detail}`)
+            }
+            if (summaryFile) {
+              fs.appendFileSync(
+                summaryFile,
+                `### Blind Review Bundle — Metadata Leak Detected\n\nFound ${result.leaks.length} leak(s). Artifact upload blocked.\n`,
+              )
+            }
+            process.exit(1)
+          }
+
+          if (outputFile) fs.appendFileSync(outputFile, 'bypassed=false\n')
+          if (summaryFile) {
+            fs.appendFileSync(
+              summaryFile,
+              [
+                '### Blind Review Bundle Generated',
+                '',
+                `- Changed files: ${result.manifest.fileCount}`,
+                `- Leak check: passed`,
+                '- Artifact: `blind-review-bundle` (`diff.patch`, `packet.md`, `manifest.json`)',
+              ].join('\n') + '\n',
+            )
+          }
+          console.log(`Bundle ready (${result.manifest.fileCount} files, leakCheckPassed=true)`)
+          EOF
+      - name: Upload blind-review-bundle artifact
+        if: steps.bundle.outputs.bypassed != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: blind-review-bundle
+          path: ${{ runner.temp }}/blind-review-bundle
+          if-no-files-found: error
+          retention-days: 14

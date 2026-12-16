@@ -1,0 +1,123 @@
+name: Review Sign-Off
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+
+concurrency:
+  group: review-signoff-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review-signoff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify non-author approval on current head commit
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels) }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs'
+          import { evaluateReviewSignoff } from './scripts/blind-review-lib.mjs'
+
+          const token = process.env.GITHUB_TOKEN
+          const repo = process.env.GITHUB_REPOSITORY
+          const prNumber = process.env.PR_NUMBER
+          const headSha = process.env.HEAD_SHA
+          const prAuthor = process.env.PR_AUTHOR || ''
+          const labels = JSON.parse(process.env.PR_LABELS_JSON || '[]')
+          const body = process.env.PR_BODY || ''
+          const summaryFile = process.env.GITHUB_STEP_SUMMARY
+
+          const headers = {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'User-Agent': 'localdm-review-signoff',
+          }
+
+          const revRes = await fetch(`https://api.github.com/repos/${repo}/pulls/${prNumber}/reviews?per_page=100`, { headers })
+          if (!revRes.ok) {
+            throw new Error(`Failed to fetch pull request reviews: HTTP ${revRes.status}`)
+          }
+          const reviews = await revRes.json()
+
+          const verdict = evaluateReviewSignoff({ prAuthor, headSha, reviews, labels, body })
+
+          if (summaryFile) {
+            fs.appendFileSync(
+              summaryFile,
+              [
+                `### Review Sign-Off: ${verdict.passed ? 'PASSED' : 'BLOCKED'}`,
+                '',
+                `- Mode: \`${verdict.mode}\``,
+                `- Head SHA: \`${headSha.slice(0, 12)}\``,
+                `- Status: ${verdict.message}`,
+              ].join('\n') + '\n',
+            )
+          }
+
+          if (verdict.mode === 'override' && verdict.passed) {
+            const marker = '<!-- blind-review-signoff-override -->'
+            const now = new Date().toISOString()
+            const commentBody = [
+              marker,
+              '### Review Sign-Off Override Recorded',
+              '',
+              `- Label: \`${verdict.override.label}\``,
+              `- Head SHA: \`${headSha}\``,
+              `- Timestamp (UTC): ${now}`,
+              `- Override-Reason: ${verdict.override.reason}`,
+              '',
+              '_Neutral status notice: pre-merge blind review sign-off was bypassed under emergency override. Post-merge Git commit history retains full attribution._',
+            ].join('\n')
+
+            const commentsRes = await fetch(
+              `https://api.github.com/repos/${repo}/issues/${prNumber}/comments?per_page=100`,
+              { headers },
+            )
+            if (commentsRes.ok) {
+              const comments = await commentsRes.json()
+              const existing = Array.isArray(comments)
+                ? comments.find(c => typeof c?.body === 'string' && c.body.includes(marker))
+                : null
+              if (existing) {
+                await fetch(`https://api.github.com/repos/${repo}/issues/comments/${existing.id}`, {
+                  method: 'PATCH',
+                  headers: { ...headers, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ body: commentBody }),
+                })
+              } else {
+                await fetch(`https://api.github.com/repos/${repo}/issues/${prNumber}/comments`, {
+                  method: 'POST',
+                  headers: { ...headers, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ body: commentBody }),
+                })
+              }
+            }
+          }
+
+          console.log(verdict.message)
+          process.exit(verdict.passed ? 0 : 1)
+          EOF

@@ -177,3 +177,60 @@ test('check-app-source 拦截跨端源码读取测试、硬编码历史 commit S
   // 清理后恢复通过
   assert.equal(runCheck().status, 0)
 })
+
+test('check-app-source 校验 .chatgpt-review.json 仓库 slug、盲审约束、post_comment 与无 origin 回退', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chatgpt-review-guard-'))
+  t.after(() => fs.rmSync(root, { force: true, recursive: true }))
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  fs.writeFileSync(path.join(scriptsDir, 'design-waivers.json'), JSON.stringify({ approvedWaivers: [] }))
+
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key]
+  const run = (cmd, ...args) => spawnSync(cmd, args, { cwd: root, encoding: 'utf8', env })
+  assert.equal(run('git', 'init', '-q').status, 0)
+
+  const checkScript = fileURLToPath(new URL('./check-app-source.mjs', import.meta.url))
+  const runCheck = () => spawnSync(process.execPath, [checkScript, '--root', root], { encoding: 'utf8', env })
+  const cfgPath = path.join(root, '.chatgpt-review.json')
+  const writeCfg = obj => fs.writeFileSync(cfgPath, JSON.stringify(obj, null, 2))
+
+  const validCfg = {
+    repo: 'lehu20001216-cpu/localdm',
+    base: 'main',
+    notes: ['严格执行盲审代码审查，禁止引用或暴露作者身份与提交归属'],
+    post_comment: false,
+  }
+
+  // 1) 无 origin 远端时仍允许合法配置通过（优雅跳过 origin 比对）
+  writeCfg(validCfg)
+  assert.equal(runCheck().status, 0)
+
+  // 2) 过期的 kyrieove/localdm 即使无 origin 也必须拦截
+  writeCfg({ ...validCfg, repo: 'kyrieove/localdm' })
+  let res = runCheck()
+  assert.notEqual(res.status, 0)
+  assert.match(res.stdout, /kyrieove\/localdm/)
+
+  // 3) 未启用盲审模式时 post_comment: true 必须拦截
+  writeCfg({ ...validCfg, post_comment: true })
+  res = runCheck()
+  assert.notEqual(res.status, 0)
+  assert.match(res.stdout, /post_comment/)
+
+  // 4) 缺少盲审规则的 notes 必须拦截
+  writeCfg({ ...validCfg, notes: ['提交信息用中文'] })
+  res = runCheck()
+  assert.notEqual(res.status, 0)
+  assert.match(res.stdout, /盲审/)
+
+  // 5) 配置 origin 后，repo 必须与 origin slug 一致
+  assert.equal(run('git', 'remote', 'add', 'origin', 'https://github.com/lehu20001216-cpu/localdm.git').status, 0)
+  writeCfg({ ...validCfg, repo: 'someone-else/localdm' })
+  res = runCheck()
+  assert.notEqual(res.status, 0)
+  assert.match(res.stdout, /不一致/)
+
+  writeCfg(validCfg)
+  assert.equal(runCheck().status, 0)
+})

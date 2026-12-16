@@ -1,0 +1,8 @@
+# Repository labels required for blind PR review emergency overrides.
+# Provision these in GitHub Settings -> Labels (or via `gh label create`).
+- name: hotfix
+  color: b60205
+  description: Urgent production hotfix; bypasses pre-merge blind-review masking when Override-Reason is provided.
+- name: emergency-override
+  color: d93f0b
+  description: Audited emergency override for blind-review sign-off; requires Override-Reason in PR body.

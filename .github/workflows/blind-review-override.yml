@@ -1,0 +1,131 @@
+name: Blind Review Override Audit
+
+on:
+  pull_request:
+    types: [opened, edited, labeled, unlabeled, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: blind-review-override-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  override-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Validate override reason and record append-only audit comment
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels) }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs'
+          import { evaluateOverride, makeOverrideAuditKey } from './scripts/blind-review-lib.mjs'
+
+          const labels = JSON.parse(process.env.PR_LABELS_JSON || '[]')
+          const body = process.env.PR_BODY || ''
+          const headSha = process.env.HEAD_SHA
+          const actor = process.env.GITHUB_ACTOR || 'unknown'
+          const repo = process.env.GITHUB_REPOSITORY
+          const prNumber = process.env.PR_NUMBER
+          const token = process.env.GITHUB_TOKEN
+          const summaryFile = process.env.GITHUB_STEP_SUMMARY
+
+          const override = evaluateOverride(labels, body)
+
+          if (!override.hasOverrideLabel) {
+            console.log('No blind-review override label present; standard blind-review policy applies.')
+            process.exit(0)
+          }
+
+          if (!override.valid) {
+            const msg = `${override.error} Add a line like "Override-Reason: Production P0 fix for ..." to the PR description.`
+            console.error(msg)
+            if (summaryFile) {
+              fs.appendFileSync(summaryFile, `### Blind Review Override — Missing Justification\n\n${msg}\n`)
+            }
+            process.exit(1)
+          }
+
+          const auditKey = makeOverrideAuditKey(override.label, headSha, override.reason)
+          const headers = {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'User-Agent': 'localdm-blind-review-override',
+          }
+
+          const commentsRes = await fetch(
+            `https://api.github.com/repos/${repo}/issues/${prNumber}/comments?per_page=100`,
+            { headers },
+          )
+          if (!commentsRes.ok) {
+            throw new Error(`Failed to list PR comments: HTTP ${commentsRes.status}`)
+          }
+          const comments = await commentsRes.json()
+          const alreadyLogged = Array.isArray(comments) && comments.some(
+            c => typeof c?.body === 'string' && c.body.includes(auditKey),
+          )
+
+          const now = new Date().toISOString()
+          if (!alreadyLogged) {
+            const auditComment = [
+              auditKey,
+              '### Blind Review Emergency Override Audit',
+              '',
+              `- Label: \`${override.label}\``,
+              `- Actor: \`${actor}\``,
+              `- Timestamp (UTC): ${now}`,
+              `- Head Commit SHA: \`${headSha}\``,
+              `- Override-Reason: ${override.reason}`,
+              '',
+              '_Append-only audit record. Standard CI checks remain required and `main` Git history retains unmasked attribution._',
+            ].join('\n')
+
+            const postRes = await fetch(
+              `https://api.github.com/repos/${repo}/issues/${prNumber}/comments`,
+              {
+                method: 'POST',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ body: auditComment }),
+              },
+            )
+            if (!postRes.ok) {
+              throw new Error(`Failed to post override audit comment: HTTP ${postRes.status}`)
+            }
+            console.log(`Posted append-only override audit comment (${override.label} @ ${headSha.slice(0, 12)}).`)
+          } else {
+            console.log(`Override audit comment already recorded for ${override.label} @ ${headSha.slice(0, 12)}.`)
+          }
+
+          if (summaryFile) {
+            fs.appendFileSync(
+              summaryFile,
+              [
+                '### Blind Review Override — Audited',
+                '',
+                `- Label: \`${override.label}\``,
+                `- Actor: \`${actor}\``,
+                `- Timestamp (UTC): ${now}`,
+                `- Head SHA: \`${headSha}\``,
+                `- Reason: ${override.reason}`,
+              ].join('\n') + '\n',
+            )
+          }
+          EOF

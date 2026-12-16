@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { parseGitHubRepoSlug } from './blind-review-lib.mjs'
 import { DEFAULT_RETIRED_PATTERNS } from './provenance.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -180,6 +181,53 @@ for (const line of git('ls-files', '--stage', '--', '.githooks').split('\n').fil
   if (!file || /\.(md|txt|json)$/i.test(file)) continue
   if (mode !== '100755') {
     failures.push(`${file} Git 索引权限为 ${mode}（应为 100755），Linux/macOS 会静默跳过该钩子：请执行 git update-index --chmod=+x ${file}`)
+  }
+}
+
+// 7. 校验 .chatgpt-review.json 仓库 slug、盲审约束与自动评论开关
+const chatgptReviewFile = path.join(root, '.chatgpt-review.json')
+if (fs.existsSync(chatgptReviewFile)) {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(chatgptReviewFile, 'utf8'))
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+      failures.push('.chatgpt-review.json 必须是合法的 JSON 对象。')
+    } else {
+      const repoSlug = typeof cfg.repo === 'string' ? cfg.repo.trim() : ''
+      if (!repoSlug || !/^[^/\s]+\/[^/\s]+$/.test(repoSlug)) {
+        failures.push('.chatgpt-review.json 缺少合法的 "repo"（owner/repo）字段。')
+      } else if (repoSlug.toLowerCase() === 'kyrieove/localdm') {
+        failures.push('.chatgpt-review.json 的 "repo" 仍是过期的 "kyrieove/localdm"，请更新为当前仓库 slug（如 "lehu20001216-cpu/localdm"）。')
+      } else {
+        let originUrl = ''
+        try {
+          originUrl = git('remote', 'get-url', 'origin').trim()
+        } catch {
+          originUrl = ''
+        }
+        const originSlug = parseGitHubRepoSlug(originUrl)
+        if (originSlug && originSlug.toLowerCase() !== repoSlug.toLowerCase()) {
+          failures.push(`.chatgpt-review.json 的 "repo"（${repoSlug}）与 git remote origin（${originSlug}）不一致，请同步更新。`)
+        }
+      }
+
+      const explicitBlindDiff = cfg.blind_diff === true || cfg.review_mode === 'blind-diff'
+      if (cfg.post_comment === true && !explicitBlindDiff) {
+        failures.push('.chatgpt-review.json 禁止在未启用盲审脱敏模式（blind_diff: true 或 review_mode: "blind-diff"）时将 "post_comment" 设为 true。')
+      }
+
+      const notes = Array.isArray(cfg.notes) ? cfg.notes : []
+      const hasBlindRule = notes.some(
+        n =>
+          typeof n === 'string' &&
+          /(?:盲审|blind[\s-]*review)/i.test(n) &&
+          /(?:作者|身份|归属|author|identity|attribution)/i.test(n),
+      )
+      if (!hasBlindRule) {
+        failures.push('.chatgpt-review.json 的 "notes" 必须包含盲审代码审查规则（禁止引用或暴露作者身份与提交归属）。')
+      }
+    }
+  } catch (e) {
+    failures.push(`.chatgpt-review.json JSON 解析失败：${e.message}`)
   }
 }
 

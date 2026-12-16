@@ -1,13 +1,16 @@
 #!/usr/bin/env node
-// 架构合并门禁（Merge Gate）：合入 main 前执行无损冲突预演、已淘汰旧壳清零检查与 SSOT/证据溯源校验。
+// 架构合并门禁（Merge Gate）：合入 main 前执行无损冲突预演、已淘汰旧壳清零检查、盲审签字门禁与 SSOT/证据溯源校验。
 //
 // 用法：
 //   node scripts/merge-gate.mjs --branch <待合入分支> [--base main] [--oracle-dir <dir>] [--skip-ssot] [--allow-dirty] [--json]
+//     [--pr <number>] [--repo <owner/repo>] [--review-signoff-file <json>] [--skip-review-signoff]
+//     [--hotfix-override] [--override-reason "<reason>"]
 
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { evaluateReviewSignoff, parseGitHubRepoSlug } from './blind-review-lib.mjs'
 import {
   CANDIDATE_REL_PATH,
   DEFAULT_RETIRED_PATTERNS,
@@ -162,6 +165,45 @@ export function runMergeGate(repoRoot, options = {}) {
     }
   }
 
+  // 5. 盲审签字门禁（review-signoff）与紧急热修豁免（--hotfix-override）
+  // 注意：--hotfix-override 仅豁免盲审签字门禁，永不跳过上方的 merge-tree 冲突预演与 retired-shells 清零检查。
+  const hotfixOverride = Boolean(options.hotfixOverride)
+  let overrideMetadata = null
+  if (hotfixOverride) {
+    overrideMetadata = {
+      enabled: true,
+      label: 'hotfix-override',
+      reason: String(options.overrideReason || '').trim() || 'emergency hotfix override',
+      actor: String(options.overrideActor || process.env.GITHUB_ACTOR || process.env.USER || process.env.USERNAME || 'local'),
+      timestamp: new Date().toISOString(),
+      headSha: branchSha,
+    }
+    checks.push({
+      id: 'review-signoff',
+      passed: true,
+      bypassed: true,
+      detail: `盲审签字门禁已按紧急热修豁免放行（actor=${overrideMetadata.actor}，reason=${overrideMetadata.reason}；merge-tree 与 retired-shells 仍严格执行）`,
+      override: overrideMetadata,
+    })
+  } else if (options.reviewSignoff && typeof options.reviewSignoff === 'object') {
+    const verdict = evaluateReviewSignoff({
+      ...options.reviewSignoff,
+      headSha: options.reviewSignoff.headSha || branchSha,
+    })
+    checks.push({
+      id: 'review-signoff',
+      passed: verdict.passed,
+      mode: verdict.mode,
+      detail: verdict.message,
+      override: verdict.override?.valid ? verdict.override : undefined,
+    })
+    if (!verdict.passed) failures.push(verdict.message)
+  } else if (options.requireReviewSignoff) {
+    const msg = `缺少针对当前提交 ${branchSha.slice(0, 12)} 的非作者盲审签字（review-signoff）；请通过 --pr <编号>（配合 GITHUB_TOKEN）或 --review-signoff-file <json> 提供评审记录，紧急故障请传 --hotfix-override --override-reason "<原因>"。`
+    checks.push({ id: 'review-signoff', passed: false, mode: 'missing-context', detail: msg })
+    failures.push(msg)
+  }
+
   return {
     passed: failures.length === 0,
     baseRef,
@@ -170,12 +212,49 @@ export function runMergeGate(repoRoot, options = {}) {
     branchSha,
     mergedTreeOid,
     conflictFiles,
+    hotfixOverride: overrideMetadata,
     checks,
     failures,
   }
 }
 
-function runCli() {
+async function fetchPrSignoffFromGitHub(repoRoot, prNumber, explicitRepo) {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || ''
+  if (!token) {
+    throw new Error('查询 GitHub PR 评审签字需要设置 GITHUB_TOKEN 或 GH_TOKEN')
+  }
+  let slug = explicitRepo || process.env.GITHUB_REPOSITORY || ''
+  if (!slug) {
+    const remote = gitRun(repoRoot, ['remote', 'get-url', 'origin'])
+    if (remote.status === 0) slug = parseGitHubRepoSlug(remote.stdout.trim()) || ''
+  }
+  if (!slug) {
+    throw new Error('无法解析 GitHub 仓库标识，请通过 --repo <owner/repo> 指定')
+  }
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token}`,
+    'User-Agent': 'localdm-merge-gate',
+  }
+  const baseUrl = `https://api.github.com/repos/${slug}/pulls/${prNumber}`
+  const [prRes, revRes] = await Promise.all([
+    fetch(baseUrl, { headers }),
+    fetch(`${baseUrl}/reviews?per_page=100`, { headers }),
+  ])
+  if (!prRes.ok) throw new Error(`读取 PR #${prNumber} 失败：HTTP ${prRes.status}`)
+  if (!revRes.ok) throw new Error(`读取 PR #${prNumber} reviews 失败：HTTP ${revRes.status}`)
+  const pr = await prRes.json()
+  const reviews = await revRes.json()
+  return {
+    prAuthor: pr?.user?.login || '',
+    headSha: pr?.head?.sha || '',
+    labels: pr?.labels || [],
+    body: pr?.body || '',
+    reviews: Array.isArray(reviews) ? reviews : [],
+  }
+}
+
+async function runCli() {
   const here = path.dirname(fileURLToPath(import.meta.url))
   const repoRoot = path.resolve(here, '..')
   const argv = process.argv.slice(2)
@@ -185,6 +264,20 @@ function runCli() {
     return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : fallback
   }
 
+  const hotfixOverride = hasFlag('hotfix-override')
+  const skipReviewSignoff = hasFlag('skip-review-signoff')
+  const reviewSignoffFile = argValue('review-signoff-file', '')
+  const prNumber = argValue('pr', process.env.PR_NUMBER || '')
+
+  let reviewSignoff = null
+  if (!hotfixOverride && !skipReviewSignoff) {
+    if (reviewSignoffFile) {
+      reviewSignoff = JSON.parse(fs.readFileSync(path.resolve(reviewSignoffFile), 'utf8'))
+    } else if (prNumber) {
+      reviewSignoff = await fetchPrSignoffFromGitHub(repoRoot, prNumber, argValue('repo', ''))
+    }
+  }
+
   const result = runMergeGate(repoRoot, {
     base: argValue('base', 'main'),
     branch: argValue('branch', ''),
@@ -192,6 +285,11 @@ function runCli() {
     skipSsot: hasFlag('skip-ssot'),
     requireSsot: hasFlag('require-ssot'),
     allowDirty: hasFlag('allow-dirty'),
+    hotfixOverride,
+    overrideReason: argValue('override-reason', ''),
+    overrideActor: argValue('override-actor', ''),
+    reviewSignoff,
+    requireReviewSignoff: !skipReviewSignoff && !hotfixOverride && !reviewSignoff,
   })
 
   if (hasFlag('json')) {
@@ -202,6 +300,11 @@ function runCli() {
         ? `✅ 架构合并门禁通过：${result.branchRef} (${result.branchSha.slice(0, 12)}) -> ${result.baseRef} (${result.baseSha.slice(0, 12)})`
         : `❌ 架构合并门禁驳回：${result.branchRef} (${result.branchSha.slice(0, 12)}) -> ${result.baseRef} (${result.baseSha.slice(0, 12)})`,
     )
+    if (result.hotfixOverride) {
+      console.log(
+        `  [OVERRIDE] hotfix-override active (actor=${result.hotfixOverride.actor}, time=${result.hotfixOverride.timestamp}, reason=${result.hotfixOverride.reason})`,
+      )
+    }
     for (const c of result.checks) {
       console.log(`  [${c.passed ? 'PASS' : 'FAIL'}] ${c.id}: ${c.detail}`)
     }
@@ -210,10 +313,8 @@ function runCli() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  try {
-    runCli()
-  } catch (err) {
+  runCli().catch(err => {
     console.error(`❌ 合并门禁执行失败：${err.message}`)
     process.exit(2)
-  }
+  })
 }

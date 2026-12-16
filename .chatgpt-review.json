@@ -1,5 +1,5 @@
 {
-  "repo": "kyrieove/localdm",
+  "repo": "lehu20001216-cpu/localdm",
   "base": "main",
   "setup": [],
   "checks": [
@@ -9,8 +9,9 @@
     "不读取、不提交 stories/、.appdata/、.local/；代码、测试、文档、提交信息里不写剧本正文、卡面或真相",
     "软件对任何剧本通用，不为某一本剧本写专属规则或提示词措辞",
     "不删除、不跳过测试来让测试通过",
-    "提交信息用中文"
+    "提交信息用中文",
+    "严格执行盲审代码审查，禁止引用或暴露作者身份、账号名、邮箱及提交归属信息"
   ],
-  "post_comment": true,
+  "post_comment": false,
   "max_cycles": 6
 }
