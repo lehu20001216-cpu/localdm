@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
-import { WebView2Adapter } from './webview2-adapter'
+import { canAutoRetryCommand, isUnsupportedHostError, WebView2Adapter } from './webview2-adapter'
 import type { PcEnvelope, PcTransport } from './webview2-adapter'
+import type { PcShellSnapshot } from './pc-shell-contract'
 const epoch='11111111-1111-4111-8111-111111111111'
 function setup(){
   let receive:(data:unknown)=>void=()=>{}
@@ -116,5 +117,317 @@ describe('生产只读适配器',()=>{
     receive({version:1,requestId:sent[1].requestId,epoch,revision:2,ok:true,data:previewPayload})
     await expect(previewPromise).resolves.toEqual(previewPayload)
     adapter.dispose()
+  })
+})
+
+function makeSnapshot(revision:number,setupPatch:Partial<PcShellSnapshot['setup']>={}):PcShellSnapshot{
+  return {
+    page:'library',
+    session:{hasSession:false,sessionId:null,revision,state:'None',label:'',title:'',phaseTitle:'',guidance:'',status:'',statusIsSuccess:true,phases:[],conditions:[],pendingMaterials:[],releasedMaterials:[],revealedText:null,restartWarning:null,actions:[]},
+    host:{isBusy:false,isGenerating:false,isSpeaking:false,canSend:false,dictationAvailable:false,isListening:false,dictationHint:'',inputText:'',status:'',contextUsage:'',pendingCorrection:null,messages:[],actions:[]},
+    setup:{modelId:'claude/sonnet',voiceId:'v1',autoRead:false,lightTheme:false,zoom:1,contextTokens:32768,busy:false,discovering:false,status:'',models:[],voices:[],chatWidth:'Standard',mineruExecutable:'',ocrPythonPath:'',hostPrompt:'',flowPrompt:'',canExportLogs:false,...setupPatch},
+    wizard:null,
+    tablet:null,
+  }
+}
+async function flushMicrotasks(){for(let i=0;i<6;i++)await Promise.resolve()}
+
+describe('命令重试安全、选书栅栏、设置串行与 MinerU 探测',()=>{
+  it('非幂等不可逆命令遇到 context-changed 绝不自动重试',async()=>{
+    const nonIdempotentRequests=[
+      {command:'session.advance',payload:{}},
+      {command:'session.revert',payload:{}},
+      {command:'host.send',payload:{text:'你好',modelId:'claude/sonnet',effort:'default'}},
+      {command:'voice.toggle',payload:{}},
+      {command:'session.send-private-clue',payload:{roleId:'r1',cardId:'c1'}},
+      {command:'session.reveal-submission',payload:{submissionId:'s1'}},
+    ] as const
+    for (const req of nonIdempotentRequests) {
+      expect(canAutoRetryCommand(req.command)).toBe(false)
+      const {adapter,sent,receive}=setup()
+      try {
+        const pending=adapter.command(req)
+        expect(sent).toHaveLength(1)
+        const rejected=expect(pending).rejects.toThrow('context-changed')
+        receive({kind:'snapshot',version:1,epoch,revision:2,data:makeSnapshot(2)})
+        await rejected
+        expect(sent).toHaveLength(1)
+      } finally {
+        adapter.dispose()
+      }
+    }
+  })
+
+  it('白名单幂等命令在同代次 context-changed 后按上限自动重试，跨代次轮换不重试',async()=>{
+    const {adapter,sent,receive}=setup()
+    try {
+      expect(canAutoRetryCommand('settings.refresh-models')).toBe(true)
+      const p=adapter.command({command:'settings.refresh-models',payload:{}})
+      expect(sent).toHaveLength(1)
+      expect(sent[0].revision).toBe(1)
+
+      // 第一次同代次快照推进触发自动重试
+      receive({kind:'snapshot',version:1,epoch,revision:2,data:makeSnapshot(2)})
+      await flushMicrotasks()
+      expect(sent).toHaveLength(2)
+      expect(sent[1].revision).toBe(2)
+
+      receive({version:1,requestId:sent[1].requestId,epoch,revision:2,ok:true,data:{accepted:true,command:'settings.refresh-models'}})
+      await expect(p).resolves.toEqual({accepted:true,command:'settings.refresh-models'})
+
+      // 连续 3 次同代次 context-changed 达到上限后停止重试
+      const bounded=adapter.command({command:'nav.host',payload:{}})
+      const boundedReject=expect(bounded).rejects.toThrow('context-changed')
+      receive({kind:'snapshot',version:1,epoch,revision:3,data:makeSnapshot(3)})
+      await flushMicrotasks()
+      receive({kind:'snapshot',version:1,epoch,revision:4,data:makeSnapshot(4)})
+      await flushMicrotasks()
+      receive({kind:'snapshot',version:1,epoch,revision:5,data:makeSnapshot(5)})
+      await boundedReject
+      expect(sent.filter(m=>m.command==='nav.host')).toHaveLength(3)
+
+      // 代次轮换（context-rotated）绝不自动重试
+      const rotated=adapter.command({command:'host.load-earlier-messages',payload:{}})
+      const rotatedReject=expect(rotated).rejects.toThrow('context-changed')
+      receive({kind:'context-rotated',version:1,previousEpoch:epoch,epoch:'22222222-2222-4222-8222-222222222222',revision:5})
+      await rotatedReject
+      expect(sent.filter(m=>m.command==='host.load-earlier-messages')).toHaveLength(1)
+    } finally {
+      adapter.dispose()
+    }
+  })
+
+  it('快速切换 library.select 会以 selection-superseded 围栏取消在途 preview / intro-review / cover',async()=>{
+    const {adapter,sent,receive}=setup()
+    const bookA={packageId:'book-a',packageVersion:'1',identity:'hash-a'}
+    const bookB={packageId:'book-b',packageVersion:'1',identity:'hash-b'}
+    try {
+      // 先选中 A 并完成快照切换
+      const selA=adapter.command({command:'library.select',payload:bookA})
+      receive({version:1,requestId:sent[0].requestId,epoch,revision:1,ok:true,data:{accepted:true,command:'library.select'}})
+      receive({kind:'snapshot',version:1,epoch,revision:2,data:makeSnapshot(2)})
+      await selA
+
+      // 为 A 发出 preview、intro-review、cover 三个在途请求
+      const previewA=adapter.previewLibrary(bookA)
+      const introA=adapter.getIntroReview(bookA)
+      const coverA=adapter.cover({package:bookA,action:'browse',index:0,ticket:''})
+      await flushMicrotasks()
+      expect(sent.map(m=>m.command)).toEqual(['library.select','library.preview','library.intro-review','library.cover'])
+
+      const previewRejected=expect(previewA).rejects.toThrow('selection-superseded')
+      const introRejected=expect(introA).rejects.toThrow('selection-superseded')
+      const coverRejected=expect(coverA).rejects.toThrow('selection-superseded')
+
+      // 用户迅速切换到 B，A 的所有在途请求必须立即被 selection-superseded 拒绝
+      const selB=adapter.command({command:'library.select',payload:bookB})
+      await Promise.all([previewRejected,introRejected,coverRejected])
+
+      // 即使宿主晚到返回了 A 的结果，也不得污染或触发成功
+      receive({version:1,requestId:sent[1].requestId,epoch,revision:2,ok:true,data:{key:bookA,title:'A',playerCount:4,canStart:true,materialCount:1,synopsis:null,roles:[],phases:[]}})
+      receive({version:1,requestId:sent[2].requestId,epoch,revision:2,ok:true,data:{key:bookA,synopsisText:'A',synopsisStatus:'confirmed',synopsisSources:[],roles:[]}})
+      receive({version:1,requestId:sent[3].requestId,epoch,revision:2,ok:true,data:{key:bookA,external:false,coverUrl:null,accentColor:null,preview:null,ticket:null,index:0,count:0}})
+
+      // 对已非当前选中的 A 发起新请求也立即被 selection-superseded 拒绝
+      await expect(adapter.previewLibrary(bookA)).rejects.toThrow('selection-superseded')
+      await expect(adapter.getIntroReview(bookA)).rejects.toThrow('selection-superseded')
+      await expect(adapter.cover({package:bookA,action:'apply',index:0,ticket:'a'.repeat(32)})).rejects.toThrow('selection-superseded')
+
+      // 完成 B 的选择，B 的请求正常通过
+      const selBMsg=sent.find(m=>m.command==='library.select'&&m.requestId!==sent[0].requestId)!
+      receive({version:1,requestId:selBMsg.requestId,epoch,revision:2,ok:true,data:{accepted:true,command:'library.select'}})
+      receive({kind:'snapshot',version:1,epoch,revision:3,data:makeSnapshot(3)})
+      await selB
+
+      const coverB=adapter.cover({package:bookB,action:'browse',index:0,ticket:''})
+      await flushMicrotasks()
+      const coverBMsg=sent.at(-1)!
+      expect(coverBMsg.command).toBe('library.cover')
+      const coverBPayload={key:bookB,external:false,coverUrl:null,accentColor:'#112233',preview:null,ticket:null,index:0,count:0}
+      receive({version:1,requestId:coverBMsg.requestId,epoch,revision:3,ok:true,data:coverBPayload})
+      await expect(coverB).resolves.toEqual(coverBPayload)
+    } finally {
+      adapter.dispose()
+    }
+  })
+
+  it('getIntroReview 在选中序列保持活跃时对瞬态 context-changed / host-rejected 最多重试 3 次，且不对 unsupported 报错重试',async()=>{
+    const {adapter,sent,receive}=setup()
+    const book={packageId:'pkg-intro',packageVersion:'1',identity:'hash-intro'}
+    const reviewPayload={key:book,synopsisText:'简介',synopsisStatus:'confirmed' as const,synopsisSources:[],roles:[]}
+    try {
+      const p=adapter.getIntroReview(book)
+      await flushMicrotasks()
+      expect(sent).toHaveLength(1)
+
+      // 第 1 次遇到同代次 context-changed -> 自动重试（第 2 次）
+      receive({kind:'snapshot',version:1,epoch,revision:2,data:makeSnapshot(2)})
+      await flushMicrotasks()
+      expect(sent).toHaveLength(2)
+      expect(sent[1].revision).toBe(2)
+
+      // 第 2 次遇到瞬态 host-rejected（busy） -> 自动重试（第 3 次）
+      receive({version:1,requestId:sent[1].requestId,epoch,revision:2,ok:false,error:'host-busy'})
+      await flushMicrotasks()
+      expect(sent).toHaveLength(3)
+
+      // 第 3 次成功
+      receive({version:1,requestId:sent[2].requestId,epoch,revision:2,ok:true,data:reviewPayload})
+      await expect(p).resolves.toEqual(reviewPayload)
+
+      // 宿主明确返回 unsupported-command 时不重试，立即洁净拒绝
+      const unsupported=adapter.getIntroReview(book)
+      await flushMicrotasks()
+      const unsupportedMsg=sent.at(-1)!
+      receive({version:1,requestId:unsupportedMsg.requestId,epoch,revision:2,ok:false,error:'unsupported-command'})
+      try {
+        await unsupported
+        expect.unreachable('should reject')
+      } catch (err: unknown) {
+        expect(err).toBeInstanceOf(Error)
+        expect((err as Error).message).toBe('host-rejected')
+        expect(isUnsupportedHostError(err)).toBe(true)
+      }
+      expect(sent).toHaveLength(4)
+    } finally {
+      adapter.dispose()
+    }
+  })
+
+  it('并发 settings.* 与 window.zoom 命令严格按 FIFO 顺序串行执行，避免宿主 revision 冲突',async()=>{
+    const {adapter,sent,receive}=setup()
+    const order:string[]=[]
+    try {
+      const p1=adapter.command({command:'window.zoom',payload:{zoom:1.1}}).then(r=>{order.push('zoom-1.1');return r})
+      const p2=adapter.command({command:'settings.save',payload:{modelId:'m1',voiceId:'v2',autoRead:true,lightTheme:false,zoom:1.1,contextTokens:32768}}).then(r=>{order.push('save');return r})
+      const p3=adapter.command({command:'settings.preview-selected-voice',payload:{text:'v2'}}).then(r=>{order.push('preview');return r})
+      const p4=adapter.command({command:'settings.check-diagnostics',payload:{}}).then(r=>{order.push('diag');return r})
+
+      // 同一时刻只有队首命令发出
+      expect(sent).toHaveLength(1)
+      expect(sent[0].command).toBe('window.zoom')
+      expect(sent[0].revision).toBe(1)
+
+      // 第 1 条完成后宿主推送 revision=2 快照，第 2 条以 revision=2 发出
+      receive({version:1,requestId:sent[0].requestId,epoch,revision:1,ok:true,data:{accepted:true,command:'window.zoom'}})
+      receive({kind:'snapshot',version:1,epoch,revision:2,data:makeSnapshot(2,{zoom:1.1})})
+      await p1
+      await Promise.resolve()
+      expect(sent).toHaveLength(2)
+      expect(sent[1].command).toBe('settings.save')
+      expect(sent[1].revision).toBe(2)
+
+      // 第 2 条失败也不阻塞第 3 条继续按序执行
+      receive({version:1,requestId:sent[1].requestId,epoch,revision:2,ok:false,error:'busy'})
+      await expect(p2).rejects.toThrow('host-rejected')
+      await Promise.resolve()
+      expect(sent).toHaveLength(3)
+      expect(sent[2].command).toBe('settings.preview-selected-voice')
+      expect(sent[2].revision).toBe(2)
+
+      receive({version:1,requestId:sent[2].requestId,epoch,revision:2,ok:true,data:{accepted:true,command:'settings.preview-selected-voice'}})
+      await p3
+      await Promise.resolve()
+      expect(sent).toHaveLength(4)
+      expect(sent[3].command).toBe('settings.check-diagnostics')
+
+      receive({version:1,requestId:sent[3].requestId,epoch,revision:2,ok:true,data:{accepted:true,command:'settings.check-diagnostics'}})
+      await p4
+      expect(order).toEqual(['zoom-1.1','preview','diag'])
+    } finally {
+      adapter.dispose()
+    }
+  })
+
+  it('checkMineruReadiness 支持实时宿主探测，并在旧宿主不支持探测命令时诚实降级而不伪造可用',async()=>{
+    const {adapter,sent,receive}=setup()
+    try {
+      // 1. 宿主支持实时探测
+      const livePromise=adapter.checkMineruReadiness()
+      expect(sent).toHaveLength(1)
+      expect(sent[0].command).toBe('settings.check-mineru')
+      receive({
+        version:1,
+        requestId:sent[0].requestId,
+        epoch,
+        revision:1,
+        ok:true,
+        data:{
+          available:true,
+          status:'ok',
+          errorCode:'OK',
+          summary:'MinerU 4.0.1 实时探测通过',
+          executablePath:'C:\\tools\\mineru.exe',
+          elapsedMs:25,
+        },
+      })
+      await expect(livePromise).resolves.toEqual({
+        status:'ready',
+        available:true,
+        verified:true,
+        source:'live',
+        supported:true,
+        summary:'MinerU 4.0.1 实时探测通过',
+        detail:undefined,
+        errorCode:'OK',
+        executablePath:'C:\\tools\\mineru.exe',
+        ocrPythonPath:null,
+        elapsedMs:25,
+      })
+
+      // 2. 旧宿主缺少探测命令且仅有路径配置时，不得伪造 available: true
+      receive({
+        kind:'snapshot',
+        version:1,
+        epoch,
+        revision:2,
+        data:makeSnapshot(2,{mineruExecutable:'C:\\tools\\mineru.exe',ocrPythonPath:'C:\\py\\python.exe'}),
+      })
+      const unsupportedPromise=adapter.checkMineruReadiness()
+      expect(sent).toHaveLength(2)
+      receive({version:1,requestId:sent[1].requestId,epoch,revision:2,ok:false,error:'unsupported-command'})
+      await expect(unsupportedPromise).resolves.toMatchObject({
+        status:'unverified',
+        available:null,
+        verified:false,
+        source:'unverified',
+        supported:false,
+        executablePath:'C:\\tools\\mineru.exe',
+        ocrPythonPath:'C:\\py\\python.exe',
+      })
+
+      // 3. 旧宿主缺少探测命令但快照带缓存 mineruAvailable 时，诚实返回 cached + verified: false
+      receive({
+        kind:'snapshot',
+        version:1,
+        epoch,
+        revision:3,
+        data:makeSnapshot(3,{mineruAvailable:true,mineruExecutable:'C:\\tools\\mineru.exe'}),
+      })
+      const cachedPromise=adapter.checkMineruReadiness()
+      expect(sent).toHaveLength(3)
+      receive({version:1,requestId:sent[2].requestId,epoch,revision:3,ok:false,error:'unknown-command'})
+      await expect(cachedPromise).resolves.toMatchObject({
+        status:'ready',
+        available:true,
+        verified:false,
+        source:'cached',
+        supported:false,
+      })
+    } finally {
+      adapter.dispose()
+    }
+  })
+
+  it('保留 32 个在途请求上限保护',async()=>{
+    const {adapter}=setup()
+    try {
+      const pending=Array.from({length:32},()=>adapter.listLibrary())
+      await expect(adapter.listLibrary()).rejects.toThrow('capacity')
+      adapter.dispose()
+      await Promise.allSettled(pending)
+    } finally {
+      adapter.dispose()
+    }
   })
 })

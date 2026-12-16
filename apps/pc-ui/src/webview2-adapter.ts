@@ -1,5 +1,17 @@
-import { isShellSnapshot, isReceipt } from './pc-shell-contract'
-import type { PcActionRequest, PcShellSnapshot, PcCommandReceipt } from './pc-shell-contract'
+import {
+  deriveFallbackMineruReadiness,
+  isIdempotentRetrySafeCommand,
+  isMineruReadinessProbeData,
+  isReceipt,
+  isSerializedSettingsOrZoomCommand,
+  isShellSnapshot,
+} from './pc-shell-contract'
+import type {
+  PcActionRequest,
+  PcCommandReceipt,
+  PcMineruReadinessResult,
+  PcShellSnapshot,
+} from './pc-shell-contract'
 // Read-only production transport foundation. Never fall back to MockAdapter.
 export type PcContext=Readonly<{epoch:string;revision:number}>
 export type PcPackageKey=Readonly<{packageId:string;packageVersion:string;identity:string}>
@@ -16,7 +28,23 @@ export type PcCoverResult=Readonly<{key:PcPackageKey;external:boolean;coverUrl:s
 type Command='library.cover'|'library.list'|'library.preview'|'library.intro-review'|'library.preview-source'|'library.confirm-intro'|'library.select'|'state.get'|PcActionRequest['command']
 export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Command;payload:Record<string,never>|PcPackageKey|PcActionRequest['payload']|{package:PcPackageKey;fileId:string;pageNumber:number}|PcConfirmIntroInput|PcCoverInput}>
 export interface PcTransport {send(message:PcEnvelope):void;subscribe(listener:(data:unknown)=>void):()=>void}
-type Pending={context:PcContext;command:Command;key?:PcPackageKey;resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}
+type Pending={context:PcContext;command:Command;key?:PcPackageKey;selectionSequence?:number;resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}
+const MAX_SAFE_RETRY_ATTEMPTS=3
+const SELECTION_SCOPED_COMMANDS=new Set<Command>(['library.preview','library.intro-review','library.cover'])
+class HostRejectedError extends Error{
+  readonly hostError:string
+  constructor(hostError:string){
+    super('host-rejected')
+    this.name='HostRejectedError'
+    this.hostError=hostError
+  }
+}
+export function isUnsupportedHostError(error:unknown):boolean{
+  return error instanceof HostRejectedError&&/(?:unsupported|unknown[-_ ]?command|not[-_ ]?implemented|not[-_ ]?supported|unrecognized[-_ ]?command)/i.test(error.hostError)
+}
+export function canAutoRetryCommand(command:string):boolean{
+  return isIdempotentRetrySafeCommand(command)
+}
 const own=(o:unknown,keys:readonly string[]):o is Record<string,unknown>=>typeof o==='object'&&o!==null&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k))
 const integer=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0
 const text=(n:unknown):n is string=>typeof n==='string'
@@ -76,6 +104,8 @@ export class WebView2Adapter {
   // 只延后本页尚未发出的请求，不重放已发送命令，不跨代次发出排队的操作。
   private selection?:{id:string;ready:Promise<void>;release:()=>void;ack:boolean;fallbackTimer?:ReturnType<typeof setTimeout>}
   private selectionSequence=0
+  private activeSelectionKey:PcPackageKey|null=null
+  private settingsZoomQueue:Promise<void>|null=null
   private context:PcContext
   private readonly pending=new Map<string,Pending>()
   private readonly unsubscribe:()=>void
@@ -95,7 +125,89 @@ export class WebView2Adapter {
   }
   getShellState=()=>this.shellState
   subscribeShell=(listener:()=>void)=>{this.stateListeners.add(listener);return()=>{this.stateListeners.delete(listener)}}
-  command(request:PcActionRequest):Promise<PcCommandReceipt>{return this.request(request.command,request.payload) as Promise<PcCommandReceipt>}
+  command(request:PcActionRequest):Promise<PcCommandReceipt>{
+    const execute=async():Promise<PcCommandReceipt>=>{
+      const startEpoch=this.context.epoch
+      const maxAttempts=isIdempotentRetrySafeCommand(request.command)?MAX_SAFE_RETRY_ATTEMPTS:1
+      for(let attempt=1;;attempt++){
+        try{
+          return await this.request(request.command,request.payload) as PcCommandReceipt
+        }catch(err:unknown){
+          const msg=err instanceof Error?err.message:''
+          if(attempt<maxAttempts&&msg==='context-changed'&&!this.disposed&&this.context.epoch===startEpoch){
+            continue
+          }
+          throw err
+        }
+      }
+    }
+    return isSerializedSettingsOrZoomCommand(request.command)?this.enqueueSettingsZoom(execute):execute()
+  }
+  checkMineruReadiness():Promise<PcMineruReadinessResult>{
+    return this.enqueueSettingsZoom(async()=>{
+      const startEpoch=this.context.epoch
+      for(let attempt=1;;attempt++){
+        try{
+          const raw=await this.request('settings.check-mineru',{})
+          if(isMineruReadinessProbeData(raw)){
+            return Object.freeze({
+              status:raw.available?'ready':'unavailable',
+              available:raw.available,
+              verified:true,
+              source:'live',
+              supported:true,
+              summary:raw.summary??(raw.available?'MinerU 实时探测可用':'MinerU 实时探测不可用'),
+              detail:raw.detail,
+              errorCode:raw.errorCode,
+              executablePath:raw.executablePath??this.shellState?.setup.mineruExecutable??null,
+              ocrPythonPath:raw.ocrPythonPath??this.shellState?.setup.ocrPythonPath??null,
+              elapsedMs:raw.elapsedMs,
+            })
+          }
+          return deriveFallbackMineruReadiness(this.shellState?.setup)
+        }catch(err:unknown){
+          if(isUnsupportedHostError(err)){
+            return deriveFallbackMineruReadiness(this.shellState?.setup)
+          }
+          const msg=err instanceof Error?err.message:''
+          if(attempt<MAX_SAFE_RETRY_ATTEMPTS&&msg==='context-changed'&&!this.disposed&&this.context.epoch===startEpoch){
+            continue
+          }
+          throw err
+        }
+      }
+    })
+  }
+  private enqueueSettingsZoom<T>(fn:()=>Promise<T>):Promise<T>{
+    if(this.disposed)return Promise.reject(new Error('disposed'))
+    const startEpoch=this.context.epoch
+    const previous=this.settingsZoomQueue
+    let release!:()=>void
+    const current=new Promise<void>(resolve=>{release=resolve})
+    this.settingsZoomQueue=current
+    const finish=()=>{
+      if(this.settingsZoomQueue===current)this.settingsZoomQueue=null
+      release()
+    }
+    if(!previous){
+      try{
+        return fn().finally(finish)
+      }catch(err){
+        finish()
+        return Promise.reject(err)
+      }
+    }
+    return (async()=>{
+      try{
+        await previous
+        if(this.disposed)throw new Error('disposed')
+        if(this.context.epoch!==startEpoch)throw new Error('context-changed')
+        return await fn()
+      }finally{
+        finish()
+      }
+    })()
+  }
   async readShellState(){
     // 宿主在 NavigationCompleted 推送首帧；文档创建与首帧间服务状态可能已变。
     // 等首帧而非用安装脚本时的 revision 抢读。兼容不主动推送的旧宿主。
@@ -125,9 +237,36 @@ export class WebView2Adapter {
     if(!isKey(key))return Promise.reject(new Error('invalid-package-key'))
     return this.request('library.preview',Object.freeze({...key})) as Promise<PcLibraryPreview>
   }
-  getIntroReview(key:PcPackageKey):Promise<PcLibraryIntroReview>{
-    if(!isKey(key))return Promise.reject(new Error('invalid-package-key'))
-    return this.request('library.intro-review',Object.freeze({...key})) as Promise<PcLibraryIntroReview>
+  async getIntroReview(key:PcPackageKey):Promise<PcLibraryIntroReview>{
+    if(!isKey(key))throw new Error('invalid-package-key')
+    const frozenKey=Object.freeze({...key})
+    const startEpoch=this.context.epoch
+    const targetSequence=this.selectionSequence
+    if(this.activeSelectionKey&&!sameKey(frozenKey,this.activeSelectionKey)){
+      throw new Error('selection-superseded')
+    }
+    for(let attempt=1;;attempt++){
+      try{
+        return await this.request('library.intro-review',frozenKey,targetSequence) as PcLibraryIntroReview
+      }catch(err:unknown){
+        if(this.disposed)throw err
+        if(this.selectionSequence!==targetSequence||(this.activeSelectionKey&&!sameKey(frozenKey,this.activeSelectionKey))){
+          throw new Error('selection-superseded')
+        }
+        if(isUnsupportedHostError(err))throw err
+        const msg=err instanceof Error?err.message:''
+        if(attempt<MAX_SAFE_RETRY_ATTEMPTS&&(msg==='context-changed'||msg==='host-rejected')&&this.context.epoch===startEpoch){
+          await Promise.resolve()
+          if(this.disposed)throw new Error('disposed')
+          if(this.selectionSequence!==targetSequence||(this.activeSelectionKey&&!sameKey(frozenKey,this.activeSelectionKey))){
+            throw new Error('selection-superseded')
+          }
+          if(this.context.epoch!==startEpoch)throw new Error('context-changed')
+          continue
+        }
+        throw err
+      }
+    }
   }
   previewSourceThumbnail(key:PcPackageKey,fileId:string,pageNumber:number):Promise<PcSourceThumbnail>{
     if(!isKey(key))return Promise.reject(new Error('invalid-package-key'))
@@ -141,13 +280,40 @@ export class WebView2Adapter {
     if(!isKey(input.package))return Promise.reject(new Error('invalid-package-key'))
     return this.request('library.confirm-intro',Object.freeze({...input,package:Object.freeze({...input.package})})) as Promise<PcLibraryIntroReview>
   }
-  private async request(command:Command,payload:PcEnvelope['payload']):Promise<unknown>{
+  private packageKeyForCommand(command:Command,payload:PcEnvelope['payload']):PcPackageKey|undefined{
+    if(command==='library.cover')return (payload as PcCoverInput).package
+    if(command==='library.confirm-intro')return (payload as PcConfirmIntroInput).package
+    if(command==='library.preview'||command==='library.intro-review'||command==='library.select')return payload as PcPackageKey
+    return undefined
+  }
+  private supersedeStaleLibraryRequests(activeSequence:number){
+    for(const [id,pending] of this.pending.entries()){
+      if(SELECTION_SCOPED_COMMANDS.has(pending.command)&&pending.selectionSequence!==activeSequence){
+        this.reject(id,'selection-superseded')
+      }
+    }
+  }
+  private async request(command:Command,payload:PcEnvelope['payload'],boundSelectionSequence?:number):Promise<unknown>{
+    const targetKey=this.packageKeyForCommand(command,payload)
+    const isSelectionScoped=SELECTION_SCOPED_COMMANDS.has(command)
+    let sequence=boundSelectionSequence??this.selectionSequence
     if(command.startsWith('library.')){
       const epoch=this.context.epoch
-      const sequence=command==='library.select'?++this.selectionSequence:this.selectionSequence
+      if(command==='library.select'){
+        sequence=++this.selectionSequence
+        if(isKey(payload))this.activeSelectionKey=Object.freeze({...payload})
+        this.supersedeStaleLibraryRequests(sequence)
+      }else if(isSelectionScoped){
+        if(sequence!==this.selectionSequence||(this.activeSelectionKey&&targetKey&&!sameKey(targetKey,this.activeSelectionKey))){
+          throw new Error('selection-superseded')
+        }
+      }
       while(this.selection){
         await this.selection.ready
         if(epoch!==this.context.epoch||sequence!==this.selectionSequence)throw new Error('selection-superseded')
+      }
+      if(isSelectionScoped&&this.activeSelectionKey&&targetKey&&!sameKey(targetKey,this.activeSelectionKey)){
+        throw new Error('selection-superseded')
       }
     }
     if(this.disposed)return Promise.reject(new Error('disposed'))
@@ -168,7 +334,7 @@ export class WebView2Adapter {
     return new Promise((resolve,reject)=>{
       const timeout=command==='library.cover'&&(payload as PcCoverInput).action==='pick'?180000:10000
       const timer=setTimeout(()=>this.reject(requestId,'timeout'),timeout)
-      this.pending.set(requestId,{context,command,key:command==='library.cover'?(payload as PcCoverInput).package:command==='library.preview'?payload as PcPackageKey:undefined,resolve,reject,timer})
+      this.pending.set(requestId,{context,command,key:targetKey,selectionSequence:isSelectionScoped?sequence:undefined,resolve,reject,timer})
       try{this.transport.send(Object.freeze({version:1,requestId,...context,command,payload}))}
       catch{this.reject(requestId,'transport-failed')}
     })
@@ -183,6 +349,8 @@ export class WebView2Adapter {
       try{this.updateContext({epoch:result.epoch,revision:result.revision})}catch{return}
       // Do not retry mutations automatically. A new snapshot may have the same revision.
       this.stateRevision=-1
+      this.activeSelectionKey=null
+      this.selectionSequence++
       this.selection?.release()
       return
     }
@@ -197,16 +365,22 @@ export class WebView2Adapter {
     if(!text(result.requestId))return
     const pending=this.pending.get(result.requestId)
     if(!pending||result.version!==1||result.epoch!==pending.context.epoch||result.revision!==pending.context.revision)return
+    if(SELECTION_SCOPED_COMMANDS.has(pending.command)){
+      if(pending.selectionSequence!==this.selectionSequence||(this.activeSelectionKey&&pending.key&&!sameKey(pending.key,this.activeSelectionKey))){
+        this.reject(result.requestId,'selection-superseded');return
+      }
+    }
     if(result.ok===false&&own(result,['version','requestId','epoch','revision','ok','error'])&&text(result.error)){
-      this.reject(result.requestId,'host-rejected');return
+      this.reject(result.requestId,new HostRejectedError(result.error));return
     }
     // Ignore reflected requests or unknown envelope shapes; they cannot produce success.
     if(result.ok!==true||!own(result,['version','requestId','epoch','revision','ok','data']))return
     const valid=pending.command==='library.list'?Array.isArray(result.data)&&result.data.every(isRow):
       pending.command==='library.cover'?isCoverResult(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key):
       pending.command==='library.preview'?isPreview(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key):
-      pending.command==='library.intro-review'||pending.command==='library.confirm-intro'?isIntroReview(result.data):
+      pending.command==='library.intro-review'||pending.command==='library.confirm-intro'?isIntroReview(result.data)&&(!pending.key||sameKey(result.data.key,pending.key)):
       pending.command==='library.preview-source'?isSourceThumbnail(result.data):
+      pending.command==='settings.check-mineru'?isMineruReadinessProbeData(result.data)||isReceipt(result.data):
       pending.command==='state.get'?isShellSnapshot(result.data):isReceipt(result.data)
     if(!valid){this.reject(result.requestId,'invalid-response');return}
     if(this.selection?.id===result.requestId){
@@ -216,10 +390,10 @@ export class WebView2Adapter {
     }
     clearTimeout(pending.timer);this.pending.delete(result.requestId);pending.resolve(result.data)
   }
-  private reject(id:string,reason:string){
+  private reject(id:string,reason:string|Error){
     const pending=this.pending.get(id);if(!pending)return
     if(this.selection?.id===id)this.selection.release()
-    clearTimeout(pending.timer);this.pending.delete(id);pending.reject(new Error(reason))
+    clearTimeout(pending.timer);this.pending.delete(id);pending.reject(reason instanceof Error?reason:new Error(reason))
   }
   private rejectAll(reason:string){for(const id of this.pending.keys())this.reject(id,reason)}
   dispose(){if(this.disposed)return;this.disposed=true;this.selection?.release();this.unsubscribe();this.rejectAll('disposed');this.stateListeners.clear()}
