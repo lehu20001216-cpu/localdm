@@ -137,6 +137,7 @@ jobs:
         run: >-
           dotnet build tests/LocalDm.Tests -v q -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true &&
           dotnet test tests/LocalDm.Tests --no-build
+          --max-threads 2
           --filter-trait "Category=Heavy"
           --filter-not-method "LocalDm.Tests.TtsServiceTests.Enumerates_installed_chinese_voices_on_this_machine"
       - name: 构建解决方案
@@ -154,6 +155,7 @@ jobs:
         # 云端缺中文系统音色，这条只在本机跑（用户 11-29 授权）
         run: >-
           dotnet test tests/LocalDm.Tests --no-build
+          --max-threads 2
           --filter-not-method "LocalDm.Tests.TtsServiceTests.Enumerates_installed_chinese_voices_on_this_machine"
       - name: 桌面 UI 测试
         if: needs.scope.outputs.base == ''

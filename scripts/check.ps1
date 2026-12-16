@@ -481,12 +481,23 @@ try {
         }
 
         if ($runDotnetUnit) {
+            if (-not $unitFilter) {
+                $unitNames = @(Get-ChildItem 'tests/LocalDm.Tests' -Recurse -Filter *.cs |
+                    Where-Object {
+                        $_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and
+                        (Select-String -Path $_.FullName -Pattern '\[(Fact|Theory|WpfFact)\b' -Quiet)
+                    } |
+                    ForEach-Object { $_.BaseName -replace '\..*$', '' } |
+                    Sort-Object -Unique)
+                $unitFilter = Get-Filter $unitNames
+            }
+            $unitExtraArgs = if ($env:GITHUB_ACTIONS) { @('--max-threads', '2') } else { @() }
             if ($unitFilter) {
                 $batchSize = 10
                 if ($unitNames.Count -gt $batchSize) {
                     $orderedUnitNames = @($unitNames | Sort-Object)
                     $batchCount = [int][Math]::Ceiling($orderedUnitNames.Count / $batchSize)
-                    Write-Host "[dotnet] 定向单测 LocalDm.Tests（共 $($orderedUnitNames.Count) 个测试类，分 $batchCount 批顺序执行，每批最多 $batchSize 个）"
+                    Write-Host "[dotnet] 单测 LocalDm.Tests（共 $($orderedUnitNames.Count) 个测试类，分 $batchCount 批顺序执行，每批最多 $batchSize 个）"
                     for ($b = 0; $b -lt $batchCount; $b++) {
                         $start = $b * $batchSize
                         $end = [Math]::Min($start + $batchSize - 1, $orderedUnitNames.Count - 1)
@@ -496,8 +507,8 @@ try {
                         # 云端缺中文系统音色，这条只在本机跑（用户 11-29 授权）。
                         if ($env:GITHUB_ACTIONS) { $batchFilter = "($batchFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine" }
                         if ($excludeHeavyTests) { $batchFilter = "($batchFilter)&Category!=Heavy" }
-                        Write-Host "[dotnet] 定向单测 LocalDm.Tests (第 $batchIndex/$batchCount 批，共 $($batchNames.Count) 个测试类: $($batchNames[0]) .. $($batchNames[-1]))"
-                        Invoke-TimedTest "LocalDm.Tests (第 $batchIndex/$batchCount 批)" 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $batchFilter, '-v', 'q')
+                        Write-Host "[dotnet] 单测 LocalDm.Tests (第 $batchIndex/$batchCount 批，共 $($batchNames.Count) 个测试类: $($batchNames[0]) .. $($batchNames[-1]))"
+                        Invoke-TimedTest "LocalDm.Tests (第 $batchIndex/$batchCount 批)" 10 (@('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $batchFilter, '-v', 'q') + $unitExtraArgs)
                     }
                 }
                 else {
@@ -506,12 +517,12 @@ try {
                     # 云端缺中文系统音色，这条只在本机跑（用户 11-29 授权）。
                     if ($env:GITHUB_ACTIONS) { $unitFilter = "($unitFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine" }
                     if ($excludeHeavyTests) { $unitFilter = "($unitFilter)&Category!=Heavy" }
-                    Invoke-TimedTest 'LocalDm.Tests' 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $unitFilter, '-v', 'q')
+                    Invoke-TimedTest 'LocalDm.Tests' 10 (@('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $unitFilter, '-v', 'q') + $unitExtraArgs)
                 }
             }
             else {
                 Write-Host "[dotnet] dotnet test tests/LocalDm.Tests"
-                $unitFullArgs = @('test', 'tests/LocalDm.Tests', '--no-build', '-v', 'q')
+                $unitFullArgs = @('test', 'tests/LocalDm.Tests', '--no-build', '-v', 'q') + $unitExtraArgs
                 if ($env:GITHUB_ACTIONS) { $unitFullArgs += @('--filter-not-method', 'LocalDm.Tests.TtsServiceTests.Enumerates_installed_chinese_voices_on_this_machine') }
                 if ($excludeHeavyTests) { $unitFullArgs += @('--filter-not-trait', 'Category=Heavy') }
                 Invoke-TimedTest 'LocalDm.Tests' 10 $unitFullArgs

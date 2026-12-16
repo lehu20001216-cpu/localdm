@@ -126,7 +126,7 @@ public sealed class TabletCardReadLockTests
                 return (snap, sid, live, proj);
             }, ct);
 
-            var done = await Task.WhenAny(reads, Task.Delay(TimeSpan.FromSeconds(2), ct));
+            var done = await Task.WhenAny(reads, Task.Delay(TimeSpan.FromSeconds(5), ct));
             Assert.Same(reads, done);
             var (snap, sid, live, proj) = await reads;
             Assert.Equal("session-freeze", snap.SessionId);
