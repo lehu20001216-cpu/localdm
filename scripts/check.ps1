@@ -37,7 +37,7 @@ function Test-Step([string]$name) {
 }
 
 # 测试进程卡死（例如 UI 线程死锁）时按时限杀掉整棵进程树，记为失败而不是一直挂着。
-function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments) {
+function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments, [switch]$NoFail) {
     $process = Start-Process dotnet -ArgumentList $arguments -NoNewWindow -PassThru
     $null = $process.Handle  # 先取句柄，进程结束后才读得到 ExitCode
     if ($process.WaitForExit($minutes * 60000)) {
@@ -48,7 +48,47 @@ function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments) {
         Write-Host "超时 $minutes 分钟：$name。定位卡住的测试：运行该测试项目 bin 下的 exe，加 -parallel none -longRunning 60"
         $global:LASTEXITCODE = 124
     }
-    Test-Step $name
+    if (-not $NoFail) {
+        Test-Step $name
+    }
+}
+
+# 临时诊断：仅在 GitHub Actions 下当 LocalDm.Tests 批次以原生崩溃负退出码退出时，二分递归定位触发崩溃的测试类。
+function Find-CrashingUnitBatch([string[]]$names, [int]$parentExitCode = 0) {
+    if (-not $names -or $names.Count -eq 0) { return }
+    if ($names.Count -le 1) {
+        Write-Host "[bisect] 锁定触发退场崩溃的测试类: $($names[0]) (退出码 $parentExitCode)"
+        return
+    }
+    $mid = [int][Math]::Floor($names.Count / 2)
+    $left = @($names[0..($mid - 1)])
+    $right = @($names[$mid..($names.Count - 1)])
+    $ciSkipSuffix = '&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file'
+
+    $leftRange = if ($left.Count -eq 1) { $left[0] } else { "$($left[0]) .. $($left[-1])" }
+    $leftFilter = "($(Get-Filter $left))$ciSkipSuffix"
+    Invoke-TimedTest "bisect 左半 ($leftRange)" 5 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $leftFilter, '-v', 'q') -NoFail
+    $leftExit = $LASTEXITCODE
+    Write-Host "[bisect] 左半 ($($left.Count) 个: $leftRange) 退出码=$leftExit"
+
+    $rightRange = if ($right.Count -eq 1) { $right[0] } else { "$($right[0]) .. $($right[-1])" }
+    $rightFilter = "($(Get-Filter $right))$ciSkipSuffix"
+    Invoke-TimedTest "bisect 右半 ($rightRange)" 5 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $rightFilter, '-v', 'q') -NoFail
+    $rightExit = $LASTEXITCODE
+    Write-Host "[bisect] 右半 ($($right.Count) 个: $rightRange) 退出码=$rightExit"
+
+    if ($leftExit -lt 0) {
+        Find-CrashingUnitBatch $left $leftExit
+    }
+    if ($rightExit -lt 0) {
+        Find-CrashingUnitBatch $right $rightExit
+    }
+    if ($leftExit -eq 0 -and $rightExit -eq 0) {
+        Write-Host "[bisect] 拆分为两半后均正常退出（退出码 0），说明崩溃需要跨类叠加触发: 左半($leftRange) / 右半($rightRange)"
+    }
+    elseif ($leftExit -ge 0 -and $rightExit -ge 0) {
+        Write-Host "[bisect] 拆分为两半后未复现负退出码崩溃: 左半($leftRange, 退出码=$leftExit) / 右半($rightRange, 退出码=$rightExit)"
+    }
 }
 Push-Location $repoRoot
 try {
@@ -456,7 +496,15 @@ try {
                         # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）。
                         if ($env:GITHUB_ACTIONS) { $batchFilter = "($batchFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file" }
                         Write-Host "[dotnet] 定向单测 LocalDm.Tests (第 $batchIndex/$batchCount 批，共 $($batchNames.Count) 个测试类: $($batchNames[0]) .. $($batchNames[-1]))"
-                        Invoke-TimedTest "LocalDm.Tests (第 $batchIndex/$batchCount 批)" 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $batchFilter, '-v', 'q')
+                        $batchStepName = "LocalDm.Tests (第 $batchIndex/$batchCount 批)"
+                        Invoke-TimedTest $batchStepName 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $batchFilter, '-v', 'q') -NoFail
+                        $batchExit = $LASTEXITCODE
+                        if ($env:GITHUB_ACTIONS -and $batchExit -lt 0) {
+                            Write-Host "[bisect] 批次 $batchIndex/$batchCount 发生原生崩溃 (退出码 $batchExit)，开始二分排查 $($batchNames.Count) 个测试类: $($batchNames[0]) .. $($batchNames[-1])"
+                            Find-CrashingUnitBatch $batchNames $batchExit
+                        }
+                        $global:LASTEXITCODE = $batchExit
+                        Test-Step $batchStepName
                     }
                 }
                 else {
@@ -464,7 +512,15 @@ try {
                     Write-Host "[dotnet] 定向单测 LocalDm.Tests ($unitSummary)"
                     # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）。
                     if ($env:GITHUB_ACTIONS) { $unitFilter = "($unitFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file" }
-                    Invoke-TimedTest 'LocalDm.Tests' 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $unitFilter, '-v', 'q')
+                    Invoke-TimedTest 'LocalDm.Tests' 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $unitFilter, '-v', 'q') -NoFail
+                    $unitExit = $LASTEXITCODE
+                    if ($env:GITHUB_ACTIONS -and $unitExit -lt 0) {
+                        $orderedUnitNames = @($unitNames | Sort-Object)
+                        Write-Host "[bisect] LocalDm.Tests 发生原生崩溃 (退出码 $unitExit)，开始二分排查 $($orderedUnitNames.Count) 个测试类: $($orderedUnitNames[0]) .. $($orderedUnitNames[-1])"
+                        Find-CrashingUnitBatch $orderedUnitNames $unitExit
+                    }
+                    $global:LASTEXITCODE = $unitExit
+                    Test-Step 'LocalDm.Tests'
                 }
             }
             else {
