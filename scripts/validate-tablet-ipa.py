@@ -18,7 +18,7 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 APP_CONFIG = ROOT / "apps/tablet-rn/app.json"
 BRAND_NAME = "绘合 Paletale"
-BRAND_ICON = ROOT / "apps/tablet/design/logo.png"
+BRAND_ICON = ROOT / "apps/tablet-rn/assets/logo.png"
 CHECKS = ("fresh_install_brand", "scan_join_empty_lobby", "manual_join", "force_quit_reopen",
           "host_offline_start", "upgrade_from_faulty_build", "open_every_modal",
           "reader_rotation_and_spread", "second_finger_rollback", "rite_unaided",

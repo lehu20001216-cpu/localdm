@@ -12,7 +12,7 @@
       "resizeMode": "contain"
     },
     "ios": {
-      "icon": "../tablet/design/logo.png",
+      "icon": "./assets/logo.png",
       "buildNumber": "3",
       "supportsTablet": true,
       "requireFullScreen": false,
