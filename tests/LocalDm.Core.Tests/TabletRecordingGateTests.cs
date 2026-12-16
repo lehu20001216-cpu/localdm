@@ -9,7 +9,6 @@ using LocalDm.Core.Domain;
 
 namespace LocalDm.Tests;
 
-[Trait("Category", "Heavy")]
 public sealed class TabletRecordingGateTests
 {
     private sealed class FakeTabletContent : ITabletContent

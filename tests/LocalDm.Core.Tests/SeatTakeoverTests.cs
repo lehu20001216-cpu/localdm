@@ -8,7 +8,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
-[Trait("Category", "Heavy")]
 public sealed class SeatTakeoverTests
 {
     private sealed class Clock : TimeProvider

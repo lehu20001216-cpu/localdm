@@ -13,7 +13,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
-[Trait("Category", "Heavy")]
 public sealed class TabletActionsAndVoteTests
 {
     private sealed class FakeTabletContent : ITabletContent

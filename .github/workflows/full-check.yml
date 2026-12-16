@@ -127,7 +127,7 @@ jobs:
         shell: pwsh
         env:
           BASE: ${{ needs.scope.outputs.base }}
-          LOCALDM_EXCLUDE_HEAVY: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          LOCALDM_EXCLUDE_HEAVY: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && '1' || '0' }}
           LOCALDM_SKIP_CORE_TESTS: ${{ github.event_name == 'pull_request' && '1' || '0' }}
           LOCALDM_SKIP_PC_UI_COPY: ${{ (needs.scope.outputs.dotnet_ui != 'true' && needs.scope.outputs.windows_packaging != 'true') && '1' || '0' }}
         run: ./scripts/check.ps1 -Since $env:BASE -Frontend dotnet

@@ -318,7 +318,6 @@
           "LocalDm.Core": "[1.0.0, )",
           "Microsoft.Data.Sqlite": "[10.0.13, )",
           "NAudio": "[3.3.0, )",
-          "System.Security.Cryptography.ProtectedData": "[10.0.13, )",
           "org.k2fsa.sherpa.onnx": "[1.13.8, )"
         }
       },
@@ -388,12 +387,6 @@
         "requested": "[1.7.0, )",
         "resolved": "1.7.0",
         "contentHash": "6R3hQkayihGIDjp3F1nLRDBWG+nqahGyOY2+fH4Rll16Vad67oaUUfHkOiMWKiJFnGh+PIGDfUos+0R9m54O1g=="
-      },
-      "System.Security.Cryptography.ProtectedData": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.13, )",
-        "resolved": "10.0.13",
-        "contentHash": "aUSmC6cPjFLSE0rDTsmkR3wvUOnscqewebOaaELEToh12sNmoltZqT3f0C81mJ1zhxKjWco25soHTvYwsXCsUw=="
       }
     }
   }

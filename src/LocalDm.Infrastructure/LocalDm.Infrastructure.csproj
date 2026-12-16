@@ -12,8 +12,6 @@
     <DefineConstants>$(DefineConstants);LOCALDM_WINDOWS</DefineConstants>
     <!-- 切片要解码 JPEG/PNG：用 Windows 自带的 WIC（System.Windows.Media.Imaging），不引第三方图片库。 -->
     <UseWPF>true</UseWPF>
-    <!-- 启用 WPF 后 ProtectedData 由框架自带，原有的包引用变成可裁剪项；包引用本身留着不动。 -->
-    <NoWarn>$(NoWarn);NU1510</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,7 +25,6 @@
     <Using Include="System.Net.Http" />
     <Using Include="System.Threading" />
     <Using Include="System.Threading.Tasks" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
     <PackageReference Include="org.k2fsa.sherpa.onnx" />
     <PackageReference Include="NAudio" />
   </ItemGroup>

@@ -18,7 +18,6 @@ using Microsoft.Data.Sqlite;
 
 namespace LocalDm.Tests;
 
-[Trait("Category", "Heavy")]
 public sealed class WhisperIsolationTests : IDisposable
 {
     private const string RoleABook = "合成角色A角色本专属内容";

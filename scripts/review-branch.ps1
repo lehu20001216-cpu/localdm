@@ -73,22 +73,58 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "创建隔离 worktree 失败：$worktree" }
     Write-Host "==> 审查 $targetLabel（$sha），隔离 worktree：$worktree"
 
-    # 严格隔离运行态与用户数据目录，绝不污染本机真实 %LOCALAPPDATA%\LocalDm 等目录
+    # 严格隔离运行态与用户数据目录，同时保留 NuGet / pnpm / Android SDK 等本机工具链缓存
+    $origLocalAppData = [Environment]::GetEnvironmentVariable('LOCALAPPDATA', 'Process')
+    $origAppData = [Environment]::GetEnvironmentVariable('APPDATA', 'Process')
+    $origUserProfile = [Environment]::GetEnvironmentVariable('USERPROFILE', 'Process')
+
     $isoRoot = Join-Path $worktree '.review-isolated-env'
     $isoDirs = @{
-        LOCALAPPDATA      = Join-Path $isoRoot 'localappdata'
-        APPDATA           = Join-Path $isoRoot 'appdata'
-        TEMP              = Join-Path $isoRoot 'temp'
-        TMP               = Join-Path $isoRoot 'temp'
-        LOCALDM_DATA_ROOT = Join-Path $isoRoot 'data'
+        LOCALAPPDATA              = Join-Path $isoRoot 'localappdata'
+        APPDATA                   = Join-Path $isoRoot 'appdata'
+        TEMP                      = Join-Path $isoRoot 'temp'
+        TMP                       = Join-Path $isoRoot 'temp'
+        LOCALDM_DATA_ROOT         = Join-Path $isoRoot 'data'
+        WEBVIEW2_USER_DATA_FOLDER = Join-Path $isoRoot 'webview2'
     }
+
+    $preservedCaches = @{}
+    if (-not [string]::IsNullOrWhiteSpace($origUserProfile)) {
+        $preservedCaches['NUGET_PACKAGES'] = Join-Path $origUserProfile '.nuget\packages'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($origLocalAppData)) {
+        $preservedCaches['NUGET_HTTP_CACHE_PATH'] = Join-Path $origLocalAppData 'NuGet\v3-cache'
+        $preservedCaches['PNPM_HOME'] = Join-Path $origLocalAppData 'pnpm'
+        $preservedCaches['npm_config_store_dir'] = Join-Path $origLocalAppData 'pnpm\store'
+        $defaultAndroidSdk = Join-Path $origLocalAppData 'Android\Sdk'
+        if (Test-Path $defaultAndroidSdk) {
+            $preservedCaches['ANDROID_HOME'] = $defaultAndroidSdk
+            $preservedCaches['ANDROID_SDK_ROOT'] = $defaultAndroidSdk
+        }
+    }
+
     $savedEnv = @{}
+    foreach ($key in $preservedCaches.Keys) {
+        $existing = [Environment]::GetEnvironmentVariable($key, 'Process')
+        if ([string]::IsNullOrWhiteSpace($existing)) {
+            $savedEnv[$key] = $existing
+            [Environment]::SetEnvironmentVariable($key, $preservedCaches[$key], 'Process')
+        }
+    }
     foreach ($key in $isoDirs.Keys) {
         $savedEnv[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
         New-Item -ItemType Directory -Force -Path $isoDirs[$key] | Out-Null
         [Environment]::SetEnvironmentVariable($key, $isoDirs[$key], 'Process')
     }
-    Write-Host "==> 已隔离运行数据环境：$isoRoot"
+    if (-not [string]::IsNullOrWhiteSpace($origAppData)) {
+        $origNuGetConfig = Join-Path $origAppData 'NuGet\NuGet.Config'
+        if (Test-Path $origNuGetConfig) {
+            $isoNuGetDir = Join-Path $isoDirs['APPDATA'] 'NuGet'
+            New-Item -ItemType Directory -Force -Path $isoNuGetDir | Out-Null
+            Copy-Item $origNuGetConfig (Join-Path $isoNuGetDir 'NuGet.Config') -Force
+        }
+    }
+    Write-Host "==> 已隔离运行数据环境（保留本机工具链缓存）：$isoRoot"
 
     Push-Location $worktree
     try {

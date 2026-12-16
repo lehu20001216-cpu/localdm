@@ -15,7 +15,6 @@ using LocalDm.Tablet;
 
 namespace LocalDm.Tests;
 
-[Trait("Category", "Heavy")]
 public sealed class TabletSecurityAndConcurrencyTests
 {
     [Fact]
