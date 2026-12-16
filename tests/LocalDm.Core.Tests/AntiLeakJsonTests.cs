@@ -290,6 +290,101 @@ public sealed class AntiLeakJsonTests
     }
 
     [Fact]
+    public void Guard_scanner_catches_generic_serialize_calls_without_relaxed_escaping()
+    {
+        const string genericSource = """
+            using System.Collections.Generic;
+            using System.Text.Json;
+            namespace LocalDm.Tests;
+            public sealed class GenericSerializeTests
+            {
+                [Fact]
+                public void Generic_serialize_without_relaxed_escaping_is_caught()
+                {
+                    var view = new { Body = "公开内容" };
+                    var json = JsonSerializer.Serialize<object>(view);
+                    Assert.DoesNotContain("中文秘密", json, StringComparison.Ordinal);
+                }
+
+                [Fact]
+                public void Nested_generic_serialize_to_element_without_relaxed_escaping_is_caught()
+                {
+                    var map = new Dictionary<string, List<string>>();
+                    var raw = JsonSerializer.SerializeToElement<Dictionary<string, List<string>>>(map).GetRawText();
+                    Assert.DoesNotContain("中文秘密", raw, StringComparison.Ordinal);
+                }
+
+                [Fact]
+                public void Generic_serialize_with_relaxed_options_is_allowed()
+                {
+                    var view = new { Body = "公开内容" };
+                    var json = JsonSerializer.Serialize<object>(view, AntiLeakJson.Options);
+                    Assert.DoesNotContain("中文秘密", json, StringComparison.Ordinal);
+                }
+            }
+            """;
+
+        var violations = AntiLeakGuardScanner.ScanSource("tests/LocalDm.Core.Tests/GenericSerializeTests.cs", genericSource);
+        Assert.Equal(2, violations.Count);
+        Assert.Contains(violations, v => v.Contains("Generic_serialize_without_relaxed_escaping_is_caught", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.Contains("Nested_generic_serialize_to_element_without_relaxed_escaping_is_caught", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Guard_scanner_respects_source_order_between_assignments_and_encoder_mutations()
+    {
+        // 反例 1（漏报回归）：在 Serialize 之后才给 SharedOpts.Encoder 赋值放宽编码，之前的 Serialize 仍必须被拦截。
+        const string mutateAfterSerializeSource = """
+            using System.Text.Encodings.Web;
+            using System.Text.Json;
+            namespace LocalDm.Tests;
+            public sealed class MutateAfterSerializeTests
+            {
+                private static readonly JsonSerializerOptions SharedOpts = new();
+
+                [Fact]
+                public void Mutating_encoder_after_serialize_is_still_caught()
+                {
+                    var view = new { Body = "公开内容" };
+                    var json = JsonSerializer.Serialize(view, SharedOpts);
+                    SharedOpts.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+                    Assert.DoesNotContain("中文秘密", json, StringComparison.Ordinal);
+                }
+            }
+            """;
+
+        var badViolations = AntiLeakGuardScanner.ScanSource(
+            "tests/LocalDm.Core.Tests/MutateAfterSerializeTests.cs",
+            mutateAfterSerializeSource);
+        var badViolation = Assert.Single(badViolations);
+        Assert.Contains("Mutating_encoder_after_serialize_is_still_caught", badViolation, StringComparison.Ordinal);
+
+        // 反例 2（误报回归）：先创建 JsonSerializerOptions，再赋值放宽 Encoder，再序列化，必须 0 违规通过。
+        const string mutateBeforeSerializeSource = """
+            using System.Text.Encodings.Web;
+            using System.Text.Json;
+            namespace LocalDm.Tests;
+            public sealed class MutateBeforeSerializeTests
+            {
+                [Fact]
+                public void Configuring_encoder_before_serialize_passes()
+                {
+                    var view = new { Body = "公开内容" };
+                    var opts = new JsonSerializerOptions();
+                    opts.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+                    var json = JsonSerializer.Serialize(view, opts);
+                    Assert.DoesNotContain("中文秘密", json, StringComparison.Ordinal);
+                }
+            }
+            """;
+
+        var safeViolations = AntiLeakGuardScanner.ScanSource(
+            "tests/LocalDm.Core.Tests/MutateBeforeSerializeTests.cs",
+            mutateBeforeSerializeSource);
+        Assert.Empty(safeViolations);
+    }
+
+    [Fact]
     public void All_tests_under_repo_pass_anti_leak_json_escaping_guard()
     {
         var violations = AntiLeakGuardScanner.ScanTestsDirectory(FindRepoRoot());

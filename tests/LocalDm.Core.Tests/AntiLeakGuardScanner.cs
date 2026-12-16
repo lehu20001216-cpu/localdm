@@ -194,11 +194,6 @@ internal static partial class AntiLeakGuardScanner
                 continue;
             }
 
-            var localRelaxedOptions = BuildMethodRelaxedOptions(
-                method.MaskedBody,
-                relaxedOptionsFactories,
-                fileRelaxedOptions);
-
             // 表达式体 helper：直接检查整个表达式体。
             if (!method.MaskedBody.StartsWith('{'))
             {
@@ -206,7 +201,7 @@ internal static partial class AntiLeakGuardScanner
                     method.MaskedBody,
                     [],
                     relaxedOptionsFactories,
-                    localRelaxedOptions))
+                    fileRelaxedOptions))
                 {
                     helpers.Add(method.Name);
                 }
@@ -214,33 +209,35 @@ internal static partial class AntiLeakGuardScanner
                 continue;
             }
 
-            // 块体 helper：仅当 return 表达式本身返回未放宽序列化结果（或由其直接转换来的局部变量）时才视为序列化 helper，
-            // 避免把“用 JsonSerializer.Serialize 构造 IPC 请求、返回业务响应”的辅助方法误判为序列化 helper。
+            // 块体 helper：按源码顺序推进选项状态与变量污染，仅当 return 表达式本身返回未放宽序列化结果
+            // （或由其直接转换来的局部变量）时才视为序列化 helper，避免把 IPC 请求构造辅助方法误判。
+            var relaxedOptions = new HashSet<string>(fileRelaxedOptions, StringComparer.Ordinal);
+            var encoderAssignments = EnumerateEncoderAssignments(method.MaskedBody);
+            var assignments = EnumerateAssignments(method.MaskedBody);
             var unrelaxedVars = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var (_, varName, rhs) in EnumerateAssignments(method.MaskedBody))
-            {
-                var isTainted =
-                    IsUnrelaxedSerializeExpression(rhs, [], relaxedOptionsFactories, localRelaxedOptions) ||
-                    (ReferencesAnyIdentifier(rhs, unrelaxedVars) && !IpcDispatchCallRegex().IsMatch(rhs));
-
-                if (isTainted)
-                {
-                    unrelaxedVars.Add(varName);
-                }
-                else
-                {
-                    unrelaxedVars.Remove(varName);
-                }
-            }
+            var assignIdx = 0;
+            var encoderIdx = 0;
 
             foreach (Match returnMatch in ReturnStatementRegex().Matches(method.MaskedBody))
             {
+                AdvanceMethodStateBeforePosition(
+                    returnMatch.Index,
+                    assignments,
+                    ref assignIdx,
+                    encoderAssignments,
+                    ref encoderIdx,
+                    [],
+                    relaxedOptionsFactories,
+                    relaxedOptions,
+                    unrelaxedVars,
+                    ignoreIpcDispatchTaint: true);
+
                 var returnExpr = ExtractStatementOrExprUntilTerminator(
                     method.MaskedBody,
                     returnMatch.Index + returnMatch.Length,
                     stopAtCloseParen: false,
                     out _);
-                if (IsUnrelaxedSerializeExpression(returnExpr, [], relaxedOptionsFactories, localRelaxedOptions) ||
+                if (IsUnrelaxedSerializeExpression(returnExpr, [], relaxedOptionsFactories, relaxedOptions) ||
                     ReferencesAnyIdentifier(returnExpr, unrelaxedVars))
                 {
                     helpers.Add(method.Name);
@@ -259,31 +256,69 @@ internal static partial class AntiLeakGuardScanner
         returnType.Contains("JsonDocument", StringComparison.Ordinal) ||
         returnType.Contains("JsonNode", StringComparison.Ordinal);
 
-    private static HashSet<string> BuildMethodRelaxedOptions(
-        string maskedBody,
+    private static List<(int Position, string VarName)> EnumerateEncoderAssignments(string maskedBody) =>
+        EncoderAssignmentRegex().Matches(maskedBody)
+            .Select(m => (Position: m.Index, VarName: m.Groups[1].Value))
+            .ToList();
+
+    private static void AdvanceMethodStateBeforePosition(
+        int targetPosition,
+        List<(int Position, string VarName, string Rhs)> assignments,
+        ref int assignIdx,
+        List<(int Position, string VarName)> encoderAssignments,
+        ref int encoderIdx,
+        HashSet<string> unrelaxedHelpers,
         HashSet<string> relaxedOptionsFactories,
-        HashSet<string> fileRelaxedOptions)
+        HashSet<string> relaxedOptions,
+        HashSet<string> unrelaxedVars,
+        bool ignoreIpcDispatchTaint)
     {
-        var relaxed = new HashSet<string>(fileRelaxedOptions, StringComparer.Ordinal);
-        foreach (var (_, varName, rhs) in EnumerateAssignments(maskedBody))
+        while (true)
         {
-            if (IsRelaxedOptionsExpression(rhs, relaxedOptionsFactories, relaxed))
+            var hasAssign = assignIdx < assignments.Count && assignments[assignIdx].Position < targetPosition;
+            var hasEncoder = encoderIdx < encoderAssignments.Count && encoderAssignments[encoderIdx].Position < targetPosition;
+
+            if (!hasAssign && !hasEncoder)
             {
-                relaxed.Add(varName);
+                break;
             }
-            else if (rhs.Contains("JsonSerializerOptions", StringComparison.Ordinal))
+
+            if (hasEncoder && (!hasAssign || encoderAssignments[encoderIdx].Position < assignments[assignIdx].Position))
             {
-                // 同名局部变量显式创建了未放宽选项，覆盖外层同名字段。
-                relaxed.Remove(varName);
+                relaxedOptions.Add(encoderAssignments[encoderIdx].VarName);
+                encoderIdx++;
+            }
+            else
+            {
+                var (_, varName, rhs) = assignments[assignIdx];
+                assignIdx++;
+
+                if (IsRelaxedOptionsExpression(rhs, relaxedOptionsFactories, relaxedOptions))
+                {
+                    relaxedOptions.Add(varName);
+                }
+                else if (rhs.Contains("JsonSerializerOptions", StringComparison.Ordinal))
+                {
+                    // 同名局部变量显式创建了未放宽选项，覆盖外层同名字段或之前的放宽状态。
+                    relaxedOptions.Remove(varName);
+                }
+
+                var referencesTainted = ReferencesAnyIdentifier(rhs, unrelaxedVars) &&
+                    (!ignoreIpcDispatchTaint || !IpcDispatchCallRegex().IsMatch(rhs));
+                var isTainted =
+                    IsUnrelaxedSerializeExpression(rhs, unrelaxedHelpers, relaxedOptionsFactories, relaxedOptions) ||
+                    referencesTainted;
+
+                if (isTainted)
+                {
+                    unrelaxedVars.Add(varName);
+                }
+                else
+                {
+                    unrelaxedVars.Remove(varName);
+                }
             }
         }
-
-        foreach (Match match in EncoderAssignmentRegex().Matches(maskedBody))
-        {
-            relaxed.Add(match.Groups[1].Value);
-        }
-
-        return relaxed;
     }
 
     private static bool HasUnrelaxedAntiLeakAssertion(
@@ -295,9 +330,7 @@ internal static partial class AntiLeakGuardScanner
         HashSet<string> fileRelaxedOptions)
     {
         var relaxedOptions = new HashSet<string>(fileRelaxedOptions, StringComparer.Ordinal);
-        var encoderAssignments = EncoderAssignmentRegex().Matches(maskedBody)
-            .Select(m => (Position: m.Index, VarName: m.Groups[1].Value))
-            .ToList();
+        var encoderAssignments = EnumerateEncoderAssignments(maskedBody);
         var assignments = EnumerateAssignments(maskedBody);
         var assertCalls = DoesNotContainPrefixRegex().Matches(maskedBody)
             .Select(m => (Position: m.Index, OpenParenIndex: m.Index + m.Length - 1))
@@ -310,39 +343,17 @@ internal static partial class AntiLeakGuardScanner
 
         foreach (var assertCall in assertCalls)
         {
-            while (encoderIdx < encoderAssignments.Count && encoderAssignments[encoderIdx].Position < assertCall.Position)
-            {
-                relaxedOptions.Add(encoderAssignments[encoderIdx].VarName);
-                encoderIdx++;
-            }
-
-            while (assignIdx < assignments.Count && assignments[assignIdx].Position < assertCall.Position)
-            {
-                var (_, varName, rhs) = assignments[assignIdx];
-                assignIdx++;
-
-                if (IsRelaxedOptionsExpression(rhs, relaxedOptionsFactories, relaxedOptions))
-                {
-                    relaxedOptions.Add(varName);
-                }
-                else if (rhs.Contains("JsonSerializerOptions", StringComparison.Ordinal))
-                {
-                    relaxedOptions.Remove(varName);
-                }
-
-                var isTainted =
-                    IsUnrelaxedSerializeExpression(rhs, unrelaxedHelpers, relaxedOptionsFactories, relaxedOptions) ||
-                    ReferencesAnyIdentifier(rhs, unrelaxedVars);
-
-                if (isTainted)
-                {
-                    unrelaxedVars.Add(varName);
-                }
-                else
-                {
-                    unrelaxedVars.Remove(varName);
-                }
-            }
+            AdvanceMethodStateBeforePosition(
+                assertCall.Position,
+                assignments,
+                ref assignIdx,
+                encoderAssignments,
+                ref encoderIdx,
+                unrelaxedHelpers,
+                relaxedOptionsFactories,
+                relaxedOptions,
+                unrelaxedVars,
+                ignoreIpcDispatchTaint: false);
 
             var rawArgsText = ExtractParenContent(body, assertCall.OpenParenIndex);
             var maskedArgsText = ExtractParenContent(maskedBody, assertCall.OpenParenIndex);
@@ -1128,7 +1139,7 @@ internal static partial class AntiLeakGuardScanner
         return text.Length;
     }
 
-    [GeneratedRegex(@"JsonSerializer\.Serialize(?:ToUtf8Bytes|ToElement|ToDocument|ToNode)?\s*\(")]
+    [GeneratedRegex(@"JsonSerializer\.Serialize(?:ToUtf8Bytes|ToElement|ToDocument|ToNode)?(?:\s*<(?:[^<>;{}]|(?<open><)|(?<-open>>))+(?(open)(?!))>)?\s*\(")]
     private static partial Regex SerializeCallRegex();
 
     [GeneratedRegex(@"(?<=^|[\r\n;{}])\s*(?:\[[^\]]*\]\s*)*(?:(?:public|private|protected|internal|static|async|virtual|override|sealed|new|partial|extern|unsafe)\s+)*([A-Za-z_][\w\.<>,\s\?\(\)]*(?:\[\s*\])?\??)\s+([A-Za-z_]\w*)(?:\s*<[^>]+>)?\s*\(", RegexOptions.Singleline)]
