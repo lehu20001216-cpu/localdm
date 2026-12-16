@@ -51,6 +51,12 @@ function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments) {
     }
     Test-Step $name
 }
+
+function Get-Filter([string[]]$names) {
+    if ($names.Count -gt 0) { return ($names | ForEach-Object { "FullyQualifiedName~$_" }) -join '|' }
+    return $null
+}
+
 Push-Location $repoRoot
 try {
     # 发布只认完整检查过的干净树。旧记录混合了暂存与全量结果，不再读取。
@@ -269,11 +275,6 @@ try {
             return @($names | Select-Object -Unique)
         }
 
-        function Get-Filter([string[]]$names) {
-            if ($names.Count -gt 0) { return ($names | ForEach-Object { "FullyQualifiedName~$_" }) -join '|' }
-            return $null
-        }
-
         $changedSource = @($staged | Where-Object { $_ -match '^(src/|tools/LocalDm\.Probe/).+\.(cs|xaml|csproj|props|targets|resx|json)$' })
         $runDotnetFull = $changedBuild
         if ($changedBuild) {
@@ -485,7 +486,7 @@ try {
                 $unitNames = @(Get-ChildItem 'tests/LocalDm.Tests' -Recurse -Filter *.cs |
                     Where-Object {
                         $_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and
-                        (Select-String -Path $_.FullName -Pattern '\[(Fact|Theory|WpfFact)\b' -Quiet)
+                        (Select-String -Path $_.FullName -Pattern '\[(Fact|Theory|WpfFact|WpfTheory)\b' -Quiet)
                     } |
                     ForEach-Object { $_.BaseName -replace '\..*$', '' } |
                     Sort-Object -Unique)
