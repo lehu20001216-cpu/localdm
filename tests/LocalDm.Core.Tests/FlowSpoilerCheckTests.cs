@@ -14,6 +14,36 @@ public sealed class FlowSpoilerCheckTests
         "凶手在子夜换掉了走廊尽头那盏灯，然后从侧门离开海砂馆，把凶器埋在后院的老井旁边。";
 
     [Fact]
+    public void Title_copying_seven_characters_or_more_is_caught()
+    {
+        var flow = Flow(
+            hint: "翻开线索卡。",
+            title: "从侧门离开海砂馆",
+            conditions: []);
+
+        var hits = FlowSpoilerCheck.Check(flow, [TruthPage]);
+
+        var hit = Assert.Single(hits);
+        Assert.Equal(0, hit.StepIndex);
+        Assert.Equal("标题", hit.Field);
+        Assert.Equal("这条提示可能含剧情，已隐藏，请重写", hit.Display);
+        // 命中的条目不把真相原文交给界面。
+        Assert.DoesNotContain("从侧门离开海砂馆", hit.Display, StringComparison.Ordinal);
+        var serialized = AntiLeakJson.Serialize(hit);
+        Assert.DoesNotContain("从侧门离开海砂馆", serialized, StringComparison.Ordinal);
+        Assert.DoesNotContain("侧门", serialized, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Title_with_six_characters_of_overlap_is_not_caught()
+    {
+        // 只重合「从侧门离开海」六个字：门限是 7，不该命中。
+        var flow = Flow(hint: "翻开线索卡。", title: "从侧门离开海", conditions: []);
+
+        Assert.Empty(FlowSpoilerCheck.Check(flow, [TruthPage]));
+    }
+
+    [Fact]
     public void Hint_copying_seven_characters_or_more_is_caught()
     {
         var flow = Flow(
