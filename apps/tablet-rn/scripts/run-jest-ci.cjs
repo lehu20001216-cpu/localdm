@@ -18,47 +18,54 @@ if (!forwarded.includes('--ci')) {
   jestArgs.push('--ci');
 }
 
-if (!hasDesignArchive) {
-  const byPathIdx = forwarded.indexOf('--runTestsByPath');
-  if (byPathIdx !== -1) {
-    const before = forwarded.slice(0, byPathIdx);
-    const after = forwarded.slice(byPathIdx + 1);
-    const remainingFlags = [];
-    const requestedPaths = [];
-    const keptPaths = [];
-    const skippedPaths = [];
+const byPathIdx = forwarded.indexOf('--runTestsByPath');
+if (byPathIdx !== -1) {
+  const before = forwarded.slice(0, byPathIdx);
+  const after = forwarded.slice(byPathIdx + 1);
+  const remainingFlags = [];
+  const requestedPaths = [];
+  const keptPaths = [];
+  const skippedPaths = [];
 
-    for (const arg of after) {
-      if (arg.startsWith('-')) {
-        remainingFlags.push(arg);
+  for (const arg of after) {
+    if (arg.startsWith('-')) {
+      remainingFlags.push(arg);
+    } else {
+      requestedPaths.push(arg);
+      if (!hasDesignArchive && SYNC_TEST_RE.test(arg)) {
+        skippedPaths.push(arg);
       } else {
-        requestedPaths.push(arg);
-        if (SYNC_TEST_RE.test(arg)) {
-          skippedPaths.push(arg);
-        } else {
-          keptPaths.push(arg);
-        }
+        keptPaths.push(arg);
       }
     }
-
-    if (skippedPaths.length > 0) {
-      console.log(
-        `[tablet-rn] docs/ui-redesign absent; skipping design-archive sync test(s): ${skippedPaths.join(', ')}`
-      );
-    }
-
-    if (requestedPaths.length > 0 && keptPaths.length === 0) {
-      console.log('[tablet-rn] No remaining test paths after skipping design-archive sync tests; exiting 0.');
-      process.exit(0);
-    }
-
-    jestArgs.push(...before, '--runTestsByPath', ...remainingFlags, ...keptPaths);
-  } else {
-    console.log(
-      '[tablet-rn] docs/ui-redesign absent; excluding designKeyframesSync, designSpecSync, and motionCasesSync.'
-    );
-    jestArgs.push(...forwarded, FULL_RUN_PATTERN);
   }
+
+  if (requestedPaths.length === 0) {
+    console.error(
+      '[tablet-rn] ERROR: --runTestsByPath was passed with no test paths; refusing to silently pass with 0 tests run.'
+    );
+    process.exit(1);
+  }
+
+  if (skippedPaths.length > 0) {
+    console.warn(
+      `[tablet-rn] docs/ui-redesign absent; skipping design-archive sync test(s): ${skippedPaths.join(', ')}`
+    );
+  }
+
+  if (keptPaths.length === 0) {
+    console.error(
+      '[tablet-rn] ERROR: All requested test path(s) require docs/ui-redesign which is absent; refusing to silently exit 0 with 0 tests run.'
+    );
+    process.exit(1);
+  }
+
+  jestArgs.push(...before, '--runTestsByPath', ...remainingFlags, ...keptPaths);
+} else if (!hasDesignArchive) {
+  console.warn(
+    '[tablet-rn] docs/ui-redesign absent; excluding designKeyframesSync, designSpecSync, and motionCasesSync.'
+  );
+  jestArgs.push(...forwarded, FULL_RUN_PATTERN);
 } else {
   jestArgs.push(...forwarded);
 }

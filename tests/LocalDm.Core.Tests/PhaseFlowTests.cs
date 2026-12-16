@@ -270,7 +270,7 @@ public sealed class PhaseFlowTests
         Assert.DoesNotContain("seg-truth", projection.CurrentPhase.PublicSegmentIds);
         Assert.Null(projection.RevealedTexts);
 
-        var serialized = System.Text.Json.JsonSerializer.Serialize(projection);
+        var serialized = AntiLeakJson.Serialize(projection);
         Assert.DoesNotContain(SyntheticPackage.PublicTruth, serialized, StringComparison.Ordinal);
         Assert.DoesNotContain("合成角色的秘密", serialized, StringComparison.Ordinal);
         Assert.DoesNotContain("truth", serialized, StringComparison.OrdinalIgnoreCase);

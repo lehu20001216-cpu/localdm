@@ -6,9 +6,17 @@ namespace LocalDm.Tablet;
 /// <summary>探针用的合成界面投影，真机由桌面换成真实投影。</summary>
 public sealed class SpikeTabletUiSource(IPublicFeedSource feed) : ITabletUiSource
 {
-    public async Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
+    public Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken) =>
+        ReadAsync(after, hostBusy, hostSpeaking, includeMessages: true, cancellationToken);
+
+    public async Task<TabletUiProjection?> ReadAsync(
+        long after,
+        bool hostBusy,
+        bool hostSpeaking,
+        bool includeMessages,
+        CancellationToken cancellationToken)
     {
-        var snapshot = await feed.ReadAsync(after, cancellationToken);
+        var snapshot = await feed.ReadAsync(includeMessages ? after : long.MaxValue, cancellationToken);
         return new TabletUiProjection
         {
             SessionId = snapshot.SessionId,
@@ -38,8 +46,8 @@ public sealed class SpikeTabletUiSource(IPublicFeedSource feed) : ITabletUiSourc
             ControlsNote = "请在电脑上操作",
             ReleasedMaterialCount = 1,
             RevealedTexts = null,
-            Messages = snapshot.Messages,
-            NextSequence = snapshot.NextSequence,
+            Messages = includeMessages ? snapshot.Messages : [],
+            NextSequence = includeMessages ? snapshot.NextSequence : after,
             HostBusy = hostBusy,
             HostSpeaking = hostSpeaking,
         };

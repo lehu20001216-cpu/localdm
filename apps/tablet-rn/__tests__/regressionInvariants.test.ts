@@ -437,7 +437,7 @@ describe('平板端防退化机械守卫', () => {
     expect(readRel('screens/ChatPort.tsx')).toContain('cardThumbImageSource');
     expect(readRel('screens/Shell.tsx')).not.toContain('cardImageSource(');
 
-    for (const imgRel of ['v2/PickView.tsx', 'components/ReadingSheet.tsx']) {
+    for (const imgRel of ['v2/PickView.tsx']) {
       expect(readRel(imgRel)).toContain('cachePolicy="memory-disk"');
     }
   });

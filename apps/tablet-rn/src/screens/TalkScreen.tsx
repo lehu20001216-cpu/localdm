@@ -2510,6 +2510,20 @@ const MessageRow = React.memo(function MessageRow({
     [drawName, drawSelector, reducedMotion],
   );
 
+  const displayBlocks = speaker.displayBlocks;
+  const displayText = speaker.displayText;
+  const hasBlocks = Boolean(displayBlocks && displayBlocks.length > 0);
+  const mentionHighlight = useMemo(
+    () => (mentionNames.length > 0 ? { names: mentionNames, color: palette.brass } : undefined),
+    [mentionNames, palette.brass],
+  );
+  const mentionsMe = useMemo(() => {
+    if (!myRoleName || speaker.side === 'me' || speaker.side === 'host' || speaker.side === 'system') {
+      return false;
+    }
+    return splitMentions(displayText, [myRoleName]).some((s) => s.isMention);
+  }, [displayText, myRoleName, speaker.side]);
+
   if (message.kind === 'FlowEvent') {
     const isGold = isLatestFlow || Boolean(message.isGoldDivider);
     const lineColor = isGold
@@ -2549,19 +2563,6 @@ const MessageRow = React.memo(function MessageRow({
     );
   }
 
-  const displayBlocks = speaker.displayBlocks;
-  const displayText = speaker.displayText;
-  const hasBlocks = Boolean(displayBlocks && displayBlocks.length > 0);
-  const mentionHighlight = useMemo(
-    () => (mentionNames.length > 0 ? { names: mentionNames, color: palette.brass } : undefined),
-    [mentionNames, palette.brass],
-  );
-  const mentionsMe = useMemo(() => {
-    if (!myRoleName || speaker.side === 'me' || speaker.side === 'host' || speaker.side === 'system') {
-      return false;
-    }
-    return splitMentions(displayText, [myRoleName]).some((s) => s.isMention);
-  }, [displayText, myRoleName, speaker.side]);
   const hideHostMeta =
     (displayBlocks?.length === 1 &&
       displayBlocks[0]?.kind === 'audio_clip' &&

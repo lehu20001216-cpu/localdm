@@ -1220,7 +1220,7 @@ export function ReaderScreen({
                 source={src}
                 nightMode={app.night}
                 paperTone={app.paperTone}
-                borderRadius={isPortraitRoleFull ? Math.round(8 * portraitScale) : 6}
+                borderRadius={isPortraitRoleFull ? Math.round(8 * portraitScale) : 5}
                 spreadPreviewSide={isSpreadPreview ? (delta === 0 ? 'left' : delta === 1 ? 'right' : null) : null}
                 previewFooter={isPreviewSettings ? `${p} / ${pageCount}` : null}
                 offlineMissing={!cachedOnDevice}
@@ -2453,7 +2453,9 @@ function TrioPageSlot({
               sessionKey={sessionKey}
               roleId={roleId}
               pageKey={pageKey}
+              pageNum={pageNum}
               imageUrl={imageUrl}
+              placeholderUrl={imageUrl}
               deviceHeader={deviceHeader}
               secretHeader={secretHeader}
               nightMode={paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : nightMode}
@@ -2475,7 +2477,9 @@ function TrioPageSlot({
               sessionKey={sessionKey}
               roleId={roleId}
               pageKey={pageKey}
+              pageNum={pageNum}
               imageUrl={imageUrl}
+              placeholderUrl={imageUrl}
               deviceHeader={deviceHeader}
               secretHeader={secretHeader}
               nightMode={paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : nightMode}
@@ -3253,6 +3257,7 @@ function FullscreenReaderOverlay({
                 sessionKey={app.pencilSessionKey}
                 roleId={app.pencilRoleKey}
                 pageKey={pageKey}
+                pageNum={page}
                 imageUrl={fullUri ?? stdUri}
                 placeholderUrl={stdUri}
                 deviceHeader={app.api?.device}
@@ -3354,6 +3359,7 @@ function FullscreenReaderOverlay({
                   sessionKey={app.pencilSessionKey}
                   roleId={app.pencilRoleKey}
                   pageKey={pageKey}
+                  pageNum={page}
                   imageUrl={fullUri ?? stdUri}
                   placeholderUrl={stdUri}
                   deviceHeader={app.api?.device}

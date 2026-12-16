@@ -36,6 +36,19 @@ export function RolePickScreen() {
   const selectedId = selected?.roleId ?? null;
   const offer = !admitted && online && !releasedSeatNotice && selectedId
     ? seatTakeoverToken(app.catalog, selectedId) : null;
+  const selectedLocked = !admitted && online && !releasedSeatNotice && !!selectedId
+    && !app.ownsOrFree(selectedId) && !offer;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const syncedAtRef = useRef<{ devices: typeof devices; at: number }>({ devices, at: Date.now() });
+  if (syncedAtRef.current.devices !== devices) {
+    syncedAtRef.current = { devices, at: Date.now() };
+  }
+  useEffect(() => {
+    if (!selectedLocked) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [selectedLocked]);
 
   // 接管框由 PickView 自己保管。座位不变但授权换代时也必须关闭旧确认，
   // 不能让用户对旧授权的点击落到新授权上，或把凭据写进组件键。
@@ -121,11 +134,35 @@ export function RolePickScreen() {
     : waiting ? joined > 0 && joined === roles.length ? 'full' : 'joined'
     : app.stage === 'inGame' ? 'preparing' : 'pick';
   const allFaces = roles.every(r => !!r.seatImage);
+  const elapsedSinceSync = Math.max(0, Math.floor((nowMs - syncedAtRef.current.at) / 1000));
   const seats: PickRole[] = roles.map(role => {
     const id = role.roleId;
     const page = role.publicImageUrl && online
       ? resolveImageSource(images.roleIntroImageSource(app, id, role.publicImageUrl)) : null;
     const canTake = !admitted && online && !releasedSeatNotice && !!seatTakeoverToken(app.catalog, id);
+    const ownerDevice = devices?.find(d => d.roleId ? d.roleId === id : d.roleName === role.displayName);
+    const ownerLabel = ownerDevice?.label || '已被认领';
+    const state: PickRole['state'] = canTake ? 'takeover' : app.ownsOrFree(id) ? 'free' : 'taken';
+    let owner = ownerLabel;
+    if (state === 'taken') {
+      const hasCountdown = typeof ownerDevice?.takeoverAvailableInSeconds === 'number'
+        && Number.isFinite(ownerDevice.takeoverAvailableInSeconds);
+      const hasLastSeen = typeof ownerDevice?.lastSeenSecondsAgo === 'number'
+        && Number.isFinite(ownerDevice.lastSeenSecondsAgo);
+      if (hasCountdown) {
+        const remaining = Math.max(0, Math.trunc(ownerDevice.takeoverAvailableInSeconds!) - elapsedSinceSync);
+        const seenAgo = hasLastSeen
+          ? Math.max(0, Math.trunc(ownerDevice.lastSeenSecondsAgo!) + elapsedSinceSync)
+          : null;
+        const seenText = seenAgo === null ? '' : seenAgo <= 0 ? '（刚刚在线）' : `（${seenAgo}秒前在线）`;
+        const countdownText = remaining > 0
+          ? `约 ${remaining} 秒后可接管 · 可请主持人释放座位`
+          : '即将可接管 · 可请主持人释放座位';
+        owner = `${ownerLabel}${seenText}\n${countdownText}`;
+      } else {
+        owner = `${ownerLabel}\n可请主持人释放座位`;
+      }
+    }
     return {
       id, name: role.displayName, intro: role.publicDescription ?? '',
       face: allFaces && role.seatImage ? images.seatImageSource(api, role.seatImage) ?? null : null,
@@ -133,8 +170,8 @@ export function RolePickScreen() {
         'seatArtImageSource' in images && typeof images.seatArtImageSource === 'function'
         ? images.seatArtImageSource(api, role.seatArtImageKey) : null,
       page: typeof page === 'number' ? null : page,
-      state: canTake ? 'takeover' : app.ownsOrFree(id) ? 'free' : 'taken',
-      owner: devices?.find(d => d.roleId ? d.roleId === id : d.roleName === role.displayName)?.label || '已被认领',
+      state,
+      owner,
     };
   });
 

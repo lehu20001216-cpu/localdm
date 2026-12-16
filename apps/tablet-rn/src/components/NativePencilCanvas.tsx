@@ -1,19 +1,28 @@
 import { friction } from '../data/friction';
 import { requireNativeViewManager } from 'expo-modules-core';
 import React, { useState, useSyncExternalStore } from 'react';
-import { Platform, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Platform, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { ExpoImageSource } from '../data/fakeAssets';
 import { computeContainedPageRect, DEFAULT_PAGE_ASPECT } from '../data/inkGeometry';
 import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import type { DraftPaperStyle, NightMode } from '../data/models';
 import type { InkStroke, ReaderNotes } from '../data/readerNotes';
+import { FONT } from '../theme/fonts';
 import { useTheme } from '../theme/ThemeContext';
 import { NightFilterImage } from './NightFilterImage';
 import { alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 
 const noSubscription = () => () => {};
+
+function resolveSourceKey(src: ExpoImageSource | null | undefined): string {
+  if (src == null) return '';
+  if (typeof src === 'number') return String(src);
+  if (typeof src === 'string') return src;
+  if (typeof src === 'object' && 'uri' in src && typeof src.uri === 'string') return src.uri;
+  return '';
+}
 
 let NativePencilView: React.ComponentType<Record<string, unknown>> | null = null;
 if (Platform.OS === 'ios' && isNativePencilKitAvailable()) {
@@ -28,6 +37,7 @@ export interface NativePencilCanvasProps {
   sessionKey: string;
   roleId: string;
   pageKey: string;
+  pageNum?: number;
   imageUrl?: string | null;
   placeholderUrl?: string | null;
   deviceHeader?: string | null;
@@ -71,6 +81,7 @@ export function NativePencilCanvas({
   sessionKey,
   roleId,
   pageKey,
+  pageNum,
   imageUrl,
   placeholderUrl,
   deviceHeader,
@@ -114,6 +125,42 @@ export function NativePencilCanvas({
   );
   const palette = useTheme();
   const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [failedSourceKey, setFailedSourceKey] = useState<string | null>(null);
+  const fallbackUri = placeholderUrl || imageUrl || null;
+  const fallbackHeaders =
+    deviceHeader || secretHeader
+      ? {
+          ...(deviceHeader ? { 'X-LocalDm-Device': deviceHeader } : {}),
+          ...(secretHeader ? { 'X-LocalDm-Secret': secretHeader } : {}),
+        }
+      : undefined;
+  const resolvedFallbackSource: ExpoImageSource | null =
+    placeholderSource ??
+    (fallbackUri ? { uri: fallbackUri, ...(fallbackHeaders ? { headers: fallbackHeaders } : {}) } : null);
+  const nativeSourceKey = resolveSourceKey(placeholderSource);
+  const fallbackSourceKey = resolveSourceKey(resolvedFallbackSource);
+  const isNativeSourceFailed = Boolean(nativeSourceKey && failedSourceKey === nativeSourceKey);
+  const hasVisibleNativePlaceholder = Boolean(placeholderSource && !isNativeSourceFailed);
+  const isFallbackSourceFailed = Boolean(fallbackSourceKey && failedSourceKey === fallbackSourceKey);
+  const hasVisibleFallbackPlaceholder = Boolean(resolvedFallbackSource && !isFallbackSourceFailed);
+  const fallbackPaperInk =
+    paperTone === 'dark' ? palette.ink2 : palette.paperInk;
+
+  const renderMissingPageFallback = (failed: boolean) => {
+    if (!Text) return null;
+    return (
+      <View testID="reader-page-fallback" pointerEvents="none" style={styles.missingFallback}>
+        {typeof pageNum === 'number' && pageNum > 0 ? (
+          <Text style={[styles.missingNum, { color: fallbackPaperInk, fontFamily: FONT.serif }, FONT.tabularNums]}>
+            {pageNum}
+          </Text>
+        ) : null}
+        <Text style={[styles.missingHint, { color: fallbackPaperInk, fontFamily: FONT.serif }]}>
+          {failed ? '页面图片未能载入' : '正在载入页面'}
+        </Text>
+      </View>
+    );
+  };
 
   const handleLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
@@ -126,14 +173,17 @@ export function NativePencilCanvas({
     const NativeComp = NativePencilView;
     return (
       <View style={styles.fill} pointerEvents={interactive ? 'auto' : 'none'}>
-        {placeholderSource ? (
+        {!backgroundStyle && hasVisibleNativePlaceholder ? (
           <NightFilterImage
-            source={placeholderSource}
+            source={placeholderSource ?? null}
             nightMode={nightMode}
             paperTone={paperTone}
             contentFit={contentFit}
+            onError={() => setFailedSourceKey(nativeSourceKey || '__error__')}
             style={StyleSheet.absoluteFill}
           />
+        ) : !backgroundStyle && !imageUrl ? (
+          renderMissingPageFallback(isNativeSourceFailed)
         ) : null}
         <NativeComp
           style={StyleSheet.absoluteFill}
@@ -216,15 +266,18 @@ export function NativePencilCanvas({
     >
       {backgroundStyle ? (
         <DraftPaperPattern styleType={backgroundStyle} isDark={palette.isDark} />
-      ) : placeholderSource ? (
+      ) : hasVisibleFallbackPlaceholder ? (
         <NightFilterImage
-          source={placeholderSource}
+          source={resolvedFallbackSource}
           nightMode={nightMode}
           paperTone={paperTone}
           contentFit={contentFit}
+          onError={() => setFailedSourceKey(fallbackSourceKey || '__error__')}
           style={StyleSheet.absoluteFill}
         />
-      ) : null}
+      ) : (
+        renderMissingPageFallback(isFallbackSourceFailed)
+      )}
       {strokes.length > 0 ? (
         <View
           pointerEvents="none"
@@ -327,5 +380,25 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     overflow: 'hidden',
+  },
+  missingFallback: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  missingNum: {
+    fontSize: 34,
+    fontWeight: '500',
+    opacity: 0.42,
+  },
+  missingHint: {
+    fontSize: 15,
+    fontWeight: '500',
+    opacity: 0.52,
   },
 });

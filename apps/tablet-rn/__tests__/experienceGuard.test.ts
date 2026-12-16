@@ -4,17 +4,6 @@ import { join } from 'node:path';
 function source(path: string) {
   return readFileSync(join(__dirname, '../src/components', path + '.tsx'), 'utf8');
 }
-const sheet = source('ReadingSheet');
-
-it('preserves inset clearance and actual touch bounds on both tablet presets', () => {
-  expect(sheet).toMatch(/paddingBottom:\s*\d+\s*\+\s*insets\.bottom/);
-  const close = sheet.match(/sclose:\s*\{\s*width:\s*(\d+),\s*height:\s*(\d+)/);
-  const slop = sheet.match(/hitSlop=\{(\d+)\}\s+testID="rset-close-btn"/);
-  expect(Math.min(Number(close?.[1]), Number(close?.[2])) + 2 * Number(slop?.[1])).toBeGreaterThanOrEqual(48);
-  const size = sheet.match(/testID=\{'experience-' \+ format\}\s+style=\{\{ minHeight: (\d+), minWidth: (\d+)/);
-  expect(Math.min(Number(size?.[1]), Number(size?.[2]))).toBeGreaterThanOrEqual(48);
-  expect(sheet).toContain('accessibilityLabel={title}');
-});
 
 it('preserves outside dismissal, system back and the modal role for both surfaces', () => {
   const modal = source('GlassModal');

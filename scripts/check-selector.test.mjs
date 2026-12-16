@@ -1,0 +1,176 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const repoRoot = path.resolve(here, '..')
+const checkPs1Path = path.join(repoRoot, 'scripts', 'check.ps1')
+const runJestCiPath = path.join(repoRoot, 'apps', 'tablet-rn', 'scripts', 'run-jest-ci.cjs')
+
+function hasPwsh() {
+  const probe = spawnSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], {
+    encoding: 'utf8',
+  })
+  return !probe.error && probe.status === 0
+}
+
+test('scripts/check.ps1 contract: CSS scope and zero-match full-suite fallback for frontend, dotnet, and flutter', () => {
+  const script = fs.readFileSync(checkPs1Path, 'utf8')
+
+  // 1. Frontend scope tracks .css files and sets FullSuite on unmatched sources or style changes
+  assert.match(script, /\$styles\s*=\s*@\(\$paths\s*\|\s*Where-Object\s*\{\s*\$_\s*-match\s*'\\\.css\$'\s*\}\)/)
+  assert.match(script, /\$fullSuite\s*=\s*\(\$missing\.Count\s*-gt\s*0\)\s*-or\s*\(\$styles\.Count\s*-gt\s*0\)/)
+  assert.match(script, /if\s*\(\$scope\.FullSuite\)\s*\{[\s\S]*?pnpm run test:ci[\s\S]*?pnpm run test/)
+
+  // 2. Backend (.NET) falls back to full suite on zero-match sources and core projection/state directories
+  assert.match(script, /src\/LocalDm\\\.Core\/\(Game\|Domain\|Tablet\|Hosting\)\//)
+  assert.match(script, /Test-SourceHasRelatedTests\s+\$srcFile\s+\$searchDirs/)
+  assert.match(script, /\$unmatchedDotnetSources\s*\+=\s*\$srcFile/)
+
+  // 3. Flutter falls back to full flutter test when lib changes match 0 tests
+  assert.match(script, /\$runFlutterFullTests\s*=\s*\$changedFlutterLib\s*-and\s*\$flutterTestFiles\.Count\s*-eq\s*0/)
+  assert.match(script, /if\s*\(\$Full\s*-or\s*\$runFlutterFullTests\)/)
+})
+
+test('C# external-package tests use explicit Assert.Skip instead of silent early return', () => {
+  const deterministic = fs.readFileSync(
+    path.join(repoRoot, 'tests', 'LocalDm.Tests', 'DeterministicOrchestrationTests.cs'),
+    'utf8',
+  )
+  const rehearsal = fs.readFileSync(
+    path.join(repoRoot, 'tests', 'LocalDm.Tests', 'VerticalSliceRehearsalTests.cs'),
+    'utf8',
+  )
+
+  assert.match(deterministic, /if\s*\(!File\.Exists\(pkgPath\)\)\s*\{\s*Assert\.Skip\(/)
+  assert.doesNotMatch(deterministic, /if\s*\(!File\.Exists\(pkgPath\)\)\s*\{\s*return;\s*\}/)
+
+  assert.match(rehearsal, /if\s*\(!File\.Exists\(realPkgPath\)\)\s*\{\s*Assert\.Skip\(/)
+  assert.doesNotMatch(rehearsal, /if\s*\(!File\.Exists\(realPkgPath\)\)\s*\{[\s\S]*?return;\s*\}/)
+})
+
+test('run-jest-ci.cjs refuses silent-green exit 0 when --runTestsByPath has 0 runnable tests', () => {
+  const emptyPaths = spawnSync(process.execPath, [runJestCiPath, '--runTestsByPath'], {
+    cwd: path.join(repoRoot, 'apps', 'tablet-rn'),
+    encoding: 'utf8',
+  })
+  assert.notEqual(emptyPaths.status, 0, 'empty --runTestsByPath must fail loudly')
+  assert.match(emptyPaths.stderr, /no test paths/i)
+
+  const syncOnly = spawnSync(
+    process.execPath,
+    [runJestCiPath, '--runTestsByPath', '__tests__/designSpecSync.test.ts'],
+    {
+      cwd: path.join(repoRoot, 'apps', 'tablet-rn'),
+      encoding: 'utf8',
+    },
+  )
+  assert.notEqual(syncOnly.status, 0, 'skipped-only --runTestsByPath must not silently exit 0')
+})
+
+test('pwsh live -Plan verification: zero-match and CSS changes trigger full-suite fallback', t => {
+  if (!hasPwsh()) {
+    t.skip('pwsh is not installed in this environment')
+    return
+  }
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'localdm-check-selector-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+
+  const write = (rel, content) => {
+    const full = path.join(root, rel)
+    fs.mkdirSync(path.dirname(full), { recursive: true })
+    fs.writeFileSync(full, content, 'utf8')
+  }
+
+  // Copy check.ps1 and minimal workspace-env.ps1 stub
+  fs.mkdirSync(path.join(root, 'scripts'), { recursive: true })
+  fs.copyFileSync(checkPs1Path, path.join(root, 'scripts', 'check.ps1'))
+  write('scripts/workspace-env.ps1', '# stub for isolated selector test\n')
+
+  // Minimal fixture tree mirroring pc-ui, tablet-rn, src/LocalDm.Core, and tests
+  write('apps/pc-ui/src/orphan.ts', 'export const orphan = 1\n')
+  write('apps/pc-ui/src/covered.ts', 'export const covered = 1\n')
+  write('apps/pc-ui/src/covered.test.ts', "import { covered } from './covered'\nconsole.log(covered)\n")
+  write('apps/pc-ui/src/styles/theme.css', ':root { --x: 1; }\n')
+  write('apps/tablet-rn/src/unmatchedUtil.ts', 'export const u = 1\n')
+  write('apps/tablet-rn/__tests__/other.test.ts', 'test("noop", () => {})\n')
+  write('src/LocalDm.Core/Misc/OrphanService.cs', 'public sealed class OrphanService {}\n')
+  write('src/LocalDm.Core/Game/PublicSessionProjector.cs', 'public sealed class PublicSessionProjector {}\n')
+  write('tests/LocalDm.Core.Tests/ProjectorTests.cs', 'public class ProjectorTests { PublicSessionProjector? p; }\n')
+  write('tests/LocalDm.Tests/UnitPlaceholderTests.cs', 'public class UnitPlaceholderTests {}\n')
+  write('tests/LocalDm.UiTests/UiPlaceholderTests.cs', 'public class UiPlaceholderTests {}\n')
+
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) {
+    if (/^GIT_/i.test(key)) delete env[key]
+  }
+  const git = (...args) => {
+    const res = spawnSync('git', args, { cwd: root, encoding: 'utf8', env })
+    assert.equal(res.status, 0, `git ${args.join(' ')} failed: ${res.stderr}`)
+    return res.stdout.trim()
+  }
+
+  git('init', '-q')
+  git('config', 'user.name', 'Test')
+  git('config', 'user.email', 'test@example.invalid')
+  git('config', 'commit.gpgsign', 'false')
+  git('add', '.')
+  git('commit', '-qm', 'base')
+
+  const plan = () => {
+    const res = spawnSync('pwsh', ['-NoProfile', '-File', 'scripts/check.ps1', '-Plan'], {
+      cwd: root,
+      encoding: 'utf8',
+      env,
+    })
+    assert.equal(res.status, 0, `check.ps1 -Plan failed: ${res.stderr}\n${res.stdout}`)
+    return JSON.parse(res.stdout)
+  }
+
+  // Case 1: Unmatched pc-ui source -> pc.FullSuite = true
+  write('apps/pc-ui/src/orphan.ts', 'export const orphan = 2\n')
+  let p = plan()
+  assert.equal(p.pc.FullSuite, true)
+  assert.ok(p.pc.Unmatched.includes('src/orphan.ts'))
+  git('checkout', '--', '.')
+
+  // Case 2: pc-ui CSS file -> pc.FullSuite = true and Styles includes the CSS file
+  write('apps/pc-ui/src/styles/theme.css', ':root { --x: 2; }\n')
+  p = plan()
+  assert.equal(p.pc.FullSuite, true)
+  assert.ok(p.pc.Styles.includes('src/styles/theme.css'))
+  git('checkout', '--', '.')
+
+  // Case 3: Matched pc-ui source -> pc.FullSuite = false, targeted test selected
+  write('apps/pc-ui/src/covered.ts', 'export const covered = 2\n')
+  p = plan()
+  assert.equal(p.pc.FullSuite, false)
+  assert.ok(p.pc.Tests.includes('src/covered.test.ts'))
+  git('checkout', '--', '.')
+
+  // Case 4: Unmatched tablet-rn source -> rn.FullSuite = true
+  write('apps/tablet-rn/src/unmatchedUtil.ts', 'export const u = 2\n')
+  p = plan()
+  assert.equal(p.rn.FullSuite, true)
+  assert.ok(p.rn.Unmatched.includes('src/unmatchedUtil.ts'))
+  git('checkout', '--', '.')
+
+  // Case 5: Unmatched src/LocalDm.Core source -> dotnetCoreFull & dotnetUnitFull = true
+  write('src/LocalDm.Core/Misc/OrphanService.cs', 'public sealed class OrphanService { public int X => 1; }\n')
+  p = plan()
+  assert.equal(p.dotnetCoreFull, true)
+  assert.equal(p.dotnetUnitFull, true)
+  assert.ok(p.dotnetUnmatched.includes('src/LocalDm.Core/Misc/OrphanService.cs'))
+  git('checkout', '--', '.')
+
+  // Case 6: Core projection directory (PublicSessionProjector.cs) -> dotnetCoreFull = true
+  write('src/LocalDm.Core/Game/PublicSessionProjector.cs', 'public sealed class PublicSessionProjector { public int Y => 1; }\n')
+  p = plan()
+  assert.equal(p.dotnetCoreFull, true)
+  git('checkout', '--', '.')
+})
