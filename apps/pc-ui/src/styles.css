@@ -64,7 +64,7 @@
   --popover: var(--panel);
   --disabled: color-mix(in srgb, var(--high) 65%, var(--bg));
   --disabled-text: var(--ink3);
-  --scrim: rgb(18 6 10 / 72%);
+  --scrim: rgb(9 12 11 / 72%);
   --layer-rail: var(--surface-0);
   --layer-field: color-mix(in srgb, var(--panel) 88%, var(--bg));
   --layer-hover: var(--high);
@@ -80,7 +80,7 @@
   --atmo-edge: var(--deep);
   --atmo-texture-gap: clamp(36px, 3.2vw, 60px);
   --atmo-texture: repeating-linear-gradient(90deg in oklch, rgb(0 0 0 / .16) 0 2px, transparent 2px var(--atmo-texture-gap));
-  --atmo-texture-fade: radial-gradient(ellipse var(--atmo-glow-size) at var(--atmo-glow-pos) in oklch, var(--atmo-glow-color) 0%, rgb(58 18 27 / .82) 38%, transparent 74%);
+  --atmo-texture-fade: radial-gradient(ellipse var(--atmo-glow-size) at var(--atmo-glow-pos) in oklch, var(--atmo-glow-color) 0%, color-mix(in srgb, var(--atmo-glow-color) 82%, transparent) 38%, transparent 74%);
   --atmo-texture-mask: linear-gradient(90deg in oklch, #000 0, transparent 12%, transparent 88%, #000 100%);
   --atmo-grain-opacity: .05;
   --atmo-grain-blend: overlay;

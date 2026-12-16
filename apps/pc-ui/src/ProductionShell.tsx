@@ -6201,9 +6201,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const showPauseWorld = effectivePage === 'host' && (shellPaused || pauseRevealing)
   const navPage: string = effectivePage
 
-  return (
-    <OverlayRootProvider value={overlayHost}>
-    <TooltipProvider>
+  const motionAttr = (state.setup.motion === false || appReducedMotion) ? 'off' : 'on'
+  const shellNode = (
       <div
         id={isV2PilotPage ? 'dm-v2' : undefined}
         className={isV2PilotPage ? 'app-shell' + (effectiveLight ? ' day' : '') + (compactView ? ' nw' : '') : 'app-shell fy-shell'}
@@ -6211,7 +6210,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
         style={stageTone}
         ref={shellRef}
         data-theme={effectiveLight ? 'light' : 'dark'}
-        data-motion={(state.setup.motion === false || appReducedMotion) ? 'off' : 'on'}
+        data-motion={motionAttr}
         onPointerDown={handleAppPointerDown}
         data-keyboard-open={keyboardOpen ? 'true' : undefined}
       >
@@ -6686,6 +6685,21 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           </Dialog>
         )}
       </div>
+  )
+
+  return (
+    <OverlayRootProvider value={overlayHost}>
+    <TooltipProvider>
+      {isV2PilotPage ? (
+        <div
+          className={'v2-viewport-frame' + (effectiveLight ? ' day' : '')}
+          style={stageTone}
+          data-theme={effectiveLight ? 'light' : 'dark'}
+          data-motion={motionAttr}
+        >
+          {shellNode}
+        </div>
+      ) : shellNode}
     </TooltipProvider>
     </OverlayRootProvider>
   )

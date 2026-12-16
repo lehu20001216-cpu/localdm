@@ -93,9 +93,9 @@ describe('主题对比度与 CSS 变量完整性守卫', () => {
     expect(v2TokensCss).toMatch(/--ink3:\s*#695A51/)
     expect(v2Css).toContain('--v2-acc-d: #AC2468')
     expect(p5Css).toContain('#p5s3 .sc-layer[data-local="day"]{')
-    expect(p5Css).toContain('--ink3:#6B544A')
+    expect(p5Css).toContain('--ink3:#695A51')
     expect(p5Css).toContain('--warn:#A63621')
-    expect(p5Css).toContain('--ink3:#BA9E8D')
+    expect(p5Css).toContain('--ink3:#ACA096')
     // Zero-specificity reset & no unguarded outline:0 overrides on v2 inputs/textareas
     expect(v2Css).toContain('#dm-v2 :where(input:not([type=range]), textarea){outline:0}')
     expect(v2Css).not.toMatch(/#dm-v2 input:not\(\[type=range\]\)\s*\{[^}]*outline\s*:\s*0/)

@@ -241,8 +241,8 @@ jest.mock('../src/components/SegmentedControl', () => ({
 jest.mock('../src/theme/ThemeContext', () => ({
   useTheme: () => ({
     isDark: true,
-    bg: '#1B0A0E',
-    panel: '#2A1016',
+    bg: '#090C0B',
+    panel: '#131816',
     ink: '#F6EBDD',
     ink2: '#CDB9A8',
     ink3: '#9A8274',
