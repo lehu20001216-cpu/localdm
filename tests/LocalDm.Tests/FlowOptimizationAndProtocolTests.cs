@@ -110,7 +110,7 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
             var uiEtag1 = await Assert200Then304Async(client, "/tablet/ui", ct);
             // T5: the same session and revision must see both a model change and a removal.
             uiSource.ModelLabel = "GPT 6.2 Sol";
-            using (var request = new HttpRequestMessage(HttpMethod.Get, "/tablet/ui"))
+            using (var request = new HttpRequestMessage(HttpMethod.Get, "/tablet/ui?includeMessages=true"))
             {
                 request.Headers.IfNoneMatch.Add(uiEtag1);
                 using var changed = await client.SendAsync(request, ct);
@@ -181,7 +181,7 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
                 var sent = publicBody.GetProperty("messages");
                 Assert.Equal("Gemini 3.1 Pro", sent[0].GetProperty("hostModelLabel").GetString());
                 Assert.False(sent[1].TryGetProperty("hostModelLabel", out _));
-                var current = await client.GetFromJsonAsync<JsonElement>("/tablet/ui", ct);
+                var current = await client.GetFromJsonAsync<JsonElement>("/tablet/ui?includeMessages=true", ct);
                 Assert.False(current.GetProperty("messages")[1].TryGetProperty("hostModelLabel", out _));
                 Assert.DoesNotContain("models/", sent.GetRawText(), StringComparison.Ordinal);
             }
@@ -205,6 +205,161 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
             // /tablet/submissions: 200 -> 304
             await Assert200Then304Async(client, "/tablet/submissions", ct);
 
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Tablet_ui_default_skips_200_messages_preserves_304_on_new_messages_and_rejects_invalid_includeMessages()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(_root, "ui-opt-in-messages.db");
+        using var store = new SessionStore(dbPath);
+        await store.InitializeAsync(ct);
+
+        var pkg = SyntheticPackage.Create();
+        var session = GameEngine.Apply(
+            SyntheticPackage.NewSession() with
+            {
+                SessionId = "s-opt-in-200",
+                PackageId = pkg.PackageId,
+                PackageVersion = pkg.Version,
+                ManifestHash = pkg.ManifestHash,
+                CurrentPhaseId = pkg.Phases[0].PhaseId,
+            },
+            pkg,
+            SyntheticPackage.Command(GameCommandType.Start, 0, "op-start", sessionId: "s-opt-in-200"));
+        await store.SaveSessionAsync(session, ct);
+
+        for (var i = 1; i <= 200; i++)
+        {
+            await store.AppendPublicMessageAsync(new PublicMessage
+            {
+                SessionId = session.SessionId,
+                MessageId = $"pm-opt-{i}",
+                Author = i % 2 == 0 ? PublicMessageAuthor.Host : PublicMessageAuthor.Player,
+                Text = $"第 {i} 条公开消息内容",
+                CreatedAt = DateTimeOffset.UtcNow.AddSeconds(i),
+                Kind = i % 2 == 0 ? PublicMessageKind.HostReply : PublicMessageKind.PlayerSpeech,
+            }, ct);
+        }
+
+        var content = new EtagTestContent();
+        var feedSource = new StoreBackedFeedSource(store, () => session, () => pkg);
+        var uiSource = new ProjectionBackedUiSource(feedSource, () => pkg, () => session);
+        var flowActions = new CountingFlowActions();
+        var webRoot = Path.Combine(_root, "web-opt-in");
+        Directory.CreateDirectory(webRoot);
+
+        var app = TabletWebHost.Create(
+            content,
+            feedSource,
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            webRoot,
+            ui: uiSource,
+            flow: flowActions);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            var handler = new HttpClientHandler { CookieContainer = new CookieContainer() };
+            using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "app-optin-device-001");
+            client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('c', 32));
+
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            Assert.True(app.Services.GetRequiredService<TabletSpikeState>().SetRoleAdmin("r1", true));
+
+            // 1. Default GET /tablet/ui skips message loading completely and returns messages: [] and nextSequence: 0.
+            using var defaultResp = await client.GetAsync("/tablet/ui", ct);
+            Assert.Equal(HttpStatusCode.OK, defaultResp.StatusCode);
+            var defaultEtag = Assert.IsType<EntityTagHeaderValue>(defaultResp.Headers.ETag);
+            var defaultBody = await defaultResp.Content.ReadFromJsonAsync<JsonElement>(ct);
+            Assert.Equal(0, defaultBody.GetProperty("messages").GetArrayLength());
+            Assert.Equal(0, defaultBody.GetProperty("nextSequence").GetInt64());
+            Assert.Equal(session.SessionId, defaultBody.GetProperty("sessionId").GetString());
+            Assert.Equal(session.CurrentPhaseId, defaultBody.GetProperty("phaseId").GetString());
+            Assert.Equal(0, feedSource.ReadPublicMessagesCount);
+
+            // 2. Adding a new public message does not bust default /tablet/ui ETag and returns 304 with 0 reads.
+            await store.AppendPublicMessageAsync(new PublicMessage
+            {
+                SessionId = session.SessionId,
+                MessageId = "pm-opt-201",
+                Author = PublicMessageAuthor.Host,
+                Text = "新增的第 201 条消息",
+                CreatedAt = DateTimeOffset.UtcNow.AddSeconds(201),
+                Kind = PublicMessageKind.HostReply,
+            }, ct);
+            using (var conditionalReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/ui"))
+            {
+                conditionalReq.Headers.IfNoneMatch.Add(defaultEtag);
+                using var conditionalResp = await client.SendAsync(conditionalReq, ct);
+                Assert.Equal(HttpStatusCode.NotModified, conditionalResp.StatusCode);
+            }
+            Assert.Equal(0, feedSource.ReadPublicMessagesCount);
+
+            // 3. POST /tablet/flow validates actions without calling ReadPublicMessagesAsync.
+            using (var flowResp = await client.PostAsJsonAsync("/tablet/flow", new
+            {
+                kind = TabletUiControlKind.Advance,
+                operationId = "op-opt-flow-1",
+                sessionId = session.SessionId,
+                contentGeneration = 0,
+                phaseId = session.CurrentPhaseId,
+                expectedRevision = session.Revision,
+            }, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, flowResp.StatusCode);
+            }
+            Assert.Equal(1, flowActions.ExecutedCount);
+            Assert.Equal(0, feedSource.ReadPublicMessagesCount);
+
+            // 4. Explicit includeMessages=true and explicit after=0 load messages and update ETag on new messages.
+            using var includeResp = await client.GetAsync("/tablet/ui?includeMessages=true", ct);
+            Assert.Equal(HttpStatusCode.OK, includeResp.StatusCode);
+            var includeEtag = Assert.IsType<EntityTagHeaderValue>(includeResp.Headers.ETag);
+            Assert.NotEqual(defaultEtag.Tag, includeEtag.Tag);
+            var includeBody = await includeResp.Content.ReadFromJsonAsync<JsonElement>(ct);
+            Assert.Equal(200, includeBody.GetProperty("messages").GetArrayLength());
+            Assert.Equal(200, includeBody.GetProperty("nextSequence").GetInt64());
+            Assert.Equal(1, feedSource.ReadPublicMessagesCount);
+
+            using var afterResp = await client.GetAsync("/tablet/ui?after=200", ct);
+            Assert.Equal(HttpStatusCode.OK, afterResp.StatusCode);
+            var afterEtag = Assert.IsType<EntityTagHeaderValue>(afterResp.Headers.ETag);
+            var afterBody = await afterResp.Content.ReadFromJsonAsync<JsonElement>(ct);
+            Assert.Equal(1, afterBody.GetProperty("messages").GetArrayLength());
+            Assert.Equal(201, afterBody.GetProperty("nextSequence").GetInt64());
+            Assert.Equal(2, feedSource.ReadPublicMessagesCount);
+
+            await store.AppendPublicMessageAsync(new PublicMessage
+            {
+                SessionId = session.SessionId,
+                MessageId = "pm-opt-202",
+                Author = PublicMessageAuthor.Host,
+                Text = "新增的第 202 条消息",
+                CreatedAt = DateTimeOffset.UtcNow.AddSeconds(202),
+                Kind = PublicMessageKind.HostReply,
+            }, ct);
+            using (var afterReq2 = new HttpRequestMessage(HttpMethod.Get, "/tablet/ui?after=200"))
+            {
+                afterReq2.Headers.IfNoneMatch.Add(afterEtag);
+                using var afterResp2 = await client.SendAsync(afterReq2, ct);
+                Assert.Equal(HttpStatusCode.OK, afterResp2.StatusCode);
+                var afterBody2 = await afterResp2.Content.ReadFromJsonAsync<JsonElement>(ct);
+                Assert.Equal(2, afterBody2.GetProperty("messages").GetArrayLength());
+                Assert.Equal(202, afterBody2.GetProperty("nextSequence").GetInt64());
+            }
+
+            // 5. Invalid includeMessages or invalid after returns 400 Bad Request.
+            using var invalidInclude = await client.GetAsync("/tablet/ui?includeMessages=invalid", ct);
+            Assert.Equal(HttpStatusCode.BadRequest, invalidInclude.StatusCode);
+            using var invalidAfter = await client.GetAsync("/tablet/ui?after=-1", ct);
+            Assert.Equal(HttpStatusCode.BadRequest, invalidAfter.StatusCode);
         }
         finally
         {
@@ -1278,8 +1433,11 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
     private sealed class StoreBackedFeedSource(SessionStore store, Func<Session> session, Func<ScriptPackage> package)
         : IPublicFeedSource, IAuthoritativeSessionSource, ISessionSnapshotReader
     {
+        public int ReadPublicMessagesCount { get; private set; }
+
         public async Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken)
         {
+            ReadPublicMessagesCount++;
             var s = session();
             var messages = await store.ReadPublicMessagesAsync(s.SessionId, after, 200, cancellationToken);
             var next = messages.Count > 0 ? messages[^1].Sequence : after;
@@ -1295,14 +1453,56 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
     {
         public TabletPalettePair? Palette { get; set; }
         public string? ModelLabel { get; set; }
-        public async Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
+
+        public Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken) =>
+            ReadAsync(after, hostBusy, hostSpeaking, includeMessages: true, cancellationToken);
+
+        public async Task<TabletUiProjection?> ReadAsync(
+            long after,
+            bool hostBusy,
+            bool hostSpeaking,
+            bool includeMessages,
+            CancellationToken cancellationToken)
         {
-            var snap = await feed.ReadAsync(after, cancellationToken);
-            return TabletUiProjector.Project(pkg(), session(), snap, hostBusy, hostSpeaking) with
+            var currentPackage = pkg();
+            var currentSession = session();
+            PublicFeedSnapshot snap;
+            if (includeMessages)
+            {
+                snap = await feed.ReadAsync(after, cancellationToken);
+            }
+            else
+            {
+                var phase = currentPackage.Phases.FirstOrDefault(p => string.Equals(p.PhaseId, currentSession.CurrentPhaseId, StringComparison.Ordinal));
+                snap = new PublicFeedSnapshot
+                {
+                    SessionId = currentSession.SessionId,
+                    PhaseId = currentSession.CurrentPhaseId ?? string.Empty,
+                    PhaseTitle = phase?.Title ?? string.Empty,
+                    Messages = [],
+                    NextSequence = 0,
+                };
+            }
+
+            return TabletUiProjector.Project(currentPackage, currentSession, snap, hostBusy, hostSpeaking) with
             {
                 PaletteOverrides = Palette,
                 HostModelLabel = ModelLabel,
             };
+        }
+    }
+
+    private sealed class CountingFlowActions : ITabletFlow
+    {
+        public int ExecutedCount { get; private set; }
+        public Task<TabletFlowActionResult> ExecuteAsync(
+            TabletUiControlKind kind,
+            TabletActionContext context,
+            string actorLabel,
+            CancellationToken cancellationToken)
+        {
+            ExecutedCount++;
+            return Task.FromResult(new TabletFlowActionResult(true, "OK", "ok", 200));
         }
     }
 

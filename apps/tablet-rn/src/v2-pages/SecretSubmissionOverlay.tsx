@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text, View, type TextInput } from 'react-native
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { APP_MOTION } from '../theme/appMotion';
 import { Capsule, IconButton, Rise, TextButton, V2Pressable, V2TextInput } from '../v2/kit';
@@ -176,7 +177,15 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
   const cardW = Math.min(tall ? 660 : 760, w - 48);
 
   return (
-    <View accessibilityViewIsModal testID="secret-overlay" style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}>
+    <WebDialogContainer
+      visible={p.expanded}
+      onClose={() => p.onToggleExpanded(false)}
+      dismissible={!p.sending}
+      accessibilityLabel={p.submitted ? '已私密提交' : current.title}
+      accessibilityViewIsModal
+      testID="secret-overlay"
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+    >
       <BackdropBlur opacity={0.92} blurPx={26} onPress={() => p.onToggleExpanded(false)} label="收起私密答题" />
       <View style={[styles.closeBtn, { top: 20 + dt, right: 34 }]}>
         <IconButton testID="secret-toggle" icon="x" label="收起" onPress={() => p.onToggleExpanded(false)} />
@@ -252,9 +261,9 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                           key={opt}
                           testID={`secret-opt-press-${idx}`}
                           feedback="soft"
-                          accessibilityRole="button"
+                          accessibilityRole={current.allowMultiple ? 'checkbox' : 'radio'}
                           accessibilityLabel={opt}
-                          accessibilityState={{ selected: on }}
+                          accessibilityState={{ checked: on }}
                           disabled={itemLocked}
                           onPress={() => { if (!itemLocked) p.onToggleOption(current.id, opt); }}
                           style={styles.optionRow}
@@ -399,7 +408,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
           </GestureDetector>
         </ScrollView>
       </Animated.View>
-    </View>
+    </WebDialogContainer>
   );
 }
 

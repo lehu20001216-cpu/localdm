@@ -230,6 +230,176 @@ public sealed class TabletPersistenceTests
         }
     }
 
+    [Fact]
+    public void SetCardGrant_creates_missing_parent_directory_and_persists_without_leaving_temp_files()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"localdm-grants-{Guid.NewGuid():N}");
+        var nestedDir = Path.Combine(tempDir, "nested", "grants");
+        var grantStorePath = Path.Combine(nestedDir, "tablet-card-grants.json");
+        try
+        {
+            var content = NewPrivateCardContent();
+            var state = new TabletSpikeState(content, grantStorePath);
+            Assert.True(state.TryClaim("dev-grant-fresh-01", "role-a"));
+            Assert.True(state.SetSessionStarted("session-grants-1", true, "session-grants-1"));
+
+            Assert.True(state.SetCardGrant("private-card-1", "role-a", true));
+            Assert.True(state.HasCardGrant("private-card-1", "role-a"));
+            Assert.True(File.Exists(grantStorePath));
+            Assert.Empty(Directory.GetFiles(nestedDir, "*.tmp"));
+
+            // Reload into a fresh state instance and verify persistence.
+            var reloaded = new TabletSpikeState(content, grantStorePath);
+            Assert.True(reloaded.SetSessionStarted("session-grants-1", true, "session-grants-1"));
+            Assert.True(reloaded.HasCardGrant("private-card-1", "role-a"));
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void SetCardGrant_cleans_up_temp_file_and_rolls_back_when_target_cannot_be_replaced()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"localdm-grants-fail-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var grantStorePath = Path.Combine(tempDir, "tablet-card-grants.json");
+        Directory.CreateDirectory(grantStorePath);
+        try
+        {
+            var state = new TabletSpikeState(NewPrivateCardContent(), grantStorePath);
+            Assert.True(state.TryClaim("dev-grant-fail-01", "role-a"));
+            Assert.True(state.SetSessionStarted("session-grants-fail", true, "session-grants-fail"));
+
+            Assert.False(state.SetCardGrant("private-card-1", "role-a", true));
+            Assert.False(state.HasCardGrant("private-card-1", "role-a"));
+            Assert.Empty(Directory.GetFiles(tempDir, "*.tmp"));
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void SaveAdmins_cleans_up_temp_file_when_write_fails_after_creating_temp_file()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"localdm-admins-fail-{Guid.NewGuid():N}");
+        var grantStorePath = Path.Combine(tempDir, "tablet-card-grants.json");
+        string? failedTempPath = null;
+        var failWrite = false;
+        try
+        {
+            var state = new TabletSpikeState(
+                NewPrivateCardContent(),
+                grantStorePath,
+                (tempPath, json) =>
+                {
+                    if (failWrite)
+                    {
+                        failedTempPath = tempPath;
+                        File.WriteAllText(tempPath, "{\"partial\":true");
+                        throw new IOException("simulated admin write failure");
+                    }
+                    File.WriteAllText(tempPath, json);
+                });
+
+            const string deviceKey = "app-admin-cleanup-0123456789";
+            const string secret = "abcdef0123456789abcdef0123456789";
+            Assert.True(state.AuthenticateDevice(deviceKey, secret));
+            state.TouchDevice(deviceKey);
+            Assert.True(state.TryClaim(deviceKey, "role-a"));
+            var self = Assert.Single(state.ConnectedDevices(deviceKey), d => d.IsSelf);
+
+            Assert.True(state.SetDeviceAdmin(self.Id, true));
+            Assert.True(state.IsAdmin(deviceKey));
+
+            failWrite = true;
+            Assert.False(state.ClearAdmins());
+            Assert.True(state.IsAdmin(deviceKey));
+            Assert.NotNull(failedTempPath);
+            Assert.False(File.Exists(failedTempPath));
+            Assert.Empty(Directory.GetFiles(tempDir, "*.tmp"));
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void TabletHostIdentity_creates_missing_parent_directory_and_leaves_no_temp_files()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"localdm-hostid-{Guid.NewGuid():N}");
+        var nestedRoot = Path.Combine(tempDir, "fresh", "root");
+        try
+        {
+            var first = TabletHostIdentity.LoadOrCreate(nestedRoot);
+            var second = TabletHostIdentity.LoadOrCreate(nestedRoot);
+
+            Assert.Equal(first, second);
+            Assert.True(File.Exists(Path.Combine(nestedRoot, TabletHostIdentity.FileName)));
+            Assert.Empty(Directory.GetFiles(nestedRoot, "*.tmp"));
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private static ITabletContent NewPrivateCardContent() => new PrivateCardGrantContent();
+
+    private sealed class PrivateCardGrantContent : ITabletContent
+    {
+        public string StoryTitle => "原子持久化测试本";
+
+        public IReadOnlyList<TabletRole> Roles { get; } = [new("role-a", "角色甲")];
+
+        public IReadOnlyList<TabletCatalogItem> Cards { get; } =
+        [
+            new()
+            {
+                CardId = "private-card-1",
+                DisplayName = "密信",
+                Label = "密信",
+                GroupName = "个人材料",
+                SourceOrder = 1,
+                IsAvailable = true,
+            },
+        ];
+
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; } = new Dictionary<string, RoleBookText>
+        {
+            ["role-a"] = new() { RoleId = "role-a", Chapters = [] },
+        };
+
+        public bool RequiresCardGrant(string cardId) => string.Equals(cardId, "private-card-1", StringComparison.Ordinal);
+
+        public string? GetCardRecipientRoleId(string cardId) =>
+            string.Equals(cardId, "private-card-1", StringComparison.Ordinal) ? "role-a" : null;
+
+        public bool TryGetCardImage(
+            string cardId,
+            TabletCardSide side,
+            out byte[] bytes,
+            out string contentType,
+            out TabletQueryFailure failure)
+        {
+            bytes = [];
+            contentType = "image/png";
+            failure = TabletQueryFailure.NotFound;
+            return false;
+        }
+
+        public bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType)
+        {
+            bytes = [];
+            contentType = "image/png";
+            return false;
+        }
+    }
+
     private static SpikeTabletContent NewRoleContent() => new(new TabletSpikeData
     {
         Roles = [new TabletRole("role-a", "角色甲")],

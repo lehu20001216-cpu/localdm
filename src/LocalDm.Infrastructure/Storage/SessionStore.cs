@@ -68,6 +68,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     /// <summary>可注入故障点，仅用于自动化验证「事务前后强退」的行为。</summary>
     public Action<TransactionFaultPoint>? FaultInjector { get; set; }
 
+    /// <summary>仅用于自动化测试验证「回滚失败不掩盖主存储异常」。</summary>
+    internal Func<SqliteTransaction, CancellationToken, Task>? RollbackTransactionAsync { get; set; }
+
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
         if (_initialized)
@@ -314,7 +317,22 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             }
             catch
             {
-                await transaction.RollbackAsync(CancellationToken.None);
+                try
+                {
+                    if (RollbackTransactionAsync is { } rollback)
+                    {
+                        await rollback(transaction, CancellationToken.None);
+                    }
+                    else
+                    {
+                        await transaction.RollbackAsync(CancellationToken.None);
+                    }
+                }
+                catch
+                {
+                    // 回滚失败不能掩盖主存储异常；连接在离开作用域后会自动释放。
+                }
+
                 throw;
             }
         }

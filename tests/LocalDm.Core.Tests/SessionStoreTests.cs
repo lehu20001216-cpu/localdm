@@ -295,6 +295,59 @@ public sealed class SessionStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Rollback_failure_during_CommitAsync_preserves_original_storage_exception()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = NewStore();
+        await store.InitializeAsync(ct);
+        var current = NewSession();
+        await store.SaveSessionAsync(current, ct);
+
+        var rollbackAttempted = false;
+        var primaryException = new SqliteException("SQLite Error 10: 'disk I/O error'", 10);
+        store.FaultInjector = point =>
+        {
+            if (point == TransactionFaultPoint.BeforeCommit)
+            {
+                throw primaryException;
+            }
+        };
+        store.RollbackTransactionAsync = (_, _) =>
+        {
+            rollbackAttempted = true;
+            throw new InvalidOperationException("secondary rollback failure");
+        };
+
+        var next = current with { Revision = 1, State = SessionState.Playing };
+        var command = new GameCommand
+        {
+            SessionId = "s1",
+            OperationId = "op-rollback-fail",
+            ExpectedRevision = 0,
+            Type = GameCommandType.Start,
+        };
+
+        var thrown = await Assert.ThrowsAsync<SqliteException>(() => store.CommitAsync(
+            current,
+            next,
+            command,
+            NewEvent(next, command),
+            NewReceipt(next, command),
+            ct));
+
+        Assert.True(rollbackAttempted);
+        Assert.Same(primaryException, thrown);
+
+        store.FaultInjector = null;
+        store.RollbackTransactionAsync = null;
+        Assert.Empty(await store.ReadEventsAsync("s1", ct));
+        Assert.Null(await store.FindReceiptAsync("s1", command.OperationId, ct));
+        var loaded = await store.LoadSessionAsync("s1", ct);
+        Assert.Equal(0, loaded!.Revision);
+        Assert.Equal(SessionState.Prepared, loaded.State);
+    }
+
+    [Fact]
     public async Task Same_operation_id_twice_returns_duplicate_not_second_revision()
     {
         using var store = NewStore();

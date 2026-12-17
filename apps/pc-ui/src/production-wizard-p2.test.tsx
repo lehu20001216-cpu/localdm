@@ -126,8 +126,8 @@ describe('生产壳 PC 导入向导 p2', () => {
     render(<ProductionShell adapter={adapter} />)
     expect(document.querySelectorAll('select')).toHaveLength(0)
     expect(screen.getByText('还有 1 组没归类')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /未命名 07\.pdf/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '线索卡' }))
+    fireEvent.keyDown(screen.getByRole('button', { name: /未命名 07\.pdf/ }), { key: 'Enter' })
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '线索卡' }))
     await waitFor(() => {
       expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'group-kind' && request.payload.value === 'Clue')).toBe(true)
       expect(screen.getByText('都归好类了')).toBeTruthy()

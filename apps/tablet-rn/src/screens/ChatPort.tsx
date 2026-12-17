@@ -34,7 +34,7 @@ type Session = ReturnType<typeof useAppState>;
 type Chrome = { offlineTabs: React.ReactNode; justReconnected: boolean; onDevices: () => void; onDownload: () => void };
 export type ComposerBinding = Pick<ChatCoreProps, 'draft' | 'onDraftChange' | 'attachedCardIds' | 'onAttachCardsChange' |
   'onSend' | 'onOfflineSend' | 'voiceState' | 'voiceSeconds' | 'canUndoVoice' | 'onMicPress' | 'onUndoVoice' | 'inputLocked'>;
-export type TalkInput = ComposerBinding & Pick<TalkViewProps, 'hintTopics' | 'hintDisabled' | 'onRequestHint'>;
+export type TalkInput = ComposerBinding & Pick<TalkViewProps, 'hintTopics' | 'hintTopicStates' | 'hintDisabled' | 'onRequestHint'>;
 export type TalkBinding = {
   composer: TalkInput;
   available: readonly ClueCard[];

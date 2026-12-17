@@ -164,6 +164,9 @@ public static class TabletUiProjector
             HintTopics = phase.Checkpoints is { Count: > 0 }
                 ? Hosting.PhaseHintSelector.AvailableHintTopics(phase, checkpointProgress)
                 : [],
+            HintTopicStates = phase.Checkpoints is { Count: > 0 }
+                ? Hosting.PhaseHintSelector.HintTopicStates(phase, checkpointProgress)
+                : [],
         };
     }
 }

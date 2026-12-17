@@ -47,7 +47,7 @@ public sealed class SpikeTabletUiSource(IPublicFeedSource feed) : ITabletUiSourc
             ReleasedMaterialCount = 1,
             RevealedTexts = null,
             Messages = includeMessages ? snapshot.Messages : [],
-            NextSequence = includeMessages ? snapshot.NextSequence : after,
+            NextSequence = includeMessages ? snapshot.NextSequence : 0,
             HostBusy = hostBusy,
             HostSpeaking = hostSpeaking,
         };
