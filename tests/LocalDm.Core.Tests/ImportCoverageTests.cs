@@ -128,15 +128,49 @@ public sealed class ImportCoverageTests
         Assert.NotEmpty(secrets);
 
         var files = TwoFilesFixture();
+        var baseSpans = AllPages(files);
+        // 把 expected.json 里的每条秘密短语真正注入到原文 span、真相段落、角色私密段落与关键事实中，
+        // 防止空输入下的假绿灯。
+        var spans = baseSpans
+            .Select((span, index) => index < secrets.Length
+                ? span with
+                {
+                    OriginalText = $"{span.OriginalText} {secrets[index]}",
+                    TextHash = SourceIndex.ComputeTextHash($"{span.OriginalText} {secrets[index]}"),
+                }
+                : span)
+            .ToArray();
+        var segments = secrets
+            .Select((secret, index) => ScriptValidator.CreateSegment(
+                $"seg-expected-secret-{index}",
+                secret,
+                index % 2 == 0 ? SegmentVisibility.Truth : SegmentVisibility.Private,
+                [spans[index % spans.Length].SpanId]))
+            .ToArray();
+        var facts = secrets
+            .Select((secret, index) => new KeyFact
+            {
+                FactId = $"fact-expected-secret-{index}",
+                Text = secret,
+                SourceSpanIds = [spans[index % spans.Length].SpanId],
+                IsResolved = true,
+            })
+            .ToArray();
+
+        Assert.Equal(secrets.Length, segments.Length);
+        Assert.Equal(secrets.Length, facts.Length);
+
         var report = ScriptValidator.Validate(
             "合成剧本",
             5,
             files,
-            AllPages(files),
-            [],
-            [],
+            spans,
+            segments,
+            facts,
             toolComplete: true,
             continuationPending: false);
+        Assert.True(report.CanStart);
+
         var view = PublicReadinessView.From(report);
 
         var serialized = AntiLeakJson.Serialize(view);
@@ -292,25 +326,29 @@ public sealed class ImportCoverageTests
     }
 
     /// <summary>
-    /// 读本机私有合成真值。
-    ///
-    /// 这份真值按约定不入库，新开的工作树里没有它。
-    /// 缺文件时要说清楚是环境缺件、不是代码坏了 ——
-    /// 否则下一个接手的人很容易去删这条测试或者给它加 Skip。
+    /// 读无版权合成剧本《灯塔回声》的已知真值（优先读入库的 fixtures/synthetic/expected.json，
+    /// 兼容本地 fixtures/synthetic/.private/expected.json）。
+    /// 缺文件时直接报错失败，禁止删测试或加 Skip。
     /// </summary>
     private static string ReadGroundTruth()
     {
-        var path = Path.Combine(FixtureRoot, ".private", "expected.json");
-        if (!File.Exists(path))
+        var committedPath = Path.Combine(FixtureRoot, "expected.json");
+        if (File.Exists(committedPath))
         {
-            throw new FileNotFoundException(
-                "缺少本机合成真值 fixtures/synthetic/.private/expected.json（按约定不入库）。"
-                + "跑 scripts/sync-local-fixtures.ps1 从另一份检出复制一份回来。"
-                + "这是环境缺件，不是代码坏了：不要删这条测试，也不要给它加 Skip。",
-                path);
+            return File.ReadAllText(committedPath);
         }
 
-        return File.ReadAllText(path);
+        var privatePath = Path.Combine(FixtureRoot, ".private", "expected.json");
+        if (File.Exists(privatePath))
+        {
+            return File.ReadAllText(privatePath);
+        }
+
+        throw new FileNotFoundException(
+            "缺少合成真值 fixtures/synthetic/expected.json。"
+            + "请运行 python3 scripts/make-synthetic-fixtures.py --expected-only 生成。"
+            + "不要删这条测试，也不要给它加 Skip。",
+            committedPath);
     }
 
     private static string[] ExtractSecrets(string expectedJson)

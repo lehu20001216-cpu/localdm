@@ -8,6 +8,9 @@ on:
       - main
   # 叠加 PR 的目标可能是另一条功能分支，不限目标分支
   pull_request:
+  schedule:
+    # 每日全量回归（含全套 19 组 Playwright、全部 10 组 Heavy 压力测试、TLA+ 故障注入）
+    - cron: '0 20 * * *'
   workflow_dispatch:
     inputs:
       ref:
@@ -29,9 +32,12 @@ jobs:
       base: ${{ steps.diff.outputs.base }}
       dotnet: ${{ steps.diff.outputs.dotnet }}
       dotnet_ui: ${{ steps.diff.outputs.dotnet_ui }}
+      dotnet_heavy_core: ${{ steps.diff.outputs.dotnet_heavy_core }}
       pc: ${{ steps.diff.outputs.pc }}
       rn: ${{ steps.diff.outputs.rn }}
       windows_packaging: ${{ steps.diff.outputs.windows_packaging }}
+      tla: ${{ steps.diff.outputs.tla }}
+      tla_broken: ${{ steps.diff.outputs.tla_broken }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,26 +48,29 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -eu
-          # 只有手动运行才跑全部任务。推送没有可靠基线时只看最后一个提交。
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            BASE=$(git rev-parse HEAD^)
-          fi
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            printf '%s=true\n' dotnet dotnet_ui pc rn windows_packaging >> "$GITHUB_OUTPUT"
+          # 手动运行或每日定时跑全部任务。推送没有可靠基线时只看最后一个提交。
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_EVENT_NAME" == schedule ]]; then
+            printf '%s=true\n' dotnet dotnet_ui dotnet_heavy_core pc rn windows_packaging tla tla_broken >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            BASE=$(git rev-parse HEAD^)
           fi
           git -c core.quotepath=false diff --name-only --no-renames "$BASE" HEAD > "$RUNNER_TEMP/changed"
           changed() { grep -Eq "$1" "$RUNNER_TEMP/changed"; }
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           if changed '^scripts/check\.ps1$'; then pwsh -NoProfile -File scripts/check.ps1 -Since "$BASE" -Plan; fi
-          if changed '^(src/|tests/|tools/LocalDm\.Probe/|fixtures/|LocalDm.slnx|Directory\.|global.json|packaging/windows/)'; then echo 'dotnet=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(src/|tests/|tools/LocalDm\.Probe/|fixtures/|scripts/make-synthetic-fixtures\.py$|LocalDm.slnx|Directory\.|global.json|packaging/windows/)'; then echo 'dotnet=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(src/LocalDm\.(Core|Tablet|Storage)/|tests/LocalDm\.Core\.Tests/|fixtures/synthetic/|LocalDm\.slnx|Directory\.|global\.json)'; then echo 'dotnet_heavy_core=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(src/LocalDm\.App/|tests/LocalDm\.UiTests/|apps/pc-ui/|LocalDm\.slnx|Directory\.|global\.json|packaging/windows/)'; then echo 'dotnet_ui=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^packaging/windows/'; then echo 'windows_packaging=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^(apps/pc-ui/|design/tokens/|\.githooks/|\.github/workflows/full-check\.yml$|apps/tablet-rn/scripts/run-jest-ci\.cjs$|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check\.ps1$|check-selector\.test\.mjs$|check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs|provenance.*\.mjs|merge-gate\.mjs|real-book-guard\.mjs|blind-review\.test\.mjs))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(apps/pc-ui/|design/tokens/|\.githooks/|\.github/workflows/full-check\.yml$|apps/tablet-rn/scripts/run-jest-ci\.cjs$|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check\.ps1$|check-selector\.test\.mjs$|check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs|provenance.*\.mjs|merge-gate\.mjs|real-book-guard\.mjs|blind-review\.test\.mjs|invariants/))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(apps/tablet-rn/|pnpm-lock\.yaml|pnpm-workspace\.yaml)'; then echo 'rn=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(verification/|src/LocalDm\.(Core|Tablet)/|apps/tablet-rn/|\.github/workflows/full-check\.yml$)' || [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then echo 'tla=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^verification/' || [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then echo 'tla_broken=true' >> "$GITHUB_OUTPUT"; fi
 
   provenance-gate:
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -75,6 +84,10 @@ jobs:
           node-version: '24'
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
+      - name: 行为不变量只读回归探针（docs/INVARIANTS.md 1-to-1 校验）
+        run: |
+          python3 scripts/invariants/mutate.py --check
+          python3 scripts/invariants/mutate.py --self-test
       - name: 实本溯源、盲审与合并门禁防伪回归测试
         run: node --test scripts/design-evidence.test.mjs scripts/provenance-merge-gate.test.mjs scripts/blind-review.test.mjs
       - name: 溯源指针与架构合并门禁自检
@@ -89,6 +102,44 @@ jobs:
             MERGE_BASE="HEAD"
           fi
           node scripts/merge-gate.mjs --base "$MERGE_BASE" --branch HEAD --skip-ssot
+
+  tla-verification:
+    needs: scope
+    if: needs.scope.outputs.tla == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: 缓存 tla2tools-1.8.0.jar
+        uses: actions/cache@v4
+        with:
+          path: .tools/tla
+          key: tla2tools-1.8.0-a959225e6f84444a
+      - name: 验证全部 4 个 TLA+ 形式化模型
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($model in @('hybrid-flow-control', 'session-generation-isolation', 'tablet-admins', 'tablet-card-grants')) {
+            Write-Host "=== TLA+ model: $model ==="
+            & "./verification/$model/run.ps1"
+            if ($LASTEXITCODE -ne 0) { throw "TLA+ verification failed for $model" }
+          }
+      - name: TLA+ 故障注入反证（-Broken all）
+        if: needs.scope.outputs.tla_broken == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($model in @('hybrid-flow-control', 'session-generation-isolation', 'tablet-admins', 'tablet-card-grants')) {
+            Write-Host "=== TLA+ broken fault-injection: $model ==="
+            & "./verification/$model/run.ps1" -Broken all
+            if ($LASTEXITCODE -ne 0) { throw "TLA+ fault-injection failed for $model" }
+          }
 
   dotnet-core:
     needs: scope
@@ -108,19 +159,25 @@ jobs:
             !**/node_modules/**
       - name: 构建跨平台核心测试
         run: dotnet build tests/LocalDm.Core.Tests/LocalDm.Core.Tests.csproj -v minimal
-      - name: 跨平台核心测试（PR 快速门禁，跳过 Heavy）
+      - name: 跨平台核心测试（PR 非 Heavy 门禁，含合成剧目防泄密测试）
         if: github.event_name == 'pull_request'
         timeout-minutes: 10
         run: >-
           dotnet test tests/LocalDm.Core.Tests --no-build
           --filter-not-trait "Category=Heavy"
-          --filter-not-method "LocalDm.Tests.ImportCoverageTests.Public_readiness_view_hides_secret_phrases_from_expected_file"
-      - name: 跨平台核心测试（含 Heavy 全量回归）
-        if: github.event_name != 'pull_request'
-        timeout-minutes: 12
+      - name: 跨平台核心并发与混沌 Heavy 门禁（PR 合并前 4 组关键类）
+        if: github.event_name == 'pull_request' && needs.scope.outputs.dotnet_heavy_core == 'true'
+        timeout-minutes: 10
         run: >-
           dotnet test tests/LocalDm.Core.Tests --no-build
-          --filter-not-method "LocalDm.Tests.ImportCoverageTests.Public_readiness_view_hides_secret_phrases_from_expected_file"
+          --filter-class "LocalDm.Tests.TabletConcurrencyStressTests"
+          --filter-class "LocalDm.Tests.DeterministicLanChaosSimTests"
+          --filter-class "LocalDm.Tests.TabletPublicFeedTests"
+          --filter-class "LocalDm.Tests.TabletAppTests"
+      - name: 跨平台核心测试（含全部 Heavy 与防泄密回归）
+        if: github.event_name != 'pull_request'
+        timeout-minutes: 12
+        run: dotnet test tests/LocalDm.Core.Tests --no-build
 
   dotnet:
     needs: scope
@@ -172,12 +229,10 @@ jobs:
       - name: 构建解决方案
         if: needs.scope.outputs.base == ''
         run: dotnet build LocalDm.slnx -p:SkipPcUiBuild=true
-      - name: 跨平台核心测试（Windows 复验）
+      - name: 跨平台核心测试（Windows 复验，含合成剧目防泄密测试）
         if: needs.scope.outputs.base == ''
         timeout-minutes: 10
-        run: >-
-          dotnet test tests/LocalDm.Core.Tests --no-build
-          --filter-not-method "LocalDm.Tests.ImportCoverageTests.Public_readiness_view_hides_secret_phrases_from_expected_file"
+        run: dotnet test tests/LocalDm.Core.Tests --no-build
       - name: 核心测试（Windows 平台相关）
         if: needs.scope.outputs.base == ''
         timeout-minutes: 15
@@ -302,7 +357,22 @@ jobs:
           key: ${{ runner.os }}-ubuntu-24.04-playwright-${{ steps.playwright-version.outputs.version }}
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install chromium
-      - run: npm run test:widescreen
+      - name: 运行 PC Playwright 核心 E2E（PR 6 组核心链路）
+        if: github.event_name == 'pull_request'
+        run: pnpm run test:e2e:core
+      - name: 运行 PC Playwright 全量 E2E（main / 每日定时 / 手动全套 19 组）
+        if: github.event_name != 'pull_request'
+        run: pnpm run test:e2e
+      - name: 写明浏览器模拟桥局限性说明
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### PC Playwright E2E 验证范围说明"
+            echo ""
+            echo "- 本次 Linux 浏览器 Playwright 用例运行在**内存模拟桥（mock WebView2 bridge）**上，用于守护页面布局、状态机、无障碍与核心交互链路。"
+            echo "- 浏览器模拟桥**不能替代真实 Windows WebView2 桌面宿主、本机中文语音 TTS 与商业实本真机验收**；实本防泄密与宿主闭环请通过自托管 Windows Runner 工作流 \`local-real-book-acceptance.yml\` 执行。"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   tablet-rn:
     needs: scope
@@ -328,7 +398,7 @@ jobs:
         run: node ../../scripts/check-app-source.mjs
       - run: npm run lint
       - if: needs.scope.outputs.base == ''
-        run: npx tsc --noEmit
+        run: pnpm run typecheck
       - if: needs.scope.outputs.base == ''
         run: pnpm run test:ci
       - if: needs.scope.outputs.base != ''

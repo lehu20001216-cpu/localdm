@@ -1,0 +1,519 @@
+{
+  "schemaVersion": 1,
+  "docPath": "docs/INVARIANTS.md",
+  "invariants": [
+    {
+      "id": "R1",
+      "category": "阅读",
+      "summary": "角色本未拆页盖住，保留逐页长按；仅已审核映射可拆到回合末，翻页或推进环节不拆封",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+          "mustMatch": [
+            "openedPages",
+            "target\\s*>\\s*openedPages",
+            "p\\s*>\\s*openedPages"
+          ],
+          "description": "角色本翻页与跳页受 openedPages 上限约束"
+        },
+        {
+          "file": "src/LocalDm.Tablet/TabletWebHost.cs",
+          "mustMatch": [
+            "/tablet/role/open-round/",
+            "/tablet/role/open/\\{page:int\\}"
+          ],
+          "description": "后端同时保留逐页拆封与按已审核回合拆封接口"
+        }
+      ]
+    },
+    {
+      "id": "R2",
+      "category": "阅读",
+      "summary": "角色本能导出 PDF，导出全部页（包括未翻开页），入口在角色本页上",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/data/rolePdfExport.ts",
+          "mustMatch": [
+            "exportRolePdf",
+            "runRolePdfExport"
+          ],
+          "description": "角色本 PDF 导出流程存在"
+        },
+        {
+          "file": "apps/tablet-rn/src/screens/Shell.tsx",
+          "mustMatch": [
+            "导出 PDF"
+          ],
+          "description": "角色本页顶栏保留导出 PDF 入口"
+        },
+        {
+          "file": "src/LocalDm.Tablet/TabletWebHost.cs",
+          "mustMatch": [
+            "/tablet/role/export"
+          ],
+          "description": "后端提供全量角色本导出接口"
+        }
+      ]
+    },
+    {
+      "id": "R3",
+      "category": "阅读",
+      "summary": "双指捏合从单页进入左右两页书本跨页，反向张开回到单页",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/screens/BookView.tsx",
+          "mustMatch": [
+            "export function BookView",
+            "onLivePinchStart",
+            "limitBookPage"
+          ],
+          "description": "书本跨页视图与双指捏合切换回调存在"
+        },
+        {
+          "file": "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+          "mustMatch": [
+            "pinchOut"
+          ],
+          "description": "阅读页保留双指张开/捏合切换逻辑"
+        }
+      ]
+    },
+    {
+      "id": "R4",
+      "category": "阅读",
+      "summary": "单击一页放大，横屏竖屏一致；放大后点页面外空白退出",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+          "mustMatch": [
+            "handleOpenFullscreen",
+            "onZoomPage=\\{\\(p\\)\\s*=>\\s*handleOpenFullscreen\\(p\\)\\}"
+          ],
+          "description": "单页点击进入全屏放大入口存在"
+        }
+      ]
+    },
+    {
+      "id": "R5",
+      "category": "阅读",
+      "summary": "笔随时能写，退出放大后笔迹保留；手指默认翻页缩放，手指书写开关仅保留在角色本全屏放大后",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/components/NativePencilCanvas.tsx",
+          "mustMatch": [
+            "allowFingerDrawing\\s*=\\s*false",
+            "allowFingerDrawing=\\{allowFingerDrawing\\s*&&\\s*interactive\\}"
+          ],
+          "description": "原生画布默认仅手写笔输入，按开关允许手指书写"
+        },
+        {
+          "file": "apps/tablet-rn/src/components/StylusInkOverlay.tsx",
+          "mustMatch": [
+            "allowFingerDrawing\\s*=\\s*false",
+            "STYLUS_POINTER_TYPE"
+          ],
+          "description": "触控笔覆盖层默认过滤手指触摸，开启手指书写后放行"
+        }
+      ]
+    },
+    {
+      "id": "R6",
+      "category": "阅读",
+      "summary": "角色封面不算正文页：不用长按翻开，也不计入翻页进度",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/components/RoleCoverFace.tsx",
+          "mustMatch": [
+            "export function RoleCoverFace",
+            "role-cover-face"
+          ],
+          "description": "独立角色封面组件存在"
+        },
+        {
+          "file": "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+          "mustMatch": [
+            "resolveInitialCoverState"
+          ],
+          "description": "阅读器单独处理角色封面态而不计入正文拆页"
+        }
+      ]
+    },
+    {
+      "id": "C1",
+      "category": "线索",
+      "summary": "点卡片放大；放大后点卡片翻面，点空白关闭，双指能缩放",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/v2/ClueZoom.tsx",
+          "mustMatch": [
+            "onFlip:",
+            "onClose:",
+            "pinchActive",
+            "翻面"
+          ],
+          "description": "线索卡放大态支持翻面、空白关闭与双指缩放"
+        }
+      ]
+    },
+    {
+      "id": "C2",
+      "category": "线索",
+      "summary": "只有按「标为已看过」才算看过，可取消，全桌同步",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/v2/ClueZoom.tsx",
+          "mustMatch": [
+            "取消已看过",
+            "标为已看过",
+            "onToggleSeen"
+          ],
+          "description": "线索卡显式提供标为已看过/取消已看过按钮"
+        },
+        {
+          "file": "apps/tablet-rn/src/screens/CardsScreen.tsx",
+          "mustMatch": [
+            "toggleCardSeen"
+          ],
+          "description": "线索页将已看过状态同步到应用状态与服务端"
+        },
+        {
+          "file": "src/LocalDm.Tablet/TabletWebHost.cs",
+          "mustMatch": [
+            "body\\.Seen!\\.Value"
+          ],
+          "description": "服务端持久化并广播线索已看过状态"
+        }
+      ]
+    },
+    {
+      "id": "C3",
+      "category": "线索",
+      "summary": "线索的网格和横滑两种看法都在，可以来回切换",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/screens/CardsScreen.tsx",
+          "mustMatch": [
+            "localdm\\.cardLayout",
+            "'grid'",
+            "'fan'"
+          ],
+          "description": "线索页同时保留网格与横滑/扇形两种视图并可切换"
+        }
+      ]
+    },
+    {
+      "id": "V1",
+      "category": "可见性与主题",
+      "summary": "组织者手册、真相、全部线索卡（含专属卡），所有平板随时能看，不看身份、环节和翻页进度",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/data/appState.ts",
+          "mustMatch": [
+            "/tablet/handbook/source/",
+            "/tablet/truth/source/",
+            "/tablet/cards/"
+          ],
+          "description": "平板离线缓存全量授权手册、真相与线索卡路径"
+        },
+        {
+          "file": "src/LocalDm.Tablet/TabletWebHost.cs",
+          "mustMatch": [
+            "/tablet/handbook",
+            "/tablet/truth",
+            "truthUnlocked\\s*=\\s*true"
+          ],
+          "description": "服务端开放手册与真相访问不设门槛"
+        }
+      ]
+    },
+    {
+      "id": "V2",
+      "category": "可见性与主题",
+      "summary": "「设置」入口在平板每个主要页面都找得到",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/screens/Shell.tsx",
+          "mustMatch": [
+            "ReadingSettingsModal",
+            "settingsBtnStyle",
+            "其余页面显示设置"
+          ],
+          "description": "平板主壳顶栏在所有主页面统一保留设置按钮"
+        }
+      ]
+    },
+    {
+      "id": "V3",
+      "category": "可见性与主题",
+      "summary": "角色本只有认领该角色的人能看，其中标成「真相」的页揭秘前不给看；私聊只有本人能看",
+      "probes": [
+        {
+          "file": "src/LocalDm.Tablet/TabletWebHost.cs",
+          "mustMatch": [
+            "/tablet/role/book",
+            "/tablet/role/open/\\{page:int\\}"
+          ],
+          "description": "服务端按认领身份隔离角色本访问"
+        },
+        {
+          "file": "apps/tablet-rn/src/data/appState.ts",
+          "mustMatch": [
+            "parsePrivateMessages",
+            "mergePrivateMessages"
+          ],
+          "description": "私聊消息独立隔离与合并"
+        }
+      ]
+    },
+    {
+      "id": "V4",
+      "category": "可见性与主题",
+      "summary": "「玻璃」设置只影响悬浮按钮和工具栏，不改变弹窗底色",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/__tests__/glassSurfaceAndModal.test.tsx",
+          "mustMatch": [
+            "GlassSurface",
+            "GlassModal"
+          ],
+          "description": "玻璃表面与弹窗底色隔离单测守卫存在"
+        }
+      ]
+    },
+    {
+      "id": "V5",
+      "category": "可见性与主题",
+      "summary": "每本剧本按原画动态取色且日夜对比度不降级；无封面色时回退默认主题底色",
+      "probes": [
+        {
+          "file": "apps/pc-ui/scripts/check-contrast.mjs",
+          "mustMatch": [
+            "wcagRatio",
+            "WCAG 2\\.2"
+          ],
+          "description": "PC 端对比度检查脚本守卫日夜文字与控件对比度"
+        },
+        {
+          "file": "apps/tablet-rn/src/v2/theme.tsx",
+          "mustMatch": [
+            "export"
+          ],
+          "description": "平板端 v2 主题系统存在"
+        }
+      ]
+    },
+    {
+      "id": "T1",
+      "category": "对话",
+      "summary": "麦克风点一下开始，再点一下结束；识别出的文字进输入框，不自动发送",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/screens/TalkScreen.tsx",
+          "mustMatch": [
+            "useAudioRecorder",
+            "finishVoiceInputTask",
+            "TextInput"
+          ],
+          "description": "平板对话页点按录音并将识别文本填入输入框"
+        }
+      ]
+    },
+    {
+      "id": "T2",
+      "category": "对话",
+      "summary": "主持朗读时，任何已认领角色的平板都能暂停、继续、停止；每条主持消息都能重播",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/data/appState.ts",
+          "mustMatch": [
+            "hostPaused",
+            "ha\\.replay\\s*!==\\s*hb\\.replay"
+          ],
+          "description": "平板状态层支持主持朗读暂停/继续/停止与消息重播"
+        }
+      ]
+    },
+    {
+      "id": "T3",
+      "category": "对话",
+      "summary": "私聊发出后，自己那句立即显示；主持回复逐字出现",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/data/appState.ts",
+          "mustMatch": [
+            "hasPendingWhisperUserMessage",
+            "mergePrivateMessages"
+          ],
+          "description": "私聊本地乐观回显与流式回复合并逻辑存在"
+        }
+      ]
+    },
+    {
+      "id": "T4",
+      "category": "对话",
+      "summary": "主持正在念时点麦克风，先停朗读，再开始录音",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/screens/TalkScreen.tsx",
+          "mustMatch": [
+            "app\\.stopSpeaking\\(\\)",
+            "notifySpeechStarted"
+          ],
+          "description": "点击麦克风时先停止主持朗读再启动录音"
+        }
+      ]
+    },
+    {
+      "id": "T5",
+      "category": "对话",
+      "summary": "对话页保留模型图标和规整模型名（大写、不带横杠），不因改版删掉",
+      "probes": [
+        {
+          "file": "apps/pc-ui/src/HostModelMark.test.tsx",
+          "mustMatch": [
+            "HostModelMark"
+          ],
+          "description": "PC 端模型图标与名称格式化测试守卫存在"
+        },
+        {
+          "file": "apps/tablet-rn/__tests__/hostModelLabel.test.ts",
+          "mustMatch": [
+            "hostModelLabel|model"
+          ],
+          "description": "平板端模型名规整单测守卫存在"
+        }
+      ]
+    },
+    {
+      "id": "A1",
+      "category": "开局与流程",
+      "summary": "连上后所有人都能看剧本和角色介绍，但只有管理员能选开哪一本",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/screens/LobbyScreen.tsx",
+          "mustMatch": [
+            "!app\\.isAdmin",
+            "app\\.adminAction\\('open'"
+          ],
+          "description": "平板大厅限制仅管理员可触发开本"
+        },
+        {
+          "file": "src/LocalDm.Tablet/TabletWebHost.AdministrationEndpoints.cs",
+          "mustMatch": [
+            "MapGet\\(\"/tablet/packages\"",
+            "state\\.IsAdmin\\("
+          ],
+          "description": "服务端对所有设备开放剧本列表，同时校验管理员权限"
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "category": "开局与流程",
+      "summary": "管理员能在平板上推进流程，不用去操作电脑",
+      "probes": [
+        {
+          "file": "src/LocalDm.Tablet/TabletWebHost.AdministrationEndpoints.cs",
+          "mustMatch": [
+            "MapAdministrationEndpoints",
+            "IsAdmin"
+          ],
+          "description": "服务端提供平板管理员流程推进端点"
+        },
+        {
+          "file": "apps/tablet-rn/src/v2-pages/PhaseDrawer.tsx",
+          "mustMatch": [
+            "PhaseHoldDial",
+            "isAdmin"
+          ],
+          "description": "平板控场面板支持管理员推进环节"
+        }
+      ]
+    },
+    {
+      "id": "A4",
+      "category": "开局与流程",
+      "summary": "控场面板右滑或点空白关闭；主按钮按住才执行，提前松手不执行；非管理员只看到环节线",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/v2-pages/PhaseDrawer.tsx",
+          "mustMatch": [
+            "onClose:",
+            "PhaseHoldDial",
+            "isAdmin:",
+            "holdMs\\?"
+          ],
+          "description": "控场面板实现关闭回调、按住确认主按钮与非管理员只读视图"
+        }
+      ]
+    },
+    {
+      "id": "A5",
+      "category": "开局与流程",
+      "summary": "有平板入座时，开局前必须先在电脑上选好在座且在线的管理员，所有平板都看得到是谁，可有多位",
+      "probes": [
+        {
+          "file": "src/LocalDm.Tablet/TabletSpikeState.cs",
+          "mustMatch": [
+            "_adminCredentials",
+            "AdminChangeFailure"
+          ],
+          "description": "后端支持多位管理员授权状态管理与持久化"
+        },
+        {
+          "file": "apps/pc-ui/src/production-pairing-dialog.test.tsx",
+          "mustMatch": [
+            "admin:\\s*true,\\s*online:\\s*true"
+          ],
+          "description": "PC 端配对与入座测试覆盖在座在线管理员展示与校验"
+        }
+      ]
+    },
+    {
+      "id": "P1",
+      "category": "电脑端",
+      "summary": "剧本详情页能看到并打开导入的原件，包括角色本、线索卡和手册",
+      "probes": [
+        {
+          "file": "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+          "mustMatch": [
+            "DrawerView\\s*=\\s*'ov'\\s*\\|\\s*'roles'\\s*\\|\\s*'flow'\\s*\\|\\s*'source'",
+            "openSource\\("
+          ],
+          "description": "PC 剧本详情页支持原件抽屉并打开导入原件"
+        }
+      ]
+    },
+    {
+      "id": "P2",
+      "category": "电脑端",
+      "summary": "不弹「旧存档」之类的提示；重新导入同一本，替换旧包和没玩完的旧局",
+      "probes": [
+        {
+          "file": "src/LocalDm.Infrastructure/Import/PackageReplacement.cs",
+          "mustMatch": [
+            "class\\s+PackageReplacement"
+          ],
+          "description": "重新导入同一剧本时使用 PackageReplacement 替换旧包与未完成旧局"
+        }
+      ]
+    },
+    {
+      "id": "P3",
+      "category": "电脑端",
+      "summary": "电脑主持页的剧本背景画必须支持调节浓淡，并可拉到 0 完全关闭",
+      "probes": [
+        {
+          "file": "apps/pc-ui/src/HostBackdrop.tsx",
+          "mustMatch": [
+            "min=\\{0\\}\\s+max=\\{100\\}",
+            "主持背景画面浓淡",
+            "已关闭",
+            "opacity:\\s*strength\\s*/\\s*100"
+          ],
+          "description": "PC 主持页背景画支持 0-100 浓淡调节且拉到 0 完全关闭"
+        }
+      ]
+    }
+  ]
+}
