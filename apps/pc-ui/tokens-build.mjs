@@ -94,9 +94,10 @@ StyleDictionary.registerFormat({ name: 'localdm/native', format: ({ dictionary }
     "import { COLORS as PARITY } from './designSpec.generated';", '',
     'export const COLORS = {'
   ]
+  const camel = name => name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())
   for (const [mode, group] of [['night', 'dark'], ['day', 'light']]) {
     lines.push(`  ${mode}: {`, `    ...PARITY.${mode},`)
-    for (const name of productColors) lines.push(`    ${name}: '${values[group][name].$value.hex}',`)
+    for (const name of productColors) lines.push(`    ${camel(name)}: '${values[group][name].$value.hex}',`)
     lines.push(`    onBrass: '${values[group]['on-brass'].$value.hex}',`)
     lines.push('  },')
   }

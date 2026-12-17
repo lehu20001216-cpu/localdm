@@ -180,6 +180,47 @@ describe('生产壳 PC 导入向导 p2', () => {
     expect(evidenceDialog.textContent).toContain('组织者手册 · 第 2 页')
   })
 
+  it('p2s3：指引与条件文本域遵循可见标签命名（SC 2.5.3）并保留每行一条辅助说明', () => {
+    const snapshot = makeSnapshot('Flow')
+    if (!snapshot.wizard) throw new Error('wizard fixture missing')
+    snapshot.wizard.flow = [
+      {
+        title: '阅读剧本', kind: '阅读', hint: '先读个人剧本', conditions: '读完第一幕', editable: true,
+        conditionsRemoved: false,
+        materials: [{ label: '组织者手册 · 第 4 页', checked: true }],
+        options: [{ value: 'Read', label: '阅读' }],
+      },
+      {
+        title: '第一轮搜证', kind: '搜证', hint: '开放公共线索', conditions: '', editable: true,
+        conditionsRemoved: true,
+        materials: [{ label: '组织者手册 · 第 5 页', checked: true }],
+        options: [{ value: 'Search', label: '搜证' }],
+      },
+    ]
+    const { adapter } = createMockAdapter(snapshot)
+
+    render(<ProductionShell adapter={adapter} />)
+
+    const hintTextarea = screen.getByLabelText('指引') as HTMLTextAreaElement
+    expect(hintTextarea.id).toBe('wizard-hint')
+    expect(hintTextarea.getAttribute('aria-label')).toBeNull()
+
+    const conditionsTextarea = screen.getByLabelText('进入下一环的条件') as HTMLTextAreaElement
+    expect(conditionsTextarea.id).toBe('wizard-conditions')
+    expect(conditionsTextarea.getAttribute('aria-label')).toBeNull()
+    expect(conditionsTextarea.getAttribute('placeholder')).toBe('每行一条')
+    expect(conditionsTextarea.getAttribute('aria-describedby')).toBe('wizard-conditions-hint')
+    expect(document.getElementById('wizard-conditions-hint')?.textContent).toBe('每行一条')
+
+    // 切换到 conditionsRemoved 为 true 的环节，验证动态标签名同步更新
+    fireEvent.click(screen.getByRole('button', { name: '第一轮搜证' }))
+    const removedConditionsTextarea = screen.getByLabelText('条件已移除，请复核') as HTMLTextAreaElement
+    expect(removedConditionsTextarea.id).toBe('wizard-conditions')
+    expect(removedConditionsTextarea.getAttribute('aria-label')).toBeNull()
+    expect(removedConditionsTextarea.getAttribute('aria-describedby')).toBe('wizard-conditions-hint')
+    expect(document.getElementById('wizard-conditions-hint')?.textContent).toBe('每行一条')
+  })
+
   it('p2s4：卡版行数、列数和镜像控件调用现有卡片编辑命令', async () => {
     const snapshot = makeSnapshot('Done')
     if (!snapshot.wizard) throw new Error('wizard fixture missing')
