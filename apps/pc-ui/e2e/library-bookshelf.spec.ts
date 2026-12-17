@@ -170,23 +170,81 @@ test('铺开展示已安装剧本，搜索可退出、回焦并选中待准备�
   await expect(page.getByRole('option', { selected: true })).toHaveAccessibleName(/测试剧本 03/)
 })
 
-test('连续点击不同剧本时其余书位置不变，5 本与 10 本统一网格且无横向溢出', async ({ page }) => {
+test('连续点击不同剧本时书序、水平间距与基线几何稳定且无横向溢出', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootShelfMock(page, makeTestScripts(10))
 
   const books = page.locator('[data-testid="shelf"] > .book')
   await expect(books).toHaveCount(10)
-  await books.evaluateAll(els => Promise.all(els.flatMap(e => e.getAnimations().map(x => x.finished.catch(() => null)))))
+  const settle = async () => {
+    await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
+    await books.evaluateAll(els => Promise.all(els.flatMap(e => e.getAnimations().map(x => x.finished.catch(() => null)))))
+  }
+  const measureBooks = () => books.evaluateAll(els => els.map(e => {
+    const r = e.getBoundingClientRect()
+    const cs = getComputedStyle(e)
+    return {
+      id: e.getAttribute('data-package-id'),
+      selected: e.classList.contains('on'),
+      visible: Number(cs.opacity) > 0.5,
+      left: Math.round(r.left),
+      right: Math.round(r.right),
+      top: Math.round(r.top),
+      bottom: Math.round(r.bottom),
+      centerX: Math.round(r.left + r.width / 2),
+      centerY: Math.round(r.top + r.height / 2),
+      width: Math.round(r.width),
+      height: Math.round(r.height),
+    }
+  }))
 
-  const orderBefore = await books.evaluateAll(els => els.map(e => e.getAttribute('data-package-id')))
+  await settle()
+  const before = await measureBooks()
+  const orderBefore = before.map(b => b.id)
+  const selectedBefore = before.find(b => b.selected)!
+  expect(selectedBefore).toBeTruthy()
 
+  await page.getByRole('option', { name: /测试剧本 02/ }).click()
+  await expect(page.getByRole('option', { selected: true })).toHaveAccessibleName(/测试剧本 02/)
+  await settle()
   await page.getByRole('option', { name: /测试剧本 03/ }).click()
   await expect(page.getByRole('option', { selected: true })).toHaveAccessibleName(/测试剧本 03/)
-  await page.getByRole('option', { name: /测试剧本 05/ }).click()
-  await expect(page.getByRole('option', { selected: true })).toHaveAccessibleName(/测试剧本 05/)
+  await settle()
+  await page.getByRole('option', { name: /测试剧本 04/ }).click()
+  await expect(page.getByRole('option', { selected: true })).toHaveAccessibleName(/测试剧本 04/)
+  await settle()
 
-  const orderAfter = await books.evaluateAll(els => els.map(e => e.getAttribute('data-package-id')))
+  const after = await measureBooks()
+  const orderAfter = after.map(b => b.id)
   expect(orderAfter).toEqual(orderBefore)
+
+  // 验证选中槽位几何完全稳定（中心坐标与尺寸误差 <= 2px）
+  const selectedAfter = after.find(b => b.selected)!
+  expect(selectedAfter).toBeTruthy()
+  expect(Math.abs(selectedAfter.centerX - selectedBefore.centerX)).toBeLessThanOrEqual(2)
+  expect(Math.abs(selectedAfter.centerY - selectedBefore.centerY)).toBeLessThanOrEqual(2)
+  expect(Math.abs(selectedAfter.width - selectedBefore.width)).toBeLessThanOrEqual(2)
+  expect(Math.abs(selectedAfter.height - selectedBefore.height)).toBeLessThanOrEqual(2)
+
+  // 验证可见书架带（7 本可见书）全部保持同一水平中线、按水平位置严格递增且左右对称分布
+  const visibleAfter = after.filter(b => b.visible).sort((a, b) => a.centerX - b.centerX)
+  expect(visibleAfter.length).toBe(7)
+  for (let i = 0; i < visibleAfter.length; i++) {
+    expect(Math.abs(visibleAfter[i].centerY - selectedAfter.centerY)).toBeLessThanOrEqual(2)
+    if (i > 0) {
+      expect(visibleAfter[i].centerX).toBeGreaterThan(visibleAfter[i - 1].centerX)
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    const leftBook = visibleAfter[i]
+    const rightBook = visibleAfter[visibleAfter.length - 1 - i]
+    const leftDist = selectedAfter.centerX - leftBook.centerX
+    const rightDist = rightBook.centerX - selectedAfter.centerX
+    expect(Math.abs(leftDist - rightDist)).toBeLessThanOrEqual(2)
+    expect(Math.abs(leftBook.width - rightBook.width)).toBeLessThanOrEqual(2)
+    expect(Math.abs(leftBook.height - rightBook.height)).toBeLessThanOrEqual(2)
+  }
+
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 
   // 选中书籍在书架舞台内可见且不超出视口左右及上边缘
@@ -195,6 +253,24 @@ test('连续点击不同剧本时其余书位置不变，5 本与 10 本统一�
     return selected.left < -1 || selected.right > window.innerWidth + 1 || selected.top < -1
   })
   expect(clipped).toBe(false)
+
+  // 切回初始剧本后，所有书籍的包围盒坐标与尺寸恢复原位（误差 <= 2px）
+  await page.getByRole('option', { name: /测试剧本 03/ }).click()
+  await expect(page.getByRole('option', { selected: true })).toHaveAccessibleName(/测试剧本 03/)
+  await settle()
+  await page.getByRole('option', { name: /测试剧本 02/ }).click()
+  await expect(page.getByRole('option', { selected: true })).toHaveAccessibleName(/测试剧本 02/)
+  await settle()
+  await page.getByRole('option', { name: /测试剧本 01/ }).click()
+  await expect(page.getByRole('option', { selected: true })).toHaveAccessibleName(/测试剧本 01/)
+  await settle()
+  const restored = await measureBooks()
+  for (let i = 0; i < before.length; i++) {
+    expect(Math.abs(restored[i].left - before[i].left)).toBeLessThanOrEqual(2)
+    expect(Math.abs(restored[i].top - before[i].top)).toBeLessThanOrEqual(2)
+    expect(Math.abs(restored[i].width - before[i].width)).toBeLessThanOrEqual(2)
+    expect(Math.abs(restored[i].height - before[i].height)).toBeLessThanOrEqual(2)
+  }
 })
 
 test('网格方向键上下左右移动焦点、roving tabindex 与持久化选中', async ({ page }) => {

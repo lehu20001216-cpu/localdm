@@ -134,7 +134,11 @@ def run_self_test(repo_root: pathlib.Path, manifest: dict[str, Any], doc_path: p
     uncaught: list[str] = []
     for inv in invariants:
         inv_id = inv["id"]
-        for probe in inv.get("probes", []):
+        probes = inv.get("probes", [])
+        if not probes:
+            uncaught.append(f"{inv_id}: no probes configured")
+            continue
+        for probe in probes:
             target = repo_root / probe["file"]
             if not target.exists():
                 uncaught.append(f"{inv_id}: missing {probe['file']}")

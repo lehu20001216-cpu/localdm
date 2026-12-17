@@ -15,7 +15,10 @@ if (-not (Test-Path $jar)) {
     New-Item -ItemType Directory -Force $jarDir | Out-Null
     Invoke-WebRequest 'https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar' -OutFile $jar
 }
-if ((Get-FileHash $jar -Algorithm SHA256).Hash -ne $sha) { throw "tla2tools 校验和不符：$jar" }
+if ((Get-FileHash $jar -Algorithm SHA256).Hash -ne $sha) {
+    Remove-Item -LiteralPath $jar -Force -ErrorAction SilentlyContinue
+    throw "tla2tools 校验和不符：$jar"
+}
 
 function Invoke-Tlc([string]$cfg, [string]$label) {
     $work = Join-Path ([IO.Path]::GetTempPath()) ("tla-admins-" + [Guid]::NewGuid().ToString('N'))

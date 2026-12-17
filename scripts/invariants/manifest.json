@@ -271,6 +271,23 @@
       "summary": "「玻璃」设置只影响悬浮按钮和工具栏，不改变弹窗底色",
       "probes": [
         {
+          "file": "apps/tablet-rn/src/components/GlassSurface.tsx",
+          "mustMatch": [
+            "surfaceRole\\?:\\s*'chrome'\\s*\\|\\s*'modal'",
+            "const\\s+floorColor\\s*=\\s*surfaceRole\\s*===\\s*'modal'\\s*\\?\\s*\\{\\s*backgroundColor:\\s*palette\\.panel\\s*\\}",
+            "const\\s+resolvedTint\\s*=\\s*modal\\s*\\?\\s*modalTint"
+          ],
+          "description": "GlassSurface 生产实现按 surfaceRole='modal' 锁定弹窗不透明底色，与工具栏玻璃设置隔离"
+        },
+        {
+          "file": "apps/tablet-rn/src/components/GlassModal.tsx",
+          "mustMatch": [
+            "export function GlassModal",
+            "surfaceRole=\"modal\""
+          ],
+          "description": "GlassModal 生产实现强制以 modal 角色渲染弹窗容器"
+        },
+        {
           "file": "apps/tablet-rn/__tests__/glassSurfaceAndModal.test.tsx",
           "mustMatch": [
             "GlassSurface",
@@ -296,9 +313,12 @@
         {
           "file": "apps/tablet-rn/src/v2/theme.tsx",
           "mustMatch": [
-            "export"
+            "export const V2_COVER_PALETTES",
+            "export function resolveV2Colors",
+            "if\\s*\\(!palette\\s*\\|\\|\\s*palette\\.isDark\\s*!==\\s*dark\\)\\s*return\\s+base",
+            "const\\s+luminance\\s*="
           ],
-          "description": "平板端 v2 主题系统存在"
+          "description": "平板端 v2 主题系统保留动态取色、无封面默认主题回退与亮度对比度保护"
         }
       ]
     },
@@ -369,16 +389,35 @@
       "summary": "对话页保留模型图标和规整模型名（大写、不带横杠），不因改版删掉",
       "probes": [
         {
-          "file": "apps/pc-ui/src/HostModelMark.test.tsx",
+          "file": "apps/hostModelName.ts",
           "mustMatch": [
-            "HostModelMark"
+            "export function publicHostModelLabel",
+            "replace\\(/\\[-_ \\]\\+/g,\\s*' '\\)"
           ],
-          "description": "PC 端模型图标与名称格式化测试守卫存在"
+          "description": "共享生产模型名规整器保留去横杠与大写规范化实现"
+        },
+        {
+          "file": "apps/pc-ui/src/HostModelMark.tsx",
+          "mustMatch": [
+            "export function HostModelMark",
+            "publicHostModelLabel",
+            "aria-label=\"模型图标\""
+          ],
+          "description": "PC 端生产组件 HostModelMark 保留模型图标与规整模型名展示"
+        },
+        {
+          "file": "apps/tablet-rn/src/components/HostModelMark.tsx",
+          "mustMatch": [
+            "export function HostModelMark",
+            "publicHostModelLabel",
+            "accessibilityLabel=\"模型图标\""
+          ],
+          "description": "平板端生产组件 HostModelMark 保留模型图标与规整模型名展示"
         },
         {
           "file": "apps/tablet-rn/__tests__/hostModelLabel.test.ts",
           "mustMatch": [
-            "hostModelLabel|model"
+            "hostModelLabel"
           ],
           "description": "平板端模型名规整单测守卫存在"
         }
@@ -459,6 +498,14 @@
             "AdminChangeFailure"
           ],
           "description": "后端支持多位管理员授权状态管理与持久化"
+        },
+        {
+          "file": "apps/pc-ui/src/ProductionShell.tsx",
+          "mustMatch": [
+            "const\\s+requiresAdmin\\s*=\\s*arrivalSeats\\.some\\(s\\s*=>\\s*s\\.joined\\)\\s*&&\\s*!arrivalSeats\\.some\\(s\\s*=>\\s*s\\.joined\\s*&&\\s*s\\.admin\\s*&&\\s*s\\.online\\)",
+            "先选一位在线平板作为管理员，再开始本局"
+          ],
+          "description": "PC 端生产开局门禁要求有平板入座时必须先选定在座且在线管理员"
         },
         {
           "file": "apps/pc-ui/src/production-pairing-dialog.test.tsx",

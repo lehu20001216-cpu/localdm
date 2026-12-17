@@ -312,13 +312,30 @@ test('PC 导入向导按锚边布局适配窗口，不整体缩放且不溢出�
       const cnt = stage.querySelector('.cnt')!.getBoundingClientRect()
       return {
         fitsX: document.documentElement.scrollWidth <= window.innerWidth,
-        fitsStageX: rect.left >= -0.5 && rect.right <= window.innerWidth + 0.5,
-        fitsButtonsX: next.left >= 0 && next.right <= window.innerWidth + 0.5,
+        fitsStage: rect.left >= -0.5 && rect.top >= -0.5 && rect.right <= window.innerWidth + 0.5,
+        fitsNext: next.left >= 0 && next.top >= 0 && next.right <= window.innerWidth + 0.5 && (window.innerHeight < 700 || next.bottom <= window.innerHeight + 0.5),
         transform: getComputedStyle(stage).transform,
         panelsDoNotOverlap: drop.bottom <= cnt.top + 1 || drop.right <= cnt.left + 1,
       }
-    })).toEqual({ fitsX: true, fitsStageX: true, fitsButtonsX: true, transform: 'none', panelsDoNotOverlap: true })
+    })).toEqual({ fitsX: true, fitsStage: true, fitsNext: true, transform: 'none', panelsDoNotOverlap: true })
   }
+
+  // 进入第二步后校验「上一步」与「下一步」按钮均在视口边界内
+  await page.setViewportSize({ width: 1280, height: 768 })
+  await page.getByRole('button', { name: /选一个剧本文件夹/ }).click()
+  await expect(page.getByTestId('wizard-next')).toBeEnabled()
+  await page.getByTestId('wizard-next').click()
+  await expect(page.locator('#p2s2')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => {
+    const stage = document.getElementById('p2s2')!
+    const prev = stage.querySelector('[data-testid="wizard-prev"]')!.getBoundingClientRect()
+    const next = stage.querySelector('[data-testid="wizard-next"]')!.getBoundingClientRect()
+    return {
+      prevFits: prev.left >= 0 && prev.top >= 0 && prev.right <= window.innerWidth + 0.5 && prev.bottom <= window.innerHeight + 0.5,
+      nextFits: next.left >= 0 && next.top >= 0 && next.right <= window.innerWidth + 0.5 && next.bottom <= window.innerHeight + 0.5,
+      buttonsDoNotOverlap: prev.right <= next.left + 1,
+    }
+  })).toEqual({ prevFits: true, nextFits: true, buttonsDoNotOverlap: true })
 })
 
 test('320px 窄窗口下 p2s1 面板纵向排布，按钮可滚动到达', async ({ page, baseURL }) => {
@@ -328,16 +345,17 @@ test('320px 窄窗口下 p2s1 面板纵向排布，按钮可滚动到达', async
 
   const layout = await page.evaluate(() => {
     const stage = document.getElementById('p2s1')!
-    const topbar = document.querySelector<HTMLElement>('header.topbar, [data-testid="wizard-topbar"], [data-testid="production-topbar"]')
+    const topbar = document.querySelector<HTMLElement>('[data-testid="topbar"]')
     const drop = stage.querySelector<HTMLElement>('.drop')!.getBoundingClientRect()
     const cnt = stage.querySelector<HTMLElement>('.cnt')!.getBoundingClientRect()
     const stageRect = stage.getBoundingClientRect()
     return {
       viewportWidth: window.innerWidth,
       documentFits: document.documentElement.scrollWidth <= window.innerWidth,
-      stageFits: stageRect.width <= window.innerWidth + 0.5,
+      stageFits: stageRect.left >= -0.5 && stageRect.width <= window.innerWidth + 0.5,
       stageTransform: getComputedStyle(stage).transform,
-      topbarFits: topbar ? topbar.scrollWidth <= topbar.clientWidth + 1 : true,
+      topbarFound: topbar !== null,
+      topbarFits: topbar !== null && topbar.scrollWidth <= topbar.clientWidth + 1,
       panelsStacked: drop.bottom <= cnt.top + 1,
     }
   })
@@ -347,6 +365,7 @@ test('320px 窄窗口下 p2s1 面板纵向排布，按钮可滚动到达', async
     documentFits: true,
     stageFits: true,
     stageTransform: 'none',
+    topbarFound: true,
     topbarFits: true,
     panelsStacked: true,
   })

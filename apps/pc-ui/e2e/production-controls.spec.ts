@@ -193,6 +193,9 @@ async function bootProductionHost(page: Page) {
               state.session.phaseTitle = '公开情报集中讨论'
               state.session.phases[1] = { ...state.session.phases[1], isCurrent: false, isPast: true, status: '已完成' }
               state.session.phases[2] = { ...state.session.phases[2], isCurrent: true, isPast: false, status: '进行中' }
+              if (!state.session.releasedMaterials.includes('公开情报卷宗')) {
+                state.session.releasedMaterials.push('公开情报卷宗')
+              }
             } else if (req.command === 'nav.library') {
               state.page = 'library'
             } else if (req.command === 'nav.host') {
@@ -242,7 +245,7 @@ async function bootProductionHost(page: Page) {
   await expect(page.getByTestId('topbar-timer')).toContainText('第一轮搜证')
 }
 
-test('P0-1: 960x640 高缩放窄屏下提供场控抽屉入口且能查看已公开线索并进入下一环', async ({ page }) => {
+test('P0-1: 960x640 高缩放窄屏下提供场控抽屉入口且能查看已公开材料并推进自动公开下一环材料', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 640 })
   await bootProductionHost(page)
 
@@ -254,7 +257,11 @@ test('P0-1: 960x640 高缩放窄屏下提供场控抽屉入口且能查看已公
   await edgeBtn.click()
   const sheet = page.getByTestId('host-control-drawer')
   await expect(sheet).toBeVisible()
+  // 线下玩法精简后（155c2c8a）进环自动公开本环材料，不再提供手动 session.release；验证当前已公开材料入口与详情均可用
+  await sheet.getByRole('button', { name: '看已公开的 1 项线索' }).click()
+  await expect(sheet.getByRole('heading', { name: '已公开的线索' })).toBeVisible()
   await expect(sheet.getByText('现场线索甲组', { exact: true })).toBeVisible()
+  await sheet.getByRole('button', { name: '收起' }).click()
   await expect(sheet.getByText('先发完本环全部材料再推进。', { exact: true })).toBeVisible()
 
   await sheet.getByRole('button', { name: '收起' }).click()
@@ -262,23 +269,40 @@ test('P0-1: 960x640 高缩放窄屏下提供场控抽屉入口且能查看已公
 
   await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
   await expect(page.getByTestId('topbar-timer')).toContainText('公开情报集中讨论')
+  const sent = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
+  expect(sent).toContain('session.advance')
+
+  // 推进后重新打开场控抽屉，确认下一环材料已自动公开
+  await edgeBtn.click()
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByRole('button', { name: '看已公开的 2 项线索' })).toBeVisible()
+  await expect(sheet.getByText('公开情报卷宗', { exact: true })).toBeVisible()
 })
 
-test('P0-1: 打开本局记录时主区与顶栏保持可用且能完成进入下一环', async ({ page }) => {
+test('P0-1: 打开本局记录时保持抽屉打开仍可推进环节并查看新公开材料', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await bootProductionHost(page)
 
-  // 宽屏未开记录时右侧主持状态栏常驻可见
-  await expect(page.getByRole('complementary', { name: '主持状态栏' })).toBeVisible()
+  // 宽屏未开记录时右侧主持状态栏常驻可见且展示已公开材料
+  const inspector = page.getByRole('complementary', { name: '主持状态栏' })
+  await expect(inspector).toBeVisible()
+  await expect(inspector.getByRole('button', { name: '看已公开的 1 项线索' })).toBeVisible()
 
   await page.getByRole('button', { name: '本局记录', exact: true }).click()
-  await expect(page.getByRole('complementary', { name: '本局记录' })).toBeVisible()
+  const logDrawer = page.getByRole('complementary', { name: '本局记录' })
+  await expect(logDrawer).toBeVisible()
 
-  await page.getByRole('button', { name: '关闭本局记录' }).click()
-  await expect(page.getByRole('complementary', { name: '本局记录' })).toBeHidden()
-
+  // 不关闭本局记录抽屉，直接在主区推进到下一环
   await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
   await expect(page.getByTestId('topbar-timer')).toContainText('公开情报集中讨论')
+  await expect(logDrawer).toBeVisible()
+  const sent = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
+  expect(sent).toContain('session.advance')
+
+  await page.getByRole('button', { name: '关闭本局记录' }).click()
+  await expect(logDrawer).toBeHidden()
+  await expect(inspector.getByRole('button', { name: '看已公开的 2 项线索' })).toBeVisible()
+  await expect(inspector.getByText('公开情报卷宗', { exact: true })).toBeVisible()
 })
 
 test('P1-2: 空格提前松键待停止补发、失焦与离页停止录音，及 host.status 告警展示', async ({ page }) => {
@@ -361,6 +385,24 @@ test('顶栏支持左键拖动、双击最大化且交互按钮排除在外', as
   const topbar = page.getByTestId('topbar')
   await expect(topbar).toBeVisible()
 
+  const headerStyles = await page.evaluate(() => {
+    const header = document.querySelector('[data-testid="topbar"]')!
+    const navBtn = header.querySelector('[data-testid="topbar-nav"] button')!
+    const winControls = header.querySelector('.win')!
+    const getRegion = (el: Element) => {
+      const s = getComputedStyle(el)
+      return s.getPropertyValue('app-region') || s.getPropertyValue('-webkit-app-region')
+    }
+    return {
+      header: getRegion(header),
+      navBtn: getRegion(navBtn),
+      winControls: getRegion(winControls)
+    }
+  })
+  expect(headerStyles.header).toBe('drag')
+  expect(headerStyles.navBtn).toBe('no-drag')
+  expect(headerStyles.winControls).toBe('no-drag')
+
   await page.evaluate(() => (window as unknown as { __testBridge: { clearCommands: () => void } }).__testBridge.clearCommands())
   await page.getByRole('button', { name: '本局记录', exact: true }).click()
   const afterButtonClick = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
@@ -414,7 +456,7 @@ test('对话页唤起虚拟键盘时将输入栏抬升至键盘上方可见区',
   await composer.getByRole('textbox', { name: '主持输入' }).focus()
   await expect(composer).toBeVisible()
   const beforeBox = (await composer.boundingBox())!
-  expect(beforeBox.y).toBeGreaterThan(0)
+  expect(beforeBox.y + beforeBox.height).toBeGreaterThan(500)
 
   await page.evaluate(() => (window as unknown as { __simulateVirtualKeyboard: (h: number) => void }).__simulateVirtualKeyboard(320))
   await expect(page.getByTestId('production-app')).toHaveAttribute('data-keyboard-open', 'true')
@@ -422,6 +464,7 @@ test('对话页唤起虚拟键盘时将输入栏抬升至键盘上方可见区',
   const afterBox = (await composer.boundingBox())!
   expect(afterBox.y).toBeGreaterThanOrEqual(0)
   expect(afterBox.y + afterBox.height).toBeLessThanOrEqual(400)
+  expect(afterBox.y).toBeLessThan(beforeBox.y)
 
   await page.evaluate(() => (window as unknown as { __simulateVirtualKeyboard: (h: number) => void }).__simulateVirtualKeyboard(0))
   await expect(page.getByTestId('production-app')).not.toHaveAttribute('data-keyboard-open', 'true')

@@ -102,3 +102,15 @@
   --v2-glass-inset: transparent;
   --v2-glass-shadow: rgba(80, 55, 25, .1);
 }
+
+/* 无边框桌面顶栏拖动区：整条顶栏可拖，导航按钮、功能按钮与窗口控件排除在外。 */
+#dm-v2 .top,
+.v2-boot .top {
+  app-region: drag;
+  -webkit-app-region: drag;
+}
+#dm-v2 .top :is(button, input, select, textarea, .win, [role="button"]),
+.v2-boot .top :is(button, input, select, textarea, .win, [role="button"]) {
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}

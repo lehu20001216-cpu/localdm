@@ -1,4 +1,4 @@
-﻿# 混合控流架构 TLA+ 检查（5 条 Safety + 1 条 Liveness）。用法：
+# 混合控流架构 TLA+ 检查（5 条 Safety + 1 条 Liveness）。用法：
 #   pwsh -File verification/hybrid-flow-control/run.ps1
 #   pwsh -File verification/hybrid-flow-control/run.ps1 -Broken all
 param([string]$Broken = '')
@@ -12,7 +12,10 @@ if (-not (Test-Path $jar)) {
     New-Item -ItemType Directory -Force $jarDir | Out-Null
     Invoke-WebRequest 'https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar' -OutFile $jar
 }
-if ((Get-FileHash $jar -Algorithm SHA256).Hash -ne $sha) { throw "tla2tools 校验和不符：$jar" }
+if ((Get-FileHash $jar -Algorithm SHA256).Hash -ne $sha) {
+    Remove-Item -LiteralPath $jar -Force -ErrorAction SilentlyContinue
+    throw "tla2tools 校验和不符：$jar"
+}
 
 function Invoke-Tlc([string]$cfg, [string]$label) {
     $work = Join-Path ([IO.Path]::GetTempPath()) ("tla-hybrid-flow-" + [Guid]::NewGuid().ToString('N'))

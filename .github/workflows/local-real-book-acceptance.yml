@@ -53,7 +53,7 @@ jobs:
           }
           $expected = Join-Path $bookDir 'expected.json'
           if (-not (Test-Path -LiteralPath $expected)) {
-            throw "本机实本目录缺少 expected.json（$expected）。"
+            throw "本机实本目录缺少 expected.json（路径内容不输出到公网日志）。"
           }
           # 确保私有实本目录不在 git 跟踪范围内
           $tracked = git ls-files --error-unmatch -- "$bookDir" 2>$null
