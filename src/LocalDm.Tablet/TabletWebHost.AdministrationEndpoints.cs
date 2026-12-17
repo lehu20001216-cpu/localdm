@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using LocalDm.Core.Tablet;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -59,7 +61,11 @@ public static partial class TabletWebHost
                         PublicCoverUrl = $"/tablet/public-cover/{identity.Generation}?packageId={Uri.EscapeDataString(item.Id)}&binding={binding}",
                     }
                     : item).ToArray();
-            return Results.Json(new { ok = true, packages }, UiJson);
+            var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(new { ok = true, packages }, UiJson);
+            var etag = $"\"pkg:{Convert.ToHexString(SHA256.HashData(payloadBytes), 0, 16)}\"";
+            if (TryReturnNotModified(context, etag))
+                return Results.StatusCode(StatusCodes.Status304NotModified);
+            return Results.Bytes(payloadBytes, "application/json; charset=utf-8");
         });
 
         app.MapGet("/tablet/public-cover/{generation:int}", async (int generation, ITabletAdministration admin,

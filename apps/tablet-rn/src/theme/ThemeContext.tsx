@@ -16,7 +16,7 @@ export function mergePalette(isDark: boolean, overrides?: PalettePair): Palette 
   return {
     ...base,
     bg: p.bg, deep: p.deep, panel: p.panel, high: p.high, ink: p.ink, ink2: p.ink2, ink3: p.ink3,
-    line: p.line, paper: p.paper, paperInk: p.paperInk, brass: p.brass, brassHi: p.brass, on: p.onBrass,
+    line: p.line, controlBorder: alpha(p.ink, 0.52), paper: p.paper, paperInk: p.paperInk, brass: p.brass, brassHi: p.brass, on: p.onBrass,
     glow: p.high, inkFaint: alpha(p.ink, glass.faint),
     glassFillTop: alpha(p.panel, glass.fill), glassFillBottom: alpha(p.bg, glass.fill),
     glassBorder: alpha(p.ink, glass.border), glassHighlight: alpha(p.ink, glass.highlight),

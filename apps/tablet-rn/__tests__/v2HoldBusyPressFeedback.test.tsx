@@ -559,10 +559,15 @@ describe('Part A: Shared hold hook & busy loading states', () => {
     );
 
     const submitBtn = () => container.querySelector('[data-testid="secret-submit-btn"]') as HTMLButtonElement;
-    // Empty draft => disabled hollow button
-    expect(submitBtn().disabled).toBe(true);
+    // Empty draft while online => interactive hollow button that shows validation feedback on tap
+    expect(submitBtn().disabled).toBe(false);
     expect(submitBtn().getAttribute('aria-busy')).toBe('false');
     expect(container.querySelector('[data-testid="secret-submit-btn-spinner"]')).toBeNull();
+    act(() => {
+      submitBtn().click();
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="secret-submit-error"]')?.textContent).toBe('请先填完再提交');
 
     // Ready and sending => busy spinner, label '提交中', blocks duplicate clicks
     rerender(

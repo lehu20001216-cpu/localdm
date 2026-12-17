@@ -1,11 +1,11 @@
-﻿param([switch]$NoOpen)
+param([switch]$NoOpen)
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $exe = Join-Path $repoRoot 'artifacts/publish/win-x64/LocalDm.exe'
 
 # 发布版比源码旧（或还没有）就先重新发布，保证启动的永远是最新代码。
-$newest = Get-ChildItem (Join-Path $repoRoot 'src'), (Join-Path $repoRoot 'apps/tablet/lib') -Recurse -File -Include *.cs, *.xaml, *.razor, *.css, *.js, *.csproj, *.py, *.dart |
+$newest = Get-ChildItem (Join-Path $repoRoot 'src') -Recurse -File -Include *.cs, *.xaml, *.razor, *.css, *.js, *.csproj, *.py |
     Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' } |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not (Test-Path -LiteralPath $exe) -or ($newest -and $newest.LastWriteTime -gt (Get-Item -LiteralPath $exe).LastWriteTime)) {

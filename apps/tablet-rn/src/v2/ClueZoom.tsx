@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  Extrapolation, interpolate, runOnJS, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue,
+  Extrapolation, interpolate, runOnJS, useAnimatedProps, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { useAndroidBack } from '../components/androidSystemUi';
@@ -28,6 +28,18 @@ interface Shared {
 const flipLabel = (clue: V2Clue) => clue.showBack ? (clue.hasBack ? '看正面' : '合上卡背') : '翻面';
 const seenLabel = (clue: V2Clue) => clue.seen ? '取消已看过' : '标为已看过';
 const bookmarkLabel = (clue: V2Clue) => clue.bookmarked ? '取消收藏' : '收藏线索';
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 4;
+const ZOOM_STEP = 0.5;
+
+function clampZoom(v: number) {
+  return Math.round(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, v)) * 100) / 100;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  const tag = (target as { tagName?: string } | null)?.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
 
 const AnimatedBlur = Animated.createAnimatedComponent(BlurView);
 function Veil({ p }: { p?: SharedValue<number> }) {
@@ -51,6 +63,15 @@ function Veil({ p }: { p?: SharedValue<number> }) {
       </Animated.View>
     );
   }
+  if (glass === 'solid') {
+    return (
+      <Animated.View
+        testID="clue-zoom-veil-solid"
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }, fade]}
+      />
+    );
+  }
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       {Platform.OS === 'web'
@@ -62,8 +83,8 @@ function Veil({ p }: { p?: SharedValue<number> }) {
 }
 
 /** 能翻面的大卡。单面卡翻开后再点，只偷看一眼卡背就转回来，不会误合上。 */
-function FlipCard({ clue, w, h, peek, groupName, image, onShown, active }: Pick<Shared, 'image' | 'onShown'> & {
-  clue: V2Clue; w: number; h: number; peek: boolean; groupName: string; active: boolean;
+function FlipCard({ clue, w, h, peek, groupName, image, onShown, active, onRetryInteract }: Pick<Shared, 'image' | 'onShown'> & {
+  clue: V2Clue; w: number; h: number; peek: boolean; groupName: string; active: boolean; onRetryInteract?: () => void;
 }) {
   const { reduced } = useV2();
   const turned = clue.showBack !== peek;
@@ -76,7 +97,7 @@ function FlipCard({ clue, w, h, peek, groupName, image, onShown, active }: Pick<
   }, [active, peek, clue, onShown, reduced]);
   const front = useAnimatedStyle(() => ({ opacity: p.value < 0.5 ? 1 : 0, transform: [{ perspective: 1600 }, { rotateY: `${p.value * 180}deg` }] }));
   const back = useAnimatedStyle(() => ({ opacity: p.value < 0.5 ? 0 : 1, transform: [{ perspective: 1600 }, { rotateY: `${p.value * 180 - 180}deg` }] }));
-  const face = { image, size: 'full' as const, height: h, radius: 16, groupName };
+  const face = { image, size: 'full' as const, height: h, radius: 16, groupName, onRetryInteract };
   const shadow: ViewStyle = { borderRadius: 16, boxShadow: SHADOW.zoom };
   return (
     <View style={{ width: w, height: h }}>
@@ -116,7 +137,8 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   const { c, w, h, s, tall, dt, db, reduced } = useV2();
   const clue = album[index];
   const [peek, setPeek] = usePeek();
-  const [zoomed, setZoomed] = useState(false);
+  const [zoomLevel, setZoomLevel] = useState(ZOOM_MIN);
+  const targetZoomRef = useRef(ZOOM_MIN);
   const boxFor = useCallback((item: V2Clue) => {
     const r = faceRatio(item);
     const height = Math.min((tall ? 860 : 600) * s, ((tall ? 760 : 820) * s) / r);
@@ -131,20 +153,46 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   const start = useSharedValue(index);
   const axis = useSharedValue<0 | 1 | 2>(0);
   const multi = useSharedValue(false);
+  const pinchActive = useSharedValue(false);
   const scale = useSharedValue(1);
   const saved = useSharedValue({ s: 1, x: 0, y: 0 });
   const tx = useSharedValue(0);
   const ty = useSharedValue(0);
   const last = album.length - 1;
   const closing = useRef(false);
+  const suppressTapUntil = useRef(0);
+  const onRetryInteract = useCallback(() => { suppressTapUntil.current = Date.now() + 400; }, []);
   useEffect(() => { p0.value = reduced ? 1 : withTiming(1, MOTION.zoomIn); }, [p0, reduced]);
   useEffect(() => {
-    setPeek(false); setZoomed(false);
+    setPeek(false);
+    targetZoomRef.current = ZOOM_MIN;
+    setZoomLevel(ZOOM_MIN);
     scale.value = 1; tx.value = 0; ty.value = 0;
   }, [clue?.id, scale, tx, ty, setPeek]);
-  useAnimatedReaction(() => scale.value > 1.02, (now, before) => { if (now !== before) runOnJS(setZoomed)(now); });
+
+  const syncZoomFromGesture = useCallback((next: number) => {
+    const clamped = clampZoom(next);
+    targetZoomRef.current = clamped;
+    setZoomLevel(clamped);
+  }, []);
+
+  const applyZoom = useCallback((next: number) => {
+    const clamped = clampZoom(next);
+    targetZoomRef.current = clamped;
+    setZoomLevel(clamped);
+    scale.value = reduced ? clamped : withTiming(clamped);
+    if (clamped <= 1.02) {
+      tx.value = reduced ? 0 : withTiming(0);
+      ty.value = reduced ? 0 : withTiming(0);
+    }
+  }, [reduced, scale, tx, ty]);
+
+  const zoomIn = useCallback(() => applyZoom(targetZoomRef.current + ZOOM_STEP), [applyZoom]);
+  const zoomOut = useCallback(() => applyZoom(targetZoomRef.current - ZOOM_STEP), [applyZoom]);
+  const resetZoom = useCallback(() => applyZoom(ZOOM_MIN), [applyZoom]);
 
   const close = () => {
+    if (Date.now() < suppressTapUntil.current) return;
     if (closing.current) return;
     closing.current = true;
     if (reduced) return p.onClose();
@@ -152,6 +200,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
     p0.value = withTiming(0, MOTION.zoomOut, () => { runOnJS(p.onClose)(); });
   };
   const flip = () => {
+    if (Date.now() < suppressTapUntil.current) return;
     if (!clue) return;
     if (!clue.hasBack && clue.showBack) setPeek(true); else p.onFlip(clue.id);
   };
@@ -159,24 +208,66 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
     if (target < 0 || target > last || target === index) return;
     onStep(target);
   };
-  const latest = useRef({ close, flip, go });
-  latest.current = { close, flip, go };
+  const latest = useRef({ close, flip, go, zoomIn, zoomOut, resetZoom, index });
+  latest.current = { close, flip, go, zoomIn, zoomOut, resetZoom, index };
   const callClose = useCallback(() => latest.current.close(), []);
   const callFlip = useCallback(() => latest.current.flip(), []);
   // 手势松手时位置已经在滑了；点按钮换张则由 position 跟过去
   const callGo = useCallback((target: number) => { settle(target); latest.current.go(target); }, [settle]);
   useAndroidBack(85, true, () => { close(); return true; });
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        latest.current.close();
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        latest.current.zoomIn();
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        latest.current.zoomOut();
+      } else if (e.key === '0') {
+        e.preventDefault();
+        latest.current.resetZoom();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        latest.current.go(latest.current.index - 1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        latest.current.go(latest.current.index + 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const bw = box.w; const bh = box.h;
   const gesture = useMemo(() => {
     const home = () => {
       'worklet';
       scale.value = withSpring(1); tx.value = withSpring(0); ty.value = withSpring(0);
+      runOnJS(syncZoomFromGesture)(ZOOM_MIN);
     };
     const pinch = Gesture.Pinch()
-      .onStart(() => { multi.value = true; saved.value = { s: scale.value, x: tx.value, y: ty.value }; })
+      .onStart(() => {
+        multi.value = true;
+        pinchActive.value = true;
+        saved.value = { s: scale.value, x: tx.value, y: ty.value };
+      })
       .onUpdate(e => { scale.value = Math.min(4, Math.max(0.8, saved.value.s * e.scale)); })
-      .onEnd(() => { if (scale.value <= 1.02) home(); });
+      .onEnd(() => {
+        if (scale.value <= 1.02) home();
+        else runOnJS(syncZoomFromGesture)(scale.value);
+      })
+      .onFinalize(() => {
+        if (!pinchActive.value) return;
+        pinchActive.value = false;
+        if (scale.value <= 1.02) runOnJS(syncZoomFromGesture)(ZOOM_MIN);
+        else runOnJS(syncZoomFromGesture)(scale.value);
+      });
     const choose = (e: { translationX: number; translationY: number }) => {
       'worklet';
       axis.value = Math.abs(e.translationY) > Math.abs(e.translationX) ? 2 : 1;
@@ -225,7 +316,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
       else runOnJS(callClose)();
     });
     return Gesture.Simultaneous(pinch, pan, tap);
-  }, [axis, bh, bw, callClose, callFlip, callGo, cy, index, last, multi, position, saved, scale, slot, start, tx, ty, w]);
+  }, [axis, bh, bw, callClose, callFlip, callGo, cy, index, last, multi, pinchActive, position, saved, scale, slot, start, syncZoomFromGesture, tx, ty, w]);
 
   const fx = from ? from.x + from.w / 2 - w / 2 : 0;
   const fy = from ? from.y + from.h / 2 - cy : 22;
@@ -235,6 +326,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
     transform: [{ translateX: (1 - p0.value) * fx }, { translateY: (1 - p0.value) * fy }, { scale: interpolate(p0.value, [0, 1], [fs, 1]) }],
   }));
   const chrome = useAnimatedStyle(() => ({ opacity: p0.value * interpolate(scale.value, [1.05, 1.2], [1, 0], Extrapolation.CLAMP) }));
+  const barOpacity = useAnimatedStyle(() => ({ opacity: p0.value }));
   if (!clue) return null;
   return (
     <WebDialogContainer
@@ -255,7 +347,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
               <ZoomSlot key={item.id} i={i} position={position} slot={slot} scale={scale} tx={tx} ty={ty}
                 style={{ left: (w - b.w) / 2, top: cy - b.h / 2, width: b.w, height: b.h }}>
                 <FlipCard clue={item} w={b.w} h={b.h} peek={peek && i === index} active={i === index}
-                  groupName={p.groupName(item.group)} image={p.image} onShown={p.onShown} />
+                  groupName={p.groupName(item.group)} image={p.image} onShown={p.onShown} onRetryInteract={onRetryInteract} />
               </ZoomSlot>
             );
           })}
@@ -267,10 +359,10 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
           {clue.seen && !clue.fresh && <Text testID={`focus-seen-mark-${clue.id}`}>　已看</Text>}
         </Text>
       </Animated.View>
-      <Animated.View pointerEvents={zoomed ? 'none' : 'box-none'} style={[styles.bar, { bottom: 24 + db }, chrome]}>
-        <Capsule>
-          <IconButton icon="prv" label="上一张" disabled={index === 0} onPress={() => go(index - 1)} />
-          <IconButton icon="flip" label={flipLabel(clue)} onPress={() => { setPeek(false); p.onFlip(clue.id); }} />
+      <Animated.View testID="clue-zoom-bar" pointerEvents="box-none" style={[styles.bar, { bottom: 24 + db }, barOpacity]}>
+        <Capsule style={styles.zoomBarCapsule}>
+          <IconButton testID="clue-zoom-prev" icon="prv" label="上一张" disabled={index === 0} onPress={() => go(index - 1)} />
+          <IconButton testID="clue-zoom-flip" icon="flip" label={flipLabel(clue)} onPress={() => { setPeek(false); p.onFlip(clue.id); }} />
           <TextButton testID="cards-focus-seen-btn" text={seenLabel(clue)} on={clue.seen} {...toggleButtonA11y(clue.seen)}
             onPress={() => p.onToggleSeen(clue.id)} style={{ paddingHorizontal: 14 }} />
           {p.onToggleBookmark && (
@@ -280,7 +372,11 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
           )}
           {onToGroup ? <IconButton icon="fan" label="去线索页" onPress={onToGroup} />
             : onCompare && <IconButton icon="cols" label="并排" onPress={onCompare} />}
-          <IconButton icon="nxt" label="下一张" disabled={index === last} onPress={() => go(index + 1)} />
+          <IconButton testID="clue-zoom-out" icon="zoomOut" label="缩小" disabled={zoomLevel <= ZOOM_MIN} onPress={zoomOut} />
+          <IconButton testID="clue-zoom-reset" icon="re" label="重置缩放" disabled={zoomLevel <= ZOOM_MIN} onPress={resetZoom} />
+          <IconButton testID="clue-zoom-in" icon="zoomIn" label="放大" disabled={zoomLevel >= ZOOM_MAX} onPress={zoomIn} />
+          <IconButton testID="clue-zoom-next" icon="nxt" label="下一张" disabled={index === last} onPress={() => go(index + 1)} />
+          <IconButton testID="clue-zoom-close" icon="x" label="关闭" onPress={close} />
         </Capsule>
       </Animated.View>
     </WebDialogContainer>
@@ -305,7 +401,51 @@ function ZoomSlot({ i, position, slot, scale, tx, ty, style, children }: {
 /** 两张并排。每张自己翻面、缩放、标已看过。 */
 export function ClueCompare({ first, second, onSwap, ...p }: Shared & { first: V2Clue; second: V2Clue; onSwap: () => void }) {
   const { tall, db } = useV2();
+  const [activePane, setActivePane] = useState<0 | 1>(0);
+  const [zoomLevels, setZoomLevels] = useState<[number, number]>([ZOOM_MIN, ZOOM_MIN]);
   useAndroidBack(85, true, () => { p.onClose(); return true; });
+
+  useEffect(() => {
+    setZoomLevels([ZOOM_MIN, ZOOM_MIN]);
+  }, [first.id, second.id]);
+
+  const setPaneZoom = useCallback((paneIdx: 0 | 1, next: number) => {
+    const clamped = clampZoom(next);
+    setZoomLevels(prev => (paneIdx === 0 ? [clamped, prev[1]] : [prev[0], clamped]));
+  }, []);
+
+  const latest = useRef({ onClose: p.onClose, activePane, zoomLevels, setPaneZoom });
+  latest.current = { onClose: p.onClose, activePane, zoomLevels, setPaneZoom };
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) return;
+      const cur = latest.current;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cur.onClose();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setActivePane(0);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setActivePane(1);
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        cur.setPaneZoom(cur.activePane, cur.zoomLevels[cur.activePane] + ZOOM_STEP);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        cur.setPaneZoom(cur.activePane, cur.zoomLevels[cur.activePane] - ZOOM_STEP);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        cur.setPaneZoom(cur.activePane, ZOOM_MIN);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const stack = tall && Math.max(first.ratio, second.ratio) > 1;
   return (
     <WebDialogContainer
@@ -318,20 +458,53 @@ export function ClueCompare({ first, second, onSwap, ...p }: Shared & { first: V
       <Veil />
       <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="关闭并排查看" {...WEB_NON_FOCUSABLE_PROPS} onPress={p.onClose} />
       <View testID="comparison-panes" pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.center, { flexDirection: stack ? 'column' : 'row', gap: stack ? 8 : 40, paddingBottom: 56 + db }]}>
-        {[first, second].map((clue, i) => <Pane key={clue.id} clue={clue} name={i ? '第二张' : '第一张'} stack={stack} {...p} />)}
+        {[first, second].map((clue, i) => {
+          const paneIdx = (i === 0 ? 0 : 1) as 0 | 1;
+          return (
+            <Pane
+              key={clue.id}
+              paneIndex={paneIdx}
+              clue={clue}
+              name={i ? '第二张' : '第一张'}
+              stack={stack}
+              zoomLevel={zoomLevels[paneIdx]}
+              onZoomChange={next => {
+                setActivePane(paneIdx);
+                setPaneZoom(paneIdx, next);
+              }}
+              {...p}
+            />
+          );
+        })}
       </View>
       <View pointerEvents="box-none" style={[styles.bar, { bottom: 24 + db }]}>
         <Capsule>
           <TextButton text="换一张" onPress={onSwap} style={{ paddingHorizontal: 14 }} />
           <TextButton text="不并排了" onPress={p.onClose} style={{ paddingHorizontal: 14 }} />
+          <IconButton testID="clue-compare-close" icon="x" label="关闭" onPress={p.onClose} />
         </Capsule>
       </View>
     </WebDialogContainer>
   );
 }
 
-function Pane({ clue, name, stack, ...p }: Shared & { clue: V2Clue; name: string; stack: boolean }) {
-  const { c, w, h, s, tall } = useV2();
+function Pane({
+  paneIndex,
+  clue,
+  name,
+  stack,
+  zoomLevel,
+  onZoomChange,
+  ...p
+}: Shared & {
+  paneIndex: 0 | 1;
+  clue: V2Clue;
+  name: string;
+  stack: boolean;
+  zoomLevel: number;
+  onZoomChange: (next: number) => void;
+}) {
+  const { c, w, h, s, tall, reduced } = useV2();
   const [peek, setPeek] = usePeek();
   const r = faceRatio(clue);
   // 设计稿：横屏竖卡宽 424、横卡宽 540；竖屏 370、640
@@ -339,15 +512,36 @@ function Pane({ clue, name, stack, ...p }: Shared & { clue: V2Clue; name: string
   const room = (stack ? h / 2 : h) - 230;
   const width = Math.min(wanted, stack ? w - 60 : (w - 100) / 2, room * r);
   const height = width / r;
-  const scale = useSharedValue(1);
+  const scale = useSharedValue(zoomLevel);
   const x = useSharedValue(0);
   const y = useSharedValue(0);
   const saved = useSharedValue({ s: 1, x: 0, y: 0 });
   const multi = useSharedValue(false);
-  useEffect(() => { scale.value = 1; x.value = 0; y.value = 0; }, [clue.showBack, scale, x, y]);
+  const onZoomChangeRef = useRef(onZoomChange);
+  onZoomChangeRef.current = onZoomChange;
+  const prevShowBackRef = useRef(clue.showBack);
+  useEffect(() => {
+    scale.value = reduced ? zoomLevel : withTiming(zoomLevel);
+    if (zoomLevel <= 1.02) {
+      x.value = reduced ? 0 : withTiming(0);
+      y.value = reduced ? 0 : withTiming(0);
+    }
+  }, [zoomLevel, reduced, scale, x, y]);
+  useEffect(() => {
+    if (prevShowBackRef.current === clue.showBack) return;
+    prevShowBackRef.current = clue.showBack;
+    onZoomChangeRef.current(ZOOM_MIN);
+    scale.value = 1; x.value = 0; y.value = 0;
+  }, [clue.showBack, scale, x, y]);
+  const suppressTapUntil = useRef(0);
+  const onRetryInteract = useCallback(() => { suppressTapUntil.current = Date.now() + 400; }, []);
   const tapped = useRef(() => {});
-  tapped.current = () => { if (!clue.hasBack && clue.showBack) setPeek(true); else p.onFlip(clue.id); };
+  tapped.current = () => {
+    if (Date.now() < suppressTapUntil.current) return;
+    if (!clue.hasBack && clue.showBack) setPeek(true); else p.onFlip(clue.id);
+  };
   const callTap = useCallback(() => tapped.current(), []);
+  const syncZoom = useCallback((next: number) => onZoomChangeRef.current(next), []);
   const gesture = useMemo(() => {
     const bound = (value: number, length: number) => {
       'worklet';
@@ -360,7 +554,11 @@ function Pane({ clue, name, stack, ...p }: Shared & { clue: V2Clue; name: string
         scale.value = Math.max(1, Math.min(4, saved.value.s * e.scale));
         x.value = bound(saved.value.x, width); y.value = bound(saved.value.y, height);
       })
-      .onFinalize(() => { multi.value = false; });
+      .onFinalize(() => {
+        if (!multi.value) return;
+        multi.value = false;
+        runOnJS(syncZoom)(scale.value);
+      });
     const pan = Gesture.Pan().maxPointers(1).minDistance(7)
       .onStart(() => { saved.value = { s: scale.value, x: x.value, y: y.value }; })
       .onUpdate(e => {
@@ -369,10 +567,15 @@ function Pane({ clue, name, stack, ...p }: Shared & { clue: V2Clue; name: string
       });
     const tap = Gesture.Tap().maxDuration(260).maxDistance(7).onEnd((_e, ok) => {
       if (!ok || multi.value) return;
-      if (scale.value > 1) { scale.value = withTiming(1); x.value = withTiming(0); y.value = withTiming(0); } else runOnJS(callTap)();
+      if (scale.value > 1) {
+        scale.value = withTiming(1); x.value = withTiming(0); y.value = withTiming(0);
+        runOnJS(syncZoom)(1);
+      } else {
+        runOnJS(callTap)();
+      }
     });
     return Gesture.Simultaneous(pinch, pan, tap);
-  }, [callTap, height, multi, saved, scale, width, x, y]);
+  }, [callTap, height, multi, saved, scale, syncZoom, width, x, y]);
   const zoom = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }] }));
   return (
     <Rise from={22} duration={350} style={{ alignItems: 'center', gap: 10 }}>
@@ -380,11 +583,11 @@ function Pane({ clue, name, stack, ...p }: Shared & { clue: V2Clue; name: string
       <GestureDetector gesture={gesture}>
         <View collapsable={false} style={{ width, height }}>
           <Animated.View style={zoom}>
-            <FlipCard clue={clue} w={width} h={height} peek={peek} active groupName={p.groupName(clue.group)} image={p.image} onShown={p.onShown} />
+            <FlipCard clue={clue} w={width} h={height} peek={peek} active groupName={p.groupName(clue.group)} image={p.image} onShown={p.onShown} onRetryInteract={onRetryInteract} />
           </Animated.View>
         </View>
       </GestureDetector>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
         <IconButton icon="flip" size={20} label={`${name}，${flipLabel(clue)}`} onPress={() => { setPeek(false); p.onFlip(clue.id); }} />
         {p.onToggleBookmark && (
           <IconButton testID={`compare-bookmark-btn-${clue.id}`} icon={clue.bookmarked ? 'starFill' : 'star'} size={20}
@@ -393,6 +596,30 @@ function Pane({ clue, name, stack, ...p }: Shared & { clue: V2Clue; name: string
         )}
         <TextButton text={seenLabel(clue)} label={`${name}，${seenLabel(clue)}`} on={clue.seen} {...toggleButtonA11y(clue.seen)}
           onPress={() => p.onToggleSeen(clue.id)} textStyle={{ fontSize: 17 }} />
+        <IconButton
+          testID={`clue-compare-pane-${paneIndex}-zoom-out`}
+          icon="zoomOut"
+          size={20}
+          label={`${name}，缩小`}
+          disabled={zoomLevel <= ZOOM_MIN}
+          onPress={() => onZoomChange(zoomLevel - ZOOM_STEP)}
+        />
+        <IconButton
+          testID={`clue-compare-pane-${paneIndex}-zoom-reset`}
+          icon="re"
+          size={20}
+          label={`${name}，重置缩放`}
+          disabled={zoomLevel <= ZOOM_MIN}
+          onPress={() => onZoomChange(ZOOM_MIN)}
+        />
+        <IconButton
+          testID={`clue-compare-pane-${paneIndex}-zoom-in`}
+          icon="zoomIn"
+          size={20}
+          label={`${name}，放大`}
+          disabled={zoomLevel >= ZOOM_MAX}
+          onPress={() => onZoomChange(zoomLevel + ZOOM_STEP)}
+        />
       </View>
     </Rise>
   );
@@ -402,5 +629,6 @@ const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   slot: { position: 'absolute' },
   title: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
-  bar: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+  bar: { position: 'absolute', left: 0, right: 0, alignItems: 'center', paddingHorizontal: 12 },
+  zoomBarCapsule: { flexWrap: 'wrap', justifyContent: 'center', maxWidth: '100%' },
 });

@@ -19,6 +19,6 @@ public interface ITabletUiSource
         var projection = await ReadAsync(includeMessages ? after : long.MaxValue, hostBusy, hostSpeaking, cancellationToken);
         return projection is null || includeMessages
             ? projection
-            : projection with { Messages = [], NextSequence = after };
+            : projection with { Messages = [], NextSequence = 0 };
     }
 }

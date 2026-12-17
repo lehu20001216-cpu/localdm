@@ -243,31 +243,6 @@ public static partial class TabletWebHost
             app.UseStaticFiles(staticFileOptions);
         }
 
-        // 平板 App 的网页版（apps/tablet 用 --base-href /app/ 构建）同源托管在 /app/，不用开跨域。
-        if (FindFlutterWebBuild(builder.Environment.ContentRootPath) is { } flutterWeb)
-        {
-            var flutterProvider = new PhysicalFileProvider(flutterWeb);
-            app.UseDefaultFiles(new DefaultFilesOptions { RequestPath = "/app", FileProvider = flutterProvider });
-            app.UseStaticFiles(new StaticFileOptions
-            {
-                RequestPath = "/app",
-                FileProvider = flutterProvider,
-                ServeUnknownFileTypes = true,
-                DefaultContentType = "application/octet-stream",
-                OnPrepareResponse = context =>
-                {
-                    var extension = Path.GetExtension(context.File.Name);
-                    if (extension.Equals(".html", StringComparison.OrdinalIgnoreCase)
-                        || extension.Equals(".js", StringComparison.OrdinalIgnoreCase)
-                        || extension.Equals(".json", StringComparison.OrdinalIgnoreCase)
-                        || extension.Equals(".wasm", StringComparison.OrdinalIgnoreCase))
-                    {
-                        context.Context.Response.Headers.CacheControl = "no-cache";
-                    }
-                },
-            });
-        }
-
         // 释放角色：让别的会话可以认领；同时清掉本会话的阅读状态。
         app.MapPost("/tablet/release", (TabletSpikeState state, HttpContext context) =>
         {
@@ -1550,7 +1525,8 @@ public static partial class TabletWebHost
                 return Results.Unauthorized();
             }
 
-            if (!TryParseAfter(context, out var after) || !TryParseIncludeMessages(context, out var includeMessages))
+            if (!TryParseAfter(context, out var after, out var hasAfter)
+                || !TryParseIncludeMessages(context, hasAfter, out var includeMessages))
             {
                 return Results.BadRequest();
             }
@@ -1596,7 +1572,7 @@ public static partial class TabletWebHost
                         HostActions = isAdmin ? projection.HostActions : null,
                         HostPaused = speechService.HostPaused,
                         Messages = includeMessages ? enrichedBase.Messages : [],
-                        NextSequence = includeMessages ? enrichedBase.NextSequence : after,
+                        NextSequence = includeMessages ? enrichedBase.NextSequence : 0,
                         PublicGuideCount = innerContent.PublicHandbookPageCount,
                         ReviewUnlocked = true,
                         ReviewPageCount = innerContent.TruthPageCount,
@@ -1606,7 +1582,9 @@ public static partial class TabletWebHost
                         return Results.Json(new { resyncRequired = true });
                     }
 
-                    var lastMsgSeq = enriched.Messages.Count > 0 ? enriched.Messages[^1].Sequence : -1L;
+                    var messageKey = includeMessages
+                        ? $"{after}:{enriched.NextSequence}:{enriched.Messages.Count}:{(enriched.Messages.Count > 0 ? enriched.Messages[^1].Sequence : -1L)}"
+                        : string.Empty;
                     var controlsKey = string.Join(';', enriched.Controls.Select(c => $"{(int)c.Kind}:{(c.Visible ? 1 : 0)}:{(c.Enabled ? 1 : 0)}:{c.Label}"));
                     var cursor = enriched.CuePlaybackCursor;
                     var cursorKey = cursor is null
@@ -1628,10 +1606,7 @@ public static partial class TabletWebHost
                         enriched.PhaseId,
                         enriched.Hint ?? string.Empty,
                         includeMessages,
-                        after,
-                        enriched.NextSequence,
-                        enriched.Messages.Count,
-                        lastMsgSeq,
+                        messageKey,
                         enriched.HostBusy,
                         enriched.HostSpeaking,
                         enriched.HostPaused,
@@ -1727,36 +1702,6 @@ public static partial class TabletWebHost
     private static IResult RoleExportStale() => Results.Json(
         new { ok = false, code = "STALE_SESSION", message = "对局或角色本材料已变化，请重新同步后导出。" },
         statusCode: 409);
-
-    private static string? FindFlutterWebBuild(string contentRoot)
-    {
-        foreach (var root in new[] { contentRoot, AppContext.BaseDirectory })
-        {
-            var published = Path.Combine(root, "wwwroot", "app");
-            if (File.Exists(Path.Combine(published, "index.html")))
-            {
-                return published;
-            }
-        }
-
-        // Explicit source content roots may point to checkout-specific Flutter builds.
-        var sourceBuild = Path.Combine(contentRoot, "apps", "tablet", "build", "web");
-        if (File.Exists(Path.Combine(sourceBuild, "index.html")))
-        {
-            return sourceBuild;
-        }
-
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-        {
-            var build = Path.Combine(dir.FullName, "apps", "tablet", "build", "web");
-            if (File.Exists(Path.Combine(build, "index.html")))
-            {
-                return build;
-            }
-        }
-
-        return null;
-    }
 
     internal static IResult? TryServeCachedScaledImage(
         string verifiedSourceHash,
@@ -1994,16 +1939,20 @@ public static partial class TabletWebHost
         return Results.File(bytes, contentType, entityTag: tag);
     }
 
-    private static bool TryParseAfter(HttpContext context, out long after)
+    private static bool TryParseAfter(HttpContext context, out long after) =>
+        TryParseAfter(context, out after, out _);
+
+    private static bool TryParseAfter(HttpContext context, out long after, out bool hasAfter)
     {
         after = 0;
-        if (!context.Request.Query.ContainsKey("after")) return true;
+        hasAfter = context.Request.Query.ContainsKey("after");
+        if (!hasAfter) return true;
         return long.TryParse(context.Request.Query["after"], out after) && after >= 0;
     }
 
-    private static bool TryParseIncludeMessages(HttpContext context, out bool includeMessages)
+    private static bool TryParseIncludeMessages(HttpContext context, bool hasAfter, out bool includeMessages)
     {
-        includeMessages = true;
+        includeMessages = hasAfter;
         if (!context.Request.Query.TryGetValue("includeMessages", out var raw)) return true;
         var value = raw.ToString().Trim();
         if (value is "0" || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase))
