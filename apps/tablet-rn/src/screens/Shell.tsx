@@ -774,7 +774,13 @@ export function Shell() {
       </Animated.View>
 
       {activeCountdown && countdownRemainingSec !== null ? (
-        <View pointerEvents="none" style={[styles.countdownPillWrap, { top: topPad + 2 }]}>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.countdownPillWrap,
+            { top: topPad + (activeSection === 'manual' || activeSection === 'whisper' ? 54 : 2) },
+          ]}
+        >
           <GlassSurface
             borderRadius={999}
             style={[

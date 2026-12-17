@@ -91,10 +91,7 @@ const WaveBar = React.memo(function WaveBar({
         { height },
         expired
           ? {
-              backgroundColor: 'transparent',
-              borderWidth: 1,
-              borderStyle: 'dashed',
-              borderColor: expColor,
+              backgroundColor: expColor,
             }
           : {
               backgroundColor: lit ? litColor : dimColor,
@@ -256,7 +253,7 @@ export function AudioProgressPill({
   );
   const litN = Math.round(fraction * barHeights.length);
   const dimBarColor = withAlpha(palette.ink, 0.22);
-  const expBarColor = withAlpha(palette.ink, 0.36);
+  const expBarColor = withAlpha(palette.ink, 0.16);
 
   const pillSurfaceStyle = inferredExpired
     ? {
@@ -387,7 +384,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   vrowMine: {
-    alignItems: 'flex-end',
+    alignItems: 'flex-start',
   },
   vrowHost: {
     alignItems: 'flex-start',
