@@ -2680,7 +2680,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             throw new DomainRuleException(DomainErrorCode.STORAGE_FAILED, "本局存档不支持私聊记录。");
         }
 
-        return await privateStore.ReadPrivateMessagesAsync(session.SessionId, roleId, cancellationToken);
+        return await privateStore.ReadPrivateMessagesAsync(session.SessionId, roleId, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>生成并保存一个角色的私聊往返，不进入主持台消息、备忘、忙碌状态或 TTS。</summary>
