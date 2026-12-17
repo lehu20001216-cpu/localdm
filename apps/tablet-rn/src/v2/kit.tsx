@@ -471,7 +471,9 @@ const styles = StyleSheet.create({
   toast: { paddingVertical: 11, paddingHorizontal: 24, borderRadius: 24,
     boxShadow: SHADOW.toast },
   dialog: { width: 520, maxWidth: '88%', borderRadius: 28, paddingTop: 42, paddingHorizontal: 44, paddingBottom: 30, alignItems: 'center', gap: 14 },
-  srOnly: { position: 'absolute', width: 1, height: 1, margin: -1, overflow: 'hidden', opacity: 0 },
+  srOnlyWeb: { position: 'absolute', width: 1, height: 1, margin: -1, overflow: 'hidden', opacity: 0 },
+  // iOS UIKit 会将 opacity: 0 的视图移出 UIAccessibility 树，原生端改用离屏定位 + 透明文字以保留 VoiceOver 可达性
+  srOnlyNative: { position: 'absolute', width: 1, height: 1, left: -9999, overflow: 'hidden', color: 'transparent' },
 });
 
 // ---------- 语义标题与地标原语 ----------
@@ -489,11 +491,16 @@ export function ScreenHeading({ level = 1, visuallyHidden = false, style, ...res
     role: 'heading',
     'aria-level': level,
   } as Record<string, unknown>;
+  const hiddenStyle = visuallyHidden
+    ? Platform.OS === 'web'
+      ? styles.srOnlyWeb
+      : styles.srOnlyNative
+    : null;
   return (
     <Text
       {...rest}
       accessibilityRole="header"
-      style={[visuallyHidden ? styles.srOnly : null, style]}
+      style={[hiddenStyle, style]}
       {...webHeadingProps}
     />
   );

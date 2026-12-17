@@ -28,6 +28,8 @@ export interface LiveStatusRegionProps {
   pointerEvents?: ViewProps['pointerEvents'];
   /** 仅向辅助技术播报、视觉不可见（保留在无障碍树中） */
   visuallyHidden?: boolean;
+  /** 关闭原生 accessibilityLiveRegion（由调用方通过 AccessibilityInfo.announceForAccessibility 播报时避免 Android 双重朗读） */
+  disableNativeLiveRegion?: boolean;
 }
 
 /** 共享动态状态播报区域：在 Web 端输出标准 ARIA live 角色与礼貌级别，在原生端同步设置 accessibilityLiveRegion。 */
@@ -41,6 +43,7 @@ export function LiveStatusRegion({
   ariaAtomic,
   pointerEvents,
   visuallyHidden = false,
+  disableNativeLiveRegion = false,
 }: LiveStatusRegionProps) {
   const isAlert = mode === 'alert';
   const livePoliteness = isAlert ? 'assertive' : 'polite';
@@ -50,6 +53,11 @@ export function LiveStatusRegion({
     'aria-live': livePoliteness,
     'aria-atomic': atomic,
   } as Record<string, unknown>;
+  const hiddenStyle = visuallyHidden
+    ? Platform.OS === 'web'
+      ? styles.visuallyHiddenWeb
+      : styles.visuallyHiddenNative
+    : null;
 
   return (
     <View
@@ -57,9 +65,9 @@ export function LiveStatusRegion({
       accessible={accessible}
       accessibilityLabel={accessibilityLabel}
       accessibilityRole={isAlert ? 'alert' : undefined}
-      accessibilityLiveRegion={livePoliteness}
+      accessibilityLiveRegion={disableNativeLiveRegion ? 'none' : livePoliteness}
       pointerEvents={visuallyHidden ? 'none' : pointerEvents}
-      style={[visuallyHidden ? styles.visuallyHidden : null, style]}
+      style={[hiddenStyle, style]}
       {...webAriaProps}
     >
       {children}
@@ -148,25 +156,39 @@ export function useLiveAnnouncement(options?: UseLiveAnnouncementOptions) {
     [clearTimer, commit, minIntervalMs],
   );
 
+  const isNative = Platform.OS !== 'web';
   const LiveRegion = useMemo(
     () => (
-      <LiveStatusRegion mode={mode} visuallyHidden testID={testID}>
+      <LiveStatusRegion
+        mode={mode}
+        visuallyHidden
+        disableNativeLiveRegion={isNative}
+        testID={testID}
+      >
         <Text>{message}</Text>
       </LiveStatusRegion>
     ),
-    [mode, testID, message],
+    [mode, isNative, testID, message],
   );
 
   return { announce, message, LiveRegion };
 }
 
 const styles = StyleSheet.create({
-  visuallyHidden: {
+  visuallyHiddenWeb: {
     position: 'absolute',
     width: 1,
     height: 1,
     margin: -1,
     overflow: 'hidden',
     opacity: 0,
+  },
+  // iOS UIKit 会将 opacity: 0 的视图移出 UIAccessibility 树，原生端改用离屏定位避免视觉溢出同时保留无障碍节点
+  visuallyHiddenNative: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    left: -9999,
+    overflow: 'hidden',
   },
 });

@@ -29,7 +29,19 @@ export interface FrameProps {
   onSettings: () => void;
 }
 
-export function Frame({ tools, hideNav = false, children, ...p }: FrameProps & { tools?: React.ReactNode; hideNav?: boolean; children: React.ReactNode }) {
+export function Frame({
+  tools,
+  hideNav = false,
+  overlay,
+  children,
+  ...p
+}: FrameProps & {
+  tools?: React.ReactNode;
+  hideNav?: boolean;
+  /** 渲染在 frame-main 之外的顶层浮层（如 Toast、底部输入停靠层、高 zIndex 菜单），避免原生端被 frame-main 截断在 zIndex: 20 以下 */
+  overlay?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   const { c, w, tall, dt, db, dl, dr } = useV2();
   const [skipFocused, setSkipFocused] = useState(false);
   const mainRef = useRef<React.ComponentRef<typeof View> | null>(null);
@@ -134,6 +146,7 @@ export function Frame({ tools, hideNav = false, children, ...p }: FrameProps & {
           </View>
         </View>
       )}
+      {overlay}
     </View>
   );
 }

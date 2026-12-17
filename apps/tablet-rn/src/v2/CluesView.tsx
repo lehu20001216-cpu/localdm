@@ -105,14 +105,34 @@ export function CluesView(p: CluesViewProps) {
   const shared = { image: p.image, groupName, onFlip: p.onFlip, onToggleSeen: p.onToggleSeen, onShown: p.onShown };
 
   if (!clues.length) {
-    return <Frame {...p.frame} section="cards"><EmptyCards />{p.toast && <Toast text={p.toast} bottom={200 + db} />}</Frame>;
+    return (
+      <Frame {...p.frame} section="cards" overlay={p.toast ? <Toast text={p.toast} bottom={200 + db} /> : undefined}>
+        <EmptyCards />
+      </Frame>
+    );
   }
   const top = 128 + dt;
   const bottom = 126 + db;
   const unseenIn = (key: string) => clues.some(clue => clue.group === key && clue.fresh);
+  const frameOverlay = (
+    <>
+      <View pointerEvents="box-none" style={[styles.filters, { top: 78 + dt }]}>
+        <Tabs testID="cards-read" items={FILTERS} value={filter} onChange={value => narrow(value, query)} />
+        <View style={[styles.search, { borderColor: c.ink3 }]}>
+          <Icon name="find" size={23} color={c.ink2} />
+          <TextInput testID="cards-search-input" accessibilityLabel="搜索线索" value={query} onChangeText={value => narrow(filter, value)}
+            placeholder="搜索线索" placeholderTextColor={c.ink3} returnKeyType="search" autoCorrect={false}
+            style={[styles.input, { color: c.ink }]} />
+          {!!query && <IconButton testID="cards-search-close" icon="x" size={16} label="收起搜索" style={{ width: 36 }}
+            onPress={() => { Keyboard.dismiss(); narrow(filter, ''); }} />}
+        </View>
+      </View>
+      {p.toast && !viewing && <Toast text={p.toast} bottom={200 + db} />}
+    </>
+  );
   return (
     <View style={StyleSheet.absoluteFill}>
-      <Frame {...p.frame} section="cards" tools={
+      <Frame {...p.frame} section="cards" overlay={frameOverlay} tools={
         <IconButton testID="cards-layout-btn" icon={layout === 'fan' ? 'grid' : 'fan'}
           label={layout === 'fan' ? `全部铺开，共 ${clues.length} 张` : '分组看'} onPress={() => p.onLayout(layout === 'fan' ? 'grid' : 'fan')} />
       }>
@@ -131,18 +151,6 @@ export function CluesView(p: CluesViewProps) {
           ? <Grid groups={live} clues={hits} active={active} image={p.image} groupName={groupName} onOpen={open} onGroup={setGroup} />
           : <NoMatch text="没有匹配的线索卡" onClear={() => narrow('all', '')} />}
 
-        <View pointerEvents="box-none" style={[styles.filters, { top: 78 + dt }]}>
-          <Tabs testID="cards-read" items={FILTERS} value={filter} onChange={value => narrow(value, query)} />
-          <View style={[styles.search, { borderColor: c.ink3 }]}>
-            <Icon name="find" size={23} color={c.ink2} />
-            <TextInput testID="cards-search-input" accessibilityLabel="搜索线索" value={query} onChangeText={value => narrow(filter, value)}
-              placeholder="搜索线索" placeholderTextColor={c.ink3} returnKeyType="search" autoCorrect={false}
-              style={[styles.input, { color: c.ink }]} />
-            {!!query && <IconButton testID="cards-search-close" icon="x" size={16} label="收起搜索" style={{ width: 36 }}
-              onPress={() => { Keyboard.dismiss(); narrow(filter, ''); }} />}
-          </View>
-        </View>
-
         {picking && first && (
           <Rise from={22} duration={300} style={[styles.pin, { bottom: 136 + db }]}>
             <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 19, color: c.ink2 }}>再点一张并排</Text>
@@ -151,7 +159,6 @@ export function CluesView(p: CluesViewProps) {
             </View>
           </Rise>
         )}
-        {p.toast && !viewing && <Toast text={p.toast} bottom={200 + db} />}
       </Frame>
 
       {zoom && zoomId && byId.has(zoomId) && (

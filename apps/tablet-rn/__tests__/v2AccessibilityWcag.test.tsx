@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
-import { Platform } from 'react-native';
+import { Platform, View } from 'react-native';
 import { Frame, type FrameProps } from '../src/v2/Frame';
 import { LiveStatusRegion, ScreenHeading, useLiveAnnouncement } from '../src/v2/kit';
 import { V2Provider, resolveV2Colors } from '../src/v2/theme';
@@ -570,6 +570,8 @@ describe('WCAG 2.2 P2: LiveStatusRegion and Throttled Announcements', () => {
         );
       });
       expect(doc.querySelector('[data-testid="chat-scroll-list"]')?.getAttribute('role')).toBe('log');
+      expect(doc.querySelector('[data-testid="chat-scroll-list"]')?.getAttribute('aria-live')).toBe('off');
+      expect(doc.querySelector('[data-testid="chat-scroll-list"]')?.getAttribute('data-live-region')).toBeNull();
       expect(doc.querySelector('[data-testid="chat-playback-status"]')?.getAttribute('role')).toBe('status');
       const chatLive = doc.querySelector('[data-testid="chat-live-status"]')!;
       expect(chatLive.textContent).toBe('');
@@ -750,5 +752,129 @@ describe('WCAG 2.2 P2: Full-Opacity Status & controlBorder Indicators', () => {
     expect(sealedDot.backgroundColor).toBe('transparent');
     expect(sealedDot.borderWidth).toBe(1.5);
     expect(sealedDot.borderColor).toBe(night.controlBorder);
+  }));
+});
+
+describe('WCAG 2.2 P2: Native iOS/Android Accessibility & Stacking Regressions', () => {
+  beforeEach(() => {
+    (Platform as any).OS = 'web';
+    mockAnnounce.mockClear();
+  });
+
+  it('Android 上 useLiveAnnouncement 仅通过 announceForAccessibility 播报一次，避免 TalkBack 双重朗读', withDom((doc, root) => {
+    (Platform as any).OS = 'android';
+    let trigger!: (msg: string, opts?: { force?: boolean }) => void;
+
+    function AndroidHarness() {
+      const { announce, LiveRegion } = useLiveAnnouncement({ mode: 'status', minIntervalMs: 1000, testID: 'android-hook-live' });
+      trigger = announce;
+      return (
+        <>
+          <LiveStatusRegion mode="status" testID="android-standalone-live"><span>状态</span></LiveStatusRegion>
+          {LiveRegion}
+        </>
+      );
+    }
+
+    act(() => root.render(<AndroidHarness />));
+    const hookNode = doc.querySelector('[data-testid="android-hook-live"]')!;
+    const standaloneNode = doc.querySelector('[data-testid="android-standalone-live"]')!;
+
+    // Hook 内部隐藏节点在原生端禁用 accessibilityLiveRegion，独立 LiveStatusRegion 仍保留 polite
+    expect(hookNode.getAttribute('data-live-region')).toBe('none');
+    expect(standaloneNode.getAttribute('data-live-region')).toBe('polite');
+
+    act(() => trigger('主持人：欢迎开局'));
+    expect(mockAnnounce).toHaveBeenCalledTimes(1);
+    expect(mockAnnounce).toHaveBeenCalledWith('主持人：欢迎开局');
+
+    // Web 端不调用 announceForAccessibility，而是走 DOM aria-live
+    mockAnnounce.mockClear();
+    (Platform as any).OS = 'web';
+    act(() => root.render(<AndroidHarness />));
+    act(() => trigger('下一条播报', { force: true }));
+    expect(mockAnnounce).not.toHaveBeenCalled();
+    expect(doc.querySelector('[data-testid="android-hook-live"]')?.getAttribute('aria-live')).toBe('polite');
+  }));
+
+  it('iOS/Android 原生端 visuallyHidden 不设置 opacity: 0，避免被 UIKit UIAccessibility 树移除', withDom((doc, root) => {
+    (Platform as any).OS = 'ios';
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ScreenHeading level={1} visuallyHidden testID="ios-sr-h1">对话</ScreenHeading>
+          <LiveStatusRegion mode="status" visuallyHidden testID="ios-sr-live"><span>播报</span></LiveStatusRegion>
+        </V2Provider>,
+      );
+    });
+
+    const h1Style = readStyle(doc.querySelector('[data-testid="ios-sr-h1"]'));
+    const liveStyle = readStyle(doc.querySelector('[data-testid="ios-sr-live"]'));
+    expect(h1Style.opacity).toBeUndefined();
+    expect(h1Style.left).toBe(-9999);
+    expect(h1Style.color).toBe('transparent');
+    expect(h1Style.overflow).toBe('hidden');
+    expect(liveStyle.opacity).toBeUndefined();
+    expect(liveStyle.left).toBe(-9999);
+    expect(liveStyle.overflow).toBe('hidden');
+
+    (Platform as any).OS = 'web';
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ScreenHeading level={1} visuallyHidden testID="web-sr-h1">对话</ScreenHeading>
+        </V2Provider>,
+      );
+    });
+    expect(readStyle(doc.querySelector('[data-testid="web-sr-h1"]')).opacity).toBe(0);
+  }));
+
+  it('Frame overlay 渲染为 frame-banner/frame-nav 的同级节点，ChatCore 高 zIndex 浮层不被困在 frame-main 内', withDom((doc, root) => {
+    (Platform as any).OS = 'ios';
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <Frame {...BASE_FRAME} overlay={<View testID="custom-overlay" />}>
+            <View testID="main-child" />
+          </Frame>
+        </V2Provider>,
+      );
+    });
+
+    const banner = doc.querySelector('[data-testid="frame-banner"]')!;
+    const main = doc.querySelector('[data-testid="frame-main"]')!;
+    const nav = doc.querySelector('[data-testid="frame-nav"]')!;
+    const mainChild = doc.querySelector('[data-testid="main-child"]')!;
+    const overlay = doc.querySelector('[data-testid="custom-overlay"]')!;
+
+    expect(main.contains(mainChild)).toBe(true);
+    expect(main.contains(overlay)).toBe(false);
+    expect(overlay.parentElement).toBe(banner.parentElement);
+    expect(overlay.parentElement).toBe(nav.parentElement);
+
+    // ChatCore: 消息流与标题在 frame-main 内，底部停靠层与下载横幅在 frame-main 外
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ChatCore
+            {...makeChatProps({
+              downloadBanner: { state: 'downloading', progress: 0.5 },
+              tip: '已保存',
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+
+    const chatMain = doc.querySelector('[data-testid="frame-main"]')!;
+    const scrollList = doc.querySelector('[data-testid="chat-scroll-list"]')!;
+    const heading = doc.querySelector('[data-testid="chat-screen-heading"]')!;
+    const bottomDock = doc.querySelector('[data-testid="chat-bottom-dock"]')!;
+    const downloadPill = doc.querySelector('[data-testid="download-banner-pill"]')!;
+
+    expect(chatMain.contains(scrollList)).toBe(true);
+    expect(chatMain.contains(heading)).toBe(true);
+    expect(chatMain.contains(bottomDock)).toBe(false);
+    expect(chatMain.contains(downloadPill)).toBe(false);
   }));
 });
