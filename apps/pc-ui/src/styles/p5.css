@@ -78,7 +78,7 @@
 .fy-qr-dialog.is-address .p5-nic.dim.sel .name,
 #p5s1 .nic.dim.sel .name { color: var(--ink); }
 .fy-qr-dialog.is-address .p5-nic .rec,
-#p5s1 .nic .rec { background: color-mix(in srgb, var(--brass) 8%, transparent); border: 1px solid color-mix(in srgb, var(--brass) 35%, transparent); color: var(--brass); }
+#p5s1 .nic .rec { background: var(--panel); border: 1px solid color-mix(in srgb, var(--brass) 35%, transparent); color: var(--brass); }
 #p5s1 .qrhint,
 #p5s1 .rhead span { color: var(--ink2); }
 .fy-qr-dialog.is-address p5-nic .ico { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 12px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink2); }

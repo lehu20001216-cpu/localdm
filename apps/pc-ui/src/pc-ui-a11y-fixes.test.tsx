@@ -250,6 +250,7 @@ describe('PC UI 无障碍修复回归测试', () => {
     expect(p5Css).not.toMatch(/p5-nic\.dim\s*\{\s*opacity:\s*\.44/)
     expect(p5Css).toMatch(/#p5s1 \.nic\.dim\s*\{[^}]*opacity:\s*1/)
     expect(p5Css).toMatch(/#p5s1 \.nic\.dim\.sel\s*\{[^}]*opacity:\s*1/)
+    expect(p5Css).toMatch(/\.fy-qr-dialog\.is-address \.p5-nic \.rec,\s*#p5s1 \.nic \.rec\s*\{[^}]*background:\s*var\(--panel\)/)
     expect(stylesCss).toMatch(/\.fy-pair-hint\s*\{[^}]*color:\s*var\(--ink2\)/)
     expect(stylesCss).toMatch(/\.fy-pair-qrhint\s*\{[^}]*color:\s*var\(--ink2\)/)
 
@@ -275,13 +276,13 @@ describe('PC UI 无障碍修复回归测试', () => {
       const ink3 = rgb(tokens[theme].ink3.$value.hex)
       const brass = rgb(tokens[theme].brass.$value.hex)
       const dimNicBg = blend(ink, panel, 0.02)
-      const nicBg = blend(ink, panel, 0.04)
-      const recBg = blend(brass, nicBg, 0.08)
+      // .rec uses opaque var(--panel) so it does not double-tint over .nic.sel
+      const selNicRecBg = panel
 
       expect(ratio(ink2, panel)).toBeGreaterThanOrEqual(4.5)
       expect(ratio(ink2, dimNicBg)).toBeGreaterThanOrEqual(4.5)
       expect(ratio(ink3, dimNicBg)).toBeGreaterThanOrEqual(4.5)
-      expect(ratio(brass, recBg)).toBeGreaterThanOrEqual(4.5)
+      expect(ratio(brass, selNicRecBg)).toBeGreaterThanOrEqual(4.5)
     }
   })
 
