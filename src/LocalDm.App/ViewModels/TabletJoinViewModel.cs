@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Media.Imaging;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
+using LocalDm.Core.Storage;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Infrastructure.Voice.Dictation;
@@ -359,7 +360,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             var file = Path.Combine(Path.GetDirectoryName(_grantStorePath)!, $"reader-game-{storyId}.txt");
             if (!restart && File.Exists(file) && Guid.TryParseExact(File.ReadAllText(file), "N", out var saved))
                 return saved.ToString("N");
-            File.WriteAllText(file, next);
+            AtomicFileWriter.WriteAllText(file, next);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
