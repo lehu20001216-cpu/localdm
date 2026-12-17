@@ -24,6 +24,7 @@ import Animated, {
 import { AppIcon } from './AppIcon';
 import { mixHex, withAlpha } from './chatPalette';
 import { GlassSurface } from './GlassSurface';
+import { WebDialogContainer } from './WebDialogContainer';
 import { NightFilterImage } from './NightFilterImage';
 import { usePresentedCard } from './usePresentedCard';
 import { SegmentedControl } from './SegmentedControl';
@@ -316,7 +317,13 @@ export function ChatFanGalleryOverlay({
       statusBarTranslucent
       onRequestClose={handleClose}
     >
-      <View style={styles.root} pointerEvents="box-none">
+      <WebDialogContainer
+        visible={mounted}
+        onClose={handleClose}
+        accessibilityLabel={title ?? `公开线索 · ${cards.length} 张`}
+        style={styles.root}
+        pointerEvents="box-none"
+      >
         <Animated.View
           pointerEvents="auto"
           style={[
@@ -395,7 +402,7 @@ export function ChatFanGalleryOverlay({
             ))}
           </Animated.View>
         </View>
-      </View>
+      </WebDialogContainer>
     </Modal>
   );
 }

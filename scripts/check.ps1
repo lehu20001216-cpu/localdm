@@ -61,7 +61,7 @@ Push-Location $repoRoot
 try {
     # 发布只认完整检查过的干净树。旧记录混合了暂存与全量结果，不再读取。
     $passFile = $null
-    if ($Full -and $Plan) { Write-Host '全量：源码规则、PC、.NET、Flutter、RN'; exit 0 }
+    if ($Full -and $Plan) { Write-Host '全量：源码规则、PC、.NET、RN'; exit 0 }
     if ($Full) {
         $dirty = @(git status --porcelain --untracked-files=normal)
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -90,10 +90,6 @@ try {
     $dotnetCoreFallback = $false
     $dotnetUnitFallback = $false
     $excludeHeavyTests = $ExcludeHeavy -or ($env:LOCALDM_EXCLUDE_HEAVY -eq '1')
-    $flutterTestFiles = @()
-    $runFlutterAnalyze = $Full
-    $runFlutterFullTests = $false
-    $runAndroidKotlin = $false
 
     if (!$Plan -and ((Test-Path '.dev-data/design-oracle/task.json') -or $env:DESIGN_PAGES)) {
         $scopeArgs = @('--check')
@@ -198,7 +194,7 @@ try {
             node --test scripts/design-evidence.test.mjs
             Test-Step '验收证据与移植规则'
         }
-        if (!$Plan -and ($staged -match '^(scripts/(check\.ps1|check-selector\.test\.mjs)|apps/tablet-rn/scripts/run-jest-ci\.cjs)$')) {
+        if (!$Plan -and ($allStaged -match '^(scripts/(check\.ps1|check-selector\.test\.mjs)|apps/tablet-rn/scripts/run-jest-ci\.cjs)$')) {
             node --test scripts/check-selector.test.mjs
             Test-Step '增量选测回退与跳过防护契约'
         }
@@ -252,13 +248,13 @@ try {
                 Unmatched = $missing
                 Styles = $styles
                 FullSuite = $fullSuite
-                Typecheck = ($typeOnly -or $missing.Count -gt 0 -or $styles.Count -gt 0 -or $existing.Count -ne $code.Count -or [bool]($paths -match '^(package(-lock)?\.json|tsconfig.*\.json|.*\.d\.ts)$'))
+                Typecheck = ($typeOnly -or $missing.Count -gt 0 -or $styles.Count -gt 0 -or $existing.Count -ne $code.Count -or [bool]($paths -match '^(package(-lock)?\.json|tsconfig.*\.json|eslint\.config\.[cm]?[jt]s|.*\.d\.ts)$'))
             }
         }
         $rn = Get-FrontendScope 'apps/tablet-rn'
         $pc = Get-FrontendScope 'apps/pc-ui'
         $runTabletRn = $rn.Typecheck -or $rn.FullSuite -or $rn.Tests.Count
-        $checkTokens = [bool]($staged -match '^design/tokens/|^apps/tablet/lib/generated/|^apps/pc-ui/tokens-build')
+        $checkTokens = [bool]($staged -match '^design/tokens/|^apps/pc-ui/tokens-build')
         $runPcUi = $checkTokens -or $pc.Typecheck -or $pc.FullSuite -or $pc.Tests.Count
         $changedApp = [bool]($staged -match '^src/LocalDm\.App/.+\.(cs|xaml|csproj|resx|json)$')
         $changedBuild = [bool]($staged | Where-Object { $_ -match '^LocalDm\.slnx$|^Directory\.(Build|Packages)\.(props|targets)$|^global\.json$' })
@@ -375,36 +371,15 @@ try {
                 if ($_ -match '^((src|tools)/[^/]+)/') { $Matches[1] }
             } | Sort-Object -Unique)
         }
-        $changedFlutterLib = [bool]($staged | Where-Object { $_ -match '^apps/tablet/lib/|^apps/tablet/pubspec\.|^apps/tablet/dart_test\.yaml$' })
-        $changedFlutterTests = @($staged | Where-Object { $_ -match '^apps/tablet/test/.*_test\.dart$' })
-        $changedIosNative = [bool]($staged | Where-Object { $_ -match '^apps/tablet/ios/' })
-        $runFlutterAnalyze = $changedFlutterLib -or $changedFlutterTests.Count -gt 0 -or $changedIosNative
-        $flutterTestFiles = @($changedFlutterTests | Where-Object { Test-Path -LiteralPath $_ } |
-            ForEach-Object { $_ -replace '^apps/tablet/', '' })
-        if ($changedIosNative -and $flutterTestFiles -notcontains 'test/ipad_native_parity_test.dart') {
-            $flutterTestFiles += 'test/ipad_native_parity_test.dart'
-        }
-        $dartNames = @($staged -match '^apps/tablet/lib/.*\.dart$' | ForEach-Object { [IO.Path]::GetFileName($_) })
-        if ($dartNames.Count) {
-            $flutterTestFiles += @(Get-ChildItem apps/tablet/test -Recurse -Filter '*_test.dart' |
-                Where-Object { Select-String -LiteralPath $_.FullName -SimpleMatch -Pattern $dartNames -Quiet } |
-                ForEach-Object { [IO.Path]::GetRelativePath((Resolve-Path apps/tablet).Path, $_.FullName).Replace('\', '/') })
-            $flutterTestFiles = @($flutterTestFiles | Sort-Object -Unique)
-        }
-
-        $runFlutterFullTests = $changedFlutterLib -and $flutterTestFiles.Count -eq 0
-        $runAndroidKotlin = [bool]($staged | Where-Object { $_ -match '^apps/tablet/android/' })
-
         if ($Plan) {
             [ordered]@{ pc = $pc; rn = $rn; tokens = $checkTokens; dotnetBuild = $buildTargets
                 dotnetFull = $runDotnetFull; dotnetCoreFull = ($runDotnetCore -and -not $coreFilter)
                 dotnetUnitFull = ($runDotnetUnit -and -not $unitFilter); dotnetUnmatched = $unmatchedDotnetSources
                 core = $coreNames; unit = $unitNames; ui = $uiNames
-                flutterAnalyze = $runFlutterAnalyze; flutterTests = $flutterTestFiles; flutterFull = $runFlutterFullTests; kotlin = $runAndroidKotlin
             } | ConvertTo-Json -Depth 4
             exit 0
         }
-        if (!$buildTargets.Count -and -not $runDotnetFull -and -not $runDotnetCore -and -not $runDotnetUnit -and -not $runDotnetUi -and -not $runFlutterAnalyze -and -not $runAndroidKotlin -and -not $runPcUi -and -not $runTabletRn) {
+        if (!$buildTargets.Count -and -not $runDotnetFull -and -not $runDotnetCore -and -not $runDotnetUnit -and -not $runDotnetUi -and -not $runPcUi -and -not $runTabletRn) {
             Write-Host "未匹配自动检查，按改动内容决定是否需要专项验证。"
             exit 0
         }
@@ -420,7 +395,7 @@ try {
             try {
                 $runner = if ($app -eq 'pc-ui') { 'vitest' } else { 'jest' }
                 # pnpm may hoist each dependency to the workspace root independently.
-                $missingTools = @($runner, 'typescript' | Where-Object {
+                $missingTools = @($runner, 'typescript', 'eslint' | Where-Object {
                     $manifest = "node_modules/$_/package.json"
                     !(Test-Path $manifest -PathType Leaf) -and !(Test-Path (Join-Path $repoRoot $manifest) -PathType Leaf)
                 })
@@ -442,10 +417,8 @@ try {
                 if ($scope.Typecheck -or $Frontend) {
                     pnpm run typecheck
                     Test-Step "$app typecheck"
-                    if ($app -eq 'pc-ui') {
-                        npm run lint
-                        Test-Step 'pc-ui lint'
-                    }
+                    pnpm run lint
+                    Test-Step "$app lint"
                 }
                 $tests = $scope.Tests
                 if ($scope.FullSuite) {
@@ -627,69 +600,6 @@ try {
         }
     }
 
-    if ($runFlutterAnalyze -or $runAndroidKotlin) {
-        $toolsRoot = Join-Path $repoRoot ".tools"
-        if (-not (Test-Path (Join-Path $toolsRoot "flutter\bin\flutter.bat"))) {
-            $mainWtLine = git worktree list --porcelain 2>$null | Select-String -Pattern '^worktree ' | Select-Object -First 1
-            if ($mainWtLine) {
-                $mainRoot = $mainWtLine.Line.Substring(9).Trim()
-                $fallbackTools = Join-Path $mainRoot ".tools"
-                if (Test-Path (Join-Path $fallbackTools "flutter\bin\flutter.bat")) {
-                    $toolsRoot = $fallbackTools
-                }
-            }
-        }
-
-        $flutterPs1 = Join-Path $repoRoot "apps\tablet\tool\flutter.ps1"
-        if ($runFlutterAnalyze) {
-            if (Test-Path (Join-Path $toolsRoot "flutter\bin\flutter.bat")) {
-                $env:FLUTTER_ROOT = Join-Path $toolsRoot "flutter"
-                Write-Host "[flutter] flutter analyze (apps/tablet)"
-                & pwsh -NoProfile -File $flutterPs1 analyze
-                Test-Step 'flutter analyze'
-
-                if ($Full -or $runFlutterFullTests) {
-                    if (-not $Full) { Write-Host "[flutter] 增量选测无直接匹配，回退执行全量 flutter test (apps/tablet)" }
-                    else { Write-Host "[flutter] flutter test (apps/tablet)" }
-                    & pwsh -NoProfile -File $flutterPs1 test
-                }
-                elseif ($flutterTestFiles.Count -gt 0) {
-                    Write-Host "[flutter] 定向测试 ($($flutterTestFiles -join ', '))"
-                    & pwsh -NoProfile -File $flutterPs1 test @flutterTestFiles
-                }
-                Test-Step 'flutter test'
-
-                if ($Full) {
-                    Write-Host "[flutter] flutter build web (apps/tablet)"
-                    & pwsh -NoProfile -File $flutterPs1 build web --base-href=/app/
-                    Test-Step 'flutter build web'
-                }
-            }
-            else {
-                throw "缺少 Flutter SDK：未找到项目要求的 Flutter 可执行文件"
-            }
-        }
-
-        if ($runAndroidKotlin) {
-            $gradlew = Join-Path $repoRoot "apps\tablet\android\gradlew.bat"
-            if (Test-Path $gradlew) {
-                Write-Host "[android] gradlew :app:compileDebugKotlin"
-                $tools = $toolsRoot
-                $env:ANDROID_HOME = Join-Path $tools "android-sdk"
-                $env:ANDROID_USER_HOME = Join-Path $tools "android-home"
-                $env:GRADLE_USER_HOME = Join-Path $tools "gradle"
-                Push-Location (Join-Path $repoRoot "apps\tablet\android")
-                try {
-                    & $gradlew :app:compileDebugKotlin --quiet
-                    Test-Step 'android Kotlin 编译'
-                }
-                finally {
-                    Pop-Location
-                }
-            }
-        }
-    }
-
     # 主力平板 App（Expo / React Native）。
     if ($Full) {
         # 新 worktree 里未跟踪的 docs/ui-redesign 缺失会导致 designSpecSync/motionCasesSync 报错；
@@ -709,13 +619,20 @@ try {
         }
         Push-Location (Join-Path $repoRoot "apps/tablet-rn")
         try {
-            if (-not (Test-Path 'node_modules/.bin/jest.cmd' -PathType Leaf) -and -not (Test-Path (Join-Path $repoRoot 'node_modules/.bin/jest.cmd') -PathType Leaf)) {
+            $missingTools = @('jest', 'eslint' | Where-Object {
+                $manifest = "node_modules/$_/package.json"
+                !(Test-Path $manifest -PathType Leaf) -and !(Test-Path (Join-Path $repoRoot $manifest) -PathType Leaf)
+            })
+            if ($missingTools.Count) {
                 pnpm --dir $repoRoot install --frozen-lockfile --prefer-offline
                 Test-Step 'tablet-rn pnpm install'
             }
             Write-Host "[tablet-rn] tsc --noEmit"
             npx tsc --noEmit
             Test-Step 'tablet-rn 类型检查'
+            Write-Host "[tablet-rn] lint"
+            pnpm run lint
+            Test-Step 'tablet-rn lint'
             Write-Host "[tablet-rn] jest"
             pnpm run test:ci
             Test-Step 'tablet-rn jest'

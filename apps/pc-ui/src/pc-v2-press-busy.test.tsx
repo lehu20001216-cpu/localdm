@@ -335,6 +335,178 @@ describe('ProductionShell 更多菜单开关单飞与忙碌态', () => {
   })
 })
 
+describe('语音与播报单飞锁与打断守卫', () => {
+  it('麦克风连点只派发一次 voice.toggle，并设置 disabled 与 aria-busy="true"', async () => {
+    const snapshot = makeHostSnapshot()
+    snapshot.host.dictationAvailable = true
+    const pending: Array<ReturnType<typeof deferred<{ accepted: boolean; command: string }>>> = []
+    const sent: PcActionRequest[] = []
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      listLibrary: vi.fn(async () => []),
+      dispose: () => {},
+      command: vi.fn((request: PcActionRequest) => {
+        sent.push(request)
+        const d = deferred<{ accepted: boolean; command: string }>()
+        pending.push(d)
+        return d.promise
+      }),
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+    const micBtn = screen.getByRole('button', { name: '开始听写' })
+    fireEvent.click(micBtn)
+    fireEvent.click(micBtn)
+
+    expect(sent.filter(r => r.command === 'voice.toggle')).toHaveLength(1)
+    expect(micBtn).toBeDisabled()
+    expect(micBtn).toHaveAttribute('aria-busy', 'true')
+
+    await act(async () => {
+      pending[0].resolve({ accepted: true, command: 'voice.toggle' })
+      await pending[0].promise
+    })
+    await waitFor(() => {
+      expect(micBtn).not.toBeDisabled()
+      expect(micBtn).not.toHaveAttribute('aria-busy')
+    })
+  })
+
+  it('打断播报时 voice.stop-reading 失败则中止而不派发 voice.toggle', async () => {
+    const snapshot = makeHostSnapshot()
+    snapshot.host.dictationAvailable = true
+    snapshot.host.isSpeaking = true
+    const stopDeferred = deferred<{ accepted: boolean; command: string }>()
+    const sent: PcActionRequest[] = []
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      listLibrary: vi.fn(async () => []),
+      dispose: () => {},
+      command: vi.fn((request: PcActionRequest) => {
+        sent.push(request)
+        if (request.command === 'voice.stop-reading') return stopDeferred.promise
+        return Promise.resolve({ accepted: true, command: request.command })
+      }),
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+    const micBtn = screen.getByRole('button', { name: '打断播报并语音输入' })
+    fireEvent.click(micBtn)
+
+    expect(sent.map(r => r.command)).toEqual(['voice.stop-reading'])
+    expect(micBtn).toBeDisabled()
+    expect(micBtn).toHaveAttribute('aria-busy', 'true')
+
+    await act(async () => {
+      stopDeferred.reject(new Error('host-rejected'))
+      await stopDeferred.promise.catch(() => {})
+    })
+    await waitFor(() => {
+      expect(micBtn).not.toBeDisabled()
+      expect(micBtn).not.toHaveAttribute('aria-busy')
+    })
+    expect(sent.map(r => r.command)).toEqual(['voice.stop-reading'])
+  })
+
+  it('按住空格打断播报期间提前松开空格，停止播报完成后不派发 voice.toggle', async () => {
+    const snapshot = makeHostSnapshot()
+    snapshot.host.dictationAvailable = true
+    snapshot.host.isSpeaking = true
+    const stopDeferred = deferred<{ accepted: boolean; command: string }>()
+    const sent: PcActionRequest[] = []
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      listLibrary: vi.fn(async () => []),
+      dispose: () => {},
+      command: vi.fn((request: PcActionRequest) => {
+        sent.push(request)
+        if (request.command === 'voice.stop-reading') return stopDeferred.promise
+        return Promise.resolve({ accepted: true, command: request.command })
+      }),
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+    fireEvent.keyDown(window, { code: 'Space' })
+    expect(sent.map(r => r.command)).toEqual(['voice.stop-reading'])
+
+    fireEvent.keyUp(window, { code: 'Space' })
+
+    await act(async () => {
+      stopDeferred.resolve({ accepted: true, command: 'voice.stop-reading' })
+      await stopDeferred.promise
+    })
+    expect(sent.map(r => r.command)).toEqual(['voice.stop-reading'])
+  })
+
+  it('取消听写按钮与舞台播报条停止/重播按钮均单飞锁定并设置 aria-busy', async () => {
+    const snapshot = makeHostSnapshot()
+    snapshot.host.dictationAvailable = true
+    snapshot.host.isListening = true
+    snapshot.host.isSpeaking = true
+    snapshot.host.messages = [{ id: 'm1', author: '主持', text: '测试台词', speechState: 'Done', speechNote: '', canReplay: true }]
+
+    const pendingByCmd = new Map<string, ReturnType<typeof deferred<{ accepted: boolean; command: string }>>>()
+    const sent: PcActionRequest[] = []
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      listLibrary: vi.fn(async () => []),
+      dispose: () => {},
+      command: vi.fn((request: PcActionRequest) => {
+        sent.push(request)
+        const d = deferred<{ accepted: boolean; command: string }>()
+        pendingByCmd.set(request.command, d)
+        return d.promise
+      }),
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+
+    const cancelBtn = screen.getByRole('button', { name: '取消' })
+    fireEvent.click(cancelBtn)
+    fireEvent.click(cancelBtn)
+    expect(sent.filter(r => r.command === 'voice.cancel')).toHaveLength(1)
+    expect(cancelBtn).toBeDisabled()
+    expect(cancelBtn).toHaveAttribute('aria-busy', 'true')
+    await act(async () => {
+      pendingByCmd.get('voice.cancel')!.resolve({ accepted: true, command: 'voice.cancel' })
+      await pendingByCmd.get('voice.cancel')!.promise
+    })
+    await waitFor(() => expect(cancelBtn).not.toBeDisabled())
+
+    const stopReadingBtn = screen.getByTestId('host-speech-wave')
+    fireEvent.click(stopReadingBtn)
+    fireEvent.click(stopReadingBtn)
+    expect(sent.filter(r => r.command === 'voice.stop-reading')).toHaveLength(1)
+    expect(stopReadingBtn).toBeDisabled()
+    expect(stopReadingBtn).toHaveAttribute('aria-busy', 'true')
+    await act(async () => {
+      pendingByCmd.get('voice.stop-reading')!.resolve({ accepted: true, command: 'voice.stop-reading' })
+      await pendingByCmd.get('voice.stop-reading')!.promise
+    })
+    await waitFor(() => expect(stopReadingBtn).not.toBeDisabled())
+
+    const replayBtn = screen.getByRole('button', { name: '重播这一段' })
+    fireEvent.click(replayBtn)
+    fireEvent.click(replayBtn)
+    expect(sent.filter(r => r.command === 'host.replay')).toHaveLength(1)
+    expect(replayBtn).toBeDisabled()
+    expect(replayBtn).toHaveAttribute('aria-busy', 'true')
+    await act(async () => {
+      pendingByCmd.get('host.replay')!.resolve({ accepted: true, command: 'host.replay' })
+      await pendingByCmd.get('host.replay')!.promise
+    })
+    await waitFor(() => expect(replayBtn).not.toBeDisabled())
+  })
+})
+
 describe('P5Settings 取消录音按钮单飞与忙碌态', () => {
   it('settings.cancel-enrollment 快速连点只发一次，请求中置为 disabled + aria-busy="true"，resolve/reject 均恢复', async () => {
     let current = deferred<boolean>()

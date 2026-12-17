@@ -15,6 +15,16 @@ public sealed record CheckpointHintSelection(
     CheckpointStatus Status);
 
 /// <summary>
+/// 单个公开提示议题的渐进档位状态（仅含公开议题名与档位计数，绝不含节点编号、Goal 或提示原文）。
+/// </summary>
+public sealed record HintTopicState(
+    string TopicLabel,
+    int HintLevelGiven,
+    int MaxHintLevel,
+    bool IsExhausted,
+    bool IsSolved);
+
+/// <summary>
 /// 暗表的三级渐进提示选择器。
 ///
 /// 选择规则是确定性的，不看措辞、不看模型：
@@ -144,6 +154,95 @@ public static class PhaseHintSelector
         }
 
         return topics;
+    }
+
+    /// <summary>
+    /// 当前环节公开提示议题的渐进档位状态：保留已耗尽议题以向玩家说明无更深提示，
+    /// 仅暴露公开议题名、已给档数、总档数、是否耗尽与是否已解，绝不暴露节点编号、Goal 或提示原文。
+    /// </summary>
+    public static IReadOnlyList<HintTopicState> HintTopicStates(
+        ScriptPhase phase,
+        IReadOnlyDictionary<string, CheckpointProgress>? progress)
+    {
+        ArgumentNullException.ThrowIfNull(phase);
+        if (phase.Checkpoints is not { Count: > 0 })
+        {
+            return [];
+        }
+
+        var order = new List<string>();
+        var groups = new Dictionary<string, List<PhaseCheckpoint>>(StringComparer.Ordinal);
+        foreach (var checkpoint in phase.Checkpoints)
+        {
+            if (string.IsNullOrWhiteSpace(checkpoint.CheckpointId)
+                || string.IsNullOrWhiteSpace(checkpoint.TopicLabel)
+                || CountAuthoredHints(checkpoint) == 0)
+            {
+                continue;
+            }
+
+            var label = checkpoint.TopicLabel.Trim();
+            if (!groups.TryGetValue(label, out var list))
+            {
+                list = [];
+                groups[label] = list;
+                order.Add(label);
+            }
+
+            list.Add(checkpoint);
+        }
+
+        var states = new List<HintTopicState>(order.Count);
+        foreach (var label in order)
+        {
+            var group = groups[label];
+            var nextSelection = SelectFromCandidates(phase, group, progress);
+            if (nextSelection is not null)
+            {
+                var active = group.First(cp => string.Equals(cp.CheckpointId, nextSelection.CheckpointId, StringComparison.Ordinal));
+                var max = CountAuthoredHints(active);
+                var given = CountGivenHints(phase, active, progress);
+                states.Add(new HintTopicState(label, given, max, IsExhausted: false, IsSolved: false));
+                continue;
+            }
+
+            var firstUnsolved = group.FirstOrDefault(cp => !IsSolved(phase, cp, progress));
+            if (firstUnsolved is not null)
+            {
+                var max = CountAuthoredHints(firstUnsolved);
+                var given = CountGivenHints(phase, firstUnsolved, progress);
+                states.Add(new HintTopicState(label, given, max, IsExhausted: true, IsSolved: false));
+                continue;
+            }
+
+            var representative = group[0];
+            var repMax = CountAuthoredHints(representative);
+            var repGiven = CountGivenHints(phase, representative, progress);
+            states.Add(new HintTopicState(label, repGiven, repMax, IsExhausted: repGiven >= repMax, IsSolved: true));
+        }
+
+        return states;
+    }
+
+    private static int CountAuthoredHints(PhaseCheckpoint checkpoint) =>
+        (checkpoint.HasHint(1) ? 1 : 0)
+        + (checkpoint.HasHint(2) ? 1 : 0)
+        + (checkpoint.HasHint(3) ? 1 : 0);
+
+    private static int CountGivenHints(
+        ScriptPhase phase,
+        PhaseCheckpoint checkpoint,
+        IReadOnlyDictionary<string, CheckpointProgress>? progress)
+    {
+        var raw = HintLevelOf(phase, checkpoint.CheckpointId, progress);
+        if (raw <= 0)
+        {
+            return 0;
+        }
+
+        return (raw >= 1 && checkpoint.HasHint(1) ? 1 : 0)
+            + (raw >= 2 && checkpoint.HasHint(2) ? 1 : 0)
+            + (raw >= 3 && checkpoint.HasHint(3) ? 1 : 0);
     }
 
     private static CheckpointHintSelection? SelectFromCandidates(

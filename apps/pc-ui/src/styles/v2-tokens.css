@@ -12,6 +12,7 @@
   --ink2: #bdb0a5;
   --ink3: #a3958c;
   --hair: rgba(244, 236, 225, .13);
+  --control-border: #62756D;
   --soft: rgba(244, 236, 225, .07);
   --acc: var(--v2-cover-acc-night, var(--v2-acc-n, #edd19a));
   --on: #1d0c04;
@@ -83,6 +84,7 @@
   --ink2: #63534b;
   --ink3: #695A51;
   --hair: rgba(36, 24, 21, .16);
+  --control-border: #7F786C;
   --soft: rgba(36, 24, 21, .06);
   --acc: var(--v2-cover-acc-day, var(--v2-acc-d, #7c5a1c));
   --on: #fff8ef;
@@ -91,6 +93,7 @@
 
   /* Day-mode high-contrast danger & fallback tokens */
   --v2-danger: #b3402a;
+  --v2-brand-claude: #c45b3a;
   --v2-fallback-bg: #ebe8e1;
 
   /* Day-mode glass pill & composer surface tokens */

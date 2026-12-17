@@ -288,8 +288,7 @@ public sealed class TabletChatAvatarTests : IDisposable
             Assert.Equal(HttpStatusCode.OK, (await devA.PostAsync("/tablet/avatar?kind=codex", null, ct)).StatusCode);
             Assert.Equal("codex", state.GetClaimedAvatarsSnapshot()["r3"]);
 
-            switchable.Set(CreateContent("第二本"));
-            await Task.Delay(50, ct);
+            await switchable.SetAsync(state, CreateContent("第二本"));
             Assert.Empty(state.GetClaimedAvatarsSnapshot());
             await devA.PostAsync("/tablet/claim?roleId=r1", null, ct);
             Assert.Equal("codex", state.GetClaimedAvatarsSnapshot()["r1"]);

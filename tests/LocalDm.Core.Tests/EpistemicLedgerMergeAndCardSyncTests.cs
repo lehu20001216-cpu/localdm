@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using LocalDm.Core.Domain;
@@ -453,11 +454,320 @@ public sealed class EpistemicLedgerMergeAndCardSyncTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(5)]
+    [InlineData(20)]
+    public void RestorePublicCardViews_is_idempotent_on_unchanged_ledger(int cardCount)
+    {
+        const string sessionId = "restore-idempotent-session";
+        var state = new TabletSpikeState(new SingleCardTabletContent());
+        state.SyncSession(sessionId);
+
+        var openedIds = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
+        var versions = ImmutableDictionary.CreateBuilder<string, long>(StringComparer.Ordinal);
+        for (var i = 1; i <= cardCount; i++)
+        {
+            var cardId = $"card-{i}";
+            openedIds.Add(cardId);
+            versions[cardId] = 1L;
+        }
+
+        var ledger = new EpistemicLedger
+        {
+            PubliclyOpenedCardIds = openedIds.ToImmutable(),
+            PublicCardVersionsById = versions.ToImmutable(),
+        };
+
+        var stateVersionBefore = state.StateVersion;
+        var cardViewsVersionBefore = state.CardViewsVersion;
+
+        state.RestorePublicCardViews(sessionId, ledger);
+
+        var stateVersionAfterFirst = state.StateVersion;
+        var cardViewsVersionAfterFirst = state.CardViewsVersion;
+        Assert.Equal(stateVersionBefore + cardCount, stateVersionAfterFirst);
+        Assert.Equal(cardViewsVersionBefore + cardCount, cardViewsVersionAfterFirst);
+        Assert.Equal(cardCount, state.CardViewsSnapshot().Count);
+
+        for (var call = 2; call <= 5; call++)
+        {
+            state.RestorePublicCardViews(sessionId, ledger);
+            Assert.Equal(stateVersionAfterFirst, state.StateVersion);
+            Assert.Equal(cardViewsVersionAfterFirst, state.CardViewsVersion);
+        }
+    }
+
+    [Fact]
+    public void RestorePublicCardViews_updates_on_newer_version_or_changed_seen_and_skips_stale_version()
+    {
+        const string sessionId = "restore-updates-session";
+        var state = new TabletSpikeState(new SingleCardTabletContent());
+        state.SyncSession(sessionId);
+
+        var initialLedger = new EpistemicLedger
+        {
+            PubliclyOpenedCardIds = ImmutableHashSet.Create(StringComparer.Ordinal, "public-card"),
+            PublicCardVersionsById = ImmutableDictionary.Create<string, long>(StringComparer.Ordinal)
+                .Add("public-card", 2L),
+        };
+
+        state.RestorePublicCardViews(sessionId, initialLedger);
+        Assert.Equal(new TabletSpikeState.TabletCardViewState(true, 2L), state.CardViewsSnapshot()["public-card"]);
+
+        var svAfterInitial = state.StateVersion;
+        var cvAfterInitial = state.CardViewsVersion;
+
+        // Unchanged entry: no mutation or version increment.
+        state.RestorePublicCardViews(sessionId, initialLedger);
+        Assert.Equal(svAfterInitial, state.StateVersion);
+        Assert.Equal(cvAfterInitial, state.CardViewsVersion);
+
+        // Stale lower version: skipped without mutating state or versions.
+        var staleLedger = new EpistemicLedger
+        {
+            PubliclyOpenedCardIds = ImmutableHashSet<string>.Empty.WithComparer(StringComparer.Ordinal),
+            PublicCardVersionsById = ImmutableDictionary.Create<string, long>(StringComparer.Ordinal)
+                .Add("public-card", 1L),
+        };
+        state.RestorePublicCardViews(sessionId, staleLedger);
+        Assert.Equal(new TabletSpikeState.TabletCardViewState(true, 2L), state.CardViewsSnapshot()["public-card"]);
+        Assert.Equal(svAfterInitial, state.StateVersion);
+        Assert.Equal(cvAfterInitial, state.CardViewsVersion);
+
+        // Same version with changed Seen flag: updates card view and increments both counters.
+        var changedSeenLedger = new EpistemicLedger
+        {
+            PubliclyOpenedCardIds = ImmutableHashSet<string>.Empty.WithComparer(StringComparer.Ordinal),
+            PublicCardVersionsById = ImmutableDictionary.Create<string, long>(StringComparer.Ordinal)
+                .Add("public-card", 2L),
+        };
+        state.RestorePublicCardViews(sessionId, changedSeenLedger);
+        Assert.Equal(new TabletSpikeState.TabletCardViewState(false, 2L), state.CardViewsSnapshot()["public-card"]);
+        Assert.Equal(svAfterInitial + 1, state.StateVersion);
+        Assert.Equal(cvAfterInitial + 1, state.CardViewsVersion);
+
+        // Newer version: updates card view and increments both counters.
+        var newerVersionLedger = new EpistemicLedger
+        {
+            PubliclyOpenedCardIds = ImmutableHashSet.Create(StringComparer.Ordinal, "public-card"),
+            PublicCardVersionsById = ImmutableDictionary.Create<string, long>(StringComparer.Ordinal)
+                .Add("public-card", 3L),
+        };
+        state.RestorePublicCardViews(sessionId, newerVersionLedger);
+        Assert.Equal(new TabletSpikeState.TabletCardViewState(true, 3L), state.CardViewsSnapshot()["public-card"]);
+        Assert.Equal(svAfterInitial + 2, state.StateVersion);
+        Assert.Equal(cvAfterInitial + 2, state.CardViewsVersion);
+
+        // Repeated call with newerVersionLedger is again a no-op.
+        state.RestorePublicCardViews(sessionId, newerVersionLedger);
+        Assert.Equal(svAfterInitial + 2, state.StateVersion);
+        Assert.Equal(cvAfterInitial + 2, state.CardViewsVersion);
+    }
+
+    [Fact]
+    public async Task Opened_public_cards_preserve_304_etags_and_emit_zero_spurious_sse_state_events()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new LedgerBackedCardFeedSource();
+        var app = TabletWebHost.Create(
+            new SingleCardTabletContent(),
+            source,
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            _root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+
+        try
+        {
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            using var client = CreateCookieClient(port);
+            _ = await client.GetAsync("/", ct);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+
+            using var openResponse = await client.PostAsJsonAsync(
+                "/tablet/cards/public-card/view",
+                new
+                {
+                    seen = true,
+                    expectedVersion = 0L,
+                    sessionId = source.CurrentSessionId,
+                    generation = state.ContentGeneration,
+                },
+                ct);
+            Assert.Equal(HttpStatusCode.OK, openResponse.StatusCode);
+
+            // Initial GETs establish ETags after the public card is opened.
+            EntityTagHeaderValue catalogEtag;
+            using (var catalogInitial = await client.GetAsync("/tablet/catalog", ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, catalogInitial.StatusCode);
+                Assert.NotNull(catalogInitial.Headers.ETag);
+                catalogEtag = catalogInitial.Headers.ETag!;
+            }
+
+            EntityTagHeaderValue publicEtag;
+            using (var publicInitial = await client.GetAsync("/tablet/public?after=0", ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, publicInitial.StatusCode);
+                Assert.NotNull(publicInitial.Headers.ETag);
+                publicEtag = publicInitial.Headers.ETag!;
+            }
+
+            var stateVersionBaseline = state.StateVersion;
+            var cardViewsVersionBaseline = state.CardViewsVersion;
+
+            // Connect an idle SSE subscriber and wait for the initial fallback sync event.
+            using var sseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var sseResponse = await client.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, sseCts.Token);
+            Assert.Equal(HttpStatusCode.OK, sseResponse.StatusCode);
+
+            var initialSyncSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var spuriousStateEvents = 0;
+            var sseReaderTask = Task.Run(async () =>
+            {
+                await using var stream = await sseResponse.Content.ReadAsStreamAsync(sseCts.Token);
+                using var reader = new StreamReader(stream);
+                var sawInitialState = false;
+                while (!sseCts.Token.IsCancellationRequested)
+                {
+                    string? line;
+                    try
+                    {
+                        line = await reader.ReadLineAsync(sseCts.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+
+                    if (line is null)
+                    {
+                        break;
+                    }
+
+                    if (string.Equals(line, "event: state", StringComparison.Ordinal))
+                    {
+                        if (!sawInitialState)
+                        {
+                            sawInitialState = true;
+                            initialSyncSeen.TrySetResult();
+                        }
+                        else
+                        {
+                            Interlocked.Increment(ref spuriousStateEvents);
+                        }
+                    }
+                }
+            }, CancellationToken.None);
+
+            try
+            {
+                await initialSyncSeen.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
+
+                // Repeated conditional catalog/public requests over multiple 500ms SSE fallback cycles
+                // must return 304 NotModified, keep versions unchanged, and trigger 0 spurious SSE state events.
+                for (var cycle = 0; cycle < 3; cycle++)
+                {
+                    using var catalogReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/catalog");
+                    catalogReq.Headers.IfNoneMatch.Add(catalogEtag);
+                    using var catalogResp = await client.SendAsync(catalogReq, ct);
+                    Assert.Equal(HttpStatusCode.NotModified, catalogResp.StatusCode);
+
+                    using var publicReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/public?after=0");
+                    publicReq.Headers.IfNoneMatch.Add(publicEtag);
+                    using var publicResp = await client.SendAsync(publicReq, ct);
+                    Assert.Equal(HttpStatusCode.NotModified, publicResp.StatusCode);
+
+                    Assert.Equal(stateVersionBaseline, state.StateVersion);
+                    Assert.Equal(cardViewsVersionBaseline, state.CardViewsVersion);
+
+                    await Task.Delay(550, ct);
+                }
+
+                Assert.Equal(0, Volatile.Read(ref spuriousStateEvents));
+            }
+            finally
+            {
+                sseCts.Cancel();
+                await sseReaderTask;
+            }
+        }
+        finally
+        {
+            await app.StopAsync(CancellationToken.None);
+            await app.DisposeAsync();
+        }
+    }
+
     private static HttpClient CreateCookieClient(int port) =>
         new(new HttpClientHandler { CookieContainer = new CookieContainer() })
         {
             BaseAddress = new Uri($"http://127.0.0.1:{port}"),
         };
+
+    private sealed class LedgerBackedCardFeedSource
+        : IPublicFeedSource, IAuthoritativeSessionSource, IEpistemicLedgerWriter, IEpistemicLedgerReader
+    {
+        public const string SessionId = "ledger-backed-session";
+
+        private readonly object _gate = new();
+        private EpistemicLedger _ledger = EpistemicLedger.Empty;
+
+        public string CurrentSessionId { get; set; } = SessionId;
+
+        public EpistemicLedger? ReadCurrentEpistemicLedger(string sessionId)
+        {
+            if (!string.Equals(sessionId, CurrentSessionId, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            lock (_gate)
+            {
+                return _ledger;
+            }
+        }
+
+        public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) =>
+            Task.FromResult(new PublicFeedSnapshot { SessionId = CurrentSessionId, Messages = [], NextSequence = after });
+
+        public Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken) =>
+            Task.FromResult(action(CurrentSessionId));
+
+        public Task<bool> SetPublicCardOpenedAsync(
+            string sessionId,
+            string cardId,
+            bool opened,
+            long version,
+            CancellationToken cancellationToken)
+        {
+            if (!string.Equals(sessionId, CurrentSessionId, StringComparison.Ordinal))
+            {
+                return Task.FromResult(false);
+            }
+
+            lock (_gate)
+            {
+                var openedIds = opened
+                    ? _ledger.PubliclyOpenedCardIds.Add(cardId)
+                    : _ledger.PubliclyOpenedCardIds.Remove(cardId);
+                var versions = _ledger.PublicCardVersionsById.SetItem(cardId, version);
+                _ledger = _ledger with
+                {
+                    PubliclyOpenedCardIds = openedIds,
+                    PublicCardVersionsById = versions,
+                };
+            }
+
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> SetRoleBookPageProgressAsync(
+            string sessionId,
+            string roleId,
+            int openedPages,
+            CancellationToken cancellationToken) => Task.FromResult(true);
+    }
 
     private sealed class ControllableCardFeedSource
         : IPublicFeedSource, IAuthoritativeSessionSource, IEpistemicLedgerWriter

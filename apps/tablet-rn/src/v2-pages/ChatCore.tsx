@@ -7,14 +7,15 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  type TextInput,
 } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { v2ChatInputBottom } from '../components/androidLayout';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import {
   HOST_MENTION,
@@ -28,12 +29,12 @@ import {
 import type { ClueCard } from '../data/models';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
-import { clueMentions } from '../utils/clueIndex';
+import { clueMentions, extractClueFacets, matchesClue, matchesClueFacets } from '../utils/clueIndex';
 import { ClueFace, ClueThumb, faceRatio, faceSide, type CardNode, type ClueImage, type V2Clue } from '../v2/ClueCard';
 import { ClueZoom, type Box } from '../v2/ClueZoom';
 import { FadeMask } from '../v2/FadeMask';
 import { Frame, type FrameProps, type V2Section } from '../v2/Frame';
-import { Capsule, Icon, IconButton, Rise, RoundButton, TextButton, Toast, V2Pressable } from '../v2/kit';
+import { Capsule, Icon, IconButton, LiveStatusRegion, Rise, RoundButton, ScreenHeading, TextButton, Toast, V2Pressable, V2TextInput, useLiveAnnouncement } from '../v2/kit';
 import { SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
 import { ClueFanGallery } from './ClueFanGallery';
@@ -183,6 +184,7 @@ export interface ChatCoreProps {
   onPressHostAvatar?: () => void;
   onFlipClue: (id: string) => void;
   onToggleClueSeen: (id: string) => void;
+  onToggleClueBookmark?: (id: string) => void;
   onClueShown: (id: string) => void;
   onJumpToClues?: (id?: string) => void;
   onViewerChange?: (open: boolean) => void;
@@ -221,6 +223,11 @@ export function ChatCore(p: ChatCoreProps) {
   const [plusOpen, setPlusOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetDraftIds, setSheetDraftIds] = useState<string[]>([]);
+  const [sheetQuery, setSheetQuery] = useState('');
+  const [sheetSearchFocused, setSheetSearchFocused] = useState(false);
+  const [sheetBookmarkedOnly, setSheetBookmarkedOnly] = useState(false);
+  const [sheetRound, setSheetRound] = useState<string | null>(null);
+  const [sheetPerson, setSheetPerson] = useState<string | null>(null);
   const [zoom, setZoom] = useState<{ album: readonly V2Clue[]; index: number; from: Box | null } | null>(null);
   const [gallery, setGallery] = useState<{ clues: readonly V2Clue[]; side: 'front' | 'back' } | null>(null);
 
@@ -383,8 +390,47 @@ export function ChatCore(p: ChatCoreProps) {
   const openSheet = useCallback(() => {
     setPlusOpen(false);
     setSheetDraftIds([...p.attachedCardIds]);
+    setSheetQuery('');
+    setSheetBookmarkedOnly(false);
+    setSheetRound(null);
+    setSheetPerson(null);
     setSheetOpen(true);
   }, [p.attachedCardIds]);
+
+  const clueIndexById = useMemo(
+    () => new Map((p.clueIndexCards ?? []).map(card => [card.cardId, card])),
+    [p.clueIndexCards],
+  );
+  const sheetFacets = useMemo(() => extractClueFacets(p.availableCards), [p.availableCards]);
+  const hasSheetFacets = sheetFacets.rounds.length > 0 || sheetFacets.persons.length > 0;
+  const activeSheetRound = sheetRound && sheetFacets.rounds.includes(sheetRound) ? sheetRound : null;
+  const activeSheetPerson = sheetPerson && sheetFacets.persons.includes(sheetPerson) ? sheetPerson : null;
+  const filteredSheetCards = useMemo(() => {
+    const criteria = {
+      bookmarkedOnly: sheetBookmarkedOnly,
+      round: activeSheetRound,
+      person: activeSheetPerson,
+      query: sheetQuery,
+    };
+    return p.availableCards.filter(card =>
+      matchesClueFacets(card, criteria, q => {
+        const indexCard = clueIndexById.get(card.id);
+        if (indexCard) return matchesClue(indexCard, q, card.opened);
+        const norm = q.trim().toLowerCase();
+        return (
+          card.group.toLowerCase().includes(norm) ||
+          p.groupName(card.group).toLowerCase().includes(norm) ||
+          String(card.order) === norm
+        );
+      }),
+    );
+  }, [p, clueIndexById, sheetBookmarkedOnly, activeSheetRound, activeSheetPerson, sheetQuery]);
+  const clearSheetFilters = useCallback(() => {
+    setSheetQuery('');
+    setSheetBookmarkedOnly(false);
+    setSheetRound(null);
+    setSheetPerson(null);
+  }, []);
 
   const commitSheet = useCallback(() => {
     if (p.availableCards.length === 0 || sheetDraftIds.length === 0) return;
@@ -472,11 +518,399 @@ export function ChatCore(p: ChatCoreProps) {
 
   const statusBarVisible = p.hostBusy || p.playback !== 'idle' || showAdvanceBar;
 
+  const { announce: announceChat, LiveRegion: chatLiveRegion } = useLiveAnnouncement({
+    mode: 'status',
+    minIntervalMs: 800,
+    testID: 'chat-live-status',
+  });
+  const announcedCompletedHostIdsRef = useRef<Set<string> | null>(null);
+  const prevVoiceStateRef = useRef(p.voiceState);
+
+  useEffect(() => {
+    const completedHostMsgs = p.messages.filter(
+      (m): m is Extract<ChatMessage, { kind: 'host' }> =>
+        m.kind === 'host' && (m.revealedCount == null || m.revealedCount >= [...m.text].length),
+    );
+    if (announcedCompletedHostIdsRef.current === null) {
+      announcedCompletedHostIdsRef.current = new Set(completedHostMsgs.map(m => m.id));
+      return;
+    }
+    const newlyCompleted = completedHostMsgs.filter(m => !announcedCompletedHostIdsRef.current!.has(m.id));
+    if (newlyCompleted.length > 0) {
+      for (const m of newlyCompleted) announcedCompletedHostIdsRef.current.add(m.id);
+      const latest = newlyCompleted[newlyCompleted.length - 1]!;
+      const preview = latest.text.trim();
+      if (preview) {
+        announceChat(`主持人：${preview}`);
+      }
+    }
+  }, [p.messages, announceChat]);
+
+  useEffect(() => {
+    const prev = prevVoiceStateRef.current;
+    prevVoiceStateRef.current = p.voiceState;
+    if (prev !== p.voiceState) {
+      if (p.voiceState === 'recording') {
+        announceChat('开始录音', { force: true });
+      } else if (p.voiceState === 'transcribing') {
+        announceChat('正在识别语音', { force: true });
+      }
+    }
+  }, [p.voiceState, announceChat]);
+
+  const logAriaProps = {
+    role: 'log',
+    'aria-live': 'off',
+  } as Record<string, unknown>;
+
+  const frameOverlay = (
+    <>
+      {p.downloadBanner && <DownloadBannerPill state={p.downloadBanner.state} progress={p.downloadBanner.progress} onRetry={p.onDownloadBannerPress} />}
+      {!p.downloadBanner && p.topOverlay}
+
+      {/* + 更多菜单点击外部关闭遮罩（置于抬升停靠层之下） */}
+      {plusOpen && p.section === 'talk' && (
+        <Pressable
+          testID="talk-plus-backdrop"
+          accessibilityRole="button"
+          accessibilityLabel="关闭更多操作"
+          onPress={() => setPlusOpen(false)}
+          style={[StyleSheet.absoluteFill, styles.plusBackdrop]}
+        />
+      )}
+
+      {/* 随键盘同步抬升的底部停靠层：输入栏与全部底部浮层共用同一 bottom 动画 */}
+      <Animated.View testID="chat-bottom-dock" pointerEvents="box-none" style={[styles.bottomDock, inputLiftStyle]}>
+        {/* 回到最新按钮 .cap.jl */}
+        {readingHistory && (
+          <View style={[styles.backLatestWrap, { right: chatLeft, bottom: 78 }]}>
+            <V2Pressable
+              testID="chat-back-latest"
+              feedback="scale"
+              accessibilityRole="button"
+              accessibilityLabel="回到最新"
+              onPress={() => scrollToLatest(true)}
+            >
+              {({ pressed }) => (
+                <Capsule radius={26} pressed={pressed} style={styles.backLatestCap}>
+                  <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: c.ink }}>回到最新</Text>
+                </Capsule>
+              )}
+            </V2Pressable>
+          </View>
+        )}
+
+        {/* 状态与推进控制浮条 .nb */}
+        {statusBarVisible && (
+          <View pointerEvents="box-none" style={[styles.nbWrap, { bottom: 78 }]}>
+            <Rise from={22} duration={APP_MOTION.ringEnter.duration}>
+              <Capsule
+                radius={26}
+                style={[
+                  styles.nbCap,
+                  { paddingLeft: 20, paddingRight: p.hostBusy ? 20 : 5 },
+                ]}
+              >
+                {p.hostBusy ? (
+                  <LiveStatusRegion mode="status" testID="chat-host-busy-status" accessibilityLabel="正在回应">
+                    <WaveBars seed={3} count={5} height={30} running />
+                  </LiveStatusRegion>
+                ) : p.playback !== 'idle' ? (
+                  <LiveStatusRegion
+                    mode="status"
+                    testID="chat-playback-status"
+                    accessibilityLabel={p.playback === 'speaking' ? '主持人正在说' : '已暂停'}
+                    style={styles.nbInner}
+                  >
+                    <WaveBars seed={7} count={18} height={30} running={p.playback === 'speaking'} style={{ marginRight: 12 }} />
+                    <ExtraIconButton
+                      testID="talk-playback-toggle"
+                      icon={p.playback === 'speaking' ? 'pause' : 'play'}
+                      size={42}
+                      iconSize={19}
+                      label={p.playback === 'speaking' ? '暂停播报' : '继续播报'}
+                      onPress={p.onTogglePlayback}
+                    />
+                    <ExtraIconButton
+                      testID="talk-playback-stop"
+                      icon="stop"
+                      size={42}
+                      iconSize={19}
+                      label="停止播报"
+                      onPress={p.onStopPlayback}
+                    />
+                  </LiveStatusRegion>
+                ) : p.advanceProposal ? (
+                  <LiveStatusRegion mode="status" testID="chat-proposal-status" style={styles.nbInner}>
+                    {p.isAdmin ? (
+                      <HoldRingInline
+                        testID="proposal-confirm-btn"
+                        key={p.advanceProposal.scope}
+                        text={p.advanceProposal.actionLabel ?? `按住进入${p.advanceProposal.phaseName}`}
+                        holdMs={p.advanceProposal.holdMs}
+                        disabled={p.advanceProposal.disabled}
+                        onStart={p.advanceProposal.onHoldStart}
+                        onCancel={p.advanceProposal.onHoldCancel}
+                        onDone={p.advanceProposal.onConfirm}
+                      />
+                    ) : (
+                      <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink2, paddingRight: 14 }}>
+                        {`等${p.advanceProposal.adminName || '管理员'}进入${p.advanceProposal.phaseName}`}
+                      </Text>
+                    )}
+                    <IconButton
+                      testID="proposal-dismiss-btn"
+                      icon="x"
+                      size={19}
+                      label="稍后"
+                      style={{ width: 42, height: 42 }}
+                      onPress={p.advanceProposal.onDismiss}
+                    />
+                  </LiveStatusRegion>
+                ) : null}
+              </Capsule>
+            </Rise>
+          </View>
+        )}
+
+        {/* @ 提及浮条 */}
+        {mentionBarOpen && (mentionCandidates.showHost || mentionCandidates.peers.length > 0) && (
+          <View
+            testID="talk-mention-bar"
+            style={[
+              styles.mentionBar,
+              {
+                left: Math.max(16, chatLeft - 25),
+                maxWidth: w - Math.max(16, chatLeft - 25) - 16,
+                bottom: 74,
+                backgroundColor: c.pop,
+                boxShadow: `${SHADOW.toast}, 0 0 0 1px ${c.hair}`,
+              },
+            ]}
+          >
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 8, alignItems: 'center' }}>
+              {mentionCandidates.showHost && (
+                <V2Pressable
+                  testID="mention-item-host"
+                  feedback="soft"
+                  accessibilityRole="button"
+                  accessibilityLabel="提及主持人"
+                  onPress={() => insertMentionByName(HOST_MENTION)}
+                  style={styles.mentionItem}
+                >
+                  <ChatAvatarThumb avatar={p.hostAvatar} size={36} />
+                  <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>主持人</Text>
+                </V2Pressable>
+              )}
+              {mentionCandidates.peers.map(peer => (
+                <V2Pressable
+                  key={peer.id}
+                  testID={`mention-item-${peer.id}`}
+                  feedback="soft"
+                  accessibilityRole="button"
+                  accessibilityLabel={`提及${peer.name}`}
+                  onPress={() => insertMentionByName(peer.name)}
+                  style={styles.mentionItem}
+                >
+                  <ChatAvatarThumb avatar={peer.avatar} size={36} />
+                  <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>{peer.name}</Text>
+                </V2Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* + 更多菜单 .pl0 */}
+        {plusOpen && p.section === 'talk' && (
+          <Rise
+            from={18}
+            duration={APP_MOTION.fadeQuick.duration}
+            style={[
+              styles.plusMenu,
+              {
+                right: Math.max(20, chatLeft + 50),
+                bottom: 74,
+                backgroundColor: mix(c.pop, 0.94),
+                boxShadow: `${SHADOW.toast}, 0 0 0 0.5px ${c.hair}`,
+              },
+            ]}
+          >
+            <V2Pressable
+              testID="talk-attach-btn"
+              feedback="soft"
+              accessibilityRole="button"
+              accessibilityLabel="附卡"
+              onPress={openSheet}
+              style={styles.plusItem}
+            >
+              <ExtraIcon name="card" size={22} color={c.ink} />
+              <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 19, color: c.ink }}>附卡</Text>
+            </V2Pressable>
+          </Rise>
+        )}
+
+        {/* 底部输入栏 .ip */}
+        <View style={[styles.ipWrap, { left: chatLeft, width: chatW, bottom: 0 }]}>
+        <Capsule radius={32} style={styles.ipCap}>
+          {p.section === 'talk' && (
+            <ChatAvatarButton
+              testID="talk-ask-host"
+              avatar={p.hostAvatar}
+              size={48}
+              ring={false}
+              label="问主持人"
+              onPress={() => {
+                setPlusOpen(false);
+                if (mentionsHost(p.draft)) inputRef.current?.focus();
+                else insertMentionByName(HOST_MENTION);
+              }}
+            />
+          )}
+
+          {attachedCards.map(card => {
+            const landscape = card.ratio > 1;
+            const hCard = landscape ? 34 : 48;
+            return (
+              <V2Pressable
+                key={card.id}
+                testID={`composer-attached-${card.id}`}
+                feedback="scale"
+                accessibilityRole="button"
+                accessibilityLabel={`移除附卡 ${p.groupName(card.group)} 第 ${card.order} 张`}
+                onLongPress={() => openSingleClueById(card.id)}
+                onPress={() => p.onAttachCardsChange(p.attachedCardIds.filter(id => id !== card.id))}
+                style={{ marginLeft: 4 }}
+              >
+                <View style={{ height: hCard, width: hCard * faceRatio(card), borderRadius: 5, overflow: 'hidden' }}>
+                  <ClueFace
+                    clue={card}
+                    side={faceSide(card, card.showBack)}
+                    image={p.clueImage}
+                    size="thumb"
+                    height={hCard}
+                    radius={5}
+                    groupName={p.groupName(card.group)}
+                  />
+                </View>
+              </V2Pressable>
+            );
+          })}
+
+          {p.voiceState === 'recording' ? (
+            <View style={styles.recordingWave} accessibilityLabel="正在听">
+              <WaveBars seed={5} count={tall ? 44 : 60} height={40} running />
+              {typeof p.voiceSeconds === 'number' && (
+                <Text style={{ fontFamily: FONT.sans, fontSize: 14, color: c.acc, marginLeft: 8 }}>{p.voiceSeconds}s</Text>
+              )}
+            </View>
+          ) : (
+            <View style={styles.ipInputWrap}>
+              <V2TextInput
+                ref={inputRef}
+                testID="chat-text-input"
+                accessibilityLabel="输入"
+                maxLength={300}
+                editable={!p.inputLocked && p.voiceState !== 'transcribing'}
+                value={p.draft}
+                selection={controlledSel}
+                onChangeText={handleTextChange}
+                onSelectionChange={e => setCursorPos(e.nativeEvent.selection.start)}
+                onCompositionStart={() => {
+                  composingRef.current = true;
+                }}
+                onCompositionEnd={() => {
+                  composingRef.current = false;
+                }}
+                focusRingRadius={22}
+                placeholder={placeholderText}
+                placeholderTextColor={c.ink3}
+                returnKeyType="send"
+                onSubmitEditing={submit}
+                style={[styles.ipInput, { color: c.ink }]}
+              />
+            </View>
+          )}
+
+          {p.canUndoVoice && p.onUndoVoice && (
+            <ExtraIconButton testID="talk-undo-voice" icon="undo" label="撤回语音" onPress={p.onUndoVoice} />
+          )}
+
+          {p.section === 'talk' && p.allowHints && (
+            <ExtraIconButton
+              testID="talk-hint-btn"
+              icon="hint"
+              label="要提示"
+              disabled={p.hintDisabled || p.hostBusy}
+              onPress={() => {
+                setPlusOpen(false);
+                p.onOpenHints?.();
+              }}
+            />
+          )}
+
+          {p.section === 'whisper' ? (
+            <ExtraIconButton testID="whisper-attach-btn" icon="card" label="附卡" onPress={openSheet} />
+          ) : (
+            <ExtraIconButton
+              testID="talk-more-btn"
+              icon="plus"
+              label="更多操作"
+              on={plusOpen}
+              onPress={() => setPlusOpen(v => !v)}
+            />
+          )}
+
+          {p.voiceState === 'recording' ? (
+            <View style={[styles.micPulseRing, { boxShadow: `0 0 0 8px ${mix(c.acc, 0.18)}` }]}>
+              <ExtraIconButton testID="talk-mic-btn" icon="stop" accent size={48} iconSize={19} label="结束录音" onPress={p.onMicPress} />
+            </View>
+          ) : hasContentToSend ? (
+            <>
+              <ExtraIconButton
+                testID="talk-mic-btn"
+                icon="mic"
+                label="语音输入"
+                disabled={p.voiceState === 'transcribing'}
+                onPress={p.onMicPress}
+              />
+              <ExtraIconButton
+                testID="talk-send-btn"
+                icon="send"
+                accent
+                size={48}
+                label="发送"
+                disabled={p.sendLocked || p.voiceState === 'transcribing'}
+                accessibilityState={{ disabled: !p.online || p.sendLocked || p.voiceState === 'transcribing' }}
+                style={{ marginLeft: 4 }}
+                onPress={submit}
+              />
+            </>
+          ) : (
+            <ExtraIconButton
+              testID="talk-mic-btn"
+              icon="mic"
+              accent
+              size={48}
+              label="语音输入"
+              disabled={p.voiceState === 'transcribing'}
+              style={{ marginLeft: 4 }}
+              onPress={p.onMicPress}
+            />
+          )}
+        </Capsule>
+        </View>
+
+        {p.tip && <Toast text={p.tip} bottom={144} onPress={p.onDismissTip} label={`关闭提示：${p.tip}`} />}
+      </Animated.View>
+    </>
+  );
+
   return (
     <View style={StyleSheet.absoluteFill}>
-      <Frame {...p.frame} section={p.section} hideNav={androidKeyboardVisible}>
-        {/* 私聊专属顶部居中副标题 */}
-        {p.section === 'whisper' && (
+      <Frame {...p.frame} section={p.section} hideNav={androidKeyboardVisible} overlay={frameOverlay}>
+        {chatLiveRegion}
+        {/* 屏幕主标题：私聊可见展示，公聊视觉隐藏供读屏定位 */}
+        {p.section === 'whisper' ? (
           <View
             pointerEvents="none"
             style={[
@@ -487,17 +921,22 @@ export function ChatCore(p: ChatCoreProps) {
               },
             ]}
           >
-            <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 19, color: c.acc }}>
+            <ScreenHeading
+              level={1}
+              testID="chat-screen-heading"
+              style={{ fontFamily: SONG, fontWeight: '600', fontSize: 19, color: c.acc }}
+            >
               私聊 · 主持人
-            </Text>
+            </ScreenHeading>
             <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: c.ink2 }}>
               {p.privateSubtitle ?? '仅你可见'}
             </Text>
           </View>
+        ) : (
+          <ScreenHeading level={1} visuallyHidden testID="chat-screen-heading">
+            对话
+          </ScreenHeading>
         )}
-
-        {p.downloadBanner && <DownloadBannerPill state={p.downloadBanner.state} progress={p.downloadBanner.progress} onRetry={p.onDownloadBannerPress} />}
-        {!p.downloadBanner && p.topOverlay}
 
         {/* 消息流 .ch */}
         <FadeMask
@@ -517,6 +956,7 @@ export function ChatCore(p: ChatCoreProps) {
           <ScrollView
             ref={scrollRef}
             testID="chat-scroll-list"
+            accessibilityLabel={p.section === 'whisper' ? '私聊消息记录' : '对话消息记录'}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             scrollEventThrottle={16}
@@ -532,6 +972,7 @@ export function ChatCore(p: ChatCoreProps) {
               adminBannerVisible && styles.chatContentAdminBanner,
               p.messages.length === 0 && styles.chatContentEmpty,
             ]}
+            {...logAriaProps}
           >
             {p.messages.length === 0 ? (
               <View testID="chat-empty-state" style={styles.emptyState}>
@@ -572,347 +1013,18 @@ export function ChatCore(p: ChatCoreProps) {
           </ScrollView>
         </FadeMask>
 
-        {/* + 更多菜单点击外部关闭遮罩（置于抬升停靠层之下） */}
-        {plusOpen && p.section === 'talk' && (
-          <Pressable
-            testID="talk-plus-backdrop"
-            accessibilityRole="button"
-            accessibilityLabel="关闭更多操作"
-            onPress={() => setPlusOpen(false)}
-            style={[StyleSheet.absoluteFill, styles.plusBackdrop]}
-          />
-        )}
-
-        {/* 随键盘同步抬升的底部停靠层：输入栏与全部底部浮层共用同一 bottom 动画 */}
-        <Animated.View testID="chat-bottom-dock" pointerEvents="box-none" style={[styles.bottomDock, inputLiftStyle]}>
-          {/* 回到最新按钮 .cap.jl */}
-          {readingHistory && (
-            <View style={[styles.backLatestWrap, { right: chatLeft, bottom: 78 }]}>
-              <V2Pressable
-                testID="chat-back-latest"
-                feedback="scale"
-                accessibilityRole="button"
-                accessibilityLabel="回到最新"
-                onPress={() => scrollToLatest(true)}
-              >
-                {({ pressed }) => (
-                  <Capsule radius={26} pressed={pressed} style={styles.backLatestCap}>
-                    <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: c.ink }}>回到最新</Text>
-                  </Capsule>
-                )}
-              </V2Pressable>
-            </View>
-          )}
-
-          {/* 状态与推进控制浮条 .nb */}
-          {statusBarVisible && (
-            <View pointerEvents="box-none" style={[styles.nbWrap, { bottom: 78 }]}>
-              <Rise from={22} duration={APP_MOTION.ringEnter.duration}>
-                <Capsule
-                  radius={26}
-                  style={[
-                    styles.nbCap,
-                    { paddingLeft: 20, paddingRight: p.hostBusy ? 20 : 5 },
-                  ]}
-                >
-                  {p.hostBusy ? (
-                    <View accessibilityLabel="正在回应" accessibilityLiveRegion="polite">
-                      <WaveBars seed={3} count={5} height={30} running />
-                    </View>
-                  ) : p.playback !== 'idle' ? (
-                    <View accessibilityLabel={p.playback === 'speaking' ? '主持人正在说' : '已暂停'} style={styles.nbInner}>
-                      <WaveBars seed={7} count={18} height={30} running={p.playback === 'speaking'} style={{ marginRight: 12 }} />
-                      <ExtraIconButton
-                        testID="talk-playback-toggle"
-                        icon={p.playback === 'speaking' ? 'pause' : 'play'}
-                        size={42}
-                        iconSize={19}
-                        label={p.playback === 'speaking' ? '暂停播报' : '继续播报'}
-                        onPress={p.onTogglePlayback}
-                      />
-                      <ExtraIconButton
-                        testID="talk-playback-stop"
-                        icon="stop"
-                        size={42}
-                        iconSize={19}
-                        label="停止播报"
-                        onPress={p.onStopPlayback}
-                      />
-                    </View>
-                  ) : p.advanceProposal ? (
-                    <View style={styles.nbInner}>
-                      {p.isAdmin ? (
-                        <HoldRingInline
-                          testID="proposal-confirm-btn"
-                          key={p.advanceProposal.scope}
-                          text={p.advanceProposal.actionLabel ?? `按住进入${p.advanceProposal.phaseName}`}
-                          holdMs={p.advanceProposal.holdMs}
-                          disabled={p.advanceProposal.disabled}
-                          onStart={p.advanceProposal.onHoldStart}
-                          onCancel={p.advanceProposal.onHoldCancel}
-                          onDone={p.advanceProposal.onConfirm}
-                        />
-                      ) : (
-                        <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink2, paddingRight: 14 }}>
-                          {`等${p.advanceProposal.adminName || '管理员'}进入${p.advanceProposal.phaseName}`}
-                        </Text>
-                      )}
-                      <IconButton
-                        testID="proposal-dismiss-btn"
-                        icon="x"
-                        size={19}
-                        label="稍后"
-                        style={{ width: 42, height: 42 }}
-                        onPress={p.advanceProposal.onDismiss}
-                      />
-                    </View>
-                  ) : null}
-                </Capsule>
-              </Rise>
-            </View>
-          )}
-
-          {/* @ 提及浮条 */}
-          {mentionBarOpen && (mentionCandidates.showHost || mentionCandidates.peers.length > 0) && (
-            <View
-              testID="talk-mention-bar"
-              style={[
-                styles.mentionBar,
-                {
-                  left: Math.max(16, chatLeft - 25),
-                  maxWidth: w - Math.max(16, chatLeft - 25) - 16,
-                  bottom: 74,
-                  backgroundColor: c.pop,
-                  boxShadow: `${SHADOW.toast}, 0 0 0 1px ${c.hair}`,
-                },
-              ]}
-            >
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 8, alignItems: 'center' }}>
-                {mentionCandidates.showHost && (
-                  <V2Pressable
-                    testID="mention-item-host"
-                    feedback="soft"
-                    accessibilityRole="button"
-                    accessibilityLabel="提及主持人"
-                    onPress={() => insertMentionByName(HOST_MENTION)}
-                    style={styles.mentionItem}
-                  >
-                    <ChatAvatarThumb avatar={p.hostAvatar} size={36} />
-                    <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>主持人</Text>
-                  </V2Pressable>
-                )}
-                {mentionCandidates.peers.map(peer => (
-                  <V2Pressable
-                    key={peer.id}
-                    testID={`mention-item-${peer.id}`}
-                    feedback="soft"
-                    accessibilityRole="button"
-                    accessibilityLabel={`提及${peer.name}`}
-                    onPress={() => insertMentionByName(peer.name)}
-                    style={styles.mentionItem}
-                  >
-                    <ChatAvatarThumb avatar={peer.avatar} size={36} />
-                    <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink }}>{peer.name}</Text>
-                  </V2Pressable>
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* + 更多菜单 .pl0 */}
-          {plusOpen && p.section === 'talk' && (
-            <Rise
-              from={18}
-              duration={APP_MOTION.fadeQuick.duration}
-              style={[
-                styles.plusMenu,
-                {
-                  right: Math.max(20, chatLeft + 50),
-                  bottom: 74,
-                  backgroundColor: mix(c.pop, 0.94),
-                  boxShadow: `${SHADOW.toast}, 0 0 0 0.5px ${c.hair}`,
-                },
-              ]}
-            >
-              <V2Pressable
-                testID="talk-attach-btn"
-                feedback="soft"
-                accessibilityRole="button"
-                accessibilityLabel="附卡"
-                onPress={openSheet}
-                style={styles.plusItem}
-              >
-                <ExtraIcon name="card" size={22} color={c.ink} />
-                <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 19, color: c.ink }}>附卡</Text>
-              </V2Pressable>
-              {p.allowHints && (
-                <V2Pressable
-                  testID="talk-hint-btn"
-                  feedback="soft"
-                  accessibilityRole="button"
-                  accessibilityLabel="要提示"
-                  disabled={p.hintDisabled}
-                  onPress={() => {
-                    setPlusOpen(false);
-                    p.onOpenHints?.();
-                  }}
-                  style={styles.plusItem}
-                >
-                  <ExtraIcon name="hint" size={22} color={c.ink} />
-                  <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 19, color: c.ink }}>要提示</Text>
-                </V2Pressable>
-              )}
-            </Rise>
-          )}
-
-          {/* 底部输入栏 .ip */}
-          <View style={[styles.ipWrap, { left: chatLeft, width: chatW, bottom: 0 }]}>
-          <Capsule radius={32} style={styles.ipCap}>
-            {p.section === 'talk' && (
-              <ChatAvatarButton
-                testID="talk-ask-host"
-                avatar={p.hostAvatar}
-                size={48}
-                ring={false}
-                label="问主持人"
-                onPress={() => {
-                  setPlusOpen(false);
-                  if (mentionsHost(p.draft)) inputRef.current?.focus();
-                  else insertMentionByName(HOST_MENTION);
-                }}
-              />
-            )}
-
-            {attachedCards.map(card => {
-              const landscape = card.ratio > 1;
-              const hCard = landscape ? 34 : 48;
-              return (
-                <V2Pressable
-                  key={card.id}
-                  testID={`composer-attached-${card.id}`}
-                  feedback="scale"
-                  accessibilityRole="button"
-                  accessibilityLabel={`移除附卡 ${p.groupName(card.group)} 第 ${card.order} 张`}
-                  onLongPress={() => openSingleClueById(card.id)}
-                  onPress={() => p.onAttachCardsChange(p.attachedCardIds.filter(id => id !== card.id))}
-                  style={{ marginLeft: 4 }}
-                >
-                  <View style={{ height: hCard, width: hCard * faceRatio(card), borderRadius: 5, overflow: 'hidden' }}>
-                    <ClueFace
-                      clue={card}
-                      side={faceSide(card, card.showBack)}
-                      image={p.clueImage}
-                      size="thumb"
-                      height={hCard}
-                      radius={5}
-                      groupName={p.groupName(card.group)}
-                    />
-                  </View>
-                </V2Pressable>
-              );
-            })}
-
-            {p.voiceState === 'recording' ? (
-              <View style={styles.recordingWave} accessibilityLabel="正在听">
-                <WaveBars seed={5} count={tall ? 44 : 60} height={40} running />
-                {typeof p.voiceSeconds === 'number' && (
-                  <Text style={{ fontFamily: FONT.sans, fontSize: 14, color: c.acc, marginLeft: 8 }}>{p.voiceSeconds}s</Text>
-                )}
-              </View>
-            ) : (
-              <View style={styles.ipInputWrap}>
-                <TextInput
-                  ref={inputRef}
-                  testID="chat-text-input"
-                  accessibilityLabel="输入"
-                  maxLength={300}
-                  editable={!p.inputLocked && p.voiceState !== 'transcribing'}
-                  value={p.draft}
-                  selection={controlledSel}
-                  onChangeText={handleTextChange}
-                  onSelectionChange={e => setCursorPos(e.nativeEvent.selection.start)}
-                  {...(Platform.OS === 'web'
-                    ? ({
-                        onCompositionStart: () => {
-                          composingRef.current = true;
-                        },
-                        onCompositionEnd: () => {
-                          composingRef.current = false;
-                        },
-                      } as Record<string, unknown>)
-                    : null)}
-                  placeholder={placeholderText}
-                  placeholderTextColor={c.ink3}
-                  returnKeyType="send"
-                  onSubmitEditing={submit}
-                  style={[styles.ipInput, { color: c.ink }]}
-                />
-              </View>
-            )}
-
-            {p.canUndoVoice && p.onUndoVoice && (
-              <ExtraIconButton testID="talk-undo-voice" icon="undo" label="撤回语音" onPress={p.onUndoVoice} />
-            )}
-
-            {p.section === 'whisper' ? (
-              <ExtraIconButton testID="whisper-attach-btn" icon="card" label="附卡" onPress={openSheet} />
-            ) : (
-              <ExtraIconButton
-                testID="talk-more-btn"
-                icon="plus"
-                label="更多操作"
-                on={plusOpen}
-                onPress={() => setPlusOpen(v => !v)}
-              />
-            )}
-
-            {p.voiceState === 'recording' ? (
-              <View style={[styles.micPulseRing, { boxShadow: `0 0 0 8px ${mix(c.acc, 0.18)}` }]}>
-                <ExtraIconButton testID="talk-mic-btn" icon="stop" accent size={48} iconSize={19} label="结束录音" onPress={p.onMicPress} />
-              </View>
-            ) : hasContentToSend ? (
-              <>
-                <ExtraIconButton
-                  testID="talk-mic-btn"
-                  icon="mic"
-                  label="语音输入"
-                  disabled={p.voiceState === 'transcribing'}
-                  onPress={p.onMicPress}
-                />
-                <ExtraIconButton
-                  testID="talk-send-btn"
-                  icon="send"
-                  accent
-                  size={48}
-                  label="发送"
-                  disabled={p.sendLocked || p.voiceState === 'transcribing'}
-                  accessibilityState={{ disabled: !p.online || p.sendLocked || p.voiceState === 'transcribing' }}
-                  style={{ marginLeft: 4 }}
-                  onPress={submit}
-                />
-              </>
-            ) : (
-              <ExtraIconButton
-                testID="talk-mic-btn"
-                icon="mic"
-                accent
-                size={48}
-                label="语音输入"
-                disabled={p.voiceState === 'transcribing'}
-                style={{ marginLeft: 4 }}
-                onPress={p.onMicPress}
-              />
-            )}
-          </Capsule>
-          </View>
-
-          {p.tip && <Toast text={p.tip} bottom={144} onPress={p.onDismissTip} label={`关闭提示：${p.tip}`} />}
-        </Animated.View>
       </Frame>
 
       {/* 附卡抽屉 .sh */}
       {sheetOpen && (
-        <View accessibilityViewIsModal testID="clue-attach-sheet" style={[StyleSheet.absoluteFill, { zIndex: 61 }]}>
+        <WebDialogContainer
+          visible={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          accessibilityLabel="选择要引用的线索"
+          accessibilityViewIsModal
+          testID="clue-attach-sheet"
+          style={[StyleSheet.absoluteFill, { zIndex: 61 }]}
+        >
           <BackdropBlur opacity={0.6} blurPx={10} onPress={() => setSheetOpen(false)} label="关闭附卡抽屉" />
           <Rise
             from={80}
@@ -920,7 +1032,7 @@ export function ChatCore(p: ChatCoreProps) {
             style={[
               styles.sheet,
               {
-                height: 430 + db,
+                height: (p.availableCards.length > 0 ? 484 : 430) + db,
                 paddingBottom: db,
                 backgroundColor: mix(c.pop, 0.96),
                 boxShadow: `0 -30px 80px ${mix(c.bg, 0.45)}, 0 0 0 1px ${c.hair}`,
@@ -946,19 +1058,115 @@ export function ChatCore(p: ChatCoreProps) {
                 onPress={commitSheet}
               />
             </View>
+            {p.availableCards.length > 0 && (
+              <View style={styles.sheetFilterBar}>
+                <View style={[styles.sheetSearch, { borderColor: sheetSearchFocused ? c.acc : c.ink3 }]}>
+                  <Icon name="find" size={18} color={c.ink2} />
+                  <V2TextInput
+                    testID="clue-picker-search-input"
+                    accessibilityLabel="搜索线索卡"
+                    value={sheetQuery}
+                    onChangeText={setSheetQuery}
+                    onFocusChange={setSheetSearchFocused}
+                    placeholder="搜索线索"
+                    placeholderTextColor={c.ink3}
+                    returnKeyType="search"
+                    autoCorrect={false}
+                    style={[styles.sheetSearchInput, { color: c.ink }]}
+                  />
+                  {!!sheetQuery && (
+                    <IconButton
+                      testID="clue-picker-search-clear"
+                      icon="x"
+                      size={14}
+                      label="清空线索搜索"
+                      style={{ width: 32, height: 32 }}
+                      onPress={() => setSheetQuery('')}
+                    />
+                  )}
+                </View>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.sheetChipsRow}
+                  style={styles.sheetChipsScroll}
+                >
+                  <V2Pressable
+                    testID="clue-picker-filter-bookmarked"
+                    accessibilityRole="button"
+                    accessibilityLabel="仅看已收藏线索"
+                    accessibilityState={{ selected: sheetBookmarkedOnly }}
+                    onPress={() => setSheetBookmarkedOnly(v => !v)}
+                    style={[
+                      styles.sheetChip,
+                      {
+                        borderColor: sheetBookmarkedOnly ? c.acc : c.hair,
+                        backgroundColor: sheetBookmarkedOnly ? mix(c.acc, 0.16) : 'transparent',
+                      },
+                    ]}
+                  >
+                    <Icon name={sheetBookmarkedOnly ? 'starFill' : 'star'} size={14} color={sheetBookmarkedOnly ? c.acc : c.ink2} />
+                    <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: sheetBookmarkedOnly ? '700' : '500', color: sheetBookmarkedOnly ? c.acc : c.ink2 }}>已收藏</Text>
+                  </V2Pressable>
+                  {hasSheetFacets && sheetFacets.rounds.map(r => {
+                    const on = activeSheetRound === r;
+                    return (
+                      <V2Pressable
+                        key={`sr-${r}`}
+                        testID={`clue-picker-facet-round-${r}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`筛选回合：${r}`}
+                        accessibilityState={{ selected: on }}
+                        onPress={() => setSheetRound(on ? null : r)}
+                        style={[
+                          styles.sheetChip,
+                          { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
+                        ]}
+                      >
+                        <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{r}</Text>
+                      </V2Pressable>
+                    );
+                  })}
+                  {hasSheetFacets && sheetFacets.persons.map(person => {
+                    const on = activeSheetPerson === person;
+                    return (
+                      <V2Pressable
+                        key={`sp-${person}`}
+                        testID={`clue-picker-facet-person-${person}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`筛选人物：${person}`}
+                        accessibilityState={{ selected: on }}
+                        onPress={() => setSheetPerson(on ? null : person)}
+                        style={[
+                          styles.sheetChip,
+                          { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
+                        ]}
+                      >
+                        <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{person}</Text>
+                      </V2Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
             {p.availableCards.length === 0 ? (
               <View testID="clue-picker-empty" style={[styles.sheetScroll, styles.sheetEmpty]}>
                 <Text style={[styles.emptyTitle, { color: c.ink2 }]}>还没有可附上的线索卡</Text>
                 <Text style={[styles.emptyHint, { color: c.ink3 }]}>等搜证获得线索后，可在这里选择并引用</Text>
+              </View>
+            ) : filteredSheetCards.length === 0 ? (
+              <View testID="clue-picker-no-match" style={[styles.sheetScrollFiltered, styles.sheetEmpty]}>
+                <Text style={[styles.emptyTitle, { color: c.ink2 }]}>没有匹配的线索卡</Text>
+                <TextButton testID="clue-picker-filter-reset" text="清除筛选" on onPress={clearSheetFilters} />
               </View>
             ) : (
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.sheetRow}
-                style={styles.sheetScroll}
+                style={styles.sheetScrollFiltered}
               >
-                {p.availableCards.map(card => {
+                {filteredSheetCards.map(card => {
                   const picked = sheetDraftIds.includes(card.id);
                   const cardH = card.ratio > 1 ? 164 : 230;
                   return (
@@ -988,7 +1196,7 @@ export function ChatCore(p: ChatCoreProps) {
               </ScrollView>
             )}
           </Rise>
-        </View>
+        </WebDialogContainer>
       )}
 
       {/* 多张公开线索扇形画廊 .ga */}
@@ -1020,6 +1228,7 @@ export function ChatCore(p: ChatCoreProps) {
           groupName={p.groupName}
           onFlip={p.onFlipClue}
           onToggleSeen={p.onToggleClueSeen}
+          onToggleBookmark={p.onToggleClueBookmark}
           onShown={p.onClueShown}
           onStep={index => setZoom(prev => (prev ? { ...prev, index, from: null } : null))}
           onToGroup={p.onJumpToClues ? () => { setZoom(null); setGallery(null); p.onJumpToClues?.(album[zoom.index]?.id); } : undefined}
@@ -1311,7 +1520,7 @@ const MessageItem = React.memo(function MessageItem({
                   accessibilityLabel={`跳转引用 ${lnk.label}`}
                   disabled={lnk.disabled}
                   onPress={lnk.onPress}
-                  style={[styles.entityChip, { borderColor: c.hair }]}
+                  style={[styles.entityChip, { borderColor: c.controlBorder }]}
                 >
                   <Text style={{ fontFamily: SONG, fontSize: 15, color: lnk.disabled ? c.ink3 : c.ink2 }}>
                     {lnk.page && !lnk.label.includes(String(lnk.page)) ? `${lnk.label} · 第 ${lnk.page} 页` : lnk.label}
@@ -1712,8 +1921,7 @@ const styles = StyleSheet.create({
     fontSize: 19,
     fontFamily: FONT.sans,
     paddingHorizontal: 8,
-    outlineStyle: 'none',
-  } as object,
+  },
   recordingWave: {
     flex: 1,
     flexDirection: 'row',
@@ -1774,6 +1982,53 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     top: 96,
+    height: 300,
+  },
+  sheetFilterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 48,
+    paddingTop: 10,
+  },
+  sheetSearch: {
+    width: 196,
+    height: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderBottomWidth: 1.5,
+  },
+  sheetSearchInput: {
+    flex: 1,
+    minWidth: 0,
+    height: 36,
+    padding: 0,
+    fontSize: 16,
+  },
+  sheetChipsScroll: {
+    flex: 1,
+  },
+  sheetChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingRight: 12,
+  },
+  sheetChip: {
+    height: 32,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  sheetScrollFiltered: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 150,
     height: 300,
   },
   sheetRow: {

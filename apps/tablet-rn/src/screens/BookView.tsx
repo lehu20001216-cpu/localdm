@@ -1,4 +1,5 @@
 import { ActionPressable } from '../components/ActionPressable';
+import { toggleButtonA11y } from '../components/webAria';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -1158,6 +1159,8 @@ export function BookView({
           {/* 左页（奇数对开左页为偶数页，page 1 时左边为合页空白底板） */}
           <Pressable
             testID="book-page-left"
+            accessibilityRole="button"
+            accessibilityLabel={displayLeft === null ? '空白左页' : displayLeft === 0 ? '封面' : `第 ${displayLeft} 页`}
             disabled={displayLeft === null}
             delayLongPress={250}
             onLongPress={() => {
@@ -1205,6 +1208,8 @@ export function BookView({
           {/* 右页 */}
           <Pressable
             testID="book-page-right"
+            accessibilityRole="button"
+            accessibilityLabel={displayRight === null ? '空白右页' : displayRight === 0 ? '封面' : `第 ${displayRight} 页`}
             disabled={displayRight === null}
             delayLongPress={250}
             onLongPress={() => {
@@ -1317,9 +1322,8 @@ export function BookView({
           <>
             {effectivePage >= 1 && (Platform.OS !== 'ios' || nativePencilAvailable) ? <ActionPressable
               testID="book-pen-btn"
-              accessibilityRole="button"
+              {...toggleButtonA11y(penBarOpen)}
               accessibilityLabel={penBarOpen ? '收起手写笔工具' : '打开手写笔工具'}
-              accessibilityState={{ selected: penBarOpen }}
               hitSlop={6}
               onPress={() => {
                 playSfx('tap');

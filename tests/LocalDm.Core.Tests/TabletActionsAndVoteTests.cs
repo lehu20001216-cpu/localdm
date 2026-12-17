@@ -242,8 +242,8 @@ public sealed class TabletActionsAndVoteTests
                 instanceId = identity.GetProperty("instanceId").GetString()
             };
             (await client.PostAsJsonAsync("/tablet/administration", old, ct)).EnsureSuccessStatusCode();
-            content.Set(new FakeTabletContent());
-            content.SetNone();
+            await content.SetAsync(state, new FakeTabletContent());
+            await content.SetNoneAsync(state);
             var stale = await client.PostAsJsonAsync("/tablet/administration", old, ct);
             Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
             using var error = JsonDocument.Parse(await stale.Content.ReadAsStringAsync(ct));
@@ -543,7 +543,7 @@ public sealed class TabletActionsAndVoteTests
                 Assert.DoesNotContain(adminSecret, persistedText, StringComparison.Ordinal);
 
                 // 模拟重新开始/换剧本：角色认领清空，但管理员保留
-                switchable.Set(new FakeTabletContent());
+                await switchable.SetAsync(state1, new FakeTabletContent());
                 using (var catAfterReset = JsonDocument.Parse(await adminClient.GetStringAsync("/tablet/catalog", ct)))
                 {
                     Assert.True(catAfterReset.RootElement.GetProperty("isAdmin").GetBoolean());
@@ -772,6 +772,166 @@ public sealed class TabletActionsAndVoteTests
                 {
                     c.Dispose();
                 }
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class FaultingFlow(Func<Task<TabletFlowActionResult>> handler) : ITabletFlow
+    {
+        public Task<TabletFlowActionResult> ExecuteAsync(
+            TabletUiControlKind kind,
+            TabletActionContext context,
+            string actorLabel,
+            CancellationToken cancellationToken) => handler();
+    }
+
+    [Fact]
+    public async Task Tablet_flow_returns_http_503_STORAGE_FAILED_without_publishing_state_event_when_storage_fails()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-flow-503-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var content = new FakeTabletContent();
+            var projection = new TabletUiProjection
+            {
+                SessionId = "s-fault",
+                Title = content.StoryTitle,
+                State = "Playing",
+                PhaseId = "phase-1",
+                PhaseTitle = "讨论",
+                PhaseIndex = 1,
+                PhaseCount = 3,
+                Phases = [],
+                Revision = 2,
+                Controls =
+                [
+                    new TabletUiControl
+                    {
+                        Kind = TabletUiControlKind.Advance,
+                        Label = "进入下一阶段",
+                        Visible = true,
+                        Enabled = true,
+                    },
+                ],
+                ControlsNote = "可在平板或电脑上操作",
+                ReleasedMaterialCount = 0,
+                Messages = [],
+                NextSequence = 0,
+                HostBusy = false,
+                HostSpeaking = false,
+            };
+
+            Func<Task<TabletFlowActionResult>> currentBehavior = () =>
+                throw new Microsoft.Data.Sqlite.SqliteException("SQLite Error 5: 'database is locked' at C:\\secret\\sessions.db", 5);
+            var flow = new FaultingFlow(() => currentBehavior());
+
+            var app = TabletWebHost.Create(
+                content,
+                new EmptyPublicFeedSource(),
+                ["--urls", TabletTestEndpoint.ListenUrl],
+                root,
+                ui: new FakeUiSource(projection),
+                flow: flow);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
+            try
+            {
+                using var admin = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                admin.DefaultRequestHeaders.Add("X-LocalDm-Device", "faultadmindevice1234");
+                admin.DefaultRequestHeaders.Add("X-LocalDm-Secret", "faultadminsecret0123456789abcdef0123456789");
+                Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+                var state = app.Services.GetRequiredService<TabletSpikeState>();
+                Assert.True(state.SetRoleAdmin("r1", true));
+
+                // Open SSE stream to confirm failed flow actions do NOT publish a "state" event.
+                using var sseClient = new HttpClient { BaseAddress = admin.BaseAddress };
+                sseClient.DefaultRequestHeaders.Add("X-LocalDm-Device", "faultadmindevice1234");
+                sseClient.DefaultRequestHeaders.Add("X-LocalDm-Secret", "faultadminsecret0123456789abcdef0123456789");
+                using var sseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                using var sseResponse = await sseClient.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, sseCts.Token);
+                sseResponse.EnsureSuccessStatusCode();
+                await using var sseStream = await sseResponse.Content.ReadAsStreamAsync(sseCts.Token);
+                using var sseReader = new StreamReader(sseStream);
+                var sseLines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                var sseReaderTask = Task.Run(async () =>
+                {
+                    try
+                    {
+                        while (!sseCts.IsCancellationRequested)
+                        {
+                            var line = await sseReader.ReadLineAsync(sseCts.Token);
+                            if (line is null) break;
+                            sseLines.Enqueue(line);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                }, CancellationToken.None);
+
+                // Allow initial SSE connection handshake to settle, then clear any initial lines.
+                await Task.Delay(150, ct);
+                while (sseLines.TryDequeue(out _)) { }
+
+                // Case 1: Uncaught SqliteException thrown by flow.ExecuteAsync
+                using (var resp = await admin.PostAsJsonAsync("/tablet/flow", new
+                {
+                    kind = TabletUiControlKind.Advance,
+                    operationId = "op-sqlite-fault",
+                    sessionId = "s-fault",
+                    contentGeneration = 0,
+                    phaseId = "phase-1",
+                    expectedRevision = 2,
+                }, ct))
+                {
+                    Assert.Equal(HttpStatusCode.ServiceUnavailable, resp.StatusCode);
+                    var body = await resp.Content.ReadAsStringAsync(ct);
+                    using var doc = JsonDocument.Parse(body);
+                    Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+                    Assert.Equal("STORAGE_FAILED", doc.RootElement.GetProperty("code").GetString());
+                    var message = doc.RootElement.GetProperty("message").GetString();
+                    Assert.False(string.IsNullOrWhiteSpace(message));
+                    Assert.DoesNotContain("SQLite", message!, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("sessions.db", message!, StringComparison.OrdinalIgnoreCase);
+                }
+
+                // Case 2: Structured 503 STORAGE_FAILED result returned by flow.ExecuteAsync
+                currentBehavior = () => Task.FromResult(
+                    new TabletFlowActionResult(false, "STORAGE_FAILED", "存档写入失败，操作未生效。", 503));
+                using (var resp = await admin.PostAsJsonAsync("/tablet/flow", new
+                {
+                    kind = TabletUiControlKind.Advance,
+                    operationId = "op-storage-result",
+                    sessionId = "s-fault",
+                    contentGeneration = 0,
+                    phaseId = "phase-1",
+                    expectedRevision = 2,
+                }, ct))
+                {
+                    Assert.Equal(HttpStatusCode.ServiceUnavailable, resp.StatusCode);
+                    var body = await resp.Content.ReadAsStringAsync(ct);
+                    using var doc = JsonDocument.Parse(body);
+                    Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+                    Assert.Equal("STORAGE_FAILED", doc.RootElement.GetProperty("code").GetString());
+                    Assert.Equal("存档写入失败，操作未生效。", doc.RootElement.GetProperty("message").GetString());
+                }
+
+                // Verify no "state" SSE event was emitted by either failure.
+                await Task.Delay(250, ct);
+                await sseCts.CancelAsync();
+                await sseReaderTask;
+                Assert.DoesNotContain(sseLines, line => line.Contains("event: state", StringComparison.Ordinal));
             }
             finally
             {

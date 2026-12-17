@@ -105,6 +105,12 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
 
     public (ScriptPackage? Package, Session? Session) ReadCurrentSessionSnapshot()
     {
+        if (_directSession is not null)
+        {
+            var snap = _directSession.ReadSnapshot();
+            return (snap.Package, snap.Session);
+        }
+
         (ScriptPackage? Package, Session? Session) Read()
         {
             var view = _session();

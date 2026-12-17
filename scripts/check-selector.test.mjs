@@ -18,7 +18,7 @@ function hasPwsh() {
   return !probe.error && probe.status === 0
 }
 
-test('scripts/check.ps1 contract: CSS scope and zero-match full-suite fallback for frontend, dotnet, and flutter', () => {
+test('scripts/check.ps1 contract: CSS scope and zero-match full-suite fallback for frontend and dotnet', () => {
   const script = fs.readFileSync(checkPs1Path, 'utf8')
 
   // 1. Frontend scope tracks .css files and sets FullSuite on unmatched sources or style changes
@@ -30,10 +30,29 @@ test('scripts/check.ps1 contract: CSS scope and zero-match full-suite fallback f
   assert.match(script, /src\/LocalDm\\\.Core\/\(Game\|Domain\|Tablet\|Hosting\)\//)
   assert.match(script, /Test-SourceHasRelatedTests\s+\$srcFile\s+\$searchDirs/)
   assert.match(script, /\$unmatchedDotnetSources\s*\+=\s*\$srcFile/)
+})
 
-  // 3. Flutter falls back to full flutter test when lib changes match 0 tests
-  assert.match(script, /\$runFlutterFullTests\s*=\s*\$changedFlutterLib\s*-and\s*\$flutterTestFiles\.Count\s*-eq\s*0/)
-  assert.match(script, /if\s*\(\$Full\s*-or\s*\$runFlutterFullTests\)/)
+test('scripts/check.ps1 contract: tablet-rn ESLint in incremental and -Full modes, and $allStaged selector check', () => {
+  const script = fs.readFileSync(checkPs1Path, 'utf8')
+
+  // 1. Selector contract check uses $allStaged so -Frontend runs do not strip scripts/ paths
+  assert.match(
+    script,
+    /if\s*\(!\$Plan\s*-and\s*\(\$allStaged\s*-match\s*'\^\(scripts\/\(check\\\.ps1\|check-selector\\\.test\\\.mjs\)\|apps\/tablet-rn\/scripts\/run-jest-ci\\\.cjs\)\$'\)\)/,
+  )
+
+  // 2. Incremental mode runs pnpm run lint for both pc-ui and tablet-rn without a pc-ui-only guard
+  assert.match(
+    script,
+    /if\s*\(\$scope\.Typecheck\s*-or\s*\$Frontend\)\s*\{\s*pnpm run typecheck\s*Test-Step\s*"\$app typecheck"\s*pnpm run lint\s*Test-Step\s*"\$app lint"\s*\}/,
+  )
+  assert.doesNotMatch(script, /if\s*\(\$app\s*-eq\s*'pc-ui'\)\s*\{\s*(?:npm|pnpm) run lint/)
+
+  // 3. -Full mode runs tablet-rn pnpm run lint between npx tsc --noEmit and pnpm run test:ci
+  assert.match(
+    script,
+    /npx tsc --noEmit[\s\S]*?Test-Step 'tablet-rn 类型检查'[\s\S]*?pnpm run lint[\s\S]*?Test-Step 'tablet-rn lint'[\s\S]*?pnpm run test:ci[\s\S]*?Test-Step 'tablet-rn jest'/,
+  )
 })
 
 test('C# external-package tests use explicit Assert.Skip instead of silent early return', () => {

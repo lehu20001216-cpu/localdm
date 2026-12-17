@@ -92,9 +92,14 @@ public sealed class MineruPageExtractor : IPageExtractor, IDisposable
 
         try
         {
-            var identity = await runner.GetIdentityAsync(timeoutCts.Token).ConfigureAwait(false);
-            var serverJson = await runner.RunStatusAsync("server", timeoutCts.Token).ConfigureAwait(false);
-            var telemetryJson = await runner.RunStatusAsync("telemetry", timeoutCts.Token).ConfigureAwait(false);
+            var identityTask = runner.GetIdentityAsync(timeoutCts.Token);
+            var serverTask = runner.RunStatusAsync("server", timeoutCts.Token);
+            var telemetryTask = runner.RunStatusAsync("telemetry", timeoutCts.Token);
+            await Task.WhenAll(identityTask, serverTask, telemetryTask).ConfigureAwait(false);
+
+            var identity = await identityTask.ConfigureAwait(false);
+            var serverJson = await serverTask.ConfigureAwait(false);
+            var telemetryJson = await telemetryTask.ConfigureAwait(false);
             var (home, telemetry) = MineruPrivacyPreflight.ReadStatusJson(serverJson, telemetryJson);
             var preflight = new MineruPrivacyPreflight(appOwnedHome).Evaluate(identity, home, telemetry);
 
