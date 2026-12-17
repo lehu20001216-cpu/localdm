@@ -197,13 +197,18 @@ async function installBridge(
 
     Object.defineProperty(window, '__testBridge', {
       value: {
-        setScene: (next: { page?: StartPage; lightTheme?: boolean; prepared?: boolean }) => {
+        setScene: (next: { page?: StartPage; lightTheme?: boolean; prepared?: boolean; emptySession?: boolean }) => {
           if (next.page) {
             state.page = next.page
             state.wizard = next.page === 'wizard' ? structuredClone(wizardPayload) : null
           }
           if (typeof next.lightTheme === 'boolean') {
             state.setup.lightTheme = next.lightTheme
+          }
+          if (next.emptySession) {
+            state.session.hasSession = false
+            state.session.state = 'Empty'
+            ;(state.setup as Record<string, unknown>).feedback = false
           }
           if (typeof next.prepared === 'boolean') {
             state.session.state = next.prepared ? 'Prepared' : 'Playing'
@@ -505,5 +510,66 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     expect(box).not.toBeNull()
     expect(box!.x).toBeGreaterThanOrEqual(-1)
     expect(box!.x + box!.width).toBeLessThanOrEqual(321)
+  })
+
+  test('Desktop 1280x800 preserves v2 design oracle layouts across Prep, Host, Settings, Voice, and Wizard', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await installBridge(page, 'host', { prepared: false })
+    await page.waitForTimeout(300)
+
+    // #06 Host: 3-column seat grid on desktop
+    const hostSeatCols = await page.locator('#dm-v2 .seats').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)
+    expect(hostSeatCols).toBe(3)
+
+    // #05 Prep: semicircular arc positioning preserved on desktop (> 640px)
+    await page.evaluate(() => {
+      (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'host', prepared: true })
+    })
+    await page.waitForTimeout(250)
+    const prepArcStyle = await page.locator('#dm-v2 .prep .arc').evaluate(el => {
+      const s = getComputedStyle(el)
+      return { position: s.position, display: s.display }
+    })
+    expect(prepArcStyle.position).toBe('absolute')
+    expect(prepArcStyle.display).not.toBe('grid')
+
+    const prepGoBox = await page.locator('#dm-v2 .prep .go1').boundingBox()
+    expect(prepGoBox).not.toBeNull()
+    expect(prepGoBox!.x).toBeGreaterThan(900)
+    expect(prepGoBox!.y + prepGoBox!.height).toBeLessThanOrEqual(802)
+
+    // #09 Settings: voices fit without horizontal scroll clipping on desktop
+    await page.evaluate(() => {
+      (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'settings', emptySession: true })
+    })
+    await page.waitForTimeout(250)
+    const voicesFit = await page.locator('#dm-v2 .settings-screen .voices').evaluate(el => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }))
+    expect(voicesFit.scrollWidth).toBeLessThanOrEqual(voicesFit.clientWidth + 1)
+
+    // #10 Voice recording: prompt (.read) above waveform (.wave) above controls (.rb)
+    await page.locator('#dm-v2 .vo.me').first().click()
+    await page.waitForTimeout(250)
+    const readBox = await page.locator('#dm-v2 .settings-screen .read').boundingBox()
+    const waveBox = await page.locator('#dm-v2 .settings-screen .wave').boundingBox()
+    const rbBox = await page.locator('#dm-v2 .settings-screen .rb').boundingBox()
+    expect(readBox).not.toBeNull()
+    expect(waveBox).not.toBeNull()
+    expect(rbBox).not.toBeNull()
+    expect(waveBox!.y).toBeGreaterThan(readBox!.y)
+    expect(rbBox!.y).toBeGreaterThan(waveBox!.y)
+
+    // #04 Import Wizard: paper stack (.pg0) protrudes cleanly above folder pocket (.fdr)
+    await page.evaluate(() => {
+      (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'wizard' })
+    })
+    await page.waitForTimeout(250)
+    const pgBox = await page.locator('#dm-v2 .import-screen .drop .pg0').first().boundingBox()
+    const fdrBox = await page.locator('#dm-v2 .import-screen .drop .fdr').boundingBox()
+    expect(pgBox).not.toBeNull()
+    expect(fdrBox).not.toBeNull()
+    expect(fdrBox!.y).toBeGreaterThan(pgBox!.y + 40)
   })
 })
