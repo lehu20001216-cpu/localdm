@@ -240,7 +240,7 @@ export function isReceipt(v:unknown):v is PcCommandReceipt{return object({accept
 export function isEmptyCommand(v:string):v is EmptyCommand{return (emptyCommands as readonly string[]).includes(v)}
 export function isIdempotentRetrySafeCommand(v:string):v is IdempotentRetrySafeCommand{return (idempotentRetrySafeCommands as readonly string[]).includes(v)}
 export function getCommandRetrySafety(v:string):CommandRetrySafety{return isIdempotentRetrySafeCommand(v)?'safe-idempotent':'non-idempotent'}
-export function isSerializedSettingsOrZoomCommand(v:string):boolean{return v.startsWith('settings.')||v==='window.zoom'}
+export function isSerializedSettingsOrZoomCommand(v:string):boolean{return v.startsWith('settings.')||v==='window.zoom'||v==='host.set-bgm-volume'}
 export function isMineruReadinessProbeData(v:unknown):v is PcMineruReadinessProbeData{return mineruReadinessProbeData(v)}
 export function deriveFallbackMineruReadiness(
   setup?:Pick<PcSetupState,'mineruAvailable'|'mineruExecutable'|'ocrPythonPath'|'diagnostics'>|null,
