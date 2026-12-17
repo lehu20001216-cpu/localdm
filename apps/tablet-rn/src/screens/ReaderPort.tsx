@@ -23,6 +23,7 @@ export type ReaderBinding = {
   pageCount: number;
   cover: ImageSource | null;
   hasCover: boolean;
+  pageAspectRatio?: number | null;
   onNavigate: (page: number) => void;
   onUnseal: (page: number) => void;
   jumpOpen: boolean;
@@ -232,6 +233,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     layout,
     penBarOpen: !native && b.penOpen,
     scale: s,
+    pageAspectRatio: b.pageAspectRatio,
   });
   const stage = layout === 'fit'
     ? <ScrollView key={key} testID="reader-fit" style={[StyleSheet.absoluteFill, { top: stageLayout.stageTop, bottom: stageLayout.stageBottomReserve }]}

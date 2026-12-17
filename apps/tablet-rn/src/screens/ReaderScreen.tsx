@@ -1563,6 +1563,7 @@ export function ReaderScreen({
     };
     return renderFrame({
       pageKind, stage: readingStage, pageCount, displayPage, hasCover: hasRoleCover, cover: typeof coverSrc === 'number' ? null : coverSrc,
+      pageAspectRatio: activeManualAspect,
       onNavigate: go,
       onUnseal: n => {
         if (isRole && n === openedPages + 1 && n <= pageCount) {

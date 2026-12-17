@@ -1,15 +1,16 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
+import { View } from 'react-native';
 import { computeBookStage } from '../src/data/bookLayout';
 import { computeReaderStageLayout } from '../src/utils/readerLayout';
 import type { V2Clue } from '../src/v2/ClueCard';
 import { CluesView } from '../src/v2/CluesView';
 import type { FrameProps } from '../src/v2/Frame';
 import { V2Provider } from '../src/v2/theme';
+import { ChatCore } from '../src/v2-pages/ChatCore';
 import { PEN_COLORS } from '../src/v2-pages/PenToolbar';
 import { ReaderView, type ReaderPageItem, type ReaderViewProps } from '../src/v2-pages/ReaderView';
 import { TalkView } from '../src/v2-pages/TalkView';
-import { WhisperView } from '../src/v2-pages/WhisperView';
 
 const { createRoot } = require('react-dom/client');
 
@@ -488,26 +489,13 @@ describe('平板端全页面防重叠几何回归测试', () => {
         expect(scrollStyle.flex).toBe(1);
         expect(scrollStyle.overflow).toBe('hidden');
 
-        // 3) 计算真实几何边界：headerBox.bottom <= scrollViewport.top <= firstRow.top
-        const headerContentH = 46; // 顶栏内 IconButton / 筛选胶囊最小高度
-        const headerHeight = num(headerStyle.paddingTop) + headerContentH + num(headerStyle.paddingBottom);
-        const headerBox: Rect = {
-          left: 0,
-          top: 0,
-          right: vp.width,
-          bottom: headerHeight,
-          width: vp.width,
-          height: headerHeight,
-        };
-        const scrollViewportTop = headerBox.bottom;
-        const firstRowTop = scrollViewportTop + num(scrollContentStyle.paddingTop);
-
-        expect(headerStyle.paddingTop).toBeGreaterThanOrEqual(14 + dt);
-        expect(headerStyle.paddingLeft).toBeGreaterThanOrEqual(46 + dl);
-        expect(headerStyle.paddingRight).toBeGreaterThanOrEqual(46 + dr);
-        expect(scrollContentStyle.paddingBottom).toBeGreaterThanOrEqual(30 + db);
-        expect(headerBox.bottom).toBeLessThanOrEqual(scrollViewportTop);
-        expect(headerBox.bottom).toBeLessThan(firstRowTop);
+        // 3) 直接校验顶栏与滚动内容的实际安全区 padding 数值
+        expect(num(headerStyle.paddingTop)).toBeGreaterThanOrEqual(14 + dt);
+        expect(num(headerStyle.paddingBottom)).toBeGreaterThanOrEqual(16);
+        expect(num(headerStyle.paddingLeft)).toBeGreaterThanOrEqual(46 + dl);
+        expect(num(headerStyle.paddingRight)).toBeGreaterThanOrEqual(46 + dr);
+        expect(num(scrollContentStyle.paddingTop)).toBeGreaterThanOrEqual(8);
+        expect(num(scrollContentStyle.paddingBottom)).toBeGreaterThanOrEqual(30 + db);
       });
     }
 
@@ -867,21 +855,34 @@ describe('平板端全页面防重叠几何回归测试', () => {
         expect(dockVisibleRect.bottom).toBeLessThanOrEqual(navRect.top);
       });
 
-      it(`${vp.name}: 私聊页（离线副标题 + 顶部任务胶囊 + 键盘弹起）零重叠`, () => {
+      it(`${vp.name}: 私聊页（离线副标题 + topOverlay 悬浮胶囊 + 键盘弹起）零重叠`, () => {
         mockWindow = { width: vp.width, height: vp.height };
         mockInsets = vp.insets;
         mockKeyboardInset = 320;
         const dt = Math.max(0, vp.insets.top - 12);
 
         renderInV2(
-          <WhisperView
+          <ChatCore
             {...commonChatProps}
+            section="whisper"
+            roles={[]}
+            allowHints={false}
+            advanceProposal={null}
+            privateSubtitle="仅你可见"
             frame={{ ...BASE_FRAME, network: 'offline' }}
             online={false}
-            downloadBanner={{ state: 'downloading', progress: 0.5 }}
+            topOverlay={
+              <View
+                testID="whisper-top-overlay"
+                style={{ position: 'absolute', top: 74 + dt, left: 24, right: 24, height: 46 }}
+              />
+            }
           />,
         );
 
+        const topOverlayEl = container.querySelector('[data-testid="whisper-top-overlay"]');
+        expect(topOverlayEl).not.toBeNull();
+        const topOverlayRect = rectFromAbsStyle(readStyle(topOverlayEl), vp);
         const listRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="chat-list-frame"]')), vp);
         const dockStyle = readStyle(container.querySelector('[data-testid="chat-bottom-dock"]'));
         const dockBottomY = vp.height - num(dockStyle.bottom);
@@ -894,8 +895,10 @@ describe('平板端全页面防重叠几何回归测试', () => {
           height: 124,
         };
 
-        // 私聊离线副标题 + 顶部秘密提交胶囊（bottom = 74 + dt + 46 = 120 + dt）
-        expect(listRect.top).toBeGreaterThanOrEqual(120 + dt);
+        // 私聊离线副标题（+34）+ topOverlay 悬浮胶囊（+56）：chTop = 66 + dt + 34 + 56 = 156 + dt >= topOverlay.bottom (120 + dt)
+        expect(listRect.top).toBeGreaterThanOrEqual(topOverlayRect.bottom);
+        expect(listRect.top).toBeGreaterThanOrEqual(156 + dt);
+        expect(rectsOverlap(listRect, topOverlayRect)).toBe(false);
         expect(rectsOverlap(listRect, dockVisibleRect)).toBe(false);
         expect(listRect.bottom).toBeLessThanOrEqual(dockVisibleRect.top);
       });

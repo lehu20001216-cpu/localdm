@@ -194,7 +194,7 @@ export function BookPageFace({
               source={src}
               nightMode={app.night}
               paperTone={paperTone}
-              contentFit="cover"
+              contentFit={isRole ? 'cover' : 'contain'}
               blurRadius={Platform.OS === 'ios' ? 12 : 7}
               style={StyleSheet.absoluteFill}
             />
@@ -228,7 +228,7 @@ export function BookPageFace({
               source={src}
               nightMode={app.night}
               paperTone={paperTone}
-              contentFit="cover"
+              contentFit="contain"
               style={StyleSheet.absoluteFill}
             />
           )

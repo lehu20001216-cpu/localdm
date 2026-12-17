@@ -121,9 +121,14 @@ jest.mock('expo-image', () => {
     },
   };
 });
-jest.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ top: 24, right: 0, bottom: 20, left: 0 }),
-}));
+jest.mock('react-native-safe-area-context', () => {
+  const React = require('react');
+  const insets = { top: 24, right: 0, bottom: 20, left: 0 };
+  return {
+    useSafeAreaInsets: () => insets,
+    SafeAreaInsetsContext: React.createContext(insets),
+  };
+});
 jest.mock('react-native-svg', () => {
   const React = require('react');
   const box = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
@@ -216,6 +221,7 @@ jest.mock('react-native-reanimated', () => {
 jest.mock('react-native', () => {
   const React = require('react');
   return {
+    Alert: { alert: jest.fn() },
     Platform: { OS: 'ios', select: (obj: Record<string, unknown>) => obj.ios ?? obj.default },
     AppState: { addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
@@ -250,8 +256,16 @@ jest.mock('react-native', () => {
         typeof children === 'function' ? children({ pressed: false }) : children,
       );
     },
-    ScrollView: ({ children, testID, style }: any) =>
-      React.createElement('div', { 'data-testid': testID, ...mockSerializeStyleAttrs(style) }, children),
+    ScrollView: ({ children, testID, style, contentContainerStyle }: any) =>
+      React.createElement(
+        'div',
+        {
+          'data-testid': testID,
+          ...mockSerializeStyleAttrs(style),
+          'data-content-style': JSON.stringify(mockFlattenStyle(contentContainerStyle)),
+        },
+        children,
+      ),
     TextInput: ({ testID, value, onChangeText }: any) =>
       React.createElement('input', {
         'data-testid': testID,
@@ -263,6 +277,15 @@ jest.mock('react-native', () => {
 });
 
 const { ReaderScreen } = require('../src/screens/ReaderScreen') as typeof import('../src/screens/ReaderScreen');
+const { ReaderPort } = require('../src/screens/ReaderPort') as typeof import('../src/screens/ReaderPort');
+const { BookView } = require('../src/screens/BookView') as typeof import('../src/screens/BookView');
+
+function readNodeContentStyle(container: HTMLElement, testID: string): Record<string, any> {
+  const el = container.querySelector(`[data-testid="${testID}"]`);
+  expect(el).not.toBeNull();
+  const raw = el!.getAttribute('data-content-style') ?? '{}';
+  return JSON.parse(raw);
+}
 
 function readNodeStyle(container: HTMLElement, testID: string): Record<string, any> {
   const el = container.querySelector(`[data-testid="${testID}"]`);
@@ -586,5 +609,179 @@ describe('流程手册（Handbook / Manual）无白色边框、柔和层级与�
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  test.each([
+    { label: '瘦长流程图（aspect=0.45）', imgW: 900, imgH: 2000, expectScrollable: true },
+    { label: '横宽图（aspect=1.6）', imgW: 1600, imgH: 1000, expectScrollable: false },
+  ])(
+    '真实组合 ReaderScreen + ReaderPort（适宽模式 fit，%s）：外层滚动高度与内层手册页高度一致，既不截断长图也不给宽图留多余空白',
+    async ({ imgW, imgH, expectScrollable }) => {
+      jest.useFakeTimers();
+      try {
+        mockApp = new AppState();
+        mockApp.online = true;
+        mockApp.handbookPageCount = 3;
+        mockApp.handbookPage = 2;
+        mockApp.readingLayout = 'fit';
+
+        const pdfProps = {
+          visible: false,
+          stage: 'pick' as const,
+          totalPages: 3,
+          openedPages: 3,
+          progress: 0,
+          onExportAll: () => {},
+          onShare: () => {},
+          onRetry: () => {},
+          onClose: () => {},
+        };
+
+        await act(async () => {
+          root.render(
+            <V2Provider dark glass="regular" reduced palette={mockPalette}>
+              <ReaderScreen
+                mode="manual"
+                renderFrame={(pages) => (
+                  <ReaderPort
+                    pages={pages}
+                    justReconnected={false}
+                    onDevices={() => {}}
+                    openPdf={() => {}}
+                    pdf={pdfProps}
+                  />
+                )}
+              />
+            </V2Provider>,
+          );
+        });
+        await act(async () => {
+          jest.advanceTimersByTime(1000);
+        });
+
+        await act(async () => {
+          for (const img of mockCapturedImages) {
+            img.onLoad?.({ source: { width: imgW, height: imgH } });
+          }
+        });
+
+        const expectedRatio = imgW / imgH;
+        const expectedStage = computeReaderStageLayout({
+          width: 1194,
+          height: 834,
+          dt: 12,
+          db: 12,
+          dl: 0,
+          dr: 0,
+          layout: 'fit',
+          pageAspectRatio: expectedRatio,
+        });
+        const a4FallbackStage = computeReaderStageLayout({
+          width: 1194,
+          height: 834,
+          dt: 12,
+          db: 12,
+          dl: 0,
+          dr: 0,
+          layout: 'fit',
+        });
+
+        const fitScrollContent = readNodeContentStyle(container, 'reader-fit');
+        const centerSlot = readNodeStyle(container, 'reader-page-slot-2');
+
+        expect(centerSlot.width).toBe(expectedStage.fitWidth);
+        expect(centerSlot.height).toBe(Math.max(100, Math.round(expectedStage.fitWidth / expectedRatio)));
+        expect(fitScrollContent.height).toBe(Math.max(expectedStage.fitHeight, expectedStage.fitViewHeight));
+
+        if (expectScrollable) {
+          // 长图场景：外层 ScrollView 内容高度必须完全容纳内层纸页高度，且显著高于 A4 默认值（不截断底部）
+          expect(fitScrollContent.height).toBe(centerSlot.height);
+          expect(fitScrollContent.height).toBeGreaterThan(a4FallbackStage.fitHeight);
+        } else {
+          // 宽图场景：外层 ScrollView 内容高度等于视口高度，不会按 A4 比例撑出大片多余空白
+          expect(fitScrollContent.height).toBe(expectedStage.fitViewHeight);
+          expect(fitScrollContent.height).toBeLessThan(a4FallbackStage.fitHeight);
+        }
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  test('BookView 双页摊开模式（流程手册 isRole=false）：页面图片使用 contentFit="contain"，不裁切非 A4 手册边缘', async () => {
+    mockApp = new AppState();
+    mockApp.online = true;
+    mockApp.handbookPageCount = 4;
+    mockApp.handbookPage = 2;
+
+    await act(async () => {
+      root.render(
+        <BookView
+          page={2}
+          pageCount={4}
+          opened={4}
+          isRole={false}
+          pageKind="handbook"
+          width={1194}
+          height={834}
+          setPage={() => {}}
+          onExit={() => {}}
+        />,
+      );
+    });
+
+    expect(mockCapturedImages.length).toBeGreaterThan(0);
+    for (const img of mockCapturedImages) {
+      expect(img.contentFit).toBe('contain');
+    }
+  });
+
+  test('ReaderView 放大阅读浮层（zoomIndex + section="manual"）：按真实宽高比计算卡片高度且以 isManual=true（contain、无 scanCrop）渲染', async () => {
+    const props = makeHandbookReaderViewProps({ zoomIndex: 1 });
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced palette={mockPalette}>
+          <ReaderView {...props} />
+        </V2Provider>,
+      );
+    });
+
+    const zoomPageEl = container.querySelector('[data-testid="reader-zoom-page"]');
+    expect(zoomPageEl).not.toBeNull();
+    const zoomPageStyle = readNodeStyle(container, 'reader-zoom-page');
+    // 第 2 页静态 aspectRatio = 16/9，放大卡片高度应严格按 16:9 计算而非写死 A4 0.7071
+    expect(Math.abs(zoomPageStyle.width / zoomPageStyle.height - 16 / 9) / (16 / 9)).toBeLessThan(0.02);
+
+    const zoomImgEl = zoomPageEl!.querySelector('[data-testid="handbook-expo-image"]');
+    expect(zoomImgEl).not.toBeNull();
+    expect(zoomImgEl!.getAttribute('data-content-fit')).toBe('contain');
+    const zoomImgStyle = JSON.parse(zoomImgEl!.getAttribute('data-style') ?? '{}');
+    expect(zoomImgStyle.left).toBe(0);
+    expect(zoomImgStyle.right).toBe(0);
+    expect(zoomImgStyle.top).toBe(0);
+    expect(zoomImgStyle.bottom).toBe(0);
+
+    // 动态 onLoad（无静态 aspectRatio 时）上报瘦长比例（900x1800 = 0.5）后，放大卡片高度同步按真实比例更新
+    const dynamicPages: ReaderPageItem[] = [
+      { index: 0, pageNum: 1, source: { uri: 'https://host/tablet/handbook/source/1' } },
+      { index: 1, pageNum: 2, source: { uri: 'https://host/tablet/handbook/source/2' } },
+    ];
+    mockCapturedImages.length = 0;
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced palette={mockPalette}>
+          <ReaderView {...makeHandbookReaderViewProps({ pages: dynamicPages, displayTotalPages: 2, zoomIndex: 1 })} />
+        </V2Provider>,
+      );
+    });
+
+    const zoomCaptured = [...mockCapturedImages].reverse().find((img) => img.uri.endsWith('/handbook/source/2'));
+    expect(zoomCaptured?.onLoad).toBeDefined();
+    await act(async () => {
+      zoomCaptured!.onLoad!({ source: { width: 900, height: 1800 } });
+    });
+
+    const updatedZoomStyle = readNodeStyle(container, 'reader-zoom-page');
+    expect(Math.abs(updatedZoomStyle.width / updatedZoomStyle.height - 0.5) / 0.5).toBeLessThan(0.02);
   });
 });
