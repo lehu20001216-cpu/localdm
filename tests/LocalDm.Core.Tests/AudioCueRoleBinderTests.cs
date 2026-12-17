@@ -1,4 +1,5 @@
 using LocalDm.Core.Domain;
+using LocalDm.Core.Import;
 
 namespace LocalDm.Tests;
 
@@ -64,5 +65,107 @@ public sealed class AudioCueRoleBinderTests
         Assert.Empty(AudioCueRoleBinder.Bind(null, Roles));
         var cues = new[] { new PhaseAudioCue("cue-1", "bgm", "audio/林默.mp3") };
         Assert.Same(cues, AudioCueRoleBinder.Bind(cues, []));
+    }
+
+    [Fact]
+    public void Longest_role_name_wins_without_colliding_with_shorter_prefix_role()
+    {
+        string[] overlappingRoles = ["林晓", "林晓明"];
+
+        var result = AudioCueRoleBinder.BindWithDiagnostics(
+            [
+                new PhaseAudioCue("cue-longer", "spoiler", "audio/林晓明_独白.mp3", "单人独白"),
+                new PhaseAudioCue("cue-shorter", "spoiler", "audio/林晓_独白.mp3", "单人独白"),
+            ],
+            overlappingRoles);
+
+        Assert.False(result.HasErrors);
+        Assert.Equal("林晓明", result.Cues[0].TargetRoleId);
+        Assert.True(result.Cues[0].IsPrivateCue);
+        Assert.Equal("林晓", result.Cues[1].TargetRoleId);
+        Assert.True(result.Cues[1].IsPrivateCue);
+    }
+
+    [Fact]
+    public void Ascii_role_names_respect_word_boundaries()
+    {
+        string[] asciiRoles = ["Al", "Alex"];
+
+        var result = AudioCueRoleBinder.BindWithDiagnostics(
+            [
+                new PhaseAudioCue("cue-alex", "sfx", "audio/Alex_intro.mp3"),
+                new PhaseAudioCue("cue-al", "sfx", "audio/Al-secret.mp3"),
+                new PhaseAudioCue("cue-signal", "bgm", "audio/Signal.mp3"),
+            ],
+            asciiRoles);
+
+        Assert.False(result.HasErrors);
+        Assert.Equal("Alex", result.Cues[0].TargetRoleId);
+        Assert.Equal("Al", result.Cues[1].TargetRoleId);
+        Assert.Null(result.Cues[2].TargetRoleId);
+    }
+
+    [Fact]
+    public void Genuinely_ambiguous_filename_is_flagged_as_error_in_binder_and_package_linter()
+    {
+        string[] overlappingRoles = ["林晓", "林晓明"];
+        var ambiguousCue = new PhaseAudioCue("cue-ambiguous", "sfx", "audio/林晓与林晓明_独白.mp3", "私密独白");
+
+        var match = AudioCueRoleBinder.MatchRoleInFileName(ambiguousCue.RelativePath, overlappingRoles);
+        Assert.Equal(AudioCueRoleMatchKind.Ambiguous, match.Kind);
+        Assert.Null(match.RoleId);
+        Assert.Contains("林晓明", match.MatchedRoleIds);
+        Assert.Contains("林晓", match.MatchedRoleIds);
+
+        var bindResult = AudioCueRoleBinder.BindWithDiagnostics([ambiguousCue], overlappingRoles);
+        Assert.True(bindResult.HasErrors);
+        var issue = Assert.Single(bindResult.Issues);
+        Assert.Equal(AudioCueRoleBinder.AmbiguousRoleErrorCode, issue.Code);
+        Assert.Equal("cue-ambiguous", issue.CueId);
+
+        var package = new ScriptPackage
+        {
+            SchemaVersion = ScriptPackage.CurrentSchemaVersion,
+            PackageId = "pkg-ambiguous-audio",
+            Version = "1",
+            Title = "歧义音频测试",
+            PlayerCount = 2,
+            ManifestHash = "m",
+            ContentHash = "c",
+            SourceFiles = [],
+            Spans = [],
+            Segments = [],
+            Materials = [],
+            Roles =
+            [
+                new RoleIndex { RoleId = "林晓", PrivateMaterialRef = "角色本：林晓", SourceSpanIds = [] },
+                new RoleIndex { RoleId = "林晓明", PrivateMaterialRef = "角色本：林晓明", SourceSpanIds = [] },
+            ],
+            Phases =
+            [
+                new ScriptPhase
+                {
+                    PhaseId = "act-1",
+                    Title = "第一幕",
+                    PublicSegmentIds = [],
+                    AllowedActions = [PublicAction.Start],
+                    Conditions = [],
+                    MaterialIds = [],
+                    IsVotePhase = false,
+                    IsRevealPhase = false,
+                    SourceSpanIds = [],
+                    AudioCues = [ambiguousCue],
+                },
+            ],
+            Truth = new TruthSection { RevealedSegmentIds = [], PrivateText = "", IsConfirmedByHuman = false },
+            Validation = PackageValidationState.NeedsReview,
+        };
+
+        var lint = PackageStaticLinter.Lint(package);
+        Assert.True(lint.HasErrors);
+        Assert.Contains(
+            lint.Errors,
+            e => e.Code == "AMBIGUOUS_AUDIO_CUE_ROLE:act-1:cue-ambiguous"
+                 && e.Severity == PackageLintSeverity.Error);
     }
 }

@@ -259,6 +259,103 @@ public sealed class PdfPageImportTests : IDisposable
             scanned.OrderBy(path => path, StringComparer.Ordinal));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Encrypted_pdf_is_rejected_upfront_with_pdf_password_protected(bool useXrefStream)
+    {
+        var story = NewStory();
+        var encryptedPath = WriteEncryptedPdf(Path.Combine(story, "组织", "加密手册.pdf"), useXrefStream);
+
+        var inspection = ScriptImportService.InspectPdf(encryptedPath);
+        Assert.True(inspection.IsEncrypted);
+        Assert.Equal(PdfInspector.PasswordProtectedErrorCode, inspection.ErrorCode);
+        Assert.False(string.IsNullOrWhiteSpace(inspection.ErrorMessage));
+
+        var ex = Assert.Throws<DomainRuleException>(() => ScriptImportService.CountPdfPages(encryptedPath));
+        Assert.Equal(DomainErrorCode.PDF_PASSWORD_PROTECTED, ex.Code);
+
+        var service = NewService(new FakeExtractor());
+        var extraction = await service.ExtractAsync(
+            story,
+            service.Scan(story).Groups,
+            progress: null,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(extraction.IsBlocked);
+        Assert.Equal("PDF_PASSWORD_PROTECTED", extraction.BlockedCode);
+        Assert.False(string.IsNullOrWhiteSpace(extraction.BlockedReason));
+
+        var buildEx = await Assert.ThrowsAsync<DomainRuleException>(() => service.BuildAsync(
+            extraction,
+            "加密剧本",
+            4,
+            MinimalFlow(organizerGroup: "加密手册"),
+            TestContext.Current.CancellationToken));
+        Assert.Equal(DomainErrorCode.PDF_PASSWORD_PROTECTED, buildEx.Code);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Compressed_object_stream_pdf_counts_all_pages_accurately(bool useZLib)
+    {
+        var story = NewStory();
+        var path = WriteCompressedObjectStreamPdf(Path.Combine(story, "组织", "压缩手册.pdf"), pages: 5, useZLib);
+
+        var inspection = ScriptImportService.InspectPdf(path);
+        Assert.False(inspection.IsEncrypted);
+        Assert.Equal(5, inspection.PageCount);
+        Assert.Equal(5, ScriptImportService.CountPdfPages(path));
+
+        var service = NewService(new FakeExtractor());
+        var extraction = await service.ExtractAsync(
+            story,
+            service.Scan(story).Groups,
+            progress: null,
+            TestContext.Current.CancellationToken);
+
+        Assert.False(extraction.IsBlocked);
+        Assert.Equal(5, extraction.Pages.Count);
+        Assert.Equal(new[] { 1, 2, 3, 4, 5 }, extraction.Pages.Select(page => page.PageNumber));
+    }
+
+    [Fact]
+    public void Large_non_object_binary_streams_are_skipped_without_false_encrypt_or_page_hits()
+    {
+        var path = Path.Combine(_root, "large-streams.pdf");
+        // Embed decoy "/Encrypt 9 0 R" and "/Type /Page" bytes inside a 256 KB image stream:
+        // streaming inspection must skip the stream body via /Length and still count the real 3 pages.
+        var decoy = Encoding.Latin1.GetBytes("/Encrypt 9 0 R /Type /Page /Type /Page ");
+        var imagePayload = new byte[256 * 1024];
+        for (var i = 0; i + decoy.Length <= imagePayload.Length; i += decoy.Length)
+        {
+            Buffer.BlockCopy(decoy, 0, imagePayload, i, decoy.Length);
+        }
+
+        using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
+        void WriteAscii(string s)
+        {
+            var b = Encoding.Latin1.GetBytes(s);
+            fs.Write(b, 0, b.Length);
+        }
+
+        WriteAscii("%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n");
+        WriteAscii("2 0 obj << /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] >> endobj\n");
+        WriteAscii("3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n");
+        WriteAscii($"6 0 obj << /Subtype /Image /Length {imagePayload.Length} >>\nstream\n");
+        fs.Write(imagePayload, 0, imagePayload.Length);
+        WriteAscii("\nendstream\nendobj\n");
+        WriteAscii("4 0 obj << /Type /Page /Parent 2 0 R >> endobj\n");
+        WriteAscii("5 0 obj << /Type /Page /Parent 2 0 R >> endobj\n");
+        WriteAscii("trailer << /Root 1 0 R >>\n%%EOF\n");
+        fs.Flush();
+
+        var inspection = ScriptImportService.InspectPdf(path);
+        Assert.False(inspection.IsEncrypted);
+        Assert.Equal(3, inspection.PageCount);
+    }
+
     // ===== 辅助 =====
 
     private ScriptImportService NewService(IPageExtractor extractor) =>
@@ -295,6 +392,66 @@ public sealed class PdfPageImportTests : IDisposable
 
         text.Append("%%EOF\n");
         File.WriteAllText(path, text.ToString(), Encoding.Latin1);
+        return path;
+    }
+
+    private static string WriteEncryptedPdf(string path, bool useXrefStream)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var text = useXrefStream
+            ? "%PDF-1.5\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+              + "2 0 obj << /Type /Pages /Count 2 >> endobj\n"
+              + "5 0 obj << /Filter /Standard /V 2 /R 3 /Length 128 >> endobj\n"
+              + "6 0 obj << /Type /XRef /Size 7 /Root 1 0 R /Encrypt 5 0 R /Length 0 >>\nstream\n\nendstream\nendobj\n%%EOF\n"
+            : "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+              + "2 0 obj << /Type /Pages /Count 2 >> endobj\n"
+              + "3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n"
+              + "4 0 obj << /Type /Page /Parent 2 0 R >> endobj\n"
+              + "5 0 obj << /Filter /Standard /V 2 /R 3 >> endobj\n"
+              + "trailer << /Size 6 /Root 1 0 R /Encrypt 5 0 R >>\n%%EOF\n";
+        File.WriteAllText(path, text, Encoding.Latin1);
+        return path;
+    }
+
+    private static string WriteCompressedObjectStreamPdf(string path, int pages, bool useZLib)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var objects = new StringBuilder();
+        var offsets = new List<(int Number, int Offset)>();
+        var number = 3;
+        for (var i = 0; i < pages; i++)
+        {
+            offsets.Add((number, objects.Length));
+            objects.Append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >> ");
+            number++;
+        }
+
+        offsets.Add((2, objects.Length));
+        var kids = string.Join(" ", Enumerable.Range(0, pages).Select(i => $"{3 + i} 0 R"));
+        objects.Append($"<< /Type /Pages /Count {pages} /Kids [{kids}] >> ");
+
+        var header = $"{string.Join(" ", offsets.Select(o => $"{o.Number} {o.Offset}"))} ";
+        var payload = Encoding.Latin1.GetBytes(header + objects);
+
+        using var compressed = new MemoryStream();
+        using (Stream compressor = useZLib
+            ? new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true)
+            : new System.IO.Compression.DeflateStream(compressed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+        {
+            compressor.Write(payload, 0, payload.Length);
+        }
+
+        var body = compressed.ToArray();
+        var prefix = Encoding.Latin1.GetBytes(
+            "%PDF-1.5\n"
+            + "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+            + $"10 0 obj << /Type /ObjStm /N {offsets.Count} /First {header.Length} /Length {body.Length} /Filter /FlateDecode >>\nstream\n");
+        var suffix = Encoding.Latin1.GetBytes("\nendstream\nendobj\n%%EOF\n");
+
+        using var file = new FileStream(path, FileMode.Create, FileAccess.Write);
+        file.Write(prefix, 0, prefix.Length);
+        file.Write(body, 0, body.Length);
+        file.Write(suffix, 0, suffix.Length);
         return path;
     }
 

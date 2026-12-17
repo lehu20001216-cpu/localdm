@@ -114,16 +114,16 @@ public sealed class WindowsPdfSpikeTests : IDisposable
     }
 
     [Fact]
-    public void String_page_counting_used_today_misses_object_streams()
+    public void Streaming_page_counting_handles_plain_and_object_stream_pdfs()
     {
-        // 现有实现的已知边界：只数未压缩的 /Type /Page 对象头。
+        // 流式解析支持明文与 /ObjStm 压缩对象流页对象计数。
         var plain = Path.Combine(_root, "plain.pdf");
         var compressed = Path.Combine(_root, "compressed.pdf");
         WriteSyntheticPdf(plain, pages: 3);
         WriteObjectStreamPdf(compressed, pages: 3);
 
         Assert.Equal(3, LocalDm.Infrastructure.Import.ScriptImportService.CountPdfPages(plain));
-        Assert.Equal(1, LocalDm.Infrastructure.Import.ScriptImportService.CountPdfPages(compressed));
+        Assert.Equal(3, LocalDm.Infrastructure.Import.ScriptImportService.CountPdfPages(compressed));
     }
 
     [Fact]
