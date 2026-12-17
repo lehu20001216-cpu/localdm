@@ -48,6 +48,29 @@
   --v2-glass-border: rgba(255, 255, 255, .2);
   --v2-glass-inset: rgba(255, 255, 255, .12);
   --v2-glass-shadow: rgba(0, 0, 0, .2);
+
+  /* Relative rem typography, spacing & WCAG 2.2 target-size tokens (SC 1.4.4 / 1.4.10 / 2.5.8) */
+  --v2-fs-xs: 0.75rem;
+  --v2-fs-sm: 0.875rem;
+  --v2-fs-base: 1rem;
+  --v2-fs-md: 1.125rem;
+  --v2-fs-lg: 1.25rem;
+  --v2-fs-xl: 1.5rem;
+  --v2-fs-2xl: 1.875rem;
+  --v2-fs-3xl: clamp(1.75rem, 2.8vw, 2.875rem);
+  --v2-fs-hero: clamp(2rem, 4vw, 3.5rem);
+  --v2-space-1: 0.25rem;
+  --v2-space-2: 0.5rem;
+  --v2-space-3: 0.75rem;
+  --v2-space-4: 1rem;
+  --v2-space-5: 1.25rem;
+  --v2-space-6: 1.5rem;
+  --v2-space-8: 2rem;
+  --v2-pad-x: clamp(1rem, 4vw, 6rem);
+  --v2-top-h: 4.5rem;
+  --v2-target-min: 1.5rem;
+  --v2-target-icon: 2rem;
+  --v2-target-comfort: 2.75rem;
 }
 
 .v2-viewport-frame.day,
