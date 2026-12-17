@@ -4,14 +4,9 @@ public sealed class ReleaseContractTests
 {
     private static string LocateRfc()
     {
-        var baseDir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (baseDir is not null)
-        {
-            var path = Path.Combine(baseDir.FullName, "docs", "rfcs", "windows-android-auto-update.md");
-            if (File.Exists(path)) return path;
-            baseDir = baseDir.Parent;
-        }
-        throw new FileNotFoundException("Windows/Android update RFC missing");
+        var path = Path.Combine(FixturePath.RepositoryRoot(), "docs", "rfcs", "windows-android-auto-update.md");
+        if (File.Exists(path)) return path;
+        throw new FileNotFoundException("Windows/Android update RFC missing", path);
     }
 
     [Fact]

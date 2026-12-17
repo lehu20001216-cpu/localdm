@@ -11,10 +11,12 @@ public static class RunLog
 
     public static string? Folder { get; set; }
 
-    public static void Write(string tag, string detail)
+    public static void Write(string tag, string detail) => WriteTo(Folder, tag, detail);
+
+    public static void WriteTo(string? folder, string tag, string detail)
     {
         System.Diagnostics.Debug.WriteLine($"[{tag}] {detail}");
-        if (Folder is not { } folder)
+        if (folder is not { } target)
         {
             return;
         }
@@ -23,9 +25,9 @@ public static class RunLog
         {
             lock (Gate)
             {
-                Directory.CreateDirectory(folder);
+                Directory.CreateDirectory(target);
                 File.AppendAllText(
-                    Path.Combine(folder, $"run-{DateTime.Now:yyyyMMdd}.log"),
+                    Path.Combine(target, $"run-{DateTime.Now:yyyyMMdd}.log"),
                     $"[{DateTime.Now:HH:mm:ss}] {tag}: {detail}{Environment.NewLine}");
             }
         }
