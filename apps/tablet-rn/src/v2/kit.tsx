@@ -37,6 +37,7 @@ const ICONS = {
   off: { sf: 'wifi.slash', shapes: [{ d: 'M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.17-2.69M19 12.859a10 10 0 0 0-2.007-1.523M2 8.82a15 15 0 0 1 4.177-2.643M22 8.82a15 15 0 0 0-11.288-3.764M2 2l20 20' }] },
   star: { sf: 'star', shapes: [{ d: STAR_PATH }] },
   starFill: { sf: 'star.fill', shapes: [{ d: STAR_PATH, fill: true }] },
+  dev: { sf: 'ipad', shapes: [{ r: [4, 2, 16, 20, 2] }, { d: 'M12 18h.01' }] },
 } satisfies Record<string, { sf: SFSymbol; shapes: Shape[] }>;
 export type V2Icon = keyof typeof ICONS;
 

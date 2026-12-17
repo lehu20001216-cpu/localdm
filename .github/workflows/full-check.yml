@@ -24,6 +24,7 @@ concurrency:
 jobs:
   scope:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       base: ${{ steps.diff.outputs.base }}
       dotnet: ${{ steps.diff.outputs.dotnet }}
@@ -57,9 +58,39 @@ jobs:
           if changed '^(src/|tests/|tools/LocalDm\.Probe/|fixtures/|LocalDm.slnx|Directory\.|global.json|packaging/windows/)'; then echo 'dotnet=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(src/LocalDm\.App/|tests/LocalDm\.UiTests/|apps/pc-ui/|LocalDm\.slnx|Directory\.|global\.json|packaging/windows/)'; then echo 'dotnet_ui=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^packaging/windows/'; then echo 'windows_packaging=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^(apps/pc-ui/|design/tokens/|\.githooks/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(apps/pc-ui/|design/tokens/|\.githooks/|\.github/workflows/full-check\.yml$|apps/tablet-rn/scripts/run-jest-ci\.cjs$|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check\.ps1$|check-selector\.test\.mjs$|check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs|provenance.*\.mjs|merge-gate\.mjs|real-book-guard\.mjs|blind-review\.test\.mjs))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(apps/tablet-rn/|pnpm-lock\.yaml|pnpm-workspace\.yaml)'; then echo 'rn=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^apps/tablet/'; then echo 'flutter=true' >> "$GITHUB_OUTPUT"; fi
+
+  provenance-gate:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - name: 实本溯源、盲审与合并门禁防伪回归测试
+        run: node --test scripts/design-evidence.test.mjs scripts/provenance-merge-gate.test.mjs scripts/blind-review.test.mjs
+      - name: 溯源指针与架构合并门禁自检
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || '' }}
+        run: |
+          set -eu
+          node scripts/provenance.mjs --check
+          MERGE_BASE="${BASE:-HEAD}"
+          if ! git cat-file -e "$MERGE_BASE^{commit}" 2>/dev/null; then
+            MERGE_BASE="HEAD"
+          fi
+          node scripts/merge-gate.mjs --base "$MERGE_BASE" --branch HEAD --skip-ssot
 
   dotnet-core:
     needs: scope
@@ -219,6 +250,9 @@ jobs:
       - name: 验收凭据、页面范围与移植检查的回归测试
         working-directory: .
         run: node --test scripts/design-evidence.test.mjs
+      - name: 增量选测回退与跳过防护契约测试
+        working-directory: .
+        run: node --test scripts/check-selector.test.mjs
       - name: 已指定设计范围时检查越界文件
         if: vars.DESIGN_PAGES != '' && needs.scope.outputs.base != ''
         working-directory: .
@@ -232,6 +266,9 @@ jobs:
         run: node scripts/check-app-source.mjs
       - working-directory: .
         run: pnpm install --frozen-lockfile
+      - name: 实本溯源、盲审与合并门禁防伪回归测试
+        working-directory: .
+        run: node --test scripts/provenance-merge-gate.test.mjs scripts/blind-review.test.mjs
       - if: needs.scope.outputs.base == ''
         run: npm run typecheck
       - run: npm run lint

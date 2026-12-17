@@ -27,20 +27,26 @@ node scripts/design-task.mjs --check
 
 在最终候选树运行。输出目录默认每次唯一，显式传 `--out` 时用新目录。禁止提交本机剧本、截图、隐私数据或含剧情的日志。
 
+**实本与溯源硬门禁（零静默回退）**：
+- **全量覆盖 PC 与平板所有页面**：`scripts/design-evidence.mjs` 与 `scripts/verify-design-oracle.mjs` 对全部 PC（10 页）和平板（10 页）强制要求真实剧本包输入（`--books-root <目录>`，如《请将我深埋》等真实导入包）。
+- **零静默回退**：严禁静默回退到 `fixtures/synthetic`、合成种子数据或纯色块/字母圆圈占位图（`.av-fallback`、`.pg-placeholder`、`data-fallback="true"`）。若实本目录、剧本包或必需图片素材缺失，立即非 0 退出并报错。
+- **合成/占位黑名单自动扫描**：`scripts/real-book-guard.mjs` 维护显式黑名单（含合成剧本名如 `灯塔回声`/`雨停之前`、合成角色名如 `矢泽理惠`/`神谷修` 及纯色块/字母圆圈占位标记），在采集期（DOM 与包元数据）、`scripts/prepare-blind-review.mjs` 组装盲审包前以及 `scripts/merge-gate.mjs` 均执行硬拦截。
+- **溯源水印与缓存穿透文件名**：每张验收截图经 `scripts/provenance.mjs` 写入 PNG `tEXt` 溯源块（记录**真实剧本来源 `bookSource` + 当前 Git HEAD commit SHA + `mode: real-books`**），且文件名自动附带 commit SHA 与批次标识（如 `pc-library-pair-<shortSha>-<runId>.png`）。PR 正文附图必须使用包含当前 commit SHA 的远程 HTTPS 链接，严禁使用 `/tmp/...`、`file://`、相对路径或无版本号同名覆盖图（防止命中 GitHub CDN 缓存），由 `node scripts/merge-gate.mjs --pr-body <文件>` 强制核验。
+
 | 用途 | 命令 | 证明范围 |
 |---|---|---|
-| 合成回归 | `pnpm --dir apps/pc-ui run build` 后 `node scripts/verify-design-oracle.mjs --live` | Chromium 构建加模拟桥，不能证明宿主行为 |
-| 实本对照 | `pwsh -NoProfile -File scripts/design-real-books.ps1` | 独立编译和启动真实 WebView2，复制本机 packages、assets 和已有公开封面。遍历全部剧本详情并对指定同本书架和详情出图，默认优先设计稿同本。按需指定 `-Source` 和 `-Book` |
-| 宿主逐页 | `node scripts/verify-design-oracle.mjs --live --cdp http://127.0.0.1:端口 --pages pc/host` | 对已打开的本机测试宿主只读取当前场景，需前端入口匹配。每次一页，失败不回退模拟桥 |
-| 平板浏览器 | `node scripts/verify-design-oracle.mjs --live --rn-only --rn-web-dir <导出目录>` | 仅网页布局，真机手势和系统权限另验 |
+| PC 实本对照 | `pwsh -NoProfile -File scripts/design-real-books.ps1 -Book 请将我深埋 -Pages pc/library,pc/detail` | 独立编译和启动真实 WebView2，强制校验本机 `packages` 与 `assets`/`public-covers` 非空后隔离复制，支持 `-Pages` 指定任意或全部 PC 页面 |
+| PC 宿主逐页实本 | `node scripts/verify-design-oracle.mjs --live --cdp http://127.0.0.1:端口 --books-root <实本目录> --pages pc/host` | 连接真实 WebView2 宿主并校验实本包与素材；缺失实本或检出占位回退立即非 0 退出，不回退模拟桥 |
+| 平板实本验收 | `node scripts/verify-design-oracle.mjs --live --rn-only --rn-web-dir <导出目录> --books-root <实本目录>` | 平板端全量页面实本布局与防伪扫描（真机手势与系统权限另验），同样禁止缺实本回退 |
+| PR 合并与附图门禁 | `node scripts/merge-gate.mjs --branch <分支> --oracle-dir <目录> --pr-body <PR正文文件>` | 预演 `merge-tree`、清零旧壳、核验实本溯源水印与 PR 远程 HTTPS 版本化截图链接 |
 
 实本入口只使用临时数据副本，需足够容纳素材的临时磁盘空间。逐页宿主采集使用隔离测试实例，启动前设置独立 `LOCALDM_DATA_ROOT`、独立回环端口及 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=端口`。不要对玩家正在使用的实例操作。未授权公开的素材保持原有回退，不得为出图放宽权限。区分无素材、未授权、加载失败和模拟数据。
 
-PC 自动范围为 library、all、detail、wizard、prep、host、send、truth、settings、voice。对照同一剧本、阶段、主题和窗口。启动连接、WPF 失败、公开封面选择、各弹层、窄窗和异常态另附证据，勿用十个场景代替完整交互验收。检查 `verdict.json` 的 `parity`、`books.json` 及原图。关键元素实测值可定位偏差，数值接近不能证明源码同源。先处理结构和行为，再解释内容差异。
+PC 自动范围为 library、all、detail、wizard、prep、host、send、truth、settings、voice。对照同一剧本、阶段、主题和窗口。启动连接、WPF 失败、公开封面选择、各弹层、窄窗和异常态另附证据，勿用十个场景代替完整交互验收。检查 `verdict.json` 的 `parity`、`books.json`、`realBook` 及原图。关键元素实测值可定位偏差，数值接近不能证明源码同源。先处理结构和行为，再解释内容差异。
 
 ## 审查、签字与发布
 
-1. 运行受影响的行为测试。用 `node scripts/prepare-blind-review.mjs --oracle-dir <目录>` 给独立只读审查者生成任务卡。盲审者逐张看图并报告偏差；施工者不能自批。用户看图签字前不得合入 main、覆盖本机或打正式 IPA。
-2. 完整平台用 `node scripts/verify-design-oracle.mjs --review-packet --platform pc` 列出本轮证据编号和印样。将编号连同印样交盲审，保存原始结论及编号。PC 必须覆盖合成、宿主各十页和实本两页，RN 校验十个网页场景。缺页、失败、改图或版本变化都会阻止签字。不要代写盲审结论或用户批准。
+1. 运行受影响的行为测试。用 `node scripts/prepare-blind-review.mjs --oracle-dir <目录>` 给独立只读审查者生成任务卡；脚本会先强制校验全部截图均来自真实剧本（`mode === 'real-books'`）、带当前 HEAD 实本水印且零黑名单/占位命中，否则非 0 退出并拒绝产出盲审包。盲审者逐张看图并报告偏差；施工者不能自批。用户看图签字前不得合入 main、覆盖本机或打正式 IPA。
+2. 完整平台用 `node scripts/verify-design-oracle.mjs --review-packet --platform pc` 列出本轮证据编号和印样。将编号连同印样交盲审，保存原始结论及编号。PC 必须覆盖全部十页实本与宿主记录，RN 校验全部十页实本场景，严禁 `synthetic` 替代。缺页、失败、改图、合成内容或版本变化都会阻止签字。不要代写盲审结论或用户批准。
 3. 独立审查通过且用户看图批准后运行 `node scripts/verify-design-oracle.mjs --record-human-signoff --platform pc --review <盲审文件> --quote "<用户原话>"`。报告应单独一行写「盲审结论：通过」并包含证据编号。用 `--check-signoff --platform pc` 复查，平板换成 `rn`。旧签字不迁移。每次新采集只替换相同模式、相同页面的当前证据，历史保留在本树 `.dev-data/design-oracle/records-v2/`。
 4. 只在用户另外批准提交后按路径暂存。正式发布沿用现有发布检查和真机清单。
