@@ -1,7 +1,5 @@
 {
   "apps/tablet-rn/App.tsx": 11,
-  "apps/tablet-rn/src/components/ChatMessageBlocks.tsx": 1,
   "apps/tablet-rn/src/data/parityDeepLink.ts": 19,
-  "apps/tablet-rn/src/data/parityShowcase.ts": 54,
-  "apps/tablet-rn/src/components/AudioProgressPill.tsx": 14
+  "apps/tablet-rn/src/data/parityShowcase.ts": 54
 }

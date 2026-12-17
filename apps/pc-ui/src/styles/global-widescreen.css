@@ -1010,6 +1010,15 @@ body,
   gap: 2px;
 }
 
+[data-radix-popper-content-wrapper] .bgm-popover,
+[data-radix-popper-content-wrapper] .bgm-popover.glass {
+  position: relative;
+  left: auto;
+  right: auto;
+  top: auto;
+  bottom: auto;
+}
+
 .bgm-popover .pop-hd {
   display: flex;
   align-items: center;
@@ -1047,7 +1056,8 @@ body,
   transition: background var(--dur-140), color var(--dur-140);
 }
 
-.bgm-popover .pop-item:hover {
+.bgm-popover .pop-item:hover,
+.bgm-popover .pop-item[data-highlighted] {
   background: color-mix(in srgb, var(--ink) 6%, transparent);
   color: var(--ink);
 }

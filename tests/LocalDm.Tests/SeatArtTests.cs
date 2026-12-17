@@ -9,6 +9,7 @@ using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Tablet;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
@@ -167,7 +168,7 @@ public sealed class SeatArtTests : IDisposable
             Assert.Equal(HttpStatusCode.OK, reply.StatusCode);
             Assert.Equal("image/jpeg", reply.Content.Headers.ContentType?.MediaType);
             Assert.True(reply.Headers.CacheControl?.NoStore);
-            sw.Set(Load(book with { PackageId = "test-b" }));
+            await sw.SetAsync(app.Services.GetRequiredService<TabletSpikeState>(), Load(book with { PackageId = "test-b" }));
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(url, ct)).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/seat-image/" + sw.Roles[0].SeatArtImageKey, ct)).StatusCode);
         }

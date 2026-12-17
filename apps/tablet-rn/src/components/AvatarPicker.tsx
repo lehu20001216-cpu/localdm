@@ -139,9 +139,9 @@ export function AvatarPicker({
                 <ActionPressable
                   key={item.id}
                   testID={`avatar-option-${item.id}`}
-                  accessibilityRole="button"
+                  accessibilityRole="radio"
                   accessibilityLabel={item.label}
-                  accessibilityState={{ selected: isSelected, disabled: busy, busy }}
+                  accessibilityState={{ checked: isSelected, disabled: busy, busy }}
                   disabled={busy}
                   onPress={() => void handleBuiltin(item.choice)}
                   style={({ pressed }) => [
@@ -198,9 +198,9 @@ export function AvatarPicker({
                 <ActionPressable
                   key={mbti.id}
                   testID={`avatar-option-mbti-${mbti.id}`}
-                  accessibilityRole="button"
+                  accessibilityRole="radio"
                   accessibilityLabel={mbti.label}
-                  accessibilityState={{ selected: isSelected, disabled: busy, busy }}
+                  accessibilityState={{ checked: isSelected, disabled: busy, busy }}
                   disabled={busy}
                   onPress={() => void handleBuiltin(choice)}
                   onLayout={

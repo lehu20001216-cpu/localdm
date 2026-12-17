@@ -192,7 +192,7 @@ export class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
   private async openDir(): Promise<string> {
     if (this.dirUri) return this.dirUri;
     if (!this.opening) {
-      this.opening = (async () => {
+      const attempt: Promise<string> = (async () => {
         const { Directory, Paths } = this.fsMod;
         const dir = this.fixedDirectory
           ? new Directory(this.fixedDirectory)
@@ -202,7 +202,13 @@ export class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
         }
         this.dirUri = dir.uri;
         return dir.uri;
-      })();
+      })().catch((err) => {
+        if (this.opening === attempt) {
+          this.opening = null;
+        }
+        throw err;
+      });
+      this.opening = attempt;
     }
     return this.opening;
   }
@@ -312,7 +318,7 @@ export class OfflineReaderCache {
   lastError: string | null = null;
   private snapshotOperations: Promise<void> = Promise.resolve();
   private resourceOperations: Promise<void> = Promise.resolve();
-  private activeRetryCancel: (() => void) | null = null;
+  private readonly activeRetryCancels = new Set<() => void>();
   /** 当前清单里每条路径的版本；读取和写入都以它决定键。 */
   private readonly versions = new Map<string, string>();
   /** 本地目录里已经存过的「路径 -> 版本」，用来认出并删掉被换掉的旧文件。 */
@@ -365,13 +371,21 @@ export class OfflineReaderCache {
     return new OfflineReaderCache({ directory, maxBytes });
   }
 
+  private cancelActiveRetries(): void {
+    const cancels = Array.from(this.activeRetryCancels);
+    this.activeRetryCancels.clear();
+    for (const cancel of cancels) {
+      cancel();
+    }
+  }
+
   /**
    * 第一次使用新格式时清掉旧目录：旧键里含地址、局、代次和随机版本号，升级后永远对不上。
    * 手写笔迹存在别处，不受影响。
    */
   private ensureFormat(): Promise<void> {
     if (!this.formatReady) {
-      this.formatReady = (async () => {
+      const attempt: Promise<void> = (async () => {
         const key = await sha256Hex(READER_INDEX_KEY_SOURCE);
         const record = await this.store.read(key);
         if (!record || (await sha256Hex(record.bytes)) !== record.digest) {
@@ -381,7 +395,13 @@ export class OfflineReaderCache {
           return;
         }
         this.indexed = OfflineReaderCache.decodeIndex(record.bytes);
-      })();
+      })().catch((err) => {
+        if (this.formatReady === attempt) {
+          this.formatReady = null;
+        }
+        throw err;
+      });
+      this.formatReady = attempt;
     }
     return this.formatReady;
   }
@@ -542,6 +562,7 @@ export class OfflineReaderCache {
   ): Promise<void> {
     const reuse = options?.reuse ?? true;
     const epoch = ++this.epoch;
+    this.cancelActiveRetries();
     const previousVersions = new Map(this.versions);
     this.scope = scope;
     this.allowed = new Set(allowed);
@@ -641,7 +662,7 @@ export class OfflineReaderCache {
 
   invalidate(): void {
     ++this.epoch;
-    this.activeRetryCancel?.();
+    this.cancelActiveRetries();
     this.scope = null;
     this.allowed = new Set();
     this.versions.clear();
@@ -654,7 +675,7 @@ export class OfflineReaderCache {
 
   cancel(): void {
     ++this.epoch;
-    this.activeRetryCancel?.();
+    this.cancelActiveRetries();
     this._busy = false;
   }
 
@@ -686,16 +707,17 @@ export class OfflineReaderCache {
           break;
         } catch (err) {
           fetchError = err;
+          if (epoch !== this.epoch || quotaExceeded) return;
           if (attempt < 2) {
             const delayMs = customRetryDelaysMs?.[attempt] ?? (attempt === 0 ? 500 : 1500);
             await new Promise<void>((resolve) => {
               const cancelSleep = () => {
                 clearTimeout(timer);
-                if (this.activeRetryCancel === cancelSleep) this.activeRetryCancel = null;
+                this.activeRetryCancels.delete(cancelSleep);
                 resolve();
               };
               const timer = setTimeout(cancelSleep, delayMs);
-              this.activeRetryCancel = cancelSleep;
+              this.activeRetryCancels.add(cancelSleep);
             });
           }
         }
