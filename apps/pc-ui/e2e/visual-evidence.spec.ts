@@ -282,8 +282,16 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     await advance.click()
     await expect(page.getByRole('button', { name: '公开真相' })).toBeEnabled()
   }
+  const holdButton = async (locator: ReturnType<typeof page.getByRole>) => {
+    const box = await locator.boundingBox()
+    if (!box) throw new Error('长按按钮没有可见盒')
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.waitForTimeout(1050)
+    await page.mouse.up()
+  }
   const revealOffline = async () => {
-    await page.getByRole('button', { name: '公开真相' }).click()
+    await holdButton(page.getByRole('button', { name: '公开真相' }))
     await expect(page.getByTestId('truth-reveal')).toBeVisible()
     const commands = await page.evaluate(() =>
       (window as unknown as { __visualFixture: { sessionCommands: string[] } }).__visualFixture.sessionCommands)
@@ -399,7 +407,7 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
       schedule(5000, async () => { await setSceneHook('__setPairReady') })
       schedule(6000, async () => { await page.getByRole('button', { name: '复制' }).click() })
     } else if (scene === 'sE') {
-      await page.getByRole('button', { name: '揭示真相' }).click()
+      await holdButton(page.getByRole('button', { name: '揭示真相' }))
     } else if (scene === 'sI') {
       await setSceneHook('__startExtraction')
     } else if (scene === 'sJ') {

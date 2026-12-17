@@ -527,3 +527,99 @@
 #dm-v2 .reel {
   overflow: clip;
 }
+
+/* 应急主持抽屉默认锁定态与解锁确认面板 */
+#dm-v2 .ans .emergency-dm-banner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  margin-top: 8px;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--ink2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, color .18s ease;
+}
+#dm-v2 .ans .emergency-dm-banner:hover {
+  border-color: var(--acc);
+  color: var(--ink);
+}
+#dm-v2 .ans .emergency-dm-banner:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+#dm-v2 .ans .emergency-dm-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--hair);
+  background: var(--soft);
+}
+#dm-v2 .ans .emergency-dm-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+#dm-v2 .ans .emergency-dm-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink2);
+}
+#dm-v2 .ans .emergency-dm-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#dm-v2 .ans .emergency-dm-unlock-btn,
+#dm-v2 .ans .emergency-dm-lock-btn,
+#dm-v2 .ans .emergency-dm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease;
+}
+#dm-v2 .ans .emergency-dm-unlock-btn {
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--ink);
+}
+#dm-v2 .ans .emergency-dm-unlock-btn:hover {
+  background: color-mix(in srgb, var(--warn) 26%, transparent);
+}
+#dm-v2 .ans .emergency-dm-btn,
+#dm-v2 .ans .emergency-dm-lock-btn {
+  border: 1px solid var(--hair);
+  background: transparent;
+  color: var(--ink);
+}
+#dm-v2 .ans .emergency-dm-btn:hover,
+#dm-v2 .ans .emergency-dm-lock-btn:hover {
+  border-color: var(--acc);
+}
+#dm-v2 .ans .emergency-dm-unlock-btn:focus-visible,
+#dm-v2 .ans .emergency-dm-lock-btn:focus-visible,
+#dm-v2 .ans .emergency-dm-btn:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}

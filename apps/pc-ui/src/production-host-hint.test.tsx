@@ -88,6 +88,11 @@ function openComposerMenu() {
   return within(screen.getByRole('menu'))
 }
 
+function unlockEmergencyDm() {
+  fireEvent.click(screen.getByTestId('emergency-dm-toggle'))
+  fireEvent.click(screen.getByTestId('emergency-dm-unlock'))
+}
+
 describe('生产主持台常驻输入框', () => {
   it('点击「要一条提示」发送 host.request-hint 指令', () => {
     const { sent } = renderHost(createHostSnapshot([
@@ -118,6 +123,7 @@ describe('生产主持台常驻输入框', () => {
     ])
     twoTopics.host.hintTopics = ['动机', '凶器']
     const second = renderHost(twoTopics)
+    unlockEmergencyDm()
     fireEvent.click(openComposerMenu().getByRole('menuitem', { name: '要一条提示' }))
     expect(second.sent).toEqual([])
     const dialog = screen.getByRole('dialog')
@@ -349,6 +355,7 @@ describe('生产主持台常驻输入框', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
+    unlockEmergencyDm()
     const menu = openComposerMenu()
     const items = menu.getAllByRole('menuitem')
     expect(items[0]).toHaveTextContent('要一条提示')
@@ -455,6 +462,7 @@ describe('生产主持台常驻输入框', () => {
       { topicLabel: '动机', hintLevelGiven: 1, maxHintLevel: 3, isExhausted: false, isSolved: false },
     ]
     const first = renderHost(singleEscalating)
+    unlockEmergencyDm()
     fireEvent.click(within(screen.getByTestId('composer')).getByTestId('composer-hint-btn'))
     expect(first.sent).toEqual([])
     const singleDialog = screen.getByRole('dialog')
@@ -471,6 +479,7 @@ describe('生产主持台常驻输入框', () => {
       { topicLabel: '凶器', hintLevelGiven: 2, maxHintLevel: 2, isExhausted: true, isSolved: false },
     ]
     const second = renderHost(multiTopics)
+    unlockEmergencyDm()
     fireEvent.click(within(screen.getByTestId('composer')).getByTestId('composer-hint-btn'))
     const dialog = screen.getByRole('dialog')
     const exhaustedBtn = within(dialog).getByRole('button', { name: /凶器/ })
