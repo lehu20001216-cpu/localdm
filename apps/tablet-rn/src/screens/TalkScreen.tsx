@@ -1,4 +1,5 @@
 import { ActionPressable } from '../components/ActionPressable';
+import { toggleButtonA11y } from '../components/webAria';
 import { hitArea } from '../theme/touch';
 import {
   IOSOutputFormat,
@@ -1996,6 +1997,7 @@ const TalkComposer = React.memo(function TalkComposer({
               <View style={[styles.draftColumn, !dockCards && chips ? styles.draftReserve : null]}>
                 <TextInput
                   ref={textInputRef as never}
+                  accessibilityLabel="输入对话内容"
                   value={draft}
                   selection={controlledSelection}
                   onChangeText={handleTextChange}
@@ -2100,13 +2102,11 @@ const TalkComposer = React.memo(function TalkComposer({
               ) : null}
 
               <ActionPressable
-                accessibilityRole="button"
-                accessibilityLabel={voiceActive ? '结束录音' : '语音输入'}
-                accessibilityState={{
-                  selected: voiceActive,
+                {...toggleButtonA11y(voiceActive, {
                   disabled: micDisabled && !voiceActive,
                   busy: voiceBusy,
-                }}
+                })}
+                accessibilityLabel={voiceActive ? '结束录音' : '语音输入'}
                 hitSlop={4}
                 testID="talk-mic-btn"
                 disabled={voiceBusy}

@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import { IconButton, Rise, TextButton } from '../v2/kit';
 import { SHADOW, SONG, mix, useV2 } from '../v2/theme';
@@ -44,6 +45,7 @@ export interface ReadingSettingsModalProps {
 /** 阅读设置居中弹窗（对应设计稿 .dg 与 ReadingSheet.tsx）。 */
 export function ReadingSettingsModal(p: ReadingSettingsModalProps) {
   const { c, w, h } = useV2();
+  const titleId = useId();
   const [moreOpen, setMoreOpen] = useState(Boolean(p.initialExpanded));
 
   useEffect(() => {
@@ -82,7 +84,15 @@ export function ReadingSettingsModal(p: ReadingSettingsModalProps) {
   );
 
   return (
-    <View testID="reading-settings-modal" accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}>
+    <WebDialogContainer
+      visible={p.visible}
+      onClose={p.onClose}
+      labelledBy={titleId}
+      accessibilityLabel="阅读设置"
+      testID="reading-settings-modal"
+      accessibilityViewIsModal
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+    >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={p.onClose} label="关闭阅读设置" />
       <Rise
         from={22}
@@ -98,7 +108,7 @@ export function ReadingSettingsModal(p: ReadingSettingsModalProps) {
         ]}
       >
         <View style={styles.header}>
-          <Text accessibilityRole="header" style={[styles.title, { color: c.ink }]}>
+          <Text id={titleId} nativeID={titleId} accessibilityRole="header" style={[styles.title, { color: c.ink }]}>
             阅读设置
           </Text>
           <IconButton testID="rset-close-btn" icon="x" label="关闭" onPress={p.onClose} />
@@ -200,7 +210,7 @@ export function ReadingSettingsModal(p: ReadingSettingsModalProps) {
           </View>
         </ScrollView>
       </Rise>
-    </View>
+    </WebDialogContainer>
   );
 }
 

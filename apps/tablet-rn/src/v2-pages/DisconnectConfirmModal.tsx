@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import { IconButton, Rise, TextButton, V2Pressable } from '../v2/kit';
 import { SHADOW, SONG, mix, useV2 } from '../v2/theme';
@@ -15,6 +16,7 @@ export interface DisconnectConfirmModalProps {
 /** 赛前等待/选角阶段按安卓返回键时的断开连接确认框。 */
 export function DisconnectConfirmModal(p: DisconnectConfirmModalProps) {
   const { c, w } = useV2();
+  const titleId = useId();
 
   useAndroidBack(64, p.visible, () => {
     p.onCancel();
@@ -26,7 +28,11 @@ export function DisconnectConfirmModal(p: DisconnectConfirmModalProps) {
   const dialogW = Math.min(460, w - 48);
 
   return (
-    <View
+    <WebDialogContainer
+      visible={p.visible}
+      onClose={p.onCancel}
+      labelledBy={titleId}
+      accessibilityLabel="断开当前连接？"
       testID="disconnect-confirm-modal"
       accessibilityViewIsModal
       style={[StyleSheet.absoluteFill, styles.center, { zIndex: 64 }]}
@@ -45,7 +51,7 @@ export function DisconnectConfirmModal(p: DisconnectConfirmModalProps) {
         ]}
       >
         <View style={styles.header}>
-          <Text accessibilityRole="header" style={[styles.title, { color: c.ink }]}>
+          <Text id={titleId} nativeID={titleId} accessibilityRole="header" style={[styles.title, { color: c.ink }]}>
             断开当前连接？
           </Text>
           <IconButton testID="disconnect-confirm-close" icon="x" label="关闭" onPress={p.onCancel} />
@@ -74,7 +80,7 @@ export function DisconnectConfirmModal(p: DisconnectConfirmModalProps) {
           </V2Pressable>
         </View>
       </Rise>
-    </View>
+    </WebDialogContainer>
   );
 }
 

@@ -2,7 +2,7 @@ import { CardInspectionQueue, inspectionKey } from '../src/data/cardInspections'
 import { getPref, resetMemoryKeyValueStore } from '../src/data/storage';
 import { cardFaceAspectRatio, parseClueCard, type ClueCard } from '../src/data/models';
 import type { TabletApi } from '../src/data/api';
-import { clueMentions, groupPath, matchesClue } from '../src/utils/clueIndex';
+import { clueMentions, extractClueFacets, groupPath, matchesClue, matchesClueFilters } from '../src/utils/clueIndex';
 
 function card(groupName: string, sourceOrder: number): ClueCard {
   return { cardId: 'id' + sourceOrder, groupName, displayName: String(sourceOrder).padStart(2, '0'),
@@ -30,6 +30,41 @@ test('正文搜索防止未翻、旧角色、手工已看与无授权数据混�
   const shape = { ...c, frontWidth: 6, frontHeight: 9, backWidth: 9, backHeight: 6 };
   expect(cardFaceAspectRatio(shape, false)).toBe(6 / 9);
   expect(cardFaceAspectRatio(shape, true)).toBe(9 / 6);
+});
+
+test('extractClueFacets 去重提取回合与人物，扁平组名返回空数组', () => {
+  const structured = [
+    card('第一轮随身物品-小甲', 1),
+    card('第一轮随身物品-小甲', 2),
+    card('第一轮随身物品-小乙', 3),
+    card('第二轮环境线索', 4),
+    card('深入线索', 5),
+  ];
+  expect(extractClueFacets(structured)).toEqual({
+    rounds: ['第一轮', '第二轮'],
+    persons: ['小甲', '小乙'],
+  });
+  expect(extractClueFacets([{ group: '第一轮随身物品-小甲' }, { group: '第二轮随身物品-小乙' }])).toEqual({
+    rounds: ['第一轮', '第二轮'],
+    persons: ['小甲', '小乙'],
+  });
+  expect(extractClueFacets([card('深入线索', 1), card('警方卷宗', 2), card('图册-51-55', 3)])).toEqual({
+    rounds: [],
+    persons: [],
+  });
+});
+
+test('matchesClueFilters 组合已读、收藏、回合、人物与搜索，且不泄露未翻开正文', () => {
+  const c = { ...card('第一轮随身物品-小甲', 2), inspected: true, inspectedText: '隐藏密信内容' };
+  expect(matchesClueFilters(c, { read: 'opened', bookmarkedOnly: true, round: '第一轮', person: '小甲', query: '密信' }, { opened: true, bookmarked: true })).toBe(true);
+  expect(matchesClueFilters(c, { read: 'new', bookmarkedOnly: true }, { opened: true, bookmarked: true })).toBe(false);
+  expect(matchesClueFilters(c, { bookmarkedOnly: true }, { opened: true, bookmarked: false })).toBe(false);
+  expect(matchesClueFilters(c, { round: '第二轮' }, { opened: true, bookmarked: true })).toBe(false);
+  expect(matchesClueFilters(c, { person: '小乙' }, { opened: true, bookmarked: true })).toBe(false);
+  // 未翻开卡片严禁读取正文
+  const blocked = Object.defineProperty({ ...c }, 'inspectedText', { get: () => { throw Error('not authorized'); } });
+  expect(matchesClueFilters(blocked, { read: 'new', round: '第一轮', person: '小甲', query: '密信' }, { opened: false, bookmarked: true })).toBe(false);
+  expect(matchesClueFilters(blocked, { read: 'new', round: '第一轮', person: '小甲', query: '小甲2' }, { opened: false, bookmarked: true })).toBe(true);
 });
 
 const scope = { sessionId: 'unique', generation: 9, roleId: 'r', claimEpoch: 4 };

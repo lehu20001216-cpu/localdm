@@ -4,6 +4,7 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { APP_MOTION } from '../theme/appMotion';
+import { toggleButtonA11y } from '../components/webAria';
 import { chineseNumber } from '../v2/fanLayout';
 import { Capsule, Glow, HoldDial, IconButton, TextButton, Toast, V2Pressable } from '../v2/kit';
 import { MOTION, SHADOW, SONG, fade, useV2 } from '../v2/theme';
@@ -143,9 +144,8 @@ function LobbyCoverCard({
     >
       <V2Pressable
         testID={`lobby-cover-${story.id}`}
-        accessibilityRole="button"
+        {...toggleButtonA11y(offset === 0, { disabled })}
         accessibilityLabel={countLabel}
-        accessibilityState={{ selected: offset === 0, disabled }}
         disabled={disabled}
         dimWhenDisabled={false}
         onPress={onPress}
@@ -454,8 +454,7 @@ export function LobbyView(p: LobbyViewProps) {
                         <V2Pressable
                           key={`${role.name}-${rIdx}`}
                           testID={`lobby-role-${rIdx}`}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: active }}
+                          {...toggleButtonA11y(active)}
                           onPress={() => setSelectedRoleIdx(prev => (prev === rIdx ? -1 : rIdx))}
                           style={styles.roleBtn}
                         >

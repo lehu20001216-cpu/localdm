@@ -4,6 +4,8 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { FadeMask } from './FadeMask';
 import { verticalColumns } from './fanLayout';
 import { Avatar, Capsule, Dialog, Glow, HoldDial, IconButton, Rise, RoundButton, TextButton, Toast, V2Pressable, VerticalText } from './kit';
@@ -173,9 +175,9 @@ export function PickView(p: PickViewProps) {
           const on = r.id === role?.id;
           const note = r.state === 'takeover' ? '可接管' : '';
           return (
-            <V2Pressable key={r.id} testID={`role-seat-${i}`} feedback="scale" dimWhenDisabled={false} accessibilityRole="button" accessibilityLabel={r.name}
+            <V2Pressable key={r.id} testID={`role-seat-${i}`} feedback="scale" dimWhenDisabled={false} accessibilityRole="radio" accessibilityLabel={r.name}
               accessibilityHint={r.state === 'takeover' ? '已离线，可接管' : r.state === 'taken' ? r.owner || '已有人选' : '查看人物'}
-              accessibilityState={{ selected: on, disabled: locked }} disabled={locked} onPress={() => p.onSelect(r.id)}
+              accessibilityState={{ checked: on, disabled: locked }} disabled={locked} onPress={() => p.onSelect(r.id)}
               style={{ alignItems: 'center', gap: 8, minWidth: faceSize }}>
               <View style={{ borderRadius: faceSize, boxShadow: on ? `0 0 0 3px ${c.bg}, 0 0 0 5px ${c.acc}` : undefined }}>
                 <Avatar source={r.face} name={r.name} size={faceSize} dim={on ? undefined : r.state === 'taken' ? 'taken' : 'idle'} />
@@ -225,8 +227,20 @@ export function PickView(p: PickViewProps) {
       </View>
 
       {intro && role && (
-        <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 50, backgroundColor: c.bg }]}>
-          <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="关闭人物介绍" onPress={() => setIntro(false)} />
+        <WebDialogContainer
+          visible
+          accessibilityLabel={`人物介绍：${role.name}`}
+          onClose={() => setIntro(false)}
+          accessibilityViewIsModal
+          style={[StyleSheet.absoluteFill, { zIndex: 50, backgroundColor: c.bg }]}
+        >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            accessibilityRole="button"
+            accessibilityLabel="关闭人物介绍"
+            onPress={() => setIntro(false)}
+            {...WEB_NON_FOCUSABLE_PROPS}
+          />
           <View pointerEvents="box-none" style={{ flex: 1, alignItems: 'center', paddingTop: 70 + dt, paddingBottom: 190 + db }}>
             {role.page && <Rise from={22} duration={350} style={{ flex: 1, aspectRatio: 0.7071, maxWidth: '88%' }}>
               <Image source={role.page} contentFit="contain" cachePolicy="memory-disk" style={{ flex: 1 }} />
@@ -267,7 +281,7 @@ export function PickView(p: PickViewProps) {
           <View style={{ position: 'absolute', right: 44, top: 14 + dt }}>
             <Capsule><IconButton testID="role-intro-close" icon="x" label="关闭" onPress={() => setIntro(false)} /></Capsule>
           </View>
-        </View>
+        </WebDialogContainer>
       )}
 
       {!!p.error && !seated && <Toast text={p.error} label="关闭认领提示" bottom={216 + db} onPress={p.onDismissError} />}

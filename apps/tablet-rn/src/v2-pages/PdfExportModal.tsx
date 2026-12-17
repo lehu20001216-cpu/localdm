@@ -1,7 +1,8 @@
 import { Image, type ImageSource } from 'expo-image';
-import React from 'react';
+import React, { useId } from 'react';
 import { Platform, StyleSheet, Text, View, type ImageStyle } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import type { RolePdfExportErrorCode } from '../data/rolePdfExport';
 import { Rise, TextButton } from '../v2/kit';
@@ -35,6 +36,7 @@ const DIM_WEB_FILTER = { filter: 'grayscale(1) brightness(0.35)' } as ImageStyle
 /** 导出角色本 PDF 弹窗（对应设计稿 .dg > .pdf）。 */
 export function PdfExportModal(p: PdfExportModalProps) {
   const { c, w } = useV2();
+  const titleId = useId();
 
   const isGenerating = p.stage === 'generating';
   const isBusy = isGenerating || Boolean(p.busy);
@@ -72,7 +74,16 @@ export function PdfExportModal(p: PdfExportModalProps) {
   const handleAction = p.stage === 'done' ? p.onShare : nativeOnly ? p.onClose : p.stage === 'failed' ? p.onRetry : p.onExportAll;
 
   return (
-    <View testID="pdf-export-modal" accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}>
+    <WebDialogContainer
+      visible={p.visible}
+      onClose={p.onClose}
+      dismissible={!isGenerating}
+      labelledBy={titleId}
+      accessibilityLabel={title}
+      testID="pdf-export-modal"
+      accessibilityViewIsModal
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+    >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={isGenerating ? undefined : p.onClose} label="关闭导出" />
       <Rise
         from={22}
@@ -120,7 +131,7 @@ export function PdfExportModal(p: PdfExportModalProps) {
           </View>
 
           <View style={styles.rightCol}>
-            <Text accessibilityRole="header" style={[styles.title, { color: c.ink }]}>
+            <Text id={titleId} nativeID={titleId} accessibilityRole="header" style={[styles.title, { color: c.ink }]}>
               {title}
             </Text>
             <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 18, color: c.ink2 }}>
@@ -156,7 +167,7 @@ export function PdfExportModal(p: PdfExportModalProps) {
           </View>
         </View>
       </Rise>
-    </View>
+    </WebDialogContainer>
   );
 }
 
