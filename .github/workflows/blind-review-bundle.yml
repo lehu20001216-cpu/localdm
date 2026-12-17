@@ -26,7 +26,7 @@ jobs:
           node -e '
             const fs = require("node:fs");
             const labels = JSON.parse(process.env.PR_LABELS_JSON || "[]").map(l => String(l).toLowerCase());
-            const bypassLabels = ["emergency-hotfix", "hotfix", "emergency-override"];
+            const bypassLabels = ["hotfix", "emergency-override"];
             const matched = labels.filter(l => bypassLabels.includes(l));
             const bypassed = matched.length > 0;
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `bypassed=${bypassed}\n`);
@@ -67,6 +67,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_HEAD_REF: ${{ github.head_ref }}
+          PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
         run: |
           set -eu
           if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then

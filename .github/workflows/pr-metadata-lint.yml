@@ -43,7 +43,7 @@ jobs:
             const { execFileSync } = require("node:child_process");
 
             const labels = JSON.parse(process.env.PR_LABELS_JSON || "[]").map(l => String(l).toLowerCase());
-            const bypassLabels = ["hotfix-override", "emergency-override", "hotfix"];
+            const bypassLabels = ["hotfix", "emergency-override"];
             const matchedBypass = labels.filter(l => bypassLabels.includes(l));
 
             if (matchedBypass.length > 0) {
@@ -87,6 +87,12 @@ jobs:
             const personalEmailRe = /\b[A-Z0-9._%+-]+@(?!users\.noreply\.github\.com\b|example\.com\b|example\.invalid\b)[A-Z0-9.-]+\.[A-Z]{2,}\b/i;
             const handleRe = /(?<![A-Za-z0-9_/@-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)(?![A-Za-z0-9_/-])/;
 
+            const stripMarkdownCode = (text) =>
+              String(text || "")
+                .replace(/```[\s\S]*?```/g, "")
+                .replace(/~~~[\s\S]*?~~~/g, "")
+                .replace(/(`+)(?:(?!\1)[^\n])+\1/g, "");
+
             const checkTextField = (fieldName, text) => {
               if (!text) return;
               if (botFooterRe.test(text)) {
@@ -98,7 +104,8 @@ jobs:
               if (personalEmailRe.test(text)) {
                 errors.push(`${fieldName} contains a personal email address. Remove email addresses from PR metadata.`);
               }
-              if (handleRe.test(text)) {
+              const textWithoutCode = stripMarkdownCode(text);
+              if (handleRe.test(textWithoutCode)) {
                 errors.push(`${fieldName} contains a @handle attribution. Omit contributor handles from pre-merge PR metadata.`);
               }
             };
@@ -151,7 +158,7 @@ jobs:
               lines.push("");
               for (const e of errors) lines.push(`- ${e}`);
               lines.push("");
-              lines.push("For urgent production hotfixes, apply the `hotfix-override` or `emergency-override` label.");
+              lines.push("For urgent production hotfixes, apply the `hotfix` or `emergency-override` label and add `Override-Reason: <justification>` to the PR body.");
             }
             if (warnings.length > 0) {
               lines.push("");

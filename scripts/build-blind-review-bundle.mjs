@@ -5,7 +5,7 @@
 // bot footers, and agent branch prefixes) from packet metadata and runs a leak scanner before succeeding.
 //
 // Usage:
-//   node scripts/build-blind-review-bundle.mjs --base <ref> --head <ref> --out-dir <dir> [--pr-title <title>] [--head-branch <branch>] [--json]
+//   node scripts/build-blind-review-bundle.mjs --base <ref> --head <ref> --out-dir <dir> [--pr-title <title>] [--head-branch <branch>] [--extra-handles <csv>] [--json]
 
 import crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -32,8 +32,28 @@ const DIFF_COMMIT_HEADER_RE = /^(?:From [0-9a-f]{40}\b|From:\s+.+<[^>]+@[^>]+>|A
 const DIFF_RAW_TRAILER_RE = /^\+\s*Co-authored-by\s*:\s*[^'"\n]+<[^>\s]+@[^>\s]+>/im
 const DIFF_RAW_BOT_FOOTER_RE = /^\+\s*\*Automated PR from Stitch Loop\*\s*$/im
 
+const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+
 function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function buildAuthorNameRegExp(name, flags = 'gi') {
+  const cleanName = String(name || '').trim()
+  if (!cleanName) return null
+  if (CJK_RE.test(cleanName)) {
+    if (cleanName.length < 2) return null
+    return new RegExp(escapeRegExp(cleanName), `${flags}u`)
+  }
+  if (cleanName.length < 3) return null
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(cleanName)}(?![\\p{L}\\p{N}_])`, `${flags}u`)
+}
+
+function buildHandleRegExp(handle, withAt = false, flags = 'gi') {
+  const cleanHandle = String(handle || '').replace(/^@/, '').trim()
+  if (cleanHandle.length < 2) return null
+  const prefix = withAt ? '@' : ''
+  return new RegExp(`(?<![A-Za-z0-9_/-])${prefix}${escapeRegExp(cleanHandle)}(?![A-Za-z0-9_/-])`, flags)
 }
 
 function sha256(text) {
@@ -113,17 +133,16 @@ export function stripIdentifyingMetadata(text, options = {}) {
   out = out.replace(GITHUB_HANDLE_RE, '[redacted-handle]')
 
   for (const handle of handles) {
-    const cleanHandle = String(handle || '').replace(/^@/, '').trim()
-    if (cleanHandle.length >= 2) {
-      out = out.replace(new RegExp(`@${escapeRegExp(cleanHandle)}\\b`, 'gi'), '[redacted-handle]')
-      out = out.replace(new RegExp(`\\b${escapeRegExp(cleanHandle)}\\b`, 'gi'), '[redacted-handle]')
-    }
+    const atRe = buildHandleRegExp(handle, true, 'gi')
+    if (atRe) out = out.replace(atRe, '[redacted-handle]')
+    const bareRe = buildHandleRegExp(handle, false, 'gi')
+    if (bareRe) out = out.replace(bareRe, '[redacted-handle]')
   }
 
   for (const name of authorNames) {
-    const cleanName = String(name || '').trim()
-    if (cleanName.length >= 3) {
-      out = out.replace(new RegExp(`\\b${escapeRegExp(cleanName)}\\b`, 'gi'), '[redacted-author]')
+    const nameRe = buildAuthorNameRegExp(name, 'gi')
+    if (nameRe) {
+      out = out.replace(nameRe, '[redacted-author]')
     }
   }
 
@@ -178,14 +197,14 @@ export function scanForMetadataLeaks(artifacts, options = {}) {
       }
     }
     for (const name of authorNames) {
-      const clean = String(name || '').trim()
-      if (clean.length >= 3 && new RegExp(`\\b${escapeRegExp(clean)}\\b`, 'i').test(packetText)) {
+      const nameRe = buildAuthorNameRegExp(name, 'i')
+      if (nameRe && nameRe.test(packetText)) {
         addFinding('packet.md', 'author-name', 'Contains a commit author/committer name')
       }
     }
     for (const handle of handles) {
-      const clean = String(handle || '').replace(/^@/, '').trim()
-      if (clean.length >= 2 && new RegExp(`\\b${escapeRegExp(clean)}\\b`, 'i').test(packetText)) {
+      const bareRe = buildHandleRegExp(handle, false, 'i')
+      if (bareRe && bareRe.test(packetText)) {
         addFinding('packet.md', 'author-handle', 'Contains a contributor handle')
       }
     }
@@ -298,7 +317,7 @@ function parseChangedFiles(repoRoot, baseSha, headSha) {
     })
   }
 
-  files.sort((a, b) => a.path.localeCompare(b.path))
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   return { files, totalAdditions, totalDeletions }
 }
 
@@ -475,6 +494,12 @@ function runCli() {
   const outDir = argValue('out-dir', path.join(repoRoot, '.dev-data', 'blind-review-bundle'))
   const prTitle = argValue('pr-title', process.env.PR_TITLE || '')
   const headBranch = argValue('head-branch', process.env.PR_HEAD_REF || '')
+  const extraHandlesRaw = [
+    argValue('extra-handles', ''),
+    process.env.PR_EXTRA_HANDLES || '',
+    process.env.PR_AUTHOR_LOGIN || '',
+  ].join(',')
+  const extraHandles = [...new Set(extraHandlesRaw.split(',').map(h => h.trim()).filter(Boolean))]
   const asJson = argv.includes('--json')
 
   const { manifest } = buildBlindReviewBundle({
@@ -484,6 +509,7 @@ function runCli() {
     outDir,
     prTitle,
     headBranch,
+    extraHandles,
   })
 
   if (asJson) {

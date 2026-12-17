@@ -32,7 +32,7 @@ Production emergencies must never be blocked by pre-merge blind-review ceremony,
 An override is permitted only for time-critical production incidents, security hotfixes, or urgent release-blocking fixes.
 
 ### Required Steps
-1. Apply the `hotfix` or `emergency-override` label to the pull request. (For compatibility, `blind-review-bundle.yml` also recognizes `emergency-hotfix`, and `pr-metadata-lint.yml` also recognizes `hotfix-override`.)
+1. Apply the `hotfix` or `emergency-override` label to the pull request. All blind-review governance workflows (`pr-metadata-lint.yml`, `blind-review-bundle.yml`, `blind-review-override.yml`, and `review-signoff.yml`) recognize only this canonical label set.
 2. Add a single non-empty line to the pull request body:
    ```text
    Override-Reason: <concise incident justification or ticket reference>

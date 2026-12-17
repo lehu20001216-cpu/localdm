@@ -209,3 +209,64 @@ test('buildBlindReviewBundle rejects diff containing commit author email or raw 
     /Metadata leak scanner failed/,
   )
 })
+
+test('stripIdentifyingMetadata and scanForMetadataLeaks handle non-ASCII/Chinese author names and unprefixed handles', () => {
+  const input = '修复由张三提交的布局问题，参考 José García 和 dev-handle-99 的建议'
+  const stripped = stripIdentifyingMetadata(input, {
+    authorNames: ['张三', 'José García'],
+    handles: ['dev-handle-99'],
+  })
+
+  assert.equal(stripped.includes('张三'), false, 'Chinese author name should be stripped')
+  assert.equal(stripped.includes('José García'), false, 'Accented Latin author name should be stripped')
+  assert.equal(stripped.includes('dev-handle-99'), false, 'Unprefixed handle should be stripped')
+
+  const leak = scanForMetadataLeaks(
+    { packetMd: '本次修改由张三完成，复核人 José García', diffPatch: '' },
+    { authorNames: ['张三', 'José García'] },
+  )
+  assert.equal(leak.ok, false)
+  assert.equal(leak.findings.filter(f => f.kind === 'author-name').length, 2)
+})
+
+test('buildBlindReviewBundle sorts files by deterministic code-point order and CLI scrubs PR_AUTHOR_LOGIN', t => {
+  const { root, git, baseSha } = initTempRepo(t)
+
+  git(['checkout', '-qb', 'feat/sort-and-cli'])
+  fs.writeFileSync(path.join(root, 'b.txt'), 'b\n', 'utf8')
+  fs.writeFileSync(path.join(root, 'A.txt'), 'A\n', 'utf8')
+  fs.writeFileSync(path.join(root, 'a.txt'), 'a\n', 'utf8')
+  git(['add', 'b.txt', 'A.txt', 'a.txt'])
+  git(
+    ['commit', '-qm', 'chore: add files'],
+    ['-c', 'user.name=李明', '-c', 'user.email=liming@example.org'],
+  )
+  const headSha = git(['rev-parse', 'HEAD'])
+
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdm-bundle-cli-'))
+  t.after(() => fs.rmSync(outDir, { recursive: true, force: true }))
+
+  const scriptPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), 'build-blind-review-bundle.mjs')
+  const stdout = execFileSync(
+    process.execPath,
+    [scriptPath, '--repo', root, '--base', baseSha, '--head', headSha, '--out-dir', outDir, '--json'],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PR_TITLE: 'chore: update by unprefixed-login and 李明',
+        PR_AUTHOR_LOGIN: 'unprefixed-login',
+      },
+    },
+  )
+
+  const manifest = JSON.parse(stdout)
+  assert.deepEqual(
+    manifest.files.map(f => f.path),
+    ['A.txt', 'a.txt', 'b.txt'],
+    'Files must be sorted in deterministic code-point order (uppercase before lowercase)',
+  )
+  const packet = fs.readFileSync(path.join(outDir, 'packet.md'), 'utf8')
+  assert.equal(packet.includes('unprefixed-login'), false, 'CLI must scrub PR_AUTHOR_LOGIN from packet')
+  assert.equal(packet.includes('李明'), false, 'CLI must scrub Chinese commit author name from packet')
+})

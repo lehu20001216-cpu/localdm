@@ -102,11 +102,11 @@ jobs:
         with:
           script: |
             const pr = context.payload.pull_request;
-            const isFork = pr.head?.repo?.full_name && pr.head.repo.full_name !== `${context.repo.owner}/${context.repo.repo}`;
+            const isFork = !pr.head?.repo?.full_name || pr.head.repo.full_name !== `${context.repo.owner}/${context.repo.repo}`;
             if (isFork) {
               await core.summary
                 .addHeading('Audit Comment Skipped for Fork PR', 2)
-                .addRaw('Pull request originates from a fork where `GITHUB_TOKEN` is read-only. Override details are recorded in this workflow summary.\n')
+                .addRaw('Pull request originates from a fork or unavailable head repository where `GITHUB_TOKEN` is read-only. Override details are recorded in this workflow summary.\n')
                 .write();
               return;
             }

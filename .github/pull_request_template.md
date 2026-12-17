@@ -23,7 +23,7 @@
 ## Blind-Review Checklist
 
 - [ ] Branch name uses a neutral prefix (`feat/`, `fix/`, `chore/`, `refactor/`, `docs/`, `perf/`, `test/`) rather than an agent or personal identifier.
-- [ ] PR title, PR body, and commit messages omit personal names, `@handles`, personal email addresses, `Co-Authored-By:` trailers, and automated bot footers.
+- [ ] PR title, PR body, and commit messages omit personal names, GitHub handles, personal email addresses, `Co-Authored-By:` trailers, and automated bot footers.
 - [ ] If this is an urgent production hotfix bypassing blind review (`hotfix` or `emergency-override` label), an `Override-Reason: <justification>` line is included below.
 
 <!-- Optional, only for labeled hotfix / emergency-override PRs:
