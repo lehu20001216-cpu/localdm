@@ -443,8 +443,11 @@ export function verifyArtifactProvenance(repoRoot, targetPath, options = {}) {
       errors.push(`${label} 溯源元数据命中合成/占位黑名单：${provScan.hits.map(h => h.detail).join('；')}`)
     }
     if (requireRealBook) {
-      if (prov.mode && prov.mode !== 'real-books') {
-        errors.push(`${label} 的采集模式为 ${prov.mode}，实本硬门禁仅接受 real-books`)
+      if (prov.mode !== 'real-books') {
+        errors.push(`${label} 缺少或非法采集模式（mode=${prov.mode || '缺失'}），实本硬门禁仅接受 real-books`)
+      }
+      if (typeof prov.tool !== 'string' || !prov.tool.trim()) {
+        errors.push(`${label} 缺少有效的采集工具标识 tool`)
       }
       try {
         assertRealBookMetadata(prov.bookSource, label)
@@ -499,12 +502,25 @@ export function verifyArtifactProvenance(repoRoot, targetPath, options = {}) {
       checkRecord('provenance.json', manifest)
       if (Array.isArray(manifest.artifacts)) {
         for (const item of manifest.artifacts) {
+          if (!item || typeof item.file !== 'string' || !item.file.trim()) {
+            errors.push('provenance.json 包含无效或空路径的产物登记项')
+            continue
+          }
           const itemPath = path.resolve(abs, item.file)
-          if (!fs.existsSync(itemPath)) {
+          const relToAbs = path.relative(abs, itemPath)
+          if (!relToAbs || relToAbs.startsWith('..') || path.isAbsolute(relToAbs)) {
+            errors.push(`provenance.json 登记的产物路径越界：${item.file}`)
+            continue
+          }
+          if (!fs.existsSync(itemPath) || !fs.statSync(itemPath).isFile()) {
             errors.push(`provenance.json 登记的产物缺失：${item.file}`)
             continue
           }
-          if (item.sha256 && sha256Buffer(fs.readFileSync(itemPath)) !== item.sha256) {
+          if (typeof item.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(item.sha256)) {
+            errors.push(`provenance.json 登记的产物缺少有效 sha256 校验值：${item.file}`)
+            continue
+          }
+          if (sha256Buffer(fs.readFileSync(itemPath)) !== item.sha256.toLowerCase()) {
             errors.push(`产物 ${item.file} 内容已被篡改（sha256 不匹配）`)
           }
         }
@@ -514,6 +530,9 @@ export function verifyArtifactProvenance(repoRoot, targetPath, options = {}) {
     if (fs.existsSync(verdictFile)) {
       checkedCount++
       const verdict = JSON.parse(fs.readFileSync(verdictFile, 'utf8'))
+      if (requireRealBook && verdict.mode !== 'real-books') {
+        errors.push(`verdict.json 缺少或非法采集模式（mode=${verdict.mode || '缺失'}），实本硬门禁仅接受 real-books`)
+      }
       checkRecord('verdict.json', verdict.provenance)
     }
     walkAndInspect(abs)
@@ -582,9 +601,18 @@ function runCli() {
   }
 
   if (hasFlag('stamp-png')) {
-    const file = path.resolve(argValue('stamp-png', ''))
-    if (!file || !fs.existsSync(file)) throw Error(`找不到待写入溯源的 PNG：${file}`)
-    const mode = argValue('mode', 'real-books')
+    const rawTarget = argValue('stamp-png', '')
+    if (!rawTarget || rawTarget.startsWith('--')) throw Error('请指定 --stamp-png <file.png>')
+    const file = path.resolve(rawTarget)
+    if (!fs.existsSync(file)) throw Error(`找不到待写入溯源的 PNG：${file}`)
+    let mode = 'real-books'
+    if (hasFlag('mode')) {
+      const explicitMode = argValue('mode', '')
+      if (!explicitMode || explicitMode.startsWith('--')) {
+        throw Error('--mode 缺少有效参数值（仅允许 --mode real-books）')
+      }
+      mode = explicitMode
+    }
     if (mode !== 'real-books') {
       throw Error(`--stamp-png 仅允许 --mode real-books（拒绝非实本模式：${mode}）`)
     }
@@ -607,12 +635,12 @@ function runCli() {
 
   if (hasFlag('verify-artifacts')) {
     const target = argValue('verify-artifacts', '')
-    if (!target) throw Error('请指定 --verify-artifacts <目录或文件>')
+    if (!target || target.startsWith('--')) throw Error('请指定 --verify-artifacts <目录或文件>')
     const res = verifyArtifactProvenance(repoRoot, target, {
       expectedHead: argValue('expected-head', ''),
       allowDirty: hasFlag('allow-dirty'),
-      requireRealBook: hasFlag('require-real-book'),
-      requireVersionedNames: hasFlag('require-versioned-names'),
+      requireRealBook: true,
+      requireVersionedNames: !hasFlag('allow-unversioned-names'),
     })
     console.log(`✅ 产物溯源校验通过：共核验 ${res.checkedCount} 项，均匹配 HEAD=${res.expectedHead.slice(0, 12)}`)
     return
