@@ -49,13 +49,12 @@ async function bootProductionHost(page: Page) {
           { number: 4, title: '真相揭秘与复盘', isCurrent: false, isPast: false, status: '未开始' }
         ],
         conditions: ['本环材料需全部发放'],
-        pendingMaterials: ['现场线索甲组'],
-        releasedMaterials: [] as string[],
+        pendingMaterials: [],
+        releasedMaterials: ['现场线索甲组'],
         revealedText: null,
         restartWarning: null,
         actions: [
-          { command: 'session.advance', label: '进入公开情报集中讨论', enabled: false },
-          { command: 'session.release', label: '发放材料 现场线索甲组', enabled: true },
+          { command: 'session.advance', label: '进入公开情报集中讨论', enabled: true },
           { command: 'session.pause-resume', label: '暂停本局', enabled: true }
         ]
       },
@@ -194,6 +193,9 @@ async function bootProductionHost(page: Page) {
               state.session.phaseTitle = '公开情报集中讨论'
               state.session.phases[1] = { ...state.session.phases[1], isCurrent: false, isPast: true, status: '已完成' }
               state.session.phases[2] = { ...state.session.phases[2], isCurrent: true, isPast: false, status: '进行中' }
+              if (!state.session.releasedMaterials.includes('公开情报卷宗')) {
+                state.session.releasedMaterials.push('公开情报卷宗')
+              }
             } else if (req.command === 'nav.library') {
               state.page = 'library'
             } else if (req.command === 'nav.host') {
@@ -243,57 +245,64 @@ async function bootProductionHost(page: Page) {
   await expect(page.getByTestId('topbar-timer')).toContainText('第一轮搜证')
 }
 
-test('P0-1: 960x640 高缩放窄屏下顶栏提供场控入口且能完成发材料与进入下一环', async ({ page }) => {
+test('P0-1: 960x640 高缩放窄屏下提供场控抽屉入口且能查看已公开材料并推进自动公开下一环材料', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 640 })
   await bootProductionHost(page)
 
-  // 原右上常驻浮层隐藏，顶栏出现含待发数提示的「场控」按钮
-  await expect(page.getByRole('complementary', { name: '场控面板' })).not.toBeVisible()
-  const controlBtn = page.getByRole('button', { name: /^场控/ })
-  await expect(controlBtn).toBeVisible()
-  await expect(controlBtn).toHaveAttribute('aria-label', /1 项待发/)
+  // 窄屏下右侧常驻主持状态栏收起，出现侧边场控抽屉把手
+  await expect(page.getByRole('complementary', { name: '主持状态栏' })).toHaveCount(0)
+  const edgeBtn = page.getByTestId('host-control-edge')
+  await expect(edgeBtn).toBeVisible()
 
-  await controlBtn.click()
+  await edgeBtn.click()
   const sheet = page.getByTestId('host-control-drawer')
   await expect(sheet).toBeVisible()
+  // 线下玩法精简后（155c2c8a）进环自动公开本环材料，不再提供手动 session.release；验证当前已公开材料入口与详情均可用
+  await sheet.getByRole('button', { name: '看已公开的 1 项线索' }).click()
+  await expect(sheet.getByRole('heading', { name: '已公开的线索' })).toBeVisible()
   await expect(sheet.getByText('现场线索甲组', { exact: true })).toBeVisible()
-
-  await sheet.getByRole('button', { name: '发放材料 现场线索甲组' }).click()
-  await expect(sheet).toHaveAttribute('aria-hidden', 'true')
-  await controlBtn.click()
-  await expect(sheet).toBeVisible()
-  await expect(sheet.getByText('已发')).toBeVisible()
+  await sheet.getByRole('button', { name: '收起' }).click()
+  await expect(sheet.getByText('先发完本环全部材料再推进。', { exact: true })).toBeVisible()
 
   await sheet.getByRole('button', { name: '收起' }).click()
-  await expect(sheet).toHaveAttribute('aria-hidden', 'true')
+  await expect(sheet).toBeHidden()
 
   await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
-  await expect(page.getByRole('heading', { name: '公开情报集中讨论' })).toBeVisible()
+  await expect(page.getByTestId('topbar-timer')).toContainText('公开情报集中讨论')
+  const sent = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
+  expect(sent).toContain('session.advance')
+
+  // 推进后重新打开场控抽屉，确认下一环材料已自动公开
+  await edgeBtn.click()
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByRole('button', { name: '看已公开的 2 项线索' })).toBeVisible()
+  await expect(sheet.getByText('公开情报卷宗', { exact: true })).toBeVisible()
 })
 
-test('P0-1: 打开本局记录时顶栏提供场控入口且能完成发材料与进入下一环', async ({ page }) => {
+test('P0-1: 打开本局记录时保持抽屉打开仍可推进环节并查看新公开材料', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await bootProductionHost(page)
 
-  // 宽屏未开记录时常驻玻璃浮层可见
-  await expect(page.getByRole('complementary', { name: '场控面板' })).toBeVisible()
+  // 宽屏未开记录时右侧主持状态栏常驻可见且展示已公开材料
+  const inspector = page.getByRole('complementary', { name: '主持状态栏' })
+  await expect(inspector).toBeVisible()
+  await expect(inspector.getByRole('button', { name: '看已公开的 1 项线索' })).toBeVisible()
 
-  await page.getByRole('button', { name: '记录', exact: true }).click()
-  await expect(page.getByRole('complementary', { name: '本局记录' })).toBeVisible()
-  await expect(page.getByRole('complementary', { name: '场控面板' })).toHaveCount(0)
+  await page.getByRole('button', { name: '本局记录', exact: true }).click()
+  const logDrawer = page.getByRole('complementary', { name: '本局记录' })
+  await expect(logDrawer).toBeVisible()
 
-  const controlBtn = page.getByRole('button', { name: /场控/ })
-  await expect(controlBtn).toBeVisible()
-  await controlBtn.click()
-
-  const sheet = page.getByRole('dialog', { name: '场控' })
-  await expect(sheet).toBeVisible()
-  await sheet.getByRole('button', { name: '发放材料 现场线索甲组' }).click()
-  await expect(sheet.getByText('已发')).toBeVisible()
-
-  await page.getByRole('button', { name: '关闭场控' }).click()
+  // 不关闭本局记录抽屉，直接在主区推进到下一环
   await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
-  await expect(page.getByRole('heading', { name: '公开情报集中讨论' })).toBeVisible()
+  await expect(page.getByTestId('topbar-timer')).toContainText('公开情报集中讨论')
+  await expect(logDrawer).toBeVisible()
+  const sent = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
+  expect(sent).toContain('session.advance')
+
+  await page.getByRole('button', { name: '关闭本局记录' }).click()
+  await expect(logDrawer).toBeHidden()
+  await expect(inspector.getByRole('button', { name: '看已公开的 2 项线索' })).toBeVisible()
+  await expect(inspector.getByText('公开情报卷宗', { exact: true })).toBeVisible()
 })
 
 test('P1-2: 空格提前松键待停止补发、失焦与离页停止录音，及 host.status 告警展示', async ({ page }) => {
@@ -348,32 +357,37 @@ test('P1-2: 空格提前松键待停止补发、失焦与离页停止录音，�
     b.setSessionStatus('流程提示正常', false)
     b.setHostStatus('模型生成失败，请检查本机模型服务。')
   })
-  const hostStatus = page.getByTestId('host-status')
+  const hostStatus = page.getByTestId('host-toast')
   await expect(hostStatus).toBeVisible()
-  await expect(hostStatus).toHaveText('模型生成失败，请检查本机模型服务。')
+  await expect(hostStatus).toContainText('模型生成失败，请检查本机模型服务。')
   await expect(hostStatus).toHaveClass(/is-warn/)
   await expect(hostStatus).toHaveAttribute('role', 'alert')
 })
 
-test('刚打开时命令撞上版本号变化被宿主丢弃，界面自动重发且不提示出错', async ({ page }) => {
+test('命令撞上版本号变化被宿主丢弃时，不静默重发非幂等推进，提示核对后再次点击成功', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await bootProductionHost(page)
-  await page.evaluate(() => (window as unknown as { __testBridge: { dropNextAsStale: (c: string) => void } }).__testBridge.dropNextAsStale('session.release'))
-  await page.getByRole('complementary', { name: '场控面板' }).getByRole('button', { name: '发放材料 现场线索甲组' }).click()
-  await expect(page.getByRole('button', { name: '进入公开情报集中讨论' })).toBeEnabled()
+  await page.evaluate(() => (window as unknown as { __testBridge: { dropNextAsStale: (c: string) => void } }).__testBridge.dropNextAsStale('session.advance'))
+  await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
+  await expect(page.getByText('状态已更新，请核对当前环节。如果还没推进，再点一次。')).toBeVisible()
+  const sentBeforeRetry = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
+  expect(sentBeforeRetry.filter(c => c === 'session.advance')).toHaveLength(1)
+  await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
+  await expect(page.getByTestId('topbar-timer')).toContainText('公开情报集中讨论')
   const sent = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
-  expect(sent.filter(c => c === 'session.release')).toHaveLength(2)
-  await expect(page.getByText('刚才的操作没有生效')).toHaveCount(0)
+  expect(sent.filter(c => c === 'session.advance')).toHaveLength(2)
 })
 
 test('顶栏支持左键拖动、双击最大化且交互按钮排除在外', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 })
   await bootProductionHost(page)
 
+  const topbar = page.getByTestId('topbar')
+  await expect(topbar).toBeVisible()
+
   const headerStyles = await page.evaluate(() => {
-    const header = document.querySelector('.app-bar')!
-    // 第七轮起顶栏按设计稿 .topbar 重构：导航是 nav 里的 b，窗口按钮在 .win 里。
-    const navBtn = header.querySelector('nav b')!
+    const header = document.querySelector('[data-testid="topbar"]')!
+    const navBtn = header.querySelector('[data-testid="topbar-nav"] button')!
     const winControls = header.querySelector('.win')!
     const getRegion = (el: Element) => {
       const s = getComputedStyle(el)
@@ -390,20 +404,21 @@ test('顶栏支持左键拖动、双击最大化且交互按钮排除在外', as
   expect(headerStyles.winControls).toBe('no-drag')
 
   await page.evaluate(() => (window as unknown as { __testBridge: { clearCommands: () => void } }).__testBridge.clearCommands())
-  await page.getByRole('button', { name: '记录', exact: true }).click()
+  await page.getByRole('button', { name: '本局记录', exact: true }).click()
   const afterButtonClick = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
   expect(afterButtonClick).not.toContain('window.drag')
+  await page.getByRole('button', { name: '关闭本局记录' }).click()
 
-  const headerBox = (await page.locator('.app-bar').boundingBox())!
-  const navBox = (await page.locator('.app-nav').boundingBox())!
-  const metaBox = (await page.locator('.ctr').boundingBox())!
-  const dragX = Math.round((navBox.x + navBox.width + metaBox.x) / 2)
+  const headerBox = (await topbar.boundingBox())!
+  const lastNavBox = (await page.getByRole('button', { name: '设置', exact: true }).boundingBox())!
+  const metaBox = (await page.getByTestId('topbar-timer').boundingBox())!
+  const dragX = Math.round((lastNavBox.x + lastNavBox.width + metaBox.x) / 2)
   const dragY = Math.round(headerBox.y + headerBox.height / 2)
 
   await page.mouse.move(dragX, dragY)
   await page.mouse.down()
   await page.mouse.up()
-  await page.locator('.app-bar').dispatchEvent('dblclick', { bubbles: true })
+  await topbar.dispatchEvent('dblclick', { bubbles: true })
 
   await expect.poll(async () => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())).toEqual(
     expect.arrayContaining(['window.drag', 'window.maximize'])
@@ -455,27 +470,22 @@ test('对话页唤起虚拟键盘时将输入栏抬升至键盘上方可见区',
   await expect(page.getByTestId('production-app')).not.toHaveAttribute('data-keyboard-open', 'true')
 })
 
-test('28 环 640×360 矮窗口收起分段轨但保留环、完整目录和常驻输入', async ({ page }) => {
+test('28 环 640×360 矮窗口保留当前环节入口、完整目录和常驻输入', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 360 })
   await bootProductionHost(page)
   await page.evaluate(() => (window as unknown as { __testBridge: { setLongFlow: () => void } }).__testBridge.setLongFlow())
 
-  const timeline = page.getByRole('navigation', { name: '流程章节' })
-  const rail = page.getByTestId('phase-rail-segment')
-  await expect(rail).toHaveCount(5)
-  await expect(rail.first()).not.toBeVisible()
-  const phaseRing = timeline.getByRole('button', { name: /打开全剧目录 · 14 \/ 28/ })
-  await expect(phaseRing).toBeInViewport()
-  await phaseRing.click()
-  const directory = timeline.getByRole('region', { name: '全部环节目录' })
+  const phaseBtn = page.getByTestId('catalog-pill')
+  await expect(phaseBtn).toBeVisible()
+  await phaseBtn.click()
+  const directory = page.getByRole('dialog', { name: '全部环节目录' })
   await expect(directory.getByTestId('phase-directory-item')).toHaveCount(28)
-  await directory.getByText('测试环节 28', { exact: true }).scrollIntoViewIfNeeded()
-  await expect(directory.getByText('测试环节 28', { exact: true })).toBeInViewport()
-  await directory.press('Escape')
+  const lastPhase = directory.getByRole('button', { name: /^第 28 环，/ })
+  await lastPhase.scrollIntoViewIfNeeded()
+  await expect(lastPhase).toBeInViewport()
+  await page.keyboard.press('Escape')
   await expect(directory).toHaveCount(0)
   await expect(page.getByRole('textbox', { name: '主持输入' })).toBeInViewport()
-  // 非听写态沿用设计稿 .composer 999px 圆角（听写态 .is-dictating 才切为 26px）
-  await expect(page.getByTestId('composer')).toHaveCSS('border-radius', '999px')
 })
 
 test('主题保存被拒绝后回到宿主主题，设置页与顶栏都适用', async ({ page }) => {
@@ -509,7 +519,7 @@ test('本局记录在回看位置时不自动滚动，贴底时继续跟随新�
       canReplay: false,
     })))
   })
-  await page.getByRole('button', { name: '记录', exact: true }).click()
+  await page.getByRole('button', { name: '本局记录', exact: true }).click()
   const log = page.getByRole('complementary', { name: '本局记录' })
   const viewport = page.getByTestId('history-scroll')
   const gap = () => viewport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)
@@ -547,11 +557,11 @@ test('本局记录显示读取更早记录入口并在读取完成后移除入�
     })))
     bridge.setEarlierMessages()
   })
-  await page.getByRole('button', { name: '记录', exact: true }).click()
-  const loadEarlier = page.getByRole('button', { name: '读取更早记录' })
+  await page.getByRole('button', { name: '本局记录', exact: true }).click()
+  const loadEarlier = page.getByTestId('history-scroll').getByRole('button', { name: '读取更早记录' })
   await expect(loadEarlier).toBeVisible()
   await loadEarlier.scrollIntoViewIfNeeded()
   await loadEarlier.click()
-  await expect(page.getByText('合成更早记录')).toHaveCount(1)
+  await expect(page.getByTestId('history-scroll').getByText('合成更早记录')).toHaveCount(1)
   await expect(loadEarlier).toHaveCount(0)
 })

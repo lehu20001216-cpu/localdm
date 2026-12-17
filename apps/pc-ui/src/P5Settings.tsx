@@ -1285,6 +1285,40 @@ export function P5Settings({
                       </button>
                     </V2Row>
 
+                    <V2Row label="朗读语速" description="实时调节主持人朗读速度，下一句起生效" testId="settings-row-speech-speed">
+                      {(() => {
+                        const rawSpeed = typeof setup.speechSpeed === 'number' && Number.isFinite(setup.speechSpeed)
+                          ? Math.min(1.5, Math.max(0.8, setup.speechSpeed))
+                          : 1
+                        const speedPct = `${((rawSpeed - 0.8) / (1.5 - 0.8)) * 100}%`
+                        const speedLabel = `${rawSpeed.toFixed(2).replace(/0$/, '')}x`
+                        const applySpeed = (next: number) => {
+                          const clamped = Math.round(Math.min(1.5, Math.max(0.8, next)) * 100) / 100
+                          void run({ command: 'host.set-speech-speed', payload: { speed: clamped } })
+                          playUiSound('tap')
+                        }
+                        return (
+                          <>
+                            <span className="rul" style={{ '--p': speedPct } as CSSProperties}>
+                              <input
+                                aria-label="朗读语速"
+                                aria-valuetext={speedLabel}
+                                data-testid="settings-speech-speed-slider"
+                                type="range"
+                                style={settingsRangeStyle}
+                                min={0.8}
+                                max={1.5}
+                                step={0.05}
+                                value={rawSpeed}
+                                onChange={event => applySpeed(Number(event.currentTarget.value))}
+                              />
+                            </span>
+                            <span className="val num" data-testid="settings-speech-speed-value" style={{ whiteSpace: 'nowrap' }}>{speedLabel}</span>
+                          </>
+                        )
+                      })()}
+                    </V2Row>
+
                     <V2Row label="等待提示音" description="等待超过六百毫秒，响一次轻柔短音">
                       <button
                         type="button"

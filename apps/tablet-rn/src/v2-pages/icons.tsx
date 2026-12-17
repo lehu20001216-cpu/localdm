@@ -119,6 +119,21 @@ const EXTRA_ICONS = {
     sf: 'arrow.counterclockwise',
     els: [{ kind: 'path', d: 'M4 12a8 8 0 1 0 2.6-5.9M4 4v4h4' }],
   },
+  bookmark: {
+    sf: 'bookmark',
+    els: [{ kind: 'path', d: 'M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z' }],
+  },
+  bookmarkFill: {
+    sf: 'bookmark.fill',
+    els: [{ kind: 'path', d: 'M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z', fill: true }],
+  },
+  note: {
+    sf: 'note.text',
+    els: [
+      { kind: 'path', d: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z' },
+      { kind: 'path', d: 'M14 2v4a2 2 0 0 0 2 2h4M8 13h8M8 17h5' },
+    ],
+  },
 } satisfies Record<string, { sf: SFSymbol; els: IconElem[] }>;
 
 export type ExtraIconName = keyof typeof EXTRA_ICONS;

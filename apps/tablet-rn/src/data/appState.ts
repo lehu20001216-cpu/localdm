@@ -340,6 +340,20 @@ function tableUiEquals(a: TableUi, b: TableUi): boolean {
       return false;
     }
   }
+  const ca = a.countdown ?? null;
+  const cb = b.countdown ?? null;
+  if ((ca === null) !== (cb === null)) return false;
+  if (ca && cb) {
+    if (
+      ca.status !== cb.status ||
+      ca.version !== cb.version ||
+      ca.totalSeconds !== cb.totalSeconds ||
+      (ca.targetUtc ?? null) !== (cb.targetUtc ?? null) ||
+      (ca.status !== 'Running' && ca.remainingSeconds !== cb.remainingSeconds)
+    ) {
+      return false;
+    }
+  }
   const hta = a.hintTopics ?? [];
   const htb = b.hintTopics ?? [];
   if (hta.length !== htb.length) return false;

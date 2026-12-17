@@ -144,10 +144,12 @@ public sealed class DashScopeCosyVoiceSynthesizer : IPcmSpeechSynthesizer, IStyl
         public bool HasAudio => Volatile.Read(ref _hasAudio) != 0;
         public Task? Receive => _receive;
         private string? _instruction;
-        // The supplier sets style once in run-task. Compare the effective
-        // instruction, including the transition back to neutral speech.
+        private float _speed;
+        // The supplier sets style and speed once in run-task. Compare the effective
+        // instruction and speech speed so live changes reopen cleanly before the next sentence.
         public bool AcceptsStyle(string? style) => !_ready ||
             string.Equals(_instruction, _owner.BuildInstruction(style), StringComparison.Ordinal);
+        public bool AcceptsSpeed(float speed) => !_ready || MathF.Abs(_speed - speed) < 0.001f;
         public Duplex(DashScopeCosyVoiceSynthesizer owner, TurnTimingRecorder timing, CancellationToken token)
         {
             _owner = owner;
@@ -194,6 +196,7 @@ public sealed class DashScopeCosyVoiceSynthesizer : IPcmSpeechSynthesizer, IStyl
             if (!_ready)
             {
                 _instruction = _owner.BuildInstruction(style);
+                _speed = speed;
                 await SendAsync(_owner.BuildRunTask(_id, _owner._options.Voice, speed, style)).ConfigureAwait(false);
                 await _owner.AwaitEventAsync(_wire, "task-started", _owner._startTimeout, token).ConfigureAwait(false);
                 _ready = true;

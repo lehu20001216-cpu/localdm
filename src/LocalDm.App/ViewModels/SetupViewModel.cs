@@ -868,6 +868,7 @@ public sealed partial class SetupViewModel : ObservableObject
                 HostAutonomyMode = persisted.HostAutonomyMode,
                 ProactiveSpeechEnabled = persisted.ProactiveSpeechEnabled,
                 TabletMentionOnly = persisted.TabletMentionOnly,
+                SpeechSpeed = persisted.SpeechSpeed,
             };
             _settings.Validate();
             await _settingsStore.SaveAsync(_settings, CancellationToken.None);

@@ -49,7 +49,7 @@ import { ProductionLibrary } from './ProductionLibraryScreen'
 import { isEmptyCommand } from './pc-shell-contract'
 import { isUiSoundEnabled, playUiSound, setUiSoundEnabled } from './ui-sound'
 import { usePendingActions } from './usePendingActions'
-import type { PcAction, PcActionRequest, PcCheckpointItem, PcHintTopicState, PcMineruReadinessResult, PcSeat, PcShellSnapshot, PcSettingsInput, PcTabletAddress, PcTabletAddressKind, PcWizardEdit } from './pc-shell-contract'
+import type { PcAction, PcActionRequest, PcCheckpointItem, PcCountdownState, PcHintTopicState, PcMineruReadinessResult, PcSeat, PcShellSnapshot, PcSettingsInput, PcTabletAddress, PcTabletAddressKind, PcWizardEdit } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 import './styles/ported/reveal.css'
 import './styles/live-house.css'
@@ -1551,12 +1551,23 @@ function SubmissionProgressSection({
   showHeading?: boolean
 }) {
   const { isPending, fireLocked } = usePendingActions()
+  const [confirmPartialId, setConfirmPartialId] = useState<string | null>(null)
   if (submissionProgress.length === 0) return null
+  const seatNameByRoleId = new Map((state.tablet?.seats ?? []).map(seat => [seat.roleId, seat.name]))
+  const canSessionReveal = !state.host.isBusy && state.host.canSend
+    && (state.session.state === 'Playing' || state.session.state === 'Paused')
   return (
     <>
       {showHeading && <h5><span>私密提交</span><span>本环 {submissionProgress.length} 项</span></h5>}
       <div className="priv-list" data-testid="submission-progress">
-        {submissionProgress.map(item => (
+        {submissionProgress.map(item => {
+          const seatStatuses = item.seatStatuses ?? []
+          const pendingSeats = seatStatuses.filter(s => !s.submitted)
+          const pendingNames = pendingSeats.map(s => seatNameByRoleId.get(s.roleId) || s.roleId || submittedSeat(s.roleIndex))
+          const isPartialConfirmOpen = confirmPartialId === item.submissionId && !item.revealed && !item.allCollected
+          const revealPendingKey = `session.reveal-submission:${item.submissionId}`
+          const showPartialRevealBtn = !item.revealed && !item.allCollected && item.submittedCount >= 1
+          return (
           <section
             key={item.submissionId}
             className={'priv-row' + (item.revealed ? ' open' : '')}
@@ -1580,21 +1591,88 @@ function SubmissionProgressSection({
                   type="button"
                   className="rev-btn press"
                   aria-label={item.revealed ? '该项已完成' : '揭晓'}
-                  disabled={item.revealed || state.host.isBusy || !state.host.canSend
-                    || (state.session.state !== 'Playing' && state.session.state !== 'Paused')
-                    || isPending(`session.reveal-submission:${item.submissionId}`)}
-                  aria-busy={isPending(`session.reveal-submission:${item.submissionId}`) || undefined}
+                  disabled={item.revealed || !canSessionReveal || isPending(revealPendingKey)}
+                  aria-busy={isPending(revealPendingKey) || undefined}
                   onClick={() => {
                     if (!item.revealed) {
-                      fireLocked(`session.reveal-submission:${item.submissionId}`, () =>
+                      setConfirmPartialId(null)
+                      fireLocked(revealPendingKey, () =>
                         run({ command: 'session.reveal-submission', payload: { submissionId: item.submissionId } }))
                     }
                   }}
                 >
                   {item.revealed ? '已揭晓' : '揭晓'}
                 </button>
+              ) : showPartialRevealBtn ? (
+                <button
+                  type="button"
+                  className="rev-btn partial press"
+                  data-testid={`partial-reveal-trigger-${item.submissionId}`}
+                  aria-expanded={isPartialConfirmOpen}
+                  disabled={!canSessionReveal || isPending(revealPendingKey)}
+                  aria-busy={isPending(revealPendingKey) || undefined}
+                  onClick={() => setConfirmPartialId(prev => prev === item.submissionId ? null : item.submissionId)}
+                >
+                  部分揭晓
+                </button>
               ) : null}
             </div>
+            {seatStatuses.length > 0 && (
+              <div className="pr-seats" role="group" data-testid={`submission-seats-${item.submissionId}`} aria-label="各席提交状态">
+                {seatStatuses.map(seat => {
+                  const displayName = seatNameByRoleId.get(seat.roleId) || seat.roleId || submittedSeat(seat.roleIndex)
+                  return (
+                    <span
+                      key={`${seat.roleIndex}:${seat.roleId}`}
+                      className={'pr-seat-chip' + (seat.submitted ? ' is-done' : ' is-wait')}
+                      data-testid="submission-seat-status"
+                      data-submitted={String(seat.submitted)}
+                    >
+                      <span className="pr-seat-name">{displayName}</span>
+                      <span className="pr-seat-state">{seat.submitted ? '已交' : '待交'}</span>
+                    </span>
+                  )
+                })}
+              </div>
+            )}
+            {isPartialConfirmOpen && (
+              <div
+                className="pr-partial-confirm"
+                data-testid={`partial-reveal-confirm-${item.submissionId}`}
+                role="alertdialog"
+                aria-label="确认部分揭晓"
+              >
+                <p className="pr-partial-msg">
+                  {pendingNames.length > 0
+                    ? `尚有 ${pendingNames.join('、')} 未提交，确定直接揭晓已提交的 ${item.submittedCount} 份吗？`
+                    : `尚有 ${Math.max(0, item.requiredCount - item.submittedCount)} 人未提交，确定直接揭晓已提交的 ${item.submittedCount} 份吗？`}
+                </p>
+                <div className="pr-partial-actions">
+                  <button
+                    type="button"
+                    className="rev-btn press"
+                    data-testid={`partial-reveal-confirm-btn-${item.submissionId}`}
+                    disabled={!canSessionReveal || isPending(revealPendingKey)}
+                    aria-busy={isPending(revealPendingKey) || undefined}
+                    onClick={() => {
+                      setConfirmPartialId(null)
+                      fireLocked(revealPendingKey, () =>
+                        run({ command: 'session.reveal-submission', payload: { submissionId: item.submissionId, allowPartial: true } }))
+                    }}
+                  >
+                    确认部分揭晓
+                  </button>
+                  <button
+                    type="button"
+                    className="tx"
+                    data-testid={`partial-reveal-cancel-btn-${item.submissionId}`}
+                    onClick={() => setConfirmPartialId(null)}
+                  >
+                    再等等
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="pr-body">
               {item.revealed && item.choiceResults && item.choiceResults.length > 0 && (
                 <div className="bars-res">
@@ -1625,7 +1703,8 @@ function SubmissionProgressSection({
               )}
             </div>
           </section>
-        ))}
+          )
+        })}
       </div>
     </>
   )
@@ -2687,23 +2766,252 @@ const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
   )
 })
 
+const COUNTDOWN_PRESET_MINUTES = [5, 10, 15] as const
+const HOST_SPEECH_SPEEDS = [0.8, 1, 1.25, 1.5] as const
+
+function formatSpeechSpeed(speed: number | undefined): string {
+  const safe = typeof speed === 'number' && Number.isFinite(speed) ? Math.min(1.5, Math.max(0.8, speed)) : 1
+  return Number.isInteger(safe) ? `${safe}.0x` : `${safe.toFixed(2).replace(/0$/, '')}x`
+}
+
+function nextSpeechSpeed(speed: number | undefined): number {
+  const safe = typeof speed === 'number' && Number.isFinite(speed) ? speed : 1
+  for (const candidate of HOST_SPEECH_SPEEDS) {
+    if (candidate > safe + 0.01) return candidate
+  }
+  return HOST_SPEECH_SPEEDS[0]
+}
+
+const RoundCountdownPresetBar = memo(function RoundCountdownPresetBar({
+  disabled,
+  run,
+}: {
+  disabled: boolean
+  run: Run
+}) {
+  const { isPending, fireLocked } = usePendingActions()
+  return (
+    <div className="cdn-presets" data-testid="countdown-presets" role="group" aria-label="快速设定倒计时">
+      <span className="cdn-presets-label">快速设定</span>
+      {COUNTDOWN_PRESET_MINUTES.map(minutes => (
+        <button
+          key={minutes}
+          type="button"
+          className="cdn-preset-btn press"
+          data-testid={`countdown-preset-${minutes}`}
+          disabled={disabled || isPending(`host.countdown-start:${minutes}`)}
+          aria-busy={isPending(`host.countdown-start:${minutes}`) || undefined}
+          onClick={() => fireLocked(`host.countdown-start:${minutes}`, () => run({ command: 'host.countdown-start', payload: { minutes } }))}
+        >
+          {minutes}分钟
+        </button>
+      ))}
+    </div>
+  )
+})
+
+const RoundCountdownControls = memo(function RoundCountdownControls({
+  countdownPaused,
+  countdownEnded,
+  sessionPaused,
+  onlineTablets,
+  run,
+  compact = false,
+}: {
+  countdownPaused: boolean
+  countdownEnded: boolean
+  sessionPaused: boolean
+  onlineTablets: number
+  run: Run
+  compact?: boolean
+}) {
+  const { isPending, fireLocked } = usePendingActions()
+  const pauseCmd = countdownPaused ? 'host.countdown-resume' : 'host.countdown-pause'
+  return (
+    <div className={'cdn-ctrl-wrap' + (compact ? ' is-compact' : '')} data-testid="countdown-controls">
+      <div className="cdn-ctrl-bar" role="group" aria-label="倒计时控制">
+        {!countdownEnded && (
+          <button
+            type="button"
+            className="cdn-ctrl-btn primary press"
+            data-testid="countdown-toggle-pause"
+            disabled={(countdownPaused && sessionPaused) || isPending(pauseCmd)}
+            aria-busy={isPending(pauseCmd) || undefined}
+            onClick={() => fireLocked(pauseCmd, () => run({ command: pauseCmd, payload: {} }))}
+          >
+            {countdownPaused ? <Play size={12} aria-hidden="true" /> : <Pause size={12} aria-hidden="true" />}
+            <span>{countdownPaused ? '继续计时' : '暂停计时'}</span>
+          </button>
+        )}
+        <button
+          type="button"
+          className="cdn-ctrl-btn press"
+          data-testid="countdown-extend-1"
+          disabled={isPending('host.countdown-extend:1')}
+          aria-busy={isPending('host.countdown-extend:1') || undefined}
+          onClick={() => fireLocked('host.countdown-extend:1', () => run({ command: 'host.countdown-extend', payload: { minutes: 1 } }))}
+        >
+          +1分钟
+        </button>
+        <button
+          type="button"
+          className="cdn-ctrl-btn press"
+          data-testid="countdown-extend-5"
+          disabled={isPending('host.countdown-extend:5')}
+          aria-busy={isPending('host.countdown-extend:5') || undefined}
+          onClick={() => fireLocked('host.countdown-extend:5', () => run({ command: 'host.countdown-extend', payload: { minutes: 5 } }))}
+        >
+          +5分钟
+        </button>
+        <button
+          type="button"
+          className="cdn-ctrl-btn cancel press"
+          data-testid="countdown-cancel"
+          disabled={isPending('host.countdown-cancel')}
+          aria-busy={isPending('host.countdown-cancel') || undefined}
+          onClick={() => fireLocked('host.countdown-cancel', () => run({ command: 'host.countdown-cancel', payload: {} }))}
+        >
+          取消计时
+        </button>
+      </div>
+      {!compact && (
+        <p className="cdn-sync-note" data-testid="countdown-sync-note">
+          {onlineTablets > 0 ? `已同步至 ${onlineTablets} 台玩家平板 · 暂停本局时自动冻结` : '暂停本局时自动冻结'}
+        </p>
+      )}
+    </div>
+  )
+})
+
+const CueControlBar = memo(function CueControlBar({
+  host,
+  run,
+}: {
+  host: PcShellSnapshot['host']
+  run: Run
+}) {
+  const { isPending, fireLocked } = usePendingActions()
+  const cursor = host.cuePlaybackCursor
+  const visible = Boolean(
+    host.scriptedPerformanceActive
+    || host.canPauseScript
+    || host.canResumeScript
+    || host.canSkipOneScriptStep
+    || cursor?.playheadStatus === 'Paused'
+    || cursor?.playheadStatus === 'Faulted',
+  )
+  if (!visible) return null
+  const statusLabel = cursor?.playheadStatus === 'Faulted'
+    ? '演出出错'
+    : cursor?.playheadStatus === 'Paused'
+      ? '演出已暂停'
+      : cursor?.playheadStatus === 'Running' || host.scriptedPerformanceActive
+        ? '演出进行中'
+        : '演出待命'
+  return (
+    <div className="cue-bar" data-testid="cue-control-bar" role="region" aria-label="演出播控条">
+      <span className={'cue-bar-status' + (cursor?.playheadStatus === 'Faulted' ? ' is-fault' : '')} data-testid="cue-status">
+        {statusLabel}
+        {cursor ? ` · 第 ${cursor.currentIndex + 1} 步` : ''}
+      </span>
+      {cursor?.lastError && (
+        <span className="cue-bar-err" role="alert" data-testid="cue-error">{cursor.lastError}</span>
+      )}
+      <div className="cue-bar-actions">
+        {host.canPauseScript && (
+          <button
+            type="button"
+            className="cue-btn press"
+            data-testid="cue-pause"
+            disabled={isPending('host.pause-script')}
+            aria-busy={isPending('host.pause-script') || undefined}
+            onClick={() => fireLocked('host.pause-script', () => run({ command: 'host.pause-script', payload: {} }))}
+          >
+            <Pause size={12} aria-hidden="true" />
+            <span>暂停</span>
+          </button>
+        )}
+        {host.canResumeScript && (
+          <button
+            type="button"
+            className="cue-btn primary press"
+            data-testid="cue-resume"
+            disabled={isPending('host.resume-script')}
+            aria-busy={isPending('host.resume-script') || undefined}
+            onClick={() => fireLocked('host.resume-script', () => run({ command: 'host.resume-script', payload: {} }))}
+          >
+            <Play size={12} aria-hidden="true" />
+            <span>{cursor?.playheadStatus === 'Faulted' ? '重试本步' : '继续'}</span>
+          </button>
+        )}
+        {host.canSkipOneScriptStep && (
+          <button
+            type="button"
+            className="cue-btn press"
+            data-testid="cue-skip-one"
+            disabled={isPending('host.skip-one-script')}
+            aria-busy={isPending('host.skip-one-script') || undefined}
+            onClick={() => fireLocked('host.skip-one-script', () => run({ command: 'host.skip-one-script', payload: {} }))}
+          >
+            <SkipForward size={12} aria-hidden="true" />
+            <span>跳过本步</span>
+          </button>
+        )}
+        {(host.canSkipScript || host.scriptedPerformanceActive) && (
+          <button
+            type="button"
+            className="cue-btn press"
+            data-testid="cue-skip-all"
+            disabled={isPending('host.skip-script')}
+            aria-busy={isPending('host.skip-script') || undefined}
+            onClick={() => fireLocked('host.skip-script', () => run({ command: 'host.skip-script', payload: {} }))}
+          >
+            <span>跳过全部</span>
+          </button>
+        )}
+        {host.canReplayScript && (
+          <button
+            type="button"
+            className="cue-btn press"
+            data-testid="cue-replay"
+            disabled={isPending('host.replay-script')}
+            aria-busy={isPending('host.replay-script') || undefined}
+            onClick={() => fireLocked('host.replay-script', () => run({ command: 'host.replay-script', payload: {} }))}
+          >
+            <RotateCcw size={12} aria-hidden="true" />
+            <span>重播</span>
+          </button>
+        )}
+      </div>
+    </div>
+  )
+})
+
 const HostCountdownHero = memo(function HostCountdownHero({
   phaseNumber,
   phaseTitle,
   countdownRemaining,
   countdownEnded,
+  countdownPaused,
   countdownWarn,
   countdownFrac,
+  sessionPaused,
+  onlineTablets,
+  run,
 }: {
   phaseNumber?: number
   phaseTitle: string
   countdownRemaining: number | null
   countdownEnded: boolean
+  countdownPaused: boolean
   countdownWarn: boolean
   countdownFrac: number
+  sessionPaused: boolean
+  onlineTablets: number
+  run: Run
 }) {
   return (
-    <header className={'p3-countdown-hero' + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-done' : '')}>
+    <header className={'p3-countdown-hero' + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-done' : '') + (countdownPaused ? ' is-paused' : '')}>
       <div className="p3-ring-box">
         <svg className="p3-ring-svg" viewBox="0 0 254 254" aria-hidden="true">
           <circle className="p3-ring-track" cx="127" cy="127" r="116" />
@@ -2713,9 +3021,18 @@ const HostCountdownHero = memo(function HostCountdownHero({
           <div className="fy-chapter-k" data-testid="phase-kick">{phaseNumber ? `第${toCnNum(phaseNumber)}环` : '阅本倒计时'}</div>
           <h1 data-testid="countdown-title">{phaseTitle}</h1>
           <div className="p3-countdown-time" data-testid="countdown-timer">{countdownRemaining === null ? '00:00' : `${String(Math.floor(countdownRemaining / 60)).padStart(2, '0')}:${String(countdownRemaining % 60).padStart(2, '0')}`}</div>
+          {countdownPaused && !countdownEnded && <div className="p3-countdown-badge" data-testid="countdown-paused-badge">已暂停</div>}
+          {!countdownPaused && !countdownEnded && countdownWarn && <div className="p3-countdown-badge is-warn">不足五分钟</div>}
           <div className="p3-countdown-ended" data-testid="countdown-timeup">阅读时间到</div>
         </div>
       </div>
+      <RoundCountdownControls
+        countdownPaused={countdownPaused}
+        countdownEnded={countdownEnded}
+        sessionPaused={sessionPaused}
+        onlineTablets={onlineTablets}
+        run={run}
+      />
     </header>
   )
 })
@@ -2897,6 +3214,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
       if (!target) return
       if (paneRef.current?.contains(target)) return
       if (triggerRef?.current?.contains(target)) return
+      if (target instanceof Element && target.closest('.adv, .tools, .now, [data-testid="host-control-edge"], [data-testid="host-control-drawer"]')) return
       onCloseLog()
     }
     window.addEventListener('keydown', onKeyDown)
@@ -4626,18 +4944,60 @@ function ProductionHost({
   const pauseRestoring = pauseRevealing
   const currentPhase = session.phases.find(p => p.isCurrent) ?? session.phases[0]
   const prepared = !session.hasSession || session.state === 'Prepared'
-  const showLaunch = prepared || (session.hasSession && session.state !== 'Prepared' && currentPhase?.number === 1 && !session.sessionClockRunning && session.label === '0:00' && !host.countdownStatus)
+  const showLaunch = prepared || (session.hasSession && session.state !== 'Prepared' && currentPhase?.number === 1 && !session.sessionClockRunning && session.label === '0:00' && !host.countdownStatus && (!host.countdown || host.countdown.status === 'Idle'))
   const countdownStatusText = (host.countdownStatus ?? '').trim()
-  const countdownRemaining = parseCountdownSeconds(countdownStatusText)
-  const countdownEnded = (countdownRemaining === null && /倒计时结束/.test(countdownStatusText)) || countdownRemaining === 0
-  const hasCountdown = countdownRemaining !== null || countdownEnded
-  const countdownWarn = countdownEnded || (countdownRemaining !== null && countdownRemaining <= 30)
+  const countdownSnapshot: PcCountdownState | null = host.countdown && host.countdown.status !== 'Idle' ? host.countdown : null
+  const countdownTransitionKey = countdownSnapshot
+    ? countdownSnapshot.status === 'Running'
+      ? `${countdownSnapshot.version}:${countdownSnapshot.status}:${countdownSnapshot.totalSeconds}:${countdownSnapshot.targetUtc ?? ''}`
+      : `${countdownSnapshot.version}:${countdownSnapshot.status}:${countdownSnapshot.totalSeconds}:${countdownSnapshot.remainingSeconds}`
+    : null
+  const countdownIsRunningWithTarget = Boolean(
+    countdownSnapshot && countdownSnapshot.status === 'Running' && countdownSnapshot.targetUtc,
+  )
+  const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    if (!countdownIsRunningWithTarget || !countdownTransitionKey) return
+    setCountdownNowMs(Date.now())
+    const id = window.setInterval(() => setCountdownNowMs(Date.now()), 500)
+    return () => window.clearInterval(id)
+  }, [countdownTransitionKey, countdownIsRunningWithTarget])
+  const structuredRemaining = useMemo(() => {
+    if (!countdownSnapshot) return null
+    if (countdownSnapshot.status === 'Expired') return 0
+    if (countdownSnapshot.status === 'Paused') return Math.max(0, countdownSnapshot.remainingSeconds)
+    if (countdownSnapshot.status === 'Running' && countdownSnapshot.targetUtc) {
+      const targetMs = Date.parse(countdownSnapshot.targetUtc)
+      if (Number.isFinite(targetMs)) {
+        return Math.max(0, Math.ceil((targetMs - countdownNowMs) / 1000))
+      }
+    }
+    return Math.max(0, countdownSnapshot.remainingSeconds)
+  }, [countdownSnapshot, countdownNowMs])
+  const legacyCountdownRemaining = parseCountdownSeconds(countdownStatusText)
+  const countdownRemaining = countdownSnapshot ? structuredRemaining : legacyCountdownRemaining
+  const countdownPaused = countdownSnapshot?.status === 'Paused'
+  const countdownEnded = countdownSnapshot
+    ? (countdownSnapshot.status === 'Expired' || structuredRemaining === 0)
+    : ((legacyCountdownRemaining === null && /倒计时结束/.test(countdownStatusText)) || legacyCountdownRemaining === 0)
+  const hasCountdown = countdownSnapshot !== null || legacyCountdownRemaining !== null || countdownEnded
+  const countdownWarn = countdownEnded || (countdownRemaining !== null && countdownRemaining <= 300)
+  const onlineTabletCount = useMemo(
+    () => (tablet?.devices ?? []).filter(d => d.online).length || (tablet?.seats ?? []).filter(s => s.online).length,
+    [tablet?.devices, tablet?.seats],
+  )
   const [countdownTotalSec, setCountdownTotalSec] = useState<number | null>(() =>
-    countdownRemaining !== null && countdownRemaining > 0
-      ? Math.max(60, Math.ceil(countdownRemaining / 60) * 60)
-      : null
+    countdownSnapshot
+      ? Math.max(60, countdownSnapshot.totalSeconds)
+      : countdownRemaining !== null && countdownRemaining > 0
+        ? Math.max(60, Math.ceil(countdownRemaining / 60) * 60)
+        : null
   )
   useLayoutEffect(() => {
+    if (countdownSnapshot) {
+      setCountdownTotalSec(Math.max(1, countdownSnapshot.totalSeconds))
+      return
+    }
     if (countdownRemaining === null) {
       if (!countdownEnded) setCountdownTotalSec(null)
       return
@@ -4646,7 +5006,7 @@ function ProductionHost({
       const bucket = Math.max(60, Math.ceil(countdownRemaining / 60) * 60)
       setCountdownTotalSec(prev => (prev === null || bucket > prev ? bucket : prev))
     }
-  }, [countdownRemaining, countdownEnded])
+  }, [countdownSnapshot, countdownRemaining, countdownEnded])
   useEffect(() => {
     if (!enteredFromEmpty) return
     const raf = window.requestAnimationFrame(() => setExitingEmptyReady(true))
@@ -4767,7 +5127,7 @@ function ProductionHost({
   const quickHostActions = useMemo(
     () => host.actions.filter(
       a => a.command !== 'host.request-hint' && !a.command.includes('correction')
-        && !['host.toggle-bgm', 'host.toggle-bgm-play', 'host.select-bgm', 'host.set-bgm-volume', 'host.replay-script', 'host.skip-script', 'host.compact'].includes(a.command)
+        && !['host.toggle-bgm', 'host.toggle-bgm-play', 'host.select-bgm', 'host.set-bgm-volume', 'host.replay-script', 'host.skip-script', 'host.resume-script', 'host.skip-one-script', 'host.pause-script', 'host.compact'].includes(a.command)
         && isEmptyCommand(a.command)
     ),
     [host.actions],
@@ -5272,6 +5632,16 @@ function ProductionHost({
         onClick={() => replayableMessage && handleReplayMessage(replayableMessage.id)}>
         <V2Icon name="re"/>
       </button>
+      <button type="button" className="ib speed-btn" data-testid="host-speech-speed-btn"
+        aria-label={`朗读语速 ${formatSpeechSpeed(state.setup.speechSpeed)}，点击切换`}
+        title="切换主持朗读语速"
+        onClick={() => {
+          const next = nextSpeechSpeed(state.setup.speechSpeed)
+          void run({ command: 'host.set-speech-speed', payload: { speed: next } })
+          playUiSound('tap')
+        }}>
+        {formatSpeechSpeed(state.setup.speechSpeed)}
+      </button>
     </div>
     )
     const showTruth = revealActive && !truthConsole
@@ -5445,6 +5815,9 @@ function ProductionHost({
           </div>
         </> : <>
           <div className="clk"><b className="num" title="仅当前环节计时"><PhaseClockText session={session} compact /></b></div>
+          {session.hasSession && (session.state === 'Playing' || session.state === 'Paused') && (
+            <RoundCountdownPresetBar disabled={false} run={run} />
+          )}
           <div className="seats">
             {liveSeatEntries.map(({ key, name, seat, portrait }, k) => {
               const matched = findOnlineSeatDevice(seat)
@@ -5551,7 +5924,7 @@ function ProductionHost({
         <HostBackdrop state={state} stage/>
         {showCountdown && (
           <div
-            className={'cdn cdn-docked' + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-ended' : '')}
+            className={'cdn cdn-docked' + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-ended' : '') + (countdownPaused ? ' is-paused' : '')}
             data-testid="countdown-ring"
             role="status"
             aria-live="polite"
@@ -5559,13 +5932,24 @@ function ProductionHost({
             <div className="cdn-docked-meta">
               <span className="cdn-docked-dot" aria-hidden="true" />
               <p data-testid="countdown-title">{session.phaseTitle || currentPhase?.title || '阅读剧本'}</p>
+              {countdownPaused && !countdownEnded && <span className="cdn-docked-tag" data-testid="countdown-paused-badge">已暂停</span>}
+              {!countdownPaused && !countdownEnded && countdownWarn && <span className="cdn-docked-tag is-warn">不足五分钟</span>}
             </div>
             <b className={countdownEnded ? 'num up' : 'num'} data-testid={countdownEnded ? 'countdown-timeup' : 'countdown-timer'}>
               {countdownEnded ? '阅读时间到' : formatPhaseClock(countdownRemaining ?? 0)}
             </b>
+            <RoundCountdownControls
+              countdownPaused={countdownPaused}
+              countdownEnded={countdownEnded}
+              sessionPaused={isPaused}
+              onlineTablets={onlineTabletCount}
+              run={run}
+              compact
+            />
           </div>
         )}
         <HostSubtitleStage stage seats={seats} revealMode={false} {...subtitleStageProps} />
+        <CueControlBar host={host} run={run} />
         {renderCorrectionBanner(true)}
         {!correctionText && (!host.isGenerating || host.isSpeaking) && (
           <div className={floatPills ? 'ctl up' : 'ctl'}>
@@ -5817,10 +6201,15 @@ function ProductionHost({
                   phaseTitle={session.phaseTitle || currentPhase?.title || '阅读剧本'}
                   countdownRemaining={countdownRemaining}
                   countdownEnded={countdownEnded}
+                  countdownPaused={countdownPaused}
                   countdownWarn={countdownWarn}
                   countdownFrac={countdownFrac}
+                  sessionPaused={isPaused}
+                  onlineTablets={onlineTabletCount}
+                  run={run}
                 />
               )}
+              <CueControlBar host={host} run={run} />
               {hostToast && (
                 <div
                   data-testid="host-toast"
@@ -6938,11 +7327,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   for (const device of pairDevices) seatDevices.set(device.roleName, device.label)
   const showPairingStartCta = effectivePage === 'host' && state.session.state === 'Prepared'
   const pairStartDisabled = !pairCanStart || isShellPending('session.start')
-  const seatHint = pairRequiresAdmin
-    ? '先选一位在线平板作为管理员，再开始本局'
-    : pairReady
-      ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
-      : '同一个 Wi-Fi，平板扫左边的码加入'
+  const seatHint = pairReady
+    ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
+    : '同一个 Wi-Fi，平板扫左边的码加入'
 
   const showPauseWorld = effectivePage === 'host' && (shellPaused || pauseRevealing)
   const navPage: string = effectivePage

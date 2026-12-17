@@ -41,7 +41,16 @@ import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { pageImageSource } from '../data/pageImages';
-import type { Section } from '../data/models';
+import {
+  computeRoundCountdownRemainingSeconds,
+  createRoundCountdownAnchor,
+  createRoundCountdownWarningState,
+  evaluateRoundCountdownWarning,
+  roundCountdownTransitionKey,
+  type RoundCountdownAnchor,
+  type RoundCountdownWarningState,
+  type Section,
+} from '../data/models';
 import { CardsScreen } from '../screens/CardsScreen';
 import { ReaderScreen } from '../screens/ReaderScreen';
 import { ReaderPort, type ReaderBinding } from './ReaderPort';
@@ -71,6 +80,13 @@ interface NavTab {
 }
 
 const PDF_RING_CIRC = 2 * Math.PI * 16;
+
+function formatCountdownClock(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 interface ConversationDrafts {
   identity: string;
@@ -125,9 +141,66 @@ export function Shell() {
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [mentionToast, setMentionToast] = useState<string | null>(null);
   const mentionToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now());
+  const [countdownWarnText, setCountdownWarnText] = useState<string | null>(null);
+  const countdownWarnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const countdownWarnStateRef = useRef<RoundCountdownWarningState>(createRoundCountdownWarningState());
   useEffect(() => () => {
     if (mentionToastTimerRef.current) clearTimeout(mentionToastTimerRef.current);
+    if (countdownWarnTimerRef.current) clearTimeout(countdownWarnTimerRef.current);
   }, []);
+  useEffect(() => {
+    countdownWarnStateRef.current = createRoundCountdownWarningState();
+    setCountdownWarnText(null);
+    if (countdownWarnTimerRef.current) {
+      clearTimeout(countdownWarnTimerRef.current);
+      countdownWarnTimerRef.current = null;
+    }
+  }, [app.ui.sessionId, app.ui.phaseId]);
+  const activeCountdown = app.ui.countdown && app.ui.countdown.status !== 'Idle' ? app.ui.countdown : null;
+  const countdownTransitionKey = useMemo(
+    () => roundCountdownTransitionKey(activeCountdown),
+    [activeCountdown],
+  );
+  const isCountdownRunning = activeCountdown?.status === 'Running';
+  const activeCountdownRef = useRef(activeCountdown);
+  activeCountdownRef.current = activeCountdown;
+  const [countdownAnchor, setCountdownAnchor] = useState<RoundCountdownAnchor | null>(null);
+  useEffect(() => {
+    if (!isCountdownRunning || !countdownTransitionKey) {
+      setCountdownAnchor(null);
+      return;
+    }
+    const now = Date.now();
+    setCountdownAnchor(createRoundCountdownAnchor(activeCountdownRef.current, now));
+    setCountdownNowMs(now);
+    const timer = setInterval(() => setCountdownNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [countdownTransitionKey, isCountdownRunning]);
+  const countdownRemainingSec = useMemo(
+    () => computeRoundCountdownRemainingSeconds(activeCountdown, countdownNowMs, countdownAnchor),
+    [activeCountdown, countdownNowMs, countdownAnchor],
+  );
+  useEffect(() => {
+    const result = evaluateRoundCountdownWarning(
+      countdownWarnStateRef.current,
+      activeCountdown,
+      countdownRemainingSec,
+    );
+    countdownWarnStateRef.current = result.nextState;
+    if (result.reset) {
+      setCountdownWarnText(null);
+      if (countdownWarnTimerRef.current) {
+        clearTimeout(countdownWarnTimerRef.current);
+        countdownWarnTimerRef.current = null;
+      }
+      return;
+    }
+    if (!result.message) return;
+    setCountdownWarnText(result.message);
+    if (countdownWarnTimerRef.current) clearTimeout(countdownWarnTimerRef.current);
+    countdownWarnTimerRef.current = setTimeout(() => setCountdownWarnText(null), 4000);
+  }, [activeCountdown, countdownRemainingSec]);
   useEffect(() => {
     if (app.pendingMentionToast) {
       const msg = app.pendingMentionToast;
@@ -699,6 +772,64 @@ export function Shell() {
           )}
         </View>
       </Animated.View>
+
+      {activeCountdown && countdownRemainingSec !== null ? (
+        <View pointerEvents="none" style={[styles.countdownPillWrap, { top: topPad + 2 }]}>
+          <GlassSurface
+            borderRadius={999}
+            style={[
+              styles.countdownPill,
+              (activeCountdown.status === 'Expired' || countdownRemainingSec <= 300)
+                ? { borderColor: designAlpha(palette.brass, 0.55) }
+                : null,
+            ]}
+          >
+            <View testID="tablet-countdown-pill" style={styles.countdownPillInner}>
+              <View
+                style={[
+                  styles.countdownDot,
+                  {
+                    backgroundColor: activeCountdown.status === 'Paused'
+                      ? palette.ink3
+                      : (activeCountdown.status === 'Expired' || countdownRemainingSec <= 60)
+                        ? palette.warn
+                        : palette.brass,
+                  },
+                ]}
+              />
+              <Text
+                testID="tablet-countdown-text"
+                style={[
+                  styles.countdownPillText,
+                  {
+                    color: (activeCountdown.status === 'Expired' || countdownRemainingSec <= 300)
+                      ? palette.brass
+                      : palette.ink,
+                    fontFamily: FONT.sans,
+                  },
+                  FONT.tabularNums,
+                ]}
+              >
+                {activeCountdown.status === 'Expired' || countdownRemainingSec === 0
+                  ? '时间到'
+                  : activeCountdown.status === 'Paused'
+                    ? `已暂停 · ${formatCountdownClock(countdownRemainingSec)}`
+                    : formatCountdownClock(countdownRemainingSec)}
+              </Text>
+            </View>
+          </GlassSurface>
+        </View>
+      ) : null}
+
+      {countdownWarnText ? (
+        <View pointerEvents="none" style={[styles.mentionToastWrap, { top: topPad + 48 }]}>
+          <GlassSurface borderRadius={999} style={[styles.mentionToastPill, { borderColor: designAlpha(palette.brass, 0.5) }]}>
+            <Text testID="tablet-countdown-warning" style={[styles.mentionToastText, { color: palette.brass, fontFamily: FONT.sans }]}>
+              {countdownWarnText}
+            </Text>
+          </GlassSurface>
+        </View>
+      ) : null}
 
       {activeSection !== 'talk' && mentionToast ? (
         <View pointerEvents="none" style={[styles.mentionToastWrap, { top: topPad + 54 }]}>
@@ -1629,6 +1760,31 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   mentionToastText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  countdownPillWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 65,
+  },
+  countdownPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  countdownPillInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  countdownDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  countdownPillText: {
     fontSize: 13,
     fontWeight: '600',
   },
