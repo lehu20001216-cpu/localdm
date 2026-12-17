@@ -169,20 +169,20 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
 
     internal void InvalidateMineruAvailabilityCache()
     {
-        _hasCachedMineruAvailable = false;
+        Volatile.Write(ref _hasCachedMineruAvailable, false);
     }
 
     private bool IsMineruAvailable(string? configuredPath)
     {
         var normalized = configuredPath?.Trim() ?? string.Empty;
-        if (_hasCachedMineruAvailable && string.Equals(_cachedMineruPath, normalized, StringComparison.Ordinal))
+        if (Volatile.Read(ref _hasCachedMineruAvailable) && string.Equals(_cachedMineruPath, normalized, StringComparison.Ordinal))
         {
             return _cachedMineruAvailable;
         }
 
         _cachedMineruAvailable = _mineruAvailabilityProbe(normalized);
         _cachedMineruPath = normalized;
-        _hasCachedMineruAvailable = true;
+        Volatile.Write(ref _hasCachedMineruAvailable, true);
         return _cachedMineruAvailable;
     }
 
