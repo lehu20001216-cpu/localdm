@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
@@ -41,7 +42,11 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcReleasedMaterialImage>? ReleasedMaterialImages = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SeatedCount = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UnsealedPagesCount = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MessageCount = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MessageCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SessionElapsedBaseSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SessionClockRunning = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SessionActiveSinceUtc = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PhaseClockBaseElapsedSeconds = null);
 public sealed record PcMessageAudio(string Kind, string Label, string Url, double DurationSeconds);
 public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay,
     PcMessageAudio? Audio = null, bool IsError = false);
@@ -147,8 +152,40 @@ public sealed record PcCommandReceipt(bool Accepted, string Command);
 /// Actual revision, public projection and ViewModel status determine completion.
 /// Must be called on the WPF dispatcher; never serialize a ViewModel or a raw package.</summary>
 public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = null,
-    Func<PcRequest, bool>? windowCommands = null, WindowsUpdateCheckEntry? updateCheckEntry = null)
+    Func<PcRequest, bool>? windowCommands = null, WindowsUpdateCheckEntry? updateCheckEntry = null,
+    Func<string?, bool>? mineruAvailabilityProbe = null)
 {
+    private static readonly ConcurrentDictionary<string, string> CardTokenCache = new(StringComparer.Ordinal);
+    private static long _cardTokenHashComputeCount;
+    private static readonly string[] ExportedExperiencePresets = ExperiencePack.Presets.Select(x => x.Export()).ToArray();
+    private readonly Func<string?, bool> _mineruAvailabilityProbe = mineruAvailabilityProbe ?? (static path => MineruPageExtractor.IsMineruExecutableAvailable(path));
+    private string? _cachedMineruPath;
+    private bool _hasCachedMineruAvailable;
+    private bool _cachedMineruAvailable;
+
+    internal static long CardTokenHashComputeCount => Volatile.Read(ref _cardTokenHashComputeCount);
+
+    internal event Action<string>? StateChanged;
+
+    internal void InvalidateMineruAvailabilityCache()
+    {
+        _hasCachedMineruAvailable = false;
+    }
+
+    private bool IsMineruAvailable(string? configuredPath)
+    {
+        var normalized = configuredPath?.Trim() ?? string.Empty;
+        if (_hasCachedMineruAvailable && string.Equals(_cachedMineruPath, normalized, StringComparison.Ordinal))
+        {
+            return _cachedMineruAvailable;
+        }
+
+        _cachedMineruAvailable = _mineruAvailabilityProbe(normalized);
+        _cachedMineruPath = normalized;
+        _hasCachedMineruAvailable = true;
+        return _cachedMineruAvailable;
+    }
+
     internal byte[]? SeatImage(string key) => shell.Library.Tablet?.SeatImage(key);
 
     // 卡面只给「当前可以私发」的那几张：先按同一份选项列表把 token 对回 cardId，再按平板同款就绪规则取图。
@@ -182,8 +219,17 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         return match is null ? null : load(match.CardId);
     }
 
-    internal static string CardToken(string cardId) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(cardId)));
+    internal static string CardToken(string cardId)
+    {
+        if (CardTokenCache.TryGetValue(cardId, out var cached)) return cached;
+        Interlocked.Increment(ref _cardTokenHashComputeCount);
+        var computed = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(cardId)));
+        if (CardTokenCache.Count < 4096)
+        {
+            CardTokenCache.TryAdd(cardId, computed);
+        }
+        return computed;
+    }
 
     // 来源只能是当前已装包的审核封面。快照不携带字节，实际取图时重新检查归属及授权。
     private PublicCover? ActiveCover()
@@ -198,13 +244,28 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         IReadOnlyList<string> released, IReadOnlyList<PrivateClueOption> publishedCards)
     {
         if (released.Count == 0 || publishedCards.Count == 0) return null;
+        var byGroupName = new Dictionary<string, PrivateClueOption>(publishedCards.Count, StringComparer.Ordinal);
+        var byCardId = new Dictionary<string, PrivateClueOption>(publishedCards.Count, StringComparer.Ordinal);
+        foreach (var card in publishedCards)
+        {
+            if (!string.IsNullOrEmpty(card.GroupName))
+            {
+                byGroupName.TryAdd(card.GroupName, card);
+            }
+            if (!string.IsNullOrEmpty(card.CardId))
+            {
+                byCardId.TryAdd(card.CardId, card);
+            }
+        }
+
         var rows = new List<PcReleasedMaterialImage>(released.Count);
         foreach (var materialId in released)
         {
             if (string.IsNullOrWhiteSpace(materialId)) continue;
-            var card = publishedCards.FirstOrDefault(c => string.Equals(c.GroupName, materialId, StringComparison.Ordinal))
-                ?? publishedCards.FirstOrDefault(c => string.Equals(c.CardId, materialId, StringComparison.Ordinal));
-            if (card is null) continue;
+            if (!byGroupName.TryGetValue(materialId, out var card) && !byCardId.TryGetValue(materialId, out card))
+            {
+                continue;
+            }
             rows.Add(new PcReleasedMaterialImage(materialId, "/public-card-image/" + CardToken(card.CardId)));
         }
         return rows.Count == 0 ? null : rows;
@@ -243,9 +304,14 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         var tablet = shell.Library.Tablet;
         var seats = tablet?.CurrentSeatState;
         var currentSession = session.Session;
+        var clockAnchor = host.GetSessionClockAnchor();
         var sessionLabel = currentSession is null || currentSession.State == SessionState.Prepared
             ? string.Empty
-            : FormatElapsed(SessionClock.ElapsedSeconds(currentSession, DateTimeOffset.UtcNow));
+            : FormatElapsed(clockAnchor.SessionBaseElapsedSeconds);
+        long? sessionElapsedBaseSeconds = currentSession is null ? null : clockAnchor.SessionBaseElapsedSeconds;
+        bool? sessionClockRunning = currentSession is null ? null : clockAnchor.ClockRunning;
+        string? sessionActiveSinceUtc = clockAnchor.ActiveSinceUtc?.UtcDateTime.ToString("O");
+        long? phaseClockBaseElapsedSeconds = currentSession is null ? null : clockAnchor.PhaseBaseElapsedSeconds;
         List<PcAction> flow = [];
         Add(flow, session.IsStartVisible, session.CanStart, "session.start", session.StartLabel);
         Add(flow, session.IsAdvanceVisible, session.CanAdvance, "session.advance", session.AdvanceLabel);
@@ -335,9 +401,10 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.PrivateClueReceipts is { Count: > 0 } clueReceipts
                     ? clueReceipts.Select(r => new PcPrivateClueReceipt(r.RoleId, r.CardId, r.Label, r.PhaseId)).ToArray()
                     : null,
-                host.PhaseElapsedSeconds, BackdropHash(session.SessionStateText, cover, session.HasRevealedText), cover?.Palette,
+                clockAnchor.StablePhaseElapsedSeconds, BackdropHash(session.SessionStateText, cover, session.HasRevealedText), cover?.Palette,
                 PublishedMaterialImages(session.ReleasedMaterials, host.PublishedClueCards),
-                seatedCount, unsealedPagesCount, host.Messages.Count),
+                seatedCount, unsealedPagesCount, host.Messages.Count,
+                sessionElapsedBaseSeconds, sessionClockRunning, sessionActiveSinceUtc, phaseClockBaseElapsedSeconds),
             new(host.IsBusy, host.IsGenerating, host.IsSpeaking, host.CanSendWithModel, host.DictationAvailable,
                 host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
@@ -378,10 +445,10 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.SelectedMicrophone, setup.AvailableMicrophones.ToArray(),
                 setup.IsTestingMic, setup.MicTestLevel, setup.LastSelectedPackageId, setup.CloudVoiceNote,
                 _updateStatus, _updateCheckBusy,
-                MineruPageExtractor.IsMineruExecutableAvailable(setup.MineruExecutable), setup.Motion,
+                IsMineruAvailable(setup.MineruExecutable), setup.Motion,
                 setup.VoiceStep, setup.CanCancelVoice, setup.HasOwnedVoice, setup.FeedbackEnabled,
                 setup.CurrentSettings.Experience?.Export(), setup.ExperienceStatus,
-                ExperiencePack.Presets.Select(x => x.Export()).ToArray(), diagnostics),
+                ExportedExperiencePresets, diagnostics),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
@@ -776,6 +843,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             _updateCheckBusy = false;
             _updateCheckCancellation = null;
             cancellation.Dispose();
+            StateChanged?.Invoke("UpdateStatus");
         }
     }
 
@@ -876,7 +944,11 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             CheckFileExists = true, Multiselect = false };
         if (dialog.ShowDialog(owner) != true) return false;
         if (ocr) shell.Setup.OcrPythonPath = dialog.FileName;
-        else shell.Setup.MineruExecutable = dialog.FileName;
+        else
+        {
+            shell.Setup.MineruExecutable = dialog.FileName;
+            InvalidateMineruAvailabilityCache();
+        }
         return true;
     }
 
@@ -884,7 +956,11 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     {
         if (!CanEditSetup) return false;
         if (ocr) shell.Setup.OcrPythonPath = "";
-        else shell.Setup.MineruExecutable = "";
+        else
+        {
+            shell.Setup.MineruExecutable = "";
+            InvalidateMineruAvailabilityCache();
+        }
         return true;
     }
 
@@ -935,8 +1011,10 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     {
         if (Interlocked.CompareExchange(ref _diagnosticsBusy, 1, 0) != 0) return false;
         var prev = Volatile.Read(ref _diagnostics);
+        InvalidateMineruAvailabilityCache();
         Volatile.Write(ref _diagnostics, new PcDiagnosticsState(Checking: true, CheckedAt: prev?.CheckedAt,
             Mineru: prev?.Mineru, Ocr: prev?.Ocr, Dictation: prev?.Dictation));
+        StateChanged?.Invoke("Diagnostics");
         var mineruExe = shell.Setup.MineruExecutable;
         var ocrPython = shell.Setup.OcrPythonPath;
         var dataRoot = shell.Setup.DataRootPath;
@@ -1000,7 +1078,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         }
         finally
         {
+            InvalidateMineruAvailabilityCache();
             Volatile.Write(ref _diagnosticsBusy, 0);
+            StateChanged?.Invoke("Diagnostics");
         }
     }
 
