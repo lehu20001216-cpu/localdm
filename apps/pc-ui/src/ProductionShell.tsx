@@ -3454,6 +3454,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const autoFollowRef = useRef(true)
+  const programmaticScrollTopRef = useRef<number | null>(null)
   const jumpingToBottomRef = useRef(false)
   const jumpResetTimerRef = useRef<number | null>(null)
   const prevFirstIdRef = useRef<string | null>(null)
@@ -3506,6 +3507,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
   }, [])
 
   const cancelJumpToBottom = useCallback(() => {
+    programmaticScrollTopRef.current = null
     if (!jumpingToBottomRef.current) return
     jumpingToBottomRef.current = false
     clearJumpTimer()
@@ -3514,6 +3516,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
   const jumpToBottom = useCallback(() => {
     const el = scrollRef.current
     autoFollowRef.current = true
+    programmaticScrollTopRef.current = null
     clearJumpTimer()
     if (el) {
       if (typeof el.scrollTo === 'function' && !reducedMotion) {
@@ -3554,6 +3557,17 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
       autoFollowRef.current = true
       return
     }
+    if (
+      programmaticScrollTopRef.current !== null
+      && activeSpeakingId
+      && Math.abs(el.scrollTop - programmaticScrollTopRef.current) <= 2
+    ) {
+      autoFollowRef.current = true
+      prevScrollHeightRef.current = el.scrollHeight
+      onFloatPillsChange(null)
+      return
+    }
+    programmaticScrollTopRef.current = null
     autoFollowRef.current = nearBottom
     prevScrollHeightRef.current = el.scrollHeight
 
@@ -3596,12 +3610,37 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
       const delta = el.scrollHeight - prevScrollHeightRef.current
       if (delta > 0) el.scrollTop += delta
     } else if (autoFollowRef.current) {
-      el.scrollTop = el.scrollHeight
+      const activeSentence = !isGenerating && activeSpeakingId === latestNarrationId
+        ? el.querySelector<HTMLElement>('[data-testid="current-speech-sentence"]')
+        : null
+      if (activeSentence) {
+        const containerRect = el.getBoundingClientRect()
+        const sentenceRect = activeSentence.getBoundingClientRect()
+        if (containerRect.height > 0 && sentenceRect.height > 0) {
+          const padding = Math.min(24, Math.floor(containerRect.height * 0.15))
+          let nextScrollTop = el.scrollTop
+          if (sentenceRect.top < containerRect.top + padding) {
+            nextScrollTop = Math.max(0, el.scrollTop + (sentenceRect.top - containerRect.top) - padding)
+          } else if (sentenceRect.bottom > containerRect.bottom - padding) {
+            nextScrollTop = Math.min(
+              Math.max(0, el.scrollHeight - el.clientHeight),
+              el.scrollTop + (sentenceRect.bottom - containerRect.bottom) + padding,
+            )
+          }
+          programmaticScrollTopRef.current = nextScrollTop
+          if (nextScrollTop !== el.scrollTop) {
+            el.scrollTop = nextScrollTop
+          }
+        }
+      } else {
+        programmaticScrollTopRef.current = null
+        el.scrollTop = el.scrollHeight
+      }
     }
     prevFirstIdRef.current = firstId
     prevScrollHeightRef.current = el.scrollHeight
     syncScrollPills()
-  }, [visibleMessages, subtitleText, pendingEcho?.text, isSpeaking, isGenerating, currentSpeechSentenceIndex, syncScrollPills])
+  }, [visibleMessages, subtitleText, pendingEcho?.text, isSpeaking, isGenerating, activeSpeakingId, latestNarrationId, currentSpeechSentenceIndex, syncScrollPills])
 
   useEffect(() => () => {
     clearJumpTimer()
@@ -3619,10 +3658,26 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
   }, [pendingEcho?.text])
   if (stage) {
     const faces = seatImages(seats ?? [])
-    const current = visibleMessages.find(m => m.id === latestNarrationId)
-    const text = current?.text ?? subtitleText
-    const thinking = isGenerating && !text
-    const cursor = current && activeSpeakingId === current.id ? speakingSentenceCursor : null
+    const latestNarrationIndex = latestNarrationId
+      ? visibleMessages.findIndex(m => m.id === latestNarrationId)
+      : -1
+    const current = latestNarrationIndex >= 0 ? visibleMessages[latestNarrationIndex] : undefined
+    let latestPlayerIndex = -1
+    for (let i = visibleMessages.length - 1; i >= 0; i--) {
+      if (isPlayerAuthor(visibleMessages[i].author) || visibleMessages[i].id === echoMsgId) {
+        latestPlayerIndex = i
+        break
+      }
+    }
+    const hasPendingEchoAfterLatest = Boolean(pendingEcho && !echoMsgId)
+    const hasStreamedHostAfterPlayer = Boolean(
+      current
+      && !hasPendingEchoAfterLatest
+      && latestNarrationIndex > latestPlayerIndex,
+    )
+    const showTrailingThinking = isGenerating && !hasStreamedHostAfterPlayer
+    const showTrailingEmpty = !current && !showTrailingThinking
+    const showTrailingSay = showTrailingThinking || showTrailingEmpty
     return (
       <div
         className="hist"
@@ -3647,7 +3702,6 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
           </button>
         )}
         {visibleMessages.map((m,idx) => {
-          if (m.id === latestNarrationId) return null
           if (m.isError && visibleMessages[idx+1]?.isError && m.text === visibleMessages[idx+1].text) return null
           if (m.isError || isEventAuthor(m.author) || m.author === '流程已调整')
             return <p key={m.id} role={m.isError ? 'alert' : undefined} data-testid={m.isError ? 'transcript-error' : undefined}>{m.text}</p>
@@ -3679,6 +3733,47 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
             </div>
           }
           const speaking = m.id === activeSpeakingId
+          if (m.id === latestNarrationId) {
+            const cursor = speaking ? speakingSentenceCursor : null
+            const isEmptyGenerating = isGenerating && !m.text.trim()
+            return (
+              <div
+                key={m.id}
+                className={'say' + (m.speechState === 'Failed' ? ' caption-fallback' : '')}
+                aria-live="polite"
+                data-msg-id={m.id}
+                data-testid="current-subtitle"
+              >
+                {isEmptyGenerating ? (
+                  <em className="bars run" role="status" aria-label="主持人正在想"><Spectrum seed={3} n={5}/></em>
+                ) : cursor ? (
+                  <>
+                    <span className="l">{m.text.slice(0, cursor.start)}</span>
+                    <span className="l is-current" data-testid="current-speech-sentence">{m.text.slice(cursor.start, cursor.end)}</span>
+                    <span>{m.text.slice(cursor.end)}</span>
+                  </>
+                ) : (
+                  <span className="l">{m.text}</span>
+                )}
+                {m.speechState === 'Failed' && (
+                  <>
+                    <small role="status">语音暂不可用，请看字幕</small>
+                    {m.canReplay && (
+                      <button
+                        type="button"
+                        className="ib"
+                        disabled={isBusy}
+                        aria-label="重播这一段"
+                        onClick={() => onReplay(m.id)}
+                      >
+                        <V2Icon name="re" />
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )
+          }
           return <p key={m.id} data-msg-id={m.id} data-testid={m.id === prevHostId ? 'narration' : undefined}>
             {speaking && speakingSentenceCursor ? <>
               {m.text.slice(0,speakingSentenceCursor.start)}
@@ -3692,38 +3787,26 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
           </p>
         })}
         {pendingEcho && !echoMsgId && <p className="q" data-testid="dictation-echo">{pendingEcho.text}</p>}
-        <div className={'say' + (current?.speechState === 'Failed' ? ' caption-fallback' : '')} aria-live="polite" data-msg-id={current?.id} data-testid="current-subtitle">
-          {thinking ? <em className="bars run" role="status" aria-label="主持人正在想"><Spectrum seed={3} n={5}/></em> :
-          !text ? openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人' :
-          cursor ? <>
-            <span className="l">{text.slice(0,cursor.start)}</span>
-            <span className="l is-current" data-testid="current-speech-sentence">{text.slice(cursor.start,cursor.end)}</span>
-            <span>{text.slice(cursor.end)}</span>
-          </> : <span className="l">{text}</span>}
-          {current?.speechState === 'Failed' && (
-            <>
-              <small role="status">语音暂不可用，请看字幕</small>
-              {current.canReplay && (
-                <button
-                  type="button"
-                  className="ib"
-                  disabled={isBusy}
-                  aria-label="重播这一段"
-                  onClick={() => onReplay(current.id)}
-                >
-                  <V2Icon name="re" />
-                </button>
-              )}
-            </>
-          )}
-          {!subtitleText && !revealMode && openingAction && isEmptyCommand(openingAction.command) && (
-            <div style={{ marginTop: 20 }}>
-              <Button disabled={!openingAction.enabled} onClick={() => void run({ command: 'host.opening', payload: {} })}>
-                {openingAction.label}
-              </Button>
-            </div>
-          )}
-        </div>
+        {showTrailingSay && (
+          <div
+            className="say"
+            aria-live="polite"
+            data-testid={!current ? 'current-subtitle' : undefined}
+          >
+            {showTrailingThinking ? (
+              <em className="bars run" role="status" aria-label="主持人正在想"><Spectrum seed={3} n={5}/></em>
+            ) : (
+              openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人'
+            )}
+            {!subtitleText && !revealMode && openingAction && isEmptyCommand(openingAction.command) && (
+              <div style={{ marginTop: 20 }}>
+                <Button disabled={!openingAction.enabled} onClick={() => void run({ command: 'host.opening', payload: {} })}>
+                  {openingAction.label}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     )
   }

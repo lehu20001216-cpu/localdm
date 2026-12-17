@@ -40,7 +40,7 @@ function buildConversationMessages(historyCount: number): MockMessage[] {
   messages.push({
     id: 'latest-broadcast',
     author: 'DM',
-    text: '最新主持人播报：各位请立刻回到大厅集合，第一轮搜证的隐藏机关已经触发，请在倒计时结束前确认你们的最终推理结论。',
+    text: '最新主持人播报：各位请立刻回到大厅集合，第一轮搜证的隐藏机关已经触发，核验编码 EVIDENCE_ARCHIVE_2026_UNBROKEN_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_VERIFICATION_HASH_99887766554433221100，请在倒计时结束前确认你们的最终推理结论。',
     speechState: 'Done',
     speechNote: '',
     canReplay: true,
@@ -48,7 +48,11 @@ function buildConversationMessages(historyCount: number): MockMessage[] {
   return messages
 }
 
-async function installHostBridge(page: Page, messages: MockMessage[]) {
+interface HostBridgeOptions {
+  countdownStatus?: string
+}
+
+async function installHostBridge(page: Page, messages: MockMessage[], options: HostBridgeOptions = {}) {
   await page.route('**/*', async route => {
     const u = new URL(route.request().url())
     if (u.origin === 'https://paletale.local') {
@@ -65,7 +69,7 @@ async function installHostBridge(page: Page, messages: MockMessage[]) {
     }
   })
 
-  await page.addInitScript(({ initialMessages }: { initialMessages: MockMessage[] }) => {
+  await page.addInitScript(({ initialMessages, countdownStatus }: { initialMessages: MockMessage[]; countdownStatus?: string }) => {
     const epoch = '77777777-7777-4777-8777-777777777777'
     let revision = 1
 
@@ -117,6 +121,7 @@ async function installHostBridge(page: Page, messages: MockMessage[]) {
         dictationPartial: '',
         dictationLevel: 0,
         dictationProcessing: false,
+        ...(countdownStatus !== undefined ? { countdownStatus } : {}),
       },
       setup: {
         modelId: 'claude/sonnet-5.5',
@@ -206,6 +211,11 @@ async function installHostBridge(page: Page, messages: MockMessage[]) {
           state.host.messages = [...state.host.messages, msg]
           emitSnapshot()
         },
+        setGenerating: (generating: boolean) => {
+          state.host.isGenerating = generating
+          state.host.isBusy = generating
+          emitSnapshot()
+        },
       },
     })
 
@@ -236,7 +246,7 @@ async function installHostBridge(page: Page, messages: MockMessage[]) {
       },
       writable: false,
     })
-  }, { initialMessages: messages })
+  }, { initialMessages: messages, countdownStatus: options.countdownStatus })
 
   await page.goto('https://paletale.local/index.html')
   await page.locator('#dm-v2 .sc.on[data-live-scene="host"]').waitFor({ state: 'visible', timeout: 10000 })
@@ -297,10 +307,6 @@ test.describe('PC Host View: Unified Scrollable Chat Feed & Viewport-Adaptive La
       expect(overflowMetrics.docScrollHeight).toBeLessThanOrEqual(overflowMetrics.innerHeight + 1)
       expect(overflowMetrics.frameScrollHeight).toBeLessThanOrEqual(overflowMetrics.frameClientHeight + 1)
       expect(overflowMetrics.shellScrollHeight).toBeLessThanOrEqual(overflowMetrics.shellClientHeight + 1)
-
-      if (vp.width === 1280 || vp.width === 1366) {
-        await page.screenshot({ path: `/tmp/host-viewport-${vp.width}x${vp.height}.png`, fullPage: false })
-      }
     })
   }
 
@@ -315,8 +321,10 @@ test.describe('PC Host View: Unified Scrollable Chat Feed & Viewport-Adaptive La
     await expect(chatFeed).toBeVisible()
     await expect(latestBroadcast).toBeVisible()
     await expect(latestBroadcast).toContainText('最新主持人播报')
+    await expect(latestBroadcast).toContainText('EVIDENCE_ARCHIVE_2026_UNBROKEN_TOKEN')
 
     // 1. Verify latest broadcast lives INSIDE the exact same scroll container as historical messages
+    // and long unbroken alphanumeric token inside .say wraps without horizontal overflow
     const containmentAndWrapping = await page.evaluate(() => {
       const feed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
       const latest = document.querySelector('[data-testid="current-subtitle"]') as HTMLElement
@@ -347,7 +355,7 @@ test.describe('PC Host View: Unified Scrollable Chat Feed & Viewport-Adaptive La
     expect(
       containmentAndWrapping.feedScrollHeight - containmentAndWrapping.feedScrollTop - containmentAndWrapping.feedClientHeight,
     ).toBeLessThanOrEqual(4)
-    // No horizontal text clipping anywhere in the feed
+    // No horizontal text clipping anywhere in the feed (including unbroken token in .say)
     expect(containmentAndWrapping.feedScrollWidth).toBeLessThanOrEqual(containmentAndWrapping.feedClientWidth + 1)
     expect(containmentAndWrapping.latestScrollWidth).toBeLessThanOrEqual(containmentAndWrapping.latestClientWidth + 1)
     expect(containmentAndWrapping.clippedItems).toEqual([])
@@ -372,7 +380,13 @@ test.describe('PC Host View: Unified Scrollable Chat Feed & Viewport-Adaptive La
 
     await page.mouse.move(wheelX, wheelY)
     await page.mouse.wheel(0, -240)
-    await page.waitForTimeout(120)
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => (document.querySelector('[data-testid="chat-scroll"]') as HTMLElement).scrollTop),
+        { timeout: 3000 },
+      )
+      .toBeLessThan(beforeWheel.scrollTop - 40)
 
     const afterFirstWheelUp = await page.evaluate(() => {
       const feed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
@@ -397,8 +411,15 @@ test.describe('PC Host View: Unified Scrollable Chat Feed & Viewport-Adaptive La
     // Wheel further up into older history
     for (let i = 0; i < 4; i++) {
       await page.mouse.wheel(0, -320)
-      await page.waitForTimeout(60)
     }
+
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => (document.querySelector('[data-testid="chat-scroll"]') as HTMLElement).scrollTop),
+        { timeout: 3000 },
+      )
+      .toBeLessThan(beforeWheel.scrollTop - 400)
 
     // 「回到最新」button must now be visible
     await expect(backToLatest).toBeVisible()
@@ -409,8 +430,6 @@ test.describe('PC Host View: Unified Scrollable Chat Feed & Viewport-Adaptive La
       return feed.scrollTop
     })
     expect(scrollTopWhileReadingHistory).toBeLessThan(beforeWheel.scrollTop - 400)
-
-    await page.screenshot({ path: '/tmp/host-chat-scrolled-up-1280x720.png', fullPage: false })
 
     // 3. Incoming message while scrolled up must NOT hijack the user's scroll position
     await page.evaluate(() => {
@@ -424,7 +443,7 @@ test.describe('PC Host View: Unified Scrollable Chat Feed & Viewport-Adaptive La
         canReplay: true,
       })
     })
-    await page.waitForTimeout(150)
+    await expect(latestBroadcast).toContainText('补充提示')
 
     const scrollTopAfterIncoming = await page.evaluate(() => {
       const feed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
@@ -435,12 +454,13 @@ test.describe('PC Host View: Unified Scrollable Chat Feed & Viewport-Adaptive La
 
     // 4. Real mouse wheel DOWN partially moves feed downward
     await page.mouse.wheel(0, 200)
-    await page.waitForTimeout(120)
-    const scrollTopAfterWheelDown = await page.evaluate(() => {
-      const feed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
-      return feed.scrollTop
-    })
-    expect(scrollTopAfterWheelDown).toBeGreaterThan(scrollTopAfterIncoming + 40)
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => (document.querySelector('[data-testid="chat-scroll"]') as HTMLElement).scrollTop),
+        { timeout: 3000 },
+      )
+      .toBeGreaterThan(scrollTopAfterIncoming + 40)
 
     // 5. Real click on 「回到最新」 (NO force: true) smoothly scrolls back to bottom and hides button
     await backToLatest.click()
@@ -472,5 +492,119 @@ test.describe('PC Host View: Unified Scrollable Chat Feed & Viewport-Adaptive La
     expect(latestVisibleInFeed.text).toContain('补充提示')
     expect(latestVisibleInFeed.topVisible).toBe(true)
     expect(latestVisibleInFeed.bottomVisible).toBe(true)
+  })
+
+  test('preserves chronological DOM order when player message arrives after host broadcast and shows thinking indicator while generating', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await installHostBridge(page, buildConversationMessages(8))
+
+    const latestBroadcast = page.getByTestId('current-subtitle')
+    await expect(latestBroadcast).toHaveCount(1)
+    await expect(latestBroadcast).toContainText('最新主持人播报')
+
+    // Player sends a message after the latest host broadcast, and host starts generating
+    await page.evaluate(() => {
+      const bridge = (window as unknown as {
+        __hostTestBridge: {
+          pushMessage: (m: Record<string, unknown>) => void
+          setGenerating: (generating: boolean) => void
+        }
+      }).__hostTestBridge
+      bridge.pushMessage({
+        id: 'player-after-broadcast',
+        author: '一号位',
+        text: '我申请检查壁炉后面的暗格。',
+        speechState: 'Done',
+        speechNote: '',
+        canReplay: false,
+      })
+      bridge.setGenerating(true)
+    })
+
+    const thinkingIndicator = page.locator('[data-testid="chat-scroll"] [role="status"][aria-label="主持人正在想"]')
+    await expect(thinkingIndicator).toBeVisible()
+    await expect(page.getByTestId('current-subtitle')).toHaveCount(1)
+
+    const orderWhileGenerating = await page.evaluate(() => {
+      const feed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
+      const prevHost = feed.querySelector('[data-msg-id="latest-broadcast"]') as HTMLElement
+      const playerMsg = feed.querySelector('[data-msg-id="player-after-broadcast"]') as HTMLElement
+      const thinking = feed.querySelector('[role="status"][aria-label="主持人正在想"]') as HTMLElement
+      return {
+        hostBeforePlayer: Boolean(prevHost && playerMsg && (prevHost.compareDocumentPosition(playerMsg) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        playerBeforeThinking: Boolean(playerMsg && thinking && (playerMsg.compareDocumentPosition(thinking) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      }
+    })
+    expect(orderWhileGenerating.hostBeforePlayer).toBe(true)
+    expect(orderWhileGenerating.playerBeforeThinking).toBe(true)
+
+    // Host finishes generating a new reply: thinking disappears and new reply appears after the player message
+    await page.evaluate(() => {
+      const bridge = (window as unknown as {
+        __hostTestBridge: {
+          pushMessage: (m: Record<string, unknown>) => void
+          setGenerating: (generating: boolean) => void
+        }
+      }).__hostTestBridge
+      bridge.pushMessage({
+        id: 'host-reply-after-player',
+        author: 'DM',
+        text: '暗格中藏着一封未寄出的信件，火漆印尚未完全凝固。',
+        speechState: 'Done',
+        speechNote: '',
+        canReplay: true,
+      })
+      bridge.setGenerating(false)
+    })
+
+    await expect(thinkingIndicator).toHaveCount(0)
+    await expect(page.getByTestId('current-subtitle')).toHaveCount(1)
+    await expect(page.getByTestId('current-subtitle')).toContainText('暗格中藏着一封未寄出的信件')
+
+    const orderAfterReply = await page.evaluate(() => {
+      const feed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
+      const playerMsg = feed.querySelector('[data-msg-id="player-after-broadcast"]') as HTMLElement
+      const newHost = feed.querySelector('[data-msg-id="host-reply-after-player"]') as HTMLElement
+      return Boolean(playerMsg && newHost && (playerMsg.compareDocumentPosition(newHost) & Node.DOCUMENT_POSITION_FOLLOWING))
+    })
+    expect(orderAfterReply).toBe(true)
+  })
+
+  test('active docked countdown banner stays within column 1 at 1280x720 without overlapping aside.ans', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await installHostBridge(page, buildConversationMessages(12), { countdownStatus: '倒计时 04:59' })
+
+    const countdown = page.getByTestId('countdown-ring')
+    const asideAns = page.locator('#dm-v2 .sc.on[data-live-scene="host"] > aside.ans')
+
+    await expect(countdown).toBeVisible()
+    await expect(asideAns).toBeVisible()
+    await expect(countdown).toContainText('04:59')
+
+    const layout = await page.evaluate(() => {
+      const cdn = document.querySelector('[data-testid="countdown-ring"]') as HTMLElement
+      const ans = document.querySelector('#dm-v2 .sc.on[data-live-scene="host"] > aside.ans') as HTMLElement
+      const feed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
+      const cdnRect = cdn.getBoundingClientRect()
+      const ansRect = ans.getBoundingClientRect()
+      const feedRect = feed.getBoundingClientRect()
+      return {
+        cdnLeft: cdnRect.left,
+        cdnRight: cdnRect.right,
+        cdnBottom: cdnRect.bottom,
+        cdnScrollWidth: cdn.scrollWidth,
+        cdnClientWidth: cdn.clientWidth,
+        ansLeft: ansRect.left,
+        feedLeft: feedRect.left,
+        feedRight: feedRect.right,
+        feedTop: feedRect.top,
+      }
+    })
+
+    expect(layout.cdnLeft).toBeGreaterThanOrEqual(0)
+    expect(layout.cdnRight).toBeLessThanOrEqual(layout.ansLeft + 1)
+    expect(layout.cdnRight).toBeLessThanOrEqual(layout.feedRight + 2)
+    expect(layout.cdnBottom).toBeLessThanOrEqual(layout.feedTop + 2)
+    expect(layout.cdnScrollWidth).toBeLessThanOrEqual(layout.cdnClientWidth + 1)
   })
 })

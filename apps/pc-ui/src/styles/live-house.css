@@ -295,28 +295,31 @@
 }
 
 /* 停靠在旁白上方的紧凑阅读倒计时横幅：保持旁白与播控条持续可见且零遮挡。 */
-#dm-v2 .cdn.cdn-docked {
-  position: absolute;
-  left: 96px;
-  top: 82px;
-  width: 860px;
+#dm-v2 .cdn.cdn-docked,
+#dm-v2 .sc[data-live-scene="host"] > .cdn.cdn-docked,
+#dm-v2.nw .sc[data-live-scene="host"] > .cdn.cdn-docked {
+  position: relative;
+  left: auto;
+  right: auto;
+  top: auto;
+  bottom: auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   min-height: 50px;
   padding: 8px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   border-radius: 14px;
   border: 1px solid var(--hair);
   background: color-mix(in srgb, var(--pop) 86%, transparent);
   backdrop-filter: blur(12px);
   z-index: 6;
 }
-#dm-v2 .sc.is-width-wide .cdn.cdn-docked { width: 900px; }
-#dm-v2 .sc.is-width-full .cdn.cdn-docked { width: calc(100% - 96px - 490px - 64px - 24px); }
-#dm-v2.nw .cdn.cdn-docked { left: 56px; width: calc(100% - 112px); max-width: 860px; }
-#dm-v2.nw .sc.is-width-wide .cdn.cdn-docked { width: min(920px, calc(100% - 112px)); max-width: none; }
-#dm-v2.nw .sc.is-width-full .cdn.cdn-docked { width: calc(100% - 112px); max-width: none; }
 #dm-v2 .cdn.cdn-docked.is-warn,
 #dm-v2 .cdn.cdn-docked.is-ended {
   border-color: color-mix(in srgb, var(--acc) 55%, transparent);
@@ -622,6 +625,9 @@
   flex-direction: column;
   justify-content: flex-start;
   gap: var(--v2-space-4);
+  height: auto;
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
