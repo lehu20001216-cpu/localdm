@@ -47,7 +47,8 @@ export type PcDictationClip={id:string;url:string;durationSeconds:number}
 export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio;isError?:boolean}
 export type PcBgmTrack={id:string;title:string;phaseTitle:string}
 export type PcCheckpointItem={index:number;label:string;solved:boolean}
-export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;speakingMessageId?:string|null;hintTopics?:string[];checkpointItems?:PcCheckpointItem[];proactiveSpeechEnabled?:boolean;tabletMentionOnly?:boolean;speechPaused?:boolean;currentBgmId?:string|null;currentBgmName?:string|null;bgmMuted?:boolean;bgmPaused?:boolean;bgmVolume?:number;bgmTracks?:PcBgmTrack[];scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
+export type PcHintTopicState={topicLabel:string;hintLevelGiven:number;maxHintLevel:number;isExhausted:boolean;isSolved:boolean}
+export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;speakingMessageId?:string|null;hintTopics?:string[];hintTopicStates?:PcHintTopicState[];checkpointItems?:PcCheckpointItem[];proactiveSpeechEnabled?:boolean;tabletMentionOnly?:boolean;speechPaused?:boolean;currentBgmId?:string|null;currentBgmName?:string|null;bgmMuted?:boolean;bgmPaused?:boolean;bgmVolume?:number;bgmTracks?:PcBgmTrack[];scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
 export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]|null}
 export type PcVoice={id:string;label:string}
 export type PcDiagnosticItem={status:'ok'|'warn'|'error'|'idle';errorCode:string;summary:string;detail:string;elapsedMs:number;setupCommand?:string;folderPath?:string;missingItems?:string[]}
@@ -193,6 +194,7 @@ const host:Validator=strictObject(hostFields,{
   currentSpeechSentenceText:nullable(str),
   currentSpeechSentenceStart:nullable(int),
   hintTopics:array(str),
+  hintTopicStates:array(object({topicLabel:str,hintLevelGiven:int,maxHintLevel:int,isExhausted:bool,isSolved:bool})),
   checkpointItems:array(object({index:int,label:str,solved:bool})),
   proactiveSpeechEnabled:bool,
   tabletMentionOnly:bool,
@@ -238,7 +240,7 @@ export function isReceipt(v:unknown):v is PcCommandReceipt{return object({accept
 export function isEmptyCommand(v:string):v is EmptyCommand{return (emptyCommands as readonly string[]).includes(v)}
 export function isIdempotentRetrySafeCommand(v:string):v is IdempotentRetrySafeCommand{return (idempotentRetrySafeCommands as readonly string[]).includes(v)}
 export function getCommandRetrySafety(v:string):CommandRetrySafety{return isIdempotentRetrySafeCommand(v)?'safe-idempotent':'non-idempotent'}
-export function isSerializedSettingsOrZoomCommand(v:string):boolean{return v.startsWith('settings.')||v==='window.zoom'}
+export function isSerializedSettingsOrZoomCommand(v:string):boolean{return v.startsWith('settings.')||v==='window.zoom'||v==='host.set-bgm-volume'}
 export function isMineruReadinessProbeData(v:unknown):v is PcMineruReadinessProbeData{return mineruReadinessProbeData(v)}
 export function deriveFallbackMineruReadiness(
   setup?:Pick<PcSetupState,'mineruAvailable'|'mineruExecutable'|'ocrPythonPath'|'diagnostics'>|null,

@@ -26,6 +26,8 @@ import { AbstractClueFace } from './AbstractClueFace';
 import { AppIcon } from './AppIcon';
 import { ClueSeenMark } from './ClueSeenMark';
 import { GlassSurface } from './GlassSurface';
+import { WebDialogContainer } from './WebDialogContainer';
+import { toggleButtonA11y } from './webAria';
 import { NightFilterImage } from './NightFilterImage';
 import { SingleSideCardCover } from './SingleSideCardCover';
 import { useAndroidBack } from './androidSystemUi';
@@ -433,6 +435,12 @@ export function FullscreenCardViewer({
       onRequestClose={closeViewer}
     >
       <GestureHandlerRootView style={styles.modalRoot}>
+        <WebDialogContainer
+          visible
+          onClose={closeViewer}
+          accessibilityLabel="线索卡大图"
+          style={styles.modalRoot}
+        >
         <View
           pointerEvents="none"
           style={[
@@ -577,9 +585,8 @@ export function FullscreenCardViewer({
           >
             <ActionPressable
               testID="viewer-seen-btn"
-              accessibilityRole="button"
+              {...toggleButtonA11y(activeSeen)}
               accessibilityLabel={activeSeen ? '取消已看过' : '标为已看过'}
-              accessibilityState={{ selected: activeSeen }}
               hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
               onPress={() => {
                 playSfx('tap');
@@ -618,6 +625,7 @@ export function FullscreenCardViewer({
             </ActionPressable>
           </Animated.View>
         </Animated.View>
+        </WebDialogContainer>
       </GestureHandlerRootView>
     </Modal>
   );

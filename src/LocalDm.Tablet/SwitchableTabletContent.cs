@@ -6,7 +6,7 @@ public enum TabletStoryState { None, Preparing, Ready }
 
 /// <summary>
 /// 可热切换的平板内容：服务先起，剧本后装。没装好时 Roles / Cards 为空，取图一律失败，
-/// 不用任何演示材料顶替。每次切换都触发 <see cref="Changed"/>。
+/// 不用任何演示材料顶替。切换时通过显式可等待重置入口同步 <see cref="TabletSpikeState"/>。
 /// </summary>
 public sealed class SwitchableTabletContent : ITabletContent
 {
@@ -19,9 +19,6 @@ public sealed class SwitchableTabletContent : ITabletContent
 
     private static readonly IReadOnlyDictionary<string, RoleBookText> NoBooks = new Dictionary<string, RoleBookText>();
     private volatile ContentSnapshot _snapshot = ContentSnapshot.None;
-
-    public event Action? Changed;
-    public event Action? ChangedKeepingSeats;
 
     public ContentSnapshot Snapshot => _snapshot;
 
@@ -60,27 +57,47 @@ public sealed class SwitchableTabletContent : ITabletContent
     public void SetNone(string? endedSessionId = null)
     {
         _snapshot = ContentSnapshot.None with { EndedSessionId = endedSessionId };
-        Changed?.Invoke();
+    }
+
+    public Task SetNoneAsync(TabletSpikeState? state, string? endedSessionId = null)
+    {
+        SetNone(endedSessionId);
+        return state is null ? Task.CompletedTask : state.ResetAllAndRaiseChangedAsync();
     }
 
     public void SetPreparing(string title, TabletCoverPackageKey? waitingCoverKey = null)
     {
         _snapshot = new ContentSnapshot(TabletStoryState.Preparing, title, null) { WaitingCoverKey = waitingCoverKey };
-        Changed?.Invoke();
+    }
+
+    public Task SetPreparingAsync(TabletSpikeState? state, string title, TabletCoverPackageKey? waitingCoverKey = null)
+    {
+        SetPreparing(title, waitingCoverKey);
+        return state is null ? Task.CompletedTask : state.ResetAllAndRaiseChangedAsync();
     }
 
     public void Set(ITabletContent content)
     {
         ArgumentNullException.ThrowIfNull(content);
         _snapshot = new ContentSnapshot(TabletStoryState.Ready, content.StoryTitle, content);
-        Changed?.Invoke();
+    }
+
+    public Task SetAsync(TabletSpikeState? state, ITabletContent content)
+    {
+        Set(content);
+        return state is null ? Task.CompletedTask : state.ResetAllAndRaiseChangedAsync();
     }
 
     public void SetKeepingSeats(ITabletContent content)
     {
         ArgumentNullException.ThrowIfNull(content);
         _snapshot = new ContentSnapshot(TabletStoryState.Ready, content.StoryTitle, content);
-        ChangedKeepingSeats?.Invoke();
+    }
+
+    public Task SetKeepingSeatsAsync(TabletSpikeState? state, ITabletContent content)
+    {
+        SetKeepingSeats(content);
+        return state is null ? Task.CompletedTask : state.ResetForReplayKeepingSeatsAsync();
     }
 
     public bool TryGetCardImage(

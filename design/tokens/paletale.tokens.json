@@ -120,6 +120,18 @@
         "hex": "#3D4C46"
       }
     },
+    "control-border-strong": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.3843137254901961,
+          0.4588235294117647,
+          0.42745098039215684
+        ],
+        "hex": "#62756D"
+      }
+    },
     "paper": {
       "$type": "color",
       "$value": {
@@ -564,6 +576,18 @@
           0.7137254901960784
         ],
         "hex": "#C8C2B6"
+      }
+    },
+    "control-border-strong": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.4980392156862745,
+          0.47058823529411764,
+          0.4235294117647059
+        ],
+        "hex": "#7F786C"
       }
     },
     "paper": {

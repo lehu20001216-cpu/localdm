@@ -39,16 +39,6 @@
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <Target Name="PublishFlutterWebApp" AfterTargets="Publish"
-          Condition="Exists('..\..\apps\tablet\build\web\index.html')">
-    <ItemGroup>
-      <FlutterWebAssets Include="..\..\apps\tablet\build\web\**\*" />
-    </ItemGroup>
-    <Copy SourceFiles="@(FlutterWebAssets)"
-          DestinationFiles="@(FlutterWebAssets->'$(PublishDir)wwwroot\app\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
-  </Target>
-
   <!-- PC assets are isolated from the tablet LAN wwwroot. Build from locked pnpm workspace dependencies before publish. -->
   <PropertyGroup>
     <RepoRoot>$(MSBuildProjectDirectory)\..\..</RepoRoot>

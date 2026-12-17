@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   Platform,
   Pressable,
   StyleSheet,
@@ -23,6 +24,11 @@ import { timing } from '../theme/designEasing';
 import { setPressScale } from '../theme/controlFeedback';
 import { LEADING, SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
+import { type KeyDownEventLike, webKeyProps } from '../utils/webKeyboard';
+
+const ARM_TIMEOUT_MS = 4000;
+const ARMED_STATUS_TEXT = '已就绪，再次点击或按回车确认，按 Esc 取消';
+const CANCELED_STATUS_TEXT = '已取消确认';
 
 export type HoldButtonVariant = 'cta' | 'ghost' | 'warn' | 'glass';
 
@@ -82,6 +88,8 @@ export function HoldButton({
   const reducedMotion = useAppReducedMotion();
   const [btnWidth, setBtnWidth] = useState(0);
   const [holding, setHolding] = useState(false);
+  const [armed, setArmed] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
   const [focus, setFocus] = useState(false);
   const [hover, setHover] = useState(false);
   const [internalDone, setInternalDone] = useState(false);
@@ -92,12 +100,38 @@ export function HoldButton({
   const pRef = useRef(isDone ? 1 : 0);
   const heldRef = useRef(false);
   const doneRef = useRef(isDone);
+  const armedRef = useRef(false);
+  const completedHoldRef = useRef(false);
+  const suppressNextPressRef = useRef(false);
+  const armTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastRef = useRef(0);
   const onCompleteRef = useRef(onComplete);
   const onProgressRef = useRef(onProgress);
   onCompleteRef.current = onComplete;
   onProgressRef.current = onProgress;
+
+  const clearArmTimer = useCallback(() => {
+    if (armTimerRef.current !== null) {
+      clearTimeout(armTimerRef.current);
+      armTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelArm = useCallback((announce = true) => {
+    clearArmTimer();
+    suppressNextPressRef.current = false;
+    if (!armedRef.current) return;
+    armedRef.current = false;
+    setArmed(false);
+    if (announce) {
+      setStatusMessage(CANCELED_STATUS_TEXT);
+      AccessibilityInfo?.announceForAccessibility?.(CANCELED_STATUS_TEXT);
+    } else {
+      setStatusMessage('');
+    }
+  }, [clearArmTimer]);
 
   const done = isDone || internalDone;
   const state = controlState(disabled || done, false, holding, focus, hover);
@@ -106,15 +140,17 @@ export function HoldButton({
     doneRef.current = isDone;
     setInternalDone(isDone);
     if (isDone) {
+      cancelArm(false);
       pRef.current = 1;
       progress.value = 1;
       onProgressRef.current?.(1);
     } else if (!heldRef.current) {
+      completedHoldRef.current = false;
       pRef.current = 0;
       progress.value = 0;
       onProgressRef.current?.(0);
     }
-  }, [isDone, progress]);
+  }, [cancelArm, isDone, progress]);
 
   const stopRaf = useCallback(() => {
     if (rafRef.current !== null && typeof cancelAnimationFrame === 'function') {
@@ -123,12 +159,20 @@ export function HoldButton({
     }
   }, []);
 
-  useEffect(() => stopRaf, [stopRaf]);
+  useEffect(() => () => {
+    stopRaf();
+    clearArmTimer();
+    if (suppressPressTimerRef.current !== null) {
+      clearTimeout(suppressPressTimerRef.current);
+      suppressPressTimerRef.current = null;
+    }
+  }, [clearArmTimer, stopRaf]);
 
   useEffect(() => {
     if (reducedMotion || disabled || isDone) setPressScale(scale, null, true);
     if (!disabled && !isDone) return;
     stopRaf();
+    cancelArm(false);
     heldRef.current = false;
     lastRef.current = 0;
     setHolding(false);
@@ -137,7 +181,7 @@ export function HoldButton({
       progress.value = 0;
       onProgressRef.current?.(0);
     }
-  }, [disabled, isDone, progress, reducedMotion, scale, stopRaf]);
+  }, [cancelArm, disabled, isDone, progress, reducedMotion, scale, stopRaf]);
 
   const stepLoop = useCallback(
     (ts: number) => {
@@ -155,7 +199,12 @@ export function HoldButton({
 
       if (next >= 1 && !doneRef.current) {
         doneRef.current = true;
+        completedHoldRef.current = true;
         heldRef.current = false;
+        clearArmTimer();
+        armedRef.current = false;
+        setArmed(false);
+        setStatusMessage('');
         setHolding(false);
         setInternalDone(true);
         setPressScale(scale, null, reducedMotion);
@@ -173,11 +222,41 @@ export function HoldButton({
         rafRef.current = null;
       }
     },
-    [durationMs, progress, reducedMotion, scale, stopRaf],
+    [clearArmTimer, durationMs, progress, reducedMotion, scale, stopRaf],
   );
+
+  const arm = useCallback(() => {
+    if (disabled || doneRef.current) return;
+    clearArmTimer();
+    armedRef.current = true;
+    setArmed(true);
+    setStatusMessage(ARMED_STATUS_TEXT);
+    AccessibilityInfo?.announceForAccessibility?.(ARMED_STATUS_TEXT);
+    armTimerRef.current = setTimeout(() => {
+      armTimerRef.current = null;
+      cancelArm(true);
+    }, ARM_TIMEOUT_MS);
+  }, [cancelArm, clearArmTimer, disabled]);
+
+  const confirm = useCallback(() => {
+    if (disabled || doneRef.current) return;
+    clearArmTimer();
+    armedRef.current = false;
+    setArmed(false);
+    setStatusMessage('');
+    doneRef.current = true;
+    setInternalDone(true);
+    pRef.current = 1;
+    progress.value = 1;
+    onProgressRef.current?.(1);
+    playSfx('done');
+    stopRaf();
+    onCompleteRef.current();
+  }, [clearArmTimer, disabled, progress, stopRaf]);
 
   const startHold = useCallback(() => {
     if (disabled || doneRef.current) return;
+    completedHoldRef.current = false;
     heldRef.current = true;
     setHolding(true);
     lastRef.current = 0;
@@ -196,6 +275,45 @@ export function HoldButton({
     lastRef.current = 0;
     setPressScale(scale, null, reducedMotion);
   }, [holding, reducedMotion, scale]);
+
+  const handlePress = useCallback(() => {
+    if (suppressNextPressRef.current) {
+      suppressNextPressRef.current = false;
+      return;
+    }
+    if (completedHoldRef.current) {
+      completedHoldRef.current = false;
+      return;
+    }
+    if (disabled || doneRef.current) return;
+    if (armedRef.current) confirm();
+    else arm();
+  }, [arm, confirm, disabled]);
+
+  const handleKeyDown = useCallback((e: KeyDownEventLike) => {
+    const key = e.key ?? e.nativeEvent?.key;
+    if (key === 'Escape') {
+      if (armedRef.current) {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        cancelArm(true);
+      }
+      return;
+    }
+    if (key === 'Enter' || key === ' ' || key === 'Spacebar') {
+      if (disabled || doneRef.current) return;
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      suppressNextPressRef.current = true;
+      if (suppressPressTimerRef.current !== null) clearTimeout(suppressPressTimerRef.current);
+      suppressPressTimerRef.current = setTimeout(() => {
+        suppressPressTimerRef.current = null;
+        suppressNextPressRef.current = false;
+      }, 0);
+      if (armedRef.current) confirm();
+      else arm();
+    }
+  }, [arm, cancelArm, confirm, disabled]);
 
   const onLayout = useCallback((e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
@@ -279,20 +397,25 @@ export function HoldButton({
           ? ({ backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)' } as unknown as ViewStyle)
           : {};
 
+  const displayLabel = done && doneLabel ? doneLabel : armed ? `再按确认：${label}` : label;
+
   return (
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={done && doneLabel ? doneLabel : label}
+      accessibilityLabel={armed ? `${label}，再次确认` : (done && doneLabel ? doneLabel : label)}
+      accessibilityHint={armed ? ARMED_STATUS_TEXT : '长按执行，或点击、按回车或空格两次确认'}
       accessibilityState={{ disabled: disabled || done }}
       hitSlop={hitArea(height, hitSlop)}
       disabled={disabled || done}
       onFocus={() => setFocus(true)}
-      onBlur={() => { setFocus(false); stopHold(); }}
+      onBlur={() => { setFocus(false); stopHold(); cancelArm(true); }}
       onHoverIn={() => setHover(true)}
       onHoverOut={() => setHover(false)}
       onPressIn={startHold}
       onPressOut={stopHold}
+      onPress={handlePress}
+      {...webKeyProps(handleKeyDown)}
       onLayout={onLayout}
     >
       <Animated.View
@@ -302,9 +425,10 @@ export function HoldButton({
             height,
             borderRadius,
             backgroundColor: resolvedBg,
-            borderWidth: state === 'focus-visible' ? 2 : state === 'hover' || variant !== 'cta' ? 1 : 0,
-            borderColor: state === 'focus-visible' ? palette.ink
-              : state === 'hover' ? palette.ink2 : resolvedBorderColor,
+            borderWidth: state === 'focus-visible' || armed ? 2 : state === 'hover' || variant !== 'cta' ? 1 : 0,
+            borderColor: armed ? palette.brass
+              : state === 'focus-visible' ? palette.ink
+                : state === 'hover' ? palette.ink2 : resolvedBorderColor,
             opacity: disabled ? 0.45 : 1,
           },
           webShadow,
@@ -334,10 +458,11 @@ export function HoldButton({
               textStyle,
             ]}
           >
-            {done && doneLabel ? doneLabel : label}
+            {displayLabel}
           </Text>
           {trailing}
         </View>
+        <Text accessibilityLiveRegion="polite" style={styles.srOnly}>{statusMessage}</Text>
       </Animated.View>
     </Pressable>
   );
@@ -356,6 +481,13 @@ const styles = StyleSheet.create({
     left: 0,
     top: 0,
     bottom: 0,
+  },
+  srOnly: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    overflow: 'hidden',
+    opacity: 0,
   },
   content: {
     flexDirection: 'row',

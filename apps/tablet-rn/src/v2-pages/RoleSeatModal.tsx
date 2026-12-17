@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import { IconButton, Rise, TextButton } from '../v2/kit';
 import { SHADOW, SONG, mix, useV2 } from '../v2/theme';
@@ -23,6 +24,7 @@ export interface RoleSeatModalProps {
 /** 座位与连接信息弹窗（对应设计稿 .dg > .seat0 与 RoleSheet.tsx）。 */
 export function RoleSeatModal(p: RoleSeatModalProps) {
   const { c, w } = useV2();
+  const titleId = useId();
 
   useAndroidBack(62, p.visible, () => {
     p.onClose();
@@ -34,7 +36,15 @@ export function RoleSeatModal(p: RoleSeatModalProps) {
   const dialogW = Math.min(620, w - 48);
 
   return (
-    <View testID="role-seat-modal" accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}>
+    <WebDialogContainer
+      visible={p.visible}
+      onClose={p.onClose}
+      labelledBy={titleId}
+      accessibilityLabel={p.roleName}
+      testID="role-seat-modal"
+      accessibilityViewIsModal
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+    >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={p.onClose} label="关闭座位管理" />
       <Rise
         from={22}
@@ -57,7 +67,7 @@ export function RoleSeatModal(p: RoleSeatModalProps) {
             onPress={p.onPressAvatar}
           />
           <View style={styles.seatInfo}>
-            <Text numberOfLines={1} style={[styles.roleName, { color: c.ink }]}>
+            <Text id={titleId} nativeID={titleId} accessibilityRole="header" numberOfLines={1} style={[styles.roleName, { color: c.ink }]}>
               {p.roleName}
             </Text>
             <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink2 }}>
@@ -91,7 +101,7 @@ export function RoleSeatModal(p: RoleSeatModalProps) {
           />
         </View>
       </Rise>
-    </View>
+    </WebDialogContainer>
   );
 }
 

@@ -4,6 +4,7 @@ using System.Text;
 using LocalDm.Core.Domain;
 using LocalDm.Infrastructure.NativeCli;
 using LocalDm.Core.Ports;
+using LocalDm.Core.Storage;
 
 namespace LocalDm.Infrastructure.Storage;
 
@@ -246,40 +247,8 @@ public sealed class SettingsStore
     }
 
     /// <summary>写临时文件后原子替换目标文件：中途失败不会破坏原有设置。</summary>
-    private void WriteAtomically(string payload)
-    {
-        var directory = Path.GetDirectoryName(_settingsPath);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        // 临时名要唯一：同机同时跑两个实例（便携版 + 安装版）时，
-        // 固定名字会互相覆盖对方的半截内容。
-        var tempPath = Path.Combine(
-            string.IsNullOrEmpty(directory) ? "." : directory,
-            $".{Path.GetFileName(_settingsPath)}.{Path.GetRandomFileName()}.tmp");
-
-        try
-        {
-            File.WriteAllText(tempPath, payload, Encoding.UTF8);
-            File.Move(tempPath, _settingsPath, overwrite: true);
-        }
-        finally
-        {
-            try
-            {
-                if (File.Exists(tempPath))
-                {
-                    File.Delete(tempPath);
-                }
-            }
-            catch (IOException)
-            {
-                // 残留的临时文件不影响下次写入。
-            }
-        }
-    }
+    private void WriteAtomically(string payload) =>
+        AtomicFileWriter.WriteAllText(_settingsPath, payload, Encoding.UTF8);
 
     /// <summary>启动时迁移历史模型选择；只写普通设置，不接触旧密文。</summary>
     public async Task<ToolSettings> RetireLegacyModelSettingsAsync(CancellationToken cancellationToken)

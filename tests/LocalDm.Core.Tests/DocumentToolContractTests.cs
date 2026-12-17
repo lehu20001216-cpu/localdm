@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.IO;
+using System.Text;
+using System.Text.Json;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
 using LocalDm.Infrastructure.Documents;
@@ -210,5 +213,338 @@ public sealed class DocumentToolContractTests
         Assert.Equal(LocalDm.Infrastructure.Import.ImportFileState.Blocked, result.State);
         Assert.NotNull(result.ErrorCode);
         Assert.Empty(result.Spans);
+    }
+
+    [Fact]
+    public async Task CheckDiagnosticsAsync_runs_probes_concurrently_within_single_probe_duration()
+    {
+        var tempDir = CreateTempDir();
+        try
+        {
+            var appHome = Path.Combine(tempDir, "mineru-home");
+            // 3 probes × 2s = 6s sequentially (would trigger 5s MINERU_TIMEOUT),
+            // but ~2s concurrently under Task.WhenAll.
+            var stubExe = CreateMineruStub(
+                tempDir,
+                appHome,
+                versionDelaySeconds: 2,
+                serverDelaySeconds: 2,
+                telemetryDelaySeconds: 2);
+
+            var report = await MineruPageExtractor.CheckDiagnosticsAsync(
+                stubExe,
+                appHome,
+                configuredOcrPython: null,
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal("ok", report.Status);
+            Assert.Equal("OK", report.ErrorCode);
+            Assert.Equal(MineruPageExtractor.ExpectedMineruVersion, report.Version);
+            Assert.True(report.ServerRunning);
+            Assert.True(report.TelemetryDisabled);
+            Assert.InRange(report.ElapsedMs, 1500, 4500);
+        }
+        finally
+        {
+            TryDeleteDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public async Task ImportPipeline_runs_preflight_probes_concurrently()
+    {
+        var tempDir = CreateTempDir();
+        try
+        {
+            var appHome = Path.Combine(tempDir, "mineru-home");
+            var stubExe = CreateMineruStub(
+                tempDir,
+                appHome,
+                versionDelaySeconds: 2,
+                serverDelaySeconds: 2,
+                telemetryDelaySeconds: 2);
+
+            using var runner = new MineruRunner(stubExe, appHome, timeoutSeconds: 10);
+            var pipeline = new ImportPipeline(runner, new MineruPrivacyPreflight(appHome));
+            var fixturesDir = Path.Combine(tempDir, "fixtures");
+            Directory.CreateDirectory(fixturesDir);
+            var syntheticPath = Path.Combine(fixturesDir, "sample.pdf");
+            await File.WriteAllTextAsync(syntheticPath, "stub", TestContext.Current.CancellationToken);
+
+            var sw = Stopwatch.StartNew();
+            var result = await pipeline.ImportFileAsync(
+                "f-concurrent",
+                syntheticPath,
+                DocumentKind.TextPdf,
+                1,
+                consent: null,
+                TestContext.Current.CancellationToken);
+            sw.Stop();
+
+            Assert.Equal(ImportFileState.Complete, result.State);
+            Assert.True(result.ToolComplete);
+            Assert.NotEmpty(result.Spans);
+            Assert.InRange(sw.ElapsedMilliseconds, 1500, 4500);
+        }
+        finally
+        {
+            TryDeleteDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public async Task CheckDiagnosticsAsync_preserves_mineru_timeout_when_single_probe_exceeds_five_seconds()
+    {
+        var tempDir = CreateTempDir();
+        try
+        {
+            var appHome = Path.Combine(tempDir, "mineru-home");
+            var stubExe = CreateMineruStub(
+                tempDir,
+                appHome,
+                versionDelaySeconds: 0,
+                serverDelaySeconds: 0,
+                telemetryDelaySeconds: 8);
+
+            var report = await MineruPageExtractor.CheckDiagnosticsAsync(
+                stubExe,
+                appHome,
+                configuredOcrPython: null,
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal("error", report.Status);
+            Assert.Equal("MINERU_TIMEOUT", report.ErrorCode);
+            Assert.Null(report.Version);
+            Assert.True(report.ElapsedMs >= 4500, $"Expected timeout >= 4500ms, got {report.ElapsedMs}ms.");
+        }
+        finally
+        {
+            TryDeleteDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public async Task CheckDiagnosticsAsync_preserves_domain_rule_exception_with_identity_precedence()
+    {
+        var tempDir = CreateTempDir();
+        try
+        {
+            var appHome = Path.Combine(tempDir, "mineru-home");
+            var stubExe = CreateMineruStub(
+                tempDir,
+                appHome,
+                versionExitCode: 1);
+
+            var report = await MineruPageExtractor.CheckDiagnosticsAsync(
+                stubExe,
+                appHome,
+                configuredOcrPython: null,
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal("error", report.Status);
+            Assert.Equal(nameof(DomainErrorCode.TOOL_NOT_READY), report.ErrorCode);
+            Assert.Contains("版本检查失败", report.Summary, StringComparison.Ordinal);
+        }
+        finally
+        {
+            TryDeleteDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public async Task RunStatusAsync_and_ImportPipeline_throw_tool_not_ready_when_executable_missing()
+    {
+        var missingExe = Path.Combine(Path.GetTempPath(), "no-such-mineru-" + Guid.NewGuid().ToString("N") + ".exe");
+        using var runner = new MineruRunner(missingExe, AppHome);
+
+        var serverEx = await Assert.ThrowsAsync<DomainRuleException>(() =>
+            runner.RunStatusAsync("server", TestContext.Current.CancellationToken));
+        Assert.Equal(DomainErrorCode.TOOL_NOT_READY, serverEx.Code);
+
+        var telemetryEx = await Assert.ThrowsAsync<DomainRuleException>(() =>
+            runner.RunStatusAsync("telemetry", TestContext.Current.CancellationToken));
+        Assert.Equal(DomainErrorCode.TOOL_NOT_READY, telemetryEx.Code);
+
+        var pipeline = new ImportPipeline(runner, new MineruPrivacyPreflight(AppHome));
+        var pipelineEx = await Assert.ThrowsAsync<DomainRuleException>(() =>
+            pipeline.ImportFileAsync(
+                "f-missing",
+                Path.Combine(Path.GetTempPath(), "fixtures", "missing-tool.pdf"),
+                DocumentKind.TextPdf,
+                1,
+                consent: null,
+                TestContext.Current.CancellationToken));
+        Assert.Equal(DomainErrorCode.TOOL_NOT_READY, pipelineEx.Code);
+    }
+
+    [Fact]
+    public async Task ImportPipeline_honors_caller_cancellation_during_concurrent_probes()
+    {
+        var tempDir = CreateTempDir();
+        try
+        {
+            var appHome = Path.Combine(tempDir, "mineru-home");
+            var stubExe = CreateMineruStub(
+                tempDir,
+                appHome,
+                versionDelaySeconds: 10,
+                serverDelaySeconds: 10,
+                telemetryDelaySeconds: 10);
+
+            using var runner = new MineruRunner(stubExe, appHome, timeoutSeconds: 15);
+            var pipeline = new ImportPipeline(runner, new MineruPrivacyPreflight(appHome));
+            var syntheticPath = Path.Combine(tempDir, "fixtures", "cancel.pdf");
+
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            cts.CancelAfter(TimeSpan.FromMilliseconds(300));
+
+            var sw = Stopwatch.StartNew();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                pipeline.ImportFileAsync(
+                    "f-cancel",
+                    syntheticPath,
+                    DocumentKind.TextPdf,
+                    1,
+                    consent: null,
+                    cts.Token));
+            sw.Stop();
+
+            Assert.True(sw.ElapsedMilliseconds < 3000, $"Expected prompt cancellation < 3000ms, got {sw.ElapsedMilliseconds}ms.");
+        }
+        finally
+        {
+            TryDeleteDir(tempDir);
+        }
+    }
+
+    private static string CreateTempDir()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "localdm-mineru-probe-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static void TryDeleteDir(string dir)
+    {
+        try
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private static string CreateMineruStub(
+        string directory,
+        string appOwnedHome,
+        int versionDelaySeconds = 0,
+        int serverDelaySeconds = 0,
+        int telemetryDelaySeconds = 0,
+        int versionExitCode = 0,
+        string versionText = "4.0.1")
+    {
+        Directory.CreateDirectory(directory);
+        var escapedHome = JsonSerializer.Serialize(appOwnedHome);
+        var serverJson = $"{{\"running\":true,\"mineru_home\":{escapedHome}}}";
+        const string telemetryJson = """{"state":"disabled"}""";
+        const string parseJson = """{"parse":{"status":"done"},"content":{"tier":"flash","pages":[{"page_idx":0,"blocks":[{"index":0,"type":"text","content":[{"type":"text","content":"stub page"}]}]}],"content_ranges":[]}}""";
+
+        if (OperatingSystem.IsWindows())
+        {
+            var stubPath = Path.Combine(directory, "mineru-stub.cmd");
+            var lines = new List<string>
+            {
+                "@echo off",
+                "chcp 65001 >nul",
+                "if \"%~1\"==\"version\" goto version",
+                "if \"%~1\"==\"server\" goto server",
+                "if \"%~1\"==\"telemetry\" goto telemetry",
+                "if \"%~1\"==\"parse\" goto parse",
+                "exit /b 1",
+                ":version",
+            };
+            if (versionDelaySeconds > 0)
+            {
+                lines.Add($"ping -n {versionDelaySeconds + 1} 127.0.0.1 >nul");
+            }
+
+            if (versionExitCode != 0)
+            {
+                lines.Add("echo version failed 1>&2");
+                lines.Add($"exit /b {versionExitCode}");
+            }
+            else
+            {
+                lines.Add($"echo 版本: {versionText}");
+                lines.Add("exit /b 0");
+            }
+
+            lines.Add(":server");
+            if (serverDelaySeconds > 0)
+            {
+                lines.Add($"ping -n {serverDelaySeconds + 1} 127.0.0.1 >nul");
+            }
+
+            lines.Add($"echo {serverJson}");
+            lines.Add("exit /b 0");
+
+            lines.Add(":telemetry");
+            if (telemetryDelaySeconds > 0)
+            {
+                lines.Add($"ping -n {telemetryDelaySeconds + 1} 127.0.0.1 >nul");
+            }
+
+            lines.Add($"echo {telemetryJson}");
+            lines.Add("exit /b 0");
+
+            lines.Add(":parse");
+            lines.Add($"echo {parseJson}");
+            lines.Add("exit /b 0");
+
+            File.WriteAllText(stubPath, string.Join("\r\n", lines) + "\r\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            return stubPath;
+        }
+        else
+        {
+            var stubPath = Path.Combine(directory, "mineru-stub.sh");
+            var versionBody = versionExitCode != 0
+                ? $"echo 'version failed' >&2\n    exit {versionExitCode}"
+                : $"printf '%s\\n' '版本: {versionText}'\n    exit 0";
+            var script = $"""
+                #!/bin/sh
+                case "$1" in
+                  version)
+                    {(versionDelaySeconds > 0 ? $"sleep {versionDelaySeconds}" : ":")}
+                    {versionBody}
+                    ;;
+                  server)
+                    {(serverDelaySeconds > 0 ? $"sleep {serverDelaySeconds}" : ":")}
+                    printf '%s\n' '{serverJson.Replace("'", "'\\''", StringComparison.Ordinal)}'
+                    exit 0
+                    ;;
+                  telemetry)
+                    {(telemetryDelaySeconds > 0 ? $"sleep {telemetryDelaySeconds}" : ":")}
+                    printf '%s\n' '{telemetryJson}'
+                    exit 0
+                    ;;
+                  parse)
+                    printf '%s\n' '{parseJson}'
+                    exit 0
+                    ;;
+                  *)
+                    exit 1
+                    ;;
+                esac
+                """;
+            File.WriteAllText(stubPath, script.Replace("\r\n", "\n", StringComparison.Ordinal) + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.SetUnixFileMode(
+                stubPath,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            return stubPath;
+        }
     }
 }

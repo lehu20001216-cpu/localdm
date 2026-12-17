@@ -74,6 +74,7 @@ export function SegmentedControl<T extends string>({
 
   return (
     <View
+      accessibilityRole="radiogroup"
       style={[
         styles.track,
         {
@@ -128,9 +129,9 @@ export function SegmentedControl<T extends string>({
           <ActionPressable
             key={opt.value}
             testID={testIdPrefix ? `${testIdPrefix}-${opt.value}` : undefined}
-            accessibilityRole="button"
+            accessibilityRole="radio"
             accessibilityLabel={opt.label}
-            accessibilityState={{ selected }}
+            accessibilityState={{ checked: selected }}
             hitSlop={hitArea(itemHeight, { top: 8, bottom: 8, left: 4, right: 4 })}
             onLayout={onItemLayout(opt.value)}
             onPress={() => {

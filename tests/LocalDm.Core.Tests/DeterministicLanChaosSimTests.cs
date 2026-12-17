@@ -168,26 +168,33 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
                 if (genStep > 1)
                 {
                     // 切局（ContentGeneration 递增）
+                    var genBefore = spikeState.ContentGeneration;
                     trace.Add($"gen={genStep}: BeginSessionTransition");
                     switchable.BeginSessionTransition();
-
-                    // 切局窗口期内探测：写入必须被 409 / 403 拦截，不得污染状态
-                    foreach (var snap in staleSnapshots.Take(3))
+                    try
                     {
-                        using var winResp = await seatClients[snap.SeatIndex].PostAsJsonAsync(
-                            "/tablet/say",
-                            new { text = "切局窗口越权发言", sessionId = snap.SessionId, generation = snap.Generation, roleId = snap.RoleId },
-                            ct);
-                        Assert.False(winResp.IsSuccessStatusCode, $"切局过渡期不应放行旧发言 (seed={seed}, gen={genStep})");
+                        // 切局窗口期内探测：写入必须被 409 / 403 拦截，不得污染状态
+                        foreach (var snap in staleSnapshots.Take(3))
+                        {
+                            using var winResp = await seatClients[snap.SeatIndex].PostAsJsonAsync(
+                                "/tablet/say",
+                                new { text = "切局窗口越权发言", sessionId = snap.SessionId, generation = snap.Generation, roleId = snap.RoleId },
+                                ct);
+                            Assert.False(winResp.IsSuccessStatusCode, $"切局过渡期不应放行旧发言 (seed={seed}, gen={genStep})");
+                        }
+
+                        currentPkg = CreateSixSeatPackage(gen: genStep);
+                        currentSession = StartVoteReadySession(currentPkg, $"sim-{seed}-g{genStep}");
+                        await store.SaveSessionAsync(currentSession, ct);
+
+                        await switchable.SetAsync(spikeState, new SimTabletContent(gen: genStep, cardCount: 6));
+                    }
+                    finally
+                    {
+                        switchable.EndSessionTransition();
                     }
 
-                    currentPkg = CreateSixSeatPackage(gen: genStep);
-                    currentSession = StartVoteReadySession(currentPkg, $"sim-{seed}-g{genStep}");
-                    await store.SaveSessionAsync(currentSession, ct);
-
-                    switchable.Set(new SimTabletContent(gen: genStep, cardCount: 6));
-                    switchable.EndSessionTransition();
-                    await WaitForGenerationSyncAsync(spikeState, expectedMinGen: genStep - 1, ct);
+                    Assert.Equal(genBefore + 1, spikeState.ContentGeneration);
                     trace.Add($"gen={genStep}: SwitchComplete ContentGeneration={spikeState.ContentGeneration}");
 
                     // 1) 未重新认领前：旧快照探测 /tablet/say & /tablet/whisper 必返回 409 STALE_SESSION
@@ -443,14 +450,6 @@ public sealed class DeterministicLanChaosSimTests(ITestOutputHelper output) : ID
         }
 
         return (stale409Count, singleflightCount);
-    }
-
-    private static async Task WaitForGenerationSyncAsync(TabletSpikeState state, int expectedMinGen, CancellationToken ct)
-    {
-        for (var i = 0; i < 50 && state.ContentGeneration <= expectedMinGen; i++)
-        {
-            await Task.Delay(5, ct);
-        }
     }
 
     private static HttpClient NewSeatClient(int port, string deviceId, string secret)

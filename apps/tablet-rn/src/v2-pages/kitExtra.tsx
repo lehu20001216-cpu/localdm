@@ -17,8 +17,9 @@ import Animated, {
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
 import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { APP_MOTION } from '../theme/appMotion';
+import { WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
 import { verticalColumns } from '../v2/fanLayout';
-import { Capsule, HoldDial, type HoldProps, Icon, LiveStatusRegion, type LiveStatusMode, Rise, V2Pressable, VerticalText, useHoldGesture } from '../v2/kit';
+import { Capsule, HoldDial, type HoldProps, Icon, type KeyDownEventLike, LiveStatusRegion, type LiveStatusMode, Rise, V2Pressable, VerticalText, useHoldGesture, webKeyProps } from '../v2/kit';
 import { COVER, SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { ExtraIcon, ExtraIconButton, type ExtraIconName, ModelLogo } from './icons';
 
@@ -216,16 +217,51 @@ export function PageDots({
       runOnJS(commitDragEnd)();
     });
 
-  const handlePress = (e?: GestureResponderEvent) => {
-    const ne = e?.nativeEvent as { locationX?: number; offsetX?: number } | undefined;
-    const x = typeof ne?.locationX === 'number' ? ne.locationX : ne?.offsetX;
-    const width = pillWidthRef.current || visible * DOT_W + 24;
-    const delta: -1 | 1 = typeof x === 'number' && x < width / 2 ? -1 : 1;
+  const stepBy = (delta: -1 | 1) => {
     if (onStep) {
       onStep(delta);
     } else if (onSelectIndex) {
       const next = Math.max(0, Math.min(limit, current + delta));
       if (next !== current) onSelectIndex(next);
+    }
+  };
+
+  const jumpToEdge = (target: number) => {
+    const clamped = Math.max(0, Math.min(limit, target));
+    if (clamped === current) return;
+    if (onSelectIndex) {
+      onSelectIndex(clamped);
+    } else if (onStep) {
+      onStep(clamped < current ? -1 : 1);
+    }
+  };
+
+  const handlePress = (e?: GestureResponderEvent) => {
+    const ne = e?.nativeEvent as { locationX?: number; offsetX?: number } | undefined;
+    const x = typeof ne?.locationX === 'number' ? ne.locationX : ne?.offsetX;
+    const width = pillWidthRef.current || visible * DOT_W + 24;
+    const delta: -1 | 1 = typeof x === 'number' && x < width / 2 ? -1 : 1;
+    stepBy(delta);
+  };
+
+  const handleKeyDown = (e: KeyDownEventLike) => {
+    const key = e.key ?? e.nativeEvent?.key;
+    if (key === 'ArrowLeft') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      stepBy(-1);
+    } else if (key === 'ArrowRight') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      stepBy(1);
+    } else if (key === 'Home') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      jumpToEdge(0);
+    } else if (key === 'End') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      jumpToEdge(limit);
     }
   };
 
@@ -285,21 +321,61 @@ export function PageDots({
     );
   }
 
+  const canPrev = current > 0;
+  const canNext = current < limit;
+
   return (
-    <GestureDetector gesture={pan}>
+    <View style={styles.pageDotsRow}>
       <V2Pressable
-        testID={testID}
-        accessibilityRole="adjustable"
-        accessibilityLabel={label ?? '页码，左右滑动翻页'}
-        onLayout={e => {
-          const w = e.nativeEvent.layout.width;
-          if (w > 0) pillWidthRef.current = w;
-        }}
-        onPress={handlePress}
+        testID={testID ? `${testID}-prev` : undefined}
+        accessibilityRole="button"
+        accessibilityLabel="上一项"
+        accessibilityState={{ disabled: !canPrev }}
+        disabled={!canPrev}
+        hitSlop={6}
+        onPress={() => stepBy(-1)}
+        style={styles.pageStepBtn}
       >
-        {capsule}
+        <Capsule radius={17} style={styles.pageStepCap}>
+          <Icon name="prv" size={16} color={c.ink} />
+        </Capsule>
       </V2Pressable>
-    </GestureDetector>
+      <GestureDetector gesture={pan}>
+        <V2Pressable
+          testID={testID}
+          accessibilityRole="adjustable"
+          accessibilityLabel={label ?? '页码，左右滑动或按方向键翻页'}
+          accessibilityValue={{ min: 1, max: total, now: current + 1 }}
+          accessibilityActions={[{ name: 'decrement' }, { name: 'increment' }]}
+          onAccessibilityAction={e => {
+            if (e.nativeEvent.actionName === 'decrement') stepBy(-1);
+            else if (e.nativeEvent.actionName === 'increment') stepBy(1);
+          }}
+          onLayout={e => {
+            const w = e.nativeEvent.layout.width;
+            if (w > 0) pillWidthRef.current = w;
+          }}
+          onPress={handlePress}
+          {...webKeyProps(handleKeyDown)}
+        >
+          {capsule}
+        </V2Pressable>
+      </GestureDetector>
+      <V2Pressable
+        testID={testID ? `${testID}-next` : undefined}
+        accessibilityRole="button"
+        accessibilityLabel="下一项"
+        accessibilityState={{ disabled: !canNext }}
+        disabled={!canNext}
+        hitSlop={6}
+        onPress={() => stepBy(1)}
+        style={styles.pageStepBtn}
+      >
+        <Capsule radius={17} style={styles.pageStepCap}>
+          <Icon name="nxt" size={16} color={c.ink} />
+        </Capsule>
+      </V2Pressable>
+    </View>
   );
 }
 
@@ -330,7 +406,14 @@ export function HoldRingInline({
   onDone: () => void;
 }) {
   const { c } = useV2();
-  const { progress: p, start, release } = useHoldGesture({ holdMs, disabled, busy, onStart, onCancel, onDone });
+  const { progress: p, armed, statusMessage, start, release, press, onBlur, onKeyDown } = useHoldGesture({
+    holdMs,
+    disabled,
+    busy,
+    onStart,
+    onCancel,
+    onDone,
+  });
   const blocked = Boolean(disabled || busy);
 
   const ringProps = useAnimatedProps(() => ({
@@ -341,15 +424,23 @@ export function HoldRingInline({
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={label ?? text}
+      accessibilityLabel={armed ? `${label ?? text}，再次确认` : (label ?? text)}
+      accessibilityHint={armed ? statusMessage : '长按执行，或点击、按回车或空格两次确认'}
       accessibilityState={{ disabled: blocked, busy }}
       disabled={blocked}
       onPressIn={start}
       onPressOut={release}
-      style={[styles.holdInline, disabled && !busy && { opacity: 0.45 }]}
+      onPress={press}
+      onBlur={onBlur}
+      {...webKeyProps(onKeyDown)}
+      style={[
+        styles.holdInline,
+        armed && { borderWidth: 1, borderColor: c.acc, borderRadius: 26, paddingHorizontal: 10, backgroundColor: c.soft },
+        disabled && !busy && { opacity: 0.45 },
+      ]}
     >
       <Svg width={26} height={26} viewBox="0 0 30 30" style={{ transform: [{ rotate: '-90deg' }] }}>
-        <Circle cx={15} cy={15} r={INLINE_R} fill="none" stroke={c.acc} strokeWidth={3} strokeOpacity={0.3} />
+        <Circle cx={15} cy={15} r={INLINE_R} fill="none" stroke={c.acc} strokeWidth={3} strokeOpacity={armed ? 0.9 : 0.3} />
         <AnimatedCircle
           cx={15}
           cy={15}
@@ -361,7 +452,10 @@ export function HoldRingInline({
           animatedProps={ringProps}
         />
       </Svg>
-      <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: c.ink }}>{text}</Text>
+      <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: armed ? c.acc : c.ink }}>
+        {armed ? `再按确认：${text}` : text}
+      </Text>
+      <Text accessibilityLiveRegion="polite" style={styles.srOnly}>{statusMessage}</Text>
     </Pressable>
   );
 }
@@ -391,7 +485,14 @@ export function HoldUnderlineText({
   onDone: () => void;
 }) {
   const { c, tall } = useV2();
-  const { progress: p, start, release } = useHoldGesture({ holdMs, disabled, busy, onStart, onCancel, onDone });
+  const { progress: p, armed, statusMessage, start, release, press, onBlur, onKeyDown } = useHoldGesture({
+    holdMs,
+    disabled,
+    busy,
+    onStart,
+    onCancel,
+    onDone,
+  });
   const blocked = Boolean(disabled || busy);
 
   const lineStyle = useAnimatedStyle(() => ({
@@ -403,14 +504,23 @@ export function HoldUnderlineText({
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={label ?? text}
+      accessibilityLabel={armed ? `${label ?? text}，再次确认` : (label ?? text)}
+      accessibilityHint={armed ? statusMessage : '长按执行，或点击、按回车或空格两次确认'}
       accessibilityState={{ disabled: blocked, busy }}
       disabled={blocked}
       onPressIn={start}
       onPressOut={release}
+      onPress={press}
+      onBlur={onBlur}
+      {...webKeyProps(onKeyDown)}
       style={[styles.holdTextBtn, disabled && !busy && { opacity: 0.4 }]}
     >
-      <Text style={[{ fontFamily: SONG, fontSize: tall ? 18 : 19, fontWeight: '500', color: c.ink2 }, textStyle]}>{text}</Text>
+      <Text style={[{ fontFamily: SONG, fontSize: tall ? 18 : 19, fontWeight: armed ? '700' : '500', color: armed ? c.acc : c.ink2 }, textStyle]}>
+        {armed ? `再按确认：${text}` : text}
+      </Text>
+      {armed && (
+        <View pointerEvents="none" style={[styles.holdUnderline, { backgroundColor: c.acc, opacity: 0.85 }]} />
+      )}
       <Animated.View
         pointerEvents="none"
         style={[
@@ -419,6 +529,7 @@ export function HoldUnderlineText({
           lineStyle,
         ]}
       />
+      <Text accessibilityLiveRegion="polite" style={styles.srOnly}>{statusMessage}</Text>
     </Pressable>
   );
 }
@@ -701,6 +812,7 @@ export function BackdropBlur({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={label ?? '关闭'}
+          {...WEB_NON_FOCUSABLE_PROPS}
           onPress={onPress}
           style={StyleSheet.absoluteFill}
         />
@@ -732,7 +844,14 @@ export function HoldIconButton({
   onDone: () => void;
 }) {
   const { c, reduced } = useV2();
-  const { progress: p, start, release } = useHoldGesture({ holdMs, disabled, busy, onStart, onCancel, onDone });
+  const { progress: p, armed, statusMessage, start, release, press, onBlur, onKeyDown } = useHoldGesture({
+    holdMs,
+    disabled,
+    busy,
+    onStart,
+    onCancel,
+    onDone,
+  });
   const blocked = Boolean(disabled || busy);
 
   const lineStyle = useAnimatedStyle(() => ({
@@ -744,19 +863,27 @@ export function HoldIconButton({
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={armed ? `${label}，再次确认` : label}
+      accessibilityHint={armed ? statusMessage : '长按执行，或点击、按回车或空格两次确认'}
       accessibilityState={{ disabled: blocked, busy }}
       disabled={blocked}
       onPressIn={start}
       onPressOut={release}
+      onPress={press}
+      onBlur={onBlur}
+      {...webKeyProps(onKeyDown)}
       hitSlop={2}
       style={({ pressed }) => [
         styles.holdIconBtn,
+        armed && { borderWidth: 2, borderColor: c.acc, backgroundColor: c.soft },
         pressed && !blocked && (reduced ? { opacity: 0.72, backgroundColor: c.soft } : { transform: [{ scale: 0.9 }], backgroundColor: c.soft }),
         disabled && !busy && { opacity: 0.3 },
       ]}
     >
-      <ExtraIcon name={icon} size={23} color={c.ink} />
+      <ExtraIcon name={icon} size={23} color={armed ? c.acc : c.ink} />
+      {armed && (
+        <View pointerEvents="none" style={[styles.holdIconUnderline, { backgroundColor: c.acc, opacity: 0.85 }]} />
+      )}
       <Animated.View
         pointerEvents="none"
         style={[
@@ -765,6 +892,7 @@ export function HoldIconButton({
           lineStyle,
         ]}
       />
+      <Text accessibilityLiveRegion="polite" style={styles.srOnly}>{statusMessage}</Text>
     </Pressable>
   );
 }
@@ -1211,6 +1339,34 @@ const styles = StyleSheet.create({
     position: 'relative',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  pageDotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  pageStepBtn: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pageStepCap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    gap: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  srOnly: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    overflow: 'hidden',
+    opacity: 0,
   },
   coverArtBox: {
     width: '100%',
