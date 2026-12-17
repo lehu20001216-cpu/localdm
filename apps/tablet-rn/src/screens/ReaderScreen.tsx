@@ -40,6 +40,7 @@ import { RoleCoverFace } from '../components/RoleCoverFace';
 import {
   computeJumpAutoScrollY,
   computeJumpGridLayout,
+  computeReaderStageLayout,
   readerInkPage,
   resolveInitialCoverState,
   setCoverPosition,
@@ -652,11 +653,21 @@ export function ReaderScreen({
   const isModalBackdrop = isRole && modalBackdrop && !isPortrait && !bookView && !isPreviewSettings && !offlineStripShown;
 
   const fit = !!renderFrame && app.readingLayout === 'fit';
-  const fitW = Math.round(Math.min(940, winW * 0.92));
   const size = Math.max(0.6, Math.min(1.25, isPortrait
     ? Math.min(winW / 834, winH / 1194) : Math.min(winW / 1194, winH / 834)));
+  const frameStageLayout = computeReaderStageLayout({
+    width: winW,
+    height: winH,
+    dt: Math.max(0, insets.top - 12),
+    db: Math.max(0, insets.bottom - 8),
+    dl: Math.max(0, insets.left),
+    dr: Math.max(0, insets.right),
+    layout: fit ? 'fit' : 'one',
+    penBarOpen: !isNativePencilKitAvailable() && penBarOpen,
+    scale: size,
+  });
   const centerH = renderFrame && !offlineStripShown
-    ? fit ? Math.round(fitW / 0.7071) : Math.round((isPortrait ? 976 : 652) * size)
+    ? fit ? frameStageLayout.fitHeight : frameStageLayout.pageHeight
     : isPreviewSettings
     ? Math.round(432 * stageScale)
     : offlineStripShown
@@ -672,7 +683,7 @@ export function ReaderScreen({
             : Math.min(560, Math.max(380, winH - 260));
 
   const centerW = renderFrame && !offlineStripShown
-    ? fit ? fitW : Math.round((isPortrait ? 690 : 461) * size)
+    ? fit ? frameStageLayout.fitWidth : frameStageLayout.pageWidth
     : isPreviewSettings
     ? Math.round((app.readingLayout === 'fit' ? 480 : 316) * stageScale)
     : offlineStripShown
@@ -981,8 +992,9 @@ export function ReaderScreen({
       }),
   );
 
+  const stageTopPad = renderFrame && !offlineStripShown && !fit ? frameStageLayout.stageTop : 0;
   const stageBottomPad = renderFrame && !offlineStripShown
-    ? fit ? 0 : Math.max(0, winH - centerH - 2 * (74 + Math.max(0, insets.top - 12)))
+    ? fit ? 0 : frameStageLayout.stageBottomReserve
     : isPreviewSettings
     ? Math.max(0, Math.round(winH - 2 * (84 + 216) * stageScale))
     : offlineStripShown
@@ -1138,6 +1150,7 @@ export function ReaderScreen({
           style={[
             styles.stage,
             {
+              paddingTop: stageTopPad,
               paddingBottom: stageBottomPad,
               opacity: liveMorphMode !== null || bookTransition !== null ? 0 : 1,
             },

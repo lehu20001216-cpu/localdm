@@ -218,7 +218,7 @@ function splitInlineCardLinks(text: string): Array<{ type: 'text'; value: string
 }
 
 export function ChatCore(p: ChatCoreProps) {
-  const { c, w, h, tall, dt, db } = useV2();
+  const { c, w, h, tall, dt, db, dl, dr } = useV2();
   const keyboardInset = useKeyboardInset();
 
   const [plusOpen, setPlusOpen] = useState(false);
@@ -479,9 +479,10 @@ export function ChatCore(p: ChatCoreProps) {
 
   const whisperHeaderShifted = p.section === 'whisper' && p.frame.network !== 'online';
   const adminBannerVisible = Boolean(p.adminNotice);
-  const chatW = Math.min(tall ? 738 : 880, w - 48);
-  const chatLeft = (w - chatW) / 2;
-  const chTop = 66 + dt + (whisperHeaderShifted ? 34 : 0) + (adminBannerVisible ? 54 : 0);
+  const topPillVisible = Boolean(p.downloadBanner || p.topOverlay);
+  const chatW = Math.min(tall ? 738 : 880, Math.max(280, w - 48 - dl - dr));
+  const chatLeft = dl + (w - dl - dr - chatW) / 2;
+  const chTop = 66 + dt + (whisperHeaderShifted ? 34 : 0) + (adminBannerVisible ? 54 : 0) + (topPillVisible ? 56 : 0);
   const chBottom = androidKeyboardVisible ? 148 : 208 + db;
   const chHeight = Math.max(200, h - chTop - chBottom);
   const maxListBottom = Math.max(0, h - chTop - 120);

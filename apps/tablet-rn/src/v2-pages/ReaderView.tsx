@@ -22,6 +22,7 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { toggleButtonA11y, WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
+import { computeReaderStageLayout, READER_DOTS_BOTTOM_OFFSET } from '../utils/readerLayout';
 import { Frame, type FrameProps } from '../v2/Frame';
 import { Capsule, IconButton, type KeyDownEventLike, Rise, ScreenHeading, Tabs, Toast, V2Pressable, V2TextInput, webKeyProps } from '../v2/kit';
 import { MOTION, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
@@ -523,6 +524,7 @@ function SealedFace({
 
 /** 单个书页槽位（处理单页 3D / 双页跨页的位置、缩放、倾角、阴影与暗化）。 */
 function DeckLeafSlot({
+  testID,
   w,
   pw,
   ph,
@@ -537,6 +539,7 @@ function DeckLeafSlot({
   onPress,
   children,
 }: {
+  testID?: string;
   w: number;
   pw: number;
   ph: number;
@@ -598,6 +601,7 @@ function DeckLeafSlot({
 
   return (
     <Animated.View
+      testID={testID}
       pointerEvents={opacity > 0.05 ? 'auto' : 'none'}
       style={[
         styles.leafSlot,
@@ -632,7 +636,7 @@ function DeckLeafSlot({
 
 /** 第二版「角色本」与「手册/真相」通用阅读器：支持单页 3D、双页捏合跨页、适宽、长按拆封、放大手写、跳页、PDF 导出与阅读设置。 */
 export function ReaderView(p: ReaderViewProps) {
-  const { c, dark, w, h, tall, s, dt, db } = useV2();
+  const { c, dark, w, h, tall, s, dt, db, dl, dr } = useV2();
 
   const [localZoom, setLocalZoom] = useState<number | null>(null);
   const [localJump, setLocalJump] = useState(false);
@@ -865,9 +869,30 @@ export function ReaderView(p: ReaderViewProps) {
       });
   }, [zoomIndex, p.fingerWriting, p.penBarOpen, stepPage]);
 
-  const pw = Math.round((tall ? 690 : 461) * s);
-  const ph = Math.round((tall ? 976 : 652) * s);
-  const pageTop = 74 + dt;
+  const penToolbarVisible =
+    p.penBarOpen &&
+    !jumpOpen &&
+    !notesOpen &&
+    !p.settingsModal?.visible &&
+    !p.pdfModal?.visible &&
+    !p.seatModal?.visible &&
+    !p.avatarPicker?.visible;
+
+  const stageLayout = computeReaderStageLayout({
+    width: w,
+    height: h,
+    dt,
+    db,
+    dl,
+    dr,
+    layout: p.layout,
+    penBarOpen: penToolbarVisible,
+    hasTopStatusPill: Boolean(p.downloadBanner || p.hostStatus),
+    scale: s,
+  });
+  const pw = stageLayout.pageWidth;
+  const ph = stageLayout.pageHeight;
+  const pageTop = stageLayout.pageTop;
 
   const pageKeyFor = (item: ReaderPageItem) =>
     `${isRole ? 'role' : p.manualTab === 'truth' ? 'truth' : 'manual'}-${item.pageNum}`;
@@ -960,12 +985,13 @@ export function ReaderView(p: ReaderViewProps) {
     if (p.layout === 'fit') {
       const active = p.pages[p.currentIndex] ?? p.pages[0]!;
       const activeSealed = isPageSealed(active);
-      const fitW = Math.min(940, Math.round(w * 0.92));
-      const fitH = Math.max(ph, Math.round(fitW / 0.7071));
-      const viewH = Math.max(240, h - pageTop - (64 + db));
+      const fitW = stageLayout.fitWidth;
+      const fitH = stageLayout.fitHeight;
+      const viewH = stageLayout.fitViewHeight;
       return (
-        <View style={[styles.fitOuter, { top: pageTop, height: viewH }]}>
+        <View testID="reader-fit-outer" style={[styles.fitOuter, { top: stageLayout.stageTop, height: viewH }]}>
           <ScrollView
+            testID="reader-fit-scroll"
             showsVerticalScrollIndicator={false}
             style={{ width: fitW, height: viewH, borderRadius: 5 }}
             contentContainerStyle={{ width: fitW, height: fitH }}
@@ -988,7 +1014,7 @@ export function ReaderView(p: ReaderViewProps) {
     }
 
     const cp = Math.ceil(p.currentIndex / 2);
-    const sc = tall ? 0.59 : 1;
+    const sc = stageLayout.spreadScale;
 
     return (
       <GestureDetector gesture={stageGesture}>
@@ -1004,6 +1030,7 @@ export function ReaderView(p: ReaderViewProps) {
               return (
                 <DeckLeafSlot
                   key={`${pageKeyFor(item)}-${k}`}
+                  testID={on ? `reader-stage-leaf-${k}` : undefined}
                   w={w}
                   pw={pw}
                   ph={ph}
@@ -1036,6 +1063,7 @@ export function ReaderView(p: ReaderViewProps) {
             return (
               <DeckLeafSlot
                 key={`${pageKeyFor(item)}-${k}`}
+                testID={on ? 'reader-active-leaf' : undefined}
                 w={w}
                 pw={pw}
                 ph={ph}
@@ -1098,7 +1126,7 @@ export function ReaderView(p: ReaderViewProps) {
     if (!item) return null;
     const pageKey = pageKeyFor(item);
     const strokes = p.strokesByKey[pageKey] ?? [];
-    const zoomW = tall ? Math.min(740, w - 48) : Math.min(980, w - 80);
+    const zoomW = tall ? Math.min(740, Math.max(240, w - 48 - dl - dr)) : Math.min(980, Math.max(320, w - 80 - dl - dr));
     const zoomH = Math.round(zoomW / 0.7071);
 
     return (
@@ -1111,99 +1139,122 @@ export function ReaderView(p: ReaderViewProps) {
         style={[StyleSheet.absoluteFill, { zIndex: 40 }]}
       >
         <BackdropBlur opacity={0.94} blurPx={22} />
-        <GestureDetector gesture={zoomSwipe}>
-          <ScrollView
-            style={StyleSheet.absoluteFill}
-            contentContainerStyle={[styles.zoomScroll, { paddingTop: 76 + dt, paddingBottom: 40, minHeight: h }]}
-            showsVerticalScrollIndicator={false}
+        <View style={styles.overlayColumn}>
+          <View
+            testID="reader-zoom-header"
+            pointerEvents="box-none"
+            style={[
+              styles.zoomTopBar,
+              {
+                paddingTop: dt,
+                paddingLeft: 30 + dl,
+                paddingRight: 30 + dr,
+                gap: tall ? 14 : 24,
+              },
+            ]}
           >
-            <Pressable
-              testID="zoom-backdrop-close"
-              accessibilityRole="button"
-              accessibilityLabel="关闭放大阅读"
-              onPress={() => setZoomIndex(null)}
-              style={StyleSheet.absoluteFill}
-              {...WEB_NON_FOCUSABLE_PROPS}
-            />
-            <View testID="reader-zoom-page" style={[styles.zoomCard, { width: zoomW, height: zoomH }]}>
-              <PagePaperImage
-                source={item.source}
-                isCover={Boolean(item.isCover)}
-                paperTone={p.paperTone}
-                dark={dark}
-                fallbackNum={item.pageNum}
+            <ScreenHeading level={2} testID="reader-zoom-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, color: c.ink }}>
+              {formatLabel(item)}
+            </ScreenHeading>
+            <View style={{ flex: 1 }} />
+            <Capsule>
+              {isRole && p.onToggleFingerWriting && <ExtraIconButton
+                testID="zoom-finger-btn"
+                icon="hand"
+                label="手指书写"
+                on={p.fingerWriting}
+                onPress={p.onToggleFingerWriting}
+              />}
+              <ExtraIconButton
+                testID="zoom-pen-btn"
+                icon="pen"
+                label="笔"
+                on={p.penBarOpen}
+                onPress={p.onTogglePenBar}
               />
-              {!item.isCover && (
-                <InkCanvasOverlay
-                  strokes={strokes}
-                  tool={p.penTool}
-                  color={p.penColor}
-                  penBarOpen={p.penBarOpen}
-                  fingerWriting={p.fingerWriting}
-                  enabled
-                  darkPaper={p.paperTone === 'nr'}
-                  onCommitStroke={st => p.onCommitStroke(pageKey, st)}
-                  onEraseAt={pt => p.onEraseAt(pageKey, pt)}
-                  onStylusActivate={p.onStylusActivate}
+              <ExtraIconButton
+                testID="zoom-undo-btn"
+                icon="undo"
+                label="撤销"
+                disabled={!p.canUndo}
+                accessibilityState={{ disabled: !p.canUndo }}
+                onPress={() => {
+                  if (p.canUndo) p.onUndo(pageKey);
+                }}
+              />
+              <ExtraIconButton
+                testID="zoom-redo-btn"
+                icon="redo"
+                label="重做"
+                disabled={!p.canRedo}
+                accessibilityState={{ disabled: !p.canRedo }}
+                onPress={() => {
+                  if (p.canRedo) p.onRedo(pageKey);
+                }}
+              />
+              <HoldIconButton
+                testID="zoom-clear-hold-btn"
+                icon="trash"
+                label="按住清空"
+                onDone={() => p.onClearPage(pageKey)}
+              />
+              <IconButton
+                testID="zoom-close-btn"
+                icon="x"
+                label="关闭"
+                onPress={() => setZoomIndex(null)}
+              />
+            </Capsule>
+          </View>
+          <GestureDetector gesture={zoomSwipe}>
+            <ScrollView
+              testID="reader-zoom-scroll"
+              style={styles.overlayScroll}
+              contentContainerStyle={[
+                styles.zoomScroll,
+                {
+                  paddingTop: 12,
+                  paddingBottom: 40 + db,
+                  paddingLeft: dl,
+                  paddingRight: dr,
+                  flexGrow: 1,
+                },
+              ]}
+              showsVerticalScrollIndicator={false}
+            >
+              <Pressable
+                testID="zoom-backdrop-close"
+                accessibilityRole="button"
+                accessibilityLabel="关闭放大阅读"
+                onPress={() => setZoomIndex(null)}
+                style={StyleSheet.absoluteFill}
+                {...WEB_NON_FOCUSABLE_PROPS}
+              />
+              <View testID="reader-zoom-page" style={[styles.zoomCard, { width: zoomW, height: zoomH }]}>
+                <PagePaperImage
+                  source={item.source}
+                  isCover={Boolean(item.isCover)}
+                  paperTone={p.paperTone}
+                  dark={dark}
+                  fallbackNum={item.pageNum}
                 />
-              )}
-            </View>
-          </ScrollView>
-        </GestureDetector>
-
-        <View pointerEvents="box-none" style={[styles.zoomTopBar, { top: dt, gap: tall ? 14 : 24 }]}>
-          <ScreenHeading level={2} testID="reader-zoom-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, color: c.ink }}>
-            {formatLabel(item)}
-          </ScreenHeading>
-          <View style={{ flex: 1 }} />
-          <Capsule>
-            {isRole && p.onToggleFingerWriting && <ExtraIconButton
-              testID="zoom-finger-btn"
-              icon="hand"
-              label="手指书写"
-              on={p.fingerWriting}
-              onPress={p.onToggleFingerWriting}
-            />}
-            <ExtraIconButton
-              testID="zoom-pen-btn"
-              icon="pen"
-              label="笔"
-              on={p.penBarOpen}
-              onPress={p.onTogglePenBar}
-            />
-            <ExtraIconButton
-              testID="zoom-undo-btn"
-              icon="undo"
-              label="撤销"
-              disabled={!p.canUndo}
-              accessibilityState={{ disabled: !p.canUndo }}
-              onPress={() => {
-                if (p.canUndo) p.onUndo(pageKey);
-              }}
-            />
-            <ExtraIconButton
-              testID="zoom-redo-btn"
-              icon="redo"
-              label="重做"
-              disabled={!p.canRedo}
-              accessibilityState={{ disabled: !p.canRedo }}
-              onPress={() => {
-                if (p.canRedo) p.onRedo(pageKey);
-              }}
-            />
-            <HoldIconButton
-              testID="zoom-clear-hold-btn"
-              icon="trash"
-              label="按住清空"
-              onDone={() => p.onClearPage(pageKey)}
-            />
-            <IconButton
-              testID="zoom-close-btn"
-              icon="x"
-              label="关闭"
-              onPress={() => setZoomIndex(null)}
-            />
-          </Capsule>
+                {!item.isCover && (
+                  <InkCanvasOverlay
+                    strokes={strokes}
+                    tool={p.penTool}
+                    color={p.penColor}
+                    penBarOpen={p.penBarOpen}
+                    fingerWriting={p.fingerWriting}
+                    enabled
+                    darkPaper={p.paperTone === 'nr'}
+                    onCommitStroke={st => p.onCommitStroke(pageKey, st)}
+                    onEraseAt={pt => p.onEraseAt(pageKey, pt)}
+                    onStylusActivate={p.onStylusActivate}
+                  />
+                )}
+              </View>
+            </ScrollView>
+          </GestureDetector>
         </View>
       </WebDialogContainer>
     );
@@ -1215,7 +1266,9 @@ export function ReaderView(p: ReaderViewProps) {
     const cols = tall ? 4 : 6;
     const gapCol = 22;
     const padX = 46;
-    const cellW = Math.floor((w - padX * 2 - gapCol * (cols - 1)) / cols);
+    const padLeft = padX + dl;
+    const padRight = padX + dr;
+    const cellW = Math.max(64, Math.floor((w - padLeft - padRight - gapCol * (cols - 1)) / cols));
     const cellH = Math.round(cellW / 0.7071);
 
     const filteredPages = p.pages.filter(item => {
@@ -1245,75 +1298,98 @@ export function ReaderView(p: ReaderViewProps) {
         style={[StyleSheet.absoluteFill, { zIndex: 30 }]}
       >
         <BackdropBlur opacity={0.95} blurPx={24} />
-        <View style={[styles.jumpHeader, { top: 14 + dt }]}>
-          <View style={styles.jumpHeaderTitleRow}>
-            <ScreenHeading level={2} testID="reader-jump-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>跳页</ScreenHeading>
-            <Text style={{ fontFamily: SONG, fontSize: 17, color: c.ink2 }}>
-              {isRole ? `已拆封 ${p.openedPages} / ${contentPagesCount}` : `共 ${contentPagesCount} 页`}
-            </Text>
-          </View>
+        <View testID="reader-jump-layout" style={styles.overlayColumn}>
           <View
-            accessibilityRole="tablist"
-            accessibilityLabel="页面筛选"
-            style={[styles.jumpFilterBar, { backgroundColor: mix(c.bg, 0.76), borderColor: c.hair }]}
+            testID="reader-jump-header"
+            style={[
+              styles.jumpHeader,
+              {
+                paddingTop: 14 + dt,
+                paddingBottom: 16,
+                paddingLeft: padLeft,
+                paddingRight: padRight,
+              },
+            ]}
           >
-            {filterTabs.map(([filterKey, filterLabel]) => {
-              const selected = jumpFilter === filterKey;
-              return (
-                <V2Pressable
-                  key={filterKey}
-                  testID={`jump-filter-${filterKey}`}
-                  accessibilityRole="tab"
-                  accessibilityLabel={filterLabel}
-                  accessibilityState={{ selected }}
-                  onPress={() => setJumpFilter(filterKey)}
-                  style={[
-                    styles.jumpFilterTab,
-                    selected && { backgroundColor: c.acc },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      fontFamily: SONG,
-                      fontSize: 15,
-                      fontWeight: selected ? '700' : '500',
-                      color: selected ? c.on : c.ink2,
-                    }}
-                  >
-                    {filterLabel}
-                  </Text>
-                </V2Pressable>
-              );
-            })}
-          </View>
-          <IconButton testID="jump-close-btn" icon="x" label="关闭" onPress={() => setJumpOpen(false)} />
-        </View>
-        <ScrollView
-          style={{ flex: 1 }}
-          contentContainerStyle={[styles.jumpScroll, { paddingTop: 86 + dt, paddingBottom: 30, minHeight: h }]}
-          showsVerticalScrollIndicator={false}
-        >
-          <Pressable
-            testID="jump-backdrop-close"
-            accessibilityRole="button"
-            accessibilityLabel="关闭跳页"
-            onPress={() => setJumpOpen(false)}
-            style={StyleSheet.absoluteFill}
-            {...WEB_NON_FOCUSABLE_PROPS}
-          />
-          {rows.length === 0 ? (
-            <View testID="jump-empty-state" style={styles.jumpEmptyState}>
-              <Text style={{ fontFamily: SONG, fontSize: 18, color: c.ink2 }}>
-                {jumpFilter === 'bookmarked'
-                  ? '还没有添加书签'
-                  : jumpFilter === 'annotated'
-                    ? '还没有批注或笔记'
-                    : '还没有页面'}
+            <View style={styles.jumpHeaderTitleRow}>
+              <ScreenHeading level={2} testID="reader-jump-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>跳页</ScreenHeading>
+              <Text style={{ fontFamily: SONG, fontSize: 17, color: c.ink2 }}>
+                {isRole ? `已拆封 ${p.openedPages} / ${contentPagesCount}` : `共 ${contentPagesCount} 页`}
               </Text>
             </View>
-          ) : (
-            rows.map((row, rIdx) => (
-              <View key={`row-${rIdx}`} pointerEvents="box-none" style={{ flexDirection: 'row', gap: gapCol }}>
+            <View
+              testID="reader-jump-filter-bar"
+              accessibilityRole="tablist"
+              accessibilityLabel="页面筛选"
+              style={[styles.jumpFilterBar, { backgroundColor: mix(c.bg, 0.76), borderColor: c.hair }]}
+            >
+              {filterTabs.map(([filterKey, filterLabel]) => {
+                const selected = jumpFilter === filterKey;
+                return (
+                  <V2Pressable
+                    key={filterKey}
+                    testID={`jump-filter-${filterKey}`}
+                    accessibilityRole="tab"
+                    accessibilityLabel={filterLabel}
+                    accessibilityState={{ selected }}
+                    onPress={() => setJumpFilter(filterKey)}
+                    style={[
+                      styles.jumpFilterTab,
+                      selected && { backgroundColor: c.acc },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontFamily: SONG,
+                        fontSize: 15,
+                        fontWeight: selected ? '700' : '500',
+                        color: selected ? c.on : c.ink2,
+                      }}
+                    >
+                      {filterLabel}
+                    </Text>
+                  </V2Pressable>
+                );
+              })}
+            </View>
+            <IconButton testID="jump-close-btn" icon="x" label="关闭" onPress={() => setJumpOpen(false)} />
+          </View>
+          <ScrollView
+            testID="reader-jump-scroll"
+            style={styles.overlayScroll}
+            contentContainerStyle={[
+              styles.jumpScroll,
+              {
+                paddingTop: 12,
+                paddingBottom: 30 + db,
+                paddingLeft: padLeft,
+                paddingRight: padRight,
+                flexGrow: 1,
+              },
+            ]}
+            showsVerticalScrollIndicator={false}
+          >
+            <Pressable
+              testID="jump-backdrop-close"
+              accessibilityRole="button"
+              accessibilityLabel="关闭跳页"
+              onPress={() => setJumpOpen(false)}
+              style={StyleSheet.absoluteFill}
+              {...WEB_NON_FOCUSABLE_PROPS}
+            />
+            {rows.length === 0 ? (
+              <View testID="jump-empty-state" style={styles.jumpEmptyState}>
+                <Text style={{ fontFamily: SONG, fontSize: 18, color: c.ink2 }}>
+                  {jumpFilter === 'bookmarked'
+                    ? '还没有添加书签'
+                    : jumpFilter === 'annotated'
+                      ? '还没有批注或笔记'
+                      : '还没有页面'}
+                </Text>
+              </View>
+            ) : (
+              rows.map((row, rIdx) => (
+                <View key={`row-${rIdx}`} testID={`reader-jump-row-${rIdx}`} pointerEvents="box-none" style={{ flexDirection: 'row', gap: gapCol }}>
                 {row.map(item => {
                   const sealed = isPageSealed(item);
                   const disabled = item.index > maxReachableIdx;
@@ -1404,9 +1480,10 @@ export function ReaderView(p: ReaderViewProps) {
                   );
                 })}
               </View>
-            ))
-          )}
-        </ScrollView>
+              ))
+            )}
+          </ScrollView>
+        </View>
       </WebDialogContainer>
     );
   };
@@ -1699,7 +1776,7 @@ export function ReaderView(p: ReaderViewProps) {
         {p.stageSlot ?? renderStage()}
 
         {p.pages.length > 0 && (
-          <View pointerEvents="box-none" style={[styles.dotsRow, { bottom: 62 + db }]}>
+          <View testID="reader-page-dots-row" pointerEvents="box-none" style={[styles.dotsRow, { bottom: READER_DOTS_BOTTOM_OFFSET + db }]}>
             {pillVisible && activeItem && (
               <Rise
                 from={8}
@@ -1774,15 +1851,7 @@ export function ReaderView(p: ReaderViewProps) {
       {renderZoomOverlay()}
 
       <PenToolbar
-        visible={
-          p.penBarOpen &&
-          !jumpOpen &&
-          !notesOpen &&
-          !p.settingsModal?.visible &&
-          !p.pdfModal?.visible &&
-          !p.seatModal?.visible &&
-          !p.avatarPicker?.visible
-        }
+        visible={penToolbarVisible}
         tool={p.penTool}
         color={p.penColor}
         canUndo={p.canUndo}
@@ -1958,6 +2027,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  overlayColumn: {
+    flex: 1,
+    flexDirection: 'column',
+    zIndex: 1,
+  },
+  overlayScroll: {
+    flex: 1,
+    overflow: 'hidden',
+  },
   zoomScroll: {
     alignItems: 'center',
   },
@@ -1967,19 +2045,14 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   zoomTopBar: {
-    position: 'absolute',
-    left: 30,
-    right: 30,
-    height: 70,
+    minHeight: 70,
     zIndex: 44,
     flexDirection: 'row',
     alignItems: 'center',
   },
   jumpHeader: {
-    position: 'absolute',
-    left: 46,
-    right: 46,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 16,

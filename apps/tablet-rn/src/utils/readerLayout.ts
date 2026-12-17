@@ -119,3 +119,109 @@ export function setCoverPosition(scopeKey: string, onCover: boolean): void {
 export function clearCoverPositionsForTest(): void {
   coverPositionByScope.clear();
 }
+
+export const READER_PAGE_RATIO = 461 / 652;
+export const READER_DOTS_BOTTOM_OFFSET = 66;
+export const READER_DOTS_HEIGHT = 40;
+export const READER_STAGE_BOTTOM_OFFSET = 118;
+export const READER_PEN_RIGHT_OFFSET = 30;
+export const READER_PEN_WIDTH = 56;
+export const READER_PEN_GAP = 16;
+
+export interface ReaderStageLayoutInput {
+  width: number;
+  height: number;
+  dt?: number;
+  db?: number;
+  dl?: number;
+  dr?: number;
+  layout?: 'orig' | 'one' | 'two' | 'fit';
+  penBarOpen?: boolean;
+  hasTopStatusPill?: boolean;
+  scale?: number;
+}
+
+export interface ReaderStageLayout {
+  stageTop: number;
+  stageBottomReserve: number;
+  availableWidth: number;
+  availableHeight: number;
+  penLeft: number;
+  pageWidth: number;
+  pageHeight: number;
+  pageTop: number;
+  spreadScale: number;
+  fitWidth: number;
+  fitHeight: number;
+  fitViewHeight: number;
+}
+
+/**
+ * 统一计算角色本与手册阅读舞台的安全几何区域：
+ * - 顶部避让 Frame 顶栏（bottom = 64 + dt）及悬浮状态胶囊（bottom = 118 + dt）
+ * - 底部避让 PageDots（top = h - (106 + db)）与 Frame 底部导航栏（top = h - (64 + db)）
+ * - 横向避让左右安全区与开启态悬浮画笔工具栏 PenToolbar（left = w - (86 + dr)）
+ */
+export function computeReaderStageLayout({
+  width,
+  height,
+  dt = 0,
+  db = 0,
+  dl = 0,
+  dr = 0,
+  layout = 'one',
+  penBarOpen = false,
+  hasTopStatusPill = false,
+  scale,
+}: ReaderStageLayoutInput): ReaderStageLayout {
+  const safeW = Math.max(320, width);
+  const safeH = Math.max(320, height);
+  const tall = safeH > safeW;
+  const s =
+    scale ??
+    Math.max(
+      0.6,
+      Math.min(1.25, tall ? Math.min(safeW / 834, safeH / 1194) : Math.min(safeW / 1194, safeH / 834)),
+    );
+
+  const stageTop = (hasTopStatusPill ? 126 : 74) + dt;
+  const stageBottomReserve = READER_STAGE_BOTTOM_OFFSET + db;
+  const availableHeight = Math.max(180, safeH - stageTop - stageBottomReserve);
+
+  const penLeft = safeW - (READER_PEN_RIGHT_OFFSET + READER_PEN_WIDTH + dr);
+  const minSidePadLeft = 24 + dl;
+  const minSidePadRight = penBarOpen
+    ? READER_PEN_RIGHT_OFFSET + READER_PEN_WIDTH + READER_PEN_GAP + dr
+    : 24 + dr;
+  const centeredSidePad = Math.max(minSidePadLeft, minSidePadRight);
+  const availableWidth = Math.max(180, safeW - centeredSidePad * 2);
+
+  const baseW = Math.round((tall ? 690 : 461) * s);
+  const baseH = Math.round((tall ? 976 : 652) * s);
+  const maxLeafWidth = layout === 'two' ? availableWidth / 2 : availableWidth;
+  const fitScale = Math.min(1, availableHeight / baseH, maxLeafWidth / baseW);
+
+  const pageWidth = Math.max(100, Math.floor(baseW * fitScale));
+  const pageHeight = Math.max(140, Math.floor(baseH * fitScale));
+  const pageTop = stageTop + Math.max(0, Math.floor((availableHeight - pageHeight) / 2));
+
+  const fitWidth = Math.max(180, Math.min(940, Math.round(safeW * 0.92), availableWidth));
+  const fitHeight = Math.max(pageHeight, Math.round(fitWidth / READER_PAGE_RATIO));
+  const fitViewHeight = availableHeight;
+
+  return {
+    stageTop,
+    stageBottomReserve,
+    availableWidth,
+    availableHeight,
+    penLeft,
+    pageWidth,
+    pageHeight,
+    pageTop,
+    spreadScale: 1,
+    fitWidth,
+    fitHeight,
+    fitViewHeight,
+  };
+}
+

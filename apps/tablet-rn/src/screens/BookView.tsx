@@ -691,7 +691,7 @@ export function BookView({
   const effectivePage = effectiveHasCover && showingCover ? 0 : page;
   const minDotPage = effectiveHasCover ? 0 : 1;
 
-  const metrics = computeBookStage(width, height, insets.top);
+  const metrics = computeBookStage(width, height, insets.top, insets.bottom, insets.left, insets.right);
   const s = metrics.scale;
   const r = Math.max(2, Math.round(4 * s));
 
@@ -1317,7 +1317,7 @@ export function BookView({
       </GestureDetector>
 
       {/* 右上角控制区：角色本含手写笔、全屏放大与退出书页 */}
-      <View style={[styles.topRightBar, { top: closeTop }]}>
+      <View testID="book-top-right-bar" style={[styles.topRightBar, { top: closeTop, right: 36 + insets.right }]}>
         {isRole ? (
           <>
             {effectivePage >= 1 && (Platform.OS !== 'ios' || nativePencilAvailable) ? <ActionPressable
@@ -1381,7 +1381,7 @@ export function BookView({
       {/* 书本模式手写辅助栏（原生端提供撤销/重做/长按清空；非原生端提供完整 PensBar） */}
       {isRole && effectivePage >= 1 && penBarOpen && Platform.OS !== 'ios' ? (
         nativePencilAvailable ? (
-          <View style={[styles.bookNativeBarWrap, { top: closeTop, left: 36 }]}>
+          <View style={[styles.bookNativeBarWrap, { top: closeTop, left: 36 + insets.left }]}>
             <GlassSurface borderRadius={20} style={styles.bookNativeBarGlass}>
               <View style={styles.bookNativeBarInner}>
                 {leftOpened && rightOpened && displayLeft !== null && displayRight !== null ? (
@@ -1451,7 +1451,7 @@ export function BookView({
             </GlassSurface>
           </View>
         ) : (
-          <View style={[styles.bookPensWrap, { top: closeTop + 12, left: 24 }]}>
+          <View style={[styles.bookPensWrap, { top: closeTop + 12, left: 24 + insets.left }]}>
             <PensBar
               pageNum={resolvedInkPage}
               inkPage={physicalInkPage}
