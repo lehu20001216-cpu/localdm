@@ -231,4 +231,74 @@ public sealed class TabletAdministrationBridge(
         }
         finally { _gate.Release(); }
     }
+
+    public async Task<TabletReconcileResult> ReconcileAsync(
+        TabletReconcileRequest request,
+        Func<bool> authorized,
+        CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            var task = await dispatcher.InvokeAsync(async () =>
+            {
+                if (!authorized())
+                    return new TabletReconcileResult(false, "NOT_ADMIN", "只有管理员可以对齐对局状态。", 403);
+                if (session.Busy)
+                    return new TabletReconcileResult(false, "BUSY", "主持正在忙，请稍候。", 409);
+
+                var currentPackage = session.Package;
+                var currentProjection = session.Projection;
+                var currentStoryId = currentPackage is not null ? PackageTabletContent.ReaderStoryId(currentPackage) : null;
+                var matchesCurrent = currentPackage is not null && currentProjection is not null && (
+                    (!string.IsNullOrWhiteSpace(request.PackageId) && string.Equals(currentPackage.PackageId, request.PackageId, StringComparison.Ordinal)) ||
+                    (!string.IsNullOrWhiteSpace(request.StoryId) && string.Equals(currentStoryId, request.StoryId, StringComparison.Ordinal)));
+
+                if (matchesCurrent && currentPackage is not null && currentProjection is not null)
+                {
+                    return new TabletReconcileResult(
+                        true,
+                        "ALREADY_ALIGNED",
+                        "电脑端已与平板当前剧本对齐。",
+                        200,
+                        Aligned: true,
+                        PackageId: currentPackage.PackageId,
+                        StoryId: currentStoryId,
+                        SessionId: currentProjection.SessionId,
+                        PhaseId: currentProjection.CurrentPhase.PhaseId,
+                        StoryState: TabletStoryState.Ready.ToString());
+                }
+
+                var targetRow = library.Packages.FirstOrDefault(x =>
+                    x.CanStart && (
+                        (!string.IsNullOrWhiteSpace(request.PackageId) && string.Equals(x.PackageId, request.PackageId, StringComparison.Ordinal)) ||
+                        (!string.IsNullOrWhiteSpace(request.StoryId) && string.Equals(PackageTabletContent.ReaderStoryId(x.Package), request.StoryId, StringComparison.Ordinal))));
+                if (targetRow is null)
+                {
+                    return new TabletReconcileResult(false, "NOT_FOUND", "电脑端未找到平板当前激活的剧本。", 404);
+                }
+
+                await open(targetRow.Package);
+                var alignedProjection = session.Projection;
+                var alignedStoryId = PackageTabletContent.ReaderStoryId(targetRow.Package);
+                return new TabletReconcileResult(
+                    true,
+                    "RECONCILED",
+                    "已按平板当前剧本与阶段重新对齐。",
+                    200,
+                    Aligned: true,
+                    PackageId: targetRow.Package.PackageId,
+                    StoryId: alignedStoryId,
+                    SessionId: alignedProjection?.SessionId,
+                    PhaseId: alignedProjection?.CurrentPhase.PhaseId,
+                    StoryState: TabletStoryState.Ready.ToString());
+            }, DispatcherPriority.Normal, cancellationToken);
+            return await task;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new TabletReconcileResult(false, "FAILED", "重连对齐未完成，请刷新后重试。", 409);
+        }
+        finally { _gate.Release(); }
+    }
 }

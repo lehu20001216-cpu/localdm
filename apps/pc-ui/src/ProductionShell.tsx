@@ -7729,7 +7729,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           ) : effectivePage === 'wizard' ? (
             isP2Wizard ? <ProductionWizardP2 state={state} run={run} sharedHeader onOpenQr={tabletDialogAvailable ? openQrModal : undefined} /> : <ProductionWizard state={state} run={run} />
           ) : (
-            <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} lightTheme={effectiveLight} />
+            <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} lightTheme={effectiveLight} tablet={state.tablet} session={state.session} />
           )}
         </main>
         </div>

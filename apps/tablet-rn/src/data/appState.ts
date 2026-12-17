@@ -182,12 +182,24 @@ function cardViewsRecordEqual(a: Record<string, CardViewState>, b: Record<string
   return true;
 }
 
+export interface ActiveStorySnapshot {
+  packageId: string | null;
+  storyId: string | null;
+  storyTitle: string;
+  sessionId: string | null;
+  phaseId: string | null;
+  generation: number;
+  instanceId: string | null;
+}
+
 function catalogEquals(a: Catalog, b: Catalog): boolean {
   if (a === b) return true;
   if (
     a.storyTitle !== b.storyTitle ||
     a.publicCoverUrl !== b.publicCoverUrl ||
     a.storyState !== b.storyState ||
+    (a.storyId ?? null) !== (b.storyId ?? null) ||
+    (a.packageId ?? null) !== (b.packageId ?? null) ||
     a.sessionStarted !== b.sessionStarted ||
     a.generation !== b.generation ||
     a.sessionId !== b.sessionId ||
@@ -912,6 +924,9 @@ export class AppState {
   flipMode: 'slide' | 'tap' = 'slide';
 
   private _connectionHealth: ConnectionHealth = 'online';
+  private activeStorySnapshot: ActiveStorySnapshot | null = null;
+  private reconcilingActiveStory = false;
+  private lastReconcileAttemptKey: string | null = null;
   consecutiveControlFailures = 0;
   disconnectCount = 0;
   lastRetryDelayMs = 0;
@@ -927,6 +942,11 @@ export class AppState {
 
   get connectionHealth(): ConnectionHealth {
     return this._connectionHealth;
+  }
+
+  /** 平板当前激活的权威剧本与阶段快照（断线期间保留，仅在主动结束本局或断开连接时清空）。 */
+  get activeStory(): ActiveStorySnapshot | null {
+    return this.activeStorySnapshot;
   }
 
   get online(): boolean {
@@ -2123,6 +2143,9 @@ export class AppState {
     this.api = null;
     if (!preserveAddress) await TabletApi.clearAddress();
     this.myRoleId = null;
+    this.activeStorySnapshot = null;
+    this.reconcilingActiveStory = false;
+    this.lastReconcileAttemptKey = null;
     void this.readerNotes.bind(null, null);
     this.catalog = emptyCatalog();
     this.book = emptyRoleBook();
@@ -2196,6 +2219,55 @@ export class AppState {
         return;
       }
       const incoming = catNotModified ? this.catalog : parseCatalog(catJson);
+      const wasOfflineBeforeCatalog = !this.online;
+      if (
+        wasOfflineBeforeCatalog &&
+        incoming.isAdmin &&
+        this.activeStorySnapshot &&
+        (this.activeStorySnapshot.packageId || this.activeStorySnapshot.storyId) &&
+        !this.reconcilingActiveStory
+      ) {
+        const active = this.activeStorySnapshot;
+        const endedSessionId =
+          typeof catJson.endedSessionId === 'string' && catJson.endedSessionId.length > 0
+            ? catJson.endedSessionId
+            : null;
+        const explicitlyEnded = Boolean(endedSessionId && active.sessionId && endedSessionId === active.sessionId);
+        const pcEmpty = incoming.storyState === 'None' && !explicitlyEnded;
+        const incomingInstanceId = incoming.taskIdentity?.instanceId ?? null;
+        const hostRestartedWithDifferentStory = Boolean(
+          incomingInstanceId &&
+            active.instanceId &&
+            incomingInstanceId !== active.instanceId &&
+            incoming.storyState === 'Ready' &&
+            ((active.packageId && incoming.packageId && incoming.packageId !== active.packageId) ||
+              (active.storyId && incoming.storyId && incoming.storyId !== active.storyId)),
+        );
+        if (pcEmpty || hostRestartedWithDifferentStory) {
+          const attemptKey = `${incomingInstanceId ?? ''}:${incoming.generation}:${incoming.storyState}:${incoming.packageId ?? incoming.storyId ?? ''}`;
+          if (this.lastReconcileAttemptKey !== attemptKey) {
+            this.lastReconcileAttemptKey = attemptKey;
+            const outcome = await this.reconcileActiveStory(api, active);
+            if (!isTaskIdentityCurrent(this, identity)) return;
+            if (outcome === 'aligned') {
+              api.clearEtags();
+              this._connectionHealth = 'online';
+              this.reconnectAttempt = 0;
+              this.linkFailure = null;
+              this.lastReconcileAttemptKey = null;
+              this.requestTableResync();
+              return;
+            }
+            if (outcome === 'not_found') {
+              this.activeStorySnapshot = null;
+              this.lastReconcileAttemptKey = null;
+            } else {
+              // 瞬时错误时保留平板当前激活状态，绝不让 PC 旧状态或空状态反向覆盖平板。
+              return;
+            }
+          }
+        }
+      }
       const catChanged = catNotModified ? false : !catalogEquals(this.catalog, incoming);
       // 首次获悉远端换局或同席重新认领时就撤旧读，不等清缓存、读本或 React 卸载。
       if (catChanged && this.stage === 'inGame' && (
@@ -2448,6 +2520,35 @@ export class AppState {
         await this.flushQueuedCardViews(api);
       } else if (this.talkReads.acceptSnapshot(readTicket)) {
         dirty = true;
+      }
+
+      if (this.catalog.storyState === 'Ready' && (this.catalog.packageId || this.catalog.storyId || this.catalog.storyTitle)) {
+        const prevActive = this.activeStorySnapshot;
+        const sameStory = Boolean(
+          prevActive &&
+            ((this.catalog.packageId && prevActive.packageId === this.catalog.packageId) ||
+              (this.catalog.storyId && prevActive.storyId === this.catalog.storyId) ||
+              (this.catalog.storyTitle && prevActive.storyTitle === this.catalog.storyTitle)),
+        );
+        this.activeStorySnapshot = {
+          packageId: this.catalog.packageId ?? (sameStory ? prevActive?.packageId ?? null : null),
+          storyId: this.catalog.storyId ?? (sameStory ? prevActive?.storyId ?? null : null),
+          storyTitle: this.catalog.storyTitle,
+          sessionId: this.catalog.sessionId || null,
+          phaseId: this.ui.phaseId || (sameStory ? prevActive?.phaseId ?? null : null),
+          generation: this.catalog.generation,
+          instanceId: this.catalog.taskIdentity?.instanceId ?? null,
+        };
+        this.lastReconcileAttemptKey = null;
+      } else if (this.catalog.storyState === 'None') {
+        const endedSessionId =
+          typeof catJson.endedSessionId === 'string' && catJson.endedSessionId.length > 0
+            ? catJson.endedSessionId
+            : null;
+        if (endedSessionId && this.activeStorySnapshot?.sessionId === endedSessionId) {
+          this.activeStorySnapshot = null;
+          this.lastReconcileAttemptKey = null;
+        }
       }
       if (token !== this.connectToken || api !== this.api) return;
 
@@ -3322,6 +3423,21 @@ export class AppState {
       const response = await api.post('/tablet/administration', body);
       const data = JSON.parse(await response.text()) as Record<string, unknown>;
       const ok = data.ok === true;
+      if (ok && action === 'open' && packageId) {
+        this.activeStorySnapshot = {
+          packageId,
+          storyId: null,
+          storyTitle: '',
+          sessionId: null,
+          phaseId: null,
+          generation: this.catalog.generation,
+          instanceId: this.catalog.taskIdentity?.instanceId ?? null,
+        };
+        this.lastReconcileAttemptKey = null;
+      } else if (ok && action === 'end') {
+        this.activeStorySnapshot = null;
+        this.lastReconcileAttemptKey = null;
+      }
       if (api === this.api && (ok || data.code === 'STALE_SESSION' || data.code === 'STALE_CONTEXT')) {
         if (changing) await this.refreshAfterTransition();
         else await this.refreshNow();
@@ -3331,6 +3447,40 @@ export class AppState {
       return { ok: false, message: '未收到结果，请刷新后检查当前状态。' };
     } finally {
       if (resumeReads?.() && this.api === api) this.notify();
+    }
+  }
+
+  /**
+   * 断线重连时以平板当前激活剧本与阶段为准向后端发起对齐，
+   * 防止 PC 重启或残留旧状态反向覆盖平板。
+   */
+  private async reconcileActiveStory(
+    api: TabletApi,
+    active: ActiveStorySnapshot,
+  ): Promise<'aligned' | 'not_found' | 'transient_error'> {
+    if (this.reconcilingActiveStory) return 'transient_error';
+    this.reconcilingActiveStory = true;
+    try {
+      const response = await api.post('/tablet/reconcile', {
+        packageId: active.packageId,
+        storyId: active.storyId,
+        sessionId: active.sessionId,
+        phaseId: active.phaseId,
+        storyState: 'Ready',
+        operationId: `reconcile-${newRandomHex32()}`,
+      });
+      const data = JSON.parse(await response.text()) as Record<string, unknown>;
+      if (data.ok === true) {
+        return 'aligned';
+      }
+      if (response.status === 404 || data.code === 'NOT_FOUND') {
+        return 'not_found';
+      }
+      return 'transient_error';
+    } catch {
+      return 'transient_error';
+    } finally {
+      this.reconcilingActiveStory = false;
     }
   }
 

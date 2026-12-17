@@ -15,6 +15,14 @@ public static partial class TabletWebHost
 
     private sealed record AdminTakeoverRequest(string? Pin);
 
+    private sealed record ReconcileRequest(
+        string? PackageId,
+        string? StoryId,
+        string? SessionId,
+        string? PhaseId,
+        string? StoryState,
+        string? OperationId);
+
     private const int PublicCoverMaxBytes = 4 * 1024 * 1024;
 
     private static bool IsCoverLobby(ITabletContent content) =>
@@ -239,6 +247,67 @@ public static partial class TabletWebHost
                 }
             }
             return Results.Json(new { ok = result.Ok, code = result.Code, message = result.Message }, statusCode: result.HttpStatus);
+        });
+
+        app.MapPost("/tablet/reconcile", async (ITabletAdministration admin, TabletSpikeState state, TabletEventStream events, TabletImagePipeline imagePipeline, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
+                return Results.Json(new { ok = false, code = "NO_SESSION_KEY", message = "请先加入本局。" }, UiJson, statusCode: 401);
+            if (key.StartsWith("app-", StringComparison.Ordinal) &&
+                string.IsNullOrWhiteSpace(context.Request.Headers[TabletSessions.SecretHeader].ToString()))
+                return Results.Json(new { ok = false, code = "INVALID_DEVICE", message = "设备凭据无效。" }, UiJson, statusCode: 403);
+            if (!state.IsAdmin(key))
+                return Results.Json(new { ok = false, code = "NOT_ADMIN", message = "只有管理员可以对齐对局状态。" }, UiJson, statusCode: 403);
+
+            ReconcileRequest? request;
+            try { request = await context.Request.ReadFromJsonAsync<ReconcileRequest>(UiJson, context.RequestAborted); }
+            catch { request = null; }
+
+            if (request is null ||
+                string.IsNullOrWhiteSpace(request.OperationId) ||
+                (string.IsNullOrWhiteSpace(request.PackageId) && string.IsNullOrWhiteSpace(request.StoryId)))
+            {
+                return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "重连对齐参数不完整。" }, UiJson, statusCode: 400);
+            }
+
+            state.TouchDevice(key);
+            var reconcileRequest = new TabletReconcileRequest(
+                request.PackageId?.Trim(),
+                request.StoryId?.Trim(),
+                request.SessionId?.Trim(),
+                request.PhaseId?.Trim(),
+                request.StoryState?.Trim(),
+                request.OperationId.Trim());
+            var result = await admin.ReconcileAsync(
+                reconcileRequest,
+                () => state.IsAdmin(key),
+                context.RequestAborted);
+
+            if (result.Ok)
+            {
+                events.PublishEvent("state");
+                if (string.Equals(result.Code, "RECONCILED", StringComparison.Ordinal))
+                {
+                    imagePipeline.EnqueuePrewarm(
+                        state.Content,
+                        state.ContentGeneration,
+                        includeAllAvailableWhenFilterEmpty: true);
+                }
+            }
+
+            return Results.Json(new
+            {
+                ok = result.Ok,
+                code = result.Code,
+                message = result.Message,
+                aligned = result.Aligned,
+                packageId = result.PackageId,
+                storyId = result.StoryId,
+                sessionId = result.SessionId,
+                phaseId = result.PhaseId,
+                storyState = result.StoryState,
+            }, UiJson, statusCode: result.HttpStatus);
         });
     }
 }

@@ -357,12 +357,17 @@ public sealed class AppComposition : IDisposable
             }
         };
 
-        // 导入建好一本：装进主持台，并把剧本库刷新一遍（新剧本要出现在列表里）。
+        // 导入建好一本：刷新剧本库。平板主控模式下仅广播状态供平板选本，不从 PC 抢占切本；离线模式保持原行为。
         shell.ImportCompleted += async (_, package) =>
         {
             try
             {
                 await library.LoadAsync(CancellationToken.None);
+                if (tablet.IsRunning)
+                {
+                    tablet.NotifyTabletEvent("state");
+                    return;
+                }
                 await LoadCurrentPackageAsync(package);
                 shell.ShowHostCommand.Execute(null);
             }

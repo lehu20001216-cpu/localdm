@@ -536,6 +536,7 @@ public static partial class TabletWebHost
                             avatars,
                             endedSessionId = state.EndedSessionId,
                             storyId = content.StoryId,
+                            packageId = activePackage?.PackageId,
                             readerManifestSupported = true,
                         });
                     },
