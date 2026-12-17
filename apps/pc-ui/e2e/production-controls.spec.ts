@@ -610,16 +610,16 @@ for (const count of BOUNDARY_SIZES) {
 
     // Verify phase directory dialog on 0 / 1 / 50+ phases
     const phaseBtn = page.getByTestId('catalog-pill')
-    if (count > 0 && await phaseBtn.isVisible()) {
+    if (count > 0) {
+      await expect(phaseBtn).toBeVisible()
       await phaseBtn.click()
       const directory = page.getByRole('dialog', { name: '全部环节目录' })
       await expect(directory).toBeVisible()
       await expect(directory.getByTestId('phase-directory-item')).toHaveCount(count)
       if (count >= 50) {
         const phaseScroll = await wheelScroll(page, directory, { deltaY: 600, steps: 4 })
-        if (phaseScroll.scrollHeight > phaseScroll.clientHeight + 4) {
-          expect(phaseScroll.afterTop).toBeGreaterThan(phaseScroll.beforeTop)
-        }
+        expect(phaseScroll.scrollHeight).toBeGreaterThan(phaseScroll.clientHeight)
+        expect(phaseScroll.afterTop).toBeGreaterThan(phaseScroll.beforeTop)
       }
       await page.keyboard.press('Escape')
       await expect(directory).toHaveCount(0)

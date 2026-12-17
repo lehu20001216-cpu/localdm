@@ -986,6 +986,12 @@ async function runLiveAudit(outDir) {
           await document.fonts.ready
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         })
+        const refGeom = await refPage.evaluate(() => ({
+          bodyRect: document.body.getBoundingClientRect().toJSON(),
+        }))
+        if (refGeom.bodyRect.width <= 0 || refGeom.bodyRect.height <= 0) {
+          throw Error(`设计参考页 ${item.id} 渲染边界盒为空`)
+        }
         const leftBuf = await refPage.screenshot({ animations: 'disabled', caret: 'hide' })
 
         let prodCtx, prodPage
@@ -1149,6 +1155,12 @@ async function runLiveAudit(outDir) {
           await document.fonts.ready
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         })
+        const refRnGeom = await refRnPage.evaluate(() => ({
+          bodyRect: document.body.getBoundingClientRect().toJSON(),
+        }))
+        if (refRnGeom.bodyRect.width <= 0 || refRnGeom.bodyRect.height <= 0) {
+          throw Error(`平板设计参考页 ${item.id} 渲染边界盒为空`)
+        }
         const leftBuf = await refRnPage.screenshot({ animations: 'disabled', caret: 'hide' })
 
         const rnCtx = await browser.newContext({ viewport: rnViewport, locale: 'zh-CN', deviceScaleFactor: 1, reducedMotion: 'reduce' })

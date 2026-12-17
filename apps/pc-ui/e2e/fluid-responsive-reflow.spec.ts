@@ -425,7 +425,7 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     await waitForLayoutSettle(page)
 
     const frame = page.locator('.v2-viewport-frame').first()
-    const scrollInfo = await wheelScroll(page, frame, { deltaY: 420, steps: 5 })
+    const scrollInfo = await wheelScroll(page, frame, { deltaY: 480, steps: 6 })
     const stickyMetrics = await page.evaluate(() => {
       const shell = document.getElementById('dm-v2')!
       const frameEl = shell.closest('.v2-viewport-frame') as HTMLElement
@@ -445,6 +445,9 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
         sideRectTop: Math.round(sideRect.top * 10) / 10,
       }
     })
+    expect(stickyMetrics.scrollHeight).toBeGreaterThan(stickyMetrics.clientHeight)
+    expect(scrollInfo.afterTop).toBeGreaterThan(scrollInfo.beforeTop)
+    expect(stickyMetrics.scrollTop).toBeGreaterThanOrEqual(200)
     expect(stickyMetrics.shellOverflowX).toBe('clip')
     expect(stickyMetrics.shellOverflowY).toBe('visible')
     expect(stickyMetrics.topPosition).toBe('sticky')
@@ -452,11 +455,7 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     expect(stickyMetrics.topRectTop).toBeLessThanOrEqual(1)
     expect(stickyMetrics.sidePosition).toBe('sticky')
     expect(stickyMetrics.sideRectTop).toBeGreaterThanOrEqual(0)
-    if (stickyMetrics.scrollHeight > stickyMetrics.clientHeight + 4) {
-      expect(scrollInfo.afterTop).toBeGreaterThan(scrollInfo.beforeTop)
-      expect(stickyMetrics.scrollTop).toBeGreaterThan(0)
-      await wheelScroll(page, frame, { deltaY: -600, steps: 5 })
-    }
+    await wheelScroll(page, frame, { deltaY: -600, steps: 5 })
 
     // Switch back to host and simulate 200% browser zoom on 1280x800 -> 640x400 CSS viewport
     await page.evaluate(() => {
@@ -734,12 +733,11 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
 
       if (count >= 50) {
         const hist = page.locator('#dm-v2 .hist, [data-testid="history-scroll"]').first()
-        if (await hist.isVisible()) {
-          const res = await wheelScroll(page, hist, { deltaY: 360, steps: 4 })
-          if (res.scrollHeight > res.clientHeight + 4) {
-            expect(Math.abs(res.afterTop - res.beforeTop)).toBeGreaterThan(0)
-          }
-        }
+        await expect(hist).toBeVisible()
+        const initialTop = await hist.evaluate(el => el.scrollTop)
+        const res = await wheelScroll(page, hist, { deltaY: initialTop > 16 ? -480 : 480, steps: 5 })
+        expect(res.scrollHeight).toBeGreaterThan(res.clientHeight)
+        expect(Math.abs(res.afterTop - res.beforeTop)).toBeGreaterThan(0)
       }
     })
   }

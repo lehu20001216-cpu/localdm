@@ -279,6 +279,9 @@ async function openPage(browser, scene, theme, emptyStart = false, motionStart =
       await route.abort()
     }
   })
+  if (motionStart) {
+    await page.clock.install()
+  }
   await page.goto('https://paletale.local/index.html')
   try {
     await page.getByTestId('production-app').waitFor({ timeout: 10000 })
@@ -300,15 +303,6 @@ async function waitForUiSettle(page) {
     if (document.fonts) await document.fonts.ready
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   })
-}
-
-async function waitForElapsed(page, started, targetMs) {
-  const remaining = targetMs - (Date.now() - started)
-  if (remaining <= 0) return
-  await page.waitForFunction(
-    deadline => performance.now() >= deadline,
-    await page.evaluate(ms => performance.now() + ms, remaining),
-  )
 }
 
 async function assertViewportGeometry(page, label) {
@@ -472,10 +466,15 @@ async function writeMotion(browser, scene) {
     ...motionSchedule(page, scene).map(item => ({ time: item.at, order: 0, run: item.run })),
     ...frameTimes.map(time => ({ time, order: 1, capture: true })),
   ].sort((a, b) => a.time - b.time || a.order - b.order)
-  const started = Date.now()
+  await page.clock.pauseAt(Date.now())
+  let currentMs = 0
   const captures = []
   for (const step of timeline) {
-    await waitForElapsed(page, started, step.time)
+    const delta = step.time - currentMs
+    if (delta > 0) {
+      await page.clock.runFor(delta)
+      currentMs = step.time
+    }
     if (step.run) await step.run()
     if (step.capture) {
       await assertViewportGeometry(page, `${scene}@${step.time}ms`)

@@ -63,3 +63,29 @@ test('Release mode passes when all 13 checks are passed with non-empty evidence 
   const errors = validateDeviceAcceptance(doc, { release: true })
   assert.deepEqual(errors, [])
 })
+
+test('Release mode rejects invalid SHA-256 format, empty hitch_review, and invalid export_seconds', () => {
+  const base = makeFixture({
+    unsigned_ipa_sha256: 'not-a-sha256',
+    signed_ipa_sha256: 'z'.repeat(64),
+    signed_bundle_id: 'com.localdm.tablet',
+    tested_at: '2026-12-17T20:00:00Z',
+    new_crashes: 0,
+    export_seconds: -1,
+    hitch_review: '   ',
+  })
+  for (const id of REQUIRED_CHECK_IDS) {
+    base.checks[id] = { result: 'passed', evidence: `Verified: ${id}` }
+  }
+  const errors = validateDeviceAcceptance(base, { release: true })
+  assert.ok(errors.some(e => e.includes('unsigned_ipa_sha256') && e.includes('64-char hex SHA-256')))
+  assert.ok(errors.some(e => e.includes('signed_ipa_sha256') && e.includes('64-char hex SHA-256')))
+  assert.ok(errors.some(e => e.includes('hitch_review')))
+  assert.ok(errors.some(e => e.includes('export_seconds')))
+
+  for (const badExport of [null, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const doc = { ...base, unsigned_ipa_sha256: 'a'.repeat(64), signed_ipa_sha256: 'b'.repeat(64), hitch_review: 'ok', export_seconds: badExport }
+    const errs = validateDeviceAcceptance(doc, { release: true })
+    assert.ok(errs.some(e => e.includes('export_seconds')), `Expected error for export_seconds=${String(badExport)}`)
+  }
+})

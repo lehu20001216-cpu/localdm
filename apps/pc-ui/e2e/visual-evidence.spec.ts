@@ -242,11 +242,8 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     expect(fixture?.scene).toBe(scene)
     if (scene === 'p1s2' || scene === 'p1s3' || scene === 'p1s4' || scene === 'p1s5') expect(fixture?.libraryCount).toBe(3)
   }
-  const waitForBrowserClock = async (ms: number) => {
-    if (ms <= 0) return
-    const deadline = await page.evaluate(delay => performance.now() + delay, ms)
-    await page.waitForFunction(target => performance.now() >= target, deadline)
-  }
+  let clockInstalled = false
+  let clockPaused = false
   const captureResponsive = async (scene: string) => {
     const outputs: string[] = []
     for (const [width, height, label] of [[1366, 768, '1366x768'], [1920, 1080, '1920x1080']] as const) {
@@ -289,17 +286,24 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     await advance.click()
     await expect(page.getByRole('button', { name: '公开真相' })).toBeEnabled()
   }
-  const holdButton = async (locator: ReturnType<typeof page.getByRole>) => {
+  const holdButtonUntil = async (locator: ReturnType<typeof page.getByRole>, waitUntilComplete: () => Promise<void>) => {
     const box = await locator.boundingBox()
     if (!box) throw new Error('长按按钮没有可见盒')
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await page.mouse.down()
-    await waitForBrowserClock(1050)
-    await page.mouse.up()
+    try {
+      if (clockPaused) {
+        await page.clock.runFor(1050)
+      }
+      await waitUntilComplete()
+    } finally {
+      await page.mouse.up()
+    }
   }
   const revealOffline = async () => {
-    await holdButton(page.getByRole('button', { name: '公开真相' }))
-    await expect(page.getByTestId('truth-reveal')).toBeVisible()
+    await holdButtonUntil(page.getByRole('button', { name: '公开真相' }), async () => {
+      await expect(page.getByTestId('truth-reveal')).toBeVisible({ timeout: 5000 })
+    })
     const commands = await page.evaluate(() =>
       (window as unknown as { __visualFixture: { sessionCommands: string[] } }).__visualFixture.sessionCommands)
     expect(commands).toEqual(['session.advance', 'session.reveal'])
@@ -317,9 +321,11 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
       if (!holdBox) throw new Error('退回确认按钮没有可见盒')
       await page.mouse.move(holdBox.x + holdBox.width / 2, holdBox.y + holdBox.height / 2)
       await page.mouse.down()
-      await waitForBrowserClock(1300)
-      await page.mouse.up()
-      await expect(page.locator('.fy-revert-dialog')).toHaveCount(0, { timeout: 3000 })
+      try {
+        await expect(page.locator('.fy-revert-dialog')).toHaveCount(0, { timeout: 5000 })
+      } finally {
+        await page.mouse.up()
+      }
       await waitForLayoutSettle(page)
     } else if (scene === 'sD') {
       await page.getByRole('button', { name: /连接平板|平板扫码/ }).first().click()
@@ -381,6 +387,10 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
       if (theme === 'night') responsive = await captureResponsive(scene)
     }
 
+    if (!clockInstalled) {
+      await page.clock.install()
+      clockInstalled = true
+    }
     await openScene(scene, 'night', true)
     const actions: Array<{ at: number; run: () => Promise<void> }> = []
     const schedule = (at: number, run: () => Promise<void>) => actions.push({ at, run })
@@ -414,7 +424,9 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
       schedule(5000, async () => { await setSceneHook('__setPairReady') })
       schedule(6000, async () => { await page.getByRole('button', { name: '复制' }).click() })
     } else if (scene === 'sE') {
-      await holdButton(page.getByRole('button', { name: '揭示真相' }))
+      await holdButtonUntil(page.getByRole('button', { name: '揭示真相' }), async () => {
+        await expect(page.getByTestId('truth-reveal')).toBeVisible({ timeout: 5000 })
+      })
     } else if (scene === 'sI') {
       await setSceneHook('__startExtraction')
     } else if (scene === 'sJ') {
@@ -462,18 +474,33 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     }
 
     actions.sort((a, b) => a.at - b.at)
-    const startedAt = Date.now()
+    await page.clock.pauseAt(Date.now())
+    clockPaused = true
     const appFrames: Buffer[] = []
+    let currentMs = 0
     let actionIndex = 0
-    for (let frameIndex = 0; frameIndex <= 20; frameIndex++) {
-      const at = frameIndex * 400
-      while (actionIndex < actions.length && actions[actionIndex].at <= at) {
-        await waitForBrowserClock(Math.max(0, startedAt + actions[actionIndex].at - Date.now()))
-        await actions[actionIndex].run()
-        actionIndex++
+    try {
+      for (let frameIndex = 0; frameIndex <= 20; frameIndex++) {
+        const at = frameIndex * 400
+        while (actionIndex < actions.length && actions[actionIndex].at <= at) {
+          const delta = actions[actionIndex].at - currentMs
+          if (delta > 0) {
+            await page.clock.runFor(delta)
+            currentMs = actions[actionIndex].at
+          }
+          await actions[actionIndex].run()
+          actionIndex++
+        }
+        const delta = at - currentMs
+        if (delta > 0) {
+          await page.clock.runFor(delta)
+          currentMs = at
+        }
+        appFrames.push(await page.screenshot({ animations: 'allow' }))
       }
-      await waitForBrowserClock(Math.max(0, startedAt + at - Date.now()))
-      appFrames.push(await page.screenshot({ animations: 'allow' }))
+    } finally {
+      clockPaused = false
+      await page.clock.resume()
     }
     const motion = saveMotionStrip(scene, appFrames, parityDir)
     sceneEvidence.push({ scene, static: statics, motion, responsive })

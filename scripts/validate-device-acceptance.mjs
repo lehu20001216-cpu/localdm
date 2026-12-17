@@ -28,6 +28,7 @@ export const REQUIRED_CHECK_IDS = [
 ]
 
 const VALID_RESULTS = new Set(['pending', 'passed', 'failed'])
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i
 
 export function validateDeviceAcceptance(data, { release = false } = {}) {
   const errors = []
@@ -83,13 +84,21 @@ export function validateDeviceAcceptance(data, { release = false } = {}) {
   }
 
   if (release) {
-    for (const field of ['unsigned_ipa_sha256', 'signed_ipa_sha256', 'signed_bundle_id', 'tested_at']) {
+    for (const field of ['unsigned_ipa_sha256', 'signed_ipa_sha256']) {
+      if (typeof data[field] !== 'string' || !SHA256_HEX_RE.test(data[field].trim())) {
+        errors.push(`Release sign-off requires "${field}" to be a valid 64-char hex SHA-256 hash.`)
+      }
+    }
+    for (const field of ['signed_bundle_id', 'tested_at', 'hitch_review']) {
       if (typeof data[field] !== 'string' || data[field].trim().length === 0) {
         errors.push(`Release sign-off requires non-empty "${field}".`)
       }
     }
     if (data.new_crashes !== 0) {
       errors.push(`Release sign-off requires "new_crashes" === 0 (got ${data.new_crashes}).`)
+    }
+    if (typeof data.export_seconds !== 'number' || !Number.isFinite(data.export_seconds) || data.export_seconds < 0) {
+      errors.push(`Release sign-off requires finite non-negative "export_seconds" (got ${data.export_seconds}).`)
     }
   }
 

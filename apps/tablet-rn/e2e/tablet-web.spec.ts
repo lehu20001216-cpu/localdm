@@ -2,19 +2,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 async function assertNoHorizontalOverflow(page: Page) {
   await expect.poll(async () => {
-    return page.evaluate(() => ({
-      scrollWidth: document.documentElement.scrollWidth,
-      innerWidth: window.innerWidth,
-    }));
-  }).toEqual(expect.objectContaining({
-    innerWidth: expect.any(Number),
-  }));
-
-  const metrics = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    innerWidth: window.innerWidth,
-  }));
-  expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
+    return page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  }, { timeout: 10_000 }).toBe(true);
 }
 
 async function assertWithinViewport(page: Page, locator: Locator, tolerance = 2) {
@@ -144,6 +133,9 @@ test.describe('Tablet Expo Web Layout & Interaction Gate', () => {
     }, { timeout: 15_000 }).toBe(true);
 
     const target = await page.evaluate(() => {
+      document.querySelectorAll('[data-e2e-scroll-target]').forEach((el) => {
+        el.removeAttribute('data-e2e-scroll-target');
+      });
       const all = Array.from(document.querySelectorAll<HTMLElement>('*'));
       const candidates = all.filter((el) => {
         const style = window.getComputedStyle(el);
@@ -153,6 +145,7 @@ test.describe('Tablet Expo Web Layout & Interaction Gate', () => {
       candidates.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
       const best = candidates[0];
       if (!best) return null;
+      best.setAttribute('data-e2e-scroll-target', 'true');
       const r = best.getBoundingClientRect();
       return {
         cx: r.left + r.width / 2,
@@ -171,12 +164,9 @@ test.describe('Tablet Expo Web Layout & Interaction Gate', () => {
     await expect.poll(async () => {
       await page.mouse.wheel(0, wheelDelta);
       return page.evaluate((prevTop) => {
-        const all = Array.from(document.querySelectorAll<HTMLElement>('*'));
-        return all.some((el) => {
-          const style = window.getComputedStyle(el);
-          const scrollable = style.overflowY === 'auto' || style.overflowY === 'scroll';
-          return scrollable && el.scrollHeight > el.clientHeight + 16 && Math.abs(el.scrollTop - prevTop) > 1;
-        });
+        const el = document.querySelector<HTMLElement>('[data-e2e-scroll-target="true"]');
+        if (!el) return false;
+        return Math.abs(el.scrollTop - prevTop) > 1;
       }, target.initialTop);
     }, { timeout: 10_000 }).toBe(true);
 

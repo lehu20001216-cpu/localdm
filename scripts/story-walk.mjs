@@ -182,10 +182,21 @@ async function waitForUiSettle(page) {
   });
 }
 
-async function waitForClockMs(page, ms) {
-  if (ms <= 0) return;
-  const deadline = await page.evaluate(delay => performance.now() + delay, ms);
-  await page.waitForFunction(target => performance.now() >= target, deadline, { timeout: Math.max(10000, ms + 5000) });
+async function assertRenderedBounds(page, label) {
+  const geom = await page.evaluate(() => {
+    const doc = document.documentElement;
+    const rect = document.body.getBoundingClientRect();
+    return {
+      scrollWidth: doc.scrollWidth,
+      clientWidth: doc.clientWidth,
+      bodyWidth: rect.width,
+      bodyHeight: rect.height,
+    };
+  });
+  if (geom.bodyWidth <= 0 || geom.bodyHeight <= 0) {
+    throw new Error(`${label}: rendered body boundingBox is empty (${geom.bodyWidth}x${geom.bodyHeight})`);
+  }
+  return geom;
 }
 
 async function openTablet(browser, view, n = 0) {
@@ -209,13 +220,21 @@ async function openTablet(browser, view, n = 0) {
     async touch(x, y) { await page.touchscreen.tap(x, y); await waitForUiSettle(page); },
     async swipe(x0, y0, x1, y1) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0 }] });
-      for (let i = 1; i <= 12; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + ((x1 - x0) * i) / 12, y: y0 + ((y1 - y0) * i) / 12 }] }); await waitForClockMs(page, 18); }
+      for (let i = 1; i <= 12; i++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + ((x1 - x0) * i) / 12, y: y0 + ((y1 - y0) * i) / 12 }] });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+      }
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await waitForUiSettle(page);
     },
     async hold(t, ms = 2600) {
-      const r = await loc(t, false).boundingBox().catch(() => null); if (!r) return fail(`${tag}屏`, `没有「${t}」`);
-      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2); await page.mouse.down(); await waitForClockMs(page, ms); await page.mouse.up(); await waitForUiSettle(page);
+      const target = loc(t, false);
+      const r = await target.boundingBox().catch(() => null); if (!r) return fail(`${tag}屏`, `没有「${t}」`);
+      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+      await page.mouse.down();
+      await target.waitFor({ state: 'hidden', timeout: Math.max(4000, ms + 2000) }).catch(() => {});
+      await page.mouse.up();
+      await waitForUiSettle(page);
     },
     shot: (n) => capture(page, `${tag}-${n}`),
   };
@@ -225,10 +244,11 @@ async function capture(page, name) {
   await waitForUiSettle(page);
   if ((await page.evaluate(() => document.body.innerText)).includes('正在连接宿主服务')) fail(name, '电脑页连不上宿主');
   const file = `${String(++index).padStart(3, '0')}-${name}.png`;
-  await page.screenshot({ path: path.join(shots, file) });
+  await assertRenderedBounds(page, file);
   const r = await page.evaluate(inspect);
   for (const h of r.hard) fail(file, h);
   if (r.soft.length) notes.push({ where: file, what: r.soft });
+  await page.screenshot({ path: path.join(shots, file) });
 }
 
 // ---------- 走查 ----------

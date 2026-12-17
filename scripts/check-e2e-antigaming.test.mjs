@@ -35,16 +35,33 @@ test('Red: catches scrollIntoView and scrollIntoViewIfNeeded', () => {
   assert.deepEqual(res.map(v => v.rule), ['no-scroll-into-view', 'no-scroll-into-view'])
 })
 
-test('Red: catches inline style.minHeight mutation and setProperty("min-height")', () => {
+test('Red: catches inline style.minHeight mutation and setProperty("min-height") including template literals', () => {
   const res = checkSource(`
     await page.evaluate(() => {
       const el = document.querySelector('.scene') as HTMLElement
       el.style.minHeight = '1400px'
       el.style.setProperty('min-height', '1400px')
+      el.style.setProperty(\`min-height\`, '1400px')
     })
   `, 'sample.spec.ts')
+  assert.equal(res.length, 3)
+  assert.deepEqual(res.map(v => v.rule), [
+    'no-inline-min-height-mutation',
+    'no-inline-min-height-mutation',
+    'no-inline-min-height-mutation',
+  ])
+})
+
+test('Red: catches performance.now() and Date.now() busy-wait sleeps inside waitForFunction', () => {
+  const res = checkSource(`
+    async function sleep(page, ms) {
+      const target = await page.evaluate(d => performance.now() + d, ms)
+      await page.waitForFunction(t => performance.now() >= t, target)
+      await page.waitForFunction(t => Date.now() >= t, Date.now() + ms)
+    }
+  `, 'sample.spec.ts')
   assert.equal(res.length, 2)
-  assert.deepEqual(res.map(v => v.rule), ['no-inline-min-height-mutation', 'no-inline-min-height-mutation'])
+  assert.deepEqual(res.map(v => v.rule), ['no-wait-for-timeout', 'no-wait-for-timeout'])
 })
 
 test('Red: catches Playwright { force: true } on actions', () => {
@@ -82,12 +99,39 @@ test('Red: catches unasserted screenshot() calls', () => {
   assert.equal(res[0].rule, 'no-unasserted-screenshot')
 })
 
-test('Green: passes clean real-input Playwright code with mouse.wheel, expect.poll, fs.rmSync, and geometric assertions', () => {
+test('Red: catches screenshot() when geometric assertion occurs AFTER screenshot()', () => {
+  const res = checkSource(`
+    test('assertion after screenshot', async ({ page }) => {
+      await page.goto('/')
+      await page.screenshot({ path: '/tmp/after.png' })
+      await expect(page.getByTestId('hero')).toBeVisible()
+    })
+  `, 'sample.spec.ts')
+  assert.equal(res.length, 1)
+  assert.equal(res[0].rule, 'no-unasserted-screenshot')
+})
+
+test('Red: catches screenshot() when only bare boundingBox() or const inspect = true appears without an assertion', () => {
+  const res = checkSource(`
+    test('bare geometry read without assertion', async ({ page }) => {
+      const inspect = true
+      const box = await page.getByTestId('hero').boundingBox()
+      void inspect
+      void box
+      await page.screenshot({ path: '/tmp/bare.png' })
+    })
+  `, 'sample.spec.ts')
+  assert.equal(res.length, 1)
+  assert.equal(res[0].rule, 'no-unasserted-screenshot')
+})
+
+test('Green: passes screenshot() when geometric assertion precedes screenshot() and waitForFunction checks real DOM state', () => {
   const res = checkSource(`
     import fs from 'node:fs'
 
     test('real mouse wheel and geometric screenshot check', async ({ page }) => {
       fs.rmSync('/tmp/out', { recursive: true, force: true })
+      await page.waitForFunction(() => document.querySelectorAll('.book').length > 0)
       const list = page.getByTestId('history-scroll')
       const box = await list.boundingBox()
       expect(box).not.toBeNull()

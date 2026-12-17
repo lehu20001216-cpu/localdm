@@ -45,28 +45,46 @@ const EVALUATE_METHODS = new Set([
   'evaluateHandle',
 ])
 
-const GEOMETRY_ASSERTION_IDENTIFIERS = new Set([
+const GEOMETRY_SOURCE_TERMS = new Set([
   'boundingBox',
   'getBoundingClientRect',
   'scrollWidth',
   'clientWidth',
   'scrollHeight',
   'clientHeight',
-  'toBeInViewport',
-  'toBeVisible',
-  'assertGeometry',
-  'assertElementInViewport',
-  'assertNoHorizontalOverflow',
-  'assertLayoutBounds',
-  'assertNoAncestorClipping',
-  'assertNoPairwiseOverlap',
-  'assertVisibleWithinViewport',
+  'innerWidth',
+  'innerHeight',
+  'scrollTop',
+  'scrollLeft',
+  'offsetWidth',
+  'offsetHeight',
+  'getComputedStyle',
   'collectReflowMetrics',
   'inspectRenderedPageContract',
-  'verifyPageGeometry',
-  'assertViewportGeometry',
-  'inspect',
 ])
+
+const GEOMETRY_ASSERTION_TERMS = new Set([
+  'boundingBox',
+  'getBoundingClientRect',
+  'scrollWidth',
+  'clientWidth',
+  'scrollHeight',
+  'clientHeight',
+  'innerWidth',
+  'innerHeight',
+  'scrollTop',
+  'scrollLeft',
+  'offsetWidth',
+  'offsetHeight',
+  'overflowing',
+  'overflowX',
+  'overflowY',
+  'toBeInViewport',
+  'toBeVisible',
+])
+
+const GEOMETRY_HELPER_NAME_RE =
+  /^(assert|verify).*(geometry|viewport|overflow|bounds|clip|overlap|visible|layout|rect|box|reflow|size|render)/i
 
 const SCRIPT_KIND_BY_EXT = {
   '.ts': ts.ScriptKind.TS,
@@ -97,17 +115,177 @@ function isForceTrueOption(arg) {
   })
 }
 
-function subtreeHasGeometryAssertion(node) {
+function subtreeHasAnyIdentifier(node, termSet) {
+  if (!node) return false
   let found = false
   function visit(n) {
     if (found) return
-    if (ts.isIdentifier(n) && GEOMETRY_ASSERTION_IDENTIFIERS.has(n.text)) {
+    if (ts.isIdentifier(n) && termSet.has(n.text)) {
       found = true
       return
     }
     ts.forEachChild(n, visit)
   }
   visit(node)
+  return found
+}
+
+function subtreeHasThrowStatement(node) {
+  if (!node) return false
+  let found = false
+  function visit(n) {
+    if (found) return
+    if (ts.isThrowStatement(n)) {
+      found = true
+      return
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(node)
+  return found
+}
+
+function isExpectChainCall(node) {
+  if (!ts.isCallExpression(node)) return false
+  let cur = node.expression
+  while (cur) {
+    if (ts.isIdentifier(cur) && cur.text === 'expect') return true
+    if (ts.isPropertyAccessExpression(cur)) {
+      cur = cur.expression
+      continue
+    }
+    if (ts.isCallExpression(cur)) {
+      cur = cur.expression
+      continue
+    }
+    break
+  }
+  return false
+}
+
+function containsClockNowCall(node) {
+  if (!node) return false
+  let found = false
+  function visit(n) {
+    if (found) return
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
+      const obj = n.expression.expression
+      const prop = n.expression.name.text
+      if (
+        prop === 'now' &&
+        ts.isIdentifier(obj) &&
+        (obj.text === 'performance' || obj.text === 'Date')
+      ) {
+        found = true
+        return
+      }
+    }
+    if (
+      (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) &&
+      /\b(?:performance|Date)\.now\s*\(/.test(n.text)
+    ) {
+      found = true
+      return
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(node)
+  return found
+}
+
+function hasPrecedingGeometryAssertion(scope, screenshotNode, sf) {
+  const screenshotStart = screenshotNode.getStart(sf)
+  const geometryVars = new Set()
+
+  // Pass 1 & 2: collect variables declared before screenshot() whose initializers compute geometry/layout values
+  const collectVars = () => {
+    function visitDecl(n) {
+      if (n !== scope && (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n))) {
+        return
+      }
+      if (ts.isVariableDeclaration(n) && n.initializer && n.getEnd() <= screenshotStart) {
+        if (
+          subtreeHasAnyIdentifier(n.initializer, GEOMETRY_SOURCE_TERMS) ||
+          subtreeHasAnyIdentifier(n.initializer, geometryVars)
+        ) {
+          if (ts.isIdentifier(n.name)) {
+            geometryVars.add(n.name.text)
+          } else if (ts.isObjectBindingPattern(n.name) || ts.isArrayBindingPattern(n.name)) {
+            for (const el of n.name.elements) {
+              if (ts.isBindingElement(el) && ts.isIdentifier(el.name)) {
+                geometryVars.add(el.name.text)
+              }
+            }
+          }
+        }
+      }
+      ts.forEachChild(n, visitDecl)
+    }
+    visitDecl(scope)
+  }
+  collectVars()
+  collectVars()
+
+  const allowedTerms = new Set([...GEOMETRY_ASSERTION_TERMS, ...geometryVars])
+
+  let found = false
+  function visit(n) {
+    if (found) return
+    if (n !== scope && (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n))) {
+      return
+    }
+
+    if (n.getEnd() <= screenshotStart) {
+      // 1. expect(...) / expect.poll(...) assertion referencing geometry/visibility
+      if (ts.isCallExpression(n) && isExpectChainCall(n)) {
+        if (subtreeHasAnyIdentifier(n, allowedTerms)) {
+          found = true
+          return
+        }
+      }
+
+      // 2. assert*(...) / verify*(...) geometry helper or Node assert.* referencing geometry
+      if (ts.isCallExpression(n)) {
+        const callee = n.expression
+        const calleeName = ts.isIdentifier(callee)
+          ? callee.text
+          : ts.isPropertyAccessExpression(callee)
+            ? callee.name.text
+            : null
+        const receiverName =
+          ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)
+            ? callee.expression.text
+            : null
+
+        if (calleeName && GEOMETRY_HELPER_NAME_RE.test(calleeName)) {
+          found = true
+          return
+        }
+        if (
+          ((calleeName && /^(assert|verify)$/i.test(calleeName)) || receiverName === 'assert') &&
+          n.arguments.some(arg => subtreeHasAnyIdentifier(arg, allowedTerms))
+        ) {
+          found = true
+          return
+        }
+      }
+
+      // 3. if (<geometry check>) throw ...
+      if (ts.isIfStatement(n)) {
+        if (
+          subtreeHasAnyIdentifier(n.expression, allowedTerms) &&
+          (subtreeHasThrowStatement(n.thenStatement) || subtreeHasThrowStatement(n.elseStatement))
+        ) {
+          found = true
+          return
+        }
+      }
+    }
+
+    ts.forEachChild(n, visit)
+  }
+
+  visit(scope)
   return found
 }
 
@@ -164,12 +342,19 @@ export function checkSource(code, filePath = 'input.ts') {
       if (ts.isPropertyAccessExpression(node.expression)) {
         const method = node.expression.name.text
 
-        // 1. waitForTimeout(...)
+        // 1. waitForTimeout(...) and performance.now()/Date.now() busy-wait inside waitForFunction(...)
         if (method === 'waitForTimeout') {
           report(
             node,
             'no-wait-for-timeout',
             'waitForTimeout() is banned; use web-first expect/waitForFunction/expect.poll assertions instead.',
+          )
+        }
+        if (method === 'waitForFunction' && node.arguments.length >= 1 && containsClockNowCall(node.arguments[0])) {
+          report(
+            node,
+            'no-wait-for-timeout',
+            'Busy-wait sleep using performance.now()/Date.now() inside waitForFunction() is banned; wait for real DOM/UI state or use page.clock instead.',
           )
         }
 
@@ -225,11 +410,11 @@ export function checkSource(code, filePath = 'input.ts') {
         // 6. Unasserted .screenshot(...)
         if (method === 'screenshot') {
           const scope = findEnclosingScope(ancestors)
-          if (!subtreeHasGeometryAssertion(scope)) {
+          if (!hasPrecedingGeometryAssertion(scope, node, sf)) {
             report(
               node,
               'no-unasserted-screenshot',
-              'screenshot() requires geometric bounding-box, visibility, or overflow assertions in the same test/helper.',
+              'screenshot() requires a preceding geometric bounding-box, visibility, or overflow assertion in the same test/helper.',
             )
           }
         }

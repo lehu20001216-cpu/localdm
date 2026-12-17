@@ -510,7 +510,6 @@ for (const count of BOUNDARY_SIZES) {
       return
     }
 
-    const shelf = page.getByTestId('shelf')
     const books = page.locator('[data-testid="shelf"] > .book')
     await expect(books).toHaveCount(count)
     await assertElementInViewport(page, books.first())
@@ -530,30 +529,24 @@ for (const count of BOUNDARY_SIZES) {
     if (count >= 50) {
       // Open All Scripts dialog to verify vertical scrolling with real mouse.wheel on 50+ books
       const allBtn = page.getByRole('button', { name: '全部剧本' })
-      if (await allBtn.isVisible()) {
-        await allBtn.click()
-        const dialog = page.locator('#dm-v2 .all, [role="dialog"][aria-label="全部剧本"]').first()
-        await expect(dialog).toBeVisible()
-        const gridCards = dialog.locator('[role="option"], button')
-        const gridBoxes: Array<{ x: number; y: number; width: number; height: number }> = []
-        const cardCount = Math.min(await gridCards.count(), 6)
-        for (let i = 0; i < cardCount; i++) {
-          const b = await gridCards.nth(i).boundingBox()
-          if (b && b.width > 0 && b.height > 0) gridBoxes.push(b)
-        }
-        if (gridBoxes.length > 1) assertNoPairwiseOverlap(gridBoxes)
-        const scrollResult = await wheelScroll(page, dialog, { deltaY: 480, steps: 4 })
-        if (scrollResult.scrollHeight > scrollResult.clientHeight + 4) {
-          expect(scrollResult.afterTop).toBeGreaterThan(scrollResult.beforeTop)
-        }
-        await assertNoHorizontalOverflow(page)
-        await page.keyboard.press('Escape')
-      } else {
-        const scrollResult = await wheelScroll(page, shelf, { deltaX: 360, deltaY: 0, steps: 3 })
-        if (scrollResult.scrollWidth > scrollResult.clientWidth + 4) {
-          expect(scrollResult.afterLeft).toBeGreaterThanOrEqual(scrollResult.beforeLeft)
-        }
+      await expect(allBtn).toBeVisible()
+      await allBtn.click()
+      const dialog = page.locator('#dm-v2 .all, [role="dialog"][aria-label="全部剧本"]').first()
+      await expect(dialog).toBeVisible()
+      const gridCards = dialog.locator('[role="option"], button')
+      const gridBoxes: Array<{ x: number; y: number; width: number; height: number }> = []
+      const cardCount = Math.min(await gridCards.count(), 6)
+      for (let i = 0; i < cardCount; i++) {
+        const b = await gridCards.nth(i).boundingBox()
+        if (b && b.width > 0 && b.height > 0) gridBoxes.push(b)
       }
+      expect(gridBoxes.length).toBeGreaterThan(1)
+      assertNoPairwiseOverlap(gridBoxes)
+      const scrollResult = await wheelScroll(page, dialog, { deltaY: 480, steps: 4 })
+      expect(scrollResult.scrollHeight).toBeGreaterThan(scrollResult.clientHeight)
+      expect(scrollResult.afterTop).toBeGreaterThan(scrollResult.beforeTop)
+      await assertNoHorizontalOverflow(page)
+      await page.keyboard.press('Escape')
     }
   })
 }
