@@ -6,6 +6,9 @@ const enterRolePickMock = jest.fn();
 
 type MockAppState = {
   isAdmin?: boolean;
+  readingSheetOpen?: boolean;
+  phaseSheetOpen?: boolean;
+  roleSheetOpen?: boolean;
   stage: Stage;
   section: string;
   online: boolean;
@@ -27,19 +30,34 @@ type MockAppState = {
 
 let mockApp: MockAppState;
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({ width: 1194, height: 834, scale: 2, fontScale: 1 }),
+}));
 jest.mock('react-native-gesture-handler', () => ({
   GestureHandlerRootView: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaProvider: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
-jest.mock('react-native-reanimated', () => ({
-  __esModule: true,
-  default: { createAnimatedComponent: (c: unknown) => c },
-  Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
-}));
+jest.mock('react-native-reanimated', () => {
+  const React = require('react');
+  const AnimatedView = ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
+    React.createElement('div', { 'data-testid': testID }, children);
+  return {
+    __esModule: true,
+    default: { View: AnimatedView, createAnimatedComponent: (c: unknown) => c },
+    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    useReducedMotion: () => false,
+    useSharedValue: (v: unknown) => ({ value: v }),
+    useAnimatedStyle: () => ({}),
+    withDelay: (_d: unknown, v: unknown) => v,
+    withTiming: (v: unknown) => v,
+  };
+});
 jest.mock('../src/theme/loadFonts', () => ({ ensureLocalFonts: async () => {} }));
-jest.mock('../src/theme/webFonts', () => ({ ensureWebFonts: () => {} }));
+jest.mock('../src/theme/webFonts', () => ({ ensureWebFonts: () => {}, isWebReducedMotion: () => false }));
 jest.mock('../src/data/parityShowcase', () => ({ applyParitySceneQuery: () => ({ active: false }) }));
 jest.mock('../src/data/parityDeepLink', () => ({ watchParityDeepLink: () => () => {} }));
 
@@ -153,6 +171,34 @@ describe('RootRouter 剧本就绪与缓存跳页行为', () => {
     mockApp.isAdmin = true;
     await render();
     expect(container.textContent).toContain(notice);
+  }));
+
+  test('初始挂载时若已是管理员不弹出覆盖页面的管理员横幅，仅在非管理员变为管理员时提示', withDom(async (container, root) => {
+    const notice = '你是管理员，由你带大家进入下一环节';
+    mockApp = makeBaseApp({ isAdmin: true });
+    const render = async () => act(async () => { root.render(<RootRouter forceCameraUnavailable={false} />); });
+    await render();
+    expect(container.textContent).not.toContain(notice);
+
+    mockApp.isAdmin = false;
+    await render();
+    mockApp.isAdmin = true;
+    await render();
+    expect(container.textContent).toContain(notice);
+  }));
+
+  test('弹层打开时全局 AdminNoticeBanner 自动避让不遮挡顶部', withDom(async (container, root) => {
+    const notice = '你是管理员，由你带大家进入下一环节';
+    mockApp = makeBaseApp({ isAdmin: false, readingSheetOpen: false });
+    const render = async () => act(async () => { root.render(<RootRouter forceCameraUnavailable={false} />); });
+    await render();
+    mockApp.isAdmin = true;
+    await render();
+    expect(container.textContent).toContain(notice);
+
+    mockApp.readingSheetOpen = true;
+    await render();
+    expect(container.textContent).not.toContain(notice);
   }));
 
   test('storyState 为 Ready、未认领、在线时显示 WaitingScreen 并可点击「去选角色」', withDom(async (container, root) => {

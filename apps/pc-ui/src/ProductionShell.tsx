@@ -1071,6 +1071,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
       </div>
       </>}
       <Dialog
+        modal={false}
         open={indexOpen}
         onOpenChange={open => {
           if (!open) {
@@ -1088,7 +1089,6 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
             unstyled
             hideOverlay
             showCloseButton={false}
-            aria-modal="true"
             className="cat"
             aria-label="全部环节目录"
             aria-describedby={undefined}
@@ -3243,7 +3243,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
         <div className="log-hd">
           <span>本局记录</span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <span data-testid="log-session-clock"><SessionClockText session={sessionClock} fallbackLabel={sessionLabel} /></span>
+            <span className="sr-only" data-testid="log-session-clock"><SessionClockText session={sessionClock} fallbackLabel={sessionLabel} /></span>
             {onCloseLog && (
               <button type="button" className="log-close press" aria-label="关闭本局记录" onClick={onCloseLog}>
                 <X size={13} aria-hidden="true" />
@@ -5193,12 +5193,23 @@ function ProductionHost({
     if (hasSeats && joinedRoles.length > 0) {
       const occupied = arrivalSeats.map((seat, index) => ({ seat, portrait: liveSeatPortraits[index] })).filter(row => row.seat.joined)
       const aligned = occupied.length === joinedRoles.length && occupied.every(({ seat }, index) => seat.name === joinedRoles[index])
-      return joinedRoles.map((name, k) => {
-        const { seat, portrait } = aligned ? occupied[k] : { seat: undefined, portrait: undefined }
-        const key = seat?.roleId || `${name}-${k}`
-        const sentCount = seat ? liveSeatReceipts.filter(r => r.roleId === (seat.roleId || seat.name)).length : 0
-        return { key, name, seat, portrait, sentCount }
-      })
+      if (!aligned) {
+        return joinedRoles.map((name, k) => ({
+          key: `${name}-${k}`,
+          name,
+          seat: undefined,
+          portrait: undefined,
+          sentCount: 0,
+        }))
+      }
+      const unjoined = arrivalSeats.map((seat, index) => ({ seat, portrait: liveSeatPortraits[index] })).filter(row => !row.seat.joined)
+      return [...occupied, ...unjoined].map(({ seat, portrait }, k) => ({
+        key: seat.roleId || `${seat.name}-${k}`,
+        name: seat.name,
+        seat,
+        portrait,
+        sentCount: liveSeatReceipts.filter(r => r.roleId === (seat.roleId || seat.name)).length,
+      }))
     }
     return arrivalSeats.map((seat, k) => ({
       key: seat.roleId || String(k),
@@ -5820,20 +5831,22 @@ function ProductionHost({
             {liveSeatEntries.map(({ key, name, seat, portrait }, k) => {
               const matched = findOnlineSeatDevice(seat)
               const canManageAdmin = matched !== null
-              const isOffline = Boolean(seat && !seat.online)
+              const isUnjoined = Boolean(seat && !seat.joined)
+              const isOffline = Boolean(seat && seat.joined && !seat.online)
+              const isDimmed = isUnjoined || isOffline
               const isPopoverOpen = adminSeatKey === key && canManageAdmin
-              const statusLabel = seat ? [seat.admin && '管理员', !seat.online && '离线'].filter(Boolean).join(' · ') : ''
+              const statusLabel = seat ? [seat.admin && '管理员', isUnjoined && '未入座', isOffline && '离线'].filter(Boolean).join(' · ') : ''
               return (
                 <button
                   key={key}
                   type="button"
                   data-testid={`ctrl-seat-${k + 1}`}
-                  className={'seat-btn' + (seat?.admin ? ' ad' : '') + (isOffline ? ' off' : '') + (isPopoverOpen ? ' is-open' : '')}
+                  className={'seat-btn' + (seat?.admin ? ' ad' : '') + (isDimmed ? ' off' : '') + (isPopoverOpen ? ' is-open' : '')}
                   disabled={!canManageAdmin}
                   aria-haspopup={canManageAdmin ? 'dialog' : undefined}
                   aria-expanded={canManageAdmin ? isPopoverOpen : undefined}
                   aria-label={canManageAdmin ? `${name}，${seat?.admin ? '管理员' : '在线'}，管理管理员权限` : statusLabel ? `${name}，${statusLabel}` : name}
-                  title={seat ? (seat.online ? (seat.admin ? '管理员' : '已连接') : '离线') : undefined}
+                  title={seat ? `${name} · ${seat.online ? (seat.admin ? '管理员' : '已连接') : isUnjoined ? '未入座' : '离线'}` : name}
                   onClick={event => {
                     if (!canManageAdmin) return
                     if (isPopoverOpen) {
@@ -6057,8 +6070,8 @@ function ProductionHost({
             triggerRef={logTriggerRef}
           />
         )}
-        {emergencyDmUnlocked && side === '私发线索' && <Dialog open onOpenChange={value=>{if (!value) setSide(null)}}>
-          <DialogContent aria-describedby={undefined} className="v2-send" showCloseButton={false}>
+        {emergencyDmUnlocked && side === '私发线索' && <Dialog modal={false} open onOpenChange={value=>{if (!value) setSide(null)}}>
+          <DialogContent aria-describedby={undefined} className="v2-send" hideOverlay positionerClassName="z-[16] top-[var(--v2-top-h)]" showCloseButton={false}>
             <DialogTitle className="sr-only">私发线索卡</DialogTitle>
             <PrivateClueCards key={session.sessionId} session={session} seats={seats} compact={narrowDrawer} run={run} onClose={()=>setSide(null)} />
           </DialogContent>
@@ -6293,7 +6306,7 @@ function ProductionHost({
             onClick={() => setStageControlOpen(true)}>
             <i aria-hidden="true" />
           </button>
-          <PrimitiveSheet open={stageControlOpen} onOpenChange={setStageControlOpen}>
+          <PrimitiveSheet modal={false} open={stageControlOpen} onOpenChange={setStageControlOpen}>
             <SheetContent
               unstyled
               side="right"
@@ -6322,7 +6335,7 @@ function ProductionHost({
       )}
 
       {showSheetControls && (
-        <PrimitiveSheet open onOpenChange={setStageControlOpen}>
+        <PrimitiveSheet modal={false} open onOpenChange={setStageControlOpen}>
           <SheetContent className="sheet fy-control-sheet" showCloseButton={false}>
             <header className="sheet-header">
               <SheetTitle>场控抽屉</SheetTitle>
@@ -7156,6 +7169,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     if (effectivePage !== 'host') {
       setModelMenuOpen(false)
       setStageControlOpen(false)
+      setLogOpen(false)
     }
   }, [effectivePage])
 
@@ -7236,9 +7250,11 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
       }
     })
   }
+  const [libraryResetNonce, setLibraryResetNonce] = useState(0)
   function navigate(id: 'library' | 'host' | 'settings') {
     setModelMenuOpen(false)
     setStageControlOpen(false)
+    if (id === 'library') setLibraryResetNonce(n => n + 1)
     setOptimisticPage(id)
     void run({ command: ('nav.' + id) as 'nav.library' | 'nav.host' | 'nav.settings', payload: {} }).then(accepted => {
       if (!accepted) setOptimisticPage(null)
@@ -7597,11 +7613,12 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             <button
               type="button"
               className="cta press pause-resume"
+              aria-label="恢复本局"
               disabled={!pauseResumeAction?.enabled || isShellPending('session.pause-resume')}
               aria-busy={isShellPending('session.pause-resume') || undefined}
               onClick={() => fireShellLocked('session.pause-resume', () => run({ command: 'session.pause-resume', payload: {} }))}
             >
-              恢复本局
+              恢复
             </button>
           </section>
         )}
@@ -7715,7 +7732,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           ) : effectivePage === 'wizard' ? (
             isP2Wizard ? <ProductionWizardP2 state={state} run={run} sharedHeader onOpenQr={tabletDialogAvailable ? openQrModal : undefined} /> : <ProductionWizard state={state} run={run} />
           ) : (
-            <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} lightTheme={effectiveLight} />
+            <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} lightTheme={effectiveLight} resetDetailNonce={libraryResetNonce} />
           )}
         </main>
         </div>

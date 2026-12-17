@@ -89,6 +89,7 @@ public sealed class LibraryPublicCoverTests : IDisposable
         var review = Assert.IsType<PcCoverResult>(Act(library, p, "browse"));
         Assert.NotNull(review.Preview);
         Assert.DoesNotContain(_root.FullName, AntiLeakJson.Serialize(review));
+        Assert.NotNull(library.PublicCoverFor(p));
         var ticket = Assert.IsType<string>(review.Ticket);
         Assert.Null(Act(library, p with { Version = "2" }, "apply", ticket));
         var chosen = Assert.IsType<PcCoverResult>(Act(library, p, "apply", ticket));
@@ -195,5 +196,47 @@ public sealed class LibraryPublicCoverTests : IDisposable
         Assert.False(Accept(new { package, action = "browse", index = -1, ticket = "" }));
         Assert.False(Accept(new { package, action = "pick", index = 0, ticket = "", path = "image.jpg" }));
         Assert.False(Accept(new { package, action = "pick", index = 0, ticket = "", assetId = "role" }));
+    }
+
+    [Fact]
+    public async Task Ready_package_with_pure_image_public_cover_auto_loads_cover_without_manual_setup()
+    {
+        // 构造纯图公开封面页：该页在 PublicHandbookPageAssetIds 中，但没有任何 OCR 文本 span。
+        var basePkg = SyntheticPackage.Create();
+        var file = basePkg.SourceFiles.Single();
+        var spansWithoutPage1 = basePkg.Spans.Where(s => s.PageNumber != 1).ToArray();
+        var segmentsWithoutPage1 = basePkg.Segments.Where(s => !s.SourceSpanIds.Contains("s1")).ToArray();
+        var key = ReviewedArtwork.Digest(Encoding.UTF8.GetBytes(file.FileId)) + "-p1";
+        var asset = new TabletAsset
+        {
+            Kind = TabletAssetKind.HandbookPage,
+            AssetId = "handbook-page-" + key,
+            SourcePageNumber = 1,
+            SourceFileId = file.FileId,
+            SourceContentHash = file.ContentHash,
+            ContentHash = ReviewedArtwork.Digest(Swatch()),
+            RelativePath = "handbook-pages/" + key + ".png",
+        };
+        var p = basePkg with
+        {
+            Spans = spansWithoutPage1,
+            Segments = segmentsWithoutPage1,
+            PublicLayerReviewFingerprint = ScriptLayering.ComputePackageReviewFingerprint(basePkg.SourceFiles, spansWithoutPage1, segmentsWithoutPage1),
+            Tablet = TabletManifest.Empty with
+            {
+                PublicHandbookPageAssetIds = [asset.AssetId],
+                Assets = new Dictionary<string, TabletAsset> { [asset.AssetId] = asset },
+            },
+        };
+
+        Assert.Single(ReviewedArtwork.Eligible(p));
+        var library = await Install(p);
+        Assert.False(Directory.Exists(Path.Combine(_root.FullName, "public-covers")));
+        Assert.False(Directory.Exists(Path.Combine(_root.FullName, "cover-choices")));
+
+        var loaded = Assert.IsType<PublicCover>(PublicCoverStore.Load(Packages, p));
+        Assert.StartsWith("data:image/jpeg;base64,", loaded.Url);
+        Assert.NotNull(library.PublicCoverFor(p));
+        Assert.Equal(loaded.Url, library.PublicCoverFor(p)!.Url);
     }
 }

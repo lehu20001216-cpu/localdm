@@ -818,6 +818,17 @@ describe('ReaderView 书签、跳页筛选与文字笔记抽屉', () => {
     });
     expect(container.querySelector('[data-testid="pen-toolbar"]')).not.toBeNull();
 
+    // 打开跳页网格时同样收起画笔悬浮条，避免遮挡右侧缩略页
+    await act(async () => {
+      (container.querySelector('[data-testid="reader-jump-btn"]') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('[data-testid="reader-jump-overlay"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="pen-toolbar"]')).toBeNull();
+    await act(async () => {
+      (container.querySelector('[data-testid="jump-close-btn"]') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('[data-testid="pen-toolbar"]')).not.toBeNull();
+
     await act(async () => {
       root.render(
         <V2Provider dark glass="regular" reduced>
