@@ -13,6 +13,7 @@ using System.Windows.Media;
 using System.Windows.Shell;
 using System.Windows.Threading;
 using LocalDm.App.ViewModels;
+using LocalDm.Core.Windowing;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -35,9 +36,10 @@ public sealed class PcWebViewWindow : Window
     private TextBlock? _failureStatus;
     private const double FailureWidePadding = 96;
     private const double FailureNarrowPadding = 40;
-    private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? _initialization;
     private Func<Task>? _beforeFirstSnapshot;
+    internal Func<Func<Task>?, Task>? InitializeCoreOverrideForTest { get; set; }
     private bool _retrying;
     private bool _coreEventsWired;
     private string? _contextScriptId;
@@ -91,6 +93,7 @@ public sealed class PcWebViewWindow : Window
 #endif
         Title = "绘合 Paletale";
         Width = 1200; Height = 800; MinWidth = 320; MinHeight = 220;
+        ApplyWorkAreaBounds(SystemParameters.WorkArea);
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
         Background = Brushes.White;
@@ -165,8 +168,27 @@ public sealed class PcWebViewWindow : Window
         };
     }
 
-    // 无边框窗口最大化默认铺满整块屏幕并盖到任务栏下面；改成所在显示器的工作区。
-    private static IntPtr ClampMaximizeToWorkArea(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    internal void ApplyWorkAreaBounds(Rect workArea)
+    {
+        var clamped = WindowBoundsClamp.ClampToWorkArea(
+            Width,
+            Height,
+            MinWidth,
+            MinHeight,
+            Left,
+            Top,
+            new WorkAreaRect(workArea.Left, workArea.Top, workArea.Width, workArea.Height));
+        MinWidth = clamped.MinWidth;
+        MinHeight = clamped.MinHeight;
+        Width = clamped.Width;
+        Height = clamped.Height;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = clamped.Left;
+        Top = clamped.Top;
+    }
+
+    // 无边框窗口最大化默认铺满整块屏幕并盖到任务栏下面；改成所在显示器的工作区，并按 DPI 同步最小跟踪尺寸。
+    private IntPtr ClampMaximizeToWorkArea(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         const int WM_GETMINMAXINFO = 0x0024;
         if (msg != WM_GETMINMAXINFO || hwnd == IntPtr.Zero || lParam == IntPtr.Zero)
@@ -190,9 +212,26 @@ public sealed class PcWebViewWindow : Window
                 return IntPtr.Zero;
             }
 
+            var dpi = VisualTreeHelper.GetDpi(this);
+            var minTrack = WindowBoundsClamp.ComputeMinTrackSize(
+                MinWidth,
+                MinHeight,
+                dpi.DpiScaleX,
+                dpi.DpiScaleY,
+                workWidth,
+                workHeight);
+
             var mmi = Marshal.PtrToStructure<NativeMonitor.MinMaxInfo>(lParam);
             mmi.MaxPosition = new NativeMonitor.Pt { X = info.Work.Left - info.Monitor.Left, Y = info.Work.Top - info.Monitor.Top };
             mmi.MaxSize = new NativeMonitor.Pt { X = workWidth, Y = workHeight };
+            if (minTrack.WidthPx > 0 || minTrack.HeightPx > 0)
+            {
+                mmi.MinTrackSize = new NativeMonitor.Pt
+                {
+                    X = minTrack.WidthPx > 0 ? minTrack.WidthPx : mmi.MinTrackSize.X,
+                    Y = minTrack.HeightPx > 0 ? minTrack.HeightPx : mmi.MinTrackSize.Y,
+                };
+            }
             Marshal.StructureToPtr(mmi, lParam, false);
             handled = true;
         }
@@ -406,7 +445,30 @@ public sealed class PcWebViewWindow : Window
     public Task InitializeBrowserAsync(Func<Task>? beforeFirstSnapshot = null)
     {
         if (beforeFirstSnapshot is not null) _beforeFirstSnapshot = beforeFirstSnapshot;
-        return _initialization ??= InitializeCoreAsync(_beforeFirstSnapshot);
+        var initializer = InitializeCoreOverrideForTest ?? InitializeCoreAsync;
+        return _initialization ??= initializer(_beforeFirstSnapshot);
+    }
+
+    internal void SimulateNavigationFailedForTest()
+    {
+        ShowFailure();
+        _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。"));
+    }
+
+    internal void SimulateProcessFailedForTest()
+    {
+        _documentLoaded = false;
+        _coreReady = false;
+        _coreEventsWired = false;
+        _contextScriptId = null;
+        ShowFailure();
+        _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。"));
+    }
+
+    internal void SimulateNavigationSucceededForTest()
+    {
+        _documentLoaded = true;
+        _ready.TrySetResult();
     }
 
     /// <summary>从 WPF 原生启动失败页重试初始化 WebView2；已关闭或正在重试时忽略重入。</summary>
@@ -421,6 +483,7 @@ public sealed class PcWebViewWindow : Window
             _navigationStarted = false;
             _documentLoaded = false;
             HasInitializationError = false;
+            _ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             await InitializeBrowserAsync(_beforeFirstSnapshot);
             if (_closed) return false;
             HideFailure();
@@ -531,9 +594,12 @@ public sealed class PcWebViewWindow : Window
                     if (ServeCard(e, environment, uri.AbsolutePath)) return;
                     if (PcStaticAsset.Resolve(_assets, uri.AbsolutePath) is { } asset)
                     {
+                        var readResult = PcStaticAsset.ReadAsset(asset);
                         e.Response = environment.CreateWebResourceResponse(
-                            new MemoryStream(File.ReadAllBytes(asset.FilePath), writable: false), 200, "OK",
-                            "Content-Type: " + asset.ContentType);
+                            readResult.Body is null ? null : new MemoryStream(readResult.Body, writable: false),
+                            readResult.StatusCode,
+                            readResult.ReasonPhrase,
+                            readResult.Headers);
                         return;
                     }
 

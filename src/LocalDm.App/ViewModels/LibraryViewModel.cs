@@ -80,29 +80,38 @@ public sealed class LibraryViewModel : ObservableObject
     // 原画只改变本机投影，不能打断正在进行的平板会话或重新分发材料。
     internal void ReplaceCover(LibraryPackageRow row) => ReplaceRow(row, refreshPackage: false);
 
+    /// <summary>目录重载、编辑或替换封面后触发，用于同步失效缓存投影。</summary>
+    public event EventHandler? PackagesChanged;
+
+    internal Func<string, ScriptPackage, PublicCover?> CoverLoader { get; init; } = PublicCoverStore.Load;
+
     private void ReplaceRow(LibraryPackageRow updatedRow, bool refreshPackage)
     {
         ArgumentNullException.ThrowIfNull(updatedRow);
+        var normalizedRow = refreshPackage
+            ? LibraryPreviewProjection.WithPrecomputedReadiness(updatedRow)
+            : updatedRow;
         for (var i = 0; i < Packages.Count; i++)
         {
-            if (string.Equals(Packages[i].FilePath, updatedRow.FilePath, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(Packages[i].FilePath, normalizedRow.FilePath, StringComparison.OrdinalIgnoreCase))
             {
-                Packages[i] = updatedRow;
+                Packages[i] = normalizedRow;
                 break;
             }
         }
 
         AllPackages = AllPackages
-            .Select(r => string.Equals(r.FilePath, updatedRow.FilePath, StringComparison.OrdinalIgnoreCase) ? updatedRow : r)
+            .Select(r => string.Equals(r.FilePath, normalizedRow.FilePath, StringComparison.OrdinalIgnoreCase) ? normalizedRow : r)
             .ToArray();
 
-        if (_selected is not null && string.Equals(_selected.FilePath, updatedRow.FilePath, StringComparison.OrdinalIgnoreCase))
+        if (_selected is not null && string.Equals(_selected.FilePath, normalizedRow.FilePath, StringComparison.OrdinalIgnoreCase))
         {
-            _selected = updatedRow;
+            _selected = normalizedRow;
         }
 
-        if (refreshPackage) Tablet?.RefreshIfActivePackage(updatedRow.Package, updatedRow.FilePath);
+        if (refreshPackage) Tablet?.RefreshIfActivePackage(normalizedRow.Package, normalizedRow.FilePath);
         OnPropertyChanged(nameof(Packages));
+        PackagesChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>用户选定一个剧本包后触发；参数是包本身。</summary>
@@ -112,6 +121,12 @@ public sealed class LibraryViewModel : ObservableObject
 
     /// <summary>目录里全部版本，含被「已装订」列表折叠起来的旧版本：恢复存档按包标识找包，要用它。</summary>
     public IReadOnlyList<LibraryPackageRow> AllPackages { get; private set; } = [];
+
+    /// <summary>本次扫描中因损坏、缺字段或无法读取而在内存中隔离的文件列表（绝不删除或改写原文件）。</summary>
+    public IReadOnlyList<QuarantinedPackageEntry> QuarantinedPackages { get; private set; } = [];
+
+    public int QuarantinedCount => QuarantinedPackages.Count;
+
     public TabletJoinViewModel? Tablet { get; set; }
 
     internal PublicCover? PublicCoverFor(ScriptPackage? package)
@@ -163,18 +178,42 @@ public sealed class LibraryViewModel : ObservableObject
         {
             Packages.Clear();
             AllPackages = [];
+            QuarantinedPackages = [];
+            OnPropertyChanged(nameof(QuarantinedPackages));
+            OnPropertyChanged(nameof(QuarantinedCount));
             HasPackages = false;
             Selected = null;
             OpenCommand.RaiseCanExecuteChanged();
+            Status = "还没有可用的冻结剧本包。";
+            PackagesChanged?.Invoke(this, EventArgs.Empty);
             return;
         }
 
-        var files = Directory.GetFiles(_packagesDir, "*.json")
-            .Where(file => !file.EndsWith(".flow.json", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(f => f, StringComparer.Ordinal)
-            .ToArray();
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(_packagesDir, "*.json")
+                .Where(file => !file.EndsWith(".flow.json", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(f => f, StringComparer.Ordinal)
+                .ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Packages.Clear();
+            AllPackages = [];
+            QuarantinedPackages = [new QuarantinedPackageEntry("packages", "DIRECTORY_UNREADABLE", "剧本包目录暂时无法读取，原文件未改动")];
+            OnPropertyChanged(nameof(QuarantinedPackages));
+            OnPropertyChanged(nameof(QuarantinedCount));
+            HasPackages = false;
+            Selected = null;
+            OpenCommand.RaiseCanExecuteChanged();
+            Status = "剧本包目录暂时无法读取，原文件未改动。";
+            PackagesChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
 
         var loaded = new LibraryPackageRow?[files.Length];
+        var quarantined = new QuarantinedPackageEntry?[files.Length];
         try
         {
             await Task.Run(async () =>
@@ -189,35 +228,68 @@ public sealed class LibraryViewModel : ObservableObject
                     async (index, ct) =>
                     {
                         var file = files[index];
-                        ScriptPackage? package;
+                        var fileName = Path.GetFileName(file);
                         try
                         {
-                            await using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
-                            package = await JsonSerializer.DeserializeAsync<ScriptPackage>(stream, cancellationToken: ct).ConfigureAwait(false);
+                            ScriptPackage? package;
+                            await using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true))
+                            {
+                                package = await JsonSerializer.DeserializeAsync<ScriptPackage>(stream, cancellationToken: ct).ConfigureAwait(false);
+                            }
+
+                            var validationError = ValidatePackageStructure(package);
+                            if (validationError is not null)
+                            {
+                                quarantined[index] = new QuarantinedPackageEntry(fileName, validationError.Value.ReasonCode, validationError.Value.PublicReason);
+                                return;
+                            }
+
+                            var validPackage = package!;
+                            var canStart = validPackage.Validation == PackageValidationState.Ready;
+                            var (readinessSummary, readinessBlockers) = LibraryPreviewProjection.ComputeReadiness(validPackage, canStart);
+                            var artwork = CoverLoader(_packagesDir, validPackage);
+                            var lastWriteTicks = TryGetLastWriteTimeUtcTicks(file);
+
+                            loaded[index] = new LibraryPackageRow(
+                                validPackage.PackageId,
+                                validPackage.Title,
+                                validPackage.PlayerCount,
+                                validPackage.Version,
+                                canStart ? "可以开局" : "需要复核",
+                                canStart,
+                                validPackage.Spans.Count,
+                                file,
+                                validPackage)
+                            {
+                                Artwork = artwork,
+                                PrecomputedReadinessSummary = readinessSummary,
+                                PrecomputedReadinessBlockers = readinessBlockers,
+                                HasPrecomputedReadiness = true,
+                                ReadinessComputedForPackage = validPackage,
+                                ReadinessComputedForCanStart = canStart,
+                                FileLastWriteTimeUtcTicks = lastWriteTicks,
+                            };
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                        {
+                            throw;
                         }
                         catch (JsonException)
                         {
-                            return;
+                            quarantined[index] = new QuarantinedPackageEntry(fileName, "INVALID_JSON", "剧本包 JSON 格式损坏或截断，已跳过");
                         }
-
-                        if (package is null)
+                        catch (UnauthorizedAccessException)
                         {
-                            return;
+                            quarantined[index] = new QuarantinedPackageEntry(fileName, "ACCESS_DENIED", "剧本包文件无读取权限，已跳过");
                         }
-
-                        loaded[index] = new LibraryPackageRow(
-                            package.PackageId,
-                            package.Title,
-                            package.PlayerCount,
-                            package.Version,
-                            package.Validation == PackageValidationState.Ready ? "可以开局" : "需要复核",
-                            package.Validation == PackageValidationState.Ready,
-                            package.Spans.Count,
-                            file,
-                            package)
+                        catch (IOException)
                         {
-                            Artwork = PublicCoverStore.Load(_packagesDir, package),
-                        };
+                            quarantined[index] = new QuarantinedPackageEntry(fileName, "FILE_LOCKED_OR_IO", "剧本包文件正被占用或读取失败，已跳过");
+                        }
+                        catch (Exception ex) when (ex is NullReferenceException or ArgumentException or InvalidDataException or NotSupportedException or InvalidOperationException)
+                        {
+                            quarantined[index] = new QuarantinedPackageEntry(fileName, "CORRUPT_STRUCTURE", "剧本包结构或封面数据异常，已跳过");
+                        }
                     }).ConfigureAwait(false);
             }, cancellationToken).ConfigureAwait(true);
         }
@@ -239,14 +311,19 @@ public sealed class LibraryViewModel : ObservableObject
         }
 
         var all = loaded.Where(row => row is not null).Cast<LibraryPackageRow>().ToList();
+        var quarantinedList = quarantined.Where(entry => entry is not null).Cast<QuarantinedPackageEntry>().ToArray();
 
         // 重新整理流程、准备平板材料都会生成新版本：同一本剧本只列最新一版，别让人面对 v1 v2 v3 三条。
         Packages.Clear();
         AllPackages = all;
+        QuarantinedPackages = quarantinedList;
+        OnPropertyChanged(nameof(QuarantinedPackages));
+        OnPropertyChanged(nameof(QuarantinedCount));
+
         foreach (var row in all
                      .GroupBy(r => (r.Title, r.PlayerCount))
                      .Select(g => g.OrderByDescending(r => int.TryParse(r.Version, out var v) ? v : 0)
-                         .ThenByDescending(r => File.GetLastWriteTimeUtc(r.FilePath)) // shortcut: 建包写死版本 "1"，靠文件时间分新旧；要改名拷贝包文件时再给包加递增序号
+                         .ThenByDescending(r => r.FileLastWriteTimeUtcTicks) // shortcut: 建包写死版本 "1"，靠文件时间分新旧；要改名拷贝包文件时再给包加递增序号
                          .First())
                      .OrderBy(r => r.Title, StringComparer.Ordinal))
         {
@@ -256,9 +333,63 @@ public sealed class LibraryViewModel : ObservableObject
         HasPackages = Packages.Count > 0;
         Selected = Packages.FirstOrDefault(p => p.CanStart) ?? Packages.FirstOrDefault();
         OpenCommand.RaiseCanExecuteChanged();
-        Status = HasPackages
-            ? $"已注册 {Packages.Count} 个剧本包。"
-            : "还没有可用的冻结剧本包。";
+        Status = FormatLibraryStatus(Packages.Count, quarantinedList.Length);
+        if (quarantinedList.Length > 0)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Library", $"扫描剧本目录完成：已隔离 {quarantinedList.Length} 个损坏或无法读取的文件（原文件未改动）");
+        }
+        PackagesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static (string ReasonCode, string PublicReason)? ValidatePackageStructure(ScriptPackage? package)
+    {
+        if (package is null)
+        {
+            return ("EMPTY_PACKAGE", "剧本包内容为空或格式无效，已跳过");
+        }
+        if (string.IsNullOrWhiteSpace(package.PackageId))
+        {
+            return ("MISSING_PACKAGE_ID", "剧本包缺少包标识字段，已跳过");
+        }
+        if (string.IsNullOrWhiteSpace(package.Title))
+        {
+            return ("MISSING_TITLE", "剧本包缺少剧本名称字段，已跳过");
+        }
+        if (string.IsNullOrWhiteSpace(package.Version))
+        {
+            return ("MISSING_VERSION", "剧本包缺少版本字段，已跳过");
+        }
+        if (package.Spans is null || package.Roles is null || package.Phases is null || package.Materials is null)
+        {
+            return ("MISSING_REQUIRED_COLLECTION", "剧本包缺少必要的结构字段，已跳过");
+        }
+        return null;
+    }
+
+    private static long TryGetLastWriteTimeUtcTicks(string filePath)
+    {
+        try
+        {
+            return File.GetLastWriteTimeUtc(filePath).Ticks;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return 0;
+        }
+    }
+
+    private static string FormatLibraryStatus(int packageCount, int quarantinedCount)
+    {
+        if (quarantinedCount <= 0)
+        {
+            return packageCount > 0
+                ? $"已注册 {packageCount} 个剧本包。"
+                : "还没有可用的冻结剧本包。";
+        }
+
+        return packageCount > 0
+            ? $"已注册 {packageCount} 个剧本包（已隔离 {quarantinedCount} 个损坏或无法读取的文件，原文件未改动）。"
+            : $"还没有可用的冻结剧本包（已隔离 {quarantinedCount} 个损坏或无法读取的文件，原文件未改动）。";
     }
 
     private Task OpenSelectedAsync()
@@ -274,6 +405,11 @@ public sealed class LibraryViewModel : ObservableObject
 
 }
 
+public sealed record QuarantinedPackageEntry(
+    string FileName,
+    string ReasonCode,
+    string PublicReason);
+
 public sealed record LibraryPackageRow(
     string PackageId,
     string Title,
@@ -287,5 +423,15 @@ public sealed record LibraryPackageRow(
 {
     internal PublicCover? Artwork { get; init; }
     internal PublicCover? ApprovedCover => CanStart && Artwork?.AppliesTo(Package) == true ? Artwork : null;
+    internal string? PrecomputedReadinessSummary { get; init; }
+    internal IReadOnlyList<string>? PrecomputedReadinessBlockers { get; init; }
+    internal bool HasPrecomputedReadiness { get; init; }
+    internal ScriptPackage? ReadinessComputedForPackage { get; init; }
+    internal bool ReadinessComputedForCanStart { get; init; }
+    internal bool HasValidPrecomputedReadiness =>
+        HasPrecomputedReadiness
+        && ReferenceEquals(ReadinessComputedForPackage, Package)
+        && ReadinessComputedForCanStart == CanStart;
+    internal long FileLastWriteTimeUtcTicks { get; init; }
     public string Summary => $"{PlayerCount} 人 · {PageCount} 页来源 · {Readiness}";
 }

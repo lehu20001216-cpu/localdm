@@ -1,5 +1,5 @@
 import { Image, type ImageSource } from 'expo-image';
-import React, { useId } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { Platform, StyleSheet, Text, View, type ImageStyle } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { WebDialogContainer } from '../components/WebDialogContainer';
@@ -37,6 +37,19 @@ const DIM_WEB_FILTER = { filter: 'grayscale(1) brightness(0.35)' } as ImageStyle
 export function PdfExportModal(p: PdfExportModalProps) {
   const { c, w } = useV2();
   const titleId = useId();
+  const [coverFailed, setCoverFailed] = useState(false);
+
+  const coverKey = typeof p.coverSource === 'string'
+    ? p.coverSource
+    : typeof p.coverSource === 'number'
+      ? `asset:${p.coverSource}`
+      : p.coverSource && typeof p.coverSource === 'object' && 'uri' in p.coverSource && typeof p.coverSource.uri === 'string'
+        ? p.coverSource.uri
+        : null;
+
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [p.coverSource, coverKey]);
 
   const isGenerating = p.stage === 'generating';
   const isBusy = isGenerating || Boolean(p.busy);
@@ -99,13 +112,14 @@ export function PdfExportModal(p: PdfExportModalProps) {
       >
         <View style={styles.grid}>
           <View style={[styles.coverBox, { backgroundColor: COVER.mid }]}>
-            {p.coverSource ? (
+            {p.coverSource && !coverFailed ? (
               <>
                 <Image
                   source={p.coverSource}
                   contentFit="cover"
                   transition={0}
                   cachePolicy="memory-disk"
+                  onError={() => setCoverFailed(true)}
                   style={[StyleSheet.absoluteFill, Platform.OS === 'web' ? DIM_WEB_FILTER : null]}
                 />
                 {Platform.OS !== 'web' && (
@@ -117,12 +131,13 @@ export function PdfExportModal(p: PdfExportModalProps) {
                     contentFit="cover"
                     transition={0}
                     cachePolicy="memory-disk"
+                    onError={() => setCoverFailed(true)}
                     style={styles.coverFull}
                   />
                 </View>
               </>
             ) : (
-              <View style={styles.coverFallback}>
+              <View testID="pdf-cover-fallback" style={styles.coverFallback}>
                 <Text style={{ fontFamily: SONG, fontSize: 22, fontWeight: '600', color: COVER.ink }}>
                   {p.roleName}
                 </Text>

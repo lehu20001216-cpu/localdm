@@ -63,6 +63,16 @@ function DownloadPanel() {
   const role = canShow ? roles.find(r => r.roleId === mine) : undefined;
   const roleCover = role?.publicImageUrl && app.api && app.online
     ? roleIntroImageSource(app, role.roleId, role.publicImageUrl) : null;
+  const roleCoverUri = roleCover?.kind === 'uri' && roleCover.uri ? roleCover.uri : null;
+  const roleCoverHeadersKey = roleCover?.kind === 'uri' && roleCover.headers
+    ? JSON.stringify(Object.keys(roleCover.headers).sort().map(k => [k, roleCover.headers![k]]))
+    : '';
+  const memoizedRoleCover = useMemo(() => {
+    if (!roleCoverUri) return null;
+    if (!roleCoverHeadersKey) return { uri: roleCoverUri };
+    const entries = JSON.parse(roleCoverHeadersKey) as Array<[string, string]>;
+    return { uri: roleCoverUri, headers: Object.fromEntries(entries) as Record<string, string> };
+  }, [roleCoverUri, roleCoverHeadersKey]);
 
   // 不预取私页。只在本局已认领、当前授权且校验过的缓存中找预览；
   // 先解析原始路径字符串再 memoize，避免 cache.readyPaths getter 每次渲染返回新 Set 导致反复重算和破坏图片引用稳定。
@@ -94,8 +104,7 @@ function DownloadPanel() {
     const { ready, total } = group[key];
     return { key, label, empty: !total && cache.total > 0,
       progress: !total || ready <= 0 ? 0 : ready >= total ? 100 : Math.max(1, Math.min(99, Math.round(100 * ready / total))),
-      image: key !== 'role' ? covers[key] : roleCover?.kind === 'uri' && roleCover.uri
-        ? { uri: roleCover.uri, headers: roleCover.headers } : null };
+      image: key !== 'role' ? covers[key] : memoizedRoleCover };
   });
   const sessionIsCurrent = () => app.stage === 'inGame' && app.catalog.generation === generation &&
     app.catalog.sessionId === sessionId && app.catalog.mine === mine;

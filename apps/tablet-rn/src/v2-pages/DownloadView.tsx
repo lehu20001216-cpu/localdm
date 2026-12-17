@@ -198,6 +198,16 @@ function MaterialPageThumbnail({ kind, paper, paperInk }: { kind: string; paper:
   );
 }
 
+function imageSourceKey(source: ImageSource | null): string | null {
+  if (!source) return null;
+  if (typeof source === 'string') return source;
+  if (typeof source === 'number') return `asset:${source}`;
+  if (typeof source === 'object' && 'uri' in source && typeof source.uri === 'string' && source.uri.length > 0) {
+    return source.uri;
+  }
+  return null;
+}
+
 function StackPreview({
   item,
   width,
@@ -221,11 +231,15 @@ function StackPreview({
   paperInkColor: string;
   gapBottom: number;
 }) {
-  const [failed, setFailed] = useState<ImageSource | null>(null);
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const imageKey = imageSourceKey(item.image);
   const pct = Math.max(0, Math.min(100, item.progress));
   const complete = pct >= 100;
   const activeLine = pct > 0 && pct < 100;
-  const hasImg = Boolean(item.image && failed !== item.image);
+  const hasImg = Boolean(item.image && (imageKey === null || failedUri !== imageKey));
+  const handleImageError = () => {
+    if (imageKey !== null) setFailedUri(imageKey);
+  };
   const clipH = Math.round((height * pct) / 100);
   const dimStyle = Platform.OS === 'web'
     ? isDay
@@ -260,7 +274,7 @@ function StackPreview({
             contentFit="cover"
             transition={0}
             cachePolicy="none"
-            onError={() => setFailed(item.image)}
+            onError={handleImageError}
             style={[
               StyleSheet.absoluteFill,
               { borderRadius: 6 },
@@ -292,6 +306,7 @@ function StackPreview({
                   contentFit="cover"
                   transition={0}
                   cachePolicy="none"
+                  onError={handleImageError}
                   style={[StyleSheet.absoluteFill, { borderRadius: 6 }]}
                 />
               ) : (

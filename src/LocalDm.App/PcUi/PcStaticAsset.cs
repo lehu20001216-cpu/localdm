@@ -13,6 +13,8 @@ public static class PcStaticAsset
 {
     public sealed record Asset(string FilePath, string ContentType);
 
+    public sealed record ReadResult(int StatusCode, string ReasonPhrase, string Headers, byte[]? Body);
+
     /// <summary>只认 /index.html 与 /assets/ 下实际存在的文件；其它一律返回 null。</summary>
     public static Asset? Resolve(string root, string absolutePath)
     {
@@ -43,5 +45,25 @@ public static class PcStaticAsset
             && File.Exists(full)
             ? new Asset(full, contentType)
             : null;
+    }
+
+    /// <summary>安全读取静态资源：缺失返回 404，被占用或无权限返回 503，均带 Cache-Control: no-store。</summary>
+    public static ReadResult ReadAsset(Asset asset, Func<string, byte[]>? readAllBytes = null)
+    {
+        ArgumentNullException.ThrowIfNull(asset);
+        var reader = readAllBytes ?? File.ReadAllBytes;
+        try
+        {
+            var bytes = reader(asset.FilePath);
+            return new ReadResult(200, "OK", "Content-Type: " + asset.ContentType, bytes);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new ReadResult(404, "Not Found", "Content-Type: text/plain\r\nCache-Control: no-store", null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new ReadResult(503, "Service Unavailable", "Content-Type: text/plain\r\nCache-Control: no-store", null);
+        }
     }
 }
