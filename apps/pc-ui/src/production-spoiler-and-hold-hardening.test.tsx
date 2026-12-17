@@ -105,7 +105,10 @@ function createActiveSnapshot(): PcShellSnapshot {
   }
 }
 
-function renderActiveHost(initialSnapshot = createActiveSnapshot()) {
+function renderActiveHost(
+  initialSnapshot = createActiveSnapshot(),
+  commandImpl?: (req: PcActionRequest) => Promise<{ accepted: boolean; command: string }>,
+) {
   let currentSnapshot = initialSnapshot
   const listeners = new Set<(next: PcShellSnapshot) => void>()
   const sent: PcActionRequest[] = []
@@ -119,6 +122,7 @@ function renderActiveHost(initialSnapshot = createActiveSnapshot()) {
     dispose: () => {},
     command: vi.fn(async (req: PcActionRequest) => {
       sent.push(req)
+      if (commandImpl) return commandImpl(req)
       return { accepted: true, command: req.command }
     }),
   } as unknown as WebView2Adapter
@@ -287,5 +291,84 @@ describe('PC 破坏性操作 900ms 长按确认', () => {
   it('ProductionShell 中所有 completeAction 与 revealAction 均不得通过单击 ActionButton 渲染', () => {
     const source = readFileSync(resolve(__dirname, 'ProductionShell.tsx'), 'utf8')
     expect(source).not.toMatch(/<ActionButton\b[^>]*\b(?:completeAction|revealAction)\b/)
+  })
+
+  it('HoldActionButton（ctrl-reveal / end-cta）与 ctrl-clear-admins 在 accepted: true 后仍挂载时可再次触发', async () => {
+    vi.useFakeTimers()
+    const { sent } = renderActiveHost()
+
+    const holdToComplete = async (getButton: () => HTMLElement, pointerId: number) => {
+      const btn = getButton()
+      fireEvent.pointerDown(btn, { button: 0, pointerId })
+      await act(async () => {
+        vi.advanceTimersByTime(900)
+        await Promise.resolve()
+      })
+    }
+
+    // 1. ctrl-reveal: 第一次 accepted: true 后按钮仍在 DOM，可再次长按触发
+    await holdToComplete(() => screen.getByTestId('ctrl-reveal'), 10)
+    expect(sent.filter(c => c.command === 'session.reveal')).toHaveLength(1)
+    expect(screen.getByTestId('ctrl-reveal')).not.toHaveClass('is-done')
+    await holdToComplete(() => screen.getByTestId('ctrl-reveal'), 11)
+    expect(sent.filter(c => c.command === 'session.reveal')).toHaveLength(2)
+
+    // 2. end-cta: 第一次 accepted: true 后按钮仍在 DOM，可再次长按触发
+    await holdToComplete(() => screen.getByTestId('end-cta'), 12)
+    expect(sent.filter(c => c.command === 'session.complete')).toHaveLength(1)
+    expect(screen.getByTestId('end-cta')).not.toHaveClass('is-done')
+    await holdToComplete(() => screen.getByTestId('end-cta'), 13)
+    expect(sent.filter(c => c.command === 'session.complete')).toHaveLength(2)
+
+    // 3. ctrl-clear-admins: 第一次 accepted: true 后按钮仍在 DOM，可再次长按触发
+    fireEvent.click(screen.getByRole('button', { name: '专属卡授权' }))
+    await holdToComplete(() => screen.getByTestId('ctrl-clear-admins'), 14)
+    expect(sent.filter(c => c.command === 'tablet.edit' && c.payload.operation === 'clear-admins')).toHaveLength(1)
+    expect(screen.getByTestId('ctrl-clear-admins')).not.toHaveClass('is-done')
+    await holdToComplete(() => screen.getByTestId('ctrl-clear-admins'), 15)
+    expect(sent.filter(c => c.command === 'tablet.edit' && c.payload.operation === 'clear-admins')).toHaveLength(2)
+  })
+
+  it('HoldActionButton（ctrl-reveal / end-cta）与 ctrl-clear-admins 在 Promise reject 后可重试且无未处理拒绝', async () => {
+    vi.useFakeTimers()
+    let attemptCount = 0
+    const { sent } = renderActiveHost(createActiveSnapshot(), async req => {
+      attemptCount += 1
+      if (attemptCount % 2 === 1) {
+        throw new Error('ipc-rejected')
+      }
+      return { accepted: true, command: req.command }
+    })
+
+    const holdToComplete = async (getButton: () => HTMLElement, pointerId: number) => {
+      const btn = getButton()
+      fireEvent.pointerDown(btn, { button: 0, pointerId })
+      await act(async () => {
+        vi.advanceTimersByTime(900)
+        await Promise.resolve()
+      })
+    }
+
+    // 1. ctrl-reveal: 第一次 reject，第二次成功重试
+    await holdToComplete(() => screen.getByTestId('ctrl-reveal'), 20)
+    expect(sent.filter(c => c.command === 'session.reveal')).toHaveLength(1)
+    expect(screen.getByTestId('ctrl-reveal')).not.toHaveClass('is-done')
+    await holdToComplete(() => screen.getByTestId('ctrl-reveal'), 21)
+    expect(sent.filter(c => c.command === 'session.reveal')).toHaveLength(2)
+
+    // 2. end-cta: 第一次 reject，第二次成功重试
+    await holdToComplete(() => screen.getByTestId('end-cta'), 22)
+    expect(sent.filter(c => c.command === 'session.complete')).toHaveLength(1)
+    expect(screen.getByTestId('end-cta')).not.toHaveClass('is-done')
+    await holdToComplete(() => screen.getByTestId('end-cta'), 23)
+    expect(sent.filter(c => c.command === 'session.complete')).toHaveLength(2)
+
+    // 3. ctrl-clear-admins: 第一次 reject，第二次成功重试
+    fireEvent.click(screen.getByRole('button', { name: '专属卡授权' }))
+    await holdToComplete(() => screen.getByTestId('ctrl-clear-admins'), 24)
+    expect(sent.filter(c => c.command === 'tablet.edit' && c.payload.operation === 'clear-admins')).toHaveLength(1)
+    expect(screen.getByTestId('ctrl-clear-admins')).not.toHaveClass('is-done')
+    await holdToComplete(() => screen.getByTestId('ctrl-clear-admins'), 25)
+    expect(sent.filter(c => c.command === 'tablet.edit' && c.payload.operation === 'clear-admins')).toHaveLength(2)
   })
 })

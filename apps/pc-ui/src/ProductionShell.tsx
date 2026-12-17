@@ -656,8 +656,8 @@ function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot;
           className="fy-text-link"
           data-testid="ctrl-clear-admins"
           onHoldComplete={() => {
-            void edit('clear-admins', 0, 0, false).then(accepted => {
-              if (!accepted) setClearAdminsAttempt(n => n + 1)
+            void edit('clear-admins', 0, 0, false).catch(() => false).finally(() => {
+              setClearAdminsAttempt(n => n + 1)
             })
           }}
         >
@@ -721,9 +721,8 @@ function HoldActionButton({ action, run, variant = 'outline', size = 'default', 
       disabled={!action.enabled || pending}
       aria-busy={pending || undefined}
       onHoldComplete={() => {
-        fireLocked(cmd, () => run({ command: cmd, payload: {} }).then(accepted => {
-          if (!accepted) setAttempt(n => n + 1)
-          return accepted
+        fireLocked(cmd, () => run({ command: cmd, payload: {} }).finally(() => {
+          setAttempt(n => n + 1)
         }))
       }}
     >
