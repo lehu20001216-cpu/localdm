@@ -148,7 +148,9 @@ public sealed class RoleStopPointAnalyzer
         }
 
         if (!string.IsNullOrWhiteSpace(cachePath) &&
-            TryLoadFromCache(cachePath, roleId, fingerprint) is { } cached)
+            TryLoadFromCache(cachePath, roleId, fingerprint) is { } cached &&
+            (_gateway is null || string.IsNullOrWhiteSpace(modelId) ||
+             !string.Equals(cached.Source, "heuristic", StringComparison.OrdinalIgnoreCase)))
         {
             return cached;
         }

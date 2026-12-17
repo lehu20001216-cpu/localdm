@@ -217,6 +217,62 @@ public sealed class RoleStopPointAnalyzerTests : IDisposable
         Assert.True(RoleStopPointAnalyzer.ValidateContiguousStages(fallbackPlan.Stages, 6));
     }
 
+    [Fact]
+    public async Task AnalyzeAsync_upgrades_heuristic_cache_to_AI_when_gateway_becomes_available()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var cachePath = Path.Combine(_root, "upgrade.stop-points.json");
+        var pages = SamplePages();
+
+        // 1. 离线阶段先写入 heuristic 缓存。
+        var offlineAnalyzer = new RoleStopPointAnalyzer(gateway: null);
+        var offlinePlan = await offlineAnalyzer.AnalyzeAsync(
+            roleId: "role-upgrade",
+            pages: pages,
+            packageIdentity: "pkg-upgrade",
+            modelId: null,
+            cachePath: cachePath,
+            cancellationToken: ct);
+        Assert.Equal("heuristic", offlinePlan.Source);
+        Assert.True(File.Exists(cachePath));
+
+        // 2. 在线有可用模型后，不直接返回离线 heuristic 缓存，而是调用 AI 升级并覆盖缓存。
+        var gateway = new StubMagpieGateway(_ =>
+            """
+            {
+              "stages": [
+                { "label": "第一幕（AI）", "endPage": 3, "stopEvidence": "第一幕结束，请停止阅读" },
+                { "label": "第二幕（AI）", "endPage": 5, "stopEvidence": "此处停读，请勿继续翻页" },
+                { "label": "终章（AI）", "endPage": 6, "stopEvidence": null }
+              ]
+            }
+            """);
+        var onlineAnalyzer = new RoleStopPointAnalyzer(gateway);
+        var upgraded = await onlineAnalyzer.AnalyzeAsync(
+            roleId: "role-upgrade",
+            pages: pages,
+            packageIdentity: "pkg-upgrade",
+            modelId: "qwen2.5-7b",
+            cachePath: cachePath,
+            cancellationToken: ct);
+
+        Assert.Equal("ai", upgraded.Source);
+        Assert.Equal(1, gateway.CompleteCallCount);
+        Assert.Equal("第一幕（AI）", upgraded.Stages[0].Label);
+
+        // 3. 再次调用相同指纹应直接命中已升级的 AI 缓存，不再重复请求 AI。
+        var cachedAi = await onlineAnalyzer.AnalyzeAsync(
+            roleId: "role-upgrade",
+            pages: pages,
+            packageIdentity: "pkg-upgrade",
+            modelId: "qwen2.5-7b",
+            cachePath: cachePath,
+            cancellationToken: ct);
+        Assert.Equal("ai", cachedAi.Source);
+        Assert.Equal(1, gateway.CompleteCallCount);
+        Assert.Equal("第一幕（AI）", cachedAi.Stages[0].Label);
+    }
+
     private static void AssertStageRange(
         RoleReadingStage stage,
         int expectedIndex,
