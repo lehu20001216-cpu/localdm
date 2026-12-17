@@ -7169,6 +7169,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     if (effectivePage !== 'host') {
       setModelMenuOpen(false)
       setStageControlOpen(false)
+      setLogOpen(false)
     }
   }, [effectivePage])
 

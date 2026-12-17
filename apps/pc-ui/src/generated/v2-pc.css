@@ -1153,7 +1153,7 @@
 #dm-v2 .rl1{grid-template-columns:minmax(12rem,22rem) minmax(0,1fr);gap:var(--v2-space-6)}
 #dm-v2 .rl1>img,#dm-v2 .rl1-art img{width:100%;height:auto;aspect-ratio:440/460}
 #dm-v2 .fl1{grid-template-columns:minmax(11rem,18.75rem) minmax(0,1fr);gap:var(--v2-space-6);height:auto}
-#dm-v2 .fl1 ol{height:auto;max-height:none;overflow:visible}
+#dm-v2 .fl1 ol{height:auto;max-height:none;overflow:visible;mask:none;-webkit-mask:none}
 #dm-v2 .pgs .rw{flex-wrap:wrap;overflow-x:visible;mask:none}
 #dm-v2 .cvp{grid-template-columns:minmax(12rem,22.25rem) minmax(0,1fr);grid-template-rows:1fr auto;gap:var(--v2-space-4) var(--v2-space-6)}
 #dm-v2 .cvp figure{grid-column:1;grid-row:1/3}
