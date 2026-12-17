@@ -20,13 +20,12 @@ import { WaitingScreen } from './src/screens/WaitingScreen';
 import { LobbyScreen } from './src/screens/LobbyScreen';
 import { V2Screen } from './src/screens/V2Screen';
 import { DisconnectConfirmModal } from './src/v2-pages/DisconnectConfirmModal';
-import { SHADOW } from './src/v2/theme';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { FONT } from './src/theme/fonts';
 import { ensureLocalFonts } from './src/theme/loadFonts';
 import { ensureWebFonts } from './src/theme/webFonts';
 import { AndroidSystemUi, useAndroidBack } from './src/components/androidSystemUi';
-import { alpha, COLORS } from './src/theme/design';
+import { COLORS } from './src/theme/design';
 
 ensureWebFonts();
 void ensureLocalFonts();
@@ -287,18 +286,11 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
         <Shell />
       )}
       {adminNotice && app.isAdmin && !showLobby && (
-        <View pointerEvents="none" style={styles.adminNoticeWrap}>
-          <View
-            accessibilityLiveRegion="polite"
-            style={[
-              styles.adminNoticeBox,
-              { backgroundColor: alpha(palette.panel, 0.92), boxShadow: SHADOW.toast },
-            ]}
-          >
-            <Text numberOfLines={1} style={[styles.adminNoticeText, { color: palette.ink }]}>
-              你是管理员，由你带大家进入下一环节
-            </Text>
-          </View>
+        <View pointerEvents="none" style={{position:'absolute',top:68,alignSelf:'center',maxWidth:'90%',
+          borderRadius:18,paddingVertical:10,paddingHorizontal:18,backgroundColor:COLORS.night.bg}}>
+          <Text accessibilityLiveRegion="polite" style={{color:COLORS.night.ink,fontSize:17,fontFamily:FONT.sans}}>
+            你是管理员，由你带大家进入下一环节
+          </Text>
         </View>
       )}
       {disconnectConfirmOpen && isSetupStage && (
@@ -393,24 +385,5 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     overflow: 'hidden',
-  },
-  adminNoticeWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 76,
-    zIndex: 72,
-    alignItems: 'center',
-  },
-  adminNoticeBox: {
-    maxWidth: '90%',
-    paddingVertical: 12,
-    paddingHorizontal: 26,
-    borderRadius: 26,
-  },
-  adminNoticeText: {
-    fontFamily: FONT.serif,
-    fontWeight: '600',
-    fontSize: 19,
   },
 });

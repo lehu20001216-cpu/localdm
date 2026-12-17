@@ -726,7 +726,10 @@ export function P5Settings({
     ? '尚未选择模型或音色：常规外观、字幕与听写设置仍会自动保存。'
     : setup.status && setup.status !== '就绪' && setup.status !== '已就绪' && setup.status !== '已保存' ? setup.status : ''
   const roles = state.tablet?.roles ?? []
-  const voiceOptions = setup.voices.some(v => v.id === 'none') ? setup.voices : [...setup.voices, { id: 'none', label: '未选择' }]
+  const hasValidVoiceSelected = Boolean(value.voiceId && value.voiceId !== 'none' && setup.voices.some(v => v.id === value.voiceId))
+  const voiceOptions = setup.voices.some(v => v.id === 'none')
+    ? (hasValidVoiceSelected ? setup.voices.filter(v => v.id !== 'none') : setup.voices)
+    : (hasValidVoiceSelected ? setup.voices : [...setup.voices, { id: 'none', label: '未选择' }])
   const devices = state.tablet?.devices ?? []
   const promptItems = [
     { id: 'host', title: '主持开场与控场', path: 'prompts/host_system.md', text: setup.hostPrompt ?? '' },

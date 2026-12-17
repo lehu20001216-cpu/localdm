@@ -3243,7 +3243,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
         <div className="log-hd">
           <span>本局记录</span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <span data-testid="log-session-clock"><SessionClockText session={sessionClock} fallbackLabel={sessionLabel} /></span>
+            <span className="sr-only" data-testid="log-session-clock"><SessionClockText session={sessionClock} fallbackLabel={sessionLabel} /></span>
             {onCloseLog && (
               <button type="button" className="log-close press" aria-label="关闭本局记录" onClick={onCloseLog}>
                 <X size={13} aria-hidden="true" />
@@ -5193,12 +5193,23 @@ function ProductionHost({
     if (hasSeats && joinedRoles.length > 0) {
       const occupied = arrivalSeats.map((seat, index) => ({ seat, portrait: liveSeatPortraits[index] })).filter(row => row.seat.joined)
       const aligned = occupied.length === joinedRoles.length && occupied.every(({ seat }, index) => seat.name === joinedRoles[index])
-      return joinedRoles.map((name, k) => {
-        const { seat, portrait } = aligned ? occupied[k] : { seat: undefined, portrait: undefined }
-        const key = seat?.roleId || `${name}-${k}`
-        const sentCount = seat ? liveSeatReceipts.filter(r => r.roleId === (seat.roleId || seat.name)).length : 0
-        return { key, name, seat, portrait, sentCount }
-      })
+      if (!aligned) {
+        return joinedRoles.map((name, k) => ({
+          key: `${name}-${k}`,
+          name,
+          seat: undefined,
+          portrait: undefined,
+          sentCount: 0,
+        }))
+      }
+      const unjoined = arrivalSeats.map((seat, index) => ({ seat, portrait: liveSeatPortraits[index] })).filter(row => !row.seat.joined)
+      return [...occupied, ...unjoined].map(({ seat, portrait }, k) => ({
+        key: seat.roleId || `${seat.name}-${k}`,
+        name: seat.name,
+        seat,
+        portrait,
+        sentCount: liveSeatReceipts.filter(r => r.roleId === (seat.roleId || seat.name)).length,
+      }))
     }
     return arrivalSeats.map((seat, k) => ({
       key: seat.roleId || String(k),
@@ -5820,20 +5831,22 @@ function ProductionHost({
             {liveSeatEntries.map(({ key, name, seat, portrait }, k) => {
               const matched = findOnlineSeatDevice(seat)
               const canManageAdmin = matched !== null
-              const isOffline = Boolean(seat && !seat.online)
+              const isUnjoined = Boolean(seat && !seat.joined)
+              const isOffline = Boolean(seat && seat.joined && !seat.online)
+              const isDimmed = isUnjoined || isOffline
               const isPopoverOpen = adminSeatKey === key && canManageAdmin
-              const statusLabel = seat ? [seat.admin && '管理员', !seat.online && '离线'].filter(Boolean).join(' · ') : ''
+              const statusLabel = seat ? [seat.admin && '管理员', isUnjoined && '未入座', isOffline && '离线'].filter(Boolean).join(' · ') : ''
               return (
                 <button
                   key={key}
                   type="button"
                   data-testid={`ctrl-seat-${k + 1}`}
-                  className={'seat-btn' + (seat?.admin ? ' ad' : '') + (isOffline ? ' off' : '') + (isPopoverOpen ? ' is-open' : '')}
+                  className={'seat-btn' + (seat?.admin ? ' ad' : '') + (isDimmed ? ' off' : '') + (isPopoverOpen ? ' is-open' : '')}
                   disabled={!canManageAdmin}
                   aria-haspopup={canManageAdmin ? 'dialog' : undefined}
                   aria-expanded={canManageAdmin ? isPopoverOpen : undefined}
                   aria-label={canManageAdmin ? `${name}，${seat?.admin ? '管理员' : '在线'}，管理管理员权限` : statusLabel ? `${name}，${statusLabel}` : name}
-                  title={seat ? (seat.online ? (seat.admin ? '管理员' : '已连接') : '离线') : undefined}
+                  title={seat ? (seat.online ? (seat.admin ? '管理员' : '已连接') : isUnjoined ? '未入座' : '离线') : undefined}
                   onClick={event => {
                     if (!canManageAdmin) return
                     if (isPopoverOpen) {
@@ -7597,11 +7610,12 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             <button
               type="button"
               className="cta press pause-resume"
+              aria-label="恢复本局"
               disabled={!pauseResumeAction?.enabled || isShellPending('session.pause-resume')}
               aria-busy={isShellPending('session.pause-resume') || undefined}
               onClick={() => fireShellLocked('session.pause-resume', () => run({ command: 'session.pause-resume', payload: {} }))}
             >
-              恢复本局
+              恢复
             </button>
           </section>
         )}
