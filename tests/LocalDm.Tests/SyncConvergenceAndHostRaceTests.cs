@@ -280,9 +280,9 @@ public sealed class SyncConvergenceAndHostRaceTests : IDisposable
         await Task.Run(() =>
         {
             bgThreadId = Environment.CurrentManagedThreadId;
-            state.AuthenticateDevice("dev-bg", "平板1");
-            state.SetDeviceAdmin("dev-bg", true);
-            TabletSessions.RaiseChanged();
+            Assert.True(state.AuthenticateDevice("dev-bg", "平板1"));
+            var device = Assert.Single(state.ConnectedDevices());
+            Assert.True(state.SetDeviceAdmin(device.Id, true));
         }, ct);
 
         // Before draining the UI dispatcher, no PropertyChanged or CanExecuteChanged should have fired on the background thread.
