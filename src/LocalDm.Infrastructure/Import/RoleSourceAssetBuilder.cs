@@ -243,12 +243,13 @@ public static class RoleSourceAssetBuilder
         foreach (var filePages in pages.GroupBy(page => page.File.FileId, StringComparer.Ordinal))
         {
             var file = filePages.First().File;
-            var sourceBytes = ReadAndVerify(file);
             var extension = Path.GetExtension(file.PrivatePath).ToLowerInvariant();
 
             if (extension == ".pdf")
             {
-                var rendered = await RenderPagesAsync(file, sourceBytes, filePages.Select(page => page.PageNumber));
+                VerifyFileHash(file);
+                EnsurePdfNotEncrypted(file.PrivatePath);
+                var rendered = await RenderPagesAsync(file, filePages.Select(page => page.PageNumber));
                 foreach (var (pageNumber, png) in rendered)
                 {
                     assets.Add(WriteAsset(assetRoot, file, pageNumber, ".png", png, kind, idPrefix));
@@ -256,6 +257,7 @@ public static class RoleSourceAssetBuilder
             }
             else if (extension is ".png" or ".jpg" or ".jpeg" or ".webp")
             {
+                var sourceBytes = ReadAndVerify(file);
                 if (filePages.Any(page => page.PageNumber != 1))
                 {
                     throw new InvalidDataException($"角色图片来源文件 {file.FileId} 只能有第 1 页。");
@@ -268,6 +270,7 @@ public static class RoleSourceAssetBuilder
             }
             else
             {
+                ReadAndVerify(file);
                 throw new InvalidDataException($"角色来源文件 {file.FileId} 不是支持的图片或 PDF。");
             }
         }
@@ -287,21 +290,44 @@ public static class RoleSourceAssetBuilder
             throw new PlatformNotSupportedException("PDF 原稿需要 Windows 10 1809 或更新版本。");
         }
 
-        var sourceBytes = ReadAndVerify(file);
+        VerifyFileHash(file);
+        EnsurePdfNotEncrypted(file.PrivatePath);
 #pragma warning disable VSTHRD002 // Task.Run 在线程池上跑，内部不回 UI 线程，同步取结果不会死锁
-        return Task.Run(() => RenderPagesAsync(file, sourceBytes, pageNumbers)).GetAwaiter().GetResult();
+        return Task.Run(() => RenderPagesAsync(file, pageNumbers)).GetAwaiter().GetResult();
 #pragma warning restore VSTHRD002
     }
 
     private static async Task<IReadOnlyList<(int PageNumber, byte[] Png)>> RenderPagesAsync(
         SourceFile file,
-        byte[] sourceBytes,
         IEnumerable<int> pageNumbers)
     {
-        using var stream = new InMemoryRandomAccessStream();
-        await stream.WriteAsync(sourceBytes.AsBuffer());
-        stream.Seek(0);
-        var document = await PdfDocument.LoadFromStreamAsync(stream);
+        using var fileStream = new FileStream(file.PrivatePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var randomAccessStream = fileStream.AsRandomAccessStream();
+        PdfDocument document;
+        try
+        {
+            document = await PdfDocument.LoadFromStreamAsync(randomAccessStream);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+        {
+            var inspection = PdfInspector.Inspect(file.PrivatePath);
+            if (inspection.IsEncrypted)
+            {
+                throw new DomainRuleException(
+                    DomainErrorCode.PDF_PASSWORD_PROTECTED,
+                    inspection.ErrorMessage ?? PdfInspector.PasswordProtectedDefaultMessage);
+            }
+
+            throw;
+        }
+
+        if (document.IsPasswordProtected)
+        {
+            throw new DomainRuleException(
+                DomainErrorCode.PDF_PASSWORD_PROTECTED,
+                PdfInspector.PasswordProtectedDefaultMessage);
+        }
+
         if (document.PageCount != file.PageCount)
         {
             throw new InvalidDataException($"来源文件 {file.FileId} 的页数与冻结记录不符。");
@@ -314,6 +340,32 @@ public static class RoleSourceAssetBuilder
         }
 
         return rendered;
+    }
+
+    private static void EnsurePdfNotEncrypted(string path)
+    {
+        var inspection = PdfInspector.Inspect(path);
+        if (inspection.IsEncrypted)
+        {
+            throw new DomainRuleException(
+                DomainErrorCode.PDF_PASSWORD_PROTECTED,
+                inspection.ErrorMessage ?? PdfInspector.PasswordProtectedDefaultMessage);
+        }
+    }
+
+    private static void VerifyFileHash(SourceFile file)
+    {
+        if (!File.Exists(file.PrivatePath))
+        {
+            throw new InvalidDataException($"角色来源文件 {file.FileId} 缺失。");
+        }
+
+        using var stream = new FileStream(file.PrivatePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var actualHash = Convert.ToHexStringLower(SHA256.HashData(stream));
+        if (!string.Equals(actualHash, file.ContentHash, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException($"角色来源文件 {file.FileId} 与冻结 hash 不符。");
+        }
     }
 
     private static byte[] ReadAndVerify(SourceFile file)

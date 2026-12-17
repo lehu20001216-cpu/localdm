@@ -24,6 +24,7 @@ public enum DomainErrorCode
     UNSUPPORTED = 18,
     CHECKPOINT_GATE_UNMET = 19,
     AUTONOMY_FORBIDDEN = 20,
+    PDF_PASSWORD_PROTECTED = 21,
 }
 
 /// <summary>

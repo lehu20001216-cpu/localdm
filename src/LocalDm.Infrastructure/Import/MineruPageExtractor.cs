@@ -251,11 +251,26 @@ public sealed class MineruPageExtractor : IPageExtractor, IDisposable
         CancellationToken cancellationToken)
     {
         var isPdf = string.Equals(Path.GetExtension(absolutePath), ".pdf", StringComparison.OrdinalIgnoreCase);
+        int? pdfPageCount = null;
+        if (isPdf)
+        {
+            var inspection = ScriptImportService.InspectPdf(absolutePath);
+            if (inspection.IsEncrypted)
+            {
+                return Task.FromResult(ImportFileResult.Blocked(
+                    fileId,
+                    inspection.ErrorCode ?? PdfInspector.PasswordProtectedErrorCode,
+                    inspection.ErrorMessage ?? PdfInspector.PasswordProtectedDefaultMessage));
+            }
+
+            pdfPageCount = inspection.PageCount;
+        }
+
         return _pipeline.ImportFileAsync(
             fileId,
             Path.GetFullPath(absolutePath),
             isPdf ? DocumentKind.ScanPdf : DocumentKind.Image,
-            pdfPageCount: isPdf ? ScriptImportService.CountPdfPages(absolutePath) : null,
+            pdfPageCount: pdfPageCount,
             consent,
             cancellationToken,
             manifestHash: consent.SourceManifestHash,

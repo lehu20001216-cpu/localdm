@@ -109,16 +109,27 @@ public static class PackageStaticLinter
                 continue;
             }
 
+            var fileRoleMatch = AudioCueRoleBinder.MatchRoleInFileName(cue.RelativePath, roleIds);
+            if (fileRoleMatch.Kind == AudioCueRoleMatchKind.Ambiguous)
+            {
+                issues.Add(new PackageLintIssue(
+                    $"{AudioCueRoleBinder.AmbiguousRoleErrorCode}:{phase.PhaseId}:{cue.CueId}",
+                    PackageLintSeverity.Error,
+                    phase.PhaseId,
+                    cue.CueId,
+                    $"环节「{phase.Title}」的音频「{cue.CueId}」文件名同时命中多个角色（{string.Join("、", fileRoleMatch.MatchedRoleIds)}），无法唯一归属且禁止降级为全桌公放，请显式指定 TargetRoleId。"));
+                continue;
+            }
+
             if (!cue.IsSpoilerCue)
             {
                 continue;
             }
 
-            var fileRoleMatch = AudioCueRoleBinder.FindSingleRoleInFileName(cue.RelativePath, roleIds);
             var hasSoloTriggerNote = !string.IsNullOrWhiteSpace(cue.TriggerNote)
                 && SoloCueMarkers.Any(marker => cue.TriggerNote.Contains(marker, StringComparison.Ordinal));
 
-            if (fileRoleMatch is not null || hasSoloTriggerNote)
+            if (fileRoleMatch.Kind == AudioCueRoleMatchKind.Single || hasSoloTriggerNote)
             {
                 issues.Add(new PackageLintIssue(
                     $"UNBOUND_PRIVATE_SPOILER_CUE:{phase.PhaseId}:{cue.CueId}",

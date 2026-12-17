@@ -193,6 +193,32 @@ public sealed class ScriptImportScanTests : IDisposable
             group.Files.Select(f => Path.GetFileNameWithoutExtension(f)));
     }
 
+    [Fact]
+    public void Dm_handbook_overview_classifies_as_organizer_while_character_script_classifies_as_role()
+    {
+        var story = Directory.CreateDirectory(Path.Combine(_root, "剧本")).FullName;
+        WritePdf(story, "剧本总览.pdf");
+        WritePdf(story, "开本流程.pdf");
+        WritePdf(story, "裁判指南.pdf");
+        WritePdf(story, "人物剧本_张三.pdf");
+        WritePdf(story, "角色本_李四.pdf");
+        WritePdf(story, "角色剧本_王五.pdf");
+        WritePdf(story, "剧本大纲.pdf");
+
+        var scan = NewService().Scan(story);
+
+        Assert.Equal(ScriptGroupKind.Organizer, Assert.Single(scan.Groups, g => g.Name == "剧本总览").Kind);
+        Assert.Equal(ScriptGroupKind.Organizer, Assert.Single(scan.Groups, g => g.Name == "开本流程").Kind);
+        Assert.Equal(ScriptGroupKind.Organizer, Assert.Single(scan.Groups, g => g.Name == "裁判指南").Kind);
+
+        Assert.Equal(ScriptGroupKind.Role, Assert.Single(scan.Groups, g => g.Name == "人物剧本_张三").Kind);
+        Assert.Equal(ScriptGroupKind.Role, Assert.Single(scan.Groups, g => g.Name == "角色本_李四").Kind);
+        Assert.Equal(ScriptGroupKind.Role, Assert.Single(scan.Groups, g => g.Name == "角色剧本_王五").Kind);
+
+        // 裸“剧本”不再误判为角色本，避免未知资料混进玩家角色列表。
+        Assert.Equal(ScriptGroupKind.Unconfirmed, Assert.Single(scan.Groups, g => g.Name == "剧本大纲").Kind);
+    }
+
     /// <summary>造一页 1×1 的 PNG（扩展名随意），内容对扫描没有意义。</summary>
     private string WritePage(string storyRoot, string relative)
     {
