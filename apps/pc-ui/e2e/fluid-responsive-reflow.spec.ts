@@ -581,12 +581,34 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
   })
 
   test('Dynamic content & medium-narrow windows adapt gracefully without truncation or clipping', async ({ page }) => {
-    // 1. Prep at 1024x768 preserves semicircular arc; at 800x700 transitions to fluid grid with zero horizontal overflow
+    // 1. Prep across 920px (.nw), 1024px (.nw), 1120px (:not(.nw)), 1200px (:not(.nw)):
+    //    preserves semicircular arc with zero seat/button clipping; at 800x700 transitions to fluid grid
     await page.setViewportSize({ width: 1024, height: 768 })
     await installBridge(page, 'host', { prepared: true })
     await page.waitForTimeout(250)
-    const arc1024 = await page.locator('#dm-v2 .prep .arc').evaluate(el => getComputedStyle(el).position)
-    expect(arc1024).toBe('absolute')
+    for (const width of [920, 1024, 1120, 1200]) {
+      await page.setViewportSize({ width, height: 768 })
+      await page.waitForTimeout(200)
+      const prepMetrics = await page.evaluate(() => {
+        const arc = document.querySelector('#dm-v2 .prep .arc')
+        const targets = Array.from(document.querySelectorAll('#dm-v2 .prep .st0, #dm-v2 .prep .st0 .tx'))
+        const outOfBounds = targets.filter(el => {
+          const r = el.getBoundingClientRect()
+          return r.width > 0 && (r.left < -1 || r.right > window.innerWidth + 1)
+        }).map(el => ({
+          cls: el.className,
+          left: Math.round(el.getBoundingClientRect().left),
+          right: Math.round(el.getBoundingClientRect().right),
+          vw: window.innerWidth,
+        }))
+        return {
+          position: arc ? getComputedStyle(arc).position : '',
+          outOfBounds,
+        }
+      })
+      expect(prepMetrics.position).toBe('absolute')
+      expect(prepMetrics.outOfBounds).toEqual([])
+    }
 
     await page.setViewportSize({ width: 800, height: 700 })
     await page.waitForTimeout(250)

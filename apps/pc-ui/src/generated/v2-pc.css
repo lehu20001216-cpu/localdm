@@ -1259,12 +1259,19 @@
 #dm-v2 .sc[data-live-scene=truth] .fy-host-toast,#dm-v2 .sc[data-live-scene=host] .fy-host-toast{position:fixed;max-width:calc(100vw - 2rem)}
 #dm-v2 .err{position:fixed;max-width:calc(100vw - 2rem)}
 
-/* Compact desktop scaling for semicircular seat arc on 1101px–1440px viewports (non-narrow-drawer) */
-@media (max-width: 1440px){
+/* Progressive desktop scaling for semicircular seat arc on 901px–1440px viewports (.nw and :not(.nw)) */
+@media (min-width: 901px) and (max-width: 1440px){
   #dm-v2:not(.nw) .prep .arc:not(.many){transform:scale(.86)}
 }
-@media (max-width: 1200px){
-  #dm-v2:not(.nw) .prep .arc:not(.many){transform:scale(.78)}
+@media (min-width: 901px) and (max-width: 1220px){
+  #dm-v2:not(.nw) .prep .arc:not(.many){transform:scale(.76)}
+}
+@media (min-width: 901px) and (max-width: 1100px){
+  #dm-v2:not(.nw) .prep .arc:not(.many){transform:scale(.7)}
+}
+@media (min-width: 901px) and (max-width: 1000px){
+  #dm-v2.nw .prep .arc:not(.many){transform:scale(.88)}
+  #dm-v2:not(.nw) .prep .arc:not(.many){transform:scale(.62)}
 }
 
 /* Medium breakpoint (<= 1100px) */
@@ -1297,7 +1304,7 @@
 @media (max-width: 900px){
   #dm-v2 .sc .v2-prep{display:flex;flex-direction:column;gap:var(--v2-space-5);min-height:0;padding:var(--v2-space-4) var(--v2-pad-x) var(--v2-space-6);overflow-x:hidden;overflow-y:visible}
   #dm-v2 .prep .tt0{position:relative;left:auto;top:auto;max-width:100%}
-  #dm-v2 .prep .arc,#dm-v2 .prep .arc:not(.many){position:relative!important;left:auto!important;top:auto!important;width:100%!important;height:auto!important;transform:none;display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(8.5rem,100%),1fr));gap:var(--v2-space-5) var(--v2-space-4);justify-items:center;align-items:start;overflow:visible}
+  #dm-v2 .prep .arc,#dm-v2 .prep .arc:not(.many){position:relative!important;left:auto!important;top:auto!important;width:100%!important;height:auto!important;transform:none!important;display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(8.5rem,100%),1fr));gap:var(--v2-space-5) var(--v2-space-4);justify-items:center;align-items:start;overflow:visible}
   #dm-v2 .prep .st0,#dm-v2 .arc.many .st0{position:relative!important;left:auto!important;top:auto!important;margin:0!important;width:100%!important;max-width:12rem;font-size:var(--v2-fs-lg)}
   #dm-v2 .prep .st0 .f{width:clamp(4.5rem,8vw,7.5rem);height:clamp(4.5rem,8vw,7.5rem)}
   #dm-v2 .prep .ctr{position:relative;left:auto;top:auto!important;translate:none;margin:var(--v2-space-2) auto;text-align:center}
