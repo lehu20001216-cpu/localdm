@@ -392,6 +392,8 @@ export function ConnectView(p: ConnectViewProps) {
         {inputMode === 'code' ? (
           <V2Pressable
             testID="connect-room-code-box"
+            accessibilityRole="button"
+            accessibilityLabel={`输入房间号，已输入 ${roomCode.length} 位`}
             onPress={() => codeInputRef.current?.focus?.()}
             style={[
               styles.rmRow,

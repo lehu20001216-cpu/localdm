@@ -15,6 +15,7 @@ import {
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { v2ChatInputBottom } from '../components/androidLayout';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import {
   HOST_MENTION,
@@ -956,7 +957,14 @@ export function ChatCore(p: ChatCoreProps) {
 
       {/* 附卡抽屉 .sh */}
       {sheetOpen && (
-        <View accessibilityViewIsModal testID="clue-attach-sheet" style={[StyleSheet.absoluteFill, { zIndex: 61 }]}>
+        <WebDialogContainer
+          visible={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          accessibilityLabel="选择要引用的线索"
+          accessibilityViewIsModal
+          testID="clue-attach-sheet"
+          style={[StyleSheet.absoluteFill, { zIndex: 61 }]}
+        >
           <BackdropBlur opacity={0.6} blurPx={10} onPress={() => setSheetOpen(false)} label="关闭附卡抽屉" />
           <Rise
             from={80}
@@ -1127,7 +1135,7 @@ export function ChatCore(p: ChatCoreProps) {
               </ScrollView>
             )}
           </Rise>
-        </View>
+        </WebDialogContainer>
       )}
 
       {/* 多张公开线索扇形画廊 .ga */}

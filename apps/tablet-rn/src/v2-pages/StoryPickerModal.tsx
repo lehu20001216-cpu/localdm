@@ -1,7 +1,8 @@
 import { type ImageSource } from 'expo-image';
-import React from 'react';
+import React, { useId } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import { chineseNumber } from '../v2/fanLayout';
 import { IconButton, Rise, V2Pressable } from '../v2/kit';
@@ -26,6 +27,7 @@ export interface StoryPickerModalProps {
 /** 选剧本横向海报弹窗（对应设计稿 .dg + .pks）。 */
 export function StoryPickerModal({ visible, stories, onSelectStory, onClose }: StoryPickerModalProps) {
   const { c, w, tall } = useV2();
+  const titleId = useId();
 
   useAndroidBack(65, visible, () => {
     onClose();
@@ -37,7 +39,15 @@ export function StoryPickerModal({ visible, stories, onSelectStory, onClose }: S
   const dialogW = Math.min(tall ? 720 : 900, w - 48);
 
   return (
-    <View testID="story-picker-modal" accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.center, { zIndex: 65 }]}>
+    <WebDialogContainer
+      visible={visible}
+      onClose={onClose}
+      labelledBy={titleId}
+      accessibilityLabel="选剧本"
+      testID="story-picker-modal"
+      accessibilityViewIsModal
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 65 }]}
+    >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={onClose} label="关闭剧本列表" />
       <Rise
         from={22}
@@ -52,7 +62,7 @@ export function StoryPickerModal({ visible, stories, onSelectStory, onClose }: S
         ]}
       >
         <View style={styles.header}>
-          <Text accessibilityRole="header" style={[styles.title, { color: c.ink }]}>
+          <Text id={titleId} nativeID={titleId} accessibilityRole="header" style={[styles.title, { color: c.ink }]}>
             选剧本
           </Text>
           <IconButton testID="story-picker-close-btn" icon="x" label="关闭剧本列表" onPress={onClose} />
@@ -100,7 +110,7 @@ export function StoryPickerModal({ visible, stories, onSelectStory, onClose }: S
           </ScrollView>
         )}
       </Rise>
-    </View>
+    </WebDialogContainer>
   );
 }
 
