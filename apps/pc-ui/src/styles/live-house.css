@@ -489,20 +489,24 @@
   width: 100%;
 }
 
-/* 主持台视口自适应布局与统一滚动对话流（100dvh 严格分配，禁止外层双滚动与底部裁切）。 */
-@media (min-width: 641px) {
+/* 主持台视口自适应布局与统一滚动对话流（> 1100px 桌面端 100dvh 严格分配，禁止外层双滚动与底部裁切）。 */
+@media (min-width: 1101px) {
+  .v2-viewport-frame:has(#dm-v2 > .sc.on[data-live-scene="host"]),
   #dm-v2:has(> .sc.on[data-live-scene="host"]) {
-    --v2-top-h: clamp(3.25rem, 7.5vh, 4.5rem);
     height: 100dvh;
     max-height: 100dvh;
-    overflow-y: clip;
+    overflow-y: hidden;
+  }
+
+  #dm-v2:has(> .sc.on[data-live-scene="host"]) {
+    --v2-top-h: clamp(3.25rem, 7.5vh, 4.5rem);
   }
 
   #dm-v2 .sc.on[data-live-scene="host"] {
     flex: 1 1 0;
-    height: auto;
+    height: calc(100dvh - var(--v2-top-h));
     min-height: 0;
-    max-height: 100%;
+    max-height: calc(100dvh - var(--v2-top-h));
     overflow: hidden;
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(19rem, 30.625rem);

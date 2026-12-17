@@ -607,4 +607,139 @@ test.describe('PC Host View: Unified Scrollable Chat Feed & Viewport-Adaptive La
     expect(layout.cdnBottom).toBeLessThanOrEqual(layout.feedTop + 2)
     expect(layout.cdnScrollWidth).toBeLessThanOrEqual(layout.cdnClientWidth + 1)
   })
+
+  const messageCountMatrix = [
+    { label: '0 messages', totalCount: 0, build: () => [] as MockMessage[] },
+    { label: '1 message', totalCount: 1, build: () => buildConversationMessages(0) },
+    { label: '52 messages', totalCount: 52, build: () => buildConversationMessages(51) },
+  ] as const
+
+  const lockViewports = [
+    { width: 1280, height: 720 },
+    { width: 1440, height: 820 },
+  ] as const
+
+  for (const vp of lockViewports) {
+    for (const scenario of messageCountMatrix) {
+      test(`viewport lock & real mouse wheel isolation (${scenario.label}) at ${vp.width}x${vp.height}`, async ({ page }) => {
+        await page.setViewportSize(vp)
+        await installHostBridge(page, scenario.build())
+
+        const phaseBar = page.getByTestId('catalog-pill')
+        const advanceBtn = page.getByTestId('flow-cta')
+        const composer = page.getByTestId('composer')
+        const chatFeed = page.getByTestId('chat-scroll')
+
+        await expect(phaseBar).toBeVisible()
+        await expect(advanceBtn).toBeVisible()
+        await expect(composer).toBeVisible()
+        await expect(chatFeed).toBeVisible()
+
+        // Bottom controls (.now, 推进, composer) remain 100% inside the viewport
+        for (const [label, locator] of [
+          ['phase progress bar (.now)', phaseBar],
+          ['advance button (推进)', advanceBtn],
+          ['composer', composer],
+        ] as const) {
+          const box = await locator.boundingBox()
+          expect(box, `${label} must have a boundingBox`).not.toBeNull()
+          expect(box!.height, `${label} height must be > 0`).toBeGreaterThan(0)
+          expect(box!.y, `${label} top must be >= 0`).toBeGreaterThanOrEqual(0)
+          expect(box!.y + box!.height, `${label} bottom must be <= viewport height ${vp.height}`).toBeLessThanOrEqual(vp.height)
+        }
+
+        const readScrollMetrics = () =>
+          page.evaluate(() => {
+            const shell = document.getElementById('dm-v2')!
+            const frame = shell.closest('.v2-viewport-frame') as HTMLElement
+            const feed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
+            return {
+              frameScrollHeight: frame.scrollHeight,
+              frameClientHeight: frame.clientHeight,
+              frameScrollTop: frame.scrollTop,
+              docScrollTop: document.documentElement.scrollTop,
+              docScrollHeight: document.documentElement.scrollHeight,
+              innerHeight: window.innerHeight,
+              feedScrollHeight: feed.scrollHeight,
+              feedClientHeight: feed.clientHeight,
+              feedScrollTop: feed.scrollTop,
+            }
+          })
+
+        const before = await readScrollMetrics()
+        expect(Math.abs(before.frameScrollHeight - before.frameClientHeight)).toBeLessThanOrEqual(1)
+        expect(before.frameScrollTop).toBe(0)
+        expect(before.docScrollTop).toBe(0)
+        expect(before.docScrollHeight).toBeLessThanOrEqual(before.innerHeight + 1)
+
+        // Wheel over the host stage (outside .hist, e.g. over .now / stage bottom) and over .hist
+        const feedBox = (await chatFeed.boundingBox())!
+        const stageBox = (await page.locator('#dm-v2 .sc.on[data-live-scene="host"]').boundingBox())!
+        const nowBox = (await phaseBar.boundingBox())!
+
+        // First wheel over the non-scrollable host stage chrome (.now area)
+        await page.mouse.move(nowBox.x + nowBox.width / 2, nowBox.y + nowBox.height / 2)
+        await page.mouse.wheel(0, 320)
+        await page.mouse.wheel(0, -320)
+
+        const afterStageWheel = await readScrollMetrics()
+        expect(Math.abs(afterStageWheel.frameScrollHeight - afterStageWheel.frameClientHeight)).toBeLessThanOrEqual(1)
+        expect(afterStageWheel.frameScrollTop).toBe(0)
+        expect(afterStageWheel.docScrollTop).toBe(0)
+
+        // Now wheel over the chat feed (.hist)
+        await page.mouse.move(feedBox.x + feedBox.width / 2, feedBox.y + feedBox.height / 2)
+        if (scenario.totalCount >= 50) {
+          expect(before.feedScrollHeight).toBeGreaterThan(before.feedClientHeight + 200)
+          const initialFeedTop = afterStageWheel.feedScrollTop
+          await page.mouse.wheel(0, -360)
+          await expect
+            .poll(async () => (await readScrollMetrics()).feedScrollTop, { timeout: 3000 })
+            .toBeLessThan(initialFeedTop - 40)
+
+          const afterFeedWheelUp = await readScrollMetrics()
+          expect(Math.abs(afterFeedWheelUp.frameScrollHeight - afterFeedWheelUp.frameClientHeight)).toBeLessThanOrEqual(1)
+          expect(afterFeedWheelUp.frameScrollTop).toBe(0)
+          expect(afterFeedWheelUp.docScrollTop).toBe(0)
+
+          await page.mouse.wheel(0, 200)
+          await expect
+            .poll(async () => (await readScrollMetrics()).feedScrollTop, { timeout: 3000 })
+            .toBeGreaterThan(afterFeedWheelUp.feedScrollTop + 20)
+        } else {
+          await page.mouse.wheel(0, -240)
+          await page.mouse.wheel(0, 240)
+        }
+
+        // Also wheel near the top-left of the host stage to ensure outer frame never moves
+        await page.mouse.move(stageBox.x + 12, stageBox.y + 12)
+        await page.mouse.wheel(0, 240)
+
+        const afterAll = await readScrollMetrics()
+        expect(Math.abs(afterAll.frameScrollHeight - afterAll.frameClientHeight)).toBeLessThanOrEqual(1)
+        expect(afterAll.frameScrollTop).toBe(0)
+        expect(afterAll.docScrollTop).toBe(0)
+      })
+    }
+  }
+
+  test('narrow viewport (<= 1100px) preserves default outer scroll and does not squash .hist to 11rem', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await installHostBridge(page, buildConversationMessages(20))
+
+    const narrowMetrics = await page.evaluate(() => {
+      const shell = document.getElementById('dm-v2')!
+      const frame = shell.closest('.v2-viewport-frame') as HTMLElement
+      const hist = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
+      return {
+        frameOverflowY: getComputedStyle(frame).overflowY,
+        histMaxHeight: getComputedStyle(hist).maxHeight,
+        histHeight: hist.getBoundingClientRect().height,
+      }
+    })
+
+    expect(narrowMetrics.frameOverflowY).toBe('auto')
+    expect(narrowMetrics.histMaxHeight).toBe('none')
+    expect(narrowMetrics.histHeight).toBeGreaterThan(200)
+  })
 })
