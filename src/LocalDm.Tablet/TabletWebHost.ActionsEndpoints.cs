@@ -237,7 +237,7 @@ public static partial class TabletWebHost
                 return Results.Json(new { ok = false, code = "NOT_ADMIN", message = "只有管理员可以操作本局流程。" }, statusCode: 403);
             }
 
-            var projection = await ui.ReadAsync(0, speechService.HostBusy, speechService.HostSpeaking, cancellationToken);
+            var projection = await ui.ReadAsync(0, speechService.HostBusy, speechService.HostSpeaking, includeMessages: false, cancellationToken);
             if (projection is null)
             {
                 return Results.Json(new { ok = false, code = "NOT_READY", message = "等待主持人开始这一局。" }, statusCode: 409);
