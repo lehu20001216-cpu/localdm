@@ -246,7 +246,7 @@ export function LobbyView(p: LobbyViewProps) {
 
   const statusText = p.hostAddress ? `已连 ${p.hostAddress}` : '已连主持电脑';
   const topBarBottom = 14 + insets.top + 52;
-  const stageTopPad = topBarBottom + Math.max(12, Math.round((tall ? 18 : 10) * s));
+  const stageTopPad = topBarBottom + Math.max(12, Math.round((tall ? 18 : 10) * s)) + (p.adminNotice ? 56 : 0);
   const stageBottomPad = Math.round(16 * s) + db;
   const stageH = Math.max(240, h - stageTopPad - stageBottomPad);
 

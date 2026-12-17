@@ -203,6 +203,7 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
   const prevStageRef = useRef<Stage>(app.stage);
   const [cacheWaitTimedOut, setCacheWaitTimedOut] = useState(false);
   const [adminNotice, setAdminNotice] = useState(false);
+  const prevIsAdminRef = useRef<boolean>(Boolean(app.isAdmin));
   const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const isSetupStage =
     app.stage === 'waitingStory' ||
@@ -215,13 +216,17 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
   }, [isSetupStage]);
 
   useEffect(() => {
+    const wasAdmin = prevIsAdminRef.current;
+    prevIsAdminRef.current = Boolean(app.isAdmin);
     if (!app.isAdmin) {
       setAdminNotice(false);
       return;
     }
-    setAdminNotice(true);
-    const timer = setTimeout(() => setAdminNotice(false), 3500);
-    return () => clearTimeout(timer);
+    if (!wasAdmin) {
+      setAdminNotice(true);
+      const timer = setTimeout(() => setAdminNotice(false), 3500);
+      return () => clearTimeout(timer);
+    }
   }, [app.isAdmin]);
 
   useAndroidBack(0, true, () => {
@@ -259,6 +264,7 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
     app.readerCacheAvailable &&
     !app.downloadSkipped &&
     !app.downloadDisabled;
+  const inShell = app.stage === 'inGame' && !waitingForCache && !showDownload;
   useEffect(() => {
     // 下载期间仍保留原选角过渡；真正进入书本后，退场清缓存不再重新挂出旧座位图。
     if (app.stage !== 'inGame' || (!waitingForCache && !showDownload)) {
@@ -284,10 +290,10 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
       ) : showDownload ? (
         <DownloadScreen />
       ) : (
-        <Shell />
+        <Shell adminNotice={adminNotice && app.isAdmin} />
       )}
-      {adminNotice && app.isAdmin && !showLobby && (
-        <View pointerEvents="none" style={{ position: 'absolute', top: 76, left: 0, right: 0, zIndex: 72, alignItems: 'center' }}>
+      {adminNotice && app.isAdmin && !showLobby && !inShell && (
+        <View pointerEvents="none" style={{ position: 'absolute', top: 76, left: 0, right: 0, zIndex: 45, alignItems: 'center' }}>
           <View style={{
             maxWidth: '90%',
             borderRadius: 26,

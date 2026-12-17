@@ -69,7 +69,7 @@ function DownloadPanel() {
   const stacks: DownloadStackItem[] = labels.map(([key, label]) => {
     const { ready, total } = group[key];
     return { key, label, empty: !total && cache.total > 0,
-      progress: !total ? 0 : ready === total ? 100 : Math.min(99, Math.round(100 * ready / total)),
+      progress: !total || ready <= 0 ? 0 : ready >= total ? 100 : Math.max(1, Math.min(99, Math.round(100 * ready / total))),
       image: key !== 'role' ? covers[key] : roleCover?.kind === 'uri' && roleCover.uri
         ? { uri: roleCover.uri, headers: roleCover.headers } : null };
   });

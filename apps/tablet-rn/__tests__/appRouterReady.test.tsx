@@ -155,6 +155,20 @@ describe('RootRouter 剧本就绪与缓存跳页行为', () => {
     expect(container.textContent).toContain(notice);
   }));
 
+  test('初始挂载时若已是管理员不弹出覆盖页面的管理员横幅，仅在非管理员变为管理员时提示', withDom(async (container, root) => {
+    const notice = '你是管理员，由你带大家进入下一环节';
+    mockApp = makeBaseApp({ isAdmin: true });
+    const render = async () => act(async () => { root.render(<RootRouter forceCameraUnavailable={false} />); });
+    await render();
+    expect(container.textContent).not.toContain(notice);
+
+    mockApp.isAdmin = false;
+    await render();
+    mockApp.isAdmin = true;
+    await render();
+    expect(container.textContent).toContain(notice);
+  }));
+
   test('storyState 为 Ready、未认领、在线时显示 WaitingScreen 并可点击「去选角色」', withDom(async (container, root) => {
     mockApp = makeBaseApp({
       stage: 'waitingStory',
