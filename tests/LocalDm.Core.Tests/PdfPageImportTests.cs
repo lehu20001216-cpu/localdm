@@ -469,6 +469,73 @@ public sealed class PdfPageImportTests : IDisposable
         Assert.Equal(4, inspection.PageCount);
     }
 
+    [Theory]
+    [InlineData(65280)]
+    [InlineData(65285)]
+    public void Compressed_object_stream_at_64kb_chunk_boundary_counts_all_pages(int targetStreamKeywordOffset)
+    {
+        var path = Path.Combine(_root, $"objstm-boundary-{targetStreamKeywordOffset}.pdf");
+        const int pages = 5;
+
+        var objects = new StringBuilder();
+        var offsets = new List<(int Number, int Offset)>();
+        for (var i = 0; i < pages; i++)
+        {
+            offsets.Add((3 + i, objects.Length));
+            objects.Append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >> ");
+        }
+
+        offsets.Add((2, objects.Length));
+        var kids = string.Join(" ", Enumerable.Range(0, pages).Select(i => $"{3 + i} 0 R"));
+        objects.Append($"<< /Type /Pages /Count {pages} /Kids [{kids}] >> ");
+
+        var header = $"{string.Join(" ", offsets.Select(o => $"{o.Number} {o.Offset}"))} ";
+        var payload = Encoding.Latin1.GetBytes(header + objects);
+
+        using var compressed = new MemoryStream();
+        using (var zlib = new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+        {
+            zlib.Write(payload, 0, payload.Length);
+        }
+
+        var body = compressed.ToArray();
+        const string pdfHeader = "%PDF-1.5\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n";
+        var objStmHeader = $"10 0 obj << /Type /ObjStm /N {offsets.Count} /First {header.Length} /Length {body.Length} /Filter /FlateDecode >>\n";
+        var padLength = targetStreamKeywordOffset - pdfHeader.Length - objStmHeader.Length;
+        Assert.True(padLength >= 2, $"Padding length must be >= 2, got {padLength}");
+
+        var padding = new StringBuilder(padLength);
+        const string commentLine = "% padding comment to align stream keyword with 64KB chunk boundary\n";
+        while (padding.Length + commentLine.Length <= padLength - 2)
+        {
+            padding.Append(commentLine);
+        }
+
+        var remaining = padLength - padding.Length;
+        padding.Append('%');
+        padding.Append('a', remaining - 2);
+        padding.Append('\n');
+        Assert.Equal(padLength, padding.Length);
+
+        var prefixBytes = Encoding.Latin1.GetBytes(pdfHeader + padding + objStmHeader);
+        Assert.Equal(targetStreamKeywordOffset, prefixBytes.Length);
+
+        var streamKeywordBytes = Encoding.Latin1.GetBytes("stream\n");
+        var suffixBytes = Encoding.Latin1.GetBytes("\nendstream\nendobj\n%%EOF\n");
+
+        using (var file = new FileStream(path, FileMode.Create, FileAccess.Write))
+        {
+            file.Write(prefixBytes, 0, prefixBytes.Length);
+            file.Write(streamKeywordBytes, 0, streamKeywordBytes.Length);
+            file.Write(body, 0, body.Length);
+            file.Write(suffixBytes, 0, suffixBytes.Length);
+        }
+
+        var inspection = PdfInspector.Inspect(path);
+        Assert.False(inspection.IsEncrypted);
+        Assert.Equal(pages, inspection.PageCount);
+    }
+
     [Fact]
     public async Task Folder_scan_with_encrypted_pdf_does_not_throw_and_allows_ignoring_it()
     {

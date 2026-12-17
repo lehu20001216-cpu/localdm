@@ -105,7 +105,6 @@ public static class PdfInspector
             {
                 // Analyze text before the "stream" keyword. Because the previous chunk stopped at
                 // maxMatchStart = total - keep, [0..carried) has not been scanned yet, so scan from 0.
-                var dictStart = FindPrecedingDictStart(span, streamIdx);
                 var preSlice = span[..streamIdx];
 
                 if (ContainsEncryptEntry(preSlice))
@@ -115,7 +114,19 @@ public static class PdfInspector
 
                 ScanPdfMarkup(preSlice, minMatchStart: 0, ref pageObjectCount, ref maxPagesTreeCount);
 
-                var dictSpan = span[dictStart..streamIdx];
+                ReadOnlySpan<byte> dictSpan;
+                if (streamIdx < MaxDictHeaderBytes && bufferStartOffset > 0 && stream.CanSeek)
+                {
+                    var headerBytes = ReadPrecedingHeader(stream, bufferStartOffset + streamIdx);
+                    var dictStart = FindPrecedingDictStart(headerBytes, headerBytes.Length);
+                    dictSpan = headerBytes.AsSpan(dictStart);
+                }
+                else
+                {
+                    var dictStart = FindPrecedingDictStart(span, streamIdx);
+                    dictSpan = span[dictStart..streamIdx];
+                }
+
                 var isObjStm = IsObjectStreamDictionary(dictSpan);
                 var declaredLength = TryParseDirectLength(dictSpan);
                 var isFlate = HasFlateDecodeFilter(dictSpan);
@@ -620,6 +631,28 @@ public static class PdfInspector
         }
 
         return -1;
+    }
+
+    private static byte[] ReadPrecedingHeader(FileStream stream, long streamKeywordOffset)
+    {
+        var headerLength = (int)Math.Min(MaxDictHeaderBytes, streamKeywordOffset);
+        if (headerLength <= 0)
+        {
+            return [];
+        }
+
+        var savedPosition = stream.Position;
+        var headerBuffer = new byte[headerLength];
+        try
+        {
+            stream.Position = streamKeywordOffset - headerLength;
+            var read = ReadExactOrAvailable(stream, headerBuffer, 0, headerLength);
+            return read == headerLength ? headerBuffer : headerBuffer[..read];
+        }
+        finally
+        {
+            stream.Position = savedPosition;
+        }
     }
 
     private static int FindPrecedingDictStart(ReadOnlySpan<byte> span, int endIdx, bool insideDictionary = false)
