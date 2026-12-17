@@ -83,6 +83,10 @@ public sealed class TabletSpikeState
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
     private readonly HashSet<(string CardId, string RoleId)> _cardGrants = [];
     private readonly object _claimGate = new();
+    // 活跃的 SQLite 提交边界计数与排空等待器（由 _claimGate 保护，绝不在 SQLite _writeLock 内反向等待 _claimMutationGate）。
+    private int _activeCommitCount;
+    private int _resetPendingCount;
+    private TaskCompletionSource? _commitsDrained;
     // 仅串行化私聊写入；公屏快照、认领与会话切换不等待此通道。
     private readonly SemaphoreSlim _whisperWriteGate = new(1, 1);
     // 私密提交写入与私聊独立串行；最终身份核验不在认领状态锁内做 SQLite commit。
@@ -240,35 +244,21 @@ public sealed class TabletSpikeState
         return !requiresAdmin || IsAdmin(sessionKey);
     }
 
-    /// <summary>私聊事务写入期间不占认领锁；最终校验与 SQLite commit 在同一锁边界内完成。</summary>
+    /// <summary>私聊事务写入期间不占认领锁；提交边界只短暂取叶锁 _claimGate 校验并登记活跃提交，绝不在 _writeLock 内反向等待 _claimMutationGate。</summary>
     public async Task<PrivateMessage?> TryCommitWhisperAsync(
         TabletTaskIdentity identity,
         string sessionKey,
         ConditionalPrivateMessageWrite persist,
         CancellationToken cancellationToken)
     {
-        await _whisperWriteGate.WaitAsync(cancellationToken);
+        await _whisperWriteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (!IsTaskIdentityCurrent(identity, sessionKey)) return null;
 
             return await persist(
                 () => IsTaskIdentityCurrent(identity, sessionKey),
-                (isCurrent, commit) =>
-                {
-                    _claimMutationGate.Wait(cancellationToken);
-                    try
-                    {
-                        lock (_claimGate)
-                        {
-                            if (!isCurrent()) return false;
-                        }
-
-                        commit();
-                        return true;
-                    }
-                    finally { _claimMutationGate.Release(); }
-                });
+                ExecuteTrackedCommit).ConfigureAwait(false);
         }
         finally { _whisperWriteGate.Release(); }
     }
@@ -279,31 +269,67 @@ public sealed class TabletSpikeState
         Func<Func<bool>, ConditionalSecretSubmissionCommit, CancellationToken, Task<bool>> persist,
         CancellationToken cancellationToken)
     {
-        await _submissionWriteGate.WaitAsync(cancellationToken);
+        await _submissionWriteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (!IsTaskIdentityCurrent(identity, sessionKey)) return false;
 
             return await persist(
                 () => IsTaskIdentityCurrent(identity, sessionKey),
-                (isCurrent, commit) =>
-                {
-                    _claimMutationGate.Wait(cancellationToken);
-                    try
-                    {
-                        lock (_claimGate)
-                        {
-                            if (!isCurrent()) return false;
-                        }
-
-                        commit();
-                        return true;
-                    }
-                    finally { _claimMutationGate.Release(); }
-                },
-                cancellationToken);
+                ExecuteTrackedCommit,
+                cancellationToken).ConfigureAwait(false);
         }
         finally { _submissionWriteGate.Release(); }
+    }
+
+    private bool ExecuteTrackedCommit(Func<bool> isCurrent, Action commit)
+    {
+        lock (_claimGate)
+        {
+            if (_resetPendingCount > 0 || !isCurrent()) return false;
+            _activeCommitCount++;
+        }
+
+        try
+        {
+            commit();
+            return true;
+        }
+        finally
+        {
+            TaskCompletionSource? toComplete = null;
+            lock (_claimGate)
+            {
+                _activeCommitCount--;
+                if (_activeCommitCount == 0 && _commitsDrained is not null)
+                {
+                    toComplete = _commitsDrained;
+                    _commitsDrained = null;
+                }
+            }
+
+            toComplete?.TrySetResult();
+        }
+    }
+
+    private async Task WaitForActiveCommitsAsync()
+    {
+        while (true)
+        {
+            Task? waitTask;
+            lock (_claimGate)
+            {
+                if (_activeCommitCount == 0)
+                {
+                    return;
+                }
+
+                _commitsDrained ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                waitTask = _commitsDrained.Task;
+            }
+
+            await waitTask.ConfigureAwait(false);
+        }
     }
 
     /// <summary>Administrator tasks may originate in the lobby without a claimed role.</summary>
@@ -373,32 +399,41 @@ public sealed class TabletSpikeState
         await _claimMutationGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            lock (_claimGate)
+            lock (_claimGate) { _resetPendingCount++; }
+            try
             {
-                readyGeneration = Interlocked.Increment(ref _contentGeneration);
-                foreach (var session in _sessions.Values)
+                await WaitForActiveCommitsAsync().ConfigureAwait(false);
+                lock (_claimGate)
                 {
-                    session.SeatHold = null;
-                    session.TakenOverRoleId = null;
-                    session.RoleId = null;
-                    session.SelectedCardId = null;
-                    session.ReadingOffset = 0;
-                    session.OpenedPages = 0;
-                    session.Settings = session.Settings with { SourcePageNumber = 1 };
-                    ClearRoleBoundAvatar(session);
-                }
+                    readyGeneration = Interlocked.Increment(ref _contentGeneration);
+                    foreach (var session in _sessions.Values)
+                    {
+                        session.SeatHold = null;
+                        session.TakenOverRoleId = null;
+                        session.RoleId = null;
+                        session.SelectedCardId = null;
+                        session.ReadingOffset = 0;
+                        session.OpenedPages = 0;
+                        session.Settings = session.Settings with { SourcePageNumber = 1 };
+                        ClearRoleBoundAvatar(session);
+                    }
 
-                _cardViews.Clear();
-                Interlocked.Increment(ref _cardViewsVersion);
-                Interlocked.Increment(ref _stateVersion);
-                _cardGrants.Clear();
-                _activeSessionId = null;
-                _startedSessionId = null;
-                var (storyState, inner) = ResolveActiveContent();
-                if (storyState == TabletStoryState.Ready && inner is not null)
-                {
-                    readyInner = inner;
+                    _cardViews.Clear();
+                    Interlocked.Increment(ref _cardViewsVersion);
+                    Interlocked.Increment(ref _stateVersion);
+                    _cardGrants.Clear();
+                    _activeSessionId = null;
+                    _startedSessionId = null;
+                    var (storyState, inner) = ResolveActiveContent();
+                    if (storyState == TabletStoryState.Ready && inner is not null)
+                    {
+                        readyInner = inner;
+                    }
                 }
+            }
+            finally
+            {
+                lock (_claimGate) { _resetPendingCount--; }
             }
         }
         finally { _claimMutationGate.Release(); }
@@ -471,28 +506,37 @@ public sealed class TabletSpikeState
         await _claimMutationGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            lock (_claimGate)
+            lock (_claimGate) { _resetPendingCount++; }
+            try
             {
-                readyGeneration = Interlocked.Increment(ref _contentGeneration);
-                foreach (var session in _sessions.Values)
+                await WaitForActiveCommitsAsync().ConfigureAwait(false);
+                lock (_claimGate)
                 {
-                    session.SelectedCardId = null;
-                    session.ReadingOffset = 0;
-                    session.OpenedPages = 0;
-                    session.Settings = session.Settings with { SourcePageNumber = 1 };
-                }
+                    readyGeneration = Interlocked.Increment(ref _contentGeneration);
+                    foreach (var session in _sessions.Values)
+                    {
+                        session.SelectedCardId = null;
+                        session.ReadingOffset = 0;
+                        session.OpenedPages = 0;
+                        session.Settings = session.Settings with { SourcePageNumber = 1 };
+                    }
 
-                _cardViews.Clear();
-                Interlocked.Increment(ref _cardViewsVersion);
-                Interlocked.Increment(ref _stateVersion);
-                _cardGrants.Clear();
-                _activeSessionId = null;
-                _startedSessionId = null;
-                var (storyState, inner) = ResolveActiveContent();
-                if (storyState == TabletStoryState.Ready && inner is not null)
-                {
-                    readyInner = inner;
+                    _cardViews.Clear();
+                    Interlocked.Increment(ref _cardViewsVersion);
+                    Interlocked.Increment(ref _stateVersion);
+                    _cardGrants.Clear();
+                    _activeSessionId = null;
+                    _startedSessionId = null;
+                    var (storyState, inner) = ResolveActiveContent();
+                    if (storyState == TabletStoryState.Ready && inner is not null)
+                    {
+                        readyInner = inner;
+                    }
                 }
+            }
+            finally
+            {
+                lock (_claimGate) { _resetPendingCount--; }
             }
         }
         finally { _claimMutationGate.Release(); }

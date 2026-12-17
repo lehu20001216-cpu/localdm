@@ -658,11 +658,10 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     r.DisplayName,
                     $"TabletCardGrantRole{roleIndex + 1}",
                     isAdmin,
-                    new RelayCommand(() =>
+                    new RelayCommand(async () =>
                     {
-                        state.ReleaseRole(r.RoleId);
+                        await state.ReleaseRoleAsync(r.RoleId);
                         state.RaiseChanged();
-                        return Task.CompletedTask;
                     }),
                     new RelayCommand(() =>
                     {

@@ -5,14 +5,22 @@ using LocalDm.Core.Tablet;
 
 namespace LocalDm.App;
 
-/// <summary>把 Kestrel 上的私聊请求调度到主持台，再回到独立私聊模型链路。</summary>
-public sealed class TabletWhisperBridge(HostViewModel host, Dispatcher dispatcher) : ITabletWhisper
+/// <summary>把 Kestrel 上的私聊请求直接路由到主持台私聊链路，不阻塞或排队等待 WPF UI 线程。</summary>
+public sealed class TabletWhisperBridge : ITabletWhisper
 {
+    private readonly HostViewModel _host;
+
+    public TabletWhisperBridge(HostViewModel host, Dispatcher? dispatcher = null)
+    {
+        _host = host ?? throw new ArgumentNullException(nameof(host));
+        _ = dispatcher;
+    }
+
     public Task<IReadOnlyList<PrivateMessage>> ReadAsync(
         string sessionId,
         string roleId,
         CancellationToken cancellationToken) =>
-        dispatcher.InvokeAsync(() => host.ReadWhispersAsync(sessionId, roleId, cancellationToken)).Task.Unwrap();
+        _host.ReadWhispersAsync(sessionId, roleId, cancellationToken);
 
     public Task<PrivateMessage?> ReplyAsync(
         string sessionId,
@@ -20,8 +28,8 @@ public sealed class TabletWhisperBridge(HostViewModel host, Dispatcher dispatche
         string text,
         ConditionalWhisperCommit commitIfCurrent,
         CancellationToken cancellationToken) =>
-        dispatcher.InvokeAsync(() => host.ReplyWhisperForTabletAsync(
-            sessionId, roleId, text, null, commitIfCurrent, cancellationToken)).Task.Unwrap();
+        _host.ReplyWhisperForTabletAsync(
+            sessionId, roleId, text, null, commitIfCurrent, cancellationToken);
 
     public Task<PrivateMessage?> ReplyAsync(
         string sessionId,
@@ -30,8 +38,8 @@ public sealed class TabletWhisperBridge(HostViewModel host, Dispatcher dispatche
         IReadOnlyList<ClueCardRef>? attachedCards,
         ConditionalWhisperCommit commitIfCurrent,
         CancellationToken cancellationToken) =>
-        dispatcher.InvokeAsync(() => host.ReplyWhisperForTabletAsync(
-            sessionId, roleId, text, attachedCards, commitIfCurrent, cancellationToken)).Task.Unwrap();
+        _host.ReplyWhisperForTabletAsync(
+            sessionId, roleId, text, attachedCards, commitIfCurrent, cancellationToken);
 
     public Task<PrivateMessage?> ReplyAsync(
         string sessionId,
@@ -41,6 +49,6 @@ public sealed class TabletWhisperBridge(HostViewModel host, Dispatcher dispatche
         ConditionalWhisperCommit commitIfCurrent,
         Action<string>? onStreamText,
         CancellationToken cancellationToken) =>
-        dispatcher.InvokeAsync(() => host.ReplyWhisperForTabletAsync(
-            sessionId, roleId, text, attachedCards, commitIfCurrent, onStreamText, cancellationToken)).Task.Unwrap();
+        _host.ReplyWhisperForTabletAsync(
+            sessionId, roleId, text, attachedCards, commitIfCurrent, onStreamText, cancellationToken);
 }

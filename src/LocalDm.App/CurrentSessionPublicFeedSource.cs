@@ -26,6 +26,7 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
     private readonly Dispatcher? _dispatcher;
     private readonly SessionStore? _store;
     private readonly SemaphoreSlim _ledgerUpdateGate = new(1, 1);
+    private long _ledgerDispatchVersion;
 
     internal SessionStore? Store => _store;
 
@@ -224,12 +225,15 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
             return false;
         }
 
-        await _ledgerUpdateGate.WaitAsync(cancellationToken);
+        EpistemicLedger? merged = null;
+        long dispatchVersion = 0;
+
+        await _ledgerUpdateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var session = _directSession is not null
                 ? _directSession.ReadSnapshot().Session
-                : await InvokeOnDispatcherAsync(() => _session().Session, cancellationToken);
+                : await InvokeOnDispatcherAsync(() => _session().Session, cancellationToken).ConfigureAwait(false);
             if (session is null || !string.Equals(session.SessionId, sessionId, StringComparison.Ordinal))
             {
                 return false;
@@ -241,23 +245,44 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
                 return true;
             }
 
-            var merged = await _store.UpdateEpistemicLedgerAsync(sessionId, next, cancellationToken);
+            merged = await _store.UpdateEpistemicLedgerAsync(sessionId, next, cancellationToken).ConfigureAwait(false);
             if (merged is null)
             {
                 return false;
             }
 
-            await InvokeOnDispatcherAsync(() =>
-            {
-                (_directSession ?? _session()).SetEpistemicLedger(sessionId, merged);
-                return true;
-            }, cancellationToken);
-            return true;
+            dispatchVersion = Interlocked.Increment(ref _ledgerDispatchVersion);
         }
         finally
         {
             _ledgerUpdateGate.Release();
         }
+
+        // 在释放锁之后再投递 UI 同步：绝不在持有 _ledgerUpdateGate 或调用方 _claimMutationGate 时同步等待 WPF Dispatcher。
+        if (_dispatcher is null || _dispatcher.CheckAccess())
+        {
+            if (dispatchVersion >= Volatile.Read(ref _ledgerDispatchVersion))
+            {
+                (_directSession ?? _session()).SetEpistemicLedger(sessionId, merged);
+            }
+        }
+        else
+        {
+            var latestMerged = merged;
+            _ = _dispatcher.BeginInvoke(
+                DispatcherPriority.Normal,
+                new Action(() =>
+                {
+                    if (dispatchVersion < Volatile.Read(ref _ledgerDispatchVersion))
+                    {
+                        return;
+                    }
+
+                    (_directSession ?? _session()).SetEpistemicLedger(sessionId, latestMerged);
+                }));
+        }
+
+        return true;
     }
 
     private Task<T> InvokeOnDispatcherAsync<T>(Func<T> action, CancellationToken cancellationToken) =>

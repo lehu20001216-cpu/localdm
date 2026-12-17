@@ -52,7 +52,7 @@ internal static class SqliteSchemaSql
             recorded_at   INTEGER NOT NULL,
             PRIMARY KEY (session_id, vote_round_id, voter_role_id),
             UNIQUE (session_id, vote_round_id, operation_id),
-            FOREIGN KEY (session_id) REFERENCES sessions (session_id)
+            FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE
         );
 
         CREATE INDEX IF NOT EXISTS ix_tablet_vote_ballots_round
@@ -81,7 +81,7 @@ internal static class SqliteSchemaSql
             command_type        INTEGER NOT NULL,
             committed_at        INTEGER NOT NULL,
             PRIMARY KEY (session_id, operation_id),
-            FOREIGN KEY (session_id) REFERENCES sessions (session_id)
+            FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE
         );
 
         CREATE TABLE IF NOT EXISTS events (
@@ -93,7 +93,7 @@ internal static class SqliteSchemaSql
             safe_payload TEXT NOT NULL,
             committed_at INTEGER NOT NULL,
             UNIQUE (session_id, revision),
-            FOREIGN KEY (session_id) REFERENCES sessions (session_id)
+            FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE
         );
 
         CREATE INDEX IF NOT EXISTS ix_events_session ON events (session_id, revision);
@@ -165,7 +165,7 @@ internal static class SqliteSchemaSql
             submitted_at  TEXT NOT NULL,
             revealed      INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (session_id, phase_id, submission_id, role_id),
-            FOREIGN KEY (session_id) REFERENCES sessions (session_id)
+            FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE
         );
 
         -- QLab 风格固定演出游标：按对局与环节持久化断点与已提交台词索引，防重启或重试时重复写聊天。
