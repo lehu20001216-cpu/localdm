@@ -300,21 +300,124 @@ function normalizeMarkdownRefLabel(label) {
   return String(label || '').trim().toLowerCase().replace(/\s+/g, ' ')
 }
 
+const TRUSTED_RAW_GITHUB_HOSTS = new Set([
+  'raw.githubusercontent.com',
+])
+
+const TRUSTED_USER_IMAGE_GITHUB_HOSTS = new Set([
+  'user-images.githubusercontent.com',
+  'private-user-images.githubusercontent.com',
+])
+
+const PLACEHOLDER_HOST_RE = /^(?:(?:.+\.)?(?:example\.(?:com|org|net)|example|invalid|test|localhost|local)|placehold\.co|via\.placeholder\.com|dummyimage\.com|picsum\.photos)$/i
+const PRIVATE_OR_IP_HOST_RE = /^(?:\d{1,3}(?:\.\d{1,3}){3}|\[?[0-9a-f:]+\]?)$/i
+const PLACEHOLDER_PATH_SEGMENT_RE = /^(?:placeholder|fake|dummy|todo|tbd|mock|lorem)(?:[._-].*)?$/i
+
+function validateTrustedEvidenceUrl(parsedUrl, label, expectedRepo = '') {
+  if (parsedUrl.username || parsedUrl.password) {
+    return `拒收携带凭据的图片链接：${label}`
+  }
+  if (parsedUrl.port) {
+    return `拒收携带非标准端口的图片链接：${label}`
+  }
+
+  const host = parsedUrl.hostname.toLowerCase()
+  if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/i.test(host)) {
+    return `拒收本机回环图片链接：${label}`
+  }
+  if (PRIVATE_OR_IP_HOST_RE.test(host) && (/^\d/.test(host) || host.includes(':'))) {
+    return `拒收裸 IP 地址图片链接：${label}（必须使用受信任 GitHub 实证图床域名）`
+  }
+  if (PLACEHOLDER_HOST_RE.test(host)) {
+    return `拒收占位/示例域名图片链接：${label}（禁止使用 example/invalid/test/placeholder 假链接）`
+  }
+
+  let decodedPath
+  try {
+    decodedPath = decodeURIComponent(parsedUrl.pathname)
+  } catch {
+    return `拒收包含非法百分号编码的图片链接：${label}`
+  }
+  if (decodedPath.includes('\\') || decodedPath.split('/').some(seg => seg === '..')) {
+    return `拒收包含路径穿越的图片链接：${label}`
+  }
+
+  const segments = decodedPath.split('/').filter(Boolean)
+  const ext = path.posix.extname(segments[segments.length - 1] || '').toLowerCase()
+
+  if (TRUSTED_RAW_GITHUB_HOSTS.has(host)) {
+    if (segments.length < 4) {
+      return `拒收结构不完整的 raw.githubusercontent.com 链接：${label}（需包含 /<owner>/<repo>/<ref>/<path>）`
+    }
+    if (!IMAGE_ASSET_EXTS.has(ext)) {
+      return `拒收非图片扩展名的证据链接：${label}（仅允许真实图片文件）`
+    }
+    if (expectedRepo) {
+      const actualRepo = `${segments[0]}/${segments[1]}`.toLowerCase()
+      if (actualRepo !== expectedRepo.toLowerCase()) {
+        return `拒收跨仓库/伪造仓库的图片链接：${label}（期望仓库 ${expectedRepo}，实际 ${actualRepo}）`
+      }
+    }
+    const contentSegments = segments.slice(2)
+    if (contentSegments.some(seg => PLACEHOLDER_PATH_SEGMENT_RE.test(seg))) {
+      return `拒收包含占位/伪造路径段的图片链接：${label}`
+    }
+    return null
+  }
+
+  if (TRUSTED_USER_IMAGE_GITHUB_HOSTS.has(host)) {
+    if (segments.length < 2 || !IMAGE_ASSET_EXTS.has(ext)) {
+      return `拒收无效的 GitHub 图床链接：${label}`
+    }
+    if (segments.some(seg => PLACEHOLDER_PATH_SEGMENT_RE.test(seg))) {
+      return `拒收包含占位/伪造路径段的图片链接：${label}`
+    }
+    return null
+  }
+
+  if (host === 'github.com') {
+    const isRepoRaw = segments.length >= 5 && segments[2] === 'raw' && IMAGE_ASSET_EXTS.has(ext)
+    const isRepoAssets = segments.length >= 4 && segments[2] === 'assets' && IMAGE_ASSET_EXTS.has(ext)
+    if (!isRepoRaw && !isRepoAssets) {
+      return `拒收非实证资产路径的 github.com 链接：${label}（仅允许 raw/assets 真实图片链接，禁止 blob 网页或任意路径）`
+    }
+    if (expectedRepo) {
+      const actualRepo = `${segments[0]}/${segments[1]}`.toLowerCase()
+      if (actualRepo !== expectedRepo.toLowerCase()) {
+        return `拒收跨仓库/伪造仓库的图片链接：${label}（期望仓库 ${expectedRepo}，实际 ${actualRepo}）`
+      }
+    }
+    const contentSegments = segments.slice(3)
+    if (contentSegments.some(seg => PLACEHOLDER_PATH_SEGMENT_RE.test(seg))) {
+      return `拒收包含占位/伪造路径段的图片链接：${label}`
+    }
+    return null
+  }
+
+  return `拒收未受信任或伪造的外部图片域名：${label}（仅允许 GitHub 仓库/PR 实证图床链接，禁止任意外部或占位 URL）`
+}
+
 /**
  * 解析并强校验 PR 正文中的所有图片引用：
- * 1) 必须是合法远程 https:// URL（显式拒收 /tmp/...、file://、盘符路径、相对路径、data:、localhost）
- * 2) 文件名本身必须包含当前提交 SHA（拒收无版本同名图、路径前缀伪造与过期旧 SHA 图）
+ * 1) 必须是合法受信任远程 https:// GitHub 实证图片 URL（显式拒收 /tmp/...、file://、盘符路径、相对路径、data:、localhost、任意外部/占位域名、非图片扩展名）
+ * 2) 文件名本身必须包含当前提交 SHA（拒收无版本同名图、路径前缀伪造与过期旧 SHA 图；缺少 expectedHead 直接失败关闭）
  * 3) PR 图片说明、文件名、URL 与证据段落不得包含合成剧本/角色/占位符黑名单
  */
 export function validatePrEvidenceBody(markdownBody, options = {}) {
   const {
     expectedHead = '',
+    expectedRepo = '',
     requireImages = true,
   } = options
 
   const body = String(markdownBody ?? '')
   const errors = []
   const images = []
+
+  const cleanExpectedHead = String(expectedHead || '').trim().toLowerCase()
+  if (!/^[a-f0-9]{7,40}$/.test(cleanExpectedHead)) {
+    errors.push('缺少有效的期望 commit SHA（expectedHead），禁止跳过 PR 附图版本化校验')
+  }
 
   // 解析 Markdown 链接引用定义 [ref]: url / <url> ["title" | 'title' | (title)]
   const refDefs = new Map()
@@ -328,8 +431,8 @@ export function validatePrEvidenceBody(markdownBody, options = {}) {
     }
   }
 
-  // 提取行内 Markdown 图片：支持双引号、单引号、圆括号标题与尖括号 URL
-  const mdInlineRe = /!\[([^\]]*)\]\(\s*(?:<([^>\r\n]+)>|([^)\s]+))(?:\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?\s*\)/g
+  // 提取行内 Markdown 图片：支持空链接、双引号、单引号、圆括号标题与尖括号 URL
+  const mdInlineRe = /!\[([^\]]*)\]\(\s*(?:<([^>\r\n]*)>|([^)\s]*))(?:\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?\s*\)/g
   while ((m = mdInlineRe.exec(body)) !== null) {
     images.push({ kind: 'markdown', alt: m[1] || '', url: m[2] ?? m[3] ?? '' })
   }
@@ -401,14 +504,15 @@ export function validatePrEvidenceBody(markdownBody, options = {}) {
       continue
     }
 
-    if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/i.test(parsedUrl.hostname)) {
-      errors.push(`拒收本机回环图片链接：${label}`)
+    const urlErr = validateTrustedEvidenceUrl(parsedUrl, label, expectedRepo)
+    if (urlErr) {
+      errors.push(urlErr)
       continue
     }
 
     // 2) 校验版本号（当前 commit SHA）与禁止同名覆盖
-    if (expectedHead) {
-      const ver = validateVersionedFilename(raw, expectedHead)
+    if (/^[a-f0-9]{7,40}$/.test(cleanExpectedHead)) {
+      const ver = validateVersionedFilename(raw, cleanExpectedHead)
       if (!ver.ok) {
         errors.push(`${ver.reason}（链接：${raw}）`)
       }
@@ -451,8 +555,8 @@ export function assertRealBookMetadata(bookSource, label = '证据') {
   if (!/^[a-f0-9]{16,64}$/i.test(packageHash)) {
     throw Error(`${label} 的 bookSource 缺少有效的真实剧本包哈希 packageHash`)
   }
-  if (bookSource.sourceType && bookSource.sourceType !== 'real-book') {
-    throw Error(`${label} 的 bookSource.sourceType 非法（${bookSource.sourceType}，仅允许 real-book）`)
+  if (bookSource.sourceType !== 'real-book') {
+    throw Error(`${label} 的 bookSource.sourceType 缺失或非法（${bookSource.sourceType || '缺失'}，仅允许 real-book）`)
   }
   if (isSyntheticBookTitle(title)) {
     throw Error(`${label} 拦截到合成剧本标题「${title}」`)

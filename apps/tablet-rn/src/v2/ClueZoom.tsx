@@ -18,12 +18,14 @@ interface Shared {
   groupName: (group: string) => string;
   onFlip: (id: string) => void;
   onToggleSeen: (id: string) => void;
+  onToggleBookmark?: (id: string) => void;
   onClose: () => void;
   /** 图面真的露出来后调一次，对应 app.inspectCard */
   onShown: (id: string) => void;
 }
 const flipLabel = (clue: V2Clue) => clue.showBack ? (clue.hasBack ? '看正面' : '合上卡背') : '翻面';
 const seenLabel = (clue: V2Clue) => clue.seen ? '取消已看过' : '标为已看过';
+const bookmarkLabel = (clue: V2Clue) => clue.bookmarked ? '取消收藏' : '收藏线索';
 const ZOOM_MIN = 1;
 const ZOOM_MAX = 4;
 const ZOOM_STEP = 0.5;
@@ -342,6 +344,11 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
           <IconButton testID="clue-zoom-flip" icon="flip" label={flipLabel(clue)} onPress={() => { setPeek(false); p.onFlip(clue.id); }} />
           <TextButton testID="cards-focus-seen-btn" text={seenLabel(clue)} on={clue.seen} accessibilityState={{ selected: clue.seen }}
             onPress={() => p.onToggleSeen(clue.id)} style={{ paddingHorizontal: 14 }} />
+          {p.onToggleBookmark && (
+            <IconButton testID="cards-focus-bookmark-btn" icon={clue.bookmarked ? 'starFill' : 'star'} label={bookmarkLabel(clue)}
+              on={!!clue.bookmarked} accessibilityState={{ selected: !!clue.bookmarked }}
+              onPress={() => p.onToggleBookmark?.(clue.id)} />
+          )}
           {onToGroup ? <IconButton icon="fan" label="去线索页" onPress={onToGroup} />
             : onCompare && <IconButton icon="cols" label="并排" onPress={onCompare} />}
           <IconButton testID="clue-zoom-out" icon="zoomOut" label="缩小" disabled={zoomLevel <= ZOOM_MIN} onPress={zoomOut} />
@@ -550,6 +557,11 @@ function Pane({
       </GestureDetector>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
         <IconButton icon="flip" size={20} label={`${name}，${flipLabel(clue)}`} onPress={() => { setPeek(false); p.onFlip(clue.id); }} />
+        {p.onToggleBookmark && (
+          <IconButton testID={`compare-bookmark-btn-${clue.id}`} icon={clue.bookmarked ? 'starFill' : 'star'} size={20}
+            label={`${name}，${bookmarkLabel(clue)}`} on={!!clue.bookmarked} accessibilityState={{ selected: !!clue.bookmarked }}
+            onPress={() => p.onToggleBookmark?.(clue.id)} />
+        )}
         <TextButton text={seenLabel(clue)} label={`${name}，${seenLabel(clue)}`} on={clue.seen} accessibilityState={{ selected: clue.seen }}
           onPress={() => p.onToggleSeen(clue.id)} textStyle={{ fontSize: 17 }} />
         <IconButton

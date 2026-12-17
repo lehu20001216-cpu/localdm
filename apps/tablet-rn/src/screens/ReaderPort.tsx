@@ -58,17 +58,24 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
   const avatar = React.useMemo(() => face && !readerAuthorizationPending
     ? seatImageSource(api, face) ?? null : null,
     [api, face, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online]);
+  const hasManual = app.handbookPageCount > 0 || (app.truthUnlocked && app.truthPageCount > 0);
+  const availableSections: V2Section[] = hasManual
+    ? ['book', 'cards', 'manual', 'talk', 'whisper']
+    : ['book', 'cards', 'talk', 'whisper'];
   const frame: Omit<FrameProps, 'section'> = {
     fresh,
+    availableSections,
     onSection: s => {
-      if (s === 'manual' && !app.handbookPageCount && !(app.truthUnlocked && app.truthPageCount)) return;
+      if (s === 'manual' && !hasManual) return;
       playSfx('tap');
       app.select(s);
     },
     seat: { name: role?.displayName ?? '未选角色', avatar, admin: app.isAdmin },
     onSeat: () => { playSfx('tap'); showSeat(true); },
     onDevices: () => { if (app.isAdmin) { playSfx('tap'); onDevices(); } },
-    phase: app.ui?.phaseIndex > 0 ? { number: app.ui.phaseIndex, name: app.ui.phaseTitle } : null,
+    phase: app.ui?.phaseIndex > 0
+      ? { number: app.ui.phaseIndex, name: app.ui.phaseTitle }
+      : { number: 0, name: app.ui?.phaseTitle || '等待开局' },
     onPhase: () => {
       playSfx('tap');
       if (!app.online) void app.refreshNow();

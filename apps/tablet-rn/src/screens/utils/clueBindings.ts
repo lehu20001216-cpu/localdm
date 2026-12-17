@@ -22,3 +22,14 @@ export function comparisonScope(app: ReturnType<typeof useAppState>) {
   return JSON.stringify([app.taskIdentityEpoch, app.networkImageVersion,
     app.catalog.sessionId, app.catalog.generation, app.myRoleId]);
 }
+
+// 持久化线索收藏的稳定作用域：仅使用服务端稳定会话/座位标识，绝不包含内存态
+// taskIdentityEpoch 或 networkImageVersion，避免局内重连或重启后丢失收藏。
+export function clueBookmarkScope(app: Pick<ReturnType<typeof useAppState>, 'catalog' | 'myRoleId'>) {
+  return JSON.stringify([
+    app.catalog.sessionId ?? '',
+    app.catalog.generation,
+    app.myRoleId ?? '',
+    app.catalog.taskIdentity?.claimEpoch ?? 0,
+  ]);
+}
