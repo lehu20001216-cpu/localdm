@@ -139,6 +139,8 @@ export interface ReaderStageLayoutInput {
   penBarOpen?: boolean;
   hasTopStatusPill?: boolean;
   scale?: number;
+  /** 可选页面真实宽高比（width / height），传入后页面容器严格按该比例适配安全舞台，避免留白或裁边 */
+  pageAspectRatio?: number | null;
 }
 
 export interface ReaderStageLayout {
@@ -154,6 +156,28 @@ export interface ReaderStageLayout {
   fitWidth: number;
   fitHeight: number;
   fitViewHeight: number;
+}
+
+/**
+ * 将给定真实宽高比（width / height）的页面严格等比贴合在 (maxWidth, maxHeight) 安全区域内，
+ * 确保容器与图片边缘一一对齐，无多余留白边或裁切错位。
+ */
+export function computeFittedPageDimensions(
+  maxWidth: number,
+  maxHeight: number,
+  aspectRatio: number,
+): { width: number; height: number } {
+  const safeMaxW = Math.max(100, Math.floor(maxWidth));
+  const safeMaxH = Math.max(100, Math.floor(maxHeight));
+  const ratio = aspectRatio > 0 && Number.isFinite(aspectRatio) ? aspectRatio : READER_PAGE_RATIO;
+  if (safeMaxW / safeMaxH > ratio) {
+    const height = safeMaxH;
+    const width = Math.max(100, Math.min(safeMaxW, Math.round(height * ratio)));
+    return { width, height };
+  }
+  const width = safeMaxW;
+  const height = Math.max(100, Math.min(safeMaxH, Math.round(width / ratio)));
+  return { width, height };
 }
 
 /**
@@ -173,6 +197,7 @@ export function computeReaderStageLayout({
   penBarOpen = false,
   hasTopStatusPill = false,
   scale,
+  pageAspectRatio,
 }: ReaderStageLayoutInput): ReaderStageLayout {
   const safeW = Math.max(320, width);
   const safeH = Math.max(320, height);
@@ -196,17 +221,28 @@ export function computeReaderStageLayout({
   const centeredSidePad = Math.max(minSidePadLeft, minSidePadRight);
   const availableWidth = Math.max(180, safeW - centeredSidePad * 2);
 
-  const baseW = Math.round((tall ? 690 : 461) * s);
-  const baseH = Math.round((tall ? 976 : 652) * s);
   const maxLeafWidth = layout === 'two' ? availableWidth / 2 : availableWidth;
-  const fitScale = Math.min(1, availableHeight / baseH, maxLeafWidth / baseW);
+  const hasExplicitAspect =
+    typeof pageAspectRatio === 'number' && Number.isFinite(pageAspectRatio) && pageAspectRatio > 0;
 
-  const pageWidth = Math.max(100, Math.floor(baseW * fitScale));
-  const pageHeight = Math.max(140, Math.floor(baseH * fitScale));
+  let pageWidth: number;
+  let pageHeight: number;
+  if (hasExplicitAspect) {
+    const fitted = computeFittedPageDimensions(maxLeafWidth, availableHeight, pageAspectRatio);
+    pageWidth = fitted.width;
+    pageHeight = fitted.height;
+  } else {
+    const baseW = Math.round((tall ? 690 : 461) * s);
+    const baseH = Math.round((tall ? 976 : 652) * s);
+    const fitScale = Math.min(1, availableHeight / baseH, maxLeafWidth / baseW);
+    pageWidth = Math.max(100, Math.floor(baseW * fitScale));
+    pageHeight = Math.max(140, Math.floor(baseH * fitScale));
+  }
   const pageTop = stageTop + Math.max(0, Math.floor((availableHeight - pageHeight) / 2));
 
+  const effectiveRatio = hasExplicitAspect ? pageAspectRatio : READER_PAGE_RATIO;
   const fitWidth = Math.max(180, Math.min(940, Math.round(safeW * 0.92), availableWidth));
-  const fitHeight = Math.max(pageHeight, Math.round(fitWidth / READER_PAGE_RATIO));
+  const fitHeight = Math.max(pageHeight, Math.round(fitWidth / effectiveRatio));
   const fitViewHeight = availableHeight;
 
   return {

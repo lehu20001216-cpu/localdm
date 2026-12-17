@@ -5,6 +5,7 @@ import { hitArea, targetFor } from '../theme/touch';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -38,6 +39,7 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { GlassSurface } from '../components/GlassSurface';
 import { RoleCoverFace } from '../components/RoleCoverFace';
 import {
+  computeFittedPageDimensions,
   computeJumpAutoScrollY,
   computeJumpGridLayout,
   computeReaderStageLayout,
@@ -652,6 +654,54 @@ export function ReaderScreen({
 
   const isModalBackdrop = isRole && modalBackdrop && !isPortrait && !bookView && !isPreviewSettings && !offlineStripShown;
 
+  const resolveSourceAspectRatio = (src: ReturnType<typeof resolveImageSource>): number | null => {
+    if (!src) return null;
+    if (typeof src === 'number') {
+      const resolved = typeof Image?.resolveAssetSource === 'function' ? Image.resolveAssetSource(src) : null;
+      if (
+        resolved &&
+        typeof resolved.width === 'number' &&
+        typeof resolved.height === 'number' &&
+        resolved.width > 0 &&
+        resolved.height > 0
+      ) {
+        return resolved.width / resolved.height;
+      }
+      return null;
+    }
+    if (
+      typeof src === 'object' &&
+      typeof src.width === 'number' &&
+      typeof src.height === 'number' &&
+      src.width > 0 &&
+      src.height > 0
+    ) {
+      return src.width / src.height;
+    }
+    return null;
+  };
+
+  const [manualPageAspects, setManualPageAspects] = useState<Record<string, number>>({});
+  const recordManualPageAspect = useCallback((aspectKey: string, imgW: number, imgH: number) => {
+    if (!(imgW > 0 && imgH > 0)) return;
+    const ratio = imgW / imgH;
+    if (!Number.isFinite(ratio) || ratio <= 0) return;
+    setManualPageAspects((prev) => {
+      const existing = prev[aspectKey];
+      if (existing !== undefined && Math.abs(existing - ratio) < 0.002) return prev;
+      return { ...prev, [aspectKey]: ratio };
+    });
+  }, []);
+
+  const activeManualAspect = useMemo(() => {
+    if (isRole) return null;
+    const activeSrcNum = sourcePage(displayPage);
+    const key = `${pageKind}_${activeSrcNum}`;
+    if (manualPageAspects[key] !== undefined) return manualPageAspects[key]!;
+    const activeSrc = resolveImageSource(pageImageSource(app, pageKind, activeSrcNum));
+    return resolveSourceAspectRatio(activeSrc);
+  }, [app, displayPage, isRole, manualPageAspects, pageKind, sourcePage]);
+
   const fit = !!renderFrame && app.readingLayout === 'fit';
   const size = Math.max(0.6, Math.min(1.25, isPortrait
     ? Math.min(winW / 834, winH / 1194) : Math.min(winW / 1194, winH / 834)));
@@ -665,6 +715,7 @@ export function ReaderScreen({
     layout: fit ? 'fit' : 'one',
     penBarOpen: !isNativePencilKitAvailable() && penBarOpen,
     scale: size,
+    pageAspectRatio: activeManualAspect,
   });
   const centerH = renderFrame && !offlineStripShown
     ? fit ? frameStageLayout.fitHeight : frameStageLayout.pageHeight
@@ -1189,12 +1240,44 @@ export function ReaderScreen({
                     ? 0.4
                     : isPreviewSettings || offlineStripShown
                       ? 0.54
-                      : palette.isDark ? 0.5 : 0.82;
+                      : !isRole
+                        ? 0.5
+                        : palette.isDark ? 0.5 : 0.82;
             const src = isCoverSlot
               ? coverSrc
               : sealed && !sealReady && app.api
                 ? null
                 : resolveImageSource(pageImageSource(app, pageKind, sourcePage(p)));
+            const aspectKey = `${pageKind}_${sourcePage(p)}`;
+            const pageAspect = !isRole
+              ? (manualPageAspects[aspectKey] ?? resolveSourceAspectRatio(src))
+              : null;
+            let slotW = centerW;
+            let slotH = centerH;
+            if (!isRole && pageAspect !== null) {
+              if (renderFrame && !offlineStripShown) {
+                if (fit) {
+                  slotW = frameStageLayout.fitWidth;
+                  slotH = Math.max(100, Math.round(slotW / pageAspect));
+                } else {
+                  const fitted = computeFittedPageDimensions(
+                    frameStageLayout.availableWidth,
+                    frameStageLayout.availableHeight,
+                    pageAspect,
+                  );
+                  slotW = fitted.width;
+                  slotH = fitted.height;
+                }
+              } else {
+                const fitted = computeFittedPageDimensions(
+                  Math.max(220, effectiveW - 48),
+                  Math.max(220, winH - 246),
+                  pageAspect,
+                );
+                slotW = fitted.width;
+                slotH = fitted.height;
+              }
+            }
             const apiPath = `/tablet/${pageKind}/source/${sourcePage(p)}`;
             const cachedOnDevice = isCoverSlot
               || app.online
@@ -1212,8 +1295,10 @@ export function ReaderScreen({
                 coverStoryTitle={app.catalog?.storyTitle}
                 coverOnline={app.online}
                 coverHint={!renderFrame ? 'normal' : toastMsg ? 'suppressed' : 'raised'}
-                width={centerW}
-                height={centerH}
+                width={slotW}
+                height={slotH}
+                aspectRatio={pageAspect ?? undefined}
+                onImageSize={!isRole ? (imgW, imgH) => recordManualPageAspect(aspectKey, imgW, imgH) : undefined}
                 translateX={translateX}
                 position={pagePosition}
                 pinned={isSpreadPreview}
@@ -2054,6 +2139,8 @@ function TrioPageSlot({
   coverHint = 'normal',
   width,
   height,
+  aspectRatio,
+  onImageSize,
   translateX,
   position,
   pinned = false,
@@ -2103,6 +2190,8 @@ function TrioPageSlot({
   coverHint?: 'normal' | 'raised' | 'suppressed';
   width: number;
   height: number;
+  aspectRatio?: number;
+  onImageSize?: (width: number, height: number) => void;
   translateX: number;
   /** 连续的当前页位置，各页按（页码 - 位置）排开 */
   position: SharedValue<number>;
@@ -2268,16 +2357,32 @@ function TrioPageSlot({
       zIndex: pinned ? zIndex : distance < 0.5 ? 10 : distance < 1.5 ? 5 : 1,
       // 阴影跟着位置走；跟页码状态走会在停稳后突然变一下
       ...(Platform.OS !== 'web' ? {
-        shadowOpacity: offlineMissing ? 0 : flashRim ? 0.65 : interpolate(distance, [0, 1], [0.5, 0.3], Extrapolation.CLAMP),
-        shadowRadius: flashRim ? 28 : interpolate(distance, [0, 1], [32, 16], Extrapolation.CLAMP),
-        shadowOffset: { width: 0, height: flashRim ? 10 : interpolate(distance, [0, 1], [20, 10], Extrapolation.CLAMP) },
+        shadowOpacity: offlineMissing
+          ? 0
+          : flashRim
+            ? 0.65
+            : isManual
+              ? interpolate(distance, [0, 1], [0.24, 0.08], Extrapolation.CLAMP)
+              : interpolate(distance, [0, 1], [0.5, 0.3], Extrapolation.CLAMP),
+        shadowRadius: flashRim
+          ? 28
+          : isManual
+            ? interpolate(distance, [0, 1], [16, 8], Extrapolation.CLAMP)
+            : interpolate(distance, [0, 1], [32, 16], Extrapolation.CLAMP),
+        shadowOffset: {
+          width: 0,
+          height: flashRim
+            ? 10
+            : isManual
+              ? interpolate(distance, [0, 1], [8, 4], Extrapolation.CLAMP)
+              : interpolate(distance, [0, 1], [20, 10], Extrapolation.CLAMP),
+        },
       } : null),
     };
   });
 
   const inkKind = isManual ? isTruthPage ? 'truth' : 'handbook' : 'role';
   const inkPage = readerInkPage(inkKind, readerPaging(app, inkKind).sourcePage(Math.max(1, pageNum)));
-  const sideDir = translateX < 0 ? 'left' : translateX > 0 ? 'right' : 'center';
 
   // 封面：画布接手前可见；蓄力越满抖得越厉害
   const sealedCoverStyle = useAnimatedStyle(() => {
@@ -2379,9 +2484,15 @@ function TrioPageSlot({
               ? ({
                   boxShadow: `12px 24px 44px -20px ${designAlpha(APP_COLORS.black, 0.78)}, inset 12px 0 18px -12px ${designAlpha(APP_COLORS.black, 0.18)}`,
                 } as unknown as Record<string, unknown>)
-              : ({
-                  boxShadow: `0 30px 60px -28px ${designAlpha(APP_COLORS.black, 0.78)}`,
-                } as unknown as Record<string, unknown>)
+              : isManual
+                ? ({
+                    boxShadow: isCenter
+                      ? `0 12px 28px -8px ${designAlpha(APP_COLORS.black, 0.28)}`
+                      : `0 6px 14px -6px ${designAlpha(APP_COLORS.black, 0.14)}`,
+                  } as unknown as Record<string, unknown>)
+                : ({
+                    boxShadow: `0 30px 60px -28px ${designAlpha(APP_COLORS.black, 0.78)}`,
+                  } as unknown as Record<string, unknown>)
       : null;
   const flashRimMotion = useMemo(
     () => flashRim
@@ -2392,6 +2503,7 @@ function TrioPageSlot({
 
   return (
     <Animated.View
+      testID={isCover ? 'reader-page-slot-cover' : `reader-page-slot-${pageNum}`}
       style={[
         styles.pageSlot,
         {
@@ -2401,6 +2513,9 @@ function TrioPageSlot({
           ...(Platform.OS !== 'web'
             ? {
                 shadowColor: flashRim ? palette.brass : APP_COLORS.black,
+                ...(isManual
+                  ? { elevation: offlineMissing ? 0 : isCenter ? 6 : 2 }
+                  : null),
               }
             : null),
         },
@@ -2427,21 +2542,34 @@ function TrioPageSlot({
         style={StyleSheet.absoluteFill}
       >
         <View
+          testID={isCover ? 'reader-page-paper-cover' : `reader-page-paper-${pageNum}`}
           style={[
             styles.pagePaper,
             radiusStyle,
             {
-              backgroundColor: isCover ? palette.deep : paperBgResolved,
+              backgroundColor: isCover
+                ? palette.deep
+                : isManual && !offlineMissing
+                  ? 'transparent'
+                  : paperBgResolved,
               borderColor: flashRim && Platform.OS === 'web'
                 ? 'transparent'
                 : flashRim
                   ? palette.brass
                   : offlineMissing
                     ? `${palette.ink}42`
-                    : isCenter && !spreadPreviewSide
+                    : !isManual && isCenter && !spreadPreviewSide
                       ? designAlpha(APP_COLORS.white, 0.1)
                       : 'transparent',
-              borderWidth: flashRim && Platform.OS === 'web' ? 0 : flashRim ? 2 : offlineMissing ? 1.5 : 1,
+              borderWidth: flashRim && Platform.OS === 'web'
+                ? 0
+                : flashRim
+                  ? 2
+                  : offlineMissing
+                    ? 1.5
+                    : isManual
+                      ? 0
+                      : 1,
               borderStyle: offlineMissing ? 'dashed' : 'solid',
             },
           ]}
@@ -2480,7 +2608,9 @@ function TrioPageSlot({
               zoomEnabled={false}
               tapEnabled
               interactive
-              contentFit="cover"
+              contentFit={isManual ? 'contain' : 'cover'}
+              aspectRatio={aspectRatio}
+              onImageSize={onImageSize}
               placeholderSource={source}
               fallbackStrokes={app.readerNotes?.strokesFor?.(inkPage) ?? []}
               inkNotes={app.readerNotes}
@@ -2514,7 +2644,8 @@ function TrioPageSlot({
               source={source}
               nightMode={nightMode}
               paperTone={paperTone}
-              contentFit="cover"
+              contentFit={isManual ? 'contain' : 'cover'}
+              onImageSize={onImageSize}
               style={StyleSheet.absoluteFill}
             />
           )}
@@ -2561,22 +2692,7 @@ function TrioPageSlot({
               </Text>
             </View>
           ) : null}
-          {isManual && sideDir !== 'center' ? (
-            <View
-              pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFill,
-                Platform.OS === 'web'
-                  ? ({
-                      backgroundImage:
-                        sideDir === 'left'
-                          ? `linear-gradient(90deg, ${designAlpha(APP_COLORS.black, 0.32)}, ${designAlpha(APP_COLORS.black, 0.04)})`
-                          : `linear-gradient(270deg, ${designAlpha(APP_COLORS.black, 0.32)}, ${designAlpha(APP_COLORS.black, 0.04)})`,
-                    } as unknown as Record<string, unknown>)
-                  : { backgroundColor: designAlpha(APP_COLORS.black, 0.18) },
-              ]}
-            />
-          ) : null}
+          {/* 流程手册相邻页统一通过外层容器 opacity: 0.5 区分层级，不再叠加额外遮罩 */}
           {!isCover && (sealed || opening) && Platform.OS !== 'web' ? (
             <Animated.View
               pointerEvents={sealed ? 'auto' : 'none'}
