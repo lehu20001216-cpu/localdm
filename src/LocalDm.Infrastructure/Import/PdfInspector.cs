@@ -87,23 +87,24 @@ public static class PdfInspector
 
         while (true)
         {
-            var read = stream.Read(buffer, carried, ChunkSize);
-            if (read == 0)
+            var read = ReadExactOrAvailable(stream, buffer, carried, ChunkSize);
+            if (read == 0 && carried == 0)
             {
                 break;
             }
 
             var total = carried + read;
             var span = buffer.AsSpan(0, total);
+            var isFinalChunk = read < ChunkSize;
 
             // Check if a "stream" keyword appears in this window so we can handle or skip the stream body.
-            var scanLimit = read < ChunkSize ? total : Math.Max(0, total - OverlapBytes);
+            var scanLimit = isFinalChunk ? total : Math.Max(0, total - OverlapBytes);
             var streamIdx = FindStreamKeyword(span, scanLimit);
 
             if (streamIdx >= 0)
             {
-                // Analyze text before the "stream" keyword (only the newly-covered portion [carried..streamIdx]
-                // for counting, and full dictionary context before streamIdx for /ObjStm, /Length, /Filter, /Encrypt).
+                // Analyze text before the "stream" keyword. Because the previous chunk stopped at
+                // maxMatchStart = total - keep, [0..carried) has not been scanned yet, so scan from 0.
                 var dictStart = FindPrecedingDictStart(span, streamIdx);
                 var preSlice = span[..streamIdx];
 
@@ -112,10 +113,7 @@ public static class PdfInspector
                     return EncryptedResult();
                 }
 
-                // Count tokens whose start falls in the non-overlapping region [carried..streamIdx]
-                // (or [0..streamIdx] on first chunk).
-                var countFrom = bufferStartOffset == 0 ? 0 : carried;
-                ScanPdfMarkup(span[..streamIdx], countFrom, ref pageObjectCount, ref maxPagesTreeCount);
+                ScanPdfMarkup(preSlice, minMatchStart: 0, ref pageObjectCount, ref maxPagesTreeCount);
 
                 var dictSpan = span[dictStart..streamIdx];
                 var isObjStm = IsObjectStreamDictionary(dictSpan);
@@ -152,16 +150,15 @@ public static class PdfInspector
             }
 
             // No stream keyword in [0..scanLimit): scan markup in this chunk.
-            var markupEnd = read < ChunkSize ? total : scanLimit;
+            var markupEnd = isFinalChunk ? total : scanLimit;
             if (ContainsEncryptEntry(span[..total]))
             {
                 return EncryptedResult();
             }
 
-            var regionStart = bufferStartOffset == 0 ? 0 : carried;
-            ScanPdfMarkup(span[..total], regionStart, ref pageObjectCount, ref maxPagesTreeCount, maxMatchStart: markupEnd);
+            ScanPdfMarkup(span[..total], minMatchStart: 0, ref pageObjectCount, ref maxPagesTreeCount, maxMatchStart: markupEnd);
 
-            if (read < ChunkSize)
+            if (isFinalChunk)
             {
                 break;
             }
@@ -204,7 +201,7 @@ public static class PdfInspector
         var xrefIdx = slice.LastIndexOf(xrefNeedle);
         if (xrefIdx >= 0)
         {
-            var dictStart = FindPrecedingDictStart(slice, xrefIdx);
+            var dictStart = FindPrecedingDictStart(slice, xrefIdx, insideDictionary: true);
             var streamPos = FindStreamKeyword(slice[dictStart..], slice.Length - dictStart);
             var dictSlice = streamPos >= 0 ? slice[dictStart..(dictStart + streamPos)] : slice[dictStart..];
             if (ContainsEncryptEntry(dictSlice))
@@ -407,7 +404,9 @@ public static class PdfInspector
     private static void SkipStreamBody(FileStream stream, long? declaredLength)
     {
         var startPos = stream.Position;
-        if (declaredLength is { } len and >= 0 && startPos + len <= stream.Length)
+        if (declaredLength is { } len and >= 0
+            && startPos <= stream.Length
+            && len <= stream.Length - startPos)
         {
             stream.Position = startPos + len;
             // Verify "endstream" appears shortly after declaredLength; if so, fast-skip succeeded!
@@ -623,12 +622,34 @@ public static class PdfInspector
         return -1;
     }
 
-    private static int FindPrecedingDictStart(ReadOnlySpan<byte> span, int streamIdx)
+    private static int FindPrecedingDictStart(ReadOnlySpan<byte> span, int endIdx, bool insideDictionary = false)
     {
-        var searchStart = Math.Max(0, streamIdx - MaxDictHeaderBytes);
-        var slice = span[searchStart..streamIdx];
-        var lastObj = slice.LastIndexOf("<<"u8);
-        return lastObj >= 0 ? searchStart + lastObj : searchStart;
+        var searchStart = Math.Max(0, endIdx - MaxDictHeaderBytes);
+        var slice = span[searchStart..endIdx];
+        var depth = insideDictionary ? 1 : 0;
+        var seenClose = insideDictionary;
+
+        for (var i = slice.Length - 2; i >= 0; i--)
+        {
+            if (slice[i] == (byte)'>' && slice[i + 1] == (byte)'>')
+            {
+                depth++;
+                seenClose = true;
+                i--;
+            }
+            else if (slice[i] == (byte)'<' && slice[i + 1] == (byte)'<')
+            {
+                if (!seenClose || depth <= 1)
+                {
+                    return searchStart + i;
+                }
+
+                depth--;
+                i--;
+            }
+        }
+
+        return searchStart;
     }
 
     private static bool IsObjectStreamDictionary(ReadOnlySpan<byte> dict)

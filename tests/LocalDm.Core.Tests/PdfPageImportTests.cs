@@ -356,6 +356,152 @@ public sealed class PdfPageImportTests : IDisposable
         Assert.Equal(3, inspection.PageCount);
     }
 
+    [Fact]
+    public void Page_tokens_inside_and_across_64kb_chunk_boundary_are_counted_accurately()
+    {
+        // 1) Page tokens before 65280, strictly inside [65280..65536), straddling 65536, and after 65536.
+        var path = Path.Combine(_root, "chunk-boundary.pdf");
+        var sb = new StringBuilder();
+        sb.Append("%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n");
+        sb.Append("2 0 obj << /Type /Pages /Count 4 >> endobj\n");
+        sb.Append("3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n");
+
+        // Pad to offset 65320 (inside the [65280..65536) overlap window).
+        while (sb.Length < 65320)
+        {
+            sb.Append("% padding line for chunk boundary test\n");
+        }
+        sb.Append("4 0 obj << /Type /Page /Parent 2 0 R >> endobj\n");
+
+        // Pad so "/Type /Page" straddles offset 65536.
+        const string straddlePrefix = "5 0 obj << ";
+        while (sb.Length + straddlePrefix.Length < 65534)
+        {
+            sb.Append(' ');
+        }
+        sb.Append(straddlePrefix);
+        sb.Append("/Type /Page /Parent 2 0 R >> endobj\n");
+        sb.Append("6 0 obj << /Type /Page /Parent 2 0 R >> endobj\n%%EOF\n");
+        File.WriteAllText(path, sb.ToString(), Encoding.Latin1);
+
+        var inspection = ScriptImportService.InspectPdf(path);
+        Assert.False(inspection.IsEncrypted);
+        Assert.Equal(4, inspection.PageCount);
+
+        // 2) Exact 65536-byte file where the final /Type /Page lives inside [65280..65536).
+        var exactPath = Path.Combine(_root, "exact-64kb.pdf");
+        const string tailPage = "\n4 0 obj << /Type /Page /Parent 2 0 R >> endobj\n%%EOF\n";
+        var exactSb = new StringBuilder();
+        exactSb.Append("%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n");
+        exactSb.Append("3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n");
+        var padNeeded = 65536 - exactSb.Length - tailPage.Length;
+        exactSb.Append(new string(' ', padNeeded));
+        exactSb.Append(tailPage);
+        Assert.Equal(65536, exactSb.Length);
+        File.WriteAllText(exactPath, exactSb.ToString(), Encoding.Latin1);
+
+        var exactInspection = ScriptImportService.InspectPdf(exactPath);
+        Assert.False(exactInspection.IsEncrypted);
+        Assert.Equal(2, exactInspection.PageCount);
+    }
+
+    [Fact]
+    public void Stream_with_long_max_length_does_not_overflow_or_throw()
+    {
+        var path = Path.Combine(_root, "long-max-length.pdf");
+        var content =
+            "%PDF-1.4\n"
+            + "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+            + "2 0 obj << /Type /Pages /Count 2 >> endobj\n"
+            + "3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n"
+            + "4 0 obj << /Subtype /Image /Length 9223372036854775807 >>\nstream\n"
+            + "dummy-stream-bytes\nendstream\nendobj\n"
+            + "5 0 obj << /Type /Page /Parent 2 0 R >> endobj\n"
+            + "%%EOF\n";
+        File.WriteAllText(path, content, Encoding.Latin1);
+
+        var inspection = ScriptImportService.InspectPdf(path);
+        Assert.False(inspection.IsEncrypted);
+        Assert.Equal(2, inspection.PageCount);
+    }
+
+    [Fact]
+    public void Compressed_object_stream_with_nested_decode_parms_dict_counts_all_pages()
+    {
+        var path = Path.Combine(_root, "objstm-nested-dict.pdf");
+        var objects = new StringBuilder();
+        var offsets = new List<(int Number, int Offset)>();
+        for (var i = 0; i < 4; i++)
+        {
+            offsets.Add((3 + i, objects.Length));
+            objects.Append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >> ");
+        }
+
+        offsets.Add((2, objects.Length));
+        objects.Append("<< /Type /Pages /Count 4 /Kids [3 0 R 4 0 R 5 0 R 6 0 R] >> ");
+        var header = $"{string.Join(" ", offsets.Select(o => $"{o.Number} {o.Offset}"))} ";
+        var payload = Encoding.Latin1.GetBytes(header + objects);
+
+        using var compressed = new MemoryStream();
+        using (var zlib = new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+        {
+            zlib.Write(payload, 0, payload.Length);
+        }
+
+        var body = compressed.ToArray();
+        // Place /DecodeParms << ... >> AFTER /Type /ObjStm /Filter /FlateDecode /Length so naive
+        // LastIndexOf("<<") would slice off the outer dictionary entries.
+        var prefix = Encoding.Latin1.GetBytes(
+            "%PDF-1.5\n"
+            + "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+            + $"10 0 obj << /Type /ObjStm /N {offsets.Count} /First {header.Length} /Filter /FlateDecode /Length {body.Length} /DecodeParms << /Predictor 12 /Columns 5 >> >>\nstream\n");
+        var suffix = Encoding.Latin1.GetBytes("\nendstream\nendobj\n%%EOF\n");
+
+        using (var file = new FileStream(path, FileMode.Create, FileAccess.Write))
+        {
+            file.Write(prefix, 0, prefix.Length);
+            file.Write(body, 0, body.Length);
+            file.Write(suffix, 0, suffix.Length);
+        }
+
+        var inspection = ScriptImportService.InspectPdf(path);
+        Assert.False(inspection.IsEncrypted);
+        Assert.Equal(4, inspection.PageCount);
+    }
+
+    [Fact]
+    public async Task Folder_scan_with_encrypted_pdf_does_not_throw_and_allows_ignoring_it()
+    {
+        var story = NewStory();
+        WritePdf(Path.Combine(story, "组织", "主持手册.pdf"), pages: 2);
+        WriteEncryptedPdf(Path.Combine(story, "附录", "加密附件.pdf"), useXrefStream: false);
+
+        var service = NewService(new FakeExtractor());
+        var scan = service.Scan(story);
+
+        var normalGroup = Assert.Single(scan.Groups, g => g.Name == "主持手册");
+        var encryptedGroup = Assert.Single(scan.Groups, g => g.Name == "加密附件");
+
+        // Accessing PageCount on scanned groups must never throw on encrypted PDFs.
+        Assert.Equal(2, normalGroup.PageCount);
+        Assert.False(normalGroup.IsPasswordProtected);
+        Assert.Equal(0, encryptedGroup.PageCount);
+        Assert.True(encryptedGroup.IsPasswordProtected);
+
+        // If the encrypted group is still included, ExtractAsync rejects it upfront.
+        var blocked = await service.ExtractAsync(story, scan.Groups, progress: null, TestContext.Current.CancellationToken);
+        Assert.True(blocked.IsBlocked);
+        Assert.Equal(PdfInspector.PasswordProtectedErrorCode, blocked.BlockedCode);
+
+        // If the user marks the encrypted group as Ignore, extraction of the remaining groups succeeds.
+        var filteredGroups = scan.Groups
+            .Select(g => g.Name == "加密附件" ? g with { Kind = ScriptGroupKind.Ignore } : g)
+            .ToArray();
+        var extraction = await service.ExtractAsync(story, filteredGroups, progress: null, TestContext.Current.CancellationToken);
+        Assert.False(extraction.IsBlocked);
+        Assert.Equal(2, extraction.Pages.Count);
+    }
+
     // ===== 辅助 =====
 
     private ScriptImportService NewService(IPageExtractor extractor) =>
