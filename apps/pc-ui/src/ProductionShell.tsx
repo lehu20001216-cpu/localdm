@@ -321,6 +321,77 @@ function formatPhaseClock(seconds: number | undefined): string {
   return `${mm}:${ss}`
 }
 
+type SessionClockAnchor = Pick<
+  PcShellSnapshot['session'],
+  'hasSession' | 'state' | 'label' | 'phaseElapsedSeconds' | 'sessionElapsedBaseSeconds' | 'sessionClockRunning' | 'sessionActiveSinceUtc' | 'phaseClockBaseElapsedSeconds'
+>
+
+function computeSessionElapsedSeconds(session: SessionClockAnchor, nowMs: number): number {
+  const base = Math.max(0, Math.floor(session.sessionElapsedBaseSeconds ?? 0))
+  if (!session.sessionClockRunning || !session.sessionActiveSinceUtc) return base
+  const activeSinceMs = Date.parse(session.sessionActiveSinceUtc)
+  if (!Number.isFinite(activeSinceMs)) return base
+  const runningDelta = Math.max(0, Math.floor((nowMs - activeSinceMs) / 1000))
+  return base + runningDelta
+}
+
+function computePhaseElapsedSeconds(session: SessionClockAnchor, nowMs: number): number {
+  if (session.sessionElapsedBaseSeconds === undefined) {
+    return Math.max(0, Math.floor(session.phaseElapsedSeconds ?? 0))
+  }
+  const total = computeSessionElapsedSeconds(session, nowMs)
+  const phaseBase = Math.max(0, Math.floor(session.phaseClockBaseElapsedSeconds ?? 0))
+  return Math.max(0, total - phaseBase)
+}
+
+function formatSessionClock(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds))
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+}
+
+function useClockNowMs(running: boolean, activeSinceUtc?: string | null, anchorKey?: string): number {
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    if (!running || !activeSinceUtc) return
+    setNowMs(Date.now())
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [running, activeSinceUtc, anchorKey])
+  return nowMs
+}
+
+const PhaseClockText = memo(function PhaseClockText({
+  session,
+  compact = false,
+}: {
+  session: SessionClockAnchor
+  compact?: boolean
+}) {
+  const running = session.sessionClockRunning === true && !!session.sessionActiveSinceUtc
+  const anchorKey = `${session.sessionElapsedBaseSeconds ?? ''}|${session.phaseClockBaseElapsedSeconds ?? ''}`
+  const nowMs = useClockNowMs(running, session.sessionActiveSinceUtc, anchorKey)
+  const formatted = formatPhaseClock(computePhaseElapsedSeconds(session, nowMs))
+  return <>{compact ? formatted.replace(/^0(\d:)/, '$1') : formatted}</>
+})
+
+const SessionClockText = memo(function SessionClockText({
+  session,
+  fallbackLabel = '',
+}: {
+  session?: SessionClockAnchor
+  fallbackLabel?: string
+}) {
+  const running = session?.sessionClockRunning === true && !!session.sessionActiveSinceUtc
+  const anchorKey = `${session?.sessionElapsedBaseSeconds ?? ''}|${session?.state ?? ''}`
+  const nowMs = useClockNowMs(running, session?.sessionActiveSinceUtc, anchorKey)
+  if (!session) return <>{fallbackLabel}</>
+  if (!session.hasSession || session.state === 'Prepared') return null
+  if (session.sessionElapsedBaseSeconds === undefined) {
+    return <>{session.label || fallbackLabel}</>
+  }
+  return <>{formatSessionClock(computeSessionElapsedSeconds(session, nowMs))}</>
+})
+
 function extractChapterPhaseNumber(text: string): string | null {
   const match = text.match(/第([一二三四五六七八九十百\d]+)环/)
   return match ? match[1] : null
@@ -2579,12 +2650,14 @@ const HostCountdownHero = memo(function HostCountdownHero({
 const HostChatLogItem = memo(function HostChatLogItem({
   message,
   sessionLabel,
+  sessionClock,
   lineIndex,
   isHostSpeaking,
   onReplay,
 }: {
   message: PcShellSnapshot['host']['messages'][number]
   sessionLabel: string
+  sessionClock?: SessionClockAnchor
   lineIndex: number | undefined
   isHostSpeaking: boolean
   onReplay: (messageId: string) => void
@@ -2593,9 +2666,12 @@ const HostChatLogItem = memo(function HostChatLogItem({
     return <div className="log-sep">{message.text}</div>
   }
   if (message.author === '流程已调整') {
+    const hasSessionTime = sessionClock
+      ? sessionClock.hasSession && sessionClock.state !== 'Prepared' && (sessionClock.sessionElapsedBaseSeconds !== undefined || !!sessionClock.label)
+      : !!sessionLabel
     return (
       <div className="log-item fy-log-m is-fresh">
-        <div className="log-who">流程已调整{sessionLabel && <time> {sessionLabel}</time>}</div>
+        <div className="log-who">流程已调整{hasSessionTime && <time> <SessionClockText session={sessionClock} fallbackLabel={sessionLabel} /></time>}</div>
         <p className="log-p">{message.text}</p>
       </div>
     )
@@ -2626,6 +2702,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
   open,
   messages,
   sessionLabel,
+  sessionClock,
   hasEarlierMessages,
   isLoadingEarlierMessages,
   isHostSpeaking,
@@ -2638,6 +2715,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
   open: boolean
   messages: PcShellSnapshot['host']['messages']
   sessionLabel: string
+  sessionClock?: SessionClockAnchor
   hasEarlierMessages: boolean
   isLoadingEarlierMessages: boolean
   isHostSpeaking: boolean
@@ -2775,7 +2853,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
         <div className="log-hd">
           <span>本局记录</span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <span>{sessionLabel}</span>
+            <span data-testid="log-session-clock"><SessionClockText session={sessionClock} fallbackLabel={sessionLabel} /></span>
             {onCloseLog && (
               <button type="button" className="log-close press" aria-label="关闭本局记录" onClick={onCloseLog}>
                 <X size={13} aria-hidden="true" />
@@ -2805,6 +2883,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
                   key={m.id}
                   message={m}
                   sessionLabel={sessionLabel}
+                  sessionClock={sessionClock}
                   lineIndex={logLineIndex.get(m.id)}
                   isHostSpeaking={isHostSpeaking}
                   onReplay={onReplay}
@@ -4471,7 +4550,7 @@ function ProductionHost({
   const pauseRestoring = pauseRevealing
   const currentPhase = session.phases.find(p => p.isCurrent) ?? session.phases[0]
   const prepared = !session.hasSession || session.state === 'Prepared'
-  const showLaunch = prepared || (session.hasSession && session.state !== 'Prepared' && currentPhase?.number === 1 && session.label === '0:00' && !host.countdownStatus)
+  const showLaunch = prepared || (session.hasSession && session.state !== 'Prepared' && currentPhase?.number === 1 && !session.sessionClockRunning && session.label === '0:00' && !host.countdownStatus)
   const countdownStatusText = (host.countdownStatus ?? '').trim()
   const countdownRemaining = parseCountdownSeconds(countdownStatusText)
   const countdownEnded = (countdownRemaining === null && /倒计时结束/.test(countdownStatusText)) || countdownRemaining === 0
@@ -5060,7 +5139,7 @@ function ProductionHost({
               </button>))}
           </div>
         </> : <>
-          <div className="clk"><b className="num" title="仅当前环节计时">{formatPhaseClock(session.phaseElapsedSeconds).replace(/^0(\d:)/,'$1')}</b></div>
+          <div className="clk"><b className="num" title="仅当前环节计时"><PhaseClockText session={session} compact /></b></div>
           <div className="seats">
             {(() => {
               const hasSeats = (tablet?.seats?.length ?? 0) > 0
@@ -5256,6 +5335,7 @@ function ProductionHost({
             open={logOpen}
             messages={host.messages}
             sessionLabel={session.label}
+            sessionClock={session}
             hasEarlierMessages={!!host.hasEarlierMessages}
             isLoadingEarlierMessages={!!host.isLoadingEarlierMessages}
             isHostSpeaking={host.isSpeaking}
@@ -5295,6 +5375,7 @@ function ProductionHost({
             open={logOpen}
             messages={host.messages}
             sessionLabel={session.label}
+            sessionClock={session}
             hasEarlierMessages={!!host.hasEarlierMessages}
             isLoadingEarlierMessages={!!host.isLoadingEarlierMessages}
             isHostSpeaking={host.isSpeaking}
@@ -6207,7 +6288,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [truthConsole, setTruthConsole] = useState(false)
   const inActiveHost = !!state && effectivePage === 'host' && state.session.hasSession && state.session.state !== 'Prepared'
   const launchScreen = !!state && state.session.hasSession && state.session.state !== 'Prepared'
-    && state.session.phases.find(phase => phase.isCurrent)?.number === 1 && state.session.label === '0:00' && !state.host.countdownStatus
+    && state.session.phases.find(phase => phase.isCurrent)?.number === 1 && !state.session.sessionClockRunning && state.session.label === '0:00' && !state.host.countdownStatus
   const showBackdropControl = !!(state && inActiveHost && !launchScreen && publicHostBackdropHash(state))
   const showTruthTopbarReturn = !!(state && inActiveHost && !launchScreen && state.session.revealedText?.trim() && !truthConsole)
   const hasControls = !!state && hasStageControlContent(state)
@@ -6660,7 +6741,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     {state.session.title}
                     {phaseText ? <> · <strong>{phaseText}</strong></> : null}
                     {' · '}
-                    <span className="phase-clock" title="仅当前环节计时">{formatPhaseClock(state.session.phaseElapsedSeconds)}</span>
+                    <span className="phase-clock" title="仅当前环节计时"><PhaseClockText session={state.session} /></span>
                   </>
                 )
               })()

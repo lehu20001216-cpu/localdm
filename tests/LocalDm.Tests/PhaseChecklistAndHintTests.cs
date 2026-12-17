@@ -779,18 +779,42 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
 
         await fixture.Host.Session.ExecuteAsync(GameCommandType.Start);
         await WaitUntilAsync(() => !fixture.Host.IsBusy);
-        Assert.Equal("0:00", router.Snapshot().Session.Label);
-        await WaitUntilAsync(() => router.Snapshot().Session.Label == "0:01");
+        var started = router.Snapshot().Session;
+        Assert.Equal("0:00", started.Label);
+        Assert.Equal(true, started.SessionClockRunning);
+        Assert.Equal(0, started.SessionElapsedBaseSeconds);
+        Assert.False(string.IsNullOrWhiteSpace(started.SessionActiveSinceUtc));
 
+        await Task.Delay(1100, ct);
         await fixture.Host.Session.ExecuteAsync(GameCommandType.Pause);
         await WaitUntilAsync(() => !fixture.Host.IsBusy);
-        var pausedLabel = router.Snapshot().Session.Label;
+        var paused = router.Snapshot().Session;
+        Assert.Equal(false, paused.SessionClockRunning);
+        Assert.Null(paused.SessionActiveSinceUtc);
+        Assert.True(paused.SessionElapsedBaseSeconds >= 1, $"Expected >= 1s active elapsed after playing, got {paused.SessionElapsedBaseSeconds}");
+        Assert.NotEqual("0:00", paused.Label);
+
+        var pausedBase = paused.SessionElapsedBaseSeconds;
+        var pausedLabel = paused.Label;
         await Task.Delay(1100, ct);
-        Assert.Equal(pausedLabel, router.Snapshot().Session.Label);
+        var stillPaused = router.Snapshot().Session;
+        Assert.Equal(pausedBase, stillPaused.SessionElapsedBaseSeconds);
+        Assert.Equal(pausedLabel, stillPaused.Label);
 
         await fixture.Host.Session.ExecuteAsync(GameCommandType.Resume);
         await WaitUntilAsync(() => !fixture.Host.IsBusy);
-        await WaitUntilAsync(() => router.Snapshot().Session.Label != pausedLabel);
+        var resumed = router.Snapshot().Session;
+        Assert.Equal(true, resumed.SessionClockRunning);
+        Assert.False(string.IsNullOrWhiteSpace(resumed.SessionActiveSinceUtc));
+
+        await Task.Delay(1100, ct);
+        await fixture.Host.Session.ExecuteAsync(GameCommandType.Pause);
+        await WaitUntilAsync(() => !fixture.Host.IsBusy);
+        var pausedAgain = router.Snapshot().Session;
+        Assert.Equal(false, pausedAgain.SessionClockRunning);
+        Assert.Null(pausedAgain.SessionActiveSinceUtc);
+        Assert.True(pausedAgain.SessionElapsedBaseSeconds > pausedBase, $"Expected elapsed seconds to advance past {pausedBase}, got {pausedAgain.SessionElapsedBaseSeconds}");
+        Assert.NotEqual(pausedLabel, pausedAgain.Label);
     }
 
     [Fact]

@@ -48,7 +48,7 @@ public sealed class PcWebViewWindow : Window
     private bool _coreReady;
     private PcShellCommandRouter? _router;
     private PcSnapshotCoalescer? _coalescer;
-    private readonly DispatcherTimer _updates = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private PcShellSubscription? _shellSubscription;
     private readonly JsonSerializerOptions _wireJson = new(JsonSerializerDefaults.Web);
     private Guid _epoch;
     private Action<double>? _persistZoom;
@@ -144,13 +144,13 @@ public sealed class PcWebViewWindow : Window
             _maximizeHook = null;
             _hwndSource = null;
             _closed = true;
-            _updates.Stop();
+            _shellSubscription?.Dispose();
+            _shellSubscription = null;
             _coalescer?.Dispose();
             _coalescer = null;
             _ready.TrySetCanceled();
             Browser.Dispose();
         };
-        _updates.Tick += (_, _) => _coalescer?.ScheduleThrottled();
         SourceInitialized += (_, _) =>
         {
             if (_closed) return;
@@ -324,32 +324,9 @@ public sealed class PcWebViewWindow : Window
 
     private void SubscribeShell(ShellViewModel shell)
     {
-        PropertyChangedEventHandler onChange = (_, e) => _coalescer?.NotifyChange(e.PropertyName);
-        NotifyCollectionChangedEventHandler onMessagesChanged = (_, _) => _coalescer?.NotifyChange("Messages");
-        shell.PropertyChanged += onChange;
-        shell.Host.PropertyChanged += onChange;
-        shell.Host.Messages.CollectionChanged += onMessagesChanged;
-        shell.Host.Session.PropertyChanged += onChange;
-        shell.Setup.PropertyChanged += onChange;
-        shell.Library.PropertyChanged += onChange;
-        if (shell.Library.Tablet is INotifyPropertyChanged tablet) tablet.PropertyChanged += onChange;
-        PropertyChangedEventHandler onShellImportChanged = (_, e) =>
-        {
-            if (e.PropertyName == nameof(ShellViewModel.Import) && shell.Import is INotifyPropertyChanged imp)
-                imp.PropertyChanged += onChange;
-        };
-        shell.PropertyChanged += onShellImportChanged;
-        Closed += (_, _) =>
-        {
-            shell.PropertyChanged -= onChange;
-            shell.PropertyChanged -= onShellImportChanged;
-            shell.Host.PropertyChanged -= onChange;
-            shell.Host.Messages.CollectionChanged -= onMessagesChanged;
-            shell.Host.Session.PropertyChanged -= onChange;
-            shell.Setup.PropertyChanged -= onChange;
-            shell.Library.PropertyChanged -= onChange;
-            if (shell.Library.Tablet is INotifyPropertyChanged t) t.PropertyChanged -= onChange;
-        };
+        if (_router is null) return;
+        _shellSubscription?.Dispose();
+        _shellSubscription = new PcShellSubscription(shell, _router, prop => _coalescer?.NotifyChange(prop));
     }
     private bool HandleWindowCommand(PcRequest request)
     {
@@ -622,7 +599,7 @@ public sealed class PcWebViewWindow : Window
                 {
                     if (_closed) return;
                     if (e.IsSuccess && IsAllowedDocumentSource(core.Source))
-                    { _documentLoaded = true; _ready.TrySetResult(); PublishSnapshot(force: true); if (_router is not null) _updates.Start(); }
+                    { _documentLoaded = true; _ready.TrySetResult(); PublishSnapshot(force: true); }
                     else
                     { ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。")); }
                 };
@@ -632,7 +609,6 @@ public sealed class PcWebViewWindow : Window
                     _coreReady = false;
                     _coreEventsWired = false;
                     _contextScriptId = null;
-                    _updates.Stop();
                     ShowFailure();
                     _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。"));
                 };

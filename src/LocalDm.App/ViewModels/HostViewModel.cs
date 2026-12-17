@@ -580,6 +580,32 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
     }
 
+    internal (long SessionBaseElapsedSeconds, bool ClockRunning, DateTimeOffset? ActiveSinceUtc, long PhaseBaseElapsedSeconds, long StablePhaseElapsedSeconds) GetSessionClockAnchor()
+    {
+        var session = _session.Session;
+        if (session is null || session.State == SessionState.Prepared)
+        {
+            _phaseClockSessionId = session?.SessionId;
+            _phaseClockPhaseId = session?.CurrentPhaseId;
+            _phaseClockBaseElapsedSeconds = 0;
+            return (0, false, null, 0, 0);
+        }
+
+        if (!string.Equals(_phaseClockSessionId, session.SessionId, StringComparison.Ordinal)
+            || !string.Equals(_phaseClockPhaseId, session.CurrentPhaseId, StringComparison.Ordinal))
+        {
+            _phaseClockSessionId = session.SessionId;
+            _phaseClockPhaseId = session.CurrentPhaseId;
+            _phaseClockBaseElapsedSeconds = SessionClock.ElapsedSeconds(session, DateTimeOffset.UtcNow);
+        }
+
+        var sessionBase = Math.Max(0, session.ElapsedActiveSeconds);
+        var phaseBase = Math.Max(0, _phaseClockBaseElapsedSeconds);
+        var running = session.ActiveSinceUtc is not null;
+        var stablePhaseElapsed = Math.Max(0, sessionBase - phaseBase);
+        return (sessionBase, running, session.ActiveSinceUtc, phaseBase, stablePhaseElapsed);
+    }
+
     private void SetSpeakingMessage(ChatMessage? message)
     {
         if (!ReferenceEquals(_speakingMessage, message))
