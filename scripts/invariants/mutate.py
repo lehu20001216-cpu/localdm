@@ -66,14 +66,36 @@ def verify_doc_sync(manifest: dict[str, Any], doc_path: pathlib.Path) -> list[st
     return errors
 
 
-def evaluate_probe(probe: dict[str, Any], text: str) -> list[str]:
+def resolve_probe_file(
+    repo_root: pathlib.Path, probe: dict[str, Any]
+) -> tuple[str | None, pathlib.Path | None, str]:
+    """Resolve a probe's target file from either 'file' or an ordered 'files' candidate list."""
+    if "files" in probe:
+        candidates = probe["files"]
+        if not isinstance(candidates, list) or not candidates:
+            return None, None, "probe 'files' must be a non-empty list"
+        for rel_path in candidates:
+            target = repo_root / rel_path
+            if target.exists():
+                return rel_path, target, rel_path
+        return None, None, f"none of candidate files exist: {', '.join(candidates)}"
+    rel_path = probe.get("file")
+    if not rel_path:
+        return None, None, "probe missing 'file' or 'files'"
+    target = repo_root / rel_path
+    if not target.exists():
+        return None, None, f"missing file {rel_path}"
+    return rel_path, target, rel_path
+
+
+def evaluate_probe(probe: dict[str, Any], text: str, file_label: str) -> list[str]:
     failures: list[str] = []
     for pat in probe.get("mustMatch", []):
         if not re.search(pat, text, re.MULTILINE):
-            failures.append(f"missing pattern /{pat}/ in {probe['file']}")
+            failures.append(f"missing pattern /{pat}/ in {file_label}")
     for pat in probe.get("mustNotMatch", []):
         if re.search(pat, text, re.MULTILINE):
-            failures.append(f"forbidden pattern /{pat}/ matched in {probe['file']}")
+            failures.append(f"forbidden pattern /{pat}/ matched in {file_label}")
     return failures
 
 
@@ -97,13 +119,12 @@ def run_check(repo_root: pathlib.Path, manifest: dict[str, Any], doc_path: pathl
 
         inv_errors: list[str] = []
         for probe in probes:
-            rel_path = probe["file"]
-            target = repo_root / rel_path
-            if not target.exists():
-                inv_errors.append(f"missing file {rel_path}")
+            rel_path, target, detail = resolve_probe_file(repo_root, probe)
+            if target is None or rel_path is None:
+                inv_errors.append(detail)
                 continue
             content = target.read_text(encoding="utf-8")
-            inv_errors.extend(evaluate_probe(probe, content))
+            inv_errors.extend(evaluate_probe(probe, content, rel_path))
 
         if inv_errors:
             failed_items.append((inv_id, inv_errors))
@@ -139,18 +160,18 @@ def run_self_test(repo_root: pathlib.Path, manifest: dict[str, Any], doc_path: p
             uncaught.append(f"{inv_id}: no probes configured")
             continue
         for probe in probes:
-            target = repo_root / probe["file"]
-            if not target.exists():
-                uncaught.append(f"{inv_id}: missing {probe['file']}")
+            rel_path, target, detail = resolve_probe_file(repo_root, probe)
+            if target is None or rel_path is None:
+                uncaught.append(f"{inv_id}: {detail}")
                 continue
             content = target.read_text(encoding="utf-8")
-            if evaluate_probe(probe, content):
-                uncaught.append(f"{inv_id}: baseline probe failed on {probe['file']}")
+            if evaluate_probe(probe, content, rel_path):
+                uncaught.append(f"{inv_id}: baseline probe failed on {rel_path}")
                 continue
             for pat in probe.get("mustMatch", []):
                 mutated = re.sub(pat, "", content, flags=re.MULTILINE)
-                if not evaluate_probe(probe, mutated):
-                    uncaught.append(f"{inv_id}: mutating /{pat}/ in {probe['file']} was not caught")
+                if not evaluate_probe(probe, mutated, rel_path):
+                    uncaught.append(f"{inv_id}: mutating /{pat}/ in {rel_path} was not caught")
 
     if uncaught:
         for item in uncaught:
