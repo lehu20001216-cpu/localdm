@@ -204,4 +204,30 @@ describe('窄窗场控抽屉（<=1100px）对齐第二版原稿', () => {
 
     adapter.dispose()
   })
+
+  it('窄窗抽屉收起时以兜底横幅展示会话与平板错误，展开后改为抽屉内联提示且不重复 alert', async () => {
+    setViewportWidth(1040)
+    const snap = createHostSnapshot(1)
+    snap.session.status = '本环写入失败'
+    snap.session.statusIsSuccess = false
+    snap.tablet = { ...snap.tablet!, error: '平板端口占用' }
+    const { adapter } = mountHost(snap)
+
+    const edge = await screen.findByRole('button', { name: '展开场控抽屉' })
+    const fallback = screen.getByTestId('stage-error-toast')
+    expect(fallback.getAttribute('role')).toBe('alert')
+    expect(fallback.textContent).toContain('本环写入失败')
+    expect(fallback.textContent).toContain('平板端口占用')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+
+    fireEvent.click(edge)
+    const drawer = screen.getByTestId('host-control-drawer')
+    expect(screen.queryByTestId('stage-error-toast')).toBeNull()
+    const drawerAlerts = within(drawer).getAllByRole('alert')
+    expect(drawerAlerts).toHaveLength(2)
+    expect(drawerAlerts[0].textContent).toBe('本环写入失败')
+    expect(drawerAlerts[1].textContent).toBe('平板端口占用')
+
+    adapter.dispose()
+  })
 })

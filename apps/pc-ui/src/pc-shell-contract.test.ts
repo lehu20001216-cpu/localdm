@@ -126,14 +126,35 @@ describe('命令重试安全分类、设置串行判定与 MinerU 探测契约',
     expect(isEmptyCommand('settings.check-mineru')).toBe(true)
   })
 
-  it('将 settings.* 与 window.zoom 识别为需串行 FIFO 执行的命令',()=>{
+  it('将 settings.*、window.zoom 与 host.set-bgm-volume 识别为需串行 FIFO 执行的命令',async ()=>{
     expect(isSerializedSettingsOrZoomCommand('settings.save')).toBe(true)
     expect(isSerializedSettingsOrZoomCommand('settings.check-diagnostics')).toBe(true)
     expect(isSerializedSettingsOrZoomCommand('settings.check-mineru')).toBe(true)
     expect(isSerializedSettingsOrZoomCommand('window.zoom')).toBe(true)
+    expect(isSerializedSettingsOrZoomCommand('host.set-bgm-volume')).toBe(true)
     expect(isSerializedSettingsOrZoomCommand('window.minimize')).toBe(false)
     expect(isSerializedSettingsOrZoomCommand('host.send')).toBe(false)
     expect(isSerializedSettingsOrZoomCommand('session.advance')).toBe(false)
+
+    let receive:(data:unknown)=>void=()=>{}
+    const sent:Array<{requestId:string;command:string;payload:unknown}>=[]
+    const transport:PcTransport={
+      send:msg=>{sent.push({requestId:msg.requestId,command:msg.command,payload:msg.payload})},
+      subscribe:listener=>{receive=listener;return()=>{}},
+    }
+    const adapter=new WebView2Adapter(transport,{epoch,revision:1})
+    try{
+      const p1=adapter.command({command:'host.set-bgm-volume',payload:{volume:20}})
+      const p2=adapter.command({command:'host.set-bgm-volume',payload:{volume:80}})
+      expect(sent).toHaveLength(1)
+      expect(sent[0].payload).toEqual({volume:20})
+      receive({version:1,requestId:sent[0].requestId,epoch,revision:1,ok:true,data:{accepted:true,command:'host.set-bgm-volume'}})
+      await p1
+      expect(sent).toHaveLength(2)
+      expect(sent[1].payload).toEqual({volume:80})
+      receive({version:1,requestId:sent[1].requestId,epoch,revision:1,ok:true,data:{accepted:true,command:'host.set-bgm-volume'}})
+      await p2
+    }finally{adapter.dispose()}
   })
 
   it('严格校验 MinerU 实时探测载荷，并诚实降级未验证状态而不伪造可用',()=>{
