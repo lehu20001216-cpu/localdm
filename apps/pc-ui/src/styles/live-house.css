@@ -538,6 +538,11 @@
   grid-column: 1;
   justify-self: end;
 }
+#dm-v2 .sc[data-live-scene="truth"] .fy-log-backdrop.is-open,
+#dm-v2.nw .sc[data-live-scene="host"] .fy-log-backdrop.is-open {
+  top: var(--v2-top-h);
+  z-index: 18;
+}
 #dm-v2:not(.nw) .sc[data-live-scene="host"] .fy-log-backdrop.is-open {
   pointer-events: none;
   background: transparent;

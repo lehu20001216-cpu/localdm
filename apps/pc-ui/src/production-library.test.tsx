@@ -224,18 +224,24 @@ describe('PC 端剧本库 3D 书架', () => {
     await waitFor(() => expect(screen.getByRole('option', { name: /测试剧本 06/ })).toHaveAttribute('aria-selected', 'true'))
   })
 
-  it.each([5, 10, 24])('%i 本均可通过单个书架入口访问，最后一本可选中且可打开', async count => {
+  it.each([5, 10, 24])('%i 本均可通过单个书架入口访问，最后一本可选中且通过回车或看详情打开（双击不误触）', async count => {
     const rows = makeRows(count)
     mountShell(rows)
     const shelf = await screen.findByRole('listbox', { name: '剧本架' })
     await waitFor(() => expect(within(shelf).getAllByRole('option')).toHaveLength(count))
     expect(within(shelf).getAllByRole('option').filter(item => item.tabIndex === 0)).toHaveLength(1)
     const last = within(shelf).getAllByRole('option').at(-1)!
+    fireEvent.click(last)
     fireEvent.doubleClick(last)
     expect(last).toHaveAttribute('aria-selected', 'true')
-    const detail = await screen.findByRole('dialog', { name: new RegExp(rows[count - 1].title) })
+    expect(screen.queryByTestId('shelf-detail')).toBeNull()
+    fireEvent.keyDown(last, { key: 'Enter' })
+    const detail = await screen.findByTestId('shelf-detail')
     expect(within(detail).getByRole('heading', { name: rows[count - 1].title })).toBeInTheDocument()
     expect(screen.queryByTestId('shelf-empty')).toBeNull()
+    // 再次点击顶部导航「剧本库」直接收起详情回到书架
+    fireEvent.click(within(screen.getByTestId('topbar-nav')).getByRole('button', { name: '剧本库' }))
+    await waitFor(() => expect(screen.queryByTestId('shelf-detail')).toBeNull())
   })
 
   it('5 本剧本与长混排书名在抽屉关闭与打开详情间切换正常，且长书名自动缩字号', async () => {
@@ -667,7 +673,7 @@ describe('PC 端剧本库 3D 书架', () => {
     await screen.findByRole('option', { name: new RegExp(title) })
     const trigger = screen.getByRole('button', { name: '看详情' })
     fireEvent.click(trigger)
-    const detail = await screen.findByRole('dialog', { name: new RegExp(title) })
+    const detail = await screen.findByRole('region', { name: new RegExp(title) })
     expect(within(detail).getByRole('heading', { name: title })).toHaveAttribute('title', title)
     fireEvent.keyDown(detail, { key: 'Escape' })
     await waitFor(() => expect(trigger).toHaveFocus())

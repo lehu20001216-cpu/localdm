@@ -53,7 +53,12 @@ internal static class PublicCoverStore
             var approval = Path.Combine(folder, "cover.json");
             var image = Path.Combine(folder, "cover.png");
             // 管理员配置的包外槽位始终优先；有槽位但授权不完整也不偷用以前的选择。
-            if (!CoverSelectionStore.External(root.FullName, package)) return CoverSelectionStore.Load(packages.FullName, package);
+            if (!CoverSelectionStore.External(root.FullName, package))
+            {
+                if (CoverSelectionStore.HasRecord(root.FullName, package))
+                    return CoverSelectionStore.Load(packages.FullName, package);
+                return LoadAutomatic(root.FullName, package);
+            }
             if (!SafePath(folder) || !File.Exists(approval)) return null;
             using var approvalFile = Open(approval, 4096, out var approvalStamp);
             var data = ReadBytes(approvalFile);
@@ -77,6 +82,48 @@ internal static class PublicCoverStore
             // 可选的外部资料不应使已安装剧本无法开局。
             return null;
         }
+    }
+
+    private static PublicCover? LoadAutomatic(string root, ScriptPackage package)
+    {
+        foreach (var candidate in ReviewedArtwork.Eligible(package))
+        {
+            try
+            {
+                var path = ReviewedArtwork.Resolve(root, package, candidate);
+                if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal)
+                    || Path.GetFullPath(path) != path || path.AsSpan(2).Contains(':')
+                    || new DriveInfo(Path.GetPathRoot(path)!).DriveType != DriveType.Fixed)
+                    continue;
+                using var file = Open(path, 8 * 1024 * 1024, out var sourceStamp);
+                var raw = ReadBytes(file);
+                if (ReviewedArtwork.Digest(raw) != candidate.ContentHash) continue;
+                var png = PublicCoverImage.Normalize(raw, Path.GetExtension(path).ToLowerInvariant());
+                var derived = PublicCoverImage.Create(png);
+                bool Current()
+                {
+                    try
+                    {
+                        if (CoverSelectionStore.External(root, package) || CoverSelectionStore.HasRecord(root, package))
+                            return false;
+                        using var now = Open(path, 8 * 1024 * 1024, out var currentStamp);
+                        return currentStamp == sourceStamp;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                    {
+                        return false;
+                    }
+                }
+                return new PublicCover(package.PackageId, package.Version, package.Identity, derived.Jpeg, derived.Url, derived.Palette, Current);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                or FormatException or ArgumentException or NotSupportedException or InvalidOperationException
+                or ExternalException or System.Security.SecurityException or OverflowException)
+            {
+                continue;
+            }
+        }
+        return null;
     }
 
     private static bool IsCurrent(string approval, byte[] data, Stamp approvalStamp, string image, Stamp imageStamp)
