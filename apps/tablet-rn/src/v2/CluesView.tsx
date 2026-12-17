@@ -165,9 +165,10 @@ export function CluesView(p: CluesViewProps) {
           <V2Pressable testID="cards-filter-bookmarked" accessibilityLabel="仅看已收藏"
             {...toggleButtonA11y(bookmarkedOnly)}
             onPress={() => narrow({ bookmarkedOnly: !bookmarkedOnly })}
-            style={[styles.chip, { borderColor: bookmarkedOnly ? c.acc : c.hair, backgroundColor: bookmarkedOnly ? mix(c.acc, 0.16) : 'transparent' }]}>
+            style={styles.bookmarkTab}>
             <Icon name={bookmarkedOnly ? 'starFill' : 'star'} size={15} color={bookmarkedOnly ? c.acc : c.ink2} />
-            <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: bookmarkedOnly ? '700' : '500', color: bookmarkedOnly ? c.acc : c.ink2 }}>已收藏</Text>
+            <Text style={{ fontFamily: SONG, fontSize: 18, fontWeight: bookmarkedOnly ? '600' : '500', color: bookmarkedOnly ? c.ink : c.ink2 }}>已收藏</Text>
+            {bookmarkedOnly && <View style={[styles.line, { backgroundColor: c.acc }]} />}
           </V2Pressable>
         </View>
         <View testID="cards-search-box" style={[styles.search, { borderColor: searchFocused ? c.acc : c.ink3 }]}>
@@ -488,6 +489,7 @@ const styles = StyleSheet.create({
   facetRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 16 },
   facetDivider: { width: 1, height: 16, marginHorizontal: 4 },
   chip: { height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  bookmarkTab: { height: 46, flexDirection: 'row', alignItems: 'center', gap: 5 },
   search: { flexBasis: 230, flexShrink: 1, minWidth: 140, maxWidth: 230, height: 46, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1.5 },
   input: { flex: 1, minWidth: 0, height: 46, padding: 0, fontSize: 17 },
   pin: { position: 'absolute', right: 48, zIndex: 9, flexDirection: 'row', alignItems: 'flex-end', gap: 16 },

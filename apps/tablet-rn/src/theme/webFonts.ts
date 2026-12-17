@@ -23,6 +23,14 @@ export function ensureWebFonts(): void {
         user-select: text;
         -webkit-user-select: text;
       }
+      [role="button"]:focus:not(:focus-visible),
+      [role="tab"]:focus:not(:focus-visible),
+      button:focus:not(:focus-visible) {
+        outline: none;
+      }
+      html:not([data-localdm-kbd="1"]) [data-localdm-auto-focus="1"]:focus {
+        outline: none;
+      }
       @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after {
           animation-duration: .01ms !important;
@@ -33,6 +41,32 @@ export function ensureWebFonts(): void {
       }
     `;
     head.appendChild(style);
+  }
+
+  const rootEl = document.documentElement;
+  if (rootEl && !rootEl.hasAttribute('data-localdm-modality-bound')) {
+    rootEl.setAttribute('data-localdm-modality-bound', '1');
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (
+          e.key === 'Tab' ||
+          e.key === 'Enter' ||
+          e.key === ' ' ||
+          e.key === 'Escape' ||
+          e.key.startsWith('Arrow')
+        ) {
+          rootEl.setAttribute('data-localdm-kbd', '1');
+        }
+      },
+      true,
+    );
+    const clearKbd = () => {
+      rootEl.removeAttribute('data-localdm-kbd');
+    };
+    document.addEventListener('pointerdown', clearKbd, true);
+    document.addEventListener('mousedown', clearKbd, true);
+    document.addEventListener('touchstart', clearKbd, true);
   }
 }
 

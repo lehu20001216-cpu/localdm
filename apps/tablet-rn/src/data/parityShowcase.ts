@@ -396,6 +396,7 @@ export function applyParitySceneQuery(
       });
       app.catalog = {
         ...app.catalog,
+        storyState: 'None',
         storyTitle: '雨停之前',
         devices: [
           { id: 'd1', label: '林夕的 iPad', isAdmin: true, isSelf: true, roleName: null, online: true },
@@ -417,6 +418,7 @@ export function applyParitySceneQuery(
       });
       app.catalog = {
         ...app.catalog,
+        storyState: 'None',
         devices: [
           { id: 'd1', label: '林夕的 iPad', isAdmin: true, isSelf: true, roleName: null, online: true },
           { id: 'd2', label: '陈默的 iPad', isAdmin: false, isSelf: false, roleName: null, online: true },

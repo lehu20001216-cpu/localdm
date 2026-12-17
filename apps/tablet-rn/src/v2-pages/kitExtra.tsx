@@ -332,14 +332,9 @@ export function PageDots({
         accessibilityLabel="上一项"
         accessibilityState={{ disabled: !canPrev }}
         disabled={!canPrev}
-        hitSlop={6}
         onPress={() => stepBy(-1)}
-        style={styles.pageStepBtn}
-      >
-        <Capsule radius={17} style={styles.pageStepCap}>
-          <Icon name="prv" size={16} color={c.ink} />
-        </Capsule>
-      </V2Pressable>
+        style={styles.srOnly}
+      />
       <GestureDetector gesture={pan}>
         <V2Pressable
           testID={testID}
@@ -367,14 +362,9 @@ export function PageDots({
         accessibilityLabel="下一项"
         accessibilityState={{ disabled: !canNext }}
         disabled={!canNext}
-        hitSlop={6}
         onPress={() => stepBy(1)}
-        style={styles.pageStepBtn}
-      >
-        <Capsule radius={17} style={styles.pageStepCap}>
-          <Icon name="nxt" size={16} color={c.ink} />
-        </Capsule>
-      </V2Pressable>
+        style={styles.srOnly}
+      />
     </View>
   );
 }
@@ -577,7 +567,7 @@ export function ChatAvatarThumb({
         />
       ) : (
         <Text allowFontScaling={false} style={{ fontFamily: SONG, fontWeight: '600', fontSize: size * 0.4, color: c.ink2 }}>
-          {[...(avatar.kind === 'image' ? avatar.fallbackName : avatar.name)][0] ?? '?'}
+          {[...(avatar.kind === 'image' ? avatar.fallbackName : avatar.name).trim()][0] ?? '角'}
         </Text>
       )}
     </View>
@@ -1086,13 +1076,14 @@ export function ReauthOverlay({ visible, label = '正在重新确认阅读授权
 }
 
 /** 刚成为管理员提示：最外层、不可点击，对应 .anx */
-export function AdminNoticeBanner({ visible }: { visible: boolean }) {
+export function AdminNoticeBanner({ visible, testID }: { visible: boolean; testID?: string }) {
   const { c, dt, w } = useV2();
   if (!visible) return null;
   return (
     <View pointerEvents="none" style={[styles.anxWrap, { top: 76 + dt }]}>
       <Rise from={22} duration={APP_MOTION.ringEnter.duration}>
         <View
+          testID={testID}
           accessibilityLiveRegion="polite"
           style={[styles.anxBox, { maxWidth: Math.round(w * 0.9), backgroundColor: mix(c.pop, 0.92), boxShadow: SHADOW.toast }]}
         >
@@ -1369,22 +1360,6 @@ const styles = StyleSheet.create({
   },
   pageDotsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  pageStepBtn: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pageStepCap: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    paddingHorizontal: 0,
-    paddingVertical: 0,
-    gap: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
