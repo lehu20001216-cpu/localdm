@@ -6020,22 +6020,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     '--on': palette.onBrass,
   } as CSSProperties : undefined
   const compactView = narrowDrawer && effectivePage === 'host'
-  useLayoutEffect(() => {
-    if (!overlayHost || !isV2PilotPage) return
-    const fit = () => {
-      const width = compactView ? 1040 : 1600
-      const scale = Math.min(window.innerWidth / width, window.innerHeight / 860)
-      const x = (window.innerWidth - width * scale) / 2
-      const y = (window.innerHeight - 860 * scale) / 2
-      overlayHost.style.transform = `translate(${x}px,${y}px) scale(${scale})`
-    }
-    fit()
-    window.addEventListener('resize', fit)
-    return () => {
-      window.removeEventListener('resize', fit)
-      overlayHost.style.removeProperty('transform')
-    }
-  }, [overlayHost, isV2PilotPage, compactView])
   const tabletAddrAvailable = Boolean(state?.tablet?.selectedAddress || state?.tablet?.localUrl)
   const tabletDialogAvailable = Boolean(
     state?.tablet?.running && (state.tablet.qrCodeDataUrl || (isV2PilotPage && tabletAddrAvailable))
