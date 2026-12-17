@@ -78,6 +78,9 @@ public sealed record RoleBookText
     /// <summary>仅已核实首张原稿就是本角色的公开封面时为 1，旧包默认不偏移。</summary>
     public int CoverPageOffset { get; init; }
 
+    /// <summary>角色本内标成「真相」的逻辑页号（1 起）；揭秘前按 V3 拒绝返回。</summary>
+    public IReadOnlyList<int> TruthSourcePages { get; init; } = [];
+
     // 旧客户端仍可顺次提交 1、2；新版第一次长按只写一次物理第 2 页，不跨越任何正文。
     public bool CanUnseal(int opened, int page) =>
         page >= 1 && page <= SourcePageAssetIds.Count &&

@@ -121,6 +121,42 @@ public static partial class TabletWebHost
         // 真实桌面会话通过 IAuthoritativeSessionSource 直接在 WPF Dispatcher 串行边界内完成实时校验与写入。
         var sessionSyncGate = new SemaphoreSlim(1, 1);
 
+        static bool IsTruthUnlocked(IPublicFeedSource feedSource, string liveId, bool liveFlag = false)
+        {
+            if (liveFlag) return true;
+            if (feedSource is ISessionSnapshotReader reader
+                && reader.ReadCurrentSessionSnapshot().Session is { } session
+                && session.SessionId == liveId)
+            {
+                return LocalDm.Core.Domain.TruthAccess.IsUnlocked(session);
+            }
+            return false;
+        }
+
+        async Task<T> InvokeWithLiveSessionAsync<T>(
+            IPublicFeedSource feedSource,
+            Func<string, bool, T> action,
+            CancellationToken ct)
+        {
+            if (feedSource is IAuthoritativeSessionSource authoritative)
+            {
+                return await authoritative.InvokeWithLiveSessionAsync(
+                    (liveId, liveUnlocked) => action(liveId, IsTruthUnlocked(feedSource, liveId, liveUnlocked)),
+                    ct);
+            }
+
+            await sessionSyncGate.WaitAsync(ct);
+            try
+            {
+                var snap = await feedSource.ReadAsync(long.MaxValue, ct);
+                return action(snap.SessionId, IsTruthUnlocked(feedSource, snap.SessionId));
+            }
+            finally
+            {
+                sessionSyncGate.Release();
+            }
+        }
+
         async Task<T> InvokeWithAuthoritativeSessionAsync<T>(
             IPublicFeedSource feedSource,
             Func<string, T> action,
@@ -933,21 +969,34 @@ public static partial class TabletWebHost
 
         // 角色本：按认领角色返回已翻开页的章节与块的纯文本（翻开进度由平板长按拆封推进）。
         // 客户端不能传别人的角色；没有会话或没认领就什么都不给。
-        app.MapGet("/tablet/role/book", (TabletSpikeState state, HttpContext context) =>
+        app.MapGet("/tablet/role/book", async (TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
         {
-            if (!state.TryGetRoleBookSnapshot(
-                    TabletSessions.KeyFor(context),
-                    out var role,
-                    out var activeContent,
-                    out var book,
-                    out var openedPages,
-                    out var identity,
-                    out var roundBinding))
+            var key = TabletSessions.KeyFor(context);
+            var (found, role, activeContent, book, openedPages, identity, roundBinding, liveTruthUnlocked) =
+                await InvokeWithLiveSessionAsync(
+                    source,
+                    (_, unlocked) =>
+                    {
+                        var ok = state.TryGetRoleBookSnapshot(
+                            key,
+                            out var r,
+                            out var c,
+                            out var b,
+                            out var o,
+                            out var id,
+                            out var rb);
+                        return (ok, r, c, b, o, id, rb, unlocked);
+                    },
+                    context.RequestAborted);
+            if (!found)
             {
                 return Results.NotFound();
             }
 
             var filterByOpened = book.SourcePageAssetIds.Count > 0;
+            var hiddenTruthPages = !liveTruthUnlocked && book.TruthSourcePages.Count > 0
+                ? book.TruthSourcePages.ToHashSet()
+                : null;
             var rounds = activeContent is PackageTabletContent package && identity.RoleId == role.RoleId &&
                 !string.IsNullOrEmpty(identity.SessionId) ? package.ReviewedRoundsFor(role.RoleId) : null;
 
@@ -956,13 +1005,21 @@ public static partial class TabletWebHost
                 roleId = role.RoleId,
                 storyTitle = activeContent.StoryTitle,
                 chapters = book.Chapters
-                    .Where(c => !filterByOpened || !(c.Blocks.FirstOrDefault()?.SourcePageNumber > openedPages))
+                    .Where(c =>
+                    {
+                        var pageNum = c.Blocks.FirstOrDefault()?.SourcePageNumber;
+                        if (filterByOpened && pageNum > openedPages) return false;
+                        if (hiddenTruthPages is not null && pageNum is { } p && hiddenTruthPages.Contains(p)) return false;
+                        return true;
+                    })
                     .Select(c => new
                     {
                         chapterId = c.ChapterId,
                         title = c.Title,
                         blocks = c.Blocks
-                            .Where(b => !filterByOpened || b.SourcePageNumber is null || b.SourcePageNumber <= openedPages)
+                            .Where(b =>
+                                (!filterByOpened || b.SourcePageNumber is null || b.SourcePageNumber <= openedPages)
+                                && (hiddenTruthPages is null || b.SourcePageNumber is null || !hiddenTruthPages.Contains(b.SourcePageNumber.Value)))
                             .Select(b => new
                             {
                                 blockId = b.BlockId,
@@ -1154,23 +1211,54 @@ public static partial class TabletWebHost
         });
 
         // 原稿页核对入口：返回本人角色的原稿图，不给别人的，也不给物理路径。
-        app.MapMethods("/tablet/role/source", ["GET", "HEAD"], (TabletSpikeState state, TabletImagePipeline pipeline, HttpContext context) =>
-            RoleSourcePageAsync(state, pipeline, context, 1, imageScaler));
+        app.MapMethods("/tablet/role/source", ["GET", "HEAD"], (TabletSpikeState state, IPublicFeedSource source, TabletImagePipeline pipeline, HttpContext context) =>
+            RoleSourcePageAsync(state, source, pipeline, context, 1, imageScaler));
 
-        app.MapMethods("/tablet/role/source/{page:int}", ["GET", "HEAD"], (int page, TabletSpikeState state, TabletImagePipeline pipeline, HttpContext context) =>
-            RoleSourcePageAsync(state, pipeline, context, page, imageScaler));
+        app.MapMethods("/tablet/role/source/{page:int}", ["GET", "HEAD"], (int page, TabletSpikeState state, IPublicFeedSource source, TabletImagePipeline pipeline, HttpContext context) =>
+            RoleSourcePageAsync(state, source, pipeline, context, page, imageScaler));
 
-        static async Task<IResult> RoleSourcePageAsync(
+        async Task<IResult> RoleSourcePageAsync(
             TabletSpikeState state,
+            IPublicFeedSource source,
             TabletImagePipeline pipeline,
             HttpContext context,
             int page,
             ITabletImageScaler? imageScaler)
         {
-            var role = SessionRoleWithContent(state, context, out var activeContent);
-            if (role is null || page < 1 || page > activeContent.RoleBooks[role.RoleId].SourcePageAssetIds.Count)
+            var key = TabletSessions.KeyFor(context);
+            var (foundRole, role, activeContent, book, openedPages, liveTruthUnlocked) =
+                await InvokeWithLiveSessionAsync(
+                    source,
+                    (liveId, unlocked) =>
+                    {
+                        var ok = state.TryGetRoleBookSnapshot(
+                            key,
+                            out var r,
+                            out var c,
+                            out var b,
+                            out var o,
+                            out _,
+                            out _);
+                        return (ok, r, c, b, o, unlocked);
+                    },
+                    context.RequestAborted);
+            if (!foundRole
+                || page < 1
+                || page > book.SourcePageAssetIds.Count)
             {
                 return Results.NotFound();
+            }
+
+            // R6：封面页（CoverPageOffset == 1 时的第 1 页）不需长按拆封；其余未拆页与 V3 角色本内真相页返回 403。
+            var maxAccessiblePage = Math.Max(openedPages, book.CoverPageOffset);
+            if (page > maxAccessiblePage)
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            if (book.TruthSourcePages.Contains(page) && !liveTruthUnlocked)
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             var isFull = string.Equals(context.Request.Query["full"], "1", StringComparison.Ordinal);
@@ -1213,14 +1301,21 @@ public static partial class TabletWebHost
         {
             var key = TabletSessions.KeyFor(context);
             if (key is null) return Results.Unauthorized();
-            return await InvokeWithAuthoritativeSessionAsync<IResult>(source, liveId =>
+            return await InvokeWithLiveSessionAsync<IResult>(source, (liveId, liveTruthUnlocked) =>
             {
                 var identity = state.CaptureTaskIdentity(liveId, key);
-                var role = SessionRoleWithContent(state, context, out var activeContent);
-                if (role is null || role.RoleId != identity.RoleId) return Results.NotFound();
+                if (!state.TryGetRoleBookSnapshot(key, out var role, out var activeContent, out var book, out var openedPages, out _, out _)
+                    || role.RoleId != identity.RoleId)
+                {
+                    return Results.NotFound();
+                }
 
+                var maxRoleSourcePage = Math.Max(openedPages, book.CoverPageOffset);
                 var items = new List<object>();
-                foreach (var item in activeContent.GetReaderManifestItems(role.RoleId))
+                foreach (var item in activeContent.GetReaderManifestItems(
+                             role.RoleId,
+                             maxRoleSourcePage: maxRoleSourcePage,
+                             includeRoleTruthPages: liveTruthUnlocked))
                 {
                     items.Add(ReaderManifestItem(activeContent, item, imageScaler));
                 }
@@ -1327,6 +1422,7 @@ public static partial class TabletWebHost
                 return RoleExportStale();
             if (page < 1 || page > snapshot.Count) return Results.NotFound();
 
+            // R2：角色本导出 PDF 必须允许导出本人角色本的全部页（含未翻开页）。
             // 原稿读取和哈希校验走既有实现，且不持有全局状态锁或 UI Dispatcher。
             var found = snapshot.Content.TryGetRoleSourcePage(snapshot.Identity.RoleId!, page, out var bytes, out var contentType);
             var current = await InvokeWithAuthoritativeSessionAsync(source,
@@ -1346,6 +1442,7 @@ public static partial class TabletWebHost
             InvokeWithAuthoritativeSessionAsync<bool>);
         MapRecordingEndpoint(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         app.MapGet("/tablet/events", (TabletEventStream stream, HttpContext context) => stream.StreamAsync(context));
+        MapAdminTakeoverEndpoints(app);
         if (administration is not null) MapAdministrationEndpoints(app);
 
         // 停止主持朗读。

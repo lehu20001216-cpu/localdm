@@ -1963,7 +1963,14 @@ export class AppState {
       } catch { /* QR fallback */ }
       discoverDone = true;
       if (address && scanToken === this.connectToken && !autoAbort.signal.aborted && !winner) {
-        winner = { address };
+        if (savedHostId) {
+          const info = await probeIdentify(address, probeFetch, 3000, autoAbort.signal);
+          if (scanToken !== this.connectToken || autoAbort.signal.aborted || winner) return;
+          if (!info || info.hostId !== savedHostId) return;
+          winner = { address, hostId: info.hostId };
+        } else {
+          winner = { address };
+        }
         autoAbort.abort();
       }
     })();
@@ -3859,6 +3866,9 @@ export class AppState {
       this.confirmedReaderBook = j;
       await this.syncReaderCache(api, false);
       if (api !== this.api) return;
+      if (this.stage === 'inGame' && !this.downloadDisabled && !this.readerCache.complete) {
+        void this.prepareReaderCache();
+      }
       this.notify();
     } catch {
       // ignore

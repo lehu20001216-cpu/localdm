@@ -106,7 +106,6 @@ export async function findLocalDm(
 
   let index = 0;
   let preferredMatch: string | null = null;
-  let fallbackMatch: string | null = null;
   const wantHostId = typeof preferredHostId === 'string' && preferredHostId.trim().length > 0 ? preferredHostId.trim() : null;
   const controllers = new Set<AbortController>();
   const worker = async () => {
@@ -121,8 +120,6 @@ export async function findLocalDm(
           if (!wantHostId || info.hostId === wantHostId) {
             preferredMatch = address;
             controllers.forEach(c => c.abort());
-          } else if (!fallbackMatch) {
-            fallbackMatch = address;
           }
         }
       } catch { /* Closed or unrelated host. */ }
@@ -132,5 +129,5 @@ export async function findLocalDm(
     }
   };
   await Promise.all(Array.from({ length: 24 }, worker));
-  return cancelled() ? null : (preferredMatch ?? fallbackMatch);
+  return cancelled() ? null : preferredMatch;
 }

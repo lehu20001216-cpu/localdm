@@ -406,16 +406,32 @@ public sealed partial class PackageTabletContent : ITabletContent
         return true;
     }
 
-    public IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(string roleId)
+    public IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(
+        string roleId,
+        int? maxRoleSourcePage = null,
+        bool includeRoleTruthPages = false)
     {
         var items = new List<TabletReaderManifestItem>();
 
         if (_roleSourcePages.TryGetValue(roleId, out var pages))
         {
-            for (var index = 0; index < pages.Count; index++)
+            HashSet<int>? hiddenTruthPages = null;
+            if (!includeRoleTruthPages
+                && RoleBooks.TryGetValue(roleId, out var book)
+                && book.TruthSourcePages.Count > 0)
             {
+                hiddenTruthPages = book.TruthSourcePages.ToHashSet();
+            }
+
+            var limit = maxRoleSourcePage.HasValue
+                ? Math.Min(pages.Count, Math.Max(0, maxRoleSourcePage.Value))
+                : pages.Count;
+            for (var index = 0; index < limit; index++)
+            {
+                var pageNumber = index + 1;
+                if (hiddenTruthPages is not null && hiddenTruthPages.Contains(pageNumber)) continue;
                 if (pages[index].Asset is not { } asset) continue;
-                items.Add(Item($"/tablet/role/source/{index + 1}", asset));
+                items.Add(Item($"/tablet/role/source/{pageNumber}", asset));
             }
         }
 

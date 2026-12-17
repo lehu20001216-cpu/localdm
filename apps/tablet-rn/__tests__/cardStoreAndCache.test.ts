@@ -500,4 +500,106 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
     expect(state.cardView('card-1').version).toBe(4);
     state.dispose();
   });
+
+  test('清单按已拆封页过滤时不请求未拆页（零 403），拆封后后台缓存新页', async () => {
+    let openedPages = 0;
+    const requestedPaths: string[] = [];
+    const handbookBytes = new Uint8Array([1, 2, 3]);
+    const page1Bytes = new Uint8Array([4, 5, 6]);
+    const page2Bytes = new Uint8Array([7, 8, 9]);
+    const state = new AppState();
+    state.readerCache = OfflineReaderCache.at(tmpDir);
+    state.api = new TabletApi('http://pc:5188/', 'dev-manifest-unseal', async (url, init) => {
+      const p = new URL(url).pathname;
+      if (p === '/tablet/catalog') {
+        return res({
+          storyTitle: '测试本',
+          storyState: 'Ready',
+          readerManifestSupported: true,
+          generation: 1,
+          sessionId: 's-unseal',
+          mine: 'role-1',
+          claimedRoles: ['role-1'],
+          roles: [{ roleId: 'role-1', displayName: '一' }],
+          cards: [],
+        });
+      }
+      if (p === '/tablet/role/book') {
+        return res({
+          roleId: 'role-1',
+          storyTitle: '测试本',
+          chapters: [],
+          sourcePageCount: 2,
+          coverPageOffset: 0,
+          openedPages,
+          handbookPageCount: 1,
+          publicHandbookPageCount: 1,
+          truthUnlocked: true,
+          truthPageCount: 0,
+        });
+      }
+      if (p === '/tablet/reader/manifest') {
+        const items: Array<{ path: string; version: string; size: number }> = [
+          { path: '/tablet/handbook/source/1', version: 'v-hb-1', size: handbookBytes.byteLength },
+        ];
+        if (openedPages >= 1) items.push({ path: '/tablet/role/source/1', version: 'v-r-1', size: page1Bytes.byteLength });
+        if (openedPages >= 2) items.push({ path: '/tablet/role/source/2', version: 'v-r-2', size: page2Bytes.byteLength });
+        return res({
+          sessionId: 's-unseal',
+          generation: 1,
+          roleId: 'role-1',
+          storyTitle: '测试本',
+          gameId: 'g-1',
+          items,
+        });
+      }
+      if (p === '/tablet/role/open/1' && init?.method === 'POST') {
+        openedPages = 1;
+        return res({ opened: true, openedPages: 1 }, 200);
+      }
+      if (p === '/tablet/handbook/source/1') {
+        requestedPaths.push(p);
+        return res(handbookBytes, 200, 'image/jpeg', handbookBytes.byteLength);
+      }
+      if (p === '/tablet/role/source/1') {
+        requestedPaths.push(p);
+        if (openedPages < 1) return res({}, 403);
+        return res(page1Bytes, 200, 'image/jpeg', page1Bytes.byteLength);
+      }
+      if (p === '/tablet/role/source/2') {
+        requestedPaths.push(p);
+        if (openedPages < 2) return res({}, 403);
+        return res(page2Bytes, 200, 'image/jpeg', page2Bytes.byteLength);
+      }
+      if (p === '/tablet/role/progress') return res({}, 404);
+      if (p === '/tablet/public') return res({ sessionId: 's-unseal', generation: 1, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
+      if (p === '/tablet/ui') return res({ sessionId: 's-unseal', contentGeneration: 1, phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
+      return res({}, 404);
+    });
+
+    state.stage = 'waitingStory';
+    await state.poll();
+    for (let i = 0; i < 80 && (state.readerCacheBusy || !state.readerCache.complete); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    // 未拆封时只下载手册，不请求未拆角色页，下载页顺利完成不报错
+    expect(state.downloadFailed).toBe(false);
+    expect(state.readerCache.complete).toBe(true);
+    expect(state.readerCache.has('/tablet/handbook/source/1')).toBe(true);
+    expect(requestedPaths).toEqual(['/tablet/handbook/source/1']);
+
+    // 拆封第 1 页后，后台刷新清单并缓存第 1 页，仍不请求未拆第 2 页
+    let confirmed = false;
+    expect(state.openPage(1, () => { confirmed = true; })).toBe(true);
+    for (let i = 0; i < 100 && (!confirmed || !state.readerCache.has('/tablet/role/source/1')); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(confirmed).toBe(true);
+    expect(state.downloadFailed).toBe(false);
+    expect(state.readerCache.has('/tablet/role/source/1')).toBe(true);
+    expect(state.readerCache.complete).toBe(true);
+    expect(requestedPaths).not.toContain('/tablet/role/source/2');
+    state.dispose();
+  });
 });

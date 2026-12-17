@@ -271,6 +271,18 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         if (_server is not { } server) return false;
         return server.Services.GetRequiredService<TabletSpikeState>().SetDeviceAdmin(deviceId, isAdmin);
     }
+
+    public TabletSpikeState.AdminTakeoverPinInfo? GenerateAdminTakeoverPin(TimeSpan? lifetime = null)
+    {
+        if (_server is not { } server) return null;
+        return server.Services.GetRequiredService<TabletSpikeState>().GenerateAdminTakeoverPin(lifetime);
+    }
+
+    public void RevokeAdminTakeoverPin()
+    {
+        if (_server is not { } server) return;
+        server.Services.GetRequiredService<TabletSpikeState>().RevokeAdminTakeoverPin();
+    }
     public BitmapImage? QrCode { get => _qrCode; private set => SetProperty(ref _qrCode, value); }
     public string? QrCodeDataUrl { get => _qrCodeDataUrl; private set => SetProperty(ref _qrCodeDataUrl, value); }
     public string? SelectedAddress

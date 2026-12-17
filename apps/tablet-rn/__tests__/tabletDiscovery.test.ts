@@ -109,20 +109,60 @@ test('findLocalDm 扫描 5188..5197 且发现多台时优先选择匹配 hostId 
   expect(picked).toBe('192.168.1.30:5192');
 });
 
-test('findLocalDm 无匹配 hostId 时回退到先发现的主机', async () => {
+test('findLocalDm 存在 preferredHostId 且仅发现其他 hostId 主机时返回 null（绝不静默回退）', async () => {
   const picked = await findLocalDm(
     () => false,
     async () => '192.168.1.99',
     async (url) => {
       if (url === 'http://192.168.1.15:5189/tablet/identify') {
-        return response({ app: 'localdm', version: '1.0', hostId: 'host-first' });
+        return response({ app: 'localdm', version: '1.0', hostId: 'host-foreign' });
       }
       return response({}, 404);
     },
     1000,
-    'host-missing',
+    'host-saved',
   );
-  expect(picked).toBe('192.168.1.15:5189');
+  expect(picked).toBeNull();
+});
+
+test('autoConnect 在 savedHostId 存在时绝不静默连接异地 hostId、绝不泄漏 X-LocalDm-Secret、绝不覆盖 savedHostId', async () => {
+  await TabletApi.saveAddress('192.168.1.20:5188');
+  await TabletApi.saveHostId('host-expected');
+
+  const secretRequestsToForeign: Array<{ url: string; headers: Record<string, string> | undefined }> = [];
+  const app = new AppState();
+  app.setTestTransport({
+    fetchFn: async (url, init) => {
+      const u = new URL(url);
+      if (u.host === '192.168.1.33:5188') {
+        if (init?.headers && ('X-LocalDm-Secret' in init.headers || 'x-localdm-secret' in init.headers)) {
+          secretRequestsToForeign.push({ url, headers: init.headers });
+        }
+        if (u.pathname === '/tablet/identify') {
+          return response({ app: 'localdm', version: '1.0', hostId: 'host-foreign' });
+        }
+        return u.pathname === '/tablet/catalog' ? response(catalog) : response({ ok: true });
+      }
+      return response({}, 503);
+    },
+    liveConnector: (_url, options) => new Promise(resolve => {
+      if (options.signal.aborted) resolve({ status: 499 });
+      else options.signal.addEventListener('abort', () => resolve({ status: 499 }), { once: true });
+    }),
+  });
+
+  try {
+    // Even if discover returns a foreign host address (or findLocalDm scans and only sees foreign host),
+    // autoConnect must verify hostId via unauthenticated /tablet/identify and refuse to connect.
+    await app.autoConnect(async () => '192.168.1.33:5188');
+    expect(app.stage).toBe('connect');
+    expect(app.api).toBeNull();
+    expect(app.discoveryStatus).toBe('notFound');
+    expect(secretRequestsToForeign).toHaveLength(0);
+    expect(await TabletApi.savedHostId()).toBe('host-expected');
+  } finally {
+    app.dispose();
+  }
 });
 
 test('decodeRoomCode 正确解码 4 位房间码并拒绝非法输入', () => {

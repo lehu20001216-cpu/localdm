@@ -66,9 +66,9 @@ public sealed class TabletSecurityAndConcurrencyTests
 
         Assert.Equal(HttpStatusCode.OK, (await app.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
 
-        // 原图接口不按翻开进度拦：导出 PDF 要全部页，盖页只在平板上做（2026-11-21 用户决定）。
-        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+        // 未翻页（openedPages == 0）时，原图接口必须拒绝未拆封页（403）。
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
         // 未翻页（openedPages == 0）时：role/book 不给任何带页码的章节/块。
         using (var book0 = JsonDocument.Parse(await app.GetStringAsync("/tablet/role/book", ct)))
@@ -429,7 +429,7 @@ public sealed class TabletSecurityAndConcurrencyTests
                 $"&claimEpoch={meta.RootElement.GetProperty("claimEpoch").GetInt64()}" +
                 $"&transitionEpoch={meta.RootElement.GetProperty("transitionEpoch").GetInt64()}" +
                 $"&instanceId={meta.RootElement.GetProperty("instanceId").GetString()}";
-            // 未拆封也能导出，正常第一页不受影响。
+            // R2：未拆封也能导出全部页，正常第一页不受影响。
             using var first = await client.GetAsync("/tablet/role/export/1?" + query, ct);
             Assert.Equal(HttpStatusCode.OK, first.StatusCode);
             Assert.Equal(new byte[] { 1, 1 }, await first.Content.ReadAsByteArrayAsync(ct));

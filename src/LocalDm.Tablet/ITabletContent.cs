@@ -117,11 +117,14 @@ public interface ITabletContent
     }
 
     /// <summary>
-    /// 该角色可离线下载的阅读资源（角色本、手册、真相原稿页）。只给这个角色自己的页，
-    /// 别的角色的角色本一条都不能出现；揭秘门槛拦住的页同样不列。
+    /// 该角色可离线下载的阅读资源（角色本、手册、真相原稿页）。只给这个角色自己的已可访问页，
+    /// 别的角色的角色本一条都不能出现；角色本内标成真相的页在揭秘前同样不列。
     /// 默认空：合成探针不参与离线清单。
     /// </summary>
-    IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(string roleId) => [];
+    IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(
+        string roleId,
+        int? maxRoleSourcePage = null,
+        bool includeRoleTruthPages = false) => [];
 
     /// <summary>线索卡图片的原件哈希（不读取、不缩放），供离线清单算版本；不知道时返回 false。</summary>
     bool TryGetCardContentHash(string cardId, TabletCardSide side, out string contentHash)

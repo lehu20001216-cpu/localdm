@@ -1027,12 +1027,15 @@ public sealed class TabletActionsAndVoteTests
         Assert.False(offlinePeer.Online);
         Assert.True(offlinePeer.IsAdmin);
 
-        // 离线设备不能设/撤管理员；在线自己可以被 PC 撤销到 0 管理员
-        Assert.False(state.SetDeviceAdmin(offlinePeer.Id, false));
-        Assert.True(offlinePeer.IsAdmin);
+        // 离线设备不能被新授予管理员，但离线管理员可随时被撤销且不影响其他管理员；在线自己也可以被 PC 撤销到 0 管理员
+        Assert.True(state.SetDeviceAdmin(offlinePeer.Id, false));
+        Assert.False(state.IsAdmin(key2));
+        Assert.True(state.IsAdmin(key1));
+        Assert.False(state.SetDeviceAdmin(offlinePeer.Id, true));
+        Assert.False(state.IsAdmin(key2));
         Assert.True(state.SetDeviceAdmin(onlineSelf.Id, false));
         Assert.False(state.IsAdmin(key1));
-        Assert.Equal(1, state.AdminCount);
+        Assert.Equal(0, state.AdminCount);
         Assert.False(state.CanStartWithSeats);
         Assert.True(state.SetRoleAdmin("r1", true));
         Assert.True(state.CanStartWithSeats);
