@@ -48,7 +48,7 @@ import { ProductionLibrary } from './ProductionLibraryScreen'
 import { isEmptyCommand } from './pc-shell-contract'
 import { isUiSoundEnabled, playUiSound, setUiSoundEnabled } from './ui-sound'
 import { usePendingActions } from './usePendingActions'
-import type { PcAction, PcActionRequest, PcCheckpointItem, PcSeat, PcShellSnapshot, PcSettingsInput, PcWizardEdit } from './pc-shell-contract'
+import type { PcAction, PcActionRequest, PcCheckpointItem, PcSeat, PcShellSnapshot, PcSettingsInput, PcTabletAddress, PcTabletAddressKind, PcWizardEdit } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 import './styles/ported/reveal.css'
 import './styles/live-house.css'
@@ -471,13 +471,30 @@ function P5QrGrid({ address }: { address: string }) {
   return <div ref={gridRef} className="qrgrid" aria-hidden="true">{cells.map((on, index) => <i key={index} className={on ? 'on' : ''} />)}</div>
 }
 
-function p5AddressLabel(address: string, index: number) {
-  let hostname = ''
-  try { hostname = new URL(address).hostname } catch { hostname = address }
-  if (hostname.startsWith('192.168.')) return 'Wi-Fi'
-  if (hostname === '10.0.4.18' || hostname.startsWith('10.0.4.')) return '以太网'
-  if (hostname.startsWith('198.18.')) return '虚拟网卡'
-  return `网卡 ${index + 1}`
+function addressKindLabel(kind: PcTabletAddressKind, index: number): string {
+  switch (kind) {
+    case 'wifi': return 'Wi-Fi'
+    case 'ethernet': return '以太网'
+    case 'virtual': return '虚拟网卡'
+    default: return `网卡 ${index + 1}`
+  }
+}
+
+function resolvePairAddressItems(tablet: NonNullable<PcShellSnapshot['tablet']>): PcTabletAddress[] {
+  if (tablet.addressItems && tablet.addressItems.length > 0) {
+    return tablet.addressItems
+  }
+  const fallbackUrls = tablet.addresses?.length
+    ? tablet.addresses
+    : [tablet.selectedAddress ?? tablet.localUrl].filter(Boolean)
+  return fallbackUrls.map((url, index) => ({
+    url,
+    kind: 'other' as const,
+    adapterName: '',
+    hasGateway: false,
+    rank: index,
+    recommended: false,
+  }))
 }
 
 function p5AddressHost(address: string) {
@@ -4369,6 +4386,36 @@ function ProductionHost({
   const [hostToastFading, setHostToastFading] = useState(false)
   const [floatPills, setFloatPills] = useState<HostFloatPillsState | null>(null)
   const { isPending, fireLocked } = usePendingActions()
+  const [adminSeatKey, setAdminSeatKey] = useState<string | null>(null)
+  const [adminAnchorRect, setAdminAnchorRect] = useState<DOMRect | null>(null)
+  const adminTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const adminPopoverRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!adminSeatKey) return
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node | null
+      if (!target) return
+      if (adminPopoverRef.current?.contains(target) || adminTriggerRef.current?.contains(target)) return
+      setAdminSeatKey(null)
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      setAdminSeatKey(null)
+      adminTriggerRef.current?.focus()
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [adminSeatKey])
+
+  useEffect(() => {
+    if (narrowDrawer && !stageControlOpen) setAdminSeatKey(null)
+  }, [narrowDrawer, stageControlOpen])
 
   useEffect(() => {
     if (!toastSourceText) {
@@ -4439,6 +4486,9 @@ function ProductionHost({
   )
 
   const [side, setSide] = useState<'指引'|'私发线索'|'推理进度'|'已公开的线索'|'私密音频'|'私密提交'|'专属卡授权'|null>(null)
+  useEffect(() => {
+    if (side && side !== '私发线索') setAdminSeatKey(null)
+  }, [side])
   const [material, setMaterial] = useState<string | null>(null)
   const [unavailable, setUnavailable] = useState<Set<string>>(new Set())
   const failed = (url:string) => setUnavailable(prior => new Set([...prior, url]))
@@ -4721,6 +4771,114 @@ function ProductionHost({
     </div>
     )
     const showTruth = revealActive && !truthConsole
+    const findOnlineSeatDevice = (seat: PcSeat | undefined) => {
+      if (!seat || !seat.online) return null
+      const devices = tablet?.devices ?? []
+      const matches = devices.filter(d => d.online && (seat.deviceId
+        ? d.id === seat.deviceId
+        : d.roleName === seat.name && d.label === seat.device))
+      if (matches.length !== 1) return null
+      return { device: matches[0], row: devices.indexOf(matches[0]) }
+    }
+    const liveSeatEntries = (() => {
+      const hasSeats = (tablet?.seats?.length ?? 0) > 0
+      if (hasSeats && joinedRoles.length > 0) {
+        const occupied = seats.map((seat, index) => ({ seat, portrait: portraits[index] })).filter(row => row.seat.joined)
+        const aligned = occupied.length === joinedRoles.length && occupied.every(({ seat }, index) => seat.name === joinedRoles[index])
+        return joinedRoles.map((name, k) => {
+          const { seat, portrait } = aligned ? occupied[k] : { seat: undefined, portrait: undefined }
+          const key = seat?.roleId || `${name}-${k}`
+          const sentCount = seat ? receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length : 0
+          return { key, name, seat, portrait, sentCount }
+        })
+      }
+      return seats.map((seat, k) => ({
+        key: seat.roleId || String(k),
+        name: seat.name,
+        seat,
+        portrait: portraits[k],
+        sentCount: receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length,
+      }))
+    })()
+    const activeAdminEntry = adminSeatKey ? liveSeatEntries.find(entry => entry.key === adminSeatKey) : undefined
+    const activeAdminMatch = activeAdminEntry ? findOnlineSeatDevice(activeAdminEntry.seat) : null
+    const adminPopoverStyle: CSSProperties | undefined = adminAnchorRect ? (() => {
+      const popoverWidth = 224
+      const popoverHeight = 128
+      const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280
+      const viewportH = typeof window !== 'undefined' ? window.innerHeight : 800
+      const preferLeft = adminAnchorRect.left - popoverWidth - 12
+      const left = preferLeft >= 12
+        ? preferLeft
+        : Math.max(12, Math.min(viewportW - popoverWidth - 12, adminAnchorRect.right + 12))
+      const top = Math.max(12, Math.min(viewportH - popoverHeight - 12, adminAnchorRect.top))
+      return { left, top }
+    })() : undefined
+    const seatAdminPopover = activeAdminEntry && activeAdminEntry.seat && activeAdminMatch ? createPortal(
+      <div
+        ref={adminPopoverRef}
+        className="seat-admin-popover"
+        style={adminPopoverStyle}
+        role="dialog"
+        aria-label={`${activeAdminEntry.name} 权限管理`}
+        data-testid="seat-admin-popover"
+      >
+        <div className="seat-admin-popover-hd">
+          <span className="seat-admin-popover-name">{activeAdminEntry.name}</span>
+          <span className={'seat-admin-popover-badge' + (activeAdminEntry.seat.admin ? ' is-admin' : '')}>
+            {activeAdminEntry.seat.admin ? '管理员' : '在线'}
+          </span>
+        </div>
+        {activeAdminMatch.device.label && (
+          <p className="seat-admin-popover-device">{activeAdminMatch.device.label}</p>
+        )}
+        <div className="seat-admin-popover-actions">
+          {activeAdminEntry.seat.admin ? (
+            <HoldButton
+              key={activeAdminMatch.device.id}
+              className="seat-admin-revoke"
+              data-testid="seat-admin-revoke"
+              srSuffix={activeAdminEntry.name}
+              durationMs={900}
+              size="sm"
+              variant="outline"
+              tone="warning"
+              onHoldComplete={() => {
+                void run({
+                  command: 'tablet.edit',
+                  payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: false },
+                }).then(accepted => {
+                  if (accepted) setAdminSeatKey(null)
+                })
+              }}
+            >
+              按住撤销
+            </HoldButton>
+          ) : (
+            <button
+              type="button"
+              className="seat-admin-grant"
+              data-testid="seat-admin-grant"
+              disabled={isPending(`tablet.edit:device-admin:${activeAdminMatch.row}`)}
+              aria-busy={isPending(`tablet.edit:device-admin:${activeAdminMatch.row}`) || undefined}
+              onClick={() => {
+                fireLocked(`tablet.edit:device-admin:${activeAdminMatch.row}`, () =>
+                  run({
+                    command: 'tablet.edit',
+                    payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: true },
+                  }).then(accepted => {
+                    if (accepted) setAdminSeatKey(null)
+                    return accepted
+                  }))
+              }}
+            >
+              设为管理员
+            </button>
+          )}
+        </div>
+      </div>,
+      adminTriggerRef.current?.closest('.v2-viewport-frame') ?? document.body,
+    ) : null
     const stageAsideBody = (
       <>
         {narrowDrawer && !side && (
@@ -4761,58 +4919,50 @@ function ProductionHost({
         </> : <>
           <div className="clk"><b className="num" title="仅当前环节计时">{formatPhaseClock(session.phaseElapsedSeconds).replace(/^0(\d:)/,'$1')}</b></div>
           <div className="seats">
-            {(() => {
-              const hasSeats = (tablet?.seats?.length ?? 0) > 0
-              if (hasSeats && joinedRoles.length > 0) {
-                const occupied = seats.map((seat, index) => ({ seat, portrait: portraits[index] })).filter(row => row.seat.joined)
-                const aligned = occupied.length === joinedRoles.length && occupied.every(({ seat }, index) => seat.name === joinedRoles[index])
-                return joinedRoles.map((name, k) => {
-                  const { seat, portrait } = aligned ? occupied[k] : { seat: undefined, portrait: undefined }
-                  const sentCount = seat ? receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length : 0
-                  const statusLabel = seat ? [seat.admin && '管理员', !seat.online && '离线'].filter(Boolean).join(' · ') : ''
-                  return (
-                    <div
-                      key={seat?.roleId || `${name}-${k}`} data-testid={`ctrl-seat-${k+1}`}
-                      className={`${seat?.admin ? 'ad' : ''}${seat && !seat.online ? ' off' : ''}`}
-                      title={seat ? (seat.online ? (seat.admin ? '管理员' : '已连接') : '离线') : undefined}
-                    >
-                      <div className="f">
-                        {portrait ? (
-                          <img src={portrait} alt="" draggable={false} />
-                        ) : (
-                          <span className="seat-initial">{Array.from(name)[0] ?? ''}</span>
-                        )}
-                        {sentCount > 0 && <u title="已私发线索">{sentCount}</u>}
-                      </div>
-                      <span>{name}</span>
-                      {statusLabel && <span className="sr-only">{statusLabel}</span>}
-                    </div>
-                  )
-                })
-              }
-              return seats.map((seat, k) => {
-                const imgSrc = portraits[k]
-                const sentCount = receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length
-                return (
-                  <div
-                    key={seat.roleId || k} data-testid={`ctrl-seat-${k+1}`}
-                    className={`${seat.admin ? 'ad' : ''}${seat.online ? '' : ' off'}`}
-                    title={seat.online ? (seat.admin ? '管理员' : '已连接') : '离线'}
-                  >
-                    <div className="f">
-                      {imgSrc ? (
-                        <img src={imgSrc} alt="" draggable={false} />
-                      ) : (
-                        <span className="seat-initial">{seat.name.slice(0, 1)}</span>
-                      )}
-                      {sentCount > 0 && <u title="已私发线索">{sentCount}</u>}
-                    </div>
-                    <span>{seat.name}</span>
+            {liveSeatEntries.map(({ key, name, seat, portrait, sentCount }, k) => {
+              const matched = findOnlineSeatDevice(seat)
+              const canManageAdmin = matched !== null
+              const isOffline = Boolean(seat && !seat.online)
+              const isPopoverOpen = adminSeatKey === key && canManageAdmin
+              const statusLabel = seat ? [seat.admin && '管理员', !seat.online && '离线'].filter(Boolean).join(' · ') : ''
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  data-testid={`ctrl-seat-${k + 1}`}
+                  className={'seat-btn' + (seat?.admin ? ' ad' : '') + (isOffline ? ' off' : '') + (isPopoverOpen ? ' is-open' : '')}
+                  disabled={!canManageAdmin}
+                  aria-haspopup={canManageAdmin ? 'dialog' : undefined}
+                  aria-expanded={canManageAdmin ? isPopoverOpen : undefined}
+                  aria-label={canManageAdmin ? `${name}，${seat?.admin ? '管理员' : '在线'}，管理管理员权限` : statusLabel ? `${name}，${statusLabel}` : name}
+                  title={seat ? (seat.online ? (seat.admin ? '管理员' : '已连接') : '离线') : undefined}
+                  onClick={event => {
+                    if (!canManageAdmin) return
+                    if (isPopoverOpen) {
+                      setAdminSeatKey(null)
+                      return
+                    }
+                    adminTriggerRef.current = event.currentTarget
+                    setAdminAnchorRect(event.currentTarget.getBoundingClientRect())
+                    setAdminSeatKey(key)
+                  }}
+                >
+                  <div className="f">
+                    {portrait ? (
+                      <img src={portrait} alt="" draggable={false} />
+                    ) : (
+                      <span className="seat-initial">{Array.from(name)[0] ?? ''}</span>
+                    )}
+                    {sentCount > 0 && <u title="已私发线索">{sentCount}</u>}
                   </div>
-                )
-              })
-            })()}
+                  <span>{name}</span>
+                  {isOffline && <small className="seat-off-tag">离线</small>}
+                  {!isOffline && statusLabel && <span className="sr-only">{statusLabel}</span>}
+                </button>
+              )
+            })}
           </div>
+          {seatAdminPopover}
           <BgmChannelStrip stage host={host} run={run}/>
           {!!released.length && <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} title={`已公开 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>
             {released.slice(-9).map((label,k) => {
@@ -4831,7 +4981,7 @@ function ProductionHost({
       </>
     )
     return (
-      <section className={'sc on' + chatWidthClass} data-live-scene={showTruth ? 'truth' : 'host'} data-testid="host-reading-column" data-size={narrationSize}>
+      <section className={'sc on' + chatWidthClass} data-live-scene={showTruth ? 'truth' : 'host'} data-testid="host-reading-column" data-size={narrationSize} data-countdown={!showTruth && showCountdown ? 'true' : undefined}>
         <div className="bd" aria-hidden="true" />
         {showTruth ? <div className="tru" data-testid="truth-reveal" data-lit={String(revealLit)}
           data-title-formed={String(revealTitleFormed)} data-beam-open={String(revealBeamOpen)}
@@ -4862,16 +5012,25 @@ function ProductionHost({
         </div> : <>
         <h1 className="sr-only">{session.title || '主持'}{session.phaseTitle ? ` · ${session.phaseTitle}` : ''}</h1>
         <HostBackdrop state={state} stage/>
-        {showCountdown ? <div className={countdownWarn ? "cdn is-warn" : "cdn"} data-testid="countdown-ring">
-          <b className={countdownEnded ? 'num up' : 'num'} data-testid={countdownEnded ? 'countdown-timeup' : 'countdown-timer'}>
-            {countdownEnded ? '阅读时间到' : formatPhaseClock(countdownRemaining ?? 0)}
-          </b>
-          <p data-testid="countdown-title">{session.phaseTitle || currentPhase?.title || '阅读剧本'}</p>
-        </div> : (
-              <HostSubtitleStage stage seats={seats} revealMode={false} {...subtitleStageProps} />
+        {showCountdown && (
+          <div
+            className={'cdn cdn-docked' + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-ended' : '')}
+            data-testid="countdown-ring"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="cdn-docked-meta">
+              <span className="cdn-docked-dot" aria-hidden="true" />
+              <p data-testid="countdown-title">{session.phaseTitle || currentPhase?.title || '阅读剧本'}</p>
+            </div>
+            <b className={countdownEnded ? 'num up' : 'num'} data-testid={countdownEnded ? 'countdown-timeup' : 'countdown-timer'}>
+              {countdownEnded ? '阅读时间到' : formatPhaseClock(countdownRemaining ?? 0)}
+            </b>
+          </div>
         )}
-              {renderCorrectionBanner(true)}
-        {!correctionText && !showCountdown && (!host.isGenerating || host.isSpeaking) && (
+        <HostSubtitleStage stage seats={seats} revealMode={false} {...subtitleStageProps} />
+        {renderCorrectionBanner(true)}
+        {!correctionText && (!host.isGenerating || host.isSpeaking) && (
           <div className={floatPills ? 'ctl up' : 'ctl'}>
             {speechButtons}
             {floatPills?.showReplayPill && <button type="button" className="cap jl" data-testid="scroll-to-speaking" onClick={floatPills.onJumpSpeaking}>{floatPills.replayLabel}</button>}
@@ -5763,6 +5922,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [qrCopied, setQrCopied] = useState(false)
   const [pairView, setPairView] = useState<'seats' | 'address'>('seats')
   const [pairAddress, setPairAddress] = useState(state?.tablet?.selectedAddress ?? state?.tablet?.localUrl ?? '')
+  const [pairAddressError, setPairAddressError] = useState<string | null>(null)
   const qrCopiedTimerRef = useRef<number | null>(null)
   const [modelOverride, setModelOverride] = useState('')
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
@@ -5915,7 +6075,10 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     if (state) document.documentElement.dataset.theme = effectiveLight ? 'light' : 'dark'
   }, [state, effectiveLight])
 
-  const openQrModal = useCallback(() => setQrOpen(true), [])
+  const openQrModal = useCallback(() => {
+    setPairAddressError(null)
+    setQrOpen(true)
+  }, [])
   const { isPending: isShellPending, fireLocked: fireShellLocked } = usePendingActions()
 
   const run: Run = useCallback(async request => {
@@ -6121,10 +6284,14 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   }
   function choosePairAddress(address: string, row: number) {
     const previous = state?.tablet?.selectedAddress ?? state?.tablet?.localUrl ?? ''
+    setPairAddressError(null)
     setPairAddress(address)
     playUiSound('tap')
     void run({ command: 'tablet.edit', payload: { operation: 'address', row, column: 0, desired: true } }).then(saved => {
-      if (!saved) setPairAddress(previous)
+      if (!saved) {
+        setPairAddress(previous)
+        setPairAddressError('切换本机地址失败，请重试或检查平板服务状态。')
+      }
     })
   }
   function navigate(id: 'library' | 'host' | 'settings') {
@@ -6204,6 +6371,16 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const seatNames = Array.from({ length: pairTotalSeats }, (_, index) => roster[index]?.name ?? state.session.roleIds?.[index] ?? (state.tablet?.roles?.length === pairTotalSeats ? state.tablet.roles[index]?.label : null) ?? seatRoleName(index))
   const seatDevices = new Map<string, string>()
   for (const device of state.tablet?.devices ?? []) seatDevices.set(device.roleName, device.label)
+  const pairDevices = state.tablet?.devices ?? []
+  const pairRequiresAdmin = roster.length > 0
+    ? roster.some(s => s.joined) && !roster.some(s => s.joined && s.admin && s.online)
+    : pairDevices.length > 0
+      ? seatCount > 0 && !pairDevices.some(d => d.online && d.admin)
+      : state.tablet?.adminCount !== undefined
+        ? seatCount > 0 && state.tablet.adminCount <= 0
+        : false
+  const showPairingStartCta = effectivePage === 'host' && state.session.state === 'Prepared'
+  const pairStartDisabled = !startAction?.enabled || pairRequiresAdmin || isShellPending('session.start')
   const seatHint = pairReady
     ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
     : '同一个 Wi-Fi，平板扫左边的码加入'
@@ -6630,35 +6807,81 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   </div>
                   {pairView === 'address'
                     ? <div className="fy-pair-qrhint qrhint" data-testid="pairing-qr-hint">同一个局域网，平板扫上方二维码</div>
-                    : <button type="button" className="fy-pair-address-link" onClick={() => setPairView('address')}>选择本机地址</button>}
+                    : <button type="button" className="fy-pair-address-link" onClick={() => { setPairAddressError(null); setPairView('address') }}>选择本机地址</button>}
                 </div>
                 {pairView === 'address' ? (
                   <div className="fy-pair-right right">
+                    <div className="fy-pair-nav">
+                      <button
+                        type="button"
+                        className="fy-pair-back"
+                        data-testid="network-back"
+                        onClick={() => { setPairAddressError(null); setPairView('seats') }}
+                      >
+                        <ArrowLeft size={15} aria-hidden="true" />
+                        <span>返回入座</span>
+                      </button>
+                      <button type="button" className="fy-pair-close" aria-label="关闭平板扫码" onClick={() => setQrOpen(false)}>
+                        <X size={16} aria-hidden="true" />
+                      </button>
+                    </div>
                     <div className="rhead">
                       <h3 className="disp" data-testid="network-title">选择本机地址</h3>
                       <span>多网卡环境可手动切换</span>
                     </div>
                     <div className="p5-nics nics">
-                      {(state.tablet.addresses?.length ? state.tablet.addresses : [state.tablet.selectedAddress ?? state.tablet.localUrl]).map((address, index, addresses) => {
-                        const label = p5AddressLabel(address, index)
-                        const recommendedAddress = addresses.find(item => p5AddressLabel(item, addresses.indexOf(item)) === 'Wi-Fi') ?? addresses[0]
-                        const recommended = address === recommendedAddress
-                        const Icon = label === 'Wi-Fi' ? Wifi : label === '以太网' ? Monitor : Network
-                        return (
-                          <button key={address} type="button" className={'p5-nic nic' + (pairAddress === address ? ' sel' : '') + (label === '虚拟网卡' ? ' dim' : '')} data-testid={label === 'Wi-Fi' ? 'network-nic-wifi' : label === '以太网' ? 'network-nic-ethernet' : label === '虚拟网卡' ? 'network-nic-virtual' : undefined} onClick={() => choosePairAddress(address, index)} aria-pressed={pairAddress === address}>
-                            <span className="ico"><Icon size={18} strokeWidth={1.6} aria-hidden="true" /></span>
-                            <span className="meta"><span className="name">{label}{recommended && <span className="rec"><i />推荐</span>}</span><span className="ip">{p5AddressHost(address)}</span></span>
-                            <i className="dotr" />
-                          </button>
-                        )
-                      })}
+                      {(() => {
+                        const items = resolvePairAddressItems(state.tablet)
+                        const seenKinds = new Set<string>()
+                        return items.map((item, index) => {
+                          const label = addressKindLabel(item.kind, index)
+                          const Icon = item.kind === 'wifi' ? Wifi : item.kind === 'ethernet' ? Monitor : Network
+                          const legacyIndex = state.tablet!.addresses?.indexOf(item.url) ?? -1
+                          const rowIndex = legacyIndex >= 0 ? legacyIndex : index
+                          const kindTestId = item.kind === 'wifi'
+                            ? 'network-nic-wifi'
+                            : item.kind === 'ethernet'
+                              ? 'network-nic-ethernet'
+                              : item.kind === 'virtual'
+                                ? 'network-nic-virtual'
+                                : undefined
+                          const testId = kindTestId && !seenKinds.has(kindTestId) ? kindTestId : undefined
+                          if (kindTestId) seenKinds.add(kindTestId)
+                          return (
+                            <button
+                              key={item.url}
+                              type="button"
+                              className={'p5-nic nic' + (pairAddress === item.url ? ' sel' : '') + (item.kind === 'virtual' ? ' dim' : '')}
+                              data-testid={testId}
+                              onClick={() => choosePairAddress(item.url, rowIndex)}
+                              aria-pressed={pairAddress === item.url}
+                            >
+                              <span className="ico"><Icon size={18} strokeWidth={1.6} aria-hidden="true" /></span>
+                              <span className="meta">
+                                <span className="name">
+                                  {label}
+                                  {item.recommended && <span className="rec"><i />推荐</span>}
+                                </span>
+                                {item.adapterName && <span className="adapter-name">{item.adapterName}</span>}
+                              </span>
+                              <span className="nic-right">
+                                <span className="ip">{p5AddressHost(item.url)}</span>
+                                <i className="dotr" />
+                              </span>
+                            </button>
+                          )
+                        })
+                      })()}
                     </div>
+                    {pairAddressError && (
+                      <p className="fy-pair-error" role="alert" data-testid="network-error">{pairAddressError}</p>
+                    )}
                     <div className="p5-pair-foot foot">
                       <div className="p5-seat-dots seatsmini">
-                        <div className="dots">{Array.from({ length: pairTotalSeats }, (_, index) => <i key={index} className={index < state.tablet!.joinedRoles.length ? 'on' : ''} />)}</div>
-                        <span>已连 {state.tablet.joinedRoles.length} / {pairTotalSeats}</span>
+                        <div className="dots">{Array.from({ length: pairTotalSeats }, (_, index) => <i key={index} className={index < seatCount ? 'on' : ''} />)}</div>
+                        <span>已连 {seatCount} / {pairTotalSeats}</span>
                       </div>
-                      <Button className="fy-pair-done" variant="outline" data-testid="network-done" onClick={() => setQrOpen(false)}>完成</Button>
+                      <Button className="fy-pair-done" variant="outline" data-testid="network-done" onClick={() => { setPairAddressError(null); setPairView('seats') }}>完成</Button>
                     </div>
                   </div>
                 ) : (
@@ -6683,13 +6906,35 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                         )
                       })}
                     </div>
-                    <Button className={'fy-pair-start go' + (startAction?.enabled ? ' is-ready ready' : '')} variant="default" data-testid="pairing-cta" disabled={!startAction?.enabled} onClick={() => {
-                      if (startAction && isEmptyCommand(startAction.command)) {
-                        void run({ command: 'session.start', payload: {} }).then(accepted => {
-                          if (accepted) setQrOpen(false)
-                        })
-                      }
-                    }}>开始本局</Button>
+                    {showPairingStartCta ? (
+                      <>
+                        {pairRequiresAdmin && (
+                          <p className="fy-pair-admin-note" role="status" data-testid="pairing-admin-hint">
+                            需至少一位在线管理员才能开局
+                          </p>
+                        )}
+                        <Button
+                          className={'fy-pair-start go' + (!pairStartDisabled ? ' is-ready ready' : '')}
+                          variant="default"
+                          data-testid="pairing-cta"
+                          disabled={pairStartDisabled}
+                          aria-busy={isShellPending('session.start') || undefined}
+                          onClick={() => {
+                            if (startAction && isEmptyCommand(startAction.command)) {
+                              fireShellLocked('session.start', () =>
+                                run({ command: 'session.start', payload: {} }).then(accepted => {
+                                  if (accepted) setQrOpen(false)
+                                  return accepted
+                                }))
+                            }
+                          }}
+                        >
+                          开始本局
+                        </Button>
+                      </>
+                    ) : (
+                      <Button className="fy-pair-close-btn" variant="outline" data-testid="pairing-close" onClick={() => setQrOpen(false)}>关闭</Button>
+                    )}
                   </div>
                 )}
               </div>

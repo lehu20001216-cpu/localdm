@@ -1,38 +1,50 @@
 import '@testing-library/jest-dom/vitest'
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 
-afterEach(cleanup)
+afterEach(() => {
+  vi.useRealTimers()
+  cleanup()
+})
+
+function makeHostSnapshot(overrides?: {
+  countdownStatus?: string
+  messages?: PcShellSnapshot['host']['messages']
+  tablet?: PcShellSnapshot['tablet']
+}): PcShellSnapshot {
+  return {
+    page: 'host',
+    session: {
+      hasSession: true, sessionId: 'session-1', revision: 1, state: 'Playing', label: '进行中',
+      title: '合成剧本', phaseTitle: '搜证', guidance: '', status: '', statusIsSuccess: true,
+      phases: [], conditions: [], pendingMaterials: [], releasedMaterials: [], revealedText: null,
+      restartWarning: null, actions: [],
+    },
+    host: {
+      isBusy: false, isGenerating: false, isSpeaking: false, canSend: true, dictationAvailable: false,
+      isListening: false, dictationHint: '', inputText: '', status: '就绪', contextUsage: '',
+      pendingCorrection: null,
+      messages: overrides?.messages ?? [
+        { id: 'm1', author: '主持', text: '各位请先翻开第一幕剧本。', speechState: 'Ready', speechNote: '', canReplay: true },
+      ],
+      actions: [],
+      ...(overrides?.countdownStatus !== undefined ? { countdownStatus: overrides.countdownStatus } : {}),
+    },
+    setup: {
+      modelId: '', voiceId: '', autoRead: false, lightTheme: false, zoom: 1, contextTokens: 32768,
+      busy: false, discovering: false, status: '', models: [], voices: [],
+    },
+    wizard: null,
+    tablet: overrides?.tablet ?? null,
+  }
+}
 
 describe('生产主持台倒计时', () => {
   it('把倒计时显示在环内', () => {
-    const base: PcShellSnapshot = {
-      page: 'host',
-      session: {
-        hasSession: true, sessionId: 'session-1', revision: 1, state: 'Playing', label: '进行中',
-        title: '合成剧本', phaseTitle: '搜证', guidance: '', status: '', statusIsSuccess: true,
-        phases: [], conditions: [], pendingMaterials: [], releasedMaterials: [], revealedText: null,
-        restartWarning: null, actions: [],
-      },
-      host: {
-        isBusy: false, isGenerating: false, isSpeaking: false, canSend: true, dictationAvailable: false,
-        isListening: false, dictationHint: '', inputText: '', status: '就绪', contextUsage: '',
-        pendingCorrection: null, messages: [], actions: [],
-      },
-      setup: {
-        modelId: '', voiceId: '', autoRead: false, lightTheme: false, zoom: 1, contextTokens: 32768,
-        busy: false, discovering: false, status: '', models: [], voices: [],
-      },
-      wizard: null,
-      tablet: null,
-    }
-    const snapshot = {
-      ...base,
-      host: { ...base.host, countdownStatus: '倒计时 04:59' },
-    } as PcShellSnapshot
+    const snapshot = makeHostSnapshot({ countdownStatus: '倒计时 04:59', messages: [] })
     const adapter = {
       getShellState: () => snapshot,
       subscribeShell: () => () => {},
@@ -45,5 +57,134 @@ describe('生产主持台倒计时', () => {
 
     expect(screen.getByText('04:59')).toBeVisible()
     expect(screen.getByTestId('countdown-ring')).toBeVisible()
+  })
+
+  it('阅读倒计时进行中与到期后均停靠在旁白上方，旁白内容与重播播控条保持可见且可交互', async () => {
+    const commands: Array<{ command: string; payload?: unknown }> = []
+    let snapshot = makeHostSnapshot({ countdownStatus: '倒计时 00:25' })
+    const listeners = new Set<() => void>()
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: async (request: { command: string; payload?: unknown }) => {
+        commands.push({ command: request.command, payload: request.payload })
+        return { accepted: true, command: request.command }
+      },
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+
+    const banner = screen.getByTestId('countdown-ring')
+    expect(banner).toBeVisible()
+    expect(banner.classList.contains('is-warn')).toBe(true)
+    expect(screen.getByTestId('countdown-timer').textContent).toBe('00:25')
+    expect(screen.getByTestId('countdown-title').textContent).toBe('搜证')
+    // 旁白与重播按钮同时保持挂载可见
+    expect(screen.getByTestId('current-subtitle')).toBeVisible()
+    expect(screen.getByTestId('current-subtitle')).toHaveTextContent('各位请先翻开第一幕剧本。')
+    const replayBtn = screen.getByRole('button', { name: '重播这一段' }) as HTMLButtonElement
+    expect(replayBtn).toBeVisible()
+    expect(replayBtn.disabled).toBe(false)
+    fireEvent.click(replayBtn)
+    await waitFor(() => expect(commands.some(c => c.command === 'host.replay')).toBe(true))
+    expect(screen.getByTestId('countdown-ring')).toBeVisible()
+
+    // 倒计时结束后仍保持旁白与重播可见
+    snapshot = makeHostSnapshot({ countdownStatus: '倒计时结束' })
+    listeners.forEach(listener => listener())
+    await waitFor(() => expect(screen.getByTestId('countdown-timeup').textContent).toBe('阅读时间到'))
+    expect(screen.getByTestId('current-subtitle')).toBeVisible()
+    expect(screen.getByTestId('current-subtitle')).toHaveTextContent('各位请先翻开第一幕剧本。')
+    expect(screen.getByRole('button', { name: '重播这一段' })).toBeVisible()
+  })
+
+  it('实时席位条支持点击在线席位授予管理员、900ms 长按撤销管理员，离线席位禁用', async () => {
+    const commands: Array<{ command: string; payload?: unknown }> = []
+    const tablet: PcShellSnapshot['tablet'] = {
+      running: true,
+      summary: '3 / 3',
+      status: '已开',
+      error: null,
+      localUrl: 'http://10.0.12.8:5189/',
+      joinedRoles: ['一号位', '二号位', '三号位'],
+      addresses: ['http://10.0.12.8:5189/'],
+      selectedAddress: 'http://10.0.12.8:5189/',
+      roles: [],
+      grantStatus: '',
+      devices: [
+        { id: 'dev-1', label: '平板 1', roleName: '一号位', admin: false, online: true },
+        { id: 'dev-2', label: '平板 2', roleName: '二号位', admin: true, online: true },
+        { id: 'dev-3', label: '平板 3', roleName: '三号位', admin: false, online: false },
+      ],
+      seats: [
+        { roleId: 'r1', name: '一号位', image: null, joined: true, holding: false, device: '平板 1', deviceId: 'dev-1', admin: false, online: true },
+        { roleId: 'r2', name: '二号位', image: null, joined: true, holding: false, device: '平板 2', deviceId: 'dev-2', admin: true, online: true },
+        { roleId: 'r3', name: '三号位', image: null, joined: true, holding: false, device: '平板 3', deviceId: 'dev-3', admin: false, online: false },
+      ],
+    }
+    const snapshot = makeHostSnapshot({ tablet })
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: async (request: { command: string; payload?: unknown }) => {
+        commands.push({ command: request.command, payload: request.payload })
+        return { accepted: true, command: request.command }
+      },
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+
+    // 离线席位禁用且标明离线，不触发命令
+    const offlineSeat = screen.getByTestId('ctrl-seat-3') as HTMLButtonElement
+    expect(offlineSeat.disabled).toBe(true)
+    expect(offlineSeat.textContent).toContain('离线')
+    fireEvent.click(offlineSeat)
+    expect(screen.queryByTestId('seat-admin-popover')).toBeNull()
+
+    // 在线非管理员席位：点击打开浮层并一键设为管理员
+    const seat1 = screen.getByTestId('ctrl-seat-1') as HTMLButtonElement
+    expect(seat1.disabled).toBe(false)
+    fireEvent.click(seat1)
+    expect(screen.getByTestId('seat-admin-popover')).toBeVisible()
+    fireEvent.click(screen.getByTestId('seat-admin-grant'))
+    await waitFor(() =>
+      expect(commands).toContainEqual({
+        command: 'tablet.edit',
+        payload: { operation: 'device-admin', row: 0, column: 0, desired: true },
+      }),
+    )
+    // 授权成功后自动关闭浮层
+    await waitFor(() => expect(screen.queryByTestId('seat-admin-popover')).toBeNull())
+
+    // 按 Escape 关闭浮层
+    fireEvent.click(seat1)
+    expect(screen.getByTestId('seat-admin-popover')).toBeVisible()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('seat-admin-popover')).toBeNull())
+
+    // 在线管理员席位：必须按住满 900ms 才撤销管理员
+    vi.useFakeTimers()
+    const seat2 = screen.getByTestId('ctrl-seat-2') as HTMLButtonElement
+    fireEvent.click(seat2)
+    const revokeBtn = screen.getByTestId('seat-admin-revoke')
+    expect(revokeBtn).toBeVisible()
+
+    // 短按 300ms 不触发撤销
+    fireEvent.pointerDown(revokeBtn, { button: 0, pointerId: 1 })
+    act(() => { vi.advanceTimersByTime(300) })
+    fireEvent.pointerUp(revokeBtn, { pointerId: 1 })
+    expect(commands.filter(c => (c.payload as { desired?: boolean })?.desired === false)).toHaveLength(0)
+
+    // 完整长按 900ms 触发撤销
+    fireEvent.pointerDown(revokeBtn, { button: 0, pointerId: 1 })
+    act(() => { vi.advanceTimersByTime(920) })
+    expect(commands).toContainEqual({
+      command: 'tablet.edit',
+      payload: { operation: 'device-admin', row: 1, column: 0, desired: false },
+    })
   })
 })
