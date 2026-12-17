@@ -9,6 +9,7 @@ using LocalDm.Core.Hosting;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Storage;
+using LocalDm.Tablet;
 
 namespace LocalDm.Tests;
 
@@ -47,7 +48,11 @@ public sealed class PcTabletAddressRouterTests : IDisposable
             tts);
         var setup = new SetupViewModel(context.Settings, gateway, tts, new HostDirector(gateway, tts));
         var library = new LibraryViewModel(Path.Combine(_root, "packages"));
-        await using var tablet = new TabletJoinViewModel(new StubFeedSource(), contentRoot: _root);
+        await using var tablet = new TabletJoinViewModel(
+            new StubFeedSource(),
+            contentRoot: _root,
+            firewallService: new StubLanFirewallService(),
+            uiDispatcher: static action => action());
         library.Tablet = tablet;
         setup.Tablet = tablet;
 
@@ -153,7 +158,12 @@ public sealed class PcTabletAddressRouterTests : IDisposable
             tts);
         var setup = new SetupViewModel(context.Settings, gateway, tts, new HostDirector(gateway, tts));
         var library = new LibraryViewModel(Path.Combine(_root, "packages"));
-        await using var tablet = new TabletJoinViewModel(new StubFeedSource(), contentRoot: _root);
+        var firewall = new StubLanFirewallService();
+        await using var tablet = new TabletJoinViewModel(
+            new StubFeedSource(),
+            contentRoot: _root,
+            firewallService: firewall,
+            uiDispatcher: static action => action());
         library.Tablet = tablet;
         setup.Tablet = tablet;
 
@@ -167,7 +177,11 @@ public sealed class PcTabletAddressRouterTests : IDisposable
         Assert.NotNull(initial.Tablet?.TakeoverPin);
         Assert.False(initial.Tablet!.TakeoverPin!.IsActive);
         Assert.NotNull(initial.Tablet.Firewall);
-        Assert.False(string.IsNullOrWhiteSpace(initial.Tablet.Firewall!.CommandText));
+        Assert.False(initial.Tablet.Firewall!.IsBusy);
+        Assert.Equal(nameof(FirewallCheckState.Ready), initial.Tablet.Firewall.State);
+        Assert.False(string.IsNullOrWhiteSpace(initial.Tablet.Firewall.StatusText));
+        Assert.False(string.IsNullOrWhiteSpace(initial.Tablet.Firewall.CommandText));
+        Assert.Equal(1, firewall.CheckCalls);
 
         var epoch = Guid.NewGuid();
         var guard = new PcIpcGuard(epoch);
@@ -211,6 +225,38 @@ public sealed class PcTabletAddressRouterTests : IDisposable
         // Check firewall from Settings page.
         shell.ShowSetupCommand.Execute(null);
         Assert.NotNull(DispatchOp("check-firewall"));
+        var afterCheck = router.Snapshot();
+        Assert.NotNull(afterCheck.Tablet?.Firewall);
+        Assert.False(afterCheck.Tablet!.Firewall!.IsBusy);
+        Assert.Equal(nameof(FirewallCheckState.Ready), afterCheck.Tablet.Firewall.State);
+        Assert.False(string.IsNullOrWhiteSpace(afterCheck.Tablet.Firewall.StatusText));
+        Assert.False(string.IsNullOrWhiteSpace(afterCheck.Tablet.Firewall.CommandText));
+        Assert.Equal(2, firewall.CheckCalls);
+    }
+
+    private sealed class StubLanFirewallService : ILanFirewallService
+    {
+        public int CheckCalls { get; private set; }
+
+        public string BuildNetshAddRuleCommand(int port) =>
+            $"netsh advfirewall firewall add rule name=\"LocalDm Tablet (TCP {port})\" dir=in action=allow protocol=TCP localport={port} profile=private,domain";
+
+        public Task<FirewallCheckResult> CheckInboundRuleAsync(int port, CancellationToken cancellationToken = default)
+        {
+            CheckCalls++;
+            return Task.FromResult(new FirewallCheckResult(
+                FirewallCheckState.Ready,
+                port,
+                $"防火墙已放行端口 {port}",
+                "stub",
+                BuildNetshAddRuleCommand(port),
+                CanConfigure: false));
+        }
+
+        public Task<FirewallCheckResult> TryAddInboundRuleAsync(int port, CancellationToken cancellationToken = default) =>
+            CheckInboundRuleAsync(port, cancellationToken);
+
+        public bool TryOpenFirewallSettings() => true;
     }
 
     private sealed class StubFeedSource : IPublicFeedSource
