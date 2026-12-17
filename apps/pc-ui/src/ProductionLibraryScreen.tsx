@@ -58,7 +58,7 @@ const ICON_X = '<path d="M18 6 6 18" /><path d="m6 6 12 12" />'
 const ICON_PRV = '<path d="m15 18-6-6 6-6" />'
 const ICON_NX2 = '<path d="m9 18 6-6-6-6" />'
 
-const CAROUSEL_OFFSETS = [0, 321, 524, 692, 820] as const
+const CAROUSEL_OFFSET_RATIOS = [0, 0.845, 1.38, 1.82, 2.16] as const
 const CAROUSEL_SCALES = [1, 0.52, 0.42, 0.36, 0.3] as const
 const NO_ROWS: readonly PcLibraryRow[] = []
 export const CATALOG_LOAD_TIMEOUT_MS = 10_000
@@ -581,6 +581,12 @@ export function ProductionLibrary({
             src={url}
             alt=""
             draggable={false}
+            ref={el => {
+              if (el && el.complete && el.naturalWidth > 0 && !accent && sampledAccents[key] === undefined) {
+                const sampled = sampleCoverHexFromImage(el)
+                setSampledAccents(prev => (prev[key] === undefined ? { ...prev, [key]: sampled } : prev))
+              }
+            }}
             onLoad={event => {
               if (!accent && sampledAccents[key] === undefined) {
                 const sampled = sampleCoverHexFromImage(event.currentTarget)
@@ -798,7 +804,7 @@ export function ProductionLibrary({
                 const isSelected = index === selIndex
                 const n = displayedRows.length
                 let d = index - selIndex
-                if (n > 4) {
+                if (n >= 4) {
                   d = ((d % n) + n) % n
                   if (d > n / 2) d -= n
                 }
@@ -806,7 +812,7 @@ export function ProductionLibrary({
                 prevDeltaRef.current[key] = d
                 const jump = Math.abs(prevD - d) > 3
                 const a = Math.min(4, Math.abs(d))
-                const offset = Math.sign(d) * CAROUSEL_OFFSETS[a]
+                const offsetRatio = Math.sign(d) * CAROUSEL_OFFSET_RATIOS[a]
                 const sc = CAROUSEL_SCALES[a]
                 const url = shelfCoverUrl(row.coverUrl)
                 const accent = row.accentColor && /^#[a-f0-9]{6}$/i.test(row.accentColor) ? row.accentColor : null
@@ -828,7 +834,7 @@ export function ProductionLibrary({
                     tabIndex={isSelected ? 0 : -1}
                     style={{
                       ...(url ? { '--book-cover-image': 'url("' + url + '")' } : accent ? { '--book-accent': accent } : {}),
-                      transform: `translateX(${offset}px) scale(${sc})`,
+                      transform: `translateX(calc(${offsetRatio} * var(--v2-cv-w, 380px))) scale(${sc})`,
                       opacity: a > 3 ? 0 : 1,
                       pointerEvents: a > 3 ? 'none' : undefined,
                       zIndex: 9 - a,
@@ -1016,7 +1022,7 @@ export function ProductionLibrary({
                       className={view === 'source' ? 'on' : ''}
                       onClick={() => changeView(view === 'source' ? 'ov' : 'source')}
                     >
-                      {view === 'source' ? '返回' : '原件'}
+                      原件
                     </button>
                   </div>
 

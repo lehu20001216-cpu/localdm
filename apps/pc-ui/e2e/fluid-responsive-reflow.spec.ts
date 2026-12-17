@@ -197,13 +197,25 @@ async function installBridge(
 
     Object.defineProperty(window, '__testBridge', {
       value: {
-        setScene: (next: { page?: StartPage; lightTheme?: boolean; prepared?: boolean }) => {
+        setScene: (next: { page?: StartPage; lightTheme?: boolean; prepared?: boolean; emptySession?: boolean; extraVoices?: number }) => {
           if (next.page) {
             state.page = next.page
             state.wizard = next.page === 'wizard' ? structuredClone(wizardPayload) : null
           }
           if (typeof next.lightTheme === 'boolean') {
             state.setup.lightTheme = next.lightTheme
+          }
+          if (typeof next.extraVoices === 'number') {
+            const base = state.setup.voices.slice(0, 7)
+            for (let i = 0; i < next.extraVoices; i++) {
+              base.push({ id: `extra-v-${i}`, label: `自定义声线${i + 1}` })
+            }
+            state.setup.voices = base
+          }
+          if (next.emptySession) {
+            state.session.hasSession = false
+            state.session.state = 'Empty'
+            ;(state.setup as Record<string, unknown>).feedback = false
           }
           if (typeof next.prepared === 'boolean') {
             state.session.state = next.prepared ? 'Prepared' : 'Playing'
@@ -505,5 +517,142 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     expect(box).not.toBeNull()
     expect(box!.x).toBeGreaterThanOrEqual(-1)
     expect(box!.x + box!.width).toBeLessThanOrEqual(321)
+  })
+
+  test('Desktop 1280x800 preserves v2 design oracle layouts across Prep, Host, Settings, Voice, and Wizard', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await installBridge(page, 'host', { prepared: false })
+    await page.waitForTimeout(300)
+
+    // #06 Host: 3-column seat grid on desktop
+    const hostSeatCols = await page.locator('#dm-v2 .seats').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)
+    expect(hostSeatCols).toBe(3)
+
+    // #05 Prep: semicircular arc positioning preserved on desktop (> 640px)
+    await page.evaluate(() => {
+      (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'host', prepared: true })
+    })
+    await page.waitForTimeout(250)
+    const prepArcStyle = await page.locator('#dm-v2 .prep .arc').evaluate(el => {
+      const s = getComputedStyle(el)
+      return { position: s.position, display: s.display }
+    })
+    expect(prepArcStyle.position).toBe('absolute')
+    expect(prepArcStyle.display).not.toBe('grid')
+
+    const prepGoBox = await page.locator('#dm-v2 .prep .go1').boundingBox()
+    expect(prepGoBox).not.toBeNull()
+    expect(prepGoBox!.x).toBeGreaterThan(900)
+    expect(prepGoBox!.y + prepGoBox!.height).toBeLessThanOrEqual(802)
+
+    // #09 Settings: voices fit without horizontal scroll clipping on desktop
+    await page.evaluate(() => {
+      (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'settings', emptySession: true })
+    })
+    await page.waitForTimeout(250)
+    const voicesFit = await page.locator('#dm-v2 .settings-screen .voices').evaluate(el => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }))
+    expect(voicesFit.scrollWidth).toBeLessThanOrEqual(voicesFit.clientWidth + 1)
+
+    // #10 Voice recording: prompt (.read) above waveform (.wave) above controls (.rb)
+    await page.locator('#dm-v2 .vo.me').first().click()
+    await page.waitForTimeout(250)
+    const readBox = await page.locator('#dm-v2 .settings-screen .read').boundingBox()
+    const waveBox = await page.locator('#dm-v2 .settings-screen .wave').boundingBox()
+    const rbBox = await page.locator('#dm-v2 .settings-screen .rb').boundingBox()
+    expect(readBox).not.toBeNull()
+    expect(waveBox).not.toBeNull()
+    expect(rbBox).not.toBeNull()
+    expect(waveBox!.y).toBeGreaterThan(readBox!.y)
+    expect(rbBox!.y).toBeGreaterThan(waveBox!.y)
+
+    // #04 Import Wizard: paper stack (.pg0) protrudes cleanly above folder pocket (.fdr)
+    await page.evaluate(() => {
+      (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'wizard' })
+    })
+    await page.waitForTimeout(250)
+    const pgBox = await page.locator('#dm-v2 .import-screen .drop .pg0').first().boundingBox()
+    const fdrBox = await page.locator('#dm-v2 .import-screen .drop .fdr').boundingBox()
+    expect(pgBox).not.toBeNull()
+    expect(fdrBox).not.toBeNull()
+    expect(fdrBox!.y).toBeGreaterThan(pgBox!.y + 40)
+  })
+
+  test('Dynamic content & medium-narrow windows adapt gracefully without truncation or clipping', async ({ page }) => {
+    // 1. Prep across 920px (.nw), 1024px (.nw), 1120px (:not(.nw)), 1200px (:not(.nw)):
+    //    preserves semicircular arc with zero seat/button clipping; at 800x700 transitions to fluid grid
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await installBridge(page, 'host', { prepared: true })
+    await page.waitForTimeout(250)
+    for (const width of [920, 1024, 1120, 1200]) {
+      await page.setViewportSize({ width, height: 768 })
+      await page.waitForTimeout(200)
+      const prepMetrics = await page.evaluate(() => {
+        const arc = document.querySelector('#dm-v2 .prep .arc')
+        const targets = Array.from(document.querySelectorAll('#dm-v2 .prep .st0, #dm-v2 .prep .st0 .tx'))
+        const outOfBounds = targets.filter(el => {
+          const r = el.getBoundingClientRect()
+          return r.width > 0 && (r.left < -1 || r.right > window.innerWidth + 1)
+        }).map(el => ({
+          cls: el.className,
+          left: Math.round(el.getBoundingClientRect().left),
+          right: Math.round(el.getBoundingClientRect().right),
+          vw: window.innerWidth,
+        }))
+        return {
+          position: arc ? getComputedStyle(arc).position : '',
+          outOfBounds,
+        }
+      })
+      expect(prepMetrics.position).toBe('absolute')
+      expect(prepMetrics.outOfBounds).toEqual([])
+    }
+
+    await page.setViewportSize({ width: 800, height: 700 })
+    await page.waitForTimeout(250)
+    const prep800 = await page.evaluate(() => {
+      const arc = document.querySelector('#dm-v2 .prep .arc')
+      const seats = Array.from(document.querySelectorAll('#dm-v2 .prep .st0'))
+      const outOfBounds = seats.filter(s => {
+        const r = s.getBoundingClientRect()
+        return r.left < -1 || r.right > window.innerWidth + 1
+      }).length
+      return {
+        display: arc ? getComputedStyle(arc).display : '',
+        overflowX: document.documentElement.scrollWidth - window.innerWidth,
+        outOfBounds,
+      }
+    })
+    expect(prep800.display).toBe('grid')
+    expect(prep800.overflowX).toBeLessThanOrEqual(1)
+    expect(prep800.outOfBounds).toBe(0)
+
+    // 2. Settings with 14+ voices on 1280x800: columns keep >=90px width and scroll horizontally instead of collapsing
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.evaluate(() => {
+      (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({
+        page: 'settings',
+        emptySession: true,
+        extraVoices: 12,
+      })
+    })
+    await page.waitForTimeout(250)
+    const manyVoicesMetrics = await page.locator('#dm-v2 .settings-screen .voices').evaluate(el => {
+      const cols = Array.from(el.querySelectorAll('.vo'))
+      const minColWidth = cols.reduce((min, node) => Math.min(min, node.getBoundingClientRect().width), Infinity)
+      return {
+        count: cols.length,
+        minColWidth,
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        overflowX: getComputedStyle(el).overflowX,
+      }
+    })
+    expect(manyVoicesMetrics.count).toBeGreaterThanOrEqual(14)
+    expect(manyVoicesMetrics.minColWidth).toBeGreaterThanOrEqual(90)
+    expect(manyVoicesMetrics.scrollWidth).toBeGreaterThan(manyVoicesMetrics.clientWidth)
+    expect(manyVoicesMetrics.overflowX).toBe('auto')
   })
 })
