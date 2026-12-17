@@ -156,4 +156,70 @@ public sealed class TopicHintCoreTests
         var hits = FlowSpoilerCheck.Check(flow, ["凶手把药粉藏在书房暗格里的毒药瓶中。"]);
         Assert.NotEmpty(hits);
     }
+
+    [Fact]
+    public void Hint_topic_states_reports_tiers_exhausted_and_solved_while_keeping_available_topics_compatible()
+    {
+        var phase = PhaseWith(
+            new PhaseCheckpoint("cp-secret-1", "绝密目标一", "轻1", "中1", "重1", TopicLabel: "动机"),
+            new PhaseCheckpoint("cp-secret-2", "绝密目标二", "轻2", "中2", null, TopicLabel: "凶器"),
+            new PhaseCheckpoint("cp-secret-3", "绝密目标三", "轻3", null, "重3", TopicLabel: "时间线"),
+            new PhaseCheckpoint("cp-secret-4", "绝密目标四", "轻4", "中4", "重4", TopicLabel: "不在场证明"),
+            new PhaseCheckpoint("cp-secret-5", "绝密目标五", null, null, null, TopicLabel: "无提示项"),
+            new PhaseCheckpoint("cp-secret-6", "绝密目标六", "轻6", TopicLabel: "   "));
+
+        var progress = Progress(
+            ("cp-secret-1", CheckpointStatus.Untouched, 1),
+            ("cp-secret-2", CheckpointStatus.OffTrack, 2),
+            ("cp-secret-3", CheckpointStatus.Untouched, 1),
+            ("cp-secret-4", CheckpointStatus.Solved, 1));
+
+        var states = PhaseHintSelector.HintTopicStates(phase, progress);
+        Assert.Equal(
+            [
+                new HintTopicState("动机", 1, 3, IsExhausted: false, IsSolved: false),
+                new HintTopicState("凶器", 2, 2, IsExhausted: true, IsSolved: false),
+                new HintTopicState("时间线", 1, 2, IsExhausted: false, IsSolved: false),
+                new HintTopicState("不在场证明", 1, 3, IsExhausted: false, IsSolved: true),
+            ],
+            states);
+
+        // AvailableHintTopics keeps backward compatibility: drops solved and exhausted topics
+        var available = PhaseHintSelector.AvailableHintTopics(phase, progress);
+        Assert.Equal(["动机", "时间线"], available);
+    }
+
+    [Fact]
+    public void Hint_topic_states_serialization_never_leaks_checkpoint_id_goal_or_hint_text()
+    {
+        var phase = PhaseWith(
+            new PhaseCheckpoint(
+                "cp-ultra-secret-id",
+                "真凶在书房调包了毒药瓶",
+                "绝密轻提示内容",
+                "绝密中提示内容",
+                "绝密重提示内容",
+                TopicLabel: "书房线索"));
+
+        var states = PhaseHintSelector.HintTopicStates(
+            phase,
+            Progress(("cp-ultra-secret-id", CheckpointStatus.Untouched, 1)));
+
+        var state = Assert.Single(states);
+        var propNames = typeof(HintTopicState).GetProperties().Select(p => p.Name).OrderBy(n => n).ToArray();
+        Assert.Equal(
+            ["HintLevelGiven", "IsExhausted", "IsSolved", "MaxHintLevel", "TopicLabel"],
+            propNames);
+
+        var json = JsonSerializer.Serialize(state, new JsonSerializerOptions
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        });
+        Assert.Contains("书房线索", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("cp-ultra-secret-id", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("真凶在书房调包了毒药瓶", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("绝密轻提示内容", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("绝密中提示内容", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("绝密重提示内容", json, StringComparison.Ordinal);
+    }
 }

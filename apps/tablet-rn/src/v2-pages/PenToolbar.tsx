@@ -121,9 +121,9 @@ export function PenToolbar(p: PenToolbarProps) {
               key={col.id}
               testID={`pen-color-${col.id}`}
               feedback="scale"
-              accessibilityRole="button"
+              accessibilityRole="radio"
               accessibilityLabel={col.label}
-              accessibilityState={{ selected: active }}
+              accessibilityState={{ checked: active }}
               onPress={() => p.onChangeColor(col.color)}
               style={styles.colorBtn}
             >

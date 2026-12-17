@@ -30,6 +30,7 @@ public sealed class PcSnapshotCoalescer : IDisposable
         "ConnectedDevices",
         "JoinedSummary",
         "BgmVolume",
+        "MessageText",
     };
 
     private readonly Func<PcShellSnapshot> _captureSnapshot;

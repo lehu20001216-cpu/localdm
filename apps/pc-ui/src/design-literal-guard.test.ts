@@ -91,6 +91,7 @@ describe('主题对比度与 CSS 变量完整性守卫', () => {
     // Light theme tokens darkened for >= 4.5:1 contrast
     expect(v2TokensCss).toContain('#dm-v2.day,')
     expect(v2TokensCss).toMatch(/--ink3:\s*#695A51/)
+    expect(v2TokensCss).toMatch(/--v2-brand-claude:\s*#c45b3a/i)
     expect(v2Css).toContain('--v2-acc-d: #AC2468')
     expect(p5Css).toContain('#p5s3 .sc-layer[data-local="day"]{')
     expect(p5Css).toContain('--ink3:#695A51')
@@ -105,5 +106,28 @@ describe('主题对比度与 CSS 变量完整性守卫', () => {
     expect(v2Css).not.toMatch(/#dm-v2 \.all \.hd input\s*\{[^}]*outline\s*:\s*0/)
     expect(v2ImportCss).not.toMatch(/#dm-v2 \.import-screen \.fe textarea\s*\{[^}]*outline\s*:\s*0/)
     expect(v2Css).toContain('@media (forced-colors: active)')
+  })
+
+  it('p2.css、v2-import.css 与 Checkbox 原语满足 WCAG 2.2 SC 2.5.8 24px 最小目标尺寸', () => {
+    const p2Css = readFileSync(path.join(SRC_ROOT, 'styles/p2.css'), 'utf8')
+    const v2ImportCss = readFileSync(path.join(SRC_ROOT, 'styles/v2-import.css'), 'utf8')
+    const stylesCss = readFileSync(path.join(SRC_ROOT, 'styles.css'), 'utf8')
+    const checkboxTsx = readFileSync(path.join(SRC_ROOT, 'components/primitives/checkbox.tsx'), 'utf8')
+
+    // Unscoped 24px minimum target floor on .p2-stage button
+    expect(p2Css).toMatch(/\.p2-stage button\{[^}]*min-height:\s*24px[^}]*min-width:\s*24px/)
+    // Unscoped .import-screen target-size fallbacks for wizard controls
+    expect(v2ImportCss).toMatch(/(?:^|\n)\.import-screen button\{[^}]*min-height:\s*24px[^}]*min-width:\s*24px/)
+    expect(v2ImportCss).toMatch(/(?:^|\n)\.import-screen \.cols \.it\{[^}]*min-height:\s*24px[^}]*min-width:\s*24px/)
+    expect(v2ImportCss).toMatch(/(?:^|\n)\.import-screen \.fe li button\{[^}]*min-height:\s*24px[^}]*min-width:\s*24px/)
+    expect(v2ImportCss).toMatch(/(?:^|\n)\.import-screen \.fe \.tabs button,\s*\.import-screen \.assignment-groups button,\s*\.import-screen \.assignment-cards button\{[^}]*min-height:\s*24px[^}]*min-width:\s*24px/)
+    expect(v2ImportCss).toMatch(/(?:^|\n)\.import-screen \.source-list\{[^}]*min-height:\s*24px[^}]*min-width:\s*24px/)
+    expect(v2ImportCss).toMatch(/(?:^|\n)\.import-screen \.tx\{[^}]*min-height:\s*24px[^}]*min-width:\s*24px/)
+    // Checkbox keeps 16x16px visual box while expanding hit target to 24x24px via centered ::before
+    expect(stylesCss).toMatch(/\[data-slot=checkbox\]\s*\{[^}]*position:\s*relative[^}]*width:\s*16px[^}]*height:\s*16px/)
+    expect(stylesCss).toMatch(/\[data-slot=checkbox\]::before\s*\{[^}]*min-width:\s*24px[^}]*min-height:\s*24px/)
+    expect(checkboxTsx).toContain('relative')
+    expect(checkboxTsx).toContain('before:min-w-6')
+    expect(checkboxTsx).toContain('before:min-h-6')
   })
 })

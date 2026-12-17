@@ -123,22 +123,78 @@ public sealed class TabletCardReadLockTests
                 var snap = await feedSource.ReadAsync(0, ct);
                 var sid = await feedSource.InvokeWithCurrentSessionAsync(id => id, ct);
                 var live = await feedSource.InvokeWithLiveSessionAsync((id, unlocked) => (id, unlocked), ct);
+                var current = feedSource.ReadCurrentSessionSnapshot();
                 var proj = await uiSource.ReadAsync(0, hostBusy: false, hostSpeaking: false, ct);
-                return (snap, sid, live, proj);
+                return (snap, sid, live, current, proj);
             }, ct);
 
             var done = await Task.WhenAny(reads, Task.Delay(TimeSpan.FromSeconds(5), ct));
             Assert.Same(reads, done);
-            var (snap, sid, live, proj) = await reads;
+            var (snap, sid, live, current, proj) = await reads;
             Assert.Equal("session-freeze", snap.SessionId);
             Assert.Equal("session-freeze", sid);
             Assert.Equal("session-freeze", live.id);
+            Assert.Same(pkg, current.Package);
+            Assert.NotNull(current.Session);
+            Assert.Equal("session-freeze", current.Session!.SessionId);
             Assert.NotNull(proj);
             Assert.Equal("session-freeze", proj!.SessionId);
         }
         finally
         {
             releaseUi.Set();
+            sta.Dispose();
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task ReadCurrentSessionSnapshot_returns_empty_before_attach_and_preserves_delegate_fallback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var sta = StaDispatcherHost.Start(ct);
+        var dispatcher = sta.Dispatcher;
+
+        var root = Path.Combine(Path.GetTempPath(), "localdm-snapshot-fallback-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var store = new SessionStore(Path.Combine(root, "sessions"));
+            var sessionView = await dispatcher.InvokeAsync(() => new SessionViewModel(new CommandDispatcher(store)));
+
+            var directFeed = new CurrentSessionPublicFeedSource(store, sessionView, dispatcher);
+            var unattached = directFeed.ReadCurrentSessionSnapshot();
+            Assert.Null(unattached.Package);
+            Assert.Null(unattached.Session);
+
+            var pkg = SyntheticPackage.Create();
+            var session = SyntheticPackage.NewSession("session-fallback");
+            await dispatcher.InvokeAsync(() => sessionView.Attach(pkg, session));
+
+            var invokedOnDispatcher = false;
+            var delegateFeed = new CurrentSessionPublicFeedSource(
+                store,
+                () =>
+                {
+                    invokedOnDispatcher = dispatcher.CheckAccess();
+                    return sessionView;
+                },
+                dispatcher);
+
+            var fallback = await Task.Run(delegateFeed.ReadCurrentSessionSnapshot, ct);
+            Assert.True(invokedOnDispatcher);
+            Assert.Same(pkg, fallback.Package);
+            Assert.NotNull(fallback.Session);
+            Assert.Equal("session-fallback", fallback.Session!.SessionId);
+
+            var noDispatcherFeed = new CurrentSessionPublicFeedSource(store, () => sessionView, dispatcher: null);
+            var noDispatcherSnap = noDispatcherFeed.ReadCurrentSessionSnapshot();
+            Assert.Same(pkg, noDispatcherSnap.Package);
+            Assert.NotNull(noDispatcherSnap.Session);
+            Assert.Equal("session-fallback", noDispatcherSnap.Session!.SessionId);
+        }
+        finally
+        {
             sta.Dispose();
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }

@@ -1,4 +1,4 @@
-﻿# 生成 LocalDm 的 Windows 发布物：自包含便携目录 + ZIP +（可选）安装器。
+# 生成 LocalDm 的 Windows 发布物：自包含便携目录 + ZIP +（可选）安装器。
 #
 # 用法：
 #   pwsh -File packaging/windows/Publish.ps1
@@ -39,9 +39,6 @@ if ($LASTEXITCODE -ne 0) { throw '缺少当前 Windows 界面完整验收凭据�
 $locks = Get-ChildItem -Path $repo -Recurse -Filter packages.lock.json | Where-Object { $_.FullName -notmatch '[\\/](bin|obj|node_modules)[\\/]' }
 $lockBytes = @{}
 foreach ($l in $locks) { $lockBytes[$l.FullName] = [IO.File]::ReadAllBytes($l.FullName) }
-Write-Host "==> flutter build web (tablet backup web app)" -ForegroundColor Cyan
-& pwsh -NoProfile -File (Join-Path $repo 'apps\tablet\tool\flutter.ps1') build web --release --no-web-resources-cdn --base-href /app/ | Out-Host
-if ($LASTEXITCODE -ne 0) { throw "flutter build web failed with exit code $LASTEXITCODE" }
 # 普通 dotnet build 会把 assets 还原成不带 win-x64 的版本，WPF 的 wpftmp 内层构建随后报 NETSDK1047：先显式按 RID 还原。
 Write-Host "==> dotnet restore (win-x64)" -ForegroundColor Cyan
 dotnet restore (Join-Path $repo 'src\LocalDm.App\LocalDm.App.csproj') -r win-x64 | Out-Host
@@ -60,7 +57,6 @@ dotnet publish (Join-Path $repo 'src\LocalDm.App\LocalDm.App.csproj') `
 foreach ($k in $lockBytes.Keys) { [IO.File]::WriteAllBytes($k, $lockBytes[$k]) }
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 if (-not (Test-Path (Join-Path $publishDir 'LocalDm.exe'))) { throw 'LocalDm.exe missing from publish output' }
-if (-not (Test-Path (Join-Path $publishDir 'wwwroot\app\index.html'))) { throw 'wwwroot\app\index.html missing from publish output' }
 
 Write-Host '==> signing portable executables' -ForegroundColor Cyan
 $executables = Get-ChildItem -Path $publishDir -Recurse -File -Filter '*.exe'

@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, type TextInput } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { APP_MOTION } from '../theme/appMotion';
-import { Capsule, IconButton, Rise, TextButton, V2Pressable } from '../v2/kit';
+import { Capsule, IconButton, Rise, TextButton, V2Pressable, V2TextInput } from '../v2/kit';
 import { SONG, useV2 } from '../v2/theme';
 import { BackdropBlur, FloatingPill, PageDots, V2RoundButton } from './kitExtra';
 
@@ -80,6 +81,8 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
   const keyboardInset = useKeyboardInset();
   const [localIndex, setLocalIndex] = useState(0);
   const [emptyHint, setEmptyHint] = useState(false);
+  const [textFocused, setTextFocused] = useState(false);
+  const [codeFocused, setCodeFocused] = useState(false);
   const passcodeInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
 
   const isControlledIndex = typeof p.activeIndex === 'number';
@@ -175,7 +178,15 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
   const cardW = Math.min(tall ? 660 : 760, w - 48);
 
   return (
-    <View accessibilityViewIsModal testID="secret-overlay" style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}>
+    <WebDialogContainer
+      visible={p.expanded}
+      onClose={() => p.onToggleExpanded(false)}
+      dismissible={!p.sending}
+      accessibilityLabel={p.submitted ? '已私密提交' : current.title}
+      accessibilityViewIsModal
+      testID="secret-overlay"
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+    >
       <BackdropBlur opacity={0.92} blurPx={26} onPress={() => p.onToggleExpanded(false)} label="收起私密答题" />
       <View style={[styles.closeBtn, { top: 20 + dt, right: 34 }]}>
         <IconButton testID="secret-toggle" icon="x" label="收起" onPress={() => p.onToggleExpanded(false)} />
@@ -251,9 +262,9 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                           key={opt}
                           testID={`secret-opt-press-${idx}`}
                           feedback="soft"
-                          accessibilityRole="button"
+                          accessibilityRole={current.allowMultiple ? 'checkbox' : 'radio'}
                           accessibilityLabel={opt}
-                          accessibilityState={{ selected: on }}
+                          accessibilityState={{ checked: on }}
                           disabled={itemLocked}
                           onPress={() => { if (!itemLocked) p.onToggleOption(current.id, opt); }}
                           style={styles.optionRow}
@@ -278,12 +289,13 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
 
                 {current.kind === 'SecretText' && (
                   <View style={{ width: '100%', alignItems: 'center' }}>
-                    <TextInput
+                    <V2TextInput
                       testID="secret-text-input"
                       multiline
                       editable={!itemLocked}
                       value={draft}
                       onChangeText={val => p.onChangeDraft(current.id, val.slice(0, SECRET_TEXT_MAX_LENGTH))}
+                      onFocusChange={setTextFocused}
                       maxLength={SECRET_TEXT_MAX_LENGTH}
                       placeholder={current.placeholder ?? '写下你的回答'}
                       placeholderTextColor={c.ink3}
@@ -292,7 +304,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                         styles.textArea,
                         {
                           color: c.ink,
-                          borderBottomColor: draft.length > 0 ? c.acc : c.ink3,
+                          borderBottomColor: textFocused || draft.length > 0 ? c.acc : c.ink3,
                         },
                       ]}
                     />
@@ -306,19 +318,17 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                 )}
 
                 {current.kind === 'Passcode' && (
-                  <V2Pressable
+                  <View
                     testID="secret-code"
-                    accessibilityRole="button"
-                    accessibilityLabel={`输入密码，已输入 ${draft.length} 位`}
-                    onPress={() => passcodeInputRef.current?.focus()}
                     style={styles.codeBox}
                   >
-                    <TextInput
+                    <V2TextInput
                       ref={passcodeInputRef}
                       testID="secret-code-input"
                       value={draft}
                       editable={!itemLocked}
                       onChangeText={val => p.onChangeDraft(current.id, val.replace(/\s+/g, '').slice(0, PASSCODE_MAX_LENGTH))}
+                      onFocusChange={setCodeFocused}
                       autoCorrect={false}
                       autoCapitalize="none"
                       secureTextEntry
@@ -330,7 +340,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                         styles.codeInput,
                         {
                           color: c.ink,
-                          borderBottomColor: draft.length > 0 ? c.acc : c.ink3,
+                          borderBottomColor: codeFocused || draft.length > 0 ? c.acc : c.ink3,
                         },
                       ]}
                     />
@@ -340,7 +350,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                     >
                       {draft.length} / {PASSCODE_MAX_LENGTH}
                     </Text>
-                  </V2Pressable>
+                  </View>
                 )}
 
                 <View style={styles.footer}>
@@ -410,7 +420,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
           </GestureDetector>
         </ScrollView>
       </Animated.View>
-    </View>
+    </WebDialogContainer>
   );
 }
 
@@ -439,8 +449,7 @@ const styles = StyleSheet.create({
     lineHeight: 40,
     textAlign: 'center',
     textAlignVertical: 'center',
-    outlineStyle: 'none',
-  } as object,
+  },
   charCounter: {
     marginTop: 8,
     fontFamily: SONG,
@@ -463,8 +472,7 @@ const styles = StyleSheet.create({
     fontSize: 24,
     lineHeight: 36,
     textAlign: 'center',
-    outlineStyle: 'none',
-  } as object,
+  },
   footer: {
     flexDirection: 'row',
     alignItems: 'center',

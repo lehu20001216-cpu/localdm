@@ -31,11 +31,11 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
     private readonly string _bridgeOrigin;
     private readonly JsonSerializerOptions _wireJson = new(JsonSerializerDefaults.Web);
     private readonly ConcurrentDictionary<Guid, ClientSession> _clients = new();
-    private readonly DispatcherTimer _updates;
+    private PcShellSubscription? _shellSubscription;
     private WebApplication? _server;
     private string? _lastSnapshot;
     private long _snapshotRevision;
-    private bool _publishQueued;
+    private int _publishQueued;
     private bool _disposed;
 
     private sealed class ClientSession
@@ -67,11 +67,6 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
         _audio = audio;
         _bridgeOrigin = $"http://127.0.0.1:{port}";
         _router = new PcShellCommandRouter(shell, null, _ => true);
-        _updates = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
-        {
-            Interval = TimeSpan.FromMilliseconds(500),
-        };
-        _updates.Tick += (_, _) => PublishSnapshots(force: false);
     }
 
     public static int? ResolveConfiguredPort()
@@ -174,7 +169,6 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
 
         await app.StartAsync();
         _server = app;
-        await _dispatcher.InvokeAsync(() => _updates.Start());
     }
 
     private async Task HandleClientAsync(WebSocket ws, CancellationToken ct)
@@ -287,27 +281,16 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
 
     private void SubscribeShell()
     {
-        PropertyChangedEventHandler onChange = (_, _) => QueuePublish();
-        _shell.PropertyChanged += onChange;
-        _shell.Host.PropertyChanged += onChange;
-        _shell.Host.Session.PropertyChanged += onChange;
-        _shell.Setup.PropertyChanged += onChange;
-        _shell.Library.PropertyChanged += onChange;
-        if (_shell.Library.Tablet is INotifyPropertyChanged tablet) tablet.PropertyChanged += onChange;
-        _shell.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(ShellViewModel.Import) && _shell.Import is INotifyPropertyChanged imp)
-                imp.PropertyChanged += onChange;
-        };
+        _shellSubscription?.Dispose();
+        _shellSubscription = new PcShellSubscription(_shell, _router, _ => QueuePublish());
     }
 
     private void QueuePublish()
     {
-        if (_disposed || _publishQueued) return;
-        _publishQueued = true;
+        if (_disposed || Interlocked.CompareExchange(ref _publishQueued, 1, 0) != 0) return;
         _dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
         {
-            _publishQueued = false;
+            Volatile.Write(ref _publishQueued, 0);
             PublishSnapshots(force: false);
         }));
     }
@@ -390,7 +373,11 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        await _dispatcher.InvokeAsync(() => _updates.Stop());
+        await _dispatcher.InvokeAsync(() =>
+        {
+            _shellSubscription?.Dispose();
+            _shellSubscription = null;
+        });
         foreach (var client in _clients.Values)
         {
             try { client.Socket.Abort(); } catch { }

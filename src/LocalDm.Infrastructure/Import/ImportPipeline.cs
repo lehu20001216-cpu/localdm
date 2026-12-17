@@ -55,10 +55,14 @@ public sealed class ImportPipeline
             }
         }
 
-        var toolIdentity = await _runner.GetIdentityAsync(cancellationToken);
+        var identityTask = _runner.GetIdentityAsync(cancellationToken);
+        var serverStatusTask = CaptureStatusAsync("server", cancellationToken);
+        var telemetryStatusTask = CaptureStatusAsync("telemetry", cancellationToken);
+        await Task.WhenAll(identityTask, serverStatusTask, telemetryStatusTask);
 
-        var serverStatus = await CaptureStatusAsync("server", cancellationToken);
-        var telemetryStatus = await CaptureStatusAsync("telemetry", cancellationToken);
+        var toolIdentity = await identityTask;
+        var serverStatus = await serverStatusTask;
+        var telemetryStatus = await telemetryStatusTask;
         var (home, telemetry) = MineruPrivacyPreflight.ReadStatusJson(serverStatus, telemetryStatus);
 
         var preflight = _preflight.Evaluate(toolIdentity, home, telemetry);

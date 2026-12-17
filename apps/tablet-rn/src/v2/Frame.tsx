@@ -1,6 +1,6 @@
 import type { ImageSource } from 'expo-image';
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { v2NavGap } from '../components/androidLayout';
 import { Avatar, Capsule, Glow, Icon, IconButton, V2Pressable } from './kit';
 import { chineseNumber } from './fanLayout';
@@ -31,17 +31,70 @@ export interface FrameProps {
   onSettings: () => void;
 }
 
-export function Frame({ tools, hideNav = false, children, ...p }: FrameProps & { tools?: React.ReactNode; hideNav?: boolean; children: React.ReactNode }) {
+export function Frame({
+  tools,
+  hideNav = false,
+  overlay,
+  children,
+  ...p
+}: FrameProps & {
+  tools?: React.ReactNode;
+  hideNav?: boolean;
+  /** 渲染在 frame-main 之外的顶层浮层（如 Toast、底部输入停靠层、高 zIndex 菜单），避免原生端被 frame-main 截断在 zIndex: 20 以下 */
+  overlay?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   const { c, w, tall, dt, db, dl, dr } = useV2();
+  const [skipFocused, setSkipFocused] = useState(false);
+  const mainRef = useRef<React.ComponentRef<typeof View> | null>(null);
   const serif = { fontFamily: SONG, color: c.ink, fontWeight: '600' } as const;
   const notice = p.network === 'offline' ? '离线阅读中' : p.network === 'reconnecting' ? '重连中' : p.network === 'back' ? '已重新连上' : '';
   const tabs = p.availableSections ? TABS.filter(([key]) => p.availableSections!.includes(key)) : TABS;
   const navGap = v2NavGap(w);
+
+  const handleSkipToMain = useCallback(() => {
+    const node = mainRef.current as unknown as { focus?: (opts?: { preventScroll?: boolean }) => void } | null;
+    if (node && typeof node.focus === 'function') {
+      try {
+        node.focus({ preventScroll: true });
+      } catch {
+        node.focus();
+      }
+    }
+  }, []);
+
+  const bannerProps = { role: 'banner' } as Record<string, unknown>;
+  const mainProps = { role: 'main', tabIndex: Platform.OS === 'web' ? -1 : undefined } as Record<string, unknown>;
+  const navProps = { role: 'navigation' } as Record<string, unknown>;
+
   return (
     <View style={StyleSheet.absoluteFill}>
       <Glow />
-      {children}
-      <View pointerEvents="box-none" style={[styles.top, { top: 14 + dt, left: 26 + dl, right: 26 + dr, gap: tall ? 14 : 24, paddingRight: tall ? 8 : 22 }]}>
+      {Platform.OS === 'web' && (
+        <Pressable
+          testID="frame-skip-to-main"
+          accessibilityRole="link"
+          accessibilityLabel="跳到主内容"
+          onFocus={() => setSkipFocused(true)}
+          onBlur={() => setSkipFocused(false)}
+          onPress={handleSkipToMain}
+          style={[
+            styles.skipLink,
+            skipFocused
+              ? [styles.skipLinkVisible, { top: 12 + dt, left: 16 + dl, backgroundColor: c.acc, borderColor: c.ink }]
+              : styles.skipLinkHidden,
+          ]}
+        >
+          <Text style={[styles.skipLinkText, { color: c.on }]}>跳到主内容</Text>
+        </Pressable>
+      )}
+      <View
+        testID="frame-banner"
+        accessibilityLabel="顶部栏"
+        pointerEvents="box-none"
+        style={[styles.top, { top: 14 + dt, left: 26 + dl, right: 26 + dr, gap: tall ? 14 : 24, paddingRight: tall ? 8 : 22 }]}
+        {...bannerProps}
+      >
         <View style={styles.row}>
           <V2Pressable testID="nav-seat" accessibilityRole="button" accessibilityLabel={`当前角色 ${p.seat.name}，点击管理座位`}
             onPress={p.onSeat} hitSlop={6} style={[styles.row, { minHeight: 46 }]}>
@@ -81,27 +134,43 @@ export function Frame({ tools, hideNav = false, children, ...p }: FrameProps & {
           <IconButton testID="tool-settings-btn" icon="set" label="设置" onPress={p.onSettings} />
         </Capsule>
       </View>
+      <View ref={mainRef} testID="frame-main" style={StyleSheet.absoluteFill} {...mainProps}>
+        {children}
+      </View>
       {!hideNav && (
-        <View style={[styles.nav, { height: 64 + db, paddingBottom: db, gap: navGap }]} accessibilityRole="tablist">
-          {tabs.map(([key, label]) => (
-            <V2Pressable key={key} testID={`nav-${key}`} accessibilityRole="tab" accessibilityLabel={p.fresh.includes(key) ? `${label}，有新内容` : label}
-              accessibilityState={{ selected: key === p.section }} onPress={() => p.onSection(key)} style={styles.navItem}>
-              <Text style={{ fontFamily: SONG, fontSize: 20, fontWeight: key === p.section ? '700' : '500',
-                color: key === p.section ? c.acc : c.ink2 }}>{label}</Text>
-              {p.fresh.includes(key) && key !== p.section && <View style={[styles.dot, { backgroundColor: c.acc }]} />}
-            </V2Pressable>
-          ))}
+        <View
+          testID="frame-nav"
+          accessibilityLabel="主导航"
+          style={[styles.nav, { height: 64 + db, paddingBottom: db }]}
+          {...navProps}
+        >
+          <View style={[styles.navList, { gap: navGap }]} accessibilityRole="tablist">
+            {tabs.map(([key, label]) => (
+              <V2Pressable key={key} testID={`nav-${key}`} accessibilityRole="tab" accessibilityLabel={p.fresh.includes(key) ? `${label}，有新内容` : label}
+                accessibilityState={{ selected: key === p.section }} onPress={() => p.onSection(key)} style={styles.navItem}>
+                <Text style={{ fontFamily: SONG, fontSize: 20, fontWeight: key === p.section ? '700' : '500',
+                  color: key === p.section ? c.acc : c.ink2 }}>{label}</Text>
+                {p.fresh.includes(key) && key !== p.section && <View style={[styles.dot, { backgroundColor: c.acc }]} />}
+              </V2Pressable>
+            ))}
+          </View>
         </View>
       )}
+      {overlay}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  skipLink: { position: 'absolute', zIndex: 100 },
+  skipLinkHidden: { width: 1, height: 1, margin: -1, overflow: 'hidden', opacity: 0, top: 0, left: 0 },
+  skipLinkVisible: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 20, borderWidth: 2, opacity: 1 },
+  skipLinkText: { fontFamily: SONG, fontSize: 16, fontWeight: '700' },
   top: { position: 'absolute', zIndex: 20, left: 26, right: 26, height: 50, flexDirection: 'row', alignItems: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   admin: { height: 46, justifyContent: 'center' },
-  nav: { position: 'absolute', zIndex: 20, left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  nav: { position: 'absolute', zIndex: 20, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+  navList: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   navItem: { height: 56, paddingHorizontal: 6, justifyContent: 'center' },
   dot: { position: 'absolute', right: -6, top: 13, width: 7, height: 7, borderRadius: 4 },
 });

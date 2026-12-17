@@ -99,4 +99,11 @@ describe('PC v2 统一主题令牌与防裁切容器守卫', () => {
     expect(pcCss).not.toMatch(/\[data-fallback=true\]\s*\.bd::before\s*\{[^}]*opacity\s*:\s*0/)
     expect(pcCss).not.toMatch(/\[data-live-scene=host\]\s*\.bd\s*\{[^}]*--glow\s*:\s*var\(--high/)
   })
+
+  it('v2-pc.css 不含全局浮动 #dm-v2 .err 碰撞规则，并为详情页行内校验提供基于令牌的 #dm-v2 .dt .hint.err 样式', () => {
+    expect(pcCss).not.toMatch(/#dm-v2 \.err\s*\{[^}]*(?:position:\s*absolute|translate:\s*-50% 0)/)
+    expect(pcCss).toMatch(/#dm-v2 \.err-toast\s*\{[^}]*position:\s*absolute/)
+    expect(pcCss).toMatch(/#dm-v2 \.dt \.hint\.err\s*\{[^}]*color:\s*var\(--v2-danger\)/)
+    expect(pcCss).not.toMatch(/#dm-v2 \.dt \.hint\.err\s*\{[^}]*(?:position:\s*absolute|translate:\s*-50% 0)/)
+  })
 })

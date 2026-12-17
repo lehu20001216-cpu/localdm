@@ -2,6 +2,7 @@ using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
+using LocalDm.Core.Storage;
 using LocalDm.Infrastructure.Voice;
 
 namespace LocalDm.App.ViewModels;
@@ -38,11 +39,9 @@ public sealed partial class SetupViewModel
     {
         _ownedVoice = id;
         OnPropertyChanged(nameof(HasOwnedVoice));
-        Directory.CreateDirectory(Path.GetDirectoryName(ReceiptPath)!);
         var bytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(id ?? ""),
             "LocalDmEnrollment"u8.ToArray(), DataProtectionScope.CurrentUser);
-        File.WriteAllBytes(ReceiptPath + ".tmp", bytes);
-        File.Move(ReceiptPath + ".tmp", ReceiptPath, overwrite: true);
+        AtomicFileWriter.WriteAllBytes(ReceiptPath, bytes);
     }
 
     public bool ToggleFeedback()

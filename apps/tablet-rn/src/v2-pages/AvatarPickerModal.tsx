@@ -1,7 +1,8 @@
 import { Image, type ImageSource } from 'expo-image';
-import React from 'react';
+import React, { useId } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import { IconButton, Rise, TextButton, V2Pressable } from '../v2/kit';
 import { SHADOW, SONG, useV2 } from '../v2/theme';
@@ -34,6 +35,7 @@ export interface AvatarPickerModalProps {
 /** 头像选择弹窗：模型/本局角色头像 + 32 格 MBTI + 相册/恢复默认（对照 .dg.w / .avs）。 */
 export function AvatarPickerModal(p: AvatarPickerModalProps) {
   const { c, w, h, tall } = useV2();
+  const titleId = useId();
   useAndroidBack(65, p.visible, () => {
     if (!p.busy) p.onClose();
     return true;
@@ -54,9 +56,9 @@ export function AvatarPickerModal(p: AvatarPickerModalProps) {
       <V2Pressable
         key={opt.id}
         testID={`avatar-option-${opt.id}`}
-        accessibilityRole="button"
+        accessibilityRole="radio"
         accessibilityLabel={opt.label}
-        accessibilityState={{ selected, disabled: !!p.busy }}
+        accessibilityState={{ checked: selected, disabled: !!p.busy }}
         disabled={p.busy}
         onPress={() => p.onSelect(opt.id)}
         style={[styles.cell, { width: cellW }]}
@@ -102,7 +104,16 @@ export function AvatarPickerModal(p: AvatarPickerModalProps) {
   };
 
   return (
-    <View accessibilityViewIsModal testID="avatar-picker-modal" style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}>
+    <WebDialogContainer
+      visible={p.visible}
+      onClose={p.onClose}
+      dismissible={!p.busy}
+      labelledBy={titleId}
+      accessibilityLabel={p.target === 'host' ? '主持人头像' : '我的头像'}
+      accessibilityViewIsModal
+      testID="avatar-picker-modal"
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+    >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={() => !p.busy && p.onClose()} label="关闭头像选择" />
       <Rise
         from={22}
@@ -119,7 +130,7 @@ export function AvatarPickerModal(p: AvatarPickerModalProps) {
       >
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.dialogScrollContent}>
           <View style={styles.header}>
-            <Text accessibilityRole="header" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 27, color: c.ink }}>
+            <Text id={titleId} nativeID={titleId} accessibilityRole="header" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 27, color: c.ink }}>
               {p.target === 'host' ? '主持人头像' : '我的头像'}
             </Text>
             <View style={styles.headerRight}>
@@ -147,7 +158,7 @@ export function AvatarPickerModal(p: AvatarPickerModalProps) {
           </View>
         </ScrollView>
       </Rise>
-    </View>
+    </WebDialogContainer>
   );
 }
 

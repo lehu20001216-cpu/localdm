@@ -285,4 +285,77 @@ public sealed class TabletJoinTests
             }
         });
     }
+
+    [Fact]
+    public async Task SetPackageAsync_waits_for_claim_mutation_gate_before_ending_transition_and_resets_once()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var root = Path.Combine(Path.GetTempPath(), "localdm-join-await-reset-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var packageA = DemoPackage.Create() with
+                {
+                    Title = "剧本A",
+                    Roles = [new RoleIndex { RoleId = "角色甲", PrivateMaterialRef = "甲材料", SourceSpanIds = ["demo-s1"] }],
+                    Tablet = TabletManifest.Empty,
+                };
+                var packageB = DemoPackage.Create() with
+                {
+                    Title = "剧本B",
+                    Roles = [new RoleIndex { RoleId = "角色乙", PrivateMaterialRef = "乙材料", SourceSpanIds = ["demo-s1"] }],
+                    Tablet = TabletManifest.Empty,
+                };
+                await using var join = new TabletJoinViewModel(new LocalDm.Tablet.EmptyPublicFeedSource());
+                await join.StartAsync();
+                await join.SetPackageAsync(packageA, Path.Combine(root, "packages", "a.json"));
+
+                var state = join.CurrentSeatState!;
+                var switchable = (LocalDm.Tablet.SwitchableTabletContent)join.TabletContent;
+                var roleId = switchable.Roles[0].RoleId;
+                Assert.True(state.TryClaim("dev-hold", roleId));
+                var identity = state.CaptureTaskIdentity("s-hold", "dev-hold");
+
+                var gateAcquired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var releaseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var inflightWrite = Task.Run(() => state.TryCommitWhisperAsync(
+                    identity,
+                    "dev-hold",
+                    (isCurrent, commitGate) =>
+                    {
+                        commitGate(() => true, () =>
+                        {
+                            gateAcquired.TrySetResult();
+                            releaseGate.Task.GetAwaiter().GetResult();
+                        });
+                        return Task.FromResult<PrivateMessage?>(null);
+                    },
+                    ct), ct);
+
+                await gateAcquired.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                var genBefore = state.ContentGeneration;
+                var switchTask = join.SetPackageAsync(packageB, Path.Combine(root, "packages", "b.json"));
+
+                // 切换必须停留在过渡窗口内，直到 _claimMutationGate 释放且重置完成。
+                await Task.Delay(50, ct);
+                Assert.True(switchable.IsTransitioning);
+                Assert.False(switchTask.IsCompleted);
+                Assert.Equal(genBefore, state.ContentGeneration);
+
+                releaseGate.TrySetResult();
+                await Task.WhenAll(inflightWrite, switchTask).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+                Assert.False(switchable.IsTransitioning);
+                Assert.Equal(genBefore + 1, state.ContentGeneration);
+                Assert.Empty(state.ClaimedRoles);
+                Assert.Equal("剧本B", join.StoryTitle);
+            }
+            finally
+            {
+                if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); }
+            }
+        });
+    }
 }

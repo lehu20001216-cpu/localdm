@@ -5,7 +5,7 @@
 // 2. 禁止在 apps/ 测试中用 toHaveScreenshot 建立自指视觉快照基线；视觉还原一律走外部设计真值 scripts/verify-design-oracle.mjs。
 // 3. scripts/design-waivers.json 中的每条豁免必须带真实用户批准日期（YYYY-MM-DD）与用户原话（userQuote），严禁施工方/验收方自填免责。
 // 4. 禁止重新引入已淘汰的旧仿写壳文件（如 apps/pc-ui/src/styles/v2-stage.css）。
-// 5. 禁止跨端源码读取测试：apps/pc-ui 测试不得读取 apps/tablet-rn（或 apps/tablet），apps/tablet-rn 测试不得读取 apps/pc-ui。
+// 5. 禁止跨端源码读取测试：apps/pc-ui 测试不得读取 apps/tablet-rn，apps/tablet-rn 测试不得读取 apps/pc-ui。
 // 6. 禁止测试锁死历史 Git 提交 SHA（如 git merge-base、硬编码 40 位 commit SHA）或禁止删除测试文件的自锁断言（如 Assert.NotEqual("D", ...)）。
 import fs from 'node:fs'
 import path from 'node:path'
@@ -97,13 +97,13 @@ for (const retired of DEFAULT_RETIRED_PATTERNS) {
   }
 }
 
-// 4. 禁止跨端源码读取测试（apps/pc-ui 测试不得读取 apps/tablet-rn 或 apps/tablet；apps/tablet-rn 测试不得读取 apps/pc-ui）
+// 4. 禁止跨端源码读取测试（apps/pc-ui 测试不得读取 apps/tablet-rn；apps/tablet-rn 测试不得读取 apps/pc-ui）
 const CROSS_APP_RULES = [
   {
     dir: 'apps/pc-ui',
     forbidden: /(?:apps[\\/]+tablet(?:-rn)?|\.\.[\\/]+tablet(?:-rn)?)\b|['"`]tablet-rn['"`]|\b(?:path\.)?(?:join|resolve)\s*\([^)]*['"`]tablet['"`]|['"`](?:\.\.|apps)['"`]\s*,\s*['"`]tablet['"`]/i,
     multilineForbidden: /\b(?:path\.)?(?:join|resolve)\s*\([^)]*['"`]tablet['"`]/is,
-    label: 'apps/tablet-rn 或 apps/tablet',
+    label: 'apps/tablet-rn',
   },
   {
     dir: 'apps/tablet-rn',

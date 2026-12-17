@@ -1,4 +1,5 @@
 using System.IO;
+using LocalDm.Core.Storage;
 
 namespace LocalDm.Tablet;
 
@@ -36,8 +37,7 @@ public static class TabletHostIdentity
         var generated = Guid.NewGuid().ToString("N");
         try
         {
-            Directory.CreateDirectory(dataRoot);
-            File.WriteAllText(path, generated);
+            AtomicFileWriter.WriteAllText(path, generated);
         }
         catch
         {

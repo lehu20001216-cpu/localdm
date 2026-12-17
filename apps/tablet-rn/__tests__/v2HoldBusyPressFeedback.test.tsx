@@ -750,9 +750,9 @@ describe('Part B: V2Pressable feedback, reduced motion & accurate disabled state
     act(() => {
       jumpCloseBtn.click();
     });
-    // Click active page (k=1) to open zoom overlay (stage buttons without testID/aria-label are k=0, k=1, k=2)
+    // Click active page (k=1) to open zoom overlay (stage page buttons have aria-label="放大阅读当前页" for k=0, k=1, k=2)
     const stageButtons = Array.from(container.querySelectorAll('button')).filter(
-      b => !b.getAttribute('data-testid') && !b.getAttribute('aria-label'),
+      b => !b.getAttribute('data-testid') && b.getAttribute('aria-label') === '放大阅读当前页',
     );
     expect(stageButtons.length).toBeGreaterThanOrEqual(2);
     act(() => {
