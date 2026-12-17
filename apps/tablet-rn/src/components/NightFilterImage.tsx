@@ -22,6 +22,7 @@ export function NightFilterImage({
   recyclingKey,
   onDisplay,
   onError,
+  onImageSize,
   style,
 }: {
   source: ExpoImageSource | null;
@@ -34,6 +35,7 @@ export function NightFilterImage({
   recyclingKey?: string;
   onDisplay?: () => void;
   onError?: () => void;
+  onImageSize?: (width: number, height: number) => void;
   style?: StyleProp<ViewStyle>;
 }) {
   const palette = useTheme();
@@ -78,6 +80,17 @@ export function NightFilterImage({
         cachePolicy="memory-disk"
         recyclingKey={resolvedRecyclingKey}
         onDisplay={onDisplay}
+        onLoad={
+          onImageSize
+            ? (e) => {
+                const w = e?.source?.width;
+                const h = e?.source?.height;
+                if (typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0) {
+                  onImageSize(w, h);
+                }
+              }
+            : undefined
+        }
         onError={onError}
         style={[StyleSheet.absoluteFill, webFilterStyle as never]}
       />

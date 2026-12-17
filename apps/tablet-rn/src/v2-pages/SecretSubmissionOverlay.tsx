@@ -7,6 +7,7 @@ import { WebDialogContainer } from '../components/WebDialogContainer';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { APP_MOTION } from '../theme/appMotion';
 import { Capsule, IconButton, Rise, TextButton, V2Pressable, V2TextInput } from '../v2/kit';
+import { V2_LAYERS } from '../v2/layers';
 import { SONG, useV2 } from '../v2/theme';
 import { BackdropBlur, FloatingPill, PageDots, V2RoundButton } from './kitExtra';
 
@@ -185,7 +186,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
       accessibilityLabel={p.submitted ? '已私密提交' : current.title}
       accessibilityViewIsModal
       testID="secret-overlay"
-      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: V2_LAYERS.modal }]}
     >
       <BackdropBlur opacity={0.92} blurPx={26} onPress={() => p.onToggleExpanded(false)} label="收起私密答题" />
       <View style={[styles.closeBtn, { top: 20 + dt, right: 34 }]}>
@@ -254,7 +255,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                 </View>
 
                 {current.kind === 'SecretChoice' && (
-                  <ScrollView style={{ maxHeight: 300, width: '100%', marginTop: 30 }} contentContainerStyle={{ gap: 6 }}>
+                  <View testID="secret-options-list" style={{ width: '100%', marginTop: 30, gap: 6 }}>
                     {current.options.map((opt, idx) => {
                       const on = selected.includes(opt);
                       return (
@@ -284,7 +285,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                         </V2Pressable>
                       );
                     })}
-                  </ScrollView>
+                  </View>
                 )}
 
                 {current.kind === 'SecretText' && (
@@ -426,7 +427,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
 
 const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
-  closeBtn: { position: 'absolute', zIndex: 63 },
+  closeBtn: { position: 'absolute', zIndex: V2_LAYERS.modalClose },
   modalAvoid: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' },
   modalScroll: { flexGrow: 0, flexShrink: 1, maxWidth: '100%', maxHeight: '100%' },
   modalScrollContent: { alignItems: 'center', paddingVertical: 16 },
