@@ -756,7 +756,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
     [setDraftState],
   );
 
-  const { voiceMode, secs, toggleVoice } = useVoiceRecorderController({
+  const { voiceMode, voiceBusy, secs, toggleVoice } = useVoiceRecorderController({
     app,
     hostBusy,
     hostSpeaking,
@@ -987,11 +987,11 @@ const WhisperComposer = React.memo(function WhisperComposer({
             <ActionPressable
               testID="whisper-mic-btn"
               {...toggleButtonA11y(voiceMode === 'preparing' || voiceMode === 'recording', {
-                disabled: voiceMode === 'transcribing' || (voiceMode === 'idle' && hostBusy && !hostSpeaking),
-                busy: voiceMode === 'transcribing',
+                disabled: voiceBusy || (voiceMode === 'idle' && hostBusy && !hostSpeaking),
+                busy: voiceBusy,
               })}
               accessibilityLabel={voiceMode === 'preparing' || voiceMode === 'recording' ? '结束录音' : '开始私聊语音输入'}
-              disabled={voiceMode === 'transcribing'}
+              disabled={voiceBusy}
               hitSlop={6}
               onPress={toggleVoice}
               style={[
@@ -999,7 +999,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
                 {
                   backgroundColor:
                     voiceMode === 'preparing' || voiceMode === 'recording' ? palette.warn : alpha(palette.ink, 0.1),
-                  opacity: voiceMode === 'transcribing' || (voiceMode === 'idle' && hostBusy && !hostSpeaking) ? 0.45 : 1,
+                  opacity: voiceBusy || (voiceMode === 'idle' && hostBusy && !hostSpeaking) ? 0.45 : 1,
                 },
               ]}
             >

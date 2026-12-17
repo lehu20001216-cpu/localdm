@@ -267,6 +267,36 @@ describe('ReaderNotes 笔记隔离与 LiveEvents 事件流', () => {
     expect(notes.scratchStrokesFor(2)[0]!.width).toBe(0.0045);
   });
 
+  test('随手草稿页码严格校验整串数字，含 .page. 的角色或设备键不会串读到短前缀作用域', async () => {
+    const otherScope = new ReaderNotes();
+    await otherScope.bind('s1', 'r1.page.1', 'dev-a');
+    otherScope.setScratchStrokes(2, [
+      { tool: 'pen', color: '#e11d48', width: 0.005, points: [{ x: 0.2, y: 0.2 }, { x: 0.8, y: 0.8 }] },
+    ]);
+    await otherScope.flush();
+
+    const targetScope = new ReaderNotes();
+    await targetScope.bind('s1', 'r1', null);
+    targetScope.setScratchStrokes(3, [
+      { tool: 'pen', color: '#2563eb', width: 0.005, points: [{ x: 0.1, y: 0.9 }] },
+    ]);
+    await targetScope.flush();
+
+    // 重新加载短前缀作用域 (s1, r1, null)：绝不能把 r1.page.1::dev-a.page.2 误解析为第 1 页
+    const reloadedTarget = new ReaderNotes();
+    await reloadedTarget.bind('s1', 'r1', null);
+    expect(reloadedTarget.scratchStrokesFor(1)).toHaveLength(0);
+    expect(reloadedTarget.scratchStrokesFor(2)).toHaveLength(0);
+    expect(reloadedTarget.scratchStrokesFor(3)).toHaveLength(1);
+    expect(reloadedTarget.scratchStrokesFor(3)[0]!.color).toBe('#2563eb');
+
+    // 原作用域 (s1, r1.page.1, dev-a) 仍可正常读回第 2 页
+    const reloadedOther = new ReaderNotes();
+    await reloadedOther.bind('s1', 'r1.page.1', 'dev-a');
+    expect(reloadedOther.scratchStrokesFor(2)).toHaveLength(1);
+    expect(reloadedOther.scratchStrokesFor(2)[0]!.color).toBe('#e11d48');
+  });
+
   test('切换局、角色、设备或 unbind 时先安全落盘旧草稿再严格隔离清理内存', async () => {
     jest.useFakeTimers();
     try {

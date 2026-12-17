@@ -203,6 +203,7 @@ export function useVoiceRecorderController<TBefore = void>(
   configRef.current = config;
 
   const [voiceMode, setVoiceMode] = useState<VoiceMode>('idle');
+  const [cancelling, setCancelling] = useState(false);
   const [secs, setSecs] = useState(0);
   const [interruptionReason, setInterruptionReason] = useState<VoiceInterruptionReason | null>(null);
   const [interruptionMessage, setInterruptionMessage] = useState<string | null>(null);
@@ -298,6 +299,7 @@ export function useVoiceRecorderController<TBefore = void>(
     }
 
     phaseRef.current = 'stopping';
+    if (mountedRef.current) setCancelling(true);
     const oldIdentity = recordingIdentityRef.current;
     recordingIdentityRef.current = null;
     const activeRecorder = preparedRecorderRef.current ?? recorderRef.current;
@@ -317,6 +319,7 @@ export function useVoiceRecorderController<TBefore = void>(
         phaseRef.current = 'idle';
       }
       await resetAudioModeBestEffort();
+      if (mountedRef.current) setCancelling(false);
     }
   }, [clearTimer, notifySessionEndedBestEffort, reportInterruption, updateVoiceMode]);
 
@@ -354,6 +357,8 @@ export function useVoiceRecorderController<TBefore = void>(
       recordingIdentityRef.current === identity &&
       isTaskIdentityCurrent(configRef.current.app, identity);
 
+    const isPhaseIdle = () => phaseRef.current === 'idle';
+
     const finishPreparation = () => {
       if (attemptIdRef.current !== attemptId) return;
       void resetAudioModeBestEffort();
@@ -384,6 +389,7 @@ export function useVoiceRecorderController<TBefore = void>(
     cfg.onStartAttempt?.();
 
     let preparedRecorder: typeof recorder | null = null;
+    let audioModeEnabled = false;
     try {
       const { granted } = await requestRecordingPermissionsAsync();
       if (!granted || !isCurrentAttempt()) {
@@ -395,8 +401,15 @@ export function useVoiceRecorderController<TBefore = void>(
       }
 
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      audioModeEnabled = true;
       if (!isCurrentAttempt()) {
-        finishPreparation();
+        if (attemptIdRef.current !== attemptId) {
+          if (isPhaseIdle()) {
+            await resetAudioModeBestEffort();
+          }
+        } else {
+          finishPreparation();
+        }
         return;
       }
 
@@ -437,6 +450,8 @@ export function useVoiceRecorderController<TBefore = void>(
         isTaskIdentityCurrent(configRef.current.app, identity);
       if (preparedRecorder) {
         await cleanupStalePreparedRecorder(preparedRecorder);
+      } else if (audioModeEnabled && attemptIdRef.current !== attemptId && isPhaseIdle()) {
+        await resetAudioModeBestEffort();
       }
       finishPreparation();
       if (wasCurrent) {
@@ -733,7 +748,7 @@ export function useVoiceRecorderController<TBefore = void>(
   return {
     voiceMode,
     voiceActive: voiceMode === 'preparing' || voiceMode === 'recording',
-    voiceBusy: voiceMode === 'transcribing',
+    voiceBusy: voiceMode === 'transcribing' || cancelling,
     secs,
     interruptionReason,
     interruptionMessage,

@@ -189,6 +189,8 @@ export function TalkScreen({
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
   const [gallerySide, setGallerySide] = useState<'front' | 'back'>('front');
   const [statusTip, setStatusTip] = useState<string | null>(null);
+  const [voiceInterruptionTip, setVoiceInterruptionTip] = useState<string | null>(null);
+  const clearVoiceInterruptionRef = useRef<(() => void) | null>(null);
   const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
 
@@ -228,6 +230,34 @@ export function TalkScreen({
       if (mountedRef.current) setStatusTip(null);
     }, 4200);
   }, []);
+
+  const clearTransientTip = useCallback(() => {
+    if (tipTimer.current) {
+      clearTimeout(tipTimer.current);
+      tipTimer.current = null;
+    }
+    if (mountedRef.current) setStatusTip(null);
+  }, []);
+
+  const handleVoiceInterruptionChange = useCallback((message: string | null, clear: () => void) => {
+    clearVoiceInterruptionRef.current = clear;
+    if (!mountedRef.current) return;
+    setVoiceInterruptionTip(message);
+  }, []);
+
+  const dismissTip = useCallback(() => {
+    if (tipTimer.current) {
+      clearTimeout(tipTimer.current);
+      tipTimer.current = null;
+    }
+    if (mountedRef.current) {
+      setStatusTip(null);
+      setVoiceInterruptionTip(null);
+    }
+    clearVoiceInterruptionRef.current?.();
+  }, []);
+
+  const activeTip = statusTip ?? voiceInterruptionTip;
 
   const availableCards = useMemo(
     () => (app.catalog.cards ?? []).filter((c) => c.isAvailable),
@@ -392,6 +422,8 @@ export function TalkScreen({
       initialDraftState={initialDraftState}
       onDraftPersist={onDraftPersist}
       onShowTip={showTip}
+      onClearTip={clearTransientTip}
+      onVoiceInterruptionChange={handleVoiceInterruptionChange}
       onScrolledAfterSend={toLatest}
       onInspectCard={handleInspectComposerCard}
       mentionInsertRef={mentionInsertRef}
@@ -403,7 +435,7 @@ export function TalkScreen({
           adminName: app.ui.adminRoleNames?.join('、'), disabled: proposalSubmitting || !app.online || app.hostBusy,
           holdMs: HOLD_ACTION_MS, onConfirm: confirmAdvance, onDismiss: dismissAdvance,
         } : null,
-        question, onReplay: handleReplay, tip: statusTip, onDismiss: () => setStatusTip(null),
+        question, onReplay: handleReplay, tip: activeTip, onDismiss: dismissTip,
       }) : undefined}
     />
   );
@@ -452,16 +484,16 @@ export function TalkScreen({
           ) : null}
         </Animated.View>
 
-        {statusTip ? (
+        {activeTip ? (
           <ActionPressable
             testID="talk-tip-pill"
             accessibilityRole="button"
-            accessibilityLabel={`关闭提示：${statusTip}`}
+            accessibilityLabel={`关闭提示：${activeTip}`}
             hitSlop={{ top: 6, bottom: 6, left: 8, right: 8 }}
-            onPress={() => setStatusTip(null)}
+            onPress={dismissTip}
             style={[styles.tipPill, { backgroundColor: palette.ink }]}
           >
-            <Text style={{ color: palette.bg, fontSize: 13, fontFamily: FONT.sans }}>{statusTip}</Text>
+            <Text style={{ color: palette.bg, fontSize: 13, fontFamily: FONT.sans }}>{activeTip}</Text>
           </ActionPressable>
         ) : null}
 
@@ -827,6 +859,8 @@ const TalkComposer = React.memo(function TalkComposer({
   initialDraftState,
   onDraftPersist,
   onShowTip,
+  onClearTip,
+  onVoiceInterruptionChange,
   onScrolledAfterSend,
   onInspectCard,
   mentionInsertRef,
@@ -847,6 +881,8 @@ const TalkComposer = React.memo(function TalkComposer({
   initialDraftState?: TalkDraftState;
   onDraftPersist?: (next: TalkDraftState) => void;
   onShowTip: (msg: string) => void;
+  onClearTip?: () => void;
+  onVoiceInterruptionChange?: (message: string | null, clear: () => void) => void;
   onScrolledAfterSend: () => void;
   onInspectCard: (card: ClueCard) => void;
   mentionInsertRef?: React.MutableRefObject<((name: string) => void) | null>;
@@ -989,7 +1025,14 @@ const TalkComposer = React.memo(function TalkComposer({
       }, 20);
     });
 
-  const { voiceActive, voiceBusy, secs, toggleVoice } = useVoiceRecorderController<number>({
+  const {
+    voiceActive,
+    voiceBusy,
+    secs,
+    interruptionMessage,
+    clearInterruption,
+    toggleVoice,
+  } = useVoiceRecorderController<number>({
     app,
     hostBusy,
     hostSpeaking,
@@ -1005,6 +1048,7 @@ const TalkComposer = React.memo(function TalkComposer({
       emptyRecognition: '未识别到有效语音',
     },
     onError: onShowTip,
+    onStartAttempt: () => onClearTip?.(),
     onBeforeRecord: () => nextRecordingSequence(),
     onRecordStarted: (identity, recordingSeq) => {
       const recordingId = Crypto.randomUUID();
@@ -1061,6 +1105,19 @@ const TalkComposer = React.memo(function TalkComposer({
       if (mountedRef.current) setReveal(null);
     },
   });
+
+  useEffect(() => {
+    onVoiceInterruptionChange?.(interruptionMessage, clearInterruption);
+  }, [interruptionMessage, clearInterruption, onVoiceInterruptionChange]);
+
+  const interruptionMessageRef = useRef(interruptionMessage);
+  interruptionMessageRef.current = interruptionMessage;
+
+  const clearActiveVoiceInterruption = useCallback(() => {
+    if (!interruptionMessageRef.current) return;
+    clearInterruption();
+    onClearTip?.();
+  }, [clearInterruption, onClearTip]);
 
   const prevIdentityRef = useRef(`${sessionId}|${generation}|${myRoleId}`);
   useEffect(() => {
@@ -1236,6 +1293,7 @@ const TalkComposer = React.memo(function TalkComposer({
 
   const handleTextChange = useCallback(
     (next: string) => {
+      clearActiveVoiceInterruption();
       const prev = draftRef.current;
       if (!composingRef.current) {
         const deleted = deleteMentionWhole(prev, next, mentionNames);
@@ -1257,7 +1315,7 @@ const TalkComposer = React.memo(function TalkComposer({
       setCursorPos(estimatedCursor);
       updateDraft(next);
     },
-    [applyProgrammaticText, mentionNames, updateDraft],
+    [applyProgrammaticText, clearActiveVoiceInterruption, mentionNames, updateDraft],
   );
 
   const addMention = useCallback((name: string) => {
@@ -1298,6 +1356,7 @@ const TalkComposer = React.memo(function TalkComposer({
       return;
     }
     friction.tap('send', true);
+    clearActiveVoiceInterruption();
     const identity = captureTaskIdentity(app);
     setSending(true);
     const voiceRecording = draftState.pendingVoice;
@@ -1419,7 +1478,11 @@ const TalkComposer = React.memo(function TalkComposer({
   // 给草稿留出编辑空间，三张引用和撤回语音同时出现时也不能挤掉输入框。
   if (renderInput) return renderInput({
     draft: reveal ? reveal.before + reveal.added.slice(0, reveal.count) : draft,
-    inputLocked, onDraftChange: updateDraft,
+    inputLocked,
+    onDraftChange: (text) => {
+      clearActiveVoiceInterruption();
+      updateDraft(text);
+    },
     attachedCardIds: selectedCards.map(card => card.cardId),
     onAttachCardsChange: ids => handleConfirmCards(ids, []),
     hintTopics, hintTopicStates, hintDisabled: hintDisabled || !online,

@@ -520,7 +520,9 @@ export class ReaderNotes {
     }
     for (const key of keys) {
       if (!key.startsWith(scratchPrefix)) continue;
-      const page = Number.parseInt(key.slice(scratchPrefix.length), 10);
+      const rawPage = key.slice(scratchPrefix.length);
+      if (!/^-?\d+$/.test(rawPage)) continue;
+      const page = Number(rawPage);
       if (!Number.isSafeInteger(page) || page === 0) continue;
       let raw: string | null;
       try {
