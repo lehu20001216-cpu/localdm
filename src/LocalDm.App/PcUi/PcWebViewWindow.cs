@@ -36,10 +36,26 @@ public sealed class PcWebViewWindow : Window
     private TextBlock? _failureStatus;
     private const double FailureWidePadding = 96;
     private const double FailureNarrowPadding = 40;
-    private TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource _ready = CreateReadySource();
+    private long _readyGeneration;
+    private long _activeNavigationGeneration;
+    private ulong? _activeNavigationId;
     private Task? _initialization;
     private Func<Task>? _beforeFirstSnapshot;
     internal Func<Func<Task>?, Task>? InitializeCoreOverrideForTest { get; set; }
+    internal long CurrentReadyGenerationForTest => _readyGeneration;
+    internal Visibility FailureViewVisibilityForTest => _failureView.Visibility;
+
+    private static TaskCompletionSource CreateReadySource()
+    {
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = tcs.Task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return tcs;
+    }
     private bool _retrying;
     private bool _coreEventsWired;
     private string? _contextScriptId;
@@ -449,14 +465,16 @@ public sealed class PcWebViewWindow : Window
         return _initialization ??= initializer(_beforeFirstSnapshot);
     }
 
-    internal void SimulateNavigationFailedForTest()
+    internal void SimulateNavigationFailedForTest(long? expectedGeneration = null)
     {
+        if (expectedGeneration is { } gen && gen != _readyGeneration) return;
         ShowFailure();
         _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。"));
     }
 
-    internal void SimulateProcessFailedForTest()
+    internal void SimulateProcessFailedForTest(long? expectedGeneration = null)
     {
+        if (expectedGeneration is { } gen && gen != _readyGeneration) return;
         _documentLoaded = false;
         _coreReady = false;
         _coreEventsWired = false;
@@ -465,9 +483,11 @@ public sealed class PcWebViewWindow : Window
         _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。"));
     }
 
-    internal void SimulateNavigationSucceededForTest()
+    internal void SimulateNavigationSucceededForTest(long? expectedGeneration = null)
     {
+        if (expectedGeneration is { } gen && gen != _readyGeneration) return;
         _documentLoaded = true;
+        HideFailure();
         _ready.TrySetResult();
     }
 
@@ -477,23 +497,41 @@ public sealed class PcWebViewWindow : Window
         if (_closed || _retrying) return false;
         _retrying = true;
         SetRetryUiState(busy: true, statusText: "正在重新初始化 PC 界面…");
+        var readyTcs = CreateReadySource();
+        var attemptGeneration = ++_readyGeneration;
+        _ready = readyTcs;
+        _activeNavigationId = null;
         try
         {
             _initialization = null;
             _navigationStarted = false;
             _documentLoaded = false;
             HasInitializationError = false;
-            _ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             await InitializeBrowserAsync(_beforeFirstSnapshot);
-            if (_closed) return false;
+            if (_closed)
+            {
+                readyTcs.TrySetCanceled();
+                return false;
+            }
+            if (HasInitializationError || readyTcs.Task.IsFaulted || _readyGeneration != attemptGeneration)
+            {
+                ShowFailure();
+                SetRetryUiState(busy: false, statusText: "重试未成功，请确认 WebView2 与前端资源后重试。");
+                return false;
+            }
             HideFailure();
             SetRetryUiState(busy: false, statusText: null);
             return true;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            if (!_closed)
+            if (_closed)
             {
+                readyTcs.TrySetCanceled();
+            }
+            else
+            {
+                readyTcs.TrySetException(ex);
                 ShowFailure();
                 SetRetryUiState(busy: false, statusText: "重试未成功，请确认 WebView2 与前端资源后重试。");
             }
@@ -507,6 +545,7 @@ public sealed class PcWebViewWindow : Window
 
     private async Task InitializeCoreAsync(Func<Task>? beforeFirstSnapshot)
     {
+        var startReady = _ready;
         try
         {
 #if DEBUG
@@ -543,12 +582,16 @@ public sealed class PcWebViewWindow : Window
                     {
                         if (!IsAllowedDocumentSource(e.Uri)) { e.Cancel = true; return; }
                         _navigationStarted = true;
+                        _activeNavigationId = e.NavigationId;
+                        _activeNavigationGeneration = _readyGeneration;
                         return;
                     }
 #endif
                     // Only one top-level load for this endpoint lifetime; reload requires a fresh window/epoch.
                     if (_navigationStarted || !string.Equals(e.Uri, PcIpcGuard.DocumentUri, StringComparison.Ordinal)) { e.Cancel = true; return; }
                     _navigationStarted = true;
+                    _activeNavigationId = e.NavigationId;
+                    _activeNavigationGeneration = _readyGeneration;
                 };
                 core.FrameNavigationStarting += (_, e) => e.Cancel = true;
                 core.NewWindowRequested += (_, e) => e.Handled = true;
@@ -557,60 +600,78 @@ public sealed class PcWebViewWindow : Window
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
                 core.WebResourceRequested += (_, e) =>
                 {
-                    if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
+                    try
                     {
-                        Forbid(e, environment);
-                        return;
-                    }
-
-#if DEBUG
-                    if (_devUri is not null)
-                    {
-                        if (!IsAllowedDevResource(uri))
+                        if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
                         {
                             Forbid(e, environment);
                             return;
                         }
-                        if (uri.Scheme == Uri.UriSchemeHttp && ServeBackdrop(e, environment, uri)) return;
-                        if (uri.Scheme == Uri.UriSchemeHttp && ServeSeat(e, environment, uri.AbsolutePath)) return;
-                        if (uri.Scheme == Uri.UriSchemeHttp && ServeCard(e, environment, uri.AbsolutePath)) return;
-                        if (uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
+
+#if DEBUG
+                        if (_devUri is not null)
                         {
-                            ServeAudio(e, environment, uri.AbsolutePath);
+                            if (!IsAllowedDevResource(uri))
+                            {
+                                Forbid(e, environment);
+                                return;
+                            }
+                            if (uri.Scheme == Uri.UriSchemeHttp && ServeBackdrop(e, environment, uri)) return;
+                            if (uri.Scheme == Uri.UriSchemeHttp && ServeSeat(e, environment, uri.AbsolutePath)) return;
+                            if (uri.Scheme == Uri.UriSchemeHttp && ServeCard(e, environment, uri.AbsolutePath)) return;
+                            if (uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
+                            {
+                                ServeAudio(e, environment, uri.AbsolutePath);
+                            }
+                            return;
                         }
-                        return;
-                    }
 #endif
 
-                    if (uri.Scheme != "https" || uri.Host != "paletale.local" || !uri.IsDefaultPort ||
-                        uri.UserInfo.Length != 0 || uri.Query.Length != 0)
-                    {
+                        if (uri.Scheme != "https" || uri.Host != "paletale.local" || !uri.IsDefaultPort ||
+                            uri.UserInfo.Length != 0 || uri.Query.Length != 0)
+                        {
+                            Forbid(e, environment);
+                            return;
+                        }
+
+                        if (ServeBackdrop(e, environment, uri)) return;
+                        if (ServeSeat(e, environment, uri.AbsolutePath)) return;
+                        if (ServeCard(e, environment, uri.AbsolutePath)) return;
+                        if (PcStaticAsset.Resolve(_assets, uri.AbsolutePath) is { } asset)
+                        {
+                            var readResult = PcStaticAsset.ReadAsset(asset);
+                            e.Response = environment.CreateWebResourceResponse(
+                                readResult.Body is null ? null : new MemoryStream(readResult.Body, writable: false),
+                                readResult.StatusCode,
+                                readResult.ReasonPhrase,
+                                readResult.Headers);
+                            return;
+                        }
+
+                        // 本局玩家原声 / 刚录好的听写片段：同源、按需切片，不经过快照 JSON。
+                        if (uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
+                        {
+                            ServeAudio(e, environment, uri.AbsolutePath);
+                            return;
+                        }
+
                         Forbid(e, environment);
-                        return;
                     }
-
-                    if (ServeBackdrop(e, environment, uri)) return;
-                    if (ServeSeat(e, environment, uri.AbsolutePath)) return;
-                    if (ServeCard(e, environment, uri.AbsolutePath)) return;
-                    if (PcStaticAsset.Resolve(_assets, uri.AbsolutePath) is { } asset)
+                    catch (Exception)
                     {
-                        var readResult = PcStaticAsset.ReadAsset(asset);
-                        e.Response = environment.CreateWebResourceResponse(
-                            readResult.Body is null ? null : new MemoryStream(readResult.Body, writable: false),
-                            readResult.StatusCode,
-                            readResult.ReasonPhrase,
-                            readResult.Headers);
-                        return;
+                        try
+                        {
+                            e.Response = environment.CreateWebResourceResponse(
+                                null,
+                                503,
+                                "Service Unavailable",
+                                "Content-Type: text/plain\r\nCache-Control: no-store");
+                        }
+                        catch (Exception)
+                        {
+                            // 窗口或 WebView2 内核释放期间忽略次生异常，防止未捕获异常逃出 COM 回调。
+                        }
                     }
-
-                    // 本局玩家原声 / 刚录好的听写片段：同源、按需切片，不经过快照 JSON。
-                    if (uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
-                    {
-                        ServeAudio(e, environment, uri.AbsolutePath);
-                        return;
-                    }
-
-                    Forbid(e, environment);
                 };
             }
             _epoch = Guid.NewGuid();
@@ -664,17 +725,33 @@ public sealed class PcWebViewWindow : Window
                 core.NavigationCompleted += (_, e) =>
                 {
                     if (_closed) return;
+                    if (_activeNavigationGeneration != _readyGeneration
+                        || (_activeNavigationId is { } activeNavId && e.NavigationId != activeNavId))
+                    {
+                        return;
+                    }
+                    var currentReady = _ready;
                     if (e.IsSuccess && IsAllowedDocumentSource(core.Source))
-                    { _documentLoaded = true; _ready.TrySetResult(); PublishSnapshot(force: true); }
+                    {
+                        _documentLoaded = true;
+                        HideFailure();
+                        currentReady.TrySetResult();
+                        PublishSnapshot(force: true);
+                    }
                     else
-                    { ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。")); }
+                    {
+                        ShowFailure();
+                        currentReady.TrySetException(new InvalidOperationException("PC 页面加载失败。"));
+                    }
                 };
                 core.ProcessFailed += (_, _) =>
                 {
+                    if (_closed) return;
                     _documentLoaded = false;
                     _coreReady = false;
                     _coreEventsWired = false;
                     _contextScriptId = null;
+                    _activeNavigationId = null;
                     ShowFailure();
                     _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。"));
                 };
@@ -683,9 +760,17 @@ public sealed class PcWebViewWindow : Window
             await ApplyEmulatedMotionAsync(core, _motion);
             core.Navigate(ActiveDocumentUri);
         }
-        catch
+        catch (Exception ex)
         {
-            if (!_closed) ShowFailure();
+            if (_closed)
+            {
+                startReady.TrySetCanceled();
+            }
+            else
+            {
+                startReady.TrySetException(ex);
+                ShowFailure();
+            }
             throw;
         }
     }

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Security;
 
 namespace LocalDm.App.PcUi;
 
@@ -61,7 +62,7 @@ public static class PcStaticAsset
         {
             return new ReadResult(404, "Not Found", "Content-Type: text/plain\r\nCache-Control: no-store", null);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         {
             return new ReadResult(503, "Service Unavailable", "Content-Type: text/plain\r\nCache-Control: no-store", null);
         }

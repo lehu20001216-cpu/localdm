@@ -28,6 +28,7 @@ public sealed class TabletAdministrationBridge : ITabletAdministration
     private readonly Func<ScriptPackage, Task> _restart;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ConcurrentDictionary<TabletOptionCacheKey, TabletPackageOption> _optionCache = new();
+    private long _cacheGeneration;
     public Func<Task>? EndSession { get; init; }
     public HostViewModel? Host { get; init; }
     internal Func<LibraryPackageRow, TabletPackageOption> ProjectTabletOption { get; init; } =
@@ -47,7 +48,11 @@ public sealed class TabletAdministrationBridge : ITabletAdministration
         _library.PackagesChanged += OnLibraryPackagesChanged;
     }
 
-    private void OnLibraryPackagesChanged(object? sender, EventArgs e) => _optionCache.Clear();
+    private void OnLibraryPackagesChanged(object? sender, EventArgs e)
+    {
+        Interlocked.Increment(ref _cacheGeneration);
+        _optionCache.Clear();
+    }
 
     internal int CachedOptionCount => _optionCache.Count;
 
@@ -120,16 +125,24 @@ public sealed class TabletAdministrationBridge : ITabletAdministration
 
     public async Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken)
     {
+        long generation = 0;
         var readyRows = await _dispatcher.InvokeAsync(
-            () => _library.Packages
-                .Where(p => p.CanStart && p.Package.Validation == PackageValidationState.Ready)
-                .ToArray(),
+            () =>
+            {
+                generation = Volatile.Read(ref _cacheGeneration);
+                return _library.Packages
+                    .Where(p => p.CanStart && p.Package.Validation == PackageValidationState.Ready)
+                    .ToArray();
+            },
             DispatcherPriority.Normal,
             cancellationToken);
 
         if (readyRows.Length == 0)
         {
-            _optionCache.Clear();
+            if (Volatile.Read(ref _cacheGeneration) == generation)
+            {
+                _optionCache.Clear();
+            }
             return [];
         }
 
@@ -150,16 +163,30 @@ public sealed class TabletAdministrationBridge : ITabletAdministration
                     cached = cover is not null
                         ? projected with { PublicCoverBinding = CoverBinding(row.Package, cover.Hash) }
                         : projected;
-                    _optionCache[key] = cached;
+                    if (Volatile.Read(ref _cacheGeneration) == generation)
+                    {
+                        _optionCache[key] = cached;
+                        if (Volatile.Read(ref _cacheGeneration) != generation)
+                        {
+                            _optionCache.TryRemove(new KeyValuePair<TabletOptionCacheKey, TabletPackageOption>(key, cached));
+                        }
+                    }
                 }
                 options[i] = cached;
             }
 
-            foreach (var existingKey in _optionCache.Keys)
+            if (Volatile.Read(ref _cacheGeneration) == generation)
             {
-                if (!activeKeys.Contains(existingKey))
+                foreach (var existingKey in _optionCache.Keys)
                 {
-                    _optionCache.TryRemove(existingKey, out _);
+                    if (Volatile.Read(ref _cacheGeneration) != generation)
+                    {
+                        break;
+                    }
+                    if (!activeKeys.Contains(existingKey))
+                    {
+                        _optionCache.TryRemove(existingKey, out _);
+                    }
                 }
             }
 

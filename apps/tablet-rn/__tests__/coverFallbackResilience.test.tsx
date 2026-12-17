@@ -325,7 +325,20 @@ describe('Tablet broken-cover anti-flicker & fallback resilience', () => {
     expect(fallback).not.toBeNull();
     expect(fallback?.textContent).toContain('沈知微');
 
-    // Updating coverSource resets error state and renders the new cover Images again
+    // Re-rendering with a brand-new object literal having the SAME URI must NOT remount <Image> or flicker
+    const countBeforeRerender = renderedImages.length;
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced={false}>
+          <PdfExportModal {...baseProps} progress={50} coverSource={{ uri: 'https://host/broken-cover.jpg' }} />
+        </V2Provider>,
+      );
+    });
+    expect(renderedImages.length).toBe(countBeforeRerender);
+    expect(container.querySelectorAll('[data-testid="mock-expo-image"]').length).toBe(0);
+    expect(container.querySelector('[data-testid="pdf-cover-fallback"]')).not.toBeNull();
+
+    // Updating coverSource URI resets error state and renders the new cover Images again
     act(() => {
       root.render(
         <V2Provider dark glass="regular" reduced={false}>

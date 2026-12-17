@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -169,6 +170,11 @@ public sealed class LibraryResilienceAndCachingTests : IDisposable
         var lockedContent = JsonSerializer.Serialize(validPkg with { PackageId = "pkg-locked", Title = "被锁剧本" });
         File.WriteAllText(lockedPath, lockedContent, Encoding.UTF8);
 
+        // Null Phases
+        var nullPhasesPath = Path.Combine(dir, "08-null-phases.json");
+        const string nullPhasesContent = "{\"SchemaVersion\":1,\"PackageId\":\"pkg-null-phases\",\"Version\":\"1\",\"Title\":\"缺阶段\",\"PlayerCount\":4,\"Spans\":[],\"Roles\":[],\"Phases\":null,\"Materials\":[]}";
+        File.WriteAllText(nullPhasesPath, nullPhasesContent, Encoding.UTF8);
+
         var vm = new LibraryViewModel(dir);
         await using (new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
@@ -180,9 +186,9 @@ public sealed class LibraryResilienceAndCachingTests : IDisposable
         Assert.Equal("pkg-valid", loaded.PackageId);
         Assert.True(vm.HasPackages);
 
-        // All 6 dirty packages quarantined in memory with redacted reasons (no raw local paths)
-        Assert.Equal(6, vm.QuarantinedCount);
-        Assert.Contains("已隔离 6 个", vm.Status, StringComparison.Ordinal);
+        // All 7 dirty packages quarantined in memory with redacted reasons (no raw local paths)
+        Assert.Equal(7, vm.QuarantinedCount);
+        Assert.Contains("已隔离 7 个", vm.Status, StringComparison.Ordinal);
         Assert.DoesNotContain(_root, vm.Status, StringComparison.OrdinalIgnoreCase);
         Assert.All(vm.QuarantinedPackages, entry =>
         {
@@ -329,5 +335,140 @@ public sealed class LibraryResilienceAndCachingTests : IDisposable
         Assert.Equal(503, denied.StatusCode);
         Assert.Null(denied.Body);
         Assert.Contains("Cache-Control: no-store", denied.Headers, StringComparison.Ordinal);
+
+        var security = PcStaticAsset.ReadAsset(asset!, _ => throw new SecurityException("restricted"));
+        Assert.Equal(503, security.StatusCode);
+        Assert.Null(security.Body);
+        Assert.Contains("Cache-Control: no-store", security.Headers, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LoadAsync_WhenCoverLoaderThrows_DegradesArtworkToNullWithoutQuarantiningValidPackage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Path.Combine(_root, "bad-cover-library");
+        Directory.CreateDirectory(dir);
+
+        WritePackageJson(dir, "01-io-cover.json", CreatePackage("pkg-io-cover", "坏封面剧本-IO"));
+        WritePackageJson(dir, "02-corrupt-cover.json", CreatePackage("pkg-corrupt-cover", "坏封面剧本-格式"));
+        WritePackageJson(dir, "03-denied-cover.json", CreatePackage("pkg-denied-cover", "坏封面剧本-权限"));
+
+        var vm = new LibraryViewModel(dir)
+        {
+            CoverLoader = (_, pkg) => pkg.PackageId switch
+            {
+                "pkg-io-cover" => throw new IOException($"locked cover under {_root}"),
+                "pkg-corrupt-cover" => throw new InvalidDataException("corrupt image header"),
+                _ => throw new UnauthorizedAccessException($"denied cover under {_root}"),
+            },
+        };
+
+        await vm.LoadAsync(ct);
+
+        Assert.Equal(3, vm.Packages.Count);
+        Assert.Equal(0, vm.QuarantinedCount);
+        Assert.True(vm.HasPackages);
+        Assert.DoesNotContain(_root, vm.Status, StringComparison.OrdinalIgnoreCase);
+        Assert.All(vm.Packages, row =>
+        {
+            Assert.Null(row.Artwork);
+            Assert.Null(row.ApprovedCover);
+            Assert.True(row.HasValidPrecomputedReadiness);
+        });
+    }
+
+    [Fact]
+    public async Task TabletAdministrationBridge_InvalidatesCacheOnReplacePackageRowAndReplaceCover_AndBlocksStaleWriteBack()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Path.Combine(_root, "replace-invalidate-library");
+        Directory.CreateDirectory(dir);
+
+        var pkg = CreatePackage("pkg-edit", "可编辑剧本");
+        WritePackageJson(dir, "01-edit.json", pkg);
+
+        var vm = new LibraryViewModel(dir);
+        await vm.LoadAsync(ct);
+
+        using var sta = StaDispatcherHost.Start(ct);
+        using var store = new SessionStore(Path.Combine(_root, "sessions-replace.db"));
+        var session = sta.Invoke(() => new SessionViewModel(new CommandDispatcher(store)));
+        var projectCalls = 0;
+        var enterFirstProjection = new ManualResetEventSlim(false);
+        var releaseFirstProjection = new ManualResetEventSlim(false);
+        var pauseNextProjection = 0;
+
+        var bridge = new TabletAdministrationBridge(vm, session, sta.Dispatcher, _ => Task.CompletedTask, _ => Task.CompletedTask)
+        {
+            ProjectTabletOption = row =>
+            {
+                Interlocked.Increment(ref projectCalls);
+                if (Interlocked.Exchange(ref pauseNextProjection, 0) == 1)
+                {
+                    enterFirstProjection.Set();
+                    releaseFirstProjection.Wait(ct);
+                }
+                return LibraryPreviewProjection.CreateTabletOption(row);
+            },
+        };
+
+        // Initial projection populates cache
+        var initial = await bridge.PackagesAsync(ct);
+        var initialOption = Assert.Single(initial);
+        Assert.Equal(1, Volatile.Read(ref projectCalls));
+        Assert.Equal(1, bridge.CachedOptionCount);
+        Assert.Null(initialOption.PublicCoverBinding);
+
+        // ReplacePackageRow invalidates cache and forces fresh projection
+        var updatedPkg = pkg with
+        {
+            PublicSynopsis = new PublicSynopsis { Text = "更新后的公开简介", Status = PublicIntroStatus.Confirmed },
+        };
+        await sta.Dispatcher.InvokeAsync(() => vm.ReplacePackageRow(vm.Packages[0] with { Package = updatedPkg }));
+        Assert.Equal(0, bridge.CachedOptionCount);
+
+        var afterEdit = await bridge.PackagesAsync(ct);
+        var editedOption = Assert.Single(afterEdit);
+        Assert.Equal(2, Volatile.Read(ref projectCalls));
+        Assert.Equal("更新后的公开简介", editedOption.Synopsis);
+        Assert.Equal(1, bridge.CachedOptionCount);
+
+        // ReplaceCover invalidates cache and produces updated PublicCoverBinding
+        var cover = new PublicCover(
+            updatedPkg.PackageId,
+            updatedPkg.Version,
+            updatedPkg.Identity,
+            TinyPngBytes(),
+            "/public-cover/test.png",
+            palette: null,
+            stillApproved: () => true);
+        await sta.Dispatcher.InvokeAsync(() => vm.ReplaceCover(vm.Packages[0] with { Artwork = cover }));
+        Assert.Equal(0, bridge.CachedOptionCount);
+
+        var afterCover = await bridge.PackagesAsync(ct);
+        var coveredOption = Assert.Single(afterCover);
+        Assert.Equal(3, Volatile.Read(ref projectCalls));
+        Assert.Equal(TabletAdministrationBridge.CoverBinding(updatedPkg, cover.Hash), coveredOption.PublicCoverBinding);
+
+        // Concurrent invalidation race: invalidate while PackagesAsync is mid-projection -> stale task must not write back
+        await sta.Dispatcher.InvokeAsync(() => vm.ReplaceCover(vm.Packages[0] with { Artwork = null }));
+        Assert.Equal(0, bridge.CachedOptionCount);
+
+        Volatile.Write(ref pauseNextProjection, 1);
+        var inFlight = bridge.PackagesAsync(ct);
+        Assert.True(enterFirstProjection.Wait(TimeSpan.FromSeconds(5), ct));
+
+        // While inFlight is paused, ReplaceCover bumps cache generation and clears cache
+        await sta.Dispatcher.InvokeAsync(() => vm.ReplaceCover(vm.Packages[0] with { Artwork = cover }));
+        releaseFirstProjection.Set();
+        await inFlight;
+
+        // Stale in-flight projection must NOT have polluted _optionCache
+        Assert.Equal(0, bridge.CachedOptionCount);
+
+        var afterRace = await bridge.PackagesAsync(ct);
+        var freshOption = Assert.Single(afterRace);
+        Assert.Equal(TabletAdministrationBridge.CoverBinding(updatedPkg, cover.Hash), freshOption.PublicCoverBinding);
+        Assert.Equal(1, bridge.CachedOptionCount);
     }
 }

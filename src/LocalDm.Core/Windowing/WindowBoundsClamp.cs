@@ -87,16 +87,16 @@ public static class WindowBoundsClamp
         var scaleY = double.IsFinite(dpiScaleY) && dpiScaleY > 0 ? dpiScaleY : 1.0;
         var maxW = Math.Max(0, maxWorkWidthPx);
         var maxH = Math.Max(0, maxWorkHeightPx);
+        double capW = maxW > 0 ? maxW : int.MaxValue;
+        double capH = maxH > 0 ? maxH : int.MaxValue;
 
-        var rawW = double.IsFinite(minWidthDip) && minWidthDip > 0
-            ? (int)Math.Ceiling(minWidthDip * scaleX)
+        var widthPx = double.IsFinite(minWidthDip) && minWidthDip > 0
+            ? (int)Math.Min(Math.Ceiling(minWidthDip * scaleX), capW)
             : 0;
-        var rawH = double.IsFinite(minHeightDip) && minHeightDip > 0
-            ? (int)Math.Ceiling(minHeightDip * scaleY)
+        var heightPx = double.IsFinite(minHeightDip) && minHeightDip > 0
+            ? (int)Math.Min(Math.Ceiling(minHeightDip * scaleY), capH)
             : 0;
 
-        var widthPx = maxW > 0 ? Math.Min(rawW, maxW) : rawW;
-        var heightPx = maxH > 0 ? Math.Min(rawH, maxH) : rawH;
         return new PhysicalTrackSize(Math.Max(0, widthPx), Math.Max(0, heightPx));
     }
 }

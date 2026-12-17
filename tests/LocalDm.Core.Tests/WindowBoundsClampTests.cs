@@ -84,4 +84,20 @@ public sealed class WindowBoundsClampTests
         Assert.Equal(expectedW, track.WidthPx);
         Assert.Equal(expectedH, track.HeightPx);
     }
+
+    [Theory]
+    [InlineData(double.NaN, double.NaN, 1.5, 1.5, 1920, 1040, 0, 0)]
+    [InlineData(0, 0, 1.5, 1.5, 1920, 1040, 0, 0)]
+    [InlineData(-320, -220, 1.5, 1.5, 1920, 1040, 0, 0)]
+    [InlineData(double.PositiveInfinity, double.NegativeInfinity, 1.5, 1.5, 1920, 1040, 0, 0)]
+    [InlineData(1e12, 1e12, 1.5, 1.5, 1920, 1040, 1920, 1040)]
+    [InlineData(double.MaxValue, double.MaxValue, 2.0, 2.0, 1920, 1040, 1920, 1040)]
+    [InlineData(1e12, double.MaxValue, 2.0, 2.0, 0, 0, int.MaxValue, int.MaxValue)]
+    public void ComputeMinTrackSize_HandlesNonFiniteZeroNegativeAndHugeValuesWithoutOverflow(
+        double minW, double minH, double dpiX, double dpiY, int maxW, int maxH, int expectedW, int expectedH)
+    {
+        var track = WindowBoundsClamp.ComputeMinTrackSize(minW, minH, dpiX, dpiY, maxW, maxH);
+        Assert.Equal(expectedW, track.WidthPx);
+        Assert.Equal(expectedH, track.HeightPx);
+    }
 }

@@ -39,17 +39,25 @@ export function PdfExportModal(p: PdfExportModalProps) {
   const titleId = useId();
   const [coverFailed, setCoverFailed] = useState(false);
 
-  const coverKey = typeof p.coverSource === 'string'
-    ? p.coverSource
-    : typeof p.coverSource === 'number'
-      ? `asset:${p.coverSource}`
-      : p.coverSource && typeof p.coverSource === 'object' && 'uri' in p.coverSource && typeof p.coverSource.uri === 'string'
-        ? p.coverSource.uri
-        : null;
+  const coverKey = (() => {
+    const src = p.coverSource;
+    if (typeof src === 'string') return src;
+    if (typeof src === 'number') return `asset:${src}`;
+    if (src && typeof src === 'object' && 'uri' in src && typeof src.uri === 'string') {
+      const headers = 'headers' in src && src.headers && typeof src.headers === 'object'
+        ? Object.entries(src.headers as Record<string, string>)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => `${k}:${v}`)
+            .join('|')
+        : '';
+      return headers ? `${src.uri}#${headers}` : src.uri;
+    }
+    return null;
+  })();
 
   useEffect(() => {
     setCoverFailed(false);
-  }, [p.coverSource, coverKey]);
+  }, [coverKey]);
 
   const isGenerating = p.stage === 'generating';
   const isBusy = isGenerating || Boolean(p.busy);

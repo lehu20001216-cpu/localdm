@@ -68,6 +68,98 @@ public sealed class PcWebViewWindowRecoveryAndBoundsTests
         });
 
     [Fact]
+    public Task RetryInitializeAsync_WhenRetryNavigationFailsAgain_KeepsFailureViewAndRecoversOnThirdAttempt() =>
+        WpfRunner.RunAsync(async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "Paletale-Retry-FailAgain-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            var window = new PcWebViewWindow(root, Path.Combine(root, "profile"), () => Array.Empty<LibraryPackageRow>(), () => 0);
+            try
+            {
+                var attempt = 0;
+                window.InitializeCoreOverrideForTest = _ =>
+                {
+                    attempt++;
+                    if (attempt <= 2)
+                    {
+                        window.SimulateNavigationFailedForTest();
+                    }
+                    else
+                    {
+                        window.SimulateNavigationSucceededForTest();
+                    }
+                    return Task.CompletedTask;
+                };
+
+                await window.InitializeBrowserAsync();
+                var firstGeneration = window.CurrentReadyGenerationForTest;
+                var firstReady = window.DocumentReady;
+                Assert.True(firstReady.IsFaulted);
+                Assert.True(window.HasInitializationError);
+                Assert.Equal(Visibility.Visible, window.FailureViewVisibilityForTest);
+
+                // Second attempt fails navigation again -> must return false and keep failure view visible.
+                var secondAttempt = await window.RetryInitializeAsync();
+                var secondReady = window.DocumentReady;
+                Assert.False(secondAttempt);
+                Assert.True(window.HasInitializationError);
+                Assert.Equal(Visibility.Visible, window.FailureViewVisibilityForTest);
+                Assert.NotSame(firstReady, secondReady);
+                Assert.True(secondReady.IsFaulted);
+
+                // Third attempt succeeds -> hides failure view and resolves fresh DocumentReady.
+                var thirdAttempt = await window.RetryInitializeAsync();
+                var thirdReady = window.DocumentReady;
+                Assert.True(thirdAttempt);
+                Assert.False(window.HasInitializationError);
+                Assert.Equal(Visibility.Collapsed, window.FailureViewVisibilityForTest);
+                Assert.NotSame(secondReady, thirdReady);
+                Assert.True(thirdReady.IsCompletedSuccessfully);
+
+                // Stale callback from the first generation must not pollute the third attempt.
+                window.SimulateNavigationFailedForTest(firstGeneration);
+                Assert.False(window.HasInitializationError);
+                Assert.Equal(Visibility.Collapsed, window.FailureViewVisibilityForTest);
+                Assert.True(window.DocumentReady.IsCompletedSuccessfully);
+            }
+            finally
+            {
+                window.Close();
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, true);
+                }
+            }
+        });
+
+    [Fact]
+    public Task RetryInitializeAsync_WhenInitializeThrows_FaultsDocumentReadyAndKeepsFailureView() =>
+        WpfRunner.RunAsync(async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "Paletale-Retry-Throw-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            var window = new PcWebViewWindow(root, Path.Combine(root, "profile"), () => Array.Empty<LibraryPackageRow>(), () => 0);
+            try
+            {
+                window.InitializeCoreOverrideForTest = _ => Task.FromException(new InvalidOperationException("WebView2 runtime missing"));
+
+                var retried = await window.RetryInitializeAsync();
+                Assert.False(retried);
+                Assert.True(window.HasInitializationError);
+                Assert.Equal(Visibility.Visible, window.FailureViewVisibilityForTest);
+                Assert.True(window.DocumentReady.IsFaulted);
+            }
+            finally
+            {
+                window.Close();
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, true);
+                }
+            }
+        });
+
+    [Fact]
     public Task PcWebViewWindowAndMainWindow_ClampBoundsToSmallWorkArea() =>
         WpfRunner.RunAsync(() =>
         {

@@ -247,7 +247,20 @@ public sealed class LibraryViewModel : ObservableObject
                             var validPackage = package!;
                             var canStart = validPackage.Validation == PackageValidationState.Ready;
                             var (readinessSummary, readinessBlockers) = LibraryPreviewProjection.ComputeReadiness(validPackage, canStart);
-                            var artwork = CoverLoader(_packagesDir, validPackage);
+                            PublicCover? artwork = null;
+                            try
+                            {
+                                artwork = CoverLoader(_packagesDir, validPackage);
+                            }
+                            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                            {
+                                throw;
+                            }
+                            catch (Exception)
+                            {
+                                // 封面读取、权限或解码异常时安全降级为无封面，绝不隔离合法剧本包。
+                                artwork = null;
+                            }
                             var lastWriteTicks = TryGetLastWriteTimeUtcTicks(file);
 
                             loaded[index] = new LibraryPackageRow(
