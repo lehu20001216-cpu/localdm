@@ -273,7 +273,17 @@ public static partial class TabletWebHost
                 ExpectedIntent: request.Kind,
                 MaterialIds: request.MaterialIds,
                 OverrideCheckpointGate: request.OverrideCheckpointGate);
-            var result = await flow.ExecuteAsync(request.Kind, actionContext, role.DisplayName, cancellationToken);
+            TabletFlowActionResult result;
+            try
+            {
+                result = await flow.ExecuteAsync(request.Kind, actionContext, role.DisplayName, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return Results.Json(
+                    new { ok = false, code = "STORAGE_FAILED", message = "存档写入失败，操作未生效。" },
+                    statusCode: 503);
+            }
             if (result.Ok)
             {
                 events.PublishEvent("state");
