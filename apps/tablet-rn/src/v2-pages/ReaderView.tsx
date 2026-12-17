@@ -22,6 +22,7 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { toggleButtonA11y, WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
+import { computeFittedPageDimensions, computeReaderStageLayout, READER_DOTS_BOTTOM_OFFSET } from '../utils/readerLayout';
 import { Frame, type FrameProps } from '../v2/Frame';
 import { Capsule, IconButton, type KeyDownEventLike, Rise, ScreenHeading, Tabs, Toast, V2Pressable, V2TextInput, webKeyProps } from '../v2/kit';
 import { MOTION, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
@@ -54,6 +55,8 @@ export interface ReaderPageItem {
   isCover?: boolean;
   label?: string;
   source: ImageSource | null;
+  /** 可选页面真实宽高比（width / height），用于手册页容器严格贴合图片边缘 */
+  aspectRatio?: number;
   offlineMissing?: boolean;
   bookmarked?: boolean;
   annotated?: boolean;
@@ -173,15 +176,19 @@ function usePageToneStyle(paperTone: PaperToneMode, dark: boolean, isCover: bool
 function PagePaperImage({
   source,
   isCover,
+  isManual = false,
   paperTone,
   dark,
   fallbackNum,
+  onImageSize,
 }: {
   source: ImageSource | null;
   isCover: boolean;
+  isManual?: boolean;
   paperTone: PaperToneMode;
   dark: boolean;
   fallbackNum: number;
+  onImageSize?: (width: number, height: number) => void;
 }) {
   const { c } = useV2();
   const [failed, setFailed] = useState<ImageSource | null>(null);
@@ -216,12 +223,23 @@ function PagePaperImage({
     <View style={styles.paperClip}>
       <Image
         source={source}
-        contentFit="cover"
+        contentFit={isManual ? 'contain' : 'cover'}
         transition={0}
         cachePolicy="memory-disk"
+        onLoad={
+          onImageSize
+            ? (e) => {
+                const iw = e?.source?.width;
+                const ih = e?.source?.height;
+                if (typeof iw === 'number' && typeof ih === 'number' && iw > 0 && ih > 0) {
+                  onImageSize(iw, ih);
+                }
+              }
+            : undefined
+        }
         onError={() => setFailed(source)}
         style={[
-          !isCover ? styles.scanCrop : StyleSheet.absoluteFill,
+          !isCover && !isManual ? styles.scanCrop : StyleSheet.absoluteFill,
           webFilter,
         ]}
       />
@@ -534,6 +552,7 @@ function SealedFace({
 
 /** 单个书页槽位（处理单页 3D / 双页跨页的位置、缩放、倾角、阴影与暗化）。 */
 function DeckLeafSlot({
+  testID,
   w,
   pw,
   ph,
@@ -545,9 +564,12 @@ function DeckLeafSlot({
   zIndex,
   originStr,
   dimmed,
+  isManual = false,
+  isActive = true,
   onPress,
   children,
 }: {
+  testID?: string;
   w: number;
   pw: number;
   ph: number;
@@ -559,6 +581,8 @@ function DeckLeafSlot({
   zIndex: number;
   originStr: string;
   dimmed: boolean;
+  isManual?: boolean;
+  isActive?: boolean;
   onPress?: (e: GestureResponderEvent) => void;
   children: React.ReactNode;
 }) {
@@ -593,12 +617,41 @@ function DeckLeafSlot({
     ],
   }));
 
-  const cardShadow = dark ? `0 30px 70px ${fade(0.55)}` : `0 22px 46px ${fade(0.22)}`;
+  const cardShadow = isManual
+    ? isActive
+      ? dark
+        ? `0 14px 30px ${fade(0.34)}`
+        : `0 12px 26px ${fade(0.18)}`
+      : dark
+        ? `0 6px 14px ${fade(0.18)}`
+        : `0 6px 14px ${fade(0.1)}`
+    : dark
+      ? `0 30px 70px ${fade(0.55)}`
+      : `0 22px 46px ${fade(0.22)}`;
+
+  const nativeShadowStyle: ViewStyle | null =
+    Platform.OS !== 'web' && isManual
+      ? isActive
+        ? {
+            shadowColor: '#000000',
+            shadowOpacity: dark ? 0.28 : 0.18,
+            shadowRadius: 16,
+            shadowOffset: { width: 0, height: 8 },
+            elevation: 6,
+          }
+        : {
+            shadowColor: '#000000',
+            shadowOpacity: dark ? 0.12 : 0.08,
+            shadowRadius: 8,
+            shadowOffset: { width: 0, height: 4 },
+            elevation: 2,
+          }
+      : null;
 
   const innerContent = (
     <>
       {children}
-      {dimmed && Platform.OS !== 'web' && (
+      {dimmed && !isManual && Platform.OS !== 'web' && (
         <View
           pointerEvents="none"
           style={[StyleSheet.absoluteFill, { backgroundColor: fade(dark ? 0.5 : 0.08) }]}
@@ -609,6 +662,7 @@ function DeckLeafSlot({
 
   return (
     <Animated.View
+      testID={testID}
       pointerEvents={opacity > 0.05 ? 'auto' : 'none'}
       style={[
         styles.leafSlot,
@@ -618,10 +672,12 @@ function DeckLeafSlot({
           width: pw,
           height: ph,
           zIndex,
+          ...(isManual ? { borderWidth: 0, borderColor: 'transparent', opacity } : null),
           boxShadow: cardShadow,
           transformOrigin: originStr,
         } as ViewStyle,
-        dimmed && Platform.OS === 'web' ? (dark ? WEB_DIM_NIGHT : WEB_DIM_DAY) : null,
+        nativeShadowStyle,
+        dimmed && !isManual && Platform.OS === 'web' ? (dark ? WEB_DIM_NIGHT : WEB_DIM_DAY) : null,
         animStyle,
       ]}
     >
@@ -643,7 +699,7 @@ function DeckLeafSlot({
 
 /** 第二版「角色本」与「手册/真相」通用阅读器：支持单页 3D、双页捏合跨页、适宽、长按拆封、放大手写、跳页、PDF 导出与阅读设置。 */
 export function ReaderView(p: ReaderViewProps) {
-  const { c, dark, w, h, tall, s, dt, db } = useV2();
+  const { c, dark, w, h, tall, s, dt, db, dl, dr } = useV2();
 
   const [localZoom, setLocalZoom] = useState<number | null>(null);
   const [localJump, setLocalJump] = useState(false);
@@ -876,14 +932,77 @@ export function ReaderView(p: ReaderViewProps) {
       });
   }, [zoomIndex, p.fingerWriting, p.penBarOpen, stepPage]);
 
-  const pw = Math.round((tall ? 690 : 461) * s);
-  const ph = Math.round((tall ? 976 : 652) * s);
-  const pageTop = 74 + dt;
+  const hideChrome = Boolean(p.hideChrome);
+  const penToolbarVisible =
+    !hideChrome &&
+    p.penBarOpen &&
+    !jumpOpen &&
+    !notesOpen &&
+    !p.settingsModal?.visible &&
+    !p.pdfModal?.visible &&
+    !p.seatModal?.visible &&
+    !p.avatarPicker?.visible;
 
-  const pageKeyFor = (item: ReaderPageItem) =>
-    `${isRole ? 'role' : p.manualTab === 'truth' ? 'truth' : 'manual'}-${item.pageNum}`;
+  const pageKeyFor = useCallback(
+    (item: ReaderPageItem) =>
+      `${isRole ? 'role' : p.manualTab === 'truth' ? 'truth' : 'manual'}-${item.pageNum}`,
+    [isRole, p.manualTab],
+  );
+
+  const [measuredManualAspects, setMeasuredManualAspects] = useState<Record<string, number>>({});
+  const recordManualAspect = useCallback((pageKey: string, imgW: number, imgH: number) => {
+    if (!(imgW > 0 && imgH > 0)) return;
+    const ratio = imgW / imgH;
+    if (!Number.isFinite(ratio) || ratio <= 0) return;
+    setMeasuredManualAspects((prev) => {
+      const existing = prev[pageKey];
+      if (existing !== undefined && Math.abs(existing - ratio) < 0.002) return prev;
+      return { ...prev, [pageKey]: ratio };
+    });
+  }, []);
+
+  const resolveManualItemAspect = useCallback(
+    (item: ReaderPageItem | undefined): number | null => {
+      if (isRole || !item) return null;
+      if (typeof item.aspectRatio === 'number' && Number.isFinite(item.aspectRatio) && item.aspectRatio > 0) {
+        return item.aspectRatio;
+      }
+      const key = pageKeyFor(item);
+      if (measuredManualAspects[key] !== undefined) return measuredManualAspects[key]!;
+      if (
+        item.source &&
+        typeof item.source === 'object' &&
+        typeof item.source.width === 'number' &&
+        typeof item.source.height === 'number' &&
+        item.source.width > 0 &&
+        item.source.height > 0
+      ) {
+        return item.source.width / item.source.height;
+      }
+      return null;
+    },
+    [isRole, measuredManualAspects, pageKeyFor],
+  );
 
   const activeItem = p.pages[p.currentIndex];
+  const activeManualAspect = resolveManualItemAspect(activeItem);
+
+  const stageLayout = computeReaderStageLayout({
+    width: w,
+    height: h,
+    dt,
+    db,
+    dl,
+    dr,
+    layout: p.layout,
+    penBarOpen: penToolbarVisible,
+    hasTopStatusPill: Boolean(p.downloadBanner || p.hostStatus),
+    scale: s,
+    pageAspectRatio: activeManualAspect,
+  });
+  const pw = stageLayout.pageWidth;
+  const ph = stageLayout.pageHeight;
+
   const activeKey = activeItem ? pageKeyFor(activeItem) : '';
   const canMarkActivePage = Boolean(activeItem && !activeItem.isCover && !isPageSealed(activeItem));
 
@@ -916,9 +1035,11 @@ export function ReaderView(p: ReaderViewProps) {
           <PagePaperImage
             source={item.source}
             isCover={Boolean(item.isCover)}
+            isManual={!isRole}
             paperTone={p.paperTone}
             dark={dark}
             fallbackNum={item.pageNum}
+            onImageSize={!isRole ? (imgW, imgH) => recordManualAspect(pageKey, imgW, imgH) : undefined}
           />
         )}
 
@@ -976,12 +1097,13 @@ export function ReaderView(p: ReaderViewProps) {
     if (p.layout === 'fit') {
       const active = p.pages[p.currentIndex] ?? p.pages[0]!;
       const activeSealed = isPageSealed(active);
-      const fitW = Math.min(940, Math.round(w * 0.92));
-      const fitH = Math.max(ph, Math.round(fitW / 0.7071));
-      const viewH = Math.max(240, h - pageTop - (64 + db));
+      const fitW = stageLayout.fitWidth;
+      const fitH = stageLayout.fitHeight;
+      const viewH = stageLayout.fitViewHeight;
       return (
-        <View style={[styles.fitOuter, { top: pageTop, height: viewH }]}>
+        <View testID="reader-fit-outer" style={[styles.fitOuter, { top: stageLayout.stageTop, height: viewH }]}>
           <ScrollView
+            testID="reader-fit-scroll"
             showsVerticalScrollIndicator={false}
             style={{ width: fitW, height: viewH, borderRadius: 5 }}
             contentContainerStyle={{ width: fitW, height: fitH }}
@@ -1004,7 +1126,7 @@ export function ReaderView(p: ReaderViewProps) {
     }
 
     const cp = Math.ceil(p.currentIndex / 2);
-    const sc = tall ? 0.59 : 1;
+    const sc = stageLayout.spreadScale;
 
     return (
       <GestureDetector gesture={stageGesture}>
@@ -1014,16 +1136,25 @@ export function ReaderView(p: ReaderViewProps) {
               const q = Math.ceil(k / 2);
               const on = q === cp;
               if (Math.abs(q - cp) > 1) return null;
+              const itemAspect = resolveManualItemAspect(item);
+              const leafDims =
+                !isRole && itemAspect !== null
+                  ? computeFittedPageDimensions(stageLayout.availableWidth / 2, stageLayout.availableHeight, itemAspect)
+                  : { width: pw, height: ph };
+              const leafW = leafDims.width;
+              const leafH = leafDims.height;
+              const leafTop = stageLayout.stageTop + Math.max(0, Math.floor((stageLayout.availableHeight - leafH) / 2));
               const solo = k === 0 || (k === p.pages.length - 1 && k % 2 === 1);
-              const tx = (q - cp) * 1300 + (solo ? 0 : (k % 2 === 1 ? -0.5 : 0.5) * pw * sc);
+              const tx = (q - cp) * 1300 + (solo ? 0 : (k % 2 === 1 ? -0.5 : 0.5) * leafW * sc);
               const sealed = isPageSealed(item);
               return (
                 <DeckLeafSlot
                   key={`${pageKeyFor(item)}-${k}`}
+                  testID={on ? `reader-stage-leaf-${k}` : undefined}
                   w={w}
-                  pw={pw}
-                  ph={ph}
-                  pageTop={pageTop}
+                  pw={leafW}
+                  ph={leafH}
+                  pageTop={leafTop}
                   tx={tx}
                   scale={sc}
                   rotateDeg={0}
@@ -1031,6 +1162,8 @@ export function ReaderView(p: ReaderViewProps) {
                   zIndex={on ? 5 : 1}
                   originStr="50% 46%"
                   dimmed={false}
+                  isManual={!isRole}
+                  isActive={on}
                   onPress={on && !sealed ? () => handleOpenPageZoom(item) : undefined}
                 >
                   {renderSinglePageContent(item, on)}
@@ -1044,25 +1177,36 @@ export function ReaderView(p: ReaderViewProps) {
             const sgn = Math.sign(q);
             const on = dist === 0;
             const sealed = isPageSealed(item);
+            const itemAspect = resolveManualItemAspect(item);
+            const leafDims =
+              !isRole && itemAspect !== null
+                ? computeFittedPageDimensions(stageLayout.availableWidth, stageLayout.availableHeight, itemAspect)
+                : { width: pw, height: ph };
+            const leafW = leafDims.width;
+            const leafH = leafDims.height;
+            const leafTop = stageLayout.stageTop + Math.max(0, Math.floor((stageLayout.availableHeight - leafH) / 2));
             const tx = dist ? sgn * pw * (tall ? 0.86 : 0.95) + (dist - 1) * pw * 0.8 : 0;
             const scale = dist ? 0.82 : 1;
             const rot = dist ? -sgn * 22 : 0;
-            const opacity = dist > 1 ? 0 : 1;
+            const opacity = dist > 1 ? 0 : !isRole && !on ? 0.5 : 1;
 
             return (
               <DeckLeafSlot
                 key={`${pageKeyFor(item)}-${k}`}
+                testID={on ? 'reader-active-leaf' : `reader-side-leaf-${k}`}
                 w={w}
-                pw={pw}
-                ph={ph}
-                pageTop={pageTop}
+                pw={leafW}
+                ph={leafH}
+                pageTop={leafTop}
                 tx={tx}
                 scale={scale}
                 rotateDeg={rot}
                 opacity={opacity}
                 zIndex={on ? 5 : 1}
                 originStr="50% 50%"
-                dimmed={!on}
+                dimmed={isRole && !on}
+                isManual={!isRole}
+                isActive={on}
                 onPress={
                   dist <= 1 && !(on && sealed)
                     ? e => {
@@ -1114,8 +1258,9 @@ export function ReaderView(p: ReaderViewProps) {
     if (!item) return null;
     const pageKey = pageKeyFor(item);
     const strokes = p.strokesByKey[pageKey] ?? [];
-    const zoomW = tall ? Math.min(740, w - 48) : Math.min(980, w - 80);
-    const zoomH = Math.round(zoomW / 0.7071);
+    const zoomAspect = (!isRole ? resolveManualItemAspect(item) : null) ?? 0.7071;
+    const zoomW = tall ? Math.min(740, Math.max(240, w - 48 - dl - dr)) : Math.min(980, Math.max(320, w - 80 - dl - dr));
+    const zoomH = Math.max(120, Math.round(zoomW / zoomAspect));
 
     return (
       <WebDialogContainer
@@ -1127,99 +1272,124 @@ export function ReaderView(p: ReaderViewProps) {
         style={[StyleSheet.absoluteFill, { zIndex: 40 }]}
       >
         <BackdropBlur opacity={0.94} blurPx={22} />
-        <GestureDetector gesture={zoomSwipe}>
-          <ScrollView
-            style={StyleSheet.absoluteFill}
-            contentContainerStyle={[styles.zoomScroll, { paddingTop: 76 + dt, paddingBottom: 40, minHeight: h }]}
-            showsVerticalScrollIndicator={false}
+        <View style={styles.overlayColumn}>
+          <View
+            testID="reader-zoom-header"
+            pointerEvents="box-none"
+            style={[
+              styles.zoomTopBar,
+              {
+                paddingTop: dt,
+                paddingLeft: 30 + dl,
+                paddingRight: 30 + dr,
+                gap: tall ? 14 : 24,
+              },
+            ]}
           >
-            <Pressable
-              testID="zoom-backdrop-close"
-              accessibilityRole="button"
-              accessibilityLabel="关闭放大阅读"
-              onPress={() => setZoomIndex(null)}
-              style={StyleSheet.absoluteFill}
-              {...WEB_NON_FOCUSABLE_PROPS}
-            />
-            <View testID="reader-zoom-page" style={[styles.zoomCard, { width: zoomW, height: zoomH }]}>
-              <PagePaperImage
-                source={item.source}
-                isCover={Boolean(item.isCover)}
-                paperTone={p.paperTone}
-                dark={dark}
-                fallbackNum={item.pageNum}
+            <ScreenHeading level={2} testID="reader-zoom-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, color: c.ink }}>
+              {formatLabel(item)}
+            </ScreenHeading>
+            <View style={{ flex: 1 }} />
+            <Capsule>
+              {isRole && p.onToggleFingerWriting && <ExtraIconButton
+                testID="zoom-finger-btn"
+                icon="hand"
+                label="手指书写"
+                on={p.fingerWriting}
+                onPress={p.onToggleFingerWriting}
+              />}
+              <ExtraIconButton
+                testID="zoom-pen-btn"
+                icon="pen"
+                label="笔"
+                on={p.penBarOpen}
+                onPress={p.onTogglePenBar}
               />
-              {!item.isCover && (
-                <InkCanvasOverlay
-                  strokes={strokes}
-                  tool={p.penTool}
-                  color={p.penColor}
-                  penBarOpen={p.penBarOpen}
-                  fingerWriting={p.fingerWriting}
-                  enabled
-                  darkPaper={p.paperTone === 'nr'}
-                  onCommitStroke={st => p.onCommitStroke(pageKey, st)}
-                  onEraseAt={pt => p.onEraseAt(pageKey, pt)}
-                  onStylusActivate={p.onStylusActivate}
+              <ExtraIconButton
+                testID="zoom-undo-btn"
+                icon="undo"
+                label="撤销"
+                disabled={!p.canUndo}
+                accessibilityState={{ disabled: !p.canUndo }}
+                onPress={() => {
+                  if (p.canUndo) p.onUndo(pageKey);
+                }}
+              />
+              <ExtraIconButton
+                testID="zoom-redo-btn"
+                icon="redo"
+                label="重做"
+                disabled={!p.canRedo}
+                accessibilityState={{ disabled: !p.canRedo }}
+                onPress={() => {
+                  if (p.canRedo) p.onRedo(pageKey);
+                }}
+              />
+              <HoldIconButton
+                testID="zoom-clear-hold-btn"
+                icon="trash"
+                label="按住清空"
+                onDone={() => p.onClearPage(pageKey)}
+              />
+              <IconButton
+                testID="zoom-close-btn"
+                icon="x"
+                label="关闭"
+                onPress={() => setZoomIndex(null)}
+              />
+            </Capsule>
+          </View>
+          <GestureDetector gesture={zoomSwipe}>
+            <ScrollView
+              testID="reader-zoom-scroll"
+              style={styles.overlayScroll}
+              contentContainerStyle={[
+                styles.zoomScroll,
+                {
+                  paddingTop: 12,
+                  paddingBottom: 40 + db,
+                  paddingLeft: dl,
+                  paddingRight: dr,
+                  flexGrow: 1,
+                },
+              ]}
+              showsVerticalScrollIndicator={false}
+            >
+              <Pressable
+                testID="zoom-backdrop-close"
+                accessibilityRole="button"
+                accessibilityLabel="关闭放大阅读"
+                onPress={() => setZoomIndex(null)}
+                style={StyleSheet.absoluteFill}
+                {...WEB_NON_FOCUSABLE_PROPS}
+              />
+              <View testID="reader-zoom-page" style={[styles.zoomCard, { width: zoomW, height: zoomH }]}>
+                <PagePaperImage
+                  source={item.source}
+                  isCover={Boolean(item.isCover)}
+                  isManual={!isRole}
+                  paperTone={p.paperTone}
+                  dark={dark}
+                  fallbackNum={item.pageNum}
+                  onImageSize={!isRole ? (imgW, imgH) => recordManualAspect(pageKey, imgW, imgH) : undefined}
                 />
-              )}
-            </View>
-          </ScrollView>
-        </GestureDetector>
-
-        <View pointerEvents="box-none" style={[styles.zoomTopBar, { top: dt, gap: tall ? 14 : 24 }]}>
-          <ScreenHeading level={2} testID="reader-zoom-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, color: c.ink }}>
-            {formatLabel(item)}
-          </ScreenHeading>
-          <View style={{ flex: 1 }} />
-          <Capsule>
-            {isRole && p.onToggleFingerWriting && <ExtraIconButton
-              testID="zoom-finger-btn"
-              icon="hand"
-              label="手指书写"
-              on={p.fingerWriting}
-              onPress={p.onToggleFingerWriting}
-            />}
-            <ExtraIconButton
-              testID="zoom-pen-btn"
-              icon="pen"
-              label="笔"
-              on={p.penBarOpen}
-              onPress={p.onTogglePenBar}
-            />
-            <ExtraIconButton
-              testID="zoom-undo-btn"
-              icon="undo"
-              label="撤销"
-              disabled={!p.canUndo}
-              accessibilityState={{ disabled: !p.canUndo }}
-              onPress={() => {
-                if (p.canUndo) p.onUndo(pageKey);
-              }}
-            />
-            <ExtraIconButton
-              testID="zoom-redo-btn"
-              icon="redo"
-              label="重做"
-              disabled={!p.canRedo}
-              accessibilityState={{ disabled: !p.canRedo }}
-              onPress={() => {
-                if (p.canRedo) p.onRedo(pageKey);
-              }}
-            />
-            <HoldIconButton
-              testID="zoom-clear-hold-btn"
-              icon="trash"
-              label="按住清空"
-              onDone={() => p.onClearPage(pageKey)}
-            />
-            <IconButton
-              testID="zoom-close-btn"
-              icon="x"
-              label="关闭"
-              onPress={() => setZoomIndex(null)}
-            />
-          </Capsule>
+                {!item.isCover && (
+                  <InkCanvasOverlay
+                    strokes={strokes}
+                    tool={p.penTool}
+                    color={p.penColor}
+                    penBarOpen={p.penBarOpen}
+                    fingerWriting={p.fingerWriting}
+                    enabled
+                    darkPaper={p.paperTone === 'nr'}
+                    onCommitStroke={st => p.onCommitStroke(pageKey, st)}
+                    onEraseAt={pt => p.onEraseAt(pageKey, pt)}
+                    onStylusActivate={p.onStylusActivate}
+                  />
+                )}
+              </View>
+            </ScrollView>
+          </GestureDetector>
         </View>
       </WebDialogContainer>
     );
@@ -1231,7 +1401,9 @@ export function ReaderView(p: ReaderViewProps) {
     const cols = tall ? 4 : 6;
     const gapCol = 22;
     const padX = 46;
-    const cellW = Math.floor((w - padX * 2 - gapCol * (cols - 1)) / cols);
+    const padLeft = padX + dl;
+    const padRight = padX + dr;
+    const cellW = Math.max(64, Math.floor((w - padLeft - padRight - gapCol * (cols - 1)) / cols));
     const cellH = Math.round(cellW / 0.7071);
 
     const filteredPages = p.pages.filter(item => {
@@ -1261,93 +1433,116 @@ export function ReaderView(p: ReaderViewProps) {
         style={[StyleSheet.absoluteFill, { zIndex: 30 }]}
       >
         <BackdropBlur opacity={0.95} blurPx={24} />
-        <View style={[styles.jumpHeader, { top: 14 + dt }]}>
-          <View style={styles.jumpHeaderTitleRow}>
-            <ScreenHeading level={2} testID="reader-jump-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>跳页</ScreenHeading>
-            <Text style={{ fontFamily: SONG, fontSize: 17, color: c.ink2 }}>
-              {isRole ? `已拆封 ${p.openedPages} / ${contentPagesCount}` : `共 ${contentPagesCount} 页`}
-            </Text>
-            {isRole && p.stageUnseal && !p.stageUnseal.completed && (
-              <V2Pressable
-                testID="jump-stage-unseal-btn"
-                accessibilityRole="button"
-                accessibilityLabel={`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
-                accessibilityState={{ disabled: Boolean(p.stageUnseal.busy), busy: Boolean(p.stageUnseal.busy) }}
-                disabled={Boolean(p.stageUnseal.busy)}
-                onPress={p.stageUnseal.onUnsealStage}
-                style={[
-                  styles.stageUnsealBtn,
-                  { backgroundColor: c.acc, opacity: p.stageUnseal.busy ? 0.6 : 1 },
-                ]}
-              >
-                <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 15, color: c.on }}>
-                  {`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
-                </Text>
-              </V2Pressable>
-            )}
-          </View>
+        <View testID="reader-jump-layout" style={styles.overlayColumn}>
           <View
-            accessibilityRole="tablist"
-            accessibilityLabel="页面筛选"
-            style={[styles.jumpFilterBar, { backgroundColor: mix(c.bg, 0.76), borderColor: c.hair }]}
+            testID="reader-jump-header"
+            style={[
+              styles.jumpHeader,
+              {
+                paddingTop: 14 + dt,
+                paddingBottom: 16,
+                paddingLeft: padLeft,
+                paddingRight: padRight,
+              },
+            ]}
           >
-            {filterTabs.map(([filterKey, filterLabel]) => {
-              const selected = jumpFilter === filterKey;
-              return (
+            <View style={styles.jumpHeaderTitleRow}>
+              <ScreenHeading level={2} testID="reader-jump-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>跳页</ScreenHeading>
+              <Text style={{ fontFamily: SONG, fontSize: 17, color: c.ink2 }}>
+                {isRole ? `已拆封 ${p.openedPages} / ${contentPagesCount}` : `共 ${contentPagesCount} 页`}
+              </Text>
+              {isRole && p.stageUnseal && !p.stageUnseal.completed && (
                 <V2Pressable
-                  key={filterKey}
-                  testID={`jump-filter-${filterKey}`}
-                  accessibilityRole="tab"
-                  accessibilityLabel={filterLabel}
-                  accessibilityState={{ selected }}
-                  onPress={() => setJumpFilter(filterKey)}
+                  testID="jump-stage-unseal-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel={`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                  accessibilityState={{ disabled: Boolean(p.stageUnseal.busy), busy: Boolean(p.stageUnseal.busy) }}
+                  disabled={Boolean(p.stageUnseal.busy)}
+                  onPress={p.stageUnseal.onUnsealStage}
                   style={[
-                    styles.jumpFilterTab,
-                    selected && { backgroundColor: c.acc },
+                    styles.stageUnsealBtn,
+                    { backgroundColor: c.acc, opacity: p.stageUnseal.busy ? 0.6 : 1 },
                   ]}
                 >
-                  <Text
-                    style={{
-                      fontFamily: SONG,
-                      fontSize: 15,
-                      fontWeight: selected ? '700' : '500',
-                      color: selected ? c.on : c.ink2,
-                    }}
-                  >
-                    {filterLabel}
+                  <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 15, color: c.on }}>
+                    {`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
                   </Text>
                 </V2Pressable>
-              );
-            })}
-          </View>
-          <IconButton testID="jump-close-btn" icon="x" label="关闭" onPress={() => setJumpOpen(false)} />
-        </View>
-        <ScrollView
-          style={{ flex: 1 }}
-          contentContainerStyle={[styles.jumpScroll, { paddingTop: 86 + dt, paddingBottom: 30, minHeight: h }]}
-          showsVerticalScrollIndicator={false}
-        >
-          <Pressable
-            testID="jump-backdrop-close"
-            accessibilityRole="button"
-            accessibilityLabel="关闭跳页"
-            onPress={() => setJumpOpen(false)}
-            style={StyleSheet.absoluteFill}
-            {...WEB_NON_FOCUSABLE_PROPS}
-          />
-          {rows.length === 0 ? (
-            <View testID="jump-empty-state" style={styles.jumpEmptyState}>
-              <Text style={{ fontFamily: SONG, fontSize: 18, color: c.ink2 }}>
-                {jumpFilter === 'bookmarked'
-                  ? '还没有添加书签'
-                  : jumpFilter === 'annotated'
-                    ? '还没有批注或笔记'
-                    : '还没有页面'}
-              </Text>
+              )}
             </View>
-          ) : (
-            rows.map((row, rIdx) => (
-              <View key={`row-${rIdx}`} pointerEvents="box-none" style={{ flexDirection: 'row', gap: gapCol }}>
+            <View
+              testID="reader-jump-filter-bar"
+              accessibilityRole="tablist"
+              accessibilityLabel="页面筛选"
+              style={[styles.jumpFilterBar, { backgroundColor: mix(c.bg, 0.76), borderColor: c.hair }]}
+            >
+              {filterTabs.map(([filterKey, filterLabel]) => {
+                const selected = jumpFilter === filterKey;
+                return (
+                  <V2Pressable
+                    key={filterKey}
+                    testID={`jump-filter-${filterKey}`}
+                    accessibilityRole="tab"
+                    accessibilityLabel={filterLabel}
+                    accessibilityState={{ selected }}
+                    onPress={() => setJumpFilter(filterKey)}
+                    style={[
+                      styles.jumpFilterTab,
+                      selected && { backgroundColor: c.acc },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontFamily: SONG,
+                        fontSize: 15,
+                        fontWeight: selected ? '700' : '500',
+                        color: selected ? c.on : c.ink2,
+                      }}
+                    >
+                      {filterLabel}
+                    </Text>
+                  </V2Pressable>
+                );
+              })}
+            </View>
+            <IconButton testID="jump-close-btn" icon="x" label="关闭" onPress={() => setJumpOpen(false)} />
+          </View>
+          <ScrollView
+            testID="reader-jump-scroll"
+            style={styles.overlayScroll}
+            contentContainerStyle={[
+              styles.jumpScroll,
+              {
+                paddingTop: 12,
+                paddingBottom: 30 + db,
+                paddingLeft: padLeft,
+                paddingRight: padRight,
+                flexGrow: 1,
+              },
+            ]}
+            showsVerticalScrollIndicator={false}
+          >
+            <Pressable
+              testID="jump-backdrop-close"
+              accessibilityRole="button"
+              accessibilityLabel="关闭跳页"
+              onPress={() => setJumpOpen(false)}
+              style={StyleSheet.absoluteFill}
+              {...WEB_NON_FOCUSABLE_PROPS}
+            />
+            {rows.length === 0 ? (
+              <View testID="jump-empty-state" style={styles.jumpEmptyState}>
+                <Text style={{ fontFamily: SONG, fontSize: 18, color: c.ink2 }}>
+                  {jumpFilter === 'bookmarked'
+                    ? '还没有添加书签'
+                    : jumpFilter === 'annotated'
+                      ? '还没有批注或笔记'
+                      : '还没有页面'}
+                </Text>
+              </View>
+            ) : (
+              rows.map((row, rIdx) => (
+                <View key={`row-${rIdx}`} testID={`reader-jump-row-${rIdx}`} pointerEvents="box-none" style={{ flexDirection: 'row', gap: gapCol }}>
                 {row.map(item => {
                   const sealed = isPageSealed(item);
                   const disabled = item.index > maxReachableIdx;
@@ -1438,9 +1633,10 @@ export function ReaderView(p: ReaderViewProps) {
                   );
                 })}
               </View>
-            ))
-          )}
-        </ScrollView>
+              ))
+            )}
+          </ScrollView>
+        </View>
       </WebDialogContainer>
     );
   };
@@ -1669,7 +1865,6 @@ export function ReaderView(p: ReaderViewProps) {
   }, [p.frame, tall]);
 
   const shownTip = p.tip ?? internalTip;
-  const hideChrome = Boolean(p.hideChrome);
 
   return (
     <View style={StyleSheet.absoluteFill}>
@@ -1772,7 +1967,7 @@ export function ReaderView(p: ReaderViewProps) {
         )}
 
         {!hideChrome && p.pages.length > 0 && (
-          <View pointerEvents="box-none" style={[styles.dotsRow, { bottom: 62 + db }]}>
+          <View testID="reader-page-dots-row" pointerEvents="box-none" style={[styles.dotsRow, { bottom: READER_DOTS_BOTTOM_OFFSET + db }]}>
             {pillVisible && activeItem && (
               <Rise
                 from={8}
@@ -1847,16 +2042,7 @@ export function ReaderView(p: ReaderViewProps) {
       {!hideChrome && renderZoomOverlay()}
 
       <PenToolbar
-        visible={
-          !hideChrome &&
-          p.penBarOpen &&
-          !jumpOpen &&
-          !notesOpen &&
-          !p.settingsModal?.visible &&
-          !p.pdfModal?.visible &&
-          !p.seatModal?.visible &&
-          !p.avatarPicker?.visible
-        }
+        visible={penToolbarVisible}
         tool={p.penTool}
         color={p.penColor}
         canUndo={p.canUndo}
@@ -2055,6 +2241,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  overlayColumn: {
+    flex: 1,
+    flexDirection: 'column',
+    zIndex: 1,
+  },
+  overlayScroll: {
+    flex: 1,
+    overflow: 'hidden',
+  },
   zoomScroll: {
     alignItems: 'center',
   },
@@ -2064,19 +2259,14 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   zoomTopBar: {
-    position: 'absolute',
-    left: 30,
-    right: 30,
-    height: 70,
+    minHeight: 70,
     zIndex: 44,
     flexDirection: 'row',
     alignItems: 'center',
   },
   jumpHeader: {
-    position: 'absolute',
-    left: 46,
-    right: 46,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 16,

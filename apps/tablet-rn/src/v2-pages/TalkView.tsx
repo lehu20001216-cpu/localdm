@@ -6,6 +6,7 @@ import type { HintTopicState } from '../data/models';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
 import { Rise, V2Pressable } from '../v2/kit';
+import { V2_LAYERS } from '../v2/layers';
 import { SHADOW, SONG, useV2 } from '../v2/theme';
 import { ChatCore, type ChatCoreProps } from './ChatCore';
 import { BackdropBlur } from './kitExtra';
@@ -76,7 +77,7 @@ export function TalkView({ hintTopics, hintTopicStates, onRequestHint, secret, q
       accessibilityLabel="哪一项卡住了？"
       accessibilityViewIsModal
       testID="talk-hint-dialog"
-      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: V2_LAYERS.modal }]}
     >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={() => setHintModalOpen(false)} label="关闭提示选题" />
       <Rise

@@ -29,6 +29,7 @@ import { AppIcon, type IconName } from '../components/AppIcon';
 import { SpinningArc } from '../components/ChatPendingTag';
 import { DevicesModal } from '../v2-pages/DevicesModal';
 import { AdminNoticeBanner } from '../v2-pages/kitExtra';
+import { V2_LAYERS } from '../v2/layers';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { GlassSurface } from '../components/GlassSurface';
@@ -776,86 +777,112 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
       </Animated.View>
 
       {showShellAdminNotice && !chatFrame ? (
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <View
+          testID="shell-admin-notice-host"
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, styles.adminNoticeHost]}
+        >
           <V2Screen>
             <AdminNoticeBanner visible />
           </V2Screen>
         </View>
       ) : null}
 
-      {activeCountdown && countdownRemainingSec !== null ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.countdownPillWrap,
-            { top: topPad + (activeSection === 'manual' || activeSection === 'whisper' ? 54 : 2) },
-          ]}
-        >
-          <GlassSurface
-            borderRadius={999}
-            style={[
-              styles.countdownPill,
-              (activeCountdown.status === 'Expired' || countdownRemainingSec <= 300)
-                ? { borderColor: designAlpha(palette.brass, 0.55) }
-                : null,
-            ]}
-          >
-            <View testID="tablet-countdown-pill" style={styles.countdownPillInner}>
+      {(() => {
+        const frameTopBarBottom = 64 + Math.max(0, insets.top - 12);
+        const topBarBottom = Math.max(topPad + 46, frameTopBarBottom);
+        const whisperSubBarExtra = activeSection === 'whisper' && (!app.online || justReconnected) ? 36 : 0;
+        const bannerBaseTop = topBarBottom + 8 + whisperSubBarExtra;
+        const countdownVisible = Boolean(activeCountdown && countdownRemainingSec !== null);
+        const countdownWarnTop = bannerBaseTop + (countdownVisible ? 42 : 0);
+        const mentionToastTop = countdownWarnTop + (countdownWarnText ? 42 : 0);
+        return (
+          <>
+            {countdownVisible && activeCountdown && countdownRemainingSec !== null ? (
               <View
+                testID="shell-countdown-pill-wrap"
+                pointerEvents="none"
                 style={[
-                  styles.countdownDot,
-                  {
-                    backgroundColor: activeCountdown.status === 'Paused'
-                      ? palette.ink3
-                      : (activeCountdown.status === 'Expired' || countdownRemainingSec <= 60)
-                        ? palette.warn
-                        : palette.brass,
-                  },
-                ]}
-              />
-              <Text
-                testID="tablet-countdown-text"
-                style={[
-                  styles.countdownPillText,
-                  {
-                    color: (activeCountdown.status === 'Expired' || countdownRemainingSec <= 300)
-                      ? palette.brass
-                      : palette.ink,
-                    fontFamily: FONT.sans,
-                  },
-                  FONT.tabularNums,
+                  styles.countdownPillWrap,
+                  { top: bannerBaseTop },
                 ]}
               >
-                {activeCountdown.status === 'Expired' || countdownRemainingSec === 0
-                  ? '时间到'
-                  : activeCountdown.status === 'Paused'
-                    ? `已暂停 · ${formatCountdownClock(countdownRemainingSec)}`
-                    : formatCountdownClock(countdownRemainingSec)}
-              </Text>
-            </View>
-          </GlassSurface>
-        </View>
-      ) : null}
+                <GlassSurface
+                  borderRadius={999}
+                  style={[
+                    styles.countdownPill,
+                    (activeCountdown.status === 'Expired' || countdownRemainingSec <= 300)
+                      ? { borderColor: designAlpha(palette.brass, 0.55) }
+                      : null,
+                  ]}
+                >
+                  <View testID="tablet-countdown-pill" style={styles.countdownPillInner}>
+                    <View
+                      style={[
+                        styles.countdownDot,
+                        {
+                          backgroundColor: activeCountdown.status === 'Paused'
+                            ? palette.ink3
+                            : (activeCountdown.status === 'Expired' || countdownRemainingSec <= 60)
+                              ? palette.warn
+                              : palette.brass,
+                        },
+                      ]}
+                    />
+                    <Text
+                      testID="tablet-countdown-text"
+                      style={[
+                        styles.countdownPillText,
+                        {
+                          color: (activeCountdown.status === 'Expired' || countdownRemainingSec <= 300)
+                            ? palette.brass
+                            : palette.ink,
+                          fontFamily: FONT.sans,
+                        },
+                        FONT.tabularNums,
+                      ]}
+                    >
+                      {activeCountdown.status === 'Expired' || countdownRemainingSec === 0
+                        ? '时间到'
+                        : activeCountdown.status === 'Paused'
+                          ? `已暂停 · ${formatCountdownClock(countdownRemainingSec)}`
+                          : formatCountdownClock(countdownRemainingSec)}
+                    </Text>
+                  </View>
+                </GlassSurface>
+              </View>
+            ) : null}
 
-      {countdownWarnText ? (
-        <View pointerEvents="none" style={[styles.mentionToastWrap, { top: topPad + 48 }]}>
-          <GlassSurface borderRadius={999} style={[styles.mentionToastPill, { borderColor: designAlpha(palette.brass, 0.5) }]}>
-            <Text testID="tablet-countdown-warning" style={[styles.mentionToastText, { color: palette.brass, fontFamily: FONT.sans }]}>
-              {countdownWarnText}
-            </Text>
-          </GlassSurface>
-        </View>
-      ) : null}
+            {countdownWarnText ? (
+              <View
+                testID="shell-countdown-warn-wrap"
+                pointerEvents="none"
+                style={[styles.mentionToastWrap, { top: countdownWarnTop }]}
+              >
+                <GlassSurface borderRadius={999} style={[styles.mentionToastPill, { borderColor: designAlpha(palette.brass, 0.5) }]}>
+                  <Text testID="tablet-countdown-warning" style={[styles.mentionToastText, { color: palette.brass, fontFamily: FONT.sans }]}>
+                    {countdownWarnText}
+                  </Text>
+                </GlassSurface>
+              </View>
+            ) : null}
 
-      {activeSection !== 'talk' && mentionToast ? (
-        <View pointerEvents="none" style={[styles.mentionToastWrap, { top: topPad + 54 }]}>
-          <GlassSurface borderRadius={999} style={styles.mentionToastPill}>
-            <Text style={[styles.mentionToastText, { color: palette.ink, fontFamily: FONT.sans }]}>
-              {mentionToast}
-            </Text>
-          </GlassSurface>
-        </View>
-      ) : null}
+            {activeSection !== 'talk' && mentionToast ? (
+              <View
+                testID="shell-mention-toast-wrap"
+                pointerEvents="none"
+                style={[styles.mentionToastWrap, { top: mentionToastTop }]}
+              >
+                <GlassSurface borderRadius={999} style={styles.mentionToastPill}>
+                  <Text style={[styles.mentionToastText, { color: palette.ink, fontFamily: FONT.sans }]}>
+                    {mentionToast}
+                  </Text>
+                </GlassSurface>
+              </View>
+            ) : null}
+          </>
+        );
+      })()}
 
       {/* 左上：座位 + 环节 */}
       {!chatFrame && !cardsFrame && !readingFrame && <Animated.View
@@ -1325,17 +1352,17 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
             />
           </V2Screen>
         )}
+        {devicesOpen && app.isAdmin && !chromeHidden && (
+          <V2Screen>
+            <DevicesModal visible onClose={() => setDevicesOpen(false)}
+              devices={(app.catalog.devices ?? []).map(d => ({
+                id: d.id, name: d.label, isAdmin: d.isAdmin, isSelf: d.isSelf, online: d.online !== false,
+                avatar: { kind: 'initials', name: d.label },
+              }))}
+            />
+          </V2Screen>
+        )}
       </View>
-      {devicesOpen && app.isAdmin && !chromeHidden && (
-        <V2Screen>
-          <DevicesModal visible onClose={() => setDevicesOpen(false)}
-            devices={(app.catalog.devices ?? []).map(d => ({
-              id: d.id, name: d.label, isAdmin: d.isAdmin, isSelf: d.isSelf, online: d.online !== false,
-              avatar: { kind: 'initials', name: d.label },
-            }))}
-          />
-        </V2Screen>
-      )}
 
 
     </View>
@@ -1723,7 +1750,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     alignItems: 'center',
-    zIndex: 65,
+    zIndex: V2_LAYERS.shellCapsule,
   },
   capsule: {
     height: 60,
@@ -1769,7 +1796,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     alignItems: 'center',
-    zIndex: 70,
+    zIndex: V2_LAYERS.toast,
   },
   mentionToastPill: {
     paddingHorizontal: 16,
@@ -1784,7 +1811,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     alignItems: 'center',
-    zIndex: 65,
+    zIndex: V2_LAYERS.countdownBanner,
   },
   countdownPill: {
     paddingHorizontal: 14,
@@ -1804,7 +1831,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
+  adminNoticeHost: {
+    zIndex: V2_LAYERS.adminBanner,
+  },
   v2OverlayHost: {
-    zIndex: 80,
+    zIndex: V2_LAYERS.overlayHost,
   },
 });
