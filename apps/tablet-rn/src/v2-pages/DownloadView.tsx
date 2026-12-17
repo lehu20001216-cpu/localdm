@@ -1,8 +1,8 @@
 import { Image, type ImageSource } from 'expo-image';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Defs, Line, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
-import { Glow, TextButton, Toast } from '../v2/kit';
+import { Glow, MainRegion, ScreenHeading, TextButton, Toast, useLiveAnnouncement } from '../v2/kit';
 import { COVER, SONG, mix, useV2 } from '../v2/theme';
 import { AdminNoticeBanner, V2RoundButton } from './kitExtra';
 
@@ -341,6 +341,43 @@ export function DownloadView(p: DownloadViewProps) {
           ? p.interruptedOnline ? '下载中断了，请重试' : '和电脑断开了，连上后接着下'
           : p.localOnly ? '存好后本次网页断网也能翻看' : '存好后断网也能翻看全部材料';
 
+  const { announce: announcePolite, LiveRegion: politeLiveRegion } = useLiveAnnouncement({
+    mode: 'status',
+    minIntervalMs: 1200,
+    testID: 'download-live-status',
+  });
+  const { announce: announceAlert, LiveRegion: alertLiveRegion } = useLiveAnnouncement({
+    mode: 'alert',
+    minIntervalMs: 0,
+    testID: 'download-live-alert',
+  });
+  const lastMilestoneRef = useRef<number | null>(null);
+  const lastStatusRef = useRef<DownloadViewStatus | null>(null);
+
+  useEffect(() => {
+    const statusChanged = lastStatusRef.current !== p.status;
+    lastStatusRef.current = p.status;
+
+    if (p.status === 'shortage' || p.status === 'disconnected') {
+      lastMilestoneRef.current = null;
+      announceAlert(`${heroLabel}，${subtitle}`, { force: true });
+      return;
+    }
+
+    if (p.status === 'done') {
+      lastMilestoneRef.current = 100;
+      announcePolite(`${heroLabel}，${subtitle}`, { force: true });
+      return;
+    }
+
+    // downloading：仅在 25% 整档里程碑（0/25/50/75/100）播报，避免每 1% 刷屏
+    const milestone = Math.floor(pct / 25) * 25;
+    if (statusChanged || lastMilestoneRef.current !== milestone) {
+      lastMilestoneRef.current = milestone;
+      announcePolite(`正在下载剧本 ${milestone}%`, { force: statusChanged });
+    }
+  }, [p.status, pct, heroLabel, subtitle, announcePolite, announceAlert]);
+
   const leftPad = Math.round((tall ? 152 : 76) * s);
   const headTop = Math.round((tall ? 100 : 78) * s) + dt;
   const stacksTop = Math.round((tall ? 296 : 296) * s) + dt;
@@ -348,8 +385,10 @@ export function DownloadView(p: DownloadViewProps) {
   const cardH = Math.round((tall ? 280 : 284) * s);
 
   return (
-    <View testID="download-view" style={styles.root}>
+    <MainRegion testID="download-view" style={styles.root}>
       {!p.useAppBackground && <Glow />}
+      {politeLiveRegion}
+      {alertLiveRegion}
 
       {/* 顶部大标题与说明 .dl0 */}
       <View
@@ -364,7 +403,8 @@ export function DownloadView(p: DownloadViewProps) {
         ]}
       >
         {isPercentHero ? (
-          <Text
+          <ScreenHeading
+            level={1}
             testID="download-hero-title"
             accessibilityLabel={heroLabel}
             style={[
@@ -378,9 +418,10 @@ export function DownloadView(p: DownloadViewProps) {
           >
             {pct}
             <Text style={{ fontSize: Math.round(44 * s) }}>%</Text>
-          </Text>
+          </ScreenHeading>
         ) : (
-          <Text
+          <ScreenHeading
+            level={1}
             testID="download-hero-title"
             style={[
               styles.heroText,
@@ -393,7 +434,7 @@ export function DownloadView(p: DownloadViewProps) {
             ]}
           >
             {heroLabel}
-          </Text>
+          </ScreenHeading>
         )}
 
         <Text
@@ -482,7 +523,7 @@ export function DownloadView(p: DownloadViewProps) {
 
       {p.tip ? <Toast text={p.tip} bottom={120 + db} onPress={p.onDismissTip} /> : null}
       <AdminNoticeBanner visible={Boolean(p.adminNotice)} />
-    </View>
+    </MainRegion>
   );
 }
 

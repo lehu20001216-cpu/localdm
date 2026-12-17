@@ -109,15 +109,16 @@ public sealed class TabletFlowFullGameTests
             await File.WriteAllTextAsync(Path.Combine(packagesDir, "demo.json"), JsonSerializer.Serialize(package));
             var library = new LibraryViewModel(packagesDir);
             await library.LoadAsync(CancellationToken.None);
+            TabletSpikeState? spikeState = null;
             var bridge = new TabletAdministrationBridge(library, host.Session, dispatcher,
-                async selected => { await host.LoadPackageAsync(selected); content.Set(new FivePlayerContent()); },
-                async selected => { await host.RestartPackageAsync(selected); content.Set(new FivePlayerContent()); })
+                async selected => { await host.LoadPackageAsync(selected); await content.SetAsync(spikeState, new FivePlayerContent()); },
+                async selected => { await host.RestartPackageAsync(selected); await content.SetAsync(spikeState, new FivePlayerContent()); })
             {
                 Host = host,
                 EndSession = async () =>
                 {
                     content.BeginSessionTransition();
-                    try { await host.EndSessionAsync(); content.SetNone(); }
+                    try { await host.EndSessionAsync(); await content.SetNoneAsync(spikeState); }
                     finally { content.EndSessionTransition(); }
                 }
             };
@@ -126,6 +127,7 @@ public sealed class TabletFlowFullGameTests
             var app = TabletWebHost.Create(content, feed, ["--urls", $"http://127.0.0.1:{port}"], root.Path,
                 ui: new CurrentSessionTabletUiSource(feed, () => host.Session, dispatcher) { Host = host },
                 flow: new TabletFlowBridge(host.Session, dispatcher), administration: bridge);
+            spikeState = app.Services.GetRequiredService<TabletSpikeState>();
             await app.StartAsync();
             try
             {
@@ -228,12 +230,13 @@ public sealed class TabletFlowFullGameTests
             var content = new SwitchableTabletContent();
             content.Set(new FivePlayerContent());
             var library = new LibraryViewModel(Path.Combine(root.Path, "packages"));
+            TabletSpikeState? spikeState = null;
             var adminBridge = new TabletAdministrationBridge(library, host.Session, dispatcher,
                 _ => Task.CompletedTask,
                 async package =>
                 {
                     await host.RestartPackageAsync(package);
-                    content.Set(new FivePlayerContent());
+                    await content.SetAsync(spikeState, new FivePlayerContent());
                 });
             var feed = new CurrentSessionPublicFeedSource(new SessionStore(Path.Combine(root.Path, "sessions.db")), () => host.Session, dispatcher);
             var port = TabletSpeechE2ETests.FreePort();
@@ -243,6 +246,7 @@ public sealed class TabletFlowFullGameTests
                 flow: new TabletFlowBridge(host.Session, dispatcher),
                 grantStorePath: Path.Combine(root.Path, "tablet-card-grants.json"),
                 administration: adminBridge);
+            spikeState = app.Services.GetRequiredService<TabletSpikeState>();
             await app.StartAsync();
             using var admin = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             var adminSecret = "fullgameadminsecret0123456789abcdef0123456789abcdef";

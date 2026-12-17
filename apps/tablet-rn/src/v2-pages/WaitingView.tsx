@@ -2,7 +2,7 @@ import { type ImageSource } from 'expo-image';
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { chineseNumber } from '../v2/fanLayout';
-import { Capsule, Glow, IconButton, TextButton, Toast } from '../v2/kit';
+import { Capsule, Glow, IconButton, LiveStatusRegion, MainRegion, ScreenHeading, TextButton, Toast } from '../v2/kit';
 import { SHADOW, SONG, useV2 } from '../v2/theme';
 import { DevicesModal, type DeviceItem } from './DevicesModal';
 import { AdminNoticeBanner, BreathingLamp, StoryCoverArt, V2RoundButton } from './kitExtra';
@@ -174,7 +174,8 @@ export function WaitingView(p: WaitingViewProps) {
         <Text style={[styles.openKicker, { fontSize: Math.round(20 * s), lineHeight: Math.round(30 * s), color: c.ink2 }]}>
           主持人打开了
         </Text>
-        <Text
+        <ScreenHeading
+          level={1}
           testID="waiting-opened-title"
           numberOfLines={3}
           style={[
@@ -189,7 +190,7 @@ export function WaitingView(p: WaitingViewProps) {
           ]}
         >
           {story.title}
-        </Text>
+        </ScreenHeading>
         {story.playerCount > 0 && (
           <Text style={[styles.openMeta, { fontSize: Math.round(20 * s), lineHeight: Math.round(30 * s), color: c.ink2 }]}>
             {chineseNumber(story.playerCount)}人
@@ -213,16 +214,23 @@ export function WaitingView(p: WaitingViewProps) {
       {!p.useAppBackground && <Glow />}
 
       {/* 顶栏 .tp0 */}
-      <View testID="waiting-topbar" style={[styles.topBar, {
-        top: 14 + insets.top, left: Math.max(tall ? 24 : 36, insets.left + 16),
-        right: Math.max(tall ? 24 : 36, insets.right + 16),
-      }]}>
+      <View
+        testID="waiting-topbar"
+        accessibilityLabel="顶部栏"
+        style={[styles.topBar, {
+          top: 14 + insets.top, left: Math.max(tall ? 24 : 36, insets.left + 16),
+          right: Math.max(tall ? 24 : 36, insets.right + 16),
+        }]}
+        {...({ role: 'banner' } as Record<string, unknown>)}
+      >
         <Capsule>
           <IconButton testID="waiting-change-pc-btn" icon="pc" label="换电脑" onPress={p.onChangePc} />
         </Capsule>
-        <Text numberOfLines={1} style={[styles.connLabel, { color: c.ink2 }]}>
-          {statusText}
-        </Text>
+        <LiveStatusRegion mode="status" testID="waiting-status-text" style={{ flexShrink: 1 }}>
+          <Text numberOfLines={1} style={[styles.connLabel, { color: c.ink2 }]}>
+            {statusText}
+          </Text>
+        </LiveStatusRegion>
         <View style={{ flex: 1 }} />
         <Capsule>
           <TextButton
@@ -237,30 +245,37 @@ export function WaitingView(p: WaitingViewProps) {
       </View>
 
       {/* 中央主舞台 .vg */}
-      <View style={[styles.stage, { gap: Math.round(26 * s) }]}>
+      <MainRegion testID="waiting-main" style={[styles.stage, { gap: Math.round(26 * s) }]}>
         {p.renderReveal ? p.renderReveal(openScene) : openScene}
         {!openScene && (
           <>
             <View style={{ marginBottom: Math.round(-40 * s) }}>
               <BreathingLamp size={Math.round(300 * s)} />
             </View>
-            <Text
-              testID="waiting-headline"
-              style={[
-                styles.headline,
-                {
-                  fontSize: Math.round(48 * s),
-                  lineHeight: Math.round(48 * 1.2 * s),
-                  letterSpacing: Math.round(48 * 0.04 * s),
-                  color: c.ink,
-                },
-              ]}
-            >
-              {p.mode === 'reconnecting' ? '正在连接主持电脑' : '等主持人打开剧本'}
-            </Text>
+            <LiveStatusRegion mode="status" testID="waiting-headline-live">
+              <ScreenHeading
+                level={1}
+                testID="waiting-headline"
+                style={[
+                  styles.headline,
+                  {
+                    fontSize: Math.round(48 * s),
+                    lineHeight: Math.round(48 * 1.2 * s),
+                    letterSpacing: Math.round(48 * 0.04 * s),
+                    color: c.ink,
+                  },
+                ]}
+              >
+                {p.mode === 'reconnecting' ? '正在连接主持电脑' : '等主持人打开剧本'}
+              </ScreenHeading>
+            </LiveStatusRegion>
 
             {p.mode === 'reconnecting' && (Boolean(p.linkFailureText) || reconnectStalled) && (
-              <View testID="waiting-reconnect-recovery" style={[styles.recoveryBox, { maxWidth: Math.min(680, w - 72) }]}>
+              <LiveStatusRegion
+                mode="alert"
+                testID="waiting-reconnect-recovery"
+                style={[styles.recoveryBox, { maxWidth: Math.min(680, w - 72) }]}
+              >
                 <Text
                   testID="waiting-reconnect-hint"
                   accessibilityRole={p.linkFailureText ? 'alert' : 'text'}
@@ -294,7 +309,7 @@ export function WaitingView(p: WaitingViewProps) {
                     )}
                   </View>
                 )}
-              </View>
+              </LiveStatusRegion>
             )}
 
             <View testID="waiting-peers-row" style={[styles.peersRow, { maxWidth: Math.min(820, w - 72) }]}>
@@ -316,7 +331,8 @@ export function WaitingView(p: WaitingViewProps) {
               ) : null}
             </View>
 
-            <View
+            <LiveStatusRegion
+              mode="status"
               testID="waiting-readiness-row"
               accessible
               accessibilityLabel={allReady ? '材料已齐' : '正在整理材料'}
@@ -325,25 +341,34 @@ export function WaitingView(p: WaitingViewProps) {
               {READINESS_LABELS.map(([key, label]) => {
                 const ready = readiness[key];
                 return (
-                  <Text
-                    key={key}
-                    style={[
-                      styles.prepText,
-                      {
-                        color: ready ? c.ink : c.ink3,
-                        opacity: ready ? 1 : 0.6,
-                      },
-                    ]}
-                  >
-                    {label}
-                  </Text>
+                  <View key={key} testID={`waiting-readiness-item-${key}`} style={styles.prepItem}>
+                    <View
+                      style={[
+                        styles.prepDot,
+                        ready
+                          ? { backgroundColor: c.acc }
+                          : { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: c.controlBorder },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.prepText,
+                        {
+                          color: ready ? c.ink : c.ink3,
+                          fontWeight: ready ? '600' : '400',
+                        },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </View>
                 );
               })}
               {p.preparingSweep}
-            </View>
+            </LiveStatusRegion>
           </>
         )}
-      </View>
+      </MainRegion>
 
       {!p.onOpenDevices && (
         <DevicesModal visible={devicesOpen} devices={resolvedModalDevices} onClose={() => setDevicesOpen(false)} />
@@ -427,6 +452,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     columnGap: 30,
     rowGap: 8,
+  },
+  prepItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  prepDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
   },
   prepText: {
     fontFamily: SONG,

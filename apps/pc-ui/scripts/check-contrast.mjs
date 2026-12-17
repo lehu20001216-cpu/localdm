@@ -9,6 +9,7 @@ const read = file => readFileSync(new URL(file, import.meta.url), 'utf8')
 const dtcg = JSON.parse(read('../../../design/tokens/paletale.tokens.json'))
 const css = read('../src/generated/tokens.css').split('/* Product roles */')[1]
 const styles = read('../src/styles.css')
+const v2Tokens = read('../src/styles/v2-tokens.css')
 const glass = read('../../tablet-rn/src/theme/appColors.ts')
 assert(glass.includes('export const APP_GLASS = GLASS'))
 const weights = [0.2126729, 0.7151522, 0.0721750]
@@ -53,6 +54,24 @@ function fraction(text, matcher, scale = 1) {
 const disabledMix = fraction(styles, /--disabled: color-mix\(in srgb, var\(--high\) ([\d.]+)%, var\(--bg\)\)/, 100)
 const disabledOpacity = fraction(styles, /\.ui-button:disabled\s*\{[^}]*opacity:\s*([\d.]+)/)
 assert(styles.includes('--disabled-text: var(--ink3)'))
+assert(styles.includes('--color-input: var(--control-border-strong);'))
+assert(styles.includes('--control-border: var(--control-border-strong);'))
+
+function extractHex(block, tokenName) {
+  const match = new RegExp(`--${tokenName}:\\s*(#[0-9a-fA-F]{6})\\s*;`).exec(block)
+  assert(match, `Expected hex token --${tokenName}`)
+  return match[1]
+}
+const v2DayBlock = v2Tokens.split('#dm-v2.day,')[1]
+assert(v2DayBlock, 'Expected #dm-v2.day block in v2-tokens.css')
+const v2DayBg = rgb(extractHex(v2DayBlock, 'bg'))
+const v2DayPop = rgb(extractHex(v2DayBlock, 'pop'))
+const v2DayClaude = rgb(extractHex(v2DayBlock, 'v2-brand-claude'))
+for (const [surfaceName, surfaceRgb] of [['bg', v2DayBg], ['pop', v2DayPop]]) {
+  const ratio = wcagRatio(v2DayClaude, surfaceRgb)
+  assert(ratio >= 3.0, `WCAG 2.2 SC 1.4.11 failure: light --v2-brand-claude on ${surfaceName} = ${ratio.toFixed(2)}:1 < 3.0:1`)
+}
+
 const report = []
 for (const theme of ['dark', 'light']) {
   const block = css.split(':root[data-theme=' + theme + '] {')[1].split('}')[0]
@@ -61,6 +80,12 @@ for (const theme of ['dark', 'light']) {
     assert(block.includes('--' + key + ': ' + hex + ';'), 'Stale product color ' + theme + '.' + key)
     return [key, rgb(hex)]
   }))
+  const controlBorder = c['control-border-strong']
+  assert(controlBorder, `Missing control-border-strong in ${theme}`)
+  if (theme === 'light') {
+    const popRatio = wcagRatio(controlBorder, v2DayPop)
+    assert(popRatio >= 3.0, `WCAG 2.2 SC 1.4.11 failure: light.control-border-strong on pop = ${popRatio.toFixed(2)}:1 < 3.0:1`)
+  }
   const recipe = dtcg[theme === 'dark' ? 'nightGlass' : 'dayGlass']
   for (const [key, value] of Object.entries(recipe)) {
     const amount = value.$value
@@ -72,6 +97,8 @@ for (const theme of ['dark', 'light']) {
   for (const role of surfaces) {
     const base = c[role], L = lightness(base)
     if (previous !== null) assert(L - previous >= 2.5 && L - previous <= 10, 'Irregular L* step at ' + theme + '.' + role)
+    const borderRatio = wcagRatio(controlBorder, base)
+    assert(borderRatio >= 3.0, `WCAG 2.2 SC 1.4.11 failure: ${theme}.control-border-strong on ${role} = ${borderRatio.toFixed(2)}:1 < 3.0:1`)
     const group = blend(disabled, base, disabledOpacity)
     const disabledText = blend(c.ink3, base, disabledOpacity)
     const disabledLine = blend(c.line, base, disabledOpacity)

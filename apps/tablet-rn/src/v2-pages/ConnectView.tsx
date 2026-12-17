@@ -9,7 +9,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Defs, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { APP_MOTION } from '../theme/appMotion';
-import { Glow, TextButton, Toast, V2Pressable } from '../v2/kit';
+import { Glow, MainRegion, ScreenHeading, TextButton, Toast, V2CodeInput } from '../v2/kit';
 import { COVER, MOTION, SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { ExtraIcon } from './icons';
 import { AdminNoticeBanner, V2RoundButton } from './kitExtra';
@@ -228,7 +228,7 @@ export function ConnectView(p: ConnectViewProps) {
   const cornerScale = isLocked ? 1.15 : 1;
 
   return (
-    <View testID="connect-view" style={styles.root}>
+    <MainRegion testID="connect-view" style={styles.root}>
       {!p.useAppBackground && <Glow />}
 
       {/* 取景框 .vf */}
@@ -374,7 +374,9 @@ export function ConnectView(p: ConnectViewProps) {
           p.panelShift,
         ]}
       >
-        <Text
+        <ScreenHeading
+          level={1}
+          testID="connect-heading"
           style={[
             styles.heading,
             {
@@ -387,66 +389,31 @@ export function ConnectView(p: ConnectViewProps) {
           ]}
         >
           连上主持电脑
-        </Text>
+        </ScreenHeading>
 
         {inputMode === 'code' ? (
-          <V2Pressable
+          <V2CodeInput
+            ref={codeInputRef}
             testID="connect-room-code-box"
-            accessibilityRole="button"
-            accessibilityLabel={`输入房间号，已输入 ${roomCode.length} 位`}
-            onPress={() => codeInputRef.current?.focus?.()}
-            style={[
-              styles.rmRow,
-              {
-                gap: Math.round(20 * s),
-                marginTop: Math.round((tall ? 34 : 64) * s),
-                marginBottom: Math.round(12 * s),
-                justifyContent: tall ? 'center' : 'flex-start',
-              },
-            ]}
-          >
-            {[0, 1, 2, 3].map(idx => {
-              const active = idx === roomCode.length;
-              const char = roomCode[idx] ?? '';
-              return (
-                <View
-                  key={idx}
-                  style={[
-                    styles.rmCell,
-                    {
-                      width: Math.round(92 * s),
-                      height: Math.round(124 * s),
-                      borderBottomColor: active ? c.acc : c.ink3,
-                    },
-                  ]}
-                >
-                  {char ? (
-                    <Text style={[styles.rmChar, { fontSize: Math.round(92 * s), color: c.ink }]}>
-                      {char}
-                    </Text>
-                  ) : active ? (
-                    <Animated.View
-                      style={[
-                        styles.rmCaret,
-                        { height: Math.round(70 * s), backgroundColor: c.acc },
-                        caretStyle,
-                      ]}
-                    />
-                  ) : null}
-                </View>
-              );
-            })}
-            <TextInput
-              ref={codeInputRef}
-              testID="connect-room-code-input"
-              value={roomCode}
-              onChangeText={setRoomCode}
-              keyboardType="number-pad"
-              maxLength={4}
-              accessibilityLabel="4 位房间码"
-              style={styles.hiddenCodeInput}
-            />
-          </V2Pressable>
+            inputTestID="connect-room-code-input"
+            value={roomCode}
+            onChangeText={setRoomCode}
+            length={4}
+            keyboardType="number-pad"
+            accessibilityLabel="4 位房间码"
+            showCaret
+            caretStyle={caretStyle}
+            slotWidth={Math.round(92 * s)}
+            slotHeight={Math.round(124 * s)}
+            charFontSize={Math.round(92 * s)}
+            caretHeight={Math.round(70 * s)}
+            containerStyle={{
+              gap: Math.round(20 * s),
+              marginTop: Math.round((tall ? 34 : 64) * s),
+              marginBottom: Math.round(12 * s),
+              justifyContent: tall ? 'center' : 'flex-start',
+            }}
+          />
         ) : (
           <View
             testID="connect-ip-row"
@@ -543,7 +510,7 @@ export function ConnectView(p: ConnectViewProps) {
 
       {p.tip ? <Toast text={p.tip} bottom={120} onPress={p.onDismissTip} /> : null}
       <AdminNoticeBanner visible={Boolean(p.adminNotice)} />
-    </View>
+    </MainRegion>
   );
 }
 
@@ -590,31 +557,6 @@ const styles = StyleSheet.create({
   heading: {
     fontFamily: SONG,
     fontWeight: '600',
-  },
-  rmRow: {
-    flexDirection: 'row',
-    position: 'relative',
-  },
-  rmCell: {
-    borderBottomWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rmChar: {
-    fontFamily: SONG,
-    fontWeight: '500',
-  },
-  rmCaret: {
-    width: 2,
-  },
-  hiddenCodeInput: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    opacity: 0.01,
-    fontSize: 20,
   },
   ipsRow: {
     flexDirection: 'row',
