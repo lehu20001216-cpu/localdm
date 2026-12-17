@@ -1,19 +1,10 @@
 import { ActionPressable } from '../components/ActionPressable';
 import { toggleButtonA11y } from '../components/webAria';
 import { hitArea } from '../theme/touch';
-import {
-  IOSOutputFormat,
-  RecordingPresets,
-  requestRecordingPermissionsAsync,
-  setAudioModeAsync,
-  useAudioRecorder,
-} from 'expo-audio';
-import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
 import * as Crypto from 'expo-crypto';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AppState,
   FlatList,
   Platform,
   Keyboard,
@@ -89,10 +80,7 @@ import {
 } from '../data/mentions';
 import type { ClueCard, HintTopicState, PublicMessage, Role } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
-import { defaultAppleSpeechController } from '../data/appleSpeechStrategy';
-import { isNativeAppleSpeechAvailable } from '../data/nativeBridge';
-import { finishVoiceInputTask } from '../data/voiceInputTask';
-import { useAndroidPcmRecorder } from '../data/useAndroidPcmRecorder';
+import { useVoiceRecorderController } from '../data/useVoiceRecorderController';
 import { mergeReleaseEvents } from '../utils/mergeReleaseEvents';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
@@ -127,22 +115,6 @@ const EMPTY_TALK_DRAFT: TalkDraftState = {
   pendingVoice: null,
 };
 
-const PCM_16K_PRESET = {
-  ...RecordingPresets.HIGH_QUALITY,
-  extension: Platform.OS === 'ios' ? '.wav' : RecordingPresets.HIGH_QUALITY.extension,
-  sampleRate: 16000,
-  numberOfChannels: 1,
-  ios: {
-    ...RecordingPresets.HIGH_QUALITY.ios,
-    outputFormat: IOSOutputFormat.LINEARPCM,
-    sampleRate: 16000,
-    numberOfChannels: 1,
-    linearPCMBitDepth: 16,
-    linearPCMIsBigEndian: false,
-    linearPCMIsFloat: false,
-  },
-};
-
 const EMPTY_HINT_TOPICS: readonly string[] = [];
 const EMPTY_HINT_TOPIC_STATES: readonly HintTopicState[] = [];
 const EMPTY_ROLES: readonly Role[] = [];
@@ -174,22 +146,6 @@ function shallowEqualTopicStates(a: readonly HintTopicState[], b: readonly HintT
     }
   }
   return true;
-}
-
-const VOICE_STOP_TIMEOUT_MS = 5000;
-
-async function stopRecorderWithTimeout(stopPromise: Promise<unknown>): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    await Promise.race([
-      stopPromise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('录音停止超时')), VOICE_STOP_TIMEOUT_MS);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
 
 const talkKeyExtractor = (p: PublicMessagePresentation) =>
@@ -903,7 +859,7 @@ const TalkComposer = React.memo(function TalkComposer({
   const hostChoice = useAppSelector((s) => s.effectiveHostAvatar);
   const sessionId = useAppSelector((s) => s.sessionId);
   const generation = useAppSelector((s) => s.generation);
-  const taskIdentityEpoch = useAppSelector((s) => s.taskIdentityEpoch);
+  useAppSelector((s) => s.taskIdentityEpoch);
   const api = useAppSelector((s) => s.api);
   const hintTopics = useAppSelector(
     (s) => s.ui?.hintTopics ?? EMPTY_HINT_TOPICS,
@@ -961,36 +917,17 @@ const TalkComposer = React.memo(function TalkComposer({
   const flyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const doneSfxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chipsTargetRef = useRef<{ x: number; y: number } | null>(null);
-  const [voiceActive, setVoiceActive] = useState(false);
-  const [voiceBusy, setVoiceBusy] = useState(false);
   const voiceInsertion = draftState.voiceInsertion;
-  const [secs, setSecs] = useState(0);
   const [fieldW, setFieldW] = useState(0);
   const [reveal, setReveal] = useState<{ before: string; added: string; count: number } | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const stopRef = useRef<() => Promise<void>>(async () => {});
 
-  const expoRecorder = useAudioRecorder(PCM_16K_PRESET);
-  const androidRecorder = useAndroidPcmRecorder();
-  const recorder = androidRecorder ?? expoRecorder;
-  const recorderRef = useRef(recorder);
-  recorderRef.current = recorder;
-  const recordingRef = useRef<'idle' | 'preparing' | 'cancelled' | 'recording' | 'stopping'>('idle');
-  const recordingIdentityRef = useRef<TabletTaskIdentity | null>(null);
   const recordingIdRef = useRef<string | null>(null);
   const recordingSeqRef = useRef<number | null>(null);
   const recordingStartSignalRef = useRef<Promise<unknown> | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const mountedRef = useRef(true);
-  const isPreparing = () => recordingRef.current === 'preparing';
-  const wasCancelled = () => recordingRef.current === 'cancelled';
-
-  useEffect(() => {
-    if (Platform.OS === 'ios' && isNativeAppleSpeechAvailable()) {
-      void defaultAppleSpeechController.warmUp();
-    }
-  }, []);
 
   const updateDraft = useCallback((value: string) => {
     draftRef.current = value;
@@ -1028,22 +965,96 @@ const TalkComposer = React.memo(function TalkComposer({
     mountedRef.current = false;
     if (flyTimerRef.current) clearTimeout(flyTimerRef.current);
     if (doneSfxTimerRef.current) clearTimeout(doneSfxTimerRef.current);
-    if (recordingRef.current === 'preparing') recordingRef.current = 'cancelled';
-    if (recordingRef.current === 'recording') {
-      recordingRef.current = 'stopping';
-      void finishServerRecording(recordingIdentityRef.current);
-      const activeRecorder = recorderRef.current;
-      void activeRecorder.stop().then(() => {
-        if (activeRecorder.uri) {
-          try {
-            new File(activeRecorder.uri).delete();
-          } catch {
-            // The temporary recording is best-effort cleanup during navigation.
-          }
-        }
-      }).catch(() => {}).finally(() => { void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {}); });
-    }
   }, []);
+
+  // 识别结果逐字淡入（约 20ms/字），播完再落进草稿
+  const playReveal = (before: string, added: string, current: () => boolean) =>
+    new Promise<void>((resolve) => {
+      if (!current()) { resolve(); return; }
+      let n = 0;
+      setReveal({ before, added, count: 0 });
+      const id = setInterval(() => {
+        n += 1;
+        if (!current() || n > added.length + 4) {
+          clearInterval(id);
+          resolve();
+          return;
+        }
+        setReveal({ before, added, count: n });
+      }, 20);
+    });
+
+  const { voiceActive, voiceBusy, secs, toggleVoice } = useVoiceRecorderController<number>({
+    app,
+    hostBusy,
+    hostSpeaking,
+    canStart: () => !sending && !requestingHint,
+    getDraft: () => draftRef.current,
+    messages: {
+      webUnsupported: '浏览器 SIL 模式暂不支持原声录音，请直接输入文字发言（真机麦克风留待 HIL 验收）',
+      requireRole: '连上主持电脑并认领角色后可使用语音输入',
+      emptyRecording: '未录到声音，请按住后再说话',
+      invalidWav: '没有收到有效的 WAV 录音，请重新按住说话',
+      forbidden: '请先认领角色，再使用语音',
+      emptyRecognition: '未识别到有效语音',
+    },
+    onError: onShowTip,
+    onBeforeRecord: () => nextRecordingSequence(),
+    onRecordStarted: (identity, recordingSeq) => {
+      const recordingId = Crypto.randomUUID();
+      recordingIdRef.current = recordingId;
+      recordingSeqRef.current = recordingSeq;
+      recordingStartSignalRef.current = identity.api.notifySpeechStarted({
+        sessionId: identity.sessionId!,
+        generation: identity.generation!,
+        roleId: identity.roleId!,
+        recordingId,
+        recordingSeq,
+      }).catch(() => undefined);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    },
+    onSessionEnded: finishServerRecording,
+    uploadAudio: async ({ identity, wav, contentType, isCurrent }) => {
+      await recordingStartSignalRef.current;
+      if (!isCurrent()) return null;
+      return identity.api.postAudio(
+        wav,
+        contentType,
+        recordingIdRef.current ?? undefined,
+        recordingSeqRef.current ?? undefined,
+      );
+    },
+    extractServerRecordingSaved: (payload) => {
+      const hasRecordingIdField =
+        typeof payload === 'object' && payload !== null && 'recordingId' in payload;
+      const serverRecordingId =
+        hasRecordingIdField && typeof (payload as { recordingId?: unknown }).recordingId === 'string'
+          ? (payload as { recordingId: string }).recordingId.trim()
+          : '';
+      return hasRecordingIdField ? serverRecordingId.length > 0 : true;
+    },
+    reveal: ({ before, after, isCurrent }) => playReveal(before, after.slice(before.length), isCurrent),
+    onCommit: ({ before, after, serverRecordingSaved, identity }) => {
+      setReveal(null);
+      draftRef.current = after;
+      const recordingId = recordingIdRef.current;
+      const recordingSeq = recordingSeqRef.current;
+      setDraftState((previous) => ({
+        ...previous,
+        text: after,
+        voiceInsertion: { before, after },
+        ...(serverRecordingSaved && recordingId && recordingSeq !== null
+          ? { pendingVoice: { identity, recordingId, recordingSeq } }
+          : {}),
+      }));
+      if (Platform.OS !== 'web') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+    },
+    onFinally: () => {
+      if (mountedRef.current) setReveal(null);
+    },
+  });
 
   const prevIdentityRef = useRef(`${sessionId}|${generation}|${myRoleId}`);
   useEffect(() => {
@@ -1342,344 +1353,6 @@ const TalkComposer = React.memo(function TalkComposer({
     onShowTip(res.message || (res.ok ? '已请求提示' : '暂时无法要提示'));
   };
 
-  const cancelActiveVoice = useCallback(() => {
-    const mode = recordingRef.current;
-    if (mode === 'preparing') {
-      recordingRef.current = 'cancelled';
-      recordingIdentityRef.current = null;
-      if (mountedRef.current) setVoiceActive(false);
-      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
-      return;
-    }
-    if (mode === 'recording') {
-      recordingRef.current = 'stopping';
-      const oldIdentity = recordingIdentityRef.current;
-      recordingIdentityRef.current = null;
-      if (mountedRef.current) setVoiceActive(false);
-      void finishServerRecording(oldIdentity);
-      const activeRecorder = recorderRef.current;
-      void stopRecorderWithTimeout(activeRecorder.stop())
-        .then(() => {
-          if (activeRecorder.uri) {
-            try {
-              new File(activeRecorder.uri).delete();
-            } catch {
-              // ignore
-            }
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          recordingRef.current = 'idle';
-          void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
-        });
-    }
-  }, []);
-
-  useEffect(() => {
-    if (typeof AppState?.addEventListener !== 'function') return;
-    const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'background') {
-        cancelActiveVoice();
-      }
-    });
-    return () => {
-      sub?.remove?.();
-    };
-  }, [cancelActiveVoice]);
-
-  const startHoldToTalk = async () => {
-    if (Platform.OS === 'web') {
-      onShowTip('浏览器 SIL 模式暂不支持原声录音，请直接输入文字发言（真机麦克风留待 HIL 验收）');
-      return;
-    }
-    if (recordingRef.current !== 'idle' || voiceBusy || sending || requestingHint) return;
-    if (hostBusy && !hostSpeaking) {
-      onShowTip('主持人正在回应，请稍后再试');
-      return;
-    }
-    if (hostSpeaking) {
-      app.stopSpeaking();
-    }
-    const identity = captureTaskIdentity(app);
-    if (!identity || !identity.sessionId || identity.generation === null || !identity.roleId) {
-      onShowTip('连上主持电脑并认领角色后可使用语音输入');
-      return;
-    }
-    // 录音权限申请之前固定身份，绝不能在结束时重新取当前局。
-    recordingIdentityRef.current = identity;
-    const current = () => mountedRef.current && recordingIdentityRef.current === identity &&
-      isTaskIdentityCurrent(app, identity);
-    const finishPreparation = () => {
-      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
-      recordingRef.current = 'idle';
-      recordingIdentityRef.current = null;
-      if (mountedRef.current) setVoiceActive(false);
-    };
-    recordingRef.current = 'preparing';
-    setVoiceActive(true);
-    try {
-      const { granted } = await requestRecordingPermissionsAsync();
-      if (!granted || !isPreparing() || !current()) {
-        if (!granted && current()) onShowTip('请允许使用麦克风');
-        finishPreparation();
-        return;
-      }
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      if (!isPreparing() || !current()) {
-        finishPreparation();
-        return;
-      }
-      if (Platform.OS === 'android' && !androidRecorder) {
-        throw new Error('安卓 PCM 录音模块不可用');
-      }
-      await recorder.prepareToRecordAsync();
-      if (!isPreparing() || !current()) {
-        try {
-          await stopRecorderWithTimeout(recorder.stop());
-        } catch {
-          // ignore
-        }
-        if (recorder.uri) {
-          try { new File(recorder.uri).delete(); } catch { /* 临时文件尽力清理。 */ }
-        }
-        finishPreparation();
-        return;
-      }
-      const recordingSeq = await nextRecordingSequence();
-      if (!isPreparing() || !current()) {
-        finishPreparation();
-        return;
-      }
-      recorder.record();
-      recordingRef.current = 'recording';
-      const recordingId = Crypto.randomUUID();
-      recordingIdRef.current = recordingId;
-      recordingSeqRef.current = recordingSeq;
-      recordingStartSignalRef.current = identity.api.notifySpeechStarted({
-        sessionId: identity.sessionId,
-        generation: identity.generation,
-        roleId: identity.roleId,
-        recordingId,
-        recordingSeq,
-      }).catch(() => undefined);
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch (e) {
-      const cancelled = wasCancelled() || !current();
-      finishPreparation();
-      if (!cancelled) onShowTip(`录音失败：${String(e)}`);
-    }
-  };
-
-  const stopHoldToTalk = async () => {
-    if (recordingRef.current === 'preparing') {
-      cancelActiveVoice();
-      return;
-    }
-    if (recordingRef.current !== 'recording') return;
-    recordingRef.current = 'stopping';
-    const identity = recordingIdentityRef.current;
-    const current = () => mountedRef.current && identity !== null &&
-      recordingIdentityRef.current === identity && isTaskIdentityCurrent(app, identity);
-    setVoiceActive(false);
-    setVoiceBusy(true);
-    const clipCleanup: { current: (() => void) | null } = { current: null };
-    try {
-      await finishVoiceInputTask<
-        { wav: Uint8Array; fileUri: string; cleanup: () => void },
-        { before: string; after: string; serverRecordingSaved: boolean }
-      >({
-        isCurrent: current,
-        stopAndRead: async () => {
-          // 过期也必须停录音、删临时文件；过期录音不再读入内存或上传。
-          let stopped = false;
-          try {
-            await stopRecorderWithTimeout(recorder.stop());
-            stopped = true;
-          } finally {
-            await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
-            if (!stopped && recorder.uri) {
-              try { new File(recorder.uri).delete(); } catch { /* 临时文件尽力清理。 */ }
-            }
-          }
-          const uri = recorder.uri;
-          if (!uri) {
-            if (current()) onShowTip('未录到声音，请按住后再说话');
-            return null;
-          }
-          const file = new File(uri);
-          let cleaned = false;
-          const cleanup = () => {
-            if (cleaned) return;
-            cleaned = true;
-            try { file.delete(); } catch { /* 临时文件尽力清理。 */ }
-          };
-          if (!current()) {
-            cleanup();
-            return null;
-          }
-          try {
-            const wav = await file.bytes();
-            if (!current()) {
-              cleanup();
-              return null;
-            }
-            clipCleanup.current = cleanup;
-            return { wav, fileUri: uri, cleanup };
-          } catch (error) {
-            cleanup();
-            throw error;
-          }
-        },
-        transcribe: async (recording) => {
-          try {
-            const { wav, fileUri } = recording;
-            if (!identity || !current()) return null;
-            const isWav = wav.length > 44 && String.fromCharCode(...wav.subarray(0, 4)) === 'RIFF' &&
-              String.fromCharCode(...wav.subarray(8, 12)) === 'WAVE';
-            if (Platform.OS === 'ios' && !isWav) {
-              onShowTip('没有收到有效的 WAV 录音，请重新按住说话');
-              return null;
-            }
-            const result = await defaultAppleSpeechController.transcribeWithFallback({
-              fileUri,
-              wavBytes: wav,
-              isCurrent: current,
-              fallbackToServer: async () => {
-                await recordingStartSignalRef.current;
-                if (!current()) return null;
-                const resp = await identity.api.postAudio(
-                  wav,
-                  isWav ? 'audio/wav' : undefined,
-                  recordingIdRef.current ?? undefined,
-                  recordingSeqRef.current ?? undefined,
-                );
-                if (!current()) return null;
-                if (resp.status !== 200) {
-                  const message = resp.status === 429
-                    ? '语音识别队列繁忙，请稍后重新录音'
-                    : resp.status === 408
-                      ? '语音识别等待超时，请重试'
-                      : resp.status === 503
-                        ? '电脑语音模型未就绪，请检查主持端语音设置'
-                        : resp.status === 403
-                          ? '请先认领角色，再使用语音'
-                          : resp.status === 400
-                            ? '录音格式无效，请重新按住说话'
-                            : resp.status === 413
-                              ? '录音过长，请缩短后重试'
-                              : `识别失败（${resp.status}），请重试`;
-                  onShowTip(message);
-                  return null;
-                }
-                const payload: unknown = JSON.parse(await resp.text());
-                if (!current()) return null;
-                const recognized = typeof payload === 'object' && payload !== null &&
-                  'text' in payload && typeof payload.text === 'string' ? payload.text.trim() : '';
-                if (!recognized) {
-                  onShowTip('未识别到有效语音');
-                  return null;
-                }
-                const hasRecordingIdField =
-                  typeof payload === 'object' && payload !== null && 'recordingId' in payload;
-                const serverRecordingId =
-                  hasRecordingIdField && typeof (payload as { recordingId?: unknown }).recordingId === 'string'
-                    ? (payload as { recordingId: string }).recordingId.trim()
-                    : '';
-                const serverRecordingSaved = hasRecordingIdField ? serverRecordingId.length > 0 : true;
-                return { text: recognized, serverRecordingSaved };
-              },
-            });
-            if (!current() || !result) return null;
-            const before = draftRef.current;
-            const separator = /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(result.text) ? ' ' : '';
-            const after = (before + separator + result.text).slice(0, 300);
-            if (after === before) {
-              onShowTip('输入框已满，先编辑或发送当前内容');
-              return null;
-            }
-            return { before, after, serverRecordingSaved: result.serverRecordingSaved };
-          } finally {
-            recording.cleanup();
-          }
-        },
-        reveal: ({ before, after }) => playReveal(before, after.slice(before.length), current),
-        commit: ({ before, after, serverRecordingSaved }) => {
-          setReveal(null);
-          draftRef.current = after;
-          const recordingId = recordingIdRef.current;
-          const recordingSeq = recordingSeqRef.current;
-          setDraftState((previous) => ({
-            ...previous,
-            text: after,
-            voiceInsertion: { before, after },
-            ...(serverRecordingSaved && identity && recordingId && recordingSeq !== null
-              ? { pendingVoice: { identity, recordingId, recordingSeq } }
-              : {}),
-          }));
-          if (Platform.OS !== 'web') {
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-          }
-        },
-      });
-    } catch (e) {
-      if (current()) onShowTip(`语音识别失败：${String(e)}`);
-    } finally {
-      clipCleanup.current?.();
-      await finishServerRecording(identity);
-      recordingRef.current = 'idle';
-      recordingIdentityRef.current = null;
-      if (mountedRef.current) {
-        setReveal(null);
-        setVoiceBusy(false);
-      }
-    }
-  };
-
-  stopRef.current = stopHoldToTalk;
-
-  // 换局或解除认领时主动结束旧录音；正在识别的任务由统一身份校验丢弃结果。
-  useEffect(() => {
-    const identity = recordingIdentityRef.current;
-    if (!identity || isTaskIdentityCurrent(app, identity)) return;
-    cancelActiveVoice();
-  }, [app, api, sessionId, generation, myRoleId, taskIdentityEpoch, cancelActiveVoice]);
-
-  // 所有录音模式：满 60 秒自动结束（不超过服务端 70s 租期与 60s 字节上限）；点按模式同时展示读秒
-  useEffect(() => {
-    if (!voiceActive) {
-      setSecs(0);
-      return;
-    }
-    const t0 = Date.now();
-    const id = setInterval(() => {
-      const s = Math.floor((Date.now() - t0) / 1000);
-      setSecs(s);
-      if (s >= 60) {
-        clearInterval(id);
-        void stopRef.current();
-      }
-    }, 250);
-    return () => clearInterval(id);
-  }, [voiceActive]);
-
-  // 识别结果逐字淡入（约 20ms/字），播完再落进草稿
-  const playReveal = (before: string, added: string, current: () => boolean) =>
-    new Promise<void>((resolve) => {
-      if (!current()) { resolve(); return; }
-      let n = 0;
-      setReveal({ before, added, count: 0 });
-      const id = setInterval(() => {
-        n += 1;
-        if (!current() || n > added.length + 4) {
-          clearInterval(id);
-          resolve();
-          return;
-        }
-        setReveal({ before, added, count: n });
-      }, 20);
-    });
-
   // 流光：识别中从左往右循环扫过输入框
   const sweep = useSharedValue(0);
   useEffect(() => {
@@ -1753,10 +1426,7 @@ const TalkComposer = React.memo(function TalkComposer({
     onOfflineSend: () => onShowTip('离线，草稿已保留，联网后请手动发送'),
     voiceState: voiceBusy ? 'transcribing' : voiceActive ? 'recording' : 'idle', voiceSeconds: secs,
     canUndoVoice: Boolean(voiceInsertion && !voiceActive && !voiceBusy), onUndoVoice: retractVoice,
-    onMicPress: () => {
-      if (recordingRef.current === 'idle') void startHoldToTalk();
-      else if (isPreparing() || recordingRef.current === 'recording') void stopHoldToTalk();
-    },
+    onMicPress: toggleVoice,
   });
 
   const dockCards = selectedCards.length > 1 || fieldW < 560;
@@ -2138,16 +1808,7 @@ const TalkComposer = React.memo(function TalkComposer({
                 hitSlop={4}
                 testID="talk-mic-btn"
                 disabled={voiceBusy}
-                onPress={() => {
-                  if (recordingRef.current === 'idle') {
-                    void startHoldToTalk();
-                  } else if (
-                    recordingRef.current === 'preparing' ||
-                    recordingRef.current === 'recording'
-                  ) {
-                    void stopHoldToTalk();
-                  }
-                }}
+                onPress={toggleVoice}
                 style={[
                   styles.cmpIconBtn,
                   {
