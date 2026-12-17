@@ -226,6 +226,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     points: stroke.points.map(p => [p.x * 100, p.y * 141.4]),
   })) : [];
   const hideChrome = Boolean(b.hideChrome);
+  const stageInfo = isRole ? app.currentStageUnsealInfo : null;
   const stageLayout = computeReaderStageLayout({
     width: w,
     height: h,
@@ -235,6 +236,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     dr,
     layout,
     penBarOpen: !hideChrome && !native && b.penOpen,
+    hasStageUnsealBar: !hideChrome && Boolean(stageInfo),
     scale: s,
     pageAspectRatio: b.pageAspectRatio,
   });
@@ -245,7 +247,6 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
         {b.stage}
       </ScrollView>
     : b.stage;
-  const stageInfo = isRole ? app.currentStageUnsealInfo : null;
   const handleUnsealStage = useCallback(async () => {
     if (stageUnsealBusy || !stageInfo || stageInfo.completed) return;
     setStageUnsealBusy(true);

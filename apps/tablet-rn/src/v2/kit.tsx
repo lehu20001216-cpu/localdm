@@ -494,8 +494,8 @@ export function VerticalText({ columns, size, pitch, columnWidth, style, animate
 }
 
 /** 从下方浮现。 */
-export function Rise({ children, delay = 0, from = 24, duration = 650, style }: {
-  children: React.ReactNode; delay?: number; from?: number; duration?: number; style?: StyleProp<ViewStyle>;
+export function Rise({ children, delay = 0, from = 24, duration = 650, style, testID }: {
+  children: React.ReactNode; delay?: number; from?: number; duration?: number; style?: StyleProp<ViewStyle>; testID?: string;
 }) {
   const { reduced } = useV2();
   const p = useSharedValue(reduced ? 1 : 0);
@@ -503,7 +503,7 @@ export function Rise({ children, delay = 0, from = 24, duration = 650, style }: 
     p.value = reduced ? 1 : withDelay(delay, withTiming(1, { duration, ...MOTION.rise }));
   }, [p, reduced, delay, duration]);
   const anim = useAnimatedStyle(() => ({ opacity: p.value, transform: [{ translateY: (1 - p.value) * from }] }));
-  return <Animated.View style={[style, anim]}>{children}</Animated.View>;
+  return <Animated.View testID={testID} style={[style, anim]}>{children}</Animated.View>;
 }
 
 // ---------- 按住确认 ----------
@@ -861,10 +861,10 @@ export function Avatar({ source, name, size, dim }: { source: ImageSource | null
 }
 
 /** 一句话提示。给 onPress 时点一下关掉。 */
-export function Toast({ text, bottom, onPress, label }: { text: string; bottom: number; onPress?: () => void; label?: string }) {
+export function Toast({ text, bottom, onPress, label, testID }: { text: string; bottom: number; onPress?: () => void; label?: string; testID?: string }) {
   const { c } = useV2();
   return (
-    <View pointerEvents="box-none" style={[styles.toastRow, { bottom }]}>
+    <View testID={testID} pointerEvents="box-none" style={[styles.toastRow, { bottom }]}>
       <Rise from={22} duration={300}>
         <V2Pressable disabled={!onPress} dimWhenDisabled={false} feedback={onPress ? 'opacity' : 'none'}
           onPress={onPress} accessibilityRole={onPress ? 'button' : 'alert'} accessibilityLabel={label ?? text}

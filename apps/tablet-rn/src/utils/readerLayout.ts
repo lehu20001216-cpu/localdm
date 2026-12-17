@@ -124,6 +124,9 @@ export const READER_PAGE_RATIO = 461 / 652;
 export const READER_DOTS_BOTTOM_OFFSET = 66;
 export const READER_DOTS_HEIGHT = 40;
 export const READER_STAGE_BOTTOM_OFFSET = 118;
+export const READER_STAGE_UNSEAL_BOTTOM_OFFSET = 114;
+export const READER_STAGE_UNSEAL_HEIGHT = 42;
+export const READER_STAGE_UNSEAL_EXTRA_BOTTOM = 52;
 export const READER_PEN_RIGHT_OFFSET = 30;
 export const READER_PEN_WIDTH = 56;
 export const READER_PEN_GAP = 16;
@@ -138,6 +141,10 @@ export interface ReaderStageLayoutInput {
   layout?: 'orig' | 'one' | 'two' | 'fit';
   penBarOpen?: boolean;
   hasTopStatusPill?: boolean;
+  /** 是否显示角色本阶段一键拆封栏（开启时在页码点上方额外预留安全区，避免遮挡剧本页底部） */
+  hasStageUnsealBar?: boolean;
+  /** 额外底部安全预留像素（与 hasStageUnsealBar 叠加或独立传入） */
+  extraBottomReserve?: number;
   scale?: number;
   /** 可选页面真实宽高比（width / height），传入后页面容器严格按该比例适配安全舞台，避免留白或裁边 */
   pageAspectRatio?: number | null;
@@ -196,6 +203,8 @@ export function computeReaderStageLayout({
   layout = 'one',
   penBarOpen = false,
   hasTopStatusPill = false,
+  hasStageUnsealBar = false,
+  extraBottomReserve = 0,
   scale,
   pageAspectRatio,
 }: ReaderStageLayoutInput): ReaderStageLayout {
@@ -210,7 +219,13 @@ export function computeReaderStageLayout({
     );
 
   const stageTop = (hasTopStatusPill ? 126 : 74) + dt;
-  const stageBottomReserve = READER_STAGE_BOTTOM_OFFSET + db;
+  const stageUnsealReserve = hasStageUnsealBar ? READER_STAGE_UNSEAL_EXTRA_BOTTOM : 0;
+  const normalizedExtraBottom =
+    typeof extraBottomReserve === 'number' && Number.isFinite(extraBottomReserve)
+      ? Math.max(0, extraBottomReserve)
+      : 0;
+  const stageBottomReserve =
+    READER_STAGE_BOTTOM_OFFSET + stageUnsealReserve + normalizedExtraBottom + db;
   const availableHeight = Math.max(180, safeH - stageTop - stageBottomReserve);
 
   const penLeft = safeW - (READER_PEN_RIGHT_OFFSET + READER_PEN_WIDTH + dr);

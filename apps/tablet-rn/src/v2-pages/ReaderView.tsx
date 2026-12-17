@@ -22,7 +22,13 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { toggleButtonA11y, WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
-import { computeFittedPageDimensions, computeReaderStageLayout, READER_DOTS_BOTTOM_OFFSET } from '../utils/readerLayout';
+import {
+  computeFittedPageDimensions,
+  computeReaderStageLayout,
+  READER_DOTS_BOTTOM_OFFSET,
+  READER_STAGE_UNSEAL_BOTTOM_OFFSET,
+  READER_STAGE_UNSEAL_EXTRA_BOTTOM,
+} from '../utils/readerLayout';
 import { Frame, type FrameProps } from '../v2/Frame';
 import { Capsule, IconButton, type KeyDownEventLike, Rise, ScreenHeading, Tabs, Toast, V2Pressable, V2TextInput, webKeyProps } from '../v2/kit';
 import { MOTION, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
@@ -987,6 +993,9 @@ export function ReaderView(p: ReaderViewProps) {
   const activeItem = p.pages[p.currentIndex];
   const activeManualAspect = resolveManualItemAspect(activeItem);
 
+  const hasStageUnsealBar = !hideChrome && isRole && Boolean(p.stageUnseal);
+  const stageUnsealVisible = hasStageUnsealBar && !jumpOpen && !notesOpen;
+
   const stageLayout = computeReaderStageLayout({
     width: w,
     height: h,
@@ -997,6 +1006,7 @@ export function ReaderView(p: ReaderViewProps) {
     layout: p.layout,
     penBarOpen: penToolbarVisible,
     hasTopStatusPill: Boolean(p.downloadBanner || p.hostStatus),
+    hasStageUnsealBar,
     scale: s,
     pageAspectRatio: activeManualAspect,
   });
@@ -1446,7 +1456,7 @@ export function ReaderView(p: ReaderViewProps) {
               },
             ]}
           >
-            <View style={styles.jumpHeaderTitleRow}>
+            <View testID="reader-jump-title-row" style={styles.jumpHeaderTitleRow}>
               <ScreenHeading level={2} testID="reader-jump-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>跳页</ScreenHeading>
               <Text style={{ fontFamily: SONG, fontSize: 17, color: c.ink2 }}>
                 {isRole ? `已拆封 ${p.openedPages} / ${contentPagesCount}` : `共 ${contentPagesCount} 页`}
@@ -1929,8 +1939,12 @@ export function ReaderView(p: ReaderViewProps) {
         </ScreenHeading>
         {p.stageSlot ?? renderStage()}
 
-        {!hideChrome && isRole && p.stageUnseal && !jumpOpen && !notesOpen && (
-          <View pointerEvents="box-none" style={[styles.stageUnsealRow, { bottom: 108 + db }]}>
+        {stageUnsealVisible && p.stageUnseal && (
+          <View
+            testID="reader-stage-unseal-row"
+            pointerEvents="box-none"
+            style={[styles.stageUnsealRow, { bottom: READER_STAGE_UNSEAL_BOTTOM_OFFSET + db }]}
+          >
             {!p.stageUnseal.completed ? (
               <V2Pressable
                 testID="reader-stage-unseal-btn"
@@ -1970,10 +1984,12 @@ export function ReaderView(p: ReaderViewProps) {
           <View testID="reader-page-dots-row" pointerEvents="box-none" style={[styles.dotsRow, { bottom: READER_DOTS_BOTTOM_OFFSET + db }]}>
             {pillVisible && activeItem && (
               <Rise
+                testID="reader-page-pill"
                 from={8}
                 duration={APP_MOTION.fadeQuick.duration}
                 style={[
                   styles.pagePill,
+                  stageUnsealVisible ? { bottom: 46 + READER_STAGE_UNSEAL_EXTRA_BOTTOM } : null,
                   { backgroundColor: mix(c.pop, 0.88) },
                   Platform.OS === 'web' ? WEB_BLUR_22 : null,
                 ]}
@@ -2063,8 +2079,16 @@ export function ReaderView(p: ReaderViewProps) {
 
       {!hideChrome && shownTip && (
         <Toast
+          testID="reader-toast"
           text={shownTip}
-          bottom={(p.stageSlot && activeItem?.isCover ? 78 + Math.round(h * 0.16) : 118) + db}
+          bottom={
+            (p.stageSlot && activeItem?.isCover
+              ? Math.max(
+                  118 + (stageUnsealVisible ? READER_STAGE_UNSEAL_EXTRA_BOTTOM : 0),
+                  78 + Math.round(h * 0.16),
+                )
+              : 118 + (stageUnsealVisible ? READER_STAGE_UNSEAL_EXTRA_BOTTOM : 0)) + db
+          }
           onPress={p.tip ? p.onDismissTip : () => setInternalTip(null)}
           label={`关闭提示：${shownTip}`}
         />
@@ -2274,7 +2298,8 @@ const styles = StyleSheet.create({
   },
   jumpHeaderTitleRow: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: 14,
   },
   jumpFilterBar: {
