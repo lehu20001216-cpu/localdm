@@ -205,12 +205,74 @@ function parityPlaceholderImage(reqPath: string, isDay: boolean, parityId?: stri
   return null;
 }
 
+const SHOWCASE_AUDIO_SAMPLE_RATE = 8000;
+const SHOWCASE_AUDIO_DURATION_SECONDS = 13;
+const silentWavCache = new Map<number, string>();
+
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function encodeBase64(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i]!;
+    const has1 = i + 1 < bytes.length;
+    const has2 = i + 2 < bytes.length;
+    const b1 = has1 ? bytes[i + 1]! : 0;
+    const b2 = has2 ? bytes[i + 2]! : 0;
+    const triple = (b0 << 16) | (b1 << 8) | b2;
+    chunks.push(
+      BASE64_ALPHABET[(triple >> 18) & 0x3f]!,
+      BASE64_ALPHABET[(triple >> 12) & 0x3f]!,
+      has1 ? BASE64_ALPHABET[(triple >> 6) & 0x3f]! : '=',
+      has2 ? BASE64_ALPHABET[triple & 0x3f]! : '=',
+    );
+  }
+  return chunks.join('');
+}
+
+function silentWavDataUri(durationSeconds = SHOWCASE_AUDIO_DURATION_SECONDS): string {
+  const seconds = Math.max(1, Math.round(durationSeconds));
+  const cached = silentWavCache.get(seconds);
+  if (cached) return cached;
+
+  const sampleRate = SHOWCASE_AUDIO_SAMPLE_RATE;
+  const dataSize = sampleRate * seconds;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+
+  const writeAscii = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) {
+      view.setUint8(offset + i, text.charCodeAt(i));
+    }
+  };
+
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM fmt chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate, true); // byte rate (8-bit mono)
+  view.setUint16(32, 1, true); // block align
+  view.setUint16(34, 8, true); // bits per sample
+  writeAscii(36, 'data');
+  view.setUint32(40, dataSize, true);
+  bytes.fill(0x80, 44); // 8-bit unsigned PCM silence
+
+  const uri = `data:audio/wav;base64,${encodeBase64(bytes)}`;
+  silentWavCache.set(seconds, uri);
+  return uri;
+}
+
 function makeShowcaseApi(overrides: Record<string, unknown> = {}): TabletApi {
   return {
     base: 'http://192.168.1.20:5188',
     device: 'demo',
     secret: 'demo',
-    audioSource: () => null,
+    audioSource: () => ({ uri: silentWavDataUri(SHOWCASE_AUDIO_DURATION_SECONDS), headers: {} }),
     close: () => {},
     imageSource: () => null,
     json: async () => ({ ok: true }),
@@ -1895,7 +1957,7 @@ export function applyParitySceneQuery(
               kind: 'audio_clip',
               cueId: 't6s3-0',
               label: '我 · 玩家原声',
-              url: 'parity://t6s3-0',
+              url: '/tablet/audio/recording/t6s3-0',
               durationSeconds: 13,
               metaLabel: '我 · 玩家原声',
               alignment: 'right',
@@ -1915,7 +1977,7 @@ export function applyParitySceneQuery(
               kind: 'audio_clip',
               cueId: 't6s3-1',
               label: '主持人 · 私聊专属',
-              url: 'parity://t6s3-1',
+              url: '/tablet/audio/recording/t6s3-1',
               durationSeconds: 13,
               targetRoleId: 'role-3',
               isPrivate: true,
@@ -1936,7 +1998,7 @@ export function applyParitySceneQuery(
               kind: 'audio_clip',
               cueId: 't6s3-2',
               label: '稍早记录',
-              url: 'parity://t6s3-2',
+              url: '/tablet/audio/recording/t6s3-2',
               durationSeconds: 13,
               isExpired: true,
               metaLabel: '稍早记录',

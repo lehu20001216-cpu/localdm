@@ -330,4 +330,47 @@ describe('WaitingView', () => {
     });
     jest.useRealTimers();
   });
+
+  it('配对失败时立即展示 linkFailureText，并提供重试与「更换主机/重新连接」按钮', () => {
+    const dom = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root'));
+    const onRetryReconnect = jest.fn();
+    const onChangePc = jest.fn();
+    const failureText = '192.168.1.20:5188 上的平板服务没开。请确认电脑上软件开着；电脑左下角平板入口显示的地址和 192.168.1.20:5188 不一样时，点「重新扫码」。';
+
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <WaitingView
+            {...makeProps({
+              mode: 'reconnecting',
+              linkFailureText: failureText,
+              onRetryReconnect,
+              onChangePc,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+
+    const hint = dom.window.document.querySelector('[data-testid="waiting-reconnect-hint"]');
+    expect(hint?.textContent).toBe(failureText);
+    const retryBtn = dom.window.document.querySelector('[data-testid="waiting-retry-reconnect-btn"]') as HTMLButtonElement;
+    const switchBtn = dom.window.document.querySelector('[data-testid="waiting-reconnect-change-pc-btn"]') as HTMLButtonElement;
+    expect(retryBtn).not.toBeNull();
+    expect(retryBtn.textContent).toBe('重试');
+    expect(switchBtn).not.toBeNull();
+    expect(switchBtn.textContent).toBe('更换主机/重新连接');
+
+    act(() => {
+      retryBtn.click();
+    });
+    expect(onRetryReconnect).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      switchBtn.click();
+    });
+    expect(onChangePc).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+  });
 });

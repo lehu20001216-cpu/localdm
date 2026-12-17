@@ -3,6 +3,8 @@ import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import Svg, { Polyline } from 'react-native-svg';
+import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
+import { useAndroidBack } from '../components/androidSystemUi';
 import { APP_MOTION } from '../theme/appMotion';
 import { Rise, V2Pressable } from '../v2/kit';
 import { V2_PEN, fade, mix, useV2 } from '../v2/theme';
@@ -55,13 +57,19 @@ export interface PenToolbarProps {
   onChangeColor: (color: string) => void;
   onUndo: () => void;
   onRedo: () => void;
+  onClose?: () => void;
 }
 
 /** 悬浮画笔工具条（对应设计稿 .pen）：钢笔/荧光笔/橡皮擦、三色圆点、撤销/重做。 */
 export function PenToolbar(p: PenToolbarProps) {
-  const { c, dt } = useV2();
+  const { c, dark, glass, dt, reduced } = useV2();
+  useAndroidBack(50, Boolean(p.visible && p.onClose), () => {
+    p.onClose?.();
+    return true;
+  });
   if (!p.visible) return null;
 
+  const androidGlass = Platform.OS === 'android' && glass !== 'solid';
   const tools: ReadonlyArray<{ key: PenTool; icon: 'pen' | 'hl' | 'rub'; label: string }> = [
     { key: 'pen', icon: 'pen', label: '钢笔' },
     { key: 'hl', icon: 'hl', label: '荧光笔' },
@@ -76,12 +84,24 @@ export function PenToolbar(p: PenToolbarProps) {
         style={[
           styles.pill,
           {
-            backgroundColor: mix(c.pop, 0.92),
+            backgroundColor: androidGlass ? 'transparent' : glass === 'solid' && Platform.OS === 'android' ? c.pop : mix(c.pop, 0.92),
             boxShadow: `0 20px 50px ${fade(0.4)}, 0 0 0 1px ${c.hair}`,
           },
+          Platform.OS === 'android' ? { overflow: 'hidden' as const } : null,
           Platform.OS === 'web' ? (WEB_PEN_BLUR as ViewStyle) : null,
         ]}
       >
+        {androidGlass && (
+          <AndroidLiquidGlass
+            dark={dark}
+            variant={glass}
+            role="toolbar"
+            borderRadius={34}
+            baseColor={c.pop}
+            solidColor={c.pop}
+            reduced={reduced}
+          />
+        )}
         {tools.map(item => (
           <ExtraIconButton
             key={item.key}
@@ -100,9 +120,9 @@ export function PenToolbar(p: PenToolbarProps) {
               key={col.id}
               testID={`pen-color-${col.id}`}
               feedback="scale"
-              accessibilityRole="button"
+              accessibilityRole="radio"
               accessibilityLabel={col.label}
-              accessibilityState={{ selected: active }}
+              accessibilityState={{ checked: active }}
               onPress={() => p.onChangeColor(col.color)}
               style={styles.colorBtn}
             >

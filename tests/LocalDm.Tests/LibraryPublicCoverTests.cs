@@ -71,7 +71,7 @@ public sealed class LibraryPublicCoverTests : IDisposable
         var original = File.ReadAllBytes(Frozen);
         var review = Assert.IsType<PcCoverResult>(Act(library, p, "browse"));
         Assert.NotNull(review.Preview);
-        Assert.DoesNotContain(_root.FullName, JsonSerializer.Serialize(review));
+        Assert.DoesNotContain(_root.FullName, AntiLeakJson.Serialize(review));
         Assert.Null(library.PublicCoverFor(p));
         var ticket = Assert.IsType<string>(review.Ticket);
         Assert.Null(Act(library, p with { Version = "2" }, "apply", ticket));

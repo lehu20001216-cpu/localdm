@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import type { HintTopicState } from '../data/models';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
@@ -25,6 +26,7 @@ export interface TalkViewProps extends Omit<ChatCoreProps, 'section' | 'allowHin
 export function TalkView({ hintTopics, hintTopicStates, onRequestHint, secret, question, ...rest }: TalkViewProps) {
   const { c, w } = useV2();
   const [hintModalOpen, setHintModalOpen] = useState(false);
+  const hintTitleId = useId();
 
   const effectiveTopics = useMemo<readonly HintTopicState[]>(() => {
     if (hintTopicStates && hintTopicStates.length > 0) return hintTopicStates;
@@ -67,7 +69,15 @@ export function TalkView({ hintTopics, hintTopicStates, onRequestHint, secret, q
   };
 
   const hintDialog = hintModalOpen && shouldOpenDialog ? (
-    <View accessibilityViewIsModal testID="talk-hint-dialog" style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}>
+    <WebDialogContainer
+      visible={hintModalOpen}
+      onClose={() => setHintModalOpen(false)}
+      labelledBy={hintTitleId}
+      accessibilityLabel="哪一项卡住了？"
+      accessibilityViewIsModal
+      testID="talk-hint-dialog"
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+    >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={() => setHintModalOpen(false)} label="关闭提示选题" />
       <Rise
         from={22}
@@ -81,7 +91,7 @@ export function TalkView({ hintTopics, hintTopicStates, onRequestHint, secret, q
           },
         ]}
       >
-        <Text accessibilityRole="header" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 27, color: c.ink, marginBottom: 14 }}>
+        <Text id={hintTitleId} nativeID={hintTitleId} accessibilityRole="header" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 27, color: c.ink, marginBottom: 14 }}>
           哪一项卡住了？
         </Text>
         <ScrollView style={{ maxHeight: 340 }}>
@@ -152,7 +162,7 @@ export function TalkView({ hintTopics, hintTopicStates, onRequestHint, secret, q
           })}
         </ScrollView>
       </Rise>
-    </View>
+    </WebDialogContainer>
   ) : null;
 
   return (

@@ -37,6 +37,7 @@ export interface WaitingViewProps {
   preparingSweep?: React.ReactNode;
   renderReveal?: (content: React.ReactNode) => React.ReactNode;
   hostAddress?: string;
+  linkFailureText?: string | null;
   peers: readonly WaitingPeerItem[];
   deviceCount?: number;
   modalDevices?: readonly DeviceItem[];
@@ -258,10 +259,14 @@ export function WaitingView(p: WaitingViewProps) {
               {p.mode === 'reconnecting' ? '正在连接主持电脑' : '等主持人打开剧本'}
             </Text>
 
-            {p.mode === 'reconnecting' && reconnectStalled && (
+            {p.mode === 'reconnecting' && (Boolean(p.linkFailureText) || reconnectStalled) && (
               <View testID="waiting-reconnect-recovery" style={[styles.recoveryBox, { maxWidth: Math.min(680, w - 72) }]}>
-                <Text testID="waiting-reconnect-hint" style={[styles.recoveryHint, { color: c.ink2 }]}>
-                  重连时间较长，请确认主持电脑仍在运行且与平板在同一网络
+                <Text
+                  testID="waiting-reconnect-hint"
+                  accessibilityRole={p.linkFailureText ? 'alert' : 'text'}
+                  style={[styles.recoveryHint, { color: p.linkFailureText ? c.acc : c.ink2 }]}
+                >
+                  {p.linkFailureText || '重连时间较长，请确认主持电脑仍在运行且与平板在同一网络'}
                 </Text>
                 {(p.onRetryReconnect || p.onChangePc) && (
                   <View style={styles.recoveryActions}>
@@ -269,7 +274,7 @@ export function WaitingView(p: WaitingViewProps) {
                       <Capsule>
                         <TextButton
                           testID="waiting-retry-reconnect-btn"
-                          text="重新连接"
+                          text="重试"
                           label="重新连接主持电脑"
                           onPress={handleRetryReconnect}
                           style={{ paddingHorizontal: 18 }}
@@ -280,8 +285,8 @@ export function WaitingView(p: WaitingViewProps) {
                       <Capsule>
                         <TextButton
                           testID="waiting-reconnect-change-pc-btn"
-                          text="换一台电脑"
-                          label="换一台主持电脑"
+                          text="更换主机/重新连接"
+                          label="更换主机/重新连接"
                           onPress={p.onChangePc}
                           style={{ paddingHorizontal: 18 }}
                         />

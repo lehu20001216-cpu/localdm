@@ -86,9 +86,13 @@ try {
     $coreNames = @()
     $unitNames = @()
     $uiNames = @()
+    $unmatchedDotnetSources = @()
+    $dotnetCoreFallback = $false
+    $dotnetUnitFallback = $false
     $excludeHeavyTests = $ExcludeHeavy -or ($env:LOCALDM_EXCLUDE_HEAVY -eq '1')
     $flutterTestFiles = @()
     $runFlutterAnalyze = $Full
+    $runFlutterFullTests = $false
     $runAndroidKotlin = $false
 
     if (!$Plan -and ((Test-Path '.dev-data/design-oracle/task.json') -or $env:DESIGN_PAGES)) {
@@ -99,8 +103,8 @@ try {
         Test-Step '本工作树设计任务范围'
     }
     if ($Full) {
-        node --test scripts/design-evidence.test.mjs
-        Test-Step '验收证据与移植规则'
+        node --test scripts/design-evidence.test.mjs scripts/check-selector.test.mjs
+        Test-Step '验收证据、移植规则与选测回退契约'
         # 检查常用说明文件里的旧模型配置。
         $staleMagpie = @(Select-String -Path CLAUDE.md, docs/user-guide.md -Pattern 'Magpie' |
             Where-Object { $_.Line -notmatch '不再依赖 Magpie' })
@@ -194,17 +198,24 @@ try {
             node --test scripts/design-evidence.test.mjs
             Test-Step '验收证据与移植规则'
         }
+        if (!$Plan -and ($allStaged -match '^(scripts/(check\.ps1|check-selector\.test\.mjs)|apps/tablet-rn/scripts/run-jest-ci\.cjs)$')) {
+            node --test scripts/check-selector.test.mjs
+            Test-Step '增量选测回退与跳过防护契约'
+        }
         if ($Quick) {
             git diff --cached --check
             exit $LASTEXITCODE
         }
 
-        # 空测试列表必须跳过运行器，避免它默认执行全套。
+        # 增量选测：直接命中测试时只跑相关测试；若存在无直接匹配测试的源码文件、样式表(.css)改动
+        # 或源码删除导致零测试匹配，自动回退执行该前端项目的全量单元测试，禁止零测试静默放行。
         function Get-FrontendScope([string]$root) {
             $paths = @($staged | Where-Object { $_.StartsWith("$root/") } |
                 ForEach-Object { $_.Substring($root.Length + 1) })
             $code = @($paths | Where-Object { $_ -match '^(src/|__tests__/|App|index).*\.[jt]sx?$' })
+            $styles = @($paths | Where-Object { $_ -match '\.css$' })
             $existing = @($code | Where-Object { Test-Path -LiteralPath "$root/$_" })
+            $deletedSources = @($code | Where-Object { $_ -notmatch '\.(test|spec)\.[jt]sx?$' -and -not (Test-Path -LiteralPath "$root/$_") })
             $tests = @($existing -match '\.(test|spec)\.[jt]sx?$')
             $sources = @($existing -notmatch '\.(test|spec)\.[jt]sx?$')
             $missing = @()
@@ -235,17 +246,20 @@ try {
                     $tests += '__tests__/regressionInvariants.test.ts'
                 }
             }
+            $fullSuite = ($missing.Count -gt 0) -or ($styles.Count -gt 0) -or ($deletedSources.Count -gt 0 -and $tests.Count -eq 0)
             [pscustomobject]@{
                 Tests = @($tests | Sort-Object -Unique)
                 Unmatched = $missing
-                Typecheck = ($typeOnly -or $missing.Count -gt 0 -or $existing.Count -ne $code.Count -or [bool]($paths -match '^(package(-lock)?\.json|tsconfig.*\.json|.*\.d\.ts)$'))
+                Styles = $styles
+                FullSuite = $fullSuite
+                Typecheck = ($typeOnly -or $missing.Count -gt 0 -or $styles.Count -gt 0 -or $existing.Count -ne $code.Count -or [bool]($paths -match '^(package(-lock)?\.json|tsconfig.*\.json|eslint\.config\.[cm]?[jt]s|.*\.d\.ts)$'))
             }
         }
         $rn = Get-FrontendScope 'apps/tablet-rn'
         $pc = Get-FrontendScope 'apps/pc-ui'
-        $runTabletRn = $rn.Typecheck -or $rn.Tests.Count
+        $runTabletRn = $rn.Typecheck -or $rn.FullSuite -or $rn.Tests.Count
         $checkTokens = [bool]($staged -match '^design/tokens/|^apps/tablet/lib/generated/|^apps/pc-ui/tokens-build')
-        $runPcUi = $checkTokens -or $pc.Typecheck -or $pc.Tests.Count
+        $runPcUi = $checkTokens -or $pc.Typecheck -or $pc.FullSuite -or $pc.Tests.Count
         $changedApp = [bool]($staged -match '^src/LocalDm\.App/.+\.(cs|xaml|csproj|resx|json)$')
         $changedBuild = [bool]($staged | Where-Object { $_ -match '^LocalDm\.slnx$|^Directory\.(Build|Packages)\.(props|targets)$|^global\.json$' })
         $changedCoreTests = @($staged | Where-Object { $_ -match '^tests/LocalDm\.Core\.Tests/.*\.cs$' })
@@ -254,15 +268,20 @@ try {
 
         # 局部检查只跑相关测试，正式出包使用 -Full。
         # 有关 = 改到的测试文件 + 引用了改动源文件里所定义类型的测试文件（.xaml 等按文件名算）。
-        # shortcut: 只按名字直接引用找，间接用到的测试漏掉由出包前的全套兜底。
+        # 若改动源文件匹配不到任何测试，或改动落在核心投影/状态机目录，自动回退执行对应测试项目全量单测。
+        function Get-SourceTypeNames([string]$file) {
+            if ($file -match '\.cs$' -and (Test-Path -LiteralPath $file)) {
+                return @([regex]::Matches((Get-Content -LiteralPath $file -Raw), '\b(?:class|record(?:\s+(?:class|struct))?|struct|interface|enum)\s+([A-Z]\w*)') |
+                    ForEach-Object { $_.Groups[1].Value } |
+                    Where-Object { $_ } |
+                    Select-Object -Unique)
+            }
+            return @([System.IO.Path]::GetFileNameWithoutExtension($file))
+        }
+
         function Get-RelatedTests([string[]]$sourceFiles, [string[]]$testFiles, [string]$testDir) {
             $types = foreach ($file in $sourceFiles) {
-                if ($file -match '\.cs$' -and (Test-Path $file)) {
-                    [regex]::Matches((Get-Content $file -Raw), '\b(?:class|record(?:\s+(?:class|struct))?|struct|interface|enum)\s+([A-Z]\w*)') | ForEach-Object { $_.Groups[1].Value }
-                }
-                else {
-                    [System.IO.Path]::GetFileNameWithoutExtension($file)
-                }
+                Get-SourceTypeNames $file
             }
             $names = @($testFiles | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) })
             $types = @($types | Where-Object { $_ } | Select-Object -Unique)
@@ -276,7 +295,24 @@ try {
             return @($names | Select-Object -Unique)
         }
 
+        function Test-SourceHasRelatedTests([string]$file, [string[]]$testDirs) {
+            $types = @(Get-SourceTypeNames $file | Where-Object { $_ })
+            if ($types.Count -eq 0) { return $false }
+            $pattern = '(?<!\bLocalDm\.)\b(' + (($types | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')\b'
+            foreach ($dir in $testDirs) {
+                if (-not (Test-Path -LiteralPath $dir)) { continue }
+                $hit = Get-ChildItem $dir -Recurse -Filter *.cs |
+                    Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and (Select-String -Path $_.FullName -Pattern $pattern -CaseSensitive -Quiet) } |
+                    Select-Object -First 1
+                if ($hit) { return $true }
+            }
+            return $false
+        }
+
         $changedSource = @($staged | Where-Object { $_ -match '^(src/|tools/LocalDm\.Probe/).+\.(cs|xaml|csproj|props|targets|resx|json)$' })
+        $unmatchedDotnetSources = @()
+        $dotnetCoreFallback = $false
+        $dotnetUnitFallback = $false
         $runDotnetFull = $changedBuild
         if ($changedBuild) {
             $runDotnetCore = $true
@@ -299,6 +335,36 @@ try {
             if ($uiNames.Count -gt 0) {
                 $runDotnetUi = $true
                 $uiFilter = Get-Filter $uiNames
+            }
+
+            # 核心投影、会话状态机与跨端边界目录改动自动跑全量 Core 单测，防止漏掉间接测试（如 TabletUiProjectionTests）。
+            if (@($changedSource | Where-Object { $_ -match '^src/LocalDm\.Core/(Game|Domain|Tablet|Hosting)/' }).Count -gt 0) {
+                $runDotnetCore = $true
+                $coreFilter = $null
+                $dotnetCoreFallback = $true
+            }
+
+            # 零匹配兜底：改动了 src/ 或 Probe 源码但匹配不到任何测试时，回退执行对应测试项目全量单测。
+            foreach ($srcFile in $changedSource) {
+                $isCoreLayer = $srcFile -match '^src/LocalDm\.(Core|Infrastructure|Tablet)/'
+                $searchDirs = if ($isCoreLayer) {
+                    @('tests/LocalDm.Core.Tests', 'tests/LocalDm.Tests')
+                } elseif ($srcFile -match '^src/LocalDm\.App/') {
+                    @('tests/LocalDm.Tests', 'tests/LocalDm.UiTests')
+                } else {
+                    @('tests/LocalDm.Tests')
+                }
+                if (-not (Test-SourceHasRelatedTests $srcFile $searchDirs)) {
+                    $unmatchedDotnetSources += $srcFile
+                    if ($isCoreLayer) {
+                        $runDotnetCore = $true
+                        $coreFilter = $null
+                        $dotnetCoreFallback = $true
+                    }
+                    $runDotnetUnit = $true
+                    $unitFilter = $null
+                    $dotnetUnitFallback = $true
+                }
             }
         }
 
@@ -326,12 +392,15 @@ try {
             $flutterTestFiles = @($flutterTestFiles | Sort-Object -Unique)
         }
 
+        $runFlutterFullTests = $changedFlutterLib -and $flutterTestFiles.Count -eq 0
         $runAndroidKotlin = [bool]($staged | Where-Object { $_ -match '^apps/tablet/android/' })
 
         if ($Plan) {
             [ordered]@{ pc = $pc; rn = $rn; tokens = $checkTokens; dotnetBuild = $buildTargets
-                dotnetFull = $runDotnetFull; core = $coreNames; unit = $unitNames; ui = $uiNames
-                flutterAnalyze = $runFlutterAnalyze; flutterTests = $flutterTestFiles; kotlin = $runAndroidKotlin
+                dotnetFull = $runDotnetFull; dotnetCoreFull = ($runDotnetCore -and -not $coreFilter)
+                dotnetUnitFull = ($runDotnetUnit -and -not $unitFilter); dotnetUnmatched = $unmatchedDotnetSources
+                core = $coreNames; unit = $unitNames; ui = $uiNames
+                flutterAnalyze = $runFlutterAnalyze; flutterTests = $flutterTestFiles; flutterFull = $runFlutterFullTests; kotlin = $runAndroidKotlin
             } | ConvertTo-Json -Depth 4
             exit 0
         }
@@ -351,7 +420,7 @@ try {
             try {
                 $runner = if ($app -eq 'pc-ui') { 'vitest' } else { 'jest' }
                 # pnpm may hoist each dependency to the workspace root independently.
-                $missingTools = @($runner, 'typescript' | Where-Object {
+                $missingTools = @($runner, 'typescript', 'eslint' | Where-Object {
                     $manifest = "node_modules/$_/package.json"
                     !(Test-Path $manifest -PathType Leaf) -and !(Test-Path (Join-Path $repoRoot $manifest) -PathType Leaf)
                 })
@@ -363,19 +432,26 @@ try {
                     pnpm run tokens:check
                     Test-Step 'pc-ui tokens:check'
                 }
-                if ($scope.Unmatched.Count) {
-                    Write-Host "[$app] 无直接测试，补类型检查：$($scope.Unmatched -join ', ')"
+                if ($scope.FullSuite) {
+                    $reasons = @()
+                    if ($scope.Unmatched.Count) { $reasons += "无直接测试 ($($scope.Unmatched -join ', '))" }
+                    if ($scope.Styles.Count) { $reasons += "样式表改动 ($($scope.Styles -join ', '))" }
+                    if (-not $reasons.Count) { $reasons += '源码删除且无直接测试' }
+                    Write-Host "[$app] 增量选测未覆盖全部改动（$($reasons -join '；')），自动回退执行全量单元测试"
                 }
                 if ($scope.Typecheck -or $Frontend) {
                     pnpm run typecheck
                     Test-Step "$app typecheck"
-                    if ($app -eq 'pc-ui') {
-                        npm run lint
-                        Test-Step 'pc-ui lint'
-                    }
+                    pnpm run lint
+                    Test-Step "$app lint"
                 }
                 $tests = $scope.Tests
-                if ($tests.Count) {
+                if ($scope.FullSuite) {
+                    if ($app -eq 'tablet-rn') { pnpm run test:ci }
+                    else { pnpm run test }
+                    Test-Step "$app 全量单元测试（零匹配回退）"
+                }
+                elseif ($tests.Count) {
                     if ($app -eq 'tablet-rn') { pnpm run test:ci -- --runInBand --runTestsByPath @tests }
                     else { pnpm run test @tests }
                     Test-Step "$app 定向测试"
@@ -462,6 +538,11 @@ try {
                 dotnet build tests/LocalDm.UiTests --no-restore -v q "-p:SkipPcUiBuild=$runDotnetUnit"
                 Test-Step 'dotnet build LocalDm.UiTests'
             }
+        }
+
+        if ($dotnetCoreFallback -or $dotnetUnitFallback) {
+            $fallbackMsg = if ($unmatchedDotnetSources.Count) { "无直接匹配测试 ($($unmatchedDotnetSources -join ', '))" } else { '核心投影/状态机目录改动' }
+            Write-Host "[dotnet] 触发全量单测回退（$fallbackMsg）"
         }
 
         if ($runDotnetCore -and -not $skipCoreTests) {
@@ -565,8 +646,9 @@ try {
                 & pwsh -NoProfile -File $flutterPs1 analyze
                 Test-Step 'flutter analyze'
 
-                if ($Full) {
-                    Write-Host "[flutter] flutter test (apps/tablet)"
+                if ($Full -or $runFlutterFullTests) {
+                    if (-not $Full) { Write-Host "[flutter] 增量选测无直接匹配，回退执行全量 flutter test (apps/tablet)" }
+                    else { Write-Host "[flutter] flutter test (apps/tablet)" }
                     & pwsh -NoProfile -File $flutterPs1 test
                 }
                 elseif ($flutterTestFiles.Count -gt 0) {
@@ -625,13 +707,20 @@ try {
         }
         Push-Location (Join-Path $repoRoot "apps/tablet-rn")
         try {
-            if (-not (Test-Path 'node_modules/.bin/jest.cmd' -PathType Leaf) -and -not (Test-Path (Join-Path $repoRoot 'node_modules/.bin/jest.cmd') -PathType Leaf)) {
+            $missingTools = @('jest', 'eslint' | Where-Object {
+                $manifest = "node_modules/$_/package.json"
+                !(Test-Path $manifest -PathType Leaf) -and !(Test-Path (Join-Path $repoRoot $manifest) -PathType Leaf)
+            })
+            if ($missingTools.Count) {
                 pnpm --dir $repoRoot install --frozen-lockfile --prefer-offline
                 Test-Step 'tablet-rn pnpm install'
             }
             Write-Host "[tablet-rn] tsc --noEmit"
             npx tsc --noEmit
             Test-Step 'tablet-rn 类型检查'
+            Write-Host "[tablet-rn] lint"
+            pnpm run lint
+            Test-Step 'tablet-rn lint'
             Write-Host "[tablet-rn] jest"
             pnpm run test:ci
             Test-Step 'tablet-rn jest'

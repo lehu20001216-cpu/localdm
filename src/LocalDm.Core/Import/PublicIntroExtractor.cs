@@ -27,6 +27,7 @@ public sealed record PublicIntroExtractInput
     public required IReadOnlyList<string> RoleIds { get; init; }
     public required IReadOnlyList<PublicIntroSourcePage> Pages { get; init; }
     public IReadOnlyList<string> TruthTexts { get; init; } = [];
+    public IReadOnlyList<string> RestrictedTexts { get; init; } = [];
 }
 
 public sealed record ExtractedRoleIntro
@@ -197,9 +198,9 @@ public sealed class PublicIntroExtractor
         }
 
         var synopsisText = dto.Synopsis.Text.Trim();
-        if (ContainsSpoilerLeak(synopsisText, input.TruthTexts))
+        if (ContainsSpoilerLeak(synopsisText, input.TruthTexts, input.RestrictedTexts, input.Pages))
         {
-            failure = "公开剧本简介涉嫌包含凶手或真相剧透片段";
+            failure = "公开剧本简介涉嫌包含凶手、真相或非公开剧透片段";
             return null;
         }
 
@@ -219,9 +220,9 @@ public sealed class PublicIntroExtractor
             }
 
             var desc = roleDto.Description.Trim();
-            if (ContainsSpoilerLeak(desc, input.TruthTexts))
+            if (ContainsSpoilerLeak(desc, input.TruthTexts, input.RestrictedTexts, input.Pages))
             {
-                failure = $"角色「{roleId}」的介绍涉嫌包含凶手或真相剧透片段";
+                failure = $"角色「{roleId}」的介绍涉嫌包含凶手、真相或非公开剧透片段";
                 return null;
             }
 
@@ -305,7 +306,11 @@ public sealed class PublicIntroExtractor
         PageNumber = page.PageNumber,
     };
 
-    private static bool ContainsSpoilerLeak(string candidate, IReadOnlyList<string> truthTexts)
+    private static bool ContainsSpoilerLeak(
+        string candidate,
+        IReadOnlyList<string> truthTexts,
+        IReadOnlyList<string> restrictedTexts,
+        IReadOnlyList<PublicIntroSourcePage> allowedPages)
     {
         if (candidate.Contains("真凶是", StringComparison.Ordinal) ||
             candidate.Contains("凶手是", StringComparison.Ordinal) ||
@@ -314,7 +319,7 @@ public sealed class PublicIntroExtractor
             return true;
         }
 
-        if (truthTexts.Count == 0)
+        if (truthTexts.Count == 0 && restrictedTexts.Count == 0)
         {
             return false;
         }
@@ -325,11 +330,26 @@ public sealed class PublicIntroExtractor
             return false;
         }
 
-        var normalizedTruth = string.Join('\n', truthTexts.Select(NormalizeForMatch));
+        var normalizedTruth = truthTexts.Count == 0
+            ? string.Empty
+            : string.Join('\n', truthTexts.Select(NormalizeForMatch));
+        var normalizedRestricted = restrictedTexts.Count == 0
+            ? string.Empty
+            : string.Join('\n', restrictedTexts.Select(NormalizeForMatch));
+        var normalizedAllowed = allowedPages.Count == 0
+            ? string.Empty
+            : string.Join('\n', allowedPages.Select(p => NormalizeForMatch(p.Text)));
+
         for (var i = 0; i <= normalizedCandidate.Length - 16; i++)
         {
             var slice = normalizedCandidate.AsSpan(i, 16);
-            if (normalizedTruth.AsSpan().Contains(slice, StringComparison.Ordinal))
+            if (normalizedAllowed.Length > 0 && normalizedAllowed.AsSpan().Contains(slice, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if ((normalizedTruth.Length > 0 && normalizedTruth.AsSpan().Contains(slice, StringComparison.Ordinal)) ||
+                (normalizedRestricted.Length > 0 && normalizedRestricted.AsSpan().Contains(slice, StringComparison.Ordinal)))
             {
                 return true;
             }
@@ -420,6 +440,14 @@ public static class PublicIntroSourceSelector
         var fileById = package.SourceFiles.ToDictionary(f => f.FileId, StringComparer.Ordinal);
         var spanById = package.Spans.ToDictionary(s => s.SpanId, StringComparer.Ordinal);
 
+        var publicSpanIds = package.Segments
+            .Where(s => s.Visibility == SegmentVisibility.Public)
+            .SelectMany(s => s.SourceSpanIds)
+            .ToHashSet(StringComparer.Ordinal);
+        var segmentedSpanIds = package.Segments
+            .SelectMany(s => s.SourceSpanIds)
+            .ToHashSet(StringComparer.Ordinal);
+
         var truthSpanIds = package.Segments
             .Where(s => s.Visibility == SegmentVisibility.Truth)
             .SelectMany(s => s.SourceSpanIds)
@@ -460,14 +488,21 @@ public static class PublicIntroSourceSelector
         }
 
         var pages = new List<PublicIntroSourcePage>();
+        var selectedSpanIds = new HashSet<string>(StringComparer.Ordinal);
         var refId = 0;
 
         void AddPage(string fileId, int pageNumber, string groupLabel, string? roleId, bool canBePortrait, IEnumerable<SourceSpan> pageSpans)
         {
-            var text = JoinPageText(pageSpans);
+            var spanList = pageSpans as IReadOnlyList<SourceSpan> ?? pageSpans.ToArray();
+            var text = JoinPageText(spanList);
             if (string.IsNullOrWhiteSpace(text))
             {
                 return;
+            }
+
+            foreach (var span in spanList)
+            {
+                selectedSpanIds.Add(span.SpanId);
             }
 
             var fileName = fileById.TryGetValue(fileId, out var sf)
@@ -486,9 +521,10 @@ public static class PublicIntroSourceSelector
             });
         }
 
-        // 1. 组织者手册 / 非角色非线索的公开与主持人页（严格排除 Truth 页）
+        // 1. 组织者手册公开页（仅允许显式标记为 Public 的片段，严格排除 Private / Ignored / Truth）
         var organizerSpans = package.Spans
-            .Where(s => !roleSpanToRole.ContainsKey(s.SpanId)
+            .Where(s => publicSpanIds.Contains(s.SpanId)
+                        && !roleSpanToRole.ContainsKey(s.SpanId)
                         && !materialSpanToId.ContainsKey(s.SpanId)
                         && !truthSpanIds.Contains(s.SpanId)
                         && !truthPages.Contains((s.FileId, s.PageNumber)))
@@ -498,9 +534,10 @@ public static class PublicIntroSourceSelector
             AddPage(grp.Key.FileId, grp.Key.PageNumber, "组织者手册", roleId: null, canBePortrait: false, grp);
         }
 
-        // 2. 宣传页 / 海报 / 人物卡等明确属于公开展示的材料（不送普通线索卡）
+        // 2. 宣传页 / 海报 / 人物卡等明确属于公开展示的材料（仅允许 Public 片段，不送普通线索卡或非公开材料）
         var promoSpans = package.Spans
-            .Where(s => materialSpanToId.TryGetValue(s.SpanId, out var matId)
+            .Where(s => publicSpanIds.Contains(s.SpanId)
+                        && materialSpanToId.TryGetValue(s.SpanId, out var matId)
                         && !truthSpanIds.Contains(s.SpanId)
                         && !truthPages.Contains((s.FileId, s.PageNumber))
                         && IsPromoOrCharacterMaterial(matId, s.FileId, fileById))
@@ -515,6 +552,7 @@ public static class PublicIntroSourceSelector
         {
             var roleSpans = role.SourceSpanIds
                 .Where(spanById.ContainsKey)
+                .Where(segmentedSpanIds.Contains)
                 .Select(id => spanById[id])
                 .Where(s => !truthSpanIds.Contains(s.SpanId) && !truthPages.Contains((s.FileId, s.PageNumber)))
                 .ToArray();
@@ -546,6 +584,24 @@ public static class PublicIntroSourceSelector
             .Where(t => !string.IsNullOrWhiteSpace(t))
             .ToArray();
 
+        var privateNonRoleTexts = package.Segments
+            .Where(s => s.Visibility == SegmentVisibility.Private
+                        && (s.SourceSpanIds.Count == 0
+                            || s.SourceSpanIds.Any(id => !roleSpanToRole.ContainsKey(id) && !selectedSpanIds.Contains(id))))
+            .Select(s => s.OriginalText)
+            .Where(t => !string.IsNullOrWhiteSpace(t));
+
+        var ignoredSpanTexts = package.Spans
+            .Where(s => !segmentedSpanIds.Contains(s.SpanId)
+                        && !selectedSpanIds.Contains(s.SpanId))
+            .Select(s => s.OriginalText)
+            .Where(t => !string.IsNullOrWhiteSpace(t));
+
+        var restrictedTexts = privateNonRoleTexts
+            .Concat(ignoredSpanTexts)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
         return new PublicIntroExtractInput
         {
             Title = package.Title,
@@ -553,6 +609,7 @@ public static class PublicIntroSourceSelector
             RoleIds = package.Roles.Select(r => r.RoleId).ToArray(),
             Pages = pages,
             TruthTexts = truthTexts,
+            RestrictedTexts = restrictedTexts,
         };
     }
 

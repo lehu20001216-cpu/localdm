@@ -1,4 +1,6 @@
 import { ActionPressable } from '../components/ActionPressable';
+import { toggleButtonA11y } from '../components/webAria';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { hitArea, targetFor } from '../theme/touch';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -1219,7 +1221,7 @@ export function ReaderScreen({
                 source={src}
                 nightMode={app.night}
                 paperTone={app.paperTone}
-                borderRadius={isPortraitRoleFull ? Math.round(8 * portraitScale) : 6}
+                borderRadius={isPortraitRoleFull ? Math.round(8 * portraitScale) : 5}
                 spreadPreviewSide={isSpreadPreview ? (delta === 0 ? 'left' : delta === 1 ? 'right' : null) : null}
                 previewFooter={isPreviewSettings ? `${p} / ${pageCount}` : null}
                 offlineMissing={!cachedOnDevice}
@@ -1334,6 +1336,8 @@ export function ReaderScreen({
                   >
                     <ActionPressable
                       testID={`offline-th-${n}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={thCached ? `第 ${n} 页` : `第 ${n} 页，尚未缓存`}
                       onPress={() => {
                         if (!thCached) {
                           playSfx('tap');
@@ -1479,6 +1483,8 @@ export function ReaderScreen({
       {/* 手册顶部分段切换：流程手册 / 真相复盘 */}
       {!isRole && hasTruth && !hideChrome ? (
         <View
+          accessibilityRole="tablist"
+          accessibilityLabel="手册切换"
           onLayout={(e) => {
             const w = Math.round(e.nativeEvent.layout.width);
             if (w > 40 && Math.abs(w - msegW) > 1) setMsegW(w);
@@ -1496,7 +1502,7 @@ export function ReaderScreen({
               <ActionPressable
                 key={value}
                 testID={'reader-manual-seg-' + value}
-                accessibilityRole="button"
+                accessibilityRole="tab"
                 accessibilityLabel={label}
                 accessibilityState={{ selected }}
                 style={[styles.manualTab, { borderColor: selected ? palette.brass : 'transparent' }]}
@@ -1579,9 +1585,8 @@ export function ReaderScreen({
                   return (
                     <Pressable
                       key={p}
-                      accessibilityRole="button"
+                      {...toggleButtonA11y(active)}
                       accessibilityLabel={`第 ${p} 页`}
-                      accessibilityState={{ selected: active }}
                       hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
                       onPress={() => {
                         playSfx('tap');
@@ -1840,9 +1845,8 @@ export function ReaderScreen({
                     <ActionPressable
                       key="cover"
                       testID="jump-cell-cover"
-                      accessibilityRole="button"
+                      {...toggleButtonA11y(active, { disabled: false })}
                       accessibilityLabel="跳转到封面"
-                      accessibilityState={{ disabled: false, selected: active }}
                       onPress={() => {
                         const col = itemIdx % jumpLayout.cols;
                         const row = Math.floor(itemIdx / jumpLayout.cols);
@@ -1954,9 +1958,8 @@ export function ReaderScreen({
                       <Pressable
                         disabled
                         pointerEvents="none"
-                        accessibilityRole="button"
+                        {...toggleButtonA11y(false, { disabled: true })}
                         accessibilityLabel={`第 ${p} 页，尚未拆封`}
-                        accessibilityState={{ disabled: true, selected: false }}
                         style={StyleSheet.absoluteFill}
                       />
                     </View>
@@ -1967,9 +1970,8 @@ export function ReaderScreen({
                   <ActionPressable
                     key={p}
                     testID={`jump-cell-${p}`}
-                    accessibilityRole="button"
+                    {...toggleButtonA11y(active, { disabled: false })}
                     accessibilityLabel={`跳转到第 ${p} 页`}
-                    accessibilityState={{ disabled: false, selected: active }}
                     onPress={() => {
                       const col = itemIdx % jumpLayout.cols;
                       const row = Math.floor(itemIdx / jumpLayout.cols);
@@ -2395,6 +2397,8 @@ function TrioPageSlot({
     >
       <Pressable
         testID={isCover ? 'reader-page-cover' : `reader-page-seal-${pageNum}`}
+        accessibilityRole="button"
+        accessibilityLabel={isCover ? '封面' : sealed ? `第 ${pageNum} 页，长按拆封` : `第 ${pageNum} 页`}
         onPressIn={startHold}
         onPressOut={cancelHold}
         onPress={(e) => {
@@ -2452,7 +2456,9 @@ function TrioPageSlot({
               sessionKey={sessionKey}
               roleId={roleId}
               pageKey={pageKey}
+              pageNum={pageNum}
               imageUrl={imageUrl}
+              placeholderUrl={imageUrl}
               deviceHeader={deviceHeader}
               secretHeader={secretHeader}
               nightMode={paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : nightMode}
@@ -2474,7 +2480,9 @@ function TrioPageSlot({
               sessionKey={sessionKey}
               roleId={roleId}
               pageKey={pageKey}
+              pageNum={pageNum}
               imageUrl={imageUrl}
+              placeholderUrl={imageUrl}
               deviceHeader={deviceHeader}
               secretHeader={secretHeader}
               nightMode={paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : nightMode}
@@ -3203,17 +3211,23 @@ function FullscreenReaderOverlay({
   };
 
   return (
-    <View
-      style={[styles.fsRoot, { backgroundColor: designAlpha(palette.deep, 0.97) }]}
-      testID="fullscreen-reader-overlay"
-      onAccessibilityEscape={onClose}
-      accessibilityActions={[{ name: 'escape', label: '关闭全屏阅读' }]}
-      onAccessibilityAction={(event) => {
-        if (event.nativeEvent.actionName === 'escape') {
-          onClose();
-        }
-      }}
+    <WebDialogContainer
+      visible
+      accessibilityLabel="全屏阅读"
+      onClose={onClose}
+      style={Platform.OS === 'web' ? [StyleSheet.absoluteFill, { zIndex: 50 }] : undefined}
     >
+      <View
+        style={[styles.fsRoot, { backgroundColor: designAlpha(palette.deep, 0.97) }]}
+        testID="fullscreen-reader-overlay"
+        onAccessibilityEscape={onClose}
+        accessibilityActions={[{ name: 'escape', label: '关闭全屏阅读' }]}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === 'escape') {
+            onClose();
+          }
+        }}
+      >
       <View
         ref={stageContainerRef}
         style={[
@@ -3252,6 +3266,7 @@ function FullscreenReaderOverlay({
                 sessionKey={app.pencilSessionKey}
                 roleId={app.pencilRoleKey}
                 pageKey={pageKey}
+                pageNum={page}
                 imageUrl={fullUri ?? stdUri}
                 placeholderUrl={stdUri}
                 deviceHeader={app.api?.device}
@@ -3353,6 +3368,7 @@ function FullscreenReaderOverlay({
                   sessionKey={app.pencilSessionKey}
                   roleId={app.pencilRoleKey}
                   pageKey={pageKey}
+                  pageNum={page}
                   imageUrl={fullUri ?? stdUri}
                   placeholderUrl={stdUri}
                   deviceHeader={app.api?.device}
@@ -3481,9 +3497,8 @@ function FullscreenReaderOverlay({
                 {isRole ? (
                   <ActionPressable
                     testID="fs-finger-btn"
-                    accessibilityRole="button"
+                    {...toggleButtonA11y(fingerActive)}
                     accessibilityLabel="手指书写"
-                    accessibilityState={{ selected: fingerActive }}
                     hitSlop={5}
                     onPress={() => {
                       friction.mode('finger', !fingerActive);
@@ -3499,13 +3514,12 @@ function FullscreenReaderOverlay({
                 ) : null}
                 <ActionPressable
                   testID="fs-pen-btn"
-                  accessibilityRole="button"
+                  {...toggleButtonA11y(nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen)}
                   accessibilityLabel={
                     nativeAvailable
                       ? app.pencilToolPickerVisible ? '收起笔盒' : '打开笔盒'
                       : fsPenOpen ? '收起手写笔工具' : '打开手写笔工具'
                   }
-                  accessibilityState={{ selected: nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen }}
                   hitSlop={6}
                   onPress={() => {
                     playSfx('tap');
@@ -3601,7 +3615,8 @@ function FullscreenReaderOverlay({
           </View>
         </View>
       ) : null}
-    </View>
+      </View>
+    </WebDialogContainer>
   );
 }
 

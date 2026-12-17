@@ -171,6 +171,7 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
   const [doneMessage, setDoneMessage] = useState('')
   const [copiedPreflight, setCopiedPreflight] = useState(false)
   const [assignmentTarget, setAssignmentTarget] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useState(false)
   const { isPending, fireLocked } = usePendingActions()
   const menuRef = useRef<HTMLDivElement>(null)
   const groupButtons = useRef(new Map<number, HTMLButtonElement>())
@@ -451,18 +452,84 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                   </div>
                 </section>
               )}
-              <button type="button" className="drop" disabled={busy || !action('wizard.choose-folder')?.enabled}
-                style={{ '--sp': wizard.folderSelected ? 6.5 : 1.6 } as CSSProperties}
-                onClick={() => void command('wizard.choose-folder')}>
-                {groups.slice(0, 9).map((group, i) => <span className="pg0" key={i} style={{ '--d': i - (Math.min(9, groups.length) - 1) / 2 } as CSSProperties}>
-                  <span data-testid={i < 4 ? `import-file-name-${i + 1}` : undefined}>{group.name}</span>
-                </span>)}
-                <span className="fdr">
-                  <span>{wizard.folderSelected ? wizard.title || '已选择文件夹' : '选一个剧本文件夹'}</span>
-                  {wizard.folderSelected && <small>{groups.length ? `已扫描 ${groups.length} 组材料` : '继续后扫描材料'}</small>}
-                  {wizard.folderSelected && <span className="sr-only">（重新选择剧本文件夹）</span>}
-                </span>
-              </button>
+              {(() => {
+                const canChooseFolder = !busy && Boolean(action('wizard.choose-folder')?.enabled)
+                const stackCount = 9
+                const visibleGroups = groups.slice(0, stackCount)
+                const decorativeCount = Math.max(0, stackCount - visibleGroups.length)
+                const sheets: Array<{ key: string; name?: string; testId?: string; decorative: boolean }> = [
+                  ...Array.from({ length: decorativeCount }, (_, idx) => ({
+                    key: `paper-${idx}`,
+                    decorative: true,
+                  })),
+                  ...visibleGroups.map((group, idx) => ({
+                    key: `group-${idx}`,
+                    name: group.name,
+                    testId: idx < 4 ? `import-file-name-${idx + 1}` : undefined,
+                    decorative: false,
+                  })),
+                ]
+                return (
+                  <button
+                    type="button"
+                    className={dragOver ? 'drop is-dragover' : 'drop'}
+                    disabled={!canChooseFolder}
+                    style={{ '--sp': wizard.folderSelected || dragOver ? 6.5 : 1.6 } as CSSProperties}
+                    onClick={() => void command('wizard.choose-folder')}
+                    onDragEnter={event => {
+                      event.preventDefault()
+                      if (canChooseFolder) setDragOver(true)
+                    }}
+                    onDragOver={event => {
+                      event.preventDefault()
+                      if (canChooseFolder) setDragOver(true)
+                    }}
+                    onDragLeave={event => {
+                      if (event.currentTarget === event.target || !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                        setDragOver(false)
+                      }
+                    }}
+                    onDrop={event => {
+                      event.preventDefault()
+                      setDragOver(false)
+                      if (canChooseFolder) void command('wizard.choose-folder')
+                    }}
+                  >
+                    <span className="pg0-stack" data-testid="import-paper-stack">
+                      {sheets.map((sheet, i) => (
+                        <span
+                          className={sheet.decorative ? 'pg0 pg0-paper' : 'pg0 pg0-paper pg0-group'}
+                          key={sheet.key}
+                          aria-hidden={sheet.decorative || undefined}
+                          style={{ '--d': i - (sheets.length - 1) / 2 } as CSSProperties}
+                        >
+                          <span className="pg0-head" aria-hidden="true" />
+                          {sheet.name && (
+                            <span className="pg0-title" data-testid={sheet.testId}>{sheet.name}</span>
+                          )}
+                          <span className="pg0-lines" aria-hidden="true">
+                            <i className="w85" />
+                            <i className="w100" />
+                            <i className="w92" />
+                            <i className="w70" />
+                            <i className="w96 hi" />
+                            <i className="w88" />
+                            <i className="w64" />
+                            <i className="w94" />
+                            <i className="w78 hi" />
+                            <i className="w82" />
+                          </span>
+                        </span>
+                      ))}
+                    </span>
+                    <span className="fdr">
+                      <span>{wizard.folderSelected ? wizard.title || '已选择文件夹' : '选一个剧本文件夹'}</span>
+                      {wizard.folderSelected && <small>{groups.length ? `已扫描 ${groups.length} 组材料` : '继续后扫描材料'}</small>}
+                      {wizard.folderSelected && <span className="sr-only">（重新选择剧本文件夹）</span>}
+                    </span>
+                  </button>
+                )
+              })()}
             </div>
             <div className="cnt"><b>{toV2CnNum(wizard.playerCount)}</b><div>
               <button type="button" className="ib" aria-label="减少人数" disabled={busy || wizard.playerCount <= 4} onClick={() => void edit('players', String(wizard.playerCount - 1))}><V2Icon name="min" /></button>

@@ -139,13 +139,46 @@ public sealed class ImportCoverageTests
             continuationPending: false);
         var view = PublicReadinessView.From(report);
 
-        var serialized = System.Text.Json.JsonSerializer.Serialize(view);
+        var serialized = AntiLeakJson.Serialize(view);
         foreach (var secret in secrets)
         {
             Assert.DoesNotContain(secret, serialized, StringComparison.Ordinal);
         }
 
         Assert.DoesNotContain(FixtureRoot, serialized, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Public_readiness_view_hides_synthetic_chinese_secrets()
+    {
+        const string truthSecret = "合成真相：凶手在子夜调换了走廊尽头的灯";
+        const string roleSecret = "合成角色私密剧情：我在书房藏了备用钥匙";
+        var files = TwoFilesFixture();
+        var spans = AllPages(files);
+        var segments = new[]
+        {
+            ScriptValidator.CreateSegment("seg-truth", truthSecret, SegmentVisibility.Truth, [spans[0].SpanId]),
+            ScriptValidator.CreateSegment("seg-private", roleSecret, SegmentVisibility.Private, [spans[1].SpanId]),
+        };
+        var facts = new[]
+        {
+            new KeyFact { FactId = "f-secret", Text = truthSecret, SourceSpanIds = [spans[0].SpanId], IsResolved = true },
+        };
+
+        var report = ScriptValidator.Validate(
+            "合成剧本",
+            5,
+            files,
+            spans,
+            segments,
+            facts,
+            toolComplete: true,
+            continuationPending: false);
+        var view = PublicReadinessView.From(report);
+
+        var serialized = AntiLeakJson.Serialize(view);
+        Assert.DoesNotContain(truthSecret, serialized, StringComparison.Ordinal);
+        Assert.DoesNotContain(roleSecret, serialized, StringComparison.Ordinal);
     }
 
     [Fact]

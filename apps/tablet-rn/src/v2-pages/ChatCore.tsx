@@ -13,7 +13,9 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { v2ChatInputBottom } from '../components/androidLayout';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import {
   HOST_MENTION,
@@ -27,7 +29,7 @@ import {
 import type { ClueCard } from '../data/models';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
-import { clueMentions } from '../utils/clueIndex';
+import { clueMentions, extractClueFacets, matchesClue, matchesClueFacets } from '../utils/clueIndex';
 import { ClueFace, ClueThumb, faceRatio, faceSide, type CardNode, type ClueImage, type V2Clue } from '../v2/ClueCard';
 import { ClueZoom, type Box } from '../v2/ClueZoom';
 import { FadeMask } from '../v2/FadeMask';
@@ -182,6 +184,7 @@ export interface ChatCoreProps {
   onPressHostAvatar?: () => void;
   onFlipClue: (id: string) => void;
   onToggleClueSeen: (id: string) => void;
+  onToggleClueBookmark?: (id: string) => void;
   onClueShown: (id: string) => void;
   onJumpToClues?: (id?: string) => void;
   onViewerChange?: (open: boolean) => void;
@@ -220,15 +223,30 @@ export function ChatCore(p: ChatCoreProps) {
   const [plusOpen, setPlusOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetDraftIds, setSheetDraftIds] = useState<string[]>([]);
+  const [sheetQuery, setSheetQuery] = useState('');
+  const [sheetBookmarkedOnly, setSheetBookmarkedOnly] = useState(false);
+  const [sheetRound, setSheetRound] = useState<string | null>(null);
+  const [sheetPerson, setSheetPerson] = useState<string | null>(null);
   const [zoom, setZoom] = useState<{ album: readonly V2Clue[]; index: number; from: Box | null } | null>(null);
   const [gallery, setGallery] = useState<{ clues: readonly V2Clue[]; side: 'front' | 'back' } | null>(null);
 
   const [cursorPos, setCursorPos] = useState(p.draft.length);
   const [controlledSel, setControlledSel] = useState<{ start: number; end: number } | undefined>(undefined);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+  const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
   const composingRef = useRef(false);
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', () => setAndroidKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardVisible(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   // 回滚历史与回到最新状态
   const followingRef = useRef(true);
@@ -247,9 +265,12 @@ export function ChatCore(p: ChatCoreProps) {
     if (viewing) return () => p.onViewerChange?.(false);
   }, [viewing, p.onViewerChange]);
 
-  useAndroidBack(50, plusOpen || sheetOpen || Boolean(gallery), () => {
+  useAndroidBack(60, sheetOpen, () => {
+    setSheetOpen(false);
+    return true;
+  });
+  useAndroidBack(50, plusOpen || Boolean(gallery), () => {
     if (gallery) setGallery(null);
-    else if (sheetOpen) setSheetOpen(false);
     else if (plusOpen) setPlusOpen(false);
     return true;
   });
@@ -294,6 +315,10 @@ export function ChatCore(p: ChatCoreProps) {
   }, [dismissedAt, mentionQuery]);
 
   const mentionBarOpen = Boolean(mentionQuery && dismissedAt !== mentionQuery.start);
+  useAndroidBack(55, mentionBarOpen, () => {
+    if (mentionQuery) setDismissedAt(mentionQuery.start);
+    return true;
+  });
   const mentionCandidates = useMemo(() => {
     if (!mentionQuery) return { showHost: false, peers: [] as readonly TalkRoleOption[] };
     const q = mentionQuery.query.trim().toLowerCase();
@@ -364,8 +389,47 @@ export function ChatCore(p: ChatCoreProps) {
   const openSheet = useCallback(() => {
     setPlusOpen(false);
     setSheetDraftIds([...p.attachedCardIds]);
+    setSheetQuery('');
+    setSheetBookmarkedOnly(false);
+    setSheetRound(null);
+    setSheetPerson(null);
     setSheetOpen(true);
   }, [p.attachedCardIds]);
+
+  const clueIndexById = useMemo(
+    () => new Map((p.clueIndexCards ?? []).map(card => [card.cardId, card])),
+    [p.clueIndexCards],
+  );
+  const sheetFacets = useMemo(() => extractClueFacets(p.availableCards), [p.availableCards]);
+  const hasSheetFacets = sheetFacets.rounds.length > 0 || sheetFacets.persons.length > 0;
+  const activeSheetRound = sheetRound && sheetFacets.rounds.includes(sheetRound) ? sheetRound : null;
+  const activeSheetPerson = sheetPerson && sheetFacets.persons.includes(sheetPerson) ? sheetPerson : null;
+  const filteredSheetCards = useMemo(() => {
+    const criteria = {
+      bookmarkedOnly: sheetBookmarkedOnly,
+      round: activeSheetRound,
+      person: activeSheetPerson,
+      query: sheetQuery,
+    };
+    return p.availableCards.filter(card =>
+      matchesClueFacets(card, criteria, q => {
+        const indexCard = clueIndexById.get(card.id);
+        if (indexCard) return matchesClue(indexCard, q, card.opened);
+        const norm = q.trim().toLowerCase();
+        return (
+          card.group.toLowerCase().includes(norm) ||
+          p.groupName(card.group).toLowerCase().includes(norm) ||
+          String(card.order) === norm
+        );
+      }),
+    );
+  }, [p, clueIndexById, sheetBookmarkedOnly, activeSheetRound, activeSheetPerson, sheetQuery]);
+  const clearSheetFilters = useCallback(() => {
+    setSheetQuery('');
+    setSheetBookmarkedOnly(false);
+    setSheetRound(null);
+    setSheetPerson(null);
+  }, []);
 
   const commitSheet = useCallback(() => {
     if (p.availableCards.length === 0 || sheetDraftIds.length === 0) return;
@@ -412,15 +476,16 @@ export function ChatCore(p: ChatCoreProps) {
   }, []);
 
   const whisperHeaderShifted = p.section === 'whisper' && p.frame.network !== 'online';
+  const adminBannerVisible = Boolean(p.adminNotice);
   const chatW = Math.min(tall ? 738 : 880, w - 48);
   const chatLeft = (w - chatW) / 2;
-  const chTop = 66 + dt + (whisperHeaderShifted ? 34 : 0);
-  const chBottom = 208 + db;
+  const chTop = 66 + dt + (whisperHeaderShifted ? 34 : 0) + (adminBannerVisible ? 54 : 0);
+  const chBottom = androidKeyboardVisible ? 148 : 208 + db;
   const chHeight = Math.max(200, h - chTop - chBottom);
 
   const inputLiftStyle = useAnimatedStyle(() => ({
-    bottom: Math.max(72 + db, keyboardInset.value + 12),
-  }), [db, keyboardInset]);
+    bottom: v2ChatInputBottom(androidKeyboardVisible, keyboardInset.value, db),
+  }), [androidKeyboardVisible, db, keyboardInset]);
 
   const placeholderText = p.placeholderOverride
     ? p.placeholderOverride
@@ -454,7 +519,7 @@ export function ChatCore(p: ChatCoreProps) {
 
   return (
     <View style={StyleSheet.absoluteFill}>
-      <Frame {...p.frame} section={p.section}>
+      <Frame {...p.frame} section={p.section} hideNav={androidKeyboardVisible}>
         {/* 私聊专属顶部居中副标题 */}
         {p.section === 'whisper' && (
           <View
@@ -507,7 +572,11 @@ export function ChatCore(p: ChatCoreProps) {
               if (plusOpen) setPlusOpen(false);
               if (mentionBarOpen && mentionQuery) setDismissedAt(mentionQuery.start);
             }}
-            contentContainerStyle={[styles.chatContent, p.messages.length === 0 && styles.chatContentEmpty]}
+            contentContainerStyle={[
+              styles.chatContent,
+              adminBannerVisible && styles.chatContentAdminBanner,
+              p.messages.length === 0 && styles.chatContentEmpty,
+            ]}
           >
             {p.messages.length === 0 ? (
               <View testID="chat-empty-state" style={styles.emptyState}>
@@ -571,9 +640,11 @@ export function ChatCore(p: ChatCoreProps) {
                 accessibilityLabel="回到最新"
                 onPress={() => scrollToLatest(true)}
               >
-                <Capsule radius={26} style={styles.backLatestCap}>
-                  <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: c.ink }}>回到最新</Text>
-                </Capsule>
+                {({ pressed }) => (
+                  <Capsule radius={26} pressed={pressed} style={styles.backLatestCap}>
+                    <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: c.ink }}>回到最新</Text>
+                  </Capsule>
+                )}
               </V2Pressable>
             </View>
           )}
@@ -882,7 +953,14 @@ export function ChatCore(p: ChatCoreProps) {
 
       {/* 附卡抽屉 .sh */}
       {sheetOpen && (
-        <View accessibilityViewIsModal testID="clue-attach-sheet" style={[StyleSheet.absoluteFill, { zIndex: 61 }]}>
+        <WebDialogContainer
+          visible={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          accessibilityLabel="选择要引用的线索"
+          accessibilityViewIsModal
+          testID="clue-attach-sheet"
+          style={[StyleSheet.absoluteFill, { zIndex: 61 }]}
+        >
           <BackdropBlur opacity={0.6} blurPx={10} onPress={() => setSheetOpen(false)} label="关闭附卡抽屉" />
           <Rise
             from={80}
@@ -890,7 +968,7 @@ export function ChatCore(p: ChatCoreProps) {
             style={[
               styles.sheet,
               {
-                height: 430 + db,
+                height: (p.availableCards.length > 0 ? 484 : 430) + db,
                 paddingBottom: db,
                 backgroundColor: mix(c.pop, 0.96),
                 boxShadow: `0 -30px 80px ${mix(c.bg, 0.45)}, 0 0 0 1px ${c.hair}`,
@@ -916,19 +994,114 @@ export function ChatCore(p: ChatCoreProps) {
                 onPress={commitSheet}
               />
             </View>
+            {p.availableCards.length > 0 && (
+              <View style={styles.sheetFilterBar}>
+                <View style={[styles.sheetSearch, { borderColor: c.ink3 }]}>
+                  <Icon name="find" size={18} color={c.ink2} />
+                  <TextInput
+                    testID="clue-picker-search-input"
+                    accessibilityLabel="搜索线索卡"
+                    value={sheetQuery}
+                    onChangeText={setSheetQuery}
+                    placeholder="搜索线索"
+                    placeholderTextColor={c.ink3}
+                    returnKeyType="search"
+                    autoCorrect={false}
+                    style={[styles.sheetSearchInput, { color: c.ink }]}
+                  />
+                  {!!sheetQuery && (
+                    <IconButton
+                      testID="clue-picker-search-clear"
+                      icon="x"
+                      size={14}
+                      label="清空线索搜索"
+                      style={{ width: 32, height: 32 }}
+                      onPress={() => setSheetQuery('')}
+                    />
+                  )}
+                </View>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.sheetChipsRow}
+                  style={styles.sheetChipsScroll}
+                >
+                  <V2Pressable
+                    testID="clue-picker-filter-bookmarked"
+                    accessibilityRole="button"
+                    accessibilityLabel="仅看已收藏线索"
+                    accessibilityState={{ selected: sheetBookmarkedOnly }}
+                    onPress={() => setSheetBookmarkedOnly(v => !v)}
+                    style={[
+                      styles.sheetChip,
+                      {
+                        borderColor: sheetBookmarkedOnly ? c.acc : c.hair,
+                        backgroundColor: sheetBookmarkedOnly ? mix(c.acc, 0.16) : 'transparent',
+                      },
+                    ]}
+                  >
+                    <Icon name={sheetBookmarkedOnly ? 'starFill' : 'star'} size={14} color={sheetBookmarkedOnly ? c.acc : c.ink2} />
+                    <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: sheetBookmarkedOnly ? '700' : '500', color: sheetBookmarkedOnly ? c.acc : c.ink2 }}>已收藏</Text>
+                  </V2Pressable>
+                  {hasSheetFacets && sheetFacets.rounds.map(r => {
+                    const on = activeSheetRound === r;
+                    return (
+                      <V2Pressable
+                        key={`sr-${r}`}
+                        testID={`clue-picker-facet-round-${r}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`筛选回合：${r}`}
+                        accessibilityState={{ selected: on }}
+                        onPress={() => setSheetRound(on ? null : r)}
+                        style={[
+                          styles.sheetChip,
+                          { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
+                        ]}
+                      >
+                        <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{r}</Text>
+                      </V2Pressable>
+                    );
+                  })}
+                  {hasSheetFacets && sheetFacets.persons.map(person => {
+                    const on = activeSheetPerson === person;
+                    return (
+                      <V2Pressable
+                        key={`sp-${person}`}
+                        testID={`clue-picker-facet-person-${person}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`筛选人物：${person}`}
+                        accessibilityState={{ selected: on }}
+                        onPress={() => setSheetPerson(on ? null : person)}
+                        style={[
+                          styles.sheetChip,
+                          { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
+                        ]}
+                      >
+                        <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{person}</Text>
+                      </V2Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
             {p.availableCards.length === 0 ? (
               <View testID="clue-picker-empty" style={[styles.sheetScroll, styles.sheetEmpty]}>
                 <Text style={[styles.emptyTitle, { color: c.ink2 }]}>还没有可附上的线索卡</Text>
                 <Text style={[styles.emptyHint, { color: c.ink3 }]}>等搜证获得线索后，可在这里选择并引用</Text>
+              </View>
+            ) : filteredSheetCards.length === 0 ? (
+              <View testID="clue-picker-no-match" style={[styles.sheetScrollFiltered, styles.sheetEmpty]}>
+                <Text style={[styles.emptyTitle, { color: c.ink2 }]}>没有匹配的线索卡</Text>
+                <TextButton testID="clue-picker-filter-reset" text="清除筛选" on onPress={clearSheetFilters} />
               </View>
             ) : (
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.sheetRow}
-                style={styles.sheetScroll}
+                style={styles.sheetScrollFiltered}
               >
-                {p.availableCards.map(card => {
+                {filteredSheetCards.map(card => {
                   const picked = sheetDraftIds.includes(card.id);
                   const cardH = card.ratio > 1 ? 164 : 230;
                   return (
@@ -958,7 +1131,7 @@ export function ChatCore(p: ChatCoreProps) {
               </ScrollView>
             )}
           </Rise>
-        </View>
+        </WebDialogContainer>
       )}
 
       {/* 多张公开线索扇形画廊 .ga */}
@@ -990,6 +1163,7 @@ export function ChatCore(p: ChatCoreProps) {
           groupName={p.groupName}
           onFlip={p.onFlipClue}
           onToggleSeen={p.onToggleClueSeen}
+          onToggleBookmark={p.onToggleClueBookmark}
           onShown={p.onClueShown}
           onStep={index => setZoom(prev => (prev ? { ...prev, index, from: null } : null))}
           onToGroup={p.onJumpToClues ? () => { setZoom(null); setGallery(null); p.onJumpToClues?.(album[zoom.index]?.id); } : undefined}
@@ -1490,6 +1664,9 @@ const styles = StyleSheet.create({
     paddingTop: 90,
     paddingBottom: 26,
   },
+  chatContentAdminBanner: {
+    paddingTop: 108,
+  },
   chatContentEmpty: {
     justifyContent: 'center',
     alignItems: 'center',
@@ -1535,7 +1712,7 @@ const styles = StyleSheet.create({
   },
   hostHead: {
     height: 22,
-    marginBottom: 26,
+    marginBottom: 6,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
@@ -1741,6 +1918,54 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     top: 96,
+    height: 300,
+  },
+  sheetFilterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 48,
+    paddingTop: 10,
+  },
+  sheetSearch: {
+    width: 196,
+    height: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderBottomWidth: 1.5,
+  },
+  sheetSearchInput: {
+    flex: 1,
+    minWidth: 0,
+    height: 36,
+    padding: 0,
+    fontSize: 16,
+    outlineStyle: 'none',
+  } as object,
+  sheetChipsScroll: {
+    flex: 1,
+  },
+  sheetChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingRight: 12,
+  },
+  sheetChip: {
+    height: 32,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  sheetScrollFiltered: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 150,
     height: 300,
   },
   sheetRow: {

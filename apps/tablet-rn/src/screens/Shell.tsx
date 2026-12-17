@@ -1,4 +1,5 @@
 import { ActionPressable } from '../components/ActionPressable';
+import { toggleButtonA11y } from '../components/webAria';
 import * as Haptics from 'expo-haptics';
 import { useKeepAwake } from 'expo-keep-awake';
 import { Image } from 'expo-image';
@@ -1200,9 +1201,8 @@ function ToolButton({
   return (
     <ActionPressable
       testID={testID}
-      accessibilityRole="button"
+      {...toggleButtonA11y(active)}
       accessibilityLabel={label}
-      accessibilityState={{ selected: active }}
       hitSlop={{ top: 6, bottom: 6, left: 5, right: 5 }}
       onPress={() => {
         playSfx('tap');
@@ -1290,7 +1290,7 @@ function BottomCapsule({
 
   return (
     <GlassSurface borderRadius={999} style={styles.capsule}>
-      <View style={styles.capRow}>
+      <View style={styles.capRow} accessibilityRole="tablist" accessibilityLabel="主导航">
         {curLayout ? (
           <Animated.View
             testID="bottom-capsule-indicator"
@@ -1314,7 +1314,7 @@ function BottomCapsule({
             <ActionPressable
               key={tab.key}
               testID={`tab-${tab.key}`}
-              accessibilityRole="button"
+              accessibilityRole="tab"
               accessibilityLabel={tab.label}
               accessibilityState={{ selected: on }}
               onLayout={onTabLayout(tab.key)}

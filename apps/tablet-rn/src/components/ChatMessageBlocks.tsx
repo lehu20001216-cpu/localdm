@@ -251,7 +251,7 @@ type ClipProps = {
 type PrivateMedia = { uri: string; current: () => boolean };
 
 function isDeliveredCue(block: AudioClipChatBlock) {
-  return !block.url.startsWith('/tablet/audio/recording/') && !block.url.startsWith('parity://');
+  return !block.url.startsWith('/tablet/audio/recording/');
 }
 
 function AudioClipCard(props: ClipProps) {
@@ -848,13 +848,13 @@ const EntityLinkChip = React.memo(function EntityLinkChip({ block }: { block: En
         styles.linkChip,
         {
           borderRadius: 999,
-          borderColor: palette.isDark ? designAlpha(COLORS.night.ink, 0.14) : designAlpha(COLORS.night.text, 0.14),
-          backgroundColor: 'transparent',
+          borderColor: palette.isDark ? designAlpha(COLORS.night.ink, 0.16) : designAlpha(COLORS.night.text, 0.16),
+          backgroundColor: palette.isDark ? designAlpha(COLORS.night.ink, 0.05) : designAlpha(COLORS.night.text, 0.04),
           opacity: isForeignRolePage ? 0.45 : pressed ? 0.72 : 1,
         },
       ]}
     >
-      <Text style={[styles.linkChipText, { color: isForeignRolePage ? palette.ink3 : palette.ink2, fontFamily: FONT.sans }]} numberOfLines={1}>
+      <Text style={[styles.linkChipText, { color: isForeignRolePage ? palette.ink3 : palette.ink2, fontFamily: FONT.serif }]} numberOfLines={1}>
         {displayLabel}
       </Text>
     </ActionPressable>
@@ -913,75 +913,72 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
   };
 
   return (
-    <GlassSurface
-      borderRadius={16}
-      style={[
-        styles.actionCard,
-        {
-          borderColor: designAlpha(COLORS.night.brass, 0.4),
-          backgroundColor: palette.isDark ? designAlpha(COLORS.night.panel, 0.62) : designAlpha(APP_COLORS.dayPanel, 0.84),
-        },
-      ]}
-    >
-      <View style={styles.actionHeader}>
-        <View style={[styles.actionBadge, { backgroundColor: palette.brass }]}>
-          <Text style={[styles.actionBadgeText, { color: palette.on }]}>主持提议</Text>
+    <View style={styles.actionWrap}>
+      <GlassSurface
+        borderRadius={26}
+        style={[
+          styles.actionCard,
+          !actionState.isAdmin && styles.actionCardReadonly,
+          {
+            borderColor: palette.isDark ? designAlpha(COLORS.night.ink, 0.14) : designAlpha(COLORS.night.text, 0.12),
+            backgroundColor: palette.isDark ? designAlpha(COLORS.night.panel, 0.56) : designAlpha(APP_COLORS.dayPanel, 0.84),
+          },
+        ]}
+      >
+        <View style={styles.actionRow}>
+          <Text style={[styles.actionBadgeText, { color: palette.ink2, fontFamily: FONT.serif }]}>主持提议</Text>
+          <Text style={[styles.actionLabel, { color: palette.ink, fontFamily: FONT.serif }]}>{block.label}</Text>
+          {!actionState.isAdmin ? (
+            <Text style={[styles.actionReadonly, { color: palette.ink3, fontFamily: FONT.serif }]}>仅管理员可确认</Text>
+          ) : (
+            <View style={styles.actionButtons}>
+              <ActionPressable
+                hitSlop={hitArea(36)}
+                accessibilityRole="button"
+                accessibilityLabel="忽略提案"
+                accessibilityState={{ disabled: busy || !canDismiss, busy }}
+                disabled={busy || !canDismiss}
+                onPress={() => void runAction('dismiss-correction')}
+                style={[
+                  styles.actionSecondaryBtn,
+                  {
+                    borderColor: palette.isDark ? designAlpha(COLORS.night.ink, 0.14) : palette.line,
+                    opacity: busy || !canDismiss ? 0.45 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.actionSecondaryText, { color: palette.ink2, fontFamily: FONT.serif }]}>
+                  {demoHandled === 'dismissed' ? '已忽略' : '忽略'}
+                </Text>
+              </ActionPressable>
+
+              <ActionPressable
+                hitSlop={hitArea(36)}
+                accessibilityRole="button"
+                accessibilityLabel="确认提案"
+                accessibilityState={{ disabled: busy || !canConfirm, busy }}
+                disabled={busy || !canConfirm}
+                onPress={() => void runAction('confirm-correction')}
+                style={[
+                  styles.actionPrimaryBtn,
+                  {
+                    backgroundColor: palette.brass,
+                    opacity: busy || !canConfirm ? 0.45 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.actionPrimaryText, { color: palette.on, fontFamily: FONT.serif }]}>
+                  {demoHandled === 'confirmed' ? '已确认' : '确认执行'}
+                </Text>
+              </ActionPressable>
+            </View>
+          )}
         </View>
-        {!actionState.isAdmin ? (
-          <Text style={[styles.actionReadonly, { color: palette.ink3 }]}>仅管理员可确认</Text>
-        ) : null}
-      </View>
-
-      <Text style={[styles.actionLabel, { color: palette.ink }]}>{block.label}</Text>
-
-      {actionState.isAdmin ? (
-        <View style={styles.actionButtons}>
-          <ActionPressable
-            hitSlop={hitArea(36)}
-            accessibilityRole="button"
-            accessibilityLabel="确认提案"
-            accessibilityState={{ disabled: busy || !canConfirm, busy }}
-            disabled={busy || !canConfirm}
-            onPress={() => void runAction('confirm-correction')}
-            style={[
-              styles.actionPrimaryBtn,
-              {
-                backgroundColor: palette.brass,
-                opacity: busy || !canConfirm ? 0.45 : 1,
-              },
-            ]}
-          >
-            <Text style={[styles.actionPrimaryText, { color: palette.on }]}>
-              {demoHandled === 'confirmed' ? '已确认' : '确认执行'}
-            </Text>
-          </ActionPressable>
-
-          <ActionPressable
-            hitSlop={hitArea(36)}
-            accessibilityRole="button"
-            accessibilityLabel="忽略提案"
-            accessibilityState={{ disabled: busy || !canDismiss, busy }}
-            disabled={busy || !canDismiss}
-            onPress={() => void runAction('dismiss-correction')}
-            style={[
-              styles.actionSecondaryBtn,
-              {
-                borderColor: palette.line,
-                opacity: busy || !canDismiss ? 0.45 : 1,
-              },
-            ]}
-          >
-            <Text style={[styles.actionSecondaryText, { color: palette.ink2 }]}>
-              {demoHandled === 'dismissed' ? '已忽略' : '忽略'}
-            </Text>
-          </ActionPressable>
-        </View>
-      ) : null}
-
+      </GlassSurface>
       {feedback ? (
-        <Text style={[styles.actionFeedback, { color: palette.ink2 }]}>{feedback}</Text>
+        <Text style={[styles.actionFeedback, { color: palette.ink2, fontFamily: FONT.serif }]}>{feedback}</Text>
       ) : null}
-    </GlassSurface>
+    </View>
   );
 }
 
@@ -1156,75 +1153,81 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACE[2],
-    paddingHorizontal: 12,
-    paddingVertical: SPACE[1],
+    paddingHorizontal: 14,
+    paddingVertical: 5,
     borderWidth: 1,
   },
   linkChipText: {
-    fontSize: 13,
-    lineHeight: 20.8,
-    fontWeight: '400',
-    maxWidth: 240,
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+    maxWidth: 260,
+  },
+  actionWrap: {
+    alignSelf: 'flex-start',
+    gap: 6,
+    maxWidth: '100%',
   },
   actionCard: {
-    padding: SPACE[4],
-    gap: SPACE[2],
+    alignSelf: 'flex-start',
+    paddingLeft: 20,
+    paddingRight: 8,
+    paddingVertical: 7,
     borderWidth: 1,
-    maxWidth: 460,
+    maxWidth: '100%',
   },
-  actionHeader: {
+  actionCardReadonly: {
+    paddingRight: 20,
+  },
+  actionRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  actionBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
+    gap: 12,
   },
   actionBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '500',
   },
   actionReadonly: {
-    fontSize: 12,
+    fontSize: 13,
   },
   actionLabel: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '600',
-    lineHeight: 22,
+    lineHeight: 24,
   },
   actionButtons: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACE[2],
+    gap: 8,
   },
   actionPrimaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACE[2],
     height: 36,
-    paddingHorizontal: SPACE[4],
+    paddingHorizontal: 18,
     borderRadius: 18,
   },
   actionPrimaryText: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '600',
   },
   actionSecondaryBtn: {
     height: 36,
-    paddingHorizontal: SPACE[4],
+    paddingHorizontal: 14,
     borderRadius: 18,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   actionSecondaryText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '500',
   },
   actionFeedback: {
-    fontSize: 12,
+    fontSize: 13,
+    paddingLeft: 12,
   },
 });

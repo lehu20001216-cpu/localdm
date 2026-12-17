@@ -66,10 +66,11 @@ export function WaitingScreen() {
   return (
     <V2Screen>
       <WaitingView mode={mode} useAppBackground hostAddress={controls.address}
+        linkFailureText={!app.online && app.linkFailure !== null ? app.linkFailureText : null}
         peers={peers} modalDevices={controls.devices} deviceCount={controls.peers.length}
         hiddenDevices={controls.devices.length - peers.length} readiness={readiness}
         openedStory={opened ? { title: storyTitle, playerCount: roles.length, cover } : null}
-        onChangePc={controls.changePc} onEnterRolePick={enter}
+        onChangePc={controls.changePc} onRetryReconnect={() => { void app.refreshNow(); }} onEnterRolePick={enter}
         onOpenSettings={controls.openSettings} settingsModal={controls.settings}
         preparingSweep={sweep ? (
           <DesignSweepLayer animation={designSweepAnimation(1.1, -0.1, { ...sweep, reducedMotion })}

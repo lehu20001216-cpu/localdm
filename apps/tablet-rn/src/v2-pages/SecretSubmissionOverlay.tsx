@@ -3,11 +3,15 @@ import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { APP_MOTION } from '../theme/appMotion';
-import { IconButton, Rise, V2Pressable } from '../v2/kit';
+import { Capsule, IconButton, Rise, TextButton, V2Pressable } from '../v2/kit';
 import { SONG, useV2 } from '../v2/theme';
 import { BackdropBlur, FloatingPill, PageDots, V2RoundButton } from './kitExtra';
+
+export const PASSCODE_MAX_LENGTH = 128;
+export const SECRET_TEXT_MAX_LENGTH = 500;
 
 export type SecretQuestionItem =
   | {
@@ -15,11 +19,13 @@ export type SecretQuestionItem =
       kind: 'SecretText';
       title: string;
       placeholder?: string;
+      revealed?: boolean;
     }
   | {
       id: string;
       kind: 'Passcode';
       title: string;
+      revealed?: boolean;
     }
   | {
       id: string;
@@ -27,6 +33,7 @@ export type SecretQuestionItem =
       title: string;
       options: readonly string[];
       allowMultiple?: boolean;
+      revealed?: boolean;
     };
 
 export interface SecretSubmissionProps {
@@ -35,8 +42,16 @@ export interface SecretSubmissionProps {
   drafts: Readonly<Record<string, string>>;
   /** 已保存的选项草稿：key 为 questionId */
   selections: Readonly<Record<string, readonly string[]>>;
+  /** 受控当前题索引（与 SecretSubmissionCard 报错跳转联动）；不传时内部自管 */
+  activeIndex?: number;
+  onChangeIndex?: (index: number) => void;
   expanded: boolean;
   submitted: boolean;
+  /** 揭晓前允许修改已提交答案 */
+  canEdit?: boolean;
+  editing?: boolean;
+  onStartEdit?: () => void;
+  onCancelEdit?: () => void;
   sending?: boolean;
   online: boolean;
   error?: string | null;
@@ -49,13 +64,34 @@ export interface SecretSubmissionProps {
   onSubmit: () => void;
 }
 
-/** 私密答题悬浮胶囊与全屏专注作答面板（支持多题左右翻题、草稿保留、4 位密码掩码与秘密抉择）。 */
+function isItemReady(
+  item: SecretQuestionItem,
+  drafts: Readonly<Record<string, string>>,
+  selections: Readonly<Record<string, readonly string[]>>,
+): boolean {
+  if (item.kind === 'SecretChoice') return (selections[item.id]?.length ?? 0) > 0;
+  const val = (drafts[item.id] ?? '').trim();
+  const maxLen = item.kind === 'Passcode' ? PASSCODE_MAX_LENGTH : SECRET_TEXT_MAX_LENGTH;
+  return val.length > 0 && val.length <= maxLen;
+}
+
+/** 私密答题悬浮胶囊与全屏专注作答面板（支持多题左右翻题、草稿保留、最长 128 位密码与 500 字简答、揭晓前修改）。 */
 export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
   const { c, w, tall, dt, db } = useV2();
   const keyboardInset = useKeyboardInset();
-  const [index, setIndex] = useState(0);
+  const [localIndex, setLocalIndex] = useState(0);
   const [emptyHint, setEmptyHint] = useState(false);
   const passcodeInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+
+  const isControlledIndex = typeof p.activeIndex === 'number';
+  const rawIndex = isControlledIndex ? p.activeIndex! : localIndex;
+  const index = p.items.length > 0 ? Math.max(0, Math.min(p.items.length - 1, rawIndex)) : 0;
+
+  const setActiveIndex = (next: number) => {
+    const clamped = Math.max(0, Math.min(p.items.length - 1, next));
+    if (!isControlledIndex) setLocalIndex(clamped);
+    p.onChangeIndex?.(clamped);
+  };
 
   const keyboardPadStyle = useAnimatedStyle(() => ({
     paddingBottom: keyboardInset.value > 0 ? Math.max(db, keyboardInset.value + 12) : db,
@@ -66,8 +102,10 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
   }, [p.drafts, p.selections, index]);
 
   useEffect(() => {
-    if (index >= p.items.length) setIndex(Math.max(0, p.items.length - 1));
-  }, [index, p.items.length]);
+    if (!isControlledIndex && localIndex >= p.items.length) {
+      setLocalIndex(Math.max(0, p.items.length - 1));
+    }
+  }, [isControlledIndex, localIndex, p.items.length]);
 
   useAndroidBack(62, p.expanded, () => {
     p.onToggleExpanded(false);
@@ -86,15 +124,16 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
         ? '秘密抉择'
         : `有 ${p.items.length} 道题，可以不答`;
 
+  const sealed = p.submitted && !p.editing;
   const current = p.items[index] ?? p.items[0]!;
   const draft = p.drafts[current.id] ?? '';
   const selected = p.selections[current.id] ?? [];
+  const itemLocked = Boolean(current.revealed) || Boolean(p.sending);
 
-  const canStep = p.items.length > 1 && !p.submitted && !p.sending;
+  const canStep = p.items.length > 1 && !sealed && !p.sending;
   const step = (delta: number) => {
     if (!canStep) return;
-    const next = Math.max(0, Math.min(p.items.length - 1, index + delta));
-    setIndex(next);
+    setActiveIndex(index + delta);
   };
 
   const swipe = Gesture.Pan()
@@ -107,12 +146,9 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
       }
     });
 
-  const allReady = p.items.every(item => {
-    if (item.kind === 'SecretChoice') return (p.selections[item.id]?.length ?? 0) > 0;
-    const val = (p.drafts[item.id] ?? '').trim();
-    return item.kind === 'Passcode' ? val.length === 4 : val.length > 0;
-  });
-  const submitDisabled = p.submitted || !p.online || !allReady;
+  const firstIncompleteIndex = p.items.findIndex(item => !isItemReady(item, p.drafts, p.selections));
+  const allReady = firstIncompleteIndex === -1;
+  const submitDisabled = sealed || !p.online || !allReady;
 
   const leftHint = !p.online
     ? '网络连接异常，草稿已保留，请稍后重试'
@@ -139,7 +175,15 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
   const cardW = Math.min(tall ? 660 : 760, w - 48);
 
   return (
-    <View accessibilityViewIsModal testID="secret-overlay" style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}>
+    <WebDialogContainer
+      visible={p.expanded}
+      onClose={() => p.onToggleExpanded(false)}
+      dismissible={!p.sending}
+      accessibilityLabel={p.submitted ? '已私密提交' : current.title}
+      accessibilityViewIsModal
+      testID="secret-overlay"
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+    >
       <BackdropBlur opacity={0.92} blurPx={26} onPress={() => p.onToggleExpanded(false)} label="收起私密答题" />
       <View style={[styles.closeBtn, { top: 20 + dt, right: 34 }]}>
         <IconButton testID="secret-toggle" icon="x" label="收起" onPress={() => p.onToggleExpanded(false)} />
@@ -161,7 +205,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
           <GestureDetector gesture={swipe}>
             <View collapsable={false} style={{ width: '100%', alignItems: 'center' }}>
               <Rise from={22} duration={APP_MOTION.ringEnter.duration} style={{ width: '100%', alignItems: 'center' }}>
-            {p.submitted ? (
+            {sealed ? (
               <View testID="secret-sealed" style={{ alignItems: 'center', width: '100%' }}>
                 <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 38, lineHeight: 59, color: c.ink, textAlign: 'center' }}>
                   已提交
@@ -173,6 +217,19 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                   <Text style={{ fontFamily: SONG, fontSize: 15, color: c.ink3, marginTop: 8 }}>
                     {p.submittedCount} / {p.requiredCount}
                   </Text>
+                )}
+                {p.canEdit && p.onStartEdit && (
+                  <View style={{ marginTop: 24 }}>
+                    <Capsule>
+                      <TextButton
+                        testID="secret-edit-btn"
+                        text="修改答案"
+                        label="修改答案"
+                        onPress={p.onStartEdit}
+                        style={{ paddingHorizontal: 20 }}
+                      />
+                    </Capsule>
+                  </View>
                 )}
               </View>
             ) : (
@@ -202,10 +259,11 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                           key={opt}
                           testID={`secret-opt-press-${idx}`}
                           feedback="soft"
-                          accessibilityRole="button"
+                          accessibilityRole={current.allowMultiple ? 'checkbox' : 'radio'}
                           accessibilityLabel={opt}
-                          accessibilityState={{ selected: on }}
-                          onPress={() => p.onToggleOption(current.id, opt)}
+                          accessibilityState={{ checked: on }}
+                          disabled={itemLocked}
+                          onPress={() => { if (!itemLocked) p.onToggleOption(current.id, opt); }}
                           style={styles.optionRow}
                         >
                           <Text
@@ -227,24 +285,32 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                 )}
 
                 {current.kind === 'SecretText' && (
-                  <TextInput
-                    testID="secret-text-input"
-                    multiline
-                    editable={!p.sending}
-                    value={draft}
-                    onChangeText={val => p.onChangeDraft(current.id, val.slice(0, 60))}
-                    maxLength={60}
-                    placeholder={current.placeholder ?? '写下你的回答'}
-                    placeholderTextColor={c.ink3}
-                    accessibilityLabel="秘密回答"
-                    style={[
-                      styles.textArea,
-                      {
-                        color: c.ink,
-                        borderBottomColor: draft.length > 0 ? c.acc : c.ink3,
-                      },
-                    ]}
-                  />
+                  <View style={{ width: '100%', alignItems: 'center' }}>
+                    <TextInput
+                      testID="secret-text-input"
+                      multiline
+                      editable={!itemLocked}
+                      value={draft}
+                      onChangeText={val => p.onChangeDraft(current.id, val.slice(0, SECRET_TEXT_MAX_LENGTH))}
+                      maxLength={SECRET_TEXT_MAX_LENGTH}
+                      placeholder={current.placeholder ?? '写下你的回答'}
+                      placeholderTextColor={c.ink3}
+                      accessibilityLabel="秘密回答"
+                      style={[
+                        styles.textArea,
+                        {
+                          color: c.ink,
+                          borderBottomColor: draft.length > 0 ? c.acc : c.ink3,
+                        },
+                      ]}
+                    />
+                    <Text
+                      testID="secret-text-count"
+                      style={[styles.charCounter, { color: c.ink3 }]}
+                    >
+                      {draft.length} / {SECRET_TEXT_MAX_LENGTH}
+                    </Text>
+                  </View>
                 )}
 
                 {current.kind === 'Passcode' && (
@@ -253,38 +319,35 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                     accessibilityRole="button"
                     accessibilityLabel={`输入密码，已输入 ${draft.length} 位`}
                     onPress={() => passcodeInputRef.current?.focus()}
-                    style={styles.codeRow}
+                    style={styles.codeBox}
                   >
-                    {[0, 1, 2, 3].map(slot => {
-                      const active = slot === draft.length && !p.submitted;
-                      const filled = slot < draft.length;
-                      return (
-                        <View
-                          key={slot}
-                          style={[
-                            styles.codeSlot,
-                            { borderBottomColor: active ? c.acc : c.ink3 },
-                          ]}
-                        >
-                          {filled ? (
-                            <View style={[styles.codeDot, { backgroundColor: c.ink }]} />
-                          ) : active ? (
-                            <View style={[styles.codeCaret, { backgroundColor: c.acc }]} />
-                          ) : null}
-                        </View>
-                      );
-                    })}
                     <TextInput
                       ref={passcodeInputRef}
                       testID="secret-code-input"
                       value={draft}
-                      editable={!p.sending}
-                      onChangeText={val => p.onChangeDraft(current.id, val.replace(/\s+/g, '').slice(0, 4))}
-                      autoCorrect={false} autoCapitalize="none" secureTextEntry
-                      maxLength={4}
+                      editable={!itemLocked}
+                      onChangeText={val => p.onChangeDraft(current.id, val.replace(/\s+/g, '').slice(0, PASSCODE_MAX_LENGTH))}
+                      autoCorrect={false}
+                      autoCapitalize="none"
+                      secureTextEntry
+                      maxLength={PASSCODE_MAX_LENGTH}
+                      placeholder="输入密码"
+                      placeholderTextColor={c.ink3}
                       accessibilityLabel="输入密码"
-                      style={styles.hiddenCodeInput}
+                      style={[
+                        styles.codeInput,
+                        {
+                          color: c.ink,
+                          borderBottomColor: draft.length > 0 ? c.acc : c.ink3,
+                        },
+                      ]}
                     />
+                    <Text
+                      testID="secret-code-count"
+                      style={[styles.charCounter, { color: c.ink3 }]}
+                    >
+                      {draft.length} / {PASSCODE_MAX_LENGTH}
+                    </Text>
                   </V2Pressable>
                 )}
 
@@ -326,6 +389,9 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                       busy={Boolean(p.sending)}
                       onPress={() => {
                         if (!allReady) {
+                          if (firstIncompleteIndex >= 0 && firstIncompleteIndex !== index) {
+                            setActiveIndex(firstIncompleteIndex);
+                          }
                           setEmptyHint(true);
                           return;
                         }
@@ -341,7 +407,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
           </GestureDetector>
         </ScrollView>
       </Animated.View>
-    </View>
+    </WebDialogContainer>
   );
 }
 
@@ -372,38 +438,30 @@ const styles = StyleSheet.create({
     textAlignVertical: 'center',
     outlineStyle: 'none',
   } as object,
-  codeRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 20,
-    marginTop: 40,
-    position: 'relative',
+  charCounter: {
+    marginTop: 8,
+    fontFamily: SONG,
+    fontSize: 14,
+    lineHeight: 20,
+    alignSelf: 'flex-end',
   },
-  codeSlot: {
-    width: 92,
-    height: 124,
-    borderBottomWidth: 2,
+  codeBox: {
+    width: '100%',
+    marginTop: 34,
     alignItems: 'center',
-    justifyContent: 'center',
   },
-  codeDot: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-  },
-  codeCaret: {
-    width: 2,
-    height: 70,
-  },
-  hiddenCodeInput: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 0,
-    opacity: 0.01,
-    fontSize: 20,
-  },
+  codeInput: {
+    width: '100%',
+    minHeight: 68,
+    paddingVertical: 12,
+    borderBottomWidth: 1.5,
+    fontFamily: SONG,
+    fontWeight: '500',
+    fontSize: 24,
+    lineHeight: 36,
+    textAlign: 'center',
+    outlineStyle: 'none',
+  } as object,
   footer: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,0 +1,125 @@
+# 编译 Android 平板 APK 候选包并进行自动结构校验。
+# 支持手动触发（release / dev-client）以及涉及 Android 原生配置改动时的 PR 自动验证。
+name: tablet-apk
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: '打包类型：release（正式离线包）或 dev-client（开发调试壳，可连 Metro 热更）'
+        required: false
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - dev-client
+  pull_request:
+    paths:
+      - 'apps/tablet-rn/modules/**'
+      - 'apps/tablet-rn/app.json'
+      - 'apps/tablet-rn/package.json'
+      - 'scripts/validate-tablet-apk.py'
+      - '.github/workflows/tablet-apk.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tablet-apk-${{ inputs.profile || 'release' }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/tablet-rn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - name: 配置 Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$SDK_ROOT"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          test -x "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          set -o pipefail
+          "$SDKMANAGER" "platform-tools"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+      - name: 缓存 Gradle（加速重复出包）
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/tablet-rn/app.json', 'apps/tablet-rn/package.json', 'apps/tablet-rn/modules/**/build.gradle') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+      - working-directory: .
+        run: pnpm install --frozen-lockfile
+      - name: TypeScript 类型检查
+        run: npx tsc --noEmit
+      - name: ESLint 检查
+        run: npm run lint
+      - name: 运行 Android 平板单元测试（跳过云端未入库的本地设计稿同步测试）
+        run: node scripts/run-jest-ci.cjs -- --selectProjects android
+      - name: 生成 Android 原生工程
+        run: npx expo prebuild --platform android --clean
+      - name: 编译 Android APK（按 profile 切换 Release / Debug Dev Client）
+        env:
+          BUILD_PROFILE: ${{ inputs.profile || 'release' }}
+          GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" -Dorg.gradle.daemon=false
+        run: |
+          set -euo pipefail
+          if [ "$BUILD_PROFILE" = "dev-client" ]; then
+            GRADLE_TASK="assembleDebug"
+            APK_NAME="localdm-tablet-dev.apk"
+          else
+            GRADLE_TASK="assembleRelease"
+            APK_NAME="localdm-tablet-release.apk"
+          fi
+          echo "BUILD_PROFILE=$BUILD_PROFILE GRADLE_TASK=$GRADLE_TASK APK_NAME=$APK_NAME"
+          (cd android && ./gradlew "$GRADLE_TASK" --no-daemon)
+          if [ "$BUILD_PROFILE" = "dev-client" ]; then
+            RAW_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          elif [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
+            RAW_APK="android/app/build/outputs/apk/release/app-release.apk"
+          else
+            RAW_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          fi
+          test -s "$RAW_APK"
+          cp "$RAW_APK" "$APK_NAME"
+          echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
+          echo "BUILD_PROFILE=$BUILD_PROFILE" >> "$GITHUB_ENV"
+      - name: 校验 APK 结构并生成构建记录
+        run: |
+          python3 ../../scripts/validate-tablet-apk.py "$APK_NAME" \
+            --profile "$BUILD_PROFILE" \
+            --record build-record.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ (inputs.profile || 'release') == 'dev-client' && 'localdm-tablet-dev-apk' || 'localdm-tablet-release-apk' }}
+          path: |
+            apps/tablet-rn/${{ env.APK_NAME }}
+            apps/tablet-rn/build-record.json
+          if-no-files-found: error
+          retention-days: 30

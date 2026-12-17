@@ -780,33 +780,6 @@ p { overflow-wrap: anywhere; }
   .fy-reading-wave i { animation: none; }
 }
 
-/* 记录抽屉（左侧 440 宽） */
-.fy-log {
-  position: absolute;
-  left: 24px;
-  top: 20px;
-  bottom: 16px;
-  width: 440px;
-  max-width: calc(100vw - 48px);
-  padding: 20px var(--space-6);
-  display: flex;
-  flex-direction: column;
-  z-index: 6;
-  animation: fyDrawerIn var(--dur-220) var(--ease-ease);
-}
-@keyframes fyDrawerIn {
-  from { opacity: 0; transform: translateX(-24px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-.fy-log h3 {
-  font-size: var(--fs-13);
-  color: var(--ink3);
-  font-weight: var(--weight-500);
-  margin-bottom: 12px;
-  display: flex;
-  justify-content: space-between;
-  flex: none;
-}
 .fy-log-scroll { flex: 1; min-height: 0; }
 .fy-history-more { display: block; padding: 8px 0; }
 .fy-log-m { padding: 12px 0; border-top: 1px solid var(--surface-hairline); font-size: var(--fs-15); line-height: 1.75; color: var(--ink); }
@@ -2349,7 +2322,6 @@ html[data-theme] .dg.dg-host.is-narrow-drawer.drawer-open > .main-wrap {
 }
 
 /* sE app-only shell behavior: the design CSS itself lives in styles/ported/reveal.css. */
-.fy-host.is-lit .fy-log { opacity: .12; transition: opacity var(--dur-1000); }
 :root:has(.fy-host.is-lit) .app-bar { opacity: .12; transition: opacity var(--dur-800); }
 .fy-host.is-reveal .fy-phase-directory { z-index: 9; }
 

@@ -112,10 +112,14 @@ function renderDownload(props: Partial<DownloadViewProps> = {}) {
 }
 
 describe('DownloadView', () => {
-  it('下载中展示百分比与先进去按钮', () => {
+  it('下载中展示百分比、四叠逼真材料缩略图与先进去按钮', () => {
     const onEnter = jest.fn();
     const { container, root } = renderDownload({ onEnter });
     expect(container.querySelector('[data-testid="download-hero-title"]')?.textContent).toBe('61%');
+    expect(container.querySelector('[data-testid="download-material-thumb-role"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="download-material-thumb-handbook"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="download-material-thumb-truth"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="download-material-thumb-cards"]')).not.toBeNull();
     const enter = container.querySelector('[data-testid="download-enter-btn"]') as HTMLElement;
     expect(enter.textContent).toBe('先进去');
     act(() => enter.click());

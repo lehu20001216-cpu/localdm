@@ -35,8 +35,8 @@ public sealed class PcRebuildLibraryPreviewTests
             { Text = "合成公开简介", Status = PublicIntroStatus.Confirmed } };
         var row = new LibraryPackageRow(package.PackageId, package.Title, package.PlayerCount, package.Version,
             "可以开局", true, 0, "", package);
-        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(LibraryPreviewProjection.CreateTabletOption(row),
-            new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        using var doc = JsonDocument.Parse(AntiLeakJson.Serialize(LibraryPreviewProjection.CreateTabletOption(row),
+            AntiLeakJson.WebOptions));
         var root = doc.RootElement;
         Assert.Equal(new[] { "durationMinutes", "id", "playerCount", "roles", "synopsis", "title" },
             root.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
@@ -61,7 +61,7 @@ public sealed class PcRebuildLibraryPreviewTests
         var row = new LibraryPackageRow(package.PackageId, package.Title, package.PlayerCount, package.Version,
             "可以开局", true, 0, "SYNTHETIC_PRIVATE_PATH", package);
         var preview = LibraryPreviewProjection.Create(row);
-        var json = JsonSerializer.Serialize(preview);
+        var json = AntiLeakJson.Serialize(preview);
         Assert.DoesNotContain("SYNTHETIC_PRIVATE_", json, StringComparison.Ordinal);
         Assert.DoesNotContain("SYNTHETIC_FOREIGN_", json, StringComparison.Ordinal);
         Assert.Equal(2, preview.Roles.Count);

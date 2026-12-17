@@ -7,7 +7,7 @@ import Animated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Defs, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { APP_MOTION } from '../theme/appMotion';
 import { Glow, TextButton, Toast, V2Pressable } from '../v2/kit';
 import { COVER, MOTION, SHADOW, SONG, mix, useV2 } from '../v2/theme';
@@ -243,16 +243,20 @@ export function ConnectView(p: ConnectViewProps) {
             height: vfSize,
             borderRadius: Math.round(40 * s),
             backgroundColor: COVER.lo,
-            boxShadow: SHADOW.zoom,
+            boxShadow: '0 30px 80px rgba(0,0,0,.45), inset 0 0 0 0.5px rgba(255,255,255,.2)',
           },
         ]}
       >
-        <LinearGradient
-          colors={[COVER.mid, COVER.lo]}
-          start={{ x: 0.35, y: 0.2 }}
-          end={{ x: 0.85, y: 0.9 }}
-          style={StyleSheet.absoluteFill}
-        />
+        <Svg pointerEvents="none" width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
+          <Defs>
+            <RadialGradient id="v2vfBg" cx="40%" cy="30%" r="85%">
+              <Stop offset="0" stopColor={COVER.hi} stopOpacity={0.72} />
+              <Stop offset="0.52" stopColor={COVER.mid} stopOpacity={0.92} />
+              <Stop offset="1" stopColor={COVER.lo} stopOpacity={1} />
+            </RadialGradient>
+          </Defs>
+          <Rect x={0} y={0} width={100} height={100} fill="url(#v2vfBg)" />
+        </Svg>
 
         {noCamera ? (
           <View testID="connect-no-camera" style={[styles.noCamWrap, { gap: Math.round(16 * s) }]}>
@@ -270,7 +274,7 @@ export function ConnectView(p: ConnectViewProps) {
                 label="打开相机设置"
                 text="打开系统设置"
                 onPress={p.onOpenSystemSettings}
-                textStyle={{ color: COVER.ink, fontSize: Math.round(19 * s) }}
+                textStyle={{ color: c.acc, fontSize: Math.round(19 * s) }}
               />
             )}
           </View>
@@ -388,6 +392,8 @@ export function ConnectView(p: ConnectViewProps) {
         {inputMode === 'code' ? (
           <V2Pressable
             testID="connect-room-code-box"
+            accessibilityRole="button"
+            accessibilityLabel={`输入房间号，已输入 ${roomCode.length} 位`}
             onPress={() => codeInputRef.current?.focus?.()}
             style={[
               styles.rmRow,
@@ -528,6 +534,7 @@ export function ConnectView(p: ConnectViewProps) {
             fontSize={Math.round(24 * s)}
             disabled={searchDisabled}
             busy={p.busy || searchDisabled}
+            hollow={searchDisabled && !p.busy}
             hitSlop={{ top: 3, bottom: 3, left: 4, right: 4 }}
             onPress={p.onConnect}
           />

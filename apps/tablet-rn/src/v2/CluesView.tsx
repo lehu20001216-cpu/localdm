@@ -5,6 +5,8 @@ import Animated, {
   runOnJS, useAnimatedStyle, useSharedValue, withDecay, withDelay, withRepeat, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { toggleButtonA11y } from '../components/webAria';
+import { extractClueFacets, matchesClueFacets, type ClueFilterCriteria } from '../utils/clueIndex';
 import { ClueThumb, faceRatio, type CardNode, type ClueImage, type V2Clue } from './ClueCard';
 import { ClueCompare, ClueZoom, type Box } from './ClueZoom';
 import { FadeMask } from './FadeMask';
@@ -31,6 +33,7 @@ export interface CluesViewProps {
   onLayout: (layout: 'fan' | 'grid') => void;
   onFlip: (id: string) => void;
   onToggleSeen: (id: string) => void;
+  onToggleBookmark?: (id: string) => void;
   onShown: (id: string) => void;
   /** 放大或并排打开、关闭（setCardViewerOpen + toggleImmersive） */
   onViewer: (open: boolean) => void;
@@ -47,13 +50,23 @@ export function CluesView(p: CluesViewProps) {
   const { c, w, h, s, tall, dt, db } = useV2();
   const { clues, groups, groupName, matches, layout, onViewer, openId, onOpened, scope } = p;
   const [filter, setFilter] = useState<ClueFilter>('all');
+  const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
+  const [selectedRound, setSelectedRound] = useState<string | null>(null);
+  const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<string | null>(null);
   const [zoom, setZoom] = useState<{ ids: string[]; index: number; from: Box | null } | null>(null);
   const [pair, setPair] = useState<{ first: string; second?: string } | null>(null);
   const byId = useMemo(() => new Map(clues.map((clue, i) => [clue.id, { clue, at: i + 1 }])), [clues]);
+  const facets = useMemo(() => extractClueFacets(clues), [clues]);
+  const hasFacets = facets.rounds.length > 0 || facets.persons.length > 0;
+  const activeRound = selectedRound && facets.rounds.includes(selectedRound) ? selectedRound : null;
+  const activePerson = selectedPerson && facets.persons.includes(selectedPerson) ? selectedPerson : null;
+  const criteria = useMemo<ClueFilterCriteria>(() => ({
+    read: filter, bookmarkedOnly, round: activeRound, person: activePerson, query,
+  }), [filter, bookmarkedOnly, activeRound, activePerson, query]);
   const hits = useMemo(() => clues.filter(clue =>
-    (filter === 'all' || clue.opened === (filter === 'opened')) && matches(clue, query)), [clues, filter, query, matches]);
+    matchesClueFacets(clue, criteria, q => matches(clue, q))), [clues, criteria, matches]);
   const live = groups.filter(g => !g.paused);
   const active = live.some(g => g.key === group) ? group! : live[0]?.key ?? '';
   const inGroup = useMemo(() => hits.filter(clue => clue.group === active), [hits, active]);
@@ -61,7 +74,10 @@ export function CluesView(p: CluesViewProps) {
   const second = pair?.second ? byId.get(pair.second)?.clue : undefined;
   const picking = !!first && !second;
 
-  useEffect(() => { setZoom(null); setPair(null); }, [scope]);
+  useEffect(() => {
+    setZoom(null); setPair(null);
+    setFilter('all'); setBookmarkedOnly(false); setSelectedRound(null); setSelectedPerson(null); setQuery('');
+  }, [scope]);
   useEffect(() => { if (pair && (!first || (pair.second && !second))) setPair(null); }, [pair, first, second]);
   const zoomIds = zoom?.ids.filter(id => byId.has(id)) ?? [];
   const zoomId = zoom?.ids[zoom.index];
@@ -81,11 +97,25 @@ export function CluesView(p: CluesViewProps) {
   useAndroidBack(50, !!query && !viewing, () => { setQuery(''); return true; });
 
   // 搜索或筛选后当前组没有命中，就跳到第一个有命中的组
-  const narrow = (nextFilter: ClueFilter, nextQuery: string) => {
-    setFilter(nextFilter); setQuery(nextQuery);
-    const found = clues.filter(clue => (nextFilter === 'all' || clue.opened === (nextFilter === 'opened')) && matches(clue, nextQuery));
-    if (nextQuery && found.length && !found.some(clue => clue.group === active)) setGroup(found[0]!.group);
+  const narrow = (patch: Partial<{ read: ClueFilter; bookmarkedOnly: boolean; round: string | null; person: string | null; query: string }>) => {
+    const nextRead = patch.read ?? filter;
+    const nextBookmarked = patch.bookmarkedOnly ?? bookmarkedOnly;
+    const nextRound = patch.round !== undefined ? patch.round : activeRound;
+    const nextPerson = patch.person !== undefined ? patch.person : activePerson;
+    const nextQuery = patch.query ?? query;
+    if (patch.read !== undefined) setFilter(patch.read);
+    if (patch.bookmarkedOnly !== undefined) setBookmarkedOnly(patch.bookmarkedOnly);
+    if (patch.round !== undefined) setSelectedRound(patch.round);
+    if (patch.person !== undefined) setSelectedPerson(patch.person);
+    if (patch.query !== undefined) setQuery(patch.query);
+    const nextCriteria: ClueFilterCriteria = {
+      read: nextRead, bookmarkedOnly: nextBookmarked, round: nextRound, person: nextPerson, query: nextQuery,
+    };
+    const found = clues.filter(clue => matchesClueFacets(clue, nextCriteria, q => matches(clue, q)));
+    const narrowing = nextBookmarked || !!nextRound || !!nextPerson || !!nextQuery.trim();
+    if (narrowing && found.length && !found.some(clue => clue.group === active)) setGroup(found[0]!.group);
   };
+  const clearFilters = () => narrow({ read: 'all', bookmarkedOnly: false, round: null, person: null, query: '' });
   const open = useCallback((clue: V2Clue, node: CardNode | null) => {
     Keyboard.dismiss();
     if (pair) {
@@ -102,14 +132,16 @@ export function CluesView(p: CluesViewProps) {
     const next = live[(at + delta + live.length) % live.length];
     if (next) setGroup(next.key);
   }, [live, active]);
-  const shared = { image: p.image, groupName, onFlip: p.onFlip, onToggleSeen: p.onToggleSeen, onShown: p.onShown };
+  const shared = { image: p.image, groupName, onFlip: p.onFlip, onToggleSeen: p.onToggleSeen, onToggleBookmark: p.onToggleBookmark, onShown: p.onShown };
 
   if (!clues.length) {
     return <Frame {...p.frame} section="cards"><EmptyCards />{p.toast && <Toast text={p.toast} bottom={200 + db} />}</Frame>;
   }
-  const top = 128 + dt;
+  const facetOffset = hasFacets ? 42 : 0;
+  const top = 128 + dt + facetOffset;
   const bottom = 126 + db;
   const unseenIn = (key: string) => clues.some(clue => clue.group === key && clue.fresh);
+  const fanKey = `${active}|${filter}|${bookmarkedOnly ? 1 : 0}|${activeRound ?? ''}|${activePerson ?? ''}`;
   return (
     <View style={StyleSheet.absoluteFill}>
       <Frame {...p.frame} section="cards" tools={
@@ -119,29 +151,69 @@ export function CluesView(p: CluesViewProps) {
         {layout === 'fan' ? <>
           <View style={{ position: 'absolute', left: 0, right: 0, top, bottom }}>
             {inGroup.length
-              ? <Fan key={active + filter} clues={inGroup} image={p.image} groupName={groupName} onOpen={open} onStep={step}
+              ? <Fan key={fanKey} clues={inGroup} image={p.image} groupName={groupName} onOpen={open} onStep={step}
                   box={{ w, h: h - top - bottom, s, tall }} pinned={first?.id} />
-              : <NoMatch text={hits.length ? (filter === 'new' && !query ? '这一组都翻开过了' : '这一组里没有') : '没有匹配的线索卡'}
-                  onClear={() => narrow('all', '')} />}
+              : <NoMatch text={hits.length ? (filter === 'new' && !query && !bookmarkedOnly && !activeRound && !activePerson ? '这一组都翻开过了' : '这一组里没有') : '没有匹配的线索卡'}
+                  onClear={clearFilters} />}
           </View>
           <GroupRail groups={groups} active={active} groupName={groupName} fresh={unseenIn} onSelect={setGroup} bottom={66 + db}
             opened={key => { const all = clues.filter(clue => clue.group === key); return all.length ? all.filter(clue => clue.opened).length / all.length : 0; }}
             count={key => clues.filter(clue => clue.group === key).length} dim={key => !hits.some(clue => clue.group === key)} />
         </> : hits.length
-          ? <Grid groups={live} clues={hits} active={active} image={p.image} groupName={groupName} onOpen={open} onGroup={setGroup} />
-          : <NoMatch text="没有匹配的线索卡" onClear={() => narrow('all', '')} />}
+          ? <Grid groups={live} clues={hits} active={active} image={p.image} groupName={groupName} onOpen={open} onGroup={setGroup} topOffset={facetOffset} />
+          : <NoMatch text="没有匹配的线索卡" onClear={clearFilters} />}
 
         <View pointerEvents="box-none" style={[styles.filters, { top: 78 + dt }]}>
-          <Tabs testID="cards-read" items={FILTERS} value={filter} onChange={value => narrow(value, query)} />
+          <View style={styles.filterLeft}>
+            <Tabs testID="cards-read" items={FILTERS} value={filter} onChange={value => narrow({ read: value })} />
+            <V2Pressable testID="cards-filter-bookmarked" accessibilityRole="button" accessibilityLabel="仅看已收藏"
+              accessibilityState={{ selected: bookmarkedOnly }}
+              onPress={() => narrow({ bookmarkedOnly: !bookmarkedOnly })}
+              style={[styles.chip, { borderColor: bookmarkedOnly ? c.acc : c.hair, backgroundColor: bookmarkedOnly ? mix(c.acc, 0.16) : 'transparent' }]}>
+              <Icon name={bookmarkedOnly ? 'starFill' : 'star'} size={15} color={bookmarkedOnly ? c.acc : c.ink2} />
+              <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: bookmarkedOnly ? '700' : '500', color: bookmarkedOnly ? c.acc : c.ink2 }}>已收藏</Text>
+            </V2Pressable>
+          </View>
           <View style={[styles.search, { borderColor: c.ink3 }]}>
             <Icon name="find" size={23} color={c.ink2} />
-            <TextInput testID="cards-search-input" accessibilityLabel="搜索线索" value={query} onChangeText={value => narrow(filter, value)}
+            <TextInput testID="cards-search-input" accessibilityLabel="搜索线索" value={query} onChangeText={value => narrow({ query: value })}
               placeholder="搜索线索" placeholderTextColor={c.ink3} returnKeyType="search" autoCorrect={false}
               style={[styles.input, { color: c.ink }]} />
             {!!query && <IconButton testID="cards-search-close" icon="x" size={16} label="收起搜索" style={{ width: 36 }}
-              onPress={() => { Keyboard.dismiss(); narrow(filter, ''); }} />}
+              onPress={() => { Keyboard.dismiss(); narrow({ query: '' }); }} />}
           </View>
         </View>
+        {hasFacets && (
+          <View pointerEvents="box-none" testID="cards-facet-bar" style={[styles.facetBar, { top: 130 + dt }]}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.facetRow}>
+              {facets.rounds.map(r => {
+                const on = activeRound === r;
+                return (
+                  <V2Pressable key={`r-${r}`} testID={`cards-facet-round-${r}`} accessibilityRole="button"
+                    accessibilityLabel={`按回合筛选：${r}`} accessibilityState={{ selected: on }}
+                    onPress={() => narrow({ round: on ? null : r })}
+                    style={[styles.chip, { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' }]}>
+                    <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{r}</Text>
+                  </V2Pressable>
+                );
+              })}
+              {facets.rounds.length > 0 && facets.persons.length > 0 && (
+                <View style={[styles.facetDivider, { backgroundColor: c.hair }]} />
+              )}
+              {facets.persons.map(person => {
+                const on = activePerson === person;
+                return (
+                  <V2Pressable key={`p-${person}`} testID={`cards-facet-person-${person}`} accessibilityRole="button"
+                    accessibilityLabel={`按人物筛选：${person}`} accessibilityState={{ selected: on }}
+                    onPress={() => narrow({ person: on ? null : person })}
+                    style={[styles.chip, { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' }]}>
+                    <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{person}</Text>
+                  </V2Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
 
         {picking && first && (
           <Rise from={22} duration={300} style={[styles.pin, { bottom: 136 + db }]}>
@@ -289,8 +361,8 @@ function GroupRail({ groups, active, groupName, fresh, opened, count, dim, onSel
           const on = key === active;
           const part = Math.round(opened(key) * 100);
           return (
-            <V2Pressable key={key} testID={`cards-toc-${key}`} accessibilityRole="button" disabled={paused}
-              accessibilityState={{ selected: on, disabled: paused }}
+            <V2Pressable key={key} testID={`cards-toc-${key}`} disabled={paused}
+              {...toggleButtonA11y(on, { disabled: paused })}
               accessibilityLabel={`${groupName(key)}，${paused ? '暂停' : `${count(key)} 张，已翻开 ${part}%`}${fresh(key) ? '，新线索' : ''}`}
               onLayout={e => { spots.current.set(key, e.nativeEvent.layout); if (on) center(false); }}
               onPress={() => onSelect(key)} style={[styles.railItem, !paused && dim(key) && { opacity: 0.42 }]}>
@@ -309,8 +381,8 @@ function GroupRail({ groups, active, groupName, fresh, opened, count, dim, onSel
 }
 
 // ---------- 全部铺开 ----------
-function Grid({ groups, clues, active, image, groupName, onOpen, onGroup }: Pick<CluesViewProps, 'groups' | 'clues' | 'image' | 'groupName'> & {
-  active: string; onOpen: (clue: V2Clue, node: CardNode | null) => void; onGroup: (key: string) => void;
+function Grid({ groups, clues, active, image, groupName, onOpen, onGroup, topOffset = 0 }: Pick<CluesViewProps, 'groups' | 'clues' | 'image' | 'groupName'> & {
+  active: string; onOpen: (clue: V2Clue, node: CardNode | null) => void; onGroup: (key: string) => void; topOffset?: number;
 }) {
   const { c, w, h, tall, dt, db } = useV2();
   const [zoom, setZoom] = useState(1);
@@ -321,17 +393,17 @@ function Grid({ groups, clues, active, image, groupName, onOpen, onGroup }: Pick
   const pinch = Gesture.Pinch().onEnd(e => { runOnJS(setZoom)(Math.max(0.75, Math.min(1.8, zoom * e.scale))); });
   return (
     <FadeMask style={StyleSheet.absoluteFill} fades={[{ axis: 'y', stops: [
-      [0, 0], [(130 + dt) / h, 0], [(150 + dt) / h, 1], [1 - (100 + db) / h, 1], [1 - (50 + db) / h, 0], [1, 0],
+      [0, 0], [(130 + dt + topOffset) / h, 0], [(150 + dt + topOffset) / h, 1], [1 - (100 + db) / h, 1], [1 - (50 + db) / h, 0], [1, 0],
     ] }]}>
       <GestureDetector gesture={pinch}>
         <ScrollView ref={list} testID="cards-grid" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={64}
           onScrollBeginDrag={() => { target.current = null; }}
           onMomentumScrollEnd={e => {
-            const y = e.nativeEvent.contentOffset.y + 160;
+            const y = e.nativeEvent.contentOffset.y + 160 + topOffset;
             const at = [...tops.current].filter(([, top]) => top <= y).sort((a, b) => a[1] - b[1]).pop();
             if (at) onGroup(at[0]);
           }}
-          contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 36, rowGap: 34, paddingTop: 150 + dt, paddingHorizontal: 48, paddingBottom: 90 + db }}>
+          contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 36, rowGap: 34, paddingTop: 150 + dt + topOffset, paddingHorizontal: 48, paddingBottom: 90 + db }}>
           {groups.map(({ key }) => {
             const inside = clues.filter(clue => clue.group === key);
             if (!inside.length) return null;
@@ -340,7 +412,7 @@ function Grid({ groups, clues, active, image, groupName, onOpen, onGroup }: Pick
                 onLayout={e => {
                   const y = e.nativeEvent.layout.y;
                   tops.current.set(key, y);
-                  if (target.current === key) list.current?.scrollTo({ y: y - 150 - dt, animated: false });
+                  if (target.current === key) list.current?.scrollTo({ y: y - 150 - dt - topOffset, animated: false });
                 }}>
                 <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={{ maxWidth: w - 96, fontFamily: SONG, fontWeight: '600', fontSize: 22, lineHeight: 22, color: c.ink, marginBottom: 14 }}>{groupName(key)}</Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -388,7 +460,12 @@ function Floating({ k, color, s }: { k: number; color: string; s: number }) {
 const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   card: { position: 'absolute', left: '50%', top: '50%' },
-  filters: { position: 'absolute', left: 48, right: 48, zIndex: 21, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  filters: { position: 'absolute', left: 48, right: 48, zIndex: 21, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16 },
+  filterLeft: { flexDirection: 'row', alignItems: 'center', gap: 18, flexShrink: 1 },
+  facetBar: { position: 'absolute', left: 48, right: 48, height: 36, zIndex: 20, justifyContent: 'center' },
+  facetRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 16 },
+  facetDivider: { width: 1, height: 16, marginHorizontal: 4 },
+  chip: { height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
   search: { width: 230, height: 46, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1.5 },
   input: { flex: 1, minWidth: 0, height: 46, padding: 0, fontSize: 17, outlineStyle: 'none' } as object,
   pin: { position: 'absolute', right: 48, zIndex: 9, flexDirection: 'row', alignItems: 'flex-end', gap: 16 },

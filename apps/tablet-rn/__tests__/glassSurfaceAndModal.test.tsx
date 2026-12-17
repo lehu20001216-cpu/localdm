@@ -73,10 +73,15 @@ jest.mock('react-native-gesture-handler', () => {
 
 jest.mock('react-native-reanimated', () => {
   const React = require('react');
+  const flatten = (style: unknown): Record<string, unknown> => {
+    if (Array.isArray(style)) return style.reduce<Record<string, unknown>>((a, b) => ({ ...a, ...flatten(b) }), {});
+    return style && typeof style === 'object' ? (style as Record<string, unknown>) : {};
+  };
   return {
     __esModule: true,
     default: {
-      View: ({ children }: any) => React.createElement('div', null, children),
+      View: ({ children, style, testID }: any) =>
+        React.createElement('div', { 'data-testid': testID, 'data-style': JSON.stringify(flatten(style)) }, children),
     },
     Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
     runOnJS: (fn: any) => fn,
@@ -88,6 +93,9 @@ jest.mock('react-native-reanimated', () => {
 });
 
 jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
+jest.mock('../src/components/AndroidLiquidGlass', () =>
+  jest.requireActual('../src/components/AndroidLiquidGlass.android'),
+);
 
 jest.mock('react-native', () => {
   const React = require('react');
@@ -110,6 +118,7 @@ jest.mock('react-native', () => {
     },
     StyleSheet: {
       create: (s: unknown) => s,
+      flatten,
       absoluteFill: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 },
     },
     View: ({ children, style, testID, pointerEvents }: any) =>
@@ -438,5 +447,132 @@ describe('GlassSurface / GlassModal 原生 Apple Liquid Glass 与回退一致性
     expect(container.querySelector('[data-testid="native-glass-view"]')).toBeNull();
     await act(async () => { for (const fn of mockReduceTransparencyListeners) fn(false); });
     expect(container.querySelector('[data-testid="native-glass-view"]')).not.toBeNull();
+  }));
+
+  test('Android GlassModal blurDim respects solid / reduceTransparency / custom dimBackground and does not double-stack backdrop opacity', withDom(async (container, root) => {
+    mockPlatformOS = 'android';
+    mockApp = { glassStyle: 'regular' };
+
+    // 1. Android blurDim regular: mounts AndroidLiquidGlass veil and clears outer dim backgroundColor so opacity is not doubled
+    await act(async () => {
+      root.render(
+        <GlassModal visible onClose={jest.fn()} variant="dialog" blurDim>
+          <span>regular blurDim</span>
+        </GlassModal>,
+      );
+    });
+    const dimRegular = container.querySelector('[data-testid="glass-modal-dim"]')!;
+    expect(JSON.parse(dimRegular.getAttribute('data-style') || '{}').backgroundColor).toBe('transparent');
+    expect(dimRegular.querySelector('[data-testid="android-liquid-glass"]')).not.toBeNull();
+
+    // 2. Android blurDim with glassStyle="solid": skips AndroidLiquidGlass veil and renders clean backdrop tint
+    mockApp = { glassStyle: 'solid' };
+    await act(async () => {
+      root.render(
+        <GlassModal visible onClose={jest.fn()} variant="dialog" blurDim>
+          <span>solid blurDim</span>
+        </GlassModal>,
+      );
+    });
+    const dimSolid = container.querySelector('[data-testid="glass-modal-dim"]')!;
+    expect(dimSolid.querySelector('[data-testid="android-liquid-glass"]')).toBeNull();
+    expect(JSON.parse(dimSolid.getAttribute('data-style') || '{}').backgroundColor).not.toBe('transparent');
+
+    // 3. Android blurDim with reduceTransparency=true: skips AndroidLiquidGlass veil even in regular mode
+    mockApp = { glassStyle: 'regular' };
+    await act(async () => {
+      root.render(
+        <GlassModal visible onClose={jest.fn()} variant="dialog" blurDim>
+          <span>reduced blurDim</span>
+        </GlassModal>,
+      );
+    });
+    expect(container.querySelector('[data-testid="glass-modal-dim"] [data-testid="android-liquid-glass"]')).not.toBeNull();
+    await act(async () => {
+      for (const fn of mockReduceTransparencyListeners) fn(true);
+    });
+    const dimReduced = container.querySelector('[data-testid="glass-modal-dim"]')!;
+    expect(dimReduced.querySelector('[data-testid="android-liquid-glass"]')).toBeNull();
+    expect(JSON.parse(dimReduced.getAttribute('data-style') || '{}').backgroundColor).not.toBe('transparent');
+
+    // Restore reduceTransparency=false
+    await act(async () => {
+      for (const fn of mockReduceTransparencyListeners) fn(false);
+    });
+
+    // 4. Android blurDim with custom dimBackground: preserves custom dimBackground without double-stacking AndroidLiquidGlass
+    await act(async () => {
+      root.render(
+        <GlassModal visible onClose={jest.fn()} variant="dialog" blurDim dimBackground="rgba(10, 20, 30, 0.42)">
+          <span>custom dim</span>
+        </GlassModal>,
+      );
+    });
+    const dimCustom = container.querySelector('[data-testid="glass-modal-dim"]')!;
+    expect(dimCustom.querySelector('[data-testid="android-liquid-glass"]')).toBeNull();
+    expect(JSON.parse(dimCustom.getAttribute('data-style') || '{}').backgroundColor).toBe('rgba(10, 20, 30, 0.42)');
+
+    // 5. iOS blurDim remains completely untouched (no AndroidLiquidGlass, keeps dim tint)
+    mockPlatformOS = 'ios';
+    await act(async () => {
+      root.render(
+        <GlassModal visible onClose={jest.fn()} variant="dialog" blurDim>
+          <span>ios blurDim</span>
+        </GlassModal>,
+      );
+    });
+    const dimIos = container.querySelector('[data-testid="glass-modal-dim"]')!;
+    expect(dimIos.querySelector('[data-testid="android-liquid-glass"]')).toBeNull();
+    expect(JSON.parse(dimIos.getAttribute('data-style') || '{}').backgroundColor).not.toBe('transparent');
+  }));
+
+  test('Android GlassModal variant="sheet" (sheetRoundAll=false) passes square bottom corners to AndroidLiquidGlass', withDom(async (container, root) => {
+    const { SHAPE } = require('../src/theme/tokens');
+    mockPlatformOS = 'android';
+    mockApp = { glassStyle: 'regular' };
+
+    await act(async () => {
+      root.render(
+        <GlassModal visible onClose={jest.fn()} variant="sheet">
+          <span>bottom sheet</span>
+        </GlassModal>,
+      );
+    });
+
+    const glassLayer = container.querySelector('[data-testid="android-liquid-glass"]')!;
+    expect(glassLayer).not.toBeNull();
+    const glassStyle = JSON.parse(glassLayer.getAttribute('data-style') || '{}');
+    expect(glassStyle.borderTopLeftRadius).toBe(SHAPE.sheet);
+    expect(glassStyle.borderTopRightRadius).toBe(SHAPE.sheet);
+    expect(glassStyle.borderBottomLeftRadius).toBe(0);
+    expect(glassStyle.borderBottomRightRadius).toBe(0);
+
+    // Fallback rim inside AndroidLiquidGlass also keeps square bottom corners
+    const rimNode = Array.from(glassLayer.querySelectorAll('div')).find((el) => {
+      const st = JSON.parse(el.getAttribute('data-style') || '{}');
+      return st.borderWidth === 1;
+    });
+    expect(rimNode).toBeDefined();
+    const rimStyle = JSON.parse(rimNode!.getAttribute('data-style') || '{}');
+    expect(rimStyle.borderTopLeftRadius).toBe(SHAPE.sheet);
+    expect(rimStyle.borderTopRightRadius).toBe(SHAPE.sheet);
+    expect(rimStyle.borderBottomLeftRadius).toBe(0);
+    expect(rimStyle.borderBottomRightRadius).toBe(0);
+
+    // When sheetRoundAll=true, all four corners use SHAPE.sheet
+    await act(async () => {
+      root.render(
+        <GlassModal visible onClose={jest.fn()} variant="sheet" sheetRoundAll>
+          <span>rounded sheet</span>
+        </GlassModal>,
+      );
+    });
+    const roundedStyle = JSON.parse(
+      container.querySelector('[data-testid="android-liquid-glass"]')!.getAttribute('data-style') || '{}',
+    );
+    expect(roundedStyle.borderTopLeftRadius).toBe(SHAPE.sheet);
+    expect(roundedStyle.borderTopRightRadius).toBe(SHAPE.sheet);
+    expect(roundedStyle.borderBottomLeftRadius).toBe(SHAPE.sheet);
+    expect(roundedStyle.borderBottomRightRadius).toBe(SHAPE.sheet);
   }));
 });

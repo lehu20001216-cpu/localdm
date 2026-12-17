@@ -106,8 +106,8 @@ public sealed class PhaseSubmissionProgressTests
         return Assert.IsType<PhaseSubmissionProgress>(factory!.Invoke(null, [prompt, records, 6, roles]));
     }
 
-    private static string Serialize(PhaseSubmissionProgress progress) => JsonSerializer.Serialize(progress,
-        new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+    private static string Serialize(PhaseSubmissionProgress progress) =>
+        AntiLeakJson.Serialize(progress, AntiLeakJson.WebOptions);
 
     private static SecretSubmissionRecord Record(string submissionId, string roleId, string value, bool revealed) => new()
     {

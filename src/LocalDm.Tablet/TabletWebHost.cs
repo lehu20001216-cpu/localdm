@@ -408,6 +408,17 @@ public static partial class TabletWebHost
                 return Results.Json(new { claimed = true, roleId, sessionId, claimEpoch, sessionStarted });
             }
 
+            if (state.TryGetSeatOccupancy(roleId, key, out var lastSeenSecondsAgo, out var takeoverAvailableInSeconds))
+            {
+                return Results.Conflict(new
+                {
+                    claimed = false,
+                    reason = "TAKEN",
+                    lastSeenSecondsAgo,
+                    takeoverAvailableInSeconds,
+                });
+            }
+
             return Results.Conflict(new { claimed = false, reason = "TAKEN" });
         });
 
@@ -475,7 +486,9 @@ public static partial class TabletWebHost
                         var avatarMask = avatars.Count == 0
                             ? string.Empty
                             : string.Join(";", avatars.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}"));
-                        var deviceMask = string.Join(";", devices.Select(d => $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}:{d.RoleId}:{d.TakeoverToken}:{d.TakenOverRoleId}"));
+                        var deviceMask = string.Join(";", devices.Select(d => mine.Length == 0
+                            ? $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}:{d.RoleId}:{d.TakeoverToken}:{d.TakenOverRoleId}:{d.LastSeenSecondsAgo}:{d.TakeoverAvailableInSeconds}"
+                            : $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}:{d.RoleId}:{d.TakeoverToken}:{d.TakenOverRoleId}"));
                         var sessionStarted = SessionStarted(CurrentSession(source, liveId));
                         var coverUrl = state.IsConnectedCoverDevice(key) &&
                             WaitingCoverKey(content, (content as SwitchableTabletContent)?.Snapshot) is { } waitingPackage &&
@@ -1537,7 +1550,7 @@ public static partial class TabletWebHost
                 return Results.Unauthorized();
             }
 
-            if (!TryParseAfter(context, out var after))
+            if (!TryParseAfter(context, out var after) || !TryParseIncludeMessages(context, out var includeMessages))
             {
                 return Results.BadRequest();
             }
@@ -1547,7 +1560,7 @@ public static partial class TabletWebHost
                 ? await authoritative.InvokeWithCurrentSessionAsync(
                     liveId => state.CaptureTaskIdentity(liveId), context.RequestAborted)
                 : null;
-            var projection = await ui.ReadAsync(after, speechService.HostBusy, speechService.HostSpeaking, context.RequestAborted);
+            var projection = await ui.ReadAsync(after, speechService.HostBusy, speechService.HostSpeaking, includeMessages, context.RequestAborted);
             var result = await InvokeWithAuthoritativeSessionAsync<IResult>(
                 source,
                 liveId =>
@@ -1582,6 +1595,8 @@ public static partial class TabletWebHost
                         Controls = isAdmin ? projection.Controls : [],
                         HostActions = isAdmin ? projection.HostActions : null,
                         HostPaused = speechService.HostPaused,
+                        Messages = includeMessages ? enrichedBase.Messages : [],
+                        NextSequence = includeMessages ? enrichedBase.NextSequence : after,
                         PublicGuideCount = innerContent.PublicHandbookPageCount,
                         ReviewUnlocked = true,
                         ReviewPageCount = innerContent.TruthPageCount,
@@ -1612,6 +1627,7 @@ public static partial class TabletWebHost
                         enriched.State,
                         enriched.PhaseId,
                         enriched.Hint ?? string.Empty,
+                        includeMessages,
                         after,
                         enriched.NextSequence,
                         enriched.Messages.Count,
@@ -1983,6 +1999,26 @@ public static partial class TabletWebHost
         after = 0;
         if (!context.Request.Query.ContainsKey("after")) return true;
         return long.TryParse(context.Request.Query["after"], out after) && after >= 0;
+    }
+
+    private static bool TryParseIncludeMessages(HttpContext context, out bool includeMessages)
+    {
+        includeMessages = true;
+        if (!context.Request.Query.TryGetValue("includeMessages", out var raw)) return true;
+        var value = raw.ToString().Trim();
+        if (value is "0" || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase))
+        {
+            includeMessages = false;
+            return true;
+        }
+
+        if (value is "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
+        {
+            includeMessages = true;
+            return true;
+        }
+
+        return false;
     }
 
     private static async Task<(bool Valid, CardViewRequest? Request)> TryReadCardViewRequestAsync(

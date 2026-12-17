@@ -1,5 +1,5 @@
 import React, { useCallback, useState, useSyncExternalStore } from 'react';
-import { ScrollView, StyleSheet } from 'react-native';
+import { Image, ScrollView, StyleSheet } from 'react-native';
 import type { ImageSource } from 'expo-image';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
@@ -58,17 +58,24 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
   const avatar = React.useMemo(() => face && !readerAuthorizationPending
     ? seatImageSource(api, face) ?? null : null,
     [api, face, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online]);
+  const hasManual = app.handbookPageCount > 0 || (app.truthUnlocked && app.truthPageCount > 0);
+  const availableSections: V2Section[] = hasManual
+    ? ['book', 'cards', 'manual', 'talk', 'whisper']
+    : ['book', 'cards', 'talk', 'whisper'];
   const frame: Omit<FrameProps, 'section'> = {
     fresh,
+    availableSections,
     onSection: s => {
-      if (s === 'manual' && !app.handbookPageCount && !(app.truthUnlocked && app.truthPageCount)) return;
+      if (s === 'manual' && !hasManual) return;
       playSfx('tap');
       app.select(s);
     },
     seat: { name: role?.displayName ?? '未选角色', avatar, admin: app.isAdmin },
     onSeat: () => { playSfx('tap'); showSeat(true); },
     onDevices: () => { if (app.isAdmin) { playSfx('tap'); onDevices(); } },
-    phase: app.ui?.phaseIndex > 0 ? { number: app.ui.phaseIndex, name: app.ui.phaseTitle } : null,
+    phase: app.ui?.phaseIndex > 0
+      ? { number: app.ui.phaseIndex, name: app.ui.phaseTitle }
+      : { number: 0, name: app.ui?.phaseTitle || '等待开局' },
     onPhase: () => {
       playSfx('tap');
       if (!app.online) void app.refreshNow();
@@ -124,11 +131,16 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const pages: ReaderPageItem[] = [];
   if (b.hasCover) pages.push({ index: 0, pageNum: 0, isCover: true, source: b.cover });
   for (let n = 1; n <= b.pageCount; n++) {
-    // 即便跳页，也不给未拆正文生成图片请求；离线必须走已授权且已缓存的本座页。
+    // 绝不给未拆正文生成图片请求；离线必须走已授权且已缓存的本座页。
+    // 当前页与相邻页、以及跳页网格都应保留可渲染图源（含本地打包资源），避免退化为空白页。
     const available = app.pageAvailable(paging.sourcePage(n), b.pageKind);
-    const source = b.jumpOpen && available && n <= opened
-      ? resolveImageSource(pageImageSource(app, b.pageKind, paging.sourcePage(n))) : null;
-    pages.push({ index: pages.length, pageNum: n, source: typeof source === 'number' ? null : source, offlineMissing: !available });
+    const shouldResolve = available && n <= opened && (b.jumpOpen || Math.abs(n - page) <= 2);
+    const raw = shouldResolve ? resolveImageSource(pageImageSource(app, b.pageKind, paging.sourcePage(n))) : null;
+    const resolved: ImageSource | null =
+      typeof raw === 'number'
+        ? (typeof Image?.resolveAssetSource === 'function' ? Image.resolveAssetSource(raw) ?? null : null)
+        : raw;
+    pages.push({ index: pages.length, pageNum: n, source: resolved, offlineMissing: !available });
   }
   const layout = controls.settings.layout;
   const onLayout = (next: typeof layout) => {

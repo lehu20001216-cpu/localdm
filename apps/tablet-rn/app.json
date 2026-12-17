@@ -12,7 +12,7 @@
       "resizeMode": "contain"
     },
     "ios": {
-      "icon": "../tablet/design/logo.png",
+      "icon": "./assets/logo.png",
       "buildNumber": "3",
       "supportsTablet": true,
       "requireFullScreen": false,
@@ -62,7 +62,9 @@
       [
         "expo-navigation-bar",
         {
-          "hidden": true
+          "hidden": true,
+          "style": "auto",
+          "enforceContrast": false
         }
       ]
     ],
@@ -79,7 +81,8 @@
     },
     "androidStatusBar": {
       "hidden": true,
-      "translucent": false
+      "translucent": true,
+      "backgroundColor": "#00000000"
     }
   }
 }

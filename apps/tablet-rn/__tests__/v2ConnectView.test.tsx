@@ -113,12 +113,22 @@ function renderConnect(props: Partial<ConnectViewProps> = {}) {
 }
 
 describe('ConnectView', () => {
-  it('找上次且房间码未满 4 位时禁用连接钮并显示搜索中', () => {
+  it('找上次且房间码未满 4 位时禁用连接钮并显示搜索中（空心圆态，不叠加提交中转圈）', () => {
     const { container, root } = renderConnect({ status: 'probing-saved', roomCode: '' });
     expect(container.querySelector('[data-testid="connect-status-text"]')?.textContent).toBe('正在找上次连过的电脑');
     const btn = container.querySelector('[data-testid="connect-submit-btn"]') as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     expect(btn.textContent).toBe('搜索中');
+    expect(container.querySelector('[data-testid="connect-submit-btn-spinner"]')).toBeNull();
+
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced={false}>
+          <ConnectView status="not-found" roomCode="1234" busy />
+        </V2Provider>,
+      );
+    });
+    expect(container.querySelector('[data-testid="connect-submit-btn-spinner"]')).not.toBeNull();
     act(() => root.unmount());
   });
 

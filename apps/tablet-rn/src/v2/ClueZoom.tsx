@@ -5,7 +5,10 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation, interpolate, runOnJS, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
+import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
+import { WEB_NON_FOCUSABLE_PROPS, toggleButtonA11y } from '../components/webAria';
 import { rubberPosition, swipeSpring, swipeTarget, usePagedPosition } from '../utils/pagedPosition';
 import { ClueFace, faceRatio, faceSide, type ClueImage, type V2Clue } from './ClueCard';
 import { Capsule, IconButton, Rise, TextButton } from './kit';
@@ -17,19 +20,37 @@ interface Shared {
   groupName: (group: string) => string;
   onFlip: (id: string) => void;
   onToggleSeen: (id: string) => void;
+  onToggleBookmark?: (id: string) => void;
   onClose: () => void;
   /** 图面真的露出来后调一次，对应 app.inspectCard */
   onShown: (id: string) => void;
 }
 const flipLabel = (clue: V2Clue) => clue.showBack ? (clue.hasBack ? '看正面' : '合上卡背') : '翻面';
 const seenLabel = (clue: V2Clue) => clue.seen ? '取消已看过' : '标为已看过';
+const bookmarkLabel = (clue: V2Clue) => clue.bookmarked ? '取消收藏' : '收藏线索';
 
 const AnimatedBlur = Animated.createAnimatedComponent(BlurView);
 function Veil({ p }: { p?: SharedValue<number> }) {
-  const { c, dark } = useV2();
+  const { c, dark, glass, reduced } = useV2();
   const fade = useAnimatedStyle(() => ({ opacity: p ? p.value : 1 }));
   // 模糊层的父级不能带透明度，否则系统不画模糊；渐入改强度
   const blur = useAnimatedProps(() => ({ intensity: 60 * (p ? p.value : 1) }));
+  if (Platform.OS === 'android') {
+    return (
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, fade]}>
+        <AndroidLiquidGlass
+          dark={dark}
+          variant={glass}
+          role="veil"
+          baseColor={c.bg}
+          solidColor={c.bg}
+          veilOpacity={0.9}
+          reduced={reduced}
+          showRim={false}
+        />
+      </Animated.View>
+    );
+  }
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       {Platform.OS === 'web'
@@ -216,7 +237,13 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   const chrome = useAnimatedStyle(() => ({ opacity: p0.value * interpolate(scale.value, [1.05, 1.2], [1, 0], Extrapolation.CLAMP) }));
   if (!clue) return null;
   return (
-    <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
+    <WebDialogContainer
+      visible
+      onClose={close}
+      accessibilityLabel={`${p.groupName(clue.group)} 编号 ${clue.order}`}
+      accessibilityViewIsModal
+      style={[StyleSheet.absoluteFill, { zIndex: 50 }]}
+    >
       <Veil p={p0} />
       <GestureDetector gesture={gesture}>
         <Animated.View collapsable={false} style={[StyleSheet.absoluteFill, fly]}>
@@ -244,14 +271,19 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
         <Capsule>
           <IconButton icon="prv" label="上一张" disabled={index === 0} onPress={() => go(index - 1)} />
           <IconButton icon="flip" label={flipLabel(clue)} onPress={() => { setPeek(false); p.onFlip(clue.id); }} />
-          <TextButton testID="cards-focus-seen-btn" text={seenLabel(clue)} on={clue.seen} accessibilityState={{ selected: clue.seen }}
+          <TextButton testID="cards-focus-seen-btn" text={seenLabel(clue)} on={clue.seen} {...toggleButtonA11y(clue.seen)}
             onPress={() => p.onToggleSeen(clue.id)} style={{ paddingHorizontal: 14 }} />
+          {p.onToggleBookmark && (
+            <IconButton testID="cards-focus-bookmark-btn" icon={clue.bookmarked ? 'starFill' : 'star'} label={bookmarkLabel(clue)}
+              on={!!clue.bookmarked} accessibilityState={{ selected: !!clue.bookmarked }}
+              onPress={() => p.onToggleBookmark?.(clue.id)} />
+          )}
           {onToGroup ? <IconButton icon="fan" label="去线索页" onPress={onToGroup} />
             : onCompare && <IconButton icon="cols" label="并排" onPress={onCompare} />}
           <IconButton icon="nxt" label="下一张" disabled={index === last} onPress={() => go(index + 1)} />
         </Capsule>
       </Animated.View>
-    </View>
+    </WebDialogContainer>
   );
 }
 
@@ -276,9 +308,15 @@ export function ClueCompare({ first, second, onSwap, ...p }: Shared & { first: V
   useAndroidBack(85, true, () => { p.onClose(); return true; });
   const stack = tall && Math.max(first.ratio, second.ratio) > 1;
   return (
-    <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
+    <WebDialogContainer
+      visible
+      onClose={p.onClose}
+      accessibilityLabel="并排查看线索卡"
+      accessibilityViewIsModal
+      style={[StyleSheet.absoluteFill, { zIndex: 50 }]}
+    >
       <Veil />
-      <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="关闭并排查看" onPress={p.onClose} />
+      <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="关闭并排查看" {...WEB_NON_FOCUSABLE_PROPS} onPress={p.onClose} />
       <View testID="comparison-panes" pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.center, { flexDirection: stack ? 'column' : 'row', gap: stack ? 8 : 40, paddingBottom: 56 + db }]}>
         {[first, second].map((clue, i) => <Pane key={clue.id} clue={clue} name={i ? '第二张' : '第一张'} stack={stack} {...p} />)}
       </View>
@@ -288,7 +326,7 @@ export function ClueCompare({ first, second, onSwap, ...p }: Shared & { first: V
           <TextButton text="不并排了" onPress={p.onClose} style={{ paddingHorizontal: 14 }} />
         </Capsule>
       </View>
-    </View>
+    </WebDialogContainer>
   );
 }
 
@@ -348,7 +386,12 @@ function Pane({ clue, name, stack, ...p }: Shared & { clue: V2Clue; name: string
       </GestureDetector>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <IconButton icon="flip" size={20} label={`${name}，${flipLabel(clue)}`} onPress={() => { setPeek(false); p.onFlip(clue.id); }} />
-        <TextButton text={seenLabel(clue)} label={`${name}，${seenLabel(clue)}`} on={clue.seen} accessibilityState={{ selected: clue.seen }}
+        {p.onToggleBookmark && (
+          <IconButton testID={`compare-bookmark-btn-${clue.id}`} icon={clue.bookmarked ? 'starFill' : 'star'} size={20}
+            label={`${name}，${bookmarkLabel(clue)}`} on={!!clue.bookmarked} {...toggleButtonA11y(!!clue.bookmarked)}
+            onPress={() => p.onToggleBookmark?.(clue.id)} />
+        )}
+        <TextButton text={seenLabel(clue)} label={`${name}，${seenLabel(clue)}`} on={clue.seen} {...toggleButtonA11y(clue.seen)}
           onPress={() => p.onToggleSeen(clue.id)} textStyle={{ fontSize: 17 }} />
       </View>
     </Rise>

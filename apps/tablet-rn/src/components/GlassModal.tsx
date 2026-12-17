@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAndroidBack } from './androidSystemUi';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
@@ -9,7 +9,11 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { AndroidLiquidGlass } from './AndroidLiquidGlass';
 import { GlassSurface } from './GlassSurface';
+import { WebDialogContainer } from './WebDialogContainer';
+import { WEB_NON_FOCUSABLE_PROPS } from './webAria';
+import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION, SHAPE } from '../theme/tokens';
 import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
@@ -35,6 +39,8 @@ export function GlassModal({
   sheetInnerStyle,
   handleStyle,
   sheetStyle,
+  accessibilityLabel = '弹窗',
+  dismissible = true,
   children,
 }: {
   visible: boolean;
@@ -52,9 +58,38 @@ export function GlassModal({
   sheetInnerStyle?: StyleProp<ViewStyle>;
   handleStyle?: StyleProp<ViewStyle>;
   sheetStyle?: unknown;
+  accessibilityLabel?: string;
+  dismissible?: boolean;
   children: React.ReactNode;
 }) {
   const palette = useTheme();
+  const app = useAppState();
+  const [reduceTransparency, setReduceTransparency] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    let active = true;
+    let changed = false;
+    if (typeof AccessibilityInfo?.isReduceTransparencyEnabled === 'function') {
+      void AccessibilityInfo.isReduceTransparencyEnabled()
+        .then((enabled) => {
+          if (active && !changed) setReduceTransparency(Boolean(enabled));
+        })
+        .catch(() => {});
+    }
+    const sub =
+      typeof AccessibilityInfo?.addEventListener === 'function'
+        ? AccessibilityInfo.addEventListener('reduceTransparencyChanged', (enabled) => {
+            changed = true;
+            if (active) setReduceTransparency(Boolean(enabled));
+          })
+        : null;
+    return () => {
+      active = false;
+      sub?.remove?.();
+    };
+  }, []);
+
   useAndroidBack(100, visible, () => { onClose(); return true; });
   const progress = useSharedValue(0);
   const dragY = useSharedValue(0);
@@ -104,13 +139,29 @@ export function GlassModal({
 
   if (!visible) return null;
 
+  const androidGlassPref = reduceTransparency ? 'solid' : app.glassStyle;
+  const useAndroidBlurVeil =
+    Platform.OS === 'android' &&
+    blurDim &&
+    !transparentDim &&
+    !dimBackground &&
+    androidGlassPref !== 'solid';
+
   return (
-    <View style={styles.overlay} pointerEvents="box-none">
+    <WebDialogContainer
+      visible={visible}
+      onClose={onClose}
+      dismissible={dismissible}
+      accessibilityLabel={accessibilityLabel}
+      style={styles.overlay}
+      pointerEvents="box-none"
+    >
       <Animated.View
+        testID="glass-modal-dim"
         style={[
           styles.dim,
           {
-            backgroundColor: transparentDim
+            backgroundColor: transparentDim || useAndroidBlurVeil
               ? 'transparent'
               : dimBackground ? dimBackground : blurDim
                 ? palette.isDark
@@ -127,7 +178,24 @@ export function GlassModal({
           dimStyle,
         ]}
       >
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        {useAndroidBlurVeil ? (
+          <AndroidLiquidGlass
+            dark={palette.isDark}
+            variant={androidGlassPref}
+            role="veil"
+            baseColor={palette.isDark ? APP_COLORS.nightDeep : COLORS.day.bg}
+            veilOpacity={palette.isDark ? 0.56 : 0.28}
+            showRim={false}
+            reduceTransparency={reduceTransparency}
+          />
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="关闭弹窗"
+          {...WEB_NON_FOCUSABLE_PROPS}
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+        />
       </Animated.View>
 
       <KeyboardAvoidingView
@@ -185,7 +253,7 @@ export function GlassModal({
           </Animated.View>
         )}
       </KeyboardAvoidingView>
-    </View>
+    </WebDialogContainer>
   );
 }
 

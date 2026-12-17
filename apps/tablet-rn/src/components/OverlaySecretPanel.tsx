@@ -13,6 +13,8 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import Animated, { runOnUI, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { swipeSpring } from '../utils/pagedPosition';
 import { GlassSurface } from './GlassSurface';
+import { WebDialogContainer } from './WebDialogContainer';
+import { toggleButtonA11y } from './webAria';
 import type { TabletSubmissionItem } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
@@ -57,6 +59,8 @@ export interface OverlaySecretPanelProps {
   draftVal: string;
   maskedCount: number;
   sent: boolean;
+  canEdit?: boolean;
+  onStartEdit?: () => void;
   online: boolean;
   sending: boolean;
   error?: string | null;
@@ -94,6 +98,8 @@ function Question({
   draftVal,
   maskedCount,
   sent,
+  canEdit = false,
+  onStartEdit,
   online,
   sending,
   error,
@@ -206,13 +212,13 @@ function Question({
   }, [motion.ringFill, reducedMotion, targetRatio]);
 
   const hasChoice = !isChoice || selected.length > 0;
-  const codeDone = !showPasscode || draftVal.length >= 4;
-  const shortDone = !isShortAnswer || draftVal.trim().length > 0;
+  const codeDone = !showPasscode || (draftVal.trim().length > 0 && draftVal.trim().length <= 128);
+  const shortDone = !isShortAnswer || (draftVal.trim().length > 0 && draftVal.trim().length <= 500);
   const ready = !sent && !sending && online && (pager?.ready ?? (hasChoice && codeDone && shortDone));
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
 
-  /** 短答字数环：strokeDashoffset 从上一比例平滑到当前比例（t7s6.countRing 的 1/60 步长）。 */
-  const countTarget = Math.min(1, draftVal.length / 60);
+  /** 短答字数环：strokeDashoffset 从上一比例平滑到当前比例（按 500 字上限）。 */
+  const countTarget = Math.min(1, draftVal.length / 500);
   const [countRatio, setCountRatio] = useState(countTarget);
   const countRef = useRef(countTarget);
   useEffect(() => {
@@ -264,7 +270,13 @@ function Question({
   });
 
   return (
-    <View style={styles.ovRoot} pointerEvents="box-none">
+    <WebDialogContainer
+      visible
+      dismissible={false}
+      accessibilityLabel={primary.title || '私密答题'}
+      style={styles.ovRoot}
+      pointerEvents="box-none"
+    >
       <View
         pointerEvents="none"
         style={[
@@ -405,8 +417,7 @@ function Question({
                     editable={!sending}
                     secureTextEntry
                     onChangeText={onChangeCode}
-                    keyboardType="number-pad"
-                    maxLength={4}
+                    maxLength={128}
                     style={styles.ovHiddenInput}
                     accessibilityLabel="输入密码"
                   />
@@ -429,7 +440,7 @@ function Question({
                   editable={!sending}
                   value={draftVal}
                   onChangeText={onChangeShort}
-                  maxLength={60}
+                  maxLength={500}
                   placeholder="写下你的回答…"
                   placeholderTextColor={palette.ink3}
                   style={[
@@ -447,7 +458,7 @@ function Question({
                 />
                 <View style={styles.ovShortCountRow}>
                   <Text style={[styles.ovShortRingTextInline, { color: palette.ink3 }, FONT.tabularNums]}>
-                    {draftVal.length}/60
+                    {draftVal.length}/500
                   </Text>
                   <Svg width={26} height={26} viewBox="0 0 26 26" style={{ transform: [{ rotate: '-90deg' }] }}>
                     <Circle cx={13} cy={13} r={10} stroke={palette.inkFaint} strokeWidth={2.2} fill="none" />
@@ -538,6 +549,17 @@ function Question({
                   : '只有主持人看得到'}
               </Text>
             </View>
+            {sent && canEdit && onStartEdit ? (
+              <ActionPressable
+                testID="secret-edit-btn"
+                accessibilityRole="button"
+                accessibilityLabel="修改答案"
+                onPress={onStartEdit}
+                style={{ minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', alignItems: 'center' }}
+              >
+                <Text style={{ color: palette.brass, fontFamily: FONT.sans, fontSize: 15 }}>修改答案</Text>
+              </ActionPressable>
+            ) : null}
             <View style={styles.ovRingBox}>
               <Svg width={56} height={56} viewBox="0 0 56 56" style={{ transform: [{ rotate: '-90deg' }] }}>
                 <Circle
@@ -568,7 +590,7 @@ function Question({
           </MotionView>
         </GlassSurface>
       </MotionView>
-    </View>
+    </WebDialogContainer>
   );
 }
 
@@ -609,9 +631,8 @@ function OptionCard({
     >
       <ActionPressable
         testID={`secret-opt-press-${index}`}
-        accessibilityRole="button"
+        {...toggleButtonA11y(picked)}
         accessibilityLabel={label}
-        accessibilityState={{ selected: picked }}
         onPress={onPress}
         style={[
           styles.ovOptInner,

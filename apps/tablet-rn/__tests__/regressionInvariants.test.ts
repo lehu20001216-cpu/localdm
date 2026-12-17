@@ -8,13 +8,11 @@ import * as ts from 'typescript';
  * 1. 线索卡缩略条与选卡列表严禁使用虚拟化卸载组件（FlatList / VirtualizedList / SectionList），
  *    且 OfflineReaderCache 必须全量授权已发线索卡与角色本页面。
  * 2. Reanimated worklet / Gesture 回调严禁直接捕获 app. / readerCache. / readerNotes. / api. 实例。
- * 3. 原生画布（NativePencilCanvas / Flutter 原生视图）严禁被 opacity: 0 遮挡触摸。
+ * 3. 原生画布（NativePencilCanvas）严禁被 opacity: 0 遮挡触摸。
  * 4. 角色本翻页与跳页必须受 openedPages 上限约束，同时手册 / 真相 / 已发线索全量可看。
  */
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 const RN_SRC_ROOT = path.resolve(__dirname, '..', 'src');
-const FLUTTER_LIB_ROOT = path.join(REPO_ROOT, 'apps', 'tablet', 'lib');
 const SOURCE_EXT = new Set(['.ts', '.tsx']);
 const BANNED_LIST_COMPONENTS = new Set(['FlatList', 'VirtualizedList', 'SectionList']);
 const INSTANCE_ROOTS = new Set(['app', 'readerCache', 'readerNotes', 'api']);
@@ -350,7 +348,7 @@ describe('平板端防退化机械守卫', () => {
     ).toBe('');
   });
 
-  it('守卫 3：RN 与 Flutter 原生画布禁止使用 opacity: 0 遮挡触摸', () => {
+  it('守卫 3：RN 原生画布禁止使用 opacity: 0 遮挡触摸', () => {
     const offenses: string[] = [];
     const zeroOpacity = /\bopacity\s*:\s*0(?:\.0+)?\b/;
 
@@ -363,19 +361,6 @@ describe('平板端防退化机械守卫', () => {
         const windowText = lines.slice(Math.max(0, idx - 6), Math.min(lines.length, idx + 8)).join('\n');
         if (zeroOpacity.test(windowText)) {
           offenses.push(`  src/${rel}:${idx + 1} NativePencilCanvas 附近存在 opacity: 0`);
-        }
-      });
-    }
-
-    for (const full of walk(FLUTTER_LIB_ROOT, new Set(['.dart']))) {
-      const rel = path.relative(REPO_ROOT, full).split(path.sep).join('/');
-      const raw = fs.readFileSync(full, 'utf8');
-      const lines = raw.split(/\r?\n/);
-      lines.forEach((line, idx) => {
-        if (!/(PencilKit|UiKitView|AndroidView|NativePencilCanvas)/.test(line)) return;
-        const windowText = lines.slice(Math.max(0, idx - 6), Math.min(lines.length, idx + 6)).join('\n');
-        if (/\bOpacity\s*\(\s*opacity\s*:\s*0(?:\.0+)?\b/.test(windowText)) {
-          offenses.push(`  ${rel}:${idx + 1} 原生画布附近存在 Opacity(opacity: 0)`);
         }
       });
     }
@@ -437,7 +422,7 @@ describe('平板端防退化机械守卫', () => {
     expect(readRel('screens/ChatPort.tsx')).toContain('cardThumbImageSource');
     expect(readRel('screens/Shell.tsx')).not.toContain('cardImageSource(');
 
-    for (const imgRel of ['v2/PickView.tsx', 'components/ReadingSheet.tsx']) {
+    for (const imgRel of ['v2/PickView.tsx']) {
       expect(readRel(imgRel)).toContain('cachePolicy="memory-disk"');
     }
   });

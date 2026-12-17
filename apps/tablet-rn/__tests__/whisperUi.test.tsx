@@ -185,9 +185,6 @@ jest.mock('../src/data/rolePdfExport', () => ({
 jest.mock('../src/components/GlassSurface', () => ({
   GlassSurface: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
-jest.mock('../src/components/ReadingSheet', () => ({ ReadingSheet: () => null }));
-jest.mock('../src/components/PhaseSheet', () => ({ PhaseSheet: () => null }));
-jest.mock('../src/components/RoleSheet', () => ({ RoleSheet: () => null }));
 jest.mock('../src/screens/ReaderScreen', () => ({ ReaderScreen: () => null }));
 jest.mock('../src/screens/CardsScreen', () => ({ CardsScreen: () => null }));
 jest.mock('../src/screens/TalkScreen', () => {
