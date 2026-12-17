@@ -61,7 +61,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SwitchableTabletContent _content = new();
     private ScriptPackage? _package;
-    private WebApplication? _server;
+    private volatile WebApplication? _server;
     private string _status = "平板入口还没有启动。";
     private string _headline = "平板服务没有启动";
     private string? _errorText;
@@ -83,6 +83,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private DictationRecognizer? _dictationRecognizer;
     private TabletRecordingGate? _recordingGate;
     private readonly ITabletAudioLibrary _audioLibrary;
+    private readonly Action<Action> _dispatchToUi;
 
     /// <summary>本局临时语音缓存：玩家原声留存与回放。散局 / 换本时清空。</summary>
     private readonly TabletRecordingCache _recordingCache = new();
@@ -98,7 +99,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         string? grantStorePath = null,
         ITabletImageScaler? imageScaler = null,
         ITabletWhisper? whisper = null,
-        LocalDm.Core.Ports.IReadingProgressStore? readingProgressStore = null)
+        LocalDm.Core.Ports.IReadingProgressStore? readingProgressStore = null,
+        Action<Action>? dispatchToUi = null)
     {
         _feed = feed;
         _grantStorePath = grantStorePath;
@@ -110,6 +112,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         _whisper = whisper;
         _ui = ui;
         _flow = flow;
+        _dispatchToUi = dispatchToUi ?? DispatchToWpfUi;
         _audioLibrary = new CurrentPackageAudioLibrary(
             () => _package,
             string.IsNullOrEmpty(grantStorePath) ? null : Path.GetDirectoryName(grantStorePath));
@@ -132,7 +135,30 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             }
             return Task.CompletedTask;
         }, () => IsRunning && AdminCount > 0);
-        TabletSessions.Changed += RefreshJoined;
+        TabletSessions.Changed += OnTabletSessionsChanged;
+    }
+
+    private static void DispatchToWpfUi(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+        {
+            return;
+        }
+
+        _ = dispatcher.BeginInvoke(action);
+    }
+
+    private void OnTabletSessionsChanged()
+    {
+        if (_disposed) return;
+        RefreshJoined();
     }
 
     public string HostId => _hostId;
@@ -194,7 +220,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     var assetsRoot = TabletAssetRoot.Resolve(packagePath, ensured.Tablet);
                     var nextContent = await Task.Run(() =>
                         new PackageTabletContent(ensured, assetsRoot, _content.GameId, PublicIntroService.SeatThumbnail, packagePath));
-                    await ResetStateAsync(state => _content.SetAsync(state, nextContent));
+                    _content.ReplaceContentInPlace(nextContent);
+                    SyncReadyState();
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -634,6 +661,13 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 
     private void RefreshJoined()
     {
+        if (_disposed) return;
+        _dispatchToUi(RefreshJoinedCore);
+    }
+
+    private void RefreshJoinedCore()
+    {
+        if (_disposed) return;
         var server = _server;
         if (server is null)
         {
@@ -646,7 +680,21 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
-        var state = server.Services.GetRequiredService<TabletSpikeState>();
+        TabletSpikeState state;
+        try
+        {
+            state = server.Services.GetRequiredService<TabletSpikeState>();
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        if (_disposed || !ReferenceEquals(_server, server))
+        {
+            return;
+        }
+
         AdminCount = state.AdminCount;
         ConnectedDevices = state.ConnectedDevices()
             .Select(d => new JoinedDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online))
@@ -834,7 +882,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
-        TabletSessions.Changed -= RefreshJoined;
+        TabletSessions.Changed -= OnTabletSessionsChanged;
         _recordingGate = null;
         DisposeDictationRecognizer();
         // 关闭应用时只释放宿主，不从退出线程修改仍绑定到 WPF 的集合。

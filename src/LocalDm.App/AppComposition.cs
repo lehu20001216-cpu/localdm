@@ -191,7 +191,7 @@ public sealed class AppComposition : IDisposable
             System.Windows.Application.Current.Dispatcher);
         var tablet = new TabletJoinViewModel(
             feedSource,
-            speech: new TabletSpeechBridge(host, System.Windows.Application.Current.Dispatcher),
+            speech: new TabletSpeechBridge(host, System.Windows.Application.Current.Dispatcher, () => setup.SpeechSpeed),
             ui: new CurrentSessionTabletUiSource(feedSource, host.Session, System.Windows.Application.Current.Dispatcher)
             {
                 Host = host,
@@ -244,13 +244,24 @@ public sealed class AppComposition : IDisposable
                 or nameof(HostViewModel.CuePlaybackCursor)
                 or nameof(HostViewModel.CountdownSnapshot)
                 or nameof(HostViewModel.HintTopics)
-                or nameof(HostViewModel.HintTopicStates))
+                or nameof(HostViewModel.HintTopicStates)
+                or nameof(HostViewModel.ShowOpeningSpeech)
+                or nameof(HostViewModel.ShowSuggestions)
+                or nameof(HostViewModel.CanReplay)
+                or nameof(HostViewModel.CanReplayPhaseScript))
             {
                 tablet.NotifyTabletEvent("state");
             }
             else if (e.PropertyName is nameof(HostViewModel.CurrentSpeechSentenceIndex))
             {
                 tablet.NotifyTabletEvent("speech");
+            }
+        };
+        setup.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(SetupViewModel.SpeechSpeed))
+            {
+                tablet.NotifyTabletEvent("state");
             }
         };
         setup.Tablet = tablet;
@@ -327,6 +338,7 @@ public sealed class AppComposition : IDisposable
             host.ApplySettingsTabletMentionOnly(saved.TabletMentionOnly);
             _dictation?.Configure(ToDictationOptions(saved));
             ApplyUiSettings?.Invoke(saved);
+            tablet.NotifyTabletEvent("state");
         };
 
         // 启动时先把上次的缩放与对话宽度交给窗口。
