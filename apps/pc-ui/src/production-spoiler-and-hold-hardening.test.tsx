@@ -1,4 +1,6 @@
 import '@testing-library/jest-dom/vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
@@ -103,12 +105,17 @@ function createActiveSnapshot(): PcShellSnapshot {
   }
 }
 
-function renderActiveHost(snapshot = createActiveSnapshot()) {
+function renderActiveHost(initialSnapshot = createActiveSnapshot()) {
+  let currentSnapshot = initialSnapshot
+  const listeners = new Set<(next: PcShellSnapshot) => void>()
   const sent: PcActionRequest[] = []
   const adapter = {
-    getShellState: () => snapshot,
-    subscribeShell: () => () => {},
-    readShellState: async () => snapshot,
+    getShellState: () => currentSnapshot,
+    subscribeShell: (listener: (next: PcShellSnapshot) => void) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    readShellState: async () => currentSnapshot,
     dispose: () => {},
     command: vi.fn(async (req: PcActionRequest) => {
       sent.push(req)
@@ -116,7 +123,13 @@ function renderActiveHost(snapshot = createActiveSnapshot()) {
     }),
   } as unknown as WebView2Adapter
   render(<ProductionShell adapter={adapter} />)
-  return { sent }
+  const updateSnapshot = (next: PcShellSnapshot) => {
+    currentSnapshot = next
+    act(() => {
+      for (const listener of listeners) listener(next)
+    })
+  }
+  return { sent, updateSnapshot }
 }
 
 function unlockEmergencyDm() {
@@ -180,6 +193,30 @@ describe('PC 客厅大屏防剧透与应急主持锁', () => {
     expect(screen.queryByRole('button', { name: '私发线索' })).toBeNull()
     expect(screen.queryByRole('button', { name: '推理进度' })).toBeNull()
     expect(screen.getByTestId('emergency-dm-lock-banner')).toBeInTheDocument()
+  })
+
+  it('会话回到 Prepared 状态时自动重新锁定应急主持并关闭已打开的应急/私密侧栏', () => {
+    const initial = createActiveSnapshot()
+    const { updateSnapshot } = renderActiveHost(initial)
+
+    unlockEmergencyDm()
+    fireEvent.click(screen.getByRole('button', { name: '推理进度' }))
+    expect(screen.getByText('已锁定真凶动机')).toBeInTheDocument()
+
+    // 切回 Prepared 状态
+    updateSnapshot({
+      ...initial,
+      session: { ...initial.session, state: 'Prepared', revision: 5 },
+    })
+
+    // 再次进入 Playing 状态时，应急主持应保持锁定且之前的「推理进度」侧栏已关闭
+    updateSnapshot({
+      ...initial,
+      session: { ...initial.session, state: 'Playing', revision: 6 },
+    })
+    expect(screen.getByTestId('emergency-dm-lock-banner')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '推理进度' })).toBeNull()
+    expect(screen.queryByText('已锁定真凶动机')).toBeNull()
   })
 })
 
@@ -245,5 +282,10 @@ describe('PC 破坏性操作 900ms 长按确认', () => {
     expect(sent.some(c => c.command === 'session.reveal')).toBe(false)
     await act(async () => { fireEvent.click(revealBtn) })
     expect(sent.filter(c => c.command === 'session.reveal')).toHaveLength(1)
+  })
+
+  it('ProductionShell 中所有 completeAction 与 revealAction 均不得通过单击 ActionButton 渲染', () => {
+    const source = readFileSync(resolve(__dirname, 'ProductionShell.tsx'), 'utf8')
+    expect(source).not.toMatch(/<ActionButton\b[^>]*\b(?:completeAction|revealAction)\b/)
   })
 })

@@ -1468,7 +1468,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
           </div>
         </div>
         {completeAction && (
-          <ActionButton action={{ ...completeAction, enabled: completeAction.enabled && revealRecapVisible }} run={run} variant="default" size="sm" className="fy-truth-end cta press end" testId="end-cta" />
+          <HoldActionButton action={{ ...completeAction, enabled: completeAction.enabled && revealRecapVisible }} run={run} variant="default" size="sm" className="fy-truth-end cta press end" testId="end-cta" />
         )}
       </>
     )}
@@ -5314,12 +5314,17 @@ function ProductionHost({
   }, [run, showEdgeHandle, setStageControlOpen])
 
   const [emergencyDmUnlocked, setEmergencyDmUnlocked] = useState(false)
-  useEffect(() => {
+  const [side, setSide] = useState<'指引'|'私发线索'|'推理进度'|'已公开的线索'|'私密音频'|'私密提交'|'专属卡授权'|'应急主持'|null>(null)
+  const lockEmergencyDm = useCallback(() => {
     setEmergencyDmUnlocked(false)
-  }, [session.sessionId])
+    setSide(current => (current === '私发线索' || current === '推理进度' || current === '应急主持' ? null : current))
+  }, [])
   useEffect(() => {
-    if (session.state === 'Prepared') setEmergencyDmUnlocked(false)
-  }, [session.state])
+    lockEmergencyDm()
+  }, [session.sessionId, lockEmergencyDm])
+  useEffect(() => {
+    if (session.state === 'Prepared') lockEmergencyDm()
+  }, [session.state, lockEmergencyDm])
 
   const stageControlBody = (
     <StageControlBody
@@ -5338,12 +5343,6 @@ function ProductionHost({
       onOpenQr={onOpenQr}
     />
   )
-
-  const [side, setSide] = useState<'指引'|'私发线索'|'推理进度'|'已公开的线索'|'私密音频'|'私密提交'|'专属卡授权'|'应急主持'|null>(null)
-  const lockEmergencyDm = useCallback(() => {
-    setEmergencyDmUnlocked(false)
-    setSide(current => (current === '私发线索' || current === '推理进度' || current === '应急主持' ? null : current))
-  }, [])
   useEffect(() => {
     if (side && side !== '私发线索') setAdminSeatKey(null)
   }, [side])

@@ -450,6 +450,8 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
         ],
       } })
     })
+    await page.getByTestId('emergency-dm-toggle').click()
+    await page.getByTestId('emergency-dm-unlock').click()
     await page.getByRole('button', { name: '私发线索', exact: true }).click()
     await expect(page.getByTestId('private-clue-section')).toBeVisible()
     const count = () => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } })
