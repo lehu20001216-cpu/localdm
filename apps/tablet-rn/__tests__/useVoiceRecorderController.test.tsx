@@ -740,4 +740,164 @@ describe('useVoiceRecorderController hook lifecycle', () => {
     });
     expect(getController().voiceMode).toBe('recording');
   }));
+
+  test('blocks startVoice and keeps voiceBusy=true while recording cancel awaits resetAudioModeBestEffort', withDom(async (root) => {
+    const appRef = { current: makeApp() };
+    let resolveResetAudio!: () => void;
+    mockSetAudioMode.mockImplementation((mode?: { allowsRecording?: boolean }) => {
+      if (mode?.allowsRecording === false) {
+        return new Promise<void>((resolve) => {
+          resolveResetAudio = resolve;
+        });
+      }
+      return Promise.resolve();
+    });
+
+    const { Harness, getController } = createHarness(appRef);
+
+    await act(async () => {
+      root.render(<Harness />);
+    });
+
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+    expect(mockAudioRecorder.record).toHaveBeenCalledTimes(1);
+
+    // Cancel recording; stop() resolves immediately, but resetAudioModeBestEffort stays pending.
+    await act(async () => {
+      emitAppState('background');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockAudioRecorder.stop).toHaveBeenCalledTimes(1);
+    expect(getController().voiceMode).toBe('idle');
+    expect(getController().voiceBusy).toBe(true);
+
+    // Returning to foreground and immediately pressing record must be blocked until audio mode reset finishes.
+    await act(async () => {
+      emitAppState('active');
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(getController().voiceBusy).toBe(true);
+    expect(mockAudioRecorder.record).toHaveBeenCalledTimes(1);
+    expect(
+      mockSetAudioMode.mock.calls.filter((call) => call[0]?.allowsRecording === true),
+    ).toHaveLength(1);
+
+    // Once resetAudioModeBestEffort resolves, voiceBusy clears and a new recording starts cleanly.
+    await act(async () => {
+      resolveResetAudio();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getController().voiceBusy).toBe(false);
+
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+    expect(mockAudioRecorder.record).toHaveBeenCalledTimes(2);
+  }));
+
+  test('blocks startVoice and keeps voiceBusy=true while preparing cancel awaits prepared.stop() and resetAudioModeBestEffort', withDom(async (root) => {
+    const appRef = { current: makeApp() };
+    let resolveBeforeRecord!: () => void;
+    let firstAttempt = true;
+    let resolvePreparedStop!: () => void;
+    let resolveResetAudio!: () => void;
+    let deferResetAudio = true;
+
+    mockAudioRecorder.stop.mockImplementationOnce(
+      () => new Promise<void>((resolve) => {
+        resolvePreparedStop = resolve;
+      }),
+    );
+    mockSetAudioMode.mockImplementation((mode?: { allowsRecording?: boolean }) => {
+      if (mode?.allowsRecording === false && deferResetAudio) {
+        deferResetAudio = false;
+        return new Promise<void>((resolve) => {
+          resolveResetAudio = resolve;
+        });
+      }
+      return Promise.resolve();
+    });
+
+    const { Harness, getController } = createHarness(appRef, {
+      onBeforeRecord: async () => {
+        if (firstAttempt) {
+          firstAttempt = false;
+          await new Promise<void>((resolve) => {
+            resolveBeforeRecord = resolve;
+          });
+        }
+      },
+    });
+
+    await act(async () => {
+      root.render(<Harness />);
+    });
+
+    // Start recording and pause in preparing after prepareToRecordAsync has populated preparedRecorderRef.
+    let firstStart!: Promise<void>;
+    await act(async () => {
+      firstStart = getController().startVoice();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getController().voiceMode).toBe('preparing');
+    expect(mockAudioRecorder.prepareToRecordAsync).toHaveBeenCalledTimes(1);
+    expect(mockAudioRecorder.record).not.toHaveBeenCalled();
+
+    // Cancel during preparing while prepared.stop() hangs.
+    await act(async () => {
+      emitAppState('background');
+      await Promise.resolve();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(getController().voiceBusy).toBe(true);
+    expect(mockAudioRecorder.stop).toHaveBeenCalledTimes(1);
+
+    // Returning to foreground and immediately calling startVoice() must be blocked while prepared.stop() is pending.
+    await act(async () => {
+      emitAppState('active');
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(getController().voiceBusy).toBe(true);
+    expect(mockAudioRecorder.prepareToRecordAsync).toHaveBeenCalledTimes(1);
+    expect(mockAudioRecorder.record).not.toHaveBeenCalled();
+
+    // Resolve prepared.stop(); resetAudioModeBestEffort is still pending so startVoice() must remain blocked.
+    await act(async () => {
+      resolvePreparedStop();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getController().voiceBusy).toBe(true);
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(mockAudioRecorder.prepareToRecordAsync).toHaveBeenCalledTimes(1);
+
+    // Resolve resetAudioModeBestEffort (and stale onBeforeRecord); lock releases and re-record succeeds.
+    await act(async () => {
+      resolveResetAudio();
+      resolveBeforeRecord();
+      await firstStart;
+      await Promise.resolve();
+    });
+    expect(getController().voiceBusy).toBe(false);
+
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+    expect(mockAudioRecorder.prepareToRecordAsync).toHaveBeenCalledTimes(2);
+    expect(mockAudioRecorder.record).toHaveBeenCalledTimes(1);
+  }));
 });

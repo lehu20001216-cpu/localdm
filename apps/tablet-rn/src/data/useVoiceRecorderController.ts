@@ -278,7 +278,8 @@ export function useVoiceRecorderController<TBefore = void>(
     if (mountedRef.current) setSecs(0);
 
     if (mode === 'preparing') {
-      phaseRef.current = 'idle';
+      phaseRef.current = 'stopping';
+      if (mountedRef.current) setCancelling(true);
       recordingIdentityRef.current = null;
       const prepared = preparedRecorderRef.current;
       preparedRecorderRef.current = null;
@@ -286,15 +287,23 @@ export function useVoiceRecorderController<TBefore = void>(
       if (options?.reason && options?.message) {
         reportInterruption(options.reason, options.message);
       }
-      if (prepared) {
-        try {
-          await stopRecorderWithTimeout(prepared.stop());
-        } catch {
-          // ignore
+      try {
+        if (prepared) {
+          try {
+            await stopRecorderWithTimeout(prepared.stop());
+          } catch {
+            // ignore
+          }
+          deleteTempFileBestEffort(prepared.uri);
         }
-        deleteTempFileBestEffort(prepared.uri);
+        await resetAudioModeBestEffort();
+      } finally {
+        preparedRecorderRef.current = null;
+        if (phaseRef.current === 'stopping') {
+          phaseRef.current = 'idle';
+        }
+        if (mountedRef.current) setCancelling(false);
       }
-      await resetAudioModeBestEffort();
       return;
     }
 
@@ -315,11 +324,15 @@ export function useVoiceRecorderController<TBefore = void>(
     } catch {
       deleteTempFileBestEffort(activeRecorder.uri);
     } finally {
-      if (phaseRef.current === 'stopping') {
-        phaseRef.current = 'idle';
+      try {
+        await resetAudioModeBestEffort();
+      } finally {
+        preparedRecorderRef.current = null;
+        if (phaseRef.current === 'stopping') {
+          phaseRef.current = 'idle';
+        }
+        if (mountedRef.current) setCancelling(false);
       }
-      await resetAudioModeBestEffort();
-      if (mountedRef.current) setCancelling(false);
     }
   }, [clearTimer, notifySessionEndedBestEffort, reportInterruption, updateVoiceMode]);
 

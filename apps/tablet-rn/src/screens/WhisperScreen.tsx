@@ -756,7 +756,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
     [setDraftState],
   );
 
-  const { voiceMode, voiceBusy, secs, toggleVoice } = useVoiceRecorderController({
+  const { voiceMode, voiceBusy, secs, toggleVoice, clearInterruption } = useVoiceRecorderController({
     app,
     hostBusy,
     hostSpeaking,
@@ -875,17 +875,17 @@ const WhisperComposer = React.memo(function WhisperComposer({
   const availableWidth = useWindowDimensions().width - 2 * privacyInset;
   if (renderInput) {
     const insertion = draftState.voiceInsertion;
-    const canUndoVoice = voiceMode === 'idle' && !!insertion && draft === insertion.after;
+    const canUndoVoice = voiceMode === 'idle' && !voiceBusy && !!insertion && draft === insertion.after;
     return renderInput({
       draft, attachedCardIds: selectedCards.map(card => card.cardId),
-      onDraftChange: text => { updateDraft(text); if (error) setError(null); },
+      onDraftChange: text => { updateDraft(text); if (error) { setError(null); clearInterruption(); } },
       onAttachCardsChange: handleConfirmCards,
       pendingReply: isPendingReply,
-      inputLocked: !myRoleId || voiceMode !== 'idle' || app.readerAuthorizationPending,
+      inputLocked: !myRoleId || voiceMode !== 'idle' || voiceBusy || app.readerAuthorizationPending,
       onSend: () => { if (!app.pendingWhisper && !app.readerAuthorizationPending) void handleSend(); },
       onOfflineSend: () => setError('离线，草稿已保留，联网后请手动发送'),
-      tip: error, onDismissTip: () => setError(null),
-      voiceState: voiceMode === 'preparing' ? 'recording' : voiceMode, voiceSeconds: secs,
+      tip: error, onDismissTip: () => { setError(null); clearInterruption(); },
+      voiceState: voiceBusy ? 'transcribing' : voiceMode === 'preparing' ? 'recording' : voiceMode, voiceSeconds: secs,
       onMicPress: toggleVoice,
       canUndoVoice,
       onUndoVoice: () => {
@@ -948,7 +948,10 @@ const WhisperComposer = React.memo(function WhisperComposer({
               value={draft}
               onChangeText={(text) => {
                 updateDraft(text);
-                if (error) setError(null);
+                if (error) {
+                  setError(null);
+                  clearInterruption();
+                }
               }}
               editable={voiceMode === 'idle'}
               maxLength={300}
