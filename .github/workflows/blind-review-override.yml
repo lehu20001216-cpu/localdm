@@ -1,0 +1,154 @@
+name: Blind Review Override Audit
+
+on:
+  pull_request:
+    types: [opened, edited, labeled, unlabeled, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blind-review-override-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate-override:
+    name: Validate Hotfix Override Reason
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      overridden: ${{ steps.check.outputs.overridden }}
+      override_labels: ${{ steps.check.outputs.override_labels }}
+      override_reason: ${{ steps.check.outputs.override_reason }}
+      head_sha: ${{ steps.check.outputs.head_sha }}
+    steps:
+      - name: Check override labels and Override-Reason
+        id: check
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (!pr) {
+              core.setOutput('overridden', 'false');
+              return;
+            }
+
+            const labels = (pr.labels || []).map(l => String(l.name || '').toLowerCase());
+            const overrideLabels = labels.filter(l => l === 'hotfix' || l === 'emergency-override').sort();
+
+            if (overrideLabels.length === 0) {
+              core.setOutput('overridden', 'false');
+              await core.summary
+                .addHeading('Blind Review Override Check', 2)
+                .addRaw('No `hotfix` or `emergency-override` label present. Standard blind-review governance applies.\n')
+                .write();
+              return;
+            }
+
+            const body = pr.body || '';
+            const match = body.match(/^\s*Override-Reason\s*:\s*(.+)$/im);
+            const reason = match ? match[1].trim() : '';
+            const placeholderRe = /^(?:tbd|todo|none|n\/a|<[^>]+>|\[[^\]]+\]|-|\.+)$/i;
+
+            if (reason.length < 5 || placeholderRe.test(reason)) {
+              core.setOutput('overridden', 'false');
+              await core.summary
+                .addHeading('Blind Review Override Validation Failed', 2)
+                .addList([
+                  `Active override label(s): ${overrideLabels.map(l => '`' + l + '`').join(', ')}`,
+                  'Missing or placeholder `Override-Reason:` line in the pull request description.',
+                  'Remediation: add a single line `Override-Reason: <concise incident justification>` to the PR body.',
+                ])
+                .write();
+              core.setFailed(
+                `Override label(s) [${overrideLabels.join(', ')}] require a non-empty "Override-Reason: <justification>" line in the PR body.`
+              );
+              return;
+            }
+
+            core.setOutput('overridden', 'true');
+            core.setOutput('override_labels', overrideLabels.join(', '));
+            core.setOutput('override_reason', reason);
+            core.setOutput('head_sha', pr.head.sha);
+
+            await core.summary
+              .addHeading('Blind Review Override Validated', 2)
+              .addList([
+                `Override label(s): ${overrideLabels.map(l => '`' + l + '`').join(', ')}`,
+                `Head commit: \`${pr.head.sha.slice(0, 12)}\``,
+                'Valid `Override-Reason:` present. Proceeding to record append-only audit comment.',
+              ])
+              .write();
+
+  record-audit-comment:
+    name: Record Append-Only Override Audit Comment
+    needs: validate-override
+    if: needs.validate-override.outputs.overridden == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Post append-only audit comment
+        uses: actions/github-script@v7
+        env:
+          OVERRIDE_LABELS: ${{ needs.validate-override.outputs.override_labels }}
+          OVERRIDE_REASON: ${{ needs.validate-override.outputs.override_reason }}
+          OVERRIDE_HEAD_SHA: ${{ needs.validate-override.outputs.head_sha }}
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const isFork = pr.head?.repo?.full_name && pr.head.repo.full_name !== `${context.repo.owner}/${context.repo.repo}`;
+            if (isFork) {
+              await core.summary
+                .addHeading('Audit Comment Skipped for Fork PR', 2)
+                .addRaw('Pull request originates from a fork where `GITHUB_TOKEN` is read-only. Override details are recorded in this workflow summary.\n')
+                .write();
+              return;
+            }
+
+            const { owner, repo } = context.repo;
+            const issueNumber = pr.number;
+            const labels = process.env.OVERRIDE_LABELS || '';
+            const reason = process.env.OVERRIDE_REASON || '';
+            const headSha = process.env.OVERRIDE_HEAD_SHA || pr.head.sha;
+            const actor = context.actor;
+            const timestamp = new Date().toISOString();
+
+            const dedupeKey = `<!-- blind-review-override-audit:${headSha}:${labels}:${reason} -->`;
+            const existingComments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: issueNumber,
+              per_page: 100,
+            });
+
+            if (existingComments.some(c => typeof c.body === 'string' && c.body.includes(dedupeKey))) {
+              core.info('Identical override audit entry already recorded for this head SHA, label(s), and reason.');
+              return;
+            }
+
+            const commentBody = [
+              dedupeKey,
+              '### Blind Review Override Audit Record',
+              '',
+              `- **Label(s):** \`${labels}\``,
+              `- **Actor:** \`${actor}\``,
+              `- **Timestamp (UTC):** \`${timestamp}\``,
+              `- **Head SHA:** \`${headSha}\``,
+              `- **Override-Reason:** ${reason}`,
+              '',
+              '_This append-only audit entry records a pre-merge blind-review bypass. Standard CI checks remain required and post-merge Git attribution on `main` is preserved verbatim._',
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: issueNumber,
+              body: commentBody,
+            });
+            core.info(`Posted append-only override audit comment on PR #${issueNumber}.`);
