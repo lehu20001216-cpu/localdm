@@ -286,6 +286,6 @@ public sealed record LibraryPackageRow(
     ScriptPackage Package)
 {
     internal PublicCover? Artwork { get; init; }
-    internal PublicCover? ApprovedCover => CanStart && Artwork?.AppliesTo(Package) == true ? Artwork : null;
+    internal PublicCover? ApprovedCover => Artwork?.AppliesTo(Package) == true ? Artwork : null;
     public string Summary => $"{PlayerCount} 人 · {PageCount} 页来源 · {Readiness}";
 }

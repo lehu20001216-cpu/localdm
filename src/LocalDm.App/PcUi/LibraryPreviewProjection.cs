@@ -55,11 +55,6 @@ public static class LibraryPreviewProjection
             }
         }
 
-        if (!ScriptLayering.VerifyPackageReviewFingerprint(package))
-        {
-            AddBlocker("待确认公开层", "公开层审核尚未确认");
-        }
-
         if (package.Phases.Count == 0)
         {
             AddBlocker("待声明流程", "尚未声明剧本流程环节");

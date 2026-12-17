@@ -2,149 +2,214 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
-using Microsoft.Win32.SafeHandles;
+using LocalDm.Infrastructure.Import;
 
 namespace LocalDm.App.PcUi;
 
-/// <summary>已核准的本机衍生物；绝不序列化原画、路径或审核记录。</summary>
+/// <summary>本机书架与氛围取色使用的衍生封面图。</summary>
 internal sealed class PublicCover(string packageId, string version, string identity, byte[] jpeg,
-    string url, TabletPalettePair? palette, Func<bool> stillApproved)
+    string url, TabletPalettePair? palette, Func<bool> stillCurrent)
 {
     internal string Hash { get; } = Convert.ToHexStringLower(SHA256.HashData(jpeg));
     internal byte[] Jpeg { get; } = jpeg;
     internal string Url { get; } = url;
     internal TabletPalettePair? Palette { get; } = palette;
 
-    internal bool AppliesTo(ScriptPackage? package) => package is { Validation: PackageValidationState.Ready }
+    internal bool AppliesTo(ScriptPackage? package) => package is not null
         && package.PackageId == packageId && package.Version == version && package.Identity == identity
-        && stillApproved();
+        && stillCurrent();
 }
 
-/// <summary>只读已安装包旁的显式授权；不枚举素材、不接受来自剧本或 WebView 的文件路径。</summary>
+/// <summary>
+/// 解析剧本封面，按以下优先级自动回退：
+/// 1. 显式外部封面（public-covers/&lt;identity&gt;/cover.{png,jpg,jpeg}）或手动选图（cover-choices/&lt;identity&gt;.json）；
+/// 2. 剧本包自身已提取的图片素材（assets/&lt;fingerprint&gt;/...）或来源图片/PDF 首页；
+/// 3. 仅当包内确实无任何可用图片时返回 null（退回纯文字竖卡）。
+/// </summary>
 internal static class PublicCoverStore
 {
-    private sealed record Approval(bool ApprovedForPublicDisplay, string PackageId, string Version,
-        string Identity, string ImageSha256);
-
-    private static readonly JsonSerializerOptions Strict = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase, MaxDepth = 3,
-        AllowDuplicateProperties = false, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-        RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true,
-    };
+    private const int MaxImageBytes = 8 * 1024 * 1024;
 
     internal static PublicCover? Load(string packagesDir, ScriptPackage package)
     {
-        if (package.Validation != PackageValidationState.Ready || string.IsNullOrWhiteSpace(package.PackageId)
-            || string.IsNullOrWhiteSpace(package.Version) || package.Identity is not { Length: 64 } id
-            || !id.All(char.IsAsciiHexDigit)) return null;
+        if (string.IsNullOrWhiteSpace(package.PackageId)
+            || string.IsNullOrWhiteSpace(package.Version)
+            || !ReviewedArtwork.IsHash(package.Identity))
+            return null;
 
         try
         {
-            var packages = new DirectoryInfo(packagesDir);
-            if (!packages.Name.Equals("packages", StringComparison.OrdinalIgnoreCase)
-                || packages.Parent is not { } root || packages.FullName.StartsWith(@"\\", StringComparison.Ordinal)
-                || new DriveInfo(packages.Root.Name).DriveType != DriveType.Fixed
-                || !SafePath(packages.FullName)) return null;
-            var folder = Path.Combine(root.FullName, "public-covers", id.ToLowerInvariant());
-            var approval = Path.Combine(folder, "cover.json");
-            var image = Path.Combine(folder, "cover.png");
-            // 管理员配置的包外槽位始终优先；有槽位但授权不完整也不偷用以前的选择。
-            if (!CoverSelectionStore.External(root.FullName, package)) return CoverSelectionStore.Load(packages.FullName, package);
-            if (!SafePath(folder) || !File.Exists(approval)) return null;
-            using var approvalFile = Open(approval, 4096, out var approvalStamp);
-            var data = ReadBytes(approvalFile);
-            var review = JsonSerializer.Deserialize<Approval>(data, Strict);
-            if (review is not { ApprovedForPublicDisplay: true } || review.PackageId != package.PackageId
-                || review.Version != package.Version || review.Identity != id) return null;
-            using var imageFile = Open(image, 8 * 1024 * 1024, out var imageStamp);
-            var bytes = ReadBytes(imageFile);
-            if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != review.ImageSha256) return null;
+            var root = CoverSelectionStore.Root(packagesDir, package);
 
-            // 像素解码、缩放、重编码、取色仅在后台加载库时执行。撤销或换图后旧投影立即失效；
-            // 重新授权与新图须经下一次加载验摘要，不能原地换图继续沿用旧许可。
-            var derived = PublicCoverImage.Create(bytes);
-            return new PublicCover(package.PackageId, package.Version, id, derived.Jpeg, derived.Url, derived.Palette,
-                () => IsCurrent(approval, data, approvalStamp, image, imageStamp));
+            // 1a. 显式外部封面优先（无需 cover.json 审批文件）
+            if (CoverSelectionStore.FindExternalImage(root, package) is { } externalPath)
+            {
+                if (TryLoadFromImageFile(package, externalPath, root, isExternal: true) is { } externalCover)
+                    return externalCover;
+            }
+
+            // 1b. 用户手动选择的封面（看详情 -> 换封面）
+            if (CoverSelectionStore.Load(packagesDir, package) is { } manualCover)
+                return manualCover;
+
+            // 2a. 从剧本包清单中自动选取第一张可用图片
+            foreach (var asset in ReviewedArtwork.Eligible(package))
+            {
+                var assetPath = ReviewedArtwork.Resolve(root, package, asset);
+                if (TryLoadFromImageFile(package, assetPath, root, isExternal: false) is { } assetCover)
+                    return assetCover;
+            }
+
+            // 2b. 直接扫描 assets/<fingerprint>/（兼容旧包或未登记进清单的已提取图片）
+            if (TryLoadFromAssetsDirectory(package, root) is { } scannedCover)
+                return scannedCover;
+
+            // 2c. 直接从来源图片或 PDF 首页提取封面
+            if (TryLoadFromSourceFiles(package, root) is { } sourceCover)
+                return sourceCover;
+
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException
             or ArgumentException or NullReferenceException or NotSupportedException or InvalidOperationException or ExternalException
             or System.Security.SecurityException or OverflowException or InvalidDataException)
         {
-            // 可选的外部资料不应使已安装剧本无法开局。
+            // 可选封面加载失败不应影响剧本库列出或开局。
             return null;
         }
     }
 
-    private static bool IsCurrent(string approval, byte[] data, Stamp approvalStamp, string image, Stamp imageStamp)
+    private static PublicCover? TryLoadFromImageFile(ScriptPackage package, string path, string root, bool isExternal)
     {
         try
         {
-            using var file = Open(approval, 4096, out var current);
-            if (current != approvalStamp || !ReadBytes(file).AsSpan().SequenceEqual(data)) return false;
-            using var png = Open(image, 8 * 1024 * 1024, out var stamp);
-            return stamp == imageStamp;
+            if (!File.Exists(path)) return null;
+            var info = new FileInfo(path);
+            if (info.Length is <= 0 or > MaxImageBytes) return null;
+            var stamp = (info.Length, info.LastWriteTimeUtc.Ticks);
+            var bytes = File.ReadAllBytes(path);
+            var derived = PublicCoverImage.Create(bytes);
+            var choiceFile = CoverSelectionStore.FileFor(root, package);
+
+            bool IsCurrent()
+            {
+                try
+                {
+                    if (!isExternal && (CoverSelectionStore.External(root, package) || File.Exists(choiceFile)))
+                        return false;
+                    if (!File.Exists(path)) return false;
+                    var now = new FileInfo(path);
+                    return now.Length == stamp.Length && now.LastWriteTimeUtc.Ticks == stamp.Ticks;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                {
+                    return false;
+                }
+            }
+
+            return new PublicCover(package.PackageId, package.Version, package.Identity,
+                derived.Jpeg, derived.Url, derived.Palette, IsCurrent);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException
+            or ArgumentException or NotSupportedException or InvalidOperationException or ExternalException
+            or System.Security.SecurityException or OverflowException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    private static PublicCover? TryLoadFromAssetsDirectory(ScriptPackage package, string root)
+    {
+        var fingerprints = new List<string>(2);
+        if (!string.IsNullOrWhiteSpace(package.Tablet?.AssetRootFingerprint)
+            && !package.Tablet.AssetRootFingerprint.Contains("..", StringComparison.Ordinal))
+        {
+            fingerprints.Add(package.Tablet.AssetRootFingerprint);
+        }
+        if (!fingerprints.Contains(package.Identity, StringComparer.OrdinalIgnoreCase))
+        {
+            fingerprints.Add(package.Identity);
+        }
+
+        foreach (var fingerprint in fingerprints)
+        {
+            var assetsRoot = Path.Combine(root, "assets", fingerprint);
+            if (!Directory.Exists(assetsRoot)) continue;
+
+            var preferredSubdirs = new[] { "handbook-pages", "role-pages", "role-intros" };
+            foreach (var sub in preferredSubdirs)
+            {
+                var subDir = Path.Combine(assetsRoot, sub);
+                if (!Directory.Exists(subDir)) continue;
+                foreach (var file in EnumerateImages(subDir))
+                {
+                    if (TryLoadFromImageFile(package, file, root, isExternal: false) is { } cover)
+                        return cover;
+                }
+            }
+
+            foreach (var file in EnumerateImages(assetsRoot))
+            {
+                if (TryLoadFromImageFile(package, file, root, isExternal: false) is { } cover)
+                    return cover;
+            }
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> EnumerateImages(string directory)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(directory, "*.*", SearchOption.AllDirectories)
+                .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg")
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            return false;
+            return [];
         }
     }
 
-    internal static bool SafePath(string path)
+    private static PublicCover? TryLoadFromSourceFiles(ScriptPackage package, string root)
     {
-        // 自上而下检查，避免为检查下层节点而先穿过 junction。
-        if (Path.GetDirectoryName(path) is { } parent && !SafePath(parent)) return false;
-        return (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
-    }
+        if (package.SourceFiles.Count == 0) return null;
+        var choiceFile = CoverSelectionStore.FileFor(root, package);
 
-    internal static byte[] ReadBytes(FileStream file)
-    {
-        var bytes = new byte[checked((int)file.Length)];
-        file.ReadExactly(bytes);
-        return bytes;
-    }
-
-    internal readonly record struct Stamp(uint Volume, uint IndexHigh, uint IndexLow, uint Size,
-        uint WrittenHigh, uint WrittenLow);
-
-    // 与 Win32 BY_HANDLE_FILE_INFORMATION 同布局；拒绝硬链接和打开前后换目标。
-    [StructLayout(LayoutKind.Sequential)]
-    private struct FileInfoByHandle
-    {
-        public uint Attributes, CreatedLow, CreatedHigh, AccessLow, AccessHigh, WrittenLow, WrittenHigh,
-            Volume, SizeHigh, Size, Links, IndexHigh, IndexLow;
-    }
-
-    [DllImport("kernel32.dll")]
-    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfoByHandle info);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint GetFinalPathNameByHandle(SafeFileHandle file, [Out] char[] path, uint length, uint flags);
-
-    internal static FileStream Open(string path, int maxBytes, out Stamp stamp)
-    {
-        if (!SafePath(path)) throw new IOException();
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        try
+        foreach (var source in package.SourceFiles)
         {
-            var handle = stream.SafeFileHandle;
-            var full = new char[path.Length + 5];
-            var count = GetFinalPathNameByHandle(handle, full, (uint)full.Length, 0);
-            if (count != full.Length - 1 || !new string(full, 0, (int)count).Equals(@"\\?\" + path, StringComparison.OrdinalIgnoreCase)
-                || !GetFileInformationByHandle(handle, out var info) || info.Links != 1
-                || info.SizeHigh != 0 || info.Size == 0 || info.Size > maxBytes
-                || (info.Attributes & (uint)FileAttributes.ReparsePoint) != 0)
-                throw new IOException();
-            stamp = new Stamp(info.Volume, info.IndexHigh, info.IndexLow, info.Size, info.WrittenHigh, info.WrittenLow);
-            return stream;
+            var bytes = PublicIntroService.TryRenderSourcePageBytes(source, pageNumber: 1);
+            if (bytes is not { Length: > 0 and <= MaxImageBytes }) continue;
+            try
+            {
+                var derived = PublicCoverImage.Create(bytes);
+                var sourcePath = source.PrivatePath;
+                bool IsCurrent()
+                {
+                    try
+                    {
+                        return !CoverSelectionStore.External(root, package)
+                            && !File.Exists(choiceFile)
+                            && (string.IsNullOrWhiteSpace(sourcePath) || File.Exists(sourcePath));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                    {
+                        return false;
+                    }
+                }
+                return new PublicCover(package.PackageId, package.Version, package.Identity,
+                    derived.Jpeg, derived.Url, derived.Palette, IsCurrent);
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException or NotSupportedException
+                or InvalidOperationException or ExternalException or OverflowException or InvalidDataException)
+            {
+                continue;
+            }
         }
-        catch
-        {
-            stream.Dispose();
-            throw;
-        }
+
+        return null;
     }
 }
