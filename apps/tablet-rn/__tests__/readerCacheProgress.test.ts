@@ -1,7 +1,15 @@
 import { describeLinkFailure, TabletApi } from '../src/data/api';
 import { AppState } from '../src/data/appState';
 import { isCardFaceVisible } from '../src/data/pageImages';
-import { OfflineReaderCache, ReaderCacheScope, readerEntryKey, type ReaderCacheStorage } from '../src/data/offlineReaderCache';
+import {
+  ExpoFileReaderCacheStorage,
+  MemoryReaderCacheStorage,
+  OfflineReaderCache,
+  ReaderCacheScope,
+  readerEntryKey,
+  setReaderCacheTestAdapters,
+  type ReaderCacheStorage,
+} from '../src/data/offlineReaderCache';
 import { estimateReaderCacheSeconds, formatCoarseEta, readerCacheProgress } from '../src/data/readerCacheProgress';
 
 test('按资源类别统计已下载项', () => {
@@ -141,4 +149,274 @@ test('isCardFaceVisible 统一守卫单面卡未翻面遮罩', () => {
   expect(isCardFaceVisible({ hasBack: false }, true)).toBe(true);
   expect(isCardFaceVisible({ hasBack: true }, false)).toBe(true);
   expect(isCardFaceVisible({ hasBack: true }, true)).toBe(true);
+});
+
+async function flushMicrotasks(turns = 12): Promise<void> {
+  for (let i = 0; i < turns; i++) {
+    await Promise.resolve();
+  }
+}
+
+test.each(['cancel', 'invalidate', 'clear', 'activate'] as const)(
+  '4 个并发 worker 进入重试退避时，调用 %s 立即唤醒并清空全部定时器',
+  async (action) => {
+    jest.useFakeTimers();
+    try {
+      const store = new MemoryReaderCacheStorage();
+      const cache = new OfflineReaderCache({ storage: store });
+      const scope = new ReaderCacheScope({
+        server: 'http://127.0.0.1:5000',
+        device: 'dev1',
+        pkg: 'pkg1',
+        session: 'sess1',
+        role: 'role1',
+        generation: 1,
+      });
+      const paths = [
+        '/tablet/cards/c1/front',
+        '/tablet/cards/c2/front',
+        '/tablet/cards/c3/front',
+        '/tablet/cards/c4/front',
+      ];
+      await cache.activate(scope, new Set(paths));
+
+      let fetchCalls = 0;
+      let prepareSettled = false;
+      const preparePromise = cache
+        .prepare(
+          async () => {
+            fetchCalls += 1;
+            throw new Error('network down');
+          },
+          { concurrency: 4 },
+        )
+        .then(() => {
+          prepareSettled = true;
+        });
+
+      await flushMicrotasks();
+      expect(fetchCalls).toBe(4);
+      expect(jest.getTimerCount()).toBe(4);
+      expect(prepareSettled).toBe(false);
+
+      let followup: Promise<void> | undefined;
+      if (action === 'cancel') {
+        cache.cancel();
+      } else if (action === 'invalidate') {
+        cache.invalidate();
+      } else if (action === 'clear') {
+        followup = cache.clear();
+      } else {
+        const nextScope = new ReaderCacheScope({
+          server: 'http://127.0.0.1:5000',
+          device: 'dev1',
+          pkg: 'pkg1',
+          session: 'sess1',
+          role: 'role2',
+          generation: 2,
+        });
+        followup = cache.activate(nextScope, new Set(['/tablet/cards/c5/front']));
+      }
+
+      expect(jest.getTimerCount()).toBe(0);
+      await preparePromise;
+      if (followup) await followup;
+      expect(prepareSettled).toBe(true);
+      expect(fetchCalls).toBe(4);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+      setReaderCacheTestAdapters(null);
+    }
+  },
+);
+
+test.each(['read', 'write', 'remove'] as const)(
+  'ExpoFileReaderCacheStorage.openDir 首次 %s 遇瞬态目录创建失败后可自愈重试',
+  async (initialOp) => {
+    const files = new Map<string, Uint8Array | string>();
+    let dirExists = false;
+    let createCalls = 0;
+    class FakeFile {
+      uri: string;
+      constructor(...parts: string[]) {
+        this.uri = parts.join('/');
+      }
+      get exists() {
+        return files.has(this.uri);
+      }
+      create() {
+        files.set(this.uri, new Uint8Array());
+      }
+      async write(data: Uint8Array | string) {
+        files.set(this.uri, typeof data === 'string' ? data : new Uint8Array(data));
+      }
+      async bytes() {
+        return files.get(this.uri) as Uint8Array;
+      }
+      async text() {
+        return files.get(this.uri) as string;
+      }
+      delete() {
+        files.delete(this.uri);
+      }
+      async move(destination: FakeFile) {
+        files.set(destination.uri, files.get(this.uri)!);
+        files.delete(this.uri);
+        this.uri = destination.uri;
+      }
+    }
+    class FlakyDirectory {
+      uri: string;
+      constructor(...parts: string[]) {
+        this.uri = parts.join('/');
+      }
+      get exists() {
+        return dirExists;
+      }
+      create() {
+        createCalls += 1;
+        if (createCalls === 1) {
+          throw new Error('EACCES: transient disk error');
+        }
+        dirExists = true;
+      }
+      delete() {
+        dirExists = false;
+        files.clear();
+      }
+    }
+    try {
+      setReaderCacheTestAdapters({
+        expoFileSystem: {
+          Directory: FlakyDirectory,
+          Paths: { document: '/fake-doc' },
+          File: FakeFile,
+        } as unknown as typeof import('expo-file-system'),
+      });
+      const storage = new ExpoFileReaderCacheStorage('/fake-cache');
+      const payload = new Uint8Array([7, 8, 9]);
+
+      if (initialOp === 'read') {
+        await expect(storage.read('k1')).rejects.toThrow('transient disk error');
+      } else if (initialOp === 'write') {
+        await expect(storage.write('k1', payload, 'd1')).rejects.toThrow('transient disk error');
+      } else {
+        await expect(storage.remove('k1')).rejects.toThrow('transient disk error');
+      }
+
+      await storage.write('k1', payload, 'd1');
+      const loaded = await storage.read('k1');
+      expect(loaded?.bytes).toEqual(payload);
+      expect(loaded?.digest).toBe('d1');
+      await storage.remove('k1');
+      expect(await storage.read('k1')).toBeNull();
+      expect(createCalls).toBe(2);
+    } finally {
+      setReaderCacheTestAdapters(null);
+    }
+  },
+);
+
+test('OfflineReaderCache.ensureFormat 在 activate/saveSnapshot/readSnapshot 遇瞬态读取失败后可自愈', async () => {
+  const makeFlakyStore = () => {
+    const inner = new MemoryReaderCacheStorage();
+    let failNextRead = true;
+    const store: ReaderCacheStorage = {
+      async read(key) {
+        if (failNextRead) {
+          failNextRead = false;
+          throw new Error('transient index read error');
+        }
+        return inner.read(key);
+      },
+      write: (key, bytes, digest) => inner.write(key, bytes, digest),
+      remove: (key) => inner.remove(key),
+      clearAll: () => inner.clearAll(),
+      fileUrl: () => null,
+    };
+    return store;
+  };
+
+  // 1) activate() recovery
+  const activateCache = new OfflineReaderCache({ storage: makeFlakyStore() });
+  const scope = new ReaderCacheScope({
+    server: 'http://127.0.0.1:5000',
+    device: 'dev1',
+    pkg: 'pkg1',
+    session: 'sess1',
+    role: 'role1',
+    generation: 1,
+  });
+  await expect(activateCache.activate(scope, new Set(['/tablet/cards/a/front']))).rejects.toThrow(
+    'transient index read error',
+  );
+  await expect(activateCache.activate(scope, new Set(['/tablet/cards/a/front']))).resolves.toBeUndefined();
+  await activateCache.prepare(async () => new Uint8Array([1, 2, 3]));
+  expect(activateCache.has('/tablet/cards/a/front')).toBe(true);
+
+  // 2) saveSnapshot() recovery
+  const saveCache = new OfflineReaderCache({ storage: makeFlakyStore() });
+  await expect(
+    saveCache.saveSnapshot('http://127.0.0.1:5000', 'dev1', { version: 1 }, () => true),
+  ).rejects.toThrow('transient index read error');
+  await expect(
+    saveCache.saveSnapshot('http://127.0.0.1:5000', 'dev1', { version: 2 }, () => true),
+  ).resolves.toBeUndefined();
+  expect(await saveCache.readSnapshot('http://127.0.0.1:5000', 'dev1')).toEqual({ version: 2 });
+
+  // 3) readSnapshot() recovery
+  const readCache = new OfflineReaderCache({ storage: makeFlakyStore() });
+  await expect(readCache.readSnapshot('http://127.0.0.1:5000', 'dev1')).rejects.toThrow(
+    'transient index read error',
+  );
+  expect(await readCache.readSnapshot('http://127.0.0.1:5000', 'dev1')).toBeNull();
+});
+
+test('OfflineReaderCache.ensureFormat 陈旧失败不会清空已被更新的初始化 Promise', async () => {
+  const inner = new MemoryReaderCacheStorage();
+  let rejectFirstRead!: (err: Error) => void;
+  let resolveFirstReadStarted!: () => void;
+  const firstReadStarted = new Promise<void>((resolve) => {
+    resolveFirstReadStarted = resolve;
+  });
+  let indexReadCalls = 0;
+  let firstCallPending = true;
+  const store: ReaderCacheStorage = {
+    async read(key) {
+      indexReadCalls += 1;
+      if (firstCallPending) {
+        firstCallPending = false;
+        return new Promise((_resolve, reject) => {
+          rejectFirstRead = reject;
+          resolveFirstReadStarted();
+        });
+      }
+      return inner.read(key);
+    },
+    write: (key, bytes, digest) => inner.write(key, bytes, digest),
+    remove: (key) => inner.remove(key),
+    clearAll: () => inner.clearAll(),
+    fileUrl: () => null,
+  };
+
+  const cache = new OfflineReaderCache({ storage: store });
+  const staleRead = cache.readSnapshot('http://127.0.0.1:5000', 'dev1');
+  await firstReadStarted;
+
+  // clear() resets formatReady while staleRead's ensureFormat is still pending;
+  // do not await clear() yet because clear() waits on pendingFormat.
+  const clearPromise = cache.clear();
+  // Start a newer ensureFormat() via readSnapshot() while staleRead is still in flight.
+  const freshRead = cache.readSnapshot('http://127.0.0.1:5000', 'dev1');
+  // Reject the stale attempt; it must not clear the newer formatReady promise.
+  rejectFirstRead(new Error('stale format failure'));
+  await expect(staleRead).rejects.toThrow('stale format failure');
+  await clearPromise;
+  await expect(freshRead).resolves.toBeNull();
+
+  const readsBeforeSecondSnapshotRead = indexReadCalls;
+  expect(await cache.readSnapshot('http://127.0.0.1:5000', 'dev1')).toBeNull();
+  // Only 1 read for the snapshot record itself (not an extra index read from re-running ensureFormat).
+  expect(indexReadCalls).toBe(readsBeforeSecondSnapshotRead + 1);
 });
