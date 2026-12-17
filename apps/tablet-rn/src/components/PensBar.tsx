@@ -1,7 +1,7 @@
 import { ActionPressable } from './ActionPressable';
 import { targetFor } from '../theme/touch';
-import React, { useRef } from 'react';
-import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import React, { useState } from 'react';
+import { Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
 import type { InkTool, PenColorKey } from '../data/readerNotes';
@@ -12,10 +12,15 @@ import { designTransition } from '../theme/designAnimation';
 import { easingSpec } from '../theme/designEasing';
 import { MotionView } from '../theme/cssMotion';
 import { playSfx } from '../utils/sfx';
+import { type KeyDownEventLike, webKeyProps } from '../utils/webKeyboard';
 import { AppIcon } from './AppIcon';
 import { DesignGlowLayer } from './DesignOverlayLayers';
 import { GlassSurface } from './GlassSurface';
 import { StylusInkOverlay } from './StylusInkOverlay';
+
+const MIN_WIDTH_RATIO = 0.1;
+const MAX_WIDTH_RATIO = 1;
+const WIDTH_STEP = 0.15;
 
 const TOOL_LABELS: Record<Exclude<InkTool, 'off'>, string> = {
   pen: '钢笔',
@@ -63,6 +68,7 @@ export function PensBar({
   const currentTool = notes?.tool ?? 'pen';
   const activeColor = notes?.penColorKey ?? 'ink';
   const widthRatio = notes?.penWidthRatio ?? 0.45;
+  const [sliderFocused, setSliderFocused] = useState(false);
   const trackHeight = 52;
   const thumbBottom = Math.round(widthRatio * trackHeight);
   const canUndo = notes?.canUndo?.(inkPage) ?? false;
@@ -94,9 +100,39 @@ export function PensBar({
     timingFunction: [easingSpec('common.tickTint')],
   });
 
+  const setClampedWidthRatio = (next: number) => {
+    const clamped = Math.round(Math.max(MIN_WIDTH_RATIO, Math.min(MAX_WIDTH_RATIO, next)) * 100) / 100;
+    notes?.setPenWidthRatio?.(clamped);
+  };
+
+  const stepWidth = (delta: -1 | 1) => {
+    setClampedWidthRatio(widthRatio + delta * WIDTH_STEP);
+  };
+
   const updateSliderFromY = (y: number) => {
-    const ratio = Math.max(0.1, Math.min(1, 1 - y / trackHeight));
+    const ratio = Math.max(MIN_WIDTH_RATIO, Math.min(MAX_WIDTH_RATIO, 1 - y / trackHeight));
     notes?.setPenWidthRatio?.(ratio);
+  };
+
+  const handleSliderKeyDown = (e: KeyDownEventLike) => {
+    const key = e.key ?? e.nativeEvent?.key;
+    if (key === 'ArrowUp' || key === 'ArrowRight') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      stepWidth(1);
+    } else if (key === 'ArrowDown' || key === 'ArrowLeft') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      stepWidth(-1);
+    } else if (key === 'Home') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      setClampedWidthRatio(MIN_WIDTH_RATIO);
+    } else if (key === 'End') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      setClampedWidthRatio(MAX_WIDTH_RATIO);
+    }
   };
 
   return (
@@ -226,42 +262,102 @@ export function PensBar({
 
         <View style={[styles.penHr, { backgroundColor: palette.line }]} />
 
-        <View
-          style={styles.penSliderHit}
-          onStartShouldSetResponder={() => true}
-          onMoveShouldSetResponder={() => true}
-          onResponderGrant={(e) => updateSliderFromY(e.nativeEvent.locationY)}
-          onResponderMove={(e) => updateSliderFromY(e.nativeEvent.locationY)}
-        >
-          <View
+        <View style={styles.penWidthGroup}>
+          <ActionPressable
+            testID={`${testIdPrefix}-width-inc`}
+            accessibilityRole="button"
+            accessibilityLabel="加粗笔迹"
+            accessibilityState={{ disabled: widthRatio >= MAX_WIDTH_RATIO }}
+            disabled={widthRatio >= MAX_WIDTH_RATIO}
+            hitSlop={6}
+            onPress={() => {
+              playSfx('tap');
+              stepWidth(1);
+            }}
+            style={styles.penStepperBtn}
+          >
+            <AppIcon name="plus" size={14} color={palette.ink2} />
+          </ActionPressable>
+
+          <Pressable
+            testID={`${testIdPrefix}-width-slider`}
+            accessible
+            accessibilityRole="adjustable"
+            accessibilityLabel="笔迹粗细"
+            accessibilityValue={{ min: 10, max: 100, now: Math.round(widthRatio * 100) }}
+            accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+            onAccessibilityAction={(e) => {
+              if (e.nativeEvent.actionName === 'increment') stepWidth(1);
+              else if (e.nativeEvent.actionName === 'decrement') stepWidth(-1);
+            }}
+            onFocus={() => setSliderFocused(true)}
+            onBlur={() => setSliderFocused(false)}
+            {...webKeyProps(handleSliderKeyDown)}
             style={[
-              styles.penSliderTrack,
-              {
-                backgroundColor: designAlpha(palette.ink, 0.16),
+              styles.penSliderHit,
+              sliderFocused && {
+                borderWidth: 2,
+                borderColor: palette.ink,
+                borderRadius: 10,
               },
             ]}
           >
-            <MotionView
-              style={[
-                styles.penSliderFill,
-                { height: thumbBottom, backgroundColor: palette.brass },
-                sliderHeightMotion ?? null,
-              ]}
-            />
-            <MotionView
-              style={[
-                styles.penSliderThumb,
-                {
-                  bottom: Math.max(-6, Math.min(trackHeight - 6, thumbBottom - 6)),
-                  backgroundColor: palette.brass,
-                  ...(Platform.OS === 'web'
-                    ? ({ boxShadow: `0 2px 6px ${designAlpha(palette.ink, 0.35)}` } as unknown as Record<string, unknown>)
-                    : null),
-                },
-                sliderBottomMotion ?? null,
-              ]}
-            />
-          </View>
+            <View
+              testID={`${testIdPrefix}-width-slider-drag`}
+              style={styles.penSliderDrag}
+              onStartShouldSetResponder={() => true}
+              onMoveShouldSetResponder={() => true}
+              onResponderGrant={(e) => updateSliderFromY(e.nativeEvent.locationY)}
+              onResponderMove={(e) => updateSliderFromY(e.nativeEvent.locationY)}
+            >
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.penSliderTrack,
+                  {
+                    backgroundColor: designAlpha(palette.ink, 0.16),
+                  },
+                ]}
+              >
+                <MotionView
+                  style={[
+                    styles.penSliderFill,
+                    { height: thumbBottom, backgroundColor: palette.brass },
+                    sliderHeightMotion ?? null,
+                  ]}
+                />
+                <MotionView
+                  style={[
+                    styles.penSliderThumb,
+                    {
+                      bottom: Math.max(-6, Math.min(trackHeight - 6, thumbBottom - 6)),
+                      backgroundColor: palette.brass,
+                      ...(Platform.OS === 'web'
+                        ? ({ boxShadow: `0 2px 6px ${designAlpha(palette.ink, 0.35)}` } as unknown as Record<string, unknown>)
+                        : null),
+                    },
+                    sliderBottomMotion ?? null,
+                  ]}
+                />
+              </View>
+            </View>
+          </Pressable>
+
+          <ActionPressable
+            testID={`${testIdPrefix}-width-dec`}
+            accessibilityRole="button"
+            accessibilityLabel="调细笔迹"
+            accessibilityState={{ disabled: widthRatio <= MIN_WIDTH_RATIO }}
+            disabled={widthRatio <= MIN_WIDTH_RATIO}
+            hitSlop={6}
+            onPress={() => {
+              playSfx('tap');
+              stepWidth(-1);
+            }}
+            style={styles.penStepperBtn}
+          >
+            <View style={{ width: 10, height: 1.8, borderRadius: 1, backgroundColor: palette.ink2 }} />
+          </ActionPressable>
         </View>
 
         <View style={[styles.penHr, { backgroundColor: palette.line }]} />
@@ -388,12 +484,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  penWidthGroup: {
+    alignItems: 'center',
+    gap: 4,
+  },
+  penStepperBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   penSliderHit: {
     width: targetFor(Platform.OS),
     height: 64,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 0,
+  },
+  penSliderDrag: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   penSliderTrack: {
     width: 3,

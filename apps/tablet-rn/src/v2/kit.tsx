@@ -5,7 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
-  AppState, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  AccessibilityInfo, AppState, Platform, Pressable, StyleSheet, Text, TextInput, View,
   type PressableProps, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import Animated, {
@@ -16,6 +16,7 @@ import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { WEB_NON_FOCUSABLE_PROPS, normalizeButtonA11yProps } from '../components/webAria';
+import { type KeyDownEventLike, webKeyProps } from '../utils/webKeyboard';
 import { MOTION, SHADOW, SONG, mix, useV2 } from './theme';
 
 
@@ -36,6 +37,8 @@ const ICONS = {
   nxt: { sf: 'chevron.right', shapes: [{ d: 'm9 18 6-6-6-6' }] },
   flip: { sf: 'arrow.left.and.right.righttriangle.left.righttriangle.right', shapes: [{ d: 'm3 7 5 5-5 5V7M21 7l-5 5 5 5V7M12 20v2M12 14v2M12 8v2M12 2v2' }] },
   cols: { sf: 'rectangle.split.2x1', shapes: [{ r: [3, 3, 18, 18, 2] }, { d: 'M12 3v18' }] },
+  zoomIn: { sf: 'plus.magnifyingglass', shapes: [{ d: 'm21 21-4.34-4.34M11 8v6M8 11h6' }, { c: [11, 11, 8] }] },
+  zoomOut: { sf: 'minus.magnifyingglass', shapes: [{ d: 'm21 21-4.34-4.34M8 11h6' }, { c: [11, 11, 8] }] },
   off: { sf: 'wifi.slash', shapes: [{ d: 'M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.17-2.69M19 12.859a10 10 0 0 0-2.007-1.523M2 8.82a15 15 0 0 1 4.177-2.643M22 8.82a15 15 0 0 0-11.288-3.764M2 2l20 20' }] },
   star: { sf: 'star', shapes: [{ d: STAR_PATH }] },
   starFill: { sf: 'star.fill', shapes: [{ d: STAR_PATH, fill: true }] },
@@ -521,8 +524,11 @@ export interface HoldProps {
   onDone: () => void;
 }
 
+export { type KeyDownEventLike, webKeyProps };
+
 export interface HoldGestureOptions {
   holdMs: number;
+  armTimeoutMs?: number;
   disabled?: boolean;
   busy?: boolean;
   onStart?: () => void;
@@ -530,12 +536,57 @@ export interface HoldGestureOptions {
   onDone: () => void;
 }
 
-/** 共享长按手势状态机：统一计时器清理、AppState 退后台重置、busy 满格保持以及完成/松手回退。 */
-export function useHoldGesture({ holdMs, disabled = false, busy = false, onStart, onCancel, onDone }: HoldGestureOptions) {
+const DEFAULT_ARM_TIMEOUT_MS = 4000;
+const ARMED_STATUS_TEXT = '已就绪，再次点击或按回车确认，按 Esc 取消';
+const CANCELED_STATUS_TEXT = '已取消确认';
+
+function announceLive(message: string) {
+  if (!message) return;
+  AccessibilityInfo?.announceForAccessibility?.(message);
+}
+
+/** 共享长按手势状态机：统一计时器清理、AppState 退后台重置、busy 满格保持、完成/松手回退，以及键盘/单指两步确认。 */
+export function useHoldGesture({
+  holdMs,
+  armTimeoutMs = DEFAULT_ARM_TIMEOUT_MS,
+  disabled = false,
+  busy = false,
+  onStart,
+  onCancel,
+  onDone,
+}: HoldGestureOptions) {
   const progress = useSharedValue(busy ? 1 : 0);
+  const [armed, setArmed] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
+  const armedRef = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latest = useRef({ onStart, onCancel, onDone, busy });
-  latest.current = { onStart, onCancel, onDone, busy };
+  const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const completedHoldRef = useRef(false);
+  const suppressNextPressRef = useRef(false);
+  const latest = useRef({ onStart, onCancel, onDone, busy, disabled });
+  latest.current = { onStart, onCancel, onDone, busy, disabled };
+
+  const clearArmTimer = useCallback(() => {
+    if (armTimer.current !== null) {
+      clearTimeout(armTimer.current);
+      armTimer.current = null;
+    }
+  }, []);
+
+  const cancelArm = useCallback((announce = true) => {
+    clearArmTimer();
+    suppressNextPressRef.current = false;
+    if (!armedRef.current) return;
+    armedRef.current = false;
+    setArmed(false);
+    if (announce) {
+      setStatusMessage(CANCELED_STATUS_TEXT);
+      announceLive(CANCELED_STATUS_TEXT);
+    } else {
+      setStatusMessage('');
+    }
+  }, [clearArmTimer]);
 
   const stop = useCallback(() => {
     if (timer.current === null) return;
@@ -546,8 +597,11 @@ export function useHoldGesture({ holdMs, disabled = false, busy = false, onStart
   }, [progress]);
 
   useEffect(() => {
-    if (disabled || busy) stop();
-  }, [disabled, busy, stop]);
+    if (disabled || busy) {
+      stop();
+      cancelArm(false);
+    }
+  }, [disabled, busy, stop, cancelArm]);
 
   const prevBusy = useRef(busy);
   useEffect(() => {
@@ -561,27 +615,65 @@ export function useHoldGesture({ holdMs, disabled = false, busy = false, onStart
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
-      if (state !== 'active') stop();
+      if (state !== 'active') {
+        stop();
+        cancelArm(false);
+      }
     });
     return () => {
       sub.remove();
       stop();
+      cancelArm(false);
+      if (suppressPressTimer.current !== null) {
+        clearTimeout(suppressPressTimer.current);
+        suppressPressTimer.current = null;
+      }
     };
-  }, [stop]);
+  }, [stop, cancelArm]);
+
+  const arm = useCallback(() => {
+    if (latest.current.disabled || latest.current.busy) return;
+    clearArmTimer();
+    armedRef.current = true;
+    setArmed(true);
+    setStatusMessage(ARMED_STATUS_TEXT);
+    announceLive(ARMED_STATUS_TEXT);
+    armTimer.current = setTimeout(() => {
+      armTimer.current = null;
+      cancelArm(true);
+    }, armTimeoutMs);
+  }, [armTimeoutMs, cancelArm, clearArmTimer]);
+
+  const confirm = useCallback(() => {
+    if (latest.current.disabled || latest.current.busy) return;
+    clearArmTimer();
+    armedRef.current = false;
+    setArmed(false);
+    setStatusMessage('');
+    latest.current.onDone();
+  }, [clearArmTimer]);
 
   const start = useCallback(() => {
     if (disabled || latest.current.busy || timer.current !== null) return;
+    completedHoldRef.current = false;
     // 进度是操作反馈，开了「减弱动态效果」也要走完，所以不跟随系统设置。
     progress.value = withTiming(1, { duration: holdMs, easing: Easing.linear, reduceMotion: ReduceMotion.Never });
     timer.current = setTimeout(() => {
       timer.current = null;
+      completedHoldRef.current = true;
+      clearArmTimer();
+      if (armedRef.current) {
+        armedRef.current = false;
+        setArmed(false);
+      }
+      setStatusMessage('');
       latest.current.onDone();
       if (!latest.current.busy) {
         progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
       }
     }, holdMs);
     latest.current.onStart?.();
-  }, [disabled, holdMs, progress]);
+  }, [clearArmTimer, disabled, holdMs, progress]);
 
   const release = useCallback(() => {
     stop();
@@ -591,23 +683,105 @@ export function useHoldGesture({ holdMs, disabled = false, busy = false, onStart
     }
   }, [progress, stop]);
 
-  return { progress, start, release, stop };
+  const press = useCallback(() => {
+    if (suppressNextPressRef.current) {
+      suppressNextPressRef.current = false;
+      return;
+    }
+    if (completedHoldRef.current) {
+      completedHoldRef.current = false;
+      return;
+    }
+    if (latest.current.disabled || latest.current.busy) return;
+    if (armedRef.current) confirm();
+    else arm();
+  }, [arm, confirm]);
+
+  const onBlur = useCallback(() => {
+    stop();
+    cancelArm(true);
+  }, [cancelArm, stop]);
+
+  const onKeyDown = useCallback((e: KeyDownEventLike) => {
+    const key = e.key ?? e.nativeEvent?.key;
+    if (key === 'Escape') {
+      if (armedRef.current) {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        cancelArm(true);
+      }
+      return;
+    }
+    if (key === 'Enter' || key === ' ' || key === 'Spacebar') {
+      if (latest.current.disabled || latest.current.busy) return;
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      suppressNextPressRef.current = true;
+      if (suppressPressTimer.current !== null) clearTimeout(suppressPressTimer.current);
+      suppressPressTimer.current = setTimeout(() => {
+        suppressPressTimer.current = null;
+        suppressNextPressRef.current = false;
+      }, 0);
+      if (armedRef.current) confirm();
+      else arm();
+    }
+  }, [arm, cancelArm, confirm]);
+
+  return {
+    progress,
+    armed,
+    statusMessage,
+    start,
+    release,
+    stop,
+    arm,
+    confirm,
+    cancelArm,
+    press,
+    onBlur,
+    onKeyDown,
+  };
 }
 
-/** 按住圆钮：松手退回，按满触发一次。 */
+/** 按住圆钮：松手退回，按满触发一次；同时支持键盘与单指两步确认。 */
 export function HoldDial({ label, text = '按住', holdMs, disabled = false, busy = false, testID, onStart, onCancel, onDone }: HoldProps) {
   const { c } = useV2();
-  const { progress: p, start, release } = useHoldGesture({ holdMs, disabled, busy, onStart, onCancel, onDone });
+  const { progress: p, armed, statusMessage, start, release, press, onBlur, onKeyDown } = useHoldGesture({
+    holdMs,
+    disabled,
+    busy,
+    onStart,
+    onCancel,
+    onDone,
+  });
   const blocked = disabled || busy;
   const ring = useAnimatedProps(() => ({ strokeDashoffset: RING * (1 - p.value), opacity: Math.min(1, p.value * 20) }));
   const shrink = useAnimatedStyle(() => ({ transform: [{ scale: 1 - p.value * 0.1 }] }));
   return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label}
-      accessibilityState={{ disabled: blocked, busy }} disabled={blocked} onPressIn={start} onPressOut={release} style={styles.dial}>
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={armed ? `${label}，再次确认` : label}
+      accessibilityHint={armed ? ARMED_STATUS_TEXT : '长按执行，或点击、按回车或空格两次确认'}
+      accessibilityState={{ disabled: blocked, busy }}
+      disabled={blocked}
+      onPressIn={start}
+      onPressOut={release}
+      onPress={press}
+      onBlur={onBlur}
+      {...webKeyProps(onKeyDown)}
+      style={styles.dial}
+    >
       <Svg width={136} height={136} viewBox="0 0 148 148" style={[StyleSheet.absoluteFill, { transform: [{ rotate: '-90deg' }] }]}>
+        {armed && (
+          <Circle cx={74} cy={74} r={56} fill="none" stroke={c.acc} strokeWidth={4} strokeDasharray={[10, 6]} />
+        )}
         <Ring cx={74} cy={74} r={56} fill="none" stroke={c.ink} strokeWidth={4} strokeDasharray={[RING, RING]} animatedProps={ring} />
       </Svg>
-      <Animated.View style={shrink}><RoundFace text={text} disabled={disabled && !busy} /></Animated.View>
+      <Animated.View style={shrink}>
+        <RoundFace text={armed ? '确认' : text} disabled={disabled && !busy} />
+      </Animated.View>
+      <Text accessibilityLiveRegion="polite" style={styles.srOnly}>{statusMessage}</Text>
     </Pressable>
   );
 }
@@ -711,6 +885,7 @@ const styles = StyleSheet.create({
   toast: { paddingVertical: 11, paddingHorizontal: 24, borderRadius: 24,
     boxShadow: SHADOW.toast },
   dialog: { width: 520, maxWidth: '88%', borderRadius: 28, paddingTop: 42, paddingHorizontal: 44, paddingBottom: 30, alignItems: 'center', gap: 14 },
+  srOnly: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', opacity: 0 },
   codeRow: { flexDirection: 'row', position: 'relative' },
   codeCell: { borderBottomWidth: 2, alignItems: 'center', justifyContent: 'center', borderRadius: 4 },
   codeChar: { fontFamily: SONG, fontWeight: '500' },
