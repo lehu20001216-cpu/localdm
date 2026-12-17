@@ -68,6 +68,7 @@ export class ReaderNotes {
   private readonly redoByPage = new Map<number, InkEdit[]>();
   private _entries: NotebookEntry[] = [];
   private _draftText = '';
+  private readonly _bookmarks = new Set<number>();
   private showcaseInMemory = false;
   private pendingWrites: Promise<void> = Promise.resolve();
   private restoringInk: { pages: Promise<Map<number, InkStroke[]>>; replaced: Set<number> } | null = null;
@@ -124,6 +125,45 @@ export class ReaderNotes {
 
   get draftText(): string {
     return this._draftText;
+  }
+
+  get bookmarkedPages(): ReadonlySet<number> {
+    return this._bookmarks;
+  }
+
+  isBookmarked(page: number): boolean {
+    return this._bookmarks.has(page);
+  }
+
+  toggleBookmark(page: number): boolean {
+    if (this.disposed || !this.isBound || !Number.isSafeInteger(page) || page === 0) return false;
+    if (this._bookmarks.has(page)) {
+      this._bookmarks.delete(page);
+    } else {
+      this._bookmarks.add(page);
+    }
+    this.notify();
+    this.saveBookmarks();
+    return this._bookmarks.has(page);
+  }
+
+  entriesForPage(page: number): readonly NotebookEntry[] {
+    return this._entries.filter((e) => e.page === page);
+  }
+
+  annotatedPages(): ReadonlySet<number> {
+    const pages = new Set<number>();
+    for (const [page, strokes] of this.byPage) {
+      if (strokes.length > 0 && Number.isSafeInteger(page) && page !== 0) {
+        pages.add(page);
+      }
+    }
+    for (const entry of this._entries) {
+      if (Number.isSafeInteger(entry.page) && entry.page !== 0) {
+        pages.add(entry.page);
+      }
+    }
+    return pages;
   }
 
   setDraftText(text: string): void {
@@ -206,6 +246,7 @@ export class ReaderNotes {
     this.redoByPage.clear();
     this._entries = [];
     this._draftText = '';
+    this._bookmarks.clear();
     this.resetDraft();
     this.highlightedBlockId = null;
     this.tool = 'off';
@@ -219,6 +260,7 @@ export class ReaderNotes {
 
     const notebookKey = this.scopeKey('notebook');
     const draftKey = this.scopeKey('notebook-draft');
+    const bookmarksKey = this.scopeKey('bookmarks');
     const savedPages = await restoring.pages;
     if (epoch !== this.epoch) return;
     this.restoringInk = null;
@@ -252,6 +294,7 @@ export class ReaderNotes {
             blockId: typeof item.blockId === 'string' ? item.blockId : null,
             quote: typeof item.quote === 'string' ? item.quote : null,
             createdAt: typeof item.createdAt === 'string' ? item.createdAt : undefined,
+            phaseTitle: typeof item.phaseTitle === 'string' ? item.phaseTitle : null,
           }));
         }
       } catch {
@@ -262,6 +305,24 @@ export class ReaderNotes {
     const rawDraft = await getPref(draftKey);
     if (epoch !== this.epoch) return;
     this._draftText = rawDraft ?? '';
+
+    const rawBookmarks = await getPref(bookmarksKey);
+    if (epoch !== this.epoch) return;
+    if (rawBookmarks) {
+      try {
+        const parsed = JSON.parse(rawBookmarks);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            const page = Number(item);
+            if (Number.isSafeInteger(page) && page !== 0) {
+              this._bookmarks.add(page);
+            }
+          }
+        }
+      } catch {
+        // ignore malformed bookmarks cache
+      }
+    }
 
     if (epoch === this.epoch) {
       this.notify();
@@ -630,5 +691,10 @@ export class ReaderNotes {
   private saveNotebook(): void {
     if (!this.isBound || this.showcaseInMemory) return;
     this.scheduleWrite(this.scopeKey('notebook'), JSON.stringify(this._entries));
+  }
+
+  private saveBookmarks(): void {
+    if (!this.isBound || this.showcaseInMemory) return;
+    this.scheduleWrite(this.scopeKey('bookmarks'), JSON.stringify([...this._bookmarks]));
   }
 }

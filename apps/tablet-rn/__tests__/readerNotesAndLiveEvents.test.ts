@@ -1,6 +1,7 @@
 import { LiveEvents, type LiveEventsConnector } from '../src/data/liveEvents';
 import { ReaderNotes } from '../src/data/readerNotes';
-import { resetMemoryKeyValueStore } from '../src/data/storage';
+import { getPref, resetMemoryKeyValueStore } from '../src/data/storage';
+import { readerInkPage } from '../src/utils/readerLayout';
 
 describe('ReaderNotes 笔记隔离与 LiveEvents 事件流', () => {
   beforeEach(() => {
@@ -100,6 +101,98 @@ describe('ReaderNotes 笔记隔离与 LiveEvents 事件流', () => {
     expect(notes.lastClearedPage).toBe(2);
     expect(revisions).toEqual([1]);
     unsubscribe();
+  });
+
+  test('书签持久化、按局与角色隔离、兼容手册/真相负数页键且忽略封面 0 页', async () => {
+    const notes = new ReaderNotes();
+    await notes.bind('session-one', 'role-a');
+
+    expect(notes.toggleBookmark(0)).toBe(false);
+    expect(notes.isBookmarked(0)).toBe(false);
+
+    const handbookKey = readerInkPage('handbook', 2);
+    const truthKey = readerInkPage('truth', 1);
+    expect(notes.toggleBookmark(3)).toBe(true);
+    expect(notes.toggleBookmark(handbookKey)).toBe(true);
+    expect(notes.toggleBookmark(truthKey)).toBe(true);
+    expect(notes.isBookmarked(3)).toBe(true);
+    expect(notes.isBookmarked(handbookKey)).toBe(true);
+    expect(notes.isBookmarked(truthKey)).toBe(true);
+    await notes.flush();
+
+    const stored = await getPref('localdm.bookmarks.v1.session-one::role-a');
+    expect(stored).not.toBeNull();
+    expect(JSON.parse(stored!)).toEqual(expect.arrayContaining([3, handbookKey, truthKey]));
+
+    const reopened = new ReaderNotes();
+    await reopened.bind('session-one', 'role-a');
+    expect(reopened.isBookmarked(3)).toBe(true);
+    expect(reopened.isBookmarked(handbookKey)).toBe(true);
+    expect(reopened.isBookmarked(truthKey)).toBe(true);
+
+    await reopened.bind('session-one', 'role-b');
+    expect(reopened.isBookmarked(3)).toBe(false);
+    expect(reopened.isBookmarked(handbookKey)).toBe(false);
+
+    await reopened.bind('session-two', 'role-a');
+    expect(reopened.isBookmarked(3)).toBe(false);
+
+    await reopened.bind('session-one', 'role-a');
+    expect(reopened.toggleBookmark(3)).toBe(false);
+    await reopened.flush();
+
+    const afterRemove = new ReaderNotes();
+    await afterRemove.bind('session-one', 'role-a');
+    expect(afterRemove.isBookmarked(3)).toBe(false);
+    expect(afterRemove.isBookmarked(handbookKey)).toBe(true);
+    expect(afterRemove.isBookmarked(truthKey)).toBe(true);
+  });
+
+  test('异步切局或切角色时 epoch 拦截迟到的书签读取结果', async () => {
+    const seedA = new ReaderNotes();
+    await seedA.bind('session-one', 'role-a');
+    seedA.toggleBookmark(4);
+    await seedA.flush();
+
+    const seedB = new ReaderNotes();
+    await seedB.bind('session-one', 'role-b');
+    seedB.toggleBookmark(9);
+    await seedB.flush();
+
+    const notes = new ReaderNotes();
+    const firstBind = notes.bind('session-one', 'role-a');
+    const secondBind = notes.bind('session-one', 'role-b');
+    await Promise.all([firstBind, secondBind]);
+
+    expect(notes.isBookmarked(4)).toBe(false);
+    expect(notes.isBookmarked(9)).toBe(true);
+  });
+
+  test('entriesForPage 与 annotatedPages 聚合笔迹与文字笔记并剔除清空页', async () => {
+    const notes = new ReaderNotes();
+    await notes.bind('session-one', 'role-a');
+    const handbookKey = readerInkPage('handbook', 1);
+
+    notes.selectTool('pen');
+    notes.beginStroke(2, 10, 20, 100, 200);
+    notes.endStroke();
+    notes.addText('第 2 页文字线索', 2);
+    notes.addText('第 5 页时间线', 5);
+    notes.addText('手册重点', handbookKey);
+
+    expect(notes.entriesForPage(2).map((e) => e.text)).toEqual(['第 2 页文字线索']);
+    expect(notes.entriesForPage(5).map((e) => e.text)).toEqual(['第 5 页时间线']);
+    expect(notes.entriesForPage(1)).toHaveLength(0);
+
+    expect([...notes.annotatedPages()].sort((a, b) => a - b)).toEqual([handbookKey, 2, 5]);
+
+    notes.clearPageStrokes(2);
+    expect(notes.annotatedPages().has(2)).toBe(true);
+
+    const page2EntryId = notes.entriesForPage(2)[0]!.id;
+    notes.removeEntry(page2EntryId);
+    expect(notes.annotatedPages().has(2)).toBe(false);
+    expect([...notes.annotatedPages()].sort((a, b) => a - b)).toEqual([handbookKey, 5]);
   });
 
   test('LiveEvents 断开后携带 Last-Event-ID 重连', async () => {

@@ -5,6 +5,8 @@ import {
   computeJumpAutoScrollY,
   computeJumpGridLayout,
 } from '../src/utils/readerLayout';
+import { V2Provider } from '../src/v2/theme';
+import { ReaderView, type ReaderNoteEntry, type ReaderPageItem, type ReaderViewProps } from '../src/v2-pages/ReaderView';
 
 const { JSDOM } = require('jsdom');
 const { createRoot } = require('react-dom/client');
@@ -12,6 +14,7 @@ const { createRoot } = require('react-dom/client');
 let mockApp: any;
 let mockWin = { width: 1180, height: 820 };
 const mockScrollTo = jest.fn();
+const mockBackHandlers: Array<{ priority: number; enabled: boolean; handler: () => boolean }> = [];
 const mockPageImageSource = jest.fn((_app: unknown, kind: string, p: number) => ({
   kind: 'uri',
   uri: `http://localhost/${kind}/${p}.png`,
@@ -25,7 +28,39 @@ jest.mock('expo-haptics', () => ({
   ImpactFeedbackStyle: { Light: 'light' },
 }));
 
-jest.mock('expo-linear-gradient', () => ({ LinearGradient: () => null }));
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null }));
+jest.mock('expo-blur', () => ({ BlurView: ({ children }: { children?: React.ReactNode }) => children ?? null }));
+jest.mock('expo-glass-effect', () => ({
+  GlassView: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  isLiquidGlassAvailable: () => false,
+}));
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-image', () => ({ Image: () => null }));
+jest.mock('@react-native-masked-view/masked-view', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+  };
+});
+jest.mock('react-native-svg', () => {
+  const React = require('react');
+  const box = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
+  const shape = () => React.createElement('div');
+  return {
+    __esModule: true,
+    default: box,
+    Circle: shape,
+    Ellipse: shape,
+    Line: shape,
+    Path: shape,
+    Polyline: shape,
+    Rect: shape,
+    Defs: box,
+    RadialGradient: box,
+    Stop: shape,
+  };
+});
 
 jest.mock('react-native-gesture-handler', () => {
   const chain = (): any => ({
@@ -64,15 +99,20 @@ jest.mock('react-native-reanimated', () => {
   const AnimatedView = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
   return {
     __esModule: true,
-    default: { View: AnimatedView },
+    default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
     Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
     Extrapolation: { CLAMP: 'clamp' },
+    ReduceMotion: { Never: 'never' },
     interpolate: (v: number) => v,
     runOnJS: (fn: (...args: any[]) => unknown) => fn,
     useSharedValue: (v: number) => ({ value: v }),
     useAnimatedStyle: () => ({}),
+    useAnimatedProps: () => ({}),
+    useAnimatedReaction: () => {},
     withSpring: (v: number) => v,
     withTiming: (v: number) => v,
+    withDelay: (_d: number, v: number) => v,
+    withRepeat: (v: number) => v,
   };
 });
 
@@ -84,6 +124,7 @@ jest.mock('react-native', () => {
   };
   return {
     Platform: { OS: 'ios' },
+    AppState: { addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       isReduceMotionEnabled: async () => false,
       addEventListener: () => ({ remove: () => {} }),
@@ -91,11 +132,34 @@ jest.mock('react-native', () => {
     StyleSheet: {
       create: (styles: unknown) => styles,
       absoluteFill: {},
+      absoluteFillObject: {},
       hairlineWidth: 1,
     },
     View: ({ children, testID, style }: { children?: React.ReactNode; testID?: string; style?: unknown }) =>
       React.createElement('div', { 'data-testid': testID, 'data-style': JSON.stringify(flatten(style)) }, children),
-    Text: ({ children }: { children?: React.ReactNode }) => React.createElement('span', null, children),
+    Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
+      React.createElement('span', { 'data-testid': testID }, children),
+    TextInput: React.forwardRef(
+      (
+        { value, onChangeText, placeholder, editable = true, testID, accessibilityLabel }: {
+          value?: string;
+          onChangeText?: (text: string) => void;
+          placeholder?: string;
+          editable?: boolean;
+          testID?: string;
+          accessibilityLabel?: string;
+        },
+        _ref: React.Ref<unknown>,
+      ) =>
+        React.createElement('textarea', {
+          'data-testid': testID,
+          'aria-label': accessibilityLabel,
+          placeholder,
+          disabled: !editable,
+          value: value ?? '',
+          onChange: (e: { target: { value: string } }) => onChangeText?.(e.target.value),
+        }),
+    ),
     ScrollView: React.forwardRef(
       (
         { children, testID, style, contentContainerStyle }: {
@@ -128,7 +192,7 @@ jest.mock('react-native', () => {
       testID,
       style,
     }: {
-      children?: React.ReactNode;
+      children?: React.ReactNode | ((state: { pressed: boolean }) => React.ReactNode);
       onPress?: () => void;
       disabled?: boolean;
       accessibilityLabel?: string;
@@ -139,14 +203,14 @@ jest.mock('react-native', () => {
       React.createElement(
         'button',
         {
-          onClick: onPress,
+          onClick: () => !disabled && onPress?.(),
           disabled,
           'aria-label': accessibilityLabel,
           'aria-selected': accessibilityState?.selected,
           'data-testid': testID,
           'data-style': JSON.stringify(flatten(typeof style === 'function' ? style({ pressed: false }) : style)),
         },
-        children,
+        typeof children === 'function' ? children({ pressed: false }) : children,
       ),
   };
 });
@@ -160,7 +224,11 @@ jest.mock('../src/components/GlassModal', () => ({
       : null;
   },
 }));
-jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
+jest.mock('../src/components/androidSystemUi', () => ({
+  useAndroidBack: (priority: number, enabled: boolean, handler: () => boolean) => {
+    mockBackHandlers.push({ priority, enabled, handler });
+  },
+}));
 jest.mock('../src/components/GlassSurface', () => ({
   GlassSurface: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
@@ -400,5 +468,243 @@ describe('ReaderScreen 底部页码跳页', () => {
 
     expect(container.querySelector('[data-testid="jump-modal"]')).toBeNull();
     expect(container.querySelector('button[aria-label="当前在封面，共 18 页，点击跳转页码"]')).not.toBeNull();
+  }));
+});
+
+function makeReaderViewProps(overrides: Partial<ReaderViewProps> = {}): ReaderViewProps {
+  const pages: ReaderPageItem[] = [
+    { index: 0, pageNum: 0, isCover: true, source: null },
+    { index: 1, pageNum: 1, source: null, bookmarked: true, annotated: false },
+    { index: 2, pageNum: 2, source: null, bookmarked: false, annotated: true },
+    { index: 3, pageNum: 3, source: null, bookmarked: true, annotated: true },
+    { index: 4, pageNum: 4, source: null, bookmarked: true, annotated: true },
+    { index: 5, pageNum: 5, source: null },
+  ];
+  return {
+    section: 'book',
+    frame: {
+      onSection: jest.fn(),
+      fresh: [],
+      seat: { name: '沈知微', avatar: null, admin: false },
+      onSeat: jest.fn(),
+      onDevices: jest.fn(),
+      phase: { number: 2, name: '搜证阶段' },
+      onPhase: jest.fn(),
+      network: 'online',
+      onReconnect: jest.fn(),
+      onSettings: jest.fn(),
+    },
+    pages,
+    displayTotalPages: 5,
+    currentIndex: 2,
+    onChangeIndex: jest.fn(),
+    openedPages: 3,
+    onUnsealPage: jest.fn(),
+    layout: 'orig',
+    onChangeLayout: jest.fn(),
+    paperTone: 'orig',
+    flipMode: 'swipe',
+    strokesByKey: {},
+    penTool: 'pen',
+    penColor: '#121715',
+    penBarOpen: false,
+    fingerWriting: false,
+    canUndo: false,
+    canRedo: false,
+    onTogglePenBar: jest.fn(),
+    onChangePenTool: jest.fn(),
+    onChangePenColor: jest.fn(),
+    onCommitStroke: jest.fn(),
+    onEraseAt: jest.fn(),
+    onUndo: jest.fn(),
+    onRedo: jest.fn(),
+    onClearPage: jest.fn(),
+    noteEntries: [],
+    noteDraft: '',
+    onAddNote: jest.fn(),
+    onChangeNoteDraft: jest.fn(),
+    onRemoveNote: jest.fn(),
+    onToggleBookmark: jest.fn(),
+    ...overrides,
+  };
+}
+
+describe('ReaderView 书签、跳页筛选与文字笔记抽屉', () => {
+  beforeEach(() => {
+    mockWin = { width: 1180, height: 820 };
+    mockBackHandlers.length = 0;
+  });
+
+  it('封面与未拆封页屏蔽书签和笔记按钮，已拆封正文页正常触发书签切换', withDom(async (container, root) => {
+    const onToggleBookmark = jest.fn();
+
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView {...makeReaderViewProps({ currentIndex: 0, onToggleBookmark })} />
+        </V2Provider>,
+      );
+    });
+    expect(container.querySelector('[data-testid="reader-bookmark-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="reader-notes-btn"]')).toBeNull();
+
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView {...makeReaderViewProps({ currentIndex: 4, openedPages: 3, onToggleBookmark })} />
+        </V2Provider>,
+      );
+    });
+    expect(container.querySelector('[data-testid="reader-bookmark-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="reader-notes-btn"]')).toBeNull();
+
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView {...makeReaderViewProps({ currentIndex: 2, openedPages: 3, onToggleBookmark })} />
+        </V2Provider>,
+      );
+    });
+    const bookmarkBtn = container.querySelector('[data-testid="reader-bookmark-btn"]') as HTMLButtonElement;
+    const notesBtn = container.querySelector('[data-testid="reader-notes-btn"]') as HTMLButtonElement;
+    expect(bookmarkBtn).not.toBeNull();
+    expect(notesBtn).not.toBeNull();
+
+    await act(async () => {
+      bookmarkBtn.click();
+    });
+    expect(onToggleBookmark).toHaveBeenCalledWith(2);
+  }));
+
+  it('跳页网格展示书签与批注角标并按全部/书签/有批注筛选，且不暴露未拆封页', withDom(async (container, root) => {
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView {...makeReaderViewProps({ jumpOpen: true, openedPages: 3 })} />
+        </V2Provider>,
+      );
+    });
+
+    expect(container.querySelector('[data-testid="jump-badge-bookmark-1"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="jump-badge-bookmark-3"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="jump-badge-annotated-2"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="jump-badge-annotated-3"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="jump-badge-bookmark-4"]')).toBeNull();
+    expect(container.querySelector('[data-testid="jump-badge-annotated-4"]')).toBeNull();
+
+    const bookmarkedTab = container.querySelector('[data-testid="jump-filter-bookmarked"]') as HTMLButtonElement;
+    await act(async () => {
+      bookmarkedTab.click();
+    });
+    expect(container.querySelector('[data-testid="jump-cell-1"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="jump-cell-3"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="jump-cell-2"]')).toBeNull();
+    expect(container.querySelector('[data-testid="jump-cell-4"]')).toBeNull();
+    expect(container.querySelector('[data-testid="jump-cell-cover"]')).toBeNull();
+
+    const annotatedTab = container.querySelector('[data-testid="jump-filter-annotated"]') as HTMLButtonElement;
+    await act(async () => {
+      annotatedTab.click();
+    });
+    expect(container.querySelector('[data-testid="jump-cell-2"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="jump-cell-3"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="jump-cell-1"]')).toBeNull();
+    expect(container.querySelector('[data-testid="jump-cell-4"]')).toBeNull();
+
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView
+            {...makeReaderViewProps({
+              jumpOpen: true,
+              pages: [
+                { index: 0, pageNum: 0, isCover: true, source: null },
+                { index: 1, pageNum: 1, source: null, bookmarked: false, annotated: false },
+              ],
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="jump-filter-bookmarked"]') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('[data-testid="jump-empty-state"]')?.textContent).toContain('还没有添加书签');
+  }));
+
+  it('文字笔记抽屉支持本页/全部切换、点击跳转、新建/删除笔记与返回键关闭', withDom(async (container, root) => {
+    const onChangeIndex = jest.fn();
+    const onAddNote = jest.fn();
+    const onChangeNoteDraft = jest.fn();
+    const onRemoveNote = jest.fn();
+    const entries: ReaderNoteEntry[] = [
+      { id: 'n1', pageNum: 2, text: '壁炉钟表停在十一点一刻', createdAt: '09:14' },
+      { id: 'n2', pageNum: 3, text: '密信编号对应十年前', createdAt: '09:18' },
+    ];
+
+    const renderWithDraft = async (draft: string) => {
+      await act(async () => {
+        root.render(
+          <V2Provider dark glass="regular" reduced>
+            <ReaderView
+              {...makeReaderViewProps({
+                currentIndex: 2,
+                openedPages: 3,
+                noteEntries: entries,
+                noteDraft: draft,
+                onChangeIndex,
+                onAddNote,
+                onChangeNoteDraft,
+                onRemoveNote,
+              })}
+            />
+          </V2Provider>,
+        );
+      });
+    };
+
+    await renderWithDraft('管家口供有矛盾');
+
+    const notesBtn = container.querySelector('[data-testid="reader-notes-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      notesBtn.click();
+    });
+
+    expect(container.querySelector('[data-testid="reader-notes-drawer"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="note-item-n1"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="note-item-n2"]')).toBeNull();
+
+    await act(async () => {
+      (container.querySelector('[data-testid="notes-save-btn"]') as HTMLButtonElement).click();
+    });
+    expect(onAddNote).toHaveBeenCalledWith('管家口供有矛盾', 2);
+
+    await act(async () => {
+      (container.querySelector('[data-testid="note-delete-n1"]') as HTMLButtonElement).click();
+    });
+    expect(onRemoveNote).toHaveBeenCalledWith('n1');
+
+    await act(async () => {
+      (container.querySelector('[data-testid="notes-scope-all"]') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('[data-testid="note-item-n2"]')).not.toBeNull();
+
+    await act(async () => {
+      (container.querySelector('[data-testid="note-item-n2"]') as HTMLButtonElement).click();
+    });
+    expect(onChangeIndex).toHaveBeenCalledWith(3);
+    expect(container.querySelector('[data-testid="reader-notes-drawer"]')).toBeNull();
+
+    // 重新打开后通过 Android 返回键关闭抽屉
+    await act(async () => {
+      (container.querySelector('[data-testid="reader-notes-btn"]') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('[data-testid="reader-notes-drawer"]')).not.toBeNull();
+    const notesBack = [...mockBackHandlers].reverse().find(h => h.priority === 35 && h.enabled);
+    expect(notesBack).toBeDefined();
+    await act(async () => {
+      expect(notesBack!.handler()).toBe(true);
+    });
+    expect(container.querySelector('[data-testid="reader-notes-drawer"]')).toBeNull();
   }));
 });

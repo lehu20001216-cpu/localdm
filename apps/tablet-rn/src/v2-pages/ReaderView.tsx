@@ -21,10 +21,10 @@ import { toggleButtonA11y, WEB_NON_FOCUSABLE_PROPS } from '../components/webAria
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import { Frame, type FrameProps } from '../v2/Frame';
-import { Capsule, IconButton, type KeyDownEventLike, Rise, ScreenHeading, Tabs, Toast, V2Pressable, webKeyProps } from '../v2/kit';
+import { Capsule, IconButton, type KeyDownEventLike, Rise, ScreenHeading, Tabs, Toast, V2Pressable, V2TextInput, webKeyProps } from '../v2/kit';
 import { MOTION, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
-import { ExtraIconButton } from './icons';
+import { ExtraIcon, ExtraIconButton } from './icons';
 import {
   AdminNoticeBanner,
   BackdropBlur,
@@ -53,6 +53,16 @@ export interface ReaderPageItem {
   label?: string;
   source: ImageSource | null;
   offlineMissing?: boolean;
+  bookmarked?: boolean;
+  annotated?: boolean;
+}
+
+export interface ReaderNoteEntry {
+  id: string;
+  pageNum: number;
+  text: string;
+  createdAt?: string;
+  phaseTitle?: string | null;
 }
 
 export interface ReaderViewProps {
@@ -99,6 +109,14 @@ export interface ReaderViewProps {
   onChangeZoomIndex?: (index: number | null) => void;
   jumpOpen?: boolean;
   onChangeJumpOpen?: (open: boolean) => void;
+  noteEntries?: readonly ReaderNoteEntry[];
+  noteDraft?: string;
+  onAddNote?: (text: string, pageNum: number) => void;
+  onChangeNoteDraft?: (text: string) => void;
+  onRemoveNote?: (id: string) => void;
+  onToggleBookmark?: (pageNum: number) => void;
+  notesOpen?: boolean;
+  onChangeNotesOpen?: (open: boolean) => void;
   pdfModal?: PdfExportModalProps | null;
   onOpenPdf?: () => void;
   settingsModal?: ReadingSettingsModalProps | null;
@@ -616,6 +634,9 @@ export function ReaderView(p: ReaderViewProps) {
 
   const [localZoom, setLocalZoom] = useState<number | null>(null);
   const [localJump, setLocalJump] = useState(false);
+  const [localNotesOpen, setLocalNotesOpen] = useState(false);
+  const [jumpFilter, setJumpFilter] = useState<'all' | 'bookmarked' | 'annotated'>('all');
+  const [notesScope, setNotesScope] = useState<'page' | 'all'>('page');
   const [internalTip, setInternalTip] = useState<string | null>(null);
   const [pillVisible, setPillVisible] = useState(false);
   const prevIdxRef = useRef<number | null>(null);
@@ -626,6 +647,12 @@ export function ReaderView(p: ReaderViewProps) {
   const setZoomIndex = p.onChangeZoomIndex ?? setLocalZoom;
   const jumpOpen = p.jumpOpen !== undefined ? p.jumpOpen : localJump;
   const setJumpOpen = p.onChangeJumpOpen ?? setLocalJump;
+  const notesOpen = p.notesOpen !== undefined ? p.notesOpen : localNotesOpen;
+  const setNotesOpen = p.onChangeNotesOpen ?? setLocalNotesOpen;
+
+  useEffect(() => {
+    if (!jumpOpen) setJumpFilter('all');
+  }, [jumpOpen]);
 
   const isRole = p.section === 'book';
   const hasCover = Boolean(p.pages[0]?.isCover);
@@ -714,7 +741,7 @@ export function ReaderView(p: ReaderViewProps) {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKey = (e: KeyboardEvent) => {
       if (p.pdfModal?.visible || p.settingsModal?.visible || p.seatModal?.visible || p.avatarPicker?.visible) return;
-      if (!jumpOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      if (!jumpOpen && !notesOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         stepPage(e.key === 'ArrowRight' ? 1 : -1);
@@ -722,10 +749,14 @@ export function ReaderView(p: ReaderViewProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [jumpOpen, stepPage, p.pdfModal?.visible, p.settingsModal?.visible, p.seatModal?.visible, p.avatarPicker?.visible]);
+  }, [jumpOpen, notesOpen, stepPage, p.pdfModal?.visible, p.settingsModal?.visible, p.seatModal?.visible, p.avatarPicker?.visible]);
 
   useAndroidBack(40, zoomIndex !== null, () => {
     setZoomIndex(null);
+    return true;
+  });
+  useAndroidBack(35, notesOpen, () => {
+    setNotesOpen(false);
     return true;
   });
   useAndroidBack(30, jumpOpen, () => {
@@ -1119,10 +1150,22 @@ export function ReaderView(p: ReaderViewProps) {
     const cellW = Math.floor((w - padX * 2 - gapCol * (cols - 1)) / cols);
     const cellH = Math.round(cellW / 0.7071);
 
+    const filteredPages = p.pages.filter(item => {
+      if (jumpFilter === 'all') return true;
+      if (item.isCover || isPageSealed(item)) return false;
+      return jumpFilter === 'bookmarked' ? Boolean(item.bookmarked) : Boolean(item.annotated);
+    });
+
     const rows: ReaderPageItem[][] = [];
-    for (let i = 0; i < p.pages.length; i += cols) {
-      rows.push(p.pages.slice(i, i + cols));
+    for (let i = 0; i < filteredPages.length; i += cols) {
+      rows.push(filteredPages.slice(i, i + cols));
     }
+
+    const filterTabs: readonly (readonly ['all' | 'bookmarked' | 'annotated', string])[] = [
+      ['all', '全部'],
+      ['bookmarked', '书签'],
+      ['annotated', '有批注'],
+    ];
 
     return (
       <WebDialogContainer
@@ -1135,10 +1178,46 @@ export function ReaderView(p: ReaderViewProps) {
       >
         <BackdropBlur opacity={0.95} blurPx={24} />
         <View style={[styles.jumpHeader, { top: 14 + dt }]}>
-          <ScreenHeading level={2} testID="reader-jump-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>跳页</ScreenHeading>
-          <Text style={{ flex: 1, fontFamily: SONG, fontSize: 17, color: c.ink2 }}>
-            {isRole ? `已拆封 ${p.openedPages} / ${contentPagesCount}` : `共 ${contentPagesCount} 页`}
-          </Text>
+          <View style={styles.jumpHeaderTitleRow}>
+            <ScreenHeading level={2} testID="reader-jump-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>跳页</ScreenHeading>
+            <Text style={{ fontFamily: SONG, fontSize: 17, color: c.ink2 }}>
+              {isRole ? `已拆封 ${p.openedPages} / ${contentPagesCount}` : `共 ${contentPagesCount} 页`}
+            </Text>
+          </View>
+          <View
+            accessibilityRole="tablist"
+            accessibilityLabel="页面筛选"
+            style={[styles.jumpFilterBar, { backgroundColor: mix(c.bg, 0.76), borderColor: c.hair }]}
+          >
+            {filterTabs.map(([filterKey, filterLabel]) => {
+              const selected = jumpFilter === filterKey;
+              return (
+                <V2Pressable
+                  key={filterKey}
+                  testID={`jump-filter-${filterKey}`}
+                  accessibilityRole="tab"
+                  accessibilityLabel={filterLabel}
+                  accessibilityState={{ selected }}
+                  onPress={() => setJumpFilter(filterKey)}
+                  style={[
+                    styles.jumpFilterTab,
+                    selected && { backgroundColor: c.acc },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontFamily: SONG,
+                      fontSize: 15,
+                      fontWeight: selected ? '700' : '500',
+                      color: selected ? c.on : c.ink2,
+                    }}
+                  >
+                    {filterLabel}
+                  </Text>
+                </V2Pressable>
+              );
+            })}
+          </View>
           <IconButton testID="jump-close-btn" icon="x" label="关闭" onPress={() => setJumpOpen(false)} />
         </View>
         <ScrollView
@@ -1154,81 +1233,307 @@ export function ReaderView(p: ReaderViewProps) {
             style={StyleSheet.absoluteFill}
             {...WEB_NON_FOCUSABLE_PROPS}
           />
-          {rows.map((row, rIdx) => (
-            <View key={`row-${rIdx}`} pointerEvents="box-none" style={{ flexDirection: 'row', gap: gapCol }}>
-              {row.map(item => {
-                const sealed = isPageSealed(item);
-                const disabled = item.index > maxReachableIdx;
-                const active = item.index === p.currentIndex;
-                const label = item.isCover ? '封面' : String(item.pageNum);
+          {rows.length === 0 ? (
+            <View testID="jump-empty-state" style={styles.jumpEmptyState}>
+              <Text style={{ fontFamily: SONG, fontSize: 18, color: c.ink2 }}>
+                {jumpFilter === 'bookmarked' ? '还没有添加书签' : '还没有批注或笔记'}
+              </Text>
+            </View>
+          ) : (
+            rows.map((row, rIdx) => (
+              <View key={`row-${rIdx}`} pointerEvents="box-none" style={{ flexDirection: 'row', gap: gapCol }}>
+                {row.map(item => {
+                  const sealed = isPageSealed(item);
+                  const disabled = item.index > maxReachableIdx;
+                  const active = item.index === p.currentIndex;
+                  const label = item.isCover ? '封面' : String(item.pageNum);
+                  const showBookmarkBadge = !sealed && !item.isCover && Boolean(item.bookmarked);
+                  const showAnnotatedBadge = !sealed && !item.isCover && Boolean(item.annotated);
+                  return (
+                    <V2Pressable
+                      key={`${pageKeyFor(item)}-${item.index}`}
+                      testID={`jump-cell-${item.isCover ? 'cover' : item.pageNum}`}
+                      feedback="scale"
+                      {...toggleButtonA11y(active, { disabled })}
+                      accessibilityLabel={sealed ? `第 ${item.pageNum} 页，还没拆封` : `跳转到${label}`}
+                      disabled={disabled}
+                      onPress={() => {
+                        p.onChangeIndex(item.index);
+                        setJumpOpen(false);
+                      }}
+                      style={[styles.jumpCell, { width: cellW }]}
+                    >
+                      {sealed ? (
+                        <View
+                          style={[
+                            styles.jumpThumb,
+                            styles.jumpBlank,
+                            {
+                              width: cellW,
+                              height: cellH,
+                              backgroundColor: c.soft,
+                            },
+                          ]}
+                        >
+                          <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 56, color: c.ink3 }}>
+                            {item.pageNum}
+                          </Text>
+                        </View>
+                      ) : (
+                        <View
+                          style={[
+                            styles.jumpThumb,
+                            {
+                              width: cellW,
+                              height: cellH,
+                              boxShadow: active ? `0 0 0 3px ${c.acc}` : undefined,
+                            },
+                          ]}
+                        >
+                          <PagePaperImage
+                            source={item.source}
+                            isCover={Boolean(item.isCover)}
+                            paperTone={p.paperTone}
+                            dark={dark}
+                            fallbackNum={item.pageNum}
+                          />
+                          {showBookmarkBadge && (
+                            <View
+                              testID={`jump-badge-bookmark-${item.pageNum}`}
+                              pointerEvents="none"
+                              style={styles.jumpBookmarkBadge}
+                            >
+                              <ExtraIcon name="bookmarkFill" size={18} color={c.acc} />
+                            </View>
+                          )}
+                        </View>
+                      )}
+                      <View style={styles.jumpLabelRow}>
+                        <Text
+                          style={{
+                            fontFamily: SONG,
+                            fontSize: 15,
+                            fontWeight: active ? '700' : '500',
+                            color: active ? c.acc : c.ink2,
+                            textAlign: 'center',
+                          }}
+                        >
+                          {sealed ? '还没拆封' : label}
+                        </Text>
+                        {showAnnotatedBadge && (
+                          <View
+                            testID={`jump-badge-annotated-${item.pageNum}`}
+                            accessibilityLabel="有批注"
+                            style={[styles.jumpAnnotatedDot, { backgroundColor: c.acc }]}
+                          />
+                        )}
+                      </View>
+                    </V2Pressable>
+                  );
+                })}
+              </View>
+            ))
+          )}
+        </ScrollView>
+      </WebDialogContainer>
+    );
+  };
+
+  // 右侧滑出文字笔记抽屉
+  const renderNotesDrawer = () => {
+    if (!notesOpen) return null;
+    const allEntries = p.noteEntries ?? [];
+    const currentPageNum = activeItem && !activeItem.isCover && !isPageSealed(activeItem) ? activeItem.pageNum : null;
+    const visibleNotes = notesScope === 'page'
+      ? (currentPageNum !== null ? allEntries.filter(entry => entry.pageNum === currentPageNum) : [])
+      : allEntries;
+    const draft = p.noteDraft ?? '';
+    const canSave = currentPageNum !== null && draft.trim().length > 0 && Boolean(p.onAddNote);
+    const drawerWidth = Math.min(400, Math.max(300, Math.round(w * (tall ? 0.58 : 0.34))));
+
+    return (
+      <WebDialogContainer
+        visible
+        accessibilityLabel="笔记"
+        onClose={() => setNotesOpen(false)}
+        testID="reader-notes-drawer"
+        accessibilityViewIsModal
+        style={[StyleSheet.absoluteFill, { zIndex: 35 }]}
+      >
+        <Pressable
+          testID="notes-backdrop-close"
+          accessibilityRole="button"
+          accessibilityLabel="关闭笔记"
+          onPress={() => setNotesOpen(false)}
+          style={[StyleSheet.absoluteFill, { backgroundColor: fade(0.42) }]}
+          {...WEB_NON_FOCUSABLE_PROPS}
+        />
+        <View
+          style={[
+            styles.notesPanel,
+            {
+              width: drawerWidth,
+              paddingTop: 20 + dt,
+              paddingBottom: 20 + db,
+              backgroundColor: mix(c.pop, 0.96),
+              borderLeftColor: c.hair,
+              boxShadow: SHADOW.dialog,
+            },
+            Platform.OS === 'web' ? WEB_BLUR_22 : null,
+          ]}
+        >
+          <View style={[styles.notesHeader, { borderBottomColor: c.hair }]}>
+            <View style={styles.notesTitleRow}>
+              <ExtraIcon name="note" size={20} color={c.acc} />
+              <ScreenHeading level={2} testID="reader-notes-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, color: c.ink }}>
+                笔记
+              </ScreenHeading>
+            </View>
+            <View
+              accessibilityRole="tablist"
+              accessibilityLabel="笔记范围"
+              style={[styles.notesScopeBar, { backgroundColor: mix(c.bg, 0.7), borderColor: c.hair }]}
+            >
+              {([['page', '本页'], ['all', '全部']] as const).map(([scopeKey, scopeLabel]) => {
+                const selected = notesScope === scopeKey;
                 return (
                   <V2Pressable
-                    key={`${pageKeyFor(item)}-${item.index}`}
-                    testID={`jump-cell-${item.isCover ? 'cover' : item.pageNum}`}
-                    feedback="scale"
-                    {...toggleButtonA11y(active, { disabled })}
-                    accessibilityLabel={sealed ? `第 ${item.pageNum} 页，还没拆封` : `跳转到${label}`}
-                    disabled={disabled}
-                    onPress={() => {
-                      p.onChangeIndex(item.index);
-                      setJumpOpen(false);
-                    }}
-                    style={[styles.jumpCell, { width: cellW }]}
+                    key={scopeKey}
+                    testID={`notes-scope-${scopeKey}`}
+                    accessibilityRole="tab"
+                    accessibilityLabel={scopeLabel}
+                    accessibilityState={{ selected }}
+                    onPress={() => setNotesScope(scopeKey)}
+                    style={[styles.notesScopeTab, selected && { backgroundColor: c.acc }]}
                   >
-                    {sealed ? (
-                      <View
-                        style={[
-                          styles.jumpThumb,
-                          styles.jumpBlank,
-                          {
-                            width: cellW,
-                            height: cellH,
-                            backgroundColor: c.soft,
-                          },
-                        ]}
-                      >
-                        <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 56, color: c.ink3 }}>
-                          {item.pageNum}
-                        </Text>
-                      </View>
-                    ) : (
-                      <View
-                        style={[
-                          styles.jumpThumb,
-                          {
-                            width: cellW,
-                            height: cellH,
-                            boxShadow: active ? `0 0 0 3px ${c.acc}` : undefined,
-                          },
-                        ]}
-                      >
-                        <PagePaperImage
-                          source={item.source}
-                          isCover={Boolean(item.isCover)}
-                          paperTone={p.paperTone}
-                          dark={dark}
-                          fallbackNum={item.pageNum}
-                        />
-                      </View>
-                    )}
                     <Text
                       style={{
                         fontFamily: SONG,
-                        fontSize: 15,
-                        fontWeight: active ? '700' : '500',
-                        color: active ? c.acc : c.ink2,
-                        marginTop: 8,
-                        textAlign: 'center',
+                        fontSize: 13,
+                        fontWeight: selected ? '700' : '500',
+                        color: selected ? c.on : c.ink2,
                       }}
                     >
-                      {sealed ? '还没拆封' : label}
+                      {scopeLabel}
                     </Text>
                   </V2Pressable>
                 );
               })}
             </View>
-          ))}
-        </ScrollView>
+            <IconButton testID="notes-close-btn" icon="x" label="关闭笔记" size={18} onPress={() => setNotesOpen(false)} />
+          </View>
+
+          <View style={styles.notesMetaRow}>
+            <Text testID="notes-anchor-label" style={{ fontFamily: SONG, fontSize: 13, fontWeight: '600', color: c.acc }}>
+              {notesScope === 'page' ? (currentPageNum !== null ? `第 ${currentPageNum} 页` : '当前页') : '全部页面'}
+            </Text>
+            <Text testID="notes-count-label" style={{ fontFamily: SONG, fontSize: 13, color: c.ink2 }}>
+              {`${visibleNotes.length} 条记录`}
+            </Text>
+          </View>
+
+          <ScrollView
+            style={styles.notesList}
+            contentContainerStyle={styles.notesListContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {visibleNotes.length === 0 ? (
+              <View testID="notes-empty-state" style={styles.notesEmptyState}>
+                <Text style={{ fontFamily: SONG, fontSize: 15, color: c.ink3, textAlign: 'center' }}>
+                  还没有记录，在下方写下线索或推理
+                </Text>
+              </View>
+            ) : (
+              visibleNotes.map(entry => {
+                const targetPage = p.pages.find(pg => !pg.isCover && pg.pageNum === entry.pageNum);
+                const canJump = Boolean(targetPage && !isPageSealed(targetPage));
+                return (
+                  <View
+                    key={entry.id}
+                    testID={`note-card-${entry.id}`}
+                    style={[styles.noteCard, { backgroundColor: mix(c.bg, 0.72), borderColor: c.hair }]}
+                  >
+                    <V2Pressable
+                      testID={`note-item-${entry.id}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`跳转到第 ${entry.pageNum} 页：${entry.text}`}
+                      disabled={!canJump}
+                      onPress={() => {
+                        if (!targetPage || isPageSealed(targetPage)) return;
+                        p.onChangeIndex(targetPage.index);
+                        setNotesOpen(false);
+                      }}
+                      style={styles.noteBodyBtn}
+                    >
+                      <Text style={{ fontFamily: SONG, fontSize: 14, lineHeight: 22, color: c.ink }}>
+                        {notesScope === 'all' && (
+                          <Text style={{ color: c.acc, fontWeight: '600' }}>{`第 ${entry.pageNum} 页 · `}</Text>
+                        )}
+                        {entry.createdAt ? (
+                          <Text style={{ color: c.acc, fontWeight: '500' }}>{`${entry.createdAt} · `}</Text>
+                        ) : null}
+                        {entry.text}
+                      </Text>
+                    </V2Pressable>
+                    {p.onRemoveNote && (
+                      <ExtraIconButton
+                        testID={`note-delete-${entry.id}`}
+                        icon="trash"
+                        label="删除笔记"
+                        size={32}
+                        iconSize={16}
+                        onPress={() => p.onRemoveNote?.(entry.id)}
+                      />
+                    )}
+                  </View>
+                );
+              })
+            )}
+          </ScrollView>
+
+          <View style={[styles.notesComposerWrap, { borderTopColor: c.hair }]}>
+            <View style={[styles.notesComposerBox, { backgroundColor: mix(c.bg, 0.85), borderColor: c.controlBorder }]}>
+              <V2TextInput
+                testID="notes-draft-input"
+                accessibilityLabel="写下笔记"
+                placeholder={currentPageNum !== null ? '写下线索或时间线推理…' : '翻到已拆封正文页后可记笔记'}
+                placeholderTextColor={c.ink3}
+                multiline
+                editable={currentPageNum !== null}
+                value={draft}
+                onChangeText={text => p.onChangeNoteDraft?.(text)}
+                style={[styles.notesInput, { color: c.ink }]}
+              />
+              <View style={styles.notesComposerFooter}>
+                <V2Pressable
+                  testID="notes-save-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="保存笔记"
+                  disabled={!canSave}
+                  onPress={() => {
+                    if (!canSave || currentPageNum === null) return;
+                    p.onAddNote?.(draft.trim(), currentPageNum);
+                  }}
+                  style={[
+                    styles.notesSaveBtn,
+                    { backgroundColor: canSave ? c.acc : c.soft },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontFamily: SONG,
+                      fontSize: 14,
+                      fontWeight: '700',
+                      color: canSave ? c.on : c.ink3,
+                    }}
+                  >
+                    保存
+                  </Text>
+                </V2Pressable>
+              </View>
+            </View>
+          </View>
+        </View>
       </WebDialogContainer>
     );
   };
@@ -1250,6 +1555,7 @@ export function ReaderView(p: ReaderViewProps) {
 
   const activeItem = p.pages[p.currentIndex];
   const activeKey = activeItem ? pageKeyFor(activeItem) : '';
+  const canMarkActivePage = Boolean(activeItem && !activeItem.isCover && !isPageSealed(activeItem));
   const shownTip = p.tip ?? internalTip;
 
   return (
@@ -1266,6 +1572,26 @@ export function ReaderView(p: ReaderViewProps) {
               on={jumpOpen}
               onPress={() => setJumpOpen(!jumpOpen)}
             />
+            {canMarkActivePage && p.onToggleBookmark && (
+              <ExtraIconButton
+                testID="reader-bookmark-btn"
+                icon={activeItem?.bookmarked ? 'bookmarkFill' : 'bookmark'}
+                label={activeItem?.bookmarked ? '取消书签' : '添加书签'}
+                on={Boolean(activeItem?.bookmarked)}
+                onPress={() => {
+                  if (activeItem) p.onToggleBookmark?.(activeItem.pageNum);
+                }}
+              />
+            )}
+            {canMarkActivePage && (p.onAddNote || p.noteEntries !== undefined) && (
+              <ExtraIconButton
+                testID="reader-notes-btn"
+                icon="note"
+                label="笔记"
+                on={notesOpen}
+                onPress={() => setNotesOpen(!notesOpen)}
+              />
+            )}
             {isRole && p.onOpenPdf && (
               <ExtraIconButton
                 testID="reader-export-btn"
@@ -1275,7 +1601,7 @@ export function ReaderView(p: ReaderViewProps) {
                 onPress={p.onOpenPdf}
               />
             )}
-            {p.stageSlot && p.penBarOpen && activeItem && !activeItem.isCover && !isPageSealed(activeItem) && (
+            {p.stageSlot && p.penBarOpen && canMarkActivePage && (
               <HoldIconButton testID="reader-clear-ink-hold" holdMs={1200} icon="trash" label="清空本页笔迹"
                 onDone={() => p.onClearPage(activeKey)} />
             )}
@@ -1364,8 +1690,9 @@ export function ReaderView(p: ReaderViewProps) {
         <HostStatusPill state={p.hostStatus.state} onStop={p.hostStatus.onStop} />
       ) : null}
 
-      {!jumpOpen && !p.settingsModal?.visible && !p.pdfModal?.visible && !p.seatModal?.visible && p.statusSlot}
+      {!jumpOpen && !notesOpen && !p.settingsModal?.visible && !p.pdfModal?.visible && !p.seatModal?.visible && p.statusSlot}
       {renderJumpGrid()}
+      {renderNotesDrawer()}
       {renderZoomOverlay()}
 
       <PenToolbar
@@ -1568,12 +1895,36 @@ const styles = StyleSheet.create({
     right: 46,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 20,
+    justifyContent: 'space-between',
+    gap: 16,
     zIndex: 32,
+  },
+  jumpHeaderTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 14,
+  },
+  jumpFilterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    gap: 4,
+  },
+  jumpFilterTab: {
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    borderRadius: 999,
   },
   jumpScroll: {
     paddingHorizontal: 46,
     gap: 26,
+  },
+  jumpEmptyState: {
+    paddingVertical: 80,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   jumpCell: {
     alignItems: 'center',
@@ -1581,9 +1932,120 @@ const styles = StyleSheet.create({
   jumpThumb: {
     borderRadius: 4,
     overflow: 'hidden',
+    position: 'relative',
+  },
+  jumpBookmarkBadge: {
+    position: 'absolute',
+    top: 4,
+    right: 6,
+  },
+  jumpLabelRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  jumpAnnotatedDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   jumpBlank: {
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  notesPanel: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    right: 0,
+    borderLeftWidth: 1,
+    paddingHorizontal: 20,
+    justifyContent: 'space-between',
+  },
+  notesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    gap: 10,
+  },
+  notesTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  notesScopeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 3,
+    borderRadius: 10,
+    borderWidth: 1,
+    gap: 2,
+  },
+  notesScopeTab: {
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 7,
+  },
+  notesMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+    marginBottom: 10,
+  },
+  notesList: {
+    flex: 1,
+  },
+  notesListContent: {
+    gap: 10,
+    paddingBottom: 12,
+  },
+  notesEmptyState: {
+    paddingVertical: 48,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  noteCard: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  noteBodyBtn: {
+    flex: 1,
+  },
+  notesComposerWrap: {
+    paddingTop: 14,
+    borderTopWidth: 1,
+  },
+  notesComposerBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 10,
+  },
+  notesInput: {
+    fontFamily: SONG,
+    fontSize: 14,
+    lineHeight: 21,
+    minHeight: 72,
+    textAlignVertical: 'top',
+  },
+  notesComposerFooter: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  notesSaveBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 7,
+    borderRadius: 8,
   },
 });
