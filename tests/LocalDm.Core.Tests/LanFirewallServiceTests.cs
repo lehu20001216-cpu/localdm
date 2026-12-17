@@ -61,6 +61,7 @@ public sealed class LanFirewallServiceTests
             ----------------------------------------------------------------------
             已启用:                               是
             方向:                                 入
+            配置文件:                             专用
             协议:                                 TCP
             本地端口:                             5188-5197
             操作:                                 允许
@@ -71,11 +72,71 @@ public sealed class LanFirewallServiceTests
             Rule Name:                            LocalDm Tablet (TCP 5188)
             Enabled:                              No
             Direction:                            In
+            Profiles:                             Private
             Protocol:                             TCP
             LocalPort:                            5188
             Action:                               Allow
             """;
         Assert.False(WindowsLanFirewallService.HasEnabledInboundTcpAllowRuleForPort(disabledRule, 5188));
+    }
+
+    [Fact]
+    public void Rejects_domain_or_public_only_profiles_and_accepts_private_or_any_profiles()
+    {
+        const string domainOnlyEnglish = """
+            Rule Name:                            Domain Only Rule
+            Enabled:                              Yes
+            Direction:                            In
+            Profiles:                             Domain
+            Protocol:                             TCP
+            LocalPort:                            5188
+            Action:                               Allow
+            """;
+        Assert.False(WindowsLanFirewallService.HasEnabledInboundTcpAllowRuleForPort(domainOnlyEnglish, 5188));
+
+        const string domainOnlyChinese = """
+            规则名称:                             仅域规则
+            已启用:                               是
+            方向:                                 入
+            配置文件:                             域
+            协议:                                 TCP
+            本地端口:                             5188
+            操作:                                 允许
+            """;
+        Assert.False(WindowsLanFirewallService.HasEnabledInboundTcpAllowRuleForPort(domainOnlyChinese, 5188));
+
+        const string publicOnlyEnglish = """
+            Rule Name:                            Public Only Rule
+            Enabled:                              Yes
+            Direction:                            In
+            Profiles:                             Public
+            Protocol:                             TCP
+            LocalPort:                            5188
+            Action:                               Allow
+            """;
+        Assert.False(WindowsLanFirewallService.HasEnabledInboundTcpAllowRuleForPort(publicOnlyEnglish, 5188));
+
+        const string anyEnglish = """
+            Rule Name:                            Any Profile Rule
+            Enabled:                              Yes
+            Direction:                            In
+            Profiles:                             Any
+            Protocol:                             TCP
+            LocalPort:                            5188
+            Action:                               Allow
+            """;
+        Assert.True(WindowsLanFirewallService.HasEnabledInboundTcpAllowRuleForPort(anyEnglish, 5188));
+
+        const string anyChinese = """
+            规则名称:                             任意配置规则
+            已启用:                               是
+            方向:                                 入
+            配置文件:                             任何
+            协议:                                 TCP
+            本地端口:                             5188
+            操作:                                 允许
+            """;
+        Assert.True(WindowsLanFirewallService.HasEnabledInboundTcpAllowRuleForPort(anyChinese, 5188));
     }
 
     [Fact]
@@ -104,8 +165,8 @@ public sealed class LanFirewallServiceTests
             OnRun = (_, _) => new ProcessCommandOutput(
                 0,
                 ruleAdded
-                    ? "Rule Name: LocalDm Tablet (TCP 5188)\nEnabled: Yes\nDirection: In\nProtocol: TCP\nLocalPort: 5188\nAction: Allow\n"
-                    : "Rule Name: Other App\nEnabled: Yes\nDirection: In\nProtocol: TCP\nLocalPort: 8080\nAction: Allow\n",
+                    ? "Rule Name: LocalDm Tablet (TCP 5188)\nEnabled: Yes\nDirection: In\nProfiles: Private,Domain\nProtocol: TCP\nLocalPort: 5188\nAction: Allow\n"
+                    : "Rule Name: Other App\nEnabled: Yes\nDirection: In\nProfiles: Private\nProtocol: TCP\nLocalPort: 8080\nAction: Allow\n",
                 string.Empty),
             OnRunElevated = (_, _) => throw new Win32Exception(1223),
         };
@@ -129,5 +190,48 @@ public sealed class LanFirewallServiceTests
         var ready = await service.TryAddInboundRuleAsync(5188, TestContext.Current.CancellationToken);
         Assert.Equal(FirewallCheckState.Ready, ready.State);
         Assert.False(ready.CanConfigure);
+    }
+
+    [Fact]
+    public async Task Internal_timeout_returns_error_state_and_caller_cancel_rethrows()
+    {
+        // Internal TimeoutException -> Error (never stuck in Checking), with Chinese timeout text & manual command.
+        var timeoutRunner = new FakeProcessRunner
+        {
+            OnRun = (_, _) => throw new TimeoutException("netsh timed out"),
+            OnRunElevated = (_, _) => throw new TimeoutException("elevated netsh timed out"),
+        };
+        var timeoutService = new WindowsLanFirewallService(timeoutRunner, isWindows: () => true);
+
+        var checkTimeout = await timeoutService.CheckInboundRuleAsync(5188, TestContext.Current.CancellationToken);
+        Assert.Equal(FirewallCheckState.Error, checkTimeout.State);
+        Assert.Contains("超时", checkTimeout.StatusText, StringComparison.Ordinal);
+        Assert.Contains("netsh advfirewall", checkTimeout.NetshCommand, StringComparison.Ordinal);
+        Assert.True(checkTimeout.CanConfigure);
+
+        var addTimeout = await timeoutService.TryAddInboundRuleAsync(5188, TestContext.Current.CancellationToken);
+        Assert.Equal(FirewallCheckState.Error, addTimeout.State);
+        Assert.Contains("超时", addTimeout.StatusText, StringComparison.Ordinal);
+        Assert.Contains("netsh advfirewall", addTimeout.NetshCommand, StringComparison.Ordinal);
+        Assert.True(addTimeout.CanConfigure);
+
+        // Unlinked OperationCanceledException (e.g. internal linked CTS timeout) -> Error, not swallowed cancellation.
+        var internalCancelRunner = new FakeProcessRunner
+        {
+            OnRun = (_, _) => throw new OperationCanceledException(),
+            OnRunElevated = (_, _) => throw new OperationCanceledException(),
+        };
+        var internalCancelService = new WindowsLanFirewallService(internalCancelRunner, isWindows: () => true);
+        var checkInternalCancel = await internalCancelService.CheckInboundRuleAsync(5188, TestContext.Current.CancellationToken);
+        Assert.Equal(FirewallCheckState.Error, checkInternalCancel.State);
+        Assert.Contains("超时", checkInternalCancel.StatusText, StringComparison.Ordinal);
+
+        // Caller cancellation -> rethrows OperationCanceledException.
+        using var callerCts = new CancellationTokenSource();
+        callerCts.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => internalCancelService.CheckInboundRuleAsync(5188, callerCts.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => internalCancelService.TryAddInboundRuleAsync(5188, callerCts.Token));
     }
 }

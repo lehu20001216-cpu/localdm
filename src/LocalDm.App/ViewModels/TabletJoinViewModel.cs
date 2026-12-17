@@ -189,7 +189,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             _firewallService.TryOpenFirewallSettings();
             return Task.CompletedTask;
         }, () => IsRunning);
-        TabletSessions.Changed += RefreshJoined;
+        TabletSessions.Changed += OnTabletSessionsChanged;
     }
 
     public string HostId => _hostId;
@@ -437,27 +437,58 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         }
 
         var cts = ReplaceFirewallCts();
-        IsFirewallBusy = true;
-        FirewallState = FirewallCheckState.Checking;
-        FirewallStatusText = $"正在检测端口 {port} 的 Windows 防火墙规则...";
-        FirewallCommandText = _firewallService.BuildNetshAddRuleCommand(port);
+        var command = _firewallService.BuildNetshAddRuleCommand(port);
+        _uiDispatcher(() =>
+        {
+            if (_disposed || cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            IsFirewallBusy = true;
+            FirewallState = FirewallCheckState.Checking;
+            FirewallStatusText = $"正在检测端口 {port} 的 Windows 防火墙规则...";
+            FirewallCommandText = command;
+        });
         try
         {
-            var result = await _firewallService.CheckInboundRuleAsync(port, cts.Token);
-            if (!cts.IsCancellationRequested && !_disposed && IsRunning && _activePort == port)
+            var result = await _firewallService.CheckInboundRuleAsync(port, cts.Token).ConfigureAwait(false);
+            _uiDispatcher(() =>
             {
-                ApplyFirewallResult(result);
-            }
+                if (!cts.IsCancellationRequested && !_disposed && IsRunning && _activePort == port)
+                {
+                    ApplyFirewallResult(result);
+                }
+            });
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
+        }
+        catch (Exception)
+        {
+            _uiDispatcher(() =>
+            {
+                if (!cts.IsCancellationRequested && !_disposed && IsRunning && _activePort == port)
+                {
+                    ApplyFirewallResult(new FirewallCheckResult(
+                        FirewallCheckState.Error,
+                        port,
+                        $"检测防火墙规则失败（端口 {port}）",
+                        "请稍后重试，或复制下方命令在管理员终端中手动执行。",
+                        command,
+                        CanConfigure: true));
+                }
+            });
         }
         finally
         {
-            if (!cts.IsCancellationRequested && !_disposed)
+            _uiDispatcher(() =>
             {
-                IsFirewallBusy = false;
-            }
+                if (!cts.IsCancellationRequested && !_disposed)
+                {
+                    IsFirewallBusy = false;
+                }
+            });
         }
     }
 
@@ -470,25 +501,56 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         }
 
         var cts = ReplaceFirewallCts();
-        IsFirewallBusy = true;
-        FirewallStatusText = $"正在请求放行端口 {port} 的防火墙入站规则...";
+        var command = _firewallService.BuildNetshAddRuleCommand(port);
+        _uiDispatcher(() =>
+        {
+            if (_disposed || cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            IsFirewallBusy = true;
+            FirewallStatusText = $"正在请求放行端口 {port} 的防火墙入站规则...";
+        });
         try
         {
-            var result = await _firewallService.TryAddInboundRuleAsync(port, cts.Token);
-            if (!cts.IsCancellationRequested && !_disposed && IsRunning && _activePort == port)
+            var result = await _firewallService.TryAddInboundRuleAsync(port, cts.Token).ConfigureAwait(false);
+            _uiDispatcher(() =>
             {
-                ApplyFirewallResult(result);
-            }
+                if (!cts.IsCancellationRequested && !_disposed && IsRunning && _activePort == port)
+                {
+                    ApplyFirewallResult(result);
+                }
+            });
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
+        }
+        catch (Exception)
+        {
+            _uiDispatcher(() =>
+            {
+                if (!cts.IsCancellationRequested && !_disposed && IsRunning && _activePort == port)
+                {
+                    ApplyFirewallResult(new FirewallCheckResult(
+                        FirewallCheckState.Error,
+                        port,
+                        $"自动配置防火墙失败（端口 {port}）",
+                        "请复制下方命令，在管理员终端中手动执行，或点击「打开防火墙设置」。",
+                        command,
+                        CanConfigure: true));
+                }
+            });
         }
         finally
         {
-            if (!cts.IsCancellationRequested && !_disposed)
+            _uiDispatcher(() =>
             {
-                IsFirewallBusy = false;
-            }
+                if (!cts.IsCancellationRequested && !_disposed)
+                {
+                    IsFirewallBusy = false;
+                }
+            });
         }
     }
     public BitmapImage? QrCode { get => _qrCode; private set => SetProperty(ref _qrCode, value); }
@@ -834,6 +896,22 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         Headline = IsRunning ? "平板可以加入" : "平板服务没有启动";
         Status = status;
         RefreshJoined();
+    }
+
+    private void OnTabletSessionsChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _uiDispatcher(() =>
+        {
+            if (!_disposed)
+            {
+                RefreshJoined();
+            }
+        });
     }
 
     private void RefreshJoined()
@@ -1222,7 +1300,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         _lanAddressMonitor.Dispose();
         StopTakeoverPinTimer();
         CancelFirewallCts();
-        TabletSessions.Changed -= RefreshJoined;
+        TabletSessions.Changed -= OnTabletSessionsChanged;
         _recordingGate = null;
         DisposeDictationRecognizer();
         // 关闭应用时只释放宿主，不从退出线程修改仍绑定到 WPF 的集合。

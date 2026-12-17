@@ -123,9 +123,19 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
                 command,
                 CanConfigure: true);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            return new FirewallCheckResult(
+                FirewallCheckState.Error,
+                port,
+                $"检测防火墙规则超时（端口 {port}）",
+                "Windows 防火墙命令响应超时。可点击「检测防火墙」重试，或复制下方命令在管理员终端中手动执行。",
+                command,
+                CanConfigure: true);
         }
         catch (Exception)
         {
@@ -189,9 +199,19 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
                 command,
                 CanConfigure: true);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            return new FirewallCheckResult(
+                FirewallCheckState.Error,
+                port,
+                $"配置防火墙规则超时（端口 {port}）",
+                "管理员授权或防火墙命令响应超时。请复制下方命令在管理员终端中手动执行，或点击「打开防火墙设置」。",
+                command,
+                CanConfigure: true);
         }
         catch (Exception)
         {
@@ -296,6 +316,7 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
         bool? isInbound = null;
         bool? isAllow = null;
         bool? isTcp = null;
+        bool? coversPrivateProfile = null;
         string? localPortValue = null;
 
         foreach (var line in lines)
@@ -322,6 +343,10 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
             {
                 isInbound = value.Equals("In", StringComparison.OrdinalIgnoreCase) || value.Equals("入", StringComparison.Ordinal);
             }
+            else if (key.Equals("Profiles", StringComparison.OrdinalIgnoreCase) || key.Equals("配置文件", StringComparison.Ordinal))
+            {
+                coversPrivateProfile = ProfilesCoverPrivateLan(value);
+            }
             else if (key.Equals("Action", StringComparison.OrdinalIgnoreCase) || key.Equals("操作", StringComparison.Ordinal))
             {
                 isAllow = value.Equals("Allow", StringComparison.OrdinalIgnoreCase) || value.Equals("允许", StringComparison.Ordinal);
@@ -336,12 +361,29 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
             }
         }
 
-        if (enabled != true || isInbound != true || isAllow != true || isTcp != true || string.IsNullOrWhiteSpace(localPortValue))
+        if (enabled != true || isInbound != true || isAllow != true || isTcp != true || coversPrivateProfile != true || string.IsNullOrWhiteSpace(localPortValue))
         {
             return false;
         }
 
         return PortSpecMatches(localPortValue, port, portText);
+    }
+
+    private static bool ProfilesCoverPrivateLan(string profileSpec)
+    {
+        var tokens = profileSpec.Split([',', '，'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var token in tokens)
+        {
+            if (token.Equals("Private", StringComparison.OrdinalIgnoreCase)
+                || token.Equals("Any", StringComparison.OrdinalIgnoreCase)
+                || token.Equals("专用", StringComparison.Ordinal)
+                || token.Equals("任何", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool PortSpecMatches(string portSpec, int port, string portText)
@@ -394,12 +436,25 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             linkedCts.CancelAfter(timeout);
 
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(linkedCts.Token);
-            var stderrTask = process.StandardError.ReadToEndAsync(linkedCts.Token);
-            await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
-            var stdout = await stdoutTask.ConfigureAwait(false);
-            var stderr = await stderrTask.ConfigureAwait(false);
-            return new ProcessCommandOutput(process.ExitCode, stdout, stderr);
+            try
+            {
+                var stdoutTask = process.StandardOutput.ReadToEndAsync(linkedCts.Token);
+                var stderrTask = process.StandardError.ReadToEndAsync(linkedCts.Token);
+                await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
+                var stdout = await stdoutTask.ConfigureAwait(false);
+                var stderr = await stderrTask.ConfigureAwait(false);
+                return new ProcessCommandOutput(process.ExitCode, stdout, stderr);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                TryKillProcessTree(process);
+                throw new TimeoutException($"Command '{fileName}' timed out after {timeout.TotalSeconds:F1}s.");
+            }
+            catch (OperationCanceledException)
+            {
+                TryKillProcessTree(process);
+                throw;
+            }
         }
 
         public async Task<int> RunElevatedAsync(string fileName, string arguments, TimeSpan timeout, CancellationToken cancellationToken)
@@ -415,8 +470,36 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             linkedCts.CancelAfter(timeout);
-            await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
-            return process.ExitCode;
+            try
+            {
+                await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
+                return process.ExitCode;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                TryKillProcessTree(process);
+                throw new TimeoutException($"Elevated command '{fileName}' timed out after {timeout.TotalSeconds:F1}s.");
+            }
+            catch (OperationCanceledException)
+            {
+                TryKillProcessTree(process);
+                throw;
+            }
+        }
+
+        private static void TryKillProcessTree(Process process)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+                // Ignore if process already exited or cannot be terminated.
+            }
         }
 
         public bool TryOpenShellTarget(string target)

@@ -37,7 +37,7 @@ export type PcActionRequest=
   |{command:'wizard.edit';payload:PcWizardEdit}
   |{command:'settings.preview-selected-voice';payload:{text:string}}
   |{command:'settings.toggle-mic-test';payload:{device:string}}
-  |{command:'tablet.edit';payload:{operation:'address'|'release-role'|'admin'|'grant'|'clear-admins'|'device-admin';row:number;column:number;desired:boolean}}
+  |{command:'tablet.edit';payload:{operation:'address'|'release-role'|'admin'|'grant'|'clear-admins'|'device-admin'|'generate-takeover-pin'|'revoke-takeover-pin'|'check-firewall'|'configure-firewall'|'copy-firewall-command'|'open-firewall-settings';row:number;column:number;desired:boolean}}
 export type PcAction={command:string;label:string;enabled:boolean}
 export type PcPhase={number:number;title:string;isCurrent:boolean;isPast:boolean;status:string}
 export type PcPrivateClueOption={cardId:string;label:string;groupName:string;recipientRoleId?:string|null;imageUrl?:string;ratio?:number}
@@ -72,7 +72,10 @@ export type PcTabletDevice={id:string;label:string;roleName:string;admin:boolean
 export type PcTabletAddressKind='wifi'|'ethernet'|'virtual'|'other'
 export type PcTabletAddress={url:string;kind:PcTabletAddressKind;adapterName:string;hasGateway:boolean;rank:number;recommended:boolean}
 export type PcSeat={roleId:string;name:string;image:string|null;joined:boolean;holding:boolean;device:string|null;deviceId?:string|null;admin:boolean;online:boolean}
-export type PcTabletState={seats?:PcSeat[]|null;running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];addressItems?:PcTabletAddress[]|null;selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[]}
+export type PcTabletTakeoverPin={activePin:string;countdown:string;statusText:string;isActive:boolean;isLockedOut:boolean;remainingAttempts:number}
+export type PcTabletFirewallState='Unknown'|'Checking'|'Ready'|'BlockedOrMissing'|'UnsupportedPlatform'|'Error'
+export type PcTabletFirewall={state:PcTabletFirewallState;statusText:string;hintText:string;commandText:string;isBusy:boolean;canConfigure:boolean}
+export type PcTabletState={seats?:PcSeat[]|null;running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];addressItems?:PcTabletAddress[]|null;selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[];takeoverPin?:PcTabletTakeoverPin|null;firewall?:PcTabletFirewall|null}
 export type PcShellSnapshot={page:'library'|'host'|'settings'|'wizard';session:PcSessionState;host:PcHostState;setup:PcSetupState;wizard:PcWizardState|null;tablet:PcTabletState|null}
 export type PcCommandReceipt={accepted:true;command:string}
 export const idempotentRetrySafeCommands=[
@@ -259,7 +262,10 @@ const tabletAddress=object({url:str,kind:tabletAddressKind,adapterName:str,hasGa
 const seatImage:Validator=v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v)
 // PcSeats.Project 始终序列化 deviceId（未占用时为 null）；仍严格拒收未知属性。
 const seat=strictObject({roleId:str,name:str,image:nullable(seatImage),joined:bool,holding:bool,device:nullable(str),admin:bool,online:bool},{deviceId:nullable(str)})
-const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice),seats:nullable(array(seat)),addressItems:nullable(array(tabletAddress))})(v)
+const tabletTakeoverPin=object({activePin:str,countdown:str,statusText:str,isActive:bool,isLockedOut:bool,remainingAttempts:int})
+const tabletFirewallState:Validator=v=>v==='Unknown'||v==='Checking'||v==='Ready'||v==='BlockedOrMissing'||v==='UnsupportedPlatform'||v==='Error'
+const tabletFirewall=object({state:tabletFirewallState,statusText:str,hintText:str,commandText:str,isBusy:bool,canConfigure:bool})
+const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice),seats:nullable(array(seat)),addressItems:nullable(array(tabletAddress)),takeoverPin:nullable(tabletTakeoverPin),firewall:nullable(tabletFirewall)})(v)
 const snapshot=object({page:v=>v==='library'||v==='host'||v==='settings'||v==='wizard',session,host,setup,wizard:nullable(wizard),tablet:nullable(tablet)})
 const mineruReadinessProbeData:Validator=strictObject(
   {available:bool},

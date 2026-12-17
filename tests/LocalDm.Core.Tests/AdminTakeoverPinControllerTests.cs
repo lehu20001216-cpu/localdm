@@ -193,4 +193,42 @@ public sealed class AdminTakeoverPinControllerTests
         Assert.Equal(string.Empty, consumed.ActivePin);
         Assert.Contains("已使用", consumed.StatusText, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Raises_changed_event_immediately_on_invalid_pin_and_lockout()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
+        var state = CreateState(clock);
+        Assert.True(state.AuthenticateDevice("app-backup-3", "SecretTokenabcdef0123456789abcdef"));
+        var pinInfo = state.GenerateAdminTakeoverPin(TimeSpan.FromMinutes(3));
+        var wrongPin = pinInfo.Pin == "000000" ? "111111" : "000000";
+
+        var changedCount = 0;
+        void OnChanged() => Interlocked.Increment(ref changedCount);
+        TabletSessions.Changed += OnChanged;
+        try
+        {
+            for (var attempt = 1; attempt <= TabletSpikeState.MaxAdminTakeoverPinFailures; attempt++)
+            {
+                var before = Volatile.Read(ref changedCount);
+                var result = state.TryTakeoverAdminWithPin("app-backup-3", wrongPin);
+                var after = Volatile.Read(ref changedCount);
+                Assert.True(after > before, $"Expected Changed to fire on failed attempt {attempt}");
+                if (attempt < TabletSpikeState.MaxAdminTakeoverPinFailures)
+                {
+                    Assert.Equal(TabletSpikeState.AdminTakeoverStatus.InvalidPin, result.Status);
+                    Assert.Equal(TabletSpikeState.MaxAdminTakeoverPinFailures - attempt, result.RemainingAttempts);
+                }
+                else
+                {
+                    Assert.Equal(TabletSpikeState.AdminTakeoverStatus.LockedOut, result.Status);
+                    Assert.Equal(0, result.RemainingAttempts);
+                }
+            }
+        }
+        finally
+        {
+            TabletSessions.Changed -= OnChanged;
+        }
+    }
 }

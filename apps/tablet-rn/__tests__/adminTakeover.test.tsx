@@ -106,12 +106,13 @@ jest.mock('react-native', () => {
       React.createElement('div', { 'data-testid': testID }, children),
     Text: ({ children, testID, accessibilityRole }: any) =>
       React.createElement('span', { 'data-testid': testID, role: accessibilityRole }, children),
-    TextInput: React.forwardRef(({ value, onChangeText, testID, accessibilityLabel, editable, onSubmitEditing }: any, ref: any) => {
+    TextInput: React.forwardRef(({ value, onChangeText, testID, accessibilityLabel, editable, maxLength, onSubmitEditing }: any, ref: any) => {
       React.useImperativeHandle(ref, () => ({ focus: () => {} }));
       return React.createElement('input', {
         'data-testid': testID,
         'aria-label': accessibilityLabel,
         value: value ?? '',
+        maxLength,
         disabled: editable === false,
         onChange: (e: any) => onChangeText?.(e.target.value),
         onInput: (e: any) => onChangeText?.(e.target.value),
@@ -273,6 +274,42 @@ describe('AdminTakeoverModal & non-admin entry points', () => {
     await act(async () => {
       submitBtn.click();
     });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it('pasting formatted PIN like "482 910" is not truncated by maxLength and yields "482910"', async () => {
+    const onClose = jest.fn();
+    const onSubmit = jest.fn().mockResolvedValue({
+      ok: true,
+      isAdmin: true,
+      code: 'OK',
+      message: '已接管管理员权限。',
+    });
+
+    const { container, unmount } = mountWithV2(
+      <AdminTakeoverModal visible onClose={onClose} onSubmit={onSubmit} />,
+    );
+
+    const input = container.querySelector('[data-testid="admin-takeover-pin-input"]') as HTMLInputElement;
+    const submitBtn = container.querySelector('[data-testid="admin-takeover-submit-btn"]') as HTMLButtonElement;
+    expect(input.getAttribute('maxlength')).toBeNull();
+
+    const nativeInputSetter = Object.getOwnPropertyDescriptor(
+      (global as any).window.HTMLInputElement.prototype,
+      'value',
+    )!.set!;
+    act(() => {
+      nativeInputSetter.call(input, '482 910');
+      input.dispatchEvent(new (global as any).window.Event('input', { bubbles: true }));
+    });
+    expect(input.value).toBe('482910');
+    expect(submitBtn.disabled).toBe(false);
+
+    await act(async () => {
+      submitBtn.click();
+    });
+    expect(onSubmit).toHaveBeenCalledWith('482910');
     expect(onClose).toHaveBeenCalledTimes(1);
     unmount();
   });

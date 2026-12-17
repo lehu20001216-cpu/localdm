@@ -133,6 +133,86 @@ public sealed class PcTabletAddressRouterTests : IDisposable
         Assert.Null(router.Dispatch(oobRequest!));
     }
 
+    [Fact]
+    public async Task Snapshot_exposes_takeoverPin_and_firewall_and_EditTablet_routes_takeover_and_firewall_ops_across_pages()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(_root);
+        var context = await SessionContext.OpenAsync(_root, ct);
+        var store = (SessionStore)context.Store;
+        await context.Settings.SaveAsync(ToolSettings.Default with { ModelId = "test-model", AutoRead = false }, ct);
+
+        var gateway = new StubGateway();
+        var tts = new StubTts();
+        using var host = new HostViewModel(
+            new HostDirector(gateway, tts),
+            () => context.Settings.Load(),
+            new HostIntentRouter(),
+            new CommandDispatcher(store),
+            store,
+            tts);
+        var setup = new SetupViewModel(context.Settings, gateway, tts, new HostDirector(gateway, tts));
+        var library = new LibraryViewModel(Path.Combine(_root, "packages"));
+        await using var tablet = new TabletJoinViewModel(new StubFeedSource(), contentRoot: _root);
+        library.Tablet = tablet;
+        setup.Tablet = tablet;
+
+        var shell = new ShellViewModel(library, setup, host);
+        var router = new PcShellCommandRouter(shell);
+
+        await tablet.StartAsync();
+        Assert.True(tablet.IsRunning);
+
+        var initial = router.Snapshot();
+        Assert.NotNull(initial.Tablet?.TakeoverPin);
+        Assert.False(initial.Tablet!.TakeoverPin!.IsActive);
+        Assert.NotNull(initial.Tablet.Firewall);
+        Assert.False(string.IsNullOrWhiteSpace(initial.Tablet.Firewall!.CommandText));
+
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+
+        object? DispatchOp(string operation)
+        {
+            var current = router.Snapshot();
+            var accepted = guard.TryAccept(
+                PcIpcGuard.DocumentUri,
+                PcIpcGuard.DocumentUri,
+                current.Session.Revision,
+                JsonSerializer.Serialize(new
+                {
+                    version = 1,
+                    requestId = Guid.NewGuid(),
+                    epoch,
+                    revision = current.Session.Revision,
+                    command = "tablet.edit",
+                    payload = new { operation, row = 0, column = 0, desired = true },
+                }),
+                out var request,
+                out var rejectReason);
+            Assert.True(accepted, $"Expected {operation} to be accepted by PcIpcGuard, rejected: {rejectReason}");
+            return router.Dispatch(request!);
+        }
+
+        // Generate PIN from Library page (dialog accessible on any page).
+        shell.ShowLibraryCommand.Execute(null);
+        Assert.NotNull(DispatchOp("generate-takeover-pin"));
+        var afterGen = router.Snapshot();
+        Assert.True(afterGen.Tablet?.TakeoverPin?.IsActive);
+        Assert.Equal(6, afterGen.Tablet?.TakeoverPin?.ActivePin.Length);
+
+        // Revoke PIN from Host page.
+        shell.ShowHostCommand.Execute(null);
+        Assert.NotNull(DispatchOp("revoke-takeover-pin"));
+        var afterRevoke = router.Snapshot();
+        Assert.False(afterRevoke.Tablet?.TakeoverPin?.IsActive);
+        Assert.Equal("", afterRevoke.Tablet?.TakeoverPin?.ActivePin);
+
+        // Check firewall from Settings page.
+        shell.ShowSetupCommand.Execute(null);
+        Assert.NotNull(DispatchOp("check-firewall"));
+    }
+
     private sealed class StubFeedSource : IPublicFeedSource
     {
         public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) =>

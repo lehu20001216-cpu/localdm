@@ -275,4 +275,40 @@ describe('命令重试安全分类、设置串行判定与 MinerU 探测契约',
       executablePath: 'C:\\tools\\mineru.exe',
     })
   })
+
+  it('严格校验可选的 tablet.takeoverPin 与 tablet.firewall 字段并拒收非法状态', () => {
+    const baseTablet = {
+      running: true,
+      summary: '1 / 4',
+      status: '已开启',
+      error: null,
+      localUrl: 'http://127.0.0.1:5188/',
+      joinedRoles: ['甲'],
+      addresses: ['http://192.168.1.10:5188/'],
+      selectedAddress: 'http://192.168.1.10:5188/',
+      roles: [],
+      grantStatus: '',
+    }
+    const takeoverPin = {
+      activePin: '482910',
+      countdown: '02:58',
+      statusText: '接管码已生效，剩余 02:58（剩余尝试 5 次）。',
+      isActive: true,
+      isLockedOut: false,
+      remainingAttempts: 5,
+    }
+    const firewall = {
+      state: 'BlockedOrMissing',
+      statusText: '未检测到端口 5188 的防火墙放行规则',
+      hintText: '点击一键放行端口',
+      commandText: 'netsh advfirewall firewall add rule name="LocalDm Tablet (TCP 5188)" dir=in action=allow protocol=TCP localport=5188 profile=private,domain',
+      isBusy: false,
+      canConfigure: true,
+    }
+    expect(isShellSnapshot({ ...snapshot, tablet: { ...baseTablet, takeoverPin, firewall } })).toBe(true)
+    expect(isShellSnapshot({ ...snapshot, tablet: { ...baseTablet, takeoverPin: null, firewall: null } })).toBe(true)
+    expect(isShellSnapshot({ ...snapshot, tablet: { ...baseTablet, takeoverPin: { ...takeoverPin, remainingAttempts: -1 } } })).toBe(false)
+    expect(isShellSnapshot({ ...snapshot, tablet: { ...baseTablet, firewall: { ...firewall, state: 'BogusState' } } })).toBe(false)
+    expect(isShellSnapshot({ ...snapshot, tablet: { ...baseTablet, firewall: { ...firewall, extra: true } } })).toBe(false)
+  })
 })

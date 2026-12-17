@@ -257,7 +257,6 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
               onChangeText={handleChangeText}
               keyboardType="number-pad"
               textContentType="oneTimeCode"
-              maxLength={PIN_LENGTH}
               editable={!submitting}
               returnKeyType="done"
               onSubmitEditing={() => {
