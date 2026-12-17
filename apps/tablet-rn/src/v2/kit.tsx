@@ -18,7 +18,8 @@ import { MOTION, SHADOW, SONG, mix, useV2 } from './theme';
 
 
 // ---------- 图标：网页和安卓画 Lucide，iPad 用 SF Symbols ----------
-type Shape = { d?: string; c?: [number, number, number]; r?: [number, number, number, number, number] };
+type Shape = { d?: string; c?: [number, number, number]; r?: [number, number, number, number, number]; fill?: boolean };
+const STAR_PATH = 'M12 2.5 14.9 8.4l6.5.9-4.7 4.6 1.1 6.5L12 17.3 6.2 20.4l1.1-6.5-4.7-4.6 6.5-.9Z';
 const ICONS = {
   grid: { sf: 'square.grid.2x2', shapes: [{ r: [3, 3, 7, 7, 1] }, { r: [14, 3, 7, 7, 1] }, { r: [14, 14, 7, 7, 1] }, { r: [3, 14, 7, 7, 1] }] },
   fan: { sf: 'rectangle.on.rectangle.angled', shapes: [{ d: 'M2 7v10M6 5v14' }, { r: [10, 3, 12, 18, 2] }] },
@@ -34,6 +35,9 @@ const ICONS = {
   flip: { sf: 'arrow.left.and.right.righttriangle.left.righttriangle.right', shapes: [{ d: 'm3 7 5 5-5 5V7M21 7l-5 5 5 5V7M12 20v2M12 14v2M12 8v2M12 2v2' }] },
   cols: { sf: 'rectangle.split.2x1', shapes: [{ r: [3, 3, 18, 18, 2] }, { d: 'M12 3v18' }] },
   off: { sf: 'wifi.slash', shapes: [{ d: 'M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.17-2.69M19 12.859a10 10 0 0 0-2.007-1.523M2 8.82a15 15 0 0 1 4.177-2.643M22 8.82a15 15 0 0 0-11.288-3.764M2 2l20 20' }] },
+  star: { sf: 'star', shapes: [{ d: STAR_PATH }] },
+  starFill: { sf: 'star.fill', shapes: [{ d: STAR_PATH, fill: true }] },
+  dev: { sf: 'ipad', shapes: [{ r: [4, 2, 16, 20, 2] }, { d: 'M12 18h.01' }] },
 } satisfies Record<string, { sf: SFSymbol; shapes: Shape[] }>;
 export type V2Icon = keyof typeof ICONS;
 
@@ -48,7 +52,7 @@ export function Icon({ name, size = 23, color }: { name: V2Icon; size?: number; 
   };
   const drawn = (
     <Svg width={size} height={size} viewBox="0 0 24 24" {...strokeProps}>
-      {icon.shapes.map((p, k) => p.d ? <Path key={k} d={p.d} {...strokeProps} />
+      {icon.shapes.map((p, k) => p.d ? <Path key={k} d={p.d} {...strokeProps} fill={p.fill ? color : 'none'} />
         : p.c ? <Circle key={k} cx={p.c[0]} cy={p.c[1]} r={p.c[2]} {...strokeProps} />
           : <Rect key={k} x={p.r![0]} y={p.r![1]} width={p.r![2]} height={p.r![3]} rx={p.r![4]} {...strokeProps} />)}
     </Svg>
