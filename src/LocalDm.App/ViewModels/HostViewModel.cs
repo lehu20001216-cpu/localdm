@@ -2810,6 +2810,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var cleanText = extraction.Text;
         var rawBlocks = new List<ChatMessageBlock>(extraction.Blocks);
         var guardedBlocks = new List<ChatMessageBlock>();
+        List<(string CardId, string Label, string RoleId)>? pendingClueDispatches = null;
+        List<PhaseAudioCue>? pendingAudioDispatches = null;
 
         if (extraction.Proposal is { } proposal)
         {
@@ -2834,24 +2836,21 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     };
                     AppendUniqueCardBlock(rawBlocks, cardRef);
                     AppendUniqueCardBlock(guardedBlocks, cardRef);
-                    await RecordPrivateClueDispatchAsync(session, verifiedCard.CardId, cardRef.Label, roleId, deliverySeq: 0, cancellationToken)
-                        .ConfigureAwait(false);
+                    (pendingClueDispatches ??= []).Add((verifiedCard.CardId, cardRef.Label, roleId));
                 }
                 else if (proposal.Kind == HostProposalKind.SendPrivateClue && !string.IsNullOrWhiteSpace(proposal.CardId))
                 {
                     var cardRef = new ClueCardRef { CardId = proposal.CardId, Label = proposal.CardId };
                     AppendUniqueCardBlock(rawBlocks, cardRef);
                     AppendUniqueCardBlock(guardedBlocks, cardRef);
-                    await RecordPrivateClueDispatchAsync(session, proposal.CardId, proposal.CardId, roleId, deliverySeq: 0, cancellationToken)
-                        .ConfigureAwait(false);
+                    (pendingClueDispatches ??= []).Add((proposal.CardId, proposal.CardId, roleId));
                 }
                 else if (proposal.Kind == HostProposalKind.SendPrivateCue && decision.Cue is { } cue)
                 {
                     var audioBlock = BuildAudioClipBlock(cue);
                     rawBlocks.Add(audioBlock);
                     guardedBlocks.Add(audioBlock);
-                    await RecordPrivateAudioDispatchAsync(session, cue, deliverySeq: 0, cancellationToken)
-                        .ConfigureAwait(false);
+                    (pendingAudioDispatches ??= []).Add(cue);
                 }
             }
             else
@@ -2884,7 +2883,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             ? (assistantBlocks is not null ? "请查看以下线索。" : "好的。")
             : cleanText;
 
-        return await commitIfCurrent((isCurrent, commit) => privateStore.TryAppendPrivateTurnAsync(
+        var committed = await commitIfCurrent((isCurrent, commit) => privateStore.TryAppendPrivateTurnAsync(
             session.SessionId,
             roleId,
             trimmedUserText,
@@ -2894,12 +2893,38 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             () => whisperSessionGeneration == Volatile.Read(ref _whisperSessionGeneration) && isCurrent(),
             commit,
             cancellationToken)).ConfigureAwait(false);
+
+        if (committed is null)
+        {
+            return null;
+        }
+
+        if (pendingClueDispatches is { Count: > 0 })
+        {
+            foreach (var clue in pendingClueDispatches)
+            {
+                await RecordPrivateClueDispatchAsync(session, clue.CardId, clue.Label, clue.RoleId, committed.Sequence, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        if (pendingAudioDispatches is { Count: > 0 })
+        {
+            foreach (var cue in pendingAudioDispatches)
+            {
+                await RecordPrivateAudioDispatchAsync(session, cue, committed.Sequence, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        return committed;
     }
 
     private (ScriptPackage Package, Session Session) RequireWhisperSession(string sessionId, string roleId)
     {
-        var package = _session.Package;
-        var session = _session.Session;
+        var snapshot = _session.ReadSnapshot();
+        var package = snapshot.Package;
+        var session = snapshot.Session;
         if (package is null || session is null)
         {
             throw new DomainRuleException(DomainErrorCode.NOT_READY, "电脑还没有开始本局。");
@@ -3275,6 +3300,21 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(PrivateClueReceipts));
     }
 
+    internal System.Windows.Threading.Dispatcher? UiDispatcherOverride { get; set; }
+
+    private void DispatchPrivateNotificationToUi(Action action)
+    {
+        if ((UiDispatcherOverride ?? System.Windows.Application.Current?.Dispatcher) is { } dispatcher
+            && !dispatcher.CheckAccess())
+        {
+            _ = dispatcher.BeginInvoke(action);
+        }
+        else
+        {
+            action();
+        }
+    }
+
     private async Task RecordPrivateAudioDispatchAsync(
         Session session,
         PhaseAudioCue cue,
@@ -3302,7 +3342,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 cancellationToken).ConfigureAwait(false);
         }
 
-        NotifyPrivateAudioChanged();
+        DispatchPrivateNotificationToUi(NotifyPrivateAudioChanged);
     }
 
     private async Task RecordPrivateClueDispatchAsync(
@@ -3337,7 +3377,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 cancellationToken).ConfigureAwait(false);
         }
 
-        OnPropertyChanged(nameof(PrivateClueReceipts));
+        DispatchPrivateNotificationToUi(() => OnPropertyChanged(nameof(PrivateClueReceipts)));
     }
 
     private void NotifyPrivateAudioChanged()
