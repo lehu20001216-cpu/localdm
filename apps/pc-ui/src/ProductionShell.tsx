@@ -6724,7 +6724,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
       ? seatCount > 0 && !pairDevices.some(d => d.online && d.admin && (pairJoinedRoles.length === 0 || pairJoinedRoles.includes(d.roleName)))
       : state.tablet?.adminCount !== undefined
         ? seatCount > 0 && state.tablet.adminCount <= 0
-        : false
+        : pairJoinedRoles.length > 0
   const pairCanStart = Boolean(startAction?.enabled) && !pairRequiresAdmin
   const pairReady = pairTotalSeats > 0 && seatCount >= pairTotalSeats
   const pairRoomCode = formatRoomCode(pairAddress)
@@ -6733,7 +6733,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   for (const device of pairDevices) seatDevices.set(device.roleName, device.label)
   const showPairingStartCta = effectivePage === 'host' && state.session.state === 'Prepared'
   const pairStartDisabled = !pairCanStart || isShellPending('session.start')
-  const seatHint = pairRequiresAdmin
+  const seatHint = showPairingStartCta && pairRequiresAdmin
     ? '先选一位在线平板作为管理员，再开始本局'
     : pairReady
       ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
@@ -7262,31 +7262,24 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                       })}
                     </div>
                     {showPairingStartCta ? (
-                      <>
-                        {pairRequiresAdmin && (
-                          <p className="fy-pair-admin-note" role="status" data-testid="pairing-admin-hint">
-                            需至少一位在线管理员才能开局
-                          </p>
-                        )}
-                        <Button
-                          className={'fy-pair-start go' + (!pairStartDisabled ? ' is-ready ready' : '')}
-                          variant="default"
-                          data-testid="pairing-cta"
-                          disabled={pairStartDisabled}
-                          aria-busy={isShellPending('session.start') || undefined}
-                          onClick={() => {
-                            if (pairCanStart && startAction && isEmptyCommand(startAction.command)) {
-                              fireShellLocked('session.start', () =>
-                                run({ command: 'session.start', payload: {} }).then(accepted => {
-                                  if (accepted) setQrOpen(false)
-                                  return accepted
-                                }))
-                            }
-                          }}
-                        >
-                          开始本局
-                        </Button>
-                      </>
+                      <Button
+                        className={'fy-pair-start go' + (!pairStartDisabled ? ' is-ready ready' : '')}
+                        variant="default"
+                        data-testid="pairing-cta"
+                        disabled={pairStartDisabled}
+                        aria-busy={isShellPending('session.start') || undefined}
+                        onClick={() => {
+                          if (pairCanStart && startAction && isEmptyCommand(startAction.command)) {
+                            fireShellLocked('session.start', () =>
+                              run({ command: 'session.start', payload: {} }).then(accepted => {
+                                if (accepted) setQrOpen(false)
+                                return accepted
+                              }))
+                          }
+                        }}
+                      >
+                        开始本局
+                      </Button>
                     ) : (
                       <Button className="fy-pair-close-btn" variant="outline" data-testid="pairing-close" onClick={() => setQrOpen(false)}>关闭</Button>
                     )}

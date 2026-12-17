@@ -20,14 +20,14 @@ function makeSnapshot(
   totalSeats = 6,
   options?: {
     sessionState?: string
-    hasAdminOnline?: boolean
     hasOnlineAdmin?: boolean
     adminOnline?: boolean
     addressItems?: PcTabletAddress[] | null
     seats?: NonNullable<PcShellSnapshot['tablet']>['seats']
+    devices?: NonNullable<PcShellSnapshot['tablet']>['devices']
   },
 ): PcShellSnapshot {
-  const hasAdminOnline = options?.hasAdminOnline ?? options?.hasOnlineAdmin ?? canStart
+  const hasOnlineAdmin = options?.hasOnlineAdmin ?? canStart
   const adminOnline = options?.adminOnline ?? true
   const addressItems = options?.addressItems === undefined ? DEFAULT_ADDRESS_ITEMS : options.addressItems
   const addresses = addressItems?.length
@@ -76,11 +76,11 @@ function makeSnapshot(
       selectedAddress,
       roles: ['一号位', '二号位', '三号位', '四号位', '五号位', '六号位'].slice(0, totalSeats).map(label => ({ label, admin: false, cards: [] })),
       qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
-      devices: joinedRoles.map((roleName, index) => ({
+      devices: options?.devices ?? joinedRoles.map((roleName, index) => ({
         id: `d${index}`,
         label: `${roleName} 的平板`,
         roleName,
-        admin: hasAdminOnline && index === 0,
+        admin: hasOnlineAdmin && index === 0,
         online: index === 0 ? adminOnline : true,
       })),
       ...(options?.seats !== undefined ? { seats: options.seats } : {}),
@@ -249,46 +249,34 @@ describe('平板扫码入座面板', () => {
     expect(screen.getByTestId('network-pane').querySelectorAll('.p5-seat-dots .dots i.on')).toHaveLength(3)
   }, 15000)
 
-  it('准备开局时若无在线管理员则禁用开始本局并提示；非准备页（剧本库/进行中）隐藏开始本局', async () => {
-    // 1. Host Prepared 但无在线管理员
-    const noAdminSnapshot = makeSnapshot(['一号位', '二号位'], true, 'http://10.0.12.8:5189/', 'host', 6, {
-      hasAdminOnline: false,
+  it('非准备开局状态（进行中/剧本库）隐藏开始本局且不显示开局管理员提示', async () => {
+    // 1. Host Playing（对局中）且无在线管理员：隐藏开始本局，显示关闭按钮，顶部不提示“开始本局”
+    const playingNoAdminSnapshot = makeSnapshot(['一号位'], true, 'http://10.0.12.8:5189/', 'host', 6, {
+      sessionState: 'Playing',
+      hasOnlineAdmin: false,
     })
     const adapter1 = {
-      getShellState: () => noAdminSnapshot,
+      getShellState: () => playingNoAdminSnapshot,
       subscribeShell: () => () => {},
-      readShellState: async () => noAdminSnapshot,
+      readShellState: async () => playingNoAdminSnapshot,
       dispose: () => {},
       command: async () => ({ accepted: true, command: 'noop' }),
     } as unknown as WebView2Adapter
 
     const { unmount } = render(<ProductionShell adapter={adapter1} />)
     fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
-    expect((screen.getByTestId('pairing-cta') as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByTestId('pairing-admin-hint').textContent).toContain('管理员')
+    expect(screen.queryByTestId('pairing-cta')).toBeNull()
+    expect(screen.queryByTestId('pairing-admin-hint')).toBeNull()
+    expect(screen.getByTestId('pairing-close')).toBeTruthy()
+    expect(screen.getByTestId('pairing-hint').textContent).not.toContain('开始本局')
+    expect(screen.getByTestId('pairing-hint').textContent).not.toContain('管理员')
     unmount()
 
-    // 2. Host Playing（对局中）隐藏开始本局，显示关闭按钮
-    const playingSnapshot = makeSnapshot(['一号位'], true, 'http://10.0.12.8:5189/', 'host', 6, {
-      sessionState: 'Playing',
+    // 2. Library 页面隐藏开始本局，不显示开局管理员提示
+    const librarySnapshot = makeSnapshot(['一号位'], true, 'http://10.0.12.8:5189/', 'library', 6, {
+      hasOnlineAdmin: false,
     })
     const adapter2 = {
-      getShellState: () => playingSnapshot,
-      subscribeShell: () => () => {},
-      readShellState: async () => playingSnapshot,
-      dispose: () => {},
-      command: async () => ({ accepted: true, command: 'noop' }),
-    } as unknown as WebView2Adapter
-
-    const { unmount: unmount2 } = render(<ProductionShell adapter={adapter2} />)
-    fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
-    expect(screen.queryByTestId('pairing-cta')).toBeNull()
-    expect(screen.getByTestId('pairing-close')).toBeTruthy()
-    unmount2()
-
-    // 3. Library 页面隐藏开始本局
-    const librarySnapshot = makeSnapshot([], true, 'http://10.0.12.8:5189/', 'library', 0)
-    const adapter3 = {
       getShellState: () => librarySnapshot,
       subscribeShell: () => () => {},
       readShellState: async () => librarySnapshot,
@@ -297,10 +285,12 @@ describe('平板扫码入座面板', () => {
       command: async () => ({ accepted: true, command: 'noop' }),
     } as unknown as WebView2Adapter
 
-    render(<ProductionShell adapter={adapter3} />)
+    render(<ProductionShell adapter={adapter2} />)
     fireEvent.click(screen.getByTestId('library-connect-tablet'))
     expect(screen.queryByTestId('pairing-cta')).toBeNull()
+    expect(screen.queryByTestId('pairing-admin-hint')).toBeNull()
     expect(screen.getByTestId('pairing-close')).toBeTruthy()
+    expect(screen.getByTestId('pairing-hint').textContent).not.toContain('开始本局')
   }, 15000)
 
   it('0 座位时不淡出二维码且不显示0位到齐，5188..5197 显示房间码', async () => {
@@ -339,7 +329,7 @@ describe('平板扫码入座面板', () => {
     expect(screen.getByRole('dialog', { name: '平板扫码连接' })).toBeTruthy()
   }, 15000)
 
-  it('有平板入座但缺少在线管理员时禁用开局按钮并提示选择管理员，零平板入座时允许仅桌面开局', async () => {
+  it('有平板入座但缺少在线管理员时禁用开局按钮并仅展示唯一管理员提示，零平板入座时允许仅桌面开局', async () => {
     const noAdminSnap = makeSnapshot(['一号位'], true, 'http://192.168.1.20:5180', 'host', 6, { hasOnlineAdmin: false })
     const commands: string[] = []
     let currentSnap = noAdminSnap
@@ -357,12 +347,21 @@ describe('平板扫码入座面板', () => {
 
     render(<ProductionShell adapter={adapter} />)
     fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
+    const dialog = screen.getByRole('dialog', { name: '平板扫码连接' })
     const cta = screen.getByTestId('pairing-cta') as HTMLButtonElement
     expect(cta.disabled).toBe(true)
     expect(cta.classList.contains('is-ready')).toBe(false)
-    expect(screen.getByTestId('pairing-hint').textContent).toContain('管理员')
+    expect(screen.getByTestId('pairing-hint').textContent).toBe('先选一位在线平板作为管理员，再开始本局')
+    expect(screen.queryByTestId('pairing-admin-hint')).toBeNull()
+    expect(dialog.textContent?.match(/管理员/g) ?? []).toHaveLength(1)
     fireEvent.click(cta)
     expect(commands).toEqual([])
+
+    // roster 和 devices 都为空且 adminCount 未提供，但 joinedRoles 非空时保守门控仍禁止开局
+    currentSnap = makeSnapshot(['一号位'], true, 'http://192.168.1.20:5180', 'host', 6, { devices: [] })
+    listeners.forEach(l => l())
+    await waitFor(() => expect((screen.getByTestId('pairing-cta') as HTMLButtonElement).disabled).toBe(true))
+    expect(screen.getByTestId('pairing-hint').textContent).toBe('先选一位在线平板作为管理员，再开始本局')
 
     // 管理员离线同样禁止开局
     currentSnap = makeSnapshot(['一号位'], true, 'http://192.168.1.20:5180', 'host', 6, { hasOnlineAdmin: true, adminOnline: false })

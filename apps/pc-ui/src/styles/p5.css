@@ -93,7 +93,6 @@
 .fy-qr-dialog.is-address .p5-nic .nic-right { display: flex; align-items: center; gap: 12px; flex: none; }
 .fy-qr-dialog.is-address .p5-nic .nic-right .ip { margin-top: 0; }
 .fy-qr-dialog.is-address .fy-pair-error { margin: var(--space-2) 0 0; font-size: var(--fs-12); color: var(--warn); }
-.fy-qr-dialog .fy-pair-admin-note { margin: var(--space-2) 0 0; font-size: var(--fs-12); color: var(--warn); text-align: center; }
 .fy-qr-dialog .fy-pair-close-btn { margin-top: auto; width: 100%; }
 
 @media (max-width: 1000px) {
