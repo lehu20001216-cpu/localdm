@@ -136,16 +136,77 @@ export function CluesView(p: CluesViewProps) {
   const shared = { image: p.image, groupName, onFlip: p.onFlip, onToggleSeen: p.onToggleSeen, onToggleBookmark: p.onToggleBookmark, onShown: p.onShown };
 
   if (!clues.length) {
-    return <Frame {...p.frame} section="cards"><EmptyCards />{p.toast && <Toast text={p.toast} bottom={200 + db} />}</Frame>;
+    return (
+      <Frame {...p.frame} section="cards" overlay={p.toast ? <Toast text={p.toast} bottom={200 + db} /> : undefined}>
+        <EmptyCards />
+      </Frame>
+    );
   }
   const facetOffset = hasFacets ? 42 : 0;
   const top = 128 + dt + facetOffset;
   const bottom = 126 + db;
   const unseenIn = (key: string) => clues.some(clue => clue.group === key && clue.fresh);
+  const frameOverlay = (
+    <>
+      <View pointerEvents="box-none" style={[styles.filters, { top: 78 + dt }]}>
+        <View style={styles.filterLeft}>
+          <Tabs testID="cards-read" items={FILTERS} value={filter} onChange={value => narrow({ read: value })} />
+          <V2Pressable testID="cards-filter-bookmarked" accessibilityRole="button" accessibilityLabel="仅看已收藏"
+            accessibilityState={{ selected: bookmarkedOnly }}
+            onPress={() => narrow({ bookmarkedOnly: !bookmarkedOnly })}
+            style={[styles.chip, { borderColor: bookmarkedOnly ? c.acc : c.hair, backgroundColor: bookmarkedOnly ? mix(c.acc, 0.16) : 'transparent' }]}>
+            <Icon name={bookmarkedOnly ? 'starFill' : 'star'} size={15} color={bookmarkedOnly ? c.acc : c.ink2} />
+            <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: bookmarkedOnly ? '700' : '500', color: bookmarkedOnly ? c.acc : c.ink2 }}>已收藏</Text>
+          </V2Pressable>
+        </View>
+        <View style={[styles.search, { borderColor: searchFocused ? c.acc : c.ink3 }]}>
+          <Icon name="find" size={23} color={c.ink2} />
+          <V2TextInput testID="cards-search-input" accessibilityLabel="搜索线索" value={query} onChangeText={value => narrow({ query: value })}
+            onFocusChange={setSearchFocused}
+            placeholder="搜索线索" placeholderTextColor={c.ink3} returnKeyType="search" autoCorrect={false}
+            style={[styles.input, { color: c.ink }]} />
+          {!!query && <IconButton testID="cards-search-close" icon="x" size={16} label="收起搜索" style={{ width: 36 }}
+            onPress={() => { Keyboard.dismiss(); narrow({ query: '' }); }} />}
+        </View>
+      </View>
+      {hasFacets && (
+        <View pointerEvents="box-none" testID="cards-facet-bar" style={[styles.facetBar, { top: 130 + dt }]}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.facetRow}>
+            {facets.rounds.map(r => {
+              const on = activeRound === r;
+              return (
+                <V2Pressable key={`r-${r}`} testID={`cards-facet-round-${r}`} accessibilityRole="button"
+                  accessibilityLabel={`按回合筛选：${r}`} accessibilityState={{ selected: on }}
+                  onPress={() => narrow({ round: on ? null : r })}
+                  style={[styles.chip, { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' }]}>
+                  <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{r}</Text>
+                </V2Pressable>
+              );
+            })}
+            {facets.rounds.length > 0 && facets.persons.length > 0 && (
+              <View style={[styles.facetDivider, { backgroundColor: c.hair }]} />
+            )}
+            {facets.persons.map(person => {
+              const on = activePerson === person;
+              return (
+                <V2Pressable key={`p-${person}`} testID={`cards-facet-person-${person}`} accessibilityRole="button"
+                  accessibilityLabel={`按人物筛选：${person}`} accessibilityState={{ selected: on }}
+                  onPress={() => narrow({ person: on ? null : person })}
+                  style={[styles.chip, { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' }]}>
+                  <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{person}</Text>
+                </V2Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+      {p.toast && !viewing && <Toast text={p.toast} bottom={200 + db} />}
+    </>
+  );
   const fanKey = `${active}|${filter}|${bookmarkedOnly ? 1 : 0}|${activeRound ?? ''}|${activePerson ?? ''}`;
   return (
     <View style={StyleSheet.absoluteFill}>
-      <Frame {...p.frame} section="cards" tools={
+      <Frame {...p.frame} section="cards" overlay={frameOverlay} tools={
         <IconButton testID="cards-layout-btn" icon={layout === 'fan' ? 'grid' : 'fan'}
           label={layout === 'fan' ? `全部铺开，共 ${clues.length} 张` : '分组看'} onPress={() => p.onLayout(layout === 'fan' ? 'grid' : 'fan')} />
       }>
@@ -164,58 +225,6 @@ export function CluesView(p: CluesViewProps) {
           ? <Grid groups={live} clues={hits} active={active} image={p.image} groupName={groupName} onOpen={open} onGroup={setGroup} topOffset={facetOffset} />
           : <NoMatch text="没有匹配的线索卡" onClear={clearFilters} />}
 
-        <View pointerEvents="box-none" style={[styles.filters, { top: 78 + dt }]}>
-          <View style={styles.filterLeft}>
-            <Tabs testID="cards-read" items={FILTERS} value={filter} onChange={value => narrow({ read: value })} />
-            <V2Pressable testID="cards-filter-bookmarked" accessibilityRole="button" accessibilityLabel="仅看已收藏"
-              accessibilityState={{ selected: bookmarkedOnly }}
-              onPress={() => narrow({ bookmarkedOnly: !bookmarkedOnly })}
-              style={[styles.chip, { borderColor: bookmarkedOnly ? c.acc : c.hair, backgroundColor: bookmarkedOnly ? mix(c.acc, 0.16) : 'transparent' }]}>
-              <Icon name={bookmarkedOnly ? 'starFill' : 'star'} size={15} color={bookmarkedOnly ? c.acc : c.ink2} />
-              <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: bookmarkedOnly ? '700' : '500', color: bookmarkedOnly ? c.acc : c.ink2 }}>已收藏</Text>
-            </V2Pressable>
-          </View>
-          <View style={[styles.search, { borderColor: searchFocused ? c.acc : c.ink3 }]}>
-            <Icon name="find" size={23} color={c.ink2} />
-            <V2TextInput testID="cards-search-input" accessibilityLabel="搜索线索" value={query} onChangeText={value => narrow({ query: value })}
-              onFocusChange={setSearchFocused}
-              placeholder="搜索线索" placeholderTextColor={c.ink3} returnKeyType="search" autoCorrect={false}
-              style={[styles.input, { color: c.ink }]} />
-            {!!query && <IconButton testID="cards-search-close" icon="x" size={16} label="收起搜索" style={{ width: 36 }}
-              onPress={() => { Keyboard.dismiss(); narrow({ query: '' }); }} />}
-          </View>
-        </View>
-        {hasFacets && (
-          <View pointerEvents="box-none" testID="cards-facet-bar" style={[styles.facetBar, { top: 130 + dt }]}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.facetRow}>
-              {facets.rounds.map(r => {
-                const on = activeRound === r;
-                return (
-                  <V2Pressable key={`r-${r}`} testID={`cards-facet-round-${r}`} accessibilityRole="button"
-                    accessibilityLabel={`按回合筛选：${r}`} accessibilityState={{ selected: on }}
-                    onPress={() => narrow({ round: on ? null : r })}
-                    style={[styles.chip, { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' }]}>
-                    <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{r}</Text>
-                  </V2Pressable>
-                );
-              })}
-              {facets.rounds.length > 0 && facets.persons.length > 0 && (
-                <View style={[styles.facetDivider, { backgroundColor: c.hair }]} />
-              )}
-              {facets.persons.map(person => {
-                const on = activePerson === person;
-                return (
-                  <V2Pressable key={`p-${person}`} testID={`cards-facet-person-${person}`} accessibilityRole="button"
-                    accessibilityLabel={`按人物筛选：${person}`} accessibilityState={{ selected: on }}
-                    onPress={() => narrow({ person: on ? null : person })}
-                    style={[styles.chip, { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' }]}>
-                    <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{person}</Text>
-                  </V2Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        )}
 
         {picking && first && (
           <Rise from={22} duration={300} style={[styles.pin, { bottom: 136 + db }]}>
@@ -225,7 +234,6 @@ export function CluesView(p: CluesViewProps) {
             </View>
           </Rise>
         )}
-        {p.toast && !viewing && <Toast text={p.toast} bottom={200 + db} />}
       </Frame>
 
       {zoom && zoomId && byId.has(zoomId) && (

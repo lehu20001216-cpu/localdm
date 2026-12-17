@@ -9,7 +9,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Defs, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { APP_MOTION } from '../theme/appMotion';
-import { Glow, TextButton, Toast, V2CodeInput } from '../v2/kit';
+import { Glow, MainRegion, ScreenHeading, TextButton, Toast, V2CodeInput } from '../v2/kit';
 import { COVER, MOTION, SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { ExtraIcon } from './icons';
 import { AdminNoticeBanner, V2RoundButton } from './kitExtra';
@@ -228,7 +228,7 @@ export function ConnectView(p: ConnectViewProps) {
   const cornerScale = isLocked ? 1.15 : 1;
 
   return (
-    <View testID="connect-view" style={styles.root}>
+    <MainRegion testID="connect-view" style={styles.root}>
       {!p.useAppBackground && <Glow />}
 
       {/* 取景框 .vf */}
@@ -374,7 +374,9 @@ export function ConnectView(p: ConnectViewProps) {
           p.panelShift,
         ]}
       >
-        <Text
+        <ScreenHeading
+          level={1}
+          testID="connect-heading"
           style={[
             styles.heading,
             {
@@ -387,7 +389,7 @@ export function ConnectView(p: ConnectViewProps) {
           ]}
         >
           连上主持电脑
-        </Text>
+        </ScreenHeading>
 
         {inputMode === 'code' ? (
           <V2CodeInput
@@ -508,7 +510,7 @@ export function ConnectView(p: ConnectViewProps) {
 
       {p.tip ? <Toast text={p.tip} bottom={120} onPress={p.onDismissTip} /> : null}
       <AdminNoticeBanner visible={Boolean(p.adminNotice)} />
-    </View>
+    </MainRegion>
   );
 }
 

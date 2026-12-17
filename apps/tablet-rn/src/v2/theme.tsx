@@ -23,7 +23,11 @@ export const V2_COVER_PALETTES: ReadonlyArray<readonly [string, string]> = [
 /** 第二版设计稿的颜色，只给 src/v2 用，不改全局主题。 */
 const NIGHT = {
   bg: '#090c0b', ink: '#f4ece1', ink2: '#bdb0a5', ink3: '#a3958c',
-  hair: 'rgba(244,236,225,.14)', soft: 'rgba(244,236,225,.08)',
+  /** 装饰性分隔线与弹窗细边；交互控件边框请用 controlBorder（>= 3:1）。 */
+  hair: 'rgba(244,236,225,.14)',
+  /** 交互控件边框与分页指示点专用（相对 bg/pop >= 3:1，满足 WCAG 1.4.11）。 */
+  controlBorder: 'rgba(244,236,225,0.52)',
+  soft: 'rgba(244,236,225,.08)',
   acc: '#edd19a', on: '#1c150a', pop: '#131816', veil: '9,12,11', glow: '#46564f', glowAlpha: 0.72,
   ctaHi: '#f2deb6', ctaLo: '#bea77b', artAlpha: 0.82,
   capFill: ['rgba(255,255,255,.1)', 'rgba(255,255,255,.045)'] as [string, string],
@@ -38,7 +42,7 @@ const NIGHT = {
 export type V2Colors = typeof NIGHT;
 const DAY: V2Colors = {
   bg: '#ebe8e1', ink: '#241815', ink2: '#63534b', ink3: '#736359',
-  hair: 'rgba(36,24,21,.16)', soft: 'rgba(36,24,21,.07)',
+  hair: 'rgba(36,24,21,.16)', controlBorder: 'rgba(36,24,21,0.52)', soft: 'rgba(36,24,21,.07)',
   acc: '#7c5a1c', on: '#fffaf0', pop: '#faf8f3', veil: '235,232,225', glow: '#46564f', glowAlpha: 0.15,
   ctaHi: '#a0885c', ctaLo: '#634816', artAlpha: 1,
   capFill: ['rgba(255,255,255,.85)', 'rgba(255,255,255,.55)'],
@@ -111,7 +115,7 @@ export function resolveV2Colors(dark: boolean, palette?: Palette): V2Colors {
     paper: paper || base.paper,
     paperInk: paperInk || base.paperInk,
     paperEyeInk: paperInk || base.paperEyeInk,
-    hair: mix(ink, dark ? 0.14 : 0.16), soft: mix(ink, dark ? 0.08 : 0.07),
+    hair: mix(ink, dark ? 0.14 : 0.16), controlBorder: mix(ink, 0.52), soft: mix(ink, dark ? 0.08 : 0.07),
     ctaHi: lighter ? end : acc, ctaLo: lighter ? acc : end,
   };
 }

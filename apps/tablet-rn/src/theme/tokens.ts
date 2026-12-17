@@ -13,7 +13,10 @@ export interface Palette {
   ink: string;
   ink2: string;
   ink3: string;
+  /** 装饰性分隔线；交互控件边框请用 controlBorder（>= 3:1）。 */
   line: string;
+  /** 交互控件边框专用（相对 bg/panel/high >= 3:1，满足 WCAG 1.4.11）。 */
+  controlBorder: string;
   brass: string;
   brassHi: string;
   on: string;
@@ -45,6 +48,7 @@ export const NIGHT_PALETTE: Palette = {
   ink2: COLORS.night.ink2,
   ink3: COLORS.night.ink3,
   line: COLORS.night.line,
+  controlBorder: '#6F817A',
   brass: COLORS.night.brass,
   brassHi: COLORS.night.brass,
   on: COLORS.night.onBrass,
@@ -76,6 +80,7 @@ export const DAY_PALETTE: Palette = {
   ink2: COLORS.day.ink2,
   ink3: COLORS.day.ink3,
   line: COLORS.day.line,
+  controlBorder: '#847B6F',
   brass: COLORS.day.brass,
   brassHi: COLORS.day.brass,
   on: COLORS.day.onBrass,

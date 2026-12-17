@@ -19,7 +19,7 @@ import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { APP_MOTION } from '../theme/appMotion';
 import { WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
 import { verticalColumns } from '../v2/fanLayout';
-import { Capsule, HoldDial, type HoldProps, Icon, type KeyDownEventLike, Rise, V2Pressable, VerticalText, useHoldGesture, webKeyProps } from '../v2/kit';
+import { Capsule, HoldDial, type HoldProps, Icon, type KeyDownEventLike, LiveStatusRegion, type LiveStatusMode, Rise, V2Pressable, VerticalText, useHoldGesture, webKeyProps } from '../v2/kit';
 import { COVER, SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { ExtraIcon, ExtraIconButton, type ExtraIconName, ModelLogo } from './icons';
 
@@ -283,14 +283,21 @@ export function PageDots({
               return (
                 <View key={k} style={styles.dotSlot}>
                   <View
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: 4,
-                      backgroundColor: c.ink,
-                      opacity: isCurrent ? 1 : isSealed ? 0.15 : 0.34,
-                      transform: [{ scale: edgeScale }],
-                    }}
+                    testID={testID ? `${testID}-dot-${k}` : undefined}
+                    style={[
+                      {
+                        width: 8,
+                        height: 8,
+                        borderRadius: 4,
+                        opacity: 1,
+                        transform: [{ scale: edgeScale }],
+                      },
+                      isCurrent
+                        ? { backgroundColor: c.ink }
+                        : isSealed
+                          ? { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: c.controlBorder }
+                          : { backgroundColor: c.controlBorder },
+                    ]}
                   />
                 </View>
               );
@@ -644,6 +651,8 @@ export function FloatingPill({
   children,
   onPress,
   label,
+  liveLabel,
+  liveMode = 'status',
   testID,
   compactRight = false,
 }: {
@@ -651,11 +660,15 @@ export function FloatingPill({
   children: React.ReactNode;
   onPress?: () => void;
   label?: string;
+  /** 供辅助技术播报的节流文案；不传时默认使用 label */
+  liveLabel?: string;
+  liveMode?: LiveStatusMode;
   testID?: string;
   compactRight?: boolean;
 }) {
   const { c } = useV2();
   const durMs = APP_MOTION.ringEnter.duration;
+  const announcedText = liveLabel ?? label;
   const renderContent = (pressed = false) => (
     <Rise from={22} duration={durMs}>
       <Capsule
@@ -677,18 +690,23 @@ export function FloatingPill({
   return (
     <View pointerEvents="box-none" style={[styles.floWrap, { top }]}>
       {onPress ? (
-        <V2Pressable
-          testID={testID}
-          accessibilityRole="button"
-          accessibilityLabel={label}
-          onPress={onPress}
-        >
-          {({ pressed }) => renderContent(pressed)}
-        </V2Pressable>
+        <>
+          <LiveStatusRegion mode={liveMode} visuallyHidden testID={testID ? `${testID}-live` : undefined}>
+            <Text>{announcedText ?? ''}</Text>
+          </LiveStatusRegion>
+          <V2Pressable
+            testID={testID}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            onPress={onPress}
+          >
+            {({ pressed }) => renderContent(pressed)}
+          </V2Pressable>
+        </>
       ) : (
-        <View testID={testID} accessibilityRole="text" accessibilityLiveRegion="polite" accessibilityLabel={label}>
+        <LiveStatusRegion mode={liveMode} testID={testID} accessibilityLabel={announcedText}>
           {renderContent(false)}
-        </View>
+        </LiveStatusRegion>
       )}
     </View>
   );
@@ -704,15 +722,22 @@ export function DownloadBannerPill({
   onRetry?: () => void;
 }) {
   const { c, dt } = useV2();
+  const clamped = Math.max(0, Math.min(100, Math.round(progress)));
+  const milestone = Math.floor(clamped / 25) * 25;
+  const visibleLabel = state === 'failed' ? '下载中断，点这里重试' : `正在下载剧本 ${clamped}%`;
+  const liveLabel = state === 'failed' ? '下载中断，点这里重试' : `正在下载剧本 ${milestone}%`;
   return (
     <FloatingPill
+      testID="download-banner-pill"
       top={72 + dt}
       onPress={onRetry}
-      label={state === 'failed' ? '下载中断，点这里重试' : `正在下载剧本 ${Math.round(progress)}%`}
+      label={visibleLabel}
+      liveLabel={liveLabel}
+      liveMode={state === 'failed' ? 'alert' : 'status'}
     >
       {state === 'failed' ? <Icon name="re" size={16} color={c.acc} /> : <PieRing progress={progress} />}
       <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: c.ink }}>
-        {state === 'failed' ? '下载中断，点这里重试' : `正在下载剧本 ${Math.round(progress)}%`}
+        {visibleLabel}
       </Text>
     </FloatingPill>
   );

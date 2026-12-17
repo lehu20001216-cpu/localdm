@@ -6,7 +6,7 @@ import { SymbolView, type SFSymbol } from 'expo-symbols';
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   AccessibilityInfo, AppState, Platform, Pressable, StyleSheet, Text, TextInput, View,
-  type PressableProps, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
+  type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewProps, type ViewStyle,
 } from 'react-native';
 import Animated, {
   Easing, ReduceMotion, useAnimatedProps, useAnimatedStyle, useSharedValue, withDelay, withTiming,
@@ -885,6 +885,9 @@ const styles = StyleSheet.create({
   toast: { paddingVertical: 11, paddingHorizontal: 24, borderRadius: 24,
     boxShadow: SHADOW.toast },
   dialog: { width: 520, maxWidth: '88%', borderRadius: 28, paddingTop: 42, paddingHorizontal: 44, paddingBottom: 30, alignItems: 'center', gap: 14 },
+  srOnlyWeb: { position: 'absolute', width: 1, height: 1, margin: -1, overflow: 'hidden', opacity: 0 },
+  // iOS UIKit 会将 opacity: 0 的视图移出 UIAccessibility 树，原生端改用离屏定位 + 透明文字以保留 VoiceOver 可达性
+  srOnlyNative: { position: 'absolute', width: 1, height: 1, left: -9999, overflow: 'hidden', color: 'transparent' },
   srOnly: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', opacity: 0 },
   codeRow: { flexDirection: 'row', position: 'relative' },
   codeCell: { borderBottomWidth: 2, alignItems: 'center', justifyContent: 'center', borderRadius: 4 },
@@ -902,3 +905,52 @@ const styles = StyleSheet.create({
     fontSize: 20,
   },
 });
+
+// ---------- 语义标题与地标原语 ----------
+export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
+
+export interface ScreenHeadingProps extends TextProps {
+  level?: HeadingLevel;
+  /** 仅向辅助技术暴露页面标题、不占视觉布局（用于全画幅阅读或对话页） */
+  visuallyHidden?: boolean;
+}
+
+/** 共享页面标题原语：同时提供原生 accessibilityRole="header" 与 Web role="heading" + aria-level。 */
+export function ScreenHeading({ level = 1, visuallyHidden = false, style, ...rest }: ScreenHeadingProps) {
+  const webHeadingProps = {
+    role: 'heading',
+    'aria-level': level,
+  } as Record<string, unknown>;
+  const hiddenStyle = visuallyHidden
+    ? Platform.OS === 'web'
+      ? styles.srOnlyWeb
+      : styles.srOnlyNative
+    : null;
+  return (
+    <Text
+      {...rest}
+      accessibilityRole="header"
+      style={[hiddenStyle, style]}
+      {...webHeadingProps}
+    />
+  );
+}
+
+export interface MainRegionProps extends ViewProps {
+  /** 可选地标说明 */
+  accessibilityLabel?: string;
+}
+
+/** 独立非 Frame 页面（Connect/Waiting/Download/Lobby）的主内容地标容器。 */
+export function MainRegion({ style, ...rest }: MainRegionProps) {
+  const webMainProps = { role: 'main' } as Record<string, unknown>;
+  return <View {...rest} style={style} {...webMainProps} />;
+}
+
+export {
+  LiveStatusRegion,
+  useLiveAnnouncement,
+  type LiveStatusMode,
+  type LiveStatusRegionProps,
+  type UseLiveAnnouncementOptions,
+} from './liveRegion';
