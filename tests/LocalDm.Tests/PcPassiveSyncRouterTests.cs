@@ -26,7 +26,7 @@ public sealed class PcPassiveSyncRouterTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(_root);
-        var context = await SessionContext.OpenAsync(_root, ct);
+        using var context = await SessionContext.OpenAsync(_root, ct);
         var store = (SessionStore)context.Store;
         await context.Settings.SaveAsync(ToolSettings.Default with { ModelId = "test-model", AutoRead = false }, ct);
 
@@ -92,7 +92,7 @@ public sealed class PcPassiveSyncRouterTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(_root);
-        var context = await SessionContext.OpenAsync(_root, ct);
+        using var context = await SessionContext.OpenAsync(_root, ct);
         var store = (SessionStore)context.Store;
         await context.Settings.SaveAsync(ToolSettings.Default with { ModelId = "test-model", AutoRead = false }, ct);
 
@@ -174,10 +174,11 @@ public sealed class PcPassiveSyncRouterTests : IDisposable
             store,
             tts);
 
+        using var sta = StaDispatcherHost.Start(ct);
         var bridge = new TabletAdministrationBridge(
             library,
             host.Session,
-            System.Windows.Threading.Dispatcher.CurrentDispatcher,
+            sta.Dispatcher,
             package => host.LoadPackageAsync(package),
             package => host.RestartPackageAsync(package));
 
@@ -227,7 +228,7 @@ public sealed class PcPassiveSyncRouterTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(_root);
-        var context = await SessionContext.OpenAsync(_root, ct);
+        using var context = await SessionContext.OpenAsync(_root, ct);
         var store = (SessionStore)context.Store;
         await context.Settings.SaveAsync(ToolSettings.Default with { ModelId = "test-model", AutoRead = false }, ct);
 
@@ -331,10 +332,11 @@ public sealed class PcPassiveSyncRouterTests : IDisposable
         Assert.Equal(nameof(SessionState.Revealed), host.Session.Projection?.State);
         Assert.Equal("phase-reveal", host.Session.Projection?.CurrentPhase.PhaseId);
 
+        using var sta = StaDispatcherHost.Start(ct);
         var bridge = new TabletAdministrationBridge(
             library,
             host.Session,
-            System.Windows.Threading.Dispatcher.CurrentDispatcher,
+            sta.Dispatcher,
             package => host.LoadPackageAsync(package),
             package => host.RestartPackageAsync(package));
 
@@ -357,7 +359,7 @@ public sealed class PcPassiveSyncRouterTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(_root);
-        var context = await SessionContext.OpenAsync(_root, ct);
+        using var context = await SessionContext.OpenAsync(_root, ct);
         var store = (SessionStore)context.Store;
         await context.Settings.SaveAsync(ToolSettings.Default with { ModelId = "test-model", AutoRead = false }, ct);
 
@@ -424,11 +426,13 @@ public sealed class PcPassiveSyncRouterTests : IDisposable
             store,
             tts);
 
+        using var sta = StaDispatcherHost.Start(ct);
+
         // 1. open() returns without loading session.Projection -> must return 409 FAILED, not fake 200.
         var failingOpenBridge = new TabletAdministrationBridge(
             library,
             host.Session,
-            System.Windows.Threading.Dispatcher.CurrentDispatcher,
+            sta.Dispatcher,
             _ => Task.CompletedTask,
             _ => Task.CompletedTask);
 
@@ -445,7 +449,7 @@ public sealed class PcPassiveSyncRouterTests : IDisposable
         var bridge = new TabletAdministrationBridge(
             library,
             host.Session,
-            System.Windows.Threading.Dispatcher.CurrentDispatcher,
+            sta.Dispatcher,
             package => host.LoadPackageAsync(package),
             package => host.RestartPackageAsync(package));
 
