@@ -336,3 +336,34 @@ test('Test 3: 书架快速连点相邻剧本绝不误弹详情，点击「看详
   await page.getByTestId('shelf-detail-source').click()
   await expect(detail).toBeVisible()
 })
+
+test('Test 4: 全部剧本网格打开时，直接点击顶栏「设置」「主持」「剧本库」首击即切换并关闭', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await bootLibraryHarness(page)
+
+  const nav = page.getByTestId('topbar-nav')
+  const allGrid = page.getByRole('dialog', { name: '全部剧本' })
+
+  // 打开「全部剧本」-> 直接点击顶栏「设置」
+  await page.getByRole('button', { name: '全部剧本' }).click()
+  await expect(allGrid).toBeVisible()
+  await nav.getByRole('button', { name: '设置' }).click()
+  await expect(allGrid).toBeHidden()
+  await expect(nav.getByRole('button', { name: '设置' })).toHaveAttribute('aria-current', 'page')
+
+  // 回到剧本库 -> 打开「全部剧本」-> 直接点击顶栏「主持」
+  await nav.getByRole('button', { name: '剧本库' }).click()
+  await page.getByRole('button', { name: '全部剧本' }).click()
+  await expect(allGrid).toBeVisible()
+  await nav.getByRole('button', { name: '主持' }).click()
+  await expect(allGrid).toBeHidden()
+  await expect(nav.getByRole('button', { name: '主持' })).toHaveAttribute('aria-current', 'page')
+
+  // 回到剧本库 -> 打开「全部剧本」-> 直接点击顶栏「剧本库」关闭网格回到书架
+  await nav.getByRole('button', { name: '剧本库' }).click()
+  await page.getByRole('button', { name: '全部剧本' }).click()
+  await expect(allGrid).toBeVisible()
+  await nav.getByRole('button', { name: '剧本库' }).click()
+  await expect(allGrid).toBeHidden()
+  await expect(page.getByTestId('shelf')).toBeVisible()
+})

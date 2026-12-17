@@ -551,10 +551,13 @@ export function ProductionLibrary({
     const reel = reelRef.current
     if (empty || !reel || allOpen || drawerOpen || displayedRows.length <= 1) return
     const onWheel = (event: WheelEvent) => {
+      const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY)
+      if (!horizontal && !event.shiftKey) return
+      const delta = horizontal ? event.deltaX : event.deltaY
+      if (Math.abs(delta) < 8) return
       event.preventDefault()
       const now = performance.now()
-      const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
-      if (Math.abs(delta) < 8 || now - wheelAtRef.current < 220) return
+      if (now - wheelAtRef.current < 220) return
       wheelAtRef.current = now
       const n = displayedRows.length
       const nextIdx = (selIndex + (delta > 0 ? 1 : n - 1)) % n
@@ -929,7 +932,7 @@ export function ProductionLibrary({
           </>
         )}
 
-      <Dialog open={allOpen} onOpenChange={open => { if (!open) setAllOpen(false) }}>
+      <Dialog modal={false} open={allOpen} onOpenChange={open => { if (!open) setAllOpen(false) }}>
         <DialogContent
           unstyled
           hideOverlay
