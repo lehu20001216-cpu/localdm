@@ -123,23 +123,32 @@ export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraU
     if (web) return;
     void Linking.openSettings().catch(() => setError('请在系统设置里允许相机访问'));
   };
+  const [measuredPanel, setMeasuredPanel] = useState<{ top: number; height: number } | null>(null);
   const tall = height > width;
+  const stacked = tall || width < 760;
   const scale = Math.max(0.6, Math.min(1.25, tall ? Math.min(width / 834, height / 1194) : Math.min(width / 1194, height / 834)));
-  const panelTop = (tall ? 686 : 150) * scale + Math.max(0, insets.top - 12);
-  const panelBottom = panelTop + (tall ? 438 : 465) * scale;
+  const tbarTop = insets.top + 14;
+  const tbarHeight = 52;
+  const tbarSafeBottom = tbarTop + tbarHeight + 12;
+  const fallbackPanelTop = stacked
+    ? Math.max(tbarSafeBottom + Math.round(220 * scale), Math.round(height * 0.48))
+    : Math.max(tbarSafeBottom + 40, Math.round(150 * scale + Math.max(0, insets.top - 12)));
+  const fallbackPanelHeight = Math.round((stacked ? 380 : 420) * scale);
+  const panelTop = measuredPanel ? measuredPanel.top : fallbackPanelTop;
+  const panelBottom = panelTop + (measuredPanel ? measuredPanel.height : fallbackPanelHeight);
   const insetBottom = insets.bottom;
-  const insetTop = insets.top;
+  const maxUpwardShift = Math.max(0, panelTop - tbarSafeBottom);
   const panelShift = useAnimatedStyle(() => {
     const blocked = Math.max(keyboard.value, androidKeyboard);
     const overlap = blocked > 0 ? Math.max(0, panelBottom + insetBottom + 12 - (height - blocked)) : 0;
-    return { transform: [{ translateY: -Math.min(Math.max(0, panelTop - insetTop - 8), overlap) }] };
-  });
+    return { transform: [{ translateY: -Math.min(maxUpwardShift, overlap) }] };
+  }, [androidKeyboard, height, insetBottom, keyboard, maxUpwardShift, panelBottom]);
 
   return (
     <V2Screen>
       <ScrollView testID="connect-scroll" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         contentContainerStyle={{ minHeight: Math.max(height, panelBottom + insetBottom + 12), flexGrow: 1 }}>
-        <ConnectView status={status} busy={busy} panelShift={panelShift}
+        <ConnectView status={status} busy={busy} panelShift={panelShift} onPanelLayout={setMeasuredPanel}
           noCamera={denied} webManual={web}
           cameraPreview={cameraLive
             ? <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
@@ -151,7 +160,7 @@ export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraU
           connectedAddress={connected ? app.serverAddress?.split(':')[0] : undefined}
           errorMessage={error} onConnect={() => void connect()} onOpenSystemSettings={openSettings} />
       </ScrollView>
-      <View testID="connect-tbar" style={{ position: 'absolute', top: insets.top + 14,
+      <View testID="connect-tbar" style={{ position: 'absolute', top: tbarTop,
         left: Math.max(36, insets.left + 20), right: Math.max(36, insets.right + 20),
         flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 12 }}>
         <Capsule>

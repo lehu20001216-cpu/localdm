@@ -4,6 +4,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { v2NavGap } from '../components/androidLayout';
 import { Avatar, Capsule, Glow, Icon, IconButton, V2Pressable } from './kit';
 import { chineseNumber } from './fanLayout';
+import { V2_LAYERS } from './layers';
 import { SONG, useV2 } from './theme';
 
 export type V2Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper';
@@ -162,14 +163,14 @@ export function Frame({
 }
 
 const styles = StyleSheet.create({
-  skipLink: { position: 'absolute', zIndex: 100 },
+  skipLink: { position: 'absolute', zIndex: V2_LAYERS.skipLink },
   skipLinkHidden: { width: 1, height: 1, margin: -1, overflow: 'hidden', opacity: 0, top: 0, left: 0 },
   skipLinkVisible: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 20, borderWidth: 2, opacity: 1 },
   skipLinkText: { fontFamily: SONG, fontSize: 16, fontWeight: '700' },
-  top: { position: 'absolute', zIndex: 20, left: 26, right: 26, height: 50, flexDirection: 'row', alignItems: 'center' },
+  top: { position: 'absolute', zIndex: V2_LAYERS.frameChrome, left: 26, right: 26, height: 50, flexDirection: 'row', alignItems: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   admin: { height: 46, justifyContent: 'center' },
-  nav: { position: 'absolute', zIndex: 20, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+  nav: { position: 'absolute', zIndex: V2_LAYERS.frameChrome, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
   navList: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   navItem: { height: 56, paddingHorizontal: 6, justifyContent: 'center' },
   dot: { position: 'absolute', right: -6, top: 13, width: 7, height: 7, borderRadius: 4 },
