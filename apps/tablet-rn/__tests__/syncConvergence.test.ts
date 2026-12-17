@@ -67,6 +67,7 @@ class SyncFakeHost {
         cards: [],
         claimedRoles: ['role-1'],
         mine: 'role-1',
+        sessionStarted: true,
         taskIdentity: {
           sessionId: this.sessionId,
           generation: this.generation,
@@ -103,6 +104,7 @@ class SyncFakeHost {
     if (path === '/tablet/public') {
       return jsonRes({
         sessionId: this.sessionId,
+        generation: this.generation,
         phaseId: this.uiPayload.phaseId,
         phaseTitle: this.uiPayload.phaseTitle,
         messages: [],
@@ -201,6 +203,39 @@ describe('Tablet SSE & stale-action convergence', () => {
     state.dispose();
   });
 
+  test('executeFlow converges revision and controls through real refreshAfterTransition -> /tablet/ui on STALE_REVISION', async () => {
+    const host = new SyncFakeHost();
+    const state = createInGameState(host);
+    // Prime catalog state cleanly so real poll() stays inGame and fetches /tablet/ui without mocks.
+    await state.poll();
+    expect(state.stage).toBe('inGame');
+    expect(state.ui.revision).toBe(1);
+
+    const uiCallsBefore = host.uiCalls;
+    host.uiPayload = makeUiPayload({
+      revision: 5,
+      phaseId: 'p2',
+      phaseTitle: '第二幕',
+      controls: [{ kind: 'Complete', label: '结束本局', visible: true, enabled: true }],
+    });
+    host.flowResponse = {
+      status: 409,
+      body: { ok: false, code: 'STALE_REVISION', message: '状态已过期' },
+    };
+
+    const result = await state.executeFlow('Advance');
+
+    expect(result.ok).toBe(false);
+    expect(host.uiCalls).toBeGreaterThan(uiCallsBefore);
+    expect(state.ui.revision).toBe(5);
+    expect(state.ui.phaseId).toBe('p2');
+    expect(state.ui.phaseTitle).toBe('第二幕');
+    expect(state.ui.controls).toEqual([
+      { kind: 'Complete', label: '结束本局', visible: true, enabled: true },
+    ]);
+    state.dispose();
+  });
+
   test('onLiveEvent phase branch rejects mismatched contentGeneration without mutating ui and schedules live refresh', async () => {
     const host = new SyncFakeHost();
     const state = await createInGameState(host);
@@ -249,6 +284,34 @@ describe('Tablet SSE & stale-action convergence', () => {
 
     expect(state.ui.phaseId).toBe('p1');
     expect(state.ui.phaseTitle).toBe('第一幕');
+    expect(scheduleSpy).toHaveBeenCalledTimes(1);
+    state.dispose();
+  });
+
+  test.each<[string, Record<string, unknown>]>([
+    ['missing contentGeneration', { sessionId: 's-1', phaseId: 'p-bad', phaseTitle: '异常环节', revision: 9 }],
+    ['null contentGeneration', { sessionId: 's-1', contentGeneration: null, phaseId: 'p-bad', phaseTitle: '异常环节', revision: 9 }],
+    ['zero contentGeneration', { sessionId: 's-1', contentGeneration: 0, phaseId: 'p-bad', phaseTitle: '异常环节', revision: 9 }],
+    ['missing sessionId', { contentGeneration: 3, phaseId: 'p-bad', phaseTitle: '异常环节', revision: 9 }],
+    ['null sessionId', { sessionId: null, contentGeneration: 3, phaseId: 'p-bad', phaseTitle: '异常环节', revision: 9 }],
+    ['empty sessionId', { sessionId: '', contentGeneration: 3, phaseId: 'p-bad', phaseTitle: '异常环节', revision: 9 }],
+  ])('onLiveEvent phase branch rejects %s without mutating ui and schedules live refresh', async (_label, payload) => {
+    const host = new SyncFakeHost();
+    const state = createInGameState(host);
+    const scheduleSpy = jest.spyOn(
+      state as unknown as { scheduleLiveRefresh(): void },
+      'scheduleLiveRefresh',
+    ).mockImplementation(() => {});
+
+    const onLiveEvent = (state as unknown as { onLiveEvent: (event?: { type?: string; data?: string }) => void }).onLiveEvent;
+    onLiveEvent({
+      type: 'phase',
+      data: JSON.stringify(payload),
+    });
+
+    expect(state.ui.phaseId).toBe('p1');
+    expect(state.ui.phaseTitle).toBe('第一幕');
+    expect(state.ui.revision).toBe(1);
     expect(scheduleSpy).toHaveBeenCalledTimes(1);
     state.dispose();
   });

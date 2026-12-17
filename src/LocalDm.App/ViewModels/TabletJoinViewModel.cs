@@ -210,6 +210,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 return;
             }
 
+            var replaced = false;
             _content.BeginSessionTransition();
             try
             {
@@ -221,7 +222,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     var nextContent = await Task.Run(() =>
                         new PackageTabletContent(ensured, assetsRoot, _content.GameId, PublicIntroService.SeatThumbnail, packagePath));
                     _content.ReplaceContentInPlace(nextContent);
-                    SyncReadyState();
+                    replaced = true;
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -230,6 +231,11 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "刷新活动包平板内容失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
             }
             finally { _content.EndSessionTransition(); }
+
+            if (replaced)
+            {
+                SyncReadyState();
+            }
         }
         finally { _gate.Release(); }
     }

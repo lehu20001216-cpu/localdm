@@ -1787,14 +1787,15 @@ export class AppState {
               typeof decoded.phaseId === 'string')
           ) {
             const incomingSessionId = typeof decoded.sessionId === 'string' ? decoded.sessionId : '';
-            const incomingGeneration =
-              typeof decoded.contentGeneration === 'number'
-                ? decoded.contentGeneration
+            const hasNumericGeneration = typeof decoded.contentGeneration === 'number';
+            const sessionMatches =
+              this._sessionId === null || (incomingSessionId.length > 0 && incomingSessionId === this._sessionId);
+            const generationMatches =
+              this._generation === null || (hasNumericGeneration && decoded.contentGeneration === this._generation);
+            if (sessionMatches && generationMatches) {
+              const incomingGeneration = hasNumericGeneration
+                ? (decoded.contentGeneration as number)
                 : this.ui.contentGeneration;
-            const phaseMatchesSession =
-              (!incomingSessionId || this._sessionId === null || incomingSessionId === this._sessionId) &&
-              (this._generation === null || incomingGeneration === this._generation);
-            if (phaseMatchesSession) {
               const mergedUi = parseTableUi({
                 ...this.ui,
                 ...decoded,

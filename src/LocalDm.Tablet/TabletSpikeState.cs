@@ -482,6 +482,7 @@ public sealed class TabletSpikeState
         int readyGeneration = 0;
         lock (_claimGate)
         {
+            Interlocked.Increment(ref _stateVersion);
             var (storyState, inner) = ResolveActiveContent();
             if (storyState == TabletStoryState.Ready && inner is not null)
             {
