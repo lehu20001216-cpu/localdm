@@ -790,23 +790,6 @@ export function ChatCore(p: ChatCoreProps) {
                 <ExtraIcon name="card" size={22} color={c.ink} />
                 <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 19, color: c.ink }}>附卡</Text>
               </V2Pressable>
-              {p.allowHints && (
-                <V2Pressable
-                  testID="talk-hint-btn"
-                  feedback="soft"
-                  accessibilityRole="button"
-                  accessibilityLabel="要提示"
-                  disabled={p.hintDisabled}
-                  onPress={() => {
-                    setPlusOpen(false);
-                    p.onOpenHints?.();
-                  }}
-                  style={styles.plusItem}
-                >
-                  <ExtraIcon name="hint" size={22} color={c.ink} />
-                  <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 19, color: c.ink }}>要提示</Text>
-                </V2Pressable>
-              )}
             </Rise>
           )}
 
@@ -897,6 +880,19 @@ export function ChatCore(p: ChatCoreProps) {
 
             {p.canUndoVoice && p.onUndoVoice && (
               <ExtraIconButton testID="talk-undo-voice" icon="undo" label="撤回语音" onPress={p.onUndoVoice} />
+            )}
+
+            {p.section === 'talk' && p.allowHints && (
+              <ExtraIconButton
+                testID="talk-hint-btn"
+                icon="hint"
+                label="要提示"
+                disabled={p.hintDisabled || p.hostBusy}
+                onPress={() => {
+                  setPlusOpen(false);
+                  p.onOpenHints?.();
+                }}
+              />
             )}
 
             {p.section === 'whisper' ? (

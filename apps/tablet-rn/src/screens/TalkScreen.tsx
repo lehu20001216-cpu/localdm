@@ -87,7 +87,7 @@ import {
   mentionsHost,
   splitMentions,
 } from '../data/mentions';
-import type { ClueCard, PublicMessage, Role } from '../data/models';
+import type { ClueCard, HintTopicState, PublicMessage, Role } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
 import { defaultAppleSpeechController } from '../data/appleSpeechStrategy';
 import { isNativeAppleSpeechAvailable } from '../data/nativeBridge';
@@ -144,6 +144,7 @@ const PCM_16K_PRESET = {
 };
 
 const EMPTY_HINT_TOPICS: readonly string[] = [];
+const EMPTY_HINT_TOPIC_STATES: readonly HintTopicState[] = [];
 const EMPTY_ROLES: readonly Role[] = [];
 const EMPTY_AVATARS: Readonly<Record<string, string>> = {};
 
@@ -152,6 +153,25 @@ function shallowEqualTopics(a: readonly string[], b: readonly string[]): boolean
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
     if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function shallowEqualTopicStates(a: readonly HintTopicState[], b: readonly HintTopicState[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const sa = a[i]!;
+    const sb = b[i]!;
+    if (
+      sa.topicLabel !== sb.topicLabel ||
+      sa.hintLevelGiven !== sb.hintLevelGiven ||
+      sa.maxHintLevel !== sb.maxHintLevel ||
+      sa.isExhausted !== sb.isExhausted ||
+      sa.isSolved !== sb.isSolved
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -888,6 +908,10 @@ const TalkComposer = React.memo(function TalkComposer({
   const hintTopics = useAppSelector(
     (s) => s.ui?.hintTopics ?? EMPTY_HINT_TOPICS,
     shallowEqualTopics,
+  );
+  const hintTopicStates = useAppSelector(
+    (s) => s.ui?.hintTopicStates ?? EMPTY_HINT_TOPIC_STATES,
+    shallowEqualTopicStates,
   );
   const [localDraftState, setLocalDraftState] = useState<TalkDraftState>(
     () => initialDraftState ?? EMPTY_TALK_DRAFT,
@@ -1719,8 +1743,12 @@ const TalkComposer = React.memo(function TalkComposer({
     inputLocked, onDraftChange: updateDraft,
     attachedCardIds: selectedCards.map(card => card.cardId),
     onAttachCardsChange: ids => handleConfirmCards(ids, []),
-    hintTopics, hintDisabled: hintDisabled || !online,
-    onRequestHint: topic => { if (app.online && (!topic || app.ui.hintTopics?.includes(topic))) void handleRequestHint(topic); },
+    hintTopics, hintTopicStates, hintDisabled: hintDisabled || !online,
+    onRequestHint: topic => {
+      if (app.online && (!topic || app.ui.hintTopics?.includes(topic) || app.ui.hintTopicStates?.some(t => t.topicLabel === topic && !t.isExhausted && !t.isSolved))) {
+        void handleRequestHint(topic);
+      }
+    },
     onSend: () => void handleSend(),
     onOfflineSend: () => onShowTip('离线，草稿已保留，联网后请手动发送'),
     voiceState: voiceBusy ? 'transcribing' : voiceActive ? 'recording' : 'idle', voiceSeconds: secs,

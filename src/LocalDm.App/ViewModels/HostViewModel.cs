@@ -54,6 +54,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private readonly IDisposable? _showControlSubscription;
     private readonly SemaphoreSlim _conversationSaveGate = new(1, 1);
     private IReadOnlyList<string> _hintTopics = [];
+    private IReadOnlyList<HintTopicState> _hintTopicStates = [];
     private IReadOnlyList<HostCheckpointItem> _checkpointItems = [];
     private (string SessionId, string? PhaseId, string Role, string Text, IReadOnlyList<ClueCardRef>? Cards)? _lastUnaddressedChat;
     private readonly ProactiveDirector? _proactiveDirector;
@@ -1147,6 +1148,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     /// <summary>当前环节可选的公开提示议题名（不包含节点编号、Goal 或提示原文）。</summary>
     public IReadOnlyList<string> HintTopics => _hintTopics;
+
+    /// <summary>当前环节各公开提示议题的渐进档位与耗尽状态（不包含节点编号、Goal 或提示原文）。</summary>
+    public IReadOnlyList<HintTopicState> HintTopicStates => _hintTopicStates;
 
     /// <summary>当前环节的推理进度条目（不包含节点编号、Goal 或提示原文）。</summary>
     public IReadOnlyList<HostCheckpointItem> CheckpointItems => _checkpointItems;
@@ -2584,6 +2588,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             _hintTopics = next;
             OnPropertyChanged(nameof(HintTopics));
+        }
+
+        var nextStates = phase is null ? [] : PhaseHintSelector.HintTopicStates(phase, progress);
+        if (!_hintTopicStates.SequenceEqual(nextStates))
+        {
+            _hintTopicStates = nextStates;
+            OnPropertyChanged(nameof(HintTopicStates));
         }
 
         IReadOnlyList<HostCheckpointItem> nextItems = phase?.Checkpoints is { Count: > 0 } checkpoints

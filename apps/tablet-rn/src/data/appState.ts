@@ -346,6 +346,22 @@ function tableUiEquals(a: TableUi, b: TableUi): boolean {
   for (let i = 0; i < hta.length; i++) {
     if (hta[i] !== htb[i]) return false;
   }
+  const hsa = a.hintTopicStates ?? [];
+  const hsb = b.hintTopicStates ?? [];
+  if (hsa.length !== hsb.length) return false;
+  for (let i = 0; i < hsa.length; i++) {
+    const sa = hsa[i]!;
+    const sb = hsb[i]!;
+    if (
+      sa.topicLabel !== sb.topicLabel ||
+      sa.hintLevelGiven !== sb.hintLevelGiven ||
+      sa.maxHintLevel !== sb.maxHintLevel ||
+      sa.isExhausted !== sb.isExhausted ||
+      sa.isSolved !== sb.isSolved
+    ) {
+      return false;
+    }
+  }
   return true;
 }
 

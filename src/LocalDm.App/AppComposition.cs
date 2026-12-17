@@ -242,7 +242,8 @@ public sealed class AppComposition : IDisposable
                 or nameof(HostViewModel.PendingCorrectionId)
                 or nameof(HostViewModel.HostAutonomyMode)
                 or nameof(HostViewModel.CuePlaybackCursor)
-                or nameof(HostViewModel.HintTopics))
+                or nameof(HostViewModel.HintTopics)
+                or nameof(HostViewModel.HintTopicStates))
             {
                 tablet.NotifyTabletEvent("state");
             }

@@ -48,7 +48,7 @@ import { ProductionLibrary } from './ProductionLibraryScreen'
 import { isEmptyCommand } from './pc-shell-contract'
 import { isUiSoundEnabled, playUiSound, setUiSoundEnabled } from './ui-sound'
 import { usePendingActions } from './usePendingActions'
-import type { PcAction, PcActionRequest, PcCheckpointItem, PcSeat, PcShellSnapshot, PcSettingsInput, PcWizardEdit } from './pc-shell-contract'
+import type { PcAction, PcActionRequest, PcCheckpointItem, PcHintTopicState, PcSeat, PcShellSnapshot, PcSettingsInput, PcWizardEdit } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 import './styles/ported/reveal.css'
 import './styles/live-house.css'
@@ -3187,6 +3187,7 @@ const HostComposerDock = memo(function HostComposerDock({
   pendingStopRef,
   hintAction,
   hintTopics,
+  hintTopicStates,
   checkpointItems,
   proactiveSpeechEnabled,
   tabletMentionOnly,
@@ -3225,6 +3226,7 @@ const HostComposerDock = memo(function HostComposerDock({
   pendingStopRef: MutableRefObject<boolean>
   hintAction: PcAction | undefined
   hintTopics: readonly string[]
+  hintTopicStates?: readonly PcHintTopicState[]
   checkpointItems: readonly PcCheckpointItem[]
   proactiveSpeechEnabled: boolean
   tabletMentionOnly: boolean
@@ -3267,9 +3269,38 @@ const HostComposerDock = memo(function HostComposerDock({
   const runRef = useRef(run)
   runRef.current = run
 
+  const effectiveHintTopics = useMemo<readonly PcHintTopicState[]>(() => {
+    if (hintTopicStates && hintTopicStates.length > 0) return hintTopicStates
+    if (hintTopics.length > 0) {
+      return hintTopics.map(topicLabel => ({
+        topicLabel,
+        hintLevelGiven: 0,
+        maxHintLevel: 3,
+        isExhausted: false,
+        isSolved: false,
+      }))
+    }
+    return []
+  }, [hintTopicStates, hintTopics])
+  const shouldOpenHintDialog =
+    effectiveHintTopics.length >= 2 ||
+    (effectiveHintTopics.length === 1 &&
+      (effectiveHintTopics[0].hintLevelGiven > 0 || effectiveHintTopics[0].isExhausted || effectiveHintTopics[0].isSolved))
+  const hasAuthoredHints = hintTopicStates !== undefined
+    ? effectiveHintTopics.length > 0
+    : Boolean(hintAction) || effectiveHintTopics.length > 0
+  const hintTriggerDisabled = isBusy || isPending('host.request-hint') || (hintAction ? !hintAction.enabled : false)
+  const triggerHint = () => {
+    if (shouldOpenHintDialog) {
+      setHintTopicsOpen(true)
+    } else {
+      fireLocked('host.request-hint', () => run({ command: 'host.request-hint', payload: {} }))
+    }
+  }
+
   useEffect(() => {
-    if (hintTopicsOpen && hintTopics.length < 2) setHintTopicsOpen(false)
-  }, [hintTopicsOpen, hintTopics.length])
+    if (hintTopicsOpen && !shouldOpenHintDialog) setHintTopicsOpen(false)
+  }, [hintTopicsOpen, shouldOpenHintDialog])
   useEffect(() => {
     if (checkpointsOpen && checkpointItems.length === 0) setCheckpointsOpen(false)
   }, [checkpointsOpen, checkpointItems.length])
@@ -3499,24 +3530,50 @@ const HostComposerDock = memo(function HostComposerDock({
   } = modelPicker
 
   const dialogues = (<>
-      {hintTopicsOpen && hintTopics.length >= 2 && (
+      {hintTopicsOpen && shouldOpenHintDialog && (
         <Dialog open onOpenChange={open => { if (!open) setHintTopicsOpen(false) }}>
           <DialogContent className="fy-revert-dialog fy-hint-topic-dialog" showCloseButton={false} aria-describedby={undefined}>
             <DialogTitle>哪一项卡住了？</DialogTitle>
             <div className="fy-hint-topic-list" role="list">
-              {hintTopics.map(topic => (
-                <button
-                  key={topic}
-                  type="button"
-                  className="fy-hint-topic-item"
-                  onClick={() => {
-                    setHintTopicsOpen(false)
-                    void run({ command: 'host.request-hint', payload: { topic } })
-                  }}
-                >
-                  {topic}
-                </button>
-              ))}
+              {effectiveHintTopics.map((topic, idx) => {
+                const disabled = topic.isExhausted || topic.isSolved
+                const dotCount = Math.max(1, Math.min(3, topic.maxHintLevel))
+                const filledCount = Math.max(0, Math.min(dotCount, topic.hintLevelGiven))
+                const statusText = topic.isSolved ? '已解' : topic.isExhausted ? '已用完' : null
+                return (
+                  <button
+                    key={topic.topicLabel}
+                    type="button"
+                    className="fy-hint-topic-item"
+                    disabled={disabled}
+                    title={`已给 ${filledCount}/${dotCount} 档提示`}
+                    onClick={() => {
+                      if (disabled) return
+                      setHintTopicsOpen(false)
+                      void run({ command: 'host.request-hint', payload: { topic: topic.topicLabel } })
+                    }}
+                  >
+                    <span className="fy-hint-topic-label">{topic.topicLabel}</span>
+                    <span className="fy-hint-topic-meta">
+                      {statusText && <span className="fy-hint-topic-status">{statusText}</span>}
+                      <span
+                        className="fy-hint-topic-dots"
+                        data-testid={`hint-topic-dots-${idx}`}
+                        data-filled={filledCount}
+                        data-max={dotCount}
+                        aria-hidden="true"
+                      >
+                        {Array.from({ length: dotCount }, (_, dotIdx) => (
+                          <span
+                            key={dotIdx}
+                            className={'fy-hint-topic-dot' + (dotIdx < filledCount ? ' is-filled' : '')}
+                          />
+                        ))}
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           </DialogContent>
         </Dialog>
@@ -3569,13 +3626,7 @@ const HostComposerDock = memo(function HostComposerDock({
             className={stage ? 'it2' : 'm-item press'}
             disabled={!hintAction?.enabled || isPending('host.request-hint')}
             aria-busy={isPending('host.request-hint') || undefined}
-            onSelect={() => {
-              if (hintTopics.length >= 2) {
-                setHintTopicsOpen(true)
-              } else {
-                fireLocked('host.request-hint', () => run({ command: 'host.request-hint', payload: {} }))
-              }
-            }}
+            onSelect={triggerHint}
           >
             <Lightbulb size={15} /><span className="lbl" data-testid="more-menu-item-1">{hintAction?.label || '要一条提示'}</span>
           </DropdownMenuItem>
@@ -3921,6 +3972,20 @@ const HostComposerDock = memo(function HostComposerDock({
                 onClick={() => void handleVoiceToggle(true)}>
                 <V2Icon name="mic" />
               </button>
+              {hasAuthoredHints && (
+                <button
+                  type="button"
+                  className="ib"
+                  data-testid="composer-hint-btn"
+                  aria-label={hintAction?.label || '要一条提示'}
+                  title={hintAction?.label || '要一条提示'}
+                  disabled={hintTriggerDisabled}
+                  aria-busy={isPending('host.request-hint') || undefined}
+                  onClick={triggerHint}
+                >
+                  <V2Icon name="hint" />
+                </button>
+              )}
               {renderMoreDropdown(
                 <button
                   type="button"
@@ -4038,6 +4103,20 @@ const HostComposerDock = memo(function HostComposerDock({
                 onClick={() => void handleVoiceToggle(true)}>
                 <Mic size={14} aria-hidden="true" />
               </button>
+              {hasAuthoredHints && (
+                <button
+                  type="button"
+                  className="cmp-ic ic press"
+                  data-testid="composer-hint-btn"
+                  aria-label={hintAction?.label || '要一条提示'}
+                  title={hintAction?.label || '要一条提示'}
+                  disabled={hintTriggerDisabled}
+                  aria-busy={isPending('host.request-hint') || undefined}
+                  onClick={triggerHint}
+                >
+                  <Lightbulb size={14} aria-hidden="true" />
+                </button>
+              )}
               {renderMoreDropdown(
                 <button
                   type="button"
@@ -4578,6 +4657,7 @@ function ProductionHost({
     pendingStopRef,
     hintAction,
     hintTopics: host.hintTopics ?? [],
+    hintTopicStates: host.hintTopicStates,
     checkpointItems: host.checkpointItems ?? [],
     proactiveSpeechEnabled: host.proactiveSpeechEnabled ?? false,
     tabletMentionOnly: host.tabletMentionOnly ?? true,
