@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState as RNAppState, Platform, StyleSheet, Text, View } from 'react-native';
+import { AppState as RNAppState, Platform, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AmbientBackdrop } from './src/components/AmbientBackdrop';
@@ -20,9 +20,8 @@ import { WaitingScreen } from './src/screens/WaitingScreen';
 import { LobbyScreen } from './src/screens/LobbyScreen';
 import { V2Screen } from './src/screens/V2Screen';
 import { DisconnectConfirmModal } from './src/v2-pages/DisconnectConfirmModal';
+import { AdminNoticeBanner } from './src/v2-pages/kitExtra';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
-import { FONT } from './src/theme/fonts';
-import { SHADOW } from './src/v2/theme';
 import { ensureLocalFonts } from './src/theme/loadFonts';
 import { ensureWebFonts } from './src/theme/webFonts';
 import { AndroidSystemUi, useAndroidBack } from './src/components/androidSystemUi';
@@ -292,21 +291,11 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
       ) : (
         <Shell adminNotice={adminNotice && app.isAdmin} />
       )}
-      {adminNotice && app.isAdmin && !showLobby && !inShell && (
-        <View pointerEvents="none" style={{ position: 'absolute', top: 76, left: 0, right: 0, zIndex: 45, alignItems: 'center' }}>
-          <View style={{
-            maxWidth: '90%',
-            borderRadius: 26,
-            paddingVertical: 12,
-            paddingHorizontal: 26,
-            backgroundColor: palette.panel,
-            boxShadow: SHADOW.toast,
-          }}>
-            <Text accessibilityLiveRegion="polite" numberOfLines={1}
-              style={{ color: palette.ink, fontSize: 19, fontWeight: '600', fontFamily: FONT.serif }}>
-              你是管理员，由你带大家进入下一环节
-            </Text>
-          </View>
+      {adminNotice && app.isAdmin && !showLobby && !inShell && !disconnectConfirmOpen && !app.readingSheetOpen && !app.phaseSheetOpen && !app.roleSheetOpen && (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 45 }]}>
+          <V2Screen>
+            <AdminNoticeBanner visible />
+          </V2Screen>
         </View>
       )}
       {disconnectConfirmOpen && isSetupStage && (
