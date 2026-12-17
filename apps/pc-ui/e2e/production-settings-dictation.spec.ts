@@ -136,11 +136,13 @@ test('设置页可配置听写方式、停顿阈值、刷新与测试麦克风�
 
   await expect(page.getByRole('button', { name: '保存设置' })).toHaveCount(0)
 
-  await page.getByTestId('dictation-seg-hold').click()
   const vadInput = page.getByRole('slider', { name: '停顿分段阈值（毫秒）' })
+  await expect(vadInput).toBeEnabled()
   await vadInput.focus()
   await vadInput.press('End')
   await vadInput.blur()
+  await page.getByTestId('dictation-seg-hold').click()
+  await expect(vadInput).toBeDisabled()
   await page.locator('#actual-mic').click()
   await page.getByRole('option', { name: '阵列麦克风' }).click()
 

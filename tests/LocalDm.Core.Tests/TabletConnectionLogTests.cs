@@ -18,8 +18,6 @@ public sealed class TabletConnectionLogTests
         var root = Path.Combine(Path.GetTempPath(), "localdm-conn-log-" + Guid.NewGuid().ToString("N"));
         var logDir = Path.Combine(root, "logs");
         Directory.CreateDirectory(root);
-        var oldFolder = RunLog.Folder;
-        RunLog.Folder = logDir;
 
         var content = new SwitchableTabletContent();
         var feedSource = new StubFeedSource("sess-1");
@@ -28,7 +26,8 @@ public sealed class TabletConnectionLogTests
             feedSource,
             ["--urls", TabletTestEndpoint.ListenUrl],
             root,
-            administration: new StubAdministration());
+            administration: new StubAdministration(),
+            logWriter: (tag, detail) => RunLog.WriteTo(logDir, tag, detail));
         var port = await TabletTestEndpoint.StartAsync(app, ct);
         try
         {
@@ -122,7 +121,6 @@ public sealed class TabletConnectionLogTests
         }
         finally
         {
-            RunLog.Folder = oldFolder;
             await app.StopAsync(ct);
             await app.DisposeAsync();
             Directory.Delete(root, recursive: true);
@@ -134,12 +132,15 @@ public sealed class TabletConnectionLogTests
     {
         var logDir = Path.Combine(Path.GetTempPath(), "localdm-conn-rate-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(logDir);
-        var oldFolder = RunLog.Folder;
-        RunLog.Folder = logDir;
         try
         {
             var fakeTime = new ManualTimeProvider(new DateTimeOffset(2026, 12, 11, 10, 0, 0, TimeSpan.Zero));
-            var state = new TabletSpikeState(new SwitchableTabletContent(), null, File.WriteAllText, fakeTime);
+            var state = new TabletSpikeState(
+                new SwitchableTabletContent(),
+                null,
+                File.WriteAllText,
+                fakeTime,
+                logWriter: (tag, detail) => RunLog.WriteTo(logDir, tag, detail));
 
             state.RecordCatalogFailure("app-dev123456", "resyncRequired", "Ready", "请将我深埋", "s1");
             state.RecordCatalogFailure("app-dev123456", "resyncRequired", "Ready", "请将我深埋", "s1");
@@ -154,7 +155,6 @@ public sealed class TabletConnectionLogTests
         }
         finally
         {
-            RunLog.Folder = oldFolder;
             Directory.Delete(logDir, recursive: true);
         }
     }

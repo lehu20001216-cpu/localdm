@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { Headphones, Pause, Play, VolumeX, X } from 'lucide-react'
+import { Headphones, Pause, Play, RotateCw, VolumeX, X } from 'lucide-react'
 
 /**
  * 一条单行语音胶囊：左边播放键、中间一行标题、右边时钟，底层是横向铺满的高度填充条。
@@ -35,6 +35,11 @@ export interface AudioProgressPillProps {
 /** 同一时刻只允许一条在响：开始播新的，先把其它条暂停。 */
 const live = new Set<() => void>()
 const waveformHeights: readonly number[] = [6, 11, 16, 9, 19, 14, 7, 17, 21, 12, 8, 18, 15, 10, 20, 13, 7, 16, 19, 11, 8, 15, 12, 9]
+const PLAYBACK_RATES = [0.8, 1, 1.25, 1.5] as const
+
+function formatRate(rate: number): string {
+  return Number.isInteger(rate) ? `${rate}.0x` : `${rate}x`
+}
 
 function clock(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0:00'
@@ -63,6 +68,16 @@ export const AudioProgressPill = memo(function AudioProgressPill({
   const [current, setCurrent] = useState(0)
   const [measured, setMeasured] = useState(0)
   const [unavailable, setUnavailable] = useState(false)
+  const [playbackRate, setPlaybackRate] = useState<number>(1)
+  const playbackRateRef = useRef(playbackRate)
+  playbackRateRef.current = playbackRate
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.defaultPlaybackRate = playbackRate
+      audioRef.current.playbackRate = playbackRate
+    }
+  }, [playbackRate])
 
   useEffect(() => {
     setUnavailable(false)
@@ -76,6 +91,8 @@ export const AudioProgressPill = memo(function AudioProgressPill({
 
     const element = new Audio(url)
     element.preload = 'metadata'
+    element.defaultPlaybackRate = playbackRateRef.current
+    element.playbackRate = playbackRateRef.current
     audioRef.current = element
     const onTime = () => setCurrent(element.currentTime || 0)
     const onMeta = () => setMeasured(Number.isFinite(element.duration) ? element.duration : 0)
@@ -232,12 +249,40 @@ export const AudioProgressPill = memo(function AudioProgressPill({
     }
   }
 
+  const cyclePlaybackRate = useCallback(() => {
+    setPlaybackRate(prev => {
+      const idx = PLAYBACK_RATES.indexOf(prev as (typeof PLAYBACK_RATES)[number])
+      return PLAYBACK_RATES[(idx + 1) % PLAYBACK_RATES.length]
+    })
+  }, [])
+
+  const retry = useCallback(() => {
+    setUnavailable(false)
+    if (url) {
+      const element = audioRef.current
+      if (!element) return
+      try {
+        element.defaultPlaybackRate = playbackRateRef.current
+        element.load()
+        element.playbackRate = playbackRateRef.current
+      } catch {
+        // 某些测试替身未实现 load()，继续尝试播放。
+      }
+      start()
+      return
+    }
+    onReplay?.()
+  }, [url, start, onReplay])
+
   const replaying = !url && speaking
   const playDisabled = unavailable || (!url && !onReplay && !speaking) || (replaying && !onStopReplay)
   const capsule = presentation === 'capsule'
   const capsuleExpired = capsule && (unavailable || (!url && !onReplay)) && !playing && !replaying
+  const canRetry = Boolean(url || onReplay)
+  const rateTestId = testId ? `${testId}-rate` : 'audio-pill-rate'
+  const retryTestId = testId ? `${testId}-retry` : 'audio-pill-retry'
   if (capsule && capsuleExpired) {
-    // 设计稿 #p4s2 .vc.exp：声纹换成虚线，右侧直接写「语音已过期」。
+    // 设计稿 #p4s2 .vc.exp：声纹换成虚线，右侧直接写「语音已过期」，支持内联重试。
     return (
       <div className="vc exp" data-testid={testId} role="group" aria-label={ariaLabel}>
         <button type="button" className="vc-btn press" aria-label="语音已过期" disabled>
@@ -245,6 +290,18 @@ export const AudioProgressPill = memo(function AudioProgressPill({
         </button>
         <i className="vc-dash" aria-hidden="true" />
         <span className="vc-exp-txt">语音已过期</span>
+        {canRetry ? (
+          <button
+            type="button"
+            className="vc-retry press"
+            data-testid={retryTestId}
+            aria-label="重试播放这段语音"
+            onClick={retry}
+          >
+            <RotateCw size={11} aria-hidden="true" />
+            <span>重试</span>
+          </button>
+        ) : null}
         {onRemove ? (
           <button type="button" className="vc-btn press" aria-label="移除这段语音" onClick={onRemove}>
             <X size={12} />
@@ -310,6 +367,17 @@ export const AudioProgressPill = memo(function AudioProgressPill({
             />
           ) : null}
         </span>
+        {url ? (
+          <button
+            type="button"
+            className="vc-rate press"
+            data-testid={rateTestId}
+            aria-label={`播放倍速 ${formatRate(playbackRate)}，点击切换`}
+            onClick={cyclePlaybackRate}
+          >
+            {formatRate(playbackRate)}
+          </button>
+        ) : null}
         <span className="vc-tm">{`${clock(current)} / ${duration > 0 ? clock(duration) : '--:--'}`}</span>
         {onRemove ? (
           <button type="button" className="vc-btn press" aria-label="移除这段语音" onClick={onRemove}>
@@ -376,11 +444,34 @@ export const AudioProgressPill = memo(function AudioProgressPill({
         <span className="fy-audio-pill-title" title={title} aria-live="polite">
           {url && unavailable ? '语音已过期或无法播放' : title}
         </span>
+        {unavailable && canRetry ? (
+          <button
+            type="button"
+            className="fy-audio-pill-retry"
+            data-testid={retryTestId}
+            aria-label="重试播放这段语音"
+            onClick={retry}
+          >
+            <RotateCw size={11} aria-hidden="true" />
+            <span>重试</span>
+          </button>
+        ) : null}
         {badge ? (
           <span className="fy-audio-pill-badge">
             <Headphones size={11} aria-hidden="true" />
             {badge}
           </span>
+        ) : null}
+        {url && !unavailable ? (
+          <button
+            type="button"
+            className="fy-audio-pill-rate"
+            data-testid={rateTestId}
+            aria-label={`播放倍速 ${formatRate(playbackRate)}，点击切换`}
+            onClick={cyclePlaybackRate}
+          >
+            {formatRate(playbackRate)}
+          </button>
         ) : null}
         <span className="fy-audio-pill-clock">{`${clock(current)} / ${duration > 0 ? clock(duration) : '--:--'}`}</span>
         {onRemove ? (

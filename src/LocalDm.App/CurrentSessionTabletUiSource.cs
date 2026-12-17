@@ -99,6 +99,8 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
                 HostActions = Host?.ReadTabletHostActionsSnapshot(),
                 HostAutonomyMode = Host?.ReadTabletAutonomyMode() ?? HostAutonomyMode.Assisted,
                 CuePlaybackCursor = Host?.ReadTabletCuePlaybackCursor(),
+                Countdown = Host?.ReadCountdownSnapshot(),
+                PhaseElapsedSeconds = Host?.ReadPhaseElapsedSeconds(),
             };
         }
 
@@ -129,6 +131,8 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
                 HostActions = Host is null ? null : TabletAdministrationBridge.ReadHostActions(Host),
                 HostAutonomyMode = Host?.HostAutonomyMode ?? HostAutonomyMode.Assisted,
                 CuePlaybackCursor = Host?.CuePlaybackCursor,
+                Countdown = Host?.ReadCountdownSnapshot(),
+                PhaseElapsedSeconds = Host?.ReadPhaseElapsedSeconds(),
             };
         }, DispatcherPriority.Normal, cancellationToken).Task;
     }

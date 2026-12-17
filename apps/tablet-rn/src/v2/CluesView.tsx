@@ -489,7 +489,7 @@ const styles = StyleSheet.create({
   facetDivider: { width: 1, height: 16, marginHorizontal: 4 },
   chip: { height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
   search: { flexBasis: 230, flexShrink: 1, minWidth: 140, maxWidth: 230, height: 46, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1.5 },
-  input: { flex: 1, minWidth: 0, height: 46, padding: 0, fontSize: 17, outlineStyle: 'none' } as object,
+  input: { flex: 1, minWidth: 0, height: 46, padding: 0, fontSize: 17 },
   pin: { position: 'absolute', right: 48, zIndex: 9, flexDirection: 'row', alignItems: 'flex-end', gap: 16 },
   rail: { position: 'absolute', left: 0, right: 0, height: 52, zIndex: 4 },
   railItem: { height: 52, justifyContent: 'center' },

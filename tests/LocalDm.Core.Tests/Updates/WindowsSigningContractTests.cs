@@ -21,12 +21,5 @@ public sealed class WindowsSigningContractTests
         Assert.Contains("SignTool=LocalDmSign", installer, StringComparison.Ordinal);
     }
 
-    private static string LocateRepository()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "LocalDm.slnx"))) return directory.FullName;
-        }
-        throw new DirectoryNotFoundException("LocalDm repository root not found.");
-    }
+    private static string LocateRepository() => FixturePath.RepositoryRoot();
 }

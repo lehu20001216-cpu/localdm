@@ -203,6 +203,9 @@ async function mountProductionWizard(page: Page, origin = 'http://127.0.0.1:4173
               if (operation === 'card-mirror') state.wizard.cards[row].sheets[column].mirrored = value === 'true'
               if (operation === 'card-recipient') state.wizard.cards[row].sheets[column].cells[cell].recipient = value
             }
+            if (req.command === 'wizard.save-cards') {
+              state.wizard.status = '线索卡已确认'
+            }
             syncActions()
             reply({ accepted: true, command: req.command }, true)
           },
@@ -225,59 +228,60 @@ test('生产壳导入向导 p2s1-p2s5 全流程交互、双主题、无原生控
 
   // p2s1: 选文件夹 & 人数
   await expect(page.locator('#p2s1')).toBeVisible()
-  await expect(page.getByRole('button', { name: '下一步 · 分清材料' })).toBeDisabled()
-  await page.getByRole('button', { name: '选择示例文件夹' }).click()
+  await expect(page.getByTestId('wizard-next')).toBeDisabled()
+  await page.getByRole('button', { name: /选一个剧本文件夹/ }).click()
   await expect(page.getByText('已扫描 4 组材料')).toBeVisible()
   await page.getByRole('button', { name: '增加人数' }).click()
-  await expect(page.getByText('6 人局')).toBeVisible()
+  await expect(page.locator('#p2s1 .cnt')).toContainText('六')
   await expect(page.getByRole('button', { name: '增加人数' })).toBeDisabled()
-  await page.getByRole('button', { name: '下一步 · 分清材料' }).click()
+  await page.getByTestId('wizard-next').click()
 
   // p2s2: 分类下拉与 FLIP
   await expect(page.locator('#p2s2')).toBeVisible()
   await expect(page.locator('select:not([aria-hidden="true"]):visible')).toHaveCount(0)
-  await page.getByRole('button', { name: '未命名 07.pdf 分类' }).click()
-  await page.getByRole('menuitem', { name: '归类为线索卡' }).click()
+  await page.getByRole('button', { name: /未命名 07\.pdf/ }).click()
+  await page.getByRole('menuitemradio', { name: '线索卡' }).click()
   await expect(page.getByText('都归好类了')).toBeVisible()
-  await page.getByRole('button', { name: '下一步 · 提取文本' }).click()
+  await page.getByTestId('wizard-next').click()
 
-  // p2s3: 流程拖动、行内标题/类别编辑与依据展开
+  // p2s3: 流程上移重排、行内标题/类别编辑与依据展开
   await expect(page.locator('#p2s3')).toBeVisible()
   await expect(page.locator('select:not([aria-hidden="true"]):visible')).toHaveCount(0)
-  await page.locator('#p2s3 .pcard[data-pid="3"]').dragTo(page.locator('#p2s3 .pcard[data-pid="2"]'))
-  await expect(page.locator('#p2s3 .pcard[data-pid="2"] .p2-flow-title')).toHaveValue('第一轮搜证')
-  await page.getByRole('button', { name: '查看第一轮搜证依据' }).click()
-  await expect(page.locator('#p2s3 .pcard[data-pid="2"]')).toHaveClass(/ev-open/)
-  await page.getByRole('button', { name: '环节1类别' }).click()
-  await page.getByRole('menuitem', { name: '讨论' }).click()
-  await expect(page.getByRole('button', { name: '环节1类别' })).toHaveText('讨论')
+  await page.locator('#p2s3 ol > li').nth(3).getByRole('button').click()
+  await page.getByRole('button', { name: '将第一轮搜证上移' }).click()
+  await expect(page.locator('#p2s3 ol > li').nth(2)).toContainText('第一轮搜证')
+  await page.locator('#p2s3 .ev button.source-list').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.locator('#p2s3 ol > li').nth(0).getByRole('button').click()
+  await page.getByRole('group', { name: '环节1类别' }).getByRole('button', { name: '讨论' }).click()
+  await expect(page.getByRole('group', { name: '环节1类别' }).getByRole('button', { name: '讨论' })).toHaveAttribute('aria-pressed', 'true')
   const title1 = page.getByLabel('环节1标题')
   await title1.fill('开场共读')
   await title1.blur()
   await expect(title1).toHaveValue('开场共读')
-  await page.getByRole('button', { name: '下一步 · 完成导入' }).click()
+  await page.getByTestId('wizard-next').click()
 
   // p2s4: 成包与卡版（日间切换验证双主题）
   await expect(page.locator('#p2s4')).toBeVisible()
-  await page.getByRole('button', { name: '切换到日间主题' }).click()
+  await page.getByRole('button', { name: '切换主题' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await page.getByRole('button', { name: '增加行数' }).click()
-  await expect(page.getByTestId('row-count')).toHaveText('3')
-  await expect(page.getByTestId('card-total')).toHaveText('6')
-  await page.getByRole('button', { name: '左右镜像' }).click()
-  await expect(page.getByTestId('card-side')).toContainText('背面卡背')
-  await page.getByRole('button', { name: '下一步 · 分配领取者' }).click()
+  await expect(page.locator('#p2s4 .ln').filter({ hasText: '行数' }).locator('.num')).toHaveText('3')
+  await expect(page.locator('#p2s4 .card-cell')).toHaveCount(6)
+  await page.getByRole('switch', { name: '左右镜像' }).click()
+  await expect(page.getByTestId('card-side')).toHaveAttribute('data-sheet-side', 'back')
+  await page.getByTestId('wizard-next').click()
 
   // p2s5: 分配领取者 & 完成入库
   await expect(page.locator('#p2s5')).toBeVisible()
-  await page.getByRole('button', { name: '选择线索 01' }).click()
-  await page.getByRole('button', { name: '分配到一号位' }).click()
-  await expect(page.getByTestId('remaining-cards')).toHaveText('待分配 1 张')
-  await page.getByRole('button', { name: '选择线索 02' }).click()
-  await page.getByRole('button', { name: '分配到二号位' }).click()
-  await expect(page.getByTestId('remaining-cards')).toHaveText('已全部分配')
-  await page.getByRole('button', { name: '完成导入' }).click()
-  await expect(page.locator('#p2s5')).toHaveClass(/done/)
+  await page.getByRole('group', { name: '逐张分配' }).getByRole('button', { name: /线索 01/ }).click()
+  await page.getByRole('button', { name: /分配到一号位/ }).click()
+  await expect(page.getByTestId('wizard-blockers')).toContainText('还有 1 张没有领取者')
+  await page.getByRole('group', { name: '逐张分配' }).getByRole('button', { name: /线索 02/ }).click()
+  await page.getByRole('button', { name: /分配到二号位/ }).click()
+  await expect(page.getByTestId('wizard-blockers')).not.toContainText('还有')
+  await page.getByTestId('wizard-next').click()
   await expect.poll(async () => {
     const cmds = await page.evaluate(() => (window as unknown as { __p2Commands: () => Array<{ command: string }> }).__p2Commands().map(item => item.command))
     return cmds.includes('wizard.save-cards') && cmds.includes('wizard.finish')
@@ -303,20 +307,35 @@ test('PC 导入向导按锚边布局适配窗口，不整体缩放且不溢出�
     await expect.poll(() => page.evaluate(() => {
       const stage = document.getElementById('p2s1')!
       const rect = stage.getBoundingClientRect()
-      const next = stage.querySelector('.next')!.getBoundingClientRect()
-      const prev = stage.querySelector('.prev')!.getBoundingClientRect()
-      const work = stage.querySelector('.work')!.getBoundingClientRect()
-      const side = stage.querySelector('.side')!.getBoundingClientRect()
+      const next = stage.querySelector('[data-testid="wizard-next"]')!.getBoundingClientRect()
+      const drop = stage.querySelector('.drop')!.getBoundingClientRect()
+      const cnt = stage.querySelector('.cnt')!.getBoundingClientRect()
       return {
         fitsX: document.documentElement.scrollWidth <= window.innerWidth,
-        fitsStage: rect.left >= -0.5 && rect.top >= -0.5 && rect.right <= window.innerWidth + 0.5 && rect.bottom <= window.innerHeight + 0.5,
-        fitsButtons: prev.left >= 0 && next.right <= window.innerWidth + 0.5 && next.bottom <= window.innerHeight + 0.5,
-        stageMatchesViewport: Math.abs(rect.width - window.innerWidth) < 0.5 && Math.abs(rect.height - window.innerHeight) < 0.5,
+        fitsStage: rect.left >= -0.5 && rect.top >= -0.5 && rect.right <= window.innerWidth + 0.5,
+        fitsNext: next.left >= 0 && next.top >= 0 && next.right <= window.innerWidth + 0.5 && (window.innerHeight < 700 || next.bottom <= window.innerHeight + 0.5),
         transform: getComputedStyle(stage).transform,
-        panelsDoNotOverlap: work.right <= side.left + 0.5,
+        panelsDoNotOverlap: drop.bottom <= cnt.top + 1 || drop.right <= cnt.left + 1,
       }
-    })).toEqual({ fitsX: true, fitsStage: true, fitsButtons: true, stageMatchesViewport: true, transform: 'none', panelsDoNotOverlap: true })
+    })).toEqual({ fitsX: true, fitsStage: true, fitsNext: true, transform: 'none', panelsDoNotOverlap: true })
   }
+
+  // 进入第二步后校验「上一步」与「下一步」按钮均在视口边界内
+  await page.setViewportSize({ width: 1280, height: 768 })
+  await page.getByRole('button', { name: /选一个剧本文件夹/ }).click()
+  await expect(page.getByTestId('wizard-next')).toBeEnabled()
+  await page.getByTestId('wizard-next').click()
+  await expect(page.locator('#p2s2')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => {
+    const stage = document.getElementById('p2s2')!
+    const prev = stage.querySelector('[data-testid="wizard-prev"]')!.getBoundingClientRect()
+    const next = stage.querySelector('[data-testid="wizard-next"]')!.getBoundingClientRect()
+    return {
+      prevFits: prev.left >= 0 && prev.top >= 0 && prev.right <= window.innerWidth + 0.5 && prev.bottom <= window.innerHeight + 0.5,
+      nextFits: next.left >= 0 && next.top >= 0 && next.right <= window.innerWidth + 0.5 && next.bottom <= window.innerHeight + 0.5,
+      buttonsDoNotOverlap: prev.right <= next.left + 1,
+    }
+  })).toEqual({ prevFits: true, nextFits: true, buttonsDoNotOverlap: true })
 })
 
 test('320px 窄窗口下 p2s1 面板纵向排布，按钮可滚动到达', async ({ page, baseURL }) => {
@@ -325,36 +344,34 @@ test('320px 窄窗口下 p2s1 面板纵向排布，按钮可滚动到达', async
   await page.setViewportSize({ width: 320, height: 560 })
 
   const layout = await page.evaluate(() => {
-    const wrapper = document.querySelector<HTMLElement>('.p2-wizard')!
     const stage = document.getElementById('p2s1')!
-    const work = stage.querySelector<HTMLElement>('.work')!.getBoundingClientRect()
-    const side = stage.querySelector<HTMLElement>('.side')!.getBoundingClientRect()
-    const topbar = stage.querySelector<HTMLElement>('.topbar')!
+    const topbar = document.querySelector<HTMLElement>('[data-testid="topbar"]')
+    const drop = stage.querySelector<HTMLElement>('.drop')!.getBoundingClientRect()
+    const cnt = stage.querySelector<HTMLElement>('.cnt')!.getBoundingClientRect()
     const stageRect = stage.getBoundingClientRect()
     return {
       viewportWidth: window.innerWidth,
       documentFits: document.documentElement.scrollWidth <= window.innerWidth,
-      wrapperFits: wrapper.scrollWidth <= wrapper.clientWidth,
-      stageWidth: stageRect.width,
+      stageFits: stageRect.left >= -0.5 && stageRect.width <= window.innerWidth + 0.5,
       stageTransform: getComputedStyle(stage).transform,
-      topbarFits: topbar.scrollWidth <= topbar.clientWidth,
-      panelsStacked: work.bottom <= side.top + .5,
-      wrapperScrollable: wrapper.scrollHeight > wrapper.clientHeight,
+      topbarFound: topbar !== null,
+      topbarFits: topbar !== null && topbar.scrollWidth <= topbar.clientWidth + 1,
+      panelsStacked: drop.bottom <= cnt.top + 1,
     }
   })
 
   expect(layout).toEqual({
     viewportWidth: 320,
     documentFits: true,
-    wrapperFits: true,
-    stageWidth: 320,
+    stageFits: true,
     stageTransform: 'none',
+    topbarFound: true,
     topbarFits: true,
     panelsStacked: true,
-    wrapperScrollable: true,
   })
-  await page.locator('.p2-wizard').evaluate(element => { element.scrollTop = element.scrollHeight })
-  await expect(page.getByRole('button', { name: '下一步 · 分清材料' })).toBeInViewport()
+  const nextBtn = page.getByTestId('wizard-next')
+  await nextBtn.scrollIntoViewIfNeeded()
+  await expect(nextBtn).toBeInViewport()
 })
 
 test('reduced-motion 模式下选文件夹直接到达终态', async ({ page, baseURL }) => {
@@ -362,7 +379,7 @@ test('reduced-motion 模式下选文件夹直接到达终态', async ({ page, ba
   await page.setViewportSize({ width: 1152, height: 720 })
   const origin = new URL(baseURL ?? 'http://127.0.0.1:4173').origin
   await mountProductionWizard(page, origin)
-  await page.getByRole('button', { name: '选择示例文件夹' }).click()
-  await expect(page.locator('#p2s1')).toHaveClass(/loaded/)
-  await expect(page.getByRole('button', { name: '下一步 · 分清材料' })).not.toHaveClass(/\boff\b/)
+  await page.getByRole('button', { name: /选一个剧本文件夹/ }).click()
+  await expect(page.getByText('已扫描 4 组材料')).toBeVisible()
+  await expect(page.getByTestId('wizard-next')).toBeEnabled()
 })

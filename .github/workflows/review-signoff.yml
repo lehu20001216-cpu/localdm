@@ -1,0 +1,157 @@
+name: Review Sign-off Gate
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: review-signoff-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review-signoff:
+    name: Independent Review Sign-off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify independent approval or audited override
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const prPayload = context.payload.pull_request;
+            if (!prPayload) {
+              core.info('No pull_request payload present; skipping.');
+              return;
+            }
+
+            const { owner, repo } = context.repo;
+            const pullNumber = prPayload.number;
+
+            const { data: pr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: pullNumber,
+            });
+
+            if (pr.state !== 'open') {
+              core.info(`PR #${pullNumber} is ${pr.state}; skipping sign-off gate.`);
+              return;
+            }
+
+            const headSha = pr.head.sha;
+            const shortSha = headSha.slice(0, 12);
+            const authorLogin = (pr.user?.login || '').toLowerCase();
+            const labels = (pr.labels || []).map(l => String(l.name || '').toLowerCase());
+            const overrideLabels = labels.filter(l => l === 'emergency-override' || l === 'hotfix');
+
+            const body = pr.body || '';
+            const reasonMatch = body.match(/^\s*Override-Reason\s*:\s*(.+)$/im);
+            const rawReason = reasonMatch ? reasonMatch[1].trim() : '';
+            const placeholderRe = /^(?:tbd|todo|none|n\/a|<[^>]+>|\[[^\]]+\]|-|\.+)$/i;
+            const hasValidReason = rawReason.length >= 5 && !placeholderRe.test(rawReason);
+
+            if (overrideLabels.length > 0) {
+              if (!hasValidReason) {
+                await core.summary
+                  .addHeading('Review Sign-off Gate Failed (Incomplete Override)', 2)
+                  .addList([
+                    `Override label(s) present: ${overrideLabels.map(l => '`' + l + '`').join(', ')}`,
+                    `Head commit: \`${shortSha}\``,
+                    'Missing or invalid `Override-Reason:` line in the PR description.',
+                  ])
+                  .addRaw('\nAdd a non-empty `Override-Reason: <incident justification>` line to the PR body to complete the audited override.\n')
+                  .write();
+                core.setFailed(
+                  `Override label (${overrideLabels.join(', ')}) requires a non-empty "Override-Reason: <justification>" line in the PR body.`
+                );
+                return;
+              }
+
+              await core.summary
+                .addHeading('Review Sign-off Gate Bypassed (Audited Override)', 2)
+                .addList([
+                  `Override label(s): ${overrideLabels.map(l => '`' + l + '`').join(', ')}`,
+                  `Head commit: \`${shortSha}\``,
+                  `Timestamp (UTC): \`${new Date().toISOString()}\``,
+                  'Standard build and test CI workflows remain required.',
+                ])
+                .write();
+              core.info(`Sign-off bypassed via ${overrideLabels.join(', ')} with documented Override-Reason.`);
+              return;
+            }
+
+            const reviews = await github.paginate(github.rest.pulls.listReviews, {
+              owner,
+              repo,
+              pull_number: pullNumber,
+              per_page: 100,
+            });
+
+            const latestSubstantiveByReviewer = new Map();
+            for (const review of reviews) {
+              const reviewer = (review.user?.login || '').toLowerCase();
+              const reviewerType = review.user?.type || '';
+              if (!reviewer || reviewer === authorLogin || reviewerType === 'Bot') {
+                continue;
+              }
+              const state = String(review.state || '').toUpperCase();
+              if (state === 'APPROVED' || state === 'CHANGES_REQUESTED' || state === 'DISMISSED') {
+                latestSubstantiveByReviewer.set(reviewer, {
+                  state,
+                  commitId: review.commit_id || '',
+                });
+              }
+            }
+
+            let freshApprovals = 0;
+            let staleApprovals = 0;
+            let changesRequested = 0;
+
+            for (const entry of latestSubstantiveByReviewer.values()) {
+              if (entry.state === 'APPROVED') {
+                if (entry.commitId === headSha) {
+                  freshApprovals += 1;
+                } else {
+                  staleApprovals += 1;
+                }
+              } else if (entry.state === 'CHANGES_REQUESTED') {
+                changesRequested += 1;
+              }
+            }
+
+            if (freshApprovals > 0 && changesRequested === 0) {
+              await core.summary
+                .addHeading('Review Sign-off Gate Passed', 2)
+                .addList([
+                  `Head commit: \`${shortSha}\``,
+                  `Independent approvals on current HEAD: ${freshApprovals}`,
+                ])
+                .write();
+              core.info(`Verified ${freshApprovals} independent approval(s) on current HEAD ${shortSha}.`);
+              return;
+            }
+
+            const guidance = [];
+            if (changesRequested > 0) {
+              guidance.push(`There are ${changesRequested} active change-request review(s) that must be resolved and re-approved.`);
+            }
+            if (freshApprovals === 0 && staleApprovals > 0) {
+              guidance.push(`Found ${staleApprovals} approval(s) on older commits, but none on current HEAD \`${shortSha}\`. Request fresh sign-off after the latest push.`);
+            }
+            if (freshApprovals === 0 && staleApprovals === 0) {
+              guidance.push(`No independent non-author \`APPROVED\` review found on current HEAD \`${shortSha}\`.`);
+            }
+            guidance.push('To pass: obtain at least one `APPROVED` review from a non-author reviewer on the latest commit (or for production emergencies, apply the `hotfix` or `emergency-override` label and add `Override-Reason: <justification>` to the PR body).');
+
+            await core.summary
+              .addHeading('Review Sign-off Gate Pending / Failed', 2)
+              .addList(guidance)
+              .write();
+
+            core.setFailed(guidance.join(' '));

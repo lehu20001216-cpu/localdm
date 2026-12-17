@@ -1,0 +1,107 @@
+name: Blind Review Bundle
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blind-review-bundle-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    name: Build Anonymized Review Bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check emergency hotfix bypass
+        id: bypass
+        env:
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const labels = JSON.parse(process.env.PR_LABELS_JSON || "[]").map(l => String(l).toLowerCase());
+            const bypassLabels = ["hotfix", "emergency-override"];
+            const matched = labels.filter(l => bypassLabels.includes(l));
+            const bypassed = matched.length > 0;
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `bypassed=${bypassed}\n`);
+            if (bypassed) {
+              const shortSha = (process.env.HEAD_SHA || "").slice(0, 12);
+              const summary = [
+                "## Blind Review Bundle Bypassed",
+                "",
+                `- Bypass label(s): ${matched.map(l => "`" + l + "`").join(", ")}`,
+                `- Head commit: \`${shortSha}\``,
+                `- Timestamp (UTC): \`${new Date().toISOString()}\``,
+                "",
+                "Standard CI checks remain required; post-merge Git attribution on `main` is unaffected.",
+                "",
+              ].join("\n");
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+              console.log(`Bypassed blind review bundle generation due to label(s): ${matched.join(", ")}`);
+            }
+          '
+
+      - name: Checkout repository
+        if: steps.bypass.outputs.bypassed != 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Setup Node.js
+        if: steps.bypass.outputs.bypassed != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Generate anonymized blind review bundle
+        if: steps.bypass.outputs.bypassed != 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -eu
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=0 origin "${BASE_SHA}" || true
+          fi
+          OUT_DIR="${RUNNER_TEMP}/blind-review-bundle"
+          node scripts/build-blind-review-bundle.mjs \
+            --base "${BASE_SHA}" \
+            --head "${HEAD_SHA}" \
+            --out-dir "${OUT_DIR}" \
+            --json > "${RUNNER_TEMP}/blind-review-manifest.json"
+          node -e '
+            const fs = require("node:fs");
+            const m = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/blind-review-manifest.json", "utf8"));
+            const summary = [
+              "## Blind Review Bundle Generated",
+              "",
+              `- Base: \`${m.baseSha.slice(0, 12)}\``,
+              `- Head: \`${m.headSha.slice(0, 12)}\``,
+              `- Changed files: ${m.fileCount} (+${m.additions} / -${m.deletions})`,
+              `- Inferred scope: ${m.testScope.length ? m.testScope.map(s => "`" + s + "`").join(", ") : "none"}`,
+              `- Metadata leak check: **${m.leakCheck.passed ? "PASSED" : "FAILED"}**`,
+              "",
+              "Download the `blind-review-bundle` artifact (`diff.patch`, `packet.md`, `manifest.json`) for clean-room review.",
+              "",
+            ].join("\n");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+          '
+
+      - name: Upload blind-review-bundle artifact
+        if: steps.bypass.outputs.bypassed != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: blind-review-bundle
+          path: ${{ runner.temp }}/blind-review-bundle
+          if-no-files-found: error
+          retention-days: 14

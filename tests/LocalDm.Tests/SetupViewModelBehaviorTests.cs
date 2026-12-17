@@ -250,6 +250,53 @@ public sealed class SetupViewModelBehaviorTests
         Assert.Equal(original.ListeningFeedback, restored.ListeningFeedback);
     }
 
+    [Fact]
+    public async Task SetSpeechSpeed_when_experience_is_null_persists_independently_without_hijacking_experience()
+    {
+        using var root = new TempRoot();
+        using var mixer = new AudioMixerHost(false);
+        await using var tts = new TtsService(root.Path, mixer);
+        tts.SetVolume(72);
+
+        var store = NewStore(root.Path);
+        await store.SaveAsync(ToolSettings.Default with
+        {
+            LightTheme = true,
+            Motion = false,
+            ListeningFeedback = true,
+            TabletMentionOnly = false,
+            Experience = null,
+            BeforeExperience = null,
+        }, CancellationToken.None);
+
+        var gateway = new StubGateway();
+        var setup = new SetupViewModel(store, gateway, tts, new HostDirector(gateway, tts));
+        await setup.LoadAsync(CancellationToken.None);
+
+        Assert.Null(setup.CurrentSettings.Experience);
+        Assert.Equal(1f, setup.SpeechSpeed);
+
+        Assert.True(setup.SetSpeechSpeed(1.25f));
+
+        var saved = store.Load();
+        Assert.Equal(1.25f, saved.SpeechSpeed);
+        Assert.Equal(1.25f, setup.SpeechSpeed);
+        Assert.Equal(1.25f, tts.Speed);
+        Assert.Null(saved.Experience);
+        Assert.Null(saved.BeforeExperience);
+        Assert.True(saved.LightTheme);
+        Assert.False(saved.Motion);
+        Assert.True(saved.ListeningFeedback);
+        Assert.False(saved.TabletMentionOnly);
+        Assert.Equal(72, tts.Volume);
+
+        // Startup TTS initialization restores independent SpeechSpeed without requiring an ExperiencePack
+        using var startupMixer = new AudioMixerHost(false);
+        await using var startupTts = new TtsService(root.Path, startupMixer);
+        CloudVoiceConfigurator.Apply(startupTts, saved, root.Path);
+        Assert.Equal(1.25f, startupTts.Speed);
+    }
+
     private static SettingsStore NewStore(string root) => new(
         Path.Combine(root, "settings.json"),
         Path.Combine(root, "secrets"));

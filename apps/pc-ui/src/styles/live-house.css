@@ -99,6 +99,88 @@
 .dg-host[data-live-scene] .priv-row .pr-hd { flex-wrap: wrap; row-gap: var(--space-2); }
 .house-count { display: inline-flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; font-variant-numeric: tabular-nums; color: var(--ink2); }
 
+.pr-seats { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.pr-seat-chip {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  padding: 2px var(--space-2); border-radius: 999px;
+  font-size: var(--fs-11); line-height: 1.4;
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: var(--ink2);
+}
+.pr-seat-chip.is-done {
+  border-color: color-mix(in srgb, var(--brass) 45%, transparent);
+  background: color-mix(in srgb, var(--brass) 12%, transparent);
+  color: var(--ink);
+}
+.pr-seat-state { font-size: var(--fs-11); opacity: .82; }
+.pr-partial-confirm {
+  margin-top: var(--space-2); padding: var(--space-2) var(--space-3);
+  border-radius: var(--shape-control, 10px);
+  border: 1px solid color-mix(in srgb, var(--brass) 45%, transparent);
+  background: color-mix(in srgb, var(--brass) 8%, transparent);
+  display: grid; gap: var(--space-2);
+}
+.pr-partial-msg { margin: 0; font-size: var(--fs-12); line-height: 1.5; color: var(--ink); }
+.pr-partial-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+
+.cdn-presets {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1);
+  margin: var(--space-1) 0 var(--space-2);
+}
+.cdn-presets-label { font-size: var(--fs-11); color: var(--ink3); margin-inline-end: var(--space-1); }
+.cdn-preset-btn, .cdn-ctrl-btn, .cue-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px var(--space-2); border-radius: 999px;
+  font-size: var(--fs-11); line-height: 1.4; color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  cursor: pointer;
+}
+.cdn-ctrl-btn.primary, .cue-btn.primary {
+  border-color: color-mix(in srgb, var(--brass) 52%, transparent);
+  background: color-mix(in srgb, var(--brass) 16%, transparent);
+}
+.cdn-ctrl-btn.cancel { color: var(--ink2); }
+.cdn-ctrl-wrap { display: grid; gap: var(--space-1); justify-items: center; margin-top: var(--space-2); }
+.cdn-ctrl-wrap.is-compact { margin-top: 0; margin-inline-start: auto; }
+.cdn-ctrl-bar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); }
+.cdn-sync-note { margin: 0; font-size: var(--fs-11); color: var(--ink3); }
+.cdn-docked-tag, .p3-countdown-badge {
+  font-size: var(--fs-11); padding: 1px var(--space-2); border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink2);
+}
+.cdn-docked-tag.is-warn, .p3-countdown-badge.is-warn {
+  background: color-mix(in srgb, var(--brass) 18%, transparent); color: var(--brass);
+}
+
+.cue-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3); border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  max-width: fit-content; margin-inline: auto;
+}
+.cue-bar-status { font-size: var(--fs-12); color: var(--ink2); white-space: nowrap; }
+.cue-bar-status.is-fault, .cue-bar-err { font-size: var(--fs-12); color: var(--brass); }
+.cue-bar-actions { display: flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
+
+.ib.speed-btn {
+  width: auto; min-width: 2.5rem; padding-inline: var(--space-2);
+  font-size: var(--fs-11); font-variant-numeric: tabular-nums;
+}
+
+.vc-rate, .vc-retry, .fy-audio-pill-rate, .fy-audio-pill-retry {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 6px; border-radius: 999px;
+  font-size: var(--fs-11); font-variant-numeric: tabular-nums; line-height: 1.3;
+  color: var(--ink2);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  cursor: pointer; white-space: nowrap;
+}
+.vc-retry, .fy-audio-pill-retry { color: var(--brass); border-color: color-mix(in srgb, var(--brass) 45%, transparent); }
+
 /* 主持的本句、已读历史、玩家发言分三层；光标与重播仍跟随各自段尾。 */
 .dg-host.fy-host[data-live-scene]:not(.is-prepared) .fy-stage-scroll .dg-state.script-stack {
   max-width: min(var(--house-reading-measure), 100%);
@@ -388,4 +470,60 @@
 }
 .seat-admin-revoke {
   width: 100%;
+}
+
+/* 主持台输入栏默认贴近下方操作带；唤起虚拟键盘时收紧上方旁白并抬升输入栏至键盘上方可见区。 */
+#dm-v2 .sc[data-live-scene="host"] {
+  min-height: calc(100dvh - var(--v2-top-h));
+  grid-template-rows: auto 1fr auto auto auto auto auto auto;
+  align-content: stretch;
+}
+#dm-v2 .sc[data-live-scene="host"] > .ctl {
+  align-self: end;
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] {
+  padding-top: var(--v2-space-2);
+  padding-bottom: calc(var(--kb-inset, 0px) + var(--v2-space-3));
+  gap: var(--v2-space-2) clamp(1.25rem, 3vw, 3.5rem);
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .hist {
+  min-height: 2rem;
+  max-height: 4rem;
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .say {
+  max-height: 6rem;
+  font-size: var(--v2-fs-xl);
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .ctl {
+  margin-top: 0;
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .ask {
+  position: fixed;
+  left: var(--v2-pad-x);
+  right: auto;
+  width: min(55rem, calc(100vw - var(--v2-pad-x) * 2));
+  bottom: calc(var(--kb-inset, 0px) + 12px);
+  z-index: 45;
+}
+
+/* 宽屏打开本局记录时，右侧记录抽屉与主区场控并存，不阻断左侧环节推进与操作。 */
+#dm-v2:not(.nw) .sc[data-live-scene="host"]:has(.fy-log.is-open) {
+  padding-right: calc(min(35rem, 100vw) + var(--v2-space-5));
+  grid-template-columns: minmax(0, 1fr);
+}
+#dm-v2:not(.nw) .sc[data-live-scene="host"]:has(.fy-log.is-open) > aside.ans {
+  display: none;
+}
+#dm-v2:not(.nw) .sc[data-live-scene="host"]:has(.fy-log.is-open) > .adv {
+  grid-column: 1;
+  justify-self: end;
+}
+#dm-v2:not(.nw) .sc[data-live-scene="host"] .fy-log-backdrop.is-open {
+  pointer-events: none;
+  background: transparent;
+}
+
+/* 书架横卷使用 overflow: clip 防止聚焦或点击边缘卡片时触发容器隐式横向滚动导致整排偏移。 */
+#dm-v2 .reel {
+  overflow: clip;
 }

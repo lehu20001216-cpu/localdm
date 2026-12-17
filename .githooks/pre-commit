@@ -1,5 +1,15 @@
 #!/bin/sh
 # 所有工作树共用主检出的这份钩子（core.hooksPath 是绝对路径）。旧分支的 check.ps1 没有 -Quick，会跑整套测试，只查空白。
+# 轻量盲审元数据提示（仅警告，不阻断提交）
+_branch=$(git symbolic-ref --short HEAD 2>/dev/null || true)
+case "$_branch" in
+  stitch/*|claude/*|antigravity/*|cloud/*)
+    printf 'WARN [blind-review]: current branch "%s" uses an identifying prefix; prefer neutral prefixes (feat/, fix/, chore/, docs/, refactor/, test/).\n' "$_branch" >&2
+    ;;
+esac
+if git diff --cached -U0 2>/dev/null | grep -Eq '^\+[[:space:]]*(Co-Authored-By:|Co-authored-by:|\*Automated PR from Stitch Loop\*)'; then
+  printf 'WARN [blind-review]: staged changes contain a Co-Authored-By trailer or automated PR bot footer.\n' >&2
+fi
 if grep -q 'switch\]\$Quick' scripts/check.ps1 2>/dev/null; then
   exec pwsh -NoProfile -ExecutionPolicy Bypass -File "scripts/check.ps1" -StagedOnly -Quick
 fi

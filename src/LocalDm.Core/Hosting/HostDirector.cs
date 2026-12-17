@@ -53,53 +53,39 @@ public sealed class HostDirector
     /// <summary>
     /// 只请求模型措辞，不播音。调用方先拿到文字，经公开政策核对后再决定播什么。
     /// </summary>
-    public async Task<(string? Text, string? PublicReason, bool Late)> GenerateOnlyAsync(
+    public Task<(string? Text, string? PublicReason, bool Late)> GenerateOnlyAsync(
         string modelId,
         IReadOnlyList<MagpieMessage> messages,
         CancellationToken cancellationToken = default,
-        string? modelProvider = null, string? reasoningEffort = null)
-    {
-        var (context, linked) = StartRequest(cancellationToken, SpeechState.GeneratingText);
-
-        try
-        {
-            var completion = await _gateway.CompleteWithUsageAsync(
-                new MagpieCompletionRequest { ModelId = modelId, ModelProvider = modelProvider, ReasoningEffort = reasoningEffort, Messages = messages },
-                linked.Token);
-
-            lock (_stateLock)
+        string? modelProvider = null, string? reasoningEffort = null) =>
+        ExecuteManagedRequestAsync(
+            cancellationToken,
+            SpeechState.GeneratingText,
+            async (context, linked) =>
             {
-                if (!IsLiveLocked(context.RequestId, linked))
+                var completion = await _gateway.CompleteWithUsageAsync(
+                    new MagpieCompletionRequest { ModelId = modelId, ModelProvider = modelProvider, ReasoningEffort = reasoningEffort, Messages = messages },
+                    linked.Token);
+
+                lock (_stateLock)
                 {
-                    return (null, "已取消，晚到的回复不会显示。", true);
+                    if (!IsLiveLocked(context.RequestId, linked))
+                    {
+                        return ((string?)null, (string?)"已取消，晚到的回复不会显示。", true);
+                    }
+
+                    // 用量只在真的拿到文字时更新：失败或取消不改动上一次的读数。
+                    LastUsage = completion.Usage;
                 }
 
-                // 用量只在真的拿到文字时更新：失败或取消不改动上一次的读数。
-                LastUsage = completion.Usage;
-            }
-
-        return (completion.Content, null, false);
-        }
-        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
-        {
-            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
-            return (null, wasLive ? ex.PublicReason : "已取消，晚到的回复不会显示。", !wasLive);
-        }
-        catch (DomainRuleException ex)
-        {
-            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Error);
-            return (null, wasLive ? ex.PublicReason : "已取消，晚到的回复不会显示。", !wasLive);
-        }
-        catch (OperationCanceledException)
-        {
-            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
-            return (null, wasLive ? "已取消。" : "已取消，晚到的回复不会显示。", !wasLive);
-        }
-        finally
-        {
-            FinishRequest(context.RequestId, linked);
-        }
-    }
+                return (completion.Content, null, false);
+            },
+            onCancelledDomainError: static (ex, wasLive) =>
+                (null, wasLive ? ex.PublicReason : "已取消，晚到的回复不会显示。", !wasLive),
+            onDomainError: static (ex, wasLive) =>
+                (null, wasLive ? ex.PublicReason : "已取消，晚到的回复不会显示。", !wasLive),
+            onOperationCanceled: static wasLive =>
+                (null, wasLive ? "已取消。" : "已取消，晚到的回复不会显示。", !wasLive));
 
     /// <summary>生成平板私聊回复，不读取或改变公屏忙碌、朗读和播音状态。</summary>
     public Task<MagpieCompletion> GenerateWhisperOnlyAsync(
@@ -399,141 +385,102 @@ public sealed class HostDirector
     }
 
     /// <summary>只把已通过公开核对的文字排入播音，不再请求模型。</summary>
-    public async Task<HostTurnResult> SpeakApprovedAsync(
+    public Task<HostTurnResult> SpeakApprovedAsync(
         string safeText,
         string? voiceId,
-        CancellationToken cancellationToken = default)
-    {
-        var (context, linked) = StartRequest(cancellationToken, SpeechState.Speaking);
-        var item = new SpeechItem
-        {
-            SpeechId = Guid.NewGuid().ToString("N"),
-            RequestId = context.RequestId,
-            SafeText = safeText,
-            GenerationId = context.GenerationId,
-        };
-
-        try
-        {
-            await _tts.SpeakAsync(item, voiceId, linked.Token);
-            lock (_stateLock)
+        CancellationToken cancellationToken = default) =>
+        ExecuteTurnRequestAsync(
+            cancellationToken,
+            SpeechState.Speaking,
+            async (context, linked) =>
             {
-                if (!IsLiveLocked(context.RequestId, linked))
+                var item = new SpeechItem
                 {
-                    return new HostTurnResult(null, SpeechState.Cancelled, "已取消播音。", Late: true);
+                    SpeechId = Guid.NewGuid().ToString("N"),
+                    RequestId = context.RequestId,
+                    SafeText = safeText,
+                    GenerationId = context.GenerationId,
+                };
+
+                await _tts.SpeakAsync(item, voiceId, linked.Token);
+                lock (_stateLock)
+                {
+                    if (!IsLiveLocked(context.RequestId, linked))
+                    {
+                        return new HostTurnResult(null, SpeechState.Cancelled, "已取消播音。", Late: true);
+                    }
+
+                    LastItem = item;
+                    _state = SpeechState.Idle;
                 }
 
-                LastItem = item;
-                _state = SpeechState.Idle;
-            }
-
-            return new HostTurnResult(item, SpeechState.Idle, null, Late: false);
-        }
-        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
-        {
-            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
-            return new HostTurnResult(null, SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
-        }
-        catch (DomainRuleException ex)
-        {
-            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Error);
-            return new HostTurnResult(null, wasLive ? SpeechState.Error : SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
-        }
-        catch (OperationCanceledException)
-        {
-            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
-            return new HostTurnResult(null, SpeechState.Cancelled, "已取消。", Late: !wasLive);
-        }
-        finally
-        {
-            FinishRequest(context.RequestId, linked);
-        }
-    }
+                return new HostTurnResult(item, SpeechState.Idle, null, Late: false);
+            });
 
     /// <summary>
     /// 用合成公开输入发起一次主持请求。
     /// </summary>
-    public async Task<HostTurnResult> SpeakPublicAsync(
+    public Task<HostTurnResult> SpeakPublicAsync(
         string modelId,
         string publicInput,
         string? voiceId,
-        CancellationToken cancellationToken = default)
-    {
-        var (context, linked) = StartRequest(cancellationToken, SpeechState.GeneratingText);
-
-        try
-        {
-            var text = await _gateway.CompleteAsync(
-                new MagpieCompletionRequest
-                {
-                    ModelId = modelId,
-                    ReasoningEffort = "low",
-                    Messages =
-                    [
-                        new MagpieMessage
-                        {
-                            Role = "system",
-                            Content = "你是桌面剧本杀的主持人。只依据给出的公开内容作答，用中文，两句话以内。",
-                        },
-                        new MagpieMessage { Role = "user", Content = publicInput },
-                    ],
-                },
-                linked.Token);
-
-            var item = new SpeechItem
+        CancellationToken cancellationToken = default) =>
+        ExecuteTurnRequestAsync(
+            cancellationToken,
+            SpeechState.GeneratingText,
+            async (context, linked) =>
             {
-                SpeechId = Guid.NewGuid().ToString("N"),
-                RequestId = context.RequestId,
-                SafeText = text,
-                GenerationId = context.GenerationId,
-            };
+                var text = await _gateway.CompleteAsync(
+                    new MagpieCompletionRequest
+                    {
+                        ModelId = modelId,
+                        ReasoningEffort = "low",
+                        Messages =
+                        [
+                            new MagpieMessage
+                            {
+                                Role = "system",
+                                Content = "你是桌面剧本杀的主持人。只依据给出的公开内容作答，用中文，两句话以内。",
+                            },
+                            new MagpieMessage { Role = "user", Content = publicInput },
+                        ],
+                    },
+                    linked.Token);
 
-            lock (_stateLock)
-            {
-                if (!IsLiveLocked(context.RequestId, linked))
+                var item = new SpeechItem
                 {
-                    return new HostTurnResult(null, SpeechState.Cancelled, "已取消，晚到的回复不会显示。", Late: true);
+                    SpeechId = Guid.NewGuid().ToString("N"),
+                    RequestId = context.RequestId,
+                    SafeText = text,
+                    GenerationId = context.GenerationId,
+                };
+
+                lock (_stateLock)
+                {
+                    if (!IsLiveLocked(context.RequestId, linked))
+                    {
+                        return new HostTurnResult(null, SpeechState.Cancelled, "已取消，晚到的回复不会显示。", Late: true);
+                    }
+
+                    _state = SpeechState.Speaking;
                 }
 
-                _state = SpeechState.Speaking;
-            }
+                var playing = _tts.SpeakAsync(item, voiceId, linked.Token);
+                await playing;
 
-            var playing = _tts.SpeakAsync(item, voiceId, linked.Token);
-            await playing;
-
-            lock (_stateLock)
-            {
-                if (!IsLiveLocked(context.RequestId, linked))
+                lock (_stateLock)
                 {
-                    return new HostTurnResult(null, SpeechState.Cancelled, "已取消播音。", Late: true);
+                    if (!IsLiveLocked(context.RequestId, linked))
+                    {
+                        return new HostTurnResult(null, SpeechState.Cancelled, "已取消播音。", Late: true);
+                    }
+
+                    LastItem = item;
+                    _state = SpeechState.Idle;
                 }
 
-                LastItem = item;
-                _state = SpeechState.Idle;
-            }
-
-            return new HostTurnResult(item, SpeechState.Idle, null, Late: false);
-        }
-        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
-        {
-            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
-            return new HostTurnResult(null, SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
-        }
-        catch (DomainRuleException ex)
-        {
-            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Error);
-            return new HostTurnResult(null, wasLive ? SpeechState.Error : SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
-        }
-        catch (OperationCanceledException)
-        {
-            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
-            return new HostTurnResult(null, SpeechState.Cancelled, "已取消。", Late: !wasLive);
-        }
-        finally
-        {
-            FinishRequest(context.RequestId, linked);
-        }
-    }
+                return new HostTurnResult(item, SpeechState.Idle, null, Late: false);
+            });
 
     /// <summary>
     /// 停止：取消当前 HTTP token、使 requestId 失效、取消 TTS 队列。
@@ -563,50 +510,15 @@ public sealed class HostDirector
     /// <summary>
     /// 重播：只播放已保存的公开口播，不请求模型、不写状态、不生成事件。
     /// </summary>
-    public async Task<HostTurnResult> ReplayAsync(string? voiceId, CancellationToken cancellationToken = default)
+    public Task<HostTurnResult> ReplayAsync(string? voiceId, CancellationToken cancellationToken = default)
     {
         var item = LastItem;
         if (item is null)
         {
-            return new HostTurnResult(null, State, "还没有可重播的口播。", Late: false);
+            return Task.FromResult(new HostTurnResult(null, State, "还没有可重播的口播。", Late: false));
         }
 
-        var (context, linked) = StartRequest(cancellationToken, SpeechState.Speaking);
-        try
-        {
-            await _tts.ReplayAsync(item, voiceId, linked.Token);
-            lock (_stateLock)
-            {
-                if (!IsLiveLocked(context.RequestId, linked))
-                {
-                    return new HostTurnResult(null, SpeechState.Cancelled, "已取消播音。", Late: true);
-                }
-
-                _state = SpeechState.Idle;
-            }
-
-            return new HostTurnResult(item, SpeechState.Idle, null, Late: false);
-        }
-        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
-        {
-            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
-            return new HostTurnResult(null, SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
-        }
-        catch (DomainRuleException ex)
-        {
-            // 没有真的念出来就不算成功：Item 归 null，调用方据此显示失败而不是「已重播」。
-            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Error);
-            return new HostTurnResult(null, wasLive ? SpeechState.Error : SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
-        }
-        catch (OperationCanceledException)
-        {
-            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
-            return new HostTurnResult(null, SpeechState.Cancelled, "已取消。", Late: !wasLive);
-        }
-        finally
-        {
-            FinishRequest(context.RequestId, linked);
-        }
+        return ReplayCoreAsync(item, voiceId, cancellationToken);
     }
 
     /// <summary>直接朗读已确认的固定原文；不请求模型，也不改写文字。</summary>
@@ -657,36 +569,75 @@ public sealed class HostDirector
         CancellationToken cancellationToken = default)
     {
         item.Validate();
-        var (context, linked) = StartRequest(cancellationToken, SpeechState.Speaking);
-        try
-        {
-            await _tts.ReplayAsync(item, voiceId, linked.Token);
-            lock (_stateLock)
+        return await ReplayCoreAsync(item, voiceId, cancellationToken);
+    }
+
+    private Task<HostTurnResult> ReplayCoreAsync(
+        SpeechItem item,
+        string? voiceId,
+        CancellationToken cancellationToken) =>
+        ExecuteTurnRequestAsync(
+            cancellationToken,
+            SpeechState.Speaking,
+            async (context, linked) =>
             {
-                if (!IsLiveLocked(context.RequestId, linked))
+                await _tts.ReplayAsync(item, voiceId, linked.Token);
+                lock (_stateLock)
                 {
-                    return new HostTurnResult(null, SpeechState.Cancelled, "已取消播音。", Late: true);
+                    if (!IsLiveLocked(context.RequestId, linked))
+                    {
+                        return new HostTurnResult(null, SpeechState.Cancelled, "已取消播音。", Late: true);
+                    }
+
+                    _state = SpeechState.Idle;
                 }
 
-                _state = SpeechState.Idle;
-            }
+                return new HostTurnResult(item, SpeechState.Idle, null, Late: false);
+            });
 
-            return new HostTurnResult(item, SpeechState.Idle, null, Late: false);
+    private Task<HostTurnResult> ExecuteTurnRequestAsync(
+        CancellationToken cancellationToken,
+        SpeechState initialState,
+        Func<SpeechRequestContext, CancellationTokenSource, Task<HostTurnResult>> operation) =>
+        ExecuteManagedRequestAsync(
+            cancellationToken,
+            initialState,
+            operation,
+            onCancelledDomainError: static (ex, wasLive) =>
+                new HostTurnResult(null, SpeechState.Cancelled, ex.PublicReason, Late: !wasLive),
+            onDomainError: static (ex, wasLive) =>
+                // 没有真的念出来就不算成功：Item 归 null，调用方据此显示失败而不是「已重播」。
+                new HostTurnResult(null, wasLive ? SpeechState.Error : SpeechState.Cancelled, ex.PublicReason, Late: !wasLive),
+            onOperationCanceled: static wasLive =>
+                new HostTurnResult(null, SpeechState.Cancelled, "已取消。", Late: !wasLive));
+
+    private async Task<TResult> ExecuteManagedRequestAsync<TResult>(
+        CancellationToken cancellationToken,
+        SpeechState initialState,
+        Func<SpeechRequestContext, CancellationTokenSource, Task<TResult>> operation,
+        Func<DomainRuleException, bool, TResult> onCancelledDomainError,
+        Func<DomainRuleException, bool, TResult> onDomainError,
+        Func<bool, TResult> onOperationCanceled)
+    {
+        var (context, linked) = StartRequest(cancellationToken, initialState);
+        try
+        {
+            return await operation(context, linked);
         }
         catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
         {
             var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
-            return new HostTurnResult(null, SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
+            return onCancelledDomainError(ex, wasLive);
         }
         catch (DomainRuleException ex)
         {
             var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Error);
-            return new HostTurnResult(null, wasLive ? SpeechState.Error : SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
+            return onDomainError(ex, wasLive);
         }
         catch (OperationCanceledException)
         {
             var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
-            return new HostTurnResult(null, SpeechState.Cancelled, "已取消。", Late: !wasLive);
+            return onOperationCanceled(wasLive);
         }
         finally
         {

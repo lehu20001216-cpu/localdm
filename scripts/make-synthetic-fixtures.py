@@ -10,14 +10,14 @@ Outputs:
                                         ground truth; hidden from git, tests only
 """
 
+import argparse
 import json
 import os
-
-import fitz  # PyMuPDF
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "fixtures", "synthetic"))
 PRIVATE = os.path.join(ROOT, ".private")
+PUBLIC_EXPECTED = os.path.join(ROOT, "expected.json")
 CJK_FONT_CANDIDATES = [
     r"C:\Windows\Fonts\msyh.ttc",
     r"C:\Windows\Fonts\msyhbd.ttc",
@@ -81,6 +81,54 @@ SCAN_PAGE_TEXT = [
 ]
 
 
+IMAGE_ITEMS = [
+    ("01-cover.png", "合成图片 01：灯塔正面照片说明"),
+    ("02-clue.png", "合成图片 02：绞盘铭牌上的出厂编号"),
+]
+
+
+def build_expected_payload() -> dict:
+    text_pdf = {
+        "path": "text-12pages.pdf",
+        "pageCount": len(PAGES),
+        "pageTexts": ["\n".join(lines) for _, lines in PAGES],
+    }
+    scan_pdf = {
+        "path": "scan-3pages.pdf",
+        "pageCount": len(SCAN_PAGE_TEXT),
+        "pageTexts": list(SCAN_PAGE_TEXT),
+    }
+    images = [
+        {"path": f"images/{name}", "pageCount": 1, "pageTexts": [text]}
+        for name, text in IMAGE_ITEMS
+    ]
+    return {
+        "note": "Synthetic ground truth for automated tests only. Not real script content.",
+        "files": [text_pdf, scan_pdf, *images],
+        "keyFacts": [
+            "杰在争执中失手推动了绞盘，导致船长落水。",
+            "投票采用纸笔方式，由主持人汇总。",
+            "线索 6：绞盘的操作日志停在事故当晚。",
+        ],
+        "murderer": "杰",
+        "playerCount": 5,
+        "publicPhases": ["阅本", "搜证", "讨论", "投票", "真相"],
+        "secretPhrases": [
+            "你私自改过灯塔值班记录",
+            "你把止痛药换成了维生素",
+            "你欠码头一笔赌债",
+        ],
+    }
+
+
+def write_expected_json(out_path: str) -> None:
+    expected = build_expected_payload()
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(expected, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+
+
 def pick_font() -> str | None:
     for path in CJK_FONT_CANDIDATES:
         if os.path.exists(path):
@@ -89,6 +137,7 @@ def pick_font() -> str | None:
 
 
 def write_text_pdf(font_path: str) -> dict:
+    import fitz  # PyMuPDF
     doc = fitz.open()
     page_texts = []
     for idx, (title, lines) in enumerate(PAGES, start=1):
@@ -109,6 +158,7 @@ def write_text_pdf(font_path: str) -> dict:
 
 
 def write_scan_pdf(font_path: str) -> dict:
+    import fitz  # PyMuPDF
     doc = fitz.open()
     for idx, text in enumerate(SCAN_PAGE_TEXT, start=1):
         # Render the text into a raster image, then insert the image only:
@@ -128,13 +178,10 @@ def write_scan_pdf(font_path: str) -> dict:
 
 
 def write_images(font_path: str) -> list:
+    import fitz  # PyMuPDF
     os.makedirs(os.path.join(ROOT, "images"), exist_ok=True)
     results = []
-    items = [
-        ("01-cover.png", "合成图片 01：灯塔正面照片说明"),
-        ("02-clue.png", "合成图片 02：绞盘铭牌上的出厂编号"),
-    ]
-    for name, text in items:
+    for name, text in IMAGE_ITEMS:
         doc = fitz.open()
         page = doc.new_page(width=800, height=600)
         page.insert_text((40, 80), text, fontsize=20,
@@ -187,6 +234,7 @@ def write_card_sheets(font_path: str) -> None:
     for k in (1, 2):
         draw_sheet(font_path, 1, 1, set(), True, f"单{k}", margin=0).save(os.path.join(out, "single", f"{k}.png"))
         draw_sheet(font_path, 1, 1, set(), False, f"单{k}", margin=0).save(os.path.join(out, "single", f"{k}背.png"))
+    import fitz  # PyMuPDF
     doc = fitz.open()
     for face in (False, True):
         sheet = draw_sheet(font_path, 2, 3, {(1, 2)}, face, "册")
@@ -200,36 +248,37 @@ def write_card_sheets(font_path: str) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate T004 synthetic fixture material.")
+    parser.add_argument("--cards-only", action="store_true", help="Only generate synthetic card sheets.")
+    parser.add_argument(
+        "--expected-only",
+        action="store_true",
+        help="Lightweight mode: only emit synthetic expected.json (no PyMuPDF/CJK font required).",
+    )
+    parser.add_argument(
+        "--out",
+        default=PUBLIC_EXPECTED,
+        help="Output path for --expected-only (default: fixtures/synthetic/expected.json).",
+    )
+    args = parser.parse_args()
+
+    if args.expected_only:
+        write_expected_json(args.out)
+        print("ok", args.out)
+        return
+
     font_path = pick_font()
     if font_path is None:
         raise SystemExit("no CJK font found; cannot render synthetic CJK text")
-    if "--cards-only" in __import__("sys").argv:
+    if args.cards_only:
         write_card_sheets(font_path)
         return
-    text_pdf = write_text_pdf(font_path)
-    scan_pdf = write_scan_pdf(font_path)
-    images = write_images(font_path)
+    write_text_pdf(font_path)
+    write_scan_pdf(font_path)
+    write_images(font_path)
 
-    expected = {
-        "note": "Synthetic ground truth for automated tests only. Not real script content.",
-        "files": [text_pdf, scan_pdf, *images],
-        "keyFacts": [
-            "杰在争执中失手推动了绞盘，导致船长落水。",
-            "投票采用纸笔方式，由主持人汇总。",
-            "线索 6：绞盘的操作日志停在事故当晚。",
-        ],
-        "murderer": "杰",
-        "playerCount": 5,
-        "publicPhases": ["阅本", "搜证", "讨论", "投票", "真相"],
-        "secretPhrases": [
-            "你私自改过灯塔值班记录",
-            "你把止痛药换成了维生素",
-            "你欠码头一笔赌债",
-        ],
-    }
-    os.makedirs(PRIVATE, exist_ok=True)
-    with open(os.path.join(PRIVATE, "expected.json"), "w", encoding="utf-8") as fh:
-        json.dump(expected, fh, ensure_ascii=False, indent=2)
+    write_expected_json(PUBLIC_EXPECTED)
+    write_expected_json(os.path.join(PRIVATE, "expected.json"))
     print("ok", font_path)
 
 

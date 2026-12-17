@@ -519,7 +519,6 @@ describe('Static Accessibility Regression Checks', () => {
       'v2-pages/StoryPickerModal.tsx',
       'v2-pages/SecretSubmissionOverlay.tsx',
       'v2-pages/PhaseDrawer.tsx',
-      'components/WhisperPhotoViewerModal.tsx',
       'components/ChatFanGalleryOverlay.tsx',
       'components/ClueAttachmentControl.tsx',
       'components/FullscreenCardViewer.tsx',

@@ -157,6 +157,9 @@ public sealed class SettingsStore
             HostAutonomyMode = dto.HostAutonomyMode ?? LocalDm.Core.Game.HostAutonomyMode.Assisted,
             ProactiveSpeechEnabled = dto.ProactiveSpeechEnabled ?? false,
             TabletMentionOnly = dto.TabletMentionOnly ?? true,
+            SpeechSpeed = dto.SpeechSpeed is { } savedSpeed && float.IsFinite(savedSpeed)
+                ? Math.Clamp(savedSpeed, ToolSettings.MinSpeechSpeed, ToolSettings.MaxSpeechSpeed)
+                : ToolSettings.DefaultSpeechSpeed,
         };
     }
 
@@ -238,6 +241,7 @@ public sealed class SettingsStore
         HostAutonomyMode = settings.HostAutonomyMode,
         ProactiveSpeechEnabled = settings.ProactiveSpeechEnabled,
         TabletMentionOnly = settings.TabletMentionOnly,
+        SpeechSpeed = settings.SpeechSpeed,
     };
 
     private static string Serialize(ToolSettings settings)
@@ -344,6 +348,9 @@ public sealed class SettingsStore
 
         /// <summary>可空：旧设置文件没有这一项时默认开启（仅在被 @ 时回应平板对话）。</summary>
         public bool? TabletMentionOnly { get; set; }
+
+        /// <summary>可空：旧设置文件没有这一项时默认 1.0x 语速。</summary>
+        public float? SpeechSpeed { get; set; }
     }
 }
 
