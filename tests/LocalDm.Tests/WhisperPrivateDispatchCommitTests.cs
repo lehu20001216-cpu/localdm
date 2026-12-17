@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
@@ -44,7 +45,7 @@ public sealed class WhisperPrivateDispatchCommitTests : IDisposable
         var sessionId = host.Session.Session!.SessionId;
 
         // 1. 过期私聊提议私发线索卡：commitIfCurrent 返回 null（模拟座位切换或代次过期）
-        fixture.Gateway.NextReply = "给你这张线索卡。〔提议：私发线索|角色=role-a|id=card-priv-a〕";
+        fixture.Gateway.NextReply = "给你这张线索卡。\n〔提议：私发线索|角色=role-a|id=card-priv-a〕";
         var staleClue = await host.ReplyWhisperForTabletAsync(
             sessionId,
             "role-a",
@@ -65,7 +66,7 @@ public sealed class WhisperPrivateDispatchCommitTests : IDisposable
         Assert.Empty(await fixture.Store.ReadPrivateMessagesAsync(sessionId, "role-a", ct));
 
         // 2. 过期私聊提议私发音频：commitIfCurrent 返回 null
-        fixture.Gateway.NextReply = "请你听这段暗室录音。〔提议：私发音频|角色=role-a|id=cue-a〕";
+        fixture.Gateway.NextReply = "请你听这段暗室录音。\n〔提议：私发音频|角色=role-a|id=cue-a〕";
         var staleAudio = await host.ReplyWhisperForTabletAsync(
             sessionId,
             "role-a",
@@ -87,7 +88,7 @@ public sealed class WhisperPrivateDispatchCommitTests : IDisposable
         Assert.Empty(await fixture.Store.ReadPrivateMessagesAsync(sessionId, "role-a", ct));
 
         // 3. 资产未被误标为已派发：后续有效私聊仍可正常送达并落盘
-        fixture.Gateway.NextReply = "现在把线索卡发给你。〔提议：私发线索|角色=role-a|id=card-priv-a〕";
+        fixture.Gateway.NextReply = "现在把线索卡发给你。\n〔提议：私发线索|角色=role-a|id=card-priv-a〕";
         var committedClue = await host.ReplyWhisperAsync(sessionId, "role-a", "再发一次信件", ct);
         Assert.True(committedClue.Sequence > 0);
         Assert.Single(host.PrivateClueReceipts, r => r.RoleId == "role-a" && r.CardId == "card-priv-a");
@@ -103,13 +104,14 @@ public sealed class WhisperPrivateDispatchCommitTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var pkg = CreateMultiRolePackage();
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var fixture = await CreateHostAsync(pkg, HostAutonomyMode.Assisted, ct, firstRequestGate: gate);
+        using var fixture = await CreateHostAsync(pkg, HostAutonomyMode.Assisted, ct);
         var host = fixture.Host;
         var sessionId = host.Session.Session!.SessionId;
 
-        fixture.Gateway.NextReply = "给你这张线索卡。〔提议：私发线索|角色=role-a|id=card-priv-a〕";
+        var requestStarted = fixture.Gateway.ArmNextRequestGate(gate);
+        fixture.Gateway.NextReply = "给你这张线索卡。\n〔提议：私发线索|角色=role-a|id=card-priv-a〕";
         var inflight = host.ReplyWhisperAsync(sessionId, "role-a", "旧局发出的私聊", ct);
-        await fixture.Gateway.FirstRequestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
         await host.RestartPackageAsync(pkg);
         gate.TrySetResult();
@@ -130,7 +132,7 @@ public sealed class WhisperPrivateDispatchCommitTests : IDisposable
         var host = fixture.Host;
         var sessionId = host.Session.Session!.SessionId;
 
-        fixture.Gateway.NextReply = "请查看你的专属信件。〔提议：私发线索|角色=role-a|id=card-priv-a〕";
+        fixture.Gateway.NextReply = "请查看你的专属信件。\n〔提议：私发线索|角色=role-a|id=card-priv-a〕";
         var committed = await host.ReplyWhisperAsync(sessionId, "role-a", "给我专属信件", ct);
 
         Assert.True(committed.Sequence > 0);
@@ -155,7 +157,7 @@ public sealed class WhisperPrivateDispatchCommitTests : IDisposable
         var host = fixture.Host;
         var sessionId = host.Session.Session!.SessionId;
 
-        fixture.Gateway.NextReply = "请你听这段暗室录音。〔提议：私发音频|角色=role-a|id=cue-a〕";
+        fixture.Gateway.NextReply = "请你听这段暗室录音。\n〔提议：私发音频|角色=role-a|id=cue-a〕";
         var committed = await host.ReplyWhisperAsync(sessionId, "role-a", "给我暗室录音", ct);
 
         Assert.True(committed.Sequence > 0);
@@ -183,7 +185,7 @@ public sealed class WhisperPrivateDispatchCommitTests : IDisposable
             observed.Enqueue((args.PropertyName, Environment.CurrentManagedThreadId));
 
         // 1. 从后台线程触发私发线索卡
-        fixture.Gateway.NextReply = "请查看线索。〔提议：私发线索|角色=role-a|id=card-priv-a〕";
+        fixture.Gateway.NextReply = "请查看线索。\n〔提议：私发线索|角色=role-a|id=card-priv-a〕";
         var clueThreadId = await Task.Run(async () =>
         {
             var tid = Environment.CurrentManagedThreadId;
@@ -194,7 +196,7 @@ public sealed class WhisperPrivateDispatchCommitTests : IDisposable
         Assert.NotEqual(sta.ThreadId, clueThreadId);
 
         // 2. 从后台线程触发私发音频
-        fixture.Gateway.NextReply = "请听录音。〔提议：私发音频|角色=role-a|id=cue-a〕";
+        fixture.Gateway.NextReply = "请听录音。\n〔提议：私发音频|角色=role-a|id=cue-a〕";
         var audioThreadId = await Task.Run(async () =>
         {
             var tid = Environment.CurrentManagedThreadId;
@@ -260,17 +262,31 @@ public sealed class WhisperPrivateDispatchCommitTests : IDisposable
         Assert.DoesNotContain("_session.Session", body, StringComparison.Ordinal);
     }
 
-    private static string FindRepoRoot()
+    private static string FindRepoRoot([CallerFilePath] string sourceFile = "")
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
+        string?[] candidates =
+        [
+            Path.GetDirectoryName(sourceFile),
+            Directory.GetCurrentDirectory(),
+            AppContext.BaseDirectory,
+        ];
+        foreach (var start in candidates)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "LocalDm.slnx")))
+            if (string.IsNullOrWhiteSpace(start))
             {
-                return dir.FullName;
+                continue;
             }
 
-            dir = dir.Parent;
+            var dir = new DirectoryInfo(start);
+            while (dir is not null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "LocalDm.slnx")))
+                {
+                    return dir.FullName;
+                }
+
+                dir = dir.Parent;
+            }
         }
 
         throw new InvalidOperationException("Could not locate repository root containing LocalDm.slnx.");
@@ -279,13 +295,12 @@ public sealed class WhisperPrivateDispatchCommitTests : IDisposable
     private async Task<TestFixture> CreateHostAsync(
         ScriptPackage pkg,
         HostAutonomyMode mode,
-        CancellationToken ct,
-        TaskCompletionSource? firstRequestGate = null)
+        CancellationToken ct)
     {
         var dbPath = Path.Combine(_root, Guid.NewGuid().ToString("N") + ".db");
         var store = new SessionStore(dbPath);
         await store.InitializeAsync(ct);
-        var gateway = new ScriptedGateway { FirstRequestGate = firstRequestGate };
+        var gateway = new ScriptedGateway();
         var tts = new SilentTts();
         var host = new HostViewModel(
             new HostDirector(gateway, tts),
@@ -392,23 +407,36 @@ public sealed class WhisperPrivateDispatchCommitTests : IDisposable
 
     private sealed class ScriptedGateway : IMagpieGateway
     {
-        private int _calls;
+        private (TaskCompletionSource Started, TaskCompletionSource Gate)? _armedGate;
         public string NextReply { get; set; } = "收到。";
-        public TaskCompletionSource? FirstRequestGate { get; init; }
-        public TaskCompletionSource FirstRequestStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ArmNextRequestGate(TaskCompletionSource gate)
+        {
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (this)
+            {
+                _armedGate = (started, gate);
+            }
+
+            return started;
+        }
 
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<string>>(["synthetic-model"]);
 
         public async Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken)
         {
-            if (Interlocked.Increment(ref _calls) == 1)
+            (TaskCompletionSource Started, TaskCompletionSource Gate)? armed;
+            lock (this)
             {
-                FirstRequestStarted.TrySetResult();
-                if (FirstRequestGate is not null)
-                {
-                    await FirstRequestGate.Task.WaitAsync(cancellationToken);
-                }
+                armed = _armedGate;
+                _armedGate = null;
+            }
+
+            if (armed is { } pair)
+            {
+                pair.Started.TrySetResult();
+                await pair.Gate.Task.WaitAsync(cancellationToken);
             }
 
             return NextReply;
