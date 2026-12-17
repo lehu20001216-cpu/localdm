@@ -51,6 +51,7 @@ public sealed partial class PackageTabletContent : ITabletContent
             throw new InvalidOperationException("这个剧本包的平板清单版本已过期，要重新准备后才能上平板。");
         }
 
+        (_manifest, ClueGroups) = ResolveOrganizedClueGroups(_manifest, packagePath);
         Cards = TabletQueries.BuildCatalog(_manifest);
 
         Roles = package.Roles.Select(role => PublicRole(role.RoleId)).ToArray();
@@ -63,6 +64,117 @@ public sealed partial class PackageTabletContent : ITabletContent
         _roleSourcePages = RoleBookSourceIndex.For(package).Pages;
         RoleBooks = BuildRoleBooks(package, _roleSourcePages);
         LoadReviewedRounds(packagePath);
+        LoadOrAnalyzeReadingStages(package, packagePath);
+    }
+
+    public IReadOnlyList<OrganizedClueGroup> ClueGroups { get; }
+
+    private readonly Dictionary<string, IReadOnlyList<RoleReadingStage>> _readingStages = new(StringComparer.Ordinal);
+
+    public IReadOnlyList<RoleReadingStage> ReadingStagesFor(string roleId) =>
+        _readingStages.GetValueOrDefault(roleId) ?? [];
+
+    private static (TabletManifest Manifest, IReadOnlyList<OrganizedClueGroup> Groups) ResolveOrganizedClueGroups(
+        TabletManifest manifest,
+        string? packagePath)
+    {
+        if (manifest.Groups.Count == 0 && manifest.Cards.Count == 0)
+        {
+            return (manifest, []);
+        }
+
+        var groupKeys = manifest.Groups.Keys
+            .Concat(manifest.Cards.Values.Select(c => c.GroupName))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        // 若所有组都已有合法的 DisplayName 与 SortOrder，直接沿用。
+        var allPreOrganized = groupKeys.Length > 0 && groupKeys.All(key =>
+            manifest.Groups.TryGetValue(key, out var st) &&
+            st.SortOrder.HasValue &&
+            ClueGroupOrganizer.IsCleanDisplayName(st.DisplayName));
+        if (allPreOrganized)
+        {
+            var pre = groupKeys
+                .Select(key =>
+                {
+                    var st = manifest.Groups[key];
+                    return new OrganizedClueGroup
+                    {
+                        RawKey = key,
+                        DisplayName = st.DisplayName!.Trim(),
+                        SortOrder = st.SortOrder!.Value,
+                    };
+                })
+                .OrderBy(g => g.SortOrder)
+                .ThenBy(g => g.RawKey, StringComparer.Ordinal)
+                .ToArray();
+            return (manifest, pre);
+        }
+
+        var inputs = groupKeys
+            .Select(key =>
+            {
+                var groupCards = manifest.Cards.Values.Where(c => c.GroupName == key).ToArray();
+                var firstOrder = groupCards.Length > 0 ? groupCards.Min(c => c.SourceOrder) : int.MaxValue;
+                var samples = groupCards.OrderBy(c => c.SourceOrder).Take(4).Select(c => c.DisplayName).ToArray();
+                return new ClueGroupInput(key, firstOrder, samples);
+            })
+            .ToArray();
+
+        var fingerprint = ClueGroupOrganizer.ComputeGroupsFingerprint(inputs);
+        var cachePath = string.IsNullOrWhiteSpace(packagePath) ? null : packagePath + ".clue-groups.json";
+        var plan = (cachePath is not null ? ClueGroupOrganizer.TryLoadFromCache(cachePath, fingerprint) : null)
+            ?? ClueGroupOrganizer.OrganizeFallback(inputs);
+
+        var updatedGroups = new Dictionary<string, TabletGroupPreparationState>(manifest.Groups, StringComparer.Ordinal);
+        foreach (var item in plan.Groups)
+        {
+            if (updatedGroups.TryGetValue(item.RawKey, out var state))
+            {
+                updatedGroups[item.RawKey] = state with
+                {
+                    DisplayName = item.DisplayName,
+                    SortOrder = item.SortOrder,
+                };
+            }
+        }
+
+        return (manifest with { Groups = updatedGroups }, plan.Groups);
+    }
+
+    private void LoadOrAnalyzeReadingStages(ScriptPackage package, string? packagePath)
+    {
+        var spanById = package.Spans.ToDictionary(s => s.SpanId, StringComparer.Ordinal);
+        var cachePath = string.IsNullOrWhiteSpace(packagePath) ? null : packagePath + ".stop-points.json";
+
+        foreach (var (roleId, pages) in _roleSourcePages)
+        {
+            if (pages.Count == 0)
+            {
+                continue;
+            }
+
+            var pageInputs = new List<RoleStopPointPageInput>(pages.Count);
+            for (var i = 0; i < pages.Count; i++)
+            {
+                var pageText = string.Join(
+                    "\n",
+                    pages[i].SpanIds
+                        .Select(id => spanById.TryGetValue(id, out var span) ? span.OriginalText : string.Empty)
+                        .Where(t => !string.IsNullOrWhiteSpace(t)));
+                pageInputs.Add(new RoleStopPointPageInput(i + 1, pageText));
+            }
+
+            var fingerprint = RoleStopPointAnalyzer.ComputeContentFingerprint(package.Identity, roleId, pageInputs);
+            var plan = (cachePath is not null ? RoleStopPointAnalyzer.TryLoadFromCache(cachePath, roleId, fingerprint) : null)
+                ?? RoleStopPointAnalyzer.AnalyzeFallback(roleId, pageInputs, package.Identity);
+
+            if (plan.Stages.Count > 0)
+            {
+                _readingStages[roleId] = plan.Stages;
+            }
+        }
     }
 
     private readonly Dictionary<string, byte[]> _seatImages = new(StringComparer.Ordinal);

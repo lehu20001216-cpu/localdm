@@ -48,6 +48,11 @@ public sealed class SwitchableTabletContent : ITabletContent
 
     public IReadOnlyList<TabletCatalogItem> Cards => _snapshot.Inner?.Cards ?? [];
 
+    public IReadOnlyList<OrganizedClueGroup> ClueGroups => _snapshot.Inner?.ClueGroups ?? [];
+
+    public IReadOnlyList<RoleReadingStage> ReadingStagesFor(string roleId) =>
+        _snapshot.Inner?.ReadingStagesFor(roleId) ?? [];
+
     public bool RequiresCardGrant(string cardId) => _snapshot.Inner?.RequiresCardGrant(cardId) ?? false;
 
     public string? GetCardRecipientRoleId(string cardId) => _snapshot.Inner?.GetCardRecipientRoleId(cardId);

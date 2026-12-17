@@ -4,6 +4,7 @@ import type { ClueCard } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
 import { alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
+import { resolveClueGroupLabel } from '../utils/clueIndex';
 
 /**
  * 单面线索卡（!hasBack）未翻面时展示的通用卡背占位面，遮住正文图。
@@ -13,11 +14,12 @@ export function SingleSideCardCover({
   compact = false,
   mini = false,
 }: {
-  card: Pick<ClueCard, 'cardId' | 'displayName' | 'groupName'>;
+  card: Pick<ClueCard, 'cardId' | 'displayName' | 'groupName' | 'groupDisplayName'>;
   compact?: boolean;
   mini?: boolean;
 }) {
   const palette = useTheme();
+  const groupText = card.groupName ? resolveClueGroupLabel(card.groupName, undefined, card.groupDisplayName) : '线索卡';
   return (
     <View
       style={[
@@ -44,7 +46,7 @@ export function SingleSideCardCover({
             opacity: 0.9,
           }}
         >
-          {card.groupName || '线索卡'}
+          {groupText}
         </Text>
       ) : null}
       <Text

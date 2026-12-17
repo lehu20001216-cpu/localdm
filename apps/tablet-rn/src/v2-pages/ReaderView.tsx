@@ -82,6 +82,15 @@ export interface ReaderViewProps {
   openedPages: number;
   unsealHoldMs?: number;
   onUnsealPage?: (pageNum: number) => void;
+  /** 停读点阶段批量拆封控制（角色本）：严禁越过本阶段停读边界 */
+  stageUnseal?: {
+    stageLabel: string;
+    displayEndPage: number;
+    completed: boolean;
+    hasNextStage: boolean;
+    busy?: boolean;
+    onUnsealStage: () => void;
+  } | null;
   /** 手册模式：所有平板随时看真相，不加门槛 */
   hasTruth?: boolean;
   manualTab?: 'manual' | 'truth';
@@ -931,15 +940,20 @@ export function ReaderView(p: ReaderViewProps) {
             pageNum={item.pageNum}
             pw={pw}
             active={slotActive}
-            canUnseal={item.pageNum === p.openedPages + 1}
+            canUnseal={
+              item.pageNum === p.openedPages + 1 &&
+              (!p.stageUnseal || item.pageNum <= p.stageUnseal.displayEndPage)
+            }
             paperTone={p.paperTone}
             holdMs={p.unsealHoldMs ?? APP_MOTION.afterRevealFade.duration}
             onUnseal={() => p.onUnsealPage?.(item.pageNum)}
             onShortTap={() =>
               flashTip(
-                item.pageNum === p.openedPages + 1
-                  ? `长按拆开第 ${item.pageNum} 页`
-                  : `先拆第 ${p.openedPages + 1} 页`,
+                p.stageUnseal && item.pageNum > p.stageUnseal.displayEndPage
+                  ? '已到达本阶段停读点，请等待主持人放行下一阶段'
+                  : item.pageNum === p.openedPages + 1
+                    ? `长按拆开第 ${item.pageNum} 页`
+                    : `先拆第 ${p.openedPages + 1} 页`,
               )
             }
           />
@@ -1251,6 +1265,24 @@ export function ReaderView(p: ReaderViewProps) {
             <Text style={{ fontFamily: SONG, fontSize: 17, color: c.ink2 }}>
               {isRole ? `已拆封 ${p.openedPages} / ${contentPagesCount}` : `共 ${contentPagesCount} 页`}
             </Text>
+            {isRole && p.stageUnseal && !p.stageUnseal.completed && (
+              <V2Pressable
+                testID="jump-stage-unseal-btn"
+                accessibilityRole="button"
+                accessibilityLabel={`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                accessibilityState={{ disabled: Boolean(p.stageUnseal.busy), busy: Boolean(p.stageUnseal.busy) }}
+                disabled={Boolean(p.stageUnseal.busy)}
+                onPress={p.stageUnseal.onUnsealStage}
+                style={[
+                  styles.stageUnsealBtn,
+                  { backgroundColor: c.acc, opacity: p.stageUnseal.busy ? 0.6 : 1 },
+                ]}
+              >
+                <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 15, color: c.on }}>
+                  {`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                </Text>
+              </V2Pressable>
+            )}
           </View>
           <View
             accessibilityRole="tablist"
@@ -1698,6 +1730,43 @@ export function ReaderView(p: ReaderViewProps) {
         </ScreenHeading>
         {p.stageSlot ?? renderStage()}
 
+        {isRole && p.stageUnseal && !jumpOpen && !notesOpen && (
+          <View pointerEvents="box-none" style={[styles.stageUnsealRow, { bottom: 108 + db }]}>
+            {!p.stageUnseal.completed ? (
+              <V2Pressable
+                testID="reader-stage-unseal-btn"
+                accessibilityRole="button"
+                accessibilityLabel={`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                accessibilityState={{ disabled: Boolean(p.stageUnseal.busy), busy: Boolean(p.stageUnseal.busy) }}
+                disabled={Boolean(p.stageUnseal.busy)}
+                onPress={p.stageUnseal.onUnsealStage}
+                style={[
+                  styles.stageUnsealBtn,
+                  { boxShadow: SHADOW.toast, backgroundColor: c.acc, opacity: p.stageUnseal.busy ? 0.6 : 1 },
+                ]}
+              >
+                <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 16, color: c.on }}>
+                  {`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                </Text>
+              </V2Pressable>
+            ) : (
+              <View
+                testID="reader-stage-completed-badge"
+                style={[
+                  styles.stageCompletedPill,
+                  { backgroundColor: mix(c.pop, 0.88), borderColor: c.hair },
+                ]}
+              >
+                <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 14, color: c.ink2 }}>
+                  {p.stageUnseal.hasNextStage
+                    ? `本阶段已全部拆封（至第 ${p.stageUnseal.displayEndPage} 页） · 等待主持人放行下一阶段`
+                    : `本阶段已全部拆封（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
+
         {p.pages.length > 0 && (
           <View pointerEvents="box-none" style={[styles.dotsRow, { bottom: 62 + db }]}>
             {pillVisible && activeItem && (
@@ -1939,6 +2008,29 @@ const styles = StyleSheet.create({
     right: 0,
     height: 40,
     zIndex: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stageUnsealRow: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stageUnsealBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stageCompletedPill: {
+    paddingVertical: 7,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

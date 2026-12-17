@@ -8,7 +8,7 @@ import { cardFaceAspectRatio } from '../data/models';
 import { cardImageSource, cardThumbImageSource, isCardFaceVisible } from '../data/pageImages';
 import { getPref, setPref } from '../data/storage';
 import { useAppReducedMotion } from '../theme/motion';
-import { groupLabel, matchesClue } from '../utils/clueIndex';
+import { matchesClue, resolveClueGroupLabel } from '../utils/clueIndex';
 import { playSfx } from '../utils/sfx';
 import { CluesView, type CluesViewProps } from '../v2/CluesView';
 import type { ClueImage, V2Clue } from '../v2/ClueCard';
@@ -62,16 +62,26 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     }
   }
 
-  const { available, byId, groups } = useMemo(() => {
-    const ordered = orderCards(app.catalog.cards);
+  const { available, byId, groups, resolveGroupName } = useMemo(() => {
+    const ordered = orderCards(app.catalog.cards, app.catalog.clueGroups);
     const available = ordered.filter(card => card.isAvailable);
     const live = new Map<string, boolean>();
-    for (const card of ordered) live.set(card.groupName, !!live.get(card.groupName) || card.isAvailable);
+    const cardGroupDisplay = new Map<string, string>();
+    for (const card of ordered) {
+      live.set(card.groupName, !!live.get(card.groupName) || card.isAvailable);
+      if (card.groupDisplayName && !cardGroupDisplay.has(card.groupName)) {
+        cardGroupDisplay.set(card.groupName, card.groupDisplayName);
+      }
+    }
+    const metaByKey = new Map((app.catalog.clueGroups ?? []).map(g => [g.rawKey, g]));
+    const resolveGroupName = (rawKey: string) =>
+      resolveClueGroupLabel(rawKey, metaByKey, cardGroupDisplay.get(rawKey));
     return {
       available, byId: new Map(available.map(card => [card.cardId, card])),
       groups: Array.from(live, ([key, enabled]) => ({ key, paused: !enabled })),
+      resolveGroupName,
     };
-  }, [app.catalog.cards]);
+  }, [app.catalog.cards, app.catalog.clueGroups]);
 
   const [fresh, setFresh] = useState(() => new Set<string>());
   const [toast, setToast] = useState<string | null>(null);
@@ -189,7 +199,7 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
 
   return (
     <>
-      <CluesView frame={frame} clues={dealt ? clues : []} groups={groups} groupName={groupLabel}
+      <CluesView frame={frame} clues={dealt ? clues : []} groups={groups} groupName={resolveGroupName}
         image={image} matches={matches} layout={layout} onLayout={chooseLayout}
         onFlip={onFlip} onToggleSeen={onToggleSeen} onToggleBookmark={onToggleBookmark} onShown={onShown} onViewer={onViewer}
         scope={scope} openId={dealt ? app.pendingFocusCardId : null}

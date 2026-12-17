@@ -329,6 +329,32 @@ public static class TabletPackagePreparer
             };
         }
 
+        if (groups.Count > 0)
+        {
+            var groupInputs = groups.Keys
+                .Select(groupName =>
+                {
+                    var groupCards = cards.Values.Where(c => c.GroupName == groupName).ToArray();
+                    var firstOrder = groupCards.Length > 0 ? groupCards.Min(c => c.SourceOrder) : int.MaxValue;
+                    var samples = groupCards.OrderBy(c => c.SourceOrder).Take(4).Select(c => c.DisplayName).ToArray();
+                    return new ClueGroupInput(groupName, firstOrder, samples);
+                })
+                .ToArray();
+
+            var organized = ClueGroupOrganizer.OrganizeFallback(groupInputs);
+            foreach (var item in organized.Groups)
+            {
+                if (groups.TryGetValue(item.RawKey, out var state))
+                {
+                    groups[item.RawKey] = state with
+                    {
+                        DisplayName = item.DisplayName,
+                        SortOrder = item.SortOrder,
+                    };
+                }
+            }
+        }
+
         return new TabletManifest
         {
             ManifestVersion = TabletManifest.CurrentManifestVersion,

@@ -1,4 +1,4 @@
-import type { ClueCard } from '../data/models';
+import type { ClueCard, ClueGroupMeta } from '../data/models';
 
 export type ReadFilter = 'all' | 'new' | 'opened';
 export interface ClueFacets {
@@ -17,6 +17,157 @@ const digits = '零一二三四五六七八九';
 const roundPrefix = /^(第?[零〇一二两三四五六七八九十百\d]+[轮幕回场])(?:[\s:：/／_·－—-]+)?(.*)$/u;
 const separator = /\s*[-－—/／:：·]\s*/u;
 
+const LEADING_NUMBER_PREFIX = /^(?:[(（【[]?\s*\d+\s*[)）】\]]?[.\-_、:：\s]+|\d+[.\-_、]+|[一二三四五六七八九十]+[、.]\s*)/u;
+const TRAILING_COUNT_SUFFIX = /(?:\s*[(（【[]\s*\d+\s*[张页份个件条]?\s*[)）】\]]|\s+\d+\s*[张页份个件条]?$|\s*\d+\s*[张页份个件条]$)/u;
+const ROUND_ONE_TOKEN = /^(?:第?[一1]轮|一搜|第?[一1]幕|上半场|上半|上\s*\d*|前半|初搜|一轮搜证|第一轮搜证)$/u;
+const ROUND_TWO_TOKEN = /^(?:第?[二两2]轮|二搜|第?[二两2]幕|下半场|下半|下\s*\d*|后半|复搜|二轮搜证|第二轮搜证)$/u;
+const ROUND_THREE_TOKEN = /^(?:第?[三3]轮|三搜|第?[三3]幕|终搜|三轮搜证|第三轮搜证)$/u;
+const GENERIC_CONTAINER = /^(?:线索|线索卡|线索卡牌|材料|搜证|搜证线索|卡牌|道具卡|公共线索|全部线索|附件|资料)$/u;
+
+const SHORT_NAME_MAP: Readonly<Record<string, string>> = {
+  图: '现场图片',
+  图片: '现场图片',
+  照片: '现场照片',
+  现场图: '现场图片',
+  卡: '现场线索',
+  线索: '现场线索',
+  手机: '手机记录',
+  日记: '角色日记',
+  日志: '实验日志',
+  信: '往来信件',
+  信件: '往来信件',
+  表: '记录表格',
+  书: '相关书籍',
+  药: '药品线索',
+  物: '现场物品',
+  人: '人物线索',
+};
+
+function stripSegmentNoise(segment: string): string {
+  let s = segment.trim();
+  for (let i = 0; i < 3; i++) {
+    const next = s.replace(LEADING_NUMBER_PREFIX, '').trim();
+    if (next === s) break;
+    s = next;
+  }
+  s = s.replace(TRAILING_COUNT_SUFFIX, '').trim();
+  s = s.replace(/[\\/]+/gu, '').replace(/\s+/gu, '');
+  return s;
+}
+
+function isDirtyGroupLabel(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return true;
+  if (/[\\/／]/u.test(s)) return true;
+  if (LEADING_NUMBER_PREFIX.test(s)) return true;
+  if (TRAILING_COUNT_SUFFIX.test(s)) return true;
+  if (s.length === 1 && s in SHORT_NAME_MAP) return true;
+  return false;
+}
+
+/**
+ * 确定性清洗线索分组展示名称：
+ * 去除路径斜杠、数字前缀、张数后缀，映射过短模糊名（如“图”->“现场图片”），
+ * 保证界面绝不渲染原始带路径斜杠或数字前缀的杂乱标签。
+ */
+export function sanitizeClueGroupLabel(raw: string): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '其他线索';
+
+  const segments = trimmed
+    .split(/[\\/／]+/u)
+    .map(stripSegmentNoise)
+    .filter(Boolean);
+
+  if (segments.length === 0) return '其他线索';
+
+  let roundLabel = '';
+  const meaningful: string[] = [];
+  for (const seg of segments) {
+    if (ROUND_ONE_TOKEN.test(seg)) {
+      roundLabel = '第一轮';
+      continue;
+    }
+    if (ROUND_TWO_TOKEN.test(seg)) {
+      roundLabel = '第二轮';
+      continue;
+    }
+    if (ROUND_THREE_TOKEN.test(seg)) {
+      roundLabel = '第三轮';
+      continue;
+    }
+    if (GENERIC_CONTAINER.test(seg)) {
+      continue;
+    }
+    meaningful.push(seg);
+  }
+
+  let topic = meaningful.length > 0 ? meaningful[meaningful.length - 1]! : '';
+  if (topic && topic in SHORT_NAME_MAP) {
+    topic = SHORT_NAME_MAP[topic]!;
+  }
+
+  let candidate: string;
+  if (roundLabel && topic) {
+    const shortTopic = topic.endsWith('线索') && topic.length > 2 ? topic.slice(0, -2) : topic;
+    candidate = shortTopic.startsWith(roundLabel) ? shortTopic : `${roundLabel}${shortTopic}`;
+  } else if (topic) {
+    candidate = topic;
+  } else if (roundLabel) {
+    candidate = `${roundLabel}搜证`;
+  } else {
+    const last = segments[segments.length - 1]!;
+    candidate = SHORT_NAME_MAP[last] ?? last;
+  }
+
+  candidate = candidate.replace(/[\\/／]+/gu, '').trim();
+  if (candidate.length > 6 && candidate.endsWith('线索')) {
+    candidate = candidate.slice(0, -2);
+  }
+  if (candidate.length > 8) {
+    candidate = candidate.slice(0, 6);
+  }
+  return candidate || '其他线索';
+}
+
+/** 按游戏推进流程计算确定性分组排序权重（兜底排序）。 */
+export function clueGroupFlowRank(raw: string): number {
+  const s = (raw ?? '').trim();
+  if (!s) return 900;
+  if (/第?[一1]轮|一搜|第?[一1]幕|上半场|(?<![上下])上\s*\d+|初搜|前半/u.test(s)) return 100;
+  if (/第?[二两2]轮|二搜|第?[二两2]幕|下半场|(?<![上下])下\s*\d+|复搜|后半/u.test(s)) return 200;
+  if (/第?[三3]轮|三搜|第?[三3]幕|深入|终搜/u.test(s)) return 300;
+  if (/手机|聊天|微信|短信|通话|解锁/u.test(s)) return 400;
+  if (/日记|日志|笔记|信件|信|手记|档案|卷宗|报告|记录/u.test(s)) return 500;
+  if (/图|照片|合照|影像|现场照/u.test(s)) return 600;
+  return 700;
+}
+
+/** 解析线索分组的最终展示名称：优先使用服务端 AI/规则清洗名，缺失或含脏字符时前端安全兜底。 */
+export function resolveClueGroupLabel(
+  rawKey: string,
+  groupMeta?: ReadonlyMap<string, ClueGroupMeta> | readonly ClueGroupMeta[],
+  cardDisplayName?: string | null,
+): string {
+  const fromCard = typeof cardDisplayName === 'string' ? cardDisplayName.trim() : '';
+  if (fromCard && !isDirtyGroupLabel(fromCard)) return fromCard;
+
+  let fromMeta = '';
+  if (groupMeta) {
+    if (groupMeta instanceof Map) {
+      fromMeta = groupMeta.get(rawKey)?.displayName?.trim() ?? '';
+    } else if (Array.isArray(groupMeta)) {
+      fromMeta = groupMeta.find(g => g.rawKey === rawKey)?.displayName?.trim() ?? '';
+    }
+  }
+  if (fromMeta && !isDirtyGroupLabel(fromMeta)) return fromMeta;
+
+  if (isDirtyGroupLabel(rawKey)) {
+    return sanitizeClueGroupLabel(rawKey);
+  }
+  return groupLabel(rawKey);
+}
+
 export function groupPath(raw: string) {
   const name = raw.trim();
   const round = roundPrefix.exec(name);
@@ -33,6 +184,9 @@ export function groupPath(raw: string) {
 }
 
 export function groupLabel(raw: string) {
+  if (isDirtyGroupLabel(raw)) {
+    return sanitizeClueGroupLabel(raw);
+  }
   const { round, category, person } = groupPath(raw);
   return [round, category, person].filter(Boolean).join(' · ');
 }

@@ -6,6 +6,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
 import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
+import { resolveClueGroupLabel } from '../utils/clueIndex';
 
 /**
  * 无外部卡图资源时的线框/文字牌面绘制，供线索墙（轮播、网格）与全屏看卡共用：
@@ -59,7 +60,7 @@ export function AbstractClueFace({
   const backLine2 = backSearch ? '74%' : '70%';
   const backLineAlpha = backSearch ? 0.14 : 0.12;
   const orderText = String(card.sourceOrder || 1).padStart(2, '0');
-  const eyeline = `${card.groupName} · ${orderText}`;
+  const eyeline = `${resolveClueGroupLabel(card.groupName, undefined, card.groupDisplayName)} · ${orderText}`;
   const term = highlightQuery.trim();
   const renderHighlightedTitle = () => {
     if (!term) return card.displayName;

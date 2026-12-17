@@ -37,17 +37,26 @@ public static class TabletQueries
     {
         ArgumentNullException.ThrowIfNull(manifest);
         var duplicated = DuplicatedNames(manifest.Cards.Values);
+        var ranked = GroupOrder(manifest);
 
         return Ordered(manifest)
             .Select(card =>
             {
                 manifest.Assets.TryGetValue(card.FrontAssetId, out var frontAsset);
                 var backAsset = card.BackAssetId is { } backId && manifest.Assets.TryGetValue(backId, out var back) ? back : null;
+                manifest.Groups.TryGetValue(card.GroupName, out var groupState);
+                var groupDisplayName = ClueGroupOrganizer.IsCleanDisplayName(groupState?.DisplayName)
+                    ? groupState!.DisplayName!.Trim()
+                    : ClueGroupOrganizer.CleanDisplayName(card.GroupName);
+                var groupSortOrder = groupState?.SortOrder
+                    ?? (ranked.TryGetValue(card.GroupName, out var rank) ? rank : int.MaxValue);
                 return new TabletCatalogItem
                 {
                     CardId = card.CardId,
                     DisplayName = card.DisplayName,
                     GroupName = card.GroupName,
+                    GroupDisplayName = groupDisplayName,
+                    GroupSortOrder = groupSortOrder,
                     SourceOrder = card.SourceOrder,
                     // 同名时显示分组与编号：两个「现场照片」必须分得开
                     Label = duplicated.Contains(card.DisplayName)
@@ -56,7 +65,7 @@ public static class TabletQueries
                     IsAvailable = card.PreparationState == TabletCardPreparationState.Ready
                                   && GroupIsReady(manifest, card.GroupName),
                     NotReadyReason = card.PreparationState == TabletCardPreparationState.Ready
-                        ? manifest.Groups.TryGetValue(card.GroupName, out var group) ? group.Reason : null
+                        ? groupState?.Reason
                         : card.NotReadyReason,
                     HasBack = card.BackAssetId is not null,
                     FrontWidth = frontAsset?.PixelWidth,
@@ -197,13 +206,19 @@ public static class TabletQueries
     private static bool IsSecretCard(TabletCard card) =>
         card.DisplayName.Contains("秘密", StringComparison.Ordinal);
 
-    /// <summary>每个分组在目录里的位置：按整组最小来源序号从小到大，序号相同再按组名。</summary>
+    /// <summary>每个分组在目录里的位置：优先按已整理的流程 sortOrder，未整理时按整组最小来源序号与组名。</summary>
     private static Dictionary<string, int> GroupOrder(TabletManifest manifest)
     {
         var ordered = manifest.Cards.Values
             .GroupBy(card => card.GroupName, StringComparer.Ordinal)
-            .Select(group => (Group: group.Key, First: group.Min(card => card.SourceOrder)))
-            .OrderBy(pair => pair.First)
+            .Select(group => (
+                Group: group.Key,
+                ExplicitOrder: manifest.Groups.TryGetValue(group.Key, out var state) && state.SortOrder is { } order
+                    ? order
+                    : int.MaxValue,
+                First: group.Min(card => card.SourceOrder)))
+            .OrderBy(pair => pair.ExplicitOrder)
+            .ThenBy(pair => pair.First)
             .ThenBy(pair => pair.Group, StringComparer.Ordinal)
             .Select(pair => pair.Group)
             .ToArray();
@@ -236,6 +251,12 @@ public sealed record TabletCatalogItem
     public required string Label { get; init; }
 
     public required string GroupName { get; init; }
+
+    /// <summary>清洗后的简洁中文分组展示名称（无路径斜杠与原始编号前缀）。</summary>
+    public string? GroupDisplayName { get; init; }
+
+    /// <summary>按游戏流程重排后的分组顺序（0 起）。</summary>
+    public int? GroupSortOrder { get; init; }
 
     public required int SourceOrder { get; init; }
 

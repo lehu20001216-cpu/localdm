@@ -1483,6 +1483,61 @@ export function BookView({
         )
       ) : null}
 
+      {/* 角色本阶段一键批量拆封入口（不越过停读边界） */}
+      {isRole && app.currentStageUnsealInfo ? (
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: 'absolute',
+            left: metrics.barX,
+            top: Math.max(12, metrics.barTop - 52),
+            width: metrics.barWidth,
+            alignItems: 'center',
+            zIndex: 46,
+          }}
+        >
+          {!app.currentStageUnsealInfo.completed ? (
+            <ActionPressable
+              testID="book-stage-unseal-btn"
+              accessibilityRole="button"
+              accessibilityLabel={`一键拆封本阶段（至第 ${app.currentStageUnsealInfo.displayEndPage} 页）`}
+              onPress={() => {
+                playSfx('tap');
+                void app.openCurrentStage();
+              }}
+              style={{
+                paddingVertical: 9,
+                paddingHorizontal: 20,
+                borderRadius: 999,
+                backgroundColor: palette.brass,
+              }}
+            >
+              <Text style={{ fontFamily: FONT.serif, fontWeight: '600', fontSize: 15, color: palette.deep }}>
+                {`一键拆封本阶段（至第 ${app.currentStageUnsealInfo.displayEndPage} 页）`}
+              </Text>
+            </ActionPressable>
+          ) : (
+            <View
+              testID="book-stage-completed-badge"
+              style={{
+                paddingVertical: 6,
+                paddingHorizontal: 14,
+                borderRadius: 999,
+                backgroundColor: designAlpha(palette.deep, 0.82),
+                borderWidth: 1,
+                borderColor: designAlpha(palette.brass, 0.35),
+              }}
+            >
+              <Text style={{ fontFamily: FONT.serif, fontSize: 13, color: palette.ink2 }}>
+                {app.currentStageUnsealInfo.hasNextStage
+                  ? `本阶段已全部拆封（至第 ${app.currentStageUnsealInfo.displayEndPage} 页） · 等待主持人放行下一阶段`
+                  : `本阶段已全部拆封（至第 ${app.currentStageUnsealInfo.displayEndPage} 页）`}
+              </Text>
+            </View>
+          )}
+        </View>
+      ) : null}
+
       {/* 底部 600x52 液态玻璃页点拖拽条 + 悬浮页码 #tip */}
       <GestureDetector gesture={dotsGesture}>
         <View

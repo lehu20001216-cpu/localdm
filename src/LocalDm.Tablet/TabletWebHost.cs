@@ -527,12 +527,19 @@ public static partial class TabletWebHost
                             taskIdentity != state.CaptureTaskIdentity(liveId, key))
                             return Results.Json(new { resyncRequired = true });
 
+                        var clueGroups = content.ClueGroups.Select(g => new
+                        {
+                            rawKey = g.RawKey,
+                            displayName = g.DisplayName,
+                            sortOrder = g.SortOrder,
+                        }).ToArray();
+
                         return Results.Json(new
                         {
                             storyTitle, publicSynopsis, storyState = storyState.ToString(),
                             publicCoverUrl = coverUrl,
                             generation = identity.Generation, sessionId = identity.SessionId,
-                            roles, cards, claimedRoles, mine, isAdmin, hasAdmin, cardViews, taskIdentity, devices, sessionStarted,
+                            roles, cards, clueGroups, claimedRoles, mine, isAdmin, hasAdmin, cardViews, taskIdentity, devices, sessionStarted,
                             avatars,
                             endedSessionId = state.EndedSessionId,
                             storyId = content.StoryId,
@@ -999,6 +1006,7 @@ public static partial class TabletWebHost
                 : null;
             var rounds = activeContent is PackageTabletContent package && identity.RoleId == role.RoleId &&
                 !string.IsNullOrEmpty(identity.SessionId) ? package.ReviewedRoundsFor(role.RoleId) : null;
+            var (readingStages, allowedStageIndex, allowedMaxPage) = state.GetReadingStageBoundary(role.RoleId);
 
             return Results.Json(new
             {
@@ -1044,7 +1052,63 @@ public static partial class TabletWebHost
                 truthPageCount = activeContent.TruthPageCount,
                 openedPages,
                 roundUnseal = rounds is { Count: > 0 } ? new { identity, binding = roundBinding, rounds } : null,
+                readingStages = readingStages.Count > 0
+                    ? new
+                    {
+                        allowedStageIndex,
+                        allowedMaxPage,
+                        stages = readingStages.Select(s => new
+                        {
+                            stageIndex = s.StageIndex,
+                            stageId = s.StageId,
+                            label = s.Label,
+                            startPage = s.StartPage,
+                            endPage = s.EndPage,
+                            stopEvidence = s.StopEvidence,
+                        }),
+                    }
+                    : null,
             });
+        });
+
+        // 一键批量拆封当前阶段（或拆封至指定页）：服务端强制拦截越过停读边界的剧透页请求。
+        app.MapPost("/tablet/role/open-stage", async (StageUnsealRequest? request,
+            TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null || SessionRole(state, context) is not { } role)
+            {
+                return Results.NotFound();
+            }
+
+            return await state.WithRoleBookProgressLockAsync<IResult>(role.RoleId, async () =>
+            {
+                var liveId = await InvokeWithAuthoritativeSessionAsync(source, id => id, context.RequestAborted);
+                var (result, openedPages, allowedMaxPage) = await state.CommitStageUnsealAsync(
+                    key,
+                    role.RoleId,
+                    request?.TargetPage,
+                    async target => source is not IEpistemicLedgerWriter ledgerWriter
+                        || await ledgerWriter.SetRoleBookPageProgressAsync(liveId, role.RoleId, target, CancellationToken.None),
+                    context.RequestAborted);
+
+                return result switch
+                {
+                    TabletSpikeState.RoleBookPageCommitResult.Committed =>
+                        Results.Json(new { opened = true, openedPages, allowedMaxPage }),
+                    TabletSpikeState.RoleBookPageCommitResult.BoundaryExceeded =>
+                        Results.Conflict(new
+                        {
+                            opened = false,
+                            code = "STOP_POINT_BOUNDARY_EXCEEDED",
+                            openedPages,
+                            allowedMaxPage,
+                        }),
+                    TabletSpikeState.RoleBookPageCommitResult.PersistenceFailed =>
+                        Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
+                    _ => Results.Conflict(new { opened = false, openedPages }),
+                };
+            }, context.RequestAborted);
         });
 
         // Explicitly separate from /open/{page}: clients submit an approved ID, never a page.
@@ -1093,6 +1157,18 @@ public static partial class TabletWebHost
                     if (preparation == TabletSpikeState.RoleBookPagePreparation.RoleChanged)
                     {
                         return (true, null);
+                    }
+
+                    if (preparation == TabletSpikeState.RoleBookPagePreparation.BoundaryExceeded)
+                    {
+                        var (_, _, allowedMaxPage) = state.GetReadingStageBoundary(role.RoleId);
+                        return (false, Results.Conflict(new
+                        {
+                            opened = false,
+                            code = "STOP_POINT_BOUNDARY_EXCEEDED",
+                            openedPages = state.Session(key).OpenedPages,
+                            allowedMaxPage,
+                        }));
                     }
 
                     if (preparation != TabletSpikeState.RoleBookPagePreparation.Ready)
@@ -2103,6 +2179,7 @@ public static partial class TabletWebHost
     }
 
     private sealed record RoundOpenRequest(TabletTaskIdentity? Identity, string? Binding);
+    private sealed record StageUnsealRequest(int? TargetPage);
 
     private sealed record CardViewRequest(
         bool? Seen,
