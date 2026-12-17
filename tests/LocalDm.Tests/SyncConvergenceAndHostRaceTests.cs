@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.IO;
+using System.Runtime.ExceptionServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows.Threading;
 using LocalDm.App;
@@ -111,10 +113,54 @@ public sealed class SyncConvergenceAndHostRaceTests : IDisposable
     [Fact]
     public async Task RefreshIfActivePackageAsync_updates_synopsis_and_role_intros_without_wiping_live_tablet_state()
     {
-        var pkgPath = Path.Combine(_root, "intro-test.localdm.json");
-        var initial = PublicIntroService.ConfirmSynopsis(SyntheticPackage.Create(), "初始公开简介");
+        var packagesDir = Path.Combine(_root, "packages");
+        Directory.CreateDirectory(packagesDir);
+        var pkgPath = Path.Combine(packagesDir, "intro-test.localdm.json");
+        var seed = SyntheticPackage.Create();
+        var sourceFile = seed.SourceFiles[0];
+        var manifest = TabletManifest.Empty;
+        var assetRoot = TabletAssetRoot.Resolve(pkgPath, manifest);
+        Directory.CreateDirectory(assetRoot);
+        var page6Bytes = new byte[] { 1, 2, 3 };
+        var page7Bytes = new byte[] { 4, 5, 6 };
+        File.WriteAllBytes(Path.Combine(assetRoot, "p6.png"), page6Bytes);
+        File.WriteAllBytes(Path.Combine(assetRoot, "p7.png"), page7Bytes);
+        var assets = new Dictionary<string, TabletAsset>(StringComparer.Ordinal)
+        {
+            ["p6"] = new TabletAsset
+            {
+                AssetId = "p6",
+                RelativePath = "p6.png",
+                Kind = TabletAssetKind.RolePage,
+                SourceFileId = sourceFile.FileId,
+                SourcePageNumber = 6,
+                SourceContentHash = sourceFile.ContentHash,
+                ContentHash = Convert.ToHexStringLower(SHA256.HashData(page6Bytes)),
+            },
+            ["p7"] = new TabletAsset
+            {
+                AssetId = "p7",
+                RelativePath = "p7.png",
+                Kind = TabletAssetKind.RolePage,
+                SourceFileId = sourceFile.FileId,
+                SourcePageNumber = 7,
+                SourceContentHash = sourceFile.ContentHash,
+                ContentHash = Convert.ToHexStringLower(SHA256.HashData(page7Bytes)),
+            },
+        };
+        var seededPackage = seed with
+        {
+            Roles =
+            [
+                seed.Roles[0],
+                new RoleIndex { RoleId = "role-2", PrivateMaterialRef = "外部材料包 #2", SourceSpanIds = ["s7"] },
+            ],
+            Tablet = manifest with { Assets = assets },
+        };
+
+        var initial = PublicIntroService.ConfirmSynopsis(seededPackage, "初始公开简介");
         var firstRoleId = initial.Roles[0].RoleId;
-        var secondRoleId = initial.Roles.Count > 1 ? initial.Roles[1].RoleId : firstRoleId;
+        var secondRoleId = initial.Roles[1].RoleId;
         initial = PublicIntroService.ConfirmRoleIntroduction(initial, firstRoleId, "初始角色介绍", clearImage: false);
         PublicIntroService.SavePackageAndSyncSidecar(initial, pkgPath);
 
@@ -137,10 +183,7 @@ public sealed class SyncConvergenceAndHostRaceTests : IDisposable
         Assert.True(state.SetSessionStarted("s-intro", true, "s-intro"));
         Assert.True(state.OpenPage("dev-a", 1));
         state.Session("dev-a").ReadingOffset = 64;
-        if (!string.Equals(secondRoleId, firstRoleId, StringComparison.Ordinal))
-        {
-            Assert.Equal(200, state.NotifySeatHold("dev-b", "s-intro", secondRoleId, active: true, "holdtok002"));
-        }
+        Assert.Equal(200, state.NotifySeatHold("dev-b", "s-intro", secondRoleId, active: true, "holdtok002"));
 
         var updated = PublicIntroService.ConfirmSynopsis(initial, "确认后的公开简介");
         updated = PublicIntroService.ConfirmRoleIntroduction(updated, firstRoleId, "确认后的角色介绍", clearImage: false);
@@ -151,10 +194,7 @@ public sealed class SyncConvergenceAndHostRaceTests : IDisposable
         Assert.Equal("确认后的公开简介", tablet.TabletContent.PublicSynopsis);
         Assert.Equal("确认后的角色介绍", tablet.TabletContent.Roles.Single(r => r.RoleId == firstRoleId).PublicDescription);
         Assert.Contains(firstRoleId, state.ClaimedRoles);
-        if (!string.Equals(secondRoleId, firstRoleId, StringComparison.Ordinal))
-        {
-            Assert.Contains(secondRoleId, state.HeldSeats);
-        }
+        Assert.Contains(secondRoleId, state.HeldSeats);
         Assert.Equal(1, state.Session("dev-a").OpenedPages);
         Assert.Equal(64, state.Session("dev-a").ReadingOffset);
     }
@@ -176,18 +216,39 @@ public sealed class SyncConvergenceAndHostRaceTests : IDisposable
             }
         }
 
+        int? expectedDrainThreadId = null;
+
         void DrainUi()
         {
-            while (true)
+            Exception? error = null;
+            var uiThread = new Thread(() =>
             {
-                Action? next;
-                lock (dispatchGate)
+                expectedDrainThreadId = Environment.CurrentManagedThreadId;
+                try
                 {
-                    if (dispatched.Count == 0) return;
-                    next = dispatched.Dequeue();
-                }
+                    while (true)
+                    {
+                        Action? next;
+                        lock (dispatchGate)
+                        {
+                            if (dispatched.Count == 0) return;
+                            next = dispatched.Dequeue();
+                        }
 
-                next();
+                        next();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+            })
+            { IsBackground = true };
+            uiThread.Start();
+            uiThread.Join();
+            if (error is not null)
+            {
+                ExceptionDispatchInfo.Capture(error).Throw();
             }
         }
 
@@ -200,13 +261,11 @@ public sealed class SyncConvergenceAndHostRaceTests : IDisposable
         await tablet.StartAsync();
         DrainUi();
 
-        var clearAdminsCanExecuteEvents = 0;
+        var clearAdminsCanExecuteThreads = new List<int>();
         var connectedDevicesChangedThreads = new List<int>();
-        var uiThreadId = Environment.CurrentManagedThreadId;
         tablet.ClearAdminsCommand.CanExecuteChanged += (_, _) =>
         {
-            Assert.Equal(uiThreadId, Environment.CurrentManagedThreadId);
-            clearAdminsCanExecuteEvents++;
+            clearAdminsCanExecuteThreads.Add(Environment.CurrentManagedThreadId);
         };
         tablet.PropertyChanged += (_, e) =>
         {
@@ -226,17 +285,19 @@ public sealed class SyncConvergenceAndHostRaceTests : IDisposable
             TabletSessions.RaiseChanged();
         }, ct);
 
-        Assert.NotEqual(uiThreadId, bgThreadId);
         // Before draining the UI dispatcher, no PropertyChanged or CanExecuteChanged should have fired on the background thread.
         Assert.Empty(connectedDevicesChangedThreads);
-        Assert.Equal(0, clearAdminsCanExecuteEvents);
+        Assert.Empty(clearAdminsCanExecuteThreads);
         Assert.True(dispatchedCount > 0);
 
         // Draining executes all mutations, ClearAdminsCommand.RaiseCanExecuteChanged, and PropertyChanged on the UI thread.
         DrainUi();
+        Assert.NotNull(expectedDrainThreadId);
+        Assert.NotEqual(bgThreadId, expectedDrainThreadId.Value);
         Assert.NotEmpty(connectedDevicesChangedThreads);
-        Assert.All(connectedDevicesChangedThreads, tid => Assert.Equal(uiThreadId, tid));
-        Assert.True(clearAdminsCanExecuteEvents > 0);
+        Assert.All(connectedDevicesChangedThreads, tid => Assert.Equal(expectedDrainThreadId.Value, tid));
+        Assert.NotEmpty(clearAdminsCanExecuteThreads);
+        Assert.All(clearAdminsCanExecuteThreads, tid => Assert.Equal(expectedDrainThreadId.Value, tid));
         Assert.Equal(1, tablet.AdminCount);
 
         // Queue another background RefreshJoined, then StopAsync concurrently before draining — must not throw ObjectDisposedException.
