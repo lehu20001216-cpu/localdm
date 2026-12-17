@@ -116,11 +116,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: 缓存 tla2tools-1.8.0.jar
+      - name: 缓存 tla2tools-1.7.4.jar
         uses: actions/cache@v4
         with:
           path: .tools/tla
-          key: tla2tools-1.8.0-a959225e6f84444a
+          key: tla2tools-1.7.4-936a262061c91469
       - name: 验证全部 4 个 TLA+ 形式化模型
         shell: pwsh
         run: |
