@@ -40,7 +40,8 @@ public static partial class TabletWebHost
         TabletRecordingCache? recordingCache = null,
         string? hostId = null,
         IReadingProgressStore? readingProgressStore = null,
-        Func<string, string, string, string, CancellationToken, Task>? persistPrivateAudioPlayed = null)
+        Func<string, string, string, string, CancellationToken, Task>? persistPrivateAudioPlayed = null,
+        Action<string, string>? logWriter = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -56,7 +57,7 @@ public static partial class TabletWebHost
 
         var resolvedReadingProgressStore = readingProgressStore ?? source as IReadingProgressStore;
         builder.Services.AddSingleton(content);
-        builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath, File.WriteAllText, time, resolvedReadingProgressStore));
+        builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath, File.WriteAllText, time, resolvedReadingProgressStore, logWriter));
         if (resolvedReadingProgressStore is not null) builder.Services.AddSingleton(resolvedReadingProgressStore);
         if (persistPrivateAudioPlayed is not null)
         {

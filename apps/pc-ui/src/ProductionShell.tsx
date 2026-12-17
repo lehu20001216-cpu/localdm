@@ -6798,11 +6798,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   for (const device of pairDevices) seatDevices.set(device.roleName, device.label)
   const showPairingStartCta = effectivePage === 'host' && state.session.state === 'Prepared'
   const pairStartDisabled = !pairCanStart || isShellPending('session.start')
-  const seatHint = pairRequiresAdmin
-    ? '先选一位在线平板作为管理员，再开始本局'
-    : pairReady
-      ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
-      : '同一个 Wi-Fi，平板扫左边的码加入'
+  const seatHint = pairReady
+    ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
+    : '同一个 Wi-Fi，平板扫左边的码加入'
 
   const showPauseWorld = effectivePage === 'host' && (shellPaused || pauseRevealing)
   const navPage: string = effectivePage

@@ -249,8 +249,8 @@ describe('平板扫码入座面板', () => {
     expect(screen.getByTestId('network-pane').querySelectorAll('.p5-seat-dots .dots i.on')).toHaveLength(3)
   }, 15000)
 
-  it('准备开局时若无在线管理员则禁用开始本局并提示；非准备页（剧本库/进行中）隐藏开始本局', async () => {
-    // 1. Host Prepared 但无在线管理员
+  it('准备开局时若无在线管理员则仅在按钮上方提示且不重复；有在线管理员及非准备页（进行中/暂停/完结/剧本库）不显示管理员提示', async () => {
+    // 1. Host Prepared 但无在线管理员：仅 pairing-admin-hint 提示，pairing-hint 不重复显示管理员提示
     const noAdminSnapshot = makeSnapshot(['一号位', '二号位'], true, 'http://10.0.12.8:5189/', 'host', 6, {
       hasAdminOnline: false,
     })
@@ -266,28 +266,55 @@ describe('平板扫码入座面板', () => {
     fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
     expect((screen.getByTestId('pairing-cta') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByTestId('pairing-admin-hint').textContent).toContain('管理员')
+    expect(screen.getByTestId('pairing-hint').textContent).not.toContain('管理员')
     unmount()
 
-    // 2. Host Playing（对局中）隐藏开始本局，显示关闭按钮
-    const playingSnapshot = makeSnapshot(['一号位'], true, 'http://10.0.12.8:5189/', 'host', 6, {
-      sessionState: 'Playing',
+    // 2. Host Prepared 且有在线管理员：允许开局，不显示 pairing-admin-hint，pairing-hint 显示正常入座提示
+    const withAdminSnapshot = makeSnapshot(['一号位', '二号位'], true, 'http://10.0.12.8:5189/', 'host', 6, {
+      hasAdminOnline: true,
     })
-    const adapter2 = {
-      getShellState: () => playingSnapshot,
+    const adapterWithAdmin = {
+      getShellState: () => withAdminSnapshot,
       subscribeShell: () => () => {},
-      readShellState: async () => playingSnapshot,
+      readShellState: async () => withAdminSnapshot,
       dispose: () => {},
       command: async () => ({ accepted: true, command: 'noop' }),
     } as unknown as WebView2Adapter
 
-    const { unmount: unmount2 } = render(<ProductionShell adapter={adapter2} />)
+    const { unmount: unmountWithAdmin } = render(<ProductionShell adapter={adapterWithAdmin} />)
     fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
-    expect(screen.queryByTestId('pairing-cta')).toBeNull()
-    expect(screen.getByTestId('pairing-close')).toBeTruthy()
-    unmount2()
+    expect((screen.getByTestId('pairing-cta') as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByTestId('pairing-admin-hint')).toBeNull()
+    expect(screen.getByTestId('pairing-hint').textContent).not.toContain('管理员')
+    unmountWithAdmin()
 
-    // 3. Library 页面隐藏开始本局
-    const librarySnapshot = makeSnapshot([], true, 'http://10.0.12.8:5189/', 'library', 0)
+    // 3. Host 非 Prepared 状态（Playing / Paused / Finished），即使有平板接入且无在线管理员，也隐藏开始本局且不显示管理员提示
+    for (const sessionState of ['Playing', 'Paused', 'Finished'] as const) {
+      const nonPreparedSnapshot = makeSnapshot(['一号位'], true, 'http://10.0.12.8:5189/', 'host', 6, {
+        sessionState,
+        hasAdminOnline: false,
+      })
+      const nonPreparedAdapter = {
+        getShellState: () => nonPreparedSnapshot,
+        subscribeShell: () => () => {},
+        readShellState: async () => nonPreparedSnapshot,
+        dispose: () => {},
+        command: async () => ({ accepted: true, command: 'noop' }),
+      } as unknown as WebView2Adapter
+
+      const { unmount: unmountState } = render(<ProductionShell adapter={nonPreparedAdapter} />)
+      fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
+      expect(screen.queryByTestId('pairing-cta')).toBeNull()
+      expect(screen.queryByTestId('pairing-admin-hint')).toBeNull()
+      expect(screen.getByTestId('pairing-hint').textContent).not.toContain('管理员')
+      expect(screen.getByTestId('pairing-close')).toBeTruthy()
+      unmountState()
+    }
+
+    // 4. Library 页面（非 Host 视图）即使有平板接入且无在线管理员，也隐藏开始本局且不显示管理员提示
+    const librarySnapshot = makeSnapshot(['一号位'], false, 'http://10.0.12.8:5189/', 'library', 6, {
+      hasAdminOnline: false,
+    })
     const adapter3 = {
       getShellState: () => librarySnapshot,
       subscribeShell: () => () => {},
@@ -300,6 +327,8 @@ describe('平板扫码入座面板', () => {
     render(<ProductionShell adapter={adapter3} />)
     fireEvent.click(screen.getByTestId('library-connect-tablet'))
     expect(screen.queryByTestId('pairing-cta')).toBeNull()
+    expect(screen.queryByTestId('pairing-admin-hint')).toBeNull()
+    expect(screen.getByTestId('pairing-hint').textContent).not.toContain('管理员')
     expect(screen.getByTestId('pairing-close')).toBeTruthy()
   }, 15000)
 
@@ -360,7 +389,8 @@ describe('平板扫码入座面板', () => {
     const cta = screen.getByTestId('pairing-cta') as HTMLButtonElement
     expect(cta.disabled).toBe(true)
     expect(cta.classList.contains('is-ready')).toBe(false)
-    expect(screen.getByTestId('pairing-hint').textContent).toContain('管理员')
+    expect(screen.getByTestId('pairing-admin-hint').textContent).toContain('管理员')
+    expect(screen.getByTestId('pairing-hint').textContent).not.toContain('管理员')
     fireEvent.click(cta)
     expect(commands).toEqual([])
 
