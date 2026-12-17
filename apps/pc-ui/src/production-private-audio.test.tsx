@@ -70,6 +70,11 @@ function renderHost(snapshot: PcShellSnapshot) {
   return { sent }
 }
 
+function unlockEmergencyDm() {
+  fireEvent.click(screen.getByTestId('emergency-dm-toggle'))
+  fireEvent.click(screen.getByTestId('emergency-dm-unlock'))
+}
+
 function dragSetup(locked = false) {
   const snapshot = createSnapshot([])
   snapshot.session.roleIds = ['一号位', '二号位']
@@ -78,6 +83,7 @@ function dragSetup(locked = false) {
     { cardId: 'item-2', label: '卡片二', groupName: '第二组' },
   ]
   const { sent } = renderHost(snapshot)
+  unlockEmergencyDm()
   fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
   const source = () => screen.getByRole('button', { name: /第一组第1张，卡片一/ })
   const dest = (label: string) => screen.getByRole('button', { name: '私发目标：' + label })
@@ -161,6 +167,7 @@ describe('生产主持台本幕专属音频', () => {
       { cardId: 'item-1', label: '卡片一', groupName: '第一组', recipientRoleId: '二号位' },
     ]
     const { sent } = renderHost(snapshot)
+    unlockEmergencyDm()
     fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
     const group = screen.getByRole('region', { name: '私发线索卡' })
     expect(group).toHaveTextContent('仅可私发给二号位')
@@ -190,6 +197,7 @@ describe('生产主持台本幕专属音频', () => {
     }
     const { sent } = renderHost(snapshot)
 
+    unlockEmergencyDm()
     fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
     expect(screen.getByTestId('private-clue-receipts').textContent).toContain('小野可可 · 小野可可')
     const cardSelect = screen.getByLabelText('选择私发线索卡') as HTMLSelectElement

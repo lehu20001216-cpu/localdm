@@ -100,7 +100,9 @@ describe('真相揭秘复盘时序', () => {
     expect(screen.getByRole('dialog', { name: '全部环节目录' })).toBeTruthy()
     fireEvent.keyDown(screen.getByRole('dialog', { name: '全部环节目录' }), { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '结束本局' }))
+    const completeBtn = screen.getByRole('button', { name: '结束本局' })
+    fireEvent.pointerDown(completeBtn, { button: 0, pointerId: 1 })
+    await act(async () => { vi.advanceTimersByTime(900) })
     expect(commands).toContain('session.complete')
   })
 
@@ -191,7 +193,8 @@ describe('真相揭秘复盘时序', () => {
     const endCta = screen.getByTestId('end-cta')
     expect(endCta.classList.contains('cta')).toBe(true)
     expect(endCta.classList.contains('go1')).toBe(true)
-    fireEvent.click(endCta)
+    fireEvent.pointerDown(endCta, { button: 0, pointerId: 1 })
+    await act(async () => { vi.advanceTimersByTime(900) })
     expect(commands).toContain('session.complete')
   })
 

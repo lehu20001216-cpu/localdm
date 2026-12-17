@@ -12,8 +12,8 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { createPortal } from 'react-dom'
 import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode, RefObject } from 'react'
 import {
-  ArrowLeft, ArrowRight, Check, ChevronDown, Lightbulb, ListChecks,
-  Mic, Monitor, Network, Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, Square, Volume2, VolumeX, Wifi, X
+  ArrowLeft, ArrowRight, Check, ChevronDown, Lightbulb, ListChecks, Lock,
+  Mic, Monitor, Network, Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, Square, Unlock, Volume2, VolumeX, Wifi, X
 } from 'lucide-react'
 import { durationMs, ease as designEase } from './styles/designSpec.generated'
 import { Button, Choice, Hint, HoldButton, SkipLink, Status, TopNavItem, useDocumentTitle } from './components/ui'
@@ -601,13 +601,14 @@ function hasExclusiveCardsToGrant(tablet: PcShellSnapshot['tablet']): boolean {
 }
 
 function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot; run: Run; compact?: boolean }) {
+  const [clearAdminsAttempt, setClearAdminsAttempt] = useState(0)
   const t = state.tablet
   const devices = t?.devices ?? []
   const roles = t?.roles ?? []
   const adminCount = t?.adminCount ?? 0
   if (!t?.running || devices.length === 0 || !hasExclusiveCardsToGrant(t)) return null
   const edit = (operation: 'grant' | 'clear-admins', row: number, column = 0, desired = true) =>
-    void run({ command: 'tablet.edit', payload: { operation, row, column, desired } })
+    run({ command: 'tablet.edit', payload: { operation, row, column, desired } })
   return (
     <div className="auth-list" role="group" aria-label="专属卡授权">
       {devices.map((device, index) => {
@@ -639,14 +640,29 @@ function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot;
               aria-checked={granted}
               aria-label={`${device.label} 专属卡授权`}
               disabled={!card || !device.online}
-              onClick={() => { if (roleIndex >= 0) edit('grant', roleIndex, 0, !granted) }}
+              onClick={() => { if (roleIndex >= 0) void edit('grant', roleIndex, 0, !granted) }}
             />
           </div>
         )
       })}
       {t.grantStatus && <p role="status" className="muted">{t.grantStatus}</p>}
       {adminCount > 1 && (
-        <button type="button" className="fy-text-link" onClick={() => edit('clear-admins', 0, 0, false)}>撤销全部管理员（{adminCount}）</button>
+        <HoldButton
+          key={`clear-admins-${clearAdminsAttempt}`}
+          variant="ghost"
+          size="sm"
+          tone="warning"
+          durationMs={REVERT_HOLD_MS}
+          className="fy-text-link"
+          data-testid="ctrl-clear-admins"
+          onHoldComplete={() => {
+            void edit('clear-admins', 0, 0, false).then(accepted => {
+              if (!accepted) setClearAdminsAttempt(n => n + 1)
+            })
+          }}
+        >
+          撤销全部管理员（{adminCount}）
+        </HoldButton>
       )}
     </div>
   )
@@ -676,6 +692,43 @@ function ActionButton({ action, run, variant = 'outline', size = 'default', clas
     >
       {action.label}
     </Button>
+  )
+}
+
+function HoldActionButton({ action, run, variant = 'outline', size = 'default', tone = 'warning', className, testId }: {
+  action: PcAction
+  run: Run
+  variant?: 'default' | 'outline' | 'ghost' | 'secondary'
+  size?: 'default' | 'sm' | 'lg'
+  tone?: 'brass' | 'warning'
+  className?: string
+  testId?: string
+}) {
+  const { isPending, fireLocked } = usePendingActions()
+  const [attempt, setAttempt] = useState(0)
+  if (!isEmptyCommand(action.command)) return null
+  const cmd = action.command
+  const pending = isPending(cmd)
+  return (
+    <HoldButton
+      key={`${cmd}-${attempt}`}
+      variant={variant}
+      size={size}
+      tone={tone}
+      durationMs={REVERT_HOLD_MS}
+      className={className}
+      data-testid={testId}
+      disabled={!action.enabled || pending}
+      aria-busy={pending || undefined}
+      onHoldComplete={() => {
+        fireLocked(cmd, () => run({ command: cmd, payload: {} }).then(accepted => {
+          if (!accepted) setAttempt(n => n + 1)
+          return accepted
+        }))
+      }}
+    >
+      {action.label}
+    </HoldButton>
   )
 }
 
@@ -967,7 +1020,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
               }}>{label}</button>
           ))}
         </div>
-        {completeAction && <ActionButton action={{...completeAction, enabled:completeAction.enabled && revealRecapVisible}}
+        {completeAction && <HoldActionButton action={{...completeAction, enabled:completeAction.enabled && revealRecapVisible}}
           run={run} className="cta go1" testId="end-cta"/>}
       </> : <>
       <button className="now" type="button" data-testid="catalog-pill" aria-expanded={indexOpen}
@@ -2388,7 +2441,7 @@ function BgmChannelStrip({
 
 const StageControlBody = memo(function StageControlBody({
   state, run, bgmRun, revealAction, completeAction, privateAudioAction, phaseAudioAction,
-  joinedRoles, totalSeats, unjoinedCount, reducedMotion, onOpenQr
+  joinedRoles, totalSeats, unjoinedCount, reducedMotion, emergencyDmUnlocked = false, onOpenQr
 }: {
   state: PcShellSnapshot
   run: Run
@@ -2401,6 +2454,7 @@ const StageControlBody = memo(function StageControlBody({
   totalSeats: number
   unjoinedCount: number
   reducedMotion: boolean
+  emergencyDmUnlocked?: boolean
   onOpenQr?: () => void
 }) {
   const session = state.session
@@ -2505,8 +2559,8 @@ const StageControlBody = memo(function StageControlBody({
           defaultOpen={!materialsAllDone}
         >
           {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
-          {revealAction && <ActionButton action={revealAction} run={run} variant="default" className="fy-reveal-cta" />}
-          {completeAction && <ActionButton action={completeAction} run={run} variant="default" testId="end-cta" />}
+          {revealAction && <HoldActionButton action={revealAction} run={run} variant="default" className="fy-reveal-cta" />}
+          {completeAction && <HoldActionButton action={completeAction} run={run} variant="default" testId="end-cta" />}
           {session.releasedMaterials.length > 0 && (
             materialsAllDone ? (
               session.releasedMaterials.map((m, i) => (
@@ -2541,7 +2595,7 @@ const StageControlBody = memo(function StageControlBody({
           <PrivateAudioSection privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run} />
         </InspectorSection>
       )}
-      <PrivateClueSection session={session} run={run} />
+      {emergencyDmUnlocked && <PrivateClueSection session={session} run={run} />}
 
       {(session.guidance || session.conditions.length > 0) && (
         <InspectorSection id="guidance" title="指引">
@@ -2565,7 +2619,7 @@ const StageControlBody = memo(function StageControlBody({
 
 const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
   state, run, bgmRun, revealAction, completeAction, privateAudioAction, phaseAudioAction,
-  reducedMotion, onClose
+  reducedMotion, emergencyDmUnlocked = false, onClose
 }: {
   state: PcShellSnapshot
   run: Run
@@ -2575,6 +2629,7 @@ const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
   privateAudioAction?: PcAction
   phaseAudioAction?: PcAction
   reducedMotion: boolean
+  emergencyDmUnlocked?: boolean
   onClose: () => void
 }) {
   const tablet = state.tablet
@@ -2606,15 +2661,15 @@ const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
           {session.privateAudio && (
             <PrivateAudioSection privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run} />
           )}
-          <PrivateClueSection session={session} run={run} />
+          {emergencyDmUnlocked && <PrivateClueSection session={session} run={run} />}
           {tablet?.running && hasExclusiveCardsToGrant(tablet) && (tablet.devices?.length ?? 0) > 0 && (
             <div>
               <h5><span>专属卡授权</span></h5>
               <TabletGrants state={state} run={run} compact />
             </div>
           )}
-          {revealAction && <ActionButton action={revealAction} run={run} variant="default" className="fy-reveal-cta" />}
-          {completeAction && <ActionButton action={completeAction} run={run} variant="default" testId="end-cta" />}
+          {revealAction && <HoldActionButton action={revealAction} run={run} variant="default" className="fy-reveal-cta" />}
+          {completeAction && <HoldActionButton action={completeAction} run={run} variant="default" testId="end-cta" />}
           {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
           {session.guidance && (
             <div data-testid="guidance" style={{ fontSize: 'var(--fs-14)', lineHeight: 1.55, color: 'var(--ink2)' }}>
@@ -3467,6 +3522,7 @@ const HostComposerDock = memo(function HostComposerDock({
   hintAction,
   hintTopics,
   hintTopicStates,
+  canShowHintTopics = true,
   checkpointItems,
   proactiveSpeechEnabled,
   tabletMentionOnly,
@@ -3506,6 +3562,7 @@ const HostComposerDock = memo(function HostComposerDock({
   hintAction: PcAction | undefined
   hintTopics: readonly string[]
   hintTopicStates?: readonly PcHintTopicState[]
+  canShowHintTopics?: boolean
   checkpointItems: readonly PcCheckpointItem[]
   proactiveSpeechEnabled: boolean
   tabletMentionOnly: boolean
@@ -3561,10 +3618,11 @@ const HostComposerDock = memo(function HostComposerDock({
     }
     return []
   }, [hintTopicStates, hintTopics])
-  const shouldOpenHintDialog =
+  const shouldOpenHintDialog = canShowHintTopics && (
     effectiveHintTopics.length >= 2 ||
     (effectiveHintTopics.length === 1 &&
       (effectiveHintTopics[0].hintLevelGiven > 0 || effectiveHintTopics[0].isExhausted || effectiveHintTopics[0].isSolved))
+  )
   const hasAuthoredHints = hintTopicStates !== undefined
     ? effectiveHintTopics.length > 0
     : Boolean(hintAction) || effectiveHintTopics.length > 0
@@ -4895,6 +4953,14 @@ function ProductionHost({
     return accepted
   }, [run, showEdgeHandle, setStageControlOpen])
 
+  const [emergencyDmUnlocked, setEmergencyDmUnlocked] = useState(false)
+  useEffect(() => {
+    setEmergencyDmUnlocked(false)
+  }, [session.sessionId])
+  useEffect(() => {
+    if (session.state === 'Prepared') setEmergencyDmUnlocked(false)
+  }, [session.state])
+
   const stageControlBody = (
     <StageControlBody
       state={state}
@@ -4908,11 +4974,16 @@ function ProductionHost({
       totalSeats={totalSeats}
       unjoinedCount={unjoinedCount}
       reducedMotion={reducedMotion}
+      emergencyDmUnlocked={emergencyDmUnlocked}
       onOpenQr={onOpenQr}
     />
   )
 
-  const [side, setSide] = useState<'指引'|'私发线索'|'推理进度'|'已公开的线索'|'私密音频'|'私密提交'|'专属卡授权'|null>(null)
+  const [side, setSide] = useState<'指引'|'私发线索'|'推理进度'|'已公开的线索'|'私密音频'|'私密提交'|'专属卡授权'|'应急主持'|null>(null)
+  const lockEmergencyDm = useCallback(() => {
+    setEmergencyDmUnlocked(false)
+    setSide(current => (current === '私发线索' || current === '推理进度' || current === '应急主持' ? null : current))
+  }, [])
   useEffect(() => {
     if (side && side !== '私发线索') setAdminSeatKey(null)
   }, [side])
@@ -5056,7 +5127,8 @@ function ProductionHost({
     hintAction,
     hintTopics: host.hintTopics ?? [],
     hintTopicStates: host.hintTopicStates,
-    checkpointItems: host.checkpointItems ?? [],
+    canShowHintTopics: emergencyDmUnlocked,
+    checkpointItems: emergencyDmUnlocked ? (host.checkpointItems ?? []) : [],
     proactiveSpeechEnabled: host.proactiveSpeechEnabled ?? false,
     tabletMentionOnly: host.tabletMentionOnly ?? true,
     replayableMessageId: replayableMessage?.id,
@@ -5319,18 +5391,62 @@ function ProductionHost({
               privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run}
               drawer={{ seats: tablet?.seats ?? [], portraits, unavailable, onImageError: failed }}
             />}
-            {side === '推理进度' && host.checkpointItems?.map(item => (
+            {side === '推理进度' && emergencyDmUnlocked && host.checkpointItems?.map(item => (
               <button key={item.index} className="it2 goal" role="checkbox" type="button" aria-checked={item.solved}
                 disabled={isPending(`host.set-checkpoint:${item.index}`)}
                 aria-busy={isPending(`host.set-checkpoint:${item.index}`) || undefined}
                 onClick={() => fireLocked(`host.set-checkpoint:${item.index}`, () => run({command:'host.set-checkpoint',payload:{index:item.index,topic:item.label,solved:!item.solved}}))}>
                 <span/>{item.label}
               </button>))}
+            {side === '应急主持' && (
+              emergencyDmUnlocked ? (
+                <div className="emergency-dm-panel" data-testid="emergency-dm-unlocked">
+                  <p className="emergency-dm-note" role="status">
+                    应急主持已解锁，当前屏幕可访问主持人私密控制。使用完毕后请及时重新锁定。
+                  </p>
+                  <div className="emergency-dm-actions">
+                    {(!!session.privateClueCards?.length || !!receipts.length) && (
+                      <button type="button" className="emergency-dm-btn" onClick={() => { if (narrowDrawer) setStageControlOpen(false); setSide('私发线索') }}>
+                        打开私发线索
+                      </button>
+                    )}
+                    {!!host.checkpointItems?.length && (
+                      <button type="button" className="emergency-dm-btn" onClick={() => setSide('推理进度')}>
+                        查看推理进度
+                      </button>
+                    )}
+                    <button type="button" className="emergency-dm-lock-btn" data-testid="emergency-dm-lock" onClick={lockEmergencyDm}>
+                      <Lock size={13} aria-hidden="true" />
+                      <span>重新锁定</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="emergency-dm-panel" data-testid="emergency-dm-locked">
+                  <p className="emergency-dm-title">
+                    <Lock size={14} aria-hidden="true" />
+                    <span>应急主持抽屉已锁定</span>
+                  </p>
+                  <p className="emergency-dm-note" role="note">
+                    解锁后将在当前大屏显示私发线索、推理进度与提示议题等主持人私密信息，请确认玩家未注视屏幕。
+                  </p>
+                  <button
+                    type="button"
+                    className="emergency-dm-unlock-btn"
+                    data-testid="emergency-dm-unlock"
+                    onClick={() => setEmergencyDmUnlocked(true)}
+                  >
+                    <Unlock size={13} aria-hidden="true" />
+                    <span>解锁应急主持</span>
+                  </button>
+                </div>
+              )
+            )}
           </div>
         </> : <>
           <div className="clk"><b className="num" title="仅当前环节计时"><PhaseClockText session={session} compact /></b></div>
           <div className="seats">
-            {liveSeatEntries.map(({ key, name, seat, portrait, sentCount }, k) => {
+            {liveSeatEntries.map(({ key, name, seat, portrait }, k) => {
               const matched = findOnlineSeatDevice(seat)
               const canManageAdmin = matched !== null
               const isOffline = Boolean(seat && !seat.online)
@@ -5364,7 +5480,6 @@ function ProductionHost({
                     ) : (
                       <span className="seat-initial">{Array.from(name)[0] ?? ''}</span>
                     )}
-                    {sentCount > 0 && <u title="已私发线索">{sentCount}</u>}
                   </div>
                   <span>{name}</span>
                   {isOffline && <small className="seat-off-tag">离线</small>}
@@ -5375,6 +5490,17 @@ function ProductionHost({
           </div>
           {seatAdminPopover}
           <BgmChannelStrip stage host={host} run={run}/>
+          {!emergencyDmUnlocked && (
+            <button
+              type="button"
+              className="emergency-dm-banner"
+              data-testid="emergency-dm-lock-banner"
+              onClick={() => open('应急主持')}
+            >
+              <Lock size={12} aria-hidden="true" />
+              <span>应急主持已锁定</span>
+            </button>
+          )}
           {!!released.length && <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} title={`已公开 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>
             {released.slice(-9).map((label,k) => {
               const url = approved.get(label)
@@ -5475,16 +5601,29 @@ function ProductionHost({
           </aside>
         )}
         <div className="tools"><div className="cap">
-          {(!!session.privateClueCards?.length || !!receipts.length) && <button type="button" className="ib" aria-label="私发线索" title="私发线索"
+          <button
+            type="button"
+            className={side === '应急主持' || emergencyDmUnlocked ? 'ib on' : 'ib'}
+            data-testid="emergency-dm-toggle"
+            aria-label={emergencyDmUnlocked ? '应急主持抽屉（已解锁）' : '应急主持抽屉（已锁定）'}
+            title={emergencyDmUnlocked ? '应急主持抽屉（已解锁）' : '应急主持抽屉（已锁定）'}
+            onClick={event => {
+              if (narrowDrawer && !stageControlOpen) drawerOpener.current = event.currentTarget
+              open(side === '应急主持' && (!narrowDrawer || stageControlOpen) ? null : '应急主持')
+            }}
+          >
+            {emergencyDmUnlocked ? <Unlock size={15} aria-hidden="true" /> : <Lock size={15} aria-hidden="true" />}
+          </button>
+          {emergencyDmUnlocked && (!!session.privateClueCards?.length || !!receipts.length) && <button type="button" className="ib" aria-label="私发线索" title="私发线索"
               onClick={() => { if (narrowDrawer) setStageControlOpen(false); setSide('私发线索') }}><V2Icon name="card"/></button>}
           {marker('指引','book')}
           {!!session.privateAudio && marker('私密音频','ear')}
           {!!session.submissionProgress?.length && marker('私密提交','pen')}
-          {!!host.checkpointItems?.length && marker('推理进度','chk')}
+          {emergencyDmUnlocked && !!host.checkpointItems?.length && marker('推理进度','chk')}
           {canGrant && marker('专属卡授权','pad')}
-          {revealAction && <ActionButton action={revealAction} run={run} variant="outline" testId="ctrl-reveal"/>}
+          {revealAction && <HoldActionButton action={revealAction} run={run} variant="outline" testId="ctrl-reveal"/>}
           {revealActive ? <button className="tx" type="button" onClick={()=>setTruthConsole(false)}>回到揭晓</button> :
-            completeAction && <ActionButton action={completeAction} run={run} variant="default" testId="end-cta"/>}
+            completeAction && <HoldActionButton action={completeAction} run={run} variant="default" testId="end-cta"/>}
         </div></div>
         <PhaseTimeline stage stageGuidance={session.guidance} phases={session.phases}
           advanceAction={advanceAction} revertAction={revertAction} run={run}/>
@@ -5536,7 +5675,7 @@ function ProductionHost({
             triggerRef={logTriggerRef}
           />
         )}
-        {side === '私发线索' && <Dialog open onOpenChange={value=>{if (!value) setSide(null)}}>
+        {emergencyDmUnlocked && side === '私发线索' && <Dialog open onOpenChange={value=>{if (!value) setSide(null)}}>
           <DialogContent aria-describedby={undefined} className="v2-send" showCloseButton={false}>
             <DialogTitle className="sr-only">私发线索卡</DialogTitle>
             <PrivateClueCards key={session.sessionId} session={session} seats={seats} compact={narrowDrawer} run={run} onClose={()=>setSide(null)} />
@@ -5787,6 +5926,7 @@ function ProductionHost({
                 privateAudioAction={privateAudioAction}
                 phaseAudioAction={phaseAudioAction}
                 reducedMotion={reducedMotion}
+                emergencyDmUnlocked={emergencyDmUnlocked}
                 onClose={handleCloseDrawer}
               />
             </SheetContent>
