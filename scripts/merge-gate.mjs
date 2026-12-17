@@ -2,7 +2,7 @@
 // 架构合并门禁（Merge Gate）：合入 main 前执行无损冲突预演、已淘汰旧壳清零检查、实本证据溯源与 PR 附图防伪校验。
 //
 // 用法：
-//   node scripts/merge-gate.mjs --branch <待合入分支> [--base main] [--oracle-dir <dir>] [--pr-body <file>] [--skip-ssot] [--allow-dirty] [--json]
+//   node scripts/merge-gate.mjs --branch <待合入分支> [--base main] [--oracle-dir <dir>] [--pr-body <file>] [--require-oracle-dir] [--require-pr-evidence] [--require-review-signoff] [--review-approved | --review-signoff-file <file>] [--hotfix-override <reason>] [--skip-ssot] [--allow-dirty] [--json]
 
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -63,6 +63,27 @@ export function runMergeGate(repoRoot, options = {}) {
     : (prBodyFile ? fs.readFileSync(path.resolve(prBodyFile), 'utf8') : null)
   const requireRealBook = options.requireRealBook ?? true
   const requireVersionedNames = options.requireVersionedNames ?? true
+  const requireOracleDir = Boolean(options.requireOracleDir)
+  const requirePrEvidence = Boolean(options.requirePrEvidence)
+  const requireReviewSignoff = Boolean(options.requireReviewSignoff)
+  const reviewApproved = Boolean(options.reviewApproved)
+  const reviewSignoffFile = options.reviewSignoffFile || ''
+
+  const hotfixReason = options.hotfixOverride === undefined || options.hotfixOverride === null
+    ? ''
+    : String(options.hotfixOverride).trim()
+  if (options.hotfixOverride !== undefined && options.hotfixOverride !== null && options.hotfixOverride !== '' && hotfixReason.length < 4) {
+    throw Error('--hotfix-override 必须提供明确的紧急修复原因（至少 4 个字符）')
+  }
+  const hotfixOverride = hotfixReason
+    ? {
+        active: true,
+        reason: hotfixReason,
+        recordedAt: new Date().toISOString(),
+        enforcedChecks: ['merge-tree', 'retired-shells'],
+        bypassedChecks: [],
+      }
+    : null
 
   const failures = []
   const checks = []
@@ -90,14 +111,24 @@ export function runMergeGate(repoRoot, options = {}) {
     const branchMatch = branchRef === candidate.branch
     const shaMatch = branchSha.toLowerCase() === candidate.commitSha.toLowerCase()
     const ok = branchMatch && shaMatch
-    checks.push({
-      id: 'ssot',
-      passed: ok,
-      detail: ok
-        ? `匹配单一真相指针 ${candidate.branch}@${candidate.commitSha.slice(0, 12)}`
-        : `待合入目标 (${branchRef}@${branchSha.slice(0, 12)}) 与单一真相指针 (${candidate.branch}@${candidate.commitSha.slice(0, 12)}) 不一致，防止误合非活跃/淘汰分支`,
-    })
-    if (!ok) failures.push(checks[checks.length - 1].detail)
+    if (!ok && hotfixOverride?.active) {
+      hotfixOverride.bypassedChecks.push('ssot')
+      checks.push({
+        id: 'ssot',
+        passed: true,
+        overridden: true,
+        detail: `紧急修复豁免（--hotfix-override）：已登记原因「${hotfixOverride.reason}」，豁免 SSOT 不匹配（待合入 ${branchRef}@${branchSha.slice(0, 12)} vs 指针 ${candidate.branch}@${candidate.commitSha.slice(0, 12)}）`,
+      })
+    } else {
+      checks.push({
+        id: 'ssot',
+        passed: ok,
+        detail: ok
+          ? `匹配单一真相指针 ${candidate.branch}@${candidate.commitSha.slice(0, 12)}`
+          : `待合入目标 (${branchRef}@${branchSha.slice(0, 12)}) 与单一真相指针 (${candidate.branch}@${candidate.commitSha.slice(0, 12)}) 不一致，防止误合非活跃/淘汰分支`,
+      })
+      if (!ok) failures.push(checks[checks.length - 1].detail)
+    }
   }
 
   // 2. git merge-tree 无损冲突预演（不触碰工作区与索引）
@@ -160,7 +191,7 @@ export function runMergeGate(repoRoot, options = {}) {
   })
   if (!retiredOk) failures.push(checks[checks.length - 1].detail)
 
-  // 4. 可选：核验验收产物实本溯源与待合入分支 commit 一致
+  // 4. 核验验收产物实本溯源与待合入分支 commit 一致（--require-oracle-dir 时禁止静默跳过）
   if (oracleDir) {
     try {
       const verdictPath = path.join(path.resolve(oracleDir), 'verdict.json')
@@ -189,12 +220,36 @@ export function runMergeGate(repoRoot, options = {}) {
         })
       }
     } catch (e) {
-      checks.push({ id: 'artifact-provenance', passed: false, detail: e.message })
-      failures.push(e.message)
+      if (hotfixOverride?.active) {
+        hotfixOverride.bypassedChecks.push('artifact-provenance')
+        checks.push({
+          id: 'artifact-provenance',
+          passed: true,
+          overridden: true,
+          detail: `紧急修复豁免（--hotfix-override）：已登记原因「${hotfixOverride.reason}」，豁免产物溯源失败（原错误：${e.message}）`,
+        })
+      } else {
+        checks.push({ id: 'artifact-provenance', passed: false, detail: e.message })
+        failures.push(e.message)
+      }
+    }
+  } else if (requireOracleDir) {
+    if (hotfixOverride?.active) {
+      hotfixOverride.bypassedChecks.push('artifact-provenance')
+      checks.push({
+        id: 'artifact-provenance',
+        passed: true,
+        overridden: true,
+        detail: `紧急修复豁免（--hotfix-override）：已登记原因「${hotfixOverride.reason}」，跳过缺失的 --oracle-dir 产物溯源校验`,
+      })
+    } else {
+      const msg = '已开启 --require-oracle-dir 严格模式，但未提供验收产物目录（--oracle-dir），拒绝静默跳过'
+      checks.push({ id: 'artifact-provenance', passed: false, detail: msg })
+      failures.push(msg)
     }
   }
 
-  // 5. 可选：核验 PR 正文附图链接（远程 HTTPS URL + 当前 commit SHA 防缓存穿透 + 零合成/占位黑名单）
+  // 5. 核验 PR 正文附图链接（--require-pr-evidence 时禁止静默跳过）
   if (prBody !== null) {
     const expectedRepo = options.expectedRepo !== undefined
       ? String(options.expectedRepo)
@@ -204,15 +259,86 @@ export function runMergeGate(repoRoot, options = {}) {
       expectedRepo,
       requireImages: options.requirePrImages ?? true,
     })
-    checks.push({
-      id: 'pr-evidence',
-      passed: prRes.ok,
-      detail: prRes.ok
-        ? `PR 附图与证据校验通过（共 ${prRes.images.length} 张远程 HTTPS 版本化截图，均匹配 ${branchSha.slice(0, 12)}）`
-        : `PR 附图与证据校验驳回（${prRes.errors.length} 项）：${prRes.errors.join('；')}`,
-      errors: prRes.errors,
-    })
-    if (!prRes.ok) failures.push(...prRes.errors)
+    if (!prRes.ok && hotfixOverride?.active) {
+      hotfixOverride.bypassedChecks.push('pr-evidence')
+      checks.push({
+        id: 'pr-evidence',
+        passed: true,
+        overridden: true,
+        detail: `紧急修复豁免（--hotfix-override）：已登记原因「${hotfixOverride.reason}」，豁免 PR 附图校验失败（${prRes.errors.join('；')}）`,
+        errors: prRes.errors,
+      })
+    } else {
+      checks.push({
+        id: 'pr-evidence',
+        passed: prRes.ok,
+        detail: prRes.ok
+          ? `PR 附图与证据校验通过（共 ${prRes.images.length} 张远程 HTTPS 版本化截图，均匹配 ${branchSha.slice(0, 12)}）`
+          : `PR 附图与证据校验驳回（${prRes.errors.length} 项）：${prRes.errors.join('；')}`,
+        errors: prRes.errors,
+      })
+      if (!prRes.ok) failures.push(...prRes.errors)
+    }
+  } else if (requirePrEvidence) {
+    if (hotfixOverride?.active) {
+      hotfixOverride.bypassedChecks.push('pr-evidence')
+      checks.push({
+        id: 'pr-evidence',
+        passed: true,
+        overridden: true,
+        detail: `紧急修复豁免（--hotfix-override）：已登记原因「${hotfixOverride.reason}」，跳过缺失的 --pr-body PR 证据校验`,
+      })
+    } else {
+      const msg = '已开启 --require-pr-evidence 严格模式，但未提供 PR 正文证据（--pr-body），拒绝静默跳过'
+      checks.push({ id: 'pr-evidence', passed: false, detail: msg })
+      failures.push(msg)
+    }
+  }
+
+  // 6. 可选：合入前独立审查签字校验（--require-review-signoff）
+  if (requireReviewSignoff) {
+    let signoffValid = reviewApproved
+    let signoffSource = reviewApproved ? '--review-approved' : ''
+    let signoffErr = ''
+
+    if (!signoffValid && reviewSignoffFile) {
+      const absSignoff = path.resolve(reviewSignoffFile)
+      if (!fs.existsSync(absSignoff)) {
+        signoffErr = `审查签字文件不存在：${absSignoff}`
+      } else {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(absSignoff, 'utf8'))
+          if (parsed && parsed.approved !== false && (parsed.approved === true || String(parsed.verdict || '').toLowerCase() === 'approved')) {
+            signoffValid = true
+            signoffSource = path.basename(absSignoff)
+          } else {
+            signoffErr = `审查签字文件未标记为批准（approved !== true）：${absSignoff}`
+          }
+        } catch (e) {
+          signoffErr = `审查签字文件 JSON 解析失败：${e.message}`
+        }
+      }
+    }
+
+    if (signoffValid) {
+      checks.push({
+        id: 'review-signoff',
+        passed: true,
+        detail: `合入前审查签字校验通过（来源：${signoffSource}）`,
+      })
+    } else if (hotfixOverride?.active) {
+      hotfixOverride.bypassedChecks.push('review-signoff')
+      checks.push({
+        id: 'review-signoff',
+        passed: true,
+        overridden: true,
+        detail: `紧急修复豁免（--hotfix-override）：已登记审计原因「${hotfixOverride.reason}」，豁免合入前审查签字（事后须补审计）`,
+      })
+    } else {
+      const msg = signoffErr || '已开启 --require-review-signoff，但未提供审查批准（--review-approved / --review-signoff-file）或合规紧急修复豁免（--hotfix-override <reason>）'
+      checks.push({ id: 'review-signoff', passed: false, detail: msg })
+      failures.push(msg)
+    }
   }
 
   return {
@@ -223,6 +349,7 @@ export function runMergeGate(repoRoot, options = {}) {
     branchSha,
     mergedTreeOid,
     conflictFiles,
+    hotfixOverride,
     checks,
     failures,
   }
@@ -248,12 +375,20 @@ function runCli() {
 
   const oracleDir = hasFlag('oracle-dir') ? requireArgValue('oracle-dir') : ''
   const prBodyFile = hasFlag('pr-body') ? requireArgValue('pr-body') : ''
+  const hotfixOverride = hasFlag('hotfix-override') ? requireArgValue('hotfix-override') : ''
+  const reviewSignoffFile = hasFlag('review-signoff-file') ? requireArgValue('review-signoff-file') : ''
 
   const result = runMergeGate(repoRoot, {
     base: hasFlag('base') ? requireArgValue('base') : 'main',
     branch: hasFlag('branch') ? requireArgValue('branch') : '',
     oracleDir,
     prBodyFile,
+    requireOracleDir: hasFlag('require-oracle-dir'),
+    requirePrEvidence: hasFlag('require-pr-evidence'),
+    requireReviewSignoff: hasFlag('require-review-signoff'),
+    reviewApproved: hasFlag('review-approved'),
+    reviewSignoffFile,
+    hotfixOverride,
     skipSsot: hasFlag('skip-ssot'),
     requireSsot: hasFlag('require-ssot'),
     allowDirty: hasFlag('allow-dirty'),
@@ -268,8 +403,14 @@ function runCli() {
         ? `✅ 架构合并门禁通过：${result.branchRef} (${result.branchSha.slice(0, 12)}) -> ${result.baseRef} (${result.baseSha.slice(0, 12)})`
         : `❌ 架构合并门禁驳回：${result.branchRef} (${result.branchSha.slice(0, 12)}) -> ${result.baseRef} (${result.baseSha.slice(0, 12)})`,
     )
+    if (result.hotfixOverride?.active) {
+      console.log(
+        `⚠️ 紧急修复豁免已启用（--hotfix-override）：原因「${result.hotfixOverride.reason}」（仍强制校验 merge-tree 与 retired-shells，事后须补审计）`,
+      )
+    }
     for (const c of result.checks) {
-      console.log(`  [${c.passed ? 'PASS' : 'FAIL'}] ${c.id}: ${c.detail}`)
+      const badge = c.overridden ? 'OVERRIDE' : (c.passed ? 'PASS' : 'FAIL')
+      console.log(`  [${badge}] ${c.id}: ${c.detail}`)
     }
   }
   process.exit(result.passed ? 0 : 1)

@@ -518,10 +518,17 @@ export function validatePrEvidenceBody(markdownBody, options = {}) {
       }
     }
 
-    if (seenUrls.has(raw)) {
-      errors.push(`检测到重复同名截图 URL（疑似覆盖/复贴旧图）：${raw}`)
+    let normalizedPath = parsedUrl.pathname
+    try {
+      normalizedPath = decodeURIComponent(parsedUrl.pathname)
+    } catch {
+      normalizedPath = parsedUrl.pathname
     }
-    seenUrls.add(raw)
+    const dedupKey = `${parsedUrl.origin.toLowerCase()}${normalizedPath.replace(/\/{2,}/g, '/').toLowerCase()}`
+    if (seenUrls.has(dedupKey)) {
+      errors.push(`检测到重复截图 URL（忽略查询参数与锚点后指向同一资源，禁止用 ?v=1/?v=2 凑数）：${raw}`)
+    }
+    seenUrls.add(dedupKey)
 
     // 3) 扫描图片说明与 URL 是否命中合成黑名单或占位标记
     const imgScan = scanForSyntheticContent(`${img.alt} ${raw}`)

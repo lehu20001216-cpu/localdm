@@ -41,6 +41,8 @@ export const CANDIDATE_REL_PATH = 'scripts/active-candidate.json'
 export const PNG_PROVENANCE_KEY = 'LocalDmProvenance'
 export const HTML_PROVENANCE_META = 'localdm-provenance'
 export const DEFAULT_RETIRED_PATTERNS = ['apps/pc-ui/src/styles/v2-stage.css']
+export const MIN_EVIDENCE_PNG_WIDTH = 320
+export const MIN_EVIDENCE_PNG_HEIGHT = 240
 
 const PNG_SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 
@@ -289,6 +291,23 @@ export function stampPngProvenance(pngBuf, provenance) {
   return Buffer.concat(chunks)
 }
 
+export function readPngDimensions(pngBuf) {
+  if (!Buffer.isBuffer(pngBuf) || pngBuf.length < 33 || !pngBuf.subarray(0, 8).equals(PNG_SIG)) {
+    return null
+  }
+  const length = pngBuf.readUInt32BE(8)
+  const type = pngBuf.subarray(12, 16).toString('ascii')
+  if (type !== 'IHDR' || length !== 13 || 8 + 12 + length > pngBuf.length) {
+    return null
+  }
+  const width = pngBuf.readUInt32BE(16)
+  const height = pngBuf.readUInt32BE(20)
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return null
+  }
+  return { width, height }
+}
+
 export function readPngProvenance(pngBuf) {
   if (!Buffer.isBuffer(pngBuf) || pngBuf.length < 24 || !pngBuf.subarray(0, 8).equals(PNG_SIG)) {
     return null
@@ -420,6 +439,8 @@ export function verifyArtifactProvenance(repoRoot, targetPath, options = {}) {
   const allowDirty = options.allowDirty ?? false
   const requireRealBook = options.requireRealBook ?? false
   const requireVersionedNames = options.requireVersionedNames ?? false
+  const minWidth = options.minWidth ?? MIN_EVIDENCE_PNG_WIDTH
+  const minHeight = options.minHeight ?? MIN_EVIDENCE_PNG_HEIGHT
 
   const errors = []
   let checkedCount = 0
@@ -462,7 +483,16 @@ export function verifyArtifactProvenance(repoRoot, targetPath, options = {}) {
     const rel = (path.relative(abs, filePath) || path.basename(filePath)).replaceAll('\\', '/')
     if (ext === '.png') {
       checkedCount++
-      const prov = readPngProvenance(fs.readFileSync(filePath))
+      const pngBuf = fs.readFileSync(filePath)
+      const dims = readPngDimensions(pngBuf)
+      if (!dims) {
+        errors.push(`PNG[${rel}] PNG IHDR 头部无效或尺寸异常（疑似损坏或退化占位图）`)
+      } else if (requireRealBook && (dims.width < minWidth || dims.height < minHeight)) {
+        errors.push(
+          `PNG[${rel}] 截图尺寸过小（${dims.width}x${dims.height}），实本 UI 证据要求至少 ${minWidth}x${minHeight}，拒收极小/1x1/占位 PNG`,
+        )
+      }
+      const prov = readPngProvenance(pngBuf)
       checkRecord(`PNG[${rel}]`, prov)
       if (requireVersionedNames) {
         const ver = validateVersionedFilename(path.basename(filePath), expectedHead)
