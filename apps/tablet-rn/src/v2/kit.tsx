@@ -536,6 +536,7 @@ export interface HoldGestureOptions {
   onDone: () => void;
 }
 
+const HOLD_BUSY_HANDOFF_MS = 80;
 const DEFAULT_ARM_TIMEOUT_MS = 4000;
 const ARMED_STATUS_TEXT = '已就绪，再次点击或按回车确认，按 Esc 取消';
 const CANCELED_STATUS_TEXT = '已取消确认';
@@ -560,6 +561,7 @@ export function useHoldGesture({
   const [statusMessage, setStatusMessage] = useState('');
   const armedRef = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handoffTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const completedHoldRef = useRef(false);
@@ -588,13 +590,26 @@ export function useHoldGesture({
     }
   }, [clearArmTimer]);
 
+  const clearHandoff = useCallback(() => {
+    if (handoffTimer.current === null) return;
+    clearTimeout(handoffTimer.current);
+    handoffTimer.current = null;
+  }, []);
+
   const stop = useCallback(() => {
-    if (timer.current === null) return;
-    clearTimeout(timer.current);
-    timer.current = null;
-    progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
-    latest.current.onCancel?.();
-  }, [progress]);
+    const hadHandoff = handoffTimer.current !== null;
+    clearHandoff();
+    if (timer.current !== null) {
+      clearTimeout(timer.current);
+      timer.current = null;
+      progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+      latest.current.onCancel?.();
+      return;
+    }
+    if (hadHandoff && !latest.current.busy) {
+      progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+    }
+  }, [clearHandoff, progress]);
 
   useEffect(() => {
     if (disabled || busy) {
@@ -606,12 +621,13 @@ export function useHoldGesture({
   const prevBusy = useRef(busy);
   useEffect(() => {
     if (busy) {
+      clearHandoff();
       progress.value = 1;
     } else if (prevBusy.current) {
       progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
     }
     prevBusy.current = busy;
-  }, [busy, progress]);
+  }, [busy, clearHandoff, progress]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
@@ -655,6 +671,7 @@ export function useHoldGesture({
 
   const start = useCallback(() => {
     if (disabled || latest.current.busy || timer.current !== null) return;
+    clearHandoff();
     completedHoldRef.current = false;
     // 进度是操作反馈，开了「减弱动态效果」也要走完，所以不跟随系统设置。
     progress.value = withTiming(1, { duration: holdMs, easing: Easing.linear, reduceMotion: ReduceMotion.Never });
@@ -669,18 +686,26 @@ export function useHoldGesture({
       setStatusMessage('');
       latest.current.onDone();
       if (!latest.current.busy) {
-        progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+        handoffTimer.current = setTimeout(() => {
+          handoffTimer.current = null;
+          if (!latest.current.busy) {
+            progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+          }
+        }, HOLD_BUSY_HANDOFF_MS);
       }
     }, holdMs);
     latest.current.onStart?.();
-  }, [clearArmTimer, disabled, holdMs, progress]);
+  }, [clearArmTimer, clearHandoff, disabled, holdMs, progress]);
 
   const release = useCallback(() => {
-    stop();
-    // 按满后没进入等待（比如未传 busy 或断线没发出去），进度要退回，不能停在满格
-    if (!latest.current.busy) {
-      progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+    if (timer.current !== null) {
+      stop();
+      return;
     }
+    // 按满后的交接窗口内或已进入 busy，不提前回退，避免异步状态提交前闪烁
+    if (handoffTimer.current !== null || latest.current.busy) return;
+    // 按满后没进入等待（比如未传 busy 或断线没发出去），进度要退回，不能停在满格
+    progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
   }, [progress, stop]);
 
   const press = useCallback(() => {

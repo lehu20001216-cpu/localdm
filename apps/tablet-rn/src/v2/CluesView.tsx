@@ -162,8 +162,8 @@ export function CluesView(p: CluesViewProps) {
       >
         <View style={styles.filterLeft}>
           <Tabs testID="cards-read" items={FILTERS} value={filter} onChange={value => narrow({ read: value })} />
-          <V2Pressable testID="cards-filter-bookmarked" accessibilityRole="button" accessibilityLabel="仅看已收藏"
-            accessibilityState={{ selected: bookmarkedOnly }}
+          <V2Pressable testID="cards-filter-bookmarked" accessibilityLabel="仅看已收藏"
+            {...toggleButtonA11y(bookmarkedOnly)}
             onPress={() => narrow({ bookmarkedOnly: !bookmarkedOnly })}
             style={[styles.chip, { borderColor: bookmarkedOnly ? c.acc : c.hair, backgroundColor: bookmarkedOnly ? mix(c.acc, 0.16) : 'transparent' }]}>
             <Icon name={bookmarkedOnly ? 'starFill' : 'star'} size={15} color={bookmarkedOnly ? c.acc : c.ink2} />
@@ -186,8 +186,8 @@ export function CluesView(p: CluesViewProps) {
             {facets.rounds.map(r => {
               const on = activeRound === r;
               return (
-                <V2Pressable key={`r-${r}`} testID={`cards-facet-round-${r}`} accessibilityRole="button"
-                  accessibilityLabel={`按回合筛选：${r}`} accessibilityState={{ selected: on }}
+                <V2Pressable key={`r-${r}`} testID={`cards-facet-round-${r}`}
+                  accessibilityLabel={`按回合筛选：${r}`} {...toggleButtonA11y(on)}
                   onPress={() => narrow({ round: on ? null : r })}
                   style={[styles.chip, { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' }]}>
                   <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{r}</Text>
@@ -200,8 +200,8 @@ export function CluesView(p: CluesViewProps) {
             {facets.persons.map(person => {
               const on = activePerson === person;
               return (
-                <V2Pressable key={`p-${person}`} testID={`cards-facet-person-${person}`} accessibilityRole="button"
-                  accessibilityLabel={`按人物筛选：${person}`} accessibilityState={{ selected: on }}
+                <V2Pressable key={`p-${person}`} testID={`cards-facet-person-${person}`}
+                  accessibilityLabel={`按人物筛选：${person}`} {...toggleButtonA11y(on)}
                   onPress={() => narrow({ person: on ? null : person })}
                   style={[styles.chip, { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' }]}>
                   <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{person}</Text>

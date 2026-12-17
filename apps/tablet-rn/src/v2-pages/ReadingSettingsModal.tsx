@@ -203,7 +203,7 @@ export function ReadingSettingsModal(p: ReadingSettingsModalProps) {
           <View style={[styles.row, { borderTopColor: c.hair }]}>
             <TextButton
               testID="rset-more-toggle"
-              text={moreOpen ? '收起平板设备与离线管理' : '展开平板设备与离线管理'}
+              text={moreOpen ? '收起外观与离线管理' : '展开外观与离线管理'}
               onPress={() => setMoreOpen(v => !v)}
               textStyle={styles.optionText}
             />

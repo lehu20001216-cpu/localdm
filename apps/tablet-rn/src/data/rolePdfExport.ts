@@ -17,6 +17,8 @@ function arrayBufferToBase64(buffer: ArrayBufferLike): string {
   return typeof btoa === 'function' ? btoa(binary) : Buffer.from(bytes).toString('base64');
 }
 
+export type RolePdfExportErrorCode = 'NATIVE_ONLY';
+
 export interface RolePdfExportOptions {
   /** 仅限本次显式分享：包含已拆封角色页的手写批注，不写入原稿缓存。 */
   includeLocalInk?: boolean;
@@ -31,8 +33,8 @@ export interface RolePdfExportOptions {
 export async function exportRolePdf(
   app: AppState,
   options?: RolePdfExportOptions,
-): Promise<{ ok: boolean; message: string; cancelled?: boolean; uri?: string }> {
-  if (Platform.OS === 'web') return { ok: false, message: 'PDF 导出请在平板端使用' };
+): Promise<{ ok: boolean; message: string; code?: RolePdfExportErrorCode; cancelled?: boolean; uri?: string }> {
+  if (Platform.OS === 'web') return { ok: false, code: 'NATIVE_ONLY', message: 'PDF 导出请在平板端使用' };
   const nativePdf = getNativeRolePdfModule();
   const pencil = options?.includeLocalInk ? getNativePencilKitModule() : null;
   if (pencil && !pencil.renderRolePdfPage) {
@@ -94,7 +96,7 @@ export async function shareRolePdfFile(uri: string): Promise<void> {
 /**
  * 分享前按现有流程向电脑复核身份：换局、换角色、角色本材料变了就不该再打开旧那份。
  */
-export async function verifyRolePdfAccess(app: AppState): Promise<{ ok: boolean; message: string }> {
-  if (Platform.OS === 'web') return { ok: false, message: 'PDF 导出请在平板端使用' };
+export async function verifyRolePdfAccess(app: AppState): Promise<{ ok: boolean; message: string; code?: RolePdfExportErrorCode }> {
+  if (Platform.OS === 'web') return { ok: false, code: 'NATIVE_ONLY', message: 'PDF 导出请在平板端使用' };
   return verifyRolePdfIdentity(app);
 }

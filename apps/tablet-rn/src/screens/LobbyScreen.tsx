@@ -107,7 +107,7 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
       <LobbyView adminNotice={adminNotice} stories={stories} activeIndex={index}
         onChangeIndex={i => { if (!busy && i !== index) { action.current = null; playSfx('tap'); setIndex(i); } }}
         selected={selected} peers={controls.peers} isAdmin={app.isAdmin === true} hasAdmin={app.catalog.hasAdmin === true}
-        loading={loading} unavailable={unavailable} busy={busy || controls.settings.visible} holdMs={900}
+        loading={loading} unavailable={unavailable} busy={busy} holdMs={900}
         hostAddress={controls.address} deviceCount={controls.peers.length} modalDevices={controls.devices}
         onChangePc={controls.changePc} onRefresh={() => void refresh()}
         onHoldStart={story => {

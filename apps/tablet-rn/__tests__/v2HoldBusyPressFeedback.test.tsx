@@ -296,6 +296,11 @@ describe('Part A: Shared hold hook & busy loading states', () => {
         jest.advanceTimersByTime(400);
       });
       expect(cb).toHaveBeenCalledTimes(1);
+      // Handoff window holds progress at 1 briefly so async callers can commit busy=true without flicker
+      expect(mockSharedValues[idx]!.value).toBe(1);
+      act(() => {
+        jest.advanceTimersByTime(100);
+      });
       expect(mockSharedValues[idx]!.value).toBe(0);
       act(() => {
         btn.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
@@ -371,6 +376,77 @@ describe('Part A: Shared hold hook & busy loading states', () => {
       jest.advanceTimersByTime(600);
     });
     expect(onDone).not.toHaveBeenCalled();
+
+    unmount();
+  });
+
+  test('useHoldGesture rewinds progress to 0 without lingering timer or onCancel when AppState leaves active during 80ms handoff window', () => {
+    const onCancel = jest.fn();
+    const onDone = jest.fn();
+    const renderDial = (busy: boolean) => (
+      <V2Provider dark glass="regular" reduced={false}>
+        <HoldDial testID="hold-handoff-bg" label="按住选定" holdMs={500} busy={busy} onCancel={onCancel} onDone={onDone} />
+      </V2Provider>
+    );
+
+    const { container, rerender, unmount } = mount(renderDial(false));
+    const dial = () => container.querySelector('[data-testid="hold-handoff-bg"]') as HTMLButtonElement;
+
+    // Complete hold -> enters 80ms handoff window with busy=false
+    act(() => {
+      dial().dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    });
+    act(() => {
+      jest.advanceTimersByTime(500);
+    });
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(mockSharedValues[0]!.value).toBe(1);
+    expect(jest.getTimerCount()).toBe(1);
+
+    // App goes to background during handoff window while busy is still false
+    const timingCountBefore = mockTimingCalls.length;
+    act(() => {
+      mockAppStateListeners.forEach(fn => fn('background'));
+    });
+    expect(mockSharedValues[0]!.value).toBe(0);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(jest.getTimerCount()).toBe(0);
+    expect(mockTimingCalls[mockTimingCalls.length - 1]).toEqual({
+      toValue: 0,
+      config: { ...MOTION.holdBack, reduceMotion: 'never' },
+    });
+
+    // Advancing timers past 80ms must not fire any lingering handoff callback
+    act(() => {
+      jest.advanceTimersByTime(200);
+    });
+    expect(mockTimingCalls.length).toBe(timingCountBefore + 1);
+
+    // Repeat with 'inactive' state
+    act(() => {
+      dial().dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    });
+    act(() => {
+      jest.advanceTimersByTime(500);
+    });
+    expect(onDone).toHaveBeenCalledTimes(2);
+    expect(mockSharedValues[0]!.value).toBe(1);
+    expect(jest.getTimerCount()).toBe(1);
+
+    act(() => {
+      mockAppStateListeners.forEach(fn => fn('inactive'));
+    });
+    expect(mockSharedValues[0]!.value).toBe(0);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(jest.getTimerCount()).toBe(0);
+
+    // When busy=true, backgrounding keeps progress at 1
+    rerender(renderDial(true));
+    expect(mockSharedValues[0]!.value).toBe(1);
+    act(() => {
+      mockAppStateListeners.forEach(fn => fn('background'));
+    });
+    expect(mockSharedValues[0]!.value).toBe(1);
 
     unmount();
   });

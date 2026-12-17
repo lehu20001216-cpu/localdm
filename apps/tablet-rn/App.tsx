@@ -18,6 +18,8 @@ import { RolePickScreen } from './src/screens/RolePickScreen';
 import { Shell } from './src/screens/Shell';
 import { WaitingScreen } from './src/screens/WaitingScreen';
 import { LobbyScreen } from './src/screens/LobbyScreen';
+import { V2Screen } from './src/screens/V2Screen';
+import { DisconnectConfirmModal } from './src/v2-pages/DisconnectConfirmModal';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { FONT } from './src/theme/fonts';
 import { ensureLocalFonts } from './src/theme/loadFonts';
@@ -200,6 +202,17 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
   const prevStageRef = useRef<Stage>(app.stage);
   const [cacheWaitTimedOut, setCacheWaitTimedOut] = useState(false);
   const [adminNotice, setAdminNotice] = useState(false);
+  const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
+  const isSetupStage =
+    app.stage === 'waitingStory' ||
+    app.stage === 'preparing' ||
+    app.stage === 'pickRole' ||
+    app.stage === 'waitingSeats';
+
+  useEffect(() => {
+    if (!isSetupStage) setDisconnectConfirmOpen(false);
+  }, [isSetupStage]);
+
   useEffect(() => {
     if (!app.isAdmin) {
       setAdminNotice(false);
@@ -211,8 +224,8 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
   }, [app.isAdmin]);
 
   useAndroidBack(0, true, () => {
-    if (app.stage === 'waitingStory' || app.stage === 'preparing' || app.stage === 'pickRole' || app.stage === 'waitingSeats') {
-      void app.disconnect();
+    if (isSetupStage) {
+      setDisconnectConfirmOpen(true);
     } else if (app.stage === 'inGame' && app.section !== 'book') {
       app.select('book');
     }
@@ -278,6 +291,20 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
           <Text accessibilityLiveRegion="polite" style={{color:COLORS.night.ink,fontSize:17,fontFamily:FONT.sans}}>
             你是管理员，由你带大家进入下一环节
           </Text>
+        </View>
+      )}
+      {disconnectConfirmOpen && isSetupStage && (
+        <View style={[StyleSheet.absoluteFill, { zIndex: 64 }]} pointerEvents="box-none">
+          <V2Screen>
+            <DisconnectConfirmModal
+              visible
+              onCancel={() => setDisconnectConfirmOpen(false)}
+              onConfirm={() => {
+                setDisconnectConfirmOpen(false);
+                void app.disconnect();
+              }}
+            />
+          </V2Screen>
         </View>
       )}
     </View>

@@ -1183,6 +1183,7 @@ export function StoryCoverArt({
 }) {
   const { c } = useV2();
   const [failed, setFailed] = useState<ImageSource | null>(null);
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   const colors = c.coverPalettes[Math.abs(paletteIndex) % c.coverPalettes.length]!;
   const hasImage = Boolean(source && failed !== source);
 
@@ -1201,8 +1202,34 @@ export function StoryCoverArt({
     );
   }
 
+  const columns = verticalColumns(title, 6);
+  const maxColChars = Math.max(1, ...columns.map(col => [...col].length));
+  const colCount = Math.max(1, columns.length);
+
+  let effSize = titleSize;
+  let effTop = titleTop;
+  let effRight = titleRight;
+  if (box && box.width > 0 && box.height > 0) {
+    effTop = Math.min(titleTop, Math.max(8, Math.floor(box.height * 0.14)));
+    effRight = Math.min(titleRight, Math.max(8, Math.floor(box.width * 0.14)));
+    const availH = Math.max(16, box.height - effTop - Math.min(effTop, 12));
+    const availW = Math.max(16, box.width - effRight - Math.min(effRight, 12));
+    const maxByH = availH / (maxColChars * 1.06);
+    const maxByW = availW / (colCount * 1.15);
+    effSize = Math.max(12, Math.floor(Math.min(titleSize, maxByH, maxByW)));
+  }
+
   return (
-    <View testID={publicCover ? 'story-cover-title-fallback' : undefined} style={[styles.coverArtBox, { borderRadius: radius }]}>
+    <View
+      testID={publicCover ? 'story-cover-title-fallback' : undefined}
+      onLayout={e => {
+        const { width, height } = e.nativeEvent.layout;
+        if (width > 0 && height > 0) {
+          setBox(prev => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+        }
+      }}
+      style={[styles.coverArtBox, { borderRadius: radius }]}
+    >
       <LinearGradient
         colors={colors}
         start={{ x: 0.8, y: 0.1 }}
@@ -1220,12 +1247,12 @@ export function StoryCoverArt({
           },
         ]}
       />
-      <View style={{ position: 'absolute', right: titleRight, top: titleTop }}>
+      <View style={{ position: 'absolute', right: effRight, top: effTop }}>
         <VerticalText
-          columns={verticalColumns(title, 6)}
-          size={titleSize}
-          pitch={titleSize * 1.06}
-          columnWidth={titleSize * 1.15}
+          columns={columns}
+          size={effSize}
+          pitch={effSize * 1.06}
+          columnWidth={effSize * 1.15}
           style={{ fontFamily: SONG, fontWeight: '600', color: COVER.ink }}
         />
       </View>

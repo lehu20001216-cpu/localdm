@@ -4,6 +4,7 @@ import { Platform, StyleSheet, Text, View, type ImageStyle } from 'react-native'
 import { useAndroidBack } from '../components/androidSystemUi';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
+import type { RolePdfExportErrorCode } from '../data/rolePdfExport';
 import { Rise, TextButton } from '../v2/kit';
 import { COVER, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { BackdropBlur, V2RoundButton } from './kitExtra';
@@ -14,6 +15,8 @@ export interface PdfExportModalProps {
   visible: boolean;
   busy?: boolean;
   error?: string | null;
+  errorCode?: RolePdfExportErrorCode | null;
+  nativeOnly?: boolean;
   stage: PdfExportStage;
   coverSource: ImageSource | null;
   roleName: string;
@@ -50,7 +53,7 @@ export function PdfExportModal(p: PdfExportModalProps) {
   const q = p.stage === 'pick' || p.stage === 'done' ? 100 : p.stage === 'failed' ? 30 : clamped;
   const currentPageNum = Math.max(1, Math.min(p.totalPages, Math.round((p.totalPages * clamped) / 100)));
 
-  const nativeOnly = p.stage === 'failed' && p.error === 'PDF 导出请在 iPad 上使用';
+  const nativeOnly = p.stage === 'failed' && (Boolean(p.nativeOnly) || p.errorCode === 'NATIVE_ONLY');
   const title =
     p.stage === 'pick'
       ? '导出角色本'

@@ -105,9 +105,15 @@ export function PickView(p: PickViewProps) {
     );
   };
   const status = p.phase === 'full' ? '人齐了' : p.phase === 'preparing' ? '正在准备' : `已入座，等其他人 ${p.joined} / ${p.roles.length}`;
+  const showTakenOwner = role?.state === 'taken' && p.phase === 'pick' && !p.released;
+  const ownerText = role?.owner || '已有人选';
   const faceSize = (tall ? 70 : 76) * Math.max(s, 0.8);
   const claimRight = tall ? 40 : 44;
-  const rowWidth = w - claimRight - (seated && !tall ? 430 : 150);
+  const ownerReserve = showTakenOwner && !tall ? Math.min(300, Math.max(180, Math.round(w * 0.28))) : 0;
+  const rightReserve = seated && !tall ? 430 : 150 + ownerReserve;
+  const rowWidth = Math.max(120, w - claimRight - rightReserve);
+  const fadeStop = Math.max(0, Math.min(1, 1 - 60 / rowWidth));
+  const ownerMaxW = tall ? Math.min(340, Math.max(180, w - 94)) : Math.max(160, ownerReserve - 20);
 
   return (
     <View style={StyleSheet.absoluteFill}>
@@ -162,7 +168,7 @@ export function PickView(p: PickViewProps) {
 
       {/* 人多时头像行自己横滑，不挤到认领键，右边渐隐 */}
       <FadeMask style={{ position: 'absolute', left: 0, width: rowWidth, bottom: (tall ? 60 : 44) + db }}
-        fades={[{ axis: 'x', stops: [[0, 1], [1 - 60 / rowWidth, 1], [1, 0]] }]}>
+        fades={[{ axis: 'x', stops: [[0, 1], [fadeStop, 1], [1, 0]] }]}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
         contentContainerStyle={{ gap: tall ? 12 : 20, paddingHorizontal: 54, paddingTop: 8, alignItems: 'center' }}>
         {p.roles.map((r, i) => {
@@ -192,7 +198,29 @@ export function PickView(p: PickViewProps) {
           </View>
           {p.phase === 'joined' && <RoundButton testID="seat-skip" text="先往后" label="先往后走" onPress={p.onContinue} />}
         </> : <>
-          {role?.state === 'taken' && p.phase === 'pick' && !p.released && <Text testID="role-owner" style={{ fontFamily: SONG, fontWeight: '500', fontSize: 18, color: c.ink2 }}>{role.owner || '已有人选'}</Text>}
+          {showTakenOwner && (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.ownerWrap,
+                tall
+                  ? { position: 'absolute', right: 0, bottom: 124, maxWidth: ownerMaxW }
+                  : { maxWidth: ownerMaxW },
+              ]}
+            >
+              <Text
+                testID="role-owner"
+                numberOfLines={tall ? 2 : undefined}
+                ellipsizeMode={tall ? 'tail' : undefined}
+                style={[
+                  styles.ownerText,
+                  { fontSize: tall ? 14 : 16, lineHeight: tall ? 19 : 22, color: c.ink2 },
+                ]}
+              >
+                {ownerText}
+              </Text>
+            </View>
+          )}
           {!intro && claim()}
         </>}
         {!!p.released && !seated && <TextButton testID="role-release-pick-again" text="选择座位" onPress={p.onPickAgain} textStyle={{ fontSize: 22, fontWeight: '600', color: c.acc }} />}
@@ -219,13 +247,36 @@ export function PickView(p: PickViewProps) {
             </Rise>}
           </View>
           <View pointerEvents="box-none" style={[styles.introBar, { bottom: 24 + db }]}>
-            <View style={{ flex: 1, gap: 6 }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
               <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>{role.name}</Text>
               <ScrollView style={{ maxHeight: 96 }}>
                 <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 18, lineHeight: 30, color: c.ink2 }}>{role.intro.replace(/\s*\n\s*/g, '') || '角色档案尚未公开。'}</Text>
               </ScrollView>
             </View>
-            {!seated && claim()}
+            {!seated && (
+              <View pointerEvents="box-none" style={styles.introClaimWrap}>
+                {showTakenOwner && (
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      styles.ownerWrap,
+                      { maxWidth: tall ? Math.min(220, Math.max(140, Math.round(w * 0.36))) : Math.min(280, Math.max(160, Math.round(w * 0.28))) },
+                    ]}
+                  >
+                    <Text
+                      testID="role-intro-owner"
+                      style={[
+                        styles.ownerText,
+                        { fontSize: tall ? 14 : 16, lineHeight: tall ? 19 : 22, color: c.ink2 },
+                      ]}
+                    >
+                      {ownerText}
+                    </Text>
+                  </View>
+                )}
+                {claim()}
+              </View>
+            )}
           </View>
           <View style={{ position: 'absolute', right: 44, top: 14 + dt }}>
             <Capsule><IconButton testID="role-intro-close" icon="x" label="关闭" onPress={() => setIntro(false)} /></Capsule>
@@ -250,4 +301,7 @@ export function PickView(p: PickViewProps) {
 const styles = StyleSheet.create({
   top: { position: 'absolute', zIndex: 20, left: 26, right: 26, height: 50, flexDirection: 'row', alignItems: 'center' },
   introBar: { position: 'absolute', left: 54, right: 44, flexDirection: 'row', alignItems: 'center', gap: 30 },
+  introClaimWrap: { flexDirection: 'row', alignItems: 'center', gap: 20, flexShrink: 0 },
+  ownerWrap: { flexShrink: 1, alignItems: 'flex-end' },
+  ownerText: { fontFamily: SONG, fontWeight: '500', textAlign: 'right' },
 });
