@@ -17,6 +17,8 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, runOnJS } from 'react-native-reanimated';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { toggleButtonA11y, WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import { Frame, type FrameProps } from '../v2/Frame';
 import { Capsule, IconButton, type KeyDownEventLike, Rise, Tabs, Toast, V2Pressable, webKeyProps } from '../v2/kit';
@@ -593,7 +595,12 @@ function DeckLeafSlot({
       ]}
     >
       {onPress ? (
-        <V2Pressable onPress={onPress} style={styles.leafInner}>
+        <V2Pressable
+          accessibilityRole="button"
+          accessibilityLabel="放大阅读当前页"
+          onPress={onPress}
+          style={styles.leafInner}
+        >
           {innerContent}
         </V2Pressable>
       ) : (
@@ -702,15 +709,12 @@ export function ReaderView(p: ReaderViewProps) {
     [p, maxReachableIdx, zoomIndex, isPageSealed, setZoomIndex],
   );
 
-  // 键盘左右翻页 + Esc 关浮层（Web）
+  // 键盘左右翻页（Web；浮层 Esc 关闭由 WebDialogContainer 统一管理）
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKey = (e: KeyboardEvent) => {
       if (p.pdfModal?.visible || p.settingsModal?.visible || p.seatModal?.visible || p.avatarPicker?.visible) return;
-      if (e.key === 'Escape') {
-        if (zoomIndex !== null) setZoomIndex(null);
-        else if (jumpOpen) setJumpOpen(false);
-      } else if (!jumpOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      if (!jumpOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         stepPage(e.key === 'ArrowRight' ? 1 : -1);
@@ -718,7 +722,7 @@ export function ReaderView(p: ReaderViewProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zoomIndex, jumpOpen, setZoomIndex, setJumpOpen, stepPage, p.pdfModal?.visible, p.settingsModal?.visible, p.seatModal?.visible, p.avatarPicker?.visible]);
+  }, [jumpOpen, stepPage, p.pdfModal?.visible, p.settingsModal?.visible, p.seatModal?.visible, p.avatarPicker?.visible]);
 
   useAndroidBack(40, zoomIndex !== null, () => {
     setZoomIndex(null);
@@ -869,7 +873,12 @@ export function ReaderView(p: ReaderViewProps) {
             {activeSealed ? (
               <View style={{ width: fitW, height: fitH }}>{renderSinglePageContent(active, true)}</View>
             ) : (
-              <V2Pressable onPress={() => handleOpenPageZoom(active)} style={{ width: fitW, height: fitH }}>
+              <V2Pressable
+                accessibilityRole="button"
+                accessibilityLabel="放大阅读当前页"
+                onPress={() => handleOpenPageZoom(active)}
+                style={{ width: fitW, height: fitH }}
+              >
                 {renderSinglePageContent(active, true)}
               </V2Pressable>
             )}
@@ -993,7 +1002,14 @@ export function ReaderView(p: ReaderViewProps) {
     const zoomH = Math.round(zoomW / 0.7071);
 
     return (
-      <View testID="reader-zoom-overlay" accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 40 }]}>
+      <WebDialogContainer
+        visible
+        accessibilityLabel="放大阅读"
+        onClose={() => setZoomIndex(null)}
+        testID="reader-zoom-overlay"
+        accessibilityViewIsModal
+        style={[StyleSheet.absoluteFill, { zIndex: 40 }]}
+      >
         <BackdropBlur opacity={0.94} blurPx={22} />
         <GestureDetector gesture={zoomSwipe}>
           <ScrollView
@@ -1007,6 +1023,7 @@ export function ReaderView(p: ReaderViewProps) {
               accessibilityLabel="关闭放大阅读"
               onPress={() => setZoomIndex(null)}
               style={StyleSheet.absoluteFill}
+              {...WEB_NON_FOCUSABLE_PROPS}
             />
             <View testID="reader-zoom-page" style={[styles.zoomCard, { width: zoomW, height: zoomH }]}>
               <PagePaperImage
@@ -1087,7 +1104,7 @@ export function ReaderView(p: ReaderViewProps) {
             />
           </Capsule>
         </View>
-      </View>
+      </WebDialogContainer>
     );
   };
 
@@ -1106,7 +1123,14 @@ export function ReaderView(p: ReaderViewProps) {
     }
 
     return (
-      <View testID="reader-jump-overlay" accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 30 }]}>
+      <WebDialogContainer
+        visible
+        accessibilityLabel="跳页"
+        onClose={() => setJumpOpen(false)}
+        testID="reader-jump-overlay"
+        accessibilityViewIsModal
+        style={[StyleSheet.absoluteFill, { zIndex: 30 }]}
+      >
         <BackdropBlur opacity={0.95} blurPx={24} />
         <View style={[styles.jumpHeader, { top: 14 + dt }]}>
           <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>跳页</Text>
@@ -1126,6 +1150,7 @@ export function ReaderView(p: ReaderViewProps) {
             accessibilityLabel="关闭跳页"
             onPress={() => setJumpOpen(false)}
             style={StyleSheet.absoluteFill}
+            {...WEB_NON_FOCUSABLE_PROPS}
           />
           {rows.map((row, rIdx) => (
             <View key={`row-${rIdx}`} pointerEvents="box-none" style={{ flexDirection: 'row', gap: gapCol }}>
@@ -1139,9 +1164,8 @@ export function ReaderView(p: ReaderViewProps) {
                     key={`${pageKeyFor(item)}-${item.index}`}
                     testID={`jump-cell-${item.isCover ? 'cover' : item.pageNum}`}
                     feedback="scale"
-                    accessibilityRole="button"
+                    {...toggleButtonA11y(active, { disabled })}
                     accessibilityLabel={sealed ? `第 ${item.pageNum} 页，还没拆封` : `跳转到${label}`}
-                    accessibilityState={{ disabled, selected: active }}
                     disabled={disabled}
                     onPress={() => {
                       p.onChangeIndex(item.index);
@@ -1203,7 +1227,7 @@ export function ReaderView(p: ReaderViewProps) {
             </View>
           ))}
         </ScrollView>
-      </View>
+      </WebDialogContainer>
     );
   };
 

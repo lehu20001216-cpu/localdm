@@ -15,6 +15,8 @@ namespace LocalDm.App.ViewModels;
 /// </summary>
 public sealed class SessionViewModel : ObservableObject
 {
+    private const string StorageFailedMessage = "存档写入失败，操作未生效。";
+
     private readonly CommandDispatcher _dispatcher;
     private ScriptPackage? _package;
     private PublicSessionProjection? _projection;
@@ -582,8 +584,19 @@ public sealed class SessionViewModel : ObservableObject
         SetCommandBusy(true);
         try
         {
-            var autonomyMode = AutonomyModeProvider?.Invoke() ?? HostAutonomyMode.Assisted;
-            var result = await _dispatcher.DispatchAsync(command, _package, CancellationToken.None, autonomyMode);
+            DispatchResult result;
+            try
+            {
+                var autonomyMode = AutonomyModeProvider?.Invoke() ?? HostAutonomyMode.Assisted;
+                result = await _dispatcher.DispatchAsync(command, _package, CancellationToken.None, autonomyMode);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Status = StorageFailedMessage;
+                StatusIsSuccess = false;
+                return;
+            }
+
             switch (result.Outcome)
             {
                 case DispatchOutcome.Committed when result.Projection is not null:
@@ -673,8 +686,19 @@ public sealed class SessionViewModel : ObservableObject
         SetCommandBusy(true);
         try
         {
-            var autonomyMode = AutonomyModeProvider?.Invoke() ?? HostAutonomyMode.Assisted;
-            var result = await _dispatcher.DispatchAsync(command, _package, cancellationToken, autonomyMode);
+            DispatchResult result;
+            try
+            {
+                var autonomyMode = AutonomyModeProvider?.Invoke() ?? HostAutonomyMode.Assisted;
+                result = await _dispatcher.DispatchAsync(command, _package, cancellationToken, autonomyMode);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Status = StorageFailedMessage;
+                StatusIsSuccess = false;
+                return new TabletFlowActionResult(false, nameof(DomainErrorCode.STORAGE_FAILED), StorageFailedMessage, 503);
+            }
+
             switch (result.Outcome)
             {
                 case DispatchOutcome.Committed when result.Projection is not null:
@@ -693,10 +717,14 @@ public sealed class SessionViewModel : ObservableObject
                     {
                         CheckpointGateBlocked = true;
                     }
-                    var reason = result.Rejection?.PublicReason ?? "操作被拒绝。";
+                    var isStorageFailed = result.Rejection?.Code == DomainErrorCode.STORAGE_FAILED;
+                    var reason = string.IsNullOrWhiteSpace(result.Rejection?.PublicReason)
+                        ? (isStorageFailed ? StorageFailedMessage : "操作被拒绝。")
+                        : result.Rejection.PublicReason;
+                    var httpStatus = isStorageFailed ? 503 : 409;
                     Status = reason;
                     StatusIsSuccess = false;
-                    return new TabletFlowActionResult(false, result.Rejection?.Code.ToString() ?? "REJECTED", reason, 409);
+                    return new TabletFlowActionResult(false, result.Rejection?.Code.ToString() ?? "REJECTED", reason, httpStatus);
             }
         }
         finally

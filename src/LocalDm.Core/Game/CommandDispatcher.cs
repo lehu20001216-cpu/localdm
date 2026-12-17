@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
@@ -85,7 +86,7 @@ public sealed class CommandDispatcher
         {
             return Rejected(ex.Code, ex.PublicReason);
         }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (ex is InvalidOperationException or DbException or IOException)
         {
             return Rejected(DomainErrorCode.STORAGE_FAILED, "存档写入失败，操作未生效。");
         }

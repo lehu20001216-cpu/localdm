@@ -147,9 +147,9 @@ export function PensBar({
             <ActionPressable
               key={t.key}
               testID={`${testIdPrefix}-tool-${t.key}`}
-              accessibilityRole="button"
+              accessibilityRole="radio"
               accessibilityLabel={TOOL_LABELS[t.key]}
-              accessibilityState={{ selected: active }}
+              accessibilityState={{ checked: active }}
               hitSlop={4}
               onPress={() => {
                 playSfx('tap');
@@ -203,9 +203,9 @@ export function PensBar({
               <ActionPressable
                 key={c.key}
                 testID={`${testIdPrefix}-color-${c.key}`}
-                accessibilityRole="button"
+                accessibilityRole="radio"
                 accessibilityLabel={COLOR_LABELS[c.key]}
-                accessibilityState={{ selected: active }}
+                accessibilityState={{ checked: active }}
                 onPress={() => {
                   playSfx('tap');
                   notes?.setPenColorKey?.(c.key);

@@ -1,17 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS, useAnimatedStyle, useSharedValue, withDecay, withDelay, withRepeat, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { toggleButtonA11y } from '../components/webAria';
 import { extractClueFacets, matchesClueFacets, type ClueFilterCriteria } from '../utils/clueIndex';
 import { ClueThumb, faceRatio, type CardNode, type ClueImage, type V2Clue } from './ClueCard';
 import { ClueCompare, ClueZoom, type Box } from './ClueZoom';
 import { FadeMask } from './FadeMask';
 import { Frame, type FrameProps } from './Frame';
 import { FAN_STATIC_MAX, slidingFan, slidingSlot, staticFan, type FanSlot } from './fanLayout';
-import { Icon, IconButton, Rise, Tabs, TextButton, Toast, V2Pressable } from './kit';
+import { Icon, IconButton, Rise, Tabs, TextButton, Toast, V2Pressable, V2TextInput } from './kit';
 import { MOTION, SONG, mix, useV2 } from './theme';
 
 export type ClueFilter = 'all' | 'new' | 'opened';
@@ -53,6 +54,7 @@ export function CluesView(p: CluesViewProps) {
   const [selectedRound, setSelectedRound] = useState<string | null>(null);
   const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
   const [group, setGroup] = useState<string | null>(null);
   const [zoom, setZoom] = useState<{ ids: string[]; index: number; from: Box | null } | null>(null);
   const [pair, setPair] = useState<{ first: string; second?: string } | null>(null);
@@ -173,9 +175,10 @@ export function CluesView(p: CluesViewProps) {
               <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: bookmarkedOnly ? '700' : '500', color: bookmarkedOnly ? c.acc : c.ink2 }}>已收藏</Text>
             </V2Pressable>
           </View>
-          <View style={[styles.search, { borderColor: c.ink3 }]}>
+          <View style={[styles.search, { borderColor: searchFocused ? c.acc : c.ink3 }]}>
             <Icon name="find" size={23} color={c.ink2} />
-            <TextInput testID="cards-search-input" accessibilityLabel="搜索线索" value={query} onChangeText={value => narrow({ query: value })}
+            <V2TextInput testID="cards-search-input" accessibilityLabel="搜索线索" value={query} onChangeText={value => narrow({ query: value })}
+              onFocusChange={setSearchFocused}
               placeholder="搜索线索" placeholderTextColor={c.ink3} returnKeyType="search" autoCorrect={false}
               style={[styles.input, { color: c.ink }]} />
             {!!query && <IconButton testID="cards-search-close" icon="x" size={16} label="收起搜索" style={{ width: 36 }}
@@ -360,8 +363,8 @@ function GroupRail({ groups, active, groupName, fresh, opened, count, dim, onSel
           const on = key === active;
           const part = Math.round(opened(key) * 100);
           return (
-            <V2Pressable key={key} testID={`cards-toc-${key}`} accessibilityRole="button" disabled={paused}
-              accessibilityState={{ selected: on, disabled: paused }}
+            <V2Pressable key={key} testID={`cards-toc-${key}`} disabled={paused}
+              {...toggleButtonA11y(on, { disabled: paused })}
               accessibilityLabel={`${groupName(key)}，${paused ? '暂停' : `${count(key)} 张，已翻开 ${part}%`}${fresh(key) ? '，新线索' : ''}`}
               onLayout={e => { spots.current.set(key, e.nativeEvent.layout); if (on) center(false); }}
               onPress={() => onSelect(key)} style={[styles.railItem, !paused && dim(key) && { opacity: 0.42 }]}>
@@ -466,7 +469,7 @@ const styles = StyleSheet.create({
   facetDivider: { width: 1, height: 16, marginHorizontal: 4 },
   chip: { height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
   search: { width: 230, height: 46, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1.5 },
-  input: { flex: 1, minWidth: 0, height: 46, padding: 0, fontSize: 17, outlineStyle: 'none' } as object,
+  input: { flex: 1, minWidth: 0, height: 46, padding: 0, fontSize: 17 },
   pin: { position: 'absolute', right: 48, zIndex: 9, flexDirection: 'row', alignItems: 'flex-end', gap: 16 },
   rail: { position: 'absolute', left: 0, right: 0, height: 52, zIndex: 4 },
   railItem: { height: 52, justifyContent: 'center' },

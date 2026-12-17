@@ -219,95 +219,61 @@ public sealed class TabletAppTests : IDisposable
         Assert.Equal(HttpStatusCode.Redirect, root.StatusCode);
         Assert.Equal("/app/", root.Headers.Location?.ToString());
 
-        // 旧网页外壳的脚本不再提供；/app/ 静态托管与 /tablet/* 接口照常。
+        // 旧网页外壳的脚本与已退役的 Flutter /app/ 静态托管不再提供；/tablet/* 接口与根路径会话 Cookie 照常。
         Assert.Equal(
             HttpStatusCode.NotFound,
             (await client.GetAsync("/_framework/blazor.web.js", ct)).StatusCode);
     }
 
     [Fact]
-    public async Task Flutter_web_backup_app_and_shader_assets_are_served()
+    public async Task Retired_flutter_web_app_is_not_served_while_session_redirects_and_api_remain_active()
     {
         var ct = TestContext.Current.CancellationToken;
-        var emptyRoot = Path.Combine(Path.GetTempPath(), "localdm-flutter-repo-" + Guid.NewGuid().ToString("N"));
-        var publishedRoot = Path.Combine(Path.GetTempPath(), "localdm-flutter-pub-" + Guid.NewGuid().ToString("N"));
-        // New Git worktrees lack ignored Flutter build output; synthesize the static assets.
-        var sourceFlutterRoot = Path.Combine(emptyRoot, "apps", "tablet", "build", "web");
-        Directory.CreateDirectory(Path.Combine(sourceFlutterRoot, "assets", "shaders"));
-        await File.WriteAllTextAsync(
-            Path.Combine(sourceFlutterRoot, "index.html"),
-            "<!doctype html><html><body><script src=\"flutter_bootstrap.js\"></script></body></html>",
-            ct);
-        await File.WriteAllTextAsync(
-            Path.Combine(sourceFlutterRoot, "assets", "shaders", "ink_sparkle.frag"),
-            "void main() {}", ct);
-        Directory.CreateDirectory(Path.Combine(publishedRoot, "wwwroot", "app"));
-        await File.WriteAllTextAsync(Path.Combine(publishedRoot, "wwwroot", "app", "index.html"), "<!-- published-app -->", ct);
-        await File.WriteAllTextAsync(Path.Combine(publishedRoot, "wwwroot", "app", "test.frag"), "void main() {}", ct);
+        var tempRoot = Path.Combine(Path.GetTempPath(), "localdm-tablet-host-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
 
         try
         {
-            var repoApp = TabletWebHost.Create(
+            var hostApp = TabletWebHost.Create(
                 new SwitchableTabletContent(),
                 new EmptyPublicFeedSource(),
                 ["--urls", TabletTestEndpoint.ListenUrl],
-                emptyRoot);
-            var repoPort = await TabletTestEndpoint.StartAsync(repoApp, ct);
+                tempRoot);
+            var port = await TabletTestEndpoint.StartAsync(hostApp, ct);
             try
             {
                 using var handler = new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false };
-                using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{repoPort}") };
+                using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
 
                 using var noSlash = await client.GetAsync("/app?stage=inGame", ct);
                 Assert.Equal(HttpStatusCode.Redirect, noSlash.StatusCode);
                 Assert.Equal("/app/?stage=inGame", noSlash.Headers.Location?.ToString());
-
-                using var indexResponse = await client.GetAsync("/app/", ct);
-                Assert.Equal(HttpStatusCode.OK, indexResponse.StatusCode);
-                Assert.Contains("flutter_bootstrap.js", await indexResponse.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
-                // 页面与脚本必须每次回源校验：平板上刷了新版却拿旧脚本会出怪行为。
-                Assert.Equal("no-cache", indexResponse.Headers.CacheControl?.ToString());
                 Assert.Contains(
-                    indexResponse.Headers.GetValues("Set-Cookie"),
+                    noSlash.Headers.GetValues("Set-Cookie"),
                     c => c.StartsWith(TabletSessions.CookieName + "=", StringComparison.Ordinal));
 
-                using var fragResponse = await client.GetAsync("/app/assets/shaders/ink_sparkle.frag", ct);
-                Assert.Equal(HttpStatusCode.OK, fragResponse.StatusCode);
-            }
-            finally
-            {
-                await repoApp.StopAsync(ct);
-                await repoApp.DisposeAsync();
-            }
+                using var appIndex = await client.GetAsync("/app/", ct);
+                Assert.Equal(HttpStatusCode.NotFound, appIndex.StatusCode);
+                Assert.Contains(
+                    appIndex.Headers.GetValues("Set-Cookie"),
+                    c => c.StartsWith(TabletSessions.CookieName + "=", StringComparison.Ordinal));
 
-            var pubApp = TabletWebHost.Create(
-                new SwitchableTabletContent(),
-                new EmptyPublicFeedSource(),
-                ["--urls", TabletTestEndpoint.ListenUrl],
-                publishedRoot);
-            var pubPort = await TabletTestEndpoint.StartAsync(pubApp, ct);
-            try
-            {
-                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{pubPort}") };
-                Assert.Equal("<!-- published-app -->", await client.GetStringAsync("/app/", ct));
-                using var frag = await client.GetAsync("/app/test.frag", ct);
-                Assert.Equal(HttpStatusCode.OK, frag.StatusCode);
-                Assert.Equal("void main() {}", await frag.Content.ReadAsStringAsync(ct));
+                using var identify = await client.GetAsync("/tablet/identify", ct);
+                Assert.Equal(HttpStatusCode.OK, identify.StatusCode);
+                using var ping = await client.GetAsync("/tablet/ping", ct);
+                Assert.Equal(HttpStatusCode.OK, ping.StatusCode);
             }
             finally
             {
-                await pubApp.StopAsync(ct);
-                await pubApp.DisposeAsync();
+                await hostApp.StopAsync(ct);
+                await hostApp.DisposeAsync();
             }
         }
         finally
         {
-            foreach (var dir in new[] { emptyRoot, publishedRoot })
+            if (Directory.Exists(tempRoot))
             {
-                if (Directory.Exists(dir))
-                {
-                    Directory.Delete(dir, recursive: true);
-                }
+                Directory.Delete(tempRoot, recursive: true);
             }
         }
     }
@@ -640,7 +606,7 @@ public sealed class TabletAppTests : IDisposable
             using var handler = new HttpClientHandler { UseCookies = true, AllowAutoRedirect = false };
             using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             using var root = await client.GetAsync("/", ct);
-            // This API-only host issues a session redirect, not a Flutter app build.
+            // This API-only host issues a session cookie and redirects to /app/.
             Assert.Equal(HttpStatusCode.Redirect, root.StatusCode);
             Assert.Equal("/app/", root.Headers.Location?.ToString());
             Assert.Contains(root.Headers.GetValues("Set-Cookie"),

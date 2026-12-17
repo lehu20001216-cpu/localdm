@@ -17,6 +17,7 @@ import Animated, {
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
 import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { APP_MOTION } from '../theme/appMotion';
+import { WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
 import { verticalColumns } from '../v2/fanLayout';
 import { Capsule, HoldDial, type HoldProps, Icon, type KeyDownEventLike, Rise, V2Pressable, VerticalText, useHoldGesture, webKeyProps } from '../v2/kit';
 import { COVER, SHADOW, SONG, mix, useV2 } from '../v2/theme';
@@ -786,6 +787,7 @@ export function BackdropBlur({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={label ?? '关闭'}
+          {...WEB_NON_FOCUSABLE_PROPS}
           onPress={onPress}
           style={StyleSheet.absoluteFill}
         />

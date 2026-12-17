@@ -104,7 +104,7 @@ describe('生产主持台 P3', () => {
     }))
     renderHost(snapshot)
     fireEvent.click(screen.getByTestId('catalog-pill'))
-    const catalog = screen.getByRole('region', { name: '全部环节目录' })
+    const catalog = screen.getByRole('dialog', { name: '全部环节目录' })
     expect(catalog).toHaveTextContent('终局')
     expect(catalog).toHaveTextContent('终章')
     expect(within(catalog).getAllByRole('button', { name: /^第 \d+ 环/ })).toHaveLength(titles.length)
@@ -144,7 +144,7 @@ describe('生产主持台 P3', () => {
 
     const pill = screen.getByTestId('catalog-pill')
     fireEvent.click(pill)
-    const catalog = screen.getByRole('region', { name: '全部环节目录' })
+    const catalog = screen.getByRole('dialog', { name: '全部环节目录' })
     expect(catalog).toBeVisible()
     expect(catalog).toHaveTextContent('第一幕')
     expect(catalog).toHaveTextContent('终幕')
@@ -156,17 +156,18 @@ describe('生产主持台 P3', () => {
     fireEvent.click(node15)
     expect(catalog).toHaveTextContent(/只读预览|仅支持预览/)
     expect(screen.queryByRole('button', { name: '跳过去' })).toBeNull()
+    fireEvent.click(screen.getByTestId('catalog-jump-cancel'))
 
     // 点击收起目录关闭面板
     fireEvent.click(screen.getByRole('button', { name: '收起目录' }))
-    expect(screen.queryByRole('region', { name: '全部环节目录' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
 
     // 点击推进按钮时立即执行推进
     fireEvent.click(pill)
-    expect(screen.getByRole('region', { name: '全部环节目录' })).toBeVisible()
+    expect(screen.getByRole('dialog', { name: '全部环节目录' })).toBeVisible()
     fireEvent.click(screen.getByTestId('flow-cta'))
     expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
-    expect(screen.queryByRole('region', { name: '全部环节目录' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
   })
 
   it('prefers-reduced-motion 下关闭态目录与弹窗保持不可见', () => {
@@ -187,7 +188,7 @@ describe('生产主持台 P3', () => {
     }))
     renderHost(snapshot)
 
-    expect(screen.queryByRole('region', { name: '全部环节目录' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
     expect(screen.getByTestId('catalog-pill')).toHaveAttribute('aria-expanded', 'false')
   })
 
@@ -263,9 +264,9 @@ describe('生产主持台 P3', () => {
     expect(sent).toContainEqual({ command: 'host.toggle-bgm', payload: {} })
     fireEvent.click(within(bgmStrip).getByTestId('bgm-play-toggle'))
     expect(sent).toContainEqual({ command: 'host.toggle-bgm-play', payload: {} })
-    fireEvent.click(within(bgmStrip).getByTestId('bgm-list-toggle'))
+    fireEvent.keyDown(within(bgmStrip).getByTestId('bgm-list-toggle'), { key: 'Enter' })
     const pop = screen.getByTestId('bgm-popover')
-    fireEvent.click(within(pop).getByRole('option', { name: /真相揭晓/ }))
+    fireEvent.click(within(pop).getByRole('menuitemradio', { name: /真相揭晓/ }))
     expect(sent).toContainEqual({ command: 'host.select-bgm', payload: { trackId: 'bgm-2-reveal' } })
     fireEvent.change(within(bgmStrip).getByRole('slider', { name: '背景音乐音量' }), { target: { value: '42' } })
     expect(sent).toContainEqual({ command: 'host.set-bgm-volume', payload: { volume: 42 } })
@@ -583,7 +584,7 @@ describe('生产主持台 P3', () => {
       joinedRoles: ['一号位', '二号位'],
       roles: ['一号位', '二号位'].map(label => ({ label, admin: false, cards: [] })),
       qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
-      devices: [],
+      devices: [{ id: 'd1', label: '一号位 的平板', roleName: '一号位', admin: true, online: true }],
     }
     const adapter = {
       getShellState: () => snapshot,
@@ -641,7 +642,7 @@ describe('生产主持台 P3', () => {
 
     // 28 环目录不含写死的第 9/11/15/27 环台词
     fireEvent.click(screen.getByTestId('catalog-pill'))
-    const dir = screen.getByRole('region', { name: '全部环节目录' })
+    const dir = screen.getByRole('dialog', { name: '全部环节目录' })
     expect(dir.innerHTML).not.toContain('开放一楼大厅与书房搜证')
     expect(dir.innerHTML).not.toContain('解锁二楼密室与阁楼')
   })
@@ -699,5 +700,85 @@ describe('生产主持台 P3', () => {
 
     const inspector = screen.getByTestId('stage-inspector')
     expect(inspector).toBeVisible()
+  })
+
+  it('BGM 音量滑块快速拖动合并派发、抑制拖动中旧快照回弹，并在松手/失焦/卸载时补发最终值', async () => {
+    vi.useFakeTimers()
+    let current = makeSnapshot()
+    current.host.currentBgmId = 'bgm-1'
+    current.host.currentBgmName = '雨夜低语'
+    current.host.bgmVolume = 50
+    current.host.bgmTracks = [{ id: 'bgm-1', title: '雨夜低语', phaseTitle: '第一幕' }]
+    const listeners = new Set<() => void>()
+    const volumes: number[] = []
+    let failNext = false
+    const adapter = {
+      getShellState: () => current,
+      subscribeShell: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+      readShellState: async () => current,
+      dispose: () => {},
+      command: vi.fn(async (request: PcActionRequest) => {
+        if (request.command === 'host.set-bgm-volume') {
+          volumes.push(request.payload.volume)
+          if (failNext) {
+            failNext = false
+            throw new Error('host-rejected')
+          }
+        }
+        return { accepted: true, command: request.command }
+      }),
+    } as unknown as WebView2Adapter
+
+    const { unmount } = render(<ProductionShell adapter={adapter} />)
+    const slider = screen.getByTestId('bgm-volume-slider') as HTMLInputElement
+
+    // 快速 0..100 拖动：前缘立即发 1，中间合并，松手补发 100
+    fireEvent.pointerDown(slider)
+    for (let v = 1; v <= 100; v++) {
+      fireEvent.change(slider, { target: { value: String(v) } })
+    }
+    expect(volumes).toEqual([1])
+    expect(slider.value).toBe('100')
+    expect(screen.getByTestId('bgm-volume-value')).toHaveTextContent('100%')
+
+    // 拖动中途宿主推回旧快照 40，不应覆盖本地 volumeDraft
+    current = { ...current, host: { ...current.host, bgmVolume: 40 } }
+    act(() => { listeners.forEach(l => l()) })
+    expect(slider.value).toBe('100')
+
+    // 松手立即冲刷最终值 100
+    await act(async () => {
+      fireEvent.pointerUp(slider)
+      await Promise.resolve()
+    })
+    expect(volumes).toEqual([1, 100])
+
+    // 失焦与卸载冲刷未发送的最新值
+    await act(async () => { vi.advanceTimersByTime(100); await Promise.resolve() })
+    fireEvent.change(slider, { target: { value: '60' } })
+    fireEvent.change(slider, { target: { value: '68' } })
+    expect(volumes).toEqual([1, 100, 60])
+    await act(async () => {
+      fireEvent.blur(slider)
+      await Promise.resolve()
+    })
+    expect(volumes).toEqual([1, 100, 60, 68])
+
+    // 失败时回同步 serverVolume
+    await act(async () => { vi.advanceTimersByTime(100); await Promise.resolve() })
+    failNext = true
+    await act(async () => {
+      fireEvent.change(slider, { target: { value: '25' } })
+      await Promise.resolve()
+    })
+    expect(slider.value).toBe('40')
+
+    // 卸载前有挂起值时自动冲刷一次
+    await act(async () => { vi.advanceTimersByTime(100); await Promise.resolve() })
+    fireEvent.change(slider, { target: { value: '70' } })
+    fireEvent.change(slider, { target: { value: '82' } })
+    expect(volumes.at(-1)).toBe(70)
+    unmount()
+    expect(volumes.at(-1)).toBe(82)
   })
 })

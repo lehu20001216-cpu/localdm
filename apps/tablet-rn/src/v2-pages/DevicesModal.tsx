@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import { IconButton, Rise } from '../v2/kit';
 import { SHADOW, SONG, mix, useV2 } from '../v2/theme';
@@ -24,6 +25,7 @@ export interface DevicesModalProps {
 /** 已连平板列表弹窗（对应设计稿 .dg.dvl 与 DevicesPopover.tsx）。 */
 export function DevicesModal({ visible, devices, onClose }: DevicesModalProps) {
   const { c, w, h } = useV2();
+  const titleId = useId();
 
   useAndroidBack(62, visible, () => {
     onClose();
@@ -36,7 +38,15 @@ export function DevicesModal({ visible, devices, onClose }: DevicesModalProps) {
   const onlineCount = devices.filter(d => d.online).length;
 
   return (
-    <View testID="devices-modal" accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}>
+    <WebDialogContainer
+      visible={visible}
+      onClose={onClose}
+      labelledBy={titleId}
+      accessibilityLabel={`已连 ${onlineCount} 台平板`}
+      testID="devices-modal"
+      accessibilityViewIsModal
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+    >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={onClose} label="关闭平板列表" />
       <Rise
         from={22}
@@ -52,7 +62,7 @@ export function DevicesModal({ visible, devices, onClose }: DevicesModalProps) {
         ]}
       >
         <View style={styles.header}>
-          <Text accessibilityRole="header" style={[styles.title, { color: c.ink }]}>
+          <Text id={titleId} nativeID={titleId} accessibilityRole="header" style={[styles.title, { color: c.ink }]}>
             已连 {onlineCount} 台平板
           </Text>
           <IconButton testID="devices-close-btn" icon="x" label="关闭" onPress={onClose} />
@@ -78,7 +88,7 @@ export function DevicesModal({ visible, devices, onClose }: DevicesModalProps) {
           )}
         </ScrollView>
       </Rise>
-    </View>
+    </WebDialogContainer>
   );
 }
 

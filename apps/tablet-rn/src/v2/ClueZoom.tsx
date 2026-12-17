@@ -7,6 +7,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
+import { WEB_NON_FOCUSABLE_PROPS, toggleButtonA11y } from '../components/webAria';
 import { rubberPosition, swipeSpring, swipeTarget, usePagedPosition } from '../utils/pagedPosition';
 import { ClueFace, faceRatio, faceSide, type ClueImage, type V2Clue } from './ClueCard';
 import { Capsule, IconButton, Rise, TextButton } from './kit';
@@ -314,7 +316,13 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   const barOpacity = useAnimatedStyle(() => ({ opacity: p0.value }));
   if (!clue) return null;
   return (
-    <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
+    <WebDialogContainer
+      visible
+      onClose={close}
+      accessibilityLabel={`${p.groupName(clue.group)} 编号 ${clue.order}`}
+      accessibilityViewIsModal
+      style={[StyleSheet.absoluteFill, { zIndex: 50 }]}
+    >
       <Veil p={p0} />
       <GestureDetector gesture={gesture}>
         <Animated.View collapsable={false} style={[StyleSheet.absoluteFill, fly]}>
@@ -342,7 +350,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
         <Capsule style={styles.zoomBarCapsule}>
           <IconButton testID="clue-zoom-prev" icon="prv" label="上一张" disabled={index === 0} onPress={() => go(index - 1)} />
           <IconButton testID="clue-zoom-flip" icon="flip" label={flipLabel(clue)} onPress={() => { setPeek(false); p.onFlip(clue.id); }} />
-          <TextButton testID="cards-focus-seen-btn" text={seenLabel(clue)} on={clue.seen} accessibilityState={{ selected: clue.seen }}
+          <TextButton testID="cards-focus-seen-btn" text={seenLabel(clue)} on={clue.seen} {...toggleButtonA11y(clue.seen)}
             onPress={() => p.onToggleSeen(clue.id)} style={{ paddingHorizontal: 14 }} />
           {p.onToggleBookmark && (
             <IconButton testID="cards-focus-bookmark-btn" icon={clue.bookmarked ? 'starFill' : 'star'} label={bookmarkLabel(clue)}
@@ -358,7 +366,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
           <IconButton testID="clue-zoom-close" icon="x" label="关闭" onPress={close} />
         </Capsule>
       </Animated.View>
-    </View>
+    </WebDialogContainer>
   );
 }
 
@@ -427,9 +435,15 @@ export function ClueCompare({ first, second, onSwap, ...p }: Shared & { first: V
 
   const stack = tall && Math.max(first.ratio, second.ratio) > 1;
   return (
-    <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
+    <WebDialogContainer
+      visible
+      onClose={p.onClose}
+      accessibilityLabel="并排查看线索卡"
+      accessibilityViewIsModal
+      style={[StyleSheet.absoluteFill, { zIndex: 50 }]}
+    >
       <Veil />
-      <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="关闭并排查看" onPress={p.onClose} />
+      <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="关闭并排查看" {...WEB_NON_FOCUSABLE_PROPS} onPress={p.onClose} />
       <View testID="comparison-panes" pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.center, { flexDirection: stack ? 'column' : 'row', gap: stack ? 8 : 40, paddingBottom: 56 + db }]}>
         {[first, second].map((clue, i) => {
           const paneIdx = (i === 0 ? 0 : 1) as 0 | 1;
@@ -457,7 +471,7 @@ export function ClueCompare({ first, second, onSwap, ...p }: Shared & { first: V
           <IconButton testID="clue-compare-close" icon="x" label="关闭" onPress={p.onClose} />
         </Capsule>
       </View>
-    </View>
+    </WebDialogContainer>
   );
 }
 
@@ -559,10 +573,10 @@ function Pane({
         <IconButton icon="flip" size={20} label={`${name}，${flipLabel(clue)}`} onPress={() => { setPeek(false); p.onFlip(clue.id); }} />
         {p.onToggleBookmark && (
           <IconButton testID={`compare-bookmark-btn-${clue.id}`} icon={clue.bookmarked ? 'starFill' : 'star'} size={20}
-            label={`${name}，${bookmarkLabel(clue)}`} on={!!clue.bookmarked} accessibilityState={{ selected: !!clue.bookmarked }}
+            label={`${name}，${bookmarkLabel(clue)}`} on={!!clue.bookmarked} {...toggleButtonA11y(!!clue.bookmarked)}
             onPress={() => p.onToggleBookmark?.(clue.id)} />
         )}
-        <TextButton text={seenLabel(clue)} label={`${name}，${seenLabel(clue)}`} on={clue.seen} accessibilityState={{ selected: clue.seen }}
+        <TextButton text={seenLabel(clue)} label={`${name}，${seenLabel(clue)}`} on={clue.seen} {...toggleButtonA11y(clue.seen)}
           onPress={() => p.onToggleSeen(clue.id)} textStyle={{ fontSize: 17 }} />
         <IconButton
           testID={`clue-compare-pane-${paneIndex}-zoom-out`}

@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Storage;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.App.PcUi;
@@ -106,10 +107,7 @@ internal static class CoverSelectionStore
         {
             using var existing = PublicCoverStore.Open(path, Limit, out _);
         }
-        var temporary = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
-        using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            output.Write(bytes);
-        File.Move(temporary, path, overwrite: true);
+        AtomicFileWriter.WriteAllBytes(path, bytes);
         return png is null ? null : Load(packagesDir, p) ?? throw new InvalidDataException();
     }
 }

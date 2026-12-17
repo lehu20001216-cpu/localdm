@@ -11,6 +11,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import { ClueThumb, type CardNode, type ClueImage, type V2Clue } from '../v2/ClueCard';
 import { FAN_STATIC_MAX, slidingFan, slidingSlot, staticFan, type FanSlot } from '../v2/fanLayout';
@@ -76,7 +77,14 @@ export function ClueFanGallery({
   const useSliding = shownClues.length > FAN_STATIC_MAX;
 
   return (
-    <View accessibilityViewIsModal testID="chat-fan-gallery" style={[StyleSheet.absoluteFill, { zIndex: 48 }]}>
+    <WebDialogContainer
+      visible={visible}
+      onClose={onClose}
+      accessibilityLabel="公开线索"
+      accessibilityViewIsModal
+      testID="chat-fan-gallery"
+      style={[StyleSheet.absoluteFill, { zIndex: 48 }]}
+    >
       <BackdropBlur opacity={0.93} blurPx={26} onPress={onClose} label="关闭线索画廊" />
       <View style={[styles.hd, { top: 16 + dt }]}>
         <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>公开线索</Text>
@@ -93,7 +101,7 @@ export function ClueFanGallery({
           <StaticGallery clues={shownClues} image={image} groupName={groupName} onOpen={onOpenCard} onBlank={onClose} w={w} h={fanH} s={s} tall={tall} />
         )}
       </View>
-    </View>
+    </WebDialogContainer>
   );
 }
 
