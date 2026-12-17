@@ -328,13 +328,21 @@
       "summary": "麦克风点一下开始，再点一下结束；识别出的文字进输入框，不自动发送",
       "probes": [
         {
-          "file": "apps/tablet-rn/src/screens/TalkScreen.tsx",
+          "file": "apps/tablet-rn/src/data/useVoiceRecorderController.ts",
           "mustMatch": [
             "useAudioRecorder",
             "finishVoiceInputTask",
+            "toggleVoice"
+          ],
+          "description": "共享语音录音控制器实现点按切换录音与识别任务收尾"
+        },
+        {
+          "file": "apps/tablet-rn/src/screens/TalkScreen.tsx",
+          "mustMatch": [
+            "useVoiceRecorderController",
             "TextInput"
           ],
-          "description": "平板对话页点按录音并将识别文本填入输入框"
+          "description": "平板对话页接入语音录音控制器并将识别文本填入输入框"
         }
       ]
     },
@@ -503,7 +511,9 @@
           "file": "apps/pc-ui/src/ProductionShell.tsx",
           "mustMatch": [
             "const\\s+requiresAdmin\\s*=\\s*arrivalSeats\\.some\\(s\\s*=>\\s*s\\.joined\\)\\s*&&\\s*!arrivalSeats\\.some\\(s\\s*=>\\s*s\\.joined\\s*&&\\s*s\\.admin\\s*&&\\s*s\\.online\\)",
-            "先选一位在线平板作为管理员，再开始本局"
+            "enabled:\\s*startAction\\.enabled\\s*&&\\s*!requiresAdmin",
+            "const\\s+pairRequiresAdmin\\s*=\\s*roster\\.length\\s*>\\s*0",
+            "const\\s+pairCanStart\\s*=\\s*Boolean\\(startAction\\?\\.enabled\\)\\s*&&\\s*!pairRequiresAdmin"
           ],
           "description": "PC 端生产开局门禁要求有平板入座时必须先选定在座且在线管理员"
         },
