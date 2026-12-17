@@ -28,7 +28,7 @@ import {
 import type { ClueCard } from '../data/models';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
-import { clueMentions } from '../utils/clueIndex';
+import { clueMentions, extractClueFacets, matchesClue, matchesClueFacets } from '../utils/clueIndex';
 import { ClueFace, ClueThumb, faceRatio, faceSide, type CardNode, type ClueImage, type V2Clue } from '../v2/ClueCard';
 import { ClueZoom, type Box } from '../v2/ClueZoom';
 import { FadeMask } from '../v2/FadeMask';
@@ -183,6 +183,7 @@ export interface ChatCoreProps {
   onPressHostAvatar?: () => void;
   onFlipClue: (id: string) => void;
   onToggleClueSeen: (id: string) => void;
+  onToggleClueBookmark?: (id: string) => void;
   onClueShown: (id: string) => void;
   onJumpToClues?: (id?: string) => void;
   onViewerChange?: (open: boolean) => void;
@@ -221,6 +222,10 @@ export function ChatCore(p: ChatCoreProps) {
   const [plusOpen, setPlusOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetDraftIds, setSheetDraftIds] = useState<string[]>([]);
+  const [sheetQuery, setSheetQuery] = useState('');
+  const [sheetBookmarkedOnly, setSheetBookmarkedOnly] = useState(false);
+  const [sheetRound, setSheetRound] = useState<string | null>(null);
+  const [sheetPerson, setSheetPerson] = useState<string | null>(null);
   const [zoom, setZoom] = useState<{ album: readonly V2Clue[]; index: number; from: Box | null } | null>(null);
   const [gallery, setGallery] = useState<{ clues: readonly V2Clue[]; side: 'front' | 'back' } | null>(null);
 
@@ -383,8 +388,47 @@ export function ChatCore(p: ChatCoreProps) {
   const openSheet = useCallback(() => {
     setPlusOpen(false);
     setSheetDraftIds([...p.attachedCardIds]);
+    setSheetQuery('');
+    setSheetBookmarkedOnly(false);
+    setSheetRound(null);
+    setSheetPerson(null);
     setSheetOpen(true);
   }, [p.attachedCardIds]);
+
+  const clueIndexById = useMemo(
+    () => new Map((p.clueIndexCards ?? []).map(card => [card.cardId, card])),
+    [p.clueIndexCards],
+  );
+  const sheetFacets = useMemo(() => extractClueFacets(p.availableCards), [p.availableCards]);
+  const hasSheetFacets = sheetFacets.rounds.length > 0 || sheetFacets.persons.length > 0;
+  const activeSheetRound = sheetRound && sheetFacets.rounds.includes(sheetRound) ? sheetRound : null;
+  const activeSheetPerson = sheetPerson && sheetFacets.persons.includes(sheetPerson) ? sheetPerson : null;
+  const filteredSheetCards = useMemo(() => {
+    const criteria = {
+      bookmarkedOnly: sheetBookmarkedOnly,
+      round: activeSheetRound,
+      person: activeSheetPerson,
+      query: sheetQuery,
+    };
+    return p.availableCards.filter(card =>
+      matchesClueFacets(card, criteria, q => {
+        const indexCard = clueIndexById.get(card.id);
+        if (indexCard) return matchesClue(indexCard, q, card.opened);
+        const norm = q.trim().toLowerCase();
+        return (
+          card.group.toLowerCase().includes(norm) ||
+          p.groupName(card.group).toLowerCase().includes(norm) ||
+          String(card.order) === norm
+        );
+      }),
+    );
+  }, [p, clueIndexById, sheetBookmarkedOnly, activeSheetRound, activeSheetPerson, sheetQuery]);
+  const clearSheetFilters = useCallback(() => {
+    setSheetQuery('');
+    setSheetBookmarkedOnly(false);
+    setSheetRound(null);
+    setSheetPerson(null);
+  }, []);
 
   const commitSheet = useCallback(() => {
     if (p.availableCards.length === 0 || sheetDraftIds.length === 0) return;
@@ -933,7 +977,7 @@ export function ChatCore(p: ChatCoreProps) {
             style={[
               styles.sheet,
               {
-                height: 430 + db,
+                height: (p.availableCards.length > 0 ? 484 : 430) + db,
                 paddingBottom: db,
                 backgroundColor: mix(c.pop, 0.96),
                 boxShadow: `0 -30px 80px ${mix(c.bg, 0.45)}, 0 0 0 1px ${c.hair}`,
@@ -959,19 +1003,114 @@ export function ChatCore(p: ChatCoreProps) {
                 onPress={commitSheet}
               />
             </View>
+            {p.availableCards.length > 0 && (
+              <View style={styles.sheetFilterBar}>
+                <View style={[styles.sheetSearch, { borderColor: c.ink3 }]}>
+                  <Icon name="find" size={18} color={c.ink2} />
+                  <TextInput
+                    testID="clue-picker-search-input"
+                    accessibilityLabel="搜索线索卡"
+                    value={sheetQuery}
+                    onChangeText={setSheetQuery}
+                    placeholder="搜索线索"
+                    placeholderTextColor={c.ink3}
+                    returnKeyType="search"
+                    autoCorrect={false}
+                    style={[styles.sheetSearchInput, { color: c.ink }]}
+                  />
+                  {!!sheetQuery && (
+                    <IconButton
+                      testID="clue-picker-search-clear"
+                      icon="x"
+                      size={14}
+                      label="清空线索搜索"
+                      style={{ width: 32, height: 32 }}
+                      onPress={() => setSheetQuery('')}
+                    />
+                  )}
+                </View>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.sheetChipsRow}
+                  style={styles.sheetChipsScroll}
+                >
+                  <V2Pressable
+                    testID="clue-picker-filter-bookmarked"
+                    accessibilityRole="button"
+                    accessibilityLabel="仅看已收藏线索"
+                    accessibilityState={{ selected: sheetBookmarkedOnly }}
+                    onPress={() => setSheetBookmarkedOnly(v => !v)}
+                    style={[
+                      styles.sheetChip,
+                      {
+                        borderColor: sheetBookmarkedOnly ? c.acc : c.hair,
+                        backgroundColor: sheetBookmarkedOnly ? mix(c.acc, 0.16) : 'transparent',
+                      },
+                    ]}
+                  >
+                    <Icon name={sheetBookmarkedOnly ? 'starFill' : 'star'} size={14} color={sheetBookmarkedOnly ? c.acc : c.ink2} />
+                    <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: sheetBookmarkedOnly ? '700' : '500', color: sheetBookmarkedOnly ? c.acc : c.ink2 }}>已收藏</Text>
+                  </V2Pressable>
+                  {hasSheetFacets && sheetFacets.rounds.map(r => {
+                    const on = activeSheetRound === r;
+                    return (
+                      <V2Pressable
+                        key={`sr-${r}`}
+                        testID={`clue-picker-facet-round-${r}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`筛选回合：${r}`}
+                        accessibilityState={{ selected: on }}
+                        onPress={() => setSheetRound(on ? null : r)}
+                        style={[
+                          styles.sheetChip,
+                          { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
+                        ]}
+                      >
+                        <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{r}</Text>
+                      </V2Pressable>
+                    );
+                  })}
+                  {hasSheetFacets && sheetFacets.persons.map(person => {
+                    const on = activeSheetPerson === person;
+                    return (
+                      <V2Pressable
+                        key={`sp-${person}`}
+                        testID={`clue-picker-facet-person-${person}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`筛选人物：${person}`}
+                        accessibilityState={{ selected: on }}
+                        onPress={() => setSheetPerson(on ? null : person)}
+                        style={[
+                          styles.sheetChip,
+                          { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
+                        ]}
+                      >
+                        <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{person}</Text>
+                      </V2Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
             {p.availableCards.length === 0 ? (
               <View testID="clue-picker-empty" style={[styles.sheetScroll, styles.sheetEmpty]}>
                 <Text style={[styles.emptyTitle, { color: c.ink2 }]}>还没有可附上的线索卡</Text>
                 <Text style={[styles.emptyHint, { color: c.ink3 }]}>等搜证获得线索后，可在这里选择并引用</Text>
+              </View>
+            ) : filteredSheetCards.length === 0 ? (
+              <View testID="clue-picker-no-match" style={[styles.sheetScrollFiltered, styles.sheetEmpty]}>
+                <Text style={[styles.emptyTitle, { color: c.ink2 }]}>没有匹配的线索卡</Text>
+                <TextButton testID="clue-picker-filter-reset" text="清除筛选" on onPress={clearSheetFilters} />
               </View>
             ) : (
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.sheetRow}
-                style={styles.sheetScroll}
+                style={styles.sheetScrollFiltered}
               >
-                {p.availableCards.map(card => {
+                {filteredSheetCards.map(card => {
                   const picked = sheetDraftIds.includes(card.id);
                   const cardH = card.ratio > 1 ? 164 : 230;
                   return (
@@ -1033,6 +1172,7 @@ export function ChatCore(p: ChatCoreProps) {
           groupName={p.groupName}
           onFlip={p.onFlipClue}
           onToggleSeen={p.onToggleClueSeen}
+          onToggleBookmark={p.onToggleClueBookmark}
           onShown={p.onClueShown}
           onStep={index => setZoom(prev => (prev ? { ...prev, index, from: null } : null))}
           onToGroup={p.onJumpToClues ? () => { setZoom(null); setGallery(null); p.onJumpToClues?.(album[zoom.index]?.id); } : undefined}
@@ -1787,6 +1927,54 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     top: 96,
+    height: 300,
+  },
+  sheetFilterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 48,
+    paddingTop: 10,
+  },
+  sheetSearch: {
+    width: 196,
+    height: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderBottomWidth: 1.5,
+  },
+  sheetSearchInput: {
+    flex: 1,
+    minWidth: 0,
+    height: 36,
+    padding: 0,
+    fontSize: 16,
+    outlineStyle: 'none',
+  } as object,
+  sheetChipsScroll: {
+    flex: 1,
+  },
+  sheetChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingRight: 12,
+  },
+  sheetChip: {
+    height: 32,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  sheetScrollFiltered: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 150,
     height: 300,
   },
   sheetRow: {

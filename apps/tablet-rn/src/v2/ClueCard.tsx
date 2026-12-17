@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, Ellipse, RadialGradient, Stop } from 'react-native-svg';
 import { gridCoverTitle, verticalColumns } from './fanLayout';
-import { VerticalText } from './kit';
+import { Icon, VerticalText } from './kit';
 import { COVER, SHADOW, SONG, useV2 } from './theme';
 
 /** 一张线索卡。字段和 ClueCard、cardView() 一一对应，见 src/v2/README.md。 */
@@ -25,6 +25,8 @@ export interface V2Clue {
   seen: boolean;
   /** 刚发来、还没看 */
   fresh: boolean;
+  /** 本座私密收藏，独立于 seen */
+  bookmarked?: boolean;
 }
 export type CardNode = React.ComponentRef<typeof View>;
 export type ClueImage = (id: string, side: 'front' | 'back', size: 'thumb' | 'full') => ImageSource | null;
@@ -118,13 +120,14 @@ export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, i
   const width = height * faceRatio(clue);
   return (
     <Pressable testID={`grid-card-${clue.id}`} accessibilityRole="button"
-      accessibilityLabel={`${groupName} 编号 ${clue.order}${clue.fresh || !clue.seen ? '，未读' : '，已看过'}${clue.hasBack && clue.showBack ? '，背面' : ''}`}
+      accessibilityLabel={`${groupName} 编号 ${clue.order}${clue.fresh || !clue.seen ? '，未读' : '，已看过'}${clue.hasBack && clue.showBack ? '，背面' : ''}${clue.bookmarked ? '，已收藏' : ''}`}
       onPress={() => onOpen(clue, node.current)}
       style={({ pressed }) => [styles.thumbWrap, { width },
         pressed && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.97 }] })]}>
       <View ref={node} style={[{ height, width, borderRadius: radius },
         ring ? { boxShadow: `0 0 0 3px ${c.acc}` } : shadow && { boxShadow: SHADOW.card }]}>
         <ClueFace clue={clue} side={side} image={image} size="thumb" height={height} radius={radius} groupName={groupName} grid={grid} />
+        {clue.bookmarked && <View pointerEvents="none" testID={`bookmark-mark-${clue.id}`} style={styles.starBadge}><Icon name="starFill" size={12} color={c.acc} /></View>}
         {dot && <View testID={`fresh-${clue.id}`} style={[styles.dot, { backgroundColor: c.acc }]} />}
       </View>
       {(grid || showSeen) && (
@@ -158,4 +161,5 @@ const styles = StyleSheet.create({
   retryText: { fontFamily: SONG, fontWeight: '600', fontSize: 15, lineHeight: 20 },
   rule: { position: 'absolute', left: '5%', right: '5%', top: '5%', bottom: '5%', borderWidth: 1, borderRadius: 6 },
   dot: { position: 'absolute', right: 9, top: 9, width: 9, height: 9, borderRadius: 5, boxShadow: SHADOW.dot },
+  starBadge: { position: 'absolute', right: 4, bottom: 4, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: COVER.lo },
 });

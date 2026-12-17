@@ -129,15 +129,12 @@ export function AudioProgressPill({
 }: AudioProgressPillProps) {
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
-  const isParitySource = typeof source === 'string' && source.startsWith('parity://');
-  const { player, status } = useAudioClipPlayback(isParitySource ? '' : source);
+  const { player, status } = useAudioClipPlayback(source);
   const stopRef = useRef<() => void>(() => {});
   const finishedRef = useRef(false);
   const playbackStartedRef = useRef(false);
   const previousDidJustFinishRef = useRef(status.didJustFinish);
   const [waveWidth, setWaveWidth] = useState(0);
-  const [localPlaying, setLocalPlaying] = useState(false);
-  const [localFraction, setLocalFraction] = useState(0);
 
   const inferredExpired = Boolean(
     isExpiredProp ||
@@ -151,29 +148,23 @@ export function AudioProgressPill({
     ? false
     : demoPlaying !== undefined
       ? demoPlaying
-      : isParitySource
-        ? localPlaying
-        : status.playing;
+      : status.playing;
 
   const rawCurrent = demoFraction !== undefined && duration > 0
     ? demoFraction * duration
-    : isParitySource && duration > 0
-      ? localFraction * duration
-      : Math.max(0, status.currentTime ?? 0);
+    : Math.max(0, status.currentTime ?? 0);
   const current = inferredExpired ? 0 : rawCurrent;
   const fraction = inferredExpired
     ? 0
     : demoFraction !== undefined
       ? Math.max(0, Math.min(1, demoFraction))
-      : isParitySource
-        ? Math.max(0, Math.min(1, localFraction))
-        : duration > 0
-          ? Math.min(1, current / duration)
-          : 0;
+      : duration > 0
+        ? Math.min(1, current / duration)
+        : 0;
   const finished = status.didJustFinish;
 
   const statusMessage =
-    inferredExpired || isParitySource || isControlledDemo
+    inferredExpired || isControlledDemo
       ? null
       : status.error
         ? '音频加载失败，请检查连接后重试。'
@@ -183,10 +174,6 @@ export function AudioProgressPill({
 
   useEffect(() => {
     const stop = () => {
-      if (isParitySource) {
-        setLocalPlaying(false);
-        return;
-      }
       try {
         player.pause();
       } catch {
@@ -198,24 +185,7 @@ export function AudioProgressPill({
     return () => {
       live.delete(stop);
     };
-  }, [isParitySource, player]);
-
-  useEffect(() => {
-    if (!isParitySource || !localPlaying || isControlledDemo || inferredExpired) return;
-    const totalMs = Math.max(1000, (duration || 13) * 1000);
-    const id = setInterval(() => {
-      setLocalFraction((prev) => {
-        const next = prev + 250 / totalMs;
-        if (next >= 1) {
-          setLocalPlaying(false);
-          onPlaybackFinished?.();
-          return 0;
-        }
-        return next;
-      });
-    }, 250);
-    return () => clearInterval(id);
-  }, [duration, inferredExpired, isControlledDemo, isParitySource, localPlaying, onPlaybackFinished]);
+  }, [player]);
 
   useEffect(() => {
     const justFinished = status.didJustFinish && !previousDidJustFinishRef.current;
@@ -233,11 +203,6 @@ export function AudioProgressPill({
       if (stop !== stopRef.current) stop();
     }
     playSfx('tap');
-    if (isParitySource) {
-      setLocalPlaying(true);
-      playbackStartedRef.current = true;
-      return;
-    }
     try {
       player.play();
       playbackStartedRef.current = true;
@@ -252,7 +217,7 @@ export function AudioProgressPill({
       stopRef.current();
       return;
     }
-    if (finished && !isParitySource) {
+    if (finished) {
       try {
         void player.seekTo(0);
       } catch {
@@ -267,14 +232,6 @@ export function AudioProgressPill({
   const seek = (ratio: number) => {
     if (inferredExpired || duration <= 0) return;
     const clamped = Math.min(1, Math.max(0, ratio));
-    if (isParitySource) {
-      setLocalFraction(clamped);
-      if (!localPlaying) {
-        onPlaybackStarted?.();
-        start();
-      }
-      return;
-    }
     const target = clamped * duration;
     try {
       void player.seekTo(target);

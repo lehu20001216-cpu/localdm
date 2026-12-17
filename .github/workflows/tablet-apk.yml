@@ -18,6 +18,7 @@ on:
       - 'apps/tablet-rn/modules/**'
       - 'apps/tablet-rn/app.json'
       - 'apps/tablet-rn/package.json'
+      - 'scripts/validate-tablet-apk.py'
       - '.github/workflows/tablet-apk.yml'
 
 permissions:
@@ -77,6 +78,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: TypeScript 类型检查
         run: npx tsc --noEmit
+      - name: ESLint 检查
+        run: npm run lint
       - name: 运行 Android 平板单元测试（跳过云端未入库的本地设计稿同步测试）
         run: node scripts/run-jest-ci.cjs -- --selectProjects android
       - name: 生成 Android 原生工程
