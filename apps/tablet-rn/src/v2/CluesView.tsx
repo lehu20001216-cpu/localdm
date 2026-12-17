@@ -51,6 +51,7 @@ export function CluesView(p: CluesViewProps) {
   const [group, setGroup] = useState<string | null>(null);
   const [zoom, setZoom] = useState<{ ids: string[]; index: number; from: Box | null } | null>(null);
   const [pair, setPair] = useState<{ first: string; second?: string } | null>(null);
+  const [filterHeight, setFilterHeight] = useState(46);
   const byId = useMemo(() => new Map(clues.map((clue, i) => [clue.id, { clue, at: i + 1 }])), [clues]);
   const hits = useMemo(() => clues.filter(clue =>
     (filter === 'all' || clue.opened === (filter === 'opened')) && matches(clue, query)), [clues, filter, query, matches]);
@@ -107,7 +108,8 @@ export function CluesView(p: CluesViewProps) {
   if (!clues.length) {
     return <Frame {...p.frame} section="cards"><EmptyCards />{p.toast && <Toast text={p.toast} bottom={200 + db} />}</Frame>;
   }
-  const top = 128 + dt;
+  const extraFilterH = Math.max(0, filterHeight - 46);
+  const top = 128 + dt + extraFilterH;
   const bottom = 126 + db;
   const unseenIn = (key: string) => clues.some(clue => clue.group === key && clue.fresh);
   return (
@@ -117,10 +119,10 @@ export function CluesView(p: CluesViewProps) {
           label={layout === 'fan' ? `全部铺开，共 ${clues.length} 张` : '分组看'} onPress={() => p.onLayout(layout === 'fan' ? 'grid' : 'fan')} />
       }>
         {layout === 'fan' ? <>
-          <View style={{ position: 'absolute', left: 0, right: 0, top, bottom }}>
+          <View testID="cards-fan-stage" style={{ position: 'absolute', left: 0, right: 0, top, bottom }}>
             {inGroup.length
               ? <Fan key={active + filter} clues={inGroup} image={p.image} groupName={groupName} onOpen={open} onStep={step}
-                  box={{ w, h: h - top - bottom, s, tall }} pinned={first?.id} />
+                  box={{ w, h: Math.max(120, h - top - bottom), s, tall }} pinned={first?.id} />
               : <NoMatch text={hits.length ? (filter === 'new' && !query ? '这一组都翻开过了' : '这一组里没有') : '没有匹配的线索卡'}
                   onClear={() => narrow('all', '')} />}
           </View>
@@ -128,12 +130,20 @@ export function CluesView(p: CluesViewProps) {
             opened={key => { const all = clues.filter(clue => clue.group === key); return all.length ? all.filter(clue => clue.opened).length / all.length : 0; }}
             count={key => clues.filter(clue => clue.group === key).length} dim={key => !hits.some(clue => clue.group === key)} />
         </> : hits.length
-          ? <Grid groups={live} clues={hits} active={active} image={p.image} groupName={groupName} onOpen={open} onGroup={setGroup} />
+          ? <Grid groups={live} clues={hits} active={active} headerExtra={extraFilterH} image={p.image} groupName={groupName} onOpen={open} onGroup={setGroup} />
           : <NoMatch text="没有匹配的线索卡" onClear={() => narrow('all', '')} />}
 
-        <View pointerEvents="box-none" style={[styles.filters, { top: 78 + dt }]}>
+        <View
+          testID="cards-filters"
+          pointerEvents="box-none"
+          onLayout={e => {
+            const next = Math.ceil(e.nativeEvent.layout.height);
+            if (next > 0 && next !== filterHeight) setFilterHeight(next);
+          }}
+          style={[styles.filters, { top: 78 + dt }]}
+        >
           <Tabs testID="cards-read" items={FILTERS} value={filter} onChange={value => narrow(value, query)} />
-          <View style={[styles.search, { borderColor: c.ink3 }]}>
+          <View testID="cards-search-box" style={[styles.search, { borderColor: c.ink3 }]}>
             <Icon name="find" size={23} color={c.ink2} />
             <TextInput testID="cards-search-input" accessibilityLabel="搜索线索" value={query} onChangeText={value => narrow(filter, value)}
               placeholder="搜索线索" placeholderTextColor={c.ink3} returnKeyType="search" autoCorrect={false}
@@ -309,8 +319,8 @@ function GroupRail({ groups, active, groupName, fresh, opened, count, dim, onSel
 }
 
 // ---------- 全部铺开 ----------
-function Grid({ groups, clues, active, image, groupName, onOpen, onGroup }: Pick<CluesViewProps, 'groups' | 'clues' | 'image' | 'groupName'> & {
-  active: string; onOpen: (clue: V2Clue, node: CardNode | null) => void; onGroup: (key: string) => void;
+function Grid({ groups, clues, active, headerExtra = 0, image, groupName, onOpen, onGroup }: Pick<CluesViewProps, 'groups' | 'clues' | 'image' | 'groupName'> & {
+  active: string; headerExtra?: number; onOpen: (clue: V2Clue, node: CardNode | null) => void; onGroup: (key: string) => void;
 }) {
   const { c, w, h, tall, dt, db } = useV2();
   const [zoom, setZoom] = useState(1);
@@ -321,17 +331,17 @@ function Grid({ groups, clues, active, image, groupName, onOpen, onGroup }: Pick
   const pinch = Gesture.Pinch().onEnd(e => { runOnJS(setZoom)(Math.max(0.75, Math.min(1.8, zoom * e.scale))); });
   return (
     <FadeMask style={StyleSheet.absoluteFill} fades={[{ axis: 'y', stops: [
-      [0, 0], [(130 + dt) / h, 0], [(150 + dt) / h, 1], [1 - (100 + db) / h, 1], [1 - (50 + db) / h, 0], [1, 0],
+      [0, 0], [(130 + dt + headerExtra) / h, 0], [(150 + dt + headerExtra) / h, 1], [1 - (100 + db) / h, 1], [1 - (50 + db) / h, 0], [1, 0],
     ] }]}>
       <GestureDetector gesture={pinch}>
         <ScrollView ref={list} testID="cards-grid" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={64}
           onScrollBeginDrag={() => { target.current = null; }}
           onMomentumScrollEnd={e => {
-            const y = e.nativeEvent.contentOffset.y + 160;
+            const y = e.nativeEvent.contentOffset.y + 160 + headerExtra;
             const at = [...tops.current].filter(([, top]) => top <= y).sort((a, b) => a[1] - b[1]).pop();
             if (at) onGroup(at[0]);
           }}
-          contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 36, rowGap: 34, paddingTop: 150 + dt, paddingHorizontal: 48, paddingBottom: 90 + db }}>
+          contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 36, rowGap: 34, paddingTop: 150 + dt + headerExtra, paddingHorizontal: 48, paddingBottom: 90 + db }}>
           {groups.map(({ key }) => {
             const inside = clues.filter(clue => clue.group === key);
             if (!inside.length) return null;
@@ -340,7 +350,7 @@ function Grid({ groups, clues, active, image, groupName, onOpen, onGroup }: Pick
                 onLayout={e => {
                   const y = e.nativeEvent.layout.y;
                   tops.current.set(key, y);
-                  if (target.current === key) list.current?.scrollTo({ y: y - 150 - dt, animated: false });
+                  if (target.current === key) list.current?.scrollTo({ y: y - 150 - dt - headerExtra, animated: false });
                 }}>
                 <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={{ maxWidth: w - 96, fontFamily: SONG, fontWeight: '600', fontSize: 22, lineHeight: 22, color: c.ink, marginBottom: 14 }}>{groupName(key)}</Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -388,8 +398,8 @@ function Floating({ k, color, s }: { k: number; color: string; s: number }) {
 const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   card: { position: 'absolute', left: '50%', top: '50%' },
-  filters: { position: 'absolute', left: 48, right: 48, zIndex: 21, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  search: { width: 230, height: 46, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1.5 },
+  filters: { position: 'absolute', left: 48, right: 48, zIndex: 21, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 16, rowGap: 10 },
+  search: { flexBasis: 230, flexShrink: 1, minWidth: 140, maxWidth: 230, height: 46, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1.5 },
   input: { flex: 1, minWidth: 0, height: 46, padding: 0, fontSize: 17, outlineStyle: 'none' } as object,
   pin: { position: 'absolute', right: 48, zIndex: 9, flexDirection: 'row', alignItems: 'flex-end', gap: 16 },
   rail: { position: 'absolute', left: 0, right: 0, height: 52, zIndex: 4 },

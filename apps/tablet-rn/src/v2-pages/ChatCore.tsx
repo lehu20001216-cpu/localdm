@@ -13,7 +13,7 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
-import { v2ChatInputBottom } from '../components/androidLayout';
+import { v2ChatInputBottom, v2ChatListBottom } from '../components/androidLayout';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import {
@@ -437,10 +437,15 @@ export function ChatCore(p: ChatCoreProps) {
   const chTop = 66 + dt + (whisperHeaderShifted ? 34 : 0) + (adminBannerVisible ? 54 : 0);
   const chBottom = androidKeyboardVisible ? 148 : 208 + db;
   const chHeight = Math.max(200, h - chTop - chBottom);
+  const maxListBottom = Math.max(0, h - chTop - 120);
 
   const inputLiftStyle = useAnimatedStyle(() => ({
     bottom: v2ChatInputBottom(androidKeyboardVisible, keyboardInset.value, db),
   }), [androidKeyboardVisible, db, keyboardInset]);
+
+  const listLiftStyle = useAnimatedStyle(() => ({
+    bottom: Math.min(maxListBottom, v2ChatListBottom(androidKeyboardVisible, keyboardInset.value, db)),
+  }), [androidKeyboardVisible, db, keyboardInset, maxListBottom]);
 
   const placeholderText = p.placeholderOverride
     ? p.placeholderOverride
@@ -500,20 +505,27 @@ export function ChatCore(p: ChatCoreProps) {
         {!p.downloadBanner && p.topOverlay}
 
         {/* 消息流 .ch */}
-        <FadeMask
-          style={{ position: 'absolute', left: chatLeft, width: chatW, top: chTop, bottom: chBottom }}
-          fades={[
-            {
-              axis: 'y',
-              stops: [
-                [0, 0],
-                [Math.min(0.45, 90 / chHeight), 1],
-                [Math.max(0.55, 1 - 24 / chHeight), 1],
-                [1, 0],
-              ],
-            },
+        <Animated.View
+          testID="chat-list-frame"
+          style={[
+            { position: 'absolute', left: chatLeft, width: chatW, top: chTop },
+            listLiftStyle,
           ]}
         >
+          <FadeMask
+            style={StyleSheet.absoluteFill}
+            fades={[
+              {
+                axis: 'y',
+                stops: [
+                  [0, 0],
+                  [Math.min(0.45, 90 / chHeight), 1],
+                  [Math.max(0.55, 1 - 24 / chHeight), 1],
+                  [1, 0],
+                ],
+              },
+            ]}
+          >
           <ScrollView
             ref={scrollRef}
             testID="chat-scroll-list"
@@ -570,7 +582,8 @@ export function ChatCore(p: ChatCoreProps) {
               })
             )}
           </ScrollView>
-        </FadeMask>
+          </FadeMask>
+        </Animated.View>
 
         {/* + 更多菜单点击外部关闭遮罩（置于抬升停靠层之下） */}
         {plusOpen && p.section === 'talk' && (

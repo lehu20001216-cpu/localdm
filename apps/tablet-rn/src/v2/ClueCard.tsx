@@ -35,20 +35,22 @@ export const faceSide = (clue: V2Clue, turned: boolean): 'front' | 'back' | 'cov
 export const faceRatio = (clue: V2Clue) => clue.hasBack && clue.showBack ? clue.backRatio : clue.ratio;
 
 /** 卡的一面：真图，或者写着组名的卡背。 */
-export function ClueFace({ clue, side, image, size, height, radius, groupName, grid }: {
+export function ClueFace({ clue, side, image, size, height, radius, groupName, grid, allowRetry, onRetryInteract }: {
   clue: V2Clue; side: 'front' | 'back' | 'cover'; image: ClueImage; size: 'thumb' | 'full';
-  height: number; radius: number; groupName: string; grid?: boolean;
+  height: number; radius: number; groupName: string; grid?: boolean; allowRetry?: boolean; onRetryInteract?: () => void;
 }) {
-  const { c, s } = useV2();
+  const { s } = useV2();
   const source = side === 'cover' ? null : image(clue.id, side, size);
   const [failed, setFailed] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   const uri = source?.uri ?? null;
   const cover = side === 'cover';
+  const imageKey = `${clue.id}-${side}-${retryCount}`;
   if (!cover && source && (uri === null || failed !== uri)) {
     return (
       <View style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden', backgroundColor: COVER.mid }]}>
         {/* 原件扫描带一圈白边，四边各裁 2.6%，对应设计稿 object-view-box */}
-        <Image source={source} contentFit="cover" cachePolicy="memory-disk" transition={0} recyclingKey={`${clue.id}-${side}`}
+        <Image key={imageKey} source={source} contentFit="cover" cachePolicy="memory-disk" transition={0} recyclingKey={imageKey}
           onError={() => setFailed(uri)} style={{ position: 'absolute', left: '-2.75%', right: '-2.75%', top: '-2.75%', bottom: '-2.75%' }} />
       </View>
     );
@@ -58,6 +60,7 @@ export function ClueFace({ clue, side, image, size, height, radius, groupName, g
   const landscape = clue.ratio > 1;
   const font = grid ? Math.min(normalFont, height * clue.ratio * 0.5) : normalFont;
   const ink = COVER.ink;
+  const canRetry = !cover && Boolean(source) && (allowRetry ?? size === 'full');
   return (
     <View style={[StyleSheet.absoluteFill, styles.center, { borderRadius: radius, overflow: 'hidden', backgroundColor: COVER.lo }]}>
       <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
@@ -71,7 +74,33 @@ export function ClueFace({ clue, side, image, size, height, radius, groupName, g
         ? landscape
           ? <Text numberOfLines={grid ? 1 : 2} ellipsizeMode="tail" style={{ fontFamily: SONG, fontWeight: '600', fontSize: font, color: ink, letterSpacing: font * 0.14, maxWidth: grid ? '74%' : '84%', textAlign: 'center' }}>{groupName}</Text>
           : <VerticalText columns={grid ? [gridCoverTitle(groupName, height, font * 1.14)] : verticalColumns(groupName, 7).slice(0, 3)} size={font} pitch={font * 1.14} columnWidth={font * 1.3} style={{ fontFamily: SONG, fontWeight: '600', color: ink }} />
-        : <Text style={{ fontFamily: SONG, fontSize: Math.max(13, height * 0.035), color: c.ink3 }}>图片没加载出来</Text>}
+        : (
+          <View style={styles.errorWrap}>
+            <Text testID={`clue-image-error-${clue.id}`} style={{ fontFamily: SONG, fontSize: Math.max(13, height * 0.035), color: ink, textAlign: 'center' }}>
+              图片没加载出来
+            </Text>
+            {canRetry && (
+              <Pressable
+                testID={`clue-image-retry-${clue.id}`}
+                accessibilityRole="button"
+                accessibilityLabel="重试加载图片"
+                onPressIn={() => onRetryInteract?.()}
+                onPress={e => {
+                  e?.stopPropagation?.();
+                  onRetryInteract?.();
+                  setFailed(null);
+                  setRetryCount(n => n + 1);
+                }}
+                style={({ pressed }) => [
+                  styles.retryBtn,
+                  { borderColor: COVER.rule, backgroundColor: pressed ? COVER.hi : COVER.mid },
+                ]}
+              >
+                <Text style={[styles.retryText, { color: ink }]}>重试</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
     </View>
   );
 }
@@ -124,6 +153,9 @@ const styles = StyleSheet.create({
   captionText: { fontFamily: SONG, fontWeight: '500', fontSize: 12, lineHeight: 16, fontVariant: ['tabular-nums'] },
   captionSeen: { fontFamily: SONG, fontWeight: '500', fontSize: 11, lineHeight: 16, opacity: 0.82 },
   center: { alignItems: 'center', justifyContent: 'center' },
+  errorWrap: { alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 16 },
+  retryBtn: { minWidth: 72, minHeight: 36, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  retryText: { fontFamily: SONG, fontWeight: '600', fontSize: 15, lineHeight: 20 },
   rule: { position: 'absolute', left: '5%', right: '5%', top: '5%', bottom: '5%', borderWidth: 1, borderRadius: 6 },
   dot: { position: 'absolute', right: 9, top: 9, width: 9, height: 9, borderRadius: 5, boxShadow: SHADOW.dot },
 });

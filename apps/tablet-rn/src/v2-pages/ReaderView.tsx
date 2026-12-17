@@ -686,6 +686,7 @@ export function ReaderView(p: ReaderViewProps) {
             penBarOpen={p.penBarOpen}
             fingerWriting={p.fingerWriting}
             enabled={inkEnabled}
+            darkPaper={p.paperTone === 'nr'}
             onCommitStroke={st => p.onCommitStroke(pageKey, st)}
             onEraseAt={pt => p.onEraseAt(pageKey, pt)}
             onStylusActivate={p.onStylusActivate}
@@ -894,6 +895,7 @@ export function ReaderView(p: ReaderViewProps) {
                   penBarOpen={p.penBarOpen}
                   fingerWriting={p.fingerWriting}
                   enabled
+                  darkPaper={p.paperTone === 'nr'}
                   onCommitStroke={st => p.onCommitStroke(pageKey, st)}
                   onEraseAt={pt => p.onEraseAt(pageKey, pt)}
                   onStylusActivate={p.onStylusActivate}

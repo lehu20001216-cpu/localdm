@@ -98,7 +98,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
 
   useEffect(() => {
     setEmptyHint(false);
-  }, [p.drafts, p.selections, index]);
+  }, [p.drafts, p.selections]);
 
   useEffect(() => {
     if (!isControlledIndex && localIndex >= p.items.length) {
@@ -132,6 +132,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
   const canStep = p.items.length > 1 && !sealed && !p.sending;
   const step = (delta: number) => {
     if (!canStep) return;
+    setEmptyHint(false);
     setActiveIndex(index + delta);
   };
 
@@ -147,7 +148,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
 
   const firstIncompleteIndex = p.items.findIndex(item => !isItemReady(item, p.drafts, p.selections));
   const allReady = firstIncompleteIndex === -1;
-  const submitDisabled = sealed || !p.online || !allReady;
+  const submitDisabled = sealed || !p.online;
 
   const leftHint = !p.online
     ? '网络连接异常，草稿已保留，请稍后重试'
@@ -370,6 +371,16 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                   </View>
 
                   <View style={styles.footerRight}>
+                    {p.submitted && p.editing && p.onCancelEdit && (
+                      <TextButton
+                        testID="secret-cancel-edit-btn"
+                        text="取消修改"
+                        label="取消修改"
+                        disabled={Boolean(p.sending)}
+                        onPress={p.onCancelEdit}
+                        style={{ paddingHorizontal: 12 }}
+                      />
+                    )}
                     <V2RoundButton
                       testID="secret-submit-btn"
                       text={p.sending ? '提交中' : '提交'}
@@ -378,6 +389,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                       fontSize={p.sending ? 18 : 21}
                       disabled={submitDisabled}
                       busy={Boolean(p.sending)}
+                      hollow={!allReady && !p.sending ? true : undefined}
                       onPress={() => {
                         if (!allReady) {
                           if (firstIncompleteIndex >= 0 && firstIncompleteIndex !== index) {
@@ -462,6 +474,6 @@ const styles = StyleSheet.create({
   },
   footerLeft: { flex: 1, alignItems: 'flex-start', paddingRight: 12 },
   footerMid: { alignItems: 'center', justifyContent: 'center' },
-  footerRight: { flex: 1, alignItems: 'flex-end' },
+  footerRight: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12 },
   pagerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 });

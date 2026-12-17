@@ -353,9 +353,11 @@ describe('Tablet software keyboard inset avoidance', () => {
     act(() => moreBtn.click());
 
     const dock = dom.window.document.querySelector('[data-testid="chat-bottom-dock"]')!;
+    const listFrame = dom.window.document.querySelector('[data-testid="chat-list-frame"]')!;
     expect(dock).toBeTruthy();
+    expect(listFrame).toBeTruthy();
     expect(dock.getAttribute('data-pointer-events')).toBe('box-none');
-    // Keyboard closed: V2Provider sets db = Math.max(0, safe.bottom - 8) = 12, so bottom = 72 + 12 = 84
+    // Keyboard closed: V2Provider sets db = Math.max(0, safe.bottom - 8) = 12, so dock bottom = 72 + 12 = 84, list bottom = 208 + 12 = 220
     expect(readRnStyle(dock)).toMatchObject({
       position: 'absolute',
       top: 0,
@@ -363,6 +365,10 @@ describe('Tablet software keyboard inset avoidance', () => {
       right: 0,
       bottom: 84,
       zIndex: 30,
+    });
+    expect(readRnStyle(listFrame)).toMatchObject({
+      position: 'absolute',
+      bottom: 220,
     });
 
     // Verify all five overlays and the composer live inside the shared dock with exact relative bottom offsets
@@ -400,11 +406,14 @@ describe('Tablet software keyboard inset avoidance', () => {
     expect(dock.contains(backdrop)).toBe(false);
     expect(readRnStyle(backdrop).zIndex).toBeLessThan(readRnStyle(dock).zIndex);
 
-    // Open keyboard (360px): dock lifts to 360 + 12 = 372
+    // Open keyboard (360px): dock lifts to 360 + 12 = 372, list bottom lifts to 360 + 148 = 508
     mockKeyboardInset.value = 360;
     renderView();
     expect(readRnStyle(dom.window.document.querySelector('[data-testid="chat-bottom-dock"]'))).toMatchObject({
       bottom: 372,
+    });
+    expect(readRnStyle(dom.window.document.querySelector('[data-testid="chat-list-frame"]'))).toMatchObject({
+      bottom: 508,
     });
 
     // Interactions while keyboard is open: mention pick, toast dismiss, backdrop dismiss
@@ -423,11 +432,14 @@ describe('Tablet software keyboard inset avoidance', () => {
     });
     expect(dom.window.document.querySelector('[data-testid="talk-attach-btn"]')).toBeNull();
 
-    // Closing keyboard returns dock smoothly to resting 72 + db = 84
+    // Closing keyboard returns dock to 72 + db = 84 and list frame to 208 + db = 220
     mockKeyboardInset.value = 0;
     renderView();
     expect(readRnStyle(dom.window.document.querySelector('[data-testid="chat-bottom-dock"]'))).toMatchObject({
       bottom: 84,
+    });
+    expect(readRnStyle(dom.window.document.querySelector('[data-testid="chat-list-frame"]'))).toMatchObject({
+      bottom: 220,
     });
 
     act(() => root.unmount());

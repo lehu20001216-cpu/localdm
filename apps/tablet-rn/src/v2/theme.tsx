@@ -11,6 +11,12 @@ export const V2_PEN = {
   red: '#C0392B',
 } as const;
 
+const V2_PEN_NIGHT = {
+  ink: '#d9c5b2',
+  brass: V2_PEN.brass,
+  red: V2_PEN.red,
+} as const;
+
 export const V2_COVER_PALETTES: ReadonlyArray<readonly [string, string]> = [
   ['#294957', '#0E1B22'],
   ['#6B2332', '#280B12'],
@@ -31,7 +37,7 @@ const NIGHT = {
   paper: '#e8dfcf', paperInk: '#3b2a22',
   paperEye: '#d6bf9e', paperEyeInk: '#3b2a22',
   paperNightRead: '#22160c', paperNightReadInk: '#d9c5b2',
-  pen: V2_PEN as { readonly ink: string; readonly brass: string; readonly red: string },
+  pen: V2_PEN_NIGHT as { readonly ink: string; readonly brass: string; readonly red: string },
   modelClaude: '#d96b5a',
   coverPalettes: V2_COVER_PALETTES,
 };
