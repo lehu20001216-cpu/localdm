@@ -296,8 +296,18 @@ public sealed class TabletJoinTests
             Directory.CreateDirectory(root);
             try
             {
-                var packageA = DemoPackage.Create() with { Title = "剧本A", Tablet = TabletManifest.Empty };
-                var packageB = DemoPackage.Create() with { Title = "剧本B", Tablet = TabletManifest.Empty };
+                var packageA = DemoPackage.Create() with
+                {
+                    Title = "剧本A",
+                    Roles = [new RoleIndex { RoleId = "角色甲", PrivateMaterialRef = "甲材料", SourceSpanIds = ["demo-s1"] }],
+                    Tablet = TabletManifest.Empty,
+                };
+                var packageB = DemoPackage.Create() with
+                {
+                    Title = "剧本B",
+                    Roles = [new RoleIndex { RoleId = "角色乙", PrivateMaterialRef = "乙材料", SourceSpanIds = ["demo-s1"] }],
+                    Tablet = TabletManifest.Empty,
+                };
                 await using var join = new TabletJoinViewModel(new LocalDm.Tablet.EmptyPublicFeedSource());
                 await join.StartAsync();
                 await join.SetPackageAsync(packageA, Path.Combine(root, "packages", "a.json"));
