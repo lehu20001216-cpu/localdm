@@ -94,7 +94,7 @@ export function AvatarPickerModal(p: AvatarPickerModalProps) {
             />
           ) : (
             <Text allowFontScaling={false} style={{ fontFamily: SONG, fontWeight: '600', fontSize: size * 0.38, color: c.ink2 }}>
-              {[...opt.label][0] ?? '?'}
+              {[...opt.label.trim()][0] ?? '角'}
             </Text>
           )}
         </View>

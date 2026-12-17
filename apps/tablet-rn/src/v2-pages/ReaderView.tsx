@@ -1778,7 +1778,15 @@ export function ReaderView(p: ReaderViewProps) {
       {renderZoomOverlay()}
 
       <PenToolbar
-        visible={p.penBarOpen && !notesOpen}
+        visible={
+          p.penBarOpen &&
+          !jumpOpen &&
+          !notesOpen &&
+          !p.settingsModal?.visible &&
+          !p.pdfModal?.visible &&
+          !p.seatModal?.visible &&
+          !p.avatarPicker?.visible
+        }
         tool={p.penTool}
         color={p.penColor}
         canUndo={p.canUndo}

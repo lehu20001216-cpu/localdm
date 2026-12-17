@@ -954,7 +954,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     expect(xhighMetrics.scrollWidth).toBeLessThanOrEqual(xhighMetrics.clientWidth + 1)
     await page.keyboard.press('Escape')
 
-    // 2. Host 暂停态「恢复本局」胶囊按钮单行居中不溢出
+    // 2. Host 暂停态「恢复」圆形主按钮居中不溢出
     await page.evaluate(() => {
       const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
       bridge.applyPatch({
@@ -968,11 +968,15 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await expect(pauseResume).toBeVisible()
     const pauseMetrics = await pauseResume.evaluate(el => {
       const rect = el.getBoundingClientRect()
-      return { width: rect.width, height: rect.height, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const textWidth = range.getBoundingClientRect().width
+      return { width: rect.width, height: rect.height, textWidth, clientWidth: el.clientWidth }
     })
-    expect(pauseMetrics.width).toBeGreaterThanOrEqual(140)
-    expect(pauseMetrics.height).toBeLessThanOrEqual(60)
-    expect(pauseMetrics.scrollWidth).toBeLessThanOrEqual(pauseMetrics.clientWidth + 1)
+    expect(pauseMetrics.width).toBeGreaterThanOrEqual(100)
+    expect(pauseMetrics.height).toBeGreaterThanOrEqual(100)
+    expect(Math.abs(pauseMetrics.width - pauseMetrics.height)).toBeLessThanOrEqual(4)
+    expect(pauseMetrics.textWidth).toBeLessThanOrEqual(pauseMetrics.clientWidth)
 
     // 3. Host 空态「去剧本库」胶囊按钮单行居中不溢出
     await page.evaluate(() => {

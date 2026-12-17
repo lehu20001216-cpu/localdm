@@ -28,6 +28,7 @@ import { AmbientBackdrop } from '../components/AmbientBackdrop';
 import { AppIcon, type IconName } from '../components/AppIcon';
 import { SpinningArc } from '../components/ChatPendingTag';
 import { DevicesModal } from '../v2-pages/DevicesModal';
+import { AdminNoticeBanner } from '../v2-pages/kitExtra';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { GlassSurface } from '../components/GlassSurface';
@@ -109,7 +110,7 @@ function emptyConversationDrafts(identity: string): ConversationDrafts {
  * - 右上：导出 PDF / 设置 玻璃按钮
  * - 底部正中：液态玻璃胶囊导航（角色本 · 线索 · 手册 · 对话 · 私聊），带回弹滑块与新线索红点
  */
-export function Shell() {
+export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   useKeepAwake();
   const app = useAppState();
   const conversationIdentity = JSON.stringify([
@@ -716,6 +717,7 @@ export function Shell() {
     </V2Screen>
   );
   const backdropDimmed = (devicesOpen && app.isAdmin) || app.phaseSheetOpen || app.roleSheetOpen;
+  const showShellAdminNotice = adminNotice && !backdropDimmed && !app.readingSheetOpen;
   // 第二版查看器在页面内而非独立 Modal，不能连同舞台一起禁用触控。
   const wallBlurred = app.cardViewerOpen && !cardsFrame && !chatFrame;
   // 详情已有独立遮罩；底层只需一次性降亮，不插值整屏 blur。
@@ -758,14 +760,14 @@ export function Shell() {
           ) : activeSection === 'whisper' ? (
             <WhisperScreen
               key={conversationIdentity}
-              renderChat={binding => <V2Screen><PrivateChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs}} /></V2Screen>}
+              renderChat={binding => <V2Screen><PrivateChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs, adminNotice: showShellAdminNotice}} /></V2Screen>}
               initialDraftState={draftsRef.current.whisper}
               onDraftPersist={persistWhisperDraft}
             />
           ) : (
             <TalkScreen
               key={conversationIdentity}
-              renderChat={binding => <V2Screen><PublicChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs}} /></V2Screen>}
+              renderChat={binding => <V2Screen><PublicChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs, adminNotice: showShellAdminNotice}} /></V2Screen>}
               initialDraftState={draftsRef.current.talk}
               onDraftPersist={persistTalkDraft}
             />
@@ -773,8 +775,22 @@ export function Shell() {
         </View>
       </Animated.View>
 
+      {showShellAdminNotice && !chatFrame ? (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <V2Screen>
+            <AdminNoticeBanner visible />
+          </V2Screen>
+        </View>
+      ) : null}
+
       {activeCountdown && countdownRemainingSec !== null ? (
-        <View pointerEvents="none" style={[styles.countdownPillWrap, { top: topPad + 2 }]}>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.countdownPillWrap,
+            { top: topPad + (activeSection === 'manual' || activeSection === 'whisper' ? 54 : 2) },
+          ]}
+        >
           <GlassSurface
             borderRadius={999}
             style={[

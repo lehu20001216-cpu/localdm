@@ -707,7 +707,8 @@ describe('Tablet RN 7 accessibility fixes', () => {
     expect(roundChip.getAttribute('aria-label')).toContain('第一轮');
     expect(personChip.getAttribute('aria-label')).toContain('沈知微');
 
-    expect(JSON.parse(bookmarkChip.getAttribute('data-style') || '{}').borderColor).toBe(night.controlBorder);
+    // Bookmark filter is now a borderless underline tab (no low-contrast border); facet chips use controlBorder
+    expect(JSON.parse(bookmarkChip.getAttribute('data-style') || '{}').borderColor).toBeUndefined();
     expect(JSON.parse(roundChip.getAttribute('data-style') || '{}').borderColor).toBe(night.controlBorder);
     expect(JSON.parse(personChip.getAttribute('data-style') || '{}').borderColor).toBe(night.controlBorder);
   }));

@@ -2,13 +2,13 @@ import { ActionPressable } from './ActionPressable';
 import { hitArea } from '../theme/touch';
 import { LEADING, SPACE } from '../theme/design';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MotionView } from '../theme/cssMotion';
 import { designAnimation } from '../theme/designAnimation';
 import { AppIcon } from './AppIcon';
 import { sliderA11y } from './webAria';
 import { useAudioClipPlayback, type AudioSourceLike } from './audioClipPlayback';
-import { mixHex, withAlpha } from './chatPalette';
+import { withAlpha } from './chatPalette';
 import { playSfx } from '../utils/sfx';
 import { useAppReducedMotion } from '../theme/motion';
 import { FONT } from '../theme/tokens';
@@ -92,10 +92,7 @@ const WaveBar = React.memo(function WaveBar({
         { height },
         expired
           ? {
-              backgroundColor: 'transparent',
-              borderWidth: 1,
-              borderStyle: 'dashed',
-              borderColor: expColor,
+              backgroundColor: expColor,
             }
           : {
               backgroundColor: lit ? litColor : dimColor,
@@ -257,48 +254,18 @@ export function AudioProgressPill({
   );
   const litN = Math.round(fraction * barHeights.length);
   const dimBarColor = withAlpha(palette.ink, 0.22);
-  const expBarColor = withAlpha(palette.ink, 0.36);
+  const expBarColor = withAlpha(palette.ink, 0.16);
 
   const pillSurfaceStyle = inferredExpired
     ? {
-        opacity: 0.85,
-        backgroundColor: withAlpha(palette.panel, 0.58),
-        borderStyle: 'dashed' as const,
-        borderColor: withAlpha(palette.ink, 0.24),
+        opacity: 0.58,
+        backgroundColor: 'transparent',
+        borderWidth: 0,
       }
-    : isPrivate
-      ? {
-          backgroundColor: mixHex(palette.brass, 0.09, palette.panel),
-          borderColor: withAlpha(palette.brass, isPlaying ? 0.65 : 0.58),
-          ...(Platform.OS === 'web'
-            ? ({
-                boxShadow: `0 10px 26px -14px ${withAlpha(palette.brass, 0.4)}`,
-              } as unknown as Record<string, unknown>)
-            : {
-                shadowColor: palette.brass,
-                shadowOffset: { width: 0, height: 10 },
-                shadowOpacity: isPlaying ? 0.45 : 0.4,
-                shadowRadius: 16,
-                elevation: 6,
-              }),
-        }
-      : {
-          backgroundColor: withAlpha(palette.panel, 0.84),
-          borderColor: isPlaying ? withAlpha(palette.brass, 0.55) : withAlpha(palette.ink, 0.1),
-          ...(isPlaying
-            ? Platform.OS === 'web'
-              ? ({
-                  boxShadow: `0 12px 28px -12px ${withAlpha(palette.brass, 0.45)}`,
-                } as unknown as Record<string, unknown>)
-              : {
-                  shadowColor: palette.brass,
-                  shadowOffset: { width: 0, height: 12 },
-                  shadowOpacity: 0.45,
-                  shadowRadius: 16,
-                  elevation: 6,
-                }
-            : null),
-        };
+    : {
+        backgroundColor: 'transparent',
+        borderWidth: 0,
+      };
 
   const resolvedMeta = metaLabel ?? title;
   const resolvedHint = hintText ?? (isPrivate && !inferredExpired ? '这段语音只给你，请佩戴耳机收听' : null);
@@ -332,7 +299,7 @@ export function AudioProgressPill({
         >
           <AppIcon
             name={isPlaying ? 'pause' : 'play'}
-            size={16}
+            size={18}
             strokeWidth={1.8}
             color={inferredExpired ? palette.ink3 : palette.on}
           />
@@ -380,22 +347,19 @@ export function AudioProgressPill({
 
         <View style={styles.vinfo}>
           {inferredExpired ? (
-            <Text style={[styles.vexp, { color: palette.ink2, fontFamily: FONT.sans }]}>语音已过期</Text>
+            <Text style={[styles.vexp, { color: palette.ink3, fontFamily: FONT.serif }]}>语音已过期</Text>
           ) : (
             <>
               {isPrivate ? (
-                <View style={styles.vlock}>
-                  <AppIcon name="seal" size={13} strokeWidth={1.7} color={palette.brass} />
-                  <Text style={[styles.vlockTxt, { color: palette.brass, fontFamily: FONT.sans }]}>
-                    仅你可听
-                  </Text>
-                </View>
+                <Text style={[styles.vlockTxt, { color: palette.ink2, fontFamily: FONT.serif }]}>
+                  仅你可听
+                </Text>
               ) : badge ? (
-                <Text style={[styles.badgeTxt, { color: palette.ink2, fontFamily: FONT.sans }]} numberOfLines={1}>
+                <Text style={[styles.badgeTxt, { color: palette.ink2, fontFamily: FONT.serif }]} numberOfLines={1}>
                   {badge}
                 </Text>
               ) : null}
-              <Text style={[styles.clock, { color: palette.ink2, fontFamily: FONT.sans }, FONT.tabularNums]}>
+              <Text style={[styles.clock, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
                 {`${clock(current)} / ${duration > 0 ? clock(duration) : '--:--'}`}
               </Text>
             </>
@@ -426,7 +390,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   vrowMine: {
-    alignItems: 'flex-end',
+    alignItems: 'flex-start',
   },
   vrowHost: {
     alignItems: 'flex-start',
@@ -440,29 +404,26 @@ const styles = StyleSheet.create({
   vcaps: {
     width: 472,
     maxWidth: '100%',
-    height: 64,
-    borderRadius: 20,
-    paddingLeft: 12,
-    paddingRight: SPACE[4],
+    minHeight: 52,
+    paddingVertical: 4,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACE[4],
-    borderWidth: 1,
+    gap: 16,
   },
   vplay: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
   vwave: {
     flex: 1,
-    height: 32,
+    height: 40,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
+    gap: 4,
     minWidth: 0,
   },
   bar: {
@@ -472,27 +433,22 @@ const styles = StyleSheet.create({
   vinfo: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
     flexShrink: 0,
   },
-  vlock: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
   vlockTxt: {
-    fontSize: 12,
+    fontSize: 15,
   },
   badgeTxt: {
-    fontSize: 12,
+    fontSize: 15,
   },
   vexp: {
-    fontSize: 12,
-    letterSpacing: 0.72,
+    fontSize: 15,
+    letterSpacing: 0.4,
   },
   clock: {
     fontVariant: ['tabular-nums'],
-    fontSize: 12,
+    fontSize: 13,
   },
   vhint: {
     fontSize: 12,

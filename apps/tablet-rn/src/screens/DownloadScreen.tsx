@@ -19,6 +19,32 @@ const labels: ReadonlyArray<[ReaderCacheCategory, string]> = [
 ];
 const MB = 1024 * 1024;
 
+function firstCachedPath(
+  cache: ReturnType<typeof useAppState>['readerCache'],
+  prefix: string,
+  opts?: { preferred?: string | null; preferSuffix?: string; excludeSuffix?: string },
+): string | null {
+  if (opts?.preferred && cache.has(opts.preferred)) return opts.preferred;
+  let fallback: string | null = null;
+  for (const path of cache.authorizedPaths) {
+    if (!path.startsWith(prefix) || !cache.has(path)) continue;
+    if (opts?.preferSuffix && path.endsWith(opts.preferSuffix)) return path;
+    if (opts?.excludeSuffix && path.endsWith(opts.excludeSuffix)) continue;
+    if (!fallback) fallback = path;
+    if (!opts?.preferSuffix) return fallback;
+  }
+  return fallback;
+}
+
+function resolveCachedCover(
+  cache: ReturnType<typeof useAppState>['readerCache'],
+  path: string | null,
+): { uri: string } | null {
+  if (!path) return null;
+  const uri = cache.fileUrl(path) ?? cache.dataUri(path);
+  return uri ? { uri } : null;
+}
+
 function DownloadPanel() {
   const app = useAppState();
   const controls = useTabletControls();
@@ -38,22 +64,36 @@ function DownloadPanel() {
   const roleCover = role?.publicImageUrl && app.api && app.online
     ? roleIntroImageSource(app, role.roleId, role.publicImageUrl) : null;
 
-  // 不预取私页。只在本局已认领、当前授权且校验过的缓存中找预览。
+  // 不预取私页。只在本局已认领、当前授权且校验过的缓存中找预览；
+  // 先解析原始路径字符串再 memoize，避免 cache.readyPaths getter 每次渲染返回新 Set 导致反复重算和破坏图片引用稳定。
   const group = readerCacheProgress(cache.authorizedPaths, cache.readyPaths);
-  const manual = canShow && app.handbookPageCount > 0 && cache.has('/tablet/handbook/source/1');
   const version = app.networkImageVersion;
-  const covers = useMemo(() => {
-    const cached = (path: string | null) => {
-      if (!path || !cache.has(path)) return null;
-      const uri = cache.fileUrl(path) ?? cache.dataUri(path);
-      return uri ? { uri } : null;
-    };
-    return { handbook: cached(manual ? '/tablet/handbook/source/1' : null), cards: null, truth: null };
-  }, [cache, manual, version, generation, mine, sessionId]);
+  const handbookPath = canShow
+    ? firstCachedPath(cache, '/tablet/handbook/', { preferred: app.handbookPageCount > 0 ? '/tablet/handbook/source/1' : null })
+    : null;
+  const truthPath = canShow && app.truthUnlocked && app.truthPageCount > 0
+    ? firstCachedPath(cache, '/tablet/truth/', { preferred: '/tablet/truth/source/1' })
+    : null;
+  const cardsPath = canShow
+    ? firstCachedPath(cache, '/tablet/cards/', { preferSuffix: '/front', excludeSuffix: '/back' })
+    : null;
+  const handbookCover = useMemo(() => {
+    void version; void generation; void mine; void sessionId;
+    return resolveCachedCover(cache, handbookPath);
+  }, [cache, handbookPath, version, generation, mine, sessionId]);
+  const truthCover = useMemo(() => {
+    void version; void generation; void mine; void sessionId;
+    return resolveCachedCover(cache, truthPath);
+  }, [cache, truthPath, version, generation, mine, sessionId]);
+  const cardsCover = useMemo(() => {
+    void version; void generation; void mine; void sessionId;
+    return resolveCachedCover(cache, cardsPath);
+  }, [cache, cardsPath, version, generation, mine, sessionId]);
+  const covers = { handbook: handbookCover, truth: truthCover, cards: cardsCover };
   const stacks: DownloadStackItem[] = labels.map(([key, label]) => {
     const { ready, total } = group[key];
     return { key, label, empty: !total && cache.total > 0,
-      progress: !total ? 0 : ready === total ? 100 : Math.min(99, Math.round(100 * ready / total)),
+      progress: !total || ready <= 0 ? 0 : ready >= total ? 100 : Math.max(1, Math.min(99, Math.round(100 * ready / total))),
       image: key !== 'role' ? covers[key] : roleCover?.kind === 'uri' && roleCover.uri
         ? { uri: roleCover.uri, headers: roleCover.headers } : null };
   });

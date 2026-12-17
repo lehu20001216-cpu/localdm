@@ -128,6 +128,26 @@
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1);
   margin: var(--space-1) 0 var(--space-2);
 }
+#dm-v2 .ans .cdn-presets {
+  margin: 10px 0 4px;
+  gap: 6px;
+  opacity: .72;
+  transition: opacity .2s ease;
+}
+#dm-v2 .ans .cdn-presets:hover,
+#dm-v2 .ans .cdn-presets:focus-within {
+  opacity: 1;
+}
+#dm-v2 .ans .cdn-presets .cdn-preset-btn {
+  background: transparent;
+  border-color: var(--hair);
+  color: var(--ink2);
+  padding: 2px 10px;
+}
+#dm-v2 .ans .cdn-presets .cdn-preset-btn:hover {
+  border-color: var(--acc);
+  color: var(--ink);
+}
 .cdn-presets-label { font-size: var(--fs-11); color: var(--ink3); margin-inline-end: var(--space-1); }
 .cdn-preset-btn, .cdn-ctrl-btn, .cue-btn {
   display: inline-flex; align-items: center; gap: 4px;
@@ -532,22 +552,21 @@
 #dm-v2 .ans .emergency-dm-banner {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 6px;
-  width: 100%;
+  width: auto;
   min-height: 32px;
-  padding: 6px 10px;
-  margin-top: 8px;
-  border: 1px solid var(--hair);
-  border-radius: 10px;
-  background: var(--soft);
-  color: var(--ink2);
-  font-size: 12px;
+  padding: 4px 2px;
+  margin: 12px 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink3);
+  font: 500 13px/1.4 var(--song);
   cursor: pointer;
-  transition: background .18s ease, border-color .18s ease, color .18s ease;
+  transition: color .18s ease;
 }
 #dm-v2 .ans .emergency-dm-banner:hover {
-  border-color: var(--acc);
   color: var(--ink);
 }
 #dm-v2 .ans .emergency-dm-banner:focus-visible {
