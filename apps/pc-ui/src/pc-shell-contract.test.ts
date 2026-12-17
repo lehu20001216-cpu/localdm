@@ -106,6 +106,23 @@ it('只接受白名单座位字段及缩略图摘要',()=>{
   expect(isShellSnapshot({...snapshot,tablet:{...tablet,seats:[{...seat,roleBook:'secret'}]}})).toBe(false)
 })
 
+it('严格校验可选的 tablet.addressItems 结构化网卡元数据并兼容缺省快照',()=>{
+  const baseTablet = {
+    running:true,summary:'0 / 2',status:'已开',error:null,localUrl:'http://127.0.0.1:5188/',joinedRoles:[],
+    addresses:['http://10.0.12.8:5189/','http://192.168.56.1:5189/'],selectedAddress:'http://10.0.12.8:5189/',roles:[],grantStatus:'',
+  }
+  const validItems = [
+    {url:'http://10.0.12.8:5189/',kind:'wifi',adapterName:'Intel(R) Wi-Fi 6E AX211',hasGateway:true,rank:0,recommended:true},
+    {url:'http://192.168.56.1:5189/',kind:'virtual',adapterName:'VirtualBox Host-Only',hasGateway:false,rank:1,recommended:false},
+  ]
+  expect(isShellSnapshot({...snapshot,tablet:baseTablet})).toBe(true)
+  expect(isShellSnapshot({...snapshot,tablet:{...baseTablet,addressItems:null}})).toBe(true)
+  expect(isShellSnapshot({...snapshot,tablet:{...baseTablet,addressItems:validItems}})).toBe(true)
+  expect(isShellSnapshot({...snapshot,tablet:{...baseTablet,addressItems:[{...validItems[0],kind:'bluetooth'}]}})).toBe(false)
+  expect(isShellSnapshot({...snapshot,tablet:{...baseTablet,addressItems:[{...validItems[0],rank:-1}]}})).toBe(false)
+  expect(isShellSnapshot({...snapshot,tablet:{...baseTablet,addressItems:[{...validItems[0],extra:'bad'}]}})).toBe(false)
+})
+
 describe('命令重试安全分类、设置串行判定与 MinerU 探测契约',()=>{
   it('显式白名单仅允许只读或幂等刷新命令自动重试，变更类命令一律归为非幂等',()=>{
     for (const cmd of [

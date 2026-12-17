@@ -145,6 +145,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public RelayCommand OpenCommand { get; }
     public RelayCommand CopyCommand { get; }
     public ObservableCollection<string> Addresses { get; } = [];
+    public IReadOnlyList<LanAddressInfo> AddressItems { get; private set; } = [];
     public bool IsRunning => _server is not null;
     public bool IsTabletRecording => _server is not null && _recordingGate?.IsTabletRecording(
         _server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration) == true;
@@ -495,8 +496,13 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             var actualPort = new Uri(started.Urls.First()).Port;
             LocalUrl = $"http://127.0.0.1:{actualPort}/";
             Addresses.Clear();
-            foreach (var address in LanAddresses()) { Addresses.Add($"http://{address}:{actualPort}/"); }
-            if (Addresses.Count == 0) { Addresses.Add(LocalUrl); }
+            var candidates = LanAddressCandidates(actualPort);
+            if (candidates.Count == 0)
+            {
+                candidates = [LanAddressClassifier.CreateLoopbackFallback(LocalUrl)];
+            }
+            AddressItems = candidates;
+            foreach (var item in candidates) { Addresses.Add(item.Url); }
             SelectedAddress = Addresses[0];
             if (actualPort != preferredPort)
             {
@@ -743,6 +749,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         }
         SelectedAddress = null;
         Addresses.Clear();
+        AddressItems = [];
         LocalUrl = string.Empty;
         JoinedSummary = string.Empty;
         JoinedRoles = [];
@@ -761,14 +768,39 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         CopyCommand.RaiseCanExecuteChanged();
     }
 
-    private static IEnumerable<IPAddress> LanAddresses() => NetworkInterface.GetAllNetworkInterfaces()
-        .Where(n => n.OperationalStatus == OperationalStatus.Up
-            && n.NetworkInterfaceType is NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.Ethernet)
-        .OrderByDescending(n => n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)))
-        .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-        .Select(a => a.Address)
-        .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a) && !a.ToString().StartsWith("169.254.", StringComparison.Ordinal))
-        .Distinct();
+    private static IReadOnlyList<LanAddressInfo> LanAddressCandidates(int port)
+    {
+        var samples = new List<LanAddressSample>();
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up
+                || nic.NetworkInterfaceType is not (NetworkInterfaceType.Wireless80211
+                    or NetworkInterfaceType.Ethernet
+                    or NetworkInterfaceType.GigabitEthernet
+                    or NetworkInterfaceType.FastEthernetT
+                    or NetworkInterfaceType.FastEthernetFx
+                    or NetworkInterfaceType.Tunnel))
+            {
+                continue;
+            }
+
+            var props = nic.GetIPProperties();
+            var hasGateway = props.GatewayAddresses.Any(g =>
+                g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+
+            foreach (var unicast in props.UnicastAddresses)
+            {
+                samples.Add(new LanAddressSample(
+                    unicast.Address,
+                    nic.NetworkInterfaceType,
+                    nic.Name,
+                    nic.Description,
+                    hasGateway));
+            }
+        }
+
+        return LanAddressClassifier.BuildCandidates(samples, port);
+    }
 
     public static BitmapImage CreateQrCode(string url) =>
         DecodeQrBitmap(PngByteQRCodeHelper.GetQRCode(url, QRCodeGenerator.ECCLevel.M, 8));

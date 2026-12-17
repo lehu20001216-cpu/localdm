@@ -141,11 +141,13 @@ public static class PcSeats
                 !joined && held.Contains(role.RoleId), device?.Online == true, device?.Label, device?.IsAdmin == true, device?.Id);
         }).ToArray();
 }
+public sealed record PcTabletAddress(string Url, string Kind, string AdapterName, bool HasGateway, int Rank, bool Recommended);
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
     string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
     string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "",
     int AdminCount = 0, string? QrCodeDataUrl = null,
-    IReadOnlyList<PcTabletDevice>? Devices = null, IReadOnlyList<PcSeat>? Seats = null);
+    IReadOnlyList<PcTabletDevice>? Devices = null, IReadOnlyList<PcSeat>? Seats = null,
+    IReadOnlyList<PcTabletAddress>? AddressItems = null);
 public sealed record PcShellSnapshot(string Page, PcSessionState Session, PcHostState Host, PcSetupState Setup,
     PcWizardState? Wizard, PcTabletState? Tablet);
 public sealed record PcCommandReceipt(bool Accepted, string Command);
@@ -459,7 +461,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 tablet.PrivateGrantStatus, tablet.AdminCount, tablet.QrCodeDataUrl,
                 tablet.ConnectedDevices.Select(d => new PcTabletDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online)).ToArray(),
                 PcSeats.Project(tablet.TabletContent.Roles, seats?.ClaimedRoles.ToArray() ?? [],
-                    seats?.HeldSeats ?? [], seats?.ConnectedDevices() ?? [])));
+                    seats?.HeldSeats ?? [], seats?.ConnectedDevices() ?? []),
+                tablet.AddressItems.Select(a => new PcTabletAddress(a.Url, a.Kind, a.AdapterName, a.HasGateway, a.Rank, a.Recommended)).ToArray()));
     }
 
     /// <summary>返回向后兼容的混合控流补充快照（供 host.flow-state 查询）。</summary>
@@ -1124,14 +1127,14 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
 
     private bool EditTablet(PcTabletEdit? edit)
     {
-        if (edit is null || shell.Library.Tablet is not { IsRunning: true } tablet ||
-            (!shell.IsSetupActive && !shell.IsHostActive)) return false;
+        if (edit is null || shell.Library.Tablet is not { IsRunning: true } tablet) return false;
         var (op, row, column, desired) = edit;
         if (op == "address")
         {
-            if (!shell.IsSetupActive || row < 0 || row >= tablet.Addresses.Count) return false;
+            if (row < 0 || row >= tablet.Addresses.Count) return false;
             tablet.SelectedAddress = tablet.Addresses[row]; return true;
         }
+        if (!shell.IsSetupActive && !shell.IsHostActive) return false;
         if (op == "clear-admins") return Run(tablet.ClearAdminsCommand, tablet.AdminCount > 0);
         if (op == "device-admin")
         {

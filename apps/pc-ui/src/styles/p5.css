@@ -83,6 +83,18 @@
 .fy-qr-dialog.is-address p5-seat-dots .dots { display: flex; gap: var(--space-1); }
 .fy-qr-dialog.is-address p5-seat-dots i { background: color-mix(in srgb, var(--ink) 16%, transparent); }
 .fy-qr-dialog.is-address p5-seat-dots i.on { background: var(--brass); box-shadow: 0 0 8px color-mix(in srgb, var(--brass) 60%, transparent); }
+.fy-qr-dialog.is-address .fy-pair-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-3); }
+.fy-qr-dialog.is-address .fy-pair-back { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px 4px 2px; border-radius: 8px; color: var(--ink2); font-size: var(--fs-13); transition: color var(--dur-200), background var(--dur-200); }
+.fy-qr-dialog.is-address .fy-pair-back:hover { color: var(--brass); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.fy-qr-dialog.is-address .fy-pair-nav .fy-pair-close { position: static; }
+.fy-qr-dialog.is-address .p5-nics { max-height: 280px; overflow-y: auto; padding-right: 2px; }
+.fy-qr-dialog.is-address .p5-nic .meta { display: flex; flex-direction: column; gap: 2px; }
+.fy-qr-dialog.is-address .p5-nic .adapter-name { font-size: var(--fs-12); color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fy-qr-dialog.is-address .p5-nic .nic-right { display: flex; align-items: center; gap: 12px; flex: none; }
+.fy-qr-dialog.is-address .p5-nic .nic-right .ip { margin-top: 0; }
+.fy-qr-dialog.is-address .fy-pair-error { margin: var(--space-2) 0 0; font-size: var(--fs-12); color: var(--warn); }
+.fy-qr-dialog .fy-pair-admin-note { margin: var(--space-2) 0 0; font-size: var(--fs-12); color: var(--warn); text-align: center; }
+.fy-qr-dialog .fy-pair-close-btn { margin-top: auto; width: 100%; }
 
 @media (max-width: 1000px) {
   .p5-settings-shell,#p5s2 .shell,#p5s3 .shell,#p5s4 .shell,#p5s5 .shell,#p5s6 .shell { width: calc(100% - 48px); grid-template-columns: 170px minmax(0,1fr); gap: 20px; }
