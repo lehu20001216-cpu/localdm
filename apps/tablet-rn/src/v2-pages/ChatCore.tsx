@@ -16,6 +16,7 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { v2ChatInputBottom, v2ChatListBottom } from '../components/androidLayout';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { WebDialogContainer } from '../components/WebDialogContainer';
+import { toggleButtonA11y } from '../components/webAria';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import {
   HOST_MENTION,
@@ -1106,9 +1107,8 @@ export function ChatCore(p: ChatCoreProps) {
                 >
                   <V2Pressable
                     testID="clue-picker-filter-bookmarked"
-                    accessibilityRole="button"
                     accessibilityLabel="仅看已收藏线索"
-                    accessibilityState={{ selected: sheetBookmarkedOnly }}
+                    {...toggleButtonA11y(sheetBookmarkedOnly)}
                     onPress={() => setSheetBookmarkedOnly(v => !v)}
                     style={[
                       styles.sheetChip,
@@ -1127,9 +1127,8 @@ export function ChatCore(p: ChatCoreProps) {
                       <V2Pressable
                         key={`sr-${r}`}
                         testID={`clue-picker-facet-round-${r}`}
-                        accessibilityRole="button"
                         accessibilityLabel={`筛选回合：${r}`}
-                        accessibilityState={{ selected: on }}
+                        {...toggleButtonA11y(on)}
                         onPress={() => setSheetRound(on ? null : r)}
                         style={[
                           styles.sheetChip,
@@ -1146,9 +1145,8 @@ export function ChatCore(p: ChatCoreProps) {
                       <V2Pressable
                         key={`sp-${person}`}
                         testID={`clue-picker-facet-person-${person}`}
-                        accessibilityRole="button"
                         accessibilityLabel={`筛选人物：${person}`}
-                        accessibilityState={{ selected: on }}
+                        {...toggleButtonA11y(on)}
                         onPress={() => setSheetPerson(on ? null : person)}
                         style={[
                           styles.sheetChip,
