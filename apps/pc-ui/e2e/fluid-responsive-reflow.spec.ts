@@ -257,6 +257,57 @@ async function installBridge(
   await page.locator('#dm-v2').waitFor({ state: 'visible', timeout: 10000 })
 }
 
+async function collectReflowMetrics(page: Page, expectSettingsPane = false) {
+  return page.evaluate((checkPane: boolean) => {
+    const shell = document.getElementById('dm-v2')!
+    const frame = shell.closest('.v2-viewport-frame') as HTMLElement
+    const pane = shell.querySelector('.settings-screen .pane') as HTMLElement | null
+    const cs = getComputedStyle(shell)
+    const viewportWidth = window.innerWidth
+
+    const overflowing: Array<{ selector: string; left: number; right: number; width: number }> = []
+    for (const el of Array.from(shell.querySelectorAll<HTMLElement>('*'))) {
+      if (el.closest('.reel, .ring, .bd')) continue
+      if (el.closest('.voices') && !el.classList.contains('voices')) continue
+      if (el.closest('[hidden], [data-state="closed"], .sc:not(.on)')) continue
+
+      const style = getComputedStyle(el)
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue
+
+      const rect = el.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) continue
+
+      if (rect.left < -1 || rect.right > viewportWidth + 1) {
+        const cls = typeof el.className === 'string' && el.className.trim()
+          ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.')
+          : ''
+        overflowing.push({
+          selector: `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${cls}`,
+          left: Math.round(rect.left * 10) / 10,
+          right: Math.round(rect.right * 10) / 10,
+          width: Math.round(rect.width * 10) / 10,
+        })
+      }
+    }
+
+    return {
+      inlineTransform: shell.style.transform,
+      computedTransform: cs.transform,
+      viewportWidth,
+      docScrollWidth: document.documentElement.scrollWidth,
+      docClientWidth: document.documentElement.clientWidth,
+      frameScrollWidth: frame.scrollWidth,
+      frameClientWidth: frame.clientWidth,
+      shellScrollWidth: shell.scrollWidth,
+      shellClientWidth: shell.clientWidth,
+      paneFound: !checkPane || Boolean(pane),
+      paneScrollWidth: pane ? pane.scrollWidth : 0,
+      paneClientWidth: pane ? pane.clientWidth : 0,
+      overflowing: overflowing.slice(0, 10),
+    }
+  }, expectSettingsPane)
+}
+
 test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-size', () => {
   for (const screenName of ['library', 'settings', 'host', 'wizard'] as const) {
     test(`${screenName}: 320px viewport has zero horizontal overflow and no scale transform`, async ({ page }) => {
@@ -264,30 +315,24 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
       await installBridge(page, screenName)
       await page.waitForTimeout(300)
 
-      const metrics = await page.evaluate(() => {
-        const shell = document.getElementById('dm-v2')!
-        const frame = shell.closest('.v2-viewport-frame') as HTMLElement
-        const cs = getComputedStyle(shell)
-        return {
-          inlineTransform: shell.style.transform,
-          computedTransform: cs.transform,
-          docScrollWidth: document.documentElement.scrollWidth,
-          docClientWidth: document.documentElement.clientWidth,
-          frameScrollWidth: frame.scrollWidth,
-          frameClientWidth: frame.clientWidth,
-        }
-      })
+      const metrics = await collectReflowMetrics(page, screenName === 'settings')
 
       expect(metrics.inlineTransform).toBe('')
       expect(metrics.computedTransform).toBe('none')
       expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth + 1)
       expect(metrics.frameScrollWidth).toBeLessThanOrEqual(metrics.frameClientWidth + 1)
+      expect(metrics.shellScrollWidth).toBeLessThanOrEqual(metrics.shellClientWidth + 1)
+      if (screenName === 'settings') {
+        expect(metrics.paneFound).toBe(true)
+        expect(metrics.paneScrollWidth).toBeLessThanOrEqual(metrics.paneClientWidth + 1)
+      }
+      expect(metrics.overflowing).toEqual([])
 
       await page.screenshot({ path: `/tmp/v2-${screenName}-320px.png`, fullPage: false })
     })
   }
 
-  test('1280x800 desktop vs 200% zoom (640x400 CSS viewport) preserves unscaled text growth without transform cancellation', async ({ page }) => {
+  test('1280x800 desktop vs 200% zoom (640x400 CSS viewport) preserves unscaled text growth, sticky header, and reflow', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await installBridge(page, 'host')
     await page.waitForTimeout(250)
@@ -306,24 +351,74 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
 
     await page.screenshot({ path: '/tmp/v2-host-1280px-night.png' })
 
-    // Simulate 200% browser zoom on 1280x800 -> 640x400 CSS viewport
+    // Verify #dm-v2 .top and .settings-screen .side stay sticky when .v2-viewport-frame scrolls at 1280x800
+    await page.evaluate(() => {
+      (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'settings' })
+    })
+    await page.waitForTimeout(250)
+
+    const stickyMetrics = await page.evaluate(() => {
+      const shell = document.getElementById('dm-v2')!
+      const frame = shell.closest('.v2-viewport-frame') as HTMLElement
+      const topBar = shell.querySelector('.top') as HTMLElement
+      const sideNav = shell.querySelector('.settings-screen .side') as HTMLElement
+      const activeScene = shell.querySelector('.sc.on') as HTMLElement
+      const prevMinHeight = activeScene.style.minHeight
+      if (frame.scrollHeight <= frame.clientHeight + 240) {
+        activeScene.style.minHeight = `${frame.clientHeight + 600}px`
+      }
+      frame.scrollTop = 240
+      const topRect = topBar.getBoundingClientRect()
+      const sideRect = sideNav.getBoundingClientRect()
+      const result = {
+        scrollHeight: frame.scrollHeight,
+        clientHeight: frame.clientHeight,
+        scrollTop: frame.scrollTop,
+        shellOverflowX: getComputedStyle(shell).overflowX,
+        shellOverflowY: getComputedStyle(shell).overflowY,
+        topPosition: getComputedStyle(topBar).position,
+        topRectTop: Math.round(topRect.top * 10) / 10,
+        sidePosition: getComputedStyle(sideNav).position,
+        sideRectTop: Math.round(sideRect.top * 10) / 10,
+      }
+      frame.scrollTop = 0
+      activeScene.style.minHeight = prevMinHeight
+      return result
+    })
+    expect(stickyMetrics.scrollHeight).toBeGreaterThan(stickyMetrics.clientHeight)
+    expect(stickyMetrics.scrollTop).toBeGreaterThanOrEqual(200)
+    expect(stickyMetrics.shellOverflowX).toBe('clip')
+    expect(stickyMetrics.shellOverflowY).toBe('visible')
+    expect(stickyMetrics.topPosition).toBe('sticky')
+    expect(stickyMetrics.topRectTop).toBeGreaterThanOrEqual(-1)
+    expect(stickyMetrics.topRectTop).toBeLessThanOrEqual(1)
+    expect(stickyMetrics.sidePosition).toBe('sticky')
+    expect(stickyMetrics.sideRectTop).toBeGreaterThanOrEqual(0)
+
+    // Switch back to host and simulate 200% browser zoom on 1280x800 -> 640x400 CSS viewport
+    await page.evaluate(() => {
+      (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'host' })
+    })
     await page.setViewportSize({ width: 640, height: 400 })
     await page.waitForTimeout(250)
 
-    const at200 = await page.evaluate(() => {
+    const at200 = await collectReflowMetrics(page, false)
+    const at200Extra = await page.evaluate(() => {
       const shell = document.getElementById('dm-v2')!
-      const frame = shell.closest('.v2-viewport-frame') as HTMLElement
+      const topBar = shell.querySelector('.top') as HTMLElement
       return {
-        transform: getComputedStyle(shell).transform,
         fontSize: parseFloat(getComputedStyle(shell).fontSize),
-        frameScrollWidth: frame.scrollWidth,
-        frameClientWidth: frame.clientWidth,
+        topPosition: getComputedStyle(topBar).position,
       }
     })
     // Unscaled CSS font-size stays 16px, so physical size doubles at 200% zoom
-    expect(at200.transform).toBe('none')
-    expect(at200.fontSize).toBe(at100.fontSize)
+    expect(at200.computedTransform).toBe('none')
+    expect(at200Extra.fontSize).toBe(at100.fontSize)
+    expect(at200Extra.topPosition).toBe('static')
+    expect(at200.docScrollWidth).toBeLessThanOrEqual(at200.docClientWidth + 1)
     expect(at200.frameScrollWidth).toBeLessThanOrEqual(at200.frameClientWidth + 1)
+    expect(at200.shellScrollWidth).toBeLessThanOrEqual(at200.shellClientWidth + 1)
+    expect(at200.overflowing).toEqual([])
   })
 
   test('1024x768 and 320px viewports preserve >= 24x24 CSS px targets on .hist .ib, .prep .st0 .tx, and .wz-preflight .tx', async ({ page }) => {
@@ -332,8 +427,9 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     await installBridge(page, 'host')
     await page.waitForTimeout(250)
     const histBtns = page.locator('#dm-v2 .hist .ib')
-    if (await histBtns.count() > 0) {
-      const box = await histBtns.first().boundingBox()
+    expect(await histBtns.count()).toBeGreaterThan(0)
+    for (let i = 0; i < await histBtns.count(); i++) {
+      const box = await histBtns.nth(i).boundingBox()
       expect(box).not.toBeNull()
       expect(box!.width).toBeGreaterThanOrEqual(24)
       expect(box!.height).toBeGreaterThanOrEqual(24)

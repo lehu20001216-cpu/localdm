@@ -206,6 +206,10 @@ describe('PC v2 流式响应式布局与缩放回归守卫 (WCAG 2.2 SC 1.4.4 / 
     expect(pcCss).not.toMatch(/#dm-v2\.nw\s*\{[^}]*width:1040px/)
     expect(pcCss).toMatch(/\.v2-viewport-frame\{[^}]*overflow-y:auto/)
     expect(pcCss).toMatch(/#dm-v2\{[^}]*width:100%;min-height:100dvh/)
+    expect(pcCss).not.toMatch(/#dm-v2\{[^}]*overflow-x:hidden;overflow-y:visible/)
+    expect(pcCss).toMatch(/#dm-v2\{[^}]*overflow-x:clip;overflow-y:visible/)
+    expect(settingsCss).not.toMatch(/#dm-v2 \.settings-screen \.pane\{[^}]*overflow-x:hidden;overflow-y:visible/)
+    expect(settingsCss).toMatch(/#dm-v2 \.settings-screen \.pane\{[^}]*overflow-x:clip;overflow-y:visible/)
 
     // Responsive breakpoints, unfixed sticky header on <=640px, media scaling, word wrapping
     expect(pcCss).toContain('@media (max-width: 1100px)')

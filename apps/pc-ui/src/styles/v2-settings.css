@@ -102,7 +102,7 @@
 #dm-v2 .settings-screen{background:var(--bg)}
 #dm-v2 .settings-screen.sc-under{pointer-events:none}
 #dm-v2 .settings-screen.sc-under *{transition:none!important}
-#dm-v2 .settings-screen .pane{overflow-x:hidden;overscroll-behavior:contain}
+#dm-v2 .settings-screen .pane{overflow-x:clip;overscroll-behavior:contain}
 #dm-v2 .settings-screen .voices{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(184px,1fr);overflow-x:auto;overflow-y:hidden;padding-right:28px;padding-bottom:8px;scroll-snap-type:x proximity;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--ink3) 60%,transparent) transparent;-webkit-mask-image:linear-gradient(90deg,var(--v2-mask-solid) calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,var(--v2-mask-solid) calc(100% - 28px),transparent)}
 #dm-v2 .settings-screen .vo{min-width:0;height:100%;scroll-snap-align:start}
 #dm-v2 .settings-screen .vo b,#dm-v2 .settings-screen .vo span{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -197,7 +197,7 @@
 #dm-v2 .settings-screen .settings-content:has(.rec){grid-template-columns:minmax(0,1fr);justify-items:center}
 #dm-v2 .settings-screen .side{position:sticky;left:auto;top:calc(var(--v2-top-h) + var(--v2-space-4));width:auto;min-width:0}
 #dm-v2 .settings-screen .side button{font-size:clamp(1.125rem,1.6vw,1.5625rem);min-height:var(--v2-target-comfort);padding:var(--v2-space-2) 0;width:100%;text-align:left}
-#dm-v2 .settings-screen .pane{position:relative;left:auto;right:auto;top:auto;bottom:auto;min-width:0;width:100%;overflow-x:hidden;overflow-y:visible}
+#dm-v2 .settings-screen .pane{position:relative;left:auto;right:auto;top:auto;bottom:auto;min-width:0;width:100%;overflow-x:clip;overflow-y:visible}
 #dm-v2 .settings-screen .line{flex-wrap:wrap;gap:var(--v2-space-3) var(--v2-space-6);padding-block:var(--v2-space-3);min-height:4.25rem;font-size:var(--v2-fs-lg)}
 #dm-v2 .settings-screen .line>b{min-width:min(10rem,100%);white-space:normal}
 #dm-v2 .settings-screen .opt{flex-wrap:wrap;gap:var(--v2-space-3) var(--v2-space-5);max-width:100%}

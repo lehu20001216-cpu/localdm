@@ -3,7 +3,7 @@
 /* 4 */ #dm-v2 *{box-sizing:border-box;margin:0}
 /* 5 */ #dm-v2 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
 /* 6 */ #dm-v2{font-family:"Noto Sans SC","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif}
-/* 9 */ #dm-v2{width:100%;min-height:100dvh;position:relative;overflow-x:hidden;overflow-y:visible;background:var(--bg);color:var(--ink);font-size:var(--v2-fs-base);line-height:1.5;user-select:none;transition:background .6s}
+/* 9 */ #dm-v2{width:100%;min-height:100dvh;position:relative;overflow-x:clip;overflow-y:visible;background:var(--bg);color:var(--ink);font-size:var(--v2-fs-base);line-height:1.5;user-select:none;transition:background .6s}
 /* 13 */ #dm-v2 :where(input:not([type=range]), textarea){outline:0}
 #dm-v2 :focus-visible{outline:2px solid var(--acc);outline-offset:4px;border-radius:4px}
 #dm-v2 .ask:has(textarea:focus-visible, input:focus-visible),#dm-v2 .ml label:has(input:focus-visible){outline:2px solid var(--acc);outline-offset:2px;border-radius:8px}
@@ -1050,7 +1050,7 @@
 #dm-v2 h1,#dm-v2 h2,#dm-v2 h3,#dm-v2 p,#dm-v2 span,#dm-v2 button{overflow-wrap:anywhere}
 
 /* Shared shell header & scene container */
-#dm-v2{display:flex;flex-direction:column;height:auto;min-height:100dvh;overflow-x:hidden;overflow-y:visible}
+#dm-v2{display:flex;flex-direction:column;height:auto;min-height:100dvh;overflow-x:clip;overflow-y:visible}
 #dm-v2 .top{position:sticky;left:auto;right:auto;top:0;flex:none;width:100%;height:auto;min-height:var(--v2-top-h);padding:var(--v2-space-2) clamp(0.75rem,2.5vw,2.5rem);display:flex;flex-wrap:wrap;align-items:center;gap:var(--v2-space-2) clamp(0.75rem,2vw,1.875rem);z-index:20;font-size:var(--v2-fs-base);background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(16px)}
 #dm-v2.nw .top{padding:var(--v2-space-2) clamp(0.75rem,2.5vw,1.5rem);gap:var(--v2-space-2) var(--v2-space-4)}
 #dm-v2 .top .nav{font-size:var(--v2-fs-md);min-height:var(--v2-target-comfort);display:inline-flex;align-items:center;white-space:nowrap}
