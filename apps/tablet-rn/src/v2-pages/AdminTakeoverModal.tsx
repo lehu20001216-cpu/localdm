@@ -44,6 +44,7 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const mountedRef = useRef(true);
+  const submittingRef = useRef(false);
 
   const caretOpacity = useSharedValue(1);
 
@@ -56,6 +57,7 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
 
   useEffect(() => {
     if (!visible) {
+      submittingRef.current = false;
       setPin('');
       setErrorMessage(null);
       setSubmitting(false);
@@ -115,9 +117,11 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
   };
 
   const handleSubmit = async () => {
-    if (!canSubmit) return;
+    if (!canSubmit || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setErrorMessage(null);
+    let shouldRefocus = false;
     try {
       const result = await onSubmit(pin);
       if (!mountedRef.current) return;
@@ -126,14 +130,22 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
         return;
       }
       setErrorMessage(result.message || '接管失败，请重试。');
-      inputRef.current?.focus();
+      shouldRefocus = true;
     } catch {
       if (!mountedRef.current) return;
       setErrorMessage('请求失败，请检查与主持电脑的连接后重试。');
-      inputRef.current?.focus();
+      shouldRefocus = true;
     } finally {
+      submittingRef.current = false;
       if (mountedRef.current) {
         setSubmitting(false);
+        if (shouldRefocus) {
+          setTimeout(() => {
+            if (mountedRef.current) {
+              inputRef.current?.focus();
+            }
+          }, 0);
+        }
       }
     }
   };

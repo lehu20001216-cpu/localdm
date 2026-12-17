@@ -1122,7 +1122,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             OnPropertyChanged(nameof(AddressItems));
         }
 
-        if (resetExisting || reconciled.SelectionChanged)
+        if (resetExisting || reconciled.SelectionChanged || !string.Equals(SelectedAddress, reconciled.SelectedUrl, StringComparison.Ordinal))
         {
             SelectedAddress = reconciled.SelectedUrl;
         }

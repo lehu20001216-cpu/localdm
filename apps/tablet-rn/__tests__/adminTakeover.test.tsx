@@ -314,6 +314,68 @@ describe('AdminTakeoverModal & non-admin entry points', () => {
     unmount();
   });
 
+  it('guards against rapid double-submit while a takeover request is in flight', async () => {
+    const onClose = jest.fn();
+    let resolveFirst!: (value: { ok: boolean; isAdmin: boolean; code: string; remainingAttempts?: number; message: string }) => void;
+    const onSubmit = jest
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ok: true,
+        isAdmin: true,
+        code: 'OK',
+        message: '已接管管理员权限。',
+      });
+
+    const { container, unmount } = mountWithV2(
+      <AdminTakeoverModal visible onClose={onClose} onSubmit={onSubmit} />,
+    );
+
+    const input = container.querySelector('[data-testid="admin-takeover-pin-input"]') as HTMLInputElement;
+    const submitBtn = container.querySelector('[data-testid="admin-takeover-submit-btn"]') as HTMLButtonElement;
+
+    const nativeInputSetter = Object.getOwnPropertyDescriptor(
+      (global as any).window.HTMLInputElement.prototype,
+      'value',
+    )!.set!;
+    act(() => {
+      nativeInputSetter.call(input, '482910');
+      input.dispatchEvent(new (global as any).window.Event('input', { bubbles: true }));
+    });
+
+    // Rapid double-tap + Enter in the same tick before React re-renders disabled state.
+    act(() => {
+      submitBtn.click();
+      submitBtn.click();
+      input.dispatchEvent(new (global as any).window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    // Resolve first request with an error, then verify a subsequent submit works.
+    await act(async () => {
+      resolveFirst({
+        ok: false,
+        isAdmin: false,
+        code: 'INVALID_PIN',
+        remainingAttempts: 4,
+        message: '接管码错误，还可再试 4 次。',
+      });
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => {
+      submitBtn.click();
+    });
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
   it('renders 接管管理员 button in DevicesModal only for non-admin tablets', () => {
     const onTakeover = jest.fn();
     const { container, unmount } = mountWithV2(
