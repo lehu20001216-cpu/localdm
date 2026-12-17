@@ -162,9 +162,9 @@ function LobbyCoverCard({
           publicCover
           paletteIndex={story.paletteIndex ?? 0}
           radius={10}
-          titleSize={Math.round((tall ? 60 : 52) * scale)}
-          titleTop={Math.round((tall ? 36 : 30) * scale)}
-          titleRight={Math.round((tall ? 32 : 28) * scale)}
+          titleSize={Math.max(12, Math.round((tall ? 60 : 52) * scale))}
+          titleTop={Math.max(8, Math.round((tall ? 36 : 30) * scale))}
+          titleRight={Math.max(8, Math.round((tall ? 32 : 28) * scale))}
         />
         {offset !== 0 && Platform.OS !== 'web' && (
           <View
@@ -380,7 +380,7 @@ export function LobbyView(p: LobbyViewProps) {
                   offset={circularOffset(idx, safeIdx, total)}
                   cardW={cardW}
                   cardH={cardH}
-                  scale={s}
+                  scale={s * carouselScale}
                   selected={Boolean(p.selected)}
                   disabled={Boolean(p.selected || locked)}
                   tall={tall}

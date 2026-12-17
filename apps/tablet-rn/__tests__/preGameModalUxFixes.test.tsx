@@ -236,7 +236,19 @@ jest.mock('react-native', () => {
         children,
       );
     },
-    Text: ({ children, testID, style }: { children?: React.ReactNode; testID?: string; style?: unknown }) => {
+    Text: ({
+      children,
+      testID,
+      style,
+      numberOfLines,
+      ellipsizeMode,
+    }: {
+      children?: React.ReactNode;
+      testID?: string;
+      style?: unknown;
+      numberOfLines?: number;
+      ellipsizeMode?: string;
+    }) => {
       const flat = mockFlattenStyle(style);
       if (testID) mockCapturedStyles.set(testID, flat);
       return React.createElement(
@@ -244,6 +256,8 @@ jest.mock('react-native', () => {
         {
           'data-testid': testID,
           'data-style': JSON.stringify(flat),
+          'data-number-of-lines': numberOfLines !== undefined ? String(numberOfLines) : undefined,
+          'data-ellipsize-mode': ellipsizeMode,
         },
         children,
       );
@@ -582,6 +596,12 @@ describe('Fix 2: Lobby layout overlap & vertical cover title scaling', () => {
     expect(pickStyle?.position).not.toBe('absolute');
     // Carousel scales down to fit 768x1024 comfortably above lobby-info + 136px HoldDial + dots
     expect(Number(carouselStyle?.height)).toBeLessThan(Math.round(600 * (1024 / 1194)));
+    // First-frame cover vertical title scales with s * carouselScale (no pre-onLayout size jump)
+    const firstCover = container.querySelector('[data-testid="lobby-cover-s0"]') as HTMLElement;
+    const firstCoverChar = firstCover.querySelector('span') as HTMLElement;
+    const firstCoverCharStyle = JSON.parse(firstCoverChar.getAttribute('data-style') || '{}');
+    expect(Number(firstCoverCharStyle.fontSize)).toBeGreaterThanOrEqual(12);
+    expect(Number(firstCoverCharStyle.fontSize)).toBeLessThan(Math.round(60 * (1024 / 1194)));
     expect(container.querySelector('[data-testid="lobby-synopsis"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="lobby-dots"]')).not.toBeNull();
 
@@ -839,6 +859,8 @@ describe('Fix 4: Seat takeover countdown overlap & intro modal omission', () => 
     expect(ownerWrapStyle.position).toBe('absolute');
     // Container bottom is 52 + db; 52 + 124 = 176 + db, 2 lines at lineHeight 19 -> top 214 + db < Toast 216 + db
     expect(Number(ownerWrapStyle.bottom)).toBe(124);
+    expect(ownerEl.getAttribute('data-number-of-lines')).toBe('2');
+    expect(ownerEl.getAttribute('data-ellipsize-mode')).toBe('tail');
 
     unmount();
   });

@@ -314,23 +314,23 @@ export function useHoldGesture({ holdMs, disabled = false, busy = false, onStart
   }, []);
 
   const stop = useCallback(() => {
+    const hadHandoff = handoffTimer.current !== null;
     clearHandoff();
-    if (timer.current === null) return;
-    clearTimeout(timer.current);
-    timer.current = null;
-    progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
-    latest.current.onCancel?.();
+    if (timer.current !== null) {
+      clearTimeout(timer.current);
+      timer.current = null;
+      progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+      latest.current.onCancel?.();
+      return;
+    }
+    if (hadHandoff && !latest.current.busy) {
+      progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
+    }
   }, [clearHandoff, progress]);
 
   useEffect(() => {
-    if (disabled || busy) {
-      const hadHandoff = handoffTimer.current !== null;
-      stop();
-      if (disabled && !busy && hadHandoff) {
-        progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
-      }
-    }
-  }, [disabled, busy, progress, stop]);
+    if (disabled || busy) stop();
+  }, [disabled, busy, stop]);
 
   const prevBusy = useRef(busy);
   useEffect(() => {

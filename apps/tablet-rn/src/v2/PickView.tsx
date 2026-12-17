@@ -208,6 +208,8 @@ export function PickView(p: PickViewProps) {
             >
               <Text
                 testID="role-owner"
+                numberOfLines={tall ? 2 : undefined}
+                ellipsizeMode={tall ? 'tail' : undefined}
                 style={[
                   styles.ownerText,
                   { fontSize: tall ? 14 : 16, lineHeight: tall ? 19 : 22, color: c.ink2 },
