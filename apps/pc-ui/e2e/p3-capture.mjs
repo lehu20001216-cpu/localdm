@@ -295,17 +295,54 @@ async function hoverLocator(page, locator) {
   if (box) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
 }
 
+async function waitForUiSettle(page) {
+  await page.evaluate(async () => {
+    if (document.fonts) await document.fonts.ready
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+}
+
+async function waitForElapsed(page, started, targetMs) {
+  const remaining = targetMs - (Date.now() - started)
+  if (remaining <= 0) return
+  await page.waitForFunction(
+    deadline => performance.now() >= deadline,
+    await page.evaluate(ms => performance.now() + ms, remaining),
+  )
+}
+
+async function assertViewportGeometry(page, label) {
+  const geom = await page.evaluate(() => {
+    const doc = document.documentElement
+    const bodyRect = document.body.getBoundingClientRect()
+    return {
+      scrollWidth: doc.scrollWidth,
+      clientWidth: doc.clientWidth,
+      scrollHeight: doc.scrollHeight,
+      clientHeight: doc.clientHeight,
+      bodyWidth: bodyRect.width,
+      bodyHeight: bodyRect.height,
+    }
+  })
+  if (geom.bodyWidth <= 0 || geom.bodyHeight <= 0) {
+    throw new Error(`${label}: rendered body boundingBox is empty (${geom.bodyWidth}x${geom.bodyHeight})`)
+  }
+  if (geom.scrollWidth > geom.clientWidth + 1) {
+    throw new Error(`${label}: horizontal overflow detected (${geom.scrollWidth} > ${geom.clientWidth})`)
+  }
+}
+
 async function prepareStaticState(page, scene) {
   if (scene === 'p3s3') {
     await page.getByRole('button', { name: /打开全剧目录/ }).click()
-    await page.waitForTimeout(280)
+    await page.getByRole('button', { name: '第 15 环，搜证环节' }).waitFor({ state: 'visible' })
     await page.getByRole('button', { name: '第 15 环，搜证环节' }).click()
     await page.mouse.move(10, 10)
   } else if (scene === 'p3s4') {
     await page.getByRole('button', { name: '记录' }).click()
-    await page.waitForTimeout(250)
+    await page.getByRole('button', { name: '同意' }).waitFor({ state: 'visible' })
     await page.getByRole('button', { name: '同意' }).click()
-    await page.waitForTimeout(700)
+    await waitForUiSettle(page)
   } else if (scene === 'p3s5') {
     await page.getByRole('button', { name: '模型与思考档位' }).click()
     await setEffort(page, 3)
@@ -316,7 +353,7 @@ async function prepareStaticState(page, scene) {
     await page.getByRole('menuitem', { name: '静音背景音乐' }).click()
     await page.mouse.move(10, 10)
   }
-  await page.waitForTimeout(1200)
+  await waitForUiSettle(page)
 }
 
 async function setEffort(page, value) {
@@ -429,7 +466,7 @@ async function writeMotion(browser, scene) {
   const page = await openPage(browser, scene, 'night', scene === 'p3s1', true)
   if (scene === 'p3s4') {
     await page.getByRole('button', { name: '记录' }).click()
-    await page.waitForTimeout(350)
+    await waitForUiSettle(page)
   }
   const timeline = [
     ...motionSchedule(page, scene).map(item => ({ time: item.at, order: 0, run: item.run })),
@@ -438,10 +475,12 @@ async function writeMotion(browser, scene) {
   const started = Date.now()
   const captures = []
   for (const step of timeline) {
-    const elapsed = Date.now() - started
-    if (step.time > elapsed) await page.waitForTimeout(step.time - elapsed)
+    await waitForElapsed(page, started, step.time)
     if (step.run) await step.run()
-    if (step.capture) captures.push(await page.screenshot())
+    if (step.capture) {
+      await assertViewportGeometry(page, `${scene}@${step.time}ms`)
+      captures.push(await page.screenshot())
+    }
   }
   const appFrames = await Promise.all(captures)
   // 标准版式：一行 21 格设计稿 + 一行 21 格 app，单格 288x180（1152x720 四分之一）
@@ -486,6 +525,10 @@ async function runResponsiveCheck(browser, dir) {
       }))
       const ok = metrics.scrollW <= metrics.clientW && metrics.scrollH <= metrics.clientH
       process.stdout.write(`响应式 ${scene} @ ${vp.name}: ${ok ? '无溢出' : `溢出(${metrics.scrollW}x${metrics.scrollH} > ${metrics.clientW}x${metrics.clientH})`}\n`)
+      if (!ok) {
+        throw new Error(`响应式 ${scene} @ ${vp.name} 溢出: ${metrics.scrollW}x${metrics.scrollH} > ${metrics.clientW}x${metrics.clientH}`)
+      }
+      await assertViewportGeometry(page, `${scene}-${vp.name}`)
       await page.screenshot({ path: path.join(dir, `${scene}-${vp.name}.png`) })
       await page.close()
     }
@@ -499,6 +542,7 @@ try {
     for (const theme of ['night', 'day']) {
       const page = await openPage(browser, scene, theme)
       await prepareStaticState(page, scene)
+      await assertViewportGeometry(page, `${scene}-${theme}`)
       await writeStatic(scene, theme, await page.screenshot())
       await page.close()
     }

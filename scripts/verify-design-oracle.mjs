@@ -984,8 +984,8 @@ async function runLiveAudit(outDir) {
         await refPage.evaluate(async () => {
           await Promise.all([...document.images].filter(i => i.currentSrc).map(i => i.decode().catch(() => null)))
           await document.fonts.ready
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         })
-        await refPage.waitForTimeout(100)
         const leftBuf = await refPage.screenshot({ animations: 'disabled', caret: 'hide' })
 
         let prodCtx, prodPage
@@ -994,7 +994,10 @@ async function runLiveAudit(outDir) {
           if (booksRoot && item.scene === 'detail') {
             await prodPage.getByTestId('shelf-detail-source').click()
             await prodPage.getByTestId('shelf-detail-title').waitFor()
-            await prodPage.waitForTimeout(500)
+            await prodPage.evaluate(async () => {
+              await document.fonts.ready
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            })
           }
           await assertScene(prodPage, item.scene)
         } else {
@@ -1029,8 +1032,21 @@ async function runLiveAudit(outDir) {
             if (await voiceEntry.count()) await voiceEntry.click()
           }
         }
-        await prodPage.evaluate(() => document.fonts.ready)
-        await prodPage.waitForTimeout(220)
+        await prodPage.evaluate(async () => {
+          await document.fonts.ready
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        })
+        const prodGeom = await prodPage.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+          bodyRect: document.body.getBoundingClientRect().toJSON(),
+        }))
+        if (prodGeom.bodyRect.width <= 0 || prodGeom.bodyRect.height <= 0) {
+          throw Error(`页面 ${item.id} 渲染边界盒为空`)
+        }
+        if (prodGeom.scrollWidth > prodGeom.clientWidth + 1) {
+          throw Error(`页面 ${item.id} 出现横向溢出: ${prodGeom.scrollWidth} > ${prodGeom.clientWidth}`)
+        }
         const domAudit = await inspectRenderedPageContract(prodPage, item.id)
         const parity = await inspectParity(refPage, prodPage, item.scene, item.refIdx)
         const rightBuf = await prodPage.screenshot(host ? { scale: 'css' } : { animations: 'disabled', caret: 'hide' })
@@ -1131,8 +1147,8 @@ async function runLiveAudit(outDir) {
         await refRnPage.evaluate(async () => {
           await Promise.all([...document.images].filter(i => i.currentSrc).map(i => i.decode().catch(() => null)))
           await document.fonts.ready
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         })
-        await refRnPage.waitForTimeout(100)
         const leftBuf = await refRnPage.screenshot({ animations: 'disabled', caret: 'hide' })
 
         const rnCtx = await browser.newContext({ viewport: rnViewport, locale: 'zh-CN', deviceScaleFactor: 1, reducedMotion: 'reduce' })
@@ -1150,8 +1166,21 @@ async function runLiveAudit(outDir) {
         })
         const rnPage = await rnCtx.newPage()
         await rnPage.goto(`http://127.0.0.1:39751/?server=${encodeURIComponent(tabletHostOrigin)}&theme=dark`, { waitUntil: 'domcontentloaded' })
-        await rnPage.evaluate(() => document.fonts.ready)
-        await rnPage.waitForTimeout(400)
+        await rnPage.evaluate(async () => {
+          await document.fonts.ready
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        })
+        const rnGeom = await rnPage.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+          bodyRect: document.body.getBoundingClientRect().toJSON(),
+        }))
+        if (rnGeom.bodyRect.width <= 0 || rnGeom.bodyRect.height <= 0) {
+          throw Error(`平板页面 ${item.id} 渲染边界盒为空`)
+        }
+        if (rnGeom.scrollWidth > rnGeom.clientWidth + 1) {
+          throw Error(`平板页面 ${item.id} 出现横向溢出: ${rnGeom.scrollWidth} > ${rnGeom.clientWidth}`)
+        }
         const domAudit = await inspectRenderedPageContract(rnPage, item.id)
         const rightBuf = await rnPage.screenshot({ animations: 'disabled', caret: 'hide' })
         await rnCtx.close()

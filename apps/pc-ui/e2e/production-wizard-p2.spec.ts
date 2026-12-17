@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { wheelScrollToTarget } from './helpers/geometry'
 
 test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }) })
 
@@ -370,7 +371,8 @@ test('320px 窄窗口下 p2s1 面板纵向排布，按钮可滚动到达', async
     panelsStacked: true,
   })
   const nextBtn = page.getByTestId('wizard-next')
-  await nextBtn.scrollIntoViewIfNeeded()
+  const scrollFrame = page.locator('.v2-viewport-frame').first()
+  await wheelScrollToTarget(page, scrollFrame, nextBtn)
   await expect(nextBtn).toBeInViewport()
 })
 

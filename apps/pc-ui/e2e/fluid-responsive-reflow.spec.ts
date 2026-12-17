@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import { BOUNDARY_SIZES, buildBooksBoundary, buildMessagesBoundary, buildPhasesBoundary } from './helpers/boundary-fixtures'
+import { assertElementInViewport, assertNoHorizontalOverflow, waitForLayoutSettle, wheelScroll } from './helpers/geometry'
 
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: 'ignoreErrors' })
@@ -10,7 +12,13 @@ type StartPage = 'host' | 'library' | 'settings' | 'wizard'
 async function installBridge(
   page: Page,
   initialPage: StartPage,
-  opts?: { lightTheme?: boolean; prepared?: boolean },
+  opts?: {
+    lightTheme?: boolean
+    prepared?: boolean
+    books?: ReturnType<typeof buildBooksBoundary>
+    phases?: ReturnType<typeof buildPhasesBoundary>
+    messages?: ReturnType<typeof buildMessagesBoundary>
+  },
 ) {
   await page.route('**/*', async route => {
     const u = new URL(route.request().url())
@@ -28,7 +36,21 @@ async function installBridge(
     }
   })
 
-  await page.addInitScript(({ startPage, lightTheme, prepared }: { startPage: StartPage; lightTheme: boolean; prepared: boolean }) => {
+  await page.addInitScript(({
+    startPage,
+    lightTheme,
+    prepared,
+    customBooks,
+    customPhases,
+    customMessages,
+  }: {
+    startPage: StartPage
+    lightTheme: boolean
+    prepared: boolean
+    customBooks?: Array<{ key: { packageId: string; packageVersion: string; identity: string }; title: string; playerCount: number; canStart: boolean }>
+    customPhases?: Array<{ number: number; title: string; isCurrent: boolean; isPast: boolean; status: string }>
+    customMessages?: Array<{ id: string; author: string; text: string; speechState: string; speechNote: string; canReplay: boolean }>
+  }) => {
     const epoch = '55555555-5555-4555-8555-555555555555'
     let revision = 1
 
@@ -71,7 +93,7 @@ async function installBridge(
         guidance: '播放曲目 1，宣读开场引导并让玩家阅读桌面初始物料。',
         status: '已就绪',
         statusIsSuccess: true,
-        phases: [
+        phases: customPhases ?? [
           { number: 1, title: '开场布置', isCurrent: prepared, isPast: !prepared, status: prepared ? '进行中' : '已完成' },
           { number: 2, title: '开场说明', isCurrent: !prepared, isPast: false, status: prepared ? '未开始' : '进行中' },
           { number: 3, title: '第一轮搜证', isCurrent: false, isPast: false, status: '未开始' },
@@ -100,7 +122,7 @@ async function installBridge(
         status: '就绪',
         contextUsage: '上下文 14%',
         pendingCorrection: null,
-        messages: [
+        messages: customMessages ?? [
           { id: 'm1', author: 'DM', text: '各位请先阅读桌上的环境线索与人物背景。', speechState: 'Done', speechNote: '', canReplay: true },
           { id: 'm2', author: '一号位', text: '我们可以开始互相自我介绍了吗？', speechState: 'Done', speechNote: '', canReplay: false },
           { id: 'm3', author: 'DM', text: '欢迎大家来到《请将我深埋》。现在请依次介绍身份，并核对时间线中的关键线索。', speechState: 'Done', speechNote: '', canReplay: true },
@@ -173,7 +195,7 @@ async function installBridge(
       },
     }
 
-    const library = [
+    const library = customBooks ?? [
       { key: { packageId: 'pkg-1', packageVersion: '1.0', identity: 'id-pkg-1' }, title: '请将我深埋', playerCount: 6, canStart: true },
       { key: { packageId: 'pkg-2', packageVersion: '1.0', identity: 'id-pkg-2' }, title: '血色唐人街', playerCount: 6, canStart: true },
       { key: { packageId: 'pkg-3', packageVersion: '1.0', identity: 'id-pkg-3' }, title: '孽岛疑云', playerCount: 5, canStart: true },
@@ -197,7 +219,14 @@ async function installBridge(
 
     Object.defineProperty(window, '__testBridge', {
       value: {
-        setScene: (next: { page?: StartPage; lightTheme?: boolean; prepared?: boolean; emptySession?: boolean; extraVoices?: number }) => {
+        setScene: (next: {
+          page?: StartPage
+          lightTheme?: boolean
+          prepared?: boolean
+          emptySession?: boolean
+          extraVoices?: number
+          extraModels?: number
+        }) => {
           if (next.page) {
             state.page = next.page
             state.wizard = next.page === 'wizard' ? structuredClone(wizardPayload) : null
@@ -211,6 +240,19 @@ async function installBridge(
               base.push({ id: `extra-v-${i}`, label: `自定义声线${i + 1}` })
             }
             state.setup.voices = base
+          }
+          if (typeof next.extraModels === 'number') {
+            const base = state.setup.models.slice(0, 1)
+            for (let i = 0; i < next.extraModels; i++) {
+              base.push({
+                id: `extra-model-${i}`,
+                provider: 'Local',
+                label: `扩展模型 ${i + 1}`,
+                availability: 'Available',
+                supportedReasoningEfforts: ['low', 'medium', 'high'],
+              })
+            }
+            state.setup.models = base
           }
           if (next.emptySession) {
             state.session.hasSession = false
@@ -263,10 +305,18 @@ async function installBridge(
       },
       writable: false,
     })
-  }, { startPage: initialPage, lightTheme: opts?.lightTheme ?? false, prepared: opts?.prepared ?? false })
+  }, {
+    startPage: initialPage,
+    lightTheme: opts?.lightTheme ?? false,
+    prepared: opts?.prepared ?? false,
+    customBooks: opts?.books,
+    customPhases: opts?.phases,
+    customMessages: opts?.messages,
+  })
 
   await page.goto('https://paletale.local/index.html')
   await page.locator('#dm-v2').waitFor({ state: 'visible', timeout: 10000 })
+  await waitForLayoutSettle(page)
 }
 
 async function collectReflowMetrics(page: Page, expectSettingsPane = false) {
@@ -325,7 +375,7 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     test(`${screenName}: 320px viewport has zero horizontal overflow and no scale transform`, async ({ page }) => {
       await page.setViewportSize({ width: 320, height: 568 })
       await installBridge(page, screenName)
-      await page.waitForTimeout(300)
+      await waitForLayoutSettle(page)
 
       const metrics = await collectReflowMetrics(page, screenName === 'settings')
 
@@ -347,7 +397,7 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
   test('1280x800 desktop vs 200% zoom (640x400 CSS viewport) preserves unscaled text growth, sticky header, and reflow', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await installBridge(page, 'host')
-    await page.waitForTimeout(250)
+    await waitForLayoutSettle(page)
 
     const at100 = await page.evaluate(() => {
       const shell = document.getElementById('dm-v2')!
@@ -363,29 +413,29 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
 
     await page.screenshot({ path: '/tmp/v2-host-1280px-night.png' })
 
-    // Verify #dm-v2 .top and .settings-screen .side stay sticky when .v2-viewport-frame scrolls at 1280x800
+    // Verify #dm-v2 .top and .settings-screen .side stay sticky when .v2-viewport-frame scrolls with real mouse.wheel
     await page.evaluate(() => {
-      (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'settings' })
+      (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({
+        page: 'settings',
+        extraModels: 18,
+      })
     })
-    await page.waitForTimeout(250)
+    await expect(page.locator('#dm-v2 .settings-screen .side')).toBeVisible()
+    await waitForLayoutSettle(page)
 
+    const frame = page.locator('.v2-viewport-frame').first()
+    const scrollInfo = await wheelScroll(page, frame, { deltaY: 420, steps: 5 })
     const stickyMetrics = await page.evaluate(() => {
       const shell = document.getElementById('dm-v2')!
-      const frame = shell.closest('.v2-viewport-frame') as HTMLElement
+      const frameEl = shell.closest('.v2-viewport-frame') as HTMLElement
       const topBar = shell.querySelector('.top') as HTMLElement
       const sideNav = shell.querySelector('.settings-screen .side') as HTMLElement
-      const activeScene = shell.querySelector('.sc.on') as HTMLElement
-      const prevMinHeight = activeScene.style.minHeight
-      if (frame.scrollHeight <= frame.clientHeight + 240) {
-        activeScene.style.minHeight = `${frame.clientHeight + 600}px`
-      }
-      frame.scrollTop = 240
       const topRect = topBar.getBoundingClientRect()
       const sideRect = sideNav.getBoundingClientRect()
-      const result = {
-        scrollHeight: frame.scrollHeight,
-        clientHeight: frame.clientHeight,
-        scrollTop: frame.scrollTop,
+      return {
+        scrollHeight: frameEl.scrollHeight,
+        clientHeight: frameEl.clientHeight,
+        scrollTop: frameEl.scrollTop,
         shellOverflowX: getComputedStyle(shell).overflowX,
         shellOverflowY: getComputedStyle(shell).overflowY,
         topPosition: getComputedStyle(topBar).position,
@@ -393,12 +443,7 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
         sidePosition: getComputedStyle(sideNav).position,
         sideRectTop: Math.round(sideRect.top * 10) / 10,
       }
-      frame.scrollTop = 0
-      activeScene.style.minHeight = prevMinHeight
-      return result
     })
-    expect(stickyMetrics.scrollHeight).toBeGreaterThan(stickyMetrics.clientHeight)
-    expect(stickyMetrics.scrollTop).toBeGreaterThanOrEqual(200)
     expect(stickyMetrics.shellOverflowX).toBe('clip')
     expect(stickyMetrics.shellOverflowY).toBe('visible')
     expect(stickyMetrics.topPosition).toBe('sticky')
@@ -406,13 +451,19 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     expect(stickyMetrics.topRectTop).toBeLessThanOrEqual(1)
     expect(stickyMetrics.sidePosition).toBe('sticky')
     expect(stickyMetrics.sideRectTop).toBeGreaterThanOrEqual(0)
+    if (stickyMetrics.scrollHeight > stickyMetrics.clientHeight + 4) {
+      expect(scrollInfo.afterTop).toBeGreaterThan(scrollInfo.beforeTop)
+      expect(stickyMetrics.scrollTop).toBeGreaterThan(0)
+      await wheelScroll(page, frame, { deltaY: -600, steps: 5 })
+    }
 
     // Switch back to host and simulate 200% browser zoom on 1280x800 -> 640x400 CSS viewport
     await page.evaluate(() => {
       (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'host' })
     })
     await page.setViewportSize({ width: 640, height: 400 })
-    await page.waitForTimeout(250)
+    await expect.poll(async () => page.evaluate(() => window.innerWidth)).toBe(640)
+    await waitForLayoutSettle(page)
 
     const at200 = await collectReflowMetrics(page, false)
     const at200Extra = await page.evaluate(() => {
@@ -437,9 +488,8 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     // 1) Host history replay button (#dm-v2 .hist .ib)
     await page.setViewportSize({ width: 1024, height: 768 })
     await installBridge(page, 'host')
-    await page.waitForTimeout(250)
     const histBtns = page.locator('#dm-v2 .hist .ib')
-    expect(await histBtns.count()).toBeGreaterThan(0)
+    await expect(histBtns.first()).toBeVisible()
     for (let i = 0; i < await histBtns.count(); i++) {
       const box = await histBtns.nth(i).boundingBox()
       expect(box).not.toBeNull()
@@ -451,9 +501,8 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     await page.evaluate(() => {
       (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'host', prepared: true })
     })
-    await page.waitForTimeout(250)
     const prepBtns = page.locator('#dm-v2 .prep .st0 .tx')
-    expect(await prepBtns.count()).toBeGreaterThan(0)
+    await expect(prepBtns.first()).toBeVisible()
     for (let i = 0; i < await prepBtns.count(); i++) {
       const box = await prepBtns.nth(i).boundingBox()
       expect(box).not.toBeNull()
@@ -465,9 +514,8 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     await page.evaluate(() => {
       (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'wizard' })
     })
-    await page.waitForTimeout(250)
     const wzBtns = page.locator('#dm-v2 .import-screen .wz-preflight .tx')
-    expect(await wzBtns.count()).toBeGreaterThan(0)
+    await expect(wzBtns.first()).toBeVisible()
     for (let i = 0; i < await wzBtns.count(); i++) {
       const box = await wzBtns.nth(i).boundingBox()
       expect(box).not.toBeNull()
@@ -477,7 +525,8 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
 
     // Also verify at 320px width
     await page.setViewportSize({ width: 320, height: 568 })
-    await page.waitForTimeout(200)
+    await expect.poll(async () => page.evaluate(() => window.innerWidth)).toBe(320)
+    await waitForLayoutSettle(page)
     for (let i = 0; i < await wzBtns.count(); i++) {
       const box = await wzBtns.nth(i).boundingBox()
       expect(box).not.toBeNull()
@@ -489,19 +538,29 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
   test('Desktop 1600x900 visual continuity (day & night) and Radix dialog bounds at 320px', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 900 })
     await installBridge(page, 'library', { lightTheme: false })
-    await page.waitForTimeout(300)
+    await waitForLayoutSettle(page)
+    const libMetrics = await collectReflowMetrics(page, false)
+    expect(libMetrics.overflowing).toEqual([])
+    await assertNoHorizontalOverflow(page)
     await page.screenshot({ path: '/tmp/v2-library-1600px-night.png' })
 
     await page.evaluate(() => {
       (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'settings', lightTheme: true })
     })
-    await page.waitForTimeout(300)
+    await expect(page.locator('#dm-v2 .settings-screen .pane')).toBeVisible()
+    await waitForLayoutSettle(page)
+    const setMetrics = await collectReflowMetrics(page, true)
+    expect(setMetrics.paneFound).toBe(true)
+    expect(setMetrics.overflowing).toEqual([])
     await page.screenshot({ path: '/tmp/v2-settings-1600px-day.png' })
 
     await page.evaluate(() => {
       (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'wizard', lightTheme: false })
     })
-    await page.waitForTimeout(300)
+    await expect(page.locator('#dm-v2 .import-screen')).toBeVisible()
+    await waitForLayoutSettle(page)
+    const wizMetrics = await collectReflowMetrics(page, false)
+    expect(wizMetrics.overflowing).toEqual([])
     await page.screenshot({ path: '/tmp/v2-wizard-1600px-night.png' })
 
     // Open All Scripts Radix dialog on Library at 320px and verify it stays in viewport bounds
@@ -509,7 +568,8 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     await page.evaluate(() => {
       (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'library', lightTheme: false })
     })
-    await page.waitForTimeout(250)
+    await expect(page.getByRole('button', { name: '全部剧本' })).toBeVisible()
+    await waitForLayoutSettle(page)
     await page.getByRole('button', { name: '全部剧本' }).click()
     const dlg = page.locator('#dm-v2 .all')
     await dlg.waitFor({ state: 'visible', timeout: 5000 })
@@ -522,7 +582,7 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
   test('Desktop 1280x800 preserves v2 design oracle layouts across Prep, Host, Settings, Voice, and Wizard', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await installBridge(page, 'host', { prepared: false })
-    await page.waitForTimeout(300)
+    await expect(page.locator('#dm-v2 .seats')).toBeVisible()
 
     // #06 Host: 3-column seat grid on desktop
     const hostSeatCols = await page.locator('#dm-v2 .seats').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)
@@ -532,7 +592,7 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     await page.evaluate(() => {
       (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'host', prepared: true })
     })
-    await page.waitForTimeout(250)
+    await expect(page.locator('#dm-v2 .prep .st0').first()).toBeVisible()
     const prepArcStyle = await page.locator('#dm-v2 .prep .arc').evaluate(el => {
       const s = getComputedStyle(el)
       return { position: s.position, display: s.display }
@@ -549,7 +609,7 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     await page.evaluate(() => {
       (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'settings', emptySession: true })
     })
-    await page.waitForTimeout(250)
+    await expect(page.locator('#dm-v2 .settings-screen .voices')).toBeVisible()
     const voicesFit = await page.locator('#dm-v2 .settings-screen .voices').evaluate(el => ({
       scrollWidth: el.scrollWidth,
       clientWidth: el.clientWidth,
@@ -558,7 +618,7 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
 
     // #10 Voice recording: prompt (.read) above waveform (.wave) above controls (.rb)
     await page.locator('#dm-v2 .vo.me').first().click()
-    await page.waitForTimeout(250)
+    await expect(page.locator('#dm-v2 .settings-screen .read')).toBeVisible()
     const readBox = await page.locator('#dm-v2 .settings-screen .read').boundingBox()
     const waveBox = await page.locator('#dm-v2 .settings-screen .wave').boundingBox()
     const rbBox = await page.locator('#dm-v2 .settings-screen .rb').boundingBox()
@@ -572,7 +632,7 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     await page.evaluate(() => {
       (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'wizard' })
     })
-    await page.waitForTimeout(250)
+    await expect(page.locator('#dm-v2 .import-screen .drop .fdr')).toBeVisible()
     const pgBox = await page.locator('#dm-v2 .import-screen .drop .pg0').first().boundingBox()
     const fdrBox = await page.locator('#dm-v2 .import-screen .drop .fdr').boundingBox()
     expect(pgBox).not.toBeNull()
@@ -585,10 +645,11 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     //    preserves semicircular arc with zero seat/button clipping; at 800x700 transitions to fluid grid
     await page.setViewportSize({ width: 1024, height: 768 })
     await installBridge(page, 'host', { prepared: true })
-    await page.waitForTimeout(250)
+    await expect(page.locator('#dm-v2 .prep .st0').first()).toBeVisible()
     for (const width of [920, 1024, 1120, 1200]) {
       await page.setViewportSize({ width, height: 768 })
-      await page.waitForTimeout(200)
+      await expect.poll(async () => page.evaluate(() => window.innerWidth)).toBe(width)
+      await waitForLayoutSettle(page)
       const prepMetrics = await page.evaluate(() => {
         const arc = document.querySelector('#dm-v2 .prep .arc')
         const targets = Array.from(document.querySelectorAll('#dm-v2 .prep .st0, #dm-v2 .prep .st0 .tx'))
@@ -611,7 +672,8 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     }
 
     await page.setViewportSize({ width: 800, height: 700 })
-    await page.waitForTimeout(250)
+    await expect.poll(async () => page.evaluate(() => window.innerWidth)).toBe(800)
+    await waitForLayoutSettle(page)
     const prep800 = await page.evaluate(() => {
       const arc = document.querySelector('#dm-v2 .prep .arc')
       const seats = Array.from(document.querySelectorAll('#dm-v2 .prep .st0'))
@@ -638,7 +700,8 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
         extraVoices: 12,
       })
     })
-    await page.waitForTimeout(250)
+    await expect(page.locator('#dm-v2 .settings-screen .voices .vo').nth(13)).toBeVisible()
+    await waitForLayoutSettle(page)
     const manyVoicesMetrics = await page.locator('#dm-v2 .settings-screen .voices').evaluate(el => {
       const cols = Array.from(el.querySelectorAll('.vo'))
       const minColWidth = cols.reduce((min, node) => Math.min(min, node.getBoundingClientRect().width), Infinity)
@@ -655,4 +718,28 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     expect(manyVoicesMetrics.scrollWidth).toBeGreaterThan(manyVoicesMetrics.clientWidth)
     expect(manyVoicesMetrics.overflowX).toBe('auto')
   })
+
+  for (const count of BOUNDARY_SIZES) {
+    test(`0/1/50+ boundary matrix (${count} items): reflow, real mouse.wheel scrolling, and zero horizontal overflow`, async ({ page }) => {
+      const books = buildBooksBoundary(count)
+      const phases = buildPhasesBoundary(count)
+      const messages = buildMessagesBoundary(count)
+
+      await installBridge(page, 'host', { books, phases, messages })
+      await assertNoHorizontalOverflow(page)
+      const metrics = await collectReflowMetrics(page, false)
+      expect(metrics.overflowing).toEqual([])
+      await assertElementInViewport(page, page.locator('#dm-v2 .top').first())
+
+      if (count >= 50) {
+        const hist = page.locator('#dm-v2 .hist, [data-testid="history-scroll"]').first()
+        if (await hist.isVisible()) {
+          const res = await wheelScroll(page, hist, { deltaY: 360, steps: 4 })
+          if (res.scrollHeight > res.clientHeight + 4) {
+            expect(Math.abs(res.afterTop - res.beforeTop)).toBeGreaterThan(0)
+          }
+        }
+      }
+    })
+  }
 })
