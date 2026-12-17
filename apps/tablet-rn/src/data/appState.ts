@@ -3866,6 +3866,9 @@ export class AppState {
       this.confirmedReaderBook = j;
       await this.syncReaderCache(api, false);
       if (api !== this.api) return;
+      if (this.stage === 'inGame' && !this.downloadDisabled && !this.readerCache.complete) {
+        void this.prepareReaderCache();
+      }
       this.notify();
     } catch {
       // ignore

@@ -429,13 +429,7 @@ public sealed class TabletSecurityAndConcurrencyTests
                 $"&claimEpoch={meta.RootElement.GetProperty("claimEpoch").GetInt64()}" +
                 $"&transitionEpoch={meta.RootElement.GetProperty("transitionEpoch").GetInt64()}" +
                 $"&instanceId={meta.RootElement.GetProperty("instanceId").GetString()}";
-            // 未拆封时导出原稿页应返回 403；拆封后可正常导出。
-            using (var sealedFirst = await client.GetAsync("/tablet/role/export/1?" + query, ct))
-            {
-                Assert.Equal(HttpStatusCode.Forbidden, sealedFirst.StatusCode);
-            }
-            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
+            // R2：未拆封也能导出全部页，正常第一页不受影响。
             using var first = await client.GetAsync("/tablet/role/export/1?" + query, ct);
             Assert.Equal(HttpStatusCode.OK, first.StatusCode);
             Assert.Equal(new byte[] { 1, 1 }, await first.Content.ReadAsByteArrayAsync(ct));
@@ -613,10 +607,10 @@ public sealed class TabletSecurityAndConcurrencyTests
                 using var book = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct));
                 Assert.Equal(1, book.RootElement.GetProperty("handbookPageCount").GetInt32());
                 Assert.Equal(1, book.RootElement.GetProperty("truthPageCount").GetInt32());
-                Assert.False(book.RootElement.GetProperty("truthUnlocked").GetBoolean());
+                Assert.True(book.RootElement.GetProperty("truthUnlocked").GetBoolean());
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/2", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
             }
             finally
             {

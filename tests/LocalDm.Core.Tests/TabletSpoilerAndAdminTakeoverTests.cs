@@ -232,15 +232,60 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
         ReleasedMaterialIds = [],
     };
 
+    private sealed class RoleBookOverrideContent(
+        ITabletContent inner,
+        IReadOnlyDictionary<string, RoleBookText> roleBooks) : ITabletContent
+    {
+        public string StoryTitle => inner.StoryTitle;
+        public string? StoryId => inner.StoryId;
+        public string? GameId => inner.GameId;
+        public string? PublicSynopsis => inner.PublicSynopsis;
+        public TabletStoryState StoryState => inner.StoryState;
+        public IReadOnlyList<TabletRole> Roles => inner.Roles;
+        public IReadOnlyList<TabletCatalogItem> Cards => inner.Cards;
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks => roleBooks;
+        public int HandbookPageCount => inner.HandbookPageCount;
+        public int PublicHandbookPageCount => inner.PublicHandbookPageCount;
+        public int TruthPageCount => inner.TruthPageCount;
+        public bool TryGetCardImage(string cardId, TabletCardSide side, out byte[] bytes, out string contentType, out TabletQueryFailure failure) =>
+            inner.TryGetCardImage(cardId, side, out bytes, out contentType, out failure);
+        public bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType) =>
+            inner.TryGetRoleSourcePage(roleId, pageNumber, out bytes, out contentType);
+        public bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType) =>
+            inner.TryGetHandbookPage(pageNumber, out bytes, out contentType);
+        public bool TryGetTruthPage(int pageNumber, out byte[] bytes, out string contentType) =>
+            inner.TryGetTruthPage(pageNumber, out bytes, out contentType);
+        public IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(
+            string roleId,
+            int? maxRoleSourcePage = null,
+            bool includeRoleTruthPages = false)
+        {
+            var items = inner.GetReaderManifestItems(roleId, maxRoleSourcePage, includeRoleTruthPages);
+            if (includeRoleTruthPages
+                || !roleBooks.TryGetValue(roleId, out var book)
+                || book.TruthSourcePages.Count == 0)
+            {
+                return items;
+            }
+
+            var hidden = book.TruthSourcePages.Select(p => $"/tablet/role/source/{p}").ToHashSet(StringComparer.Ordinal);
+            return items.Where(i => !hidden.Contains(i.Path)).ToArray();
+        }
+    }
+
     [Fact]
-    public async Task Truth_endpoints_and_manifest_are_blocked_before_reveal_and_allowed_after_reveal()
+    public async Task V1_standalone_truth_is_always_accessible_while_V3_rolebook_truth_pages_require_reveal()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "localdm-spoiler-truth-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
-            var (content, _) = CreatePackageContent(root);
+            var (baseContent, _) = CreatePackageContent(root);
+            var roleBookWithTruthPage = baseContent.RoleBooks["r1"] with { TruthSourcePages = [2] };
+            var content = new RoleBookOverrideContent(
+                baseContent,
+                new Dictionary<string, RoleBookText>(StringComparer.Ordinal) { ["r1"] = roleBookWithTruthPage });
             var feed = new MutableSessionFeedSource(MakeSession(SessionState.Playing));
             var ui = new MutableUiSource(() => new TabletUiProjection
             {
@@ -270,37 +315,22 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
                 using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
                 client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "spoilerdev0123456789");
                 Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
 
-                // Before reveal (Playing): truth endpoint returns 403, manifest omits truth URLs, book/ui report false.
+                // V1: Standalone handbook and standalone truth are ALWAYS accessible before reveal.
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
-
-                using (var bookDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct)))
-                {
-                    Assert.False(bookDoc.RootElement.GetProperty("truthUnlocked").GetBoolean());
-                }
-
-                using (var uiDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/ui", ct)))
-                {
-                    Assert.False(uiDoc.RootElement.GetProperty("reviewUnlocked").GetBoolean());
-                }
-
-                using (var manifestDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct)))
-                {
-                    var paths = manifestDoc.RootElement.GetProperty("items").EnumerateArray()
-                        .Select(i => i.GetProperty("path").GetString()!)
-                        .ToArray();
-                    Assert.Contains("/tablet/handbook/source/1", paths);
-                    Assert.DoesNotContain(paths, p => p.StartsWith("/tablet/truth/", StringComparison.Ordinal));
-                }
-
-                // Transition to Revealed: truth endpoint returns 200, manifest includes truth URL, book/ui report true.
-                feed.CurrentSession = MakeSession(SessionState.Revealed);
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
 
                 using (var bookDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct)))
                 {
                     Assert.True(bookDoc.RootElement.GetProperty("truthUnlocked").GetBoolean());
+                    // V3: Role-book page 2 marked as truth is hidden from role/book before reveal.
+                    var chapterIds = bookDoc.RootElement.GetProperty("chapters").EnumerateArray()
+                        .Select(c => c.GetProperty("chapterId").GetString()!)
+                        .ToArray();
+                    Assert.Contains("r1-chapter-1", chapterIds);
+                    Assert.DoesNotContain("r1-chapter-2", chapterIds);
                 }
 
                 using (var uiDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/ui", ct)))
@@ -308,24 +338,51 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
                     Assert.True(uiDoc.RootElement.GetProperty("reviewUnlocked").GetBoolean());
                 }
 
+                // V3: Role-book page 2 marked as truth returns 403 before reveal even when openedPages == 2.
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+
                 using (var manifestDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct)))
                 {
                     var paths = manifestDoc.RootElement.GetProperty("items").EnumerateArray()
                         .Select(i => i.GetProperty("path").GetString()!)
                         .ToArray();
+                    Assert.Contains("/tablet/handbook/source/1", paths);
                     Assert.Contains("/tablet/truth/source/1", paths);
+                    Assert.Contains("/tablet/role/source/1", paths);
+                    Assert.DoesNotContain("/tablet/role/source/2", paths);
                 }
 
-                // Completed state also allows truth access.
-                feed.CurrentSession = MakeSession(SessionState.Completed);
-                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+                // Transition to Revealed: V3 role-book truth page 2 is now allowed (200) and included in manifest & book.
+                feed.CurrentSession = MakeSession(SessionState.Revealed);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
-                // Paused while Playing remains locked (403); Paused while Revealed stays unlocked (200).
+                using (var bookDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct)))
+                {
+                    var chapterIds = bookDoc.RootElement.GetProperty("chapters").EnumerateArray()
+                        .Select(c => c.GetProperty("chapterId").GetString()!)
+                        .ToArray();
+                    Assert.Contains("r1-chapter-2", chapterIds);
+                }
+
+                using (var manifestDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct)))
+                {
+                    var paths = manifestDoc.RootElement.GetProperty("items").EnumerateArray()
+                        .Select(i => i.GetProperty("path").GetString()!)
+                        .ToArray();
+                    Assert.Contains("/tablet/role/source/2", paths);
+                }
+
+                // Completed state also allows V3 role-book truth page.
+                feed.CurrentSession = MakeSession(SessionState.Completed);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+
+                // Paused while Playing keeps V3 role-book truth page locked (403); Paused while Revealed stays unlocked (200).
                 feed.CurrentSession = MakeSession(SessionState.Paused, resumeState: SessionState.Playing);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
                 feed.CurrentSession = MakeSession(SessionState.Paused, resumeState: SessionState.Revealed);
-                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
             }
             finally
             {
@@ -340,7 +397,7 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
     }
 
     [Fact]
-    public async Task Unsealed_role_pages_return_403_on_source_and_export_while_opened_pages_return_200()
+    public async Task Unsealed_role_pages_return_403_on_source_and_omitted_from_manifest_while_R2_export_allows_all_pages()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "localdm-spoiler-role-" + Guid.NewGuid().ToString("N"));
@@ -359,28 +416,117 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
 
                 const string baseQuery = "sessionId=sess-spoiler-1&generation=0&roleId=r1";
                 using var meta = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/export?" + baseQuery, ct));
+                Assert.Equal(2, meta.RootElement.GetProperty("pageCount").GetInt32());
+                Assert.Equal(2, meta.RootElement.GetProperty("roleVersions").GetArrayLength());
                 var fullQuery = baseQuery +
                     $"&claimEpoch={meta.RootElement.GetProperty("claimEpoch").GetInt64()}" +
                     $"&transitionEpoch={meta.RootElement.GetProperty("transitionEpoch").GetInt64()}" +
                     $"&instanceId={meta.RootElement.GetProperty("instanceId").GetString()}";
 
-                // OpenedPages == 0 -> both page 1 and page 2 return 403 on /source and /export.
+                // OpenedPages == 0 -> /source returns 403 and /manifest omits role pages,
+                // while R2 /export allows exporting ALL pages (including unsealed).
                 Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/source/1", ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/export/1?" + fullQuery, ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/export/2?" + fullQuery, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/export/1?" + fullQuery, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/export/2?" + fullQuery, ct)).StatusCode);
 
-                // Open page 1 -> page 1 returns 200, page 2 still returns 403.
+                using (var m0 = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct)))
+                {
+                    var paths = m0.RootElement.GetProperty("items").EnumerateArray()
+                        .Select(i => i.GetProperty("path").GetString()!)
+                        .ToArray();
+                    Assert.DoesNotContain(paths, p => p.StartsWith("/tablet/role/source/", StringComparison.Ordinal));
+                    Assert.Contains("/tablet/handbook/source/1", paths);
+                    Assert.Contains("/tablet/truth/source/1", paths);
+                }
+
+                // Open page 1 -> page 1 returns 200 and appears in manifest; page 2 still 403 and omitted.
                 Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/1", ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/export/1?" + fullQuery, ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/export/2?" + fullQuery, ct)).StatusCode);
 
-                // Open page 2 -> page 2 now returns 200 on both endpoints.
+                using (var m1 = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct)))
+                {
+                    var paths = m1.RootElement.GetProperty("items").EnumerateArray()
+                        .Select(i => i.GetProperty("path").GetString()!)
+                        .ToArray();
+                    Assert.Contains("/tablet/role/source/1", paths);
+                    Assert.DoesNotContain("/tablet/role/source/2", paths);
+                }
+
+                // Open page 2 -> page 2 now returns 200 and appears in manifest.
                 Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/export/2?" + fullQuery, ct)).StatusCode);
+
+                using (var m2 = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct)))
+                {
+                    var paths = m2.RootElement.GetProperty("items").EnumerateArray()
+                        .Select(i => i.GetProperty("path").GetString()!)
+                        .ToArray();
+                    Assert.Contains("/tablet/role/source/1", paths);
+                    Assert.Contains("/tablet/role/source/2", paths);
+                }
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task R6_cover_page_is_accessible_and_in_manifest_when_openedPages_is_zero()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-r6-cover-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var (baseContent, _) = CreatePackageContent(root);
+            var coverBook = baseContent.RoleBooks["r1"] with { CoverPageOffset = 1 };
+            var content = new RoleBookOverrideContent(
+                baseContent,
+                new Dictionary<string, RoleBookText>(StringComparer.Ordinal) { ["r1"] = coverBook });
+            var feed = new MutableSessionFeedSource(MakeSession(SessionState.Playing));
+            var app = TabletWebHost.Create(content, feed, ["--urls", TabletTestEndpoint.ListenUrl], root);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
+            try
+            {
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "coverdev0123456789ab");
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+                // R6: CoverPageOffset == 1 and openedPages == 0 -> page 1 (cover) is 200 OK, page 2 (body) is 403.
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+
+                using (var m0 = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct)))
+                {
+                    var paths = m0.RootElement.GetProperty("items").EnumerateArray()
+                        .Select(i => i.GetProperty("path").GetString()!)
+                        .ToArray();
+                    Assert.Contains("/tablet/role/source/1", paths);
+                    Assert.DoesNotContain("/tablet/role/source/2", paths);
+                }
+
+                // Unsealing body page 1 (physical page 2) unlocks page 2 on both source and manifest.
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+
+                using (var m2 = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct)))
+                {
+                    var paths = m2.RootElement.GetProperty("items").EnumerateArray()
+                        .Select(i => i.GetProperty("path").GetString()!)
+                        .ToArray();
+                    Assert.Contains("/tablet/role/source/1", paths);
+                    Assert.Contains("/tablet/role/source/2", paths);
+                }
             }
             finally
             {
