@@ -140,6 +140,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   const start = useSharedValue(index);
   const axis = useSharedValue<0 | 1 | 2>(0);
   const multi = useSharedValue(false);
+  const pinchActive = useSharedValue(false);
   const scale = useSharedValue(1);
   const saved = useSharedValue({ s: 1, x: 0, y: 0 });
   const tx = useSharedValue(0);
@@ -234,13 +235,19 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
       runOnJS(syncZoomFromGesture)(ZOOM_MIN);
     };
     const pinch = Gesture.Pinch()
-      .onStart(() => { multi.value = true; saved.value = { s: scale.value, x: tx.value, y: ty.value }; })
+      .onStart(() => {
+        multi.value = true;
+        pinchActive.value = true;
+        saved.value = { s: scale.value, x: tx.value, y: ty.value };
+      })
       .onUpdate(e => { scale.value = Math.min(4, Math.max(0.8, saved.value.s * e.scale)); })
       .onEnd(() => {
         if (scale.value <= 1.02) home();
         else runOnJS(syncZoomFromGesture)(scale.value);
       })
       .onFinalize(() => {
+        if (!pinchActive.value) return;
+        pinchActive.value = false;
         if (scale.value <= 1.02) runOnJS(syncZoomFromGesture)(ZOOM_MIN);
         else runOnJS(syncZoomFromGesture)(scale.value);
       });
@@ -292,7 +299,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
       else runOnJS(callClose)();
     });
     return Gesture.Simultaneous(pinch, pan, tap);
-  }, [axis, bh, bw, callClose, callFlip, callGo, cy, index, last, multi, position, saved, scale, slot, start, syncZoomFromGesture, tx, ty, w]);
+  }, [axis, bh, bw, callClose, callFlip, callGo, cy, index, last, multi, pinchActive, position, saved, scale, slot, start, syncZoomFromGesture, tx, ty, w]);
 
   const fx = from ? from.x + from.w / 2 - w / 2 : 0;
   const fy = from ? from.y + from.h / 2 - cy : 22;
@@ -508,7 +515,11 @@ function Pane({
         scale.value = Math.max(1, Math.min(4, saved.value.s * e.scale));
         x.value = bound(saved.value.x, width); y.value = bound(saved.value.y, height);
       })
-      .onFinalize(() => { multi.value = false; runOnJS(syncZoom)(scale.value); });
+      .onFinalize(() => {
+        if (!multi.value) return;
+        multi.value = false;
+        runOnJS(syncZoom)(scale.value);
+      });
     const pan = Gesture.Pan().maxPointers(1).minDistance(7)
       .onStart(() => { saved.value = { s: scale.value, x: x.value, y: y.value }; })
       .onUpdate(e => {

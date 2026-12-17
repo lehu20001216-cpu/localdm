@@ -13,8 +13,15 @@ import { ReaderView, type ReaderViewProps } from '../src/v2-pages/ReaderView';
 const { createRoot } = require('react-dom/client');
 
 const mockAnnounce = jest.fn();
-const mockSharedValues: Array<{ value: number }> = [];
+const mockSharedValues: Array<{ value: any }> = [];
 const mockResponderProps = new Map<string, Record<string, any>>();
+const mockGestures: Array<{
+  type: 'pan' | 'pinch' | 'tap';
+  onStart?: (...args: any[]) => void;
+  onUpdate?: (...args: any[]) => void;
+  onEnd?: (...args: any[]) => void;
+  onFinalize?: (...args: any[]) => void;
+}> = [];
 let mockAppStateValue: any = {
   themePref: 'dark',
   stage: 'book',
@@ -73,28 +80,39 @@ jest.mock('react-native-svg', () => {
   };
 });
 jest.mock('react-native-gesture-handler', () => {
-  const chain = (): any => ({
-    enabled: () => chain(),
-    activeOffsetX: () => chain(),
-    failOffsetY: () => chain(),
-    maxPointers: () => chain(),
-    minDistance: () => chain(),
-    maxDuration: () => chain(),
-    maxDistance: () => chain(),
-    onTouchesDown: () => chain(),
-    onStart: () => chain(),
-    onUpdate: () => chain(),
-    onEnd: () => chain(),
-    onFinalize: () => chain(),
-  });
+  const makeGesture = (type: 'pan' | 'pinch' | 'tap') => {
+    const record: {
+      type: 'pan' | 'pinch' | 'tap';
+      onStart?: (...args: any[]) => void;
+      onUpdate?: (...args: any[]) => void;
+      onEnd?: (...args: any[]) => void;
+      onFinalize?: (...args: any[]) => void;
+    } = { type };
+    mockGestures.push(record);
+    const api: any = {
+      enabled: () => api,
+      activeOffsetX: () => api,
+      failOffsetY: () => api,
+      maxPointers: () => api,
+      minDistance: () => api,
+      maxDuration: () => api,
+      maxDistance: () => api,
+      onTouchesDown: () => api,
+      onStart: (cb: any) => { record.onStart = cb; return api; },
+      onUpdate: (cb: any) => { record.onUpdate = cb; return api; },
+      onEnd: (cb: any) => { record.onEnd = cb; return api; },
+      onFinalize: (cb: any) => { record.onFinalize = cb; return api; },
+    };
+    return api;
+  };
   return {
     PointerType: { TOUCH: 0, STYLUS: 1, MOUSE: 2 },
     GestureHandlerRootView: ({ children }: { children?: React.ReactNode }) => children ?? null,
     GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
     Gesture: {
-      Pan: chain,
-      Pinch: chain,
-      Tap: chain,
+      Pan: () => makeGesture('pan'),
+      Pinch: () => makeGesture('pinch'),
+      Tap: () => makeGesture('tap'),
       Simultaneous: () => ({}),
     },
   };
@@ -306,6 +324,7 @@ beforeEach(() => {
   mockAnnounce.mockReset();
   mockSharedValues.length = 0;
   mockResponderProps.clear();
+  mockGestures.length = 0;
   jest.useFakeTimers();
 });
 
@@ -828,6 +847,141 @@ describe('ClueZoom and ClueCompare single-pointer and keyboard parity', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     dispatchKey(window, 'Escape');
     expect(onClose).toHaveBeenCalledTimes(2);
+
+    unmount();
+  });
+
+  test('ClueZoom single-tap reset is not overwritten by an unstarted pinch.onFinalize', () => {
+    const { container, unmount } = mount(
+      <V2Provider dark glass="regular" reduced={false}>
+        <ClueZoom
+          album={album}
+          index={0}
+          from={null}
+          total={2}
+          positionOf={c => c.order}
+          image={() => null}
+          groupName={() => '书房'}
+          onStep={jest.fn()}
+          onFlip={jest.fn()}
+          onToggleSeen={jest.fn()}
+          onClose={jest.fn()}
+          onShown={jest.fn()}
+        />
+      </V2Provider>,
+    );
+
+    const zoomInBtn = () => container.querySelector('[data-testid="clue-zoom-in"]') as HTMLButtonElement;
+    const zoomOutBtn = () => container.querySelector('[data-testid="clue-zoom-out"]') as HTMLButtonElement;
+    const resetBtn = () => container.querySelector('[data-testid="clue-zoom-reset"]') as HTMLButtonElement;
+
+    // Zoom to 2.5x via button clicks
+    act(() => {
+      zoomInBtn().click();
+      zoomInBtn().click();
+      zoomInBtn().click();
+    });
+    expect(zoomOutBtn().disabled).toBe(false);
+    expect(resetBtn().disabled).toBe(false);
+
+    const scaleSv = mockSharedValues.find(sv => sv.value === 2.5);
+    expect(scaleSv).toBeDefined();
+
+    const pinch = [...mockGestures].reverse().find(g => g.type === 'pinch')!;
+    const tap = [...mockGestures].reverse().find(g => g.type === 'tap')!;
+
+    // Single-tap resets zoom; simulate Reanimated spring not yet advancing scale.value before unstarted pinch.onFinalize runs
+    act(() => {
+      tap.onEnd?.({ x: 512, y: 384 }, true);
+      scaleSv!.value = 2.5;
+      pinch.onFinalize?.();
+    });
+    expect(zoomOutBtn().disabled).toBe(true);
+    expect(resetBtn().disabled).toBe(true);
+
+    // An actual pinch gesture still syncs zoomLevel, and a subsequent single-tap reset still stays reset
+    act(() => {
+      scaleSv!.value = 1;
+      pinch.onStart?.();
+      pinch.onUpdate?.({ scale: 2 });
+      pinch.onEnd?.();
+      pinch.onFinalize?.();
+    });
+    expect(zoomOutBtn().disabled).toBe(false);
+    expect(resetBtn().disabled).toBe(false);
+
+    act(() => {
+      tap.onEnd?.({ x: 512, y: 384 }, true);
+      scaleSv!.value = 2;
+      pinch.onFinalize?.();
+    });
+    expect(zoomOutBtn().disabled).toBe(true);
+    expect(resetBtn().disabled).toBe(true);
+
+    unmount();
+  });
+
+  test('ClueCompare Pane single-tap reset is not overwritten by an unstarted pinch.onFinalize', () => {
+    const { container, unmount } = mount(
+      <V2Provider dark glass="regular" reduced={false}>
+        <ClueCompare
+          first={album[0]!}
+          second={album[1]!}
+          image={() => null}
+          groupName={() => '书房'}
+          onSwap={jest.fn()}
+          onFlip={jest.fn()}
+          onToggleSeen={jest.fn()}
+          onClose={jest.fn()}
+          onShown={jest.fn()}
+        />
+      </V2Provider>,
+    );
+
+    const p0In = () => container.querySelector('[data-testid="clue-compare-pane-0-zoom-in"]') as HTMLButtonElement;
+    const p0Out = () => container.querySelector('[data-testid="clue-compare-pane-0-zoom-out"]') as HTMLButtonElement;
+    const p0Reset = () => container.querySelector('[data-testid="clue-compare-pane-0-zoom-reset"]') as HTMLButtonElement;
+
+    // Zoom pane 0 to 2.5x
+    act(() => { p0In().click(); });
+    act(() => { p0In().click(); });
+    act(() => { p0In().click(); });
+    expect(p0Out().disabled).toBe(false);
+    expect(p0Reset().disabled).toBe(false);
+
+    const scaleSv = mockSharedValues.find(sv => sv.value === 2.5);
+    expect(scaleSv).toBeDefined();
+
+    // First pinch/tap registered belong to pane 0
+    const pinch0 = mockGestures.find(g => g.type === 'pinch')!;
+    const tap0 = mockGestures.find(g => g.type === 'tap')!;
+
+    // Single-tap resets pane 0; simulate withTiming(1) not yet advancing scale.value before unstarted pinch.onFinalize runs
+    act(() => {
+      tap0.onEnd?.({}, true);
+      scaleSv!.value = 2.5;
+      pinch0.onFinalize?.();
+    });
+    expect(p0Out().disabled).toBe(true);
+    expect(p0Reset().disabled).toBe(true);
+
+    // An actual pinch on pane 0 still syncs zoomLevel, and a subsequent single-tap reset still stays reset
+    act(() => {
+      scaleSv!.value = 1;
+      pinch0.onStart?.();
+      pinch0.onUpdate?.({ scale: 2 });
+      pinch0.onFinalize?.();
+    });
+    expect(p0Out().disabled).toBe(false);
+    expect(p0Reset().disabled).toBe(false);
+
+    act(() => {
+      tap0.onEnd?.({}, true);
+      scaleSv!.value = 2;
+      pinch0.onFinalize?.();
+    });
+    expect(p0Out().disabled).toBe(true);
+    expect(p0Reset().disabled).toBe(true);
 
     unmount();
   });
