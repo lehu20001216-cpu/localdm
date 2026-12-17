@@ -46,6 +46,14 @@ internal static class CoverSelectionStore
     private static string FileFor(string root, ScriptPackage p) =>
         Path.Combine(root, "cover-choices", p.Identity.ToLowerInvariant() + ".json");
 
+    internal static bool HasRecord(string root, ScriptPackage p)
+    {
+        var parent = Path.Combine(root, "cover-choices");
+        if (!Directory.Exists(parent)) return false;
+        if (!PublicCoverStore.SafePath(parent)) return true;
+        return File.Exists(FileFor(root, p));
+    }
+
     internal static PublicCover? Load(string packagesDir, ScriptPackage p)
     {
         var root = Root(packagesDir, p);

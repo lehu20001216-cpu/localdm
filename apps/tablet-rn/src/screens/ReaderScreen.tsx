@@ -169,7 +169,11 @@ export function ReaderScreen({
   }, [app, morphProgressSV]);
 
   const useFrame = !!renderFrame;
+  const morphEpochRef = useRef(0);
+  const livePinchSessionRef = useRef<'enter' | 'exit' | null>(null);
   const finishBookTransition = useCallback((entered?: boolean) => {
+    livePinchSessionRef.current = null;
+    morphEpochRef.current += 1;
     const nextEntered = entered ?? (bookTransition === 'enter');
     setBookView(nextEntered);
     if (useFrame && (app.readingLayout === 'spread') !== nextEntered) {
@@ -182,12 +186,19 @@ export function ReaderScreen({
     setLiveMorphMode(null);
   }, [app, bookTransition, morphProgressSV, useFrame]);
 
+  const finishBookTransitionForEpoch = useCallback((epoch: number, entered: boolean) => {
+    if (!viewerMounted.current || epoch !== morphEpochRef.current) return;
+    finishBookTransition(entered);
+  }, [finishBookTransition]);
+
   useEffect(() => {
     if (!useFrame || app.readingLayout !== 'spread' || bookView || bookTransition || liveMorphMode) return;
     finishBookTransition(true);
   }, [useFrame, app.readingLayout, bookView, bookTransition, liveMorphMode, finishBookTransition]);
 
   const enterBookView = useCallback(() => {
+    livePinchSessionRef.current = null;
+    const epoch = ++morphEpochRef.current;
     setLiveMorphMode('enter');
     setBookTransition('enter');
     morphProgressSV.value = 0;
@@ -196,14 +207,15 @@ export function ReaderScreen({
       1,
       timing('common.deal'),
       (done) => {
-        if (done) {
-          runOnJS(finishBookTransition)(true);
-        }
+        'worklet';
+        runOnJS(finishBookTransitionForEpoch)(epoch, Boolean(done));
       },
     );
-  }, [app, finishBookTransition, morphProgressSV]);
+  }, [app, finishBookTransitionForEpoch, morphProgressSV]);
 
   const exitBookView = useCallback(() => {
+    livePinchSessionRef.current = null;
+    const epoch = ++morphEpochRef.current;
     app.setBookViewOpen(false);
     setLiveMorphMode('exit');
     setBookTransition('exit');
@@ -211,53 +223,60 @@ export function ReaderScreen({
     morphProgressSV.value = withTiming(
       0,
       timing('common.deal'),
-      (done) => {
-        if (done) {
-          runOnJS(finishBookTransition)(false);
-        }
+      () => {
+        'worklet';
+        runOnJS(finishBookTransitionForEpoch)(epoch, false);
       },
     );
-  }, [app, finishBookTransition, morphProgressSV]);
+  }, [app, finishBookTransitionForEpoch, morphProgressSV]);
 
   const beginLivePinchEnter = useCallback(() => {
+    livePinchSessionRef.current = 'enter';
+    morphEpochRef.current += 1;
     setLiveMorphMode('enter');
     setBookTransition(null);
   }, []);
 
   const endLivePinchEnter = useCallback((shouldEnter: boolean) => {
+    if (livePinchSessionRef.current !== 'enter') return;
+    livePinchSessionRef.current = null;
+    const epoch = ++morphEpochRef.current;
     const target = shouldEnter ? 1 : 0;
-    setBookTransition(shouldEnter ? 'enter' : 'exit');
+    setBookTransition('enter');
     morphProgressSV.value = withTiming(
       target,
       shouldEnter ? timing('common.deal') : timing('common.stackIn'),
       (done) => {
-        if (done) {
-          runOnJS(finishBookTransition)(shouldEnter);
-        }
+        'worklet';
+        runOnJS(finishBookTransitionForEpoch)(epoch, done ? shouldEnter : false);
       },
     );
-  }, [finishBookTransition, morphProgressSV]);
+  }, [finishBookTransitionForEpoch, morphProgressSV]);
 
   const beginLivePinchExit = useCallback(() => {
+    livePinchSessionRef.current = 'exit';
+    morphEpochRef.current += 1;
     app.setBookViewOpen(false);
     setLiveMorphMode('exit');
     setBookTransition(null);
   }, [app]);
 
   const endLivePinchExit = useCallback((shouldExit: boolean) => {
+    if (livePinchSessionRef.current !== 'exit') return;
+    livePinchSessionRef.current = null;
+    const epoch = ++morphEpochRef.current;
     const target = shouldExit ? 0 : 1;
-    setBookTransition(shouldExit ? 'exit' : 'enter');
+    setBookTransition('exit');
     if (!shouldExit) app.setBookViewOpen(true);
     morphProgressSV.value = withTiming(
       target,
       shouldExit ? timing('common.deal') : timing('common.stackIn'),
-      (done) => {
-        if (done) {
-          runOnJS(finishBookTransition)(!shouldExit);
-        }
+      () => {
+        'worklet';
+        runOnJS(finishBookTransitionForEpoch)(epoch, !shouldExit);
       },
     );
-  }, [app, finishBookTransition, morphProgressSV]);
+  }, [app, finishBookTransitionForEpoch, morphProgressSV]);
 
   useAndroidBack(80, bookView && bookTransition === null && liveMorphMode === null, () => {
     exitBookView();
@@ -1040,6 +1059,13 @@ export function ReaderScreen({
         } else if (e.scale > 1.10) {
           runOnJS(expandSinglePage)();
         }
+      })
+      .onFinalize(() => {
+        'worklet';
+        if (morphPinchStarted.value === 1) {
+          morphPinchStarted.value = 0;
+          runOnJS(endLivePinchEnter)(false);
+        }
       }),
   );
 
@@ -1547,7 +1573,6 @@ export function ReaderScreen({
   );
   if (renderFrame) {
     if (viewerPage !== null) return zoomLayer;
-    if (hideChrome) return <View style={styles.root}>{readingStage}</View>;
     const go = (n: number) => {
       if (n < minPage || n > pageCount || n > openedPages + 1) return;
       if (n === 0) {
@@ -1562,7 +1587,7 @@ export function ReaderScreen({
       }
     };
     return renderFrame({
-      pageKind, stage: readingStage, pageCount, displayPage, hasCover: hasRoleCover, cover: typeof coverSrc === 'number' ? null : coverSrc,
+      pageKind, stage: readingStage, hideChrome, pageCount, displayPage, hasCover: hasRoleCover, cover: typeof coverSrc === 'number' ? null : coverSrc,
       pageAspectRatio: activeManualAspect,
       onNavigate: go,
       onUnseal: n => {

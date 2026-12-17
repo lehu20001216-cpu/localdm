@@ -75,6 +75,8 @@ export interface ReaderViewProps {
   /** 正式接线复用原有原生画布和连续捏合舞台；预览仍可独立使用。 */
   stageSlot?: React.ReactNode;
   statusSlot?: React.ReactNode;
+  /** 隐藏顶底栏与悬浮工具条但不卸载 stageSlot，避免双指捏合中途销毁原生手势 */
+  hideChrome?: boolean;
   frame: Omit<FrameProps, 'section'>;
   pages: readonly ReaderPageItem[];
   /** 页码分母（默认非封面页数；样例未加载全页时可传真实总页数） */
@@ -921,7 +923,9 @@ export function ReaderView(p: ReaderViewProps) {
       });
   }, [zoomIndex, p.fingerWriting, p.penBarOpen, stepPage]);
 
+  const hideChrome = Boolean(p.hideChrome);
   const penToolbarVisible =
+    !hideChrome &&
     p.penBarOpen &&
     !jumpOpen &&
     !notesOpen &&
@@ -1835,6 +1839,7 @@ export function ReaderView(p: ReaderViewProps) {
       <Frame
         {...safeFrame}
         section={p.section}
+        hideChrome={hideChrome}
         tools={
           <>
             <IconButton
@@ -1892,7 +1897,7 @@ export function ReaderView(p: ReaderViewProps) {
         </ScreenHeading>
         {p.stageSlot ?? renderStage()}
 
-        {p.pages.length > 0 && (
+        {!hideChrome && p.pages.length > 0 && (
           <View testID="reader-page-dots-row" pointerEvents="box-none" style={[styles.dotsRow, { bottom: READER_DOTS_BOTTOM_OFFSET + db }]}>
             {pillVisible && activeItem && (
               <Rise
@@ -1928,7 +1933,7 @@ export function ReaderView(p: ReaderViewProps) {
       </Frame>
 
       {/* 手册与真相切换 Tab：对所有平板开放，不设门槛 */}
-      {!isRole && p.hasTruth && (
+      {!hideChrome && !isRole && p.hasTruth && (
         <View
           pointerEvents="box-none"
           style={[
@@ -1952,7 +1957,7 @@ export function ReaderView(p: ReaderViewProps) {
       )}
 
       {/* 顶部全局状态胶囊（壳层：下载进度/中断 或 主持人在说/想） */}
-      {p.downloadBanner ? (
+      {!hideChrome && (p.downloadBanner ? (
         <DownloadBannerPill
           state={p.downloadBanner.state}
           progress={p.downloadBanner.progress}
@@ -1960,12 +1965,12 @@ export function ReaderView(p: ReaderViewProps) {
         />
       ) : p.hostStatus ? (
         <HostStatusPill state={p.hostStatus.state} onStop={p.hostStatus.onStop} />
-      ) : null}
+      ) : null)}
 
-      {!jumpOpen && !notesOpen && !p.settingsModal?.visible && !p.pdfModal?.visible && !p.seatModal?.visible && p.statusSlot}
-      {renderJumpGrid()}
-      {renderNotesDrawer()}
-      {renderZoomOverlay()}
+      {!hideChrome && !jumpOpen && !notesOpen && !p.settingsModal?.visible && !p.pdfModal?.visible && !p.seatModal?.visible && p.statusSlot}
+      {!hideChrome && renderJumpGrid()}
+      {!hideChrome && renderNotesDrawer()}
+      {!hideChrome && renderZoomOverlay()}
 
       <PenToolbar
         visible={penToolbarVisible}
@@ -1987,7 +1992,7 @@ export function ReaderView(p: ReaderViewProps) {
       {p.seatModal && <RoleSeatModal {...p.seatModal} />}
       {p.avatarPicker && <AvatarPickerModal {...p.avatarPicker} />}
 
-      {shownTip && (
+      {!hideChrome && shownTip && (
         <Toast
           text={shownTip}
           bottom={(p.stageSlot && activeItem?.isCover ? 78 + Math.round(h * 0.16) : 118) + db}
@@ -1996,7 +2001,7 @@ export function ReaderView(p: ReaderViewProps) {
         />
       )}
 
-      <AdminNoticeBanner visible={Boolean(p.adminNotice)} />
+      <AdminNoticeBanner visible={!hideChrome && Boolean(p.adminNotice)} />
     </View>
   );
 }

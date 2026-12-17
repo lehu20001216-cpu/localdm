@@ -845,6 +845,15 @@ export function BookView({
           return;
         }
         if (e.scale > 1.15) runOnJS(onExit)();
+      })
+      .onFinalize(() => {
+        'worklet';
+        if (pinchStarted.value === 1) {
+          pinchStarted.value = 0;
+          if (onLivePinchEnd) {
+            runOnJS(onLivePinchEnd)(false);
+          }
+        }
       }),
   );
 

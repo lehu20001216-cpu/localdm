@@ -19,6 +19,7 @@ import { useTabletControls } from './useTabletControls';
 export type ReaderBinding = {
   pageKind: 'role' | 'handbook' | 'truth';
   stage: React.ReactNode;
+  hideChrome?: boolean;
   displayPage: number;
   pageCount: number;
   cover: ImageSource | null;
@@ -223,6 +224,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     id: key + ':' + n, color: stroke.color, highlighter: stroke.tool === 'highlighter',
     points: stroke.points.map(p => [p.x * 100, p.y * 141.4]),
   })) : [];
+  const hideChrome = Boolean(b.hideChrome);
   const stageLayout = computeReaderStageLayout({
     width: w,
     height: h,
@@ -231,18 +233,19 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     dl,
     dr,
     layout,
-    penBarOpen: !native && b.penOpen,
+    penBarOpen: !hideChrome && !native && b.penOpen,
     scale: s,
     pageAspectRatio: b.pageAspectRatio,
   });
   const stage = layout === 'fit'
-    ? <ScrollView key={key} testID="reader-fit" style={[StyleSheet.absoluteFill, { top: stageLayout.stageTop, bottom: stageLayout.stageBottomReserve }]}
-        contentContainerStyle={{ height: Math.max(stageLayout.fitHeight, stageLayout.fitViewHeight) }} showsVerticalScrollIndicator={false}>
+    ? <ScrollView key={key} testID="reader-fit" scrollEnabled={!hideChrome}
+        style={[StyleSheet.absoluteFill, hideChrome ? null : { top: stageLayout.stageTop, bottom: stageLayout.stageBottomReserve }]}
+        contentContainerStyle={hideChrome ? { flex: 1 } : { height: Math.max(stageLayout.fitHeight, stageLayout.fitViewHeight) }} showsVerticalScrollIndicator={false}>
         {b.stage}
       </ScrollView>
     : b.stage;
   return (
-    <ReaderView section={isRole ? 'book' : 'manual'} frame={frame} stageSlot={stage} statusSlot={status}
+    <ReaderView section={isRole ? 'book' : 'manual'} frame={frame} stageSlot={stage} statusSlot={status} hideChrome={hideChrome}
       pages={pages} displayTotalPages={b.pageCount} currentIndex={Math.max(0, page - (b.hasCover ? 0 : 1))}
       onChangeIndex={i => { if (pages[i]) b.onNavigate(pages[i].pageNum); }}
       openedPages={opened} unsealHoldMs={dur('sK.holdUnseal')} onUnsealPage={b.onUnseal}
