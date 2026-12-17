@@ -1,9 +1,10 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
+import { AbstractClueFace } from '../src/components/AbstractClueFace';
 import { SingleSideCardCover } from '../src/components/SingleSideCardCover';
 import { parseCatalog, type ClueCard, type ClueGroupMeta } from '../src/data/models';
 import { orderCards } from '../src/screens/utils/clueBindings';
-import { clueGroupFlowRank, formatClueCoverNumber, resolveClueGroupLabel, sanitizeClueGroupLabel } from '../src/utils/clueIndex';
+import { clueGroupFlowRank, formatClueCoverNumber, matchesClue, resolveClueGroupLabel, sanitizeClueGroupLabel } from '../src/utils/clueIndex';
 import { ClueFace, type V2Clue } from '../src/v2/ClueCard';
 import { CluesView } from '../src/v2/CluesView';
 import { V2Provider } from '../src/v2/theme';
@@ -615,5 +616,124 @@ describe('无卡背图片线索卡兜底卡背样式与防剧透', () => {
       root.unmount();
     });
     dom.window.close();
+  });
+
+  test('AbstractClueFace (back) 在普通、compact 与 wireframeBack 模式下展示唯一递增序号与清洗后分组名，绝不泄露 displayName 或脏路径', () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
+    (globalThis as any).window = dom.window;
+    (globalThis as any).document = dom.window.document;
+    const container = dom.window.document.getElementById('root')!;
+    const root = createRoot(container);
+
+    const dirtyRaw = '2.线索/下 41/人物线索';
+    const cards: ClueCard[] = [
+      makeCard('abs-1', dirtyRaw, {
+        sourceOrder: 1,
+        hasBack: false,
+        groupDisplayName: '第二轮人物',
+        displayName: '剧透标题：林墨隐藏的凶器',
+        inspectedText: '书房暗格里的染血匕首',
+      }),
+      makeCard('abs-2', dirtyRaw, {
+        sourceOrder: 2,
+        hasBack: false,
+        displayName: '剧透标题：管家调换毒药记录',
+        inspectedText: '红酒杯底残留氰化物',
+      }),
+      makeCard('abs-3', '图', {
+        sourceOrder: 3,
+        hasBack: false,
+        displayName: '剧透标题：密室逃生路线图',
+        inspectedText: '死者生前秘密绘制',
+      }),
+      makeCard('abs-105', dirtyRaw, {
+        sourceOrder: 105,
+        hasBack: false,
+        displayName: '剧透标题：终极真凶自白书',
+        inspectedText: '周医生才是幕后黑手',
+      }),
+    ];
+
+    act(() => {
+      root.render(
+        <div>
+          <AbstractClueFace card={cards[0]!} back />
+          <AbstractClueFace card={cards[1]!} back compact />
+          <AbstractClueFace card={cards[2]!} back compact wireframeBack />
+          <AbstractClueFace card={cards[3]!} back />
+        </div>,
+      );
+    });
+
+    const checks: Array<{ id: string; seq: string; group: string }> = [
+      { id: 'abs-1', seq: '01', group: '第二轮人物' },
+      { id: 'abs-2', seq: '02', group: '第二轮人物' },
+      { id: 'abs-3', seq: '03', group: '现场图片' },
+      { id: 'abs-105', seq: '105', group: '第二轮人物' },
+    ];
+
+    for (const item of checks) {
+      const numEl = container.querySelector(`[data-testid="abstract-back-number-${item.id}"]`);
+      const groupEl = container.querySelector(`[data-testid="abstract-back-group-${item.id}"]`);
+      expect(numEl?.textContent).toBe(item.seq);
+      expect(groupEl?.textContent).toBe(item.group);
+
+      expect(numEl?.getAttribute('data-number-of-lines')).toBe('1');
+      expect(numEl?.getAttribute('data-adjusts-font-size-to-fit')).toBe('true');
+      expect(groupEl?.getAttribute('data-number-of-lines')).toBe('1');
+      expect(groupEl?.getAttribute('data-adjusts-font-size-to-fit')).toBe('true');
+      expect(groupEl?.getAttribute('data-ellipsize-mode')).toBe('tail');
+
+      const numStyle = JSON.parse(numEl!.getAttribute('data-style')!);
+      const groupStyle = JSON.parse(groupEl!.getAttribute('data-style')!);
+      expect(numStyle.fontSize).toBeGreaterThan(groupStyle.fontSize);
+      expect(numStyle.lineHeight).toBeGreaterThanOrEqual(numStyle.fontSize);
+      expect(groupStyle.lineHeight).toBeGreaterThanOrEqual(groupStyle.fontSize);
+    }
+
+    const fullText = container.textContent ?? '';
+    expect(fullText).not.toContain('2.线索');
+    expect(fullText).not.toContain('下 41');
+    expect(fullText).not.toContain('/');
+    expect(fullText).not.toContain('\\');
+    for (const card of cards) {
+      expect(fullText).not.toContain(card.displayName);
+      if (card.inspectedText) {
+        expect(fullText).not.toContain(card.inspectedText);
+      }
+    }
+    expect(fullText).not.toContain('林墨');
+    expect(fullText).not.toContain('周医生');
+
+    act(() => {
+      root.unmount();
+    });
+    dom.window.close();
+  });
+
+  test('matchesClue 支持按 AI 清洗后的 groupDisplayName 与前端兜底清洗标签搜索（含编号组合）', () => {
+    const imgCard = makeCard('s-img', '图', {
+      sourceOrder: 2,
+      displayName: '客厅合照',
+      groupDisplayName: '现场图片',
+    });
+    const dirtyRoundCard = makeCard('s-r1', '2.线索/上 15/人物线索', {
+      sourceOrder: 5,
+      displayName: '书房便签',
+    });
+    const aiNamedCard = makeCard('s-phone', '3.解锁手机/聊天记录', {
+      sourceOrder: 1,
+      displayName: '凌晨短信',
+      groupDisplayName: '解锁手机',
+    });
+
+    expect(matchesClue(imgCard, '现场图片', false)).toBe(true);
+    expect(matchesClue(imgCard, '现场图片 2', false)).toBe(true);
+    expect(matchesClue(imgCard, '现场图片2号', false)).toBe(true);
+    expect(matchesClue(dirtyRoundCard, '第一轮人物', false)).toBe(true);
+    expect(matchesClue(dirtyRoundCard, '第一轮人物5', false)).toBe(true);
+    expect(matchesClue(aiNamedCard, '解锁手机', false)).toBe(true);
+    expect(matchesClue(aiNamedCard, '聊天记录', false)).toBe(true);
+    expect(matchesClue(aiNamedCard, '不存在的组', false)).toBe(false);
   });
 });

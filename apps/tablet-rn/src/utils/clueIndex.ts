@@ -266,7 +266,11 @@ export function matchesClue(c: ClueCard, term: string, opened: boolean): boolean
   if (!query) return false;
   const order = String(c.sourceOrder);
   const { round, category, person } = groupPath(c.groupName);
-  const names = [c.groupName, c.displayName, round, category, person].map(compact);
+  const cleanedGroup = sanitizeClueGroupLabel(c.groupName);
+  const preferredGroup = c.groupDisplayName?.trim() || '';
+  const names = [c.groupName, preferredGroup, cleanedGroup, c.displayName, round, category, person]
+    .filter(Boolean)
+    .map(compact);
   if (query === order || (/^\d+$/u.test(query)
     ? compact(c.displayName) === query
     : names.some(name => name.includes(query)))) return true;

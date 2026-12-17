@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Infrastructure.Import;
@@ -341,7 +342,11 @@ public static class TabletPackagePreparer
                 })
                 .ToArray();
 
-            var organized = ClueGroupOrganizer.OrganizeFallback(groupInputs);
+            var clueGroupsCachePath = Path.Combine(assetRoot, "clue-groups.json");
+            var groupsFingerprint = ClueGroupOrganizer.ComputeGroupsFingerprint(groupInputs);
+            var organized = ClueGroupOrganizer.TryLoadFromCache(clueGroupsCachePath, groupsFingerprint)
+                ?? ClueGroupOrganizer.OrganizeFallback(groupInputs);
+
             foreach (var item in organized.Groups)
             {
                 if (groups.TryGetValue(item.RawKey, out var state))
@@ -367,6 +372,108 @@ public static class TabletPackagePreparer
             TruthPageAssetIds = [.. truthAssets.Select(asset => asset.AssetId)],
             PreparedAt = DateTimeOffset.UtcNow,
         };
+    }
+
+    /// <summary>
+    /// 异步准备平板清单并接入可选 <see cref="IMagpieGateway"/>：
+    /// 当存在可用模型且未命中本地缓存时，真实调用 AI 线索分组清洗与 AI 停读点识别并落盘缓存。
+    /// </summary>
+    public static async Task<TabletManifest> PrepareAsync(
+        ScriptPackage package,
+        string assetsBaseDirectory,
+        IReadOnlySet<string>? confirmedSingleCardMaterialIds = null,
+        IReadOnlyDictionary<string, IReadOnlyList<CardSheet>>? pdfCardSheets = null,
+        bool allowPublicHandbook = true,
+        IMagpieGateway? gateway = null,
+        string? modelId = null,
+        string? modelProvider = null,
+        string? cacheBasePath = null,
+        CancellationToken cancellationToken = default)
+    {
+        var manifest = await Task.Run(
+            () => Prepare(package, assetsBaseDirectory, confirmedSingleCardMaterialIds, pdfCardSheets, allowPublicHandbook),
+            cancellationToken).ConfigureAwait(false);
+
+        if (gateway is null || string.IsNullOrWhiteSpace(modelId))
+        {
+            return manifest;
+        }
+
+        var assetRoot = Path.Combine(assetsBaseDirectory, manifest.AssetRootFingerprint);
+        if (manifest.Groups.Count > 0)
+        {
+            var groupInputs = manifest.Groups.Keys
+                .Select(groupName =>
+                {
+                    var groupCards = manifest.Cards.Values.Where(c => c.GroupName == groupName).ToArray();
+                    var firstOrder = groupCards.Length > 0 ? groupCards.Min(c => c.SourceOrder) : int.MaxValue;
+                    var samples = groupCards.OrderBy(c => c.SourceOrder).Take(4).Select(c => c.DisplayName).ToArray();
+                    return new ClueGroupInput(groupName, firstOrder, samples);
+                })
+                .ToArray();
+
+            var clueGroupsCachePath = !string.IsNullOrWhiteSpace(cacheBasePath)
+                ? cacheBasePath + ".clue-groups.json"
+                : Path.Combine(assetRoot, "clue-groups.json");
+            var organizer = new ClueGroupOrganizer(gateway);
+            var organized = await organizer.OrganizeAsync(
+                groupInputs,
+                modelId: modelId,
+                modelProvider: modelProvider,
+                cachePath: clueGroupsCachePath,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            var updatedGroups = new Dictionary<string, TabletGroupPreparationState>(manifest.Groups, StringComparer.Ordinal);
+            foreach (var item in organized.Groups)
+            {
+                if (updatedGroups.TryGetValue(item.RawKey, out var state))
+                {
+                    updatedGroups[item.RawKey] = state with
+                    {
+                        DisplayName = item.DisplayName,
+                        SortOrder = item.SortOrder,
+                    };
+                }
+            }
+
+            manifest = manifest with { Groups = updatedGroups };
+        }
+
+        var stopPointsCachePath = !string.IsNullOrWhiteSpace(cacheBasePath)
+            ? cacheBasePath + ".stop-points.json"
+            : Path.Combine(assetRoot, "stop-points.json");
+        var spanById = package.Spans.ToDictionary(s => s.SpanId, StringComparer.Ordinal);
+        var rolePages = RoleBookSourceIndex.For(package with { Tablet = manifest }).Pages;
+        var stopPointAnalyzer = new RoleStopPointAnalyzer(gateway);
+        foreach (var (roleId, pages) in rolePages)
+        {
+            if (pages.Count == 0)
+            {
+                continue;
+            }
+
+            var pageInputs = new List<RoleStopPointPageInput>(pages.Count);
+            for (var i = 0; i < pages.Count; i++)
+            {
+                var pageText = string.Join(
+                    "\n",
+                    pages[i].SpanIds
+                        .Select(id => spanById.TryGetValue(id, out var span) ? span.OriginalText : string.Empty)
+                        .Where(t => !string.IsNullOrWhiteSpace(t)));
+                pageInputs.Add(new RoleStopPointPageInput(i + 1, pageText));
+            }
+
+            _ = await stopPointAnalyzer.AnalyzeAsync(
+                roleId,
+                pageInputs,
+                package.Identity,
+                modelId: modelId,
+                modelProvider: modelProvider,
+                cachePath: stopPointsCachePath,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+
+        return manifest;
     }
 
     /// <summary>

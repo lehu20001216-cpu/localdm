@@ -12,15 +12,18 @@ import { formatClueCoverNumber, resolveClueGroupLabel } from '../utils/clueIndex
  */
 export function SingleSideCardCover({
   card,
+  coverNumber,
   compact = false,
   mini = false,
 }: {
   card: Pick<ClueCard, 'cardId' | 'groupName' | 'groupDisplayName'> & Partial<Pick<ClueCard, 'sourceOrder' | 'displayName'>>;
+  /** 组内唯一展示序号（缺省时回退到 card.sourceOrder） */
+  coverNumber?: number;
   compact?: boolean;
   mini?: boolean;
 }) {
   const palette = useTheme();
-  const orderText = formatClueCoverNumber(card.sourceOrder ?? 1);
+  const orderText = formatClueCoverNumber(coverNumber ?? card.sourceOrder ?? 1);
   const groupText = card.groupName
     ? resolveClueGroupLabel(card.groupName, undefined, card.groupDisplayName)
     : '线索卡';

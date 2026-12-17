@@ -214,6 +214,19 @@ public sealed class ClueGroupOrganizerTests : IDisposable
         // 原始分组键保留为内部 ID
         Assert.Equal(["2.线索/上 15/人物线索", "2.线索/下 41/人物线索", "图"], catalog.Select(c => c.GroupName).ToArray());
 
+        // 重名线索卡 Label 拼接清洗后的分组展示名，严禁泄露原始脏路径
+        var dupManifest = manifest with
+        {
+            Cards = new Dictionary<string, TabletCard>(manifest.Cards, StringComparer.Ordinal)
+            {
+                ["c-r2"] = manifest.Cards["c-r2"] with { DisplayName = "门禁记录" },
+            },
+        };
+        var dupCatalog = TabletQueries.BuildCatalog(dupManifest);
+        Assert.Equal("门禁记录（第一轮人物 · 1）", dupCatalog.Single(c => c.CardId == "c-r1").Label);
+        Assert.Equal("门禁记录（第二轮人物 · 1）", dupCatalog.Single(c => c.CardId == "c-r2").Label);
+        Assert.All(dupCatalog, item => Assert.DoesNotContain("/", item.Label));
+
         // 验证 HTTP /tablet/catalog 返回 clueGroups 与卡片清洗字段
         var content = new OrganizedCatalogContent(catalog);
         var hostRoot = Path.Combine(_root, "http-host");

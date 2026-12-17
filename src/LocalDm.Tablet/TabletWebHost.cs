@@ -1111,6 +1111,76 @@ public static partial class TabletWebHost
             }, context.RequestAborted);
         });
 
+        // 主持端/管理员放行下一阅读阶段（或指定阶段）：严格校验管理员权限，使多阶段角色本可合法推进至第 2、3 阶段。
+        app.MapPost("/tablet/admin/reading-stage/release", async (
+            TabletSpikeState state,
+            TabletEventStream events,
+            HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
+            {
+                return Results.Json(new { ok = false, code = "NO_SESSION_KEY", message = "请先加入本局。" }, UiJson, statusCode: 401);
+            }
+
+            if (!state.IsAdmin(key))
+            {
+                return Results.Json(new { ok = false, code = "NOT_ADMIN", message = "只有管理员可以放行阅读阶段。" }, UiJson, statusCode: 403);
+            }
+
+            ReadingStageReleaseRequest? request = null;
+            if (context.Request.ContentLength is > 0)
+            {
+                try
+                {
+                    request = await context.Request.ReadFromJsonAsync<ReadingStageReleaseRequest>(UiJson, context.RequestAborted);
+                }
+                catch
+                {
+                    return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "放行阶段参数无效。" }, UiJson, statusCode: 400);
+                }
+            }
+
+            if (request?.StageIndex is < 1)
+            {
+                return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "目标阶段序号必须大于等于 1。" }, UiJson, statusCode: 400);
+            }
+
+            if (!string.IsNullOrWhiteSpace(request?.RoleId))
+            {
+                var targetRoleId = request.RoleId.Trim();
+                var targetStage = request.StageIndex ?? (state.GetAllowedReadingStageIndex(targetRoleId) + 1);
+                state.ReleaseReadingStage(targetRoleId, targetStage);
+                var (_, allowedStageIndex, allowedMaxPage) = state.GetReadingStageBoundary(targetRoleId);
+                events.PublishEvent("state");
+                return Results.Json(new
+                {
+                    ok = true,
+                    roleId = targetRoleId,
+                    allowedStageIndex,
+                    allowedMaxPage,
+                }, UiJson);
+            }
+
+            int globalAllowedStage;
+            if (request?.StageIndex is { } explicitStage)
+            {
+                state.ReleaseReadingStageForAll(explicitStage);
+                globalAllowedStage = state.GlobalAllowedReadingStage;
+            }
+            else
+            {
+                globalAllowedStage = state.ReleaseNextReadingStageForAll();
+            }
+
+            events.PublishEvent("state");
+            return Results.Json(new
+            {
+                ok = true,
+                allowedStageIndex = globalAllowedStage,
+            }, UiJson);
+        });
+
         // Explicitly separate from /open/{page}: clients submit an approved ID, never a page.
         app.MapPost("/tablet/role/open-round/{roundId}", async (string roundId, RoundOpenRequest? request,
             TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
@@ -1123,11 +1193,18 @@ public static partial class TabletWebHost
             return await state.WithRoleBookProgressLockAsync<IResult>(role.RoleId, async () =>
             {
                 var liveId = await InvokeWithAuthoritativeSessionAsync(source, id => id, context.RequestAborted);
-                var (result, openedPages) = await state.CommitReviewedRoundAsync(
+                var (result, openedPages, allowedMaxPage) = await state.CommitReviewedRoundAsync(
                     key, identity, liveId, roundId, request.Binding, source as IEpistemicLedgerWriter, context.RequestAborted);
                 return result switch
                 {
                     TabletSpikeState.RoleBookPageCommitResult.Committed => Results.Json(new { opened = true, openedPages }),
+                    TabletSpikeState.RoleBookPageCommitResult.BoundaryExceeded => Results.Conflict(new
+                    {
+                        opened = false,
+                        code = "STOP_POINT_BOUNDARY_EXCEEDED",
+                        openedPages,
+                        allowedMaxPage,
+                    }),
                     TabletSpikeState.RoleBookPageCommitResult.PersistenceFailed => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
                     _ => Results.Conflict(new { opened = false }),
                 };
@@ -2180,6 +2257,7 @@ public static partial class TabletWebHost
 
     private sealed record RoundOpenRequest(TabletTaskIdentity? Identity, string? Binding);
     private sealed record StageUnsealRequest(int? TargetPage);
+    private sealed record ReadingStageReleaseRequest(int? StageIndex = null, string? RoleId = null);
 
     private sealed record CardViewRequest(
         bool? Seen,

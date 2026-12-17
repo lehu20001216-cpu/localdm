@@ -30,7 +30,7 @@ import {
 import type { ClueCard } from '../data/models';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
-import { clueMentions, extractClueFacets, matchesClue, matchesClueFacets } from '../utils/clueIndex';
+import { clueMentions, extractClueFacets, matchesClue, matchesClueFacets, resolveClueGroupLabel } from '../utils/clueIndex';
 import { ClueFace, ClueThumb, faceRatio, faceSide, type CardNode, type ClueImage, type V2Clue } from '../v2/ClueCard';
 import { ClueZoom, type Box } from '../v2/ClueZoom';
 import { FadeMask } from '../v2/FadeMask';
@@ -1356,11 +1356,16 @@ const MessageItem = React.memo(function MessageItem({
             );
           }
           const labelText = inner.slice(hit.from, hit.to);
+          const cleanHitGroup = resolveClueGroupLabel(
+            hit.card.groupName,
+            undefined,
+            groupName ? groupName(hit.card.groupName) : hit.card.groupDisplayName,
+          );
           elems.push(
             <Text
               key={`${keyPrefix}-b-${bi}-c-${hit.from}`}
               accessibilityRole="link"
-              accessibilityLabel={`查看 ${hit.card.groupName} ${hit.card.sourceOrder}`}
+              accessibilityLabel={`查看 ${cleanHitGroup} ${hit.card.sourceOrder}`}
               onPress={() => onOpenSingleClueId(hit.card.cardId)}
               style={{ color: c.acc, textDecorationLine: 'underline' }}
             >

@@ -89,6 +89,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private TabletAudioReceipts? _audioReceipts;
     private IPrivateWhisperPusher? _whisperPusher;
 
+    private readonly LocalDm.Core.Ports.IMagpieGateway? _modelGateway;
+    private readonly Func<(string? ModelId, string? ModelProvider)>? _modelConfig;
+
     public TabletJoinViewModel(
         IPublicFeedSource feed,
         string? contentRoot = null,
@@ -98,11 +101,15 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         string? grantStorePath = null,
         ITabletImageScaler? imageScaler = null,
         ITabletWhisper? whisper = null,
-        LocalDm.Core.Ports.IReadingProgressStore? readingProgressStore = null)
+        LocalDm.Core.Ports.IReadingProgressStore? readingProgressStore = null,
+        LocalDm.Core.Ports.IMagpieGateway? modelGateway = null,
+        Func<(string? ModelId, string? ModelProvider)>? modelConfig = null)
     {
         _feed = feed;
         _grantStorePath = grantStorePath;
         _readingProgressStore = readingProgressStore;
+        _modelGateway = modelGateway;
+        _modelConfig = modelConfig;
         _hostId = TabletHostIdentity.LoadOrCreate(string.IsNullOrEmpty(grantStorePath) ? null : Path.GetDirectoryName(grantStorePath));
         _imageScaler = imageScaler ?? new WicTabletImageScaler();
         _webRoot = contentRoot ?? AppContext.BaseDirectory;
@@ -188,12 +195,14 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             try
             {
                 _package = updatedPackage;
-                var ensured = await Task.Run(() => TabletMaterials.Ensure(updatedPackage, packagePath));
+                var (modelId, modelProvider) = _modelConfig?.Invoke() ?? (null, null);
+                var ensured = await TabletMaterials.EnsureAsync(updatedPackage, packagePath, _modelGateway, modelId, modelProvider);
                 if (ensured.Tablet is not null)
                 {
                     var assetsRoot = TabletAssetRoot.Resolve(packagePath, ensured.Tablet);
-                    var nextContent = await Task.Run(() =>
-                        new PackageTabletContent(ensured, assetsRoot, _content.GameId, PublicIntroService.SeatThumbnail, packagePath));
+                    var nextContent = await PackageTabletContent.CreateAsync(
+                        ensured, assetsRoot, _content.GameId, PublicIntroService.SeatThumbnail, packagePath,
+                        _modelGateway, modelId, modelProvider);
                     await ResetStateAsync(state => _content.SetAsync(state, nextContent));
                 }
             }
@@ -331,10 +340,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     OnPropertyChanged(nameof(StoryTitle));
                     try
                     {
-                        var ready = await Task.Run(() => TabletMaterials.Ensure(package, packagePath));
+                        var (modelId, modelProvider) = _modelConfig?.Invoke() ?? (null, null);
+                        var ready = await TabletMaterials.EnsureAsync(package, packagePath, _modelGateway, modelId, modelProvider);
                         var gameId = ReaderGameId(PackageTabletContent.ReaderStoryId(ready), restart: true);
-                        var nextContent = await Task.Run(() => new PackageTabletContent(ready,
-                            TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail, packagePath));
+                        var nextContent = await PackageTabletContent.CreateAsync(ready,
+                            TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail, packagePath,
+                            _modelGateway, modelId, modelProvider);
                         await ResetStateAsync(state => _content.SetKeepingSeatsAsync(state, nextContent));
                         SetReady($"已保留原座位重新开局，当前剧本：《{package.Title}》。");
                         return;
@@ -373,10 +384,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 Status = $"正在准备《{package.Title}》的平板材料（首次需要几秒，只在本机处理）。";
                 try
                 {
-                    var ready = await Task.Run(() => TabletMaterials.Ensure(package, packagePath));
+                    var (modelId, modelProvider) = _modelConfig?.Invoke() ?? (null, null);
+                    var ready = await TabletMaterials.EnsureAsync(package, packagePath, _modelGateway, modelId, modelProvider);
                     var gameId = ReaderGameId(PackageTabletContent.ReaderStoryId(ready), restart);
-                    var nextContent = await Task.Run(() => new PackageTabletContent(ready,
-                        TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail, packagePath));
+                    var nextContent = await PackageTabletContent.CreateAsync(ready,
+                        TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail, packagePath,
+                        _modelGateway, modelId, modelProvider);
                     _content.Set(nextContent);
                     SyncReadyState();
                     SetReady($"平板扫码后选角色，当前剧本：《{package.Title}》。");

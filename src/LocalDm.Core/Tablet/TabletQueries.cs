@@ -58,9 +58,9 @@ public static class TabletQueries
                     GroupDisplayName = groupDisplayName,
                     GroupSortOrder = groupSortOrder,
                     SourceOrder = card.SourceOrder,
-                    // 同名时显示分组与编号：两个「现场照片」必须分得开
+                    // 同名时显示清洗后的分组展示名与编号：两个「现场照片」必须分得开，且绝不泄露原始脏路径
                     Label = duplicated.Contains(card.DisplayName)
-                        ? $"{card.DisplayName}（{card.GroupName} · {card.SourceOrder}）"
+                        ? $"{card.DisplayName}（{groupDisplayName} · {card.SourceOrder}）"
                         : card.DisplayName,
                     IsAvailable = card.PreparationState == TabletCardPreparationState.Ready
                                   && GroupIsReady(manifest, card.GroupName),

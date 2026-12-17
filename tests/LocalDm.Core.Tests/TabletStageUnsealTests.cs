@@ -122,6 +122,7 @@ public sealed class TabletStageUnsealTests
         {
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             client.DefaultRequestHeaders.Add("X-LocalDm-Device", "stage0123456789abcde");
+            client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('s', 48));
 
             // 领取角色
             using var claimRes = await client.PostAsync(
@@ -177,8 +178,47 @@ public sealed class TabletStageUnsealTests
             // 确认 OpenedPages 未被越界请求污染
             using var verifyBookRes = await client.GetAsync("/tablet/role/book", ct);
             Assert.Equal(HttpStatusCode.OK, verifyBookRes.StatusCode);
-            using var verifyDoc = JsonDocument.Parse(await verifyBookRes.Content.ReadAsStringAsync(ct));
-            Assert.Equal(3, verifyDoc.RootElement.GetProperty("openedPages").GetInt32());
+            using (var verifyDoc = JsonDocument.Parse(await verifyBookRes.Content.ReadAsStringAsync(ct)))
+            {
+                Assert.Equal(3, verifyDoc.RootElement.GetProperty("openedPages").GetInt32());
+            }
+
+            // 未授管理员权限时，调用放行接口必须返回 403
+            using var forbiddenRelease = await client.PostAsync(
+                "/tablet/admin/reading-stage/release",
+                new StringContent("{}", Encoding.UTF8, "application/json"),
+                ct);
+            Assert.Equal(HttpStatusCode.Forbidden, forbiddenRelease.StatusCode);
+
+            // 授予管理员权限后，放行下一阶段（第 2 阶段：允许至第 5 页）
+            var deviceId = Assert.Single(state.ConnectedDevices()).Id;
+            Assert.True(state.SetDeviceAdmin(deviceId, true));
+            using var releaseRes = await client.PostAsync(
+                "/tablet/admin/reading-stage/release",
+                new StringContent("{}", Encoding.UTF8, "application/json"),
+                ct);
+            Assert.Equal(HttpStatusCode.OK, releaseRes.StatusCode);
+
+            // 放行后一键拆封可合法推进至第 5 页，但第 6 页（第 3 阶段）依然被拦
+            using var stage2Res = await client.PostAsync(
+                "/tablet/role/open-stage",
+                new StringContent("{}", Encoding.UTF8, "application/json"),
+                ct);
+            Assert.Equal(HttpStatusCode.OK, stage2Res.StatusCode);
+            using (var stage2Doc = JsonDocument.Parse(await stage2Res.Content.ReadAsStringAsync(ct)))
+            {
+                Assert.True(stage2Doc.RootElement.GetProperty("opened").GetBoolean());
+                Assert.Equal(5, stage2Doc.RootElement.GetProperty("openedPages").GetInt32());
+                Assert.Equal(5, stage2Doc.RootElement.GetProperty("allowedMaxPage").GetInt32());
+            }
+
+            using var stage3CrossRes = await client.PostAsync("/tablet/role/open/6", content: null, ct);
+            Assert.Equal(HttpStatusCode.Conflict, stage3CrossRes.StatusCode);
+            using (var err3Doc = JsonDocument.Parse(await stage3CrossRes.Content.ReadAsStringAsync(ct)))
+            {
+                Assert.Equal("STOP_POINT_BOUNDARY_EXCEEDED", err3Doc.RootElement.GetProperty("code").GetString());
+                Assert.Equal(5, err3Doc.RootElement.GetProperty("allowedMaxPage").GetInt32());
+            }
         }
         finally
         {
