@@ -121,11 +121,11 @@ const PAGE_FILE_RULES = [
   { pattern: /^apps\/tablet-rn\/src\/(screens\/RolePickScreen|v2-pages\/RoleSeatModal)\./, pages: ['rn/pick'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/WaitingScreen|v2-pages\/WaitingView)\./, pages: ['rn/wait'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/DownloadScreen|v2-pages\/DownloadView)\./, pages: ['rn/download'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/ReaderScreen|screens\/BookView|v2-pages\/ReaderView|v2-pages\/PenToolbar|v2-pages\/ReadingSettingsModal|components\/PensBar|components\/ReadingSheet)\./, pages: ['rn/book', 'rn/manual'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/ReaderScreen|screens\/BookView|v2-pages\/ReaderView|v2-pages\/PenToolbar|v2-pages\/ReadingSettingsModal|components\/PensBar)\./, pages: ['rn/book', 'rn/manual'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/CardsScreen|screens\/CardStage|screens\/CardScene|v2-pages\/ClueFanGallery)\./, pages: ['rn/cards'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/TalkScreen|v2-pages\/TalkView|v2-pages\/ChatCore|v2-pages\/SecretSubmissionOverlay|components\/ChatMessageBlocks|components\/SecretSubmissionCard|components\/ChatFanGalleryOverlay|components\/ChatFollow)\./, pages: ['rn/talk'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/WhisperScreen|v2-pages\/WhisperView)\./, pages: ['rn/whisper'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/Shell|v2-pages\/PhaseDrawer|v2-pages\/DevicesModal|components\/PhaseSheet|components\/DevicesPopover)\./, pages: ['rn/shell'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/Shell|v2-pages\/PhaseDrawer|v2-pages\/DevicesModal)\./, pages: ['rn/shell'] },
 ]
 
 function runStageGate() {
