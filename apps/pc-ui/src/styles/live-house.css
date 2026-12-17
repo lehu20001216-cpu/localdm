@@ -245,7 +245,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#dm-v2 .cdn.cdn-docked b {
+#dm-v2 .cdn.cdn-docked b,
+#dm-v2.nw .cdn.cdn-docked b {
   display: block;
   flex: none;
   font: 600 26px/1 var(--song);
@@ -253,13 +254,15 @@
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
-#dm-v2 .cdn.cdn-docked b.up {
+#dm-v2 .cdn.cdn-docked b.up,
+#dm-v2.nw .cdn.cdn-docked b.up {
   font-size: 19px;
   line-height: 1.1;
   letter-spacing: .04em;
   color: var(--acc);
 }
-#dm-v2 .cdn.cdn-docked.is-warn b { color: var(--acc); }
+#dm-v2 .cdn.cdn-docked.is-warn b,
+#dm-v2.nw .cdn.cdn-docked.is-warn b { color: var(--acc); }
 
 /* 倒计时停靠时，给历史与当前旁白预留垂直间距，确保不与 .ctl (top:500px) 重叠。 */
 #dm-v2 .sc[data-countdown="true"] .hist { top: 144px; height: 120px; }
@@ -309,7 +312,7 @@
   color: var(--ink3);
 }
 
-/* 锚定席位管理员浮层（通过 portal 挂在 body，避免被 .ans .seats 滚动区裁切）。 */
+/* 锚定席位管理员浮层（通过 portal 挂在 .v2-viewport-frame，继承 v2 主题变量并避免被 .ans .seats 滚动区裁切）。 */
 .seat-admin-popover {
   position: fixed;
   z-index: 120;

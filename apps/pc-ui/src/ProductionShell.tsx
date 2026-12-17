@@ -4390,32 +4390,93 @@ function ProductionHost({
   const [adminAnchorRect, setAdminAnchorRect] = useState<DOMRect | null>(null)
   const adminTriggerRef = useRef<HTMLButtonElement | null>(null)
   const adminPopoverRef = useRef<HTMLDivElement | null>(null)
+  const closeAdminPopover = useCallback(() => {
+    setAdminSeatKey(null)
+    setAdminAnchorRect(null)
+  }, [])
+  const findOnlineSeatDevice = (seat: PcSeat | undefined) => {
+    if (!seat || !seat.online) return null
+    const devices = tablet?.devices ?? []
+    const matches = devices.filter(d => d.online && (seat.deviceId
+      ? d.id === seat.deviceId
+      : d.roleName === seat.name && d.label === seat.device))
+    if (matches.length !== 1) return null
+    return { device: matches[0], row: devices.indexOf(matches[0]) }
+  }
+  const liveSeatPortraits = seatImages(arrivalSeats)
+  const liveSeatReceipts = session.privateClueReceipts ?? []
+  const liveSeatEntries = (() => {
+    const hasSeats = (tablet?.seats?.length ?? 0) > 0
+    if (hasSeats && joinedRoles.length > 0) {
+      const occupied = arrivalSeats.map((seat, index) => ({ seat, portrait: liveSeatPortraits[index] })).filter(row => row.seat.joined)
+      const aligned = occupied.length === joinedRoles.length && occupied.every(({ seat }, index) => seat.name === joinedRoles[index])
+      return joinedRoles.map((name, k) => {
+        const { seat, portrait } = aligned ? occupied[k] : { seat: undefined, portrait: undefined }
+        const key = seat?.roleId || `${name}-${k}`
+        const sentCount = seat ? liveSeatReceipts.filter(r => r.roleId === (seat.roleId || seat.name)).length : 0
+        return { key, name, seat, portrait, sentCount }
+      })
+    }
+    return arrivalSeats.map((seat, k) => ({
+      key: seat.roleId || String(k),
+      name: seat.name,
+      seat,
+      portrait: liveSeatPortraits[k],
+      sentCount: liveSeatReceipts.filter(r => r.roleId === (seat.roleId || seat.name)).length,
+    }))
+  })()
+  const activeAdminEntry = adminSeatKey ? liveSeatEntries.find(entry => entry.key === adminSeatKey) : undefined
+  const activeAdminMatch = activeAdminEntry ? findOnlineSeatDevice(activeAdminEntry.seat) : null
+  const isAdminPopoverActive = adminSeatKey !== null && !showLaunch && Boolean(activeAdminEntry && activeAdminEntry.seat && activeAdminMatch)
 
   useEffect(() => {
-    if (!adminSeatKey) return
+    if (adminSeatKey !== null && (showLaunch || !activeAdminEntry || !activeAdminEntry.seat || !activeAdminMatch)) {
+      closeAdminPopover()
+    }
+  }, [adminSeatKey, showLaunch, activeAdminEntry, activeAdminMatch, closeAdminPopover])
+
+  useEffect(() => {
+    if (!isAdminPopoverActive) return
     const onPointerDown = (event: globalThis.PointerEvent) => {
       const target = event.target as Node | null
       if (!target) return
       if (adminPopoverRef.current?.contains(target) || adminTriggerRef.current?.contains(target)) return
-      setAdminSeatKey(null)
+      closeAdminPopover()
     }
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       event.preventDefault()
-      setAdminSeatKey(null)
+      closeAdminPopover()
       adminTriggerRef.current?.focus()
+    }
+    const onResize = () => {
+      closeAdminPopover()
+    }
+    const onScroll = (event: Event) => {
+      const target = event.target
+      if (
+        target === window
+        || target === document
+        || (target instanceof Node && (!adminTriggerRef.current || target.contains(adminTriggerRef.current)))
+      ) {
+        closeAdminPopover()
+      }
     }
     window.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('resize', onResize)
+    window.addEventListener('scroll', onScroll, true)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('resize', onResize)
+      window.removeEventListener('scroll', onScroll, true)
     }
-  }, [adminSeatKey])
+  }, [isAdminPopoverActive, closeAdminPopover])
 
   useEffect(() => {
-    if (narrowDrawer && !stageControlOpen) setAdminSeatKey(null)
-  }, [narrowDrawer, stageControlOpen])
+    if (narrowDrawer && !stageControlOpen) closeAdminPopover()
+  }, [narrowDrawer, stageControlOpen, closeAdminPopover])
 
   useEffect(() => {
     if (!toastSourceText) {
@@ -4728,8 +4789,8 @@ function ProductionHost({
   }
   if (!showLaunch) {
     const seats = arrivalSeats
-    const portraits = seatImages(seats)
-    const receipts = session.privateClueReceipts ?? []
+    const portraits = liveSeatPortraits
+    const receipts = liveSeatReceipts
     const released = session.releasedMaterials
     const approved = new Map((session.releasedMaterialImages ?? [])
       .filter(row => row.imageUrl && !unavailable.has(row.imageUrl) && /^\/public-card-image\/[a-f0-9]{64}$/.test(row.imageUrl))
@@ -4771,37 +4832,6 @@ function ProductionHost({
     </div>
     )
     const showTruth = revealActive && !truthConsole
-    const findOnlineSeatDevice = (seat: PcSeat | undefined) => {
-      if (!seat || !seat.online) return null
-      const devices = tablet?.devices ?? []
-      const matches = devices.filter(d => d.online && (seat.deviceId
-        ? d.id === seat.deviceId
-        : d.roleName === seat.name && d.label === seat.device))
-      if (matches.length !== 1) return null
-      return { device: matches[0], row: devices.indexOf(matches[0]) }
-    }
-    const liveSeatEntries = (() => {
-      const hasSeats = (tablet?.seats?.length ?? 0) > 0
-      if (hasSeats && joinedRoles.length > 0) {
-        const occupied = seats.map((seat, index) => ({ seat, portrait: portraits[index] })).filter(row => row.seat.joined)
-        const aligned = occupied.length === joinedRoles.length && occupied.every(({ seat }, index) => seat.name === joinedRoles[index])
-        return joinedRoles.map((name, k) => {
-          const { seat, portrait } = aligned ? occupied[k] : { seat: undefined, portrait: undefined }
-          const key = seat?.roleId || `${name}-${k}`
-          const sentCount = seat ? receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length : 0
-          return { key, name, seat, portrait, sentCount }
-        })
-      }
-      return seats.map((seat, k) => ({
-        key: seat.roleId || String(k),
-        name: seat.name,
-        seat,
-        portrait: portraits[k],
-        sentCount: receipts.filter(r => r.roleId === (seat.roleId || seat.name)).length,
-      }))
-    })()
-    const activeAdminEntry = adminSeatKey ? liveSeatEntries.find(entry => entry.key === adminSeatKey) : undefined
-    const activeAdminMatch = activeAdminEntry ? findOnlineSeatDevice(activeAdminEntry.seat) : null
     const adminPopoverStyle: CSSProperties | undefined = adminAnchorRect ? (() => {
       const popoverWidth = 224
       const popoverHeight = 128
@@ -4848,7 +4878,7 @@ function ProductionHost({
                   command: 'tablet.edit',
                   payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: false },
                 }).then(accepted => {
-                  if (accepted) setAdminSeatKey(null)
+                  if (accepted) closeAdminPopover()
                 })
               }}
             >
@@ -4867,7 +4897,7 @@ function ProductionHost({
                     command: 'tablet.edit',
                     payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: true },
                   }).then(accepted => {
-                    if (accepted) setAdminSeatKey(null)
+                    if (accepted) closeAdminPopover()
                     return accepted
                   }))
               }}
@@ -4939,7 +4969,7 @@ function ProductionHost({
                   onClick={event => {
                     if (!canManageAdmin) return
                     if (isPopoverOpen) {
-                      setAdminSeatKey(null)
+                      closeAdminPopover()
                       return
                     }
                     adminTriggerRef.current = event.currentTarget

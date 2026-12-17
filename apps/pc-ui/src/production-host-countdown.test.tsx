@@ -187,4 +187,103 @@ describe('生产主持台倒计时', () => {
       payload: { operation: 'device-admin', row: 1, column: 0, desired: false },
     })
   })
+
+  it('管理员气泡打开期间席位离线会同步清理状态：不吞掉 Esc，重连上线后也不会幽灵重弹', async () => {
+    const makeTablet = (seat1Online: boolean): PcShellSnapshot['tablet'] => ({
+      running: true,
+      summary: seat1Online ? '2 / 2' : '1 / 2',
+      status: '已开',
+      error: null,
+      localUrl: 'http://10.0.12.8:5189/',
+      joinedRoles: ['一号位', '二号位'],
+      addresses: ['http://10.0.12.8:5189/'],
+      selectedAddress: 'http://10.0.12.8:5189/',
+      roles: [],
+      grantStatus: '',
+      devices: [
+        { id: 'dev-1', label: '平板 1', roleName: '一号位', admin: false, online: seat1Online },
+        { id: 'dev-2', label: '平板 2', roleName: '二号位', admin: true, online: true },
+      ],
+      seats: [
+        { roleId: 'r1', name: '一号位', image: null, joined: true, holding: false, device: '平板 1', deviceId: 'dev-1', admin: false, online: seat1Online },
+        { roleId: 'r2', name: '二号位', image: null, joined: true, holding: false, device: '平板 2', deviceId: 'dev-2', admin: true, online: true },
+      ],
+    })
+
+    let snapshot = makeHostSnapshot({ tablet: makeTablet(true) })
+    const listeners = new Set<() => void>()
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: async (request: { command: string }) => ({ accepted: true, command: request.command }),
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+
+    // 1. 打开在线席位气泡
+    fireEvent.click(screen.getByTestId('ctrl-seat-1'))
+    expect(screen.getByTestId('seat-admin-popover')).toBeVisible()
+
+    // 2. 模拟该席位突然离线：气泡消失，且此时按 Esc 不会被 preventDefault() 拦截
+    snapshot = makeHostSnapshot({ tablet: makeTablet(false) })
+    act(() => { listeners.forEach(listener => listener()) })
+    await waitFor(() => expect(screen.queryByTestId('seat-admin-popover')).toBeNull())
+    expect((screen.getByTestId('ctrl-seat-1') as HTMLButtonElement).disabled).toBe(true)
+
+    const escEvent = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+    window.dispatchEvent(escEvent)
+    expect(escEvent.defaultPrevented).toBe(false)
+
+    // 3. 模拟该席位重新上线：按钮恢复可用，但气泡不会自动幽灵重弹
+    snapshot = makeHostSnapshot({ tablet: makeTablet(true) })
+    act(() => { listeners.forEach(listener => listener()) })
+    await waitFor(() => expect((screen.getByTestId('ctrl-seat-1') as HTMLButtonElement).disabled).toBe(false))
+    expect(screen.queryByTestId('seat-admin-popover')).toBeNull()
+  })
+
+  it('管理员气泡在窗口缩放或席位列表滚动时自动关闭以防锚点漂移', async () => {
+    const tablet: PcShellSnapshot['tablet'] = {
+      running: true,
+      summary: '1 / 1',
+      status: '已开',
+      error: null,
+      localUrl: 'http://10.0.12.8:5189/',
+      joinedRoles: ['一号位'],
+      addresses: ['http://10.0.12.8:5189/'],
+      selectedAddress: 'http://10.0.12.8:5189/',
+      roles: [],
+      grantStatus: '',
+      devices: [
+        { id: 'dev-1', label: '平板 1', roleName: '一号位', admin: false, online: true },
+      ],
+      seats: [
+        { roleId: 'r1', name: '一号位', image: null, joined: true, holding: false, device: '平板 1', deviceId: 'dev-1', admin: false, online: true },
+      ],
+    }
+    const snapshot = makeHostSnapshot({ tablet })
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: async (request: { command: string }) => ({ accepted: true, command: request.command }),
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+
+    const seat1 = screen.getByTestId('ctrl-seat-1')
+    fireEvent.click(seat1)
+    expect(screen.getByTestId('seat-admin-popover')).toBeVisible()
+    fireEvent.resize(window)
+    await waitFor(() => expect(screen.queryByTestId('seat-admin-popover')).toBeNull())
+
+    fireEvent.click(seat1)
+    expect(screen.getByTestId('seat-admin-popover')).toBeVisible()
+    const seatsList = seat1.closest('.seats')
+    expect(seatsList).not.toBeNull()
+    fireEvent.scroll(seatsList!)
+    await waitFor(() => expect(screen.queryByTestId('seat-admin-popover')).toBeNull())
+  })
 })
