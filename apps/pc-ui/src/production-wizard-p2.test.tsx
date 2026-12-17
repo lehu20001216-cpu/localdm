@@ -324,7 +324,18 @@ describe('生产壳 PC 导入向导 p2', () => {
     fireEvent.click(checkbox)
     fireEvent.click(screen.getByRole('button', { name: '添加环节' }))
     fireEvent.click(screen.getByRole('button', { name: '确认公共层审核' }))
-    fireEvent.click(screen.getByRole('button', { name: '删除阅读剧本' }))
+
+    // 单击删除按钮不应立即删除，须按住 900ms 才派发 flow-delete
+    const deleteBtn = screen.getByRole('button', { name: '删除阅读剧本' })
+    fireEvent.click(deleteBtn)
+    expect(commands.some(c => c.command === 'wizard.edit' && c.payload.operation === 'flow-delete')).toBe(false)
+
+    vi.useFakeTimers()
+    fireEvent.pointerDown(deleteBtn)
+    await act(async () => { await vi.advanceTimersByTimeAsync(899) })
+    expect(commands.some(c => c.command === 'wizard.edit' && c.payload.operation === 'flow-delete')).toBe(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    vi.useRealTimers()
 
     await waitFor(() => {
       expect(commands).toContainEqual({
@@ -417,7 +428,7 @@ describe('生产壳 PC 导入向导 p2', () => {
     expect(screen.getByTestId('p2-stage').id).toBe('p2s4')
   })
 
-  it('PC 04：未选目录时展示一叠剧本纸张插画，支持拖拽触发选目录，选完目录后展示真实分组名称', async () => {
+  it('PC 04：未选目录时展示一叠剧本纸张插画与点击浏览提示，不伪造拖拽高亮，点击后触发选目录，选完目录后展示真实分组名称', async () => {
     const snapshot = makeSnapshot('Folder')
     const { adapter, commands } = createMockAdapter(snapshot)
     render(<ProductionShell adapter={adapter} />)
@@ -427,13 +438,16 @@ describe('生产壳 PC 导入向导 p2', () => {
     expect(stack.querySelectorAll('.pg0[aria-hidden="true"]')).toHaveLength(9)
 
     const dropButton = screen.getByRole('button', { name: /选一个剧本文件夹/ })
+    expect(dropButton.textContent).toContain('点击打开文件夹选择窗口')
     fireEvent.dragOver(dropButton)
-    expect(dropButton.className).toContain('is-dragover')
+    expect(dropButton.className).not.toContain('is-dragover')
     fireEvent.drop(dropButton)
+    expect(commands.some(request => request.command === 'wizard.choose-folder')).toBe(false)
+
+    fireEvent.click(dropButton)
     await waitFor(() => {
       expect(commands.some(request => request.command === 'wizard.choose-folder')).toBe(true)
     })
-    expect(dropButton.className).not.toContain('is-dragover')
 
     cleanup()
     const pickedSnap = makeSnapshot('Folder')
@@ -449,6 +463,143 @@ describe('生产壳 PC 导入向导 p2', () => {
     expect(screen.getByTestId('import-file-name-1').textContent).toBe('角色本甲.pdf')
     expect(screen.getByTestId('import-file-name-2').textContent).toBe('线索卡一.pdf')
     expect(screen.getByTestId('import-paper-stack').querySelectorAll('.pg0')).toHaveLength(9)
+  })
+
+  it('OCR 预检使用通俗标题并将错误代码与修复命令收纳于默认折叠的 details 中', () => {
+    const snapshot = makeSnapshot('Folder')
+    snapshot.wizard!.preflight = {
+      status: 'warn',
+      errorCode: 'MINERU_NOT_FOUND',
+      summary: '本地文档识别组件尚未就绪',
+      detail: '请在设置中完成基础配置后重试',
+      setupCommand: 'pip install mineru==4.0.1',
+      elapsedMs: 12,
+    }
+    const { adapter } = createMockAdapter(snapshot)
+    render(<ProductionShell adapter={adapter} />)
+
+    const preflight = screen.getByRole('region', { name: 'MinerU 隐私预检指引' })
+    expect(preflight.querySelector('strong')?.textContent).toBe('导入前需先完成文档识别组件准备')
+    expect(preflight.querySelector('strong')?.textContent).not.toContain('MinerU 4.0.1')
+
+    const details = preflight.querySelector('details')
+    expect(details).not.toBeNull()
+    expect(details?.open).toBe(false)
+    expect(details?.querySelector('summary')?.textContent).toBe('查看技术详情与修复命令')
+    expect(details?.textContent).toContain('MINERU_NOT_FOUND')
+    expect(details?.querySelector('code')?.textContent).toBe('pip install mineru==4.0.1')
+
+    // 无 setupCommand 时隐藏命令复制行，仅保留错误代码
+    cleanup()
+    const noCmdSnap = makeSnapshot('Folder')
+    noCmdSnap.wizard!.preflight = {
+      status: 'warn',
+      errorCode: 'OCR_ENV_MISSING',
+      summary: '文档识别组件待配置',
+      detail: '请前往设置诊断',
+      setupCommand: '',
+      elapsedMs: 8,
+    }
+    const { adapter: noCmdAdapter } = createMockAdapter(noCmdSnap)
+    render(<ProductionShell adapter={noCmdAdapter} />)
+    const noCmdDetails = screen.getByRole('region', { name: 'MinerU 隐私预检指引' }).querySelector('details')
+    expect(noCmdDetails?.open).toBe(false)
+    expect(noCmdDetails?.textContent).toContain('OCR_ENV_MISSING')
+    expect(noCmdDetails?.querySelector('.wz-preflight-cmd')).toBeNull()
+  })
+
+  it('向导主按钮在异步请求期间单飞加锁、立即显示 disabled 与 aria-busy，并在 resolve/reject 后恢复', async () => {
+    const snapshot = makeSnapshot('Folder')
+    snapshot.wizard!.actions = snapshot.wizard!.actions.map(a => a.command === 'wizard.next' ? { ...a, enabled: true } : a)
+    let resolveNext!: (val: { accepted: boolean; command: string }) => void
+    let rejectChoose!: (reason?: unknown) => void
+    const commands: PcActionRequest[] = []
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: vi.fn((request: PcActionRequest) => {
+        commands.push(request)
+        if (request.command === 'wizard.next') {
+          return new Promise<{ accepted: boolean; command: string }>(resolve => { resolveNext = resolve })
+        }
+        if (request.command === 'wizard.choose-folder') {
+          return new Promise<{ accepted: boolean; command: string }>((_resolve, reject) => { rejectChoose = reject })
+        }
+        return Promise.resolve({ accepted: true, command: request.command })
+      }),
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+
+    const nextBtn = screen.getByTestId('wizard-next') as HTMLButtonElement
+    fireEvent.click(nextBtn)
+    fireEvent.click(nextBtn)
+    expect(commands.filter(c => c.command === 'wizard.next')).toHaveLength(1)
+    expect(nextBtn.disabled).toBe(true)
+    expect(nextBtn.getAttribute('aria-busy')).toBe('true')
+
+    await act(async () => {
+      resolveNext({ accepted: true, command: 'wizard.next' })
+      await Promise.resolve()
+    })
+    expect(nextBtn.disabled).toBe(false)
+    expect(nextBtn.getAttribute('aria-busy')).toBeNull()
+
+    const chooseBtn = screen.getByRole('button', { name: /选一个剧本文件夹/ }) as HTMLButtonElement
+    fireEvent.click(chooseBtn)
+    fireEvent.click(chooseBtn)
+    expect(commands.filter(c => c.command === 'wizard.choose-folder')).toHaveLength(1)
+    expect(chooseBtn.disabled).toBe(true)
+    expect(chooseBtn.getAttribute('aria-busy')).toBe('true')
+
+    await act(async () => {
+      rejectChoose(new Error('picker failed'))
+      await Promise.resolve()
+    })
+    expect(chooseBtn.disabled).toBe(false)
+    expect(chooseBtn.getAttribute('aria-busy')).toBeNull()
+  })
+
+  it('分类菜单 .mnu 由 Radix DropdownMenu 托管，支持边界防裁切并在选定后提交分类修改', async () => {
+    const snapshot = makeSnapshot('Groups')
+    snapshot.wizard!.groups = [
+      {
+        name: '最右列材料.pdf',
+        pageCount: 4,
+        kind: 'Unknown',
+        options: [
+          { value: 'Role', label: '角色本' },
+          { value: 'Clue', label: '线索卡' },
+          { value: 'Handbook', label: '流程手册' },
+          { value: 'Truth', label: '真相' },
+          { value: 'Unknown', label: '未归类' },
+          { value: 'Ignore', label: '不进包' },
+        ],
+      },
+    ]
+    const { adapter, commands } = createMockAdapter(snapshot)
+    render(<ProductionShell adapter={adapter} />)
+
+    const trigger = screen.getByRole('button', { name: /最右列材料\.pdf/ })
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+
+    const menu = screen.getByRole('menu', { name: /最右列材料\.pdf/ })
+    expect(menu.className).toContain('mnu')
+    expect(menu.hasAttribute('data-side')).toBe(true)
+    const popperWrapper = menu.closest('[data-radix-popper-content-wrapper]') as HTMLElement | null
+    expect(popperWrapper).not.toBeNull()
+
+    const roleItem = screen.getByRole('menuitemradio', { name: '角色本' })
+    fireEvent.click(roleItem)
+    await waitFor(() => {
+      expect(commands).toContainEqual({
+        command: 'wizard.edit',
+        payload: { operation: 'group-kind', value: 'Role', row: 0, column: 0, cell: 0 },
+      })
+    })
   })
 
   it('PC 04：v2-import.css 不含旧版 #p2s1 补丁覆盖，且旧版 p2.css 的 #p2s1 .drop 仅限 .p2-stage 作用域', async () => {

@@ -677,6 +677,87 @@ describe('生产设置页即时生效与二维码展示', () => {
     vi.useRealTimers()
   })
 
+  it('试听期间即使 setup.busy 与 host.isSpeaking 为 true，当前音色的停止试听按钮仍保持可点击并发送 voice.stop-reading，其余音色保持禁用', async () => {
+    const sent: PcActionRequest[] = []
+    const run = vi.fn(async (req: PcActionRequest) => {
+      sent.push(req)
+      return true
+    })
+    const initial = createSnapshot({
+      busy: false,
+      voices: [
+        { id: 'voice-a', label: '沉稳男声' },
+        { id: 'voice-b', label: '清亮女声' },
+      ],
+    })
+    const { rerender } = render(
+      <TooltipProvider>
+        <ProductionSettings state={initial} run={run} />
+      </TooltipProvider>
+    )
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /试听\s*沉稳男声/ }))
+    })
+    expect(sent).toContainEqual({ command: 'settings.preview-selected-voice', payload: { text: 'voice-a' } })
+
+    const playing = {
+      ...initial,
+      host: { ...initial.host, isSpeaking: true },
+      setup: { ...initial.setup, busy: true },
+    }
+    rerender(
+      <TooltipProvider>
+        <ProductionSettings state={playing} run={run} />
+      </TooltipProvider>
+    )
+
+    const stopBtn = screen.getByRole('button', { name: /停止试听\s*沉稳男声/ }) as HTMLButtonElement
+    const otherBtn = screen.getByRole('button', { name: /试听\s*清亮女声/ }) as HTMLButtonElement
+    expect(stopBtn.disabled).toBe(false)
+    expect(otherBtn.disabled).toBe(true)
+
+    fireEvent.click(stopBtn)
+    expect(sent).toContainEqual({ command: 'voice.stop-reading', payload: {} })
+  })
+
+  it('诊断页文档识别组件修复指引使用通俗标题，并将错误代码与修复命令收纳于默认折叠的 details 中', () => {
+    const run = vi.fn(async () => true)
+    const snapshot = createSnapshot({
+      diagnostics: {
+        checking: false,
+        checkedAt: '12:00:00',
+        ocr: { status: 'ok', errorCode: 'OK', summary: '正常', detail: 'ok', elapsedMs: 10 },
+        mineru: {
+          status: 'warn',
+          errorCode: 'MINERU_MISSING',
+          summary: '本地文档识别组件尚未就绪',
+          detail: '请完成安装并重新检查',
+          setupCommand: 'pip install mineru==4.0.1',
+          elapsedMs: 12,
+        },
+        dictation: { status: 'ok', errorCode: 'OK', summary: '正常', detail: 'ok', elapsedMs: 10 },
+      },
+    })
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} />
+      </TooltipProvider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '诊断' }))
+    const card = screen.getByRole('region', { name: '文档识别组件引导修复' })
+    expect(card.querySelector('strong')?.textContent).toBe('文档识别组件修复指引')
+    expect(card.querySelector('strong')?.textContent).not.toContain('MinerU 4.0.1')
+
+    const details = card.querySelector('details')
+    expect(details).not.toBeNull()
+    expect(details?.open).toBe(false)
+    expect(details?.querySelector('summary')?.textContent).toBe('查看技术详情与修复命令')
+    expect(details?.textContent).toContain('MINERU_MISSING')
+    expect(details?.querySelector('code')?.textContent).toBe('pip install mineru==4.0.1')
+  })
+
   it('settings.check-diagnostics 返回 false 时，即使缓存的 ocrPythonPath 与 mineruAvailable 为真也必须标为需关注', async () => {
     const run = vi.fn(async (req: PcActionRequest) => req.command !== 'settings.check-diagnostics')
     const snapshot = createSnapshot({
