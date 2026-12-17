@@ -1,3 +1,5 @@
+using LocalDm.Core.Diagnostics;
+using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 using LocalDm.Tablet;
 
@@ -7,7 +9,7 @@ namespace LocalDm.Tests;
 public sealed class TabletSwitchableTests
 {
     [Fact]
-    public void Switching_content_clears_every_claim_and_reports_state()
+    public async Task Switching_content_clears_every_claim_and_reports_state()
     {
         var content = new SwitchableTabletContent();
         var state = new TabletSpikeState(content);
@@ -15,16 +17,16 @@ public sealed class TabletSwitchableTests
         Assert.Equal(TabletStoryState.None, state.StoryState);
         Assert.Empty(state.Roles);
 
-        content.SetPreparing("甲");
+        await content.SetPreparingAsync(state, "甲");
         Assert.Equal(TabletStoryState.Preparing, state.StoryState);
         Assert.Equal("甲", content.StoryTitle);
 
-        content.Set(new FakeContent());
+        await content.SetAsync(state, new FakeContent());
         Assert.Equal(TabletStoryState.Ready, state.StoryState);
         Assert.True(state.TryClaim("k1", "r1"));
         Assert.Contains("r1", state.ClaimedRoles);
 
-        content.SetNone();
+        await content.SetNoneAsync(state);
         Assert.Empty(state.ClaimedRoles);
         Assert.Null(state.Session("k1").RoleId);
         Assert.Equal(TabletStoryState.None, state.StoryState);
@@ -40,15 +42,252 @@ public sealed class TabletSwitchableTests
         Assert.False(content.TryGetRoleSourcePage("r1", 1, out _, out _));
     }
 
-    private sealed class FakeContent : ITabletContent
+    [Fact]
+    public async Task Transition_waits_for_claim_mutation_gate_before_ending_and_clears_stale_state()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var content = new SwitchableTabletContent();
+        content.Set(new FakeContent(withPrivateCard: true));
+        var state = new TabletSpikeState(content);
+
+        Assert.True(state.TryClaim("dev-1", "r1"));
+        Assert.True(state.SetSessionStarted("s-1", true, "s-1"));
+        Assert.True(state.SetCardGrant("card-1", "r1", true));
+        var cardViewStatus = state.TryUpdateCardView(
+            "dev-1",
+            "card-1",
+            seen: true,
+            showBack: false,
+            expectedVersion: 0,
+            sessionId: "s-1",
+            generation: state.ContentGeneration,
+            authoritativeSessionId: "s-1",
+            out _,
+            out _,
+            out _);
+        Assert.Equal(TabletSpikeState.CardViewUpdateStatus.Updated, cardViewStatus);
+        Assert.True(state.HasCardGrant("card-1", "r1"));
+
+        var identity = state.CaptureTaskIdentity("s-1", "dev-1");
+        var gateAcquired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transitionEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // 通过私聊提交回调占住 _claimMutationGate，验证切换过渡期不会提前 EndSessionTransition。
+        var inflightWrite = Task.Run(() => state.TryCommitWhisperAsync(
+            identity,
+            "dev-1",
+            (isCurrent, commitGate) =>
+            {
+                commitGate(() => true, () =>
+                {
+                    gateAcquired.TrySetResult();
+                    releaseGate.Task.GetAwaiter().GetResult();
+                });
+                return Task.FromResult<PrivateMessage?>(null);
+            },
+            ct), ct);
+
+        await gateAcquired.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var genBefore = state.ContentGeneration;
+
+        var switchTask = Task.Run(async () =>
+        {
+            content.BeginSessionTransition();
+            try
+            {
+                await content.SetNoneAsync(state);
+                content.SetPreparing("下一本");
+                state.RaiseChanged();
+                content.Set(new FakeContent(withPrivateCard: true));
+                state.SyncReadyContent();
+            }
+            finally
+            {
+                content.EndSessionTransition();
+                transitionEnded.TrySetResult();
+            }
+        }, ct);
+
+        // 等待短暂时间确认过渡期仍在进行、未提前结束。
+        await Task.Delay(50, ct);
+        Assert.True(content.IsTransitioning);
+        Assert.False(transitionEnded.Task.IsCompleted);
+        Assert.Equal(genBefore, state.ContentGeneration);
+
+        releaseGate.TrySetResult();
+        await Task.WhenAll(inflightWrite, switchTask).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.False(content.IsTransitioning);
+        Assert.True(transitionEnded.Task.IsCompleted);
+        Assert.Equal(genBefore + 1, state.ContentGeneration);
+        Assert.Empty(state.ClaimedRoles);
+        Assert.False(state.HasCardGrant("card-1", "r1"));
+        Assert.Empty(state.CapturePublicTaskState("s-1").CardViews);
+    }
+
+    [Fact]
+    public async Task Keep_seats_transition_clears_views_grants_and_opened_pages_before_ending_while_preserving_seats_and_admin()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var content = new SwitchableTabletContent();
+        content.Set(new FakeContent(withPrivateCard: true));
+        var state = new TabletSpikeState(content);
+
+        Assert.True(state.AuthenticateDevice("dev-1", null));
+        Assert.True(state.TryClaim("dev-1", "r1"));
+        Assert.True(state.SetRoleAdmin("r1", true));
+        Assert.True(state.SetSessionStarted("s-1", true, "s-1"));
+        Assert.True(state.OpenPage("dev-1", 1));
+        Assert.True(state.SetCardGrant("card-1", "r1", true));
+        var cardViewStatus = state.TryUpdateCardView(
+            "dev-1",
+            "card-1",
+            seen: true,
+            showBack: false,
+            expectedVersion: 0,
+            sessionId: "s-1",
+            generation: state.ContentGeneration,
+            authoritativeSessionId: "s-1",
+            out _,
+            out _,
+            out _);
+        Assert.Equal(TabletSpikeState.CardViewUpdateStatus.Updated, cardViewStatus);
+
+        var genBefore = state.ContentGeneration;
+        var prewarmCount = 0;
+        var prewarmGeneration = -1;
+        state.CardsPrewarmRequested += (_, gen, _) =>
+        {
+            prewarmCount++;
+            prewarmGeneration = gen;
+        };
+
+        content.BeginSessionTransition();
+        try
+        {
+            await content.SetKeepingSeatsAsync(state, new FakeContent(withPrivateCard: true));
+            Assert.True(content.IsTransitioning);
+            Assert.Equal(genBefore + 1, state.ContentGeneration);
+            Assert.Empty(state.CapturePublicTaskState("s-1").CardViews);
+            Assert.False(state.HasCardGrant("card-1", "r1"));
+            var (seatedDuring, unsealedDuring) = state.GetRestartSummary();
+            Assert.Equal(1, seatedDuring);
+            Assert.Equal(0, unsealedDuring);
+        }
+        finally
+        {
+            content.EndSessionTransition();
+        }
+
+        Assert.False(content.IsTransitioning);
+        Assert.Equal(genBefore + 1, state.ContentGeneration);
+        Assert.Contains("r1", state.ClaimedRoles);
+        Assert.True(state.IsAdmin("dev-1"));
+        Assert.False(state.HasCardGrant("card-1", "r1"));
+        Assert.Empty(state.CapturePublicTaskState("s-1").CardViews);
+        Assert.Equal(1, prewarmCount);
+        Assert.Equal(genBefore + 1, prewarmGeneration);
+    }
+
+    [Fact]
+    public async Task Reset_exception_is_observed_and_logged_without_unobserved_task_exception()
+    {
+        var tempLogDir = Path.Combine(Path.GetTempPath(), "localdm-reset-log-" + Guid.NewGuid().ToString("N"));
+        var previousLogFolder = RunLog.Folder;
+        var unobserved = new List<Exception>();
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs e)
+        {
+            lock (unobserved) { unobserved.Add(e.Exception); }
+        }
+
+        RunLog.Folder = tempLogDir;
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            var content = new SwitchableTabletContent();
+            content.Set(new FakeContent());
+            var state = new TabletSpikeState(content);
+            Assert.True(state.TryClaim("dev-1", "r1"));
+            var genBefore = state.ContentGeneration;
+
+            state.Changed += () => throw new InvalidOperationException("simulated-reset-fault");
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => content.SetAsync(state, new FakeContent()));
+            Assert.Equal("simulated-reset-fault", ex.Message);
+
+            // 状态本身已完成重置，且 _claimMutationGate 已释放不会死锁。
+            Assert.Equal(genBefore + 1, state.ContentGeneration);
+            Assert.Empty(state.ClaimedRoles);
+
+            var logFiles = Directory.GetFiles(tempLogDir, "run-*.log");
+            Assert.NotEmpty(logFiles);
+            var logText = await File.ReadAllTextAsync(logFiles[0], TestContext.Current.CancellationToken);
+            Assert.Contains(nameof(InvalidOperationException), logText, StringComparison.Ordinal);
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.Empty(unobserved);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+            RunLog.Folder = previousLogFolder;
+            if (Directory.Exists(tempLogDir))
+            {
+                Directory.Delete(tempLogDir, recursive: true);
+            }
+        }
+    }
+
+    private sealed class FakeContent(bool withPrivateCard = false) : ITabletContent
     {
         public string StoryTitle => "乙";
 
         public IReadOnlyList<TabletRole> Roles => [new TabletRole("r1", "角色一")];
 
-        public IReadOnlyList<TabletCatalogItem> Cards => [];
+        public IReadOnlyList<TabletCatalogItem> Cards => withPrivateCard
+            ? [new TabletCatalogItem
+            {
+                CardId = "card-1",
+                DisplayName = "线索一",
+                Label = "线索一",
+                GroupName = "clue",
+                SourceOrder = 1,
+                IsAvailable = true,
+            }]
+            : [];
 
-        public IReadOnlyDictionary<string, RoleBookText> RoleBooks => new Dictionary<string, RoleBookText>();
+        public bool RequiresCardGrant(string cardId) => withPrivateCard && cardId == "card-1";
+
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks => new Dictionary<string, RoleBookText>
+        {
+            ["r1"] = new()
+            {
+                RoleId = "r1",
+                Chapters =
+                [
+                    new RoleBookChapter
+                    {
+                        ChapterId = "c1",
+                        Title = "第一章",
+                        Blocks =
+                        [
+                            new RoleBookBlock
+                            {
+                                BlockId = "b1",
+                                Kind = RoleBookBlockKind.Paragraph,
+                                Text = "正文",
+                                SourcePageNumber = 1,
+                            },
+                        ],
+                    },
+                ],
+                SourcePageAssetIds = ["p1"],
+            },
+        };
 
         public bool TryGetCardImage(
             string cardId,

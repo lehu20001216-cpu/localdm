@@ -47,7 +47,7 @@ public sealed class TabletSpeechE2ETests
                 bridge.Queued.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
                 if (mode == "restart")
                 {
-                    content.Set(new FakeContent());
+                    await content.SetAsync(state, new FakeContent());
                     state.SyncSession(host.Session.Session!.SessionId);
                     Assert.True(state.TryClaim("device", "role-1"));
                 }
