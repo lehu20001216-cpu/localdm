@@ -24,6 +24,7 @@ concurrency:
 jobs:
   scope:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       base: ${{ steps.diff.outputs.base }}
       dotnet: ${{ steps.diff.outputs.dotnet }}
@@ -57,7 +58,7 @@ jobs:
           if changed '^(src/|tests/|tools/LocalDm\.Probe/|fixtures/|LocalDm.slnx|Directory\.|global.json|packaging/windows/)'; then echo 'dotnet=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(src/LocalDm\.App/|tests/LocalDm\.UiTests/|apps/pc-ui/|LocalDm\.slnx|Directory\.|global\.json|packaging/windows/)'; then echo 'dotnet_ui=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^packaging/windows/'; then echo 'windows_packaging=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^(apps/pc-ui/|design/tokens/|\.githooks/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs|provenance.*\.mjs|merge-gate\.mjs|real-book-guard\.mjs|blind-review\.test\.mjs))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(apps/pc-ui/|design/tokens/|\.githooks/|\.github/workflows/full-check\.yml$|apps/tablet-rn/scripts/run-jest-ci\.cjs$|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check\.ps1$|check-selector\.test\.mjs$|check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs|provenance.*\.mjs|merge-gate\.mjs|real-book-guard\.mjs|blind-review\.test\.mjs))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(apps/tablet-rn/|pnpm-lock\.yaml|pnpm-workspace\.yaml)'; then echo 'rn=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^apps/tablet/'; then echo 'flutter=true' >> "$GITHUB_OUTPUT"; fi
 
@@ -249,6 +250,9 @@ jobs:
       - name: 验收凭据、页面范围与移植检查的回归测试
         working-directory: .
         run: node --test scripts/design-evidence.test.mjs
+      - name: 增量选测回退与跳过防护契约测试
+        working-directory: .
+        run: node --test scripts/check-selector.test.mjs
       - name: 已指定设计范围时检查越界文件
         if: vars.DESIGN_PAGES != '' && needs.scope.outputs.base != ''
         working-directory: .
