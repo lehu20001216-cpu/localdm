@@ -14,7 +14,7 @@
     "test": "vitest run",
     "build": "tsc --noEmit && vite build",
     "test:e2e": "playwright test",
-    "test:e2e:core": "playwright test e2e/widescreen-invariants.spec.ts e2e/library-bookshelf.spec.ts e2e/production-wizard-p2.spec.ts e2e/production-controls.spec.ts e2e/reveal-reading-clearance.spec.ts e2e/production-settings-dictation.spec.ts",
+    "test:e2e:core": "playwright test e2e/widescreen-invariants.spec.ts e2e/library-bookshelf.spec.ts e2e/library-detail-and-shelf.spec.ts e2e/production-wizard-p2.spec.ts e2e/production-controls.spec.ts e2e/reveal-reading-clearance.spec.ts e2e/production-settings-dictation.spec.ts",
     "test:widescreen": "playwright test e2e/widescreen-invariants.spec.ts",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run test:e2e",
     "test:visual": "playwright test e2e/visual-evidence.spec.ts",

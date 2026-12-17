@@ -71,6 +71,7 @@ export function ProductionLibrary({
   lightTheme,
   tablet,
   session,
+  resetDetailNonce,
 }: {
   adapter: WebView2Adapter
   run: Run
@@ -78,6 +79,7 @@ export function ProductionLibrary({
   lightTheme?: boolean
   tablet?: PcTabletState | null
   session?: PcSessionState | null
+  resetDetailNonce?: number
 }) {
   const passiveLocked = Boolean(
     tablet && (tablet.storyControlMode === 'tablet-primary' || (tablet.storyControlMode !== 'pc-local' && tablet.running)),
@@ -147,6 +149,7 @@ export function ProductionLibrary({
   const [flowIndex, setFlowIndex] = useState(0)
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const bd1Ref = useRef<HTMLDivElement | null>(null)
   const reelRef = useRef<HTMLDivElement | null>(null)
   const bookRefs = useRef<Record<string, HTMLButtonElement | null>>({})
   const prevDeltaRef = useRef<Record<string, number>>({})
@@ -163,6 +166,7 @@ export function ProductionLibrary({
   const sourceTrigger = useRef<HTMLButtonElement | null>(null)
   const [sourceChip, setSourceChip] = useState<SourcePageEntry | null>(null)
   const closeLightboxRef = useRef<(() => void) | null>(null)
+  const prevResetNonceRef = useRef(resetDetailNonce ?? 0)
   const timersRef = useRef<number[]>([])
 
   const schedule = useCallback((callback: () => void, delay: number) => {
@@ -436,6 +440,7 @@ export function ProductionLibrary({
     setView(next)
     setCoverOpen(false)
     if (next !== 'roles') setRoleId(null)
+    if (bd1Ref.current) bd1Ref.current.scrollTop = 0
     playUiSound('tap')
   }
 
@@ -552,13 +557,41 @@ export function ProductionLibrary({
   }, [allOpen])
 
   useEffect(() => {
+    const nextNonce = resetDetailNonce ?? 0
+    if (nextNonce === prevResetNonceRef.current) return
+    prevResetNonceRef.current = nextNonce
+    if (allOpen) setAllOpen(false)
+    if (drawerOpen) closeDrawer(false)
+  }, [resetDetailNonce, allOpen, drawerOpen, closeDrawer])
+
+  useEffect(() => {
+    if (empty || !selected || !drawerOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || allOpen) return
+      if (closeLightboxRef.current) return
+      if (view === 'roles' && roleId) {
+        event.preventDefault()
+        closeRole()
+        return
+      }
+      event.preventDefault()
+      closeDrawer(true)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [empty, selected, drawerOpen, allOpen, view, roleId, closeRole, closeDrawer])
+
+  useEffect(() => {
     const reel = reelRef.current
     if (empty || !reel || allOpen || drawerOpen || displayedRows.length <= 1) return
     const onWheel = (event: WheelEvent) => {
+      const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY)
+      if (!horizontal && !event.shiftKey) return
+      const delta = horizontal ? event.deltaX : event.deltaY
+      if (Math.abs(delta) < 8) return
       event.preventDefault()
       const now = performance.now()
-      const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
-      if (Math.abs(delta) < 8 || now - wheelAtRef.current < 220) return
+      if (now - wheelAtRef.current < 220) return
       wheelAtRef.current = now
       const n = displayedRows.length
       const nextIdx = (selIndex + (delta > 0 ? 1 : n - 1)) % n
@@ -572,6 +605,15 @@ export function ProductionLibrary({
   function handleBookKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
     const count = displayedRows.length
     if (count === 0) return
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      const current = displayedRows[index]
+      if (current) {
+        selectBook(current)
+        openDrawer(event.currentTarget)
+      }
+      return
+    }
     // 新书架是单排；键盘仍按旧书架每排容量做上下跳转。
     const stage = reelRef.current
     const { per } = computeShelfLayout(stage?.clientWidth || 1200, stage?.clientHeight || 560, count, { topInset: 0, bottomInset: 0 })
@@ -906,7 +948,6 @@ export function ProductionLibrary({
                       transition: jump ? 'none' : undefined,
                     }}
                     onClick={() => selectBook(row)}
-                    onDoubleClick={event => { selectBook(row); openDrawer(event.currentTarget) }}
                     onKeyDown={event => handleBookKeyDown(event, index)}
                   >
                     {renderCover(row)}
@@ -957,7 +998,7 @@ export function ProductionLibrary({
           </>
         )}
 
-      <Dialog open={allOpen} onOpenChange={open => { if (!open) setAllOpen(false) }}>
+      <Dialog modal={false} open={allOpen} onOpenChange={open => { if (!open) setAllOpen(false) }}>
         <DialogContent
           unstyled
           hideOverlay
@@ -1014,31 +1055,14 @@ export function ProductionLibrary({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={!empty && Boolean(selected) && drawerOpen} onOpenChange={open => { if (!open) closeDrawer(true) }}>
-        {!empty && selected && (
-          <DialogContent
-            unstyled
-            hideOverlay
-            showCloseButton={false}
-            container={viewportRef.current}
-            className="v2-dt-backdrop"
-            aria-label="剧本详情"
-            aria-describedby={undefined}
-            data-testid="shelf-detail"
-            onEscapeKeyDown={event => {
-              if (closeLightboxRef.current) {
-                event.preventDefault()
-                closeLightboxRef.current()
-                return
-              }
-              if (view === 'roles' && roleId) {
-                event.preventDefault()
-                closeRole()
-                return
-              }
-            }}
-          >
-            <DialogTitle className="sr-only">{selected.title} — 剧本详情</DialogTitle>
+      {!empty && selected && drawerOpen && (
+        <div
+          className="v2-dt-backdrop"
+          data-state="open"
+          role="region"
+          aria-label={`${selected.title} — 剧本详情`}
+          data-testid="shelf-detail"
+        >
             <div className="bd" aria-hidden="true" />
             <div className="v2-pc-stage">
               <Tabs
@@ -1105,7 +1129,7 @@ export function ProductionLibrary({
                   </div>
                 </div>
 
-                <div className={'bd1 sb' + (coverOpen ? ' is-cover' : '')}>
+                <div ref={bd1Ref} className={'bd1 sb' + (coverOpen ? ' is-cover' : '')}>
                   <div className="cover-panel" ref={setCoverHost} />
                   <TabsContent
                     unstyled
@@ -1290,9 +1314,8 @@ export function ProductionLibrary({
                 )}
               </Tabs>
             </div>
-          </DialogContent>
-        )}
-      </Dialog>
+        </div>
+      )}
     </div>
   )
 }

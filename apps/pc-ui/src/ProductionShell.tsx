@@ -1071,6 +1071,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
       </div>
       </>}
       <Dialog
+        modal={false}
         open={indexOpen}
         onOpenChange={open => {
           if (!open) {
@@ -1088,7 +1089,6 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
             unstyled
             hideOverlay
             showCloseButton={false}
-            aria-modal="true"
             className="cat"
             aria-label="全部环节目录"
             aria-describedby={undefined}
@@ -6070,8 +6070,8 @@ function ProductionHost({
             triggerRef={logTriggerRef}
           />
         )}
-        {emergencyDmUnlocked && side === '私发线索' && <Dialog open onOpenChange={value=>{if (!value) setSide(null)}}>
-          <DialogContent aria-describedby={undefined} className="v2-send" showCloseButton={false}>
+        {emergencyDmUnlocked && side === '私发线索' && <Dialog modal={false} open onOpenChange={value=>{if (!value) setSide(null)}}>
+          <DialogContent aria-describedby={undefined} className="v2-send" hideOverlay positionerClassName="z-[16] top-[var(--v2-top-h)]" showCloseButton={false}>
             <DialogTitle className="sr-only">私发线索卡</DialogTitle>
             <PrivateClueCards key={session.sessionId} session={session} seats={seats} compact={narrowDrawer} run={run} onClose={()=>setSide(null)} />
           </DialogContent>
@@ -6306,7 +6306,7 @@ function ProductionHost({
             onClick={() => setStageControlOpen(true)}>
             <i aria-hidden="true" />
           </button>
-          <PrimitiveSheet open={stageControlOpen} onOpenChange={setStageControlOpen}>
+          <PrimitiveSheet modal={false} open={stageControlOpen} onOpenChange={setStageControlOpen}>
             <SheetContent
               unstyled
               side="right"
@@ -6335,7 +6335,7 @@ function ProductionHost({
       )}
 
       {showSheetControls && (
-        <PrimitiveSheet open onOpenChange={setStageControlOpen}>
+        <PrimitiveSheet modal={false} open onOpenChange={setStageControlOpen}>
           <SheetContent className="sheet fy-control-sheet" showCloseButton={false}>
             <header className="sheet-header">
               <SheetTitle>场控抽屉</SheetTitle>
@@ -7169,6 +7169,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     if (effectivePage !== 'host') {
       setModelMenuOpen(false)
       setStageControlOpen(false)
+      setLogOpen(false)
     }
   }, [effectivePage])
 
@@ -7249,9 +7250,11 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
       }
     })
   }
+  const [libraryResetNonce, setLibraryResetNonce] = useState(0)
   function navigate(id: 'library' | 'host' | 'settings') {
     setModelMenuOpen(false)
     setStageControlOpen(false)
+    if (id === 'library') setLibraryResetNonce(n => n + 1)
     setOptimisticPage(id)
     void run({ command: ('nav.' + id) as 'nav.library' | 'nav.host' | 'nav.settings', payload: {} }).then(accepted => {
       if (!accepted) setOptimisticPage(null)
@@ -7729,7 +7732,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           ) : effectivePage === 'wizard' ? (
             isP2Wizard ? <ProductionWizardP2 state={state} run={run} sharedHeader onOpenQr={tabletDialogAvailable ? openQrModal : undefined} /> : <ProductionWizard state={state} run={run} />
           ) : (
-            <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} lightTheme={effectiveLight} tablet={state.tablet} session={state.session} />
+            <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} lightTheme={effectiveLight} tablet={state.tablet} session={state.session} resetDetailNonce={libraryResetNonce} />
           )}
         </main>
         </div>
