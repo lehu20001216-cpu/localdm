@@ -217,11 +217,7 @@ public sealed class RoundCountdownTimer
                 var remaining = ComputeRemainingLocked(now);
                 if (remaining <= 0)
                 {
-                    _remainingAtAnchorSeconds = 0;
-                    _activeSinceUtc = null;
-                    _status = RoundCountdownStatus.Expired;
-                    _version++;
-                    return new RoundCountdownSnapshot(RoundCountdownStatus.Expired, _totalSeconds, 0, null, _version);
+                    return new RoundCountdownSnapshot(RoundCountdownStatus.Expired, _totalSeconds, 0, null, _version + 1);
                 }
 
                 var targetUtc = _activeSinceUtc!.Value.AddSeconds(_remainingAtAnchorSeconds).UtcDateTime.ToString("O");

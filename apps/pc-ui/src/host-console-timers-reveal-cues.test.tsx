@@ -249,7 +249,13 @@ describe('主持台倒计时手动控制、部分揭晓、演出播控条与实�
         scriptedPerformanceActive: false,
         canResumeScript: true,
         canSkipOneScriptStep: true,
+        canPauseScript: true,
         canReplayScript: true,
+        actions: [
+          { command: 'host.resume-script', label: '继续演出', enabled: true },
+          { command: 'host.skip-one-script', label: '跳过当前步', enabled: true },
+          { command: 'host.pause-script', label: '暂停演出', enabled: true },
+        ],
         cuePlaybackCursor: {
           phaseId: 'p1',
           currentIndex: 2,
@@ -273,12 +279,23 @@ describe('主持台倒计时手动控制、部分揭晓、演出播控条与实�
       expect(commands).toContainEqual({ command: 'host.skip-one-script', payload: {} })
       expect(commands).toContainEqual({ command: 'host.set-speech-speed', payload: { speed: 1.25 } })
     })
+
+    // 演出播控命令已在 CueControlBar 展示，不应重复出现在「更多主持操作」菜单中
+    const moreBtn = screen.queryByRole('button', { name: '更多主持操作' })
+    if (moreBtn) {
+      fireEvent.click(moreBtn)
+      const menu = screen.getByRole('menu')
+      expect(menu).not.toHaveTextContent('继续演出')
+      expect(menu).not.toHaveTextContent('跳过当前步')
+      expect(menu).not.toHaveTextContent('暂停演出')
+    }
   })
 })
 
 describe('AudioProgressPill 倍速切换与过期内联重试', () => {
   it('胶囊模式与条形模式均支持倍速循环并作用于 Audio.playbackRate，失败后显示重试按钮', async () => {
     const created: Array<{
+      defaultPlaybackRate: number
       playbackRate: number
       paused: boolean
       currentTime: number
@@ -293,13 +310,16 @@ describe('AudioProgressPill 倍速切换与过期内联重试', () => {
     }> = []
 
     vi.stubGlobal('Audio', class FakeAudio {
+      defaultPlaybackRate = 1
       playbackRate = 1
       paused = true
       currentTime = 0
       duration = 12
       preload = ''
       listeners: Record<string, Array<() => void>> = {}
-      load = vi.fn()
+      load = vi.fn(() => {
+        this.playbackRate = this.defaultPlaybackRate
+      })
       play = vi.fn(() => {
         this.paused = false
         for (const fn of this.listeners.play ?? []) fn()
@@ -344,5 +364,7 @@ describe('AudioProgressPill 倍速切换与过期内联重试', () => {
     fireEvent.click(retryBtn)
     expect(created[0]?.load).toHaveBeenCalledTimes(1)
     expect(created[0]?.play).toHaveBeenCalledTimes(1)
+    expect(created[0]?.defaultPlaybackRate).toBe(1.25)
+    expect(created[0]?.playbackRate).toBe(1.25)
   })
 })

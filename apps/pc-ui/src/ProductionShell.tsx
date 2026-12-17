@@ -5060,7 +5060,7 @@ function ProductionHost({
   const quickHostActions = useMemo(
     () => host.actions.filter(
       a => a.command !== 'host.request-hint' && !a.command.includes('correction')
-        && !['host.toggle-bgm', 'host.toggle-bgm-play', 'host.select-bgm', 'host.set-bgm-volume', 'host.replay-script', 'host.skip-script', 'host.compact'].includes(a.command)
+        && !['host.toggle-bgm', 'host.toggle-bgm-play', 'host.select-bgm', 'host.set-bgm-volume', 'host.replay-script', 'host.skip-script', 'host.resume-script', 'host.skip-one-script', 'host.pause-script', 'host.compact'].includes(a.command)
         && isEmptyCommand(a.command)
     ),
     [host.actions],

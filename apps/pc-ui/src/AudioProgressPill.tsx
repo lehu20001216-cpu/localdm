@@ -260,8 +260,9 @@ export const AudioProgressPill = memo(function AudioProgressPill({
       const element = audioRef.current
       if (!element) return
       try {
-        element.playbackRate = playbackRateRef.current
+        element.defaultPlaybackRate = playbackRateRef.current
         element.load()
+        element.playbackRate = playbackRateRef.current
       } catch {
         // 某些测试替身未实现 load()，继续尝试播放。
       }

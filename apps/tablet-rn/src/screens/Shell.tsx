@@ -142,10 +142,20 @@ export function Shell() {
   const [countdownWarnText, setCountdownWarnText] = useState<string | null>(null);
   const countdownWarnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const countdownWarnFiredRef = useRef<Set<string>>(new Set());
+  const countdownZeroWarnFiredRef = useRef(false);
   useEffect(() => () => {
     if (mentionToastTimerRef.current) clearTimeout(mentionToastTimerRef.current);
     if (countdownWarnTimerRef.current) clearTimeout(countdownWarnTimerRef.current);
   }, []);
+  useEffect(() => {
+    countdownWarnFiredRef.current.clear();
+    countdownZeroWarnFiredRef.current = false;
+    setCountdownWarnText(null);
+    if (countdownWarnTimerRef.current) {
+      clearTimeout(countdownWarnTimerRef.current);
+      countdownWarnTimerRef.current = null;
+    }
+  }, [app.ui.sessionId, app.ui.phaseId]);
   const activeCountdown = app.ui.countdown && app.ui.countdown.status !== 'Idle' ? app.ui.countdown : null;
   const countdownTransitionKey = useMemo(
     () => roundCountdownTransitionKey(activeCountdown),
@@ -172,10 +182,19 @@ export function Shell() {
   );
   useEffect(() => {
     if (!activeCountdown || countdownRemainingSec === null) {
+      countdownWarnFiredRef.current.clear();
+      countdownZeroWarnFiredRef.current = false;
       setCountdownWarnText(null);
+      if (countdownWarnTimerRef.current) {
+        clearTimeout(countdownWarnTimerRef.current);
+        countdownWarnTimerRef.current = null;
+      }
       return;
     }
     if (activeCountdown.status === 'Paused') return;
+    if (activeCountdown.status === 'Running' && countdownRemainingSec > 0) {
+      countdownZeroWarnFiredRef.current = false;
+    }
     let threshold: '5m' | '1m' | '0m' | null = null;
     let message: string | null = null;
     if (activeCountdown.status === 'Expired' || countdownRemainingSec === 0) {
@@ -189,9 +208,14 @@ export function Shell() {
       message = '本环节剩余不足 5 分钟';
     }
     if (!threshold || !message) return;
-    const key = `${activeCountdown.version}:${threshold}`;
-    if (countdownWarnFiredRef.current.has(key)) return;
-    countdownWarnFiredRef.current.add(key);
+    if (threshold === '0m') {
+      if (countdownZeroWarnFiredRef.current) return;
+      countdownZeroWarnFiredRef.current = true;
+    } else {
+      const key = `${activeCountdown.version}:${threshold}`;
+      if (countdownWarnFiredRef.current.has(key)) return;
+      countdownWarnFiredRef.current.add(key);
+    }
     setCountdownWarnText(message);
     if (countdownWarnTimerRef.current) clearTimeout(countdownWarnTimerRef.current);
     countdownWarnTimerRef.current = setTimeout(() => setCountdownWarnText(null), 4000);

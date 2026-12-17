@@ -114,6 +114,35 @@ public sealed class RoundCountdownTimerTests
     }
 
     [Fact]
+    public void GetSnapshot_does_not_mutate_state_so_CheckExpiration_still_returns_true()
+    {
+        var timer = new RoundCountdownTimer();
+        var t0 = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        Assert.True(timer.Start(1, t0));
+
+        var runningSnap = timer.GetSnapshot(t0)!;
+        var expiredNow = t0.AddSeconds(60);
+
+        // Polling GetSnapshot() before CheckExpiration() projects Expired at Version+1 without mutating internal state
+        var projectedExpired = timer.GetSnapshot(expiredNow);
+        Assert.NotNull(projectedExpired);
+        Assert.Equal(RoundCountdownStatus.Expired, projectedExpired!.Status);
+        Assert.Equal(0, projectedExpired.RemainingSeconds);
+        Assert.Equal(runningSnap.Version + 1, projectedExpired.Version);
+
+        // Host tick calling CheckExpiration() afterward must still observe the transition and return true
+        Assert.True(timer.CheckExpiration(expiredNow));
+        // Subsequent CheckExpiration() calls return false
+        Assert.False(timer.CheckExpiration(expiredNow));
+
+        // Snapshot after CheckExpiration() keeps the same Version and TransitionKey (no double version bump)
+        var committedExpired = timer.GetSnapshot(expiredNow);
+        Assert.NotNull(committedExpired);
+        Assert.Equal(projectedExpired.Version, committedExpired!.Version);
+        Assert.Equal(projectedExpired.TransitionKey(), committedExpired.TransitionKey());
+    }
+
+    [Fact]
     public void PhaseSubmissionProgress_projects_zero_spoiler_seat_statuses_before_reveal()
     {
         var prompt = new PhaseSubmissionPrompt

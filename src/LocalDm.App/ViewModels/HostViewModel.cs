@@ -154,14 +154,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return 0;
         }
 
-        var total = SessionClock.ElapsedSeconds(session, DateTimeOffset.UtcNow);
-        if (!string.Equals(_phaseClockSessionId, session.SessionId, StringComparison.Ordinal)
-            || !string.Equals(_phaseClockPhaseId, session.CurrentPhaseId, StringComparison.Ordinal))
+        var anchor = _phaseClockAnchor;
+        if (!string.Equals(anchor.SessionId, session.SessionId, StringComparison.Ordinal)
+            || !string.Equals(anchor.PhaseId, session.CurrentPhaseId, StringComparison.Ordinal))
         {
             return 0;
         }
 
-        return Math.Max(0, total - _phaseClockBaseElapsedSeconds);
+        var total = SessionClock.ElapsedSeconds(session, DateTimeOffset.UtcNow);
+        return Math.Max(0, total - anchor.BaseElapsedSeconds);
     }
     public RelayCommand ConfirmCorrectionCommand { get; }
     public RelayCommand DismissCorrectionCommand { get; }
@@ -174,11 +175,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private long _whisperSessionGeneration;
 
     /// <summary>正在朗读的那条消息；停止时要把它的就地状态改成「已停止」。</summary>
+    private sealed record PhaseClockAnchor(string? SessionId, string? PhaseId, long BaseElapsedSeconds);
+
     private ChatMessage? _speakingMessage;
     private SentencePlaybackProgress? _currentSpeechSentence;
-    private string? _phaseClockSessionId;
-    private string? _phaseClockPhaseId;
-    private long _phaseClockBaseElapsedSeconds;
+    private volatile PhaseClockAnchor _phaseClockAnchor = new(null, null, 0);
     private CancellationTokenSource? _scriptedSequenceCts;
     private bool _isScriptedPerformanceActive;
     private string? _currentBgmId;
@@ -584,52 +585,58 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         get
         {
             var session = _session.Session;
+            var now = DateTimeOffset.UtcNow;
+            var anchor = SyncPhaseClockAnchor(session, now);
             if (session is null || session.State == SessionState.Prepared)
             {
-                _phaseClockSessionId = session?.SessionId;
-                _phaseClockPhaseId = session?.CurrentPhaseId;
-                _phaseClockBaseElapsedSeconds = 0;
                 return 0;
             }
 
-            var total = SessionClock.ElapsedSeconds(session, DateTimeOffset.UtcNow);
-            if (!string.Equals(_phaseClockSessionId, session.SessionId, StringComparison.Ordinal)
-                || !string.Equals(_phaseClockPhaseId, session.CurrentPhaseId, StringComparison.Ordinal))
-            {
-                _phaseClockSessionId = session.SessionId;
-                _phaseClockPhaseId = session.CurrentPhaseId;
-                _phaseClockBaseElapsedSeconds = total;
-                return 0;
-            }
-
-            return Math.Max(0, total - _phaseClockBaseElapsedSeconds);
+            var total = SessionClock.ElapsedSeconds(session, now);
+            return Math.Max(0, total - anchor.BaseElapsedSeconds);
         }
     }
 
     internal (long SessionBaseElapsedSeconds, bool ClockRunning, DateTimeOffset? ActiveSinceUtc, long PhaseBaseElapsedSeconds, long StablePhaseElapsedSeconds) GetSessionClockAnchor()
     {
         var session = _session.Session;
+        var anchor = SyncPhaseClockAnchor(session, DateTimeOffset.UtcNow);
         if (session is null || session.State == SessionState.Prepared)
         {
-            _phaseClockSessionId = session?.SessionId;
-            _phaseClockPhaseId = session?.CurrentPhaseId;
-            _phaseClockBaseElapsedSeconds = 0;
             return (0, false, null, 0, 0);
         }
 
-        if (!string.Equals(_phaseClockSessionId, session.SessionId, StringComparison.Ordinal)
-            || !string.Equals(_phaseClockPhaseId, session.CurrentPhaseId, StringComparison.Ordinal))
-        {
-            _phaseClockSessionId = session.SessionId;
-            _phaseClockPhaseId = session.CurrentPhaseId;
-            _phaseClockBaseElapsedSeconds = SessionClock.ElapsedSeconds(session, DateTimeOffset.UtcNow);
-        }
-
         var sessionBase = Math.Max(0, session.ElapsedActiveSeconds);
-        var phaseBase = Math.Max(0, _phaseClockBaseElapsedSeconds);
+        var phaseBase = Math.Max(0, anchor.BaseElapsedSeconds);
         var running = session.ActiveSinceUtc is not null;
         var stablePhaseElapsed = Math.Max(0, sessionBase - phaseBase);
         return (sessionBase, running, session.ActiveSinceUtc, phaseBase, stablePhaseElapsed);
+    }
+
+    private PhaseClockAnchor SyncPhaseClockAnchor(Session? session, DateTimeOffset now)
+    {
+        var current = _phaseClockAnchor;
+        if (session is null || session.State == SessionState.Prepared)
+        {
+            if (!string.Equals(current.SessionId, session?.SessionId, StringComparison.Ordinal)
+                || !string.Equals(current.PhaseId, session?.CurrentPhaseId, StringComparison.Ordinal)
+                || current.BaseElapsedSeconds != 0)
+            {
+                current = new PhaseClockAnchor(session?.SessionId, session?.CurrentPhaseId, 0);
+                _phaseClockAnchor = current;
+            }
+
+            return current;
+        }
+
+        if (!string.Equals(current.SessionId, session.SessionId, StringComparison.Ordinal)
+            || !string.Equals(current.PhaseId, session.CurrentPhaseId, StringComparison.Ordinal))
+        {
+            current = new PhaseClockAnchor(session.SessionId, session.CurrentPhaseId, SessionClock.ElapsedSeconds(session, now));
+            _phaseClockAnchor = current;
+        }
+
+        return current;
     }
 
     private void SetSpeakingMessage(ChatMessage? message)
@@ -1695,6 +1702,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             _phaseBgmController?.Reset();
             SetCurrentBgm(null);
             _session.Attach(package, session);
+            SyncPhaseClockAnchor(session, DateTimeOffset.UtcNow);
             _countdownSessionId = session.SessionId;
             _countdownPhaseId = session.CurrentPhaseId;
             _countdownSessionState = session.State;
@@ -6139,6 +6147,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             {
                 ClearPendingHintTopic();
             }
+            SyncPhaseClockAnchor(_session.Session, DateTimeOffset.UtcNow);
             SyncPhaseAudioScope(_session.Session?.SessionId, _session.Session?.CurrentPhaseId, _session.Session?.State);
             SyncCountdownWithSessionState(_session.Session);
             _ = RefreshHintTopicsAsync();

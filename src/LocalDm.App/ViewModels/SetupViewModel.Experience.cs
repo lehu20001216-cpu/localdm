@@ -7,29 +7,20 @@ public sealed partial class SetupViewModel
 {
     private string _experienceStatus = "";
     public string ExperienceStatus { get => _experienceStatus; private set => SetProperty(ref _experienceStatus, value); }
-    public float SpeechSpeed => CurrentSettings.Experience?.Personas.Speed ?? 1f;
+    public float SpeechSpeed => CurrentSettings.Experience?.Personas.Speed ?? CurrentSettings.SpeechSpeed;
 
     public bool SetSpeechSpeed(float speed)
     {
-        if (!float.IsFinite(speed) || speed < 0.8f || speed > 1.5f) return false;
+        if (!float.IsFinite(speed) || speed < ToolSettings.MinSpeechSpeed || speed > ToolSettings.MaxSpeechSpeed) return false;
         var rounded = MathF.Round(speed, 2);
         var persisted = _settingsStore.Load();
-        var basePack = persisted.Experience ?? ExperiencePack.Presets.FirstOrDefault();
-        if (basePack is null)
-        {
-            return false;
-        }
-
-        var updatedPack = basePack with
-        {
-            Personas = basePack.Personas with { Speed = rounded },
-        };
-        var original = persisted.BeforeExperience ?? new TableSound(
-            (_tts as TtsService)?.Volume ?? 100, persisted.TabletMentionOnly, persisted.ListeningFeedback);
+        var updatedPack = persisted.Experience is { } existingPack
+            ? existingPack with { Personas = existingPack.Personas with { Speed = rounded } }
+            : null;
         var updated = persisted with
         {
+            SpeechSpeed = rounded,
             Experience = updatedPack,
-            BeforeExperience = original,
         };
         _settingsStore.Save(updated);
         _settings = updated;
@@ -63,7 +54,7 @@ public sealed partial class SetupViewModel
         if (_tts is TtsService voice)
         {
             voice.SetVolume(sound.Volume);
-            voice.Speed = pack?.Personas.Speed ?? 1;
+            voice.Speed = pack?.Personas.Speed ?? persisted.SpeechSpeed;
             voice.ListeningFeedback = sound.Feedback;
         }
         SettingsSaved?.Invoke(this, updated);

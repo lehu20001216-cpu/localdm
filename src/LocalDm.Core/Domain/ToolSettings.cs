@@ -93,6 +93,15 @@ public sealed record ToolSettings
     /// <summary>平板「对话」仅在 @主持人 时回应（默认开）；关掉后每句都回应。</summary>
     public bool TabletMentionOnly { get; init; } = true;
 
+    /// <summary>主持朗读语速（0.8x ~ 1.5x，默认 1.0x）；独立持久化，不依赖主题包。</summary>
+    public float SpeechSpeed { get; init; } = DefaultSpeechSpeed;
+
+    public const float DefaultSpeechSpeed = 1f;
+
+    public const float MinSpeechSpeed = 0.8f;
+
+    public const float MaxSpeechSpeed = 1.5f;
+
     // 主持资料含全部角色本（ADR 0011），5 人本约 5 万 token，6.5 万的旧默认放不下对话。
     public const int DefaultContextWindowTokens = 1_000_000;
 
@@ -175,6 +184,13 @@ public sealed record ToolSettings
             throw new DomainRuleException(
                 DomainErrorCode.INVALID_INPUT,
                 $"语音停顿分段阈值必须在 {MinDictationVadSilenceMs} 到 {MaxDictationVadSilenceMs} 毫秒之间。");
+        }
+
+        if (!float.IsFinite(SpeechSpeed) || SpeechSpeed is < MinSpeechSpeed or > MaxSpeechSpeed)
+        {
+            throw new DomainRuleException(
+                DomainErrorCode.INVALID_INPUT,
+                $"朗读语速必须在 {MinSpeechSpeed:0.0} 到 {MaxSpeechSpeed:0.0} 之间。");
         }
     }
 
