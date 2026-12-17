@@ -74,7 +74,9 @@ function LobbyCoverCard({
   offset,
   cardW,
   cardH,
+  scale,
   selected,
+  disabled,
   tall,
   isDay,
   reduced,
@@ -84,7 +86,9 @@ function LobbyCoverCard({
   offset: number;
   cardW: number;
   cardH: number;
+  scale: number;
   selected: boolean;
+  disabled: boolean;
   tall: boolean;
   isDay: boolean;
   reduced: boolean;
@@ -141,7 +145,9 @@ function LobbyCoverCard({
         testID={`lobby-cover-${story.id}`}
         accessibilityRole="button"
         accessibilityLabel={countLabel}
-        accessibilityState={{ selected: offset === 0 }}
+        accessibilityState={{ selected: offset === 0, disabled }}
+        disabled={disabled}
+        dimWhenDisabled={false}
         onPress={onPress}
         style={[
           styles.coverBtn,
@@ -156,9 +162,9 @@ function LobbyCoverCard({
           publicCover
           paletteIndex={story.paletteIndex ?? 0}
           radius={10}
-          titleSize={Math.round(tall ? 60 : 52)}
-          titleTop={Math.round(tall ? 36 : 30)}
-          titleRight={Math.round(tall ? 32 : 28)}
+          titleSize={Math.round((tall ? 60 : 52) * scale)}
+          titleTop={Math.round((tall ? 36 : 30) * scale)}
+          titleRight={Math.round((tall ? 32 : 28) * scale)}
         />
         {offset !== 0 && Platform.OS !== 'web' && (
           <View
@@ -176,11 +182,14 @@ function LobbyCoverCard({
 
 /** 第 6 页：大厅选本（对应设计稿 lobby 与 LobbyScreen.tsx）。 */
 export function LobbyView(p: LobbyViewProps) {
-  const { c, w, s, tall, dt, db, reduced, dark, insets } = useV2();
+  const { c, w, h, s, tall, db, reduced, dark, insets } = useV2();
   const isDay = !dark;
   const [localIndex, setLocalIndex] = useState(p.activeIndex ?? 0);
   const [selectedRoleIdx, setSelectedRoleIdx] = useState(-1);
   const [devicesOpen, setDevicesOpen] = useState(false);
+
+  const modalOpen = devicesOpen || Boolean(p.settingsModal?.visible);
+  const locked = Boolean(p.busy || modalOpen);
 
   const controlled = p.activeIndex !== undefined;
   const rawIdx = controlled ? p.activeIndex! : localIndex;
@@ -193,7 +202,7 @@ export function LobbyView(p: LobbyViewProps) {
   }, [safeIdx, activeStory?.id]);
 
   const setIndex = (next: number) => {
-    if (total === 0 || p.busy || p.selected) return;
+    if (total === 0 || locked || p.selected) return;
     const normalized = ((next % total) + total) % total;
     if (!controlled) setLocalIndex(normalized);
     p.onChangeIndex?.(normalized);
@@ -202,7 +211,7 @@ export function LobbyView(p: LobbyViewProps) {
   const swipe = useMemo(
     () =>
       Gesture.Pan()
-        .enabled(!p.selected && total > 1 && !p.busy)
+        .enabled(!p.selected && total > 1 && !locked)
         .activeOffsetX([-16, 16])
         .failOffsetY([-22, 22])
         .onEnd(e => {
@@ -210,7 +219,7 @@ export function LobbyView(p: LobbyViewProps) {
           runOnJS(setIndex)(e.translationX < 0 ? safeIdx + 1 : safeIdx - 1);
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [p.selected, total, p.busy, s, safeIdx],
+    [p.selected, total, locked, s, safeIdx],
   );
 
   const onlineCount =
@@ -236,12 +245,29 @@ export function LobbyView(p: LobbyViewProps) {
   };
 
   const statusText = p.hostAddress ? `已连 ${p.hostAddress}` : '已连主持电脑';
-  const cardW = Math.round((tall ? 400 : 286) * s);
-  const cardH = Math.round((tall ? 590 : 420) * s);
-  const carouselTop = Math.round((tall ? 110 : 76) * s) + dt;
-  const carouselH = Math.round((tall ? 600 : 440) * s);
-  const infoTop = Math.round((tall ? 738 : 524) * s) + dt;
+  const topBarBottom = 14 + insets.top + 52;
+  const stageTopPad = topBarBottom + Math.max(12, Math.round((tall ? 18 : 10) * s));
+  const stageBottomPad = Math.round(16 * s) + db;
+  const stageH = Math.max(240, h - stageTopPad - stageBottomPad);
+
+  const baseCardW = Math.round((tall ? 400 : 286) * s);
+  const baseCardH = Math.round((tall ? 590 : 420) * s);
+  const baseCarouselH = Math.round((tall ? 600 : 440) * s);
+  const dotsReserveH = !p.selected && total > 1 ? 42 : 0;
+  const portraitActionReserveH = tall && !p.selected ? (p.isAdmin !== false ? 172 : 44) : 0;
+  const infoReserveH = p.selected ? Math.round(170 * s) : Math.round((tall ? 215 : 225) * s);
+  const maxCarouselH = Math.max(Math.round((tall ? 240 : 200) * s), stageH - dotsReserveH - portraitActionReserveH - infoReserveH);
+  const carouselScale = Math.min(1, maxCarouselH / Math.max(1, baseCarouselH));
+  const cardW = Math.round(baseCardW * carouselScale);
+  const cardH = Math.round(baseCardH * carouselScale);
+  const carouselH = Math.round(baseCarouselH * carouselScale);
+
   const infoW = Math.min(Math.round((tall ? 700 : 720) * s), w - 48);
+  const landscapePickReserve = !tall && !p.selected ? 136 + Math.round(44 * s) + 16 : 0;
+  const synopsisMaxW = Math.max(
+    200,
+    Math.min(Math.round(600 * s), tall ? infoW : w - landscapePickReserve * 2),
+  );
 
   const selectedRole =
     activeStory && selectedRoleIdx >= 0 && selectedRoleIdx < activeStory.roles.length
@@ -262,7 +288,7 @@ export function LobbyView(p: LobbyViewProps) {
         right: Math.max(tall ? 24 : 36, insets.right + 16),
       }]}>
         <Capsule>
-          <IconButton disabled={p.busy} testID="lobby-change-pc-btn" icon="pc" label="换电脑" onPress={p.onChangePc} />
+          <IconButton disabled={locked} testID="lobby-change-pc-btn" icon="pc" label="换电脑" onPress={p.onChangePc} />
         </Capsule>
         {(!p.adminNotice || w >= 800) && (
           <Text numberOfLines={1} style={[styles.connLabel, { color: c.ink2 }]}>
@@ -280,13 +306,14 @@ export function LobbyView(p: LobbyViewProps) {
         </View>
         <Capsule>
           <TextButton
+            disabled={locked}
             testID="lobby-devices-btn"
             text={`${onlineCount} 台平板`}
             label="查看已连平板"
             onPress={handleOpenDevices}
             style={{ paddingHorizontal: 14 }}
           />
-          <IconButton disabled={p.busy} testID="lobby-settings-btn" icon="set" label="设置" onPress={p.onOpenSettings} />
+          <IconButton disabled={locked} testID="lobby-settings-btn" icon="set" label="设置" onPress={p.onOpenSettings} />
         </Capsule>
       </View>
 
@@ -332,10 +359,20 @@ export function LobbyView(p: LobbyViewProps) {
           </View>
         </View>
       ) : (
-        <>
+        <View
+          testID="lobby-stage"
+          style={[
+            styles.stage,
+            {
+              paddingTop: stageTopPad,
+              paddingBottom: stageBottomPad,
+              gap: Math.round((tall ? 12 : 8) * s),
+            },
+          ]}
+        >
           {/* 封面轮播 .cf */}
           <GestureDetector gesture={swipe}>
-            <View testID="lobby-carousel" style={[styles.carousel, { top: carouselTop, height: carouselH }]}>
+            <View testID="lobby-carousel" style={[styles.carousel, { height: carouselH }]}>
               {p.stories.map((story, idx) => (
                 <LobbyCoverCard
                   key={story.id}
@@ -343,12 +380,14 @@ export function LobbyView(p: LobbyViewProps) {
                   offset={circularOffset(idx, safeIdx, total)}
                   cardW={cardW}
                   cardH={cardH}
+                  scale={s}
                   selected={Boolean(p.selected)}
+                  disabled={Boolean(p.selected || locked)}
                   tall={tall}
                   isDay={isDay}
                   reduced={reduced}
                   onPress={() => {
-                    if (p.selected || p.busy) return;
+                    if (p.selected || locked) return;
                     setIndex(idx);
                   }}
                 />
@@ -357,7 +396,7 @@ export function LobbyView(p: LobbyViewProps) {
           </GestureDetector>
 
           {/* 剧本信息 .lb0 */}
-          <View testID="lobby-info" style={[styles.infoBox, { top: infoTop, width: infoW }]}>
+          <View testID="lobby-info" style={[styles.infoBox, { width: infoW }]}>
             <Text
               testID="lobby-story-title"
               numberOfLines={1}
@@ -406,7 +445,7 @@ export function LobbyView(p: LobbyViewProps) {
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     testID="lobby-roles-row"
-                    style={{ maxWidth: infoW, maxHeight: 44 }}
+                    style={{ maxWidth: tall ? infoW : synopsisMaxW, maxHeight: 44, flexGrow: 0 }}
                     contentContainerStyle={styles.rolesRow}
                   >
                     {activeStory.roles.map((role, rIdx) => {
@@ -437,50 +476,94 @@ export function LobbyView(p: LobbyViewProps) {
                     })}
                   </ScrollView>
                 )}
-                <ScrollView key={String(activeStory.id) + ':' + selectedRoleIdx} nestedScrollEnabled
-                  style={{ maxHeight: Math.round(68 * s), maxWidth: Math.round(600 * s) }}>
-                <Text
-                  testID="lobby-synopsis"
+                <ScrollView
+                  key={String(activeStory.id) + ':' + selectedRoleIdx}
+                  nestedScrollEnabled
                   style={[
-                    styles.synopsis,
+                    styles.synopsisScroll,
                     {
-                      fontSize: Math.round(17 * s),
-                      lineHeight: Math.round(17 * 1.75 * s),
-                      maxWidth: Math.round(600 * s),
-                      color: c.ink2,
+                      maxHeight: tall ? undefined : Math.round(68 * s),
+                      maxWidth: synopsisMaxW,
                     },
                   ]}
                 >
-                  {summaryText}
-                </Text>
+                  <Text
+                    testID="lobby-synopsis"
+                    style={[
+                      styles.synopsis,
+                      {
+                        fontSize: Math.round(17 * s),
+                        lineHeight: Math.round(17 * 1.75 * s),
+                        maxWidth: synopsisMaxW,
+                        color: c.ink2,
+                      },
+                    ]}
+                  >
+                    {summaryText}
+                  </Text>
                 </ScrollView>
               </>
             )}
           </View>
 
+          {/* 竖屏底部居中 选定圆钮 或 等管理员选剧本（位于 flex 流内，不遮挡简介） */}
+          {tall && !p.selected && (
+            p.isAdmin !== false ? (
+              <View
+                testID="lobby-pick-wrap"
+                style={styles.pickFlowWrap}
+                pointerEvents="box-none"
+              >
+                <HoldDial
+                  key={activeStory.id}
+                  testID="lobby-hold-select"
+                  onStart={() => p.onHoldStart?.(activeStory)}
+                  onCancel={p.onHoldCancel}
+                  label="按住选定，开始选角"
+                  text="按住"
+                  holdMs={p.holdMs ?? 850}
+                  disabled={locked}
+                  busy={Boolean(p.busy)}
+                  onDone={() => p.onSelectStory?.(activeStory)}
+                />
+                <Text style={[styles.pickLabel, { fontSize: Math.round(17 * s), color: c.ink2 }]}>
+                  选定
+                </Text>
+              </View>
+            ) : (
+              <View
+                testID="lobby-wait-admin"
+                style={styles.pickFlowWrap}
+                pointerEvents="none"
+              >
+                <Text style={[styles.pickLabel, { fontSize: Math.round(17 * s), color: c.ink2 }]}>
+                  {p.hasAdmin === false ? '请在电脑上选剧本' : '等管理员选剧本'}
+                </Text>
+              </View>
+            )
+          )}
+
           {/* 底部圆点分页 */}
           {!p.selected && total > 1 && (
-            <View style={[styles.dotsWrap, { bottom: (tall ? 30 : 26) + db }]} pointerEvents="box-none">
+            <View style={styles.dotsWrap} pointerEvents="box-none">
               <PageDots
                 testID="lobby-dots"
                 total={total}
                 current={safeIdx}
-                onSelectIndex={p.busy ? undefined : setIndex}
+                onSelectIndex={locked ? undefined : setIndex}
                 label="剧本"
               />
             </View>
           )}
 
-          {/* 右下/底部居中 选定圆钮 或 等管理员选剧本 */}
-          {!p.selected && (
+          {/* 横屏右下 选定圆钮 或 等管理员选剧本 */}
+          {!tall && !p.selected && (
             p.isAdmin !== false ? (
               <View
                 testID="lobby-pick-wrap"
                 style={[
                   styles.pickWrap,
-                  tall
-                    ? { left: 0, right: 0, bottom: Math.round(80 * s) + db, alignItems: 'center' }
-                    : { right: Math.round(44 * s), bottom: Math.round(38 * s) + db, alignItems: 'center' },
+                  { right: Math.round(44 * s), bottom: Math.round(38 * s) + db, alignItems: 'center' },
                 ]}
                 pointerEvents="box-none"
               >
@@ -492,7 +575,7 @@ export function LobbyView(p: LobbyViewProps) {
                   label="按住选定，开始选角"
                   text="按住"
                   holdMs={p.holdMs ?? 850}
-                  disabled={Boolean(p.busy || devicesOpen || p.settingsModal?.visible)}
+                  disabled={locked}
                   busy={Boolean(p.busy)}
                   onDone={() => p.onSelectStory?.(activeStory)}
                 />
@@ -505,9 +588,7 @@ export function LobbyView(p: LobbyViewProps) {
                 testID="lobby-wait-admin"
                 style={[
                   styles.pickWrap,
-                  tall
-                    ? { left: 0, right: 0, bottom: Math.round(120 * s) + db, alignItems: 'center' }
-                    : { right: Math.round(44 * s), bottom: Math.round(38 * s) + db, alignItems: 'center' },
+                  { right: Math.round(44 * s), bottom: Math.round(38 * s) + db, alignItems: 'center' },
                 ]}
                 pointerEvents="none"
               >
@@ -517,7 +598,7 @@ export function LobbyView(p: LobbyViewProps) {
               </View>
             )
           )}
-        </>
+        </View>
       )}
 
       {p.tip ? <Toast text={p.tip} bottom={120 + db} onPress={p.onDismissTip} /> : null}
@@ -567,10 +648,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  stage: {
+    flex: 1,
+    alignItems: 'center',
+  },
   carousel: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
+    width: '100%',
+    position: 'relative',
+    flexShrink: 0,
   },
   coverSlot: {
     position: 'absolute',
@@ -583,9 +668,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   infoBox: {
-    position: 'absolute',
+    flex: 1,
+    minHeight: 0,
     alignSelf: 'center',
     alignItems: 'center',
+  },
+  synopsisScroll: {
+    flexShrink: 1,
+    minHeight: 0,
   },
   storyTitle: {
     fontFamily: SONG,
@@ -638,10 +728,14 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   dotsWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
+    width: '100%',
     alignItems: 'center',
+    flexShrink: 0,
+  },
+  pickFlowWrap: {
+    alignItems: 'center',
+    flexShrink: 0,
+    gap: 4,
   },
   pickWrap: {
     position: 'absolute',

@@ -296,6 +296,11 @@ describe('Part A: Shared hold hook & busy loading states', () => {
         jest.advanceTimersByTime(400);
       });
       expect(cb).toHaveBeenCalledTimes(1);
+      // Handoff window holds progress at 1 briefly so async callers can commit busy=true without flicker
+      expect(mockSharedValues[idx]!.value).toBe(1);
+      act(() => {
+        jest.advanceTimersByTime(100);
+      });
       expect(mockSharedValues[idx]!.value).toBe(0);
       act(() => {
         btn.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));

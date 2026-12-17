@@ -34,7 +34,7 @@ import { PhasePort } from './PhasePort';
 import { useTabletControls } from './useTabletControls';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { useAndroidBack } from '../components/androidSystemUi';
-import { exportRolePdf, shareRolePdfFile, verifyRolePdfAccess } from '../data/rolePdfExport';
+import { exportRolePdf, shareRolePdfFile, verifyRolePdfAccess, type RolePdfExportErrorCode } from '../data/rolePdfExport';
 import { GlassModal } from '../components/GlassModal';
 import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import { useAppState } from '../data/AppStateContext';
@@ -144,6 +144,7 @@ export function Shell() {
   const pdfRun = useRef(0);
   const [downloadDetailOpen, setDownloadDetailOpen] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [pdfErrorCode, setPdfErrorCode] = useState<RolePdfExportErrorCode | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
@@ -170,6 +171,7 @@ export function Shell() {
     setPdfUri(null);
     setPdfBusy(false);
     setPdfError(null);
+    setPdfErrorCode(null);
     const run = pdfRun.current;
     // 冷启动也可直接显示已生成状态。这里只查本地文件，真正分享必须再向电脑核验。
     if (pdfKey) {
@@ -188,6 +190,7 @@ export function Shell() {
     if (pdfBusy) return;
     playSfx('tap');
     setPdfError(null);
+    setPdfErrorCode(null);
     setPdfPanel(pdfKey && pdfUri ? 'done' : 'preview');
   }, [pdfBusy, pdfUri, pdfKey]);
 
@@ -197,6 +200,7 @@ export function Shell() {
     const run = ++pdfRun.current;
     setPdfWithInk(includeLocalInk);
     setPdfError(null);
+    setPdfErrorCode(null);
     setPdfPage(0);
     setPdfPanel('generating');
     setPdfBusy(true);
@@ -210,7 +214,10 @@ export function Shell() {
       if (pdfRun.current !== run) return;
       if (includeLocalInk) {
         setPdfPanel(res.ok ? 'closed' : 'preview');
-        if (!res.ok && !res.cancelled) setPdfError(res.message || '批注分享失败，请重试');
+        if (!res.ok && !res.cancelled) {
+          setPdfError(res.message || '批注分享失败，请重试');
+          setPdfErrorCode(res.code ?? null);
+        }
         return;
       }
       if (res.cancelled) {
@@ -225,10 +232,12 @@ export function Shell() {
       }
       setPdfPanel('preview');
       setPdfError(res.message || '导出角色本 PDF 失败');
+      setPdfErrorCode(res.code ?? null);
     } catch {
       if (pdfRun.current !== run) return;
       setPdfPanel('preview');
       setPdfError('生成失败，请重试');
+      setPdfErrorCode(null);
     } finally {
       if (pdfRun.current === run) {
         setPdfBusy(false);
@@ -251,6 +260,7 @@ export function Shell() {
     if (pdfBusy) return;
     const run = ++pdfRun.current;
     setPdfError(null);
+    setPdfErrorCode(null);
     setPdfBusy(true);
     try {
       const verified = await verifyRolePdfAccess(app);
@@ -259,6 +269,7 @@ export function Shell() {
         setPdfUri(null);
         setPdfPanel('preview');
         setPdfError(verified.message || '这份 PDF 已过期，需要重新生成');
+        setPdfErrorCode(verified.code ?? null);
         return;
       }
       if (!pdfUri) {
@@ -621,7 +632,7 @@ export function Shell() {
     <V2Screen>
       <ReaderPort status={activityStrip} pages={pages} onDevices={() => setDevicesOpen(v => !v)} justReconnected={justReconnected}
         openPdf={openPdfPanel} pdf={{
-          visible: pdfPanel !== 'closed', busy: pdfBusy, error: pdfError,
+          visible: pdfPanel !== 'closed', busy: pdfBusy, error: pdfError, errorCode: pdfErrorCode,
           stage: pdfPanel === 'done' ? 'done' : pdfPanel === 'generating' ? 'generating' : pdfError ? 'failed' : 'pick',
           totalPages: pdfOutputTotal, openedPages: pdfOpened, progress: 100 * pdfPage / Math.max(1, pdfOutputTotal),
           onClose: closePdf, onShare: () => void sharePdf(), onExportAll: () => void startPdfGeneration(),
