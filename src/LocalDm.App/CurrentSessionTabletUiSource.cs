@@ -89,7 +89,7 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
                 PhaseId = current.CurrentPhaseId ?? string.Empty,
                 PhaseTitle = phase?.Title ?? string.Empty,
                 Messages = [],
-                NextSequence = after,
+                NextSequence = 0,
             };
             var result = TabletUiProjector.Project(package, current, effectiveSnapshot, hostBusy, hostSpeaking, progressMap);
             return result with
@@ -119,7 +119,7 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
                 PhaseId = current.CurrentPhaseId ?? string.Empty,
                 PhaseTitle = package.Phases.FirstOrDefault(p => string.Equals(p.PhaseId, current.CurrentPhaseId, StringComparison.Ordinal))?.Title ?? string.Empty,
                 Messages = [],
-                NextSequence = after,
+                NextSequence = 0,
             };
             var result = TabletUiProjector.Project(package, current, effectiveSnapshot, hostBusy, hostSpeaking);
             return result with
