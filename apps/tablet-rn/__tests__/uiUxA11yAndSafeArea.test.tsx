@@ -467,7 +467,7 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     const modeScan = container.querySelector<HTMLButtonElement>('[data-testid="connect-mode-scan"]')!;
     expect(modeScan.getAttribute('role')).toBe('button');
     expect(modeScan.getAttribute('aria-label')).toBe('扫码');
-    expect(container.querySelector('[aria-label="打开相机设置"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="打开系统设置，配置相机权限"]')).not.toBeNull();
   }));
 
   test('自动发现时显示搜索状态与失败恢复方式', withDom(async (container, root) => {

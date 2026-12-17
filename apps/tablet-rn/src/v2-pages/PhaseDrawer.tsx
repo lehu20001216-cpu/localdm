@@ -284,7 +284,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
       onTouchStart={event => { if (event.nativeEvent.touches.length > 1) cancel(); }}
       style={[StyleSheet.absoluteFill, { zIndex: 60 }]}
     >
-      <BackdropBlur opacity={0.6} blurPx={10} onPress={handleCloseTop} label="关闭控场" />
+      <BackdropBlur opacity={0.6} blurPx={10} onPress={handleCloseTop} label={p.isAdmin ? '关闭控场' : '关闭环节进度'} />
 
       <GestureDetector gesture={swipeClose}>
         <Animated.View
@@ -315,7 +315,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
               testID="phase-drawer-close"
               icon="x"
               size={20}
-              label="关闭控场"
+              label={p.isAdmin ? '关闭控场' : '关闭环节进度'}
               onPress={handleCloseTop}
             />
           </View>

@@ -271,7 +271,7 @@ export function ConnectView(p: ConnectViewProps) {
             ) : (
               <TextButton
                 testID="connect-open-settings-btn"
-                label="打开相机设置"
+                label="打开系统设置，配置相机权限"
                 text="打开系统设置"
                 onPress={p.onOpenSystemSettings}
                 textStyle={{ color: c.acc, fontSize: Math.round(19 * s) }}
