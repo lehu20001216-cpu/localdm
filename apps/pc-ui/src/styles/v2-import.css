@@ -175,3 +175,19 @@
   #dm-v2 .import-screen .fe li button:not(:disabled):active,
   #dm-v2 .import-screen .card-cell:not(:disabled):active{transform:none;opacity:.76;filter:contrast(1.08)}
 }
+
+/* Unscoped WCAG 2.2 SC 2.5.8 24px minimum target floor when mounted outside #dm-v2 */
+.import-screen button{min-height:24px;min-width:24px}
+.import-screen .cols .it{display:flex;align-items:center;gap:12px;min-height:24px;min-width:24px;width:100%}
+.import-screen .fe ol{display:flex;flex-direction:column;gap:4px}
+.import-screen .fe li{display:flex;align-items:center;gap:8px;min-height:24px}
+.import-screen .fe li button{display:inline-flex;align-items:center;min-height:24px;min-width:24px}
+.import-screen .fe .tabs,
+.import-screen .assignment-groups,
+.import-screen .assignment-cards{display:flex;flex-wrap:wrap;gap:8px}
+.import-screen .fe .tabs button,
+.import-screen .assignment-groups button,
+.import-screen .assignment-cards button{display:inline-flex;align-items:center;justify-content:center;min-height:24px;min-width:24px;padding:0 8px}
+.import-screen .source-list{display:inline-flex;align-items:center;justify-content:center;min-height:24px;min-width:24px}
+.import-screen .tx{display:inline-flex;align-items:center;justify-content:center;min-height:24px;min-width:24px;padding:0 4px}
+

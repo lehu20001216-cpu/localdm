@@ -619,11 +619,13 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                 </div>
                 {!phase.editable && <p role="alert">{phase.hint}</p>}
                 <label htmlFor="wizard-hint">指引</label>
-                <textarea key={`hint-${phase.hint}`} id="wizard-hint" rows={5} aria-label="提示" disabled={busy} maxLength={4096}
+                <textarea key={`hint-${phase.hint}`} id="wizard-hint" rows={5} disabled={busy} maxLength={4096}
                   defaultValue={phase.editable ? phase.hint : ''}
                   onBlur={event => { if (event.target.value !== (phase.editable ? phase.hint : '')) void edit('flow-hint', event.target.value, phaseIndex) }} />
                 <label htmlFor="wizard-conditions">{phase.conditionsRemoved ? '条件已移除，请复核' : '进入下一环的条件'}</label>
-                <textarea key={`conditions-${phase.conditions ?? ''}`} id="wizard-conditions" rows={2} aria-label="条件（每行一条）" disabled={busy}
+                <span id="wizard-conditions-hint" className="sr-only">每行一条</span>
+                <textarea key={`conditions-${phase.conditions ?? ''}`} id="wizard-conditions" rows={2}
+                  aria-describedby="wizard-conditions-hint" placeholder="每行一条" disabled={busy}
                   maxLength={4096} defaultValue={phase.conditions ?? ''} onBlur={event => {
                     if (event.target.value !== (phase.conditions ?? '')) void edit('flow-conditions', event.target.value, phaseIndex)
                   }} />

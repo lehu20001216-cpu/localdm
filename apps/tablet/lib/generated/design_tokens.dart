@@ -31,6 +31,7 @@ class DesignTokens {
     static const darkBookTone5Mid = Color(0xFF241F1C);
     static const darkBrass = Color(0xFFEDD19A);
     static const darkChip = Color(0xFF101513);
+    static const darkControlBorderStrong = Color(0xFF62756D);
     static const darkDeep = Color(0xFF010202);
     static const darkGlow = Color(0xFF46564F);
     static const darkHigh = Color(0xFF1E2623);
@@ -74,6 +75,7 @@ class DesignTokens {
     static const lightBookTone5Mid = Color(0xFFE3CFBE);
     static const lightBrass = Color(0xFF7C5A1C);
     static const lightChip = Color(0xFFE6E2D9);
+    static const lightControlBorderStrong = Color(0xFF7F786C);
     static const lightDeep = Color(0xFFDFDCD3);
     static const lightGlow = Color(0xFFF4F1EA);
     static const lightHigh = Color(0xFFFCFBF7);
