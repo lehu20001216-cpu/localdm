@@ -18,7 +18,7 @@ import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { APP_MOTION } from '../theme/appMotion';
 import { Frame, type FrameProps } from '../v2/Frame';
-import { Capsule, IconButton, Rise, Tabs, Toast, V2Pressable } from '../v2/kit';
+import { Capsule, IconButton, Rise, ScreenHeading, Tabs, Toast, V2Pressable } from '../v2/kit';
 import { MOTION, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
 import { ExtraIconButton } from './icons';
@@ -904,9 +904,9 @@ export function ReaderView(p: ReaderViewProps) {
         </GestureDetector>
 
         <View pointerEvents="box-none" style={[styles.zoomTopBar, { top: dt, gap: tall ? 14 : 24 }]}>
-          <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, color: c.ink }}>
+          <ScreenHeading level={2} testID="reader-zoom-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, color: c.ink }}>
             {formatLabel(item)}
-          </Text>
+          </ScreenHeading>
           <View style={{ flex: 1 }} />
           <Capsule>
             {isRole && p.onToggleFingerWriting && <ExtraIconButton
@@ -979,7 +979,7 @@ export function ReaderView(p: ReaderViewProps) {
       <View testID="reader-jump-overlay" accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 30 }]}>
         <BackdropBlur opacity={0.95} blurPx={24} />
         <View style={[styles.jumpHeader, { top: 14 + dt }]}>
-          <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>跳页</Text>
+          <ScreenHeading level={2} testID="reader-jump-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>跳页</ScreenHeading>
           <Text style={{ flex: 1, fontFamily: SONG, fontSize: 17, color: c.ink2 }}>
             {isRole ? `已拆封 ${p.openedPages} / ${contentPagesCount}` : `共 ${contentPagesCount} 页`}
           </Text>
@@ -1133,6 +1133,9 @@ export function ReaderView(p: ReaderViewProps) {
           </>
         }
       >
+        <ScreenHeading level={1} visuallyHidden testID="reader-screen-heading">
+          {isRole ? '角色本阅读' : p.manualTab === 'truth' ? '真相复盘阅读' : '流程手册阅读'}
+        </ScreenHeading>
         {p.stageSlot ?? renderStage()}
 
         {p.pages.length > 0 && (

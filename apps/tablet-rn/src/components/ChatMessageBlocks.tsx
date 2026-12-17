@@ -942,7 +942,7 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
                 style={[
                   styles.actionSecondaryBtn,
                   {
-                    borderColor: palette.isDark ? designAlpha(COLORS.night.ink, 0.14) : palette.line,
+                    borderColor: palette.controlBorder,
                     opacity: busy || !canDismiss ? 0.45 : 1,
                   },
                 ]}

@@ -6,7 +6,7 @@ import { SymbolView, type SFSymbol } from 'expo-symbols';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState, Platform, Pressable, StyleSheet, Text, View,
-  type PressableProps, type StyleProp, type TextStyle, type ViewStyle,
+  type PressableProps, type StyleProp, type TextProps, type TextStyle, type ViewProps, type ViewStyle,
 } from 'react-native';
 import Animated, {
   Easing, ReduceMotion, useAnimatedProps, useAnimatedStyle, useSharedValue, withDelay, withTiming,
@@ -471,4 +471,49 @@ const styles = StyleSheet.create({
   toast: { paddingVertical: 11, paddingHorizontal: 24, borderRadius: 24,
     boxShadow: SHADOW.toast },
   dialog: { width: 520, maxWidth: '88%', borderRadius: 28, paddingTop: 42, paddingHorizontal: 44, paddingBottom: 30, alignItems: 'center', gap: 14 },
+  srOnly: { position: 'absolute', width: 1, height: 1, margin: -1, overflow: 'hidden', opacity: 0 },
 });
+
+// ---------- 语义标题与地标原语 ----------
+export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
+
+export interface ScreenHeadingProps extends TextProps {
+  level?: HeadingLevel;
+  /** 仅向辅助技术暴露页面标题、不占视觉布局（用于全画幅阅读或对话页） */
+  visuallyHidden?: boolean;
+}
+
+/** 共享页面标题原语：同时提供原生 accessibilityRole="header" 与 Web role="heading" + aria-level。 */
+export function ScreenHeading({ level = 1, visuallyHidden = false, style, ...rest }: ScreenHeadingProps) {
+  const webHeadingProps = {
+    role: 'heading',
+    'aria-level': level,
+  } as Record<string, unknown>;
+  return (
+    <Text
+      {...rest}
+      accessibilityRole="header"
+      style={[visuallyHidden ? styles.srOnly : null, style]}
+      {...webHeadingProps}
+    />
+  );
+}
+
+export interface MainRegionProps extends ViewProps {
+  /** 可选地标说明 */
+  accessibilityLabel?: string;
+}
+
+/** 独立非 Frame 页面（Connect/Waiting/Download/Lobby）的主内容地标容器。 */
+export function MainRegion({ style, ...rest }: MainRegionProps) {
+  const webMainProps = { role: 'main' } as Record<string, unknown>;
+  return <View {...rest} style={style} {...webMainProps} />;
+}
+
+export {
+  LiveStatusRegion,
+  useLiveAnnouncement,
+  type LiveStatusMode,
+  type LiveStatusRegionProps,
+  type UseLiveAnnouncementOptions,
+} from './liveRegion';

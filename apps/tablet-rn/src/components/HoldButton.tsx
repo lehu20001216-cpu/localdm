@@ -227,11 +227,11 @@ export function HoldButton({
 
   const resolvedBorderColor =
     done && doneFillHidden
-      ? palette.line
+      ? palette.controlBorder
       : variant === 'warn'
         ? designAlpha(palette.warn, 0.32)
         : variant === 'ghost'
-          ? designAlpha(palette.ink, 0.16)
+          ? palette.controlBorder
           : variant === 'glass'
             ? palette.glassBorder
             : 'transparent';

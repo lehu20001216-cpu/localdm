@@ -5,7 +5,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { APP_MOTION } from '../theme/appMotion';
 import { chineseNumber } from '../v2/fanLayout';
-import { Capsule, Glow, HoldDial, IconButton, TextButton, Toast, V2Pressable } from '../v2/kit';
+import { Capsule, Glow, HoldDial, IconButton, LiveStatusRegion, MainRegion, ScreenHeading, TextButton, Toast, V2Pressable } from '../v2/kit';
 import { MOTION, SHADOW, SONG, fade, useV2 } from '../v2/theme';
 import { DevicesModal, type DeviceItem } from './DevicesModal';
 import { ExtraIconButton } from './icons';
@@ -257,10 +257,15 @@ export function LobbyView(p: LobbyViewProps) {
       {!p.useAppBackground && <Glow />}
 
       {/* 顶栏 .tp0 */}
-      <View testID="lobby-tbar" style={[styles.topBar, {
-        top: 14 + insets.top, left: Math.max(tall ? 24 : 36, insets.left + 16),
-        right: Math.max(tall ? 24 : 36, insets.right + 16),
-      }]}>
+      <View
+        testID="lobby-tbar"
+        accessibilityLabel="顶部栏"
+        style={[styles.topBar, {
+          top: 14 + insets.top, left: Math.max(tall ? 24 : 36, insets.left + 16),
+          right: Math.max(tall ? 24 : 36, insets.right + 16),
+        }]}
+        {...({ role: 'banner' } as Record<string, unknown>)}
+      >
         <Capsule>
           <IconButton disabled={p.busy} testID="lobby-change-pc-btn" icon="pc" label="换电脑" onPress={p.onChangePc} />
         </Capsule>
@@ -291,20 +296,27 @@ export function LobbyView(p: LobbyViewProps) {
       </View>
 
       {total === 0 || !activeStory ? (
-        <View testID="lobby-empty" style={[styles.emptyStage, { gap: Math.round(26 * s) }]}>
-          <Text
-            style={[
-              styles.emptyTitle,
-              {
-                fontSize: Math.round(44 * s),
-                lineHeight: Math.round(44 * 1.2 * s),
-                letterSpacing: Math.round(44 * 0.04 * s),
-                color: c.ink,
-              },
-            ]}
+        <MainRegion testID="lobby-empty" style={[styles.emptyStage, { gap: Math.round(26 * s) }]}>
+          <LiveStatusRegion
+            mode={!p.loading && Boolean(p.unavailable || p.tip) ? 'alert' : 'status'}
+            testID="lobby-empty-status"
           >
-            {p.loading ? '正在读取剧本' : p.unavailable || p.tip ? '读取剧本失败' : '电脑上还没有导入剧本'}
-          </Text>
+            <ScreenHeading
+              level={1}
+              testID="lobby-empty-title"
+              style={[
+                styles.emptyTitle,
+                {
+                  fontSize: Math.round(44 * s),
+                  lineHeight: Math.round(44 * 1.2 * s),
+                  letterSpacing: Math.round(44 * 0.04 * s),
+                  color: c.ink,
+                },
+              ]}
+            >
+              {p.loading ? '正在读取剧本' : p.unavailable || p.tip ? '读取剧本失败' : '电脑上还没有导入剧本'}
+            </ScreenHeading>
+          </LiveStatusRegion>
           <View
             style={[
               styles.refreshWrap,
@@ -330,9 +342,9 @@ export function LobbyView(p: LobbyViewProps) {
               }}
             />
           </View>
-        </View>
+        </MainRegion>
       ) : (
-        <>
+        <MainRegion testID="lobby-main" style={StyleSheet.absoluteFill}>
           {/* 封面轮播 .cf */}
           <GestureDetector gesture={swipe}>
             <View testID="lobby-carousel" style={[styles.carousel, { top: carouselTop, height: carouselH }]}>
@@ -358,7 +370,8 @@ export function LobbyView(p: LobbyViewProps) {
 
           {/* 剧本信息 .lb0 */}
           <View testID="lobby-info" style={[styles.infoBox, { top: infoTop, width: infoW }]}>
-            <Text
+            <ScreenHeading
+              level={1}
               testID="lobby-story-title"
               numberOfLines={1}
               style={[
@@ -372,7 +385,7 @@ export function LobbyView(p: LobbyViewProps) {
               ]}
             >
               {activeStory.title}
-            </Text>
+            </ScreenHeading>
 
             <Text style={[styles.metaText, { fontSize: Math.round(18 * s), color: c.ink2 }]}>
               {chineseNumber(activeStory.playerCount)}人
@@ -380,7 +393,7 @@ export function LobbyView(p: LobbyViewProps) {
             </Text>
 
             {p.selected ? (
-              <View testID="lobby-selected-state" style={styles.selectedWrap}>
+              <LiveStatusRegion mode="status" testID="lobby-selected-state" style={styles.selectedWrap}>
                 <Text style={[styles.selectedHint, { fontSize: Math.round(20 * s), color: c.ink2 }]}>
                   已选定《{activeStory.title}》，等其他平板
                 </Text>
@@ -398,7 +411,7 @@ export function LobbyView(p: LobbyViewProps) {
                     </Text>
                   ))}
                 </View>
-              </View>
+              </LiveStatusRegion>
             ) : (
               <>
                 {activeStory.roles.length > 0 && (
@@ -517,7 +530,7 @@ export function LobbyView(p: LobbyViewProps) {
               </View>
             )
           )}
-        </>
+        </MainRegion>
       )}
 
       {p.tip ? <Toast text={p.tip} bottom={120 + db} onPress={p.onDismissTip} /> : null}

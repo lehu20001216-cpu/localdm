@@ -33,7 +33,7 @@ import { ClueFace, ClueThumb, faceRatio, faceSide, type CardNode, type ClueImage
 import { ClueZoom, type Box } from '../v2/ClueZoom';
 import { FadeMask } from '../v2/FadeMask';
 import { Frame, type FrameProps, type V2Section } from '../v2/Frame';
-import { Capsule, Icon, IconButton, Rise, RoundButton, TextButton, Toast, V2Pressable } from '../v2/kit';
+import { Capsule, Icon, IconButton, LiveStatusRegion, Rise, RoundButton, ScreenHeading, TextButton, Toast, V2Pressable, useLiveAnnouncement } from '../v2/kit';
 import { SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
 import { ClueFanGallery } from './ClueFanGallery';
@@ -472,11 +472,58 @@ export function ChatCore(p: ChatCoreProps) {
 
   const statusBarVisible = p.hostBusy || p.playback !== 'idle' || showAdvanceBar;
 
+  const { announce: announceChat, LiveRegion: chatLiveRegion } = useLiveAnnouncement({
+    mode: 'status',
+    minIntervalMs: 800,
+    testID: 'chat-live-status',
+  });
+  const announcedCompletedHostIdsRef = useRef<Set<string> | null>(null);
+  const prevVoiceStateRef = useRef(p.voiceState);
+
+  useEffect(() => {
+    const completedHostMsgs = p.messages.filter(
+      (m): m is Extract<ChatMessage, { kind: 'host' }> =>
+        m.kind === 'host' && (m.revealedCount == null || m.revealedCount >= [...m.text].length),
+    );
+    if (announcedCompletedHostIdsRef.current === null) {
+      announcedCompletedHostIdsRef.current = new Set(completedHostMsgs.map(m => m.id));
+      return;
+    }
+    const newlyCompleted = completedHostMsgs.filter(m => !announcedCompletedHostIdsRef.current!.has(m.id));
+    if (newlyCompleted.length > 0) {
+      for (const m of newlyCompleted) announcedCompletedHostIdsRef.current.add(m.id);
+      const latest = newlyCompleted[newlyCompleted.length - 1]!;
+      const preview = latest.text.trim();
+      if (preview) {
+        announceChat(`主持人：${preview}`);
+      }
+    }
+  }, [p.messages, announceChat]);
+
+  useEffect(() => {
+    const prev = prevVoiceStateRef.current;
+    prevVoiceStateRef.current = p.voiceState;
+    if (prev !== p.voiceState) {
+      if (p.voiceState === 'recording') {
+        announceChat('开始录音', { force: true });
+      } else if (p.voiceState === 'transcribing') {
+        announceChat('正在识别语音', { force: true });
+      }
+    }
+  }, [p.voiceState, announceChat]);
+
+  const logAriaProps = {
+    role: 'log',
+    'aria-live': 'polite',
+    'aria-relevant': 'additions',
+  } as Record<string, unknown>;
+
   return (
     <View style={StyleSheet.absoluteFill}>
       <Frame {...p.frame} section={p.section} hideNav={androidKeyboardVisible}>
-        {/* 私聊专属顶部居中副标题 */}
-        {p.section === 'whisper' && (
+        {chatLiveRegion}
+        {/* 屏幕主标题：私聊可见展示，公聊视觉隐藏供读屏定位 */}
+        {p.section === 'whisper' ? (
           <View
             pointerEvents="none"
             style={[
@@ -487,13 +534,21 @@ export function ChatCore(p: ChatCoreProps) {
               },
             ]}
           >
-            <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 19, color: c.acc }}>
+            <ScreenHeading
+              level={1}
+              testID="chat-screen-heading"
+              style={{ fontFamily: SONG, fontWeight: '600', fontSize: 19, color: c.acc }}
+            >
               私聊 · 主持人
-            </Text>
+            </ScreenHeading>
             <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: c.ink2 }}>
               {p.privateSubtitle ?? '仅你可见'}
             </Text>
           </View>
+        ) : (
+          <ScreenHeading level={1} visuallyHidden testID="chat-screen-heading">
+            对话
+          </ScreenHeading>
         )}
 
         {p.downloadBanner && <DownloadBannerPill state={p.downloadBanner.state} progress={p.downloadBanner.progress} onRetry={p.onDownloadBannerPress} />}
@@ -517,6 +572,8 @@ export function ChatCore(p: ChatCoreProps) {
           <ScrollView
             ref={scrollRef}
             testID="chat-scroll-list"
+            accessibilityLabel={p.section === 'whisper' ? '私聊消息记录' : '对话消息记录'}
+            accessibilityLiveRegion="polite"
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             scrollEventThrottle={16}
@@ -532,6 +589,7 @@ export function ChatCore(p: ChatCoreProps) {
               adminBannerVisible && styles.chatContentAdminBanner,
               p.messages.length === 0 && styles.chatContentEmpty,
             ]}
+            {...logAriaProps}
           >
             {p.messages.length === 0 ? (
               <View testID="chat-empty-state" style={styles.emptyState}>
@@ -616,11 +674,16 @@ export function ChatCore(p: ChatCoreProps) {
                   ]}
                 >
                   {p.hostBusy ? (
-                    <View accessibilityLabel="正在回应" accessibilityLiveRegion="polite">
+                    <LiveStatusRegion mode="status" testID="chat-host-busy-status" accessibilityLabel="正在回应">
                       <WaveBars seed={3} count={5} height={30} running />
-                    </View>
+                    </LiveStatusRegion>
                   ) : p.playback !== 'idle' ? (
-                    <View accessibilityLabel={p.playback === 'speaking' ? '主持人正在说' : '已暂停'} style={styles.nbInner}>
+                    <LiveStatusRegion
+                      mode="status"
+                      testID="chat-playback-status"
+                      accessibilityLabel={p.playback === 'speaking' ? '主持人正在说' : '已暂停'}
+                      style={styles.nbInner}
+                    >
                       <WaveBars seed={7} count={18} height={30} running={p.playback === 'speaking'} style={{ marginRight: 12 }} />
                       <ExtraIconButton
                         testID="talk-playback-toggle"
@@ -638,9 +701,9 @@ export function ChatCore(p: ChatCoreProps) {
                         label="停止播报"
                         onPress={p.onStopPlayback}
                       />
-                    </View>
+                    </LiveStatusRegion>
                   ) : p.advanceProposal ? (
-                    <View style={styles.nbInner}>
+                    <LiveStatusRegion mode="status" testID="chat-proposal-status" style={styles.nbInner}>
                       {p.isAdmin ? (
                         <HoldRingInline
                           testID="proposal-confirm-btn"
@@ -665,7 +728,7 @@ export function ChatCore(p: ChatCoreProps) {
                         style={{ width: 42, height: 42 }}
                         onPress={p.advanceProposal.onDismiss}
                       />
-                    </View>
+                    </LiveStatusRegion>
                   ) : null}
                 </Capsule>
               </Rise>
@@ -1311,7 +1374,7 @@ const MessageItem = React.memo(function MessageItem({
                   accessibilityLabel={`跳转引用 ${lnk.label}`}
                   disabled={lnk.disabled}
                   onPress={lnk.onPress}
-                  style={[styles.entityChip, { borderColor: c.hair }]}
+                  style={[styles.entityChip, { borderColor: c.controlBorder }]}
                 >
                   <Text style={{ fontFamily: SONG, fontSize: 15, color: lnk.disabled ? c.ink3 : c.ink2 }}>
                     {lnk.page && !lnk.label.includes(String(lnk.page)) ? `${lnk.label} · 第 ${lnk.page} 页` : lnk.label}
