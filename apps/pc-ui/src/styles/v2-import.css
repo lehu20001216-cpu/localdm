@@ -11,7 +11,6 @@
 /* 147 */ #dm-v2 .import-screen .wz-drop-col{position:absolute;left:0;top:0;width:860px;height:100%;display:flex;flex-direction:column;gap:14px}
 #dm-v2 .import-screen .drop{position:relative;flex:1 1 0;min-height:220px;width:100%;z-index:1;text-align:left}
 #dm-v2 .import-screen .drop:hover:not(:disabled){--sp:3.2}
-#dm-v2 .import-screen .drop.is-dragover .fdr,
 #dm-v2 .import-screen .drop:focus-visible .fdr{box-shadow:0 -18px 50px color-mix(in srgb,var(--v2-shadow) 45%,transparent),inset 0 1px 0 color-mix(in srgb,var(--v2-tint-light) 22%,transparent),0 0 0 2px var(--acc)}
 #dm-v2 .import-screen .drop .pg0-stack{display:contents}
 #dm-v2 .import-screen .drop .pg0{position:absolute;width:186px;height:264px;object-fit:cover;border-radius:6px;left:50%;top:54px;margin-left:-93px;box-shadow:0 20px 44px color-mix(in srgb,var(--v2-shadow) 50%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--v2-day-ink) 12%,transparent);transform-origin:50% 130%;transition:transform .7s cubic-bezier(.2,.9,.25,1);transform:rotate(calc(var(--d)*var(--sp)*1deg)) translateY(calc(var(--d)*var(--d)*2px));display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:8px;padding:18px 16px 14px;background:linear-gradient(175deg,color-mix(in srgb,var(--v2-qr-bg) 96%,var(--v2-tint-light)),color-mix(in srgb,var(--v2-qr-bg) 86%,var(--ink3) 14%));color:var(--v2-day-ink);overflow:hidden;text-align:left}
@@ -144,6 +143,10 @@
 #dm-v2 .import-screen .wz-preflight-cmd{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:6px;background:color-mix(in srgb,var(--ink) 6%,transparent)}
 #dm-v2 .import-screen .wz-preflight-cmd code{flex:1;font-size:12px;overflow-x:auto;white-space:nowrap}
 #dm-v2 .import-screen .wz-preflight-actions{display:flex;align-items:center;gap:16px}
+#dm-v2 .import-screen .wz-preflight-details{border-top:1px solid var(--hair);padding-top:8px;display:flex;flex-direction:column;gap:8px}
+#dm-v2 .import-screen .wz-preflight-details summary{cursor:pointer;font-size:13px;color:var(--ink3);list-style:none}
+#dm-v2 .import-screen .wz-preflight-details summary:hover{color:var(--ink2)}
+#dm-v2 .import-screen .wz-preflight-code{font-family:var(--mono,monospace);font-size:12px;color:var(--ink2)}
 #dm-v2 .import-screen .asg {max-height:346px}
 #dm-v2 .import-screen .asg .sl0 {min-width:0;overflow-wrap:anywhere}
 #dm-v2 .import-screen .asg .cd0 {font-size:17px;overflow:auto}

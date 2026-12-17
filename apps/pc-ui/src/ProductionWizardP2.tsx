@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react'
 import { Minus, Moon, Square, Sun, X } from 'lucide-react'
 import { V2Icon, toV2CnNum } from './components/V2Icon'
+import { HoldButton } from './components/ui'
 import { Dialog, DialogContent, DialogTitle } from './components/primitives/dialog'
 import type { Theme } from './Wizard'
 import { playUiSound } from './ui-sound'
@@ -86,6 +87,7 @@ function WizardTopbar({
   theme,
   busy,
   cancelEnabled,
+  isPending,
   showQr,
   onNavigate,
   onCancel,
@@ -96,6 +98,7 @@ function WizardTopbar({
   theme: Theme
   busy: boolean
   cancelEnabled: boolean
+  isPending: (key: string) => boolean
   showQr: boolean
   onNavigate: (page: 'library' | 'host' | 'settings') => void
   onCancel: () => void
@@ -121,12 +124,12 @@ function WizardTopbar({
     <header className="topbar" aria-label="应用工具栏" data-testid="wizard-topbar" onMouseDown={handleMouseDown} onDoubleClick={handleDoubleClick}>
       <i className="logo" aria-hidden="true" />
       <nav aria-label="主导航">
-        <button type="button" className="on" aria-current="page" disabled={busy} onClick={() => onNavigate('library')}>剧本库</button>
-        <button type="button" disabled={busy} onClick={() => onNavigate('host')}>主持</button>
-        <button type="button" disabled={busy} onClick={() => onNavigate('settings')}>设置</button>
+        <button type="button" className="on" aria-current="page" disabled={busy || isPending('nav.library')} aria-busy={isPending('nav.library') || undefined} onClick={() => onNavigate('library')}>剧本库</button>
+        <button type="button" disabled={busy || isPending('nav.host')} aria-busy={isPending('nav.host') || undefined} onClick={() => onNavigate('host')}>主持</button>
+        <button type="button" disabled={busy || isPending('nav.settings')} aria-busy={isPending('nav.settings') || undefined} onClick={() => onNavigate('settings')}>设置</button>
       </nav>
       <span className="ctr" />
-      <button className="pill p2-top-action" type="button" disabled={!cancelEnabled} onClick={onCancel}>取消导入</button>
+      <button className="pill p2-top-action" type="button" disabled={!cancelEnabled || isPending('wizard.cancel')} aria-busy={isPending('wizard.cancel') || undefined} onClick={onCancel}>取消导入</button>
       {showQr && onOpenQr && (
         <button className="pill p2-top-action" type="button" aria-label="平板扫码" onClick={onOpenQr}>平板扫码</button>
       )}
@@ -171,17 +174,18 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
   const [doneMessage, setDoneMessage] = useState('')
   const [copiedPreflight, setCopiedPreflight] = useState(false)
   const [assignmentTarget, setAssignmentTarget] = useState<string | null>(null)
-  const [dragOver, setDragOver] = useState(false)
-  const { isPending, fireLocked } = usePendingActions()
+  const { isPending, runLocked, fireLocked } = usePendingActions()
   const menuRef = useRef<HTMLDivElement>(null)
   const groupButtons = useRef(new Map<number, HTMLButtonElement>())
   const stage = useRef<HTMLDivElement>(null)
   const evidenceButton = useRef<HTMLButtonElement>(null)
   const assignmentButton = useRef<HTMLButtonElement | null>(null)
   const edit = (operation: PcWizardEdit['operation'], value: string, row = 0, column = 0, cell = 0) =>
-    run({ command: 'wizard.edit', payload: { operation, value, row, column, cell } })
+    runLocked(`wizard.edit:${operation}`, () => run({ command: 'wizard.edit', payload: { operation, value, row, column, cell } }))
+      .then(ok => Boolean(ok), () => false)
   const command = (name: 'wizard.cancel' | 'wizard.next' | 'wizard.back' | 'wizard.finish' | 'wizard.save-cards' | 'wizard.choose-folder' | 'wizard.add-step' | 'wizard.redraft' | 'wizard.confirm-public' | 'wizard.build') =>
-    run({ command: name, payload: {} })
+    runLocked(name, () => run({ command: name, payload: {} }))
+      .then(ok => Boolean(ok), () => false)
   const action = (name: string) => wizard.actions.find(item => item.command === name)
   const nextAction = action('wizard.next')
   const backAction = action('wizard.back')
@@ -320,12 +324,15 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
 
   async function movePhase(from: number, to: number) {
     if (busy || to < 0 || to >= flow.length || from < 0 || from >= flow.length || from === to) return
-    const dir = to > from ? 1 : -1
-    for (let i = from; i !== to; i += dir) {
-      if (!(await edit('flow-move', dir > 0 ? 'down' : 'up', i))) return
-      setFlowIndex(i + dir)
-    }
-    playUiSound('land')
+    await runLocked('wizard.edit:flow-move', async () => {
+      const dir = to > from ? 1 : -1
+      for (let i = from; i !== to; i += dir) {
+        const ok = await run({ command: 'wizard.edit', payload: { operation: 'flow-move', value: dir > 0 ? 'down' : 'up', row: i, column: 0, cell: 0 } })
+        if (!ok) return
+        setFlowIndex(i + dir)
+      }
+      playUiSound('land')
+    }).catch(() => {})
   }
 
   async function assign(card: typeof cards[number], role: string) {
@@ -340,14 +347,41 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
 
   function showMenu(index: number, button: HTMLButtonElement) {
     if (openGroup === index || !stage.current) { setOpenGroup(null); return }
+    const stageWidth = stage.current.offsetWidth || 1600
+    const stageHeight = stage.current.offsetHeight || 860
     const bounds = stage.current.getBoundingClientRect()
     const anchor = button.getBoundingClientRect()
     const ratio = bounds.width && stage.current.offsetWidth ? bounds.width / stage.current.offsetWidth : 1
+    const menuWidth = 190
     const height = Math.min(340, (groups[index].options?.length ?? 0) * 48 + 16)
-    const top = (anchor.top - bounds.top) / ratio
-    setMenuPosition({ left: (anchor.left - bounds.left) / ratio, top: top + 70 + height < 844 ? top + 70 : top - height })
+    const anchorLeft = (anchor.left - bounds.left) / ratio
+    const anchorTop = (anchor.top - bounds.top) / ratio
+    const left = Math.max(16, Math.min(anchorLeft, stageWidth - menuWidth - 16))
+    const preferredTop = anchorTop + 70 + height < stageHeight - 16 ? anchorTop + 70 : anchorTop - height
+    const top = Math.max(80, Math.min(preferredTop, stageHeight - height - 16))
+    setMenuPosition({ left, top })
     setOpenGroup(index)
   }
+
+  useLayoutEffect(() => {
+    if (openGroup === null || !menuRef.current || !stage.current) return
+    const stageWidth = stage.current.offsetWidth || 1600
+    const stageHeight = stage.current.offsetHeight || 860
+    const measuredWidth = menuRef.current.offsetWidth
+    const measuredHeight = menuRef.current.offsetHeight
+    if (!measuredWidth && !measuredHeight) return
+    setMenuPosition(prev => {
+      const currentLeft = typeof prev.left === 'number' ? prev.left : 16
+      const currentTop = typeof prev.top === 'number' ? prev.top : 80
+      const effectiveWidth = Math.max(190, measuredWidth)
+      const nextLeft = Math.max(16, Math.min(currentLeft, stageWidth - effectiveWidth - 16))
+      const nextTop = measuredHeight
+        ? Math.max(80, Math.min(currentTop, stageHeight - measuredHeight - 16))
+        : currentTop
+      if (nextLeft === currentLeft && nextTop === currentTop) return prev
+      return { ...prev, left: nextLeft, top: nextTop }
+    })
+  }, [openGroup])
 
   const evidenceControls = (
     <>
@@ -380,8 +414,9 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
         theme={theme}
         busy={busy}
         cancelEnabled={Boolean(action('wizard.cancel')?.enabled)}
+        isPending={isPending}
         showQr={Boolean(state.tablet?.running && state.tablet.qrCodeDataUrl)}
-        onNavigate={page => { void run({ command: `nav.${page}`, payload: {} }) }}
+        onNavigate={page => fireLocked(`nav.${page}`, () => run({ command: `nav.${page}`, payload: {} }))}
         onCancel={() => void command('wizard.cancel')}
         onOpenQr={onOpenQr}
         onToggleTheme={() => void run({ command: 'settings.theme', payload: { lightTheme: theme !== 'light' } })}
@@ -407,29 +442,9 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
               {wizard.preflight && wizard.preflight.status !== 'ok' && (
                 <section className="wz-preflight" role="region" aria-label="MinerU 隐私预检指引">
                   <div className="wz-preflight-head">
-                    <strong>导入前需完成 MinerU 4.0.1 隐私预检</strong>
-                    <span>{wizard.preflight.errorCode}</span>
+                    <strong>导入前需先完成文档识别组件准备</strong>
                   </div>
                   <p>{wizard.preflight.summary} — {wizard.preflight.detail}</p>
-                  {wizard.preflight.setupCommand && (
-                    <div className="wz-preflight-cmd">
-                      <code>{wizard.preflight.setupCommand}</code>
-                      <button
-                        type="button"
-                        className="tx"
-                        onClick={() => {
-                          const cmd = wizard.preflight?.setupCommand
-                          if (!cmd || !navigator.clipboard?.writeText) return
-                          void navigator.clipboard.writeText(cmd).then(() => {
-                            setCopiedPreflight(true)
-                            window.setTimeout(() => setCopiedPreflight(false), 1600)
-                          })
-                        }}
-                      >
-                        {copiedPreflight ? '已复制命令' : '复制命令'}
-                      </button>
-                    </div>
-                  )}
                   <div className="wz-preflight-actions">
                     <button
                       type="button"
@@ -450,6 +465,33 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                       重新检查
                     </button>
                   </div>
+                  {(wizard.preflight.errorCode || wizard.preflight.setupCommand) && (
+                    <details className="wz-preflight-details">
+                      <summary>查看技术详情与修复命令</summary>
+                      {wizard.preflight.errorCode && (
+                        <p className="wz-preflight-code">错误代码：{wizard.preflight.errorCode}</p>
+                      )}
+                      {wizard.preflight.setupCommand && (
+                        <div className="wz-preflight-cmd">
+                          <code>{wizard.preflight.setupCommand}</code>
+                          <button
+                            type="button"
+                            className="tx"
+                            onClick={() => {
+                              const cmd = wizard.preflight?.setupCommand
+                              if (!cmd || !navigator.clipboard?.writeText) return
+                              void navigator.clipboard.writeText(cmd).then(() => {
+                                setCopiedPreflight(true)
+                                window.setTimeout(() => setCopiedPreflight(false), 1600)
+                              })
+                            }}
+                          >
+                            {copiedPreflight ? '已复制命令' : '复制命令'}
+                          </button>
+                        </div>
+                      )}
+                    </details>
+                  )}
                 </section>
               )}
               {(() => {
@@ -472,28 +514,11 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                 return (
                   <button
                     type="button"
-                    className={dragOver ? 'drop is-dragover' : 'drop'}
-                    disabled={!canChooseFolder}
-                    style={{ '--sp': wizard.folderSelected || dragOver ? 6.5 : 1.6 } as CSSProperties}
+                    className="drop"
+                    disabled={!canChooseFolder || isPending('wizard.choose-folder')}
+                    aria-busy={isPending('wizard.choose-folder') || undefined}
+                    style={{ '--sp': wizard.folderSelected ? 6.5 : 1.6 } as CSSProperties}
                     onClick={() => void command('wizard.choose-folder')}
-                    onDragEnter={event => {
-                      event.preventDefault()
-                      if (canChooseFolder) setDragOver(true)
-                    }}
-                    onDragOver={event => {
-                      event.preventDefault()
-                      if (canChooseFolder) setDragOver(true)
-                    }}
-                    onDragLeave={event => {
-                      if (event.currentTarget === event.target || !event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                        setDragOver(false)
-                      }
-                    }}
-                    onDrop={event => {
-                      event.preventDefault()
-                      setDragOver(false)
-                      if (canChooseFolder) void command('wizard.choose-folder')
-                    }}
                   >
                     <span className="pg0-stack" data-testid="import-paper-stack">
                       {sheets.map((sheet, i) => (
@@ -524,7 +549,7 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                     </span>
                     <span className="fdr">
                       <span>{wizard.folderSelected ? wizard.title || '已选择文件夹' : '选一个剧本文件夹'}</span>
-                      {wizard.folderSelected && <small>{groups.length ? `已扫描 ${groups.length} 组材料` : '继续后扫描材料'}</small>}
+                      <small>{wizard.folderSelected ? (groups.length ? `已扫描 ${groups.length} 组材料` : '继续后扫描材料') : '点击打开文件夹选择窗口'}</small>
                       {wizard.folderSelected && <span className="sr-only">（重新选择剧本文件夹）</span>}
                     </span>
                   </button>
@@ -532,9 +557,9 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
               })()}
             </div>
             <div className="cnt"><b>{toV2CnNum(wizard.playerCount)}</b><div>
-              <button type="button" className="ib" aria-label="减少人数" disabled={busy || wizard.playerCount <= 4} onClick={() => void edit('players', String(wizard.playerCount - 1))}><V2Icon name="min" /></button>
+              <button type="button" className="ib" aria-label="减少人数" disabled={busy || isPending('wizard.edit:players') || wizard.playerCount <= 4} aria-busy={isPending('wizard.edit:players') || undefined} onClick={() => void edit('players', String(wizard.playerCount - 1))}><V2Icon name="min" /></button>
               位玩家
-              <button type="button" className="ib" aria-label="增加人数" disabled={busy || wizard.playerCount >= 6} onClick={() => void edit('players', String(wizard.playerCount + 1))}><V2Icon name="plus" /></button>
+              <button type="button" className="ib" aria-label="增加人数" disabled={busy || isPending('wizard.edit:players') || wizard.playerCount >= 6} aria-busy={isPending('wizard.edit:players') || undefined} onClick={() => void edit('players', String(wizard.playerCount + 1))}><V2Icon name="plus" /></button>
             </div></div>
           </>}
 
@@ -589,7 +614,7 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                 <div className="tabs" role="group" aria-label={`环节${phaseIndex + 1}类别`}>
                   {phase.options?.map(option => {
                     const active = phase.kind === option.label || phase.kind === option.value
-                    return <button key={option.value} type="button" className={active ? 'on' : ''} aria-pressed={active} disabled={busy}
+                    return <button key={option.value} type="button" className={active ? 'on' : ''} aria-pressed={active} disabled={busy || isPending('wizard.edit:flow-kind')} aria-busy={isPending('wizard.edit:flow-kind') || undefined}
                       onClick={() => void edit('flow-kind', option.value, phaseIndex)}>{option.label}</button>
                   })}
                 </div>
@@ -605,20 +630,35 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                   }} />
                 <div className="tb">
                   <div className="cap">
-                    <button className="ib" type="button" aria-label={`将${phase.title}上移`} disabled={busy || !phaseIndex} onClick={() => void movePhase(phaseIndex, phaseIndex - 1)}><V2Icon name="up" /></button>
-                    <button className="ib" type="button" aria-label={`将${phase.title}下移`} disabled={busy || phaseIndex >= flow.length - 1} onClick={() => void movePhase(phaseIndex, phaseIndex + 1)}><V2Icon name="down" /></button>
-                    <button className="ib" type="button" aria-label="添加环节" disabled={busy || !addAction?.enabled} onClick={() => void command('wizard.add-step')}><V2Icon name="plus" /></button>
-                    <button className="ib" type="button" aria-label={`删除${phase.title}`} disabled={busy || !phase.canDelete} onClick={() => void edit('flow-delete', '', phaseIndex)}><V2Icon name="bin" /></button>
+                    <button className="ib" type="button" aria-label={`将${phase.title}上移`} disabled={busy || isPending('wizard.edit:flow-move') || !phaseIndex} aria-busy={isPending('wizard.edit:flow-move') || undefined} onClick={() => void movePhase(phaseIndex, phaseIndex - 1)}><V2Icon name="up" /></button>
+                    <button className="ib" type="button" aria-label={`将${phase.title}下移`} disabled={busy || isPending('wizard.edit:flow-move') || phaseIndex >= flow.length - 1} aria-busy={isPending('wizard.edit:flow-move') || undefined} onClick={() => void movePhase(phaseIndex, phaseIndex + 1)}><V2Icon name="down" /></button>
+                    <button className="ib" type="button" aria-label="添加环节" disabled={busy || isPending('wizard.add-step') || !addAction?.enabled} aria-busy={isPending('wizard.add-step') || undefined} onClick={() => void command('wizard.add-step')}><V2Icon name="plus" /></button>
+                    <HoldButton
+                      key={`${phaseIndex}-${flow.length}`}
+                      className="ib"
+                      variant="ghost"
+                      size="icon"
+                      tone="warning"
+                      durationMs={900}
+                      aria-label={`删除${phase.title}`}
+                      title="按住 0.9 秒删除此环节"
+                      armedLabel="确认"
+                      disabled={busy || isPending('wizard.edit:flow-delete') || !phase.canDelete}
+                      aria-busy={isPending('wizard.edit:flow-delete') || undefined}
+                      onHoldComplete={() => void edit('flow-delete', '', phaseIndex)}
+                    >
+                      <V2Icon name="bin" />
+                    </HoldButton>
                   </div>
-                  {phase.conditionsRemoved && <button className="tx on" type="button" disabled={busy} onClick={() => void edit('flow-conditions', phase.conditions ?? '', phaseIndex)}>确认条件</button>}
+                  {phase.conditionsRemoved && <button className="tx on" type="button" disabled={busy || isPending('wizard.edit:flow-conditions')} aria-busy={isPending('wizard.edit:flow-conditions') || undefined} onClick={() => void edit('flow-conditions', phase.conditions ?? '', phaseIndex)}>确认条件</button>}
                 </div>
-              </div> : <button className="tx on" type="button" disabled={busy || !addAction?.enabled} onClick={() => void command('wizard.add-step')}>添加环节</button>}
+              </div> : <button className="tx on" type="button" disabled={busy || isPending('wizard.add-step') || !addAction?.enabled} aria-busy={isPending('wizard.add-step') || undefined} onClick={() => void command('wizard.add-step')}>添加环节</button>}
             </div>
             <div className="ev">
               <button ref={evidenceButton} type="button" className="source-list" disabled={busy} onClick={() => setEvidenceExpanded(true)}>
                 {reference?.label ?? '分层审核与引用页'}<span className="sr-only">{phase ? `（查看${phase.title}依据）` : '（查看依据页）'}</span>
               </button>
-              <p>{reference?.label ?? '起草依据页'}{redraftAction && <button type="button" className="tx" disabled={busy || !redraftAction.enabled} onClick={() => void command('wizard.redraft')}>重新起草</button>}</p>
+              <p>{reference?.label ?? '起草依据页'}{redraftAction && <button type="button" className="tx" disabled={busy || isPending('wizard.redraft') || !redraftAction.enabled} aria-busy={isPending('wizard.redraft') || undefined} onClick={() => void command('wizard.redraft')}>重新起草</button>}</p>
             </div>
           </div>}
 
@@ -630,7 +670,7 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                 gridTemplate: `repeat(${rows}, minmax(0, 1fr)) / repeat(${columns}, minmax(0, 1fr))`,
                 transform: `${sheet.mirrored ? 'scaleX(-1)' : ''} ${activeGroup.flipped ? 'rotate(180deg)' : ''}`,
               }}>
-                {sheet.cells.map((cell, i) => <button key={i} type="button" className="card-cell" disabled={busy} aria-pressed={cell.present}
+                {sheet.cells.map((cell, i) => <button key={i} type="button" className="card-cell" disabled={busy || isPending('wizard.edit:card-present')} aria-busy={isPending('wizard.edit:card-present') || undefined} aria-pressed={cell.present}
                   title={cell.label}
                   onClick={() => void edit('card-present', String(!cell.present), gi, si, i)}>
                   <span style={{ transform: `${activeGroup.flipped ? 'rotate(180deg)' : ''} ${sheet.mirrored ? 'scaleX(-1)' : ''}` }}>{cell.present ? cell.label : '空'}</span>
@@ -652,15 +692,16 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                 const label = dimension === 'rows' ? '行数' : '列数'
                 const value = sheet[dimension]
                 const operation = dimension === 'rows' ? 'card-rows' : 'card-columns'
+                const pendingKey = `wizard.edit:${operation}`
                 return <div key={dimension} className="ln"><b>{label}</b>
-                  <button type="button" className="ib" aria-label={`减少${label}`} disabled={busy || value <= 1} onClick={() => void edit(operation, String(value - 1), gi, si)}><V2Icon name="min" /></button>
+                  <button type="button" className="ib" aria-label={`减少${label}`} disabled={busy || isPending(pendingKey) || value <= 1} aria-busy={isPending(pendingKey) || undefined} onClick={() => void edit(operation, String(value - 1), gi, si)}><V2Icon name="min" /></button>
                   <span className="num">{value}</span>
-                  <button type="button" className="ib" aria-label={`增加${label}`} disabled={busy || value >= 8} onClick={() => void edit(operation, String(value + 1), gi, si)}><V2Icon name="plus" /></button>
+                  <button type="button" className="ib" aria-label={`增加${label}`} disabled={busy || isPending(pendingKey) || value >= 8} aria-busy={isPending(pendingKey) || undefined} onClick={() => void edit(operation, String(value + 1), gi, si)}><V2Icon name="plus" /></button>
                 </div>
               })}
               {([['左右镜像', 'card-mirror', sheet.mirrored], ['翻转版面', 'card-flip', activeGroup.flipped], ['按角色领取', 'card-grant', activeGroup.requiresGrant]] as const).map(([label, op, checked]) =>
                 <div className="ln" key={op}><b>{label}</b>
-                  <button type="button" className="sw" role="switch" aria-label={label} aria-checked={checked} disabled={busy || (op === 'card-mirror' && !sheet.hasFace)}
+                  <button type="button" className="sw" role="switch" aria-label={label} aria-checked={checked} disabled={busy || isPending(`wizard.edit:${op}`) || (op === 'card-mirror' && !sheet.hasFace)} aria-busy={isPending(`wizard.edit:${op}`) || undefined}
                     onClick={() => void edit(op, String(!checked), gi, si)}><i /></button>
                 </div>)}
             </div>
@@ -677,7 +718,8 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                 return <div key={role} className="sl0">
                   <span className="initial" aria-hidden="true">{Array.from(role)[0]}</span>{role}
                   <button type="button" className={mine.length ? 'cd0' : 'emp'}
-                    disabled={busy || (!!chosen && !chosen.roles.includes(role))} onClick={event => {
+                    disabled={busy || isPending('wizard.edit:card-recipient') || (!!chosen && !chosen.roles.includes(role))}
+                    aria-busy={isPending('wizard.edit:card-recipient') || undefined} onClick={event => {
                       if (chosen) void assign(chosen, role)
                       else { assignmentButton.current = event.currentTarget; setAssignmentTarget(role) }
                     }}>{mine.length ? mine.map(card => card.label).join('、') : '选一张'}<span className="sr-only">（分配到{role}）</span></button>
@@ -690,7 +732,7 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
             <div className="tabs sb assignment-cards" role="group" aria-label="逐张分配">
               {assigned.map(card => <button type="button" key={card.key} aria-pressed={selectedCard === card.key} disabled={busy}
                 className={selectedCard === card.key ? 'on' : ''} onClick={() => setSelectedCard(current => current === card.key ? null : card.key)}>{card.label}{card.recipient && card.recipient !== UNASSIGNED_ROLE ? ` · ${card.recipient}` : ''}</button>)}
-              {chosen && <button type="button" className="on" disabled={busy} onClick={() => void assign(chosen, UNASSIGNED_ROLE)}>开局时选</button>}
+              {chosen && <button type="button" className="on" disabled={busy || isPending('wizard.edit:card-recipient')} aria-busy={isPending('wizard.edit:card-recipient') || undefined} onClick={() => void assign(chosen, UNASSIGNED_ROLE)}>开局时选</button>}
             </div>
           </>}
         </div>
@@ -699,15 +741,15 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
           {grouping && <span>{pending ? `还有 ${pending} 组没归类` : '都归好类了'}</span>}
           {statusText && <span data-testid="wizard-status">{statusText}</span>}
           {readinessText && <span data-testid="wizard-readiness">{readinessText}</span>}
-          {hasBlank && <label data-testid="wizard-blank-confirm"><input type="checkbox" checked={Boolean(wizard.blankFilesConfirmed)} disabled={busy}
+          {hasBlank && <label data-testid="wizard-blank-confirm"><input type="checkbox" checked={Boolean(wizard.blankFilesConfirmed)} disabled={busy || isPending('wizard.edit:blank-confirm')}
             onChange={event => void edit('blank-confirm', String(event.target.checked))} /> 确认空白/纯插图文件不入包</label>}
-          {reviewing && confirmAction && <button type="button" className="tx on" disabled={busy || !confirmAction.enabled} onClick={() => void command('wizard.confirm-public')}>{wizard.publicLayerReviewConfirmed ? '公共层已审核' : '确认公共层审核'}</button>}
+          {reviewing && confirmAction && <button type="button" className="tx on" disabled={busy || isPending('wizard.confirm-public') || !confirmAction.enabled} aria-busy={isPending('wizard.confirm-public') || undefined} onClick={() => void command('wizard.confirm-public')}>{wizard.publicLayerReviewConfirmed ? '公共层已审核' : '确认公共层审核'}</button>}
           {assigning && remaining > 0 && <span>还有 {remaining} 张没有领取者，空着的开局时选</span>}
           {finishing && <span>{awaitingSave ? '正在保存卡版…' : '正在处理…'}</span>}
           {doneMessage && <span>{doneMessage}</span>}
         </div>
         <div className="ft1">
-          {(backAction || assigning) && !folder && <button type="button" className="tx" data-testid="wizard-prev" disabled={busy || (!assigning && !backAction?.enabled)}
+          {(backAction || assigning) && !folder && <button type="button" className="tx" data-testid="wizard-prev" disabled={busy || (!assigning && (isPending('wizard.back') || !backAction?.enabled))} aria-busy={(!assigning && isPending('wizard.back')) || undefined}
             onClick={() => { if (assigning) { setDonePane('layout'); setSelectedCard(null) } else void command('wizard.back') }}>上一步</button>}
           {done && !assigning && cards.length > 0
             ? <button type="button" className="cta" data-testid="wizard-next" disabled={busy} onClick={() => {
@@ -715,14 +757,18 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
               setDonePane('assign')
             }}>继续<span className="sr-only"> · 分配领取者</span></button>
             : done ? <button type="button" className="cta" data-testid="wizard-next"
-              disabled={busy || (saveAction ? !saveAction.enabled : !finishAction?.enabled)} onClick={() => void finishImport()}>{finishAction?.enabled ? '收入' : '保存'}<span className="sr-only">{finishAction?.enabled ? '（完成导入）' : '（保存卡版）'}</span></button>
+              disabled={busy || isPending('wizard.save-cards') || isPending('wizard.finish') || (saveAction ? !saveAction.enabled : !finishAction?.enabled)}
+              aria-busy={(finishing || isPending('wizard.save-cards') || isPending('wizard.finish')) || undefined}
+              onClick={() => void finishImport()}>{finishAction?.enabled ? '收入' : '保存'}<span className="sr-only">{finishAction?.enabled ? '（完成导入）' : '（保存卡版）'}</span></button>
             : <button type="button" className="cta" data-testid="wizard-next"
-              disabled={busy || !nextAction?.enabled} onClick={() => void command('wizard.next')}>继续<span className="sr-only">，下一步 {WIZARD_STEPS[railStep + 1]}</span></button>}
+              disabled={busy || isPending('wizard.next') || !nextAction?.enabled}
+              aria-busy={isPending('wizard.next') || undefined}
+              onClick={() => void command('wizard.next')}>继续<span className="sr-only">，下一步 {WIZARD_STEPS[railStep + 1]}</span></button>}
         </div>
       </div>
       {openGroup !== null && menuGroup && <div ref={menuRef} role="menu" className="mnu sb" style={menuPosition} aria-label={`${menuGroup.name} 分类选项`}>
         {menuGroup.options?.map(option => <button key={option.value} type="button" role="menuitem" className={menuGroup.kind === option.value ? 'on' : ''}
-          disabled={busy} onClick={async () => {
+          disabled={busy || isPending('wizard.edit:group-kind')} aria-busy={isPending('wizard.edit:group-kind') || undefined} onClick={async () => {
             setOpenGroup(null)
             if (await edit('group-kind', option.value, openGroup)) playUiSound('land')
           }}>{option.label}</button>)}
@@ -744,7 +790,7 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
             <DialogTitle className="sr-only">核对依据页</DialogTitle>
             <div className="evidence-list sb">{evidenceControls}
               {evidence.length === 0 && !wizard.layers?.length && <p>没有可用依据页</p>}
-              {redraftAction && <button type="button" className="tx on" disabled={busy || !redraftAction.enabled} onClick={() => void command('wizard.redraft')}>重新起草</button>}
+              {redraftAction && <button type="button" className="tx on" disabled={busy || isPending('wizard.redraft') || !redraftAction.enabled} aria-busy={isPending('wizard.redraft') || undefined} onClick={() => void command('wizard.redraft')}>重新起草</button>}
             </div>
             <button type="button" className="ib" aria-label="关闭依据页" autoFocus onClick={() => { setEvidenceExpanded(false); evidenceButton.current?.focus() }}><V2Icon name="x" /></button>
           </DialogContent>
@@ -766,7 +812,7 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
           >
             <DialogTitle className="sr-only">为{assignmentTarget}选一张线索卡</DialogTitle>
             <div className="evidence-list sb">{assigned.map(card =>
-              <button type="button" key={card.key} className="tx" disabled={busy}
+              <button type="button" key={card.key} className="tx" disabled={busy || isPending('wizard.edit:card-recipient')} aria-busy={isPending('wizard.edit:card-recipient') || undefined}
                 onClick={() => void assign(card, card.recipient === assignmentTarget ? UNASSIGNED_ROLE : assignmentTarget)}>
                 {card.label}{card.recipient === assignmentTarget ? ' · 取消领取' : card.recipient && card.recipient !== UNASSIGNED_ROLE ? ` · ${card.recipient}` : ''}
               </button>)}</div>

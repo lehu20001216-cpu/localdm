@@ -1174,7 +1174,7 @@ export function P5Settings({
                               <button
                                 type="button"
                                 className="vo-preview tx"
-                                disabled={setup.busy || state.host.isBusy}
+                                disabled={!isSpeaking && (setup.busy || state.host.isBusy)}
                                 onClick={() => previewVoiceOnly(voice.id)}
                               >
                                 {isSpeaking ? '停止试听' : '试听'}
@@ -1673,29 +1673,36 @@ export function P5Settings({
                     </div>
 
                     {setup.diagnostics?.mineru && setup.diagnostics.mineru.status !== 'ok' && (
-                      <section className="p5-recovery-card" aria-label="MinerU 引导修复">
+                      <section className="p5-recovery-card" aria-label="文档识别组件引导修复">
                         <div className="p5-recovery-head">
-                          <strong>MinerU 4.0.1 修复指引</strong>
-                          <span className="p5-recovery-code">{setup.diagnostics.mineru.errorCode}</span>
+                          <strong>文档识别组件修复指引</strong>
                         </div>
                         <p>{setup.diagnostics.mineru.summary} — {setup.diagnostics.mineru.detail}</p>
-                        {setup.diagnostics.mineru.setupCommand && (
-                          <div className="p5-recovery-cmd">
-                            <code>{setup.diagnostics.mineru.setupCommand}</code>
-                            <button
-                              type="button"
-                              className="tx"
-                              onClick={() => void copyRecoveryText('mineru-cmd', setup.diagnostics?.mineru?.setupCommand ?? '')}
-                            >
-                              {copiedRecovery === 'mineru-cmd' ? '已复制命令' : '复制命令'}
-                            </button>
-                          </div>
-                        )}
                         <div className="p5-recovery-actions">
                           <button type="button" className="tx" disabled={checking} onClick={() => void runDiagnostics()}>
                             重新检查
                           </button>
                         </div>
+                        {(setup.diagnostics.mineru.errorCode || setup.diagnostics.mineru.setupCommand) && (
+                          <details className="p5-recovery-details">
+                            <summary>查看技术详情与修复命令</summary>
+                            {setup.diagnostics.mineru.errorCode && (
+                              <p className="p5-recovery-code">错误代码：{setup.diagnostics.mineru.errorCode}</p>
+                            )}
+                            {setup.diagnostics.mineru.setupCommand && (
+                              <div className="p5-recovery-cmd">
+                                <code>{setup.diagnostics.mineru.setupCommand}</code>
+                                <button
+                                  type="button"
+                                  className="tx"
+                                  onClick={() => void copyRecoveryText('mineru-cmd', setup.diagnostics?.mineru?.setupCommand ?? '')}
+                                >
+                                  {copiedRecovery === 'mineru-cmd' ? '已复制命令' : '复制命令'}
+                                </button>
+                              </div>
+                            )}
+                          </details>
+                        )}
                       </section>
                     )}
 
