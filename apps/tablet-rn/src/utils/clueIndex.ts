@@ -143,6 +143,12 @@ export function clueGroupFlowRank(raw: string): number {
   return 700;
 }
 
+/** 格式化无卡背图片线索卡的组内唯一序号：1-99 补零为两位数（01、02…99），超过 99 按实际数字展示。 */
+export function formatClueCoverNumber(order: number): string {
+  const safe = Number.isFinite(order) && order > 0 ? Math.floor(order) : 1;
+  return safe < 100 ? String(safe).padStart(2, '0') : String(safe);
+}
+
 /** 解析线索分组的最终展示名称：优先使用服务端 AI/规则清洗名，缺失或含脏字符时前端安全兜底。 */
 export function resolveClueGroupLabel(
   rawKey: string,

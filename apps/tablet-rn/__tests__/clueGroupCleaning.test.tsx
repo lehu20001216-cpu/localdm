@@ -1,9 +1,10 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
+import { SingleSideCardCover } from '../src/components/SingleSideCardCover';
 import { parseCatalog, type ClueCard, type ClueGroupMeta } from '../src/data/models';
 import { orderCards } from '../src/screens/utils/clueBindings';
-import { clueGroupFlowRank, resolveClueGroupLabel, sanitizeClueGroupLabel } from '../src/utils/clueIndex';
-import type { V2Clue } from '../src/v2/ClueCard';
+import { clueGroupFlowRank, formatClueCoverNumber, resolveClueGroupLabel, sanitizeClueGroupLabel } from '../src/utils/clueIndex';
+import { ClueFace, type V2Clue } from '../src/v2/ClueCard';
 import { CluesView } from '../src/v2/CluesView';
 import { V2Provider } from '../src/v2/theme';
 
@@ -25,6 +26,9 @@ jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('expo-linear-gradient', () => ({ LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null }));
 jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
+jest.mock('../src/theme/ThemeContext', () => ({
+  useTheme: () => ({ ink: '#EDE6DA', brass: '#C9A86A', ink3: '#998E7C' }),
+}));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
@@ -93,13 +97,31 @@ jest.mock('react-native-reanimated', () => {
 });
 jest.mock('react-native', () => {
   const React = require('react');
-  const mk = (tag: string) => ({ children, testID, onPress, accessibilityLabel, accessibilityRole }: any) =>
+  const flatten = (s: any): Record<string, any> =>
+    Array.isArray(s) ? Object.assign({}, ...s.filter(Boolean).map(flatten)) : s && typeof s === 'object' ? s : {};
+  const mk = (tag: string) => ({
+    children,
+    testID,
+    onPress,
+    accessibilityLabel,
+    accessibilityRole,
+    numberOfLines,
+    ellipsizeMode,
+    adjustsFontSizeToFit,
+    minimumFontScale,
+    style,
+  }: any) =>
     React.createElement(
       tag,
       {
         'data-testid': testID,
         'aria-label': accessibilityLabel,
         role: accessibilityRole,
+        'data-number-of-lines': numberOfLines !== undefined ? String(numberOfLines) : undefined,
+        'data-ellipsize-mode': ellipsizeMode,
+        'data-adjusts-font-size-to-fit': adjustsFontSizeToFit !== undefined ? String(adjustsFontSizeToFit) : undefined,
+        'data-minimum-font-scale': minimumFontScale !== undefined ? String(minimumFontScale) : undefined,
+        'data-style': style !== undefined ? JSON.stringify(flatten(style)) : undefined,
         onClick: onPress,
       },
       children,
@@ -108,7 +130,7 @@ jest.mock('react-native', () => {
     Platform: { OS: 'ios', select: (obj: any) => obj.ios ?? obj.default },
     StyleSheet: {
       create: (s: any) => s,
-      flatten: (s: any) => (Array.isArray(s) ? Object.assign({}, ...s) : s ?? {}),
+      flatten,
       absoluteFill: {},
       absoluteFillObject: {},
       hairlineWidth: 1,
@@ -301,6 +323,293 @@ describe('AI 线索分组名称清洗与游戏流程排序', () => {
     expect(textFallback).not.toContain('/');
     expect(textFallback).not.toContain('\\');
     expect(textFallback).not.toContain('2.线索');
+
+    act(() => {
+      root.unmount();
+    });
+    dom.window.close();
+  });
+});
+
+describe('无卡背图片线索卡兜底卡背样式与防剧透', () => {
+  test('formatClueCoverNumber 在 1-99 补零为两位数，超过 99 按实际数字展示', () => {
+    expect(formatClueCoverNumber(1)).toBe('01');
+    expect(formatClueCoverNumber(2)).toBe('02');
+    expect(formatClueCoverNumber(3)).toBe('03');
+    expect(formatClueCoverNumber(9)).toBe('09');
+    expect(formatClueCoverNumber(41)).toBe('41');
+    expect(formatClueCoverNumber(99)).toBe('99');
+    expect(formatClueCoverNumber(100)).toBe('100');
+    expect(formatClueCoverNumber(128)).toBe('128');
+    expect(formatClueCoverNumber(0)).toBe('01');
+    expect(formatClueCoverNumber(-3)).toBe('01');
+  });
+
+  test('CluesView 无卡背图片线索卡展示组内唯一序号与清洗后分组名，不暴露原始路径或剧透，并具备单行防折行排版属性', () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
+    (globalThis as any).window = dom.window;
+    (globalThis as any).document = dom.window.document;
+    const container = dom.window.document.getElementById('root')!;
+    const root = createRoot(container);
+
+    const rawDirtyGroup = '2.线索/下 41/人物线索';
+    const clueGroups: ClueGroupMeta[] = [
+      { rawKey: rawDirtyGroup, displayName: '第二轮人物', sortOrder: 0 },
+    ];
+    const spoilerCards: ClueCard[] = [
+      makeCard('sp-1', rawDirtyGroup, {
+        sourceOrder: 1,
+        hasBack: false,
+        displayName: '真凶林墨的带血手套',
+        inspectedText: '林墨在书房暗格藏匿了凶器',
+      }),
+      makeCard('sp-2', rawDirtyGroup, {
+        sourceOrder: 2,
+        hasBack: false,
+        displayName: '地下室毒药配方',
+        inspectedText: '管家在红酒中投毒',
+      }),
+      makeCard('sp-3', rawDirtyGroup, {
+        sourceOrder: 3,
+        hasBack: false,
+        displayName: '密室逃生暗道图',
+        inspectedText: '死者生前留下的遗嘱秘密',
+      }),
+      makeCard('sp-105', rawDirtyGroup, {
+        sourceOrder: 105,
+        hasBack: false,
+        displayName: '终极真相密信',
+        inspectedText: '真正的幕后主使是周医生',
+      }),
+    ];
+
+    const clues: V2Clue[] = spoilerCards.map(card => ({
+      id: card.cardId,
+      group: card.groupName,
+      order: card.sourceOrder,
+      ratio: 0.72,
+      backRatio: 0.72,
+      hasBack: false,
+      showBack: false,
+      opened: false,
+      seen: false,
+      fresh: false,
+      bookmarked: false,
+    }));
+
+    act(() => {
+      root.render(
+        <V2Provider dark={false} glass="solid" reduced>
+          <CluesView
+            frame={{
+              fresh: [],
+              availableSections: ['book', 'cards', 'talk', 'whisper'],
+              onSection: () => {},
+              seat: { name: '侦探', avatar: null, admin: false },
+              onSeat: () => {},
+              onDevices: () => {},
+              phase: { number: 1, name: '搜证' },
+              onPhase: () => {},
+              network: 'online',
+              onReconnect: () => {},
+              onSettings: () => {},
+            }}
+            clues={clues}
+            groups={[{ key: rawDirtyGroup, paused: false }]}
+            groupName={raw => resolveClueGroupLabel(raw, clueGroups)}
+            image={() => null}
+            matches={() => true}
+            layout="fan"
+            onLayout={() => {}}
+            onFlip={() => {}}
+            onToggleSeen={() => {}}
+            onShown={() => {}}
+            onViewer={() => {}}
+            scope="cover-test"
+            openId={null}
+            onOpened={() => {}}
+            toast={null}
+          />
+        </V2Provider>,
+      );
+    });
+
+    const expectedSeqs: Record<string, string> = {
+      'sp-1': '01',
+      'sp-2': '02',
+      'sp-3': '03',
+      'sp-105': '105',
+    };
+
+    for (const [id, expectedSeq] of Object.entries(expectedSeqs)) {
+      const coverEl = container.querySelector(`[data-testid="clue-cover-${id}"]`);
+      const numEl = container.querySelector(`[data-testid="clue-cover-number-${id}"]`);
+      const groupEl = container.querySelector(`[data-testid="clue-cover-group-${id}"]`);
+      expect(coverEl).not.toBeNull();
+      expect(numEl?.textContent).toBe(expectedSeq);
+      expect(groupEl?.textContent).toBe('第二轮人物');
+
+      // 防折行/单行省略与自动缩放属性
+      expect(numEl?.getAttribute('data-number-of-lines')).toBe('1');
+      expect(numEl?.getAttribute('data-adjusts-font-size-to-fit')).toBe('true');
+      expect(groupEl?.getAttribute('data-number-of-lines')).toBe('1');
+      expect(groupEl?.getAttribute('data-adjusts-font-size-to-fit')).toBe('true');
+      expect(groupEl?.getAttribute('data-ellipsize-mode')).toBe('tail');
+
+      // 统一排版属性：大号序号 + 小号分组名 + 行高与内边距
+      const coverStyle = JSON.parse(coverEl!.getAttribute('data-style')!);
+      const numStyle = JSON.parse(numEl!.getAttribute('data-style')!);
+      const groupStyle = JSON.parse(groupEl!.getAttribute('data-style')!);
+      expect(coverStyle.paddingHorizontal).toBeGreaterThan(0);
+      expect(coverStyle.paddingVertical).toBeGreaterThan(0);
+      expect(numStyle.fontSize).toBeGreaterThan(groupStyle.fontSize);
+      expect(numStyle.lineHeight).toBeGreaterThanOrEqual(numStyle.fontSize);
+      expect(groupStyle.lineHeight).toBeGreaterThanOrEqual(groupStyle.fontSize);
+    }
+
+    const fullText = container.textContent ?? '';
+    // 严禁出现原始路径、斜杠或数字前缀
+    expect(fullText).not.toContain('2.线索');
+    expect(fullText).not.toContain('下 41');
+    expect(fullText).not.toContain('/');
+    expect(fullText).not.toContain('\\');
+
+    // 严禁泄露任何线索正文/剧透字段
+    for (const card of spoilerCards) {
+      expect(fullText).not.toContain(card.displayName);
+      if (card.inspectedText) {
+        expect(fullText).not.toContain(card.inspectedText);
+      }
+    }
+    expect(fullText).not.toContain('林墨');
+    expect(fullText).not.toContain('周医生');
+
+    // 同组 sourceOrder 冲突时仍保证组内唯一序号 01 / 02 / 03
+    const duplicateOrderClues: V2Clue[] = ['dup-a', 'dup-b', 'dup-c'].map(id => ({
+      id,
+      group: rawDirtyGroup,
+      order: 1,
+      ratio: 1.4,
+      backRatio: 1.4,
+      hasBack: false,
+      showBack: false,
+      opened: false,
+      seen: false,
+      fresh: false,
+    }));
+    act(() => {
+      root.render(
+        <V2Provider dark={false} glass="solid" reduced>
+          <CluesView
+            frame={{
+              fresh: [],
+              availableSections: ['book', 'cards', 'talk', 'whisper'],
+              onSection: () => {},
+              seat: { name: '侦探', avatar: null, admin: false },
+              onSeat: () => {},
+              onDevices: () => {},
+              phase: { number: 1, name: '搜证' },
+              onPhase: () => {},
+              network: 'online',
+              onReconnect: () => {},
+              onSettings: () => {},
+            }}
+            clues={duplicateOrderClues}
+            groups={[{ key: rawDirtyGroup, paused: false }]}
+            groupName={raw => resolveClueGroupLabel(raw, clueGroups)}
+            image={() => null}
+            matches={() => true}
+            layout="grid"
+            onLayout={() => {}}
+            onFlip={() => {}}
+            onToggleSeen={() => {}}
+            onShown={() => {}}
+            onViewer={() => {}}
+            scope="dup-test"
+            openId={null}
+            onOpened={() => {}}
+            toast={null}
+          />
+        </V2Provider>,
+      );
+    });
+    expect(container.querySelector('[data-testid="clue-cover-number-dup-a"]')?.textContent).toBe('01');
+    expect(container.querySelector('[data-testid="clue-cover-number-dup-b"]')?.textContent).toBe('02');
+    expect(container.querySelector('[data-testid="clue-cover-number-dup-c"]')?.textContent).toBe('03');
+
+    act(() => {
+      root.unmount();
+    });
+    dom.window.close();
+  });
+
+  test('ClueFace 与 SingleSideCardCover 在降级传入脏路径时自动前端兜底清洗且绝不泄露剧透标题', () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
+    (globalThis as any).window = dom.window;
+    (globalThis as any).document = dom.window.document;
+    const container = dom.window.document.getElementById('root')!;
+    const root = createRoot(container);
+
+    const dirtyRaw = '2.线索/下 41/人物线索';
+    const portraitClue: V2Clue = {
+      id: 'raw-portrait',
+      group: dirtyRaw,
+      order: 2,
+      ratio: 0.68,
+      backRatio: 0.68,
+      hasBack: false,
+      showBack: false,
+      opened: false,
+      seen: false,
+      fresh: false,
+    };
+    const legacyCard = makeCard('legacy-1', dirtyRaw, {
+      sourceOrder: 3,
+      hasBack: false,
+      displayName: '绝密剧透：张管家就是幕后黑手',
+      inspectedText: '张管家亲手调换了遗嘱',
+    });
+
+    act(() => {
+      root.render(
+        <V2Provider dark={false} glass="solid" reduced>
+          <ClueFace
+            clue={portraitClue}
+            side="cover"
+            image={() => null}
+            size="thumb"
+            height={320}
+            radius={12}
+            groupName={dirtyRaw}
+          />
+          <SingleSideCardCover card={legacyCard} />
+        </V2Provider>,
+      );
+    });
+
+    const v2Num = container.querySelector('[data-testid="clue-cover-number-raw-portrait"]');
+    const v2Group = container.querySelector('[data-testid="clue-cover-group-raw-portrait"]');
+    expect(v2Num?.textContent).toBe('02');
+    expect(v2Group?.textContent).toBe('第二轮人物');
+    expect(v2Group?.getAttribute('data-number-of-lines')).toBe('1');
+    expect(v2Group?.getAttribute('data-ellipsize-mode')).toBe('tail');
+
+    const legacyNum = container.querySelector('[data-testid="single-side-cover-number-legacy-1"]');
+    const legacyGroup = container.querySelector('[data-testid="single-side-cover-group-legacy-1"]');
+    expect(legacyNum?.textContent).toBe('03');
+    expect(legacyGroup?.textContent).toBe('第二轮人物');
+    expect(legacyNum?.getAttribute('data-number-of-lines')).toBe('1');
+    expect(legacyGroup?.getAttribute('data-number-of-lines')).toBe('1');
+    expect(legacyGroup?.getAttribute('data-adjusts-font-size-to-fit')).toBe('true');
+    expect(legacyGroup?.getAttribute('data-ellipsize-mode')).toBe('tail');
+
+    const text = container.textContent ?? '';
+    expect(text).not.toContain('2.线索');
+    expect(text).not.toContain('下 41');
+    expect(text).not.toContain('/');
+    expect(text).not.toContain('\\');
+    expect(text).not.toContain('绝密剧透');
+    expect(text).not.toContain('张管家');
 
     act(() => {
       root.unmount();
