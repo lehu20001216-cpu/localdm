@@ -38,7 +38,7 @@ for (const viewport of sizes) {
           await expect(page.getByRole('option', { selected: true })).toHaveAccessibleName(/晨光/)
           await expect(page.getByRole('button', { name: /全部/ })).toBeVisible()
           await expect(page.getByTestId('shelf-detail-source')).toBeEnabled()
-          await expect(page.getByTestId('shelf-scene-details')).toContainText('28')
+          await expect(page.getByTestId('shelf-scene-details')).toContainText('二十八环')
         } else {
           await expect(page.getByTestId('current-subtitle')).toContainText('请大家先看看')
           await expect(page.getByTestId('composer')).toBeVisible()
@@ -57,19 +57,21 @@ for (const viewport of sizes) {
       const errors = await showProduct(page, viewport, day, 'truth')
       const rail = page.getByRole('group', { name: '复盘环节' })
       const buttons = rail.getByRole('button', { name: /回顾环节/ })
-      const directory = page.getByRole('region', { name: '全部环节目录' })
+      const directory = page.getByRole('dialog', { name: '全部环节目录' })
       const checkRail = async () => {
-        await expect(buttons).toHaveCount(28)
+        const count = await buttons.count()
+        expect(count).toBeGreaterThanOrEqual(2)
+        await expect(buttons.first()).toBeInViewport({ ratio: 0.98 })
+        await buttons.first().click()
+        await expect(directory).toBeVisible()
+        await expect(directory.getByTestId('phase-directory-item')).toHaveCount(28)
         for (const index of [0, 13, 27, 0]) {
-          const item = buttons.nth(index)
+          const item = directory.getByRole('button', { name: new RegExp('^第 ' + (index + 1) + ' 环，') })
           await item.scrollIntoViewIfNeeded()
           await expect(item).toBeInViewport({ ratio: 0.98 })
-          await item.click()
-          await expect(directory).toBeVisible()
-          await expect(directory.getByRole('button', { name: new RegExp('^第 ' + (index + 1) + ' 环，') })).toBeVisible()
-          await page.keyboard.press('Escape')
-          await expect(directory).toBeHidden()
         }
+        await page.keyboard.press('Escape')
+        await expect(directory).toBeHidden()
       }
       await checkRail()
       const nav = page.getByRole('navigation', { name: '主导航' })

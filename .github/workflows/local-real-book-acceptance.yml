@@ -1,0 +1,102 @@
+# 仓库所有者本机 Windows 自托管 Runner 商业实本验收工作流
+#
+# 安全与版权红线：
+# 1. 仅允许 workflow_dispatch 手动触发，绝不对外部 PR 或定时自动开放。
+# 2. 强制要求 github.actor == github.repository_owner 才可执行。
+# 3. 严禁把商业剧本原件或私密真相提交到仓库，也严禁作为 GitHub Actions Artifact 上传。
+#
+# 本机自托管 Runner 配置说明（Windows 11）：
+# 1. 在 GitHub 仓库 Settings -> Actions -> Runners -> New self-hosted runner 选择 Windows x64。
+# 2. 运行 config.cmd 注册时，为 Runner 添上标签：self-hosted, windows, localdm-real-book
+# 3. 在该 Windows 机器的系统环境变量中设置 LOCALDM_REAL_BOOK_DIR 指向本机私有实本目录
+#    （该目录应包含本地实本与对应的 expected.json；不入库、不上传）。
+# 4. 建议将 Runner 以交互式桌面用户身份运行，以便同时覆盖本机中文 TTS 音色与 WebView2 宿主测试。
+
+name: 本机实本验收（Self-Hosted Windows）
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 要验收的分支或提交（默认当前触发分支）
+        required: false
+      real_book_dir:
+        description: 可选：覆盖本机实本目录路径（留空则使用 Runner 环境变量 LOCALDM_REAL_BOOK_DIR）
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-real-book-acceptance
+  cancel-in-progress: false
+
+jobs:
+  real-book-acceptance:
+    if: github.actor == github.repository_owner
+    runs-on: [self-hosted, windows, localdm-real-book]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: 校验本机实本目录存在且未混入仓库跟踪文件
+        shell: pwsh
+        env:
+          INPUT_REAL_BOOK_DIR: ${{ inputs.real_book_dir }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bookDir = if ($env:INPUT_REAL_BOOK_DIR) { $env:INPUT_REAL_BOOK_DIR } else { $env:LOCALDM_REAL_BOOK_DIR }
+          if (-not $bookDir -or -not (Test-Path -LiteralPath $bookDir)) {
+            throw "未找到本机实本目录。请在本机 Runner 设置 LOCALDM_REAL_BOOK_DIR 或在手动触发时传入 real_book_dir。"
+          }
+          $expected = Join-Path $bookDir 'expected.json'
+          if (-not (Test-Path -LiteralPath $expected)) {
+            throw "本机实本目录缺少 expected.json（路径内容不输出到公网日志）。"
+          }
+          # 确保私有实本目录不在 git 跟踪范围内
+          $tracked = git ls-files --error-unmatch -- "$bookDir" 2>$null
+          if ($LASTEXITCODE -eq 0 -and $tracked) {
+            throw "安全门禁阻止：实本目录不得被 git 跟踪。"
+          }
+          "LOCALDM_RESOLVED_BOOK_DIR=$bookDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "本机实本目录校验通过（路径内容不输出到公网日志）。"
+
+      - name: 运行行为不变量探针与 Windows 全量核心/宿主/中文 TTS 测试
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/invariants/mutate.py --check
+          if ($LASTEXITCODE -ne 0) { throw "行为不变量探针失败" }
+
+          dotnet build LocalDm.slnx -p:SkipPcUiBuild=true
+          if ($LASTEXITCODE -ne 0) { throw "dotnet build 失败" }
+
+          dotnet test tests/LocalDm.Core.Tests --no-build
+          if ($LASTEXITCODE -ne 0) { throw "LocalDm.Core.Tests 失败" }
+
+          # 本机 Windows 具备真实中文系统音色，不跳过 TtsServiceTests
+          dotnet test tests/LocalDm.Tests --no-build --max-threads 2
+          if ($LASTEXITCODE -ne 0) { throw "LocalDm.Tests 失败" }
+
+      - name: 运行本机实本导入与防泄密验收
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:LOCALDM_REAL_BOOK_DIR = $env:LOCALDM_RESOLVED_BOOK_DIR
+          # 仅执行只读验证并输出汇总，不打印剧透原文、不上传任何实本文件
+          dotnet test tests/LocalDm.Core.Tests --no-build --filter-class "LocalDm.Tests.ImportCoverageTests"
+          if ($LASTEXITCODE -ne 0) { throw "ImportCoverageTests 实本防泄密验证失败" }
+
+      - name: 汇总本机验收结论（零剧透、零附件上传）
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### 本机 Windows 实本验收汇总"
+            echo ""
+            echo "- 执行者：\`${{ github.actor }}\`（已通过 \`repository_owner\` 身份门禁）"
+            echo "- Runner：\`[self-hosted, windows, localdm-real-book]\`"
+            echo "- 隐私保护：本次运行未上传任何商业剧本、截图或私有真值文件。"
+          } >> "$GITHUB_STEP_SUMMARY"

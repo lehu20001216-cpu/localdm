@@ -194,20 +194,20 @@ public sealed class TabletSwitchableTests
     public async Task Reset_exception_is_observed_and_logged_without_unobserved_task_exception()
     {
         var tempLogDir = Path.Combine(Path.GetTempPath(), "localdm-reset-log-" + Guid.NewGuid().ToString("N"));
-        var previousLogFolder = RunLog.Folder;
         var unobserved = new List<Exception>();
         void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs e)
         {
             lock (unobserved) { unobserved.Add(e.Exception); }
         }
 
-        RunLog.Folder = tempLogDir;
         TaskScheduler.UnobservedTaskException += OnUnobserved;
         try
         {
             var content = new SwitchableTabletContent();
             content.Set(new FakeContent());
-            var state = new TabletSpikeState(content);
+            var state = new TabletSpikeState(
+                content,
+                logWriter: (tag, detail) => RunLog.WriteTo(tempLogDir, tag, detail));
             Assert.True(state.TryClaim("dev-1", "r1"));
             var genBefore = state.ContentGeneration;
 
@@ -234,7 +234,6 @@ public sealed class TabletSwitchableTests
         finally
         {
             TaskScheduler.UnobservedTaskException -= OnUnobserved;
-            RunLog.Folder = previousLogFolder;
             if (Directory.Exists(tempLogDir))
             {
                 Directory.Delete(tempLogDir, recursive: true);

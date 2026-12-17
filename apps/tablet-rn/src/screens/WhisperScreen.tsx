@@ -2,11 +2,8 @@ import { ActionPressable } from '../components/ActionPressable';
 import { toggleButtonA11y } from '../components/webAria';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
-import { IOSOutputFormat, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
-import { File } from 'expo-file-system';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AppState,
   FlatList,
   Keyboard,
   Platform,
@@ -43,8 +40,7 @@ import { renderMarkdownBold } from '../components/markdownText';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { useAppState } from '../data/AppStateContext';
 import { useAppSelector } from '../data/useAppSelector';
-import { defaultAppleSpeechController } from '../data/appleSpeechStrategy';
-import { useAndroidPcmRecorder } from '../data/useAndroidPcmRecorder';
+import { useVoiceRecorderController } from '../data/useVoiceRecorderController';
 import type { TabletApi } from '../data/api';
 import {
   type AvatarChoice,
@@ -57,7 +53,6 @@ import {
 } from '../data/chatAvatar';
 import type { ClueCard, PrivateMessage, Role } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
-import { isNativeAppleSpeechAvailable } from '../data/nativeBridge';
 import { useTheme } from '../theme/ThemeContext';
 import { hitArea } from '../theme/touch';
 import { LEADING, SPACE, TYPE_SCALE, alpha, dur } from '../theme/design';
@@ -76,22 +71,6 @@ const EMPTY_WHISPER_DRAFT: WhisperDraftState = {
   attachedCardIds: [],
 };
 
-const WHISPER_PCM_PRESET = {
-  ...RecordingPresets.HIGH_QUALITY,
-  extension: Platform.OS === 'ios' ? '.wav' : RecordingPresets.HIGH_QUALITY.extension,
-  sampleRate: 16000,
-  numberOfChannels: 1,
-  ios: {
-    ...RecordingPresets.HIGH_QUALITY.ios,
-    outputFormat: IOSOutputFormat.LINEARPCM,
-    sampleRate: 16000,
-    numberOfChannels: 1,
-    linearPCMBitDepth: 16,
-    linearPCMIsBigEndian: false,
-    linearPCMIsFloat: false,
-  },
-};
-
 function normalizeWhisperCardIds(draft: WhisperDraftState): string[] {
   if (draft.attachedCardIds && draft.attachedCardIds.length > 0) {
     return draft.attachedCardIds.slice(0, MAX_ATTACHED_CARDS);
@@ -104,22 +83,6 @@ export interface FailedWhisperItem {
   text: string;
   attachedCardIds: string[];
   error: string;
-}
-
-const WHISPER_STOP_TIMEOUT_MS = 5000;
-
-async function stopWhisperRecorderWithTimeout(stopPromise: Promise<unknown>): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    await Promise.race([
-      stopPromise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('录音停止超时')), WHISPER_STOP_TIMEOUT_MS);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
 
 function makeRequestId(): string {
@@ -689,8 +652,8 @@ const WhisperComposer = React.memo(function WhisperComposer({
   const myRoleId = useAppSelector((s) => s.myRoleId);
   const sessionId = useAppSelector((s) => s.sessionId);
   const generation = useAppSelector((s) => s.generation);
-  const taskIdentityEpoch = useAppSelector((s) => s.taskIdentityEpoch);
-  const api = useAppSelector((s) => s.api);
+  useAppSelector((s) => s.taskIdentityEpoch);
+  useAppSelector((s) => s.api);
   const hostSpeaking = useAppSelector((s) => s.hostSpeaking);
   const hostBusy = useAppSelector((s) => s.hostBusy);
   const pendingWhisper = useAppSelector((s) => s.pendingWhisper);
@@ -728,35 +691,10 @@ const WhisperComposer = React.memo(function WhisperComposer({
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerDraftIds, setPickerDraftIds] = useState<string[]>([]);
-  const [voiceMode, setVoiceMode] = useState<'idle' | 'preparing' | 'recording' | 'transcribing'>('idle');
-  const [secs, setSecs] = useState(0);
   const mountedRef = useRef(true);
-  const voiceModeRef = useRef(voiceMode);
-  voiceModeRef.current = voiceMode;
-  const recordingIdentityRef = useRef<ReturnType<typeof captureTaskIdentity>>(null);
-  const expoRecorder = useAudioRecorder(WHISPER_PCM_PRESET);
-  const androidRecorder = useAndroidPcmRecorder();
-  const recorder = androidRecorder ?? expoRecorder;
-  const recorderRef = useRef(recorder);
-  recorderRef.current = recorder;
-  const voiceLimitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const updateVoiceMode = (next: typeof voiceMode) => {
-    voiceModeRef.current = next;
-    if (mountedRef.current) setVoiceMode(next);
-  };
 
   useEffect(() => () => {
     mountedRef.current = false;
-    if (voiceLimitTimerRef.current) clearTimeout(voiceLimitTimerRef.current);
-    const active = recorderRef.current;
-    if (voiceModeRef.current === 'recording' || voiceModeRef.current === 'preparing') {
-      void stopWhisperRecorderWithTimeout(active.stop()).then(() => {
-        if (active.uri) {
-          try { new File(active.uri).delete(); } catch { /* 临时录音只在当前页使用。 */ }
-        }
-      }).catch(() => {}).finally(() => { void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {}); });
-    }
   }, []);
 
   const activeRequestIdRef = useRef<string | null>(null);
@@ -813,193 +751,29 @@ const WhisperComposer = React.memo(function WhisperComposer({
     [setDraftState],
   );
 
-  const handleStartVoice = async () => {
-    if (Platform.OS === 'web') {
-      setError('浏览器暂不支持私聊录音，请直接输入文字');
-      return;
-    }
-    if (voiceModeRef.current !== 'idle') return;
-    if (hostBusy && !hostSpeaking) {
-      setError('主持人正在回应，请稍后再试');
-      return;
-    }
-    if (hostSpeaking) {
-      app.stopSpeaking();
-    }
-    const identity = captureTaskIdentity(app);
-    if (!identity || !identity.sessionId || identity.generation === null || !identity.roleId) {
-      setError('连上主持电脑并认领角色后可使用私聊语音输入');
-      return;
-    }
-    recordingIdentityRef.current = identity;
-    const isCurrent = () => mountedRef.current && recordingIdentityRef.current === identity && isTaskIdentityCurrent(app, identity);
-    updateVoiceMode('preparing');
-    setError(null);
-    try {
-      const { granted } = await requestRecordingPermissionsAsync();
-      if (!granted || !isCurrent()) {
-        if (!granted && isCurrent()) setError('请允许使用麦克风');
-        recordingIdentityRef.current = null;
-        updateVoiceMode('idle');
-        return;
-      }
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      if (!isCurrent()) {
-        recordingIdentityRef.current = null;
-        updateVoiceMode('idle');
-        void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
-        return;
-      }
-      if (Platform.OS === 'android' && !androidRecorder) throw new Error('安卓 PCM 录音模块不可用');
-      await recorder.prepareToRecordAsync();
-      if (!isCurrent()) {
-        try {
-          await stopWhisperRecorderWithTimeout(recorder.stop());
-        } catch {
-          // ignore
-        }
-        if (recorder.uri) {
-          try { new File(recorder.uri).delete(); } catch { /* ignore */ }
-        }
-        recordingIdentityRef.current = null;
-        updateVoiceMode('idle');
-        return;
-      }
-      recorder.record();
-      updateVoiceMode('recording');
-      voiceLimitTimerRef.current = setTimeout(() => { void handleStopVoice(); }, 60_000);
-    } catch (error) {
-      if (isCurrent()) setError(`录音失败：${String(error)}`);
-      recordingIdentityRef.current = null;
-      updateVoiceMode('idle');
-      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
-    }
-  };
-
-  const handleStopVoice = async () => {
-    if (voiceModeRef.current === 'preparing') {
-      await handleCancelVoice();
-      return;
-    }
-    if (voiceModeRef.current !== 'recording') return;
-    if (voiceLimitTimerRef.current) clearTimeout(voiceLimitTimerRef.current);
-    voiceLimitTimerRef.current = null;
-    const identity = recordingIdentityRef.current;
-    if (!identity) return;
-    const isCurrent = () => mountedRef.current && recordingIdentityRef.current === identity && isTaskIdentityCurrent(app, identity);
-    updateVoiceMode('transcribing');
-    try {
-      await stopWhisperRecorderWithTimeout(recorder.stop());
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
-      const uri = recorder.uri;
-      if (!uri) throw new Error('未录到声音，请重新录音');
-      const file = new File(uri);
-      try {
-        const wav = await file.bytes();
-        if (!isCurrent()) return;
-        const isWav = wav.length > 44 && String.fromCharCode(...wav.subarray(0, 4)) === 'RIFF' &&
-          String.fromCharCode(...wav.subarray(8, 12)) === 'WAVE';
-        if (Platform.OS === 'ios' && !isWav) throw new Error('没有收到有效的 WAV 录音，请重新录音');
-        let transcriptionError: string | null = null;
-        const result = await defaultAppleSpeechController.transcribeWithFallback({
-          fileUri: uri,
-          wavBytes: wav,
-          isCurrent,
-          fallbackToServer: async () => {
-            const response = await identity.api.transcribeWhisperAudio(wav, isWav ? 'audio/wav' : undefined);
-            if (!isCurrent()) return null;
-            if (response.status !== 200) {
-              transcriptionError = response.status === 429 ? '语音识别队列繁忙，请稍后重新录音' :
-                response.status === 408 ? '语音识别等待超时，请重试' :
-                  response.status === 503 ? '电脑语音模型未就绪，请检查主持端语音设置' :
-                    response.status === 403 ? '请先认领角色，再使用私聊语音' : `识别失败（${response.status}），请重试`;
-              return null;
-            }
-            const payload: unknown = JSON.parse(await response.text());
-            const text = typeof payload === 'object' && payload !== null && 'text' in payload && typeof payload.text === 'string'
-              ? payload.text.trim() : '';
-            return text ? { text, serverRecordingSaved: false } : null;
-          },
-        });
-        if (!isCurrent()) return;
-        if (!result) {
-          setError(transcriptionError ?? '未识别到有效语音，请重试');
-          return;
-        }
-        const before = draftRef.current;
-        const separator = /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(result.text) ? ' ' : '';
-        const after = (before + separator + result.text).slice(0, 300);
-        if (after === before) {
-          setError(before.length >= 300 ? '输入框已满，先编辑或发送当前内容' : '未识别到有效语音');
-          return;
-        }
-        draftRef.current = after;
-        setDraftState((previous) => ({ ...previous, text: after, voiceInsertion: { before, after } }));
-      } finally {
-        try { file.delete(); } catch { /* 临时录音只在当前页使用。 */ }
-      }
-    } catch (error) {
-      if (isCurrent()) setError(`语音识别失败：${String(error)}`);
-    } finally {
-      recordingIdentityRef.current = null;
-      updateVoiceMode('idle');
-    }
-  };
-
-  const handleCancelVoice = async () => {
-    if (voiceModeRef.current !== 'recording' && voiceModeRef.current !== 'preparing') return;
-    if (voiceLimitTimerRef.current) clearTimeout(voiceLimitTimerRef.current);
-    voiceLimitTimerRef.current = null;
-    recordingIdentityRef.current = null;
-    updateVoiceMode('idle');
-    try {
-      await stopWhisperRecorderWithTimeout(recorder.stop());
-      if (recorder.uri) {
-        try { new File(recorder.uri).delete(); } catch { /* ignore */ }
-      }
-    } catch { /* 取消录音时尽力清理临时文件。 */ }
-    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
-  };
-
-  useEffect(() => {
-    if (Platform.OS === 'ios' && isNativeAppleSpeechAvailable()) void defaultAppleSpeechController.warmUp();
-  }, []);
-
-  useEffect(() => {
-    if (typeof AppState?.addEventListener !== 'function') return;
-    const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'background' && (voiceModeRef.current === 'preparing' || voiceModeRef.current === 'recording')) {
-        void handleCancelVoice();
-      }
-    });
-    return () => {
-      sub?.remove?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (voiceMode !== 'preparing' && voiceMode !== 'recording') {
-      setSecs(0);
-      return;
-    }
-    const t0 = Date.now();
-    const id = setInterval(() => {
-      const s = Math.floor((Date.now() - t0) / 1000);
-      setSecs(s);
-      if (s >= 60 && voiceModeRef.current === 'recording') {
-        clearInterval(id);
-        void handleStopVoice();
-      }
-    }, 250);
-    return () => clearInterval(id);
-  }, [voiceMode]);
-
-  useEffect(() => {
-    const identity = recordingIdentityRef.current;
-    if (identity && voiceModeRef.current !== 'transcribing' && !isTaskIdentityCurrent(app, identity)) {
-      void handleCancelVoice();
-    }
-  }, [app, api, generation, myRoleId, sessionId, taskIdentityEpoch]);
+  const { voiceMode, secs, toggleVoice } = useVoiceRecorderController({
+    app,
+    hostBusy,
+    hostSpeaking,
+    getDraft: () => draftRef.current,
+    messages: {
+      webUnsupported: '浏览器暂不支持私聊录音，请直接输入文字',
+      requireRole: '连上主持电脑并认领角色后可使用私聊语音输入',
+      emptyRecording: '未录到声音，请重新录音',
+      invalidWav: '没有收到有效的 WAV 录音，请重新录音',
+      forbidden: '请先认领角色，再使用私聊语音',
+      emptyRecognition: '未识别到有效语音，请重试',
+      emptyFallback: '未识别到有效语音，请重试',
+    },
+    onError: setError,
+    onStartAttempt: () => setError(null),
+    uploadAudio: ({ identity, wav, contentType }) =>
+      identity.api.transcribeWhisperAudio(wav, contentType),
+    onCommit: ({ before, after }) => {
+      draftRef.current = after;
+      setDraftState((previous) => ({ ...previous, text: after, voiceInsertion: { before, after } }));
+    },
+  });
 
   const updateAttachedCardIds = useCallback(
     (cardIds: string[]) => {
@@ -1106,10 +880,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
       onOfflineSend: () => setError('离线，草稿已保留，联网后请手动发送'),
       tip: error, onDismissTip: () => setError(null),
       voiceState: voiceMode === 'preparing' ? 'recording' : voiceMode, voiceSeconds: secs,
-      onMicPress: () => {
-        if (voiceModeRef.current === 'idle') void handleStartVoice();
-        else if (voiceModeRef.current === 'preparing' || voiceModeRef.current === 'recording') void handleStopVoice();
-      },
+      onMicPress: toggleVoice,
       canUndoVoice,
       onUndoVoice: () => {
         if (!insertion || !canUndoVoice || draftRef.current !== insertion.after) return;
@@ -1216,10 +987,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
               accessibilityLabel={voiceMode === 'preparing' || voiceMode === 'recording' ? '结束录音' : '开始私聊语音输入'}
               disabled={voiceMode === 'transcribing'}
               hitSlop={6}
-              onPress={() => {
-                if (voiceMode === 'idle') void handleStartVoice();
-                else if (voiceMode === 'preparing' || voiceMode === 'recording') void handleStopVoice();
-              }}
+              onPress={toggleVoice}
               style={[
                 styles.circleBtn,
                 {

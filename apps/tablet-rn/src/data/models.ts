@@ -381,6 +381,16 @@ export interface HintTopicState {
   isSolved: boolean;
 }
 
+export type RoundCountdownStatus = 'Idle' | 'Running' | 'Paused' | 'Expired';
+
+export interface RoundCountdown {
+  status: RoundCountdownStatus;
+  totalSeconds: number;
+  remainingSeconds: number;
+  targetUtc?: string | null;
+  version: number;
+}
+
 export interface TableUi {
   hostModelLabel?: HostModelLabel;
   paletteOverrides?: PalettePair;
@@ -407,6 +417,8 @@ export interface TableUi {
   hintTopics?: string[];
   hintTopicStates?: HintTopicState[];
   hostActions?: { opening: boolean; askStatus: boolean; askRules: boolean; replay: boolean; confirmCorrection: boolean; dismissCorrection: boolean; correctionId: string | null; correctionText: string | null } | null;
+  countdown?: RoundCountdown | null;
+  phaseElapsedSeconds?: number;
 }
 
 export interface TabletSubmissionOwnView {
@@ -694,7 +706,158 @@ export function parseTableUi(j: Record<string, unknown>): TableUi {
     reviewPageCount: typeof j.reviewPageCount === 'number' ? Math.trunc(j.reviewPageCount) : 0,
     hintTopics: parseStringArray(j.hintTopics) ?? [],
     hintTopicStates: parseHintTopicStates(j.hintTopicStates),
+    countdown: parseRoundCountdown(j.countdown),
+    ...(typeof j.phaseElapsedSeconds === 'number' && Number.isFinite(j.phaseElapsedSeconds) && j.phaseElapsedSeconds >= 0
+      ? { phaseElapsedSeconds: Math.trunc(j.phaseElapsedSeconds) }
+      : {}),
   };
+}
+
+export interface RoundCountdownAnchor {
+  transitionKey: string;
+  deadlineMs: number;
+}
+
+export function roundCountdownTransitionKey(countdown: RoundCountdown | null | undefined): string | null {
+  if (!countdown || countdown.status === 'Idle') return null;
+  return countdown.status === 'Running'
+    ? `${countdown.version}:${countdown.status}:${countdown.totalSeconds}:${countdown.targetUtc ?? ''}`
+    : `${countdown.version}:${countdown.status}:${countdown.totalSeconds}:${countdown.remainingSeconds}`;
+}
+
+export function createRoundCountdownAnchor(
+  countdown: RoundCountdown | null | undefined,
+  receivedAtMs: number,
+): RoundCountdownAnchor | null {
+  if (!countdown || countdown.status !== 'Running') return null;
+  const transitionKey = roundCountdownTransitionKey(countdown);
+  if (!transitionKey) return null;
+  return {
+    transitionKey,
+    deadlineMs: receivedAtMs + Math.max(0, countdown.remainingSeconds) * 1000,
+  };
+}
+
+export function computeRoundCountdownRemainingSeconds(
+  countdown: RoundCountdown | null | undefined,
+  nowMs: number,
+  anchor: RoundCountdownAnchor | null,
+): number | null {
+  if (!countdown || countdown.status === 'Idle') return null;
+  if (countdown.status === 'Expired') return 0;
+  if (countdown.status === 'Paused') return Math.max(0, countdown.remainingSeconds);
+  const key = roundCountdownTransitionKey(countdown);
+  if (anchor && key && anchor.transitionKey === key) {
+    return Math.max(0, Math.ceil((anchor.deadlineMs - nowMs) / 1000));
+  }
+  return Math.max(0, countdown.remainingSeconds);
+}
+
+export type RoundCountdownWarningThreshold = '5m' | '1m' | '0m';
+
+export interface RoundCountdownWarningState {
+  fired5m: boolean;
+  fired1m: boolean;
+  fired0m: boolean;
+}
+
+export interface RoundCountdownWarningResult {
+  nextState: RoundCountdownWarningState;
+  threshold: RoundCountdownWarningThreshold | null;
+  message: string | null;
+  reset: boolean;
+}
+
+export function createRoundCountdownWarningState(): RoundCountdownWarningState {
+  return { fired5m: false, fired1m: false, fired0m: false };
+}
+
+export function evaluateRoundCountdownWarning(
+  state: RoundCountdownWarningState,
+  countdown: RoundCountdown | null | undefined,
+  remainingSeconds: number | null,
+): RoundCountdownWarningResult {
+  if (!countdown || countdown.status === 'Idle' || remainingSeconds === null) {
+    return {
+      nextState: createRoundCountdownWarningState(),
+      threshold: null,
+      message: null,
+      reset: true,
+    };
+  }
+  if (countdown.status === 'Paused') {
+    return {
+      nextState: state,
+      threshold: null,
+      message: null,
+      reset: false,
+    };
+  }
+
+  const nextState: RoundCountdownWarningState = { ...state };
+  if (countdown.status === 'Running') {
+    if (remainingSeconds > 300) nextState.fired5m = false;
+    if (remainingSeconds > 60) nextState.fired1m = false;
+    if (remainingSeconds > 0) nextState.fired0m = false;
+  }
+
+  let threshold: RoundCountdownWarningThreshold | null = null;
+  let message: string | null = null;
+  if (countdown.status === 'Expired' || remainingSeconds === 0) {
+    threshold = '0m';
+    message = '本环节倒计时已结束';
+  } else if (remainingSeconds <= 60 && countdown.totalSeconds > 60) {
+    threshold = '1m';
+    message = '本环节剩余不足 1 分钟';
+  } else if (remainingSeconds <= 300 && countdown.totalSeconds > 300) {
+    threshold = '5m';
+    message = '本环节剩余不足 5 分钟';
+  }
+
+  if (!threshold || !message) {
+    return { nextState, threshold: null, message: null, reset: false };
+  }
+
+  if (threshold === '0m') {
+    if (nextState.fired0m) {
+      return { nextState, threshold: null, message: null, reset: false };
+    }
+    nextState.fired0m = true;
+    return { nextState, threshold, message, reset: false };
+  }
+  if (threshold === '1m') {
+    if (nextState.fired1m) {
+      return { nextState, threshold: null, message: null, reset: false };
+    }
+    nextState.fired1m = true;
+    return { nextState, threshold, message, reset: false };
+  }
+  if (nextState.fired5m) {
+    return { nextState, threshold: null, message: null, reset: false };
+  }
+  nextState.fired5m = true;
+  return { nextState, threshold, message, reset: false };
+}
+
+function parseRoundCountdown(raw: unknown): RoundCountdown | null {
+  if (!isRecord(raw)) return null;
+  const status = raw.status;
+  if (status !== 'Idle' && status !== 'Running' && status !== 'Paused' && status !== 'Expired') {
+    return null;
+  }
+  const totalSeconds = typeof raw.totalSeconds === 'number' && Number.isFinite(raw.totalSeconds)
+    ? Math.max(0, Math.trunc(raw.totalSeconds))
+    : 0;
+  const remainingSeconds = typeof raw.remainingSeconds === 'number' && Number.isFinite(raw.remainingSeconds)
+    ? Math.max(0, Math.trunc(raw.remainingSeconds))
+    : 0;
+  const version = typeof raw.version === 'number' && Number.isFinite(raw.version)
+    ? Math.max(0, Math.trunc(raw.version))
+    : 0;
+  const targetUtc = typeof raw.targetUtc === 'string' && raw.targetUtc.trim().length > 0
+    ? raw.targetUtc
+    : null;
+  return { status, totalSeconds, remainingSeconds, targetUtc, version };
 }
 
 function parseStringArray(raw: unknown): string[] | null {

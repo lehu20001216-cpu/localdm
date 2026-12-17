@@ -26,8 +26,17 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
     private AudioFileReader? _bgmReader;
     private string? _currentBgmPath;
     private volatile bool _localFailure;
+    private float _speed = 1f;
     public bool ListeningFeedback { get => _mixer.ListeningFeedback; set => _mixer.ListeningFeedback = value; }
-    public float Speed { get; set; } = 1;
+    public float Speed
+    {
+        get => Volatile.Read(ref _speed);
+        set
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value)) return;
+            Volatile.Write(ref _speed, Math.Clamp(value, 0.8f, 1.5f));
+        }
+    }
     public bool HasOfflineVoice => _kokoro is not null && !_localFailure;
     public bool SupportsCaptionFallback => !HasOfflineVoice && _localSpeechPlayer is null;
     private string Fallback => SupportsCaptionFallback ? "静音并高亮字幕" : "改用本地语音";
@@ -661,7 +670,8 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
                     lock (_owner._stateLock) _owner._isPlayingTts = true;
                     await _owner.WaitIfSpeechPausedAsync(token).ConfigureAwait(false);
                     var selected = _owner.CloudFor(part.Voice);
-                    if (wire is not null && (!ReferenceEquals(engine, selected) || !wire.AcceptsStyle(part.Style)))
+                    var currentSpeed = _owner.Speed;
+                    if (wire is not null && (!ReferenceEquals(engine, selected) || !wire.AcceptsStyle(part.Style) || !wire.AcceptsSpeed(currentSpeed)))
                     {
                         await CloseAsync(false).ConfigureAwait(false);
                         selected = _owner.CloudFor(part.Voice);
@@ -672,7 +682,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
                     try
                     {
                         sink ??= new MixerPcmSink(_owner._mixer, selected!.SampleRate);
-                        await wire.AppendAsync(part.Text, part.Style, _owner.Speed, Audio, Boundary).ConfigureAwait(false);
+                        await wire.AppendAsync(part.Text, part.Style, currentSpeed, Audio, Boundary).ConfigureAwait(false);
                     }
                     catch (Exception) when (!token.IsCancellationRequested)
                     {

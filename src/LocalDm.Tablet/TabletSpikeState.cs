@@ -93,6 +93,7 @@ public sealed class TabletSpikeState
     private readonly object _grantPersistenceGate = new();
     private readonly object _adminPersistenceGate = new();
     private readonly Action<string, string> _writeAdminFile;
+    private readonly Action<string, string> _logWriter;
     private readonly TimeProvider _timeProvider;
     private readonly object _catalogLogGate = new();
     private readonly HashSet<string> _loggedJoinedDevices = new(StringComparer.Ordinal);
@@ -107,8 +108,12 @@ public sealed class TabletSpikeState
     private readonly Dictionary<string, string> _adminCredentials = new(StringComparer.Ordinal);
 
     /// <param name="grantStorePath">专属卡授权的保存位置；为空时只存在内存里，软件重启后要重新授权。</param>
-    public TabletSpikeState(ITabletContent content, string? grantStorePath = null, IReadingProgressStore? readingProgressStore = null)
-        : this(content, grantStorePath, File.WriteAllText, TimeProvider.System, readingProgressStore) { }
+    public TabletSpikeState(
+        ITabletContent content,
+        string? grantStorePath = null,
+        IReadingProgressStore? readingProgressStore = null,
+        Action<string, string>? logWriter = null)
+        : this(content, grantStorePath, File.WriteAllText, TimeProvider.System, readingProgressStore, logWriter) { }
 
     // 可注入文件写入与时间提供器用于确定性慢 I/O 及离线超时测试；原有构造及文件格式保持不变。
     public TabletSpikeState(
@@ -116,10 +121,12 @@ public sealed class TabletSpikeState
         string? grantStorePath,
         Action<string, string> writeAdminFile,
         TimeProvider? timeProvider = null,
-        IReadingProgressStore? readingProgressStore = null)
+        IReadingProgressStore? readingProgressStore = null,
+        Action<string, string>? logWriter = null)
     {
         Content = content;
         _writeAdminFile = writeAdminFile;
+        _logWriter = logWriter ?? RunLog.Write;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _readingProgressStore = readingProgressStore;
         _grantStorePath = grantStorePath;
@@ -429,7 +436,7 @@ public sealed class TabletSpikeState
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            RunLog.Write("Tablet", "平板状态重置通知失败：" + ex.GetType().Name);
+            _logWriter("Tablet", "平板状态重置通知失败：" + ex.GetType().Name);
             throw;
         }
     }
@@ -2633,7 +2640,7 @@ public sealed class TabletSpikeState
                 return;
             }
         }
-        RunLog.Write("Tablet", $"设备 {Short(key)} 首次加入 状态=Joined");
+        _logWriter("Tablet", $"设备 {Short(key)} 首次加入 状态=Joined");
     }
 
     public void RecordCatalogObserved(string key, string storyState, string? storyTitle, string? sessionId)
@@ -2655,7 +2662,7 @@ public sealed class TabletSpikeState
         }
         var titleText = string.IsNullOrWhiteSpace(storyTitle) ? "（无）" : $"《{storyTitle}》";
         var sessionText = normalizedSession ?? "（无）";
-        RunLog.Write("Tablet", $"设备 {Short(key)} 目录状态={storyState} 剧本={titleText} 会话={sessionText}");
+        _logWriter("Tablet", $"设备 {Short(key)} 目录状态={storyState} 剧本={titleText} 会话={sessionText}");
     }
 
     public void RecordCatalogFailure(string? key, string failureKind, string? storyState = null, string? storyTitle = null, string? sessionId = null)
@@ -2675,7 +2682,7 @@ public sealed class TabletSpikeState
         var titleText = string.IsNullOrWhiteSpace(storyTitle) ? "（无）" : $"《{storyTitle}》";
         var sessionText = string.IsNullOrWhiteSpace(sessionId) ? "（无）" : sessionId;
         var stateText = string.IsNullOrWhiteSpace(storyState) ? "未知" : storyState;
-        RunLog.Write("Tablet", $"设备 {deviceLabel} 目录失败={failureKind} 状态={stateText} 剧本={titleText} 会话={sessionText}");
+        _logWriter("Tablet", $"设备 {deviceLabel} 目录失败={failureKind} 状态={stateText} 剧本={titleText} 会话={sessionText}");
     }
 
     public sealed class SessionEntry

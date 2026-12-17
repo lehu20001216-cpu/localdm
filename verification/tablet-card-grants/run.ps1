@@ -1,4 +1,4 @@
-﻿# 平板专属卡授权 TLA+ 检查。用法：
+# 平板专属卡授权 TLA+ 检查。用法：
 #   pwsh -File verification/tablet-card-grants/run.ps1                 # 检查正常模型（含已知发现 NoStaleGenerationGrants）
 #   pwsh -File verification/tablet-card-grants/run.ps1 -Broken all     # 四个改坏变体逐个跑，每个都必须报违反
 #   pwsh -File verification/tablet-card-grants/run.ps1 -Broken WriteCanFail   # 已知发现：写盘/删盘失败（必须报违反）
@@ -8,15 +8,18 @@ param([string]$Broken = '', [switch]$FixPreview)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $repo = (Resolve-Path (Join-Path $here '../..')).Path
-# TLC 固定 1.8.0；放在主仓库 .tools（被 .gitignore 忽略），各 worktree 共用。
+# TLC 固定 1.7.4（不可变正式版，避免 v1.8.0 滚动预发布包更新导致 SHA-256 漂移）；放在主仓库 .tools（被 .gitignore 忽略），各 worktree 共用。
 $jarDir = Join-Path (git -C $repo rev-parse --path-format=absolute --git-common-dir | Split-Path) '.tools/tla'
-$jar = Join-Path $jarDir 'tla2tools-1.8.0.jar'
-$sha = 'DF7CEF5D37BCCA879817424C001696E07FD094D68A72690449AF3045FD972469'
+$jar = Join-Path $jarDir 'tla2tools-1.7.4.jar'
+$sha = '936A262061C914694DFD669A543BE24573C45D5AA0FF20A8B96B23D01E050E88'
 if (-not (Test-Path $jar)) {
     New-Item -ItemType Directory -Force $jarDir | Out-Null
-    Invoke-WebRequest 'https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar' -OutFile $jar
+    Invoke-WebRequest 'https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar' -OutFile $jar
 }
-if ((Get-FileHash $jar -Algorithm SHA256).Hash -ne $sha) { throw "tla2tools 校验和不符：$jar" }
+if ((Get-FileHash $jar -Algorithm SHA256).Hash -ne $sha) {
+    Remove-Item -LiteralPath $jar -Force -ErrorAction SilentlyContinue
+    throw "tla2tools 校验和不符：$jar"
+}
 
 function Invoke-Tlc([string]$cfg, [string]$label) {
     $work = Join-Path ([IO.Path]::GetTempPath()) ("tla-card-grants-" + [Guid]::NewGuid().ToString('N'))

@@ -12,12 +12,16 @@ public sealed class TabletSpeechTests
     private sealed class FakeSpeech : ITabletSpeech
     {
         public TabletSpeechOutcome Outcome { get; set; } = TabletSpeechOutcome.Accepted;
+        public TabletSpeechOutcome HintOutcome { get; set; } = TabletSpeechOutcome.Accepted;
+        public Exception? HintException { get; set; }
+        public TabletSpeechOutcome ReplayOutcome { get; set; } = TabletSpeechOutcome.Accepted;
         public bool Busy { get; set; }
         public bool Speaking { get; set; }
         public bool IsBusy => Busy;
         public bool IsSpeaking => Speaking;
 
         public List<(string role, string text)> Calls { get; } = [];
+        public List<string> HintCalls { get; } = [];
         public int StopCalls { get; private set; }
 
         public Task<TabletSpeechAck> SubmitAsync(string roleName, string text)
@@ -34,6 +38,31 @@ public sealed class TabletSpeechTests
 
             return Task.FromResult(TabletSpeechAck.Rejected(Outcome));
         }
+
+        public Task<TabletSpeechAck> RequestHintAsync(string roleName, Func<string?, bool> isCurrent, string? topicLabel)
+        {
+            if (HintException is not null)
+            {
+                return Task.FromException<TabletSpeechAck>(HintException);
+            }
+
+            if (HintOutcome == TabletSpeechOutcome.Accepted)
+            {
+                lock (HintCalls)
+                {
+                    HintCalls.Add(roleName);
+                }
+
+                return Task.FromResult(new TabletSpeechAck(HintOutcome, Task.CompletedTask));
+            }
+
+            return Task.FromResult(TabletSpeechAck.Rejected(HintOutcome));
+        }
+
+        public Task<TabletSpeechAck> ReplayAsync(string messageId, Func<string?, bool> isCurrent) =>
+            Task.FromResult(ReplayOutcome == TabletSpeechOutcome.Accepted
+                ? new TabletSpeechAck(ReplayOutcome, Task.CompletedTask)
+                : TabletSpeechAck.Rejected(ReplayOutcome));
 
         public bool StopSpeaking()
         {
@@ -518,6 +547,128 @@ public sealed class TabletSpeechTests
         time.Advance(TimeSpan.FromSeconds(3));
         var third = await speech.SubmitAsync("角色甲", "第三句");
         Assert.Equal(TabletSpeechOutcome.Accepted, third.Outcome);
+    }
+
+    [Fact]
+    public async Task RequestHint_enforces_too_fast_wording_and_rolls_back_quota_on_rejection_or_exception()
+    {
+        var content = new MinimalTabletContent();
+        var state = new TabletSpikeState(content);
+        state.TryClaim("session-1", "role-1");
+
+        var speech = new FakeSpeech();
+        var time = new ManualTime(DateTimeOffset.UtcNow);
+        var service = new TabletSpeechService(state, speech, time);
+
+        // 1. 被宿主拒绝时回滚防连点配额，随后立即重试应成功
+        speech.HintOutcome = TabletSpeechOutcome.Busy;
+        var busy = await service.RequestHintAsync("session-1");
+        Assert.Equal(TabletSayCode.Busy, busy.Code);
+        Assert.Equal(409, busy.HttpStatus);
+        Assert.Equal("BUSY", busy.CodeText);
+        Assert.Equal("主持正在回应", busy.Message);
+
+        // 2. 内部抛异常时也回滚防连点配额
+        speech.HintException = new InvalidOperationException("boom");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RequestHintAsync("session-1"));
+        speech.HintException = null;
+
+        // 3. 未被上述失败消耗配额，立即请求应成功并返回提示文案
+        speech.HintOutcome = TabletSpeechOutcome.Accepted;
+        var accepted = await service.RequestHintAsync("session-1");
+        Assert.Equal(TabletSayCode.Accepted, accepted.Code);
+        Assert.Equal(202, accepted.HttpStatus);
+        Assert.Equal("ACCEPTED", accepted.CodeText);
+        Assert.Equal("已请求提示", accepted.Message);
+
+        // 4. 间隔不足时返回 RequestHint 专属 TooFast 中文提示
+        time.Advance(TimeSpan.FromSeconds(1.5));
+        var tooFast = await service.RequestHintAsync("session-1");
+        Assert.Equal(TabletSayCode.TooFast, tooFast.Code);
+        Assert.Equal(429, tooFast.HttpStatus);
+        Assert.Equal("TOO_FAST", tooFast.CodeText);
+        Assert.Equal("操作太快了，请稍等一下。", tooFast.Message);
+
+        // 5. 超出间隔后，非预期结果应映射为 NotReady (409) 且不消耗配额
+        time.Advance(TimeSpan.FromSeconds(1));
+        speech.HintOutcome = TabletSpeechOutcome.NotReplayable;
+        var unexpected = await service.RequestHintAsync("session-1");
+        Assert.Equal(TabletSayCode.NotReady, unexpected.Code);
+        Assert.Equal(409, unexpected.HttpStatus);
+        Assert.Equal("NOT_READY", unexpected.CodeText);
+        Assert.Equal("电脑还没有开始本局。", unexpected.Message);
+
+        speech.HintOutcome = TabletSpeechOutcome.Accepted;
+        var retry = await service.RequestHintAsync("session-1");
+        Assert.Equal(TabletSayCode.Accepted, retry.Code);
+    }
+
+    [Fact]
+    public void Stop_validates_session_key_and_claimed_role()
+    {
+        var content = new MinimalTabletContent();
+        var state = new TabletSpikeState(content);
+        var speech = new FakeSpeech();
+        var time = new ManualTime(DateTimeOffset.UtcNow);
+        var service = new TabletSpeechService(state, speech, time);
+
+        Assert.False(service.Stop(null, out var nullFailure));
+        Assert.Equal(TabletSayCode.NoSessionKey, nullFailure);
+
+        Assert.False(service.Stop("", out var emptyFailure));
+        Assert.Equal(TabletSayCode.NoSessionKey, emptyFailure);
+
+        Assert.False(service.Stop("session-1", out var unclaimedFailure));
+        Assert.Equal(TabletSayCode.NoRole, unclaimedFailure);
+        Assert.Equal(0, speech.StopCalls);
+
+        state.TryClaim("session-1", "role-1");
+        Assert.True(service.Stop("session-1", out var accepted));
+        Assert.Equal(TabletSayCode.Accepted, accepted);
+        Assert.Equal(1, speech.StopCalls);
+    }
+
+    [Fact]
+    public async Task Stale_identity_with_missing_role_returns_NoRole_for_Replay_and_StaleSession_for_Say_and_Hint()
+    {
+        var content = new MinimalTabletContent();
+        var state = new TabletSpikeState(content);
+        state.TryClaim("session-1", "role-1");
+
+        var speech = new FakeSpeech();
+        var time = new ManualTime(DateTimeOffset.UtcNow);
+        var service = new TabletSpeechService(state, speech, time);
+
+        var staleMissingRole = new TabletTaskIdentity(
+            SessionId: "old-session",
+            Generation: -1,
+            RoleId: "missing-role",
+            ClaimEpoch: -1,
+            TransitionEpoch: -1,
+            InstanceId: "old-instance");
+
+        var sayResult = await service.SayAsync("session-1", "你好", capturedIdentity: staleMissingRole);
+        Assert.Equal(TabletSayCode.StaleSession, sayResult.Code);
+        Assert.Equal(409, sayResult.HttpStatus);
+        Assert.Equal("STALE_SESSION", sayResult.CodeText);
+
+        var hintResult = await service.RequestHintAsync("session-1", capturedIdentity: staleMissingRole);
+        Assert.Equal(TabletSayCode.StaleSession, hintResult.Code);
+        Assert.Equal(409, hintResult.HttpStatus);
+        Assert.Equal("STALE_SESSION", hintResult.CodeText);
+
+        var replayResult = await service.ReplayAsync(
+            "session-1",
+            requestSessionId: null,
+            requestGeneration: null,
+            requestRoleId: null,
+            messageId: "msg-1",
+            capturedIdentity: staleMissingRole,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(TabletSayCode.NoRole, replayResult.Code);
+        Assert.Equal(403, replayResult.HttpStatus);
+        Assert.Equal("NO_ROLE", replayResult.CodeText);
+        Assert.Equal("请先认领角色", replayResult.Message);
     }
 
 }

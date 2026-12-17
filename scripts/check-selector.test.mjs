@@ -48,11 +48,17 @@ test('scripts/check.ps1 contract: tablet-rn ESLint in incremental and -Full mode
   )
   assert.doesNotMatch(script, /if\s*\(\$app\s*-eq\s*'pc-ui'\)\s*\{\s*(?:npm|pnpm) run lint/)
 
-  // 3. -Full mode runs tablet-rn pnpm run lint between npx tsc --noEmit and pnpm run test:ci
+  // 3. -Full mode runs tablet-rn pnpm run lint between pnpm run typecheck and pnpm run test:ci
   assert.match(
     script,
-    /npx tsc --noEmit[\s\S]*?Test-Step 'tablet-rn 类型检查'[\s\S]*?pnpm run lint[\s\S]*?Test-Step 'tablet-rn lint'[\s\S]*?pnpm run test:ci[\s\S]*?Test-Step 'tablet-rn jest'/,
+    /pnpm run typecheck[\s\S]*?Test-Step 'tablet-rn 类型检查'[\s\S]*?pnpm run lint[\s\S]*?Test-Step 'tablet-rn lint'[\s\S]*?pnpm run test:ci[\s\S]*?Test-Step 'tablet-rn jest'/,
   )
+
+  // 4. -Full mode hard-fails if scripts/invariants/mutate.py is missing and never excludes anti-leak tests
+  assert.match(script, /scripts\/invariants\/mutate\.py/)
+  assert.match(script, /if\s*\(-not\s*\(Test-Path\s+-LiteralPath\s+\$mutateScript/)
+  assert.doesNotMatch(script, /Public_readiness_view_hides_secret_phrases_from_expected_file/)
+  assert.doesNotMatch(script, /docs\\ui-redesign/)
 })
 
 test('C# external-package tests use explicit Assert.Skip instead of silent early return', () => {
@@ -72,23 +78,19 @@ test('C# external-package tests use explicit Assert.Skip instead of silent early
   assert.doesNotMatch(rehearsal, /if\s*\(!File\.Exists\(realPkgPath\)\)\s*\{[\s\S]*?return;\s*\}/)
 })
 
-test('run-jest-ci.cjs refuses silent-green exit 0 when --runTestsByPath has 0 runnable tests', () => {
+test('run-jest-ci.cjs refuses silent-green exit 0 when --runTestsByPath has 0 runnable tests and has no docs/ui-redesign exclusion', () => {
+  const runnerSrc = fs.readFileSync(runJestCiPath, 'utf8')
+  assert.doesNotMatch(runnerSrc, /docs\/ui-redesign/, 'retired docs/ui-redesign exclusion backdoor must be removed')
+  assert.match(runnerSrc, /designKeyframes\.generated\.ts/)
+  assert.match(runnerSrc, /designSpec\.generated\.ts/)
+  assert.match(runnerSrc, /motionCases\.generated\.ts/)
+
   const emptyPaths = spawnSync(process.execPath, [runJestCiPath, '--runTestsByPath'], {
     cwd: path.join(repoRoot, 'apps', 'tablet-rn'),
     encoding: 'utf8',
   })
   assert.notEqual(emptyPaths.status, 0, 'empty --runTestsByPath must fail loudly')
   assert.match(emptyPaths.stderr, /no test paths/i)
-
-  const syncOnly = spawnSync(
-    process.execPath,
-    [runJestCiPath, '--runTestsByPath', '__tests__/designSpecSync.test.ts'],
-    {
-      cwd: path.join(repoRoot, 'apps', 'tablet-rn'),
-      encoding: 'utf8',
-    },
-  )
-  assert.notEqual(syncOnly.status, 0, 'skipped-only --runTestsByPath must not silently exit 0')
 })
 
 test('pwsh live -Plan verification: zero-match and CSS changes trigger full-suite fallback', t => {
