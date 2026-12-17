@@ -12,6 +12,7 @@
   --ink2: #CFC4B8;
   --ink3: #ACA096;
   --line: #3D4C46;
+  --control-border-strong: #62756D;
   --paper: #E8DFCF;
   --paper-ink: #3B2A22;
   --brass: #EDD19A;
@@ -51,6 +52,7 @@
   --ink2: #594A43;
   --ink3: #695A51;
   --line: #C8C2B6;
+  --control-border-strong: #7F786C;
   --paper: #FFFDF8;
   --paper-ink: #3B2A22;
   --brass: #7C5A1C;
@@ -93,6 +95,7 @@
   --ink2: #CFC4B8;
   --ink3: #ACA096;
   --line: #3D4C46;
+  --control-border-strong: #62756D;
   --brass: #EDD19A;
   --on-brass: #1C150A;
   --glass-fill-pct: 77%;
@@ -113,6 +116,7 @@
   --ink2: #594A43;
   --ink3: #695A51;
   --line: #C8C2B6;
+  --control-border-strong: #7F786C;
   --brass: #7C5A1C;
   --on-brass: #FFFAF0;
   --glass-fill-pct: 86%;
@@ -202,5 +206,6 @@
   --day-ink2: #594A43;
   --day-ink3: #695A51;
   --day-line: #C8C2B6;
+  --day-control-border-strong: #7F786C;
   --day-brass: #7C5A1C;
 }

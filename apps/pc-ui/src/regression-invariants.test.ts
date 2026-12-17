@@ -124,4 +124,78 @@ describe('放映厅用户行为守卫', () => {
     act(() => vi.advanceTimersByTime(1000))
     expect(reverts()).toEqual([{ command: 'session.revert', payload: {} }])
   })
+
+  it('PC v2 进行中展示失败的 session.status 与 tablet.error 警告，忽略成功态与空白文本，且不干扰 host-toast', () => {
+    const renderWithErrors = (opts: {
+      status?: string
+      statusIsSuccess?: boolean
+      tabletError?: string | null
+      hostStatus?: string
+      revealedText?: string | null
+    }) => {
+      cleanup()
+      const snapshot: PcShellSnapshot = {
+        page: 'host',
+        session: {
+          hasSession: true, sessionId: 'err-check', revision: 1, state: 'Playing', label: '0:25',
+          title: '测试', phaseTitle: '当前环节', guidance: '示例说明',
+          status: opts.status ?? '', statusIsSuccess: opts.statusIsSuccess ?? true,
+          phases: [{ number: 1, title: '当前环节', isCurrent: true, isPast: false, status: '进行中' }],
+          conditions: [], pendingMaterials: [], releasedMaterials: [],
+          revealedText: opts.revealedText ?? null,
+          restartWarning: null, actions: [],
+        },
+        host: {
+          isBusy: false, isGenerating: false, isSpeaking: false, canSend: true,
+          dictationAvailable: false, isListening: false, dictationHint: '', inputText: '',
+          status: opts.hostStatus ?? '就绪', contextUsage: '', pendingCorrection: null, actions: [], messages: [],
+        },
+        setup: {
+          modelId: '', voiceId: '', autoRead: false, lightTheme: false, zoom: 1, contextTokens: 32768,
+          busy: false, discovering: false, status: '', models: [], voices: [],
+        },
+        wizard: null,
+        tablet: {
+          running: true, summary: '1 / 2', status: '', error: opts.tabletError ?? null,
+          localUrl: 'http://127.0.0.1:5188', joinedRoles: ['甲'],
+        },
+      }
+      const adapter = {
+        getShellState: () => snapshot,
+        subscribeShell: () => () => {},
+        readShellState: async () => snapshot,
+        command: async (req: PcActionRequest) => ({ accepted: true, command: req.command }),
+        dispose: () => {},
+      } as unknown as WebView2Adapter
+      render(createElement(ProductionShell, { adapter }))
+    }
+
+    // 1. 宽屏下同时失败时在侧栏内展示两条 alert，不重复渲染兜底横幅
+    renderWithErrors({ status: '保存进度失败', statusIsSuccess: false, tabletError: '局域网服务异常' })
+    const inspector = screen.getByTestId('stage-inspector')
+    const alerts = within(inspector).getAllByRole('alert')
+    expect(alerts).toHaveLength(2)
+    expect(alerts[0]).toHaveTextContent('保存进度失败')
+    expect(alerts[1]).toHaveTextContent('局域网服务异常')
+    expect(screen.queryByTestId('stage-error-toast')).toBeNull()
+
+    // 2. statusIsSuccess 为 true 或仅空白字符时不渲染 alert
+    renderWithErrors({ status: '已保存', statusIsSuccess: true, tabletError: '   ' })
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    renderWithErrors({ status: '   ', statusIsSuccess: false, tabletError: null })
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    // 3. 真相揭晓隐藏侧栏时，若无 hostToast 则展示兜底 stage-error-toast
+    renderWithErrors({ status: '推进失败', statusIsSuccess: false, tabletError: '平板断连', revealedText: '真相第一段' })
+    const fallback = screen.getByTestId('stage-error-toast')
+    expect(fallback).toHaveAttribute('role', 'alert')
+    expect(fallback).toHaveTextContent('推进失败')
+    expect(fallback).toHaveTextContent('平板断连')
+
+    // 4. 存在 host-toast 时不与 stage-error-toast 冲突
+    renderWithErrors({ status: '推进失败', statusIsSuccess: false, hostStatus: '模型响应失败', revealedText: '真相第一段' })
+    expect(screen.getByTestId('host-toast')).toHaveTextContent('模型响应失败')
+    expect(screen.queryByTestId('stage-error-toast')).toBeNull()
+  })
 })

@@ -17,6 +17,8 @@ public sealed class TabletAdministrationBridge(
     private readonly SemaphoreSlim _gate = new(1, 1);
     public Func<Task>? EndSession { get; init; }
     public HostViewModel? Host { get; init; }
+    internal Func<LibraryPackageRow, TabletPackageOption> ProjectTabletOption { get; init; } =
+        LibraryPreviewProjection.CreateTabletOption;
     private readonly HashSet<string> _hostOperations = new(StringComparer.Ordinal);
     private int _hostGeneration = -1;
 
@@ -87,17 +89,36 @@ public sealed class TabletAdministrationBridge(
         return new(true, "COMMITTED", "主持操作已提交。", 200);
     }
 
-    public async Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken) =>
-        await dispatcher.InvokeAsync<IReadOnlyList<TabletPackageOption>>(
-            () => library.Packages.Where(p => p.CanStart && p.Package.Validation == PackageValidationState.Ready)
-                .Select(row =>
-                {
-                    var option = LibraryPreviewProjection.CreateTabletOption(row);
-                    return row.ApprovedCover is { } cover
-                        ? option with { PublicCoverBinding = CoverBinding(row.Package, cover.Hash) }
-                        : option;
-                }).ToArray(),
-            DispatcherPriority.Normal, cancellationToken);
+    public async Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken)
+    {
+        var readyRows = await dispatcher.InvokeAsync(
+            () => library.Packages
+                .Where(p => p.CanStart && p.Package.Validation == PackageValidationState.Ready)
+                .ToArray(),
+            DispatcherPriority.Normal,
+            cancellationToken);
+
+        if (readyRows.Length == 0)
+        {
+            return [];
+        }
+
+        return await Task.Run<IReadOnlyList<TabletPackageOption>>(() =>
+        {
+            var options = new TabletPackageOption[readyRows.Length];
+            for (var i = 0; i < readyRows.Length; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var row = readyRows[i];
+                var option = ProjectTabletOption(row);
+                options[i] = row.ApprovedCover is { } cover
+                    ? option with { PublicCoverBinding = CoverBinding(row.Package, cover.Hash) }
+                    : option;
+            }
+
+            return options;
+        }, cancellationToken).ConfigureAwait(false);
+    }
 
     // 冻结包身份、版本与本次核准成品共同绑定；不把原始审核字段投影到平板。
     internal static string CoverBinding(ScriptPackage package, string jpegHash) =>
