@@ -1,11 +1,12 @@
 # 审查别人交回的分支或 PR：拉取 → 独立 worktree + 隔离运行数据目录 → 按差异检查（-Full 才全量）→ 可疑测试连跑 → 删 worktree → 输出汇总。
 # 用法：
-#   pwsh -File scripts/review-branch.ps1 -Ref <分支或提交> [-Flaky <测试类名>] [-Times 3] [-Keep] [-Full] [-Since <提交>]
-#   pwsh -File scripts/review-branch.ps1 -Pr <PR编号> [-Full] [-Keep]
-#   pwsh -File scripts/review-branch.ps1 -Ref pr/<PR编号> [-Full] [-Keep]
+#   pwsh -File scripts/review-branch.ps1 -Ref <分支或提交> [-Flaky <测试类名>] [-Times 3] [-Keep] [-Full] [-Since <提交>] [-Blind] [-BlindOutDir <目录>]
+#   pwsh -File scripts/review-branch.ps1 -Pr <PR编号> [-Full] [-Keep] [-Blind]
+#   pwsh -File scripts/review-branch.ps1 -Ref pr/<PR编号> [-Full] [-Keep] [-Blind]
 #   -Flaky 例：ReleaseSmokeTests（在 LocalDm.UiTests 里连跑 -Times 次，判断是不是间歇性卡死/失败）
 #   -Keep  保留 worktree 方便继续排查；不加则结束后无论成功或失败均自动清理
 #   -Since <上次审过的提交>  复审修复：只按两次之间改到的文件定向检查，不跑全量（交回小修复时必用）
+#   -Blind 开启匿名盲审模式：隐藏原始分支名/PR号/SHA，使用中性 worktree 名称并在检查后生成匿名代码差异盲审包
 param(
     [string]$Ref,
     [int]$Pr,
@@ -13,7 +14,9 @@ param(
     [int]$Times = 3,
     [switch]$Keep,
     [switch]$Full,
-    [string]$Since
+    [string]$Since,
+    [switch]$Blind,
+    [string]$BlindOutDir
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,19 +36,22 @@ if ($prNumber -le 0 -and $Ref -match '^(?:pr/|#)(\d+)$') {
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $worktree = $null
-$targetLabel = if ($prNumber -gt 0) { "PR #$prNumber" } else { $Ref }
+$blindToken = if ($Blind) { "BLIND-" + ([guid]::NewGuid().ToString('N').Substring(0, 8).ToUpperInvariant()) } else { $null }
+$targetLabel = if ($Blind) { $blindToken } elseif ($prNumber -gt 0) { "PR #$prNumber" } else { $Ref }
 $sha = 'unknown'
-$scopeLabel = if ($Full) { '全量检查 (-Full)' } elseif ($Since) { "定向复审 (-Since $Since)" } else { '按分支差异定向检查' }
+$scopeLabel = if ($Full) { '全量检查 (-Full)' } elseif ($Since) { if ($Blind) { '定向复审 (-Since)' } else { "定向复审 (-Since $Since)" } } else { '按分支差异定向检查' }
 $checkExit = 1
 $errorNote = $null
+$blindPacketDir = $null
 
 Push-Location $repoRoot
 try {
     if ($prNumber -gt 0) {
         $prRef = "refs/remotes/origin/pr-$prNumber"
-        Write-Host "==> 拉取 PR #$prNumber ..."
+        if ($Blind) { Write-Host "==> 拉取待盲审目标（$blindToken）..." }
+        else { Write-Host "==> 拉取 PR #$prNumber ..." }
         git fetch -q origin "pull/${prNumber}/head:${prRef}"
-        if ($LASTEXITCODE -ne 0) { throw "拉取 PR #$prNumber 失败，请确认 PR 编号存在且远端可访问" }
+        if ($LASTEXITCODE -ne 0) { throw "拉取待审 PR 失败，请确认 PR 编号存在且远端可访问" }
         $target = $prRef
     }
     else {
@@ -58,7 +64,7 @@ try {
         throw "找不到目标引用：$targetLabel"
     }
 
-    $worktreeLeaf = if ($prNumber -gt 0) { "dm-review-pr$prNumber-$sha" } else { "dm-review-$sha" }
+    $worktreeLeaf = if ($Blind) { "dm-review-$blindToken" } elseif ($prNumber -gt 0) { "dm-review-pr$prNumber-$sha" } else { "dm-review-$sha" }
     $worktree = Join-Path (Split-Path $repoRoot) $worktreeLeaf
     if (Test-Path $worktree) {
         git worktree remove --force $worktree 2>$null
@@ -71,7 +77,8 @@ try {
 
     git worktree add -q --detach $worktree $target
     if ($LASTEXITCODE -ne 0) { throw "创建隔离 worktree 失败：$worktree" }
-    Write-Host "==> 审查 $targetLabel（$sha），隔离 worktree：$worktree"
+    if ($Blind) { Write-Host "==> 盲审令牌 $blindToken，隔离 worktree：$worktree" }
+    else { Write-Host "==> 审查 $targetLabel（$sha），隔离 worktree：$worktree" }
 
     # 严格隔离运行态与用户数据目录，同时保留 NuGet / pnpm / Android SDK 等本机工具链缓存
     $origLocalAppData = [Environment]::GetEnvironmentVariable('LOCALAPPDATA', 'Process')
@@ -131,7 +138,7 @@ try {
         $base = if ($Since) { $Since } else { git merge-base HEAD main origin/main }
         if ($base -eq (git rev-parse HEAD) -and !$Since) { $base = 'HEAD^' }
         if (-not $Full -and -not $Since) {
-            $scopeLabel = "按分支差异定向检查（基线 $(git rev-parse --short $base)）"
+            $scopeLabel = if ($Blind) { '按分支差异定向检查（盲审模式）' } else { "按分支差异定向检查（基线 $(git rev-parse --short $base)）" }
         }
 
         if ($Full -or $Flaky -or (git diff --name-only $base HEAD -- src tests tools/LocalDm.Probe)) {
@@ -144,11 +151,27 @@ try {
 
         # 用主仓库当前的 check.ps1，不用分支自带的：分支拉得早就会缺后来加的检查（11-29 两条分支漏查 RN）
         Copy-Item (Join-Path $repoRoot 'scripts/check.ps1') (Join-Path $worktree 'scripts/check.ps1') -Force
-        Write-Host "==> 检查脚本来自主仓库 $(git -C $repoRoot rev-parse --short HEAD)"
+        if ($Blind) { Write-Host "==> 检查脚本来自主仓库（盲审模式）" }
+        else { Write-Host "==> 检查脚本来自主仓库 $(git -C $repoRoot rev-parse --short HEAD)" }
 
         if ($Full) { pwsh -NoProfile -File scripts/check.ps1 -Full }
         else { pwsh -NoProfile -File scripts/check.ps1 -Since $base }
         $checkExit = $LASTEXITCODE
+
+        if ($Blind) {
+            $blindPacketDir = if (-not [string]::IsNullOrWhiteSpace($BlindOutDir)) {
+                $BlindOutDir
+            } else {
+                Join-Path $repoRoot ".dev-data/blind-review/$blindToken"
+            }
+            $blindScript = Join-Path $repoRoot 'scripts/prepare-blind-review.mjs'
+            Write-Host "==> 生成 Clean-Room IV&V 匿名代码盲审包：$blindPacketDir"
+            node $blindScript --code --repo-root $worktree --base $base --head HEAD --out-dir $blindPacketDir | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                $checkExit = $LASTEXITCODE
+                throw "生成匿名代码盲审包失败（退出码 $LASTEXITCODE）"
+            }
+        }
 
         if ($Flaky -and $checkExit -eq 0) {
             if (!$Full) {
@@ -210,7 +233,15 @@ finally {
 
     Write-Host ""
     Write-Host "================ 隔离分支复测汇总 ================"
-    Write-Host "目标分支/PR：$targetLabel（$sha）"
+    if ($Blind) {
+        Write-Host "盲审令牌  ：$blindToken"
+        if ($blindPacketDir) {
+            Write-Host "盲审数据包：$blindPacketDir"
+        }
+    }
+    else {
+        Write-Host "目标分支/PR：$targetLabel（$sha）"
+    }
     Write-Host "执行范围  ：$scopeLabel"
     Write-Host "总耗时    ：${elapsedSec} 秒"
     Write-Host "检查结果  ：$statusText"

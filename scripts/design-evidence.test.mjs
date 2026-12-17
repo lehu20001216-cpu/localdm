@@ -309,3 +309,69 @@ test('check-app-source 拦截跨端源码读取测试、硬编码历史 commit S
   // 清理后恢复通过
   assert.equal(runCheck().status, 0)
 })
+
+test('check-app-source 校验 .chatgpt-review.json 仓库 slug、origin 一致性与盲审护栏', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chatgpt-review-guard-'))
+  t.after(() => fs.rmSync(root, { force: true, recursive: true }))
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  fs.writeFileSync(path.join(scriptsDir, 'design-waivers.json'), JSON.stringify({ approvedWaivers: [] }))
+
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key]
+  const run = (cmd, ...args) => spawnSync(cmd, args, { cwd: root, encoding: 'utf8', env })
+  assert.equal(run('git', 'init', '-q').status, 0)
+
+  const checkScript = fileURLToPath(new URL('./check-app-source.mjs', import.meta.url))
+  const runCheck = () => spawnSync(process.execPath, [checkScript, '--root', root], { encoding: 'utf8', env })
+  const cfgPath = path.join(root, '.chatgpt-review.json')
+  const writeCfg = obj => fs.writeFileSync(cfgPath, JSON.stringify(obj, null, 2), 'utf8')
+
+  const validCfg = {
+    repo: 'lehu20001216-cpu/localdm',
+    base: 'main',
+    notes: ['提交信息用中文', '代码审查必须采用匿名盲审（Clean-Room IV&V）'],
+    post_comment: false,
+  }
+
+  // 1) 无 origin 远端时，合法配置通过
+  writeCfg(validCfg)
+  assert.equal(runCheck().status, 0)
+
+  // 2) 过期 slug kyrieove/localdm -> 拦截
+  writeCfg({ ...validCfg, repo: 'kyrieove/localdm' })
+  let res = runCheck()
+  assert.notEqual(res.status, 0)
+  assert.match(res.stdout, /kyrieove\/localdm/)
+
+  // 3) post_comment: true 且未开启 blind-diff 模式 -> 拦截；显式开启 blind_diff: true -> 通过
+  writeCfg({ ...validCfg, post_comment: true })
+  res = runCheck()
+  assert.notEqual(res.status, 0)
+  assert.match(res.stdout, /post_comment/)
+
+  writeCfg({ ...validCfg, post_comment: true, blind_diff: true })
+  assert.equal(runCheck().status, 0)
+
+  // 4) notes 缺少盲审规则 -> 拦截
+  writeCfg({ ...validCfg, notes: ['提交信息用中文'] })
+  res = runCheck()
+  assert.notEqual(res.status, 0)
+  assert.match(res.stdout, /盲审/)
+
+  // 5) 配置 origin 远端后，repo 必须与 origin 匹配
+  assert.equal(run('git', 'remote', 'add', 'origin', 'https://github.com/lehu20001216-cpu/localdm.git').status, 0)
+  writeCfg(validCfg)
+  assert.equal(runCheck().status, 0)
+
+  writeCfg({ ...validCfg, repo: 'other-owner/localdm' })
+  res = runCheck()
+  assert.notEqual(res.status, 0)
+  assert.match(res.stdout, /git remote origin/)
+
+  // 6) 非法 JSON -> 拦截
+  fs.writeFileSync(cfgPath, '{bad json', 'utf8')
+  res = runCheck()
+  assert.notEqual(res.status, 0)
+  assert.match(res.stdout, /JSON 解析失败/)
+})

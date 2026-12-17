@@ -12,6 +12,7 @@ import {
   buildVersionedEvidenceFilename,
   getGitProvenance,
   readHtmlProvenance,
+  readPngDimensions,
   readPngProvenance,
   setActiveCandidate,
   stampPngProvenance,
@@ -29,6 +30,8 @@ const MINIMAL_PNG = (() => {
   const png = new PNG({ width: 2, height: 2 })
   return PNG.sync.write(png)
 })()
+const TINY_1X1_PNG = PNG.sync.write(new PNG({ width: 1, height: 1 }))
+const VALID_EVIDENCE_PNG = PNG.sync.write(new PNG({ width: 320, height: 240 }))
 
 function initTempRepo(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-gate-'))
@@ -254,18 +257,18 @@ test('实本溯源水印、缓存穿透版本文件名与 PR 正文附图防伪�
   const outDir = path.join(root, 'oracle-out')
   fs.mkdirSync(outDir, { recursive: true })
   const unwatermarkedPath = path.join(outDir, `pc-host-pair-${shortSha}.png`)
-  fs.writeFileSync(unwatermarkedPath, MINIMAL_PNG)
+  fs.writeFileSync(unwatermarkedPath, VALID_EVIDENCE_PNG)
   assert.throws(() => verifyArtifactProvenance(root, unwatermarkedPath, { requireRealBook: true }), /缺少有效的 git HEAD/)
 
-  const noBookPng = stampPngProvenance(MINIMAL_PNG, { ...headProv, mode: 'real-books', tool: 'verify-design-oracle:real-books' })
+  const noBookPng = stampPngProvenance(VALID_EVIDENCE_PNG, { ...headProv, mode: 'real-books', tool: 'verify-design-oracle:real-books' })
   fs.writeFileSync(unwatermarkedPath, noBookPng)
   assert.throws(() => verifyArtifactProvenance(root, unwatermarkedPath, { requireRealBook: true }), /bookSource/)
 
-  const synthPng = stampPngProvenance(MINIMAL_PNG, { ...headProv, mode: 'synthetic', tool: 'verify-design-oracle:synthetic', bookSource })
+  const synthPng = stampPngProvenance(VALID_EVIDENCE_PNG, { ...headProv, mode: 'synthetic', tool: 'verify-design-oracle:synthetic', bookSource })
   fs.writeFileSync(unwatermarkedPath, synthPng)
   assert.throws(() => verifyArtifactProvenance(root, unwatermarkedPath, { requireRealBook: false }), /synthetic/)
 
-  const validPng = stampPngProvenance(MINIMAL_PNG, { ...headProv, mode: 'real-books', tool: 'verify-design-oracle:real-books', bookSource })
+  const validPng = stampPngProvenance(VALID_EVIDENCE_PNG, { ...headProv, mode: 'real-books', tool: 'verify-design-oracle:real-books', bookSource })
   fs.writeFileSync(unwatermarkedPath, validPng)
   const verified = verifyArtifactProvenance(root, unwatermarkedPath, { requireRealBook: true, requireVersionedNames: true })
   assert.equal(verified.expectedHead, sha.toLowerCase())
@@ -368,7 +371,7 @@ test('默认 CLI 门禁路径拒绝无版本号 PNG、缺失 bookSource 与 --mo
 
   // 1) provenance.mjs --stamp-png 拒绝 --mode synthetic 与缺失 bookSource
   const stampTarget = path.join(scratch, `pc-library-pair-${shortSha}.png`)
-  fs.writeFileSync(stampTarget, MINIMAL_PNG)
+  fs.writeFileSync(stampTarget, VALID_EVIDENCE_PNG)
   const stampSynth = spawnSync(
     process.execPath,
     [path.join(scriptsDir, 'provenance.mjs'), '--stamp-png', stampTarget, '--mode', 'synthetic', '--book-title', bookSource.title, '--book-hash', bookSource.packageHash],
@@ -395,7 +398,7 @@ test('默认 CLI 门禁路径拒绝无版本号 PNG、缺失 bookSource 与 --mo
 
   // 2) verify-design-oracle.mjs --verify-provenance 默认拒绝缺 bookSource 的 PNG
   const noBookPngPath = path.join(scratch, `no-book-${shortSha}.png`)
-  fs.writeFileSync(noBookPngPath, stampPngProvenance(MINIMAL_PNG, { ...headProv, mode: 'real-books', tool: 'manual' }))
+  fs.writeFileSync(noBookPngPath, stampPngProvenance(VALID_EVIDENCE_PNG, { ...headProv, mode: 'real-books', tool: 'manual' }))
   const verifyNoBook = spawnSync(
     process.execPath,
     [path.join(scriptsDir, 'verify-design-oracle.mjs'), '--verify-provenance', noBookPngPath],
@@ -453,7 +456,7 @@ test('Run-2 对抗负测：省略 mode/metadata 与伪造/占位 URL 绕过必�
   const omittedModeDir = path.join(scratch, 'omitted-mode')
   fs.mkdirSync(omittedModeDir, { recursive: true })
   const omittedModePng = path.join(omittedModeDir, `pc-library-pair-${shortSha}.png`)
-  fs.writeFileSync(omittedModePng, stampPngProvenance(MINIMAL_PNG, { ...headProv, tool: 'verify-design-oracle', bookSource }))
+  fs.writeFileSync(omittedModePng, stampPngProvenance(VALID_EVIDENCE_PNG, { ...headProv, tool: 'verify-design-oracle', bookSource }))
 
   assert.throws(() => verifyArtifactProvenance(root, omittedModePng, { requireRealBook: true }), /缺少或非法采集模式/)
 
@@ -485,7 +488,7 @@ test('Run-2 对抗负测：省略 mode/metadata 与伪造/占位 URL 绕过必�
   const omittedSourceTypePng = path.join(scratch, `no-source-type-${shortSha}.png`)
   fs.writeFileSync(
     omittedSourceTypePng,
-    stampPngProvenance(MINIMAL_PNG, {
+    stampPngProvenance(VALID_EVIDENCE_PNG, {
       ...headProv,
       mode: 'real-books',
       tool: 'verify-design-oracle:real-books',
@@ -497,7 +500,7 @@ test('Run-2 对抗负测：省略 mode/metadata 与伪造/占位 URL 绕过必�
   const omittedToolPng = path.join(scratch, `no-tool-${shortSha}.png`)
   fs.writeFileSync(
     omittedToolPng,
-    stampPngProvenance(MINIMAL_PNG, { ...headProv, mode: 'real-books', bookSource }),
+    stampPngProvenance(VALID_EVIDENCE_PNG, { ...headProv, mode: 'real-books', bookSource }),
   )
   assert.throws(() => verifyArtifactProvenance(root, omittedToolPng, { requireRealBook: true }), /采集工具标识 tool/)
 
@@ -505,7 +508,7 @@ test('Run-2 对抗负测：省略 mode/metadata 与伪造/占位 URL 绕过必�
   const badManifestDir = path.join(scratch, 'bad-manifest')
   fs.mkdirSync(badManifestDir, { recursive: true })
   const validPngName = `pc-host-pair-${shortSha}.png`
-  const validPngBuf = stampPngProvenance(MINIMAL_PNG, {
+  const validPngBuf = stampPngProvenance(VALID_EVIDENCE_PNG, {
     ...headProv,
     mode: 'real-books',
     tool: 'verify-design-oracle:real-books',
@@ -616,4 +619,205 @@ test('Run-2 对抗负测：省略 mode/metadata 与伪造/占位 URL 绕过必�
   )
   assert.equal(wrongRepoRes.ok, false)
   assert.match(wrongRepoRes.errors.join('\n'), /跨仓库\/伪造仓库/)
+})
+
+test('后 PR #69 反作弊加固：1x1/极小 PNG 拒收、查询参数去重、严格缺参拦截、--hotfix-override 与 --require-review-signoff', t => {
+  const { root, git } = initTempRepo(t)
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  for (const name of ['provenance.mjs', 'merge-gate.mjs', 'prepare-blind-review.mjs', 'real-book-guard.mjs']) {
+    fs.copyFileSync(path.join(here, name), path.join(scriptsDir, name))
+  }
+  git('add', 'scripts')
+  git('commit', '-qm', 'add hardened gate scripts')
+
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key]
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-post69-'))
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }))
+
+  const headProv = getGitProvenance(root)
+  const sha = headProv.gitHead
+  const shortSha = sha.slice(0, 8)
+  const bookSource = {
+    title: '白雾公馆实本测试卷',
+    packageHash: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+    sourceType: 'real-book',
+  }
+  const fullProv = {
+    ...headProv,
+    mode: 'real-books',
+    tool: 'verify-design-oracle:real-books',
+    bookSource,
+  }
+
+  // 1) PNG IHDR 尺寸校验：解析正常尺寸、拒绝 1x1 / 极小图 (< 320x240) / 损坏退化 PNG
+  assert.deepEqual(readPngDimensions(VALID_EVIDENCE_PNG), { width: 320, height: 240 })
+  assert.deepEqual(readPngDimensions(TINY_1X1_PNG), { width: 1, height: 1 })
+  assert.equal(readPngDimensions(Buffer.from('not-a-png')), null)
+
+  const tiny1x1Path = path.join(scratch, `pc-library-pair-${shortSha}.png`)
+  fs.writeFileSync(tiny1x1Path, stampPngProvenance(TINY_1X1_PNG, fullProv))
+  assert.throws(
+    () => verifyArtifactProvenance(root, tiny1x1Path, { requireRealBook: true, requireVersionedNames: true }),
+    /截图尺寸过小（1x1）.*320x240/,
+  )
+  const cliTiny = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'provenance.mjs'), '--verify-artifacts', tiny1x1Path],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(cliTiny.status, 0)
+  assert.match(`${cliTiny.stdout}\n${cliTiny.stderr}`, /截图尺寸过小（1x1）/)
+
+  const tiny319Path = path.join(scratch, `pc-host-pair-${shortSha}.png`)
+  fs.writeFileSync(tiny319Path, stampPngProvenance(PNG.sync.write(new PNG({ width: 319, height: 240 })), fullProv))
+  assert.throws(
+    () => verifyArtifactProvenance(root, tiny319Path, { requireRealBook: true, requireVersionedNames: true }),
+    /截图尺寸过小（319x240）/,
+  )
+
+  const corruptPath = path.join(scratch, `pc-corrupt-pair-${shortSha}.png`)
+  fs.writeFileSync(corruptPath, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]))
+  assert.throws(
+    () => verifyArtifactProvenance(root, corruptPath, { requireRealBook: true, requireVersionedNames: true }),
+    /IHDR 头部无效/,
+  )
+
+  // 2) PR 附图 URL 查询参数 (?v=1/?v=2) 与锚点 (#a/#b) 归一化去重
+  const queryDupBody = [
+    `![PC 1](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/pc-library-pair-${shortSha}.png?v=1)`,
+    `![PC 2](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/pc-library-pair-${shortSha}.png?v=2)`,
+  ].join('\n')
+  const queryDupRes = validatePrEvidenceBody(queryDupBody, { expectedHead: sha, requireImages: true })
+  assert.equal(queryDupRes.ok, false)
+  assert.match(queryDupRes.errors.join('\n'), /重复截图 URL/)
+
+  const fragDupBody = [
+    `![PC 1](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/pc-library-pair-${shortSha}.png#top)`,
+    `![PC 2](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/pc-library-pair-${shortSha}.png#bottom)`,
+  ].join('\n')
+  const fragDupRes = validatePrEvidenceBody(fragDupBody, { expectedHead: sha, requireImages: true })
+  assert.equal(fragDupRes.ok, false)
+  assert.match(fragDupRes.errors.join('\n'), /重复截图 URL/)
+
+  // 3) --require-pr-evidence 与 --require-oracle-dir 失败关闭（缺参即非 0，不再静默跳过）
+  const strictMissingBoth = runMergeGate(root, {
+    base: 'main',
+    branch: 'HEAD',
+    skipSsot: true,
+    requirePrEvidence: true,
+    requireOracleDir: true,
+  })
+  assert.equal(strictMissingBoth.passed, false)
+  assert.ok(strictMissingBoth.failures.some(f => f.includes('--require-pr-evidence')))
+  assert.ok(strictMissingBoth.failures.some(f => f.includes('--require-oracle-dir')))
+
+  const cliStrictPr = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'merge-gate.mjs'), '--base', 'main', '--branch', 'HEAD', '--skip-ssot', '--require-pr-evidence'],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(cliStrictPr.status, 0)
+  assert.match(`${cliStrictPr.stdout}\n${cliStrictPr.stderr}`, /--require-pr-evidence/)
+
+  const cliStrictOracle = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'merge-gate.mjs'), '--base', 'main', '--branch', 'HEAD', '--skip-ssot', '--require-oracle-dir'],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(cliStrictOracle.status, 0)
+  assert.match(`${cliStrictOracle.stdout}\n${cliStrictOracle.stderr}`, /--require-oracle-dir/)
+
+  // 4) --require-review-signoff：缺签字失败，--review-approved / 有效 signoff 文件通过
+  const missingSignoff = runMergeGate(root, {
+    base: 'main',
+    branch: 'HEAD',
+    skipSsot: true,
+    requireReviewSignoff: true,
+  })
+  assert.equal(missingSignoff.passed, false)
+  assert.ok(missingSignoff.failures.some(f => f.includes('--require-review-signoff')))
+
+  const approvedSignoff = runMergeGate(root, {
+    base: 'main',
+    branch: 'HEAD',
+    skipSsot: true,
+    requireReviewSignoff: true,
+    reviewApproved: true,
+  })
+  assert.equal(approvedSignoff.passed, true)
+
+  const signoffFile = path.join(scratch, 'review-signoff.json')
+  fs.writeFileSync(signoffFile, JSON.stringify({ approved: true, reviewer: 'clean-room-ivv' }))
+  const fileSignoffOk = runMergeGate(root, {
+    base: 'main',
+    branch: 'HEAD',
+    skipSsot: true,
+    requireReviewSignoff: true,
+    reviewSignoffFile: signoffFile,
+  })
+  assert.equal(fileSignoffOk.passed, true)
+
+  // 5) --hotfix-override <reason>：记录审计元数据并放行缺失证据/签字，但仍强制拦截 merge-tree 冲突与 retired-shells
+  const hotfixCleanCli = spawnSync(
+    process.execPath,
+    [
+      path.join(scriptsDir, 'merge-gate.mjs'),
+      '--base', 'main',
+      '--branch', 'HEAD',
+      '--skip-ssot',
+      '--require-pr-evidence',
+      '--require-oracle-dir',
+      '--require-review-signoff',
+      '--hotfix-override', 'urgent production crash hotfix #999',
+      '--json',
+    ],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.equal(hotfixCleanCli.status, 0, hotfixCleanCli.stderr || hotfixCleanCli.stdout)
+  const hotfixJson = JSON.parse(hotfixCleanCli.stdout)
+  assert.equal(hotfixJson.passed, true)
+  assert.equal(hotfixJson.hotfixOverride.active, true)
+  assert.equal(hotfixJson.hotfixOverride.reason, 'urgent production crash hotfix #999')
+  assert.deepEqual(hotfixJson.hotfixOverride.enforcedChecks, ['merge-tree', 'retired-shells'])
+  assert.ok(hotfixJson.hotfixOverride.bypassedChecks.includes('artifact-provenance'))
+  assert.ok(hotfixJson.hotfixOverride.bypassedChecks.includes('pr-evidence'))
+  assert.ok(hotfixJson.hotfixOverride.bypassedChecks.includes('review-signoff'))
+
+  // 含已淘汰旧壳 v2-stage.css 时，即使传 --hotfix-override 也必须拦截
+  git('checkout', '-qb', 'hotfix/legacy-shell')
+  const styleDir = path.join(root, 'apps/pc-ui/src/styles')
+  fs.mkdirSync(styleDir, { recursive: true })
+  fs.writeFileSync(path.join(styleDir, 'v2-stage.css'), '.legacy{}\n')
+  git('add', 'apps/pc-ui/src/styles/v2-stage.css')
+  git('commit', '-qm', 'hotfix with legacy shell')
+  const hotfixLegacy = runMergeGate(root, {
+    base: 'main',
+    branch: 'hotfix/legacy-shell',
+    skipSsot: true,
+    requirePrEvidence: true,
+    hotfixOverride: 'urgent production crash hotfix',
+  })
+  assert.equal(hotfixLegacy.passed, false)
+  assert.ok(hotfixLegacy.failures.some(f => f.includes('v2-stage.css')))
+
+  // 存在合并冲突时，即使传 --hotfix-override 也必须拦截
+  git('checkout', '-q', 'main')
+  fs.writeFileSync(path.join(root, 'README.md'), 'main-hotfix-base\n')
+  git('add', 'README.md')
+  git('commit', '-qm', 'main conflict base')
+  git('checkout', '-qb', 'hotfix/conflict', 'HEAD~1')
+  fs.writeFileSync(path.join(root, 'README.md'), 'hotfix-conflict-side\n')
+  git('add', 'README.md')
+  git('commit', '-qm', 'hotfix conflict branch')
+  git('checkout', '-q', 'main')
+  const hotfixConflict = runMergeGate(root, {
+    base: 'main',
+    branch: 'hotfix/conflict',
+    skipSsot: true,
+    hotfixOverride: 'urgent production crash hotfix',
+  })
+  assert.equal(hotfixConflict.passed, false)
+  assert.ok(hotfixConflict.failures.some(f => f.includes('merge-tree')))
 })

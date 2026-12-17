@@ -13,12 +13,13 @@ import {
   stampPngProvenance,
   writeProvenanceManifest,
 } from './provenance.mjs'
-import { prepareBlindReview } from './prepare-blind-review.mjs'
+import { prepareBlindReview, prepareBlindCodeReview, anonymizeCodeDiff } from './prepare-blind-review.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pcRequire = createRequire(path.join(here, '../apps/pc-ui/package.json'))
 const { PNG } = pcRequire('pngjs')
 const MINIMAL_PNG = PNG.sync.write(new PNG({ width: 2, height: 2 }))
+const VALID_EVIDENCE_PNG = PNG.sync.write(new PNG({ width: 320, height: 240 }))
 
 const CLEAN_BOOK_SOURCE = {
   title: '雾海庄园实本测试卷',
@@ -58,8 +59,8 @@ function writeOracleBundle(root, oracleDir, overrides = {}) {
   }
   const pngName = overrides.pngName || buildVersionedEvidenceFilename('pc-library-pair.png', headProv)
   const pngBuf = overrides.skipWatermark
-    ? MINIMAL_PNG
-    : stampPngProvenance(MINIMAL_PNG, overrides.pngProvenance || prov)
+    ? VALID_EVIDENCE_PNG
+    : stampPngProvenance(VALID_EVIDENCE_PNG, overrides.pngProvenance || prov)
   fs.writeFileSync(path.join(oracleDir, pngName), pngBuf)
 
   const verdict = {
@@ -302,4 +303,100 @@ test('verify-design-oracle --live --rn-only 拒绝返回合成剧本（雨停之
   ])
   assert.notEqual(mismatchHostRes.status, 0)
   assert.match(`${mismatchHostRes.stdout}\n${mismatchHostRes.stderr}`, /不一致/)
+})
+
+test('prepare-blind-review --code 生成去标识化代码差异并剥离作者/邮箱/分支/Co-authored-by/工作树路径', t => {
+  const { root, git, env } = initTempRepo(t)
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  for (const name of ['prepare-blind-review.mjs', 'provenance.mjs', 'real-book-guard.mjs']) {
+    fs.copyFileSync(path.join(here, name), path.join(scriptsDir, name))
+  }
+  git('add', 'scripts')
+  git('commit', '-qm', 'add blind-review scripts')
+
+  // 在具名分支上用特定作者/邮箱提交，并在代码注释中混入作者名、邮箱、分支名、工作树路径与 Co-authored-by
+  const secretBranch = 'feat/alice-secret-feature'
+  git('checkout', '-qb', secretBranch)
+  const sampleFile = path.join(root, 'feature.js')
+  fs.writeFileSync(
+    sampleFile,
+    [
+      '// Author: Alice Developer <alice.dev@corp.example>',
+      `// Branch: ${secretBranch}`,
+      `// Worktree: ${root}`,
+      '// Co-authored-by: Bob Reviewer <bob.rev@corp.example>',
+      'export function computeScore(x) {',
+      '  // implemented by Alice Developer (alice.dev@corp.example)',
+      '  return x * 2',
+      '}',
+      '',
+    ].join('\n'),
+    'utf8',
+  )
+  git('add', 'feature.js')
+  execFileSync(
+    'git',
+    [
+      '-c', 'user.name=Alice Developer',
+      '-c', 'user.email=alice.dev@corp.example',
+      '-c', 'commit.gpgsign=false',
+      '-c', 'core.hooksPath=.unused',
+      'commit', '-qm', 'feat: add computeScore\n\nCo-authored-by: Bob Reviewer <bob.rev@corp.example>',
+    ],
+    { cwd: root, encoding: 'utf8', env },
+  )
+
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-blind-code-out-'))
+  t.after(() => fs.rmSync(outDir, { recursive: true, force: true }))
+
+  // 1) API 调用 --code 模式无需 --oracle-dir，产出匿名 diff 与 Clean-Room IV&V 任务卡
+  const res = prepareBlindCodeReview(root, {
+    base: 'main',
+    head: secretBranch,
+    request: `审查 ${secretBranch} 上 Alice Developer 的改动`,
+    outDir,
+  })
+  assert.match(res.reviewToken, /^BLIND-CODE-[A-F0-9]{8}$/)
+  assert.ok(res.changedFiles.some(f => f.includes('feature.js')))
+  assert.ok(fs.existsSync(res.diffPath))
+  assert.ok(fs.existsSync(res.promptPath))
+  assert.match(res.diff, /^@@ -\d+,\d+ \+\d+,\d+ @@/m)
+  assert.match(res.diff, /return x \* 2/)
+
+  for (const text of [res.diff, res.packet, fs.readFileSync(res.diffPath, 'utf8'), fs.readFileSync(res.promptPath, 'utf8')]) {
+    assert.doesNotMatch(text, /Alice Developer/i)
+    assert.doesNotMatch(text, /alice\.dev@corp\.example/i)
+    assert.doesNotMatch(text, /Bob Reviewer/i)
+    assert.doesNotMatch(text, /bob\.rev@corp\.example/i)
+    assert.doesNotMatch(text, new RegExp(secretBranch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'))
+    assert.doesNotMatch(text, new RegExp(root.replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'))
+  }
+  assert.match(res.packet, /Clean-Room IV&V 匿名代码盲审任务卡/)
+  assert.match(res.packet, /docs\/INVARIANTS\.md/)
+  assert.match(res.packet, /CODING_STANDARDS\.md/)
+
+  // 2) CLI 调用 --code 模式无需 --oracle-dir 且退出码 0
+  const cliCode = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'prepare-blind-review.mjs'), '--code', '--base', 'main', '--head', 'HEAD'],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.equal(cliCode.status, 0, cliCode.stderr)
+  assert.match(cliCode.stdout, /Clean-Room IV&V 匿名代码盲审任务卡/)
+  assert.doesNotMatch(cliCode.stdout, /Alice Developer|alice\.dev@corp\.example|Bob Reviewer|feat\/alice-secret-feature/i)
+
+  // 3) anonymizeCodeDiff 原地替换保留 unified diff 行前缀
+  const redacted = anonymizeCodeDiff('+Co-authored-by: Carol <carol@example.org>\n+const ok = 1\n', {
+    names: ['Carol'],
+    emails: ['carol@example.org'],
+  })
+  assert.equal(redacted, '+Co-authored-by: [REDACTED]\n+const ok = 1\n')
+
+  // 4) review-branch.ps1 包含 -Blind 开关、中性 worktree 命名与 prepare-blind-review.mjs --code 调用
+  const ps1Src = fs.readFileSync(path.join(here, 'review-branch.ps1'), 'utf8')
+  assert.match(ps1Src, /\[switch\]\$Blind/)
+  assert.match(ps1Src, /dm-review-\$blindToken/)
+  assert.match(ps1Src, /prepare-blind-review\.mjs/)
+  assert.match(ps1Src, /--code/)
 })
