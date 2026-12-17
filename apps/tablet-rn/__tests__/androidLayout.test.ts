@@ -1,4 +1,4 @@
-import { androidGlassAlpha, talkInputBottom, v2ChatInputBottom, v2NavGap } from '../src/components/androidLayout';
+import { androidGlassAlpha, talkInputBottom, v2ChatInputBottom, v2ChatListBottom, v2NavGap } from '../src/components/androidLayout';
 
 test('adjustResize avoids adding Android keyboard height twice', () => {
   expect(talkInputBottom(true, 0)).toBe(12);
@@ -11,6 +11,13 @@ test('v2ChatInputBottom drops bottom-nav gap when Android IME is open and preser
   expect(v2ChatInputBottom(false, 0, 0)).toBe(72);
   expect(v2ChatInputBottom(false, 0, 16)).toBe(88);
   expect(v2ChatInputBottom(false, 300, 16)).toBe(312);
+});
+
+test('v2ChatListBottom tracks resting, Android IME, and iPadOS keyboard states', () => {
+  expect(v2ChatListBottom(true, 0, 16)).toBe(148);
+  expect(v2ChatListBottom(false, 0, 0)).toBe(208);
+  expect(v2ChatListBottom(false, 0, 12)).toBe(220);
+  expect(v2ChatListBottom(false, 360, 12)).toBe(508);
 });
 
 test('v2NavGap stays 56 on standard/16:10 tablets and tightens on compact Android widths', () => {

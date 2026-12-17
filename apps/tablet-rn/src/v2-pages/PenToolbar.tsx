@@ -41,6 +41,7 @@ export function shouldCaptureInk(
   penBarOpen: boolean,
   isWeb: boolean,
 ): boolean {
+  'worklet';
   if (pointerType === 'pen') return true;
   if (pointerType === 'touch') return fingerWriting;
   if (isWeb && pointerType === 'mouse') return penBarOpen || fingerWriting;
@@ -172,6 +173,7 @@ export interface InkCanvasOverlayProps {
   penBarOpen: boolean;
   fingerWriting: boolean;
   enabled: boolean;
+  darkPaper?: boolean;
   onCommitStroke?: (stroke: InkStroke) => void;
   onEraseAt?: (pt: [number, number]) => void;
   onStylusActivate?: () => void;
@@ -179,6 +181,19 @@ export interface InkCanvasOverlayProps {
 
 const VIEW_W = 100;
 const VIEW_H = 141.4;
+
+export function normalizeInkPoint(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): [number, number] {
+  'worklet';
+  return [
+    Math.max(0, Math.min(VIEW_W, (x / Math.max(1, width)) * VIEW_W)),
+    Math.max(0, Math.min(VIEW_H, (y / Math.max(1, height)) * VIEW_H)),
+  ];
+}
 
 function encodePoints(points: readonly [number, number][]): string {
   return points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
@@ -192,21 +207,20 @@ export function InkCanvasOverlay({
   penBarOpen,
   fingerWriting,
   enabled,
+  darkPaper = false,
   onCommitStroke,
   onEraseAt,
   onStylusActivate,
 }: InkCanvasOverlayProps) {
+  const { c } = useV2();
   const [draft, setDraft] = useState<InkStroke | null>(null);
   const [size, setSize] = useState({ w: 461, h: 652 });
   const draftRef = useRef<InkStroke | null>(null);
   const activeWebPointer = useRef<number | null>(null);
   const latest = useRef({ tool, color, penBarOpen, fingerWriting, onCommitStroke, onEraseAt, onStylusActivate });
   latest.current = { tool, color, penBarOpen, fingerWriting, onCommitStroke, onEraseAt, onStylusActivate };
-
-  const toNorm = (x: number, y: number): [number, number] => [
-    Math.max(0, Math.min(VIEW_W, (x / Math.max(1, size.w)) * VIEW_W)),
-    Math.max(0, Math.min(VIEW_H, (y / Math.max(1, size.h)) * VIEW_H)),
-  ];
+  const canvasW = size.w;
+  const canvasH = size.h;
 
   const beginPoint = (pt: [number, number], isStylus: boolean) => {
     if (isStylus) latest.current.onStylusActivate?.();
@@ -266,7 +280,7 @@ export function InkCanvasOverlay({
       })
       .onStart(e => {
         'worklet';
-        const pt = toNorm(e.x, e.y);
+        const pt = normalizeInkPoint(e.x, e.y, canvasW, canvasH);
         runOnJS(beginPoint)(pt, e.pointerType === STYLUS_POINTER_TYPE);
       })
       .onUpdate(e => {
@@ -275,7 +289,7 @@ export function InkCanvasOverlay({
           runOnJS(finishStroke)(true);
           return;
         }
-        runOnJS(extendPoint)(toNorm(e.x, e.y));
+        runOnJS(extendPoint)(normalizeInkPoint(e.x, e.y, canvasW, canvasH));
       })
       .onFinalize((_, ok) => {
         'worklet';
@@ -284,7 +298,7 @@ export function InkCanvasOverlay({
     g.maxPointers?.(1);
     return g;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, fingerWriting, penBarOpen, size.w, size.h]);
+  }, [enabled, fingerWriting, penBarOpen, canvasW, canvasH]);
 
   const allStrokes = draft ? [...strokes, draft] : strokes;
 
@@ -297,18 +311,24 @@ export function InkCanvasOverlay({
       preserveAspectRatio="none"
       style={StyleSheet.absoluteFill}
     >
-      {allStrokes.map(st => (
-        <Polyline
-          key={st.id}
-          points={encodePoints(st.points)}
-          fill="none"
-          stroke={st.color}
-          strokeWidth={st.highlighter ? 2.6 : 0.42}
-          strokeOpacity={st.highlighter ? 0.34 : 1}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      ))}
+      {allStrokes.map(st => {
+        const strokeColor =
+          darkPaper && st.color.toLowerCase() === V2_PEN.ink.toLowerCase()
+            ? c.paperNightReadInk
+            : st.color;
+        return (
+          <Polyline
+            key={st.id}
+            points={encodePoints(st.points)}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={st.highlighter ? 2.6 : 0.42}
+            strokeOpacity={st.highlighter ? 0.34 : 1}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        );
+      })}
     </Svg>
   );
 
@@ -339,13 +359,13 @@ export function InkCanvasOverlay({
           const el = e.currentTarget as unknown as { setPointerCapture?: (id: number) => void };
           el.setPointerCapture?.(pointerId);
           activeWebPointer.current = pointerId;
-          beginPoint(toNorm(offsetX, offsetY), pointerType === 'pen');
+          beginPoint(normalizeInkPoint(offsetX, offsetY, canvasW, canvasH), pointerType === 'pen');
         }}
         onPointerMove={e => {
           const { pointerId, offsetX, offsetY } = e.nativeEvent;
           if (activeWebPointer.current !== pointerId) return;
           e.stopPropagation?.();
-          extendPoint(toNorm(offsetX, offsetY));
+          extendPoint(normalizeInkPoint(offsetX, offsetY, canvasW, canvasH));
         }}
         onPointerUp={e => {
           const { pointerId } = e.nativeEvent;

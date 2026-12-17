@@ -10,6 +10,12 @@ export function v2ChatInputBottom(androidKeyboardVisible: boolean, keyboardInset
   return androidKeyboardVisible ? 12 : Math.max(72 + db, keyboardInset + 12);
 }
 
+/** v2 ChatCore message list bottom offset: keeps latest messages above the lifted composer on iPadOS. */
+export function v2ChatListBottom(androidKeyboardVisible: boolean, keyboardInset: number, db: number): number {
+  'worklet';
+  return v2ChatInputBottom(androidKeyboardVisible, keyboardInset, db) + 136;
+}
+
 /** Responsive bottom nav gap across 16:10 (1280x800 / 800x1280), iPad (1194x834), and compact Android tablets. */
 export function v2NavGap(width: number): number {
   if (width < 640) return 24;

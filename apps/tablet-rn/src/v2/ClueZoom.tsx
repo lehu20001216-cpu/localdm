@@ -63,6 +63,15 @@ function Veil({ p }: { p?: SharedValue<number> }) {
       </Animated.View>
     );
   }
+  if (glass === 'solid') {
+    return (
+      <Animated.View
+        testID="clue-zoom-veil-solid"
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }, fade]}
+      />
+    );
+  }
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       {Platform.OS === 'web'
@@ -74,8 +83,8 @@ function Veil({ p }: { p?: SharedValue<number> }) {
 }
 
 /** 能翻面的大卡。单面卡翻开后再点，只偷看一眼卡背就转回来，不会误合上。 */
-function FlipCard({ clue, w, h, peek, groupName, image, onShown, active }: Pick<Shared, 'image' | 'onShown'> & {
-  clue: V2Clue; w: number; h: number; peek: boolean; groupName: string; active: boolean;
+function FlipCard({ clue, w, h, peek, groupName, image, onShown, active, onRetryInteract }: Pick<Shared, 'image' | 'onShown'> & {
+  clue: V2Clue; w: number; h: number; peek: boolean; groupName: string; active: boolean; onRetryInteract?: () => void;
 }) {
   const { reduced } = useV2();
   const turned = clue.showBack !== peek;
@@ -88,7 +97,7 @@ function FlipCard({ clue, w, h, peek, groupName, image, onShown, active }: Pick<
   }, [active, peek, clue, onShown, reduced]);
   const front = useAnimatedStyle(() => ({ opacity: p.value < 0.5 ? 1 : 0, transform: [{ perspective: 1600 }, { rotateY: `${p.value * 180}deg` }] }));
   const back = useAnimatedStyle(() => ({ opacity: p.value < 0.5 ? 0 : 1, transform: [{ perspective: 1600 }, { rotateY: `${p.value * 180 - 180}deg` }] }));
-  const face = { image, size: 'full' as const, height: h, radius: 16, groupName };
+  const face = { image, size: 'full' as const, height: h, radius: 16, groupName, onRetryInteract };
   const shadow: ViewStyle = { borderRadius: 16, boxShadow: SHADOW.zoom };
   return (
     <View style={{ width: w, height: h }}>
@@ -151,6 +160,8 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   const ty = useSharedValue(0);
   const last = album.length - 1;
   const closing = useRef(false);
+  const suppressTapUntil = useRef(0);
+  const onRetryInteract = useCallback(() => { suppressTapUntil.current = Date.now() + 400; }, []);
   useEffect(() => { p0.value = reduced ? 1 : withTiming(1, MOTION.zoomIn); }, [p0, reduced]);
   useEffect(() => {
     setPeek(false);
@@ -181,6 +192,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   const resetZoom = useCallback(() => applyZoom(ZOOM_MIN), [applyZoom]);
 
   const close = () => {
+    if (Date.now() < suppressTapUntil.current) return;
     if (closing.current) return;
     closing.current = true;
     if (reduced) return p.onClose();
@@ -188,6 +200,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
     p0.value = withTiming(0, MOTION.zoomOut, () => { runOnJS(p.onClose)(); });
   };
   const flip = () => {
+    if (Date.now() < suppressTapUntil.current) return;
     if (!clue) return;
     if (!clue.hasBack && clue.showBack) setPeek(true); else p.onFlip(clue.id);
   };
@@ -334,7 +347,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
               <ZoomSlot key={item.id} i={i} position={position} slot={slot} scale={scale} tx={tx} ty={ty}
                 style={{ left: (w - b.w) / 2, top: cy - b.h / 2, width: b.w, height: b.h }}>
                 <FlipCard clue={item} w={b.w} h={b.h} peek={peek && i === index} active={i === index}
-                  groupName={p.groupName(item.group)} image={p.image} onShown={p.onShown} />
+                  groupName={p.groupName(item.group)} image={p.image} onShown={p.onShown} onRetryInteract={onRetryInteract} />
               </ZoomSlot>
             );
           })}
@@ -520,8 +533,13 @@ function Pane({
     onZoomChangeRef.current(ZOOM_MIN);
     scale.value = 1; x.value = 0; y.value = 0;
   }, [clue.showBack, scale, x, y]);
+  const suppressTapUntil = useRef(0);
+  const onRetryInteract = useCallback(() => { suppressTapUntil.current = Date.now() + 400; }, []);
   const tapped = useRef(() => {});
-  tapped.current = () => { if (!clue.hasBack && clue.showBack) setPeek(true); else p.onFlip(clue.id); };
+  tapped.current = () => {
+    if (Date.now() < suppressTapUntil.current) return;
+    if (!clue.hasBack && clue.showBack) setPeek(true); else p.onFlip(clue.id);
+  };
   const callTap = useCallback(() => tapped.current(), []);
   const syncZoom = useCallback((next: number) => onZoomChangeRef.current(next), []);
   const gesture = useMemo(() => {
@@ -565,7 +583,7 @@ function Pane({
       <GestureDetector gesture={gesture}>
         <View collapsable={false} style={{ width, height }}>
           <Animated.View style={zoom}>
-            <FlipCard clue={clue} w={width} h={height} peek={peek} active groupName={p.groupName(clue.group)} image={p.image} onShown={p.onShown} />
+            <FlipCard clue={clue} w={width} h={height} peek={peek} active groupName={p.groupName(clue.group)} image={p.image} onShown={p.onShown} onRetryInteract={onRetryInteract} />
           </Animated.View>
         </View>
       </GestureDetector>

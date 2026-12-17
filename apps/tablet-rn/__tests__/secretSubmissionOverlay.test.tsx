@@ -296,4 +296,116 @@ describe('SecretSubmissionOverlay limits, pre-reveal edit & synced error navigat
     act(() => root.unmount());
     dom.window.close();
   });
+
+  test('未填完点击提交跳转到首个缺失题并提示错误，离线时禁用提交', () => {
+    const dom = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root'));
+    const onSubmit = jest.fn();
+    const onChangeIndex = jest.fn();
+
+    // 停留在第 2 题（已填），第 1 题未填
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <SecretSubmissionOverlay
+            {...makeProps({
+              drafts: { 'q-text': '已有推理' },
+              onChangeIndex,
+              onSubmit,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+
+    // 先翻到第 2 题
+    const nextBtn = dom.window.document.querySelector<HTMLButtonElement>('[aria-label="下一题"]')!;
+    act(() => nextBtn.click());
+    expect(dom.window.document.querySelector('[data-testid="secret-question"]')?.textContent).toBe('请写下线索推理');
+
+    // 提交按钮保持可点以便提示并跳转
+    const submitBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]')!;
+    expect(submitBtn.disabled).toBe(false);
+    act(() => submitBtn.click());
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onChangeIndex).toHaveBeenLastCalledWith(0);
+    expect(dom.window.document.querySelector('[data-testid="secret-question"]')?.textContent).toBe('请输入暗号');
+    expect(dom.window.document.querySelector('[data-testid="secret-submit-error"]')?.textContent).toBe('请先填完再提交');
+
+    // 离线时提交按钮禁用
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <SecretSubmissionOverlay
+            {...makeProps({
+              online: false,
+              drafts: { 'q-pass': 'CODE1', 'q-text': '已有推理' },
+              onSubmit,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    const offlineSubmitBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]')!;
+    expect(offlineSubmitBtn.disabled).toBe(true);
+    act(() => offlineSubmitBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+    dom.window.close();
+  });
+
+  test('已提交进入编辑态时展示「取消修改」并触发 onCancelEdit，提交中禁用取消按钮', () => {
+    const dom = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root'));
+    const onCancelEdit = jest.fn();
+
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <SecretSubmissionOverlay
+            {...makeProps({
+              submitted: true,
+              canEdit: true,
+              editing: true,
+              onCancelEdit,
+              drafts: { 'q-pass': 'CODE1', 'q-text': '已有推理' },
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    const cancelBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-testid="secret-cancel-edit-btn"]')!;
+    expect(cancelBtn).not.toBeNull();
+    expect(cancelBtn.textContent).toBe('取消修改');
+    expect(cancelBtn.disabled).toBe(false);
+    act(() => cancelBtn.click());
+    expect(onCancelEdit).toHaveBeenCalledTimes(1);
+
+    // 提交中禁用取消修改
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <SecretSubmissionOverlay
+            {...makeProps({
+              submitted: true,
+              canEdit: true,
+              editing: true,
+              sending: true,
+              onCancelEdit,
+              drafts: { 'q-pass': 'CODE1', 'q-text': '已有推理' },
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    const busyCancelBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-testid="secret-cancel-edit-btn"]')!;
+    expect(busyCancelBtn.disabled).toBe(true);
+    act(() => busyCancelBtn.click());
+    expect(onCancelEdit).toHaveBeenCalledTimes(1);
+
+    act(() => root.unmount());
+    dom.window.close();
+  });
 });

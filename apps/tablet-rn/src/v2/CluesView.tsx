@@ -58,6 +58,7 @@ export function CluesView(p: CluesViewProps) {
   const [group, setGroup] = useState<string | null>(null);
   const [zoom, setZoom] = useState<{ ids: string[]; index: number; from: Box | null } | null>(null);
   const [pair, setPair] = useState<{ first: string; second?: string } | null>(null);
+  const [filterHeight, setFilterHeight] = useState(46);
   const byId = useMemo(() => new Map(clues.map((clue, i) => [clue.id, { clue, at: i + 1 }])), [clues]);
   const facets = useMemo(() => extractClueFacets(clues), [clues]);
   const hasFacets = facets.rounds.length > 0 || facets.persons.length > 0;
@@ -142,13 +143,23 @@ export function CluesView(p: CluesViewProps) {
       </Frame>
     );
   }
+  const extraFilterH = Math.max(0, filterHeight - 46);
   const facetOffset = hasFacets ? 42 : 0;
-  const top = 128 + dt + facetOffset;
+  const topOffset = extraFilterH + facetOffset;
+  const top = 128 + dt + topOffset;
   const bottom = 126 + db;
   const unseenIn = (key: string) => clues.some(clue => clue.group === key && clue.fresh);
   const frameOverlay = (
     <>
-      <View pointerEvents="box-none" style={[styles.filters, { top: 78 + dt }]}>
+      <View
+        testID="cards-filters"
+        pointerEvents="box-none"
+        onLayout={e => {
+          const next = Math.ceil(e.nativeEvent.layout.height);
+          if (next > 0 && next !== filterHeight) setFilterHeight(next);
+        }}
+        style={[styles.filters, { top: 78 + dt }]}
+      >
         <View style={styles.filterLeft}>
           <Tabs testID="cards-read" items={FILTERS} value={filter} onChange={value => narrow({ read: value })} />
           <V2Pressable testID="cards-filter-bookmarked" accessibilityRole="button" accessibilityLabel="仅看已收藏"
@@ -159,7 +170,7 @@ export function CluesView(p: CluesViewProps) {
             <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: bookmarkedOnly ? '700' : '500', color: bookmarkedOnly ? c.acc : c.ink2 }}>已收藏</Text>
           </V2Pressable>
         </View>
-        <View style={[styles.search, { borderColor: searchFocused ? c.acc : c.ink3 }]}>
+        <View testID="cards-search-box" style={[styles.search, { borderColor: searchFocused ? c.acc : c.ink3 }]}>
           <Icon name="find" size={23} color={c.ink2} />
           <V2TextInput testID="cards-search-input" accessibilityLabel="搜索线索" value={query} onChangeText={value => narrow({ query: value })}
             onFocusChange={setSearchFocused}
@@ -170,7 +181,7 @@ export function CluesView(p: CluesViewProps) {
         </View>
       </View>
       {hasFacets && (
-        <View pointerEvents="box-none" testID="cards-facet-bar" style={[styles.facetBar, { top: 130 + dt }]}>
+        <View pointerEvents="box-none" testID="cards-facet-bar" style={[styles.facetBar, { top: 130 + dt + extraFilterH }]}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.facetRow}>
             {facets.rounds.map(r => {
               const on = activeRound === r;
@@ -211,10 +222,10 @@ export function CluesView(p: CluesViewProps) {
           label={layout === 'fan' ? `全部铺开，共 ${clues.length} 张` : '分组看'} onPress={() => p.onLayout(layout === 'fan' ? 'grid' : 'fan')} />
       }>
         {layout === 'fan' ? <>
-          <View style={{ position: 'absolute', left: 0, right: 0, top, bottom }}>
+          <View testID="cards-fan-stage" style={{ position: 'absolute', left: 0, right: 0, top, bottom }}>
             {inGroup.length
               ? <Fan key={fanKey} clues={inGroup} image={p.image} groupName={groupName} onOpen={open} onStep={step}
-                  box={{ w, h: h - top - bottom, s, tall }} pinned={first?.id} />
+                  box={{ w, h: Math.max(120, h - top - bottom), s, tall }} pinned={first?.id} />
               : <NoMatch text={hits.length ? (filter === 'new' && !query && !bookmarkedOnly && !activeRound && !activePerson ? '这一组都翻开过了' : '这一组里没有') : '没有匹配的线索卡'}
                   onClear={clearFilters} />}
           </View>
@@ -222,8 +233,9 @@ export function CluesView(p: CluesViewProps) {
             opened={key => { const all = clues.filter(clue => clue.group === key); return all.length ? all.filter(clue => clue.opened).length / all.length : 0; }}
             count={key => clues.filter(clue => clue.group === key).length} dim={key => !hits.some(clue => clue.group === key)} />
         </> : hits.length
-          ? <Grid groups={live} clues={hits} active={active} image={p.image} groupName={groupName} onOpen={open} onGroup={setGroup} topOffset={facetOffset} />
+          ? <Grid groups={live} clues={hits} active={active} image={p.image} groupName={groupName} onOpen={open} onGroup={setGroup} topOffset={topOffset} />
           : <NoMatch text="没有匹配的线索卡" onClear={clearFilters} />}
+
 
 
         {picking && first && (
@@ -470,14 +482,14 @@ function Floating({ k, color, s }: { k: number; color: string; s: number }) {
 const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   card: { position: 'absolute', left: '50%', top: '50%' },
-  filters: { position: 'absolute', left: 48, right: 48, zIndex: 21, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16 },
+  filters: { position: 'absolute', left: 48, right: 48, zIndex: 21, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 16, rowGap: 10 },
   filterLeft: { flexDirection: 'row', alignItems: 'center', gap: 18, flexShrink: 1 },
   facetBar: { position: 'absolute', left: 48, right: 48, height: 36, zIndex: 20, justifyContent: 'center' },
   facetRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 16 },
   facetDivider: { width: 1, height: 16, marginHorizontal: 4 },
   chip: { height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
-  search: { width: 230, height: 46, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1.5 },
-  input: { flex: 1, minWidth: 0, height: 46, padding: 0, fontSize: 17 },
+  search: { flexBasis: 230, flexShrink: 1, minWidth: 140, maxWidth: 230, height: 46, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1.5 },
+  input: { flex: 1, minWidth: 0, height: 46, padding: 0, fontSize: 17, outlineStyle: 'none' } as object,
   pin: { position: 'absolute', right: 48, zIndex: 9, flexDirection: 'row', alignItems: 'flex-end', gap: 16 },
   rail: { position: 'absolute', left: 0, right: 0, height: 52, zIndex: 4 },
   railItem: { height: 52, justifyContent: 'center' },

@@ -120,17 +120,21 @@ test('平板默认日夜主题对齐第二版深墨绿基色，无酒红回退�
 
 test('语义纸色、封印字色、画笔色与封面降级色在日夜与自定义剧本色板下保持可读对比度', () => {
   const cases = [
-    resolveV2Colors(true),
-    resolveV2Colors(false),
+    { dark: true, c: resolveV2Colors(true) },
+    { dark: false, c: resolveV2Colors(false) },
     ...presets.flatMap(preset => [
-      resolveV2Colors(true, mergePalette(true, { dark: preset.themes.dark, light: preset.themes.light })),
-      resolveV2Colors(false, mergePalette(false, { dark: preset.themes.dark, light: preset.themes.light })),
+      { dark: true, c: resolveV2Colors(true, mergePalette(true, { dark: preset.themes.dark, light: preset.themes.light })) },
+      { dark: false, c: resolveV2Colors(false, mergePalette(false, { dark: preset.themes.dark, light: preset.themes.light })) },
     ]),
   ];
-  for (const c of cases) {
+  for (const { dark, c } of cases) {
     expect(contrastRatio(c.paper, c.paperInk)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(c.paperEye, c.paperEyeInk)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(c.paperNightRead, c.paperNightReadInk)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(c.pen.ink, c.pop)).toBeGreaterThanOrEqual(4.5);
+    if (dark) {
+      expect(contrastRatio(c.pen.ink, c.paperNightRead)).toBeGreaterThanOrEqual(4.5);
+    }
     expect(c.pen.ink).toMatch(/^#[0-9a-fA-F]{6}$/);
     expect(c.pen.brass).toMatch(/^#[0-9a-fA-F]{6}$/);
     expect(c.pen.red).toMatch(/^#[0-9a-fA-F]{6}$/);

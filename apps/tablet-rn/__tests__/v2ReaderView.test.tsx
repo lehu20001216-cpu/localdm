@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import presets from '../../../design/tokens/runtime-presets.json';
 import { mergePalette } from '../src/theme/ThemeContext';
-import { V2Provider, resolveV2Colors } from '../src/v2/theme';
-import { shouldCaptureInk } from '../src/v2-pages/PenToolbar';
+import { V2Provider, V2_PEN, resolveV2Colors } from '../src/v2/theme';
+import { normalizeInkPoint, shouldCaptureInk } from '../src/v2-pages/PenToolbar';
 import { ReaderView, type ReaderPageItem, type ReaderViewProps } from '../src/v2-pages/ReaderView';
 
 const { createRoot } = require('react-dom/client');
@@ -38,7 +40,8 @@ jest.mock('react-native-svg', () => {
     Ellipse: shape,
     Line: shape,
     Path: shape,
-    Polyline: shape,
+    Polyline: ({ stroke }: { stroke?: string }) =>
+      React.createElement('div', { 'data-testid': 'ink-polyline', 'data-stroke': stroke }),
     Rect: shape,
     Defs: box,
     RadialGradient: box,
@@ -398,5 +401,84 @@ describe('ReaderView', () => {
     expect(promptEye?.getAttribute('data-color')).toBe(resolvedLight.paperEyeInk);
 
     act(() => root.unmount());
+  });
+
+  it('夜读纸面将默认墨色笔迹重映射为高对比浅色，原纸保持墨黑，暗色工具条墨色圆点可见且仍回传 V2_PEN.ink', () => {
+    const dom = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root'));
+    const onChangePenColor = jest.fn();
+    const resolvedNight = resolveV2Colors(true);
+    const strokesByKey = {
+      'role-1': [
+        { id: 's-ink', color: V2_PEN.ink, highlighter: false, points: [[10, 10], [20, 20]] as Array<[number, number]> },
+        { id: 's-brass', color: V2_PEN.brass, highlighter: false, points: [[30, 30], [40, 40]] as Array<[number, number]> },
+      ],
+    };
+
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView
+            {...makeProps({
+              currentIndex: 1,
+              paperTone: 'nr',
+              penBarOpen: true,
+              penColor: V2_PEN.ink,
+              strokesByKey,
+              onChangePenColor,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+
+    const nrStrokes = Array.from(dom.window.document.querySelectorAll('[data-testid="ink-polyline"]')).map(el =>
+      el.getAttribute('data-stroke'),
+    );
+    expect(nrStrokes).toContain(resolvedNight.paperNightReadInk);
+    expect(nrStrokes).toContain(V2_PEN.brass);
+    expect(nrStrokes).not.toContain(V2_PEN.ink);
+
+    const inkBtn = dom.window.document.querySelector('[data-testid="pen-color-ink"]') as HTMLButtonElement;
+    expect(inkBtn).not.toBeNull();
+    const swatchDot = inkBtn.querySelector('div')!;
+    expect(swatchDot.getAttribute('data-bg')).toBe(resolvedNight.pen.ink);
+    act(() => inkBtn.click());
+    expect(onChangePenColor).toHaveBeenCalledWith(V2_PEN.ink);
+
+    // 暗色主题下切回原纸时，笔迹仍保持深墨色
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView
+            {...makeProps({
+              currentIndex: 1,
+              paperTone: 'orig',
+              penBarOpen: true,
+              penColor: V2_PEN.ink,
+              strokesByKey,
+              onChangePenColor,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    const origStrokes = Array.from(dom.window.document.querySelectorAll('[data-testid="ink-polyline"]')).map(el =>
+      el.getAttribute('data-stroke'),
+    );
+    expect(origStrokes).toContain(V2_PEN.ink);
+    expect(origStrokes).toContain(V2_PEN.brass);
+
+    act(() => root.unmount());
+  });
+
+  it('InkCanvasOverlay 手势辅助函数带有 worklet 指令且 normalizeInkPoint 安全钳制零尺寸', () => {
+    const src = readFileSync(join(__dirname, '../src/v2-pages/PenToolbar.tsx'), 'utf8');
+    expect(src).toMatch(/export function shouldCaptureInk[\s\S]*?'worklet';/);
+    expect(src).toMatch(/export function normalizeInkPoint[\s\S]*?'worklet';/);
+    expect(shouldCaptureInk('pen', false, false, false)).toBe(true);
+    expect(normalizeInkPoint(50, 70.7, 100, 141.4)).toEqual([50, 70.7]);
+    expect(normalizeInkPoint(10, 10, 0, 0)).toEqual([100, 141.4]);
+    expect(normalizeInkPoint(-5, -10, 100, 100)).toEqual([0, 0]);
   });
 });
