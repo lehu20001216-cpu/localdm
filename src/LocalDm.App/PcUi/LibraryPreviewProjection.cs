@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Import;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Tablet;
@@ -12,7 +14,8 @@ namespace LocalDm.App.PcUi;
 public sealed record PcPreviewRole(string Name, string? Description);
 public sealed record PcPreviewPhase(string Title);
 public sealed record PcLibraryPreview(PcPackageKey Key, string Title, int PlayerCount, int MaterialCount,
-    bool CanStart, string? Synopsis, IReadOnlyList<PcPreviewRole> Roles, IReadOnlyList<PcPreviewPhase> Phases);
+    bool CanStart, string? Synopsis, IReadOnlyList<PcPreviewRole> Roles, IReadOnlyList<PcPreviewPhase> Phases,
+    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? ReadinessBlockers = null);
 
 public sealed record PcIntroSource(string FileId, string FileName, int PageNumber);
 public sealed record PcIntroRoleReview(string RoleId, string DisplayName, string? Description,
@@ -29,11 +32,100 @@ public sealed record PcSourceThumbnail(string DataUrl);
 /// Never read source documents or serialize the package itself.</summary>
 public static class LibraryPreviewProjection
 {
+    public static (string? Summary, IReadOnlyList<string>? Blockers) DescribeReadiness(LibraryPackageRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        var package = row.Package;
+        var ready = row.CanStart && package.Validation == PackageValidationState.Ready;
+        if (ready)
+        {
+            return (null, null);
+        }
+
+        // 仅输出公开、静态、无剧透且不含本地路径的准备阻断项。
+        var blockers = new List<string>();
+        string? primaryShort = null;
+
+        void AddBlocker(string shortLabel, string detail)
+        {
+            primaryShort ??= shortLabel;
+            if (!blockers.Contains(detail, StringComparer.Ordinal))
+            {
+                blockers.Add(detail);
+            }
+        }
+
+        if (!ScriptLayering.VerifyPackageReviewFingerprint(package))
+        {
+            AddBlocker("待确认公开层", "公开层审核尚未确认");
+        }
+
+        if (package.Phases.Count == 0)
+        {
+            AddBlocker("待声明流程", "尚未声明剧本流程环节");
+        }
+        else
+        {
+            var unverifiedPhases = package.Phases.Count(phase => string.IsNullOrWhiteSpace(phase.SourceRef));
+            if (unverifiedPhases > 0)
+            {
+                AddBlocker("待核实流程", $"有 {unverifiedPhases} 个流程环节待核实来源依据");
+            }
+        }
+
+        var lintReport = PackageLinter.Lint(package);
+        foreach (var error in lintReport.Errors)
+        {
+            var (shortLabel, detail) = DescribePublicLintError(error.Code);
+            AddBlocker(shortLabel, detail);
+        }
+
+        if (blockers.Count == 0)
+        {
+            AddBlocker("准备未完成", "仍有准备项待在导入向导中确认");
+        }
+
+        var summary = blockers.Count > 1
+            ? $"{primaryShort}（共 {blockers.Count} 项待完成）"
+            : primaryShort;
+        return (summary, blockers.ToArray());
+    }
+
+    private static (string ShortLabel, string Detail) DescribePublicLintError(string code)
+    {
+        if (code.StartsWith("UNBOUND_PRIVATE_SPOILER_CUE:", StringComparison.Ordinal))
+        {
+            return ("待绑定专属音频", "存在专属音频尚未绑定对应角色");
+        }
+        if (code.StartsWith("AUDIO_CUE_UNKNOWN_ROLE:", StringComparison.Ordinal))
+        {
+            return ("待修正音频角色", "存在音频绑定了未登记的角色");
+        }
+        if (code.StartsWith("UNKNOWN_PHASE_MATERIAL:", StringComparison.Ordinal))
+        {
+            return ("待修正流程材料", "存在流程环节引用了未找到的线索材料");
+        }
+        if (code.StartsWith("UNKNOWN_SUBMISSION_MATERIAL:", StringComparison.Ordinal))
+        {
+            return ("待修正解锁材料", "存在环节提交引用了未找到的解锁材料");
+        }
+        if (code.StartsWith("PHASE_RULE_MISSING_MATERIALS:", StringComparison.Ordinal))
+        {
+            return ("待补全规则材料", "存在流程规则未配置可发放材料");
+        }
+        if (code.StartsWith("PHASE_RULE_EMPTY_CARDS:", StringComparison.Ordinal))
+        {
+            return ("待补全线索卡", "存在流程规则缺少可用线索卡");
+        }
+        return ("待修正包校验", "剧本包静态校验未通过，请在导入向导中核对");
+    }
+
     public static PcLibraryPreview Create(LibraryPackageRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
         var package = row.Package;
         var ready = row.CanStart && package.Validation == PackageValidationState.Ready;
+        var (_, blockers) = DescribeReadiness(row);
         var synopsis = ready && !string.IsNullOrWhiteSpace(package.PublicSynopsis?.Text)
             ? package.PublicSynopsis!.Text.Trim()
             : null;
@@ -49,7 +141,7 @@ public static class LibraryPreviewProjection
         var phases = package.Phases.Select((phase, index) =>
             new PcPreviewPhase(string.IsNullOrWhiteSpace(phase.Title) ? $"流程环节 {index + 1}" : phase.Title)).ToArray();
         return new PcLibraryPreview(new PcPackageKey(package.PackageId, package.Version, package.Identity),
-            package.Title, package.PlayerCount, package.Materials.Count, ready, synopsis, roles, phases);
+            package.Title, package.PlayerCount, package.Materials.Count, ready, synopsis, roles, phases, blockers);
     }
 
     /// <summary>Tablet lobby whitelist. Reuse the desktop preview's approval checks;

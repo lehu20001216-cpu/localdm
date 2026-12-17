@@ -10,7 +10,8 @@ namespace LocalDm.App.PcUi;
 
 public sealed record PcLibraryRow(PcPackageKey Key, string Title, int PlayerCount, bool CanStart, long? LastPlayedAt = null,
     [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverUrl = null,
-    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AccentColor = null);
+    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AccentColor = null,
+    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReadinessSummary = null);
 
 /// <summary>Read-only endpoint for the loaded desktop catalog. Invoke on the host UI thread.
 /// Public covers are pre-rendered; rows recheck their local approval before release.
@@ -87,11 +88,12 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
         {
             long? playedAt = lastPlayed is not null && lastPlayed.TryGetValue(row.Package.PackageId, out var ts) ? ts : null;
             var cover = row.ApprovedCover;
+            var (readinessSummary, _) = LibraryPreviewProjection.DescribeReadiness(row);
             return new PcLibraryRow(
                 new PcPackageKey(row.Package.PackageId, row.Package.Version, row.Package.Identity),
                 row.Package.Title, row.Package.PlayerCount,
                 row.CanStart && row.Package.Validation == LocalDm.Core.Domain.PackageValidationState.Ready,
-                playedAt, cover?.Url, cover?.Palette?.Dark.High);
+                playedAt, cover?.Url, cover?.Palette?.Dark.High, readinessSummary);
         }).ToArray();
     }
 

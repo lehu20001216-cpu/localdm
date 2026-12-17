@@ -636,6 +636,38 @@
 .v2-pc-viewport .dt-pane[aria-hidden="true"] {
   display: none;
 }
+.v2-pc-viewport .v2-readiness-banner {
+  margin-bottom: 18px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: var(--soft);
+  border: 1px solid var(--hair);
+}
+.v2-pc-viewport .v2-readiness-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 14px var(--song);
+  color: var(--acc);
+  margin-bottom: 6px;
+}
+.v2-pc-viewport .v2-readiness-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--acc);
+  flex: none;
+}
+.v2-pc-viewport .v2-readiness-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink2);
+}
 .v2-pc-viewport .cover-picker-row .ov-sec {
   display: flex;
   flex-wrap: wrap;

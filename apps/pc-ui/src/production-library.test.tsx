@@ -129,7 +129,7 @@ describe('PC 端剧本库 3D 书架', () => {
     fireEvent.click(await screen.findByRole('button', { name: '全部剧本' }))
     expect(within(await screen.findByRole('dialog')).getAllByRole('listitem')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: '收起全部剧本' }))
-    expect(await screen.findByRole('button', { name: '看原件' })).toBeVisible()
+    expect(await screen.findByRole('button', { name: '看详情' })).toBeVisible()
     expect(sent.some(message => message.command === 'library.open')).toBe(false)
   })
 
@@ -159,10 +159,10 @@ describe('PC 端剧本库 3D 书架', () => {
     await waitFor(() => expect(screen.getByTestId('shelf-detail')).toBeVisible())
   }, 10000)
 
-  it('查看原件保留书架和三个可切换的分区', async () => {
+  it('查看详情保留书架和三个可切换的分区', async () => {
     mountShell(makeRows(4))
     await waitFor(() => expect(getShelfBooks()).toHaveLength(4))
-    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
     const drawer = await screen.findByTestId('shelf-detail')
     await waitFor(() => expect(drawer).toBeVisible())
     const tabs = within(drawer).getByRole('tablist', { name: '剧本详情分区' })
@@ -175,7 +175,7 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(getShelfBooks()).toHaveLength(4)
   })
 
-  it('未完成剧本标记准备状态，继续准备会打开向导', async () => {
+  it('未完成剧本标记准备状态，继续准备会按包键发送 library.resume', async () => {
     const rows = makeRows(4)
     const { sent } = mountShell(rows)
     await waitFor(() => expect(getShelfBooks()).toHaveLength(4))
@@ -188,7 +188,12 @@ describe('PC 端剧本库 3D 书架', () => {
     const continueButton = await screen.findByRole('button', { name: '继续准备' })
     expect(continueButton.hasAttribute('disabled')).toBe(false)
     fireEvent.click(continueButton)
-    await waitFor(() => expect(sent.some(message => message.command === 'wizard.open')).toBe(true))
+    await waitFor(() => {
+      const resumeMsg = sent.find(message => message.command === 'library.resume')
+      expect(resumeMsg).toBeTruthy()
+      expect(resumeMsg?.payload).toEqual(rows[2].key)
+    })
+    expect(sent.some(message => message.command === 'wizard.open')).toBe(false)
   })
 
   it('连续点选不同的书，其余书顺序不变；准备状态只标记在未完成书上', async () => {
@@ -254,7 +259,7 @@ describe('PC 端剧本库 3D 书架', () => {
       parseFloat(mixedBook.querySelector<HTMLElement>('.nc b')!.style.fontSize)
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
     await waitFor(() => expect(stage).toHaveClass('open'))
 
     fireEvent.click(screen.getByRole('button', { name: '收起详情' }))
@@ -355,7 +360,7 @@ describe('PC 端剧本库 3D 书架', () => {
     mountShell(makeRows(1))
     await waitFor(() => expect(getShelfBooks()).toHaveLength(1))
     expect(screen.getByRole('button', { name: '开局' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '看原件' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '看详情' })).toBeTruthy()
   })
 
   it('书封配色由主题令牌与属性驱动，TS 不再硬编码渐变或色值', () => {
@@ -520,7 +525,7 @@ describe('PC 端剧本库 3D 书架', () => {
     render(<ProductionShell adapter={adapter} />)
 
     await waitFor(() => expect(getShelfBooks()).toHaveLength(2))
-    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
     const synopsisCard = await screen.findByTestId('preview-intro-synopsis')
     await waitFor(() => expect(within(synopsisCard).getByTestId('preview-intro-text-synopsis')).toHaveTextContent('甲书原始简介'))
 
@@ -551,7 +556,7 @@ describe('PC 端剧本库 3D 书架', () => {
     // 切换到乙书（先关闭详情对话框）
     fireEvent.click(screen.getByRole('button', { name: '收起详情' }))
     fireEvent.click(screen.getByRole('option', { name: /测试剧本 02/ }))
-    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
     const book2Synopsis = await screen.findByTestId('preview-intro-synopsis')
     await waitFor(() => expect(within(book2Synopsis).getByTestId('preview-intro-text-synopsis')).toHaveTextContent('乙书原始简介'))
     expect(within(book2Synopsis).queryByRole('textbox')).toBeNull()
@@ -559,7 +564,7 @@ describe('PC 端剧本库 3D 书架', () => {
     // 切回甲书并进入陈管家，确认没有串入林医生的草稿
     fireEvent.click(screen.getByRole('button', { name: '收起详情' }))
     fireEvent.click(screen.getByRole('option', { name: /测试剧本 01/ }))
-    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
     fireEvent.click(screen.getByRole('tab', { name: '角色' }))
     fireEvent.click(await screen.findByRole('button', { name: /陈管家/ }))
     expect(within(await screen.findByTestId('preview-intro-role')).getByTestId('preview-intro-text-role')).toHaveTextContent('甲书陈管家简介')
@@ -660,7 +665,7 @@ describe('PC 端剧本库 3D 书架', () => {
     const title = '长标题混排Local 2026'.repeat(21)
     mountShell(makeRows(1, () => ({ title })))
     await screen.findByRole('option', { name: new RegExp(title) })
-    const trigger = screen.getByRole('button', { name: '看原件' })
+    const trigger = screen.getByRole('button', { name: '看详情' })
     fireEvent.click(trigger)
     const detail = await screen.findByRole('dialog', { name: new RegExp(title) })
     expect(within(detail).getByRole('heading', { name: title })).toHaveAttribute('title', title)
@@ -671,7 +676,7 @@ describe('PC 端剧本库 3D 书架', () => {
   it('UI-17：空简介点击改写时保持空草稿并使用 placeholder，不注入示例文案', async () => {
     mountShell(makeRows(1))
     await waitFor(() => expect(getShelfBooks()).toHaveLength(1))
-    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
     const drawer = await screen.findByTestId('shelf-detail')
     await waitFor(() => expect(drawer).toBeVisible())
 
@@ -734,7 +739,7 @@ describe('PC 端剧本库 3D 书架', () => {
     render(<ProductionShell adapter={adapter} />)
     await waitFor(() => expect(getShelfBooks()).toHaveLength(1))
 
-    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
     const drawer = await screen.findByTestId('shelf-detail')
     await waitFor(() => expect(drawer).toBeVisible())
 
@@ -748,5 +753,84 @@ describe('PC 端剧本库 3D 书架', () => {
     const dialog = await screen.findByRole('dialog', { name: /第 1 页/ })
     expect(dialog).toBeVisible()
     expect(previewCommands).toContain('library.preview-source')
+  })
+
+  it('未完成剧本展示具体阻断摘要与概览阻断横幅，详情抽屉点「继续」发送 library.resume', async () => {
+    const incompleteRow: PcLibraryRow = {
+      key: { packageId: 'pkg-incomplete', packageVersion: '1', identity: 'hash-incomplete' },
+      title: '雾港回响',
+      playerCount: 6,
+      canStart: false,
+      readinessSummary: '待确认公开层（共 2 项待完成）',
+    }
+    const sent: PcEnvelope[] = []
+    let receive: (data: unknown) => void = () => {}
+    const transport: PcTransport = {
+      send: msg => {
+        sent.push(msg)
+        queueMicrotask(() => {
+          if (msg.command === 'state.get') {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: makeSnapshot(null) })
+          } else if (msg.command === 'library.list') {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: [incompleteRow] })
+          } else if (msg.command === 'library.preview') {
+            receive({
+              version: 1,
+              requestId: msg.requestId,
+              epoch: msg.epoch,
+              revision: msg.revision,
+              ok: true,
+              data: {
+                key: incompleteRow.key,
+                title: incompleteRow.title,
+                playerCount: incompleteRow.playerCount,
+                canStart: false,
+                materialCount: 2,
+                synopsis: null,
+                roles: [],
+                phases: [],
+                readinessBlockers: ['公开层审核尚未确认', '尚未声明剧本流程环节'],
+              },
+            })
+          } else if (msg.command === 'library.intro-review') {
+            receive({
+              version: 1,
+              requestId: msg.requestId,
+              epoch: msg.epoch,
+              revision: msg.revision,
+              ok: true,
+              data: { key: incompleteRow.key, synopsisText: null, synopsisStatus: 'missing', synopsisSources: [], roles: [] },
+            })
+          } else {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: { accepted: true, command: msg.command } })
+          }
+        })
+      },
+      subscribe: listener => { receive = listener; return () => { receive = () => {} } },
+    }
+    const adapter = new WebView2Adapter(transport, { epoch: '11111111-1111-4111-8111-111111111111', revision: 1 })
+    render(<ProductionShell adapter={adapter} />)
+
+    await waitFor(() => expect(screen.getByTestId('shelf-scene-details')).toHaveTextContent('六人，待确认公开层（共 2 项待完成）'))
+    const detailTrigger = screen.getByTestId('shelf-detail-source')
+    expect(detailTrigger).toHaveTextContent('看详情')
+    fireEvent.click(detailTrigger)
+
+    const drawer = await screen.findByTestId('shelf-detail')
+    expect(within(drawer).getByTestId('shelf-detail-meta')).toHaveTextContent('六人 待确认公开层（共 2 项待完成）')
+    const banner = await within(drawer).findByTestId('readiness-blockers')
+    expect(banner).toHaveTextContent('公开层审核尚未确认')
+    expect(banner).toHaveTextContent('尚未声明剧本流程环节')
+    expect(within(drawer).getByRole('tab', { name: '概览' })).toHaveAttribute('aria-selected', 'true')
+    expect(drawer.querySelector('#preview-seg-source')).toHaveTextContent('原件')
+
+    const drawerContinue = within(drawer).getByRole('button', { name: '继续' })
+    fireEvent.click(drawerContinue)
+    await waitFor(() => {
+      const resumeMsg = sent.find(m => m.command === 'library.resume')
+      expect(resumeMsg).toBeTruthy()
+      expect(resumeMsg?.payload).toEqual(incompleteRow.key)
+    })
+    expect(sent.some(m => m.command === 'wizard.open')).toBe(false)
   })
 })

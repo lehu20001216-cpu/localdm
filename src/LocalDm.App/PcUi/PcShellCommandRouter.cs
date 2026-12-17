@@ -518,6 +518,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.NavSettings => Run(shell.ShowSetupCommand),
             PcCommand.LibrarySelect => SelectPackage(request.Package),
             PcCommand.LibraryOpen => OpenPackage(request.Package),
+            PcCommand.LibraryResume => ResumePackage(request.Package),
             PcCommand.HostSend => Send(request),
             PcCommand.HostStop => Run(host.StopCommand, host.IsBusy),
             PcCommand.HostAskStatus => Run(host.AskStatusCommand, host.ShowSuggestions),
@@ -646,6 +647,21 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         shell.Library.Selected = matches[0];
         shell.Setup.RememberSelectedPackage(key.PackageId);
         return Run(shell.Library.OpenCommand, shell.Library.CanOpen);
+    }
+
+    private bool ResumePackage(PcPackageKey? key)
+    {
+        if (key is null || shell.Host.IsBusy || shell.Import?.Busy == true) return false;
+        var match = LibraryPreviewProjection.MatchSingle(shell.Library.Packages, key);
+        if (match is null || string.IsNullOrWhiteSpace(match.FilePath)) return false;
+        shell.Library.Selected = match;
+        shell.Setup.RememberSelectedPackage(key.PackageId);
+        shell.Library.RequestFlowRefine(match);
+        if (Volatile.Read(ref _diagnostics) is null)
+        {
+            CheckDiagnostics();
+        }
+        return true;
     }
 
     private PcLibraryIntroReview? ConfirmIntro(PcConfirmIntroInput? input)

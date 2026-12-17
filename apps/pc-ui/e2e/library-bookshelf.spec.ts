@@ -246,13 +246,13 @@ test('网格方向键上下左右移动焦点、roving tabindex 与持久化选�
   await page.keyboard.press('ArrowUp')
   await expect(firstBook).toBeFocused()
 
-  // 选第 5 本并验证 roving tabindex：按 Tab 依次到「看原件」和「开局」按钮
+  // 选第 5 本并验证 roving tabindex：按 Tab 依次到「看详情」和「开局」按钮
   const fifthBook = page.getByRole('option', { name: /测试剧本 05/ })
   await fifthBook.click()
   await expect(page.getByTestId('shelf-scene-details')).toContainText('测试剧本 05')
   await fifthBook.focus()
   await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: '看原件' })).toBeFocused()
+  await expect(page.getByRole('button', { name: '看详情' })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: '开局' })).toBeFocused()
 

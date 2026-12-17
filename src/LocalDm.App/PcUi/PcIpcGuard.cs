@@ -17,7 +17,7 @@ public enum PcCommand
     TabletToggle = 82, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading, VoicePauseReading, VoiceDiscardClip,
     WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag,
     SettingsRecordVoice, SettingsCancelVoice, SettingsFindVoice, SettingsDeleteVoice, SettingsFeedback, SettingsExperience, SettingsExportExperience, LibraryCover,
-    SettingsCheckDiagnostics, SettingsOpenDictationFolder
+    SettingsCheckDiagnostics, SettingsOpenDictationFolder, LibraryResume
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
 public sealed record PcSourcePreviewInput(PcPackageKey Package, string FileId, int PageNumber);
@@ -189,11 +189,13 @@ public sealed class PcIpcGuard
                 case "library.intro-review":
                 case "library.select":
                 case "library.open":
+                case "library.resume":
                     command = root.GetProperty("command").GetString() switch
                     {
                         "library.preview" => PcCommand.LibraryPreview,
                         "library.intro-review" => PcCommand.LibraryIntroReview,
                         "library.select" => PcCommand.LibrarySelect,
+                        "library.resume" => PcCommand.LibraryResume,
                         _ => PcCommand.LibraryOpen,
                     };
                     if (!ReadPackageKey(payload, out key)) return false;

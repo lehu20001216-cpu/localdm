@@ -298,7 +298,7 @@ describe('PC v2 overlays & chat log polish', () => {
     expect(document.activeElement).toBe(allTrigger)
 
     // Open preview drawer -> flow tab -> verify native button phase rows with aria-current
-    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
     const detail = await screen.findByTestId('shelf-detail')
     fireEvent.click(within(detail).getByRole('tab', { name: '流程' }))
 

@@ -14,7 +14,7 @@ export type PcSettingsInput={modelId:string;voiceId:string;autoRead:boolean;ligh
 export type PcWizardEdit={operation:'title'|'players'|'group-kind'|'flow-title'|'flow-kind'|'flow-hint'|'flow-conditions'|'flow-material'|'flow-delete'|'flow-move'|'layer'|'draft-page'|'blank-confirm'|'card-grant'|'card-flip'|'card-rows'|'card-columns'|'card-mirror'|'card-present'|'card-recipient';row:number;column:number;cell:number;value:string}
 export type PcActionRequest=
   |{command:EmptyCommand;payload:Record<string,never>}
-  |{command:'library.select'|'library.open';payload:PcPackageKey}
+  |{command:'library.select'|'library.open'|'library.resume';payload:PcPackageKey}
   |{command:'host.send';payload:{text:string;modelId:string;effort:'default'|'low'|'medium'|'high'|'xhigh'}}
   |{command:'host.request-hint';payload:{topic?:string}}
   |{command:'host.set-checkpoint';payload:{index:number;topic:string;solved:boolean}}
