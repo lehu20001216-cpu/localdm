@@ -731,6 +731,14 @@ public sealed class SessionViewModel : ObservableObject
                         }
                         continue;
                     }
+                    else if (IsRevealed && currentIndex + 1 == targetIndex)
+                    {
+                        if (!await DispatchStepAsync(GameCommandType.Complete))
+                        {
+                            break;
+                        }
+                        continue;
+                    }
                     break;
                 }
                 else

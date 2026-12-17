@@ -307,14 +307,30 @@ public sealed class TabletAdministrationBridge(
                 }
 
                 await open(targetRow.Package);
-                if (requestedPhaseId is not null &&
-                    session.Projection is not null &&
-                    targetRow.Package.Phases.Any(p => string.Equals(p.PhaseId, requestedPhaseId, StringComparison.Ordinal)) &&
-                    !string.Equals(session.Projection.CurrentPhase.PhaseId, requestedPhaseId, StringComparison.Ordinal))
+                var openedPackage = session.Package;
+                var openedProjection = session.Projection;
+                if (openedPackage is null ||
+                    openedProjection is null ||
+                    !string.Equals(openedPackage.PackageId, targetRow.Package.PackageId, StringComparison.Ordinal))
                 {
-                    await session.ReconcilePhaseAsync(requestedPhaseId, cancellationToken);
+                    return new TabletReconcileResult(false, "FAILED", "剧本打开未完成，请刷新后重试。", 409);
+                }
+
+                if (requestedPhaseId is not null &&
+                    targetRow.Package.Phases.Any(p => string.Equals(p.PhaseId, requestedPhaseId, StringComparison.Ordinal)) &&
+                    !string.Equals(openedProjection.CurrentPhase.PhaseId, requestedPhaseId, StringComparison.Ordinal))
+                {
+                    var phaseAligned = await session.ReconcilePhaseAsync(requestedPhaseId, cancellationToken);
+                    if (!phaseAligned || session.Projection is null)
+                    {
+                        return new TabletReconcileResult(false, "FAILED", "阶段对齐未完成，请刷新后重试。", 409);
+                    }
                 }
                 var alignedProjection = session.Projection;
+                if (alignedProjection is null)
+                {
+                    return new TabletReconcileResult(false, "FAILED", "对局状态未就绪，请刷新后重试。", 409);
+                }
                 var alignedStoryId = PackageTabletContent.ReaderStoryId(targetRow.Package);
                 return new TabletReconcileResult(
                     true,
@@ -324,8 +340,8 @@ public sealed class TabletAdministrationBridge(
                     Aligned: true,
                     PackageId: targetRow.Package.PackageId,
                     StoryId: alignedStoryId,
-                    SessionId: alignedProjection?.SessionId,
-                    PhaseId: alignedProjection?.CurrentPhase.PhaseId,
+                    SessionId: alignedProjection.SessionId,
+                    PhaseId: alignedProjection.CurrentPhase.PhaseId,
                     StoryState: TabletStoryState.Ready.ToString());
             }, DispatcherPriority.Normal, cancellationToken);
             return await task;

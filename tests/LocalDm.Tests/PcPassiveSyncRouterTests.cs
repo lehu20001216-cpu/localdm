@@ -222,6 +222,243 @@ public sealed class PcPassiveSyncRouterTests : IDisposable
         Assert.Equal("phase-1", host.Session.Projection?.CurrentPhase.PhaseId);
     }
 
+    [Fact]
+    public async Task TabletAdministrationBridge_ReconcileAsync_completes_from_revealed_state_to_final_review_phase()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(_root);
+        var context = await SessionContext.OpenAsync(_root, ct);
+        var store = (SessionStore)context.Store;
+        await context.Settings.SaveAsync(ToolSettings.Default with { ModelId = "test-model", AutoRead = false }, ct);
+
+        var pkgDir = Path.Combine(_root, "packages");
+        Directory.CreateDirectory(pkgDir);
+        var pkg = new ScriptPackage
+        {
+            SchemaVersion = ScriptPackage.CurrentSchemaVersion,
+            PackageId = "pkg-reveal-review-test",
+            Version = "1.0.0",
+            Title = "揭秘复盘对齐测试剧本",
+            PlayerCount = 4,
+            ManifestHash = new string('r', 64),
+            Roles =
+            [
+                new RoleIndex { RoleId = "r1", PrivateMaterialRef = "r1", SourceSpanIds = [] },
+                new RoleIndex { RoleId = "r2", PrivateMaterialRef = "r2", SourceSpanIds = [] },
+            ],
+            SourceFiles = [],
+            Phases =
+            [
+                new ScriptPhase
+                {
+                    PhaseId = "phase-1",
+                    Title = "第一幕",
+                    PublicSegmentIds = [],
+                    Conditions = [],
+                    AllowedActions = [PublicAction.Advance],
+                    MaterialIds = [],
+                    IsVotePhase = false,
+                    IsRevealPhase = false,
+                    SourceSpanIds = [],
+                },
+                new ScriptPhase
+                {
+                    PhaseId = "phase-reveal",
+                    Title = "真相揭秘",
+                    PublicSegmentIds = [],
+                    Conditions = [],
+                    AllowedActions = [PublicAction.Reveal],
+                    MaterialIds = [],
+                    IsVotePhase = false,
+                    IsRevealPhase = true,
+                    SourceSpanIds = [],
+                },
+                new ScriptPhase
+                {
+                    PhaseId = "phase-review",
+                    Title = "最终复盘",
+                    PublicSegmentIds = [],
+                    Conditions = [],
+                    AllowedActions = [],
+                    MaterialIds = [],
+                    IsVotePhase = false,
+                    IsRevealPhase = false,
+                    SourceSpanIds = [],
+                },
+            ],
+            Materials = [],
+            Spans = [],
+            Segments = [],
+            Truth = new TruthSection { RevealedSegmentIds = [], PrivateText = string.Empty, IsConfirmedByHuman = true },
+            Validation = PackageValidationState.Ready,
+        };
+        await File.WriteAllTextAsync(Path.Combine(pkgDir, "pkg-reveal-review-test.json"), JsonSerializer.Serialize(pkg), ct);
+
+        var library = new LibraryViewModel(pkgDir);
+        await library.LoadAsync(ct);
+
+        var gateway = new StubGateway();
+        var tts = new StubTts();
+        var dispatcher = new CommandDispatcher(store);
+        using var host = new HostViewModel(
+            new HostDirector(gateway, tts),
+            () => context.Settings.Load(),
+            new HostIntentRouter(),
+            dispatcher,
+            store,
+            tts);
+
+        await host.LoadPackageAsync(pkg);
+        // Advance PC to phase-reveal and execute Reveal so PC is in SessionState.Revealed.
+        var alignedToReveal = await host.Session.ReconcilePhaseAsync("phase-reveal", ct);
+        Assert.True(alignedToReveal);
+        var projBeforeReveal = host.Session.Projection;
+        Assert.NotNull(projBeforeReveal);
+        var revealRes = await dispatcher.DispatchAsync(
+            new GameCommand
+            {
+                SessionId = projBeforeReveal!.SessionId,
+                OperationId = Guid.NewGuid().ToString("N"),
+                ExpectedRevision = projBeforeReveal.Revision,
+                Type = GameCommandType.Reveal,
+                Actor = AutonomyActor.HumanOperator,
+            },
+            pkg,
+            ct,
+            HostAutonomyMode.Assisted);
+        Assert.Equal(DispatchOutcome.Committed, revealRes.Outcome);
+        await host.LoadPackageAsync(pkg);
+        Assert.Equal(nameof(SessionState.Revealed), host.Session.Projection?.State);
+        Assert.Equal("phase-reveal", host.Session.Projection?.CurrentPhase.PhaseId);
+
+        var bridge = new TabletAdministrationBridge(
+            library,
+            host.Session,
+            System.Windows.Threading.Dispatcher.CurrentDispatcher,
+            package => host.LoadPackageAsync(package),
+            package => host.RestartPackageAsync(package));
+
+        // Tablet is on final review phase -> ReconcileAsync must dispatch Complete and move PC to phase-review (Completed).
+        var result = await bridge.ReconcileAsync(
+            new LocalDm.Tablet.TabletReconcileRequest(pkg.PackageId, null, null, "phase-review", "Ready", "op-reveal-complete"),
+            () => true,
+            ct);
+        Assert.True(result.Ok);
+        Assert.Equal("RECONCILED", result.Code);
+        Assert.Equal(200, result.HttpStatus);
+        Assert.True(result.Aligned);
+        Assert.Equal("phase-review", result.PhaseId);
+        Assert.Equal("phase-review", host.Session.Projection?.CurrentPhase.PhaseId);
+        Assert.Equal(nameof(SessionState.Completed), host.Session.Projection?.State);
+    }
+
+    [Fact]
+    public async Task TabletAdministrationBridge_ReconcileAsync_returns_409_FAILED_when_open_or_phase_reconcile_fails()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(_root);
+        var context = await SessionContext.OpenAsync(_root, ct);
+        var store = (SessionStore)context.Store;
+        await context.Settings.SaveAsync(ToolSettings.Default with { ModelId = "test-model", AutoRead = false }, ct);
+
+        var pkgDir = Path.Combine(_root, "packages");
+        Directory.CreateDirectory(pkgDir);
+        var blockedPkg = new ScriptPackage
+        {
+            SchemaVersion = ScriptPackage.CurrentSchemaVersion,
+            PackageId = "pkg-blocked-phase",
+            Version = "1.0.0",
+            Title = "不可推进阶段测试剧本",
+            PlayerCount = 4,
+            ManifestHash = new string('b', 64),
+            Roles =
+            [
+                new RoleIndex { RoleId = "r1", PrivateMaterialRef = "r1", SourceSpanIds = [] },
+            ],
+            SourceFiles = [],
+            Phases =
+            [
+                new ScriptPhase
+                {
+                    PhaseId = "phase-1",
+                    Title = "第一幕",
+                    PublicSegmentIds = [],
+                    Conditions = [],
+                    AllowedActions = [],
+                    MaterialIds = [],
+                    IsVotePhase = false,
+                    IsRevealPhase = false,
+                    SourceSpanIds = [],
+                },
+                new ScriptPhase
+                {
+                    PhaseId = "phase-2",
+                    Title = "第二幕",
+                    PublicSegmentIds = [],
+                    Conditions = [],
+                    AllowedActions = [],
+                    MaterialIds = [],
+                    IsVotePhase = false,
+                    IsRevealPhase = false,
+                    SourceSpanIds = [],
+                },
+            ],
+            Materials = [],
+            Spans = [],
+            Segments = [],
+            Truth = new TruthSection { RevealedSegmentIds = [], PrivateText = string.Empty, IsConfirmedByHuman = true },
+            Validation = PackageValidationState.Ready,
+        };
+        await File.WriteAllTextAsync(Path.Combine(pkgDir, "pkg-blocked-phase.json"), JsonSerializer.Serialize(blockedPkg), ct);
+
+        var library = new LibraryViewModel(pkgDir);
+        await library.LoadAsync(ct);
+
+        var gateway = new StubGateway();
+        var tts = new StubTts();
+        using var host = new HostViewModel(
+            new HostDirector(gateway, tts),
+            () => context.Settings.Load(),
+            new HostIntentRouter(),
+            new CommandDispatcher(store),
+            store,
+            tts);
+
+        // 1. open() returns without loading session.Projection -> must return 409 FAILED, not fake 200.
+        var failingOpenBridge = new TabletAdministrationBridge(
+            library,
+            host.Session,
+            System.Windows.Threading.Dispatcher.CurrentDispatcher,
+            _ => Task.CompletedTask,
+            _ => Task.CompletedTask);
+
+        var openFailed = await failingOpenBridge.ReconcileAsync(
+            new LocalDm.Tablet.TabletReconcileRequest(blockedPkg.PackageId, null, null, "phase-1", "Ready", "op-open-fail"),
+            () => true,
+            ct);
+        Assert.False(openFailed.Ok);
+        Assert.Equal("FAILED", openFailed.Code);
+        Assert.Equal(409, openFailed.HttpStatus);
+        Assert.False(openFailed.Aligned);
+
+        // 2. open() succeeds, but ReconcilePhaseAsync fails (phase-1 does not allow Advance) -> must return 409 FAILED.
+        var bridge = new TabletAdministrationBridge(
+            library,
+            host.Session,
+            System.Windows.Threading.Dispatcher.CurrentDispatcher,
+            package => host.LoadPackageAsync(package),
+            package => host.RestartPackageAsync(package));
+
+        var phaseFailed = await bridge.ReconcileAsync(
+            new LocalDm.Tablet.TabletReconcileRequest(blockedPkg.PackageId, null, null, "phase-2", "Ready", "op-phase-fail"),
+            () => true,
+            ct);
+        Assert.False(phaseFailed.Ok);
+        Assert.Equal("FAILED", phaseFailed.Code);
+        Assert.Equal(409, phaseFailed.HttpStatus);
+        Assert.False(phaseFailed.Aligned);
+    }
+
     private sealed class StubFeedSource : IPublicFeedSource
     {
         public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) =>

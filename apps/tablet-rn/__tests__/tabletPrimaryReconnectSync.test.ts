@@ -50,6 +50,7 @@ class TabletPrimaryFakePc {
   storyState: 'None' | 'Ready' | 'Preparing' = 'None';
   phaseId = 'phase-1';
   phaseTitle = '第一幕';
+  knownPhases: Set<string> | null = null;
   reconcileFailureStatuses: number[] = [];
   reconcileRequests: Array<{ packageId?: string; storyId?: string; phaseId?: string; storyTitle?: string }> = [];
   adminOpenRequests: string[] = [];
@@ -163,25 +164,28 @@ class TabletPrimaryFakePc {
       if (!target) {
         return jsonRes({ ok: false, code: 'NOT_FOUND', message: '未找到剧本' }, 404);
       }
-      const targetPhase = body.phaseId || 'phase-1';
-      if (this.activeStory?.packageId === target.packageId && this.storyState === 'Ready' && this.phaseId === targetPhase) {
+      const requestedPhase = body.phaseId || 'phase-1';
+      const hasRequestedPhase = !this.knownPhases || this.knownPhases.has(requestedPhase);
+      if (this.activeStory?.packageId === target.packageId && this.storyState === 'Ready' && (!hasRequestedPhase || this.phaseId === requestedPhase)) {
         return jsonRes({
           ok: true,
           code: 'ALREADY_ALIGNED',
           message: '当前已与平板剧本一致',
           packageId: target.packageId,
           storyId: target.storyId,
+          sessionId: this.sessionId,
           phaseId: this.phaseId,
           storyTitle: target.title,
         });
       }
-      this.openStory(target, true, targetPhase);
+      this.openStory(target, true, hasRequestedPhase ? requestedPhase : this.phaseId || 'phase-1');
       return jsonRes({
         ok: true,
         code: 'RECONCILED',
         message: '已按平板进度重新对齐剧本',
         packageId: target.packageId,
         storyId: target.storyId,
+        sessionId: this.sessionId,
         phaseId: this.phaseId,
         storyTitle: target.title,
       });
@@ -287,9 +291,19 @@ describe('tablet-primary passive sync & reconnect reconciliation', () => {
     expect(pc.reconcileRequests).toHaveLength(1);
     expect(pc.reconcileRequests[0]?.packageId).toBe(STORY_B.packageId);
     expect(pc.activeStory?.packageId).toBe(STORY_B.packageId);
+    expect(state.pendingToast).toBeNull();
     expect(state.catalog.storyState).toBe('Ready');
     expect(state.catalog.packageId).toBe(STORY_B.packageId);
     expect(state.catalog.storyTitle).toBe(STORY_B.title);
+
+    // 5. Second poll converges cleanly to the new PC instance without re-triggering reconcile
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(1);
+    expect(state.catalog.storyState).toBe('Ready');
+    expect(state.catalog.packageId).toBe(STORY_B.packageId);
+    expect(state.catalog.taskIdentity?.instanceId).toBe(pc.instanceId);
+    expect(state.activeStory?.instanceId).toBe(pc.instanceId);
+    expect(state.pendingToast).toBeNull();
   });
 
   test('admin tablet reconciles PC when PC restarts with stale story A while tablet was on story B', async () => {
@@ -312,6 +326,14 @@ describe('tablet-primary passive sync & reconnect reconciliation', () => {
     expect(pc.reconcileRequests[0]?.packageId).toBe(STORY_B.packageId);
     expect(pc.activeStory?.packageId).toBe(STORY_B.packageId);
     expect(state.catalog.packageId).toBe(STORY_B.packageId);
+    expect(state.pendingToast).toBeNull();
+
+    // Second poll converges without looping reconcile
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(1);
+    expect(state.catalog.packageId).toBe(STORY_B.packageId);
+    expect(state.catalog.taskIdentity?.instanceId).toBe(pc.instanceId);
+    expect(state.activeStory?.instanceId).toBe(pc.instanceId);
   });
 
   test('same-instance legitimate switch by another admin is followed without forcing reconcile', async () => {
@@ -385,6 +407,12 @@ describe('tablet-primary passive sync & reconnect reconciliation', () => {
     expect(pc.activeStory?.packageId).toBe(STORY_A.packageId);
     expect(state.catalog.storyState).toBe('Ready');
     expect(state.catalog.packageId).toBe(STORY_A.packageId);
+
+    // 4th poll: converges to new PC instance without further reconcile calls
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(3);
+    expect(state.catalog.taskIdentity?.instanceId).toBe(pc.instanceId);
+    expect(state.activeStory?.instanceId).toBe(pc.instanceId);
   });
 
   test('reconciles PC back to non-initial phase when PC restarts empty or behind on same story', async () => {
@@ -411,6 +439,57 @@ describe('tablet-primary passive sync & reconnect reconciliation', () => {
     expect(pc.phaseId).toBe('phase-2');
     expect(state.catalog.phaseId).toBe('phase-2');
     expect(state.activeStory?.phaseId).toBe('phase-2');
+    expect(state.pendingToast).toBeNull();
+
+    // Second poll converges to new PC instance without re-reconciling
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(1);
+    expect(state.catalog.phaseId).toBe('phase-2');
+    expect(state.catalog.taskIdentity?.instanceId).toBe(pc.instanceId);
+    expect(state.activeStory?.phaseId).toBe('phase-2');
+    expect(state.activeStory?.instanceId).toBe(pc.instanceId);
+    expect(state.pendingToast).toBeNull();
+  });
+
+  test('converges without infinite reconcile loop when server returns ALREADY_ALIGNED with a different phaseId', async () => {
+    const pc = new TabletPrimaryFakePc();
+    const state = createConnectedState(pc);
+
+    await state.poll();
+    await state.adminAction('open', STORY_A.packageId);
+    // Tablet was on an older phase-obsolete before disconnect
+    pc.phaseId = 'phase-obsolete';
+    pc.generation += 1;
+    await state.poll();
+    expect(state.activeStory?.phaseId).toBe('phase-obsolete');
+
+    // PC restarts with an updated package where phase-obsolete no longer exists; PC is at phase-new
+    await simulateOffline(state, pc);
+    pc.knownPhases = new Set(['phase-new', 'phase-2']);
+    pc.simulatePcRestartWithStaleStory(STORY_A, 'phase-new');
+    pc.reachable = true;
+
+    // 1st poll: triggers reconcile; server returns 200 ALREADY_ALIGNED with phaseId='phase-new'
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(1);
+    expect(pc.reconcileRequests[0]?.phaseId).toBe('phase-obsolete');
+    expect(state.activeStory?.phaseId).toBe('phase-new');
+    expect(state.activeStory?.instanceId).toBe(pc.instanceId);
+    expect(state.pendingToast).toBeNull();
+
+    // 2nd poll: must NOT trigger another reconcile; converges cleanly to server's phase-new
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(1);
+    expect(state.catalog.phaseId).toBe('phase-new');
+    expect(state.catalog.taskIdentity?.instanceId).toBe(pc.instanceId);
+    expect(state.activeStory?.phaseId).toBe('phase-new');
+    expect(state.activeStory?.instanceId).toBe(pc.instanceId);
+    expect(state.pendingToast).toBeNull();
+
+    // 3rd poll: remains stable with zero extra reconcile requests
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(1);
+    expect(state.catalog.phaseId).toBe('phase-new');
   });
 
   test('reconciles PC after brief disconnect without reaching offline threshold', async () => {
@@ -434,6 +513,10 @@ describe('tablet-primary passive sync & reconnect reconciliation', () => {
     expect(pc.reconcileRequests[0]?.packageId).toBe(STORY_B.packageId);
     expect(pc.activeStory?.packageId).toBe(STORY_B.packageId);
     expect(state.catalog.storyState).toBe('Ready');
+
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(1);
+    expect(state.catalog.taskIdentity?.instanceId).toBe(pc.instanceId);
   });
 
   test('reconciles PC even when ping() recovers health to online before poll()', async () => {
@@ -458,5 +541,9 @@ describe('tablet-primary passive sync & reconnect reconciliation', () => {
     expect(pc.reconcileRequests[0]?.packageId).toBe(STORY_A.packageId);
     expect(pc.activeStory?.packageId).toBe(STORY_A.packageId);
     expect(state.catalog.storyState).toBe('Ready');
+
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(1);
+    expect(state.catalog.taskIdentity?.instanceId).toBe(pc.instanceId);
   });
 });

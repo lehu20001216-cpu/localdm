@@ -2257,18 +2257,26 @@ export class AppState {
           const attemptKey = `${incomingInstanceId ?? ''}:${incoming.generation}:${incoming.storyState}:${incoming.packageId ?? incoming.storyId ?? ''}:${incomingPhaseId ?? ''}`;
           if (this.lastReconcileAttemptKey !== attemptKey) {
             this.lastReconcileAttemptKey = attemptKey;
-            const outcome = await this.reconcileActiveStory(api, active);
+            const reconcileResult = await this.reconcileActiveStory(api, active);
             if (!isTaskIdentityCurrent(this, identity)) return;
-            if (outcome === 'aligned') {
+            if (reconcileResult.outcome === 'aligned') {
+              this.activeStorySnapshot = {
+                ...active,
+                packageId: reconcileResult.packageId ?? active.packageId,
+                storyId: reconcileResult.storyId ?? active.storyId,
+                sessionId: reconcileResult.sessionId ?? active.sessionId,
+                phaseId: reconcileResult.phaseId ?? active.phaseId,
+                instanceId: incomingInstanceId ?? active.instanceId,
+              };
               api.clearEtags();
               this._connectionHealth = 'online';
               this.reconnectAttempt = 0;
               this.linkFailure = null;
               this.lastReconcileAttemptKey = null;
-              this.requestTableResync();
+              this.requestTableResync(true);
               return;
             }
-            if (outcome === 'not_found') {
+            if (reconcileResult.outcome === 'not_found') {
               this.activeStorySnapshot = null;
               this.lastReconcileAttemptKey = null;
             } else {
@@ -2549,7 +2557,7 @@ export class AppState {
           storyId: this.catalog.storyId ?? (sameStory ? prevActive?.storyId ?? null : null),
           storyTitle: this.catalog.storyTitle,
           sessionId: this.catalog.sessionId || null,
-          phaseId: this.ui.phaseId || this.catalog.phaseId || (sameStory ? prevActive?.phaseId ?? null : null),
+          phaseId: this.catalog.phaseId || this.ui.phaseId || (sameStory ? prevActive?.phaseId ?? null : null),
           generation: this.catalog.generation,
           instanceId: this.catalog.taskIdentity?.instanceId ?? null,
         };
@@ -2728,7 +2736,7 @@ export class AppState {
     return false;
   }
 
-  private requestTableResync(): void {
+  private requestTableResync(silent = false): void {
     // 丢弃整轮，不采用任何一个不一致的响应。下次正常轮询重新请求目录、角色本及全部消息。
     this.api?.clearEtags();
     this.messages = [];
@@ -2748,7 +2756,9 @@ export class AppState {
     this.resetReaderAuthorization(true);
     this._readerAuthorizationPending = true;
     this.bookReloadPending = true;
-    this.pendingToast = '对局身份已变化，正在重新同步；若持续出现，请同时升级电脑和平板';
+    if (!silent) {
+      this.pendingToast = '对局身份已变化，正在重新同步；若持续出现，请同时升级电脑和平板';
+    }
     this.notify();
   }
 
@@ -3471,8 +3481,18 @@ export class AppState {
   private async reconcileActiveStory(
     api: TabletApi,
     active: ActiveStorySnapshot,
-  ): Promise<'aligned' | 'not_found' | 'transient_error'> {
-    if (this.reconcilingActiveStory) return 'transient_error';
+  ): Promise<
+    | {
+        outcome: 'aligned';
+        packageId: string | null;
+        storyId: string | null;
+        sessionId: string | null;
+        phaseId: string | null;
+      }
+    | { outcome: 'not_found' }
+    | { outcome: 'transient_error' }
+  > {
+    if (this.reconcilingActiveStory) return { outcome: 'transient_error' };
     this.reconcilingActiveStory = true;
     try {
       const response = await api.post('/tablet/reconcile', {
@@ -3485,14 +3505,22 @@ export class AppState {
       });
       const data = JSON.parse(await response.text()) as Record<string, unknown>;
       if (data.ok === true) {
-        return 'aligned';
+        const strOrNull = (value: unknown): string | null =>
+          typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+        return {
+          outcome: 'aligned',
+          packageId: strOrNull(data.packageId),
+          storyId: strOrNull(data.storyId),
+          sessionId: strOrNull(data.sessionId),
+          phaseId: strOrNull(data.phaseId),
+        };
       }
       if (response.status === 404 || data.code === 'NOT_FOUND') {
-        return 'not_found';
+        return { outcome: 'not_found' };
       }
-      return 'transient_error';
+      return { outcome: 'transient_error' };
     } catch {
-      return 'transient_error';
+      return { outcome: 'transient_error' };
     } finally {
       this.reconcilingActiveStory = false;
     }
