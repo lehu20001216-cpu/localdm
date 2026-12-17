@@ -355,6 +355,7 @@ public static class TabletPackagePreparer
                     {
                         DisplayName = item.DisplayName,
                         SortOrder = item.SortOrder,
+                        OrganizationSource = organized.Source,
                     };
                 }
             }
@@ -432,6 +433,7 @@ public static class TabletPackagePreparer
                     {
                         DisplayName = item.DisplayName,
                         SortOrder = item.SortOrder,
+                        OrganizationSource = organized.Source,
                     };
                 }
             }

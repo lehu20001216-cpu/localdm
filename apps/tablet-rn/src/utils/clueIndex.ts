@@ -55,7 +55,7 @@ function stripSegmentNoise(segment: string): string {
   return s;
 }
 
-function isDirtyGroupLabel(raw: string): boolean {
+export function isDirtyGroupLabel(raw: string): boolean {
   const s = raw.trim();
   if (!s) return true;
   if (/[\\/／]/u.test(s)) return true;

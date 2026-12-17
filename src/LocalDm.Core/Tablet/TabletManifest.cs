@@ -160,6 +160,10 @@ public sealed record TabletGroupPreparationState
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? SortOrder { get; init; }
 
+    /// <summary>分组清洗与排序的来源标记：ai / heuristic；旧包为空。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? OrganizationSource { get; init; }
+
     public required TabletGroupReadiness Readiness { get; init; }
 
     /// <summary>未准备好时占第一位的原因（最该先处理的那个）。</summary>

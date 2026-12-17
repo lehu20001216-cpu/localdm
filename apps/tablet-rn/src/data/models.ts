@@ -105,6 +105,7 @@ export interface Catalog {
   hasCardViews: boolean;
   cardViews: Record<string, CardViewState>;
   avatars?: Record<string, string>;
+  readingStages?: RoleReadingStagePlan | null;
 }
 
 /** Only a fresh, server-issued offer can unlock the confirmation UI. */
@@ -584,6 +585,7 @@ export function parseCatalog(j: Record<string, unknown>): Catalog {
     clueGroups.push({ rawKey: item.rawKey, displayName, sortOrder });
   }
   const claimedRaw = Array.isArray(j.claimedRoles) ? j.claimedRoles : [];
+  const readingStages = parseRoleReadingStagePlan(j.readingStages);
   const avatarsRaw = j.avatars && typeof j.avatars === 'object' && !Array.isArray(j.avatars)
     ? (j.avatars as Record<string, unknown>)
     : {};
@@ -614,6 +616,7 @@ export function parseCatalog(j: Record<string, unknown>): Catalog {
     devices: Array.isArray(j.devices) ? j.devices as NonNullable<Catalog['devices']> : [],
     hasCardViews: Boolean(j.cardViews && typeof j.cardViews === 'object' && !Array.isArray(j.cardViews)),
     cardViews: parseCardViews(j.cardViews),
+    ...(readingStages ? { readingStages } : {}),
   };
 }
 

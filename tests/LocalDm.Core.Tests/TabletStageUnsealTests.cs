@@ -227,4 +227,84 @@ public sealed class TabletStageUnsealTests
                 Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Catalog_exposes_readingStages_and_updates_etag_when_admin_releases_next_stage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-catalog-stage-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+
+        await using var app = TabletWebHost.Create(
+            new MultiStageTabletContent(),
+            new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            root);
+        var state = app.Services.GetRequiredService<TabletSpikeState>();
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var player = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            player.DefaultRequestHeaders.Add("X-LocalDm-Device", "player123456789abcde");
+            player.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('p', 48));
+
+            using var admin = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            admin.DefaultRequestHeaders.Add("X-LocalDm-Device", "admin0123456789abcde");
+            admin.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('a', 48));
+
+            using var claimRes = await player.PostAsync("/tablet/claim?roleId=role-a", content: null, ct);
+            Assert.Equal(HttpStatusCode.OK, claimRes.StatusCode);
+
+            // 1. 玩家首次拉取 /tablet/catalog：透出第 1 阶段边界（allowedStageIndex=1, allowedMaxPage=3）
+            using var cat1 = await player.GetAsync("/tablet/catalog", ct);
+            Assert.Equal(HttpStatusCode.OK, cat1.StatusCode);
+            var etag1 = cat1.Headers.ETag?.Tag;
+            Assert.False(string.IsNullOrWhiteSpace(etag1));
+            using (var doc1 = JsonDocument.Parse(await cat1.Content.ReadAsStringAsync(ct)))
+            {
+                var rs = doc1.RootElement.GetProperty("readingStages");
+                Assert.Equal(1, rs.GetProperty("allowedStageIndex").GetInt32());
+                Assert.Equal(3, rs.GetProperty("allowedMaxPage").GetInt32());
+                Assert.Equal(3, rs.GetProperty("stages").GetArrayLength());
+            }
+
+            // 2. 状态未变化时带 If-None-Match 命中 304
+            using (var condReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/catalog"))
+            {
+                condReq.Headers.TryAddWithoutValidation("If-None-Match", etag1);
+                using var condRes = await player.SendAsync(condReq, ct);
+                Assert.Equal(HttpStatusCode.NotModified, condRes.StatusCode);
+            }
+
+            // 3. 管理员放行第 2 阶段
+            using var adminInit = await admin.GetAsync("/tablet/catalog", ct);
+            Assert.Equal(HttpStatusCode.OK, adminInit.StatusCode);
+            var adminDevice = state.ConnectedDevices().Single(d => string.IsNullOrEmpty(d.RoleId));
+            Assert.True(state.SetDeviceAdmin(adminDevice.Id, true));
+
+            using var releaseRes = await admin.PostAsync(
+                "/tablet/admin/reading-stage/release",
+                new StringContent("{}", Encoding.UTF8, "application/json"),
+                ct);
+            Assert.Equal(HttpStatusCode.OK, releaseRes.StatusCode);
+
+            // 4. 玩家携带旧 ETag 再次轮询 /tablet/catalog：必须返回 200 并透出最新的第 2 阶段边界（allowedStageIndex=2, allowedMaxPage=5）
+            using (var afterReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/catalog"))
+            {
+                afterReq.Headers.TryAddWithoutValidation("If-None-Match", etag1);
+                using var afterRes = await player.SendAsync(afterReq, ct);
+                Assert.Equal(HttpStatusCode.OK, afterRes.StatusCode);
+                using var doc2 = JsonDocument.Parse(await afterRes.Content.ReadAsStringAsync(ct));
+                var rs2 = doc2.RootElement.GetProperty("readingStages");
+                Assert.Equal(2, rs2.GetProperty("allowedStageIndex").GetInt32());
+                Assert.Equal(5, rs2.GetProperty("allowedMaxPage").GetInt32());
+            }
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
 }

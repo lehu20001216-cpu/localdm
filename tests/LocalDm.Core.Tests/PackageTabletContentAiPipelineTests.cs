@@ -376,4 +376,82 @@ public sealed class PackageTabletContentAiPipelineTests : IDisposable
             await app.StopAsync(ct);
         }
     }
+
+    [Fact]
+    public async Task Offline_heuristic_prepared_package_upgrades_clue_groups_via_AI_on_async_load_and_hits_ai_cache_on_reload()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var subDir = Path.Combine(_root, "heuristic-upgrade");
+        Directory.CreateDirectory(subDir);
+        var (rawPackage, assetRoot, packagePath, _, _) = CreatePackageWithPagesAndDirtyGroups(subDir);
+
+        // 1. 模拟离线兜底准备（与 TabletPackagePreparer.Prepare() 落盘完全一致：写入 heuristic DisplayName / SortOrder / OrganizationSource）
+        var manifest = rawPackage.Tablet!;
+        var groupInputs = manifest.Groups.Keys
+            .Select(key =>
+            {
+                var groupCards = manifest.Cards.Values.Where(c => c.GroupName == key).ToArray();
+                var firstOrder = groupCards.Length > 0 ? groupCards.Min(c => c.SourceOrder) : int.MaxValue;
+                var samples = groupCards.OrderBy(c => c.SourceOrder).Take(4).Select(c => c.DisplayName).ToArray();
+                return new ClueGroupInput(key, firstOrder, samples);
+            })
+            .ToArray();
+
+        var heuristicPlan = ClueGroupOrganizer.OrganizeFallback(groupInputs);
+        Assert.Equal("heuristic", heuristicPlan.Source);
+        var cachePath = packagePath + ".clue-groups.json";
+        ClueGroupOrganizer.SaveToCache(cachePath, heuristicPlan);
+
+        var heuristicGroups = new Dictionary<string, TabletGroupPreparationState>(manifest.Groups, StringComparer.Ordinal);
+        foreach (var item in heuristicPlan.Groups)
+        {
+            heuristicGroups[item.RawKey] = heuristicGroups[item.RawKey] with
+            {
+                DisplayName = item.DisplayName,
+                SortOrder = item.SortOrder,
+                OrganizationSource = heuristicPlan.Source,
+            };
+        }
+
+        var heuristicPackage = rawPackage with
+        {
+            Tablet = manifest with { Groups = heuristicGroups },
+        };
+
+        // 离线同步加载：使用启发式兜底结果
+        var offlineContent = new PackageTabletContent(heuristicPackage, assetRoot, packagePath: packagePath);
+        Assert.Equal(["第一轮人物", "第二轮人物", "现场图片"], offlineContent.ClueGroups.Select(g => g.DisplayName).ToArray());
+
+        // 2. 后续配好 AI 模型走异步链路 CreateAsync：绝不能因 heuristic DisplayName/SortOrder 被永久跳过，必须真实调用 AI 升级并落盘 ai 缓存
+        var gateway = new RecordingAiGateway();
+        var upgraded = await PackageTabletContent.CreateAsync(
+            heuristicPackage,
+            assetRoot,
+            packagePath: packagePath,
+            gateway: gateway,
+            modelId: "test-model",
+            modelProvider: "test-provider",
+            cancellationToken: ct);
+
+        Assert.Equal(1, gateway.ClueGroupCalls);
+        Assert.Equal(["一轮人物", "二轮人物", "案发现场"], upgraded.ClueGroups.Select(g => g.DisplayName).ToArray());
+
+        var persistedCache = ClueGroupOrganizer.TryLoadFromCache(cachePath, ClueGroupOrganizer.ComputeGroupsFingerprint(groupInputs));
+        Assert.NotNull(persistedCache);
+        Assert.Equal("ai", persistedCache!.Source);
+
+        // 3. 再次以相同 heuristicPackage 异步加载：直接命中本地 ai 缓存，0 次新增 AI 调用
+        var reloaded = await PackageTabletContent.CreateAsync(
+            heuristicPackage,
+            assetRoot,
+            packagePath: packagePath,
+            gateway: gateway,
+            modelId: "test-model",
+            modelProvider: "test-provider",
+            cancellationToken: ct);
+
+        Assert.Equal(1, gateway.ClueGroupCalls);
+        Assert.Equal(1, gateway.StopPointCalls);
+        Assert.Equal(["一轮人物", "二轮人物", "案发现场"], reloaded.ClueGroups.Select(g => g.DisplayName).ToArray());
+    }
 }

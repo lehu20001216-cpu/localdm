@@ -112,11 +112,12 @@ public sealed partial class PackageTabletContent : ITabletContent
                 .Concat(manifest.Cards.Values.Select(c => c.GroupName))
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
-            var allPreOrganized = groupKeys.Length > 0 && groupKeys.All(key =>
+            var allAiOrganized = groupKeys.Length > 0 && groupKeys.All(key =>
                 manifest.Groups.TryGetValue(key, out var st) &&
                 st.SortOrder.HasValue &&
-                ClueGroupOrganizer.IsCleanDisplayName(st.DisplayName));
-            if (groupKeys.Length > 0 && !allPreOrganized)
+                ClueGroupOrganizer.IsCleanDisplayName(st.DisplayName) &&
+                string.Equals(st.OrganizationSource, "ai", StringComparison.OrdinalIgnoreCase));
+            if (groupKeys.Length > 0 && !allAiOrganized)
             {
                 var inputs = BuildClueGroupInputs(manifest, groupKeys);
                 var groupsCachePath = ResolveCachePath(packagePath, fullAssetRoot, ".clue-groups.json", "clue-groups.json");
@@ -227,12 +228,16 @@ public sealed partial class PackageTabletContent : ITabletContent
             .Distinct(StringComparer.Ordinal)
             .ToArray();
 
-        // 若所有组都已有合法的 DisplayName 与 SortOrder，直接沿用。
         var allPreOrganized = groupKeys.Length > 0 && groupKeys.All(key =>
             manifest.Groups.TryGetValue(key, out var st) &&
             st.SortOrder.HasValue &&
             ClueGroupOrganizer.IsCleanDisplayName(st.DisplayName));
-        if (allPreOrganized)
+        var allAiOrganized = allPreOrganized && groupKeys.All(key =>
+            string.Equals(manifest.Groups[key].OrganizationSource, "ai", StringComparison.OrdinalIgnoreCase));
+
+        // 仅在没有外部预计算方案且所有组已由 AI 整理时直接沿用清单；
+        // 离线 heuristic 兜底结果允许被新传入的 AI 预计算方案或本地 AI 缓存升级。
+        if (precomputedPlan is null && allAiOrganized)
         {
             var pre = groupKeys
                 .Select(key =>
@@ -255,9 +260,37 @@ public sealed partial class PackageTabletContent : ITabletContent
         var fingerprint = ClueGroupOrganizer.ComputeGroupsFingerprint(inputs);
         var cachePath = ResolveCachePath(packagePath, assetRoot, ".clue-groups.json", "clue-groups.json");
 
-        var plan = precomputedPlan
-            ?? ClueGroupOrganizer.TryLoadFromCache(cachePath, fingerprint)
-            ?? ClueGroupOrganizer.OrganizeFallback(inputs);
+        ClueGroupOrganizationPlan? plan = precomputedPlan;
+        if (plan is null)
+        {
+            var cached = ClueGroupOrganizer.TryLoadFromCache(cachePath, fingerprint);
+            if (cached is not null && string.Equals(cached.Source, "ai", StringComparison.OrdinalIgnoreCase))
+            {
+                plan = cached;
+            }
+            else if (allPreOrganized)
+            {
+                var pre = groupKeys
+                    .Select(key =>
+                    {
+                        var st = manifest.Groups[key];
+                        return new OrganizedClueGroup
+                        {
+                            RawKey = key,
+                            DisplayName = st.DisplayName!.Trim(),
+                            SortOrder = st.SortOrder!.Value,
+                        };
+                    })
+                    .OrderBy(g => g.SortOrder)
+                    .ThenBy(g => g.RawKey, StringComparer.Ordinal)
+                    .ToArray();
+                return (manifest, pre);
+            }
+            else
+            {
+                plan = cached ?? ClueGroupOrganizer.OrganizeFallback(inputs);
+            }
+        }
 
         var updatedGroups = new Dictionary<string, TabletGroupPreparationState>(manifest.Groups, StringComparer.Ordinal);
         foreach (var item in plan.Groups)
@@ -268,6 +301,7 @@ public sealed partial class PackageTabletContent : ITabletContent
                 {
                     DisplayName = item.DisplayName,
                     SortOrder = item.SortOrder,
+                    OrganizationSource = plan.Source,
                 };
             }
         }

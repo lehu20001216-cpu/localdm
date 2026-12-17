@@ -170,7 +170,9 @@ public sealed class ClueGroupOrganizer
         }
 
         if (!string.IsNullOrWhiteSpace(cachePath) &&
-            TryLoadFromCache(cachePath, fingerprint) is { } cached)
+            TryLoadFromCache(cachePath, fingerprint) is { } cached &&
+            (_gateway is null || string.IsNullOrWhiteSpace(modelId) ||
+             string.Equals(cached.Source, "ai", StringComparison.OrdinalIgnoreCase)))
         {
             return cached;
         }

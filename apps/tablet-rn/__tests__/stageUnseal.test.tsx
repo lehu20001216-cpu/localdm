@@ -361,4 +361,170 @@ describe('AI 停读点与一键批量拆封（AppState + ReaderView）', () => {
     });
     dom.window.close();
   });
+
+  test('在线对局中管理员放行第 2 阶段后，poll() 在 sameLiveGame 路径实时同步 readingStages 并恢复一键拆封', async () => {
+    const app = new AppState();
+    let serverAllowedStage = 1;
+    let serverOpenedPages = 1;
+
+    const stages = [
+      { stageIndex: 1, stageId: 'stage-1', label: '第一幕', startPage: 1, endPage: 4, stopEvidence: '请停止阅读' },
+      { stageIndex: 2, stageId: 'stage-2', label: '第二幕', startPage: 5, endPage: 7, stopEvidence: '此处停读' },
+      { stageIndex: 3, stageId: 'stage-3', label: '尾声', startPage: 8, endPage: 8, stopEvidence: null },
+    ];
+
+    const currentReadingStagesPayload = () => ({
+      allowedStageIndex: serverAllowedStage,
+      allowedMaxPage: stages[serverAllowedStage - 1]!.endPage,
+      stages,
+    });
+
+    const fakeApi: any = {
+      base: 'http://127.0.0.1:43123',
+      device: 'dev-live-sync',
+      clearEtags: jest.fn(),
+      jsonConditional: jest.fn(async (path: string) => {
+        if (path === '/tablet/catalog') {
+          return {
+            status: 'ok',
+            data: {
+              storyTitle: '古堡谜案',
+              storyState: 'Ready',
+              generation: 1,
+              sessionId: 'sess-live-1',
+              sessionStarted: true,
+              roles: [{ roleId: 'role-a', displayName: '侦探' }],
+              cards: [],
+              claimedRoles: ['role-a'],
+              mine: 'role-a',
+              isAdmin: false,
+              hasAdmin: true,
+              cardViews: {},
+              devices: [{ id: 'd1', label: 'iPad', isAdmin: false, isSelf: true, roleId: 'role-a', online: true }],
+              readingStages: currentReadingStagesPayload(),
+            },
+          };
+        }
+        if (path.startsWith('/tablet/public')) {
+          return {
+            status: 'ok',
+            data: { sessionId: 'sess-live-1', generation: 1, messages: [], nextSequence: 0 },
+          };
+        }
+        if (path.startsWith('/tablet/ui')) {
+          return {
+            status: 'ok',
+            data: {
+              sessionId: 'sess-live-1',
+              contentGeneration: 1,
+              phaseId: 'p1',
+              revision: 1,
+              phaseTitle: '阅读阶段',
+              phaseIndex: 0,
+              phaseCount: 2,
+              phases: [],
+              controls: [],
+            },
+          };
+        }
+        return { status: 'notModified' };
+      }),
+      post: jest.fn(async (path: string, body?: Record<string, unknown>) => {
+        if (path === '/tablet/role/open-stage') {
+          const allowedMax = stages[serverAllowedStage - 1]!.endPage;
+          const target = typeof body?.targetPage === 'number' ? body.targetPage : allowedMax;
+          if (target > allowedMax) {
+            return {
+              status: 409,
+              text: async () => JSON.stringify({ opened: false, code: 'STOP_POINT_BOUNDARY_EXCEEDED', openedPages: serverOpenedPages, allowedMaxPage: allowedMax }),
+            };
+          }
+          serverOpenedPages = Math.max(serverOpenedPages, target);
+          return {
+            status: 200,
+            text: async () => JSON.stringify({ opened: true, openedPages: serverOpenedPages, allowedMaxPage: allowedMax }),
+          };
+        }
+        return { status: 200, text: async () => '{}' };
+      }),
+      json: jest.fn(async (path: string) => {
+        if (path === '/tablet/role/book') {
+          return {
+            storyTitle: '古堡谜案',
+            chapters: [],
+            sourcePageCount: 8,
+            openedPages: serverOpenedPages,
+            readingStages: currentReadingStagesPayload(),
+          };
+        }
+        return null;
+      }),
+    };
+
+    // 模拟已进入对局并拆完第 1 阶段（1..4 页）
+    app.api = fakeApi;
+    app.stage = 'inGame';
+    app.myRoleId = 'role-a';
+    app.rolePageCount = 8;
+    app.openedPages = 4;
+    serverOpenedPages = 4;
+    app.readingStages = parseRoleReadingStagePlan(currentReadingStagesPayload());
+    (app as any)._sessionId = 'sess-live-1';
+    (app as any)._generation = 1;
+    app.catalog = {
+      storyTitle: '古堡谜案',
+      storyState: 'Ready',
+      generation: 1,
+      sessionId: 'sess-live-1',
+      sessionStarted: true,
+      roles: [{ roleId: 'role-a', displayName: '侦探' }],
+      cards: [],
+      claimedRoles: new Set(['role-a']),
+      mine: 'role-a',
+      isAdmin: false,
+      hasAdmin: true,
+      hasCardViews: true,
+      cardViews: {},
+      readingStages: app.readingStages,
+    };
+    app.online = true;
+    (app as any).syncReaderOwner = jest.fn(async () => {});
+    (app as any).syncReaderCache = jest.fn(async () => {});
+    (app as any).refreshWhispers = jest.fn(async () => {});
+    (app as any).flushQueuedCardViews = jest.fn(async () => {});
+    (app as any).maybeHealMyAvatar = jest.fn(() => {});
+
+    // 1. 第 1 阶段已拆完：按钮应隐藏，且第 5 页（第 2 阶段）被本地上限拦住
+    expect(app.currentStageUnsealInfo?.completed).toBe(true);
+    expect(app.allowedMaxPhysicalPage).toBe(4);
+    expect(app.openPage(5)).toBe(false);
+
+    // 2. 管理员放行第 2 阶段，玩家端收到 state 事件后触发 poll()（sameLiveGame === true）
+    const notifyListener = jest.fn();
+    const unsub = app.subscribe(notifyListener);
+    serverAllowedStage = 2;
+
+    await app.poll();
+    unsub();
+
+    // 3. 验证 readingStages 自动推进到第 2 阶段（allowedMaxPage=7），触发界面刷新且一键拆封按钮恢复
+    expect(notifyListener).toHaveBeenCalled();
+    expect(app.readingStages?.allowedStageIndex).toBe(2);
+    expect(app.allowedMaxPhysicalPage).toBe(7);
+    expect(app.currentStageUnsealInfo).toMatchObject({
+      stageIndex: 2,
+      label: '第二幕',
+      endPage: 7,
+      displayEndPage: 7,
+      completed: false,
+      hasNextStage: true,
+    });
+
+    // 4. 玩家点击一键拆封第 2 阶段：成功推进至第 7 页，但第 8 页（第 3 阶段）仍被拦截
+    const stage2Res = await app.openCurrentStage();
+    expect(stage2Res.ok).toBe(true);
+    expect(app.openedPages).toBe(7);
+    expect(app.currentStageUnsealInfo?.completed).toBe(true);
+    expect(app.openPage(8)).toBe(false);
+  });
 });

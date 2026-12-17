@@ -506,7 +506,10 @@ public static partial class TabletWebHost
                             WaitingCoverKey(content, (content as SwitchableTabletContent)?.Snapshot) is { } waitingPackage &&
                             administration?.HasWaitingPublicCover(waitingPackage) == true
                             ? $"/tablet/public-cover/{identity.Generation}" : null;
-                        var catalogEtag = ComputeShortTag("cat", $"{sessionStarted}|{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{hasAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}|{avatarMask}|{inspectionMask}|{coverUrl}");
+                        var (readingStages, allowedStageIndex, allowedMaxPage) = mine.Length > 0 && storyState == TabletStoryState.Ready
+                            ? state.GetReadingStageBoundary(mine)
+                            : ((IReadOnlyList<RoleReadingStage>)[], 1, 0);
+                        var catalogEtag = ComputeShortTag("cat", $"{sessionStarted}|{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{hasAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}|{avatarMask}|{inspectionMask}|{coverUrl}|{allowedStageIndex}|{allowedMaxPage}");
                         if (TryReturnNotModified(context, catalogEtag))
                         {
                             return Results.StatusCode(StatusCodes.Status304NotModified);
@@ -544,6 +547,22 @@ public static partial class TabletWebHost
                             endedSessionId = state.EndedSessionId,
                             storyId = content.StoryId,
                             readerManifestSupported = true,
+                            readingStages = readingStages.Count > 0
+                                ? new
+                                {
+                                    allowedStageIndex,
+                                    allowedMaxPage,
+                                    stages = readingStages.Select(s => new
+                                    {
+                                        stageIndex = s.StageIndex,
+                                        stageId = s.StageId,
+                                        label = s.Label,
+                                        startPage = s.StartPage,
+                                        endPage = s.EndPage,
+                                        stopEvidence = s.StopEvidence,
+                                    }),
+                                }
+                                : null,
                         });
                     },
                     context.RequestAborted);

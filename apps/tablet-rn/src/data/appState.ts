@@ -184,6 +184,36 @@ function cardViewsRecordEqual(a: Record<string, CardViewState>, b: Record<string
   return true;
 }
 
+function readingStagePlansEqual(
+  a: RoleReadingStagePlan | null | undefined,
+  b: RoleReadingStagePlan | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return !a && !b;
+  if (
+    a.allowedStageIndex !== b.allowedStageIndex ||
+    a.allowedMaxPage !== b.allowedMaxPage ||
+    a.stages.length !== b.stages.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.stages.length; i++) {
+    const sa = a.stages[i]!;
+    const sb = b.stages[i]!;
+    if (
+      sa.stageIndex !== sb.stageIndex ||
+      sa.stageId !== sb.stageId ||
+      sa.label !== sb.label ||
+      sa.startPage !== sb.startPage ||
+      sa.endPage !== sb.endPage ||
+      (sa.stopEvidence ?? null) !== (sb.stopEvidence ?? null)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function catalogEquals(a: Catalog, b: Catalog): boolean {
   if (a === b) return true;
   if (
@@ -199,7 +229,8 @@ function catalogEquals(a: Catalog, b: Catalog): boolean {
     a.hasCardViews !== b.hasCardViews ||
     a.roles.length !== b.roles.length ||
     a.cards.length !== b.cards.length ||
-    !setsEqual(a.claimedRoles, b.claimedRoles)
+    !setsEqual(a.claimedRoles, b.claimedRoles) ||
+    !readingStagePlansEqual(a.readingStages, b.readingStages)
   ) {
     return false;
   }
@@ -2442,6 +2473,12 @@ export class AppState {
             this._generation !== incoming.generation) {
           this.requestTableResync();
           return;
+        }
+        // 管理员在局中放行下一阅读阶段后，服务端通过 /tablet/catalog 透出最新 readingStages，
+        // 即使处于同局同角色（sameLiveGame === true）也必须实时同步解锁并刷新界面。
+        if (incoming.readingStages && !readingStagePlansEqual(this.readingStages, incoming.readingStages)) {
+          this.readingStages = incoming.readingStages;
+          dirty = true;
         }
         if (this.applyTable(pubPayload, tablePayload)) {
           dirty = true;
