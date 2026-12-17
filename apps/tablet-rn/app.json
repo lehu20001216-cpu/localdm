@@ -25,7 +25,8 @@
       }
     },
     "web": {
-      "bundler": "metro"
+      "bundler": "metro",
+      "lang": "zh-CN"
     },
     "plugins": [
       [

@@ -575,7 +575,7 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     expect(waitTop.left).toBe(36);
     const goPickBtn = container.querySelector<HTMLButtonElement>('[data-testid="waiting-pick-btn"]')!;
     expect(goPickBtn.getAttribute('role')).toBe('button');
-    expect(goPickBtn.getAttribute('aria-label')).toBe('去选角色');
+    expect(goPickBtn.getAttribute('aria-label')).toBe('选角，去选角色');
   }));
 
   test('CardsScreen 核心交互控件具备 accessibilityRole、accessibilityLabel 与热区', withDom(async (container, root) => {

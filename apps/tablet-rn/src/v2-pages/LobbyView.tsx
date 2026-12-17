@@ -314,7 +314,7 @@ export function LobbyView(p: LobbyViewProps) {
             disabled={locked}
             testID="lobby-devices-btn"
             text={`${onlineCount} 台平板`}
-            label="查看已连平板"
+            label={`${onlineCount} 台平板，查看已连平板`}
             onPress={handleOpenDevices}
             style={{ paddingHorizontal: 14 }}
           />

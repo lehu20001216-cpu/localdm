@@ -594,7 +594,7 @@ function Pane({
             label={`${name}，${bookmarkLabel(clue)}`} on={!!clue.bookmarked} {...toggleButtonA11y(!!clue.bookmarked)}
             onPress={() => p.onToggleBookmark?.(clue.id)} />
         )}
-        <TextButton text={seenLabel(clue)} label={`${name}，${seenLabel(clue)}`} on={clue.seen} {...toggleButtonA11y(clue.seen)}
+        <TextButton text={seenLabel(clue)} label={`${seenLabel(clue)}，${name}`} on={clue.seen} {...toggleButtonA11y(clue.seen)}
           onPress={() => p.onToggleSeen(clue.id)} textStyle={{ fontSize: 17 }} />
         <IconButton
           testID={`clue-compare-pane-${paneIndex}-zoom-out`}

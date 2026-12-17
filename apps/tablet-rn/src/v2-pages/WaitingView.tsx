@@ -199,7 +199,7 @@ export function WaitingView(p: WaitingViewProps) {
         <V2RoundButton
           testID="waiting-pick-btn"
           text="选角"
-          accessibilityLabel="去选角色"
+          accessibilityLabel="选角，去选角色"
           size={Math.round(116 * s)}
           fontSize={Math.round(25 * s)}
           onPress={p.onEnterRolePick}

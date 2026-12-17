@@ -48,11 +48,13 @@ export function ClueFace({ clue, side, image, size, height, radius, groupName, g
   const uri = source?.uri ?? null;
   const cover = side === 'cover';
   const imageKey = `${clue.id}-${side}-${retryCount}`;
+  const faceAlt = side === 'back' ? `${groupName} 线索卡第 ${clue.order} 张背面` : `${groupName} 线索卡第 ${clue.order} 张`;
   if (!cover && source && (uri === null || failed !== uri)) {
     return (
       <View style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden', backgroundColor: COVER.mid }]}>
         {/* 原件扫描带一圈白边，四边各裁 2.6%，对应设计稿 object-view-box */}
-        <Image key={imageKey} source={source} contentFit="cover" cachePolicy="memory-disk" transition={0} recyclingKey={imageKey}
+        <Image key={imageKey} source={source} alt={faceAlt} accessibilityLabel={faceAlt}
+          contentFit="cover" cachePolicy="memory-disk" transition={0} recyclingKey={imageKey}
           onError={() => setFailed(uri)} style={{ position: 'absolute', left: '-2.75%', right: '-2.75%', top: '-2.75%', bottom: '-2.75%' }} />
       </View>
     );

@@ -12,7 +12,7 @@ import { ClueCompare, ClueZoom, type Box } from './ClueZoom';
 import { FadeMask } from './FadeMask';
 import { Frame, type FrameProps } from './Frame';
 import { FAN_STATIC_MAX, slidingFan, slidingSlot, staticFan, type FanSlot } from './fanLayout';
-import { Icon, IconButton, Rise, Tabs, TextButton, Toast, V2Pressable, V2TextInput } from './kit';
+import { Icon, IconButton, Rise, ScreenHeading, Tabs, TextButton, Toast, V2Pressable, V2TextInput } from './kit';
 import { MOTION, SONG, mix, useV2 } from './theme';
 
 export type ClueFilter = 'all' | 'new' | 'opened';
@@ -139,6 +139,7 @@ export function CluesView(p: CluesViewProps) {
   if (!clues.length) {
     return (
       <Frame {...p.frame} section="cards" overlay={p.toast ? <Toast text={p.toast} bottom={200 + db} /> : undefined}>
+        <ScreenHeading level={1} visuallyHidden testID="clues-screen-heading">线索</ScreenHeading>
         <EmptyCards />
       </Frame>
     );
@@ -162,10 +163,10 @@ export function CluesView(p: CluesViewProps) {
       >
         <View style={styles.filterLeft}>
           <Tabs testID="cards-read" items={FILTERS} value={filter} onChange={value => narrow({ read: value })} />
-          <V2Pressable testID="cards-filter-bookmarked" accessibilityLabel="仅看已收藏"
+          <V2Pressable testID="cards-filter-bookmarked" accessibilityLabel="已收藏，仅看已收藏"
             {...toggleButtonA11y(bookmarkedOnly)}
             onPress={() => narrow({ bookmarkedOnly: !bookmarkedOnly })}
-            style={[styles.chip, { borderColor: bookmarkedOnly ? c.acc : c.hair, backgroundColor: bookmarkedOnly ? mix(c.acc, 0.16) : 'transparent' }]}>
+            style={[styles.chip, { borderColor: bookmarkedOnly ? c.acc : c.controlBorder, backgroundColor: bookmarkedOnly ? mix(c.acc, 0.16) : 'transparent' }]}>
             <Icon name={bookmarkedOnly ? 'starFill' : 'star'} size={15} color={bookmarkedOnly ? c.acc : c.ink2} />
             <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: bookmarkedOnly ? '700' : '500', color: bookmarkedOnly ? c.acc : c.ink2 }}>已收藏</Text>
           </V2Pressable>
@@ -187,9 +188,9 @@ export function CluesView(p: CluesViewProps) {
               const on = activeRound === r;
               return (
                 <V2Pressable key={`r-${r}`} testID={`cards-facet-round-${r}`}
-                  accessibilityLabel={`按回合筛选：${r}`} {...toggleButtonA11y(on)}
+                  accessibilityLabel={`${r}，按回合筛选`} {...toggleButtonA11y(on)}
                   onPress={() => narrow({ round: on ? null : r })}
-                  style={[styles.chip, { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' }]}>
+                  style={[styles.chip, { borderColor: on ? c.acc : c.controlBorder, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' }]}>
                   <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{r}</Text>
                 </V2Pressable>
               );
@@ -201,9 +202,9 @@ export function CluesView(p: CluesViewProps) {
               const on = activePerson === person;
               return (
                 <V2Pressable key={`p-${person}`} testID={`cards-facet-person-${person}`}
-                  accessibilityLabel={`按人物筛选：${person}`} {...toggleButtonA11y(on)}
+                  accessibilityLabel={`${person}，按人物筛选`} {...toggleButtonA11y(on)}
                   onPress={() => narrow({ person: on ? null : person })}
-                  style={[styles.chip, { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' }]}>
+                  style={[styles.chip, { borderColor: on ? c.acc : c.controlBorder, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' }]}>
                   <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{person}</Text>
                 </V2Pressable>
               );
@@ -221,6 +222,7 @@ export function CluesView(p: CluesViewProps) {
         <IconButton testID="cards-layout-btn" icon={layout === 'fan' ? 'grid' : 'fan'}
           label={layout === 'fan' ? `全部铺开，共 ${clues.length} 张` : '分组看'} onPress={() => p.onLayout(layout === 'fan' ? 'grid' : 'fan')} />
       }>
+        <ScreenHeading level={1} visuallyHidden testID="clues-screen-heading">线索</ScreenHeading>
         {layout === 'fan' ? <>
           <View testID="cards-fan-stage" style={{ position: 'absolute', left: 0, right: 0, top, bottom }}>
             {inGroup.length
@@ -436,7 +438,7 @@ function Grid({ groups, clues, active, image, groupName, onOpen, onGroup, topOff
                   tops.current.set(key, y);
                   if (target.current === key) list.current?.scrollTo({ y: y - 150 - dt - topOffset, animated: false });
                 }}>
-                <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={{ maxWidth: w - 96, fontFamily: SONG, fontWeight: '600', fontSize: 22, lineHeight: 22, color: c.ink, marginBottom: 14 }}>{groupName(key)}</Text>
+                <ScreenHeading level={2} numberOfLines={1} ellipsizeMode="tail" style={{ maxWidth: w - 96, fontFamily: SONG, fontWeight: '600', fontSize: 22, lineHeight: 22, color: c.ink, marginBottom: 14 }}>{groupName(key)}</ScreenHeading>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   {inside.map(clue => <ClueThumb key={clue.id} grid clue={clue} height={height} radius={7} image={image} groupName={groupName(key)} onOpen={onOpen} />)}
                 </View>

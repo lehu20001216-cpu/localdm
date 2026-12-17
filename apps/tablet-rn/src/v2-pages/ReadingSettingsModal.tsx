@@ -173,7 +173,14 @@ export function ReadingSettingsModal(p: ReadingSettingsModalProps) {
               )}
               <View style={[styles.row, { borderTopColor: c.hair }]}>
                 <Text style={[styles.rowLabel, { color: c.ink }]}>背景壁纸</Text>
-                {p.wallpaperUri ? <Image source={{ uri: p.wallpaperUri }} style={{ width: 40, height: 40, borderRadius: 8 }} /> : null}
+                {p.wallpaperUri ? (
+                  <Image
+                    source={{ uri: p.wallpaperUri }}
+                    alt="当前背景壁纸预览"
+                    accessibilityLabel="当前背景壁纸预览"
+                    style={{ width: 40, height: 40, borderRadius: 8 }}
+                  />
+                ) : null}
                 <TextButton disabled={p.wallpaperBusy} text={p.wallpaperBusy ? '处理中' : '选照片'} onPress={p.onPickWallpaper} textStyle={styles.optionText} />
                 <TextButton disabled={p.wallpaperBusy || !p.wallpaperUri} text="恢复默认" onPress={p.onResetWallpaper} textStyle={styles.optionText} />
               </View>

@@ -250,6 +250,11 @@ function StackPreview({
         {hasImg && item.image ? (
           <Image
             source={item.image}
+            alt=""
+            accessibilityLabel=""
+            accessible={false}
+            accessibilityElementsHidden
+            importantForAccessibility="no"
             contentFit="cover"
             transition={0}
             cachePolicy="none"
@@ -273,6 +278,11 @@ function StackPreview({
               {hasImg && item.image ? (
                 <Image
                   source={item.image}
+                  alt=""
+                  accessibilityLabel=""
+                  accessible={false}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no"
                   contentFit="cover"
                   transition={0}
                   cachePolicy="none"
