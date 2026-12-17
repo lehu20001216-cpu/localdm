@@ -152,7 +152,7 @@ test('铺开展示已安装剧本，搜索可退出、回焦并选中待准备�
   const rows = makeTestScripts(24)
   rows[2].title += '长文本'.repeat(80)
   await bootShelfMock(page, rows)
-  const open = page.getByRole('button', { name: '全部剧本' })
+  const open = page.getByRole('button', { name: '全部剧本', exact: true })
   await open.click()
   const modal = page.getByRole('dialog', { name: '全部剧本' })
   const search = modal.getByRole('searchbox', { name: '找剧本' })

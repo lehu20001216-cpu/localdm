@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { BOUNDARY_SIZES, buildMessagesBoundary, buildPhasesBoundary } from './helpers/boundary-fixtures'
-import { assertElementInViewport, assertNoHorizontalOverflow, wheelScroll, wheelScrollToEdge, wheelScrollToTarget } from './helpers/geometry'
+import { assertElementInViewport, assertNoHorizontalOverflow, waitForLayoutSettle, wheelScroll, wheelScrollToEdge, wheelScrollToTarget } from './helpers/geometry'
 
 // 代理字体等大文件的路由回调可能在测试结束后才返回，结束时放掉在途路由
 test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }) })
@@ -428,7 +428,7 @@ test('顶栏支持左键拖动、双击最大化且交互按钮排除在外', as
   await page.mouse.move(dragX, dragY)
   await page.mouse.down()
   await page.mouse.up()
-  await topbar.dispatchEvent('dblclick', { bubbles: true })
+  await page.mouse.dblclick(dragX, dragY)
 
   await expect.poll(async () => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())).toEqual(
     expect.arrayContaining(['window.drag', 'window.maximize'])
@@ -535,6 +535,11 @@ test('本局记录在回看位置时不自动滚动，贴底时继续跟随新�
   const gap = () => viewport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)
   await assertElementInViewport(page, viewport)
   await expect.poll(gap).toBeLessThanOrEqual(1)
+  await expect.poll(async () => {
+    const box = await viewport.boundingBox()
+    return box ? box.x + box.width : 99999
+  }).toBeLessThanOrEqual(1440)
+  await waitForLayoutSettle(page)
 
   const upScroll = await wheelScrollToEdge(page, viewport, 'top')
   expect(upScroll.afterTop).toBeLessThan(upScroll.beforeTop)
@@ -634,3 +639,34 @@ for (const count of BOUNDARY_SIZES) {
     await assertNoHorizontalOverflow(page)
   })
 }
+
+test('全部环节目录与窄屏场控抽屉打开时，直接点击顶栏导航首击即切换并关闭', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await bootProductionHost(page)
+
+  const nav = page.getByTestId('topbar-nav')
+
+  // 1) 打开主持页「全部环节目录」，不点 × 也不按 Esc，直接点击顶栏「设置」
+  await page.getByTestId('catalog-pill').click()
+  const catalog = page.getByTestId('catalog')
+  await expect(catalog).toBeVisible()
+
+  await nav.getByRole('button', { name: '设置' }).click()
+  await expect(catalog).toBeHidden()
+  await expect(nav.getByRole('button', { name: '设置' })).toHaveAttribute('aria-current', 'page')
+
+  // 2) 切回主持页并缩窄视口（触发窄屏场控抽屉），打开「场控抽屉」后直接点击顶栏「剧本库」
+  await page.setViewportSize({ width: 900, height: 720 })
+  await nav.getByRole('button', { name: '主持' }).click()
+  await expect(nav.getByRole('button', { name: '主持' })).toHaveAttribute('aria-current', 'page')
+
+  const edge = page.getByTestId('host-control-edge')
+  await expect(edge).toBeVisible()
+  await edge.click()
+  const drawer = page.getByTestId('host-control-drawer')
+  await expect(drawer).toBeVisible()
+
+  await nav.getByRole('button', { name: '剧本库' }).click()
+  await expect(drawer).toBeHidden()
+  await expect(nav.getByRole('button', { name: '剧本库' })).toHaveAttribute('aria-current', 'page')
+})

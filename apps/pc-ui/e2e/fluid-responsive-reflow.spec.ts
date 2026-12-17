@@ -413,7 +413,8 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
 
     await page.screenshot({ path: '/tmp/v2-host-1280px-night.png' })
 
-    // Verify #dm-v2 .top and .settings-screen .side stay sticky when .v2-viewport-frame scrolls with real mouse.wheel
+    // Verify #dm-v2 .top and .settings-screen .side stay sticky when .v2-viewport-frame scrolls via real mouse wheel on a desktop-width window
+    await page.setViewportSize({ width: 1280, height: 480 })
     await page.evaluate(() => {
       (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({
         page: 'settings',
