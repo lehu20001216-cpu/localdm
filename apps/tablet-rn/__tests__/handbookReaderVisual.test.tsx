@@ -425,10 +425,22 @@ describe('流程手册（Handbook / Manual）无白色边框、柔和层级与�
     expect(leftSideStyle.elevation).toBeLessThan(activeStyle.elevation);
     expect(rightSideStyle.elevation).toBeLessThan(activeStyle.elevation);
 
-    // 3. 容器严格贴合各页真实图片宽高比（当前页 16:9，左页 3:4，右页 1:1），且不裁切不越界
+    // 3. 容器严格贴合各页真实图片宽高比（当前页 16:9，左页 3:4，右页 1:1），且不裁切不越界、与顶/底栏零重叠
     expect(Math.abs(activeStyle.width / activeStyle.height - 16 / 9) / (16 / 9)).toBeLessThan(0.02);
     expect(Math.abs(leftSideStyle.width / leftSideStyle.height - 0.75) / 0.75).toBeLessThan(0.02);
     expect(Math.abs(rightSideStyle.width / rightSideStyle.height - 1.0)).toBeLessThan(0.02);
+    const expectedStage = computeReaderStageLayout({
+      width: 1194,
+      height: 834,
+      dt: 12,
+      db: 12,
+      dl: 0,
+      dr: 0,
+      layout: 'one',
+      pageAspectRatio: 16 / 9,
+    });
+    expect(activeStyle.top).toBeGreaterThanOrEqual(expectedStage.stageTop);
+    expect(activeStyle.top + activeStyle.height).toBeLessThanOrEqual(834 - expectedStage.stageBottomReserve);
 
     // 图片使用 contain 且无 -1.45% scanCrop 裁边
     const activeImg = mockCapturedImages.find((img) => img.uri.endsWith('/handbook/source/2'));
@@ -436,6 +448,51 @@ describe('流程手册（Handbook / Manual）无白色边框、柔和层级与�
     expect(activeImg!.contentFit).toBe('contain');
     expect(activeImg!.style?.left).toBe(0);
     expect(activeImg!.style?.right).toBe(0);
+  });
+
+  test.each([
+    { label: '窄长竖图 9:16', width: 900, height: 1600 },
+    { label: 'A4 竖图 1:√2', width: 1000, height: 1414 },
+    { label: '超宽流程图 21:9', width: 2100, height: 900 },
+  ])('ReaderView（section="manual"）：$label onLoad 动态尺寸回传后严格贴合容器比例且与顶/底栏零重叠', async ({ width, height }) => {
+    const pages: ReaderPageItem[] = [
+      { index: 0, pageNum: 1, source: { uri: 'https://host/tablet/handbook/source/1' } },
+      { index: 1, pageNum: 2, source: { uri: 'https://host/tablet/handbook/source/2' } },
+      { index: 2, pageNum: 3, source: { uri: 'https://host/tablet/handbook/source/3' } },
+    ];
+    const props = makeHandbookReaderViewProps({ pages, displayTotalPages: 3, currentIndex: 1 });
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced palette={mockPalette}>
+          <ReaderView {...props} />
+        </V2Provider>,
+      );
+    });
+
+    const targetImg = [...mockCapturedImages].reverse().find((img) => img.uri.endsWith('/handbook/source/2'));
+    expect(targetImg?.onLoad).toBeDefined();
+
+    await act(async () => {
+      targetImg!.onLoad!({ source: { width, height } });
+    });
+
+    const expectedRatio = width / height;
+    const updatedActive = readNodeStyle(container, 'reader-active-leaf');
+    const stage = computeReaderStageLayout({
+      width: 1194,
+      height: 834,
+      dt: 12,
+      db: 12,
+      dl: 0,
+      dr: 0,
+      layout: 'one',
+      pageAspectRatio: expectedRatio,
+    });
+    expect(Math.abs(updatedActive.width / updatedActive.height - expectedRatio) / expectedRatio).toBeLessThan(0.02);
+    expect(updatedActive.top).toBeGreaterThanOrEqual(stage.stageTop);
+    expect(updatedActive.top + updatedActive.height).toBeLessThanOrEqual(834 - stage.stageBottomReserve);
+    expect(updatedActive.borderWidth ?? 0).toBe(0);
+    expect(isWhiteBorderColor(updatedActive.borderColor)).toBe(false);
   });
 
   test('ReaderView（section="manual"）：图片 onLoad 上报真实尺寸后动态贴合容器比例，消除固定比例留白与错位', async () => {

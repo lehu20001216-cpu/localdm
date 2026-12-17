@@ -1240,8 +1240,9 @@ export function ReaderView(p: ReaderViewProps) {
     if (!item) return null;
     const pageKey = pageKeyFor(item);
     const strokes = p.strokesByKey[pageKey] ?? [];
+    const zoomAspect = (!isRole ? resolveManualItemAspect(item) : null) ?? 0.7071;
     const zoomW = tall ? Math.min(740, Math.max(240, w - 48 - dl - dr)) : Math.min(980, Math.max(320, w - 80 - dl - dr));
-    const zoomH = Math.round(zoomW / 0.7071);
+    const zoomH = Math.max(120, Math.round(zoomW / zoomAspect));
 
     return (
       <WebDialogContainer
@@ -1348,9 +1349,11 @@ export function ReaderView(p: ReaderViewProps) {
                 <PagePaperImage
                   source={item.source}
                   isCover={Boolean(item.isCover)}
+                  isManual={!isRole}
                   paperTone={p.paperTone}
                   dark={dark}
                   fallbackNum={item.pageNum}
+                  onImageSize={!isRole ? (imgW, imgH) => recordManualAspect(pageKey, imgW, imgH) : undefined}
                 />
                 {!item.isCover && (
                   <InkCanvasOverlay
