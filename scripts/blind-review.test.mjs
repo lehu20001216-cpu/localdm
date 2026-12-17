@@ -573,3 +573,186 @@ test('prepare-blind-review --code 在分离 HEAD worktree 中通过 --redact-bra
   assert.equal(cliComma.status, 0, cliComma.stderr)
   assert.doesNotMatch(cliComma.stdout, /feat\/alice-secret-feature|fix\/bob-private-branch/i)
 })
+
+test('anonymizeCodeDiff 与 scanBlindCodeReviewLeaks：@handle 脱敏/检出并保留 scoped npm 包与 CSS/JSDoc/TS 标签', () => {
+  const sample = [
+    '+import react from "@vitejs/plugin-react"',
+    '+import type {} from "@types/node"',
+    '+import pkg from "@scope/pkg"',
+    '+@media (max-width: 768px) { @keyframes fadeIn { from { opacity: 0 } } }',
+    '+@import "./base.css";',
+    '+/** @param {string} id @returns {number} @deprecated */',
+    '+// @ts-expect-error intentional check',
+    '+// @vitest-environment jsdom',
+    '+// cc @alice-dev and @kyrieove for review.',
+    '+// email: dev@corp.example',
+    '',
+  ].join('\n')
+
+  const redacted = anonymizeCodeDiff(sample)
+  assert.match(redacted, /@vitejs\/plugin-react/)
+  assert.match(redacted, /@types\/node/)
+  assert.match(redacted, /@scope\/pkg/)
+  assert.match(redacted, /@media \(max-width: 768px\)/)
+  assert.match(redacted, /@keyframes fadeIn/)
+  assert.match(redacted, /@import "\.\/base\.css";/)
+  assert.match(redacted, /@param \{string\} id @returns \{number\} @deprecated/)
+  assert.match(redacted, /@ts-expect-error/)
+  assert.match(redacted, /@vitest-environment jsdom/)
+  assert.doesNotMatch(redacted, /@alice-dev|@kyrieove/)
+  assert.match(redacted, /cc \[REDACTED_HANDLE\] and \[REDACTED_HANDLE\] for review\./)
+  assert.match(redacted, /\[REDACTED_EMAIL\]/)
+
+  // 脱敏后不应误报任何泄露
+  const cleanScan = scanBlindCodeReviewLeaks(redacted)
+  assert.equal(cleanScan.ok, true, JSON.stringify(cleanScan.hits))
+
+  // 未脱敏的 @handle 必须被 scanBlindCodeReviewLeaks 捕获，且 scoped npm 包 / 技术标签不误报
+  const leakyScan = scanBlindCodeReviewLeaks('+// reviewed by @alice-dev and @kyrieove\n')
+  assert.equal(leakyScan.ok, false)
+  assert.ok(leakyScan.hits.some(h => h.category === 'handle' && h.match === '@alice-dev'))
+  assert.ok(leakyScan.hits.some(h => h.category === 'handle' && h.match === '@kyrieove'))
+
+  const techOnlyScan = scanBlindCodeReviewLeaks(
+    '+import "@types/node"\n+import "@vitejs/plugin-react"\n+@media screen {}\n+// @param x @returns y\n',
+  )
+  assert.equal(techOnlyScan.ok, true, JSON.stringify(techOnlyScan.hits))
+})
+
+test('anonymizeCodeDiff 与 scanBlindCodeReviewLeaks：不吞噬多行 author/from 代码字段且仍脱敏真实署名行', () => {
+  const codeDiff = [
+    '+const transition = {',
+    "+  from: 'idle',",
+    '+  author: book.author,',
+    '+  author:',
+    '+    id: 1,',
+    '+}',
+    '',
+  ].join('\n')
+
+  const redactedCode = anonymizeCodeDiff(codeDiff)
+  assert.equal(redactedCode, codeDiff)
+  const codeScan = scanBlindCodeReviewLeaks(redactedCode)
+  assert.equal(codeScan.ok, true, JSON.stringify(codeScan.hits))
+
+  // 真实注释署名与带邮箱提交头仍被脱敏并在未脱敏时被检出
+  const headerSample = [
+    '+// Author: Alice Developer <alice@corp.example>',
+    '+# From: Bob Reviewer',
+    '+Author: Carol <carol@corp.example>',
+    '+From: Dave <dave@corp.example>',
+    '+Signed-off-by: Eve <eve@corp.example>',
+    '',
+  ].join('\n')
+  const redactedHeaders = anonymizeCodeDiff(headerSample)
+  assert.equal(
+    redactedHeaders,
+    [
+      '+// Author: [REDACTED]',
+      '+# From: [REDACTED]',
+      '+Author: [REDACTED]',
+      '+From: [REDACTED]',
+      '+Signed-off-by: [REDACTED]',
+      '',
+    ].join('\n'),
+  )
+  assert.equal(scanBlindCodeReviewLeaks(redactedHeaders).ok, true)
+
+  for (const unredactedLine of [
+    '+// Author: Alice',
+    '+Author: Carol <carol@corp.example>',
+    '+From: Dave <dave@corp.example>',
+    '+Signed-off-by: Eve <eve@corp.example>',
+  ]) {
+    const scan = scanBlindCodeReviewLeaks(unredactedLine)
+    assert.equal(scan.ok, false, `expected leak detection for: ${unredactedLine}`)
+  }
+})
+
+test('anonymizeCodeDiff 与 scanBlindCodeReviewLeaks：通用 AI/Agent 分支前缀脱敏与短 ASCII 作者名边界安全', () => {
+  // 1) 即使未传入 branches，常见 AI/Agent 分支前缀也必须被脱敏与检出
+  const agentBranchDiff = [
+    '+// branch: stitch/harden-gate-123',
+    '+// see codex/fix-auth and claude/refactor-ui',
+    '+// also origin/copilot/add-check, cursor/perf-fix, devin/task-9, aider/cleanup, jules/patch-1',
+    '+const keepNormalPath = "apps/pc-ui/src/main.tsx"',
+    '',
+  ].join('\n')
+
+  const redactedBranches = anonymizeCodeDiff(agentBranchDiff)
+  for (const leak of [
+    'stitch/harden-gate-123',
+    'codex/fix-auth',
+    'claude/refactor-ui',
+    'copilot/add-check',
+    'cursor/perf-fix',
+    'devin/task-9',
+    'aider/cleanup',
+    'jules/patch-1',
+  ]) {
+    assert.doesNotMatch(redactedBranches, new RegExp(leak.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'))
+  }
+  assert.match(redactedBranches, /apps\/pc-ui\/src\/main\.tsx/)
+  assert.equal(scanBlindCodeReviewLeaks(redactedBranches).ok, true)
+
+  const branchLeakScan = scanBlindCodeReviewLeaks('+// merged from codex/secret-run and stitch/demo-branch\n')
+  assert.equal(branchLeakScan.ok, false)
+  assert.ok(branchLeakScan.hits.some(h => h.category === 'agent-branch' && h.match === 'codex/secret-run'))
+  assert.ok(branchLeakScan.hits.some(h => h.category === 'agent-branch' && h.match === 'stitch/demo-branch'))
+
+  // 2) 短 ASCII 作者名（Li / Dev）不破坏 list/valid/width/device 等标识符，同时仍脱敏独立提及与中文姓名
+  const boundaryDiff = [
+    '+const list = getDeviceList(valid, width, device)',
+    '+// implemented by Li and Dev',
+    '+// 复核人：由张三实现',
+    '',
+  ].join('\n')
+
+  const authorOpts = { names: ['Li', 'Dev', '张三'] }
+  const redactedAuthors = anonymizeCodeDiff(boundaryDiff, authorOpts)
+  assert.match(redactedAuthors, /const list = getDeviceList\(valid, width, device\)/)
+  assert.match(redactedAuthors, /\/\/ implemented by \[REDACTED_AUTHOR\] and \[REDACTED_AUTHOR\]/)
+  assert.match(redactedAuthors, /\/\/ 复核人：由\[REDACTED_AUTHOR\]实现/)
+
+  const authorCleanScan = scanBlindCodeReviewLeaks(redactedAuthors, authorOpts)
+  assert.equal(authorCleanScan.ok, true, JSON.stringify(authorCleanScan.hits))
+
+  // 未脱敏的独立短 ASCII 作者名仍被检出，而 list/device 不误报
+  assert.equal(scanBlindCodeReviewLeaks('+const list = device.width\n', authorOpts).ok, true)
+  const standaloneLeak = scanBlindCodeReviewLeaks('+// authored by Li\n', authorOpts)
+  assert.equal(standaloneLeak.ok, false)
+  assert.ok(standaloneLeak.hits.some(h => h.category === 'author-name' && h.match === 'Li'))
+})
+
+test('prepare-blind-review --code 从 GitHub noreply 邮箱提取用户名并脱敏独立提及', t => {
+  const { root, git, env } = initTempRepo(t)
+  git('checkout', '-qb', 'feat/noreply-extract')
+  fs.writeFileSync(
+    path.join(root, 'noreply.js'),
+    [
+      '// maintained by octo-handle',
+      'export const ok = true',
+      '',
+    ].join('\n'),
+    'utf8',
+  )
+  git('add', 'noreply.js')
+  execFileSync(
+    'git',
+    [
+      '-c', 'user.name=Octo Display',
+      '-c', 'user.email=123456+octo-handle@users.noreply.github.com',
+      '-c', 'commit.gpgsign=false',
+      '-c', 'core.hooksPath=.unused',
+      'commit', '-qm', 'feat: noreply test',
+    ],
+    { cwd: root, encoding: 'utf8', env },
+  )
+
+  const res = prepareBlindCodeReview(root, { base: 'main', head: 'HEAD' })
+  assert.doesNotMatch(res.diff, /octo-handle/i)
+  assert.doesNotMatch(res.packet, /octo-handle/i)
+  assert.match(res.diff, /\[REDACTED_AUTHOR\]/)
+  assert.match(res.diff, /export const ok = true/)
+})
+

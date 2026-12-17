@@ -188,12 +188,76 @@ function normalizeEmailVariants(emails = []) {
     .sort((a, b) => b.length - a.length)
 }
 
-const TRAILER_LINE_RE = /^([+-]?[ \t]*(?:\/\/|#|\*|--)?[ \t]*)(Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Tested-by|Reported-by|Author|Committer|From)\s*:\s*.*$/gim
-const UNREDACTED_TRAILER_LINE_RE = /^([+-]?[ \t]*(?:\/\/|#|\*|--)?[ \t]*)(Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Tested-by|Reported-by|Author|Committer|From)[ \t]*:(?![ \t]*\[REDACTED\][ \t]*$)[ \t]*.+$/gim
-const BOT_FOOTER_LINE_RE = /^([+-]?[ \t]*(?:\/\/|#|\*|--|<!--)?[ \t]*)(?:🤖[ \t]*)?(?:Generated\s+with\b|Automated\s+PR\s+from\b).*$/gim
+function buildAuthorNameRegExp(name, flags = 'gi') {
+  const escaped = escapeRegExp(name)
+  if (/^[A-Za-z0-9_]+$/.test(name)) {
+    return new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`, flags)
+  }
+  return new RegExp(escaped, flags)
+}
+
+function extractGithubNoreplyUsername(email) {
+  const clean = String(email || '').trim()
+  const plusMatch = clean.match(/^\d+\+([A-Za-z0-9-]+)(?:\[bot\])?@users\.noreply\.github\.com$/i)
+  if (plusMatch) return plusMatch[1]
+  const plainMatch = clean.match(/^([A-Za-z0-9-]+)(?:\[bot\])?@users\.noreply\.github\.com$/i)
+  if (plainMatch) return plainMatch[1]
+  return ''
+}
+
+const TECHNICAL_AT_TAGS = new Set([
+  // CSS at-rules / preprocessors / Tailwind
+  'media', 'import', 'keyframes', '-webkit-keyframes', '-moz-keyframes', 'layer', 'supports',
+  'font-face', 'charset', 'namespace', 'page', 'container', 'property', 'scope', 'starting-style',
+  'counter-style', 'font-feature-values', 'font-palette-values', 'position-try', 'view-transition',
+  'tailwind', 'apply', 'screen', 'config', 'plugin', 'theme', 'utility', 'variant', 'custom-variant',
+  'source', 'reference', 'use', 'forward', 'mixin', 'include', 'extend', 'function', 'if', 'else',
+  'each', 'for', 'while', 'debug', 'warn', 'error', 'at-root',
+  // JSDoc / TSDoc / TypeScript / test runner / linter pragmas
+  'param', 'returns', 'return', 'type', 'typedef', 'callback', 'template', 'augments', 'extends',
+  'implements', 'interface', 'class', 'constructor', 'member', 'memberof', 'method', 'prop',
+  'public', 'private', 'protected', 'readonly', 'static', 'abstract', 'override', 'virtual',
+  'deprecated', 'example', 'see', 'link', 'throws', 'throw', 'exception', 'yields', 'yield',
+  'async', 'generator', 'default', 'defaultvalue', 'enum', 'event', 'fires', 'emits', 'listens',
+  'exports', 'module', 'package', 'internal', 'alpha', 'beta', 'experimental', 'remarks',
+  'summary', 'description', 'desc', 'since', 'version', 'todo', 'fixme', 'note', 'warning',
+  'caution', 'satisfies', 'overload', 'this', 'lends', 'borrows', 'constructs', 'mixes',
+  'requires', 'file', 'fileoverview', 'overview', 'license', 'copyright', 'preserve', 'ignore',
+  'hidden', 'ts-expect-error', 'ts-ignore', 'ts-nocheck', 'ts-check', 'jsx', 'jsxfrag',
+  'jsximportsource', 'jsxruntime', 'jest-environment', 'vitest-environment', 'vitest-pool',
+  'flow', 'noflow', 'format', 'prettier', 'generated', 'nolint', 'nofmt', 'cspell',
+  // Common language decorators / annotations
+  'component', 'injectable', 'controller', 'get', 'post', 'put', 'delete', 'patch', 'body',
+  'query', 'headers', 'input', 'output', 'viewchild', 'hostlistener', 'hostbinding', 'pipe',
+  'directive', 'ngmodule', 'test', 'beforeeach', 'aftereach', 'beforeall', 'afterall',
+  'disabled', 'displayname', 'suppresswarnings', 'functionalinterface', 'nullable', 'nonnull',
+  'notnull', 'jsonproperty', 'entity', 'column', 'table', 'id', 'autowired', 'service',
+  'repository', 'bean', 'configuration', 'value', 'scheduled', 'transactional', 'cacheable',
+  'valid', 'validated', 'data', 'builder', 'getter', 'setter', 'dataclass', 'staticmethod',
+  'classmethod', 'abstractmethod', 'lru_cache', 'pytest', 'mock', 'fixture', 'wraps', 'final',
+  'sealed', 'objc', 'mainactor', 'published', 'state', 'binding', 'observedobject', 'environment',
+  'environmentobject', 'stateobject', 'viewbuilder', 'escaping', 'available', 'discardableresult',
+  'frozen', 'inlinable', 'unchecked', 'sendable',
+])
+
+function isTechnicalAtTag(handleBody) {
+  return TECHNICAL_AT_TAGS.has(String(handleBody || '').toLowerCase())
+}
+
+// 1. 显式 Git trailer 关键字（严格使用水平空白 [ \t]*，避免跨行吞噬代码）
+const EXPLICIT_TRAILER_LINE_RE = /^([+-]?[ \t]*(?:\/\/|#|\*|--)?[ \t]*)(Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Tested-by|Reported-by)[ \t]*:[ \t]*[^\r\n]*$/gim
+const UNREDACTED_EXPLICIT_TRAILER_LINE_RE = /^([+-]?[ \t]*(?:\/\/|#|\*|--)?[ \t]*)(Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Tested-by|Reported-by)[ \t]*:(?![ \t]*\[REDACTED\][ \t]*$)[ \t]*\S[^\r\n]*$/gim
+// 2. 易与业务代码字段冲突的署名关键字（Author / Committer / From）：仅在注释前缀后或带邮箱/提交头格式时匹配
+const COMMENT_ATTRIBUTION_LINE_RE = /^([+-]?[ \t]*(?:\/\/|#|\*|--)[ \t]*)(Author|Committer|From)[ \t]*:[ \t]*[^\r\n]*$/gim
+const UNREDACTED_COMMENT_ATTRIBUTION_LINE_RE = /^([+-]?[ \t]*(?:\/\/|#|\*|--)[ \t]*)(Author|Committer|From)[ \t]*:(?![ \t]*\[REDACTED\][ \t]*$)[ \t]*\S[^\r\n]*$/gim
+const HEADER_ATTRIBUTION_LINE_RE = /^([+-]?[ \t]*)(Author|Committer|From)[ \t]*:[ \t]*(?:[^\r\n]*<[^>\r\n@]+@[^>\r\n]+>[^\r\n]*|[^\r\n]*\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b[^\r\n]*)$/gim
+
+const BOT_FOOTER_LINE_RE = /^([+-]?[ \t]*(?:\/\/|#|\*|--|<!--)?[ \t]*)(?:🤖[ \t]*)?(?:Generated\s+with\b|Automated\s+PR\s+from\b)[^\r\n]*$/gim
 const INLINE_EMOJI_BOT_FOOTER_RE = /🤖[ \t]*Generated\s+(?:with|by)\b[^\r\n]*/gi
 const BOT_ATTRIBUTION_RE = /\b[A-Za-z0-9][A-Za-z0-9._-]*\[bot\]/gi
 const GENERIC_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g
+const AT_HANDLE_RE = /(?<![A-Za-z0-9._%+-])@([A-Za-z0-9][A-Za-z0-9_-]{1,38})(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_-])/g
+const GENERIC_AGENT_BRANCH_RE = /(?<![A-Za-z0-9._-])(?:(?:refs\/(?:heads|remotes\/origin)\/|origin\/))?(?:stitch|codex|claude|copilot|cursor|devin|aider|jules)\/(?:[A-Za-z0-9_-](?:[A-Za-z0-9._/-]*[A-Za-z0-9_-])?)/gi
 
 export function anonymizeCodeDiff(diffText, options = {}) {
   const {
@@ -205,8 +269,10 @@ export function anonymizeCodeDiff(diffText, options = {}) {
 
   let out = String(diffText ?? '')
 
-  // 1. 原地脱敏提交者/协作署名行（兼容行首 diff 前缀与常见注释前缀 //、#、*），保留 unified diff 行号计数
-  out = out.replace(TRAILER_LINE_RE, '$1$2: [REDACTED]')
+  // 1. 原地脱敏提交者/协作署名行（仅匹配显式 Git trailer、注释中的 Author/Committer/From 或带邮箱/提交头格式），严格不跨行
+  out = out.replace(EXPLICIT_TRAILER_LINE_RE, '$1$2: [REDACTED]')
+  out = out.replace(COMMENT_ATTRIBUTION_LINE_RE, '$1$2: [REDACTED]')
+  out = out.replace(HEADER_ATTRIBUTION_LINE_RE, '$1$2: [REDACTED]')
 
   // 2. 原地剥离常见 AI / Bot 脚注与 [bot] 署名（保留 unified diff 行前缀与行号计数）
   out = out.replace(BOT_FOOTER_LINE_RE, '$1[REDACTED_BOT_FOOTER]')
@@ -224,14 +290,21 @@ export function anonymizeCodeDiff(diffText, options = {}) {
   }
   out = out.replace(GENERIC_EMAIL_RE, '[REDACTED_EMAIL]')
 
-  // 5. 脱敏具名分支标识（忽略通用 ref 名）
+  // 5. 脱敏 @handle 提及（显式保留 @scope/pkg、邮箱域名以及 CSS/JSDoc/TS/装饰器技术标签）
+  out = out.replace(AT_HANDLE_RE, (full, handleBody) => {
+    if (!/[A-Za-z]/.test(handleBody) || isTechnicalAtTag(handleBody)) return full
+    return '[REDACTED_HANDLE]'
+  })
+
+  // 6. 脱敏具名分支标识与通用 AI/Agent 分支前缀（忽略通用 ref 名）
   for (const b of normalizeBranchVariants(branches)) {
     out = out.replace(new RegExp(escapeRegExp(b), 'gi'), '[REDACTED_BRANCH]')
   }
+  out = out.replace(GENERIC_AGENT_BRANCH_RE, '[REDACTED_BRANCH]')
 
-  // 6. 脱敏作者/提交者姓名（长度 >= 2，避免误伤单字符代码标识）
+  // 7. 脱敏作者/提交者姓名（纯 ASCII 标识使用非标识符边界断言，避免误伤 list/device 等代码标识）
   for (const name of normalizeNameVariants(names)) {
-    out = out.replace(new RegExp(escapeRegExp(name), 'gi'), '[REDACTED_AUTHOR]')
+    out = out.replace(buildAuthorNameRegExp(name, 'gi'), '[REDACTED_AUTHOR]')
   }
 
   return out
@@ -262,10 +335,21 @@ export function scanBlindCodeReviewLeaks(text, options = {}) {
       hits.push({ category: 'email', match: email, detail: `残留已知邮箱：${email}` })
     }
   }
-  collectRegex('trailer', UNREDACTED_TRAILER_LINE_RE, '残留作者/提交者署名行')
+  collectRegex('trailer', UNREDACTED_EXPLICIT_TRAILER_LINE_RE, '残留作者/提交者署名行')
+  collectRegex('trailer', UNREDACTED_COMMENT_ATTRIBUTION_LINE_RE, '残留作者/提交者署名行')
+  collectRegex('trailer', HEADER_ATTRIBUTION_LINE_RE, '残留作者/提交者署名行')
   collectRegex('bot-footer', BOT_FOOTER_LINE_RE, '残留 Bot/AI 脚注')
   collectRegex('bot-footer', INLINE_EMOJI_BOT_FOOTER_RE, '残留 AI 表情脚注')
   collectRegex('bot-attribution', BOT_ATTRIBUTION_RE, '残留 [bot] 署名')
+
+  const handleCloned = new RegExp(AT_HANDLE_RE.source, AT_HANDLE_RE.flags)
+  let hm
+  while ((hm = handleCloned.exec(content)) !== null) {
+    if (/[A-Za-z]/.test(hm[1]) && !isTechnicalAtTag(hm[1])) {
+      hits.push({ category: 'handle', match: hm[0], detail: `残留 @handle 标识：${hm[0]}` })
+    }
+    if (hm[0].length === 0) handleCloned.lastIndex++
+  }
 
   for (const p of normalizePathVariants(paths)) {
     if (new RegExp(escapeRegExp(p), 'i').test(content)) {
@@ -277,8 +361,10 @@ export function scanBlindCodeReviewLeaks(text, options = {}) {
       hits.push({ category: 'branch', match: b, detail: `残留分支名：${b}` })
     }
   }
+  collectRegex('agent-branch', GENERIC_AGENT_BRANCH_RE, '残留 AI/Agent 分支标识')
+
   for (const name of normalizeNameVariants(names)) {
-    if (new RegExp(escapeRegExp(name), 'i').test(content)) {
+    if (buildAuthorNameRegExp(name, 'i').test(content)) {
       hits.push({ category: 'author-name', match: name, detail: `残留已知作者姓名：${name}` })
     }
   }
@@ -326,8 +412,8 @@ export function prepareBlindCodeReview(repoRoot, options = {}) {
   let logIdentityRaw = ''
   try {
     logIdentityRaw = gitCode(absRepoRoot, 'log', '--format=%an%n%ae%n%cn%n%ce', `${baseRef}..${headRef}`)
-  } catch {
-    logIdentityRaw = ''
+  } catch (err) {
+    throw Error(`收集代码盲审提交者身份信息失败（git log 异常，已失败关闭）：${err.message}`)
   }
   const logLines = logIdentityRaw.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
   const names = []
@@ -337,15 +423,23 @@ export function prepareBlindCodeReview(repoRoot, options = {}) {
     if (val.includes('@')) emails.push(val)
     else names.push(val)
   }
+
+  let logBodies = ''
   try {
-    const logBodies = gitCode(absRepoRoot, 'log', '--format=%B', `${baseRef}..${headRef}`)
-    const trailerRe = /^\s*(?:Co-authored-by|Signed-off-by|Reviewed-by|Acked-by)\s*:\s*([^<\r\n]+?)(?:\s*<([^>\r\n]+)>)?\s*$/gim
-    let m
-    while ((m = trailerRe.exec(logBodies)) !== null) {
-      if (m[1]?.trim()) names.push(m[1].trim())
-      if (m[2]?.trim()) emails.push(m[2].trim())
-    }
-  } catch { /* ignore */ }
+    logBodies = gitCode(absRepoRoot, 'log', '--format=%B', `${baseRef}..${headRef}`)
+  } catch (err) {
+    throw Error(`收集代码盲审提交说明署名信息失败（git log 异常，已失败关闭）：${err.message}`)
+  }
+  const trailerRe = /^\s*(?:Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Tested-by|Reported-by)[ \t]*:[ \t]*([^<\r\n]+?)(?:[ \t]*<([^>\r\n]+)>)?[ \t]*$/gim
+  let m
+  while ((m = trailerRe.exec(logBodies)) !== null) {
+    if (m[1]?.trim()) names.push(m[1].trim())
+    if (m[2]?.trim()) emails.push(m[2].trim())
+  }
+  for (const email of emails) {
+    const ghUser = extractGithubNoreplyUsername(email)
+    if (ghUser) names.push(ghUser)
+  }
 
   const branches = [baseRef, headRef, ...parseBranchList(options.redactBranches)]
   try {

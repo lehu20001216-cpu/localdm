@@ -308,7 +308,7 @@ export function runMergeGate(repoRoot, options = {}) {
       } else {
         try {
           const parsed = JSON.parse(fs.readFileSync(absSignoff, 'utf8'))
-          if (parsed && (parsed.approved === true || String(parsed.verdict || '').toLowerCase() === 'approved')) {
+          if (parsed && parsed.approved !== false && (parsed.approved === true || String(parsed.verdict || '').toLowerCase() === 'approved')) {
             signoffValid = true
             signoffSource = path.basename(absSignoff)
           } else {

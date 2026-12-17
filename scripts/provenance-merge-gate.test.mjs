@@ -795,9 +795,9 @@ test('后 PR #69 反作弊加固：1x1/极小 PNG 拒收、查询参数去重、
   })
   assert.equal(fileSignoffOk.passed, true)
 
-  // --review-signoff-file 含 approved: false 时必须驳回（API 与 CLI 均失败关闭）
+  // --review-signoff-file 含 approved: false 时必须驳回（即使同时存在 verdict: "approved"，API 与 CLI 均失败关闭）
   const rejectedSignoffFile = path.join(scratch, 'review-signoff-rejected.json')
-  fs.writeFileSync(rejectedSignoffFile, JSON.stringify({ approved: false, reviewer: 'clean-room-ivv' }))
+  fs.writeFileSync(rejectedSignoffFile, JSON.stringify({ approved: false, verdict: 'approved', reviewer: 'clean-room-ivv' }))
   const fileSignoffRejected = runMergeGate(root, {
     base: 'main',
     branch: 'HEAD',
