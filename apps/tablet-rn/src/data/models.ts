@@ -713,6 +713,46 @@ export function parseTableUi(j: Record<string, unknown>): TableUi {
   };
 }
 
+export interface RoundCountdownAnchor {
+  transitionKey: string;
+  deadlineMs: number;
+}
+
+export function roundCountdownTransitionKey(countdown: RoundCountdown | null | undefined): string | null {
+  if (!countdown || countdown.status === 'Idle') return null;
+  return countdown.status === 'Running'
+    ? `${countdown.version}:${countdown.status}:${countdown.totalSeconds}:${countdown.targetUtc ?? ''}`
+    : `${countdown.version}:${countdown.status}:${countdown.totalSeconds}:${countdown.remainingSeconds}`;
+}
+
+export function createRoundCountdownAnchor(
+  countdown: RoundCountdown | null | undefined,
+  receivedAtMs: number,
+): RoundCountdownAnchor | null {
+  if (!countdown || countdown.status !== 'Running') return null;
+  const transitionKey = roundCountdownTransitionKey(countdown);
+  if (!transitionKey) return null;
+  return {
+    transitionKey,
+    deadlineMs: receivedAtMs + Math.max(0, countdown.remainingSeconds) * 1000,
+  };
+}
+
+export function computeRoundCountdownRemainingSeconds(
+  countdown: RoundCountdown | null | undefined,
+  nowMs: number,
+  anchor: RoundCountdownAnchor | null,
+): number | null {
+  if (!countdown || countdown.status === 'Idle') return null;
+  if (countdown.status === 'Expired') return 0;
+  if (countdown.status === 'Paused') return Math.max(0, countdown.remainingSeconds);
+  const key = roundCountdownTransitionKey(countdown);
+  if (anchor && key && anchor.transitionKey === key) {
+    return Math.max(0, Math.ceil((anchor.deadlineMs - nowMs) / 1000));
+  }
+  return Math.max(0, countdown.remainingSeconds);
+}
+
 function parseRoundCountdown(raw: unknown): RoundCountdown | null {
   if (!isRecord(raw)) return null;
   const status = raw.status;

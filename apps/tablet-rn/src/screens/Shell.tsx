@@ -41,7 +41,13 @@ import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { pageImageSource } from '../data/pageImages';
-import type { Section } from '../data/models';
+import {
+  computeRoundCountdownRemainingSeconds,
+  createRoundCountdownAnchor,
+  roundCountdownTransitionKey,
+  type RoundCountdownAnchor,
+  type Section,
+} from '../data/models';
 import { CardsScreen } from '../screens/CardsScreen';
 import { ReaderScreen } from '../screens/ReaderScreen';
 import { ReaderPort, type ReaderBinding } from './ReaderPort';
@@ -141,24 +147,29 @@ export function Shell() {
     if (countdownWarnTimerRef.current) clearTimeout(countdownWarnTimerRef.current);
   }, []);
   const activeCountdown = app.ui.countdown && app.ui.countdown.status !== 'Idle' ? app.ui.countdown : null;
+  const countdownTransitionKey = useMemo(
+    () => roundCountdownTransitionKey(activeCountdown),
+    [activeCountdown],
+  );
+  const isCountdownRunning = activeCountdown?.status === 'Running';
+  const activeCountdownRef = useRef(activeCountdown);
+  activeCountdownRef.current = activeCountdown;
+  const [countdownAnchor, setCountdownAnchor] = useState<RoundCountdownAnchor | null>(null);
   useEffect(() => {
-    if (!activeCountdown || activeCountdown.status !== 'Running' || !activeCountdown.targetUtc) return;
-    setCountdownNowMs(Date.now());
+    if (!isCountdownRunning || !countdownTransitionKey) {
+      setCountdownAnchor(null);
+      return;
+    }
+    const now = Date.now();
+    setCountdownAnchor(createRoundCountdownAnchor(activeCountdownRef.current, now));
+    setCountdownNowMs(now);
     const timer = setInterval(() => setCountdownNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [activeCountdown]);
-  const countdownRemainingSec = useMemo(() => {
-    if (!activeCountdown) return null;
-    if (activeCountdown.status === 'Expired') return 0;
-    if (activeCountdown.status === 'Paused') return Math.max(0, activeCountdown.remainingSeconds);
-    if (activeCountdown.status === 'Running' && activeCountdown.targetUtc) {
-      const targetMs = Date.parse(activeCountdown.targetUtc);
-      if (Number.isFinite(targetMs)) {
-        return Math.max(0, Math.ceil((targetMs - countdownNowMs) / 1000));
-      }
-    }
-    return Math.max(0, activeCountdown.remainingSeconds);
-  }, [activeCountdown, countdownNowMs]);
+  }, [countdownTransitionKey, isCountdownRunning]);
+  const countdownRemainingSec = useMemo(
+    () => computeRoundCountdownRemainingSeconds(activeCountdown, countdownNowMs, countdownAnchor),
+    [activeCountdown, countdownNowMs, countdownAnchor],
+  );
   useEffect(() => {
     if (!activeCountdown || countdownRemainingSec === null) {
       setCountdownWarnText(null);

@@ -120,6 +120,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private string? _countdownSessionId;
     private string? _countdownPhaseId;
     private SessionState? _countdownSessionState;
+    private string? _lastCountdownTransitionKey;
+    internal Func<DateTimeOffset> CountdownClock { get; set; } = static () => DateTimeOffset.UtcNow;
 
     public string? PendingCorrectionId { get; private set; }
     public ITabletContent? TabletContent { get; set; }
@@ -140,10 +142,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         get => _countdownStatus;
         private set => SetProperty(ref _countdownStatus, value);
     }
-    public RoundCountdownSnapshot? CountdownSnapshot => _roundCountdown.GetSnapshot(DateTimeOffset.UtcNow);
+    public RoundCountdownSnapshot? CountdownSnapshot => _roundCountdown.GetSnapshot(CountdownClock());
     public bool IsCountdownActive => CountdownSnapshot is { Status: RoundCountdownStatus.Running or RoundCountdownStatus.Paused };
     public bool IsCountdownPaused => CountdownSnapshot is { Status: RoundCountdownStatus.Paused };
-    public RoundCountdownSnapshot? ReadCountdownSnapshot() => _roundCountdown.GetSnapshot(DateTimeOffset.UtcNow);
+    public RoundCountdownSnapshot? ReadCountdownSnapshot() => _roundCountdown.GetSnapshot(CountdownClock());
     public long ReadPhaseElapsedSeconds()
     {
         var session = _session.ReadSnapshot().Session;
@@ -5417,16 +5419,21 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     public bool StartCountdown(int minutes)
     {
         var session = _session.Session;
-        var startPaused = session?.State == SessionState.Paused;
-        if (!_roundCountdown.Start(minutes, DateTimeOffset.UtcNow, startPaused))
+        if (session is null || session.State is SessionState.Prepared or SessionState.Completed)
+        {
+            return false;
+        }
+
+        var startPaused = session.State == SessionState.Paused;
+        if (!_roundCountdown.Start(minutes, CountdownClock(), startPaused))
         {
             return false;
         }
 
         _countdownPausedBySession = startPaused;
-        _countdownSessionId = session?.SessionId;
-        _countdownPhaseId = session?.CurrentPhaseId;
-        _countdownSessionState = session?.State;
+        _countdownSessionId = session.SessionId;
+        _countdownPhaseId = session.CurrentPhaseId;
+        _countdownSessionState = session.State;
         EnsureCountdownTickTimer(!startPaused);
         SyncCountdownProperties(notifyExpiredStatus: false);
         return true;
@@ -5434,8 +5441,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     public bool PauseCountdown()
     {
-        if (!_roundCountdown.Pause(DateTimeOffset.UtcNow))
+        var now = CountdownClock();
+        if (!_roundCountdown.Pause(now))
         {
+            if (_roundCountdown.GetSnapshot(now)?.Status == RoundCountdownStatus.Expired)
+            {
+                StopCountdownTickTimer();
+                SyncCountdownProperties(notifyExpiredStatus: true);
+            }
+
             return false;
         }
 
@@ -5452,7 +5466,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        if (!_roundCountdown.Resume(DateTimeOffset.UtcNow))
+        if (!_roundCountdown.Resume(CountdownClock()))
         {
             return false;
         }
@@ -5466,12 +5480,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     public bool ExtendCountdown(int minutes)
     {
         var sessionPaused = _session.Session?.State == SessionState.Paused;
-        if (!_roundCountdown.Extend(minutes, DateTimeOffset.UtcNow, keepPausedIfSessionPaused: sessionPaused))
+        var now = CountdownClock();
+        if (!_roundCountdown.Extend(minutes, now, keepPausedIfSessionPaused: sessionPaused))
         {
             return false;
         }
 
-        var snap = _roundCountdown.GetSnapshot(DateTimeOffset.UtcNow);
+        var snap = _roundCountdown.GetSnapshot(now);
         EnsureCountdownTickTimer(snap is { Status: RoundCountdownStatus.Running });
         SyncCountdownProperties(notifyExpiredStatus: false);
         return true;
@@ -5488,11 +5503,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _countdownPausedBySession = false;
         StopCountdownTickTimer();
         CountdownStatus = string.Empty;
+        _lastCountdownTransitionKey = null;
         OnPropertyChanged(nameof(CountdownSnapshot));
         OnPropertyChanged(nameof(IsCountdownActive));
         OnPropertyChanged(nameof(IsCountdownPaused));
         return true;
     }
+
+    internal void TickCountdown() => UpdateCountdown();
 
     private void StopCountdown()
     {
@@ -5530,14 +5548,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     private void UpdateCountdown()
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = CountdownClock();
         var justExpired = _roundCountdown.CheckExpiration(now);
         SyncCountdownProperties(notifyExpiredStatus: justExpired);
     }
 
     private void SyncCountdownProperties(bool notifyExpiredStatus)
     {
-        var snap = _roundCountdown.GetSnapshot(DateTimeOffset.UtcNow);
+        var snap = _roundCountdown.GetSnapshot(CountdownClock());
         if (snap is null)
         {
             StopCountdownTickTimer();
@@ -5562,9 +5580,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             CountdownStatus = $"倒计时 {snap.RemainingSeconds / 60:00}:{snap.RemainingSeconds % 60:00}";
         }
 
-        OnPropertyChanged(nameof(CountdownSnapshot));
-        OnPropertyChanged(nameof(IsCountdownActive));
-        OnPropertyChanged(nameof(IsCountdownPaused));
+        var transitionKey = snap?.TransitionKey();
+        if (!string.Equals(_lastCountdownTransitionKey, transitionKey, StringComparison.Ordinal))
+        {
+            _lastCountdownTransitionKey = transitionKey;
+            OnPropertyChanged(nameof(CountdownSnapshot));
+            OnPropertyChanged(nameof(IsCountdownActive));
+            OnPropertyChanged(nameof(IsCountdownPaused));
+        }
     }
 
     private void SyncCountdownWithSessionState(Session? session)
@@ -5589,17 +5612,23 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         if (nextState == SessionState.Paused && prevState != SessionState.Paused)
         {
-            if (_roundCountdown.Pause(DateTimeOffset.UtcNow))
+            var now = CountdownClock();
+            if (_roundCountdown.Pause(now))
             {
                 _countdownPausedBySession = true;
                 StopCountdownTickTimer();
                 SyncCountdownProperties(notifyExpiredStatus: false);
             }
+            else if (_roundCountdown.GetSnapshot(now)?.Status == RoundCountdownStatus.Expired)
+            {
+                StopCountdownTickTimer();
+                SyncCountdownProperties(notifyExpiredStatus: true);
+            }
         }
         else if (nextState == SessionState.Playing && prevState == SessionState.Paused && _countdownPausedBySession)
         {
             _countdownPausedBySession = false;
-            if (_roundCountdown.Resume(DateTimeOffset.UtcNow))
+            if (_roundCountdown.Resume(CountdownClock()))
             {
                 EnsureCountdownTickTimer(running: true);
                 SyncCountdownProperties(notifyExpiredStatus: false);

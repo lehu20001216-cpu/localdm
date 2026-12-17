@@ -103,6 +103,14 @@ public sealed class RoundCountdownTimerTests
         Assert.True(timer.Resume(t0.AddSeconds(50)));
         var keyResumed = timer.GetSnapshot(t0.AddSeconds(50))!.TransitionKey();
         Assert.NotEqual(keyPaused, keyResumed);
+
+        // Pausing after the deadline has elapsed returns false and transitions to Expired with a new TransitionKey
+        var afterExpiry = t0.AddMinutes(10);
+        Assert.False(timer.Pause(afterExpiry));
+        var expiredSnap = timer.GetSnapshot(afterExpiry);
+        Assert.NotNull(expiredSnap);
+        Assert.Equal(RoundCountdownStatus.Expired, expiredSnap!.Status);
+        Assert.NotEqual(keyResumed, expiredSnap.TransitionKey());
     }
 
     [Fact]
