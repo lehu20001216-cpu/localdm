@@ -13,6 +13,9 @@ public sealed record PhaseSubmissionProgress(
     IReadOnlyList<string> UnlockMaterialIds)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseSubmissionSeatStatus>? SeatStatuses { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PhaseSubmissionChoiceResult>? ChoiceResults { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -28,8 +31,12 @@ public sealed record PhaseSubmissionProgress(
         IReadOnlyList<RoleIndex> roles)
     {
         var submissions = records.Where(record => record.SubmissionId == prompt.SubmissionId).ToArray();
-        var submittedCount = submissions.Select(record => record.RoleId).Distinct(StringComparer.Ordinal).Count();
+        var submittedRoles = submissions.Select(record => record.RoleId).ToHashSet(StringComparer.Ordinal);
+        var submittedCount = submittedRoles.Count;
         var revealed = submissions.Length > 0 && submissions.All(record => record.Revealed);
+        var seatStatuses = roles
+            .Select((role, index) => new PhaseSubmissionSeatStatus(index, role.RoleId, submittedRoles.Contains(role.RoleId)))
+            .ToArray();
         var progress = new PhaseSubmissionProgress(
             prompt.SubmissionId,
             prompt.Title,
@@ -37,7 +44,10 @@ public sealed record PhaseSubmissionProgress(
             prompt.RequiredCount ?? playerCount,
             submittedCount >= (prompt.RequiredCount ?? playerCount),
             revealed,
-            prompt.UnlockMaterialIds ?? []);
+            prompt.UnlockMaterialIds ?? [])
+        {
+            SeatStatuses = seatStatuses,
+        };
         if (!revealed) return progress;
 
         return prompt.Kind switch
@@ -77,6 +87,8 @@ public sealed record PhaseSubmissionProgress(
         return -1;
     }
 }
+
+public sealed record PhaseSubmissionSeatStatus(int RoleIndex, string RoleId, bool Submitted);
 
 public sealed record PhaseSubmissionChoiceResult(string Label, int Count);
 

@@ -113,9 +113,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private bool _showMaterials;
     private HostProposal? _pendingProposal;
     private int _pendingRevision;
+    private readonly RoundCountdownTimer _roundCountdown = new();
     private DispatcherTimer? _countdownTimer;
-    private DateTimeOffset _countdownDeadline;
     private string _countdownStatus = string.Empty;
+    private bool _countdownPausedBySession;
+    private string? _countdownSessionId;
+    private string? _countdownPhaseId;
+    private SessionState? _countdownSessionState;
 
     public string? PendingCorrectionId { get; private set; }
     public ITabletContent? TabletContent { get; set; }
@@ -136,7 +140,27 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         get => _countdownStatus;
         private set => SetProperty(ref _countdownStatus, value);
     }
-    public bool IsCountdownActive => _countdownTimer is not null;
+    public RoundCountdownSnapshot? CountdownSnapshot => _roundCountdown.GetSnapshot(DateTimeOffset.UtcNow);
+    public bool IsCountdownActive => CountdownSnapshot is { Status: RoundCountdownStatus.Running or RoundCountdownStatus.Paused };
+    public bool IsCountdownPaused => CountdownSnapshot is { Status: RoundCountdownStatus.Paused };
+    public RoundCountdownSnapshot? ReadCountdownSnapshot() => _roundCountdown.GetSnapshot(DateTimeOffset.UtcNow);
+    public long ReadPhaseElapsedSeconds()
+    {
+        var session = _session.ReadSnapshot().Session;
+        if (session is null || session.State == SessionState.Prepared)
+        {
+            return 0;
+        }
+
+        var total = SessionClock.ElapsedSeconds(session, DateTimeOffset.UtcNow);
+        if (!string.Equals(_phaseClockSessionId, session.SessionId, StringComparison.Ordinal)
+            || !string.Equals(_phaseClockPhaseId, session.CurrentPhaseId, StringComparison.Ordinal))
+        {
+            return 0;
+        }
+
+        return Math.Max(0, total - _phaseClockBaseElapsedSeconds);
+    }
     public RelayCommand ConfirmCorrectionCommand { get; }
     public RelayCommand DismissCorrectionCommand { get; }
 
@@ -1513,6 +1537,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         return Task.CompletedTask;
     }
 
+    private sealed record SessionLoadOptions(
+        string SessionId,
+        string DisplayName,
+        string LoadedStatus,
+        string LoadedPublic,
+        bool RunRecovery,
+        bool IncrementWhisperGeneration,
+        bool RestorePublicHistory);
+
     /// <summary>
     /// 装载一个已冻结的剧本包（来自剧本库）。不自动开始、不自动播音。
     /// 同一包若已有存档则接着用，不覆盖进度。
@@ -1531,35 +1564,59 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
-        Interlocked.Increment(ref _whisperSessionGeneration);
-        var sessionId = SessionIds.For(package);
+        await LoadSessionCoreAsync(
+            package,
+            new SessionLoadOptions(
+                SessionIds.For(package),
+                package.Title,
+                string.Empty,
+                $"已装载「{package.Title}」。全员就位后，点「开始这一局」。",
+                RunRecovery: true,
+                IncrementWhisperGeneration: true,
+                RestorePublicHistory: true));
+    }
+
+    private async Task LoadSessionCoreAsync(ScriptPackage package, SessionLoadOptions options)
+    {
+        if (options.IncrementWhisperGeneration)
+        {
+            Interlocked.Increment(ref _whisperSessionGeneration);
+        }
+
         try
         {
-            var existing = await _store.LoadSessionAsync(sessionId, CancellationToken.None);
+            var existing = await _store!.LoadSessionAsync(options.SessionId, CancellationToken.None);
             var isNew = existing is null;
             Session session;
             if (existing is not null)
             {
-                var recovery = new SessionRecovery(_store);
-                var result = await recovery.RecoverAsync(package, sessionId, CancellationToken.None);
-                if (!result.Recovered || result.Session is null)
+                if (options.RunRecovery)
                 {
-                    Status = result.PublicReason ?? "无法恢复这一局。";
-                    return;
-                }
+                    var recovery = new SessionRecovery(_store);
+                    var result = await recovery.RecoverAsync(package, options.SessionId, CancellationToken.None);
+                    if (!result.Recovered || result.Session is null)
+                    {
+                        Status = result.PublicReason ?? "无法恢复这一局。";
+                        return;
+                    }
 
-                session = result.Session;
-                if (session.State == SessionState.Playing && session.ActiveSinceUtc is null)
+                    session = result.Session;
+                    if (session.State == SessionState.Playing && session.ActiveSinceUtc is null)
+                    {
+                        session = session with { ActiveSinceUtc = DateTimeOffset.UtcNow };
+                        await _store.SaveSessionAsync(session, CancellationToken.None);
+                    }
+                }
+                else
                 {
-                    session = session with { ActiveSinceUtc = DateTimeOffset.UtcNow };
-                    await _store.SaveSessionAsync(session, CancellationToken.None);
+                    session = existing;
                 }
             }
             else
             {
                 session = new Session
                 {
-                    SessionId = sessionId,
+                    SessionId = options.SessionId,
                     PackageId = package.PackageId,
                     PackageVersion = package.Version,
                     ManifestHash = package.ManifestHash,
@@ -1604,7 +1661,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
             IReadOnlyList<PublicMessage> savedPublic = [];
             PublicMessageHistoryPage? savedHistory = null;
-            if (session.State != SessionState.Prepared)
+            if (options.RestorePublicHistory && session.State != SessionState.Prepared)
             {
                 try
                 {
@@ -1636,6 +1693,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             _phaseBgmController?.Reset();
             SetCurrentBgm(null);
             _session.Attach(package, session);
+            _countdownSessionId = session.SessionId;
+            _countdownPhaseId = session.CurrentPhaseId;
+            _countdownSessionState = session.State;
             OnPropertyChanged(nameof(BgmTracks));
             OnPropertyChanged(nameof(CanToggleBgmMute));
             _dictation?.SetHotwords(ScriptHotwordsExtractor.Extract(package));
@@ -1645,17 +1705,20 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             AnnounceLoadedSession(
                 package,
                 session,
-                package.Title,
-                string.Empty,
-                $"已装载「{package.Title}」。全员就位后，点「开始这一局」。",
-                suppressFallbackHostNotice: savedPublic.Any(m => m.Kind == PublicMessageKind.HostReply));
+                options.DisplayName,
+                options.LoadedStatus,
+                options.LoadedPublic,
+                suppressFallbackHostNotice: options.RestorePublicHistory && savedPublic.Any(m => m.Kind == PublicMessageKind.HostReply));
 
-            _oldestPublicMessageSequence = savedPublic.Count > 0 ? savedPublic[0].Sequence : null;
-            HasEarlierMessages = savedHistory?.HasEarlierMessages == true;
-
-            if (savedPublic.Count > 0)
+            if (options.RestorePublicHistory)
             {
-                RestorePublicMessages(savedPublic);
+                _oldestPublicMessageSequence = savedPublic.Count > 0 ? savedPublic[0].Sequence : null;
+                HasEarlierMessages = savedHistory?.HasEarlierMessages == true;
+
+                if (savedPublic.Count > 0)
+                {
+                    RestorePublicMessages(savedPublic);
+                }
             }
 
             await LoadConversationAsync(session.SessionId);
@@ -1912,79 +1975,17 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
-        try
-        {
-            var package = DemoPackage.Create();
-            var session = await _store.LoadSessionAsync(DemoPackage.SessionId, CancellationToken.None);
-            var isNew = session is null;
-            session ??= new Session
-            {
-                SessionId = DemoPackage.SessionId,
-                PackageId = package.PackageId,
-                PackageVersion = package.Version,
-                ManifestHash = package.ManifestHash,
-                State = SessionState.Prepared,
-                CurrentPhaseId = package.Phases[0].PhaseId,
-                Revision = 0,
-                ReleasedMaterialIds = [],
-            };
-            if (isNew)
-            {
-                await _store.SaveSessionAsync(session, CancellationToken.None);
-            }
-            if (_store is SessionStore concrete)
-            {
-                await concrete.RegisterPackageAsync(package, CancellationToken.None);
-            }
-
-            _scriptedStepMessages.Clear();
-            ClearPrivateDispatchMemory();
-            if (_store is IPrivateAssetDispatchStore dispatchStore)
-            {
-                var savedDispatches = await dispatchStore.ReadPrivateAssetDispatchesAsync(session.SessionId, CancellationToken.None);
-                RestorePrivateDispatches(package, savedDispatches);
-            }
-            if (_store is not null && !string.IsNullOrWhiteSpace(session.CurrentPhaseId))
-            {
-                var savedCursor = await _store.ReadCuePlaybackCursorAsync(
-                    session.SessionId,
-                    session.CurrentPhaseId,
-                    CancellationToken.None);
-                if (savedCursor is not null)
-                {
-                    _scriptedCueRunner.LoadCursor(savedCursor);
-                }
-                else
-                {
-                    _scriptedCueRunner.Reset(session.CurrentPhaseId);
-                }
-                NotifyCueCursorChanged(_scriptedCueRunner.Cursor);
-            }
-
-            _activePendingPackage = package;
-            StopCountdown();
-            _phaseBgmController?.Reset();
-            SetCurrentBgm(null);
-            _session.Attach(package, session);
-            OnPropertyChanged(nameof(BgmTracks));
-            OnPropertyChanged(nameof(CanToggleBgmMute));
-            _dictation?.SetHotwords(ScriptHotwordsExtractor.Extract(package));
-            OnPropertyChanged(nameof(SessionSummary));
-            OnPropertyChanged(nameof(PhaseElapsedSeconds));
-
-            AnnounceLoadedSession(
-                package,
-                session,
+        var package = DemoPackage.Create();
+        await LoadSessionCoreAsync(
+            package,
+            new SessionLoadOptions(
+                DemoPackage.SessionId,
                 "演示剧本",
                 "演示剧本已装载。这是合成数据，用来熟悉操作。",
-                "演示剧本已就绪。全员就位后，点「开始这一局」。");
-
-            await LoadConversationAsync(session.SessionId);
-        }
-        catch (DomainRuleException ex)
-        {
-            Status = ex.PublicReason;
-        }
+                "演示剧本已就绪。全员就位后，点「开始这一局」。",
+                RunRecovery: false,
+                IncrementWhisperGeneration: false,
+                RestorePublicHistory: false));
     }
 
     /// <summary>继续一局：检查包指纹并恢复；恢复后不自动播音。</summary>
@@ -2091,7 +2092,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         await SubmitPublicTextAsync(text, text, settings, effort, asrEnd: asrEnd);
     }
 
-    public async Task RevealSecretSubmissionAsync(string submissionId)
+    public async Task RevealSecretSubmissionAsync(string submissionId, bool allowPartial = false)
     {
         if (IsBusy || _session.Busy)
         {
@@ -2130,7 +2131,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
         var submissionRecords = records.Where(record => record.SubmissionId == submissionId).ToArray();
         var submittedCount = submissionRecords.Select(record => record.RoleId).Distinct(StringComparer.Ordinal).Count();
-        if (requiredCount < 1 || requiredCount > package.PlayerCount || submittedCount < requiredCount)
+        if (requiredCount < 1 || requiredCount > package.PlayerCount || submittedCount < 1)
+        {
+            Status = $"「{prompt.Title}」还没有人提交，暂时不能揭晓。";
+            return;
+        }
+        var isPartial = submittedCount < requiredCount;
+        if (isPartial && !allowPartial)
         {
             Status = $"「{prompt.Title}」还没收齐：已提交 {submittedCount}/{requiredCount} 人。";
             return;
@@ -2139,7 +2146,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var settings = _settingsProvider();
         if (string.IsNullOrWhiteSpace(settings.ModelId))
         {
-            Status = "还没有选择主持模型；提交结果已收齐，请先到设置页选择模型。";
+            Status = isPartial
+                ? $"还没有选择主持模型；已收集 {submittedCount}/{requiredCount} 份提交，请先到设置页选择模型。"
+                : "还没有选择主持模型；提交结果已收齐，请先到设置页选择模型。";
             return;
         }
 
@@ -2172,8 +2181,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var narrationPrompt = isPartial
+            ? $"请向全桌自然播报当前环节已收集到的部分私密提交结果（已提交 {submittedCount}/{requiredCount} 人，未提交的角色请如实说明未作答，不要声称全员已收齐），按主持上下文里的角色提交逐项概括。不要提及服务端的密码标准答案；不要披露任何角色的专属材料。"
+            : "请向全桌自然播报当前环节已收齐的私密提交结果，按主持上下文里的角色提交逐项概括。不要提及服务端的密码标准答案；不要披露任何角色的专属材料。";
         await SendWithModelAsync(
-            "请向全桌自然播报当前环节已收齐的私密提交结果，按主持上下文里的角色提交逐项概括。不要提及服务端的密码标准答案；不要披露任何角色的专属材料。",
+            narrationPrompt,
             settings.ModelId,
             null);
     }
@@ -5402,51 +5414,197 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         ConfirmCorrectionCommand.RaiseCanExecuteChanged();
     }
 
-    private void StartCountdown(int minutes)
+    public bool StartCountdown(int minutes)
     {
-        StopCountdown();
-        _countdownDeadline = DateTimeOffset.UtcNow.AddMinutes(minutes);
-        _countdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _countdownTimer.Tick += (_, _) => UpdateCountdown();
+        var session = _session.Session;
+        var startPaused = session?.State == SessionState.Paused;
+        if (!_roundCountdown.Start(minutes, DateTimeOffset.UtcNow, startPaused))
+        {
+            return false;
+        }
+
+        _countdownPausedBySession = startPaused;
+        _countdownSessionId = session?.SessionId;
+        _countdownPhaseId = session?.CurrentPhaseId;
+        _countdownSessionState = session?.State;
+        EnsureCountdownTickTimer(!startPaused);
+        SyncCountdownProperties(notifyExpiredStatus: false);
+        return true;
+    }
+
+    public bool PauseCountdown()
+    {
+        if (!_roundCountdown.Pause(DateTimeOffset.UtcNow))
+        {
+            return false;
+        }
+
+        _countdownPausedBySession = false;
+        StopCountdownTickTimer();
+        SyncCountdownProperties(notifyExpiredStatus: false);
+        return true;
+    }
+
+    public bool ResumeCountdown()
+    {
+        if (_session.Session?.State == SessionState.Paused)
+        {
+            return false;
+        }
+
+        if (!_roundCountdown.Resume(DateTimeOffset.UtcNow))
+        {
+            return false;
+        }
+
+        _countdownPausedBySession = false;
+        EnsureCountdownTickTimer(running: true);
+        SyncCountdownProperties(notifyExpiredStatus: false);
+        return true;
+    }
+
+    public bool ExtendCountdown(int minutes)
+    {
+        var sessionPaused = _session.Session?.State == SessionState.Paused;
+        if (!_roundCountdown.Extend(minutes, DateTimeOffset.UtcNow, keepPausedIfSessionPaused: sessionPaused))
+        {
+            return false;
+        }
+
+        var snap = _roundCountdown.GetSnapshot(DateTimeOffset.UtcNow);
+        EnsureCountdownTickTimer(snap is { Status: RoundCountdownStatus.Running });
+        SyncCountdownProperties(notifyExpiredStatus: false);
+        return true;
+    }
+
+    public bool CancelCountdown()
+    {
+        var cancelled = _roundCountdown.Cancel();
+        if (!cancelled && _countdownTimer is null && string.IsNullOrEmpty(CountdownStatus))
+        {
+            return false;
+        }
+
+        _countdownPausedBySession = false;
+        StopCountdownTickTimer();
+        CountdownStatus = string.Empty;
+        OnPropertyChanged(nameof(CountdownSnapshot));
         OnPropertyChanged(nameof(IsCountdownActive));
-        UpdateCountdown();
-        _countdownTimer.Start();
+        OnPropertyChanged(nameof(IsCountdownPaused));
+        return true;
     }
 
     private void StopCountdown()
     {
-        if (_countdownTimer is null && string.IsNullOrEmpty(CountdownStatus))
+        _ = CancelCountdown();
+    }
+
+    private void EnsureCountdownTickTimer(bool running)
+    {
+        if (!running)
         {
+            StopCountdownTickTimer();
             return;
         }
 
-        _countdownTimer?.Stop();
-        _countdownTimer = null;
-        _countdownDeadline = default;
-        CountdownStatus = string.Empty;
-        OnPropertyChanged(nameof(IsCountdownActive));
+        if (_countdownTimer is null)
+        {
+            _countdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _countdownTimer.Tick += (_, _) => UpdateCountdown();
+        }
+
+        if (!_countdownTimer.IsEnabled)
+        {
+            _countdownTimer.Start();
+        }
+    }
+
+    private void StopCountdownTickTimer()
+    {
+        if (_countdownTimer is not null)
+        {
+            _countdownTimer.Stop();
+            _countdownTimer = null;
+        }
     }
 
     private void UpdateCountdown()
     {
-        if (_countdownTimer is null)
-        {
-            return;
-        }
+        var now = DateTimeOffset.UtcNow;
+        var justExpired = _roundCountdown.CheckExpiration(now);
+        SyncCountdownProperties(notifyExpiredStatus: justExpired);
+    }
 
-        var remaining = _countdownDeadline - DateTimeOffset.UtcNow;
-        if (remaining <= TimeSpan.Zero)
+    private void SyncCountdownProperties(bool notifyExpiredStatus)
+    {
+        var snap = _roundCountdown.GetSnapshot(DateTimeOffset.UtcNow);
+        if (snap is null)
         {
-            _countdownTimer?.Stop();
-            _countdownTimer = null;
-            OnPropertyChanged(nameof(IsCountdownActive));
+            StopCountdownTickTimer();
+            CountdownStatus = string.Empty;
+        }
+        else if (snap.Status == RoundCountdownStatus.Expired)
+        {
+            StopCountdownTickTimer();
             CountdownStatus = "倒计时结束。";
-            Status = "倒计时结束。";
+            if (notifyExpiredStatus)
+            {
+                Status = "倒计时结束。";
+            }
+        }
+        else if (snap.Status == RoundCountdownStatus.Paused)
+        {
+            StopCountdownTickTimer();
+            CountdownStatus = $"倒计时 {snap.RemainingSeconds / 60:00}:{snap.RemainingSeconds % 60:00}（已暂停）";
+        }
+        else
+        {
+            CountdownStatus = $"倒计时 {snap.RemainingSeconds / 60:00}:{snap.RemainingSeconds % 60:00}";
+        }
+
+        OnPropertyChanged(nameof(CountdownSnapshot));
+        OnPropertyChanged(nameof(IsCountdownActive));
+        OnPropertyChanged(nameof(IsCountdownPaused));
+    }
+
+    private void SyncCountdownWithSessionState(Session? session)
+    {
+        var nextSessionId = session?.SessionId;
+        var nextPhaseId = session?.CurrentPhaseId;
+        var nextState = session?.State;
+
+        var sessionChanged = !string.Equals(_countdownSessionId, nextSessionId, StringComparison.Ordinal);
+        var phaseChanged = !string.Equals(_countdownPhaseId, nextPhaseId, StringComparison.Ordinal);
+        var prevState = _countdownSessionState;
+
+        _countdownSessionId = nextSessionId;
+        _countdownPhaseId = nextPhaseId;
+        _countdownSessionState = nextState;
+
+        if (session is null || sessionChanged || phaseChanged || nextState is SessionState.Prepared or SessionState.Completed)
+        {
+            StopCountdown();
             return;
         }
 
-        var totalSeconds = (int)Math.Ceiling(remaining.TotalSeconds);
-        CountdownStatus = $"倒计时 {totalSeconds / 60:00}:{totalSeconds % 60:00}";
+        if (nextState == SessionState.Paused && prevState != SessionState.Paused)
+        {
+            if (_roundCountdown.Pause(DateTimeOffset.UtcNow))
+            {
+                _countdownPausedBySession = true;
+                StopCountdownTickTimer();
+                SyncCountdownProperties(notifyExpiredStatus: false);
+            }
+        }
+        else if (nextState == SessionState.Playing && prevState == SessionState.Paused && _countdownPausedBySession)
+        {
+            _countdownPausedBySession = false;
+            if (_roundCountdown.Resume(DateTimeOffset.UtcNow))
+            {
+                EnsureCountdownTickTimer(running: true);
+                SyncCountdownProperties(notifyExpiredStatus: false);
+            }
+        }
     }
     /// <summary>
     /// 停止：取消模型请求与播音，晚到的结果一律丢弃。
@@ -5953,9 +6111,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 ClearPendingHintTopic();
             }
             SyncPhaseAudioScope(_session.Session?.SessionId, _session.Session?.CurrentPhaseId, _session.Session?.State);
-            if (_session.Session?.State != SessionState.Playing)
-            {
-            }
+            SyncCountdownWithSessionState(_session.Session);
             _ = RefreshHintTopicsAsync();
             CompactCommand.RaiseCanExecuteChanged();
             OnPropertyChanged(nameof(CanCompact));

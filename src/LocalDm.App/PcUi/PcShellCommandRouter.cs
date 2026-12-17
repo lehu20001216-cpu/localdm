@@ -64,10 +64,10 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     bool CanReplayScript = false, bool CanSkipScript = false, bool CanToggleBgmMute = false,
     PcDictationClip? DictationClip = null, bool HasEarlierMessages = false, bool IsLoadingEarlierMessages = false,
     [property: JsonIgnore] string HostAutonomyMode = "Assisted",
-    [property: JsonIgnore] CuePlaybackCursor? CuePlaybackCursor = null,
-    [property: JsonIgnore] bool CanResumeScript = false,
-    [property: JsonIgnore] bool CanSkipOneScriptStep = false,
-    [property: JsonIgnore] bool CanPauseScript = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CuePlaybackCursor? CuePlaybackCursor = null,
+    bool CanResumeScript = false,
+    bool CanSkipOneScriptStep = false,
+    bool CanPauseScript = false,
     string? CurrentBgmId = null, bool BgmPaused = false, int BgmVolume = 100,
     IReadOnlyList<PcBgmTrack>? BgmTracks = null,
     string? SpeakingMessageId = null,
@@ -76,7 +76,8 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     bool ProactiveSpeechEnabled = false,
     bool TabletMentionOnly = true,
     bool SpeechPaused = false,
-    IReadOnlyList<HintTopicState>? HintTopicStates = null);
+    IReadOnlyList<HintTopicState>? HintTopicStates = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RoundCountdownSnapshot? Countdown = null);
 public sealed record PcHostFlowState(
     IReadOnlyList<string> BackfillableMaterialIds,
     bool CheckpointGateBlocked,
@@ -106,7 +107,8 @@ public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead,
     string UpdateStatus = "尚未检查", bool UpdateCheckBusy = false, bool MineruAvailable = false, bool Motion = true,
     string VoiceStep = "", bool RecordingVoice = false, bool OwnVoice = false, bool Feedback = false,
     string? ExperienceJson = null, string ExperienceStatus = "", IReadOnlyList<string>? Presets = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticsState? Diagnostics = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticsState? Diagnostics = null,
+    float SpeechSpeed = 1f);
 public sealed record PcChoice(string Value, string Label);
 public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
 public sealed record PcCheckedRow(string Label, bool Checked);
@@ -437,7 +439,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.HintTopics,
                 host.CheckpointItems.Select(c => new PcCheckpointItem(c.Index, c.Label, c.Solved)).ToArray(),
                 host.ProactiveSpeechEnabled,
-                host.TabletMentionOnly, host.IsSpeechPaused, host.HintTopicStates),
+                host.TabletMentionOnly, host.IsSpeechPaused, host.HintTopicStates,
+                host.ReadCountdownSnapshot()),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
@@ -452,7 +455,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 IsMineruAvailable(setup.MineruExecutable), setup.Motion,
                 setup.VoiceStep, setup.CanCancelVoice, setup.HasOwnedVoice, setup.FeedbackEnabled,
                 setup.CurrentSettings.Experience?.Export(), setup.ExperienceStatus,
-                ExportedExperiencePresets, diagnostics),
+                ExportedExperiencePresets, diagnostics, setup.SpeechSpeed),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
@@ -541,6 +544,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.HostResumeScript => Run(host.ResumePhaseScriptCommand, host.CanResumeScript),
             PcCommand.HostSkipOneScript => Run(host.SkipOneScriptStepCommand, host.CanSkipOneScriptStep),
             PcCommand.HostPauseScript => Run(host.PausePhaseScriptCommand, host.CanPauseScript),
+            PcCommand.HostCountdownStart => request.CountdownMinutes is { } startMins && host.StartCountdown(startMins),
+            PcCommand.HostCountdownPause => host.PauseCountdown(),
+            PcCommand.HostCountdownResume => host.ResumeCountdown(),
+            PcCommand.HostCountdownExtend => request.CountdownMinutes is { } extMins && host.ExtendCountdown(extMins),
+            PcCommand.HostCountdownCancel => host.CancelCountdown(),
+            PcCommand.HostSetSpeechSpeed => request.SpeechSpeed is { } speed && setup.SetSpeechSpeed(speed),
             PcCommand.HostSetAutonomyMode => SetAutonomyMode(request.Text),
             PcCommand.HostCompact => Run(host.CompactCommand, host.CanCompact),
             PcCommand.HostReplay => Replay(request.Text),
@@ -552,7 +561,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SessionRevert => Run(session.RevertCommand, session.CanRevert),
             PcCommand.SessionPauseResume => Run(session.PauseResumeCommand, session.CanPauseResume),
             PcCommand.SessionReveal => Run(session.RevealCommand, session.CanReveal),
-            PcCommand.SessionRevealSubmission => RevealSubmission(request.SubmissionId),
+            PcCommand.SessionRevealSubmission => RevealSubmission(request.SubmissionId, request.AllowPartial),
             PcCommand.SessionComplete => Run(session.CompleteCommand, session.CanComplete),
             PcCommand.SessionRestart => Run(session.RestartCommand, session.IsRestartVisible && session.CanRestart),
             PcCommand.SessionConfirmRestart => ConfirmRestart(request.KeepSeats),
@@ -796,7 +805,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         var match = shell.Host.Messages.SingleOrDefault(m => m.Id == id);
         return match?.ReplayCommand is { } command && Run(command, match.CanReplay && !shell.Host.IsBusy);
     }
-    private bool RevealSubmission(string? submissionId)
+    private bool RevealSubmission(string? submissionId, bool allowPartial)
     {
         var host = shell.Host;
         var session = host.Session;
@@ -804,18 +813,20 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             || session.SessionStateText is not (nameof(SessionState.Playing) or nameof(SessionState.Paused)))
             return false;
         if (!session.SubmissionProgress.Any(item => item.SubmissionId == submissionId
-            && item.AllCollected && !item.Revealed))
+            && item.SubmittedCount >= 1
+            && !item.Revealed
+            && (item.AllCollected || allowPartial)))
         {
             return false;
         }
 
-        _ = ObserveRevealSubmissionAsync(submissionId);
+        _ = ObserveRevealSubmissionAsync(submissionId, allowPartial);
         return true;
     }
 
-    private async Task ObserveRevealSubmissionAsync(string submissionId)
+    private async Task ObserveRevealSubmissionAsync(string submissionId, bool allowPartial)
     {
-        try { await shell.Host.RevealSecretSubmissionAsync(submissionId); }
+        try { await shell.Host.RevealSecretSubmissionAsync(submissionId, allowPartial); }
         catch (DomainRuleException ex) { shell.Host.ReportProblem(ex.PublicReason); }
         catch (Exception) { shell.Host.ReportProblem("私密提交揭晓未完成，请同步后重试。"); }
     }

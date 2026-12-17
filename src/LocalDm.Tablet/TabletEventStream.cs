@@ -329,6 +329,7 @@ public sealed class TabletEventStream(
                 else
                 {
                     var cursor = projection.CuePlaybackCursor;
+                    var countdownKey = projection.Countdown?.TransitionKey() ?? string.Empty;
                     current = string.Join('|',
                         state.ContentGeneration,
                         state.StateVersion,
@@ -344,6 +345,7 @@ public sealed class TabletEventStream(
                         cursor?.PhaseId ?? string.Empty,
                         cursor?.CurrentIndex ?? -1,
                         cursor?.PlayheadStatus ?? CuePlayheadStatus.Standby,
+                        countdownKey,
                         projection.HostActions?.ConfirmCorrection ?? false,
                         projection.HostActions?.CorrectionId ?? string.Empty);
                 }

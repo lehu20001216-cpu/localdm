@@ -68,6 +68,10 @@ public sealed record TabletUiProjection
     public TabletHostActions? HostActions { get; init; }
     public HostAutonomyMode HostAutonomyMode { get; init; } = HostAutonomyMode.Assisted;
     public CuePlaybackCursor? CuePlaybackCursor { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RoundCountdownSnapshot? Countdown { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? PhaseElapsedSeconds { get; init; }
     public IReadOnlyList<string> HintTopics { get; init; } = [];
     public IReadOnlyList<HintTopicState> HintTopicStates { get; init; } = [];
 }

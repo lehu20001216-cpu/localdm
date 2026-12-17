@@ -1590,6 +1590,7 @@ public static partial class TabletWebHost
                     var cursorKey = cursor is null
                         ? string.Empty
                         : $"{cursor.PhaseId}:{cursor.CurrentIndex}:{(int)cursor.PlayheadStatus}:{cursor.CommittedSpeechIndices.Count}:{cursor.LastError}";
+                    var countdownKey = enriched.Countdown?.TransitionKey() ?? string.Empty;
                     var hostActionsKey = enriched.HostActions is { } ha
                         ? $"{ha.Opening}:{ha.AskStatus}:{ha.AskRules}:{ha.Replay}:{ha.ConfirmCorrection}:{ha.DismissCorrection}:{ha.CorrectionId}:{ha.CorrectionText}"
                         : string.Empty;
@@ -1621,6 +1622,7 @@ public static partial class TabletWebHost
                         enriched.RevealedTexts?.Count ?? -1,
                         (int)enriched.HostAutonomyMode,
                         cursorKey,
+                        countdownKey,
                         hostActionsKey,
                         controlsKey));
                     if (TryReturnNotModified(context, etag))

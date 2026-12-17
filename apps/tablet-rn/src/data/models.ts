@@ -381,6 +381,16 @@ export interface HintTopicState {
   isSolved: boolean;
 }
 
+export type RoundCountdownStatus = 'Idle' | 'Running' | 'Paused' | 'Expired';
+
+export interface RoundCountdown {
+  status: RoundCountdownStatus;
+  totalSeconds: number;
+  remainingSeconds: number;
+  targetUtc?: string | null;
+  version: number;
+}
+
 export interface TableUi {
   hostModelLabel?: HostModelLabel;
   paletteOverrides?: PalettePair;
@@ -407,6 +417,8 @@ export interface TableUi {
   hintTopics?: string[];
   hintTopicStates?: HintTopicState[];
   hostActions?: { opening: boolean; askStatus: boolean; askRules: boolean; replay: boolean; confirmCorrection: boolean; dismissCorrection: boolean; correctionId: string | null; correctionText: string | null } | null;
+  countdown?: RoundCountdown | null;
+  phaseElapsedSeconds?: number;
 }
 
 export interface TabletSubmissionOwnView {
@@ -694,7 +706,32 @@ export function parseTableUi(j: Record<string, unknown>): TableUi {
     reviewPageCount: typeof j.reviewPageCount === 'number' ? Math.trunc(j.reviewPageCount) : 0,
     hintTopics: parseStringArray(j.hintTopics) ?? [],
     hintTopicStates: parseHintTopicStates(j.hintTopicStates),
+    countdown: parseRoundCountdown(j.countdown),
+    ...(typeof j.phaseElapsedSeconds === 'number' && Number.isFinite(j.phaseElapsedSeconds) && j.phaseElapsedSeconds >= 0
+      ? { phaseElapsedSeconds: Math.trunc(j.phaseElapsedSeconds) }
+      : {}),
   };
+}
+
+function parseRoundCountdown(raw: unknown): RoundCountdown | null {
+  if (!isRecord(raw)) return null;
+  const status = raw.status;
+  if (status !== 'Idle' && status !== 'Running' && status !== 'Paused' && status !== 'Expired') {
+    return null;
+  }
+  const totalSeconds = typeof raw.totalSeconds === 'number' && Number.isFinite(raw.totalSeconds)
+    ? Math.max(0, Math.trunc(raw.totalSeconds))
+    : 0;
+  const remainingSeconds = typeof raw.remainingSeconds === 'number' && Number.isFinite(raw.remainingSeconds)
+    ? Math.max(0, Math.trunc(raw.remainingSeconds))
+    : 0;
+  const version = typeof raw.version === 'number' && Number.isFinite(raw.version)
+    ? Math.max(0, Math.trunc(raw.version))
+    : 0;
+  const targetUtc = typeof raw.targetUtc === 'string' && raw.targetUtc.trim().length > 0
+    ? raw.targetUtc
+    : null;
+  return { status, totalSeconds, remainingSeconds, targetUtc, version };
 }
 
 function parseStringArray(raw: unknown): string[] | null {
