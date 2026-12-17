@@ -9,7 +9,7 @@
     "web": "expo start --web",
     "test": "jest",
     "test:ci": "node scripts/run-jest-ci.cjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node scripts/run-typecheck.cjs",
     "lint": "eslint .",
     "test:ios": "jest --selectProjects ios",
     "test:android": "jest --selectProjects android",
