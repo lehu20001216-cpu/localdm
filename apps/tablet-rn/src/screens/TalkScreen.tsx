@@ -160,12 +160,14 @@ const talkKeyExtractor = (p: PublicMessagePresentation) =>
  */
 export function TalkScreen({
   renderChat,
+  isActive = true,
   draftState: sharedDraftState,
   onDraftStateChange: onSharedDraftStateChange,
   initialDraftState,
   onDraftPersist,
 }: {
   renderChat?: (binding: import('./ChatPort').TalkBinding) => React.ReactElement;
+  isActive?: boolean;
   draftState?: TalkDraftState;
   onDraftStateChange?: React.Dispatch<React.SetStateAction<TalkDraftState>>;
   initialDraftState?: TalkDraftState;
@@ -377,6 +379,7 @@ export function TalkScreen({
   const composer = (
     <TalkComposer
       app={app}
+      isActive={isActive}
       stackAsk={stackAsk}
       setAttachmentHeight={setAttachmentHeight}
       keyboardInset={keyboardInset}
@@ -811,6 +814,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
 const TalkComposer = React.memo(function TalkComposer({
   renderInput,
   app,
+  isActive = true,
   stackAsk,
   setAttachmentHeight,
   keyboardInset,
@@ -829,6 +833,7 @@ const TalkComposer = React.memo(function TalkComposer({
   mentionDismissRef,
 }: {
   app: ReturnType<typeof useAppState>;
+  isActive?: boolean;
   renderInput?: (input: import('./ChatPort').TalkInput) => React.ReactElement;
   stackAsk: boolean;
   setAttachmentHeight: (height: number) => void;
@@ -988,6 +993,7 @@ const TalkComposer = React.memo(function TalkComposer({
     app,
     hostBusy,
     hostSpeaking,
+    isActive,
     canStart: () => !sending && !requestingHint,
     getDraft: () => draftRef.current,
     messages: {

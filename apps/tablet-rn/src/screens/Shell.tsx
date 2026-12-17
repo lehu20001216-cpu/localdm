@@ -761,6 +761,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
           ) : activeSection === 'whisper' ? (
             <WhisperScreen
               key={conversationIdentity}
+              isActive={activeSection === 'whisper' && !backdropDimmed && !app.readingSheetOpen}
               renderChat={binding => <V2Screen><PrivateChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs, adminNotice: showShellAdminNotice}} /></V2Screen>}
               initialDraftState={draftsRef.current.whisper}
               onDraftPersist={persistWhisperDraft}
@@ -768,6 +769,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
           ) : (
             <TalkScreen
               key={conversationIdentity}
+              isActive={activeSection === 'talk' && !backdropDimmed && !app.readingSheetOpen}
               renderChat={binding => <V2Screen><PublicChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs, adminNotice: showShellAdminNotice}} /></V2Screen>}
               initialDraftState={draftsRef.current.talk}
               onDraftPersist={persistTalkDraft}

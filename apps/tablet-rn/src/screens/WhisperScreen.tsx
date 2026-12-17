@@ -100,12 +100,14 @@ const whisperKeyExtractor = (item: PrivateMessage) => String(item.sequence);
  */
 export function WhisperScreen({
   renderChat,
+  isActive = true,
   draftState: sharedDraftState,
   onDraftStateChange: onSharedDraftStateChange,
   initialDraftState,
   onDraftPersist,
 }: {
   renderChat?: (binding: import('./ChatPort').WhisperBinding) => React.ReactElement;
+  isActive?: boolean;
   draftState?: WhisperDraftState;
   onDraftStateChange?: React.Dispatch<React.SetStateAction<WhisperDraftState>>;
   initialDraftState?: WhisperDraftState;
@@ -228,6 +230,7 @@ export function WhisperScreen({
           retry: () => { void handleRetryFailed(); },
         }) : undefined}
         app={app}
+        isActive={isActive}
         availableCards={availableCards}
         privacyInset={horizontalPad}
         keyboardInset={keyboardInset}
@@ -613,6 +616,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
 const WhisperComposer = React.memo(function WhisperComposer({
   renderInput,
   app,
+  isActive = true,
   availableCards,
   privacyInset,
   keyboardInset,
@@ -630,6 +634,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
   onWhisperFailed,
 }: {
   app: ReturnType<typeof useAppState>;
+  isActive?: boolean;
   availableCards: readonly ClueCard[];
   privacyInset: number;
   keyboardInset: SharedValue<number>;
@@ -755,6 +760,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
     app,
     hostBusy,
     hostSpeaking,
+    isActive,
     getDraft: () => draftRef.current,
     messages: {
       webUnsupported: '浏览器暂不支持私聊录音，请直接输入文字',

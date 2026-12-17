@@ -1,6 +1,7 @@
 import { LiveEvents, type LiveEventsConnector } from '../src/data/liveEvents';
-import { ReaderNotes } from '../src/data/readerNotes';
-import { getPref, resetMemoryKeyValueStore } from '../src/data/storage';
+import { ReaderNotes, SCRATCH_WRITE_DEBOUNCE_MS } from '../src/data/readerNotes';
+import * as storage from '../src/data/storage';
+import { getPref, resetMemoryKeyValueStore, setPref } from '../src/data/storage';
 import { readerInkPage } from '../src/utils/readerLayout';
 
 describe('ReaderNotes 笔记隔离与 LiveEvents 事件流', () => {
@@ -193,6 +194,215 @@ describe('ReaderNotes 笔记隔离与 LiveEvents 事件流', () => {
     notes.removeEntry(page2EntryId);
     expect(notes.annotatedPages().has(2)).toBe(false);
     expect([...notes.annotatedPages()].sort((a, b) => a - b)).toEqual([handbookKey, 5]);
+  });
+
+  test('随手草稿防抖落盘并在重建实例后恢复，且与现有笔记键向后兼容', async () => {
+    jest.useFakeTimers();
+    const setPrefSpy = jest.spyOn(storage, 'setPref');
+    try {
+      const notes = new ReaderNotes();
+      await notes.bind('session-scratch', 'role-a', 'device-1');
+
+      notes.beginScratchStroke(1, 20, 40, 200, 400, '#222222');
+      notes.extendScratchStroke(100, 200, 200, 400);
+      notes.endScratchStroke();
+
+      notes.beginScratchStroke(1, 50, 60, 200, 400, '#c49545');
+      notes.extendScratchStroke(150, 300, 200, 400);
+      notes.endScratchStroke();
+
+      // Within debounce window, scratch writes are coalesced and not yet flushed.
+      expect(setPrefSpy).not.toHaveBeenCalledWith(
+        'localdm.scratch.v1.session-scratch::role-a::device-1.page.1',
+        expect.any(String),
+      );
+
+      await jest.advanceTimersByTimeAsync(SCRATCH_WRITE_DEBOUNCE_MS + 10);
+      await notes.flush();
+
+      const scratchWriteCalls = setPrefSpy.mock.calls.filter(
+        ([key]) => key === 'localdm.scratch.v1.session-scratch::role-a::device-1.page.1',
+      );
+      expect(scratchWriteCalls).toHaveLength(1);
+
+      // Existing bookmark/ink keys remain backward compatible without device suffix.
+      notes.toggleBookmark(2);
+      await notes.flush();
+      expect(await getPref('localdm.bookmarks.v1.session-scratch::role-a')).not.toBeNull();
+
+      const reopened = new ReaderNotes();
+      await reopened.bind('session-scratch', 'role-a', 'device-1');
+      const restored = reopened.scratchStrokesFor(1);
+      expect(restored).toHaveLength(2);
+      expect(restored[0]!.color).toBe('#222222');
+      expect(restored[0]!.points).toEqual([
+        { x: 0.1, y: 0.1 },
+        { x: 0.5, y: 0.5 },
+      ]);
+      expect(restored[1]!.color).toBe('#c49545');
+      expect(reopened.isBookmarked(2)).toBe(true);
+    } finally {
+      setPrefSpy.mockRestore();
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
+
+  test('随手草稿在损坏存储数据下安全降级且不中断加载', async () => {
+    await setPref('localdm.scratch.v1.corrupt-session::role-a::dev-1.page.1', '{not valid json');
+    await setPref(
+      'localdm.scratch.v1.corrupt-session::role-a::dev-1.page.2',
+      JSON.stringify([
+        null,
+        { tool: 'pen', color: '#111', width: 0.005, points: [] },
+        { tool: 'pen', color: '#111', width: -1, points: [{ x: Number.NaN, y: 0.2 }, { x: 1.5, y: -0.2 }] },
+      ]),
+    );
+
+    const notes = new ReaderNotes();
+    await expect(notes.bind('corrupt-session', 'role-a', 'dev-1')).resolves.toBeUndefined();
+    expect(notes.scratchStrokesFor(1)).toHaveLength(0);
+    expect(notes.scratchStrokesFor(2)).toHaveLength(1);
+    expect(notes.scratchStrokesFor(2)[0]!.points).toEqual([{ x: 1, y: 0 }]);
+    expect(notes.scratchStrokesFor(2)[0]!.width).toBe(0.0045);
+  });
+
+  test('切换局、角色、设备或 unbind 时先安全落盘旧草稿再严格隔离清理内存', async () => {
+    jest.useFakeTimers();
+    try {
+      const notes = new ReaderNotes();
+      await notes.bind('session-1', 'role-a', 'device-1');
+
+      notes.beginScratchStroke(1, 20, 20, 100, 100, '#111111');
+      notes.extendScratchStroke(80, 80, 100, 100);
+      notes.endScratchStroke();
+      // Start an uncommitted draft stroke to ensure it is discarded on switch.
+      notes.beginScratchStroke(1, 10, 10, 100, 100, '#999999');
+      expect(notes.scratchDraftFor(1)).not.toBeNull();
+
+      // Switch role BEFORE debounce timer fires: old draft must flush to old scope and clear memory immediately.
+      await notes.bind('session-1', 'role-b', 'device-1');
+      expect(notes.scratchStrokesFor(1)).toHaveLength(0);
+      expect(notes.scratchDraftFor(1)).toBeNull();
+
+      notes.beginScratchStroke(1, 30, 30, 100, 100, '#222222');
+      notes.endScratchStroke();
+
+      // Switch device with same session & role: must be strictly isolated.
+      await notes.bind('session-1', 'role-a', 'device-2');
+      expect(notes.scratchStrokesFor(1)).toHaveLength(0);
+
+      // Switch session with same role & device: must be strictly isolated.
+      await notes.bind('session-2', 'role-a', 'device-1');
+      expect(notes.scratchStrokesFor(1)).toHaveLength(0);
+
+      // Unbind: clears memory and rejects writes while unbound.
+      await notes.bind(null, null, null);
+      expect(notes.scratchStrokesFor(1)).toHaveLength(0);
+      notes.beginScratchStroke(1, 10, 10, 100, 100, '#ff0000');
+      notes.endScratchStroke();
+      notes.setScratchStrokes(1, [{ tool: 'pen', color: '#ff0000', width: 0.005, points: [{ x: 0.5, y: 0.5 }] }]);
+      expect(notes.scratchStrokesFor(1)).toHaveLength(0);
+
+      // Rebind back to original (session-1, role-a, device-1): unflushed stroke before switch must be preserved!
+      await notes.bind('session-1', 'role-a', 'device-1');
+      expect(notes.scratchStrokesFor(1)).toHaveLength(1);
+      expect(notes.scratchStrokesFor(1)[0]!.color).toBe('#111111');
+
+      // Rebind to role-b: its own stroke is intact and unaffected.
+      await notes.bind('session-1', 'role-b', 'device-1');
+      expect(notes.scratchStrokesFor(1)).toHaveLength(1);
+      expect(notes.scratchStrokesFor(1)[0]!.color).toBe('#222222');
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
+
+  test('快速连续切换 bind() 时迟到的异步草稿读取回调不会覆盖新上下文', async () => {
+    const seedA = new ReaderNotes();
+    await seedA.bind('race-session', 'role-a', 'dev-a');
+    seedA.setScratchStrokes(1, [{ tool: 'pen', color: '#aaaaaa', width: 0.005, points: [{ x: 0.1, y: 0.1 }] }]);
+    await seedA.flush();
+
+    const seedB = new ReaderNotes();
+    await seedB.bind('race-session', 'role-b', 'dev-b');
+    seedB.setScratchStrokes(1, [{ tool: 'pen', color: '#bbbbbb', width: 0.005, points: [{ x: 0.9, y: 0.9 }] }]);
+    await seedB.flush();
+
+    let releaseSlowRead!: () => void;
+    const slowReadGate = new Promise<void>((resolve) => {
+      releaseSlowRead = resolve;
+    });
+
+    const realGetPref = storage.getPref;
+    const getPrefSpy = jest.spyOn(storage, 'getPref').mockImplementation(async (key: string) => {
+      if (key.includes('role-a::dev-a')) {
+        await slowReadGate;
+      }
+      return realGetPref(key);
+    });
+
+    try {
+      const notes = new ReaderNotes();
+      const bindA = notes.bind('race-session', 'role-a', 'dev-a');
+      const bindB = notes.bind('race-session', 'role-b', 'dev-b');
+      await bindB;
+
+      expect(notes.scratchStrokesFor(1)).toHaveLength(1);
+      expect(notes.scratchStrokesFor(1)[0]!.color).toBe('#bbbbbb');
+
+      // Now let the stale read for role-a resolve: it MUST NOT overwrite role-b!
+      releaseSlowRead();
+      await bindA;
+
+      expect(notes.scratchStrokesFor(1)).toHaveLength(1);
+      expect(notes.scratchStrokesFor(1)[0]!.color).toBe('#bbbbbb');
+    } finally {
+      getPrefSpy.mockRestore();
+    }
+  });
+
+  test('随手草稿的清除、撤销、重写严格限定在当前绑定作用域内并持久同步', async () => {
+    const notes = new ReaderNotes();
+    await notes.bind('scope-ops', 'role-a', 'dev-1');
+    notes.beginScratchStroke(1, 10, 10, 100, 100, '#111111');
+    notes.endScratchStroke();
+    notes.beginScratchStroke(1, 50, 50, 100, 100, '#222222');
+    notes.endScratchStroke();
+    await notes.flush();
+
+    await notes.bind('scope-ops', 'role-b', 'dev-1');
+    notes.beginScratchStroke(1, 80, 80, 100, 100, '#333333');
+    notes.endScratchStroke();
+    await notes.flush();
+
+    // Switch back to role-a and test undo -> redo -> clear
+    await notes.bind('scope-ops', 'role-a', 'dev-1');
+    expect(notes.canUndoScratch(1)).toBe(true);
+    expect(notes.canRedoScratch(1)).toBe(false);
+
+    notes.undoScratchStroke(1);
+    expect(notes.scratchStrokesFor(1)).toHaveLength(1);
+    expect(notes.canRedoScratch(1)).toBe(true);
+
+    notes.redoScratchStroke(1);
+    expect(notes.scratchStrokesFor(1)).toHaveLength(2);
+    expect(notes.canRedoScratch(1)).toBe(false);
+
+    notes.clearScratchStrokes(1);
+    expect(notes.scratchStrokesFor(1)).toHaveLength(0);
+    await notes.flush();
+
+    // Verify role-a is cleared on disk while role-b is completely untouched.
+    const verifyA = new ReaderNotes();
+    await verifyA.bind('scope-ops', 'role-a', 'dev-1');
+    expect(verifyA.scratchStrokesFor(1)).toHaveLength(0);
+
+    const verifyB = new ReaderNotes();
+    await verifyB.bind('scope-ops', 'role-b', 'dev-1');
+    expect(verifyB.scratchStrokesFor(1)).toHaveLength(1);
+    expect(verifyB.scratchStrokesFor(1)[0]!.color).toBe('#333333');
   });
 
   test('LiveEvents 断开后携带 Last-Event-ID 重连', async () => {

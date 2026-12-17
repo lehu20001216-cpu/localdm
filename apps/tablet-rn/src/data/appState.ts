@@ -1444,6 +1444,7 @@ export class AppState {
       this.readerNotes.bind(
         this._sessionId ?? 'prototype-session',
         this.myRoleId ?? this.catalog.mine ?? 'prototype-role',
+        this.api?.device ?? null,
       ),
       this.restoreScratchpad(),
     ]);
