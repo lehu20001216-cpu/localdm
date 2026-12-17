@@ -17,12 +17,15 @@ export function HostDial({ phases, advanceAction: primaryAction, blocked, onAdva
   const enabled = !blocked && !!primaryAction?.enabled && primaryAction.command === 'session.advance'
   const totalPhases = Math.max(1, phases.length)
   const gapRad = .053
+  const accessibleLabel = primaryAction?.label
+    ? (primaryAction.label.includes('推进') ? primaryAction.label : `推进，${primaryAction.label}`)
+    : '推进，进入下一环'
   return (
         <button
           type="button"
           className="dial"
           data-testid="flow-cta"
-          aria-label={primaryAction?.label || '进入下一环'}
+          aria-label={accessibleLabel}
           disabled={!enabled}
           onClick={onAdvance}
         >

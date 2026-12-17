@@ -203,7 +203,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     fireEvent.blur(screen.getByLabelText('停顿分段阈值（毫秒）'))
     fireEvent.click(screen.getByRole('button', { name: '按住说话' }))
     fireEvent.click(screen.getByRole('button', { name: '刷新' }))
-    fireEvent.click(screen.getByRole('button', { name: '测试麦克风' }))
+    fireEvent.click(screen.getByRole('button', { name: /试音.*测试麦克风/ }))
 
     expect(sent).toContainEqual({ command: 'settings.refresh-microphones', payload: {} })
     expect(sent).toContainEqual({ command: 'settings.toggle-mic-test', payload: { device: '系统默认' } })
@@ -213,7 +213,7 @@ describe('生产设置页即时生效与二维码展示', () => {
         <ProductionSettings state={createSnapshot({ micTesting: true, micLevel: 64.4 })} run={run} />
       </TooltipProvider>
     )
-    expect(screen.getByRole('button', { name: '停止测试' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /停止测试/ })).toBeTruthy()
     expect(screen.getByRole('progressbar', { name: '麦克风电平' }).getAttribute('aria-valuenow')).toBe('64')
 
     const lastSave = [...sent].reverse().find(r => r.command === 'settings.save')
@@ -383,7 +383,7 @@ describe('生产设置页即时生效与二维码展示', () => {
       models: [{ id: 'codex/gpt-6.2-sol', provider: 'OpenAI', label: 'gpt-6.2-sol', availability: 'Available', supportedReasoningEfforts: ['medium'] }],
     })
     render(<TooltipProvider><ProductionSettings state={snapshot} run={run} /></TooltipProvider>)
-    const trigger = screen.getByRole('button', { name: '模型选择' })
+    const trigger = screen.getByRole('button', { name: /模型选择/ })
     expect(trigger.textContent).toContain('当前不可用')
     expect(trigger.textContent).not.toContain('private-id')
     fireEvent.click(trigger)
@@ -416,7 +416,7 @@ describe('生产设置页即时生效与二维码展示', () => {
       </TooltipProvider>
     )
 
-    const trigger = screen.getByRole('button', { name: '模型选择' })
+    const trigger = screen.getByRole('button', { name: /模型选择/ })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByRole('listbox', { name: '模型列表' })).toBeNull()
 

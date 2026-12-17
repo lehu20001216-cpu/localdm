@@ -1103,7 +1103,6 @@ export function ProductionLibrary({
                             key={role.id}
                             ref={el => { roleCardRefs.current[role.id] = el }}
                             type="button"
-                            aria-label={role.name}
                             onClick={() => openRole(role)}
                           >
                             {role.review?.imageUrl ? <img src={role.review.imageUrl} alt="" /> : null}

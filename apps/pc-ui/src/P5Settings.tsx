@@ -367,7 +367,6 @@ function V2ModelPicker({
             type="button"
             className="mt"
             data-slot="select-trigger"
-            aria-label="模型选择"
             aria-haspopup="dialog"
             aria-expanded={open}
             aria-controls={open ? listboxId : undefined}
@@ -382,6 +381,7 @@ function V2ModelPicker({
                 {current.disabled ? <em>（当前不可用）</em> : <em>{levels[effort ?? 'default']}</em>}
               </>
             )}
+            <span className="sr-only">，模型选择</span>
             <V2Svg path={ICON_DOWN} className="i" />
           </button>
         </DialogTrigger>
@@ -446,7 +446,7 @@ function V2ModelPicker({
                     key={option.value}
                     type="button"
                     role="option"
-                    aria-label={option.label}
+                    aria-label={option.value === 'none' ? '未选择' : option.label}
                     aria-selected={value === option.value}
                     disabled={option.disabled}
                     className={value === option.value ? 'on' : ''}
@@ -1386,7 +1386,7 @@ export function P5Settings({
                         type="button"
                         className="cta s"
                         data-testid="dictation-mic-test"
-                        aria-label={setup.micTesting ? '停止测试' : '测试麦克风'}
+                        aria-label={setup.micTesting ? '停止测试麦克风' : '试音，测试麦克风'}
                         disabled={setup.busy || setup.dictationAvailable === false || isPending('settings.toggle-mic-test')}
                         aria-busy={isPending('settings.toggle-mic-test') || undefined}
                         onClick={() => fireLocked('settings.toggle-mic-test', () => run({ command: 'settings.toggle-mic-test', payload: { device: activeMic } }))}
@@ -1495,7 +1495,7 @@ export function P5Settings({
                             key={opt.value}
                             type="button"
                             data-testid={`appearance-narration-${opt.px}`}
-                            aria-label={opt.settingsLabel}
+                            aria-label={`字号 ${opt.settingsLabel}`}
                             aria-pressed={narrationSize === opt.value}
                             className={`gz gz-${opt.px}` + (narrationSize === opt.value ? ' on' : '')}
                             onClick={() => { setNarrationSize(opt.value); playUiSound('tap') }}

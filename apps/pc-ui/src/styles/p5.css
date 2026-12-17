@@ -66,8 +66,21 @@
 .fy-qr-dialog.is-address p5-nic { width: 100%; display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) 16px; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 16px; background: color-mix(in srgb, var(--ink) 4%, transparent); text-align: left; transition: border-color var(--dur-350), background var(--dur-350), transform var(--dur-280) var(--ease-0d3-1d4-0d45-1), opacity var(--dur-350); }
 .fy-qr-dialog.is-address p5-nic:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .fy-qr-dialog.is-address p5-nic.sel { border-color: color-mix(in srgb, var(--brass) 65%, transparent); background: color-mix(in srgb, var(--brass) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brass) 35%, transparent); }
-.fy-qr-dialog.is-address p5-nic.dim { opacity: .44; }
-.fy-qr-dialog.is-address p5-nic.dim.sel { opacity: .82; }
+.fy-qr-dialog.is-address .p5-nic.dim,
+#p5s1 .nic.dim { opacity: 1; border-style: dashed; background: color-mix(in srgb, var(--ink) 2%, transparent); }
+.fy-qr-dialog.is-address .p5-nic.dim .name,
+#p5s1 .nic.dim .name { color: var(--ink2); }
+.fy-qr-dialog.is-address .p5-nic.dim .ip,
+.fy-qr-dialog.is-address .p5-nic.dim .adapter-name,
+#p5s1 .nic.dim .ip { color: var(--ink3); }
+.fy-qr-dialog.is-address .p5-nic.dim.sel,
+#p5s1 .nic.dim.sel { opacity: 1; border-style: solid; }
+.fy-qr-dialog.is-address .p5-nic.dim.sel .name,
+#p5s1 .nic.dim.sel .name { color: var(--ink); }
+.fy-qr-dialog.is-address .p5-nic .rec,
+#p5s1 .nic .rec { background: color-mix(in srgb, var(--brass) 8%, transparent); border: 1px solid color-mix(in srgb, var(--brass) 35%, transparent); color: var(--brass); }
+#p5s1 .qrhint,
+#p5s1 .rhead span { color: var(--ink2); }
 .fy-qr-dialog.is-address p5-nic .ico { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 12px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink2); }
 .fy-qr-dialog.is-address p5-nic.sel .ico { background: color-mix(in srgb, var(--brass) 20%, transparent); color: var(--brass); }
 .fy-qr-dialog.is-address p5-nic .meta { flex: 1; min-width: 0; }

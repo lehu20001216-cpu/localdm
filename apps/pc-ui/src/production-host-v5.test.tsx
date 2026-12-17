@@ -163,7 +163,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
       { id: 'codex/gpt-6-luna', provider: 'Codex CLI', label: 'GPT-6 Luna', availability: 'Unavailable' },
     ]
     const { sent } = renderV5(snapshot)
-    const pill = screen.getByRole('button', { name: '模型与思考档位' })
+    const pill = screen.getByRole('button', { name: /模型与思考档位/ })
     expect(pill).toHaveTextContent(/^GPT 6\.2 Sol$/)
     fireEvent.click(pill)
     const menu = screen.getByTestId('composer-model-menu')
