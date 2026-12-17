@@ -1,4 +1,5 @@
 import React, { act } from 'react';
+import { Platform } from 'react-native';
 import { ReaderScreen } from '../src/screens/ReaderScreen';
 import {
   clearCoverPositionsForTest,
@@ -887,5 +888,94 @@ describe('ReaderView 书签、跳页筛选与文字笔记抽屉', () => {
       );
     });
     expect(container.querySelector('[data-testid="jump-empty-state"]')?.textContent).toBe('还没有页面');
+  }));
+
+  it('Android 软键盘覆盖模式抬升并在收起时恢复，resize 模式下无论尺寸先缩还是事件先到均无双重留白', withDom(async (container, root) => {
+    const prevOS = Platform.OS;
+    (Platform as { OS: string }).OS = 'android';
+    try {
+      const renderOpen = async () => {
+        await act(async () => {
+          root.render(
+            <V2Provider dark glass="regular" reduced>
+              <ReaderView
+                {...makeReaderViewProps({
+                  currentIndex: 2,
+                  openedPages: 3,
+                  notesOpen: true,
+                })}
+              />
+            </V2Provider>,
+          );
+        });
+      };
+
+      const getPanelPadBottom = () =>
+        JSON.parse(container.querySelector('[data-testid="reader-notes-panel"]')!.getAttribute('data-style')!).paddingBottom as number;
+
+      // 1. Android 无窗口 resize（覆盖式软键盘）：keyboardDidShow 抬升，keyboardDidHide 恢复基线
+      mockWin = { width: 1180, height: 820 };
+      await renderOpen();
+      const basePad = getPanelPadBottom();
+      expect(mockKeyboardListeners.get('keyboardDidShow')?.size).toBe(1);
+      expect(mockKeyboardListeners.get('keyboardDidHide')?.size).toBe(1);
+
+      await act(async () => {
+        mockKeyboardListeners.get('keyboardDidShow')?.forEach(cb =>
+          cb({ endCoordinates: { height: 320, screenY: 820 - 320, width: 1180 } }),
+        );
+      });
+      expect(getPanelPadBottom()).toBeGreaterThanOrEqual(332);
+
+      await act(async () => {
+        mockKeyboardListeners.get('keyboardDidHide')?.forEach(cb => cb());
+      });
+      expect(getPanelPadBottom()).toBe(basePad);
+
+      // 2. Android resize 模式：窗口高度 h 先缩小，随后 keyboardDidShow 到达 -> 保持基线无双重留白
+      mockWin = { width: 1180, height: 500 };
+      await renderOpen();
+      await act(async () => {
+        mockKeyboardListeners.get('keyboardDidShow')?.forEach(cb =>
+          cb({ endCoordinates: { height: 320, screenY: 500, width: 1180 } }),
+        );
+      });
+      expect(getPanelPadBottom()).toBe(basePad);
+
+      await act(async () => {
+        mockKeyboardListeners.get('keyboardDidHide')?.forEach(cb => cb());
+      });
+      mockWin = { width: 1180, height: 820 };
+      await renderOpen();
+      expect(getPanelPadBottom()).toBe(basePad);
+
+      // 3. Android resize 竞态：keyboardDidShow 先于 h 缩小触发，随后下一帧 h 缩小 -> 立即回落到基线无双重留白，且不丢失 keyboardDidHide 监听
+      const hideListenerBeforeResize = Array.from(mockKeyboardListeners.get('keyboardDidHide') ?? [])[0];
+      expect(hideListenerBeforeResize).toBeDefined();
+
+      await act(async () => {
+        mockKeyboardListeners.get('keyboardDidShow')?.forEach(cb =>
+          cb({ endCoordinates: { height: 320, screenY: 500, width: 1180 } }),
+        );
+      });
+      expect(getPanelPadBottom()).toBeGreaterThanOrEqual(332);
+
+      mockWin = { width: 1180, height: 500 };
+      await renderOpen();
+      expect(getPanelPadBottom()).toBe(basePad);
+
+      // 确认 h 变化未卸载/重订阅监听，keyboardDidHide 仍为同一个回调且正常工作
+      const hideListenerAfterResize = Array.from(mockKeyboardListeners.get('keyboardDidHide') ?? [])[0];
+      expect(hideListenerAfterResize).toBe(hideListenerBeforeResize);
+
+      await act(async () => {
+        mockKeyboardListeners.get('keyboardDidHide')?.forEach(cb => cb());
+      });
+      mockWin = { width: 1180, height: 820 };
+      await renderOpen();
+      expect(getPanelPadBottom()).toBe(basePad);
+    } finally {
+      (Platform as { OS: string }).OS = prevOS;
+    }
   }));
 });

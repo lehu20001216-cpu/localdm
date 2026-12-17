@@ -645,6 +645,8 @@ export function ReaderView(p: ReaderViewProps) {
   const prevIdxRef = useRef<number | null>(null);
   const pillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const windowHeightRef = useRef(h);
+  const activeKeyboardCoordsRef = useRef<{ height: number; screenY?: number; width?: number } | null>(null);
 
   const zoomIndex = p.zoomIndex !== undefined ? p.zoomIndex : localZoom;
   const setZoomIndex = p.onChangeZoomIndex ?? setLocalZoom;
@@ -657,40 +659,64 @@ export function ReaderView(p: ReaderViewProps) {
     if (!jumpOpen) setJumpFilter('all');
   }, [jumpOpen]);
 
+  const computeNotesKeyboardOverlap = useCallback(
+    (coords: { height: number; screenY?: number; width?: number } | null, winHeight: number): number => {
+      if (!coords) return 0;
+      if (Platform.OS === 'ios') {
+        const screen = typeof Dimensions?.get === 'function' ? Dimensions.get('screen') : null;
+        if (screen && typeof coords.screenY === 'number' && typeof coords.width === 'number') {
+          const docked = Math.abs(coords.screenY + coords.height - screen.height) < 2 && coords.width >= screen.width * 0.9;
+          return docked ? Math.max(0, coords.height) : 0;
+        }
+        return Math.max(0, coords.height);
+      }
+      if (typeof coords.screenY === 'number') {
+        return Math.max(0, Math.min(coords.height, winHeight - coords.screenY));
+      }
+      return Math.max(0, coords.height);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    windowHeightRef.current = h;
+    if (!notesOpen) {
+      activeKeyboardCoordsRef.current = null;
+      setNotesKeyboardHeight(0);
+      return;
+    }
+    if (activeKeyboardCoordsRef.current) {
+      setNotesKeyboardHeight(computeNotesKeyboardOverlap(activeKeyboardCoordsRef.current, h));
+    }
+  }, [notesOpen, h, computeNotesKeyboardOverlap]);
+
   useEffect(() => {
     if (!notesOpen || Platform.OS === 'web' || typeof Keyboard?.addListener !== 'function') {
+      activeKeyboardCoordsRef.current = null;
       setNotesKeyboardHeight(0);
       return;
     }
     const handleKeyboardFrame = (e?: { endCoordinates?: { height?: number; screenY?: number; width?: number } }) => {
       const coords = e?.endCoordinates;
       if (!coords || typeof coords.height !== 'number') return;
-      if (Platform.OS === 'ios') {
-        const screen = typeof Dimensions?.get === 'function' ? Dimensions.get('screen') : null;
-        if (screen && typeof coords.screenY === 'number' && typeof coords.width === 'number') {
-          const docked = Math.abs(coords.screenY + coords.height - screen.height) < 2 && coords.width >= screen.width * 0.9;
-          setNotesKeyboardHeight(docked ? Math.max(0, coords.height) : 0);
-          return;
-        }
-        setNotesKeyboardHeight(Math.max(0, coords.height));
-        return;
-      }
-      if (typeof coords.screenY === 'number') {
-        const overlap = Math.max(0, Math.min(coords.height, h - coords.screenY));
-        setNotesKeyboardHeight(overlap);
-        return;
-      }
-      setNotesKeyboardHeight(Math.max(0, coords.height));
+      const normalized = { height: coords.height, screenY: coords.screenY, width: coords.width };
+      activeKeyboardCoordsRef.current = normalized;
+      setNotesKeyboardHeight(computeNotesKeyboardOverlap(normalized, windowHeightRef.current));
+    };
+    const handleKeyboardHide = () => {
+      activeKeyboardCoordsRef.current = null;
+      setNotesKeyboardHeight(0);
     };
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const showSub = Keyboard.addListener(showEvent, handleKeyboardFrame);
-    const hideSub = Keyboard.addListener(hideEvent, () => setNotesKeyboardHeight(0));
+    const hideSub = Keyboard.addListener(hideEvent, handleKeyboardHide);
     return () => {
+      activeKeyboardCoordsRef.current = null;
       showSub.remove();
       hideSub.remove();
     };
-  }, [notesOpen, h]);
+  }, [notesOpen, computeNotesKeyboardOverlap]);
 
   const isRole = p.section === 'book';
   const hasCover = Boolean(p.pages[0]?.isCover);
