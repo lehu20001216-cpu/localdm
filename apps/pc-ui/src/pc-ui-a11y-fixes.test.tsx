@@ -325,6 +325,19 @@ describe('PC UI 无障碍修复回归测试', () => {
     expect(revealedBtn).toHaveTextContent('已揭晓')
     expect(revealedBtn).toHaveAccessibleName(/已揭晓/)
 
+    // Host 更多菜单字幕字号按钮（4 档，stage 模式下显示「字」）
+    fireEvent.keyDown(screen.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
+    for (const { value, label } of [
+      { value: 'compact', label: '紧凑' },
+      { value: 'standard', label: '标准' },
+      { value: 'comfort', label: '舒适' },
+      { value: 'theater', label: '剧场' },
+    ]) {
+      const hostSizeBtn = screen.getByTestId(`narration-size-${value}`)
+      expect(hostSizeBtn).toHaveTextContent('字')
+      expect(hostSizeBtn).toHaveAccessibleName(`字号 ${label}`)
+    }
+
     cleanup()
 
     // Settings 页面按钮

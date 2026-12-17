@@ -4369,7 +4369,7 @@ const HostComposerDock = memo(function HostComposerDock({
                   unstyled
                   value={opt.value}
                   data-testid={`narration-size-${opt.value}`}
-                  aria-label={opt.label}
+                  aria-label={stage ? `字号 ${opt.label}` : opt.label}
                   className={(stage ? 'gz' : 'p3-size-pill press') + (narrationSize === opt.value ? ' on' : '')}
                   onSelect={event => event.preventDefault()}
                 >
