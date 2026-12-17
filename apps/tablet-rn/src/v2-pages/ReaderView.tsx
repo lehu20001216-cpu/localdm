@@ -1,6 +1,7 @@
 import { Image, type ImageSource } from 'expo-image';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   AppState,
   Platform,
   Pressable,
@@ -18,7 +19,7 @@ import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { APP_MOTION } from '../theme/appMotion';
 import { Frame, type FrameProps } from '../v2/Frame';
-import { Capsule, IconButton, Rise, Tabs, Toast, V2Pressable } from '../v2/kit';
+import { Capsule, IconButton, type KeyDownEventLike, Rise, Tabs, Toast, V2Pressable, webKeyProps } from '../v2/kit';
 import { MOTION, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
 import { ExtraIconButton } from './icons';
@@ -220,12 +221,40 @@ function SealedFace({
 }) {
   const { c, dark } = useV2();
   const [holdFrac, setHoldFrac] = useState(0);
+  const [armed, setArmed] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const armTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startMsRef = useRef(0);
   const firedRef = useRef(false);
   const holdActiveRef = useRef(false);
-  const latest = useRef({ onUnseal, onShortTap });
-  latest.current = { onUnseal, onShortTap };
+  const armedRef = useRef(false);
+  const suppressNextPressRef = useRef(false);
+  const latest = useRef({ onUnseal, onShortTap, canUnseal });
+  latest.current = { onUnseal, onShortTap, canUnseal };
+
+  const clearArmTimer = useCallback(() => {
+    if (armTimerRef.current !== null) {
+      clearTimeout(armTimerRef.current);
+      armTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelArm = useCallback((announce = true) => {
+    clearArmTimer();
+    suppressNextPressRef.current = false;
+    if (!armedRef.current) return;
+    armedRef.current = false;
+    setArmed(false);
+    if (announce) {
+      const msg = '已取消拆封确认';
+      setStatusMessage(msg);
+      AccessibilityInfo?.announceForAccessibility?.(msg);
+    } else {
+      setStatusMessage('');
+    }
+  }, [clearArmTimer]);
 
   const stopTimer = useCallback((reset: boolean) => {
     if (timerRef.current !== null) {
@@ -237,14 +266,55 @@ function SealedFace({
   }, []);
 
   useEffect(() => {
+    if (!active || !canUnseal) cancelArm(false);
+  }, [active, canUnseal, cancelArm]);
+
+  useEffect(() => {
     const sub = AppState.addEventListener('change', st => {
-      if (st !== 'active') stopTimer(true);
+      if (st !== 'active') {
+        stopTimer(true);
+        cancelArm(false);
+      }
     });
     return () => {
       sub.remove();
       stopTimer(false);
+      cancelArm(false);
+      if (suppressPressTimerRef.current !== null) {
+        clearTimeout(suppressPressTimerRef.current);
+        suppressPressTimerRef.current = null;
+      }
     };
-  }, [stopTimer]);
+  }, [cancelArm, stopTimer]);
+
+  const armUnseal = useCallback(() => {
+    if (!latest.current.canUnseal) {
+      latest.current.onShortTap();
+      return;
+    }
+    clearArmTimer();
+    armedRef.current = true;
+    setArmed(true);
+    const msg = `第 ${pageNum} 页已就绪，再次点击或按回车拆开，按 Esc 取消`;
+    setStatusMessage(msg);
+    AccessibilityInfo?.announceForAccessibility?.(msg);
+    armTimerRef.current = setTimeout(() => {
+      armTimerRef.current = null;
+      cancelArm(true);
+    }, 4000);
+  }, [cancelArm, clearArmTimer, pageNum]);
+
+  const confirmUnseal = useCallback(() => {
+    if (!latest.current.canUnseal) {
+      latest.current.onShortTap();
+      return;
+    }
+    clearArmTimer();
+    armedRef.current = false;
+    setArmed(false);
+    setStatusMessage('');
+    latest.current.onUnseal();
+  }, [clearArmTimer]);
 
   const bgColor =
     paperTone === 'nr'
@@ -275,6 +345,7 @@ function SealedFace({
       if (frac >= 1 && !firedRef.current) {
         firedRef.current = true;
         stopTimer(true);
+        cancelArm(false);
         latest.current.onUnseal();
       }
     }, 30);
@@ -285,6 +356,56 @@ function SealedFace({
     stopTimer(true);
     if (!firedRef.current && (!canUnseal || wasHolding)) {
       latest.current.onShortTap();
+    }
+  };
+
+  const handlePress = () => {
+    if (suppressNextPressRef.current) {
+      suppressNextPressRef.current = false;
+      return;
+    }
+    if (firedRef.current) {
+      firedRef.current = false;
+      return;
+    }
+    if (!latest.current.canUnseal) {
+      latest.current.onShortTap();
+      return;
+    }
+    if (armedRef.current) confirmUnseal();
+    else armUnseal();
+  };
+
+  const handleBlur = () => {
+    stopTimer(true);
+    cancelArm(true);
+  };
+
+  const handleKeyDown = (e: KeyDownEventLike) => {
+    const key = e.key ?? e.nativeEvent?.key;
+    if (key === 'Escape') {
+      if (armedRef.current) {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        cancelArm(true);
+      }
+      return;
+    }
+    if (key === 'Enter' || key === ' ' || key === 'Spacebar') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      suppressNextPressRef.current = true;
+      if (suppressPressTimerRef.current !== null) clearTimeout(suppressPressTimerRef.current);
+      suppressPressTimerRef.current = setTimeout(() => {
+        suppressPressTimerRef.current = null;
+        suppressNextPressRef.current = false;
+      }, 0);
+      if (!latest.current.canUnseal) {
+        latest.current.onShortTap();
+        return;
+      }
+      if (armedRef.current) confirmUnseal();
+      else armUnseal();
     }
   };
 
@@ -340,8 +461,8 @@ function SealedFace({
         )}
       </View>
       {active && (
-        <Text pointerEvents="none" style={[styles.sealedPrompt, { color: inkColor }]}>
-          长按拆开
+        <Text pointerEvents="none" style={[styles.sealedPrompt, { color: armed ? c.acc : inkColor }]}>
+          {armed ? '再次确认拆开' : '长按拆开'}
         </Text>
       )}
     </>
@@ -359,12 +480,21 @@ function SealedFace({
     <Pressable
       testID={`reader-seal-${pageNum}`}
       accessibilityRole="button"
-      accessibilityLabel={`第 ${pageNum} 页，未拆封，长按拆开`}
+      accessibilityLabel={armed ? `第 ${pageNum} 页，未拆封，再次确认拆开` : `第 ${pageNum} 页，未拆封，长按拆开`}
+      accessibilityHint={armed ? statusMessage : '长按拆开，或点击、按回车或空格两次确认'}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
-      style={[styles.sealedBox, { backgroundColor: bgColor }]}
+      onPress={handlePress}
+      onBlur={handleBlur}
+      {...webKeyProps(handleKeyDown)}
+      style={[
+        styles.sealedBox,
+        { backgroundColor: bgColor },
+        armed && { borderWidth: 2, borderColor: c.acc },
+      ]}
     >
       {faceInner}
+      <Text accessibilityLiveRegion="polite" style={styles.srOnly}>{statusMessage}</Text>
     </Pressable>
   );
 }
@@ -1308,6 +1438,13 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  srOnly: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    overflow: 'hidden',
+    opacity: 0,
   },
   sealedNumWrap: {
     position: 'relative',
