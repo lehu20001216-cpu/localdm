@@ -2294,12 +2294,14 @@ public sealed class TabletSpikeState
             foreach (var cardId in ledger.PubliclyOpenedCardIds.Union(ledger.PublicCardVersionsById.Keys))
             {
                 var version = ledger.PublicCardVersionsById.GetValueOrDefault(cardId);
-                if (_cardViews.TryGetValue(cardId, out var current) && current.Version > version)
+                var restored = new TabletCardViewState(ledger.PubliclyOpenedCardIds.Contains(cardId), version);
+                if (_cardViews.TryGetValue(cardId, out var current)
+                    && (current.Version > version || current == restored))
                 {
                     continue;
                 }
 
-                _cardViews[cardId] = new TabletCardViewState(ledger.PubliclyOpenedCardIds.Contains(cardId), version);
+                _cardViews[cardId] = restored;
                 Interlocked.Increment(ref _cardViewsVersion);
                 Interlocked.Increment(ref _stateVersion);
             }
