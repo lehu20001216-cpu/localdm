@@ -3,6 +3,13 @@ import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react'
 import { Minus, Moon, Square, Sun, X } from 'lucide-react'
 import { V2Icon, toV2CnNum } from './components/V2Icon'
 import { Dialog, DialogContent, DialogTitle } from './components/primitives/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from './components/primitives/dropdown-menu'
 import type { Theme } from './Wizard'
 import { playUiSound } from './ui-sound'
 import type { PcActionRequest, PcShellSnapshot, PcWizardEdit, PcWizardState } from './pc-shell-contract'
@@ -159,7 +166,6 @@ export function ProductionWizardP2(props: WizardProps) {
 // Original final PC design: wizard(), markup of the five steps, actions supplied by the production bridge.
 function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', sharedHeader = false }: WizardProps & { wizard: PcWizardState }) {
   const [openGroup, setOpenGroup] = useState<number | null>(null)
-  const [menuPosition, setMenuPosition] = useState<CSSProperties>({})
   const [flowIndex, setFlowIndex] = useState(0)
   const [evidenceExpanded, setEvidenceExpanded] = useState(false)
   const [donePane, setDonePane] = useState(initialDonePane)
@@ -173,8 +179,8 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
   const [assignmentTarget, setAssignmentTarget] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const { isPending, fireLocked } = usePendingActions()
-  const menuRef = useRef<HTMLDivElement>(null)
   const groupButtons = useRef(new Map<number, HTMLButtonElement>())
+  const pendingFocusGroup = useRef<number | null>(null)
   const stage = useRef<HTMLDivElement>(null)
   const evidenceButton = useRef<HTMLButtonElement>(null)
   const assignmentButton = useRef<HTMLButtonElement | null>(null)
@@ -208,24 +214,13 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
   }, [wizard.step, initialDonePane])
 
   useEffect(() => {
-    if (openGroup === null) return
-    const dismiss = (event: PointerEvent) => {
-      if (event.target instanceof Node && !menuRef.current?.contains(event.target)
-        && !groupButtons.current.get(openGroup)?.contains(event.target)) setOpenGroup(null)
+    if (pendingFocusGroup.current === null) return
+    const target = groupButtons.current.get(pendingFocusGroup.current)
+    if (target) {
+      pendingFocusGroup.current = null
+      target.focus()
     }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      setOpenGroup(null)
-      groupButtons.current.get(openGroup)?.focus()
-    }
-    window.addEventListener('pointerdown', dismiss)
-    window.addEventListener('keydown', escape)
-    return () => {
-      window.removeEventListener('pointerdown', dismiss)
-      window.removeEventListener('keydown', escape)
-    }
-  }, [openGroup])
+  }, [wizard.groups])
 
   const { step, groups, flow } = wizard
   const folder = step === 'Folder'
@@ -235,7 +230,6 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
   const done = step === 'Done'
   const railStep = folder ? 0 : grouping ? 1 : extracting ? 2 : reviewing ? 3 : 4
   const counts = extractionProgress(wizard)
-  const menuGroup = openGroup === null ? undefined : groups[openGroup]
   const kinds: Kind[] = ['Role', 'Material', 'Organizer', 'Truth', 'Unconfirmed']
   if (groups.some(group => group.kind === 'Ignore')) kinds.push('Ignore')
   const pending = groups.filter(group => materialKind(group.kind) === 'Unconfirmed').length
@@ -336,17 +330,6 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
       assignmentButton.current?.focus()
       playUiSound('land')
     }
-  }
-
-  function showMenu(index: number, button: HTMLButtonElement) {
-    if (openGroup === index || !stage.current) { setOpenGroup(null); return }
-    const bounds = stage.current.getBoundingClientRect()
-    const anchor = button.getBoundingClientRect()
-    const ratio = bounds.width && stage.current.offsetWidth ? bounds.width / stage.current.offsetWidth : 1
-    const height = Math.min(340, (groups[index].options?.length ?? 0) * 48 + 16)
-    const top = (anchor.top - bounds.top) / ratio
-    setMenuPosition({ left: (anchor.left - bounds.left) / ratio, top: top + 70 + height < 844 ? top + 70 : top - height })
-    setOpenGroup(index)
   }
 
   const evidenceControls = (
@@ -543,11 +526,52 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
               <h2>{categoryLabels[kind]}</h2>
               <div className="sb" onScroll={() => setOpenGroup(null)}>
                 {groups.map((group, i) => materialKind(group.kind) === kind && <div key={i} className="item-anchor">
-                  <button type="button" className="it" title={group.name} aria-haspopup="menu" aria-expanded={openGroup === i}
-                    ref={node => { if (node) groupButtons.current.set(i, node); else groupButtons.current.delete(i) }}
-                    disabled={busy || !group.options?.length} onClick={event => showMenu(i, event.currentTarget)}>
-                    <span className="meta-page">{group.pageCount} 页</span><span>{group.name}</span><span className="sr-only">（修改分类）</span>
-                  </button>
+                  <DropdownMenu
+                    open={openGroup === i}
+                    onOpenChange={open => setOpenGroup(open ? i : null)}
+                    modal={false}
+                  >
+                    <DropdownMenuTrigger asChild>
+                      <button type="button" className="it" title={group.name}
+                        ref={node => { if (node) groupButtons.current.set(i, node); else groupButtons.current.delete(i) }}
+                        disabled={busy || !group.options?.length}>
+                        <span className="meta-page">{group.pageCount} 页</span><span>{group.name}</span><span className="sr-only">（修改分类）</span>
+                      </button>
+                    </DropdownMenuTrigger>
+                    {group.options?.length ? (
+                      <DropdownMenuContent
+                        unstyled
+                        side="bottom"
+                        align="start"
+                        sideOffset={4}
+                        collisionPadding={12}
+                        className="mnu sb"
+                        aria-label={`${group.name} 分类选项`}
+                      >
+                        <DropdownMenuRadioGroup
+                          value={group.kind}
+                          onValueChange={async value => {
+                            pendingFocusGroup.current = i
+                            setOpenGroup(null)
+                            if (await edit('group-kind', value, i)) playUiSound('land')
+                            groupButtons.current.get(i)?.focus()
+                          }}
+                        >
+                          {group.options.map(option => (
+                            <DropdownMenuRadioItem
+                              key={option.value}
+                              unstyled
+                              value={option.value}
+                              className={group.kind === option.value ? 'on' : ''}
+                              disabled={busy}
+                            >
+                              {option.label}
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuContent>
+                    ) : null}
+                  </DropdownMenu>
                 </div>)}
               </div>
             </div>)}
@@ -720,13 +744,6 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
               disabled={busy || !nextAction?.enabled} onClick={() => void command('wizard.next')}>继续<span className="sr-only">，下一步 {WIZARD_STEPS[railStep + 1]}</span></button>}
         </div>
       </div>
-      {openGroup !== null && menuGroup && <div ref={menuRef} role="menu" className="mnu sb" style={menuPosition} aria-label={`${menuGroup.name} 分类选项`}>
-        {menuGroup.options?.map(option => <button key={option.value} type="button" role="menuitem" className={menuGroup.kind === option.value ? 'on' : ''}
-          disabled={busy} onClick={async () => {
-            setOpenGroup(null)
-            if (await edit('group-kind', option.value, openGroup)) playUiSound('land')
-          }}>{option.label}</button>)}
-      </div>}
       <Dialog open={evidenceExpanded} onOpenChange={open => { if (!open) { setEvidenceExpanded(false); evidenceButton.current?.focus() } }}>
         {evidenceExpanded && (
           <DialogContent

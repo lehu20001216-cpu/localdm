@@ -22,6 +22,7 @@ import Animated, {
 import { AppIcon } from './AppIcon';
 import { withAlpha } from './chatPalette';
 import { GlassSurface } from './GlassSurface';
+import { WebDialogContainer } from './WebDialogContainer';
 import { NightFilterImage } from './NightFilterImage';
 import { SingleSideCardCover } from './SingleSideCardCover';
 import { useAppStateRef, useAppSelector } from '../data/useAppSelector';
@@ -589,6 +590,11 @@ export function ClueAttachmentTray({
   return (
     <View style={styles.tray}>
       {mounted ? (
+        <WebDialogContainer
+          visible={pickerOpen}
+          onClose={onClosePicker}
+          accessibilityLabel="选择要引用的线索"
+        >
         <Animated.View style={pickerAnimStyle}>
           <GlassSurface
             borderRadius={24}
@@ -682,6 +688,7 @@ export function ClueAttachmentTray({
             </ScrollView>
           </GlassSurface>
         </Animated.View>
+        </WebDialogContainer>
       ) : null}
 
       {selectedCard && selectedCardIds === undefined && onClearCard ? (

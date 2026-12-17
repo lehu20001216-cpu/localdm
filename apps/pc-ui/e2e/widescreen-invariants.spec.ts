@@ -537,23 +537,27 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     const catalogPill = page.getByTestId('catalog-pill')
     await catalogPill.click()
     await expect(catalogPill).toHaveAttribute('aria-expanded', 'true')
-    const catalog = page.getByRole('region', { name: '全部环节目录' })
+    const catalog = page.getByRole('dialog', { name: '全部环节目录' })
     await expect(catalog).toBeVisible()
 
     const nodeBtn = catalog.getByRole('button', { name: /^第 5 环，/ })
     await nodeBtn.click()
     await expect(catalog).toBeVisible()
+    await expect(page.getByTestId('catalog-jump')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('catalog-jump')).toHaveCount(0)
+    await expect(catalog).toBeVisible()
 
     await page.getByRole('button', { name: '收起目录' }).click()
-    await expect(page.getByRole('region', { name: '全部环节目录' })).toHaveCount(0)
+    await expect(page.getByRole('dialog', { name: '全部环节目录' })).toHaveCount(0)
     await expect(catalogPill).toHaveAttribute('aria-expanded', 'false')
 
     // 展开目录并点外部收起
     await catalogPill.click()
-    await expect(page.getByRole('region', { name: '全部环节目录' })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: '全部环节目录' })).toBeVisible()
     await page.mouse.click(960, 100)
     await expect(catalogPill).toHaveAttribute('aria-expanded', 'false')
-    await expect(page.getByRole('region', { name: '全部环节目录' })).toHaveCount(0)
+    await expect(page.getByRole('dialog', { name: '全部环节目录' })).toHaveCount(0)
 
     // 2B. 打开「…」更多菜单 -> 点外部关闭
     const moreBtn = page.getByRole('button', { name: '更多主持操作' })

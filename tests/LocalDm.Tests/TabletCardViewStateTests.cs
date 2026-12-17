@@ -70,14 +70,16 @@ public sealed class TabletCardViewStateTests : IDisposable
         var root = TempDir();
         try
         {
-            // 父目录不存在：写盘必然失败（DirectoryNotFoundException 属于 IOException）。
-            var store = Path.Combine(root, "无此目录", "tablet-card-grants.json");
+            // 目标路径本身已被同名目录占用：原子替换必然失败，且不能残留临时文件。
+            var store = Path.Combine(root, "tablet-card-grants.json");
+            Directory.CreateDirectory(store);
             var state = new TabletSpikeState(new PrivateCardContent(), store);
             Assert.True(state.TryClaim("devicePersistA0123456", "role-1"));
             Assert.True(state.SetSessionStarted("session-private", true, "session-private"));
 
             Assert.False(state.SetCardGrant("private-card", "role-1", true));
             Assert.False(state.HasCardGrant("private-card", "role-1"));
+            Assert.Empty(Directory.GetFiles(root, "*.tmp"));
         }
         finally
         {

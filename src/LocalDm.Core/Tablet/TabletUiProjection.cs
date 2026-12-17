@@ -1,5 +1,6 @@
 using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
+using LocalDm.Core.Hosting;
 
 namespace LocalDm.Core.Tablet;
 
@@ -68,4 +69,5 @@ public sealed record TabletUiProjection
     public HostAutonomyMode HostAutonomyMode { get; init; } = HostAutonomyMode.Assisted;
     public CuePlaybackCursor? CuePlaybackCursor { get; init; }
     public IReadOnlyList<string> HintTopics { get; init; } = [];
+    public IReadOnlyList<HintTopicState> HintTopicStates { get; init; } = [];
 }

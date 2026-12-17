@@ -152,15 +152,37 @@ export async function getAllPrefKeys(): Promise<readonly string[]> {
   return keys.filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
 }
 
+async function scrubLegacyPlaintextPref(key: string): Promise<void> {
+  try {
+    await removePref(key);
+  } catch {
+    // non-fatal cleanup
+  }
+}
+
 export async function getSecurePref(key: string): Promise<string | null> {
   const secure = getSecureStore();
   if (secure) {
+    let val: string | null;
     try {
-      const val = await secure.getItemAsync(key);
-      if (val != null) return val;
+      val = await secure.getItemAsync(key);
     } catch {
-      // fallback
+      return getPref(key);
     }
+    if (val != null) {
+      await scrubLegacyPlaintextPref(key);
+      return val;
+    }
+    const legacy = await getPref(key);
+    if (legacy != null) {
+      try {
+        await secure.setItemAsync(key, legacy);
+      } catch {
+        return legacy;
+      }
+      await scrubLegacyPlaintextPref(key);
+    }
+    return legacy;
   }
   return getPref(key);
 }
@@ -171,8 +193,11 @@ export async function setSecurePref(key: string, value: string): Promise<void> {
     try {
       await secure.setItemAsync(key, value);
     } catch {
-      // fallback
+      await setPref(key, value);
+      return;
     }
+    await scrubLegacyPlaintextPref(key);
+    return;
   }
   await setPref(key, value);
 }

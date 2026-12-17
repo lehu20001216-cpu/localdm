@@ -424,3 +424,196 @@ test('默认 CLI 门禁路径拒绝无版本号 PNG、缺失 bookSource 与 --mo
   assert.notEqual(mergeCliUnver.status, 0)
   assert.match(`${mergeCliUnver.stdout}\n${mergeCliUnver.stderr}`, /缺少当前提交版本号/)
 })
+
+test('Run-2 对抗负测：省略 mode/metadata 与伪造/占位 URL 绕过必须失败关闭并返回非 0 退出码', t => {
+  const { root, git } = initTempRepo(t)
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  for (const name of ['provenance.mjs', 'merge-gate.mjs', 'prepare-blind-review.mjs', 'verify-design-oracle.mjs', 'design-parity.mjs', 'design-evidence.mjs', 'design-webview.mjs', 'real-book-guard.mjs']) {
+    fs.copyFileSync(path.join(here, name), path.join(scriptsDir, name))
+  }
+  git('add', 'scripts')
+  git('commit', '-qm', 'add gate scripts for run-2 adversarial tests')
+
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key]
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-run2-adv-'))
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }))
+
+  const headProv = getGitProvenance(root)
+  const sha = headProv.gitHead
+  const shortSha = sha.slice(0, 8)
+  const bookSource = {
+    title: '长夜钟楼实本测试卷',
+    packageHash: '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
+    sourceType: 'real-book',
+  }
+
+  // 1) 省略 prov.mode 的 PNG -> API、provenance.mjs --verify-artifacts、verify-design-oracle --verify-provenance、merge-gate 全部非 0 拒收
+  const omittedModeDir = path.join(scratch, 'omitted-mode')
+  fs.mkdirSync(omittedModeDir, { recursive: true })
+  const omittedModePng = path.join(omittedModeDir, `pc-library-pair-${shortSha}.png`)
+  fs.writeFileSync(omittedModePng, stampPngProvenance(MINIMAL_PNG, { ...headProv, tool: 'verify-design-oracle', bookSource }))
+
+  assert.throws(() => verifyArtifactProvenance(root, omittedModePng, { requireRealBook: true }), /缺少或非法采集模式/)
+
+  const provCliOmittedMode = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'provenance.mjs'), '--verify-artifacts', omittedModePng],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(provCliOmittedMode.status, 0)
+  assert.match(`${provCliOmittedMode.stdout}\n${provCliOmittedMode.stderr}`, /缺少或非法采集模式/)
+
+  const oracleCliOmittedMode = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'verify-design-oracle.mjs'), '--verify-provenance', omittedModePng],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(oracleCliOmittedMode.status, 0)
+  assert.match(`${oracleCliOmittedMode.stdout}\n${oracleCliOmittedMode.stderr}`, /缺少或非法采集模式/)
+
+  const mergeCliOmittedMode = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'merge-gate.mjs'), '--base', 'main', '--oracle-dir', omittedModeDir, '--skip-ssot'],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(mergeCliOmittedMode.status, 0)
+  assert.match(`${mergeCliOmittedMode.stdout}\n${mergeCliOmittedMode.stderr}`, /缺少或非法采集模式/)
+
+  // 2) 省略 bookSource.sourceType 或 prov.tool -> 拒收
+  const omittedSourceTypePng = path.join(scratch, `no-source-type-${shortSha}.png`)
+  fs.writeFileSync(
+    omittedSourceTypePng,
+    stampPngProvenance(MINIMAL_PNG, {
+      ...headProv,
+      mode: 'real-books',
+      tool: 'verify-design-oracle:real-books',
+      bookSource: { title: bookSource.title, packageHash: bookSource.packageHash },
+    }),
+  )
+  assert.throws(() => verifyArtifactProvenance(root, omittedSourceTypePng, { requireRealBook: true }), /sourceType/)
+
+  const omittedToolPng = path.join(scratch, `no-tool-${shortSha}.png`)
+  fs.writeFileSync(
+    omittedToolPng,
+    stampPngProvenance(MINIMAL_PNG, { ...headProv, mode: 'real-books', bookSource }),
+  )
+  assert.throws(() => verifyArtifactProvenance(root, omittedToolPng, { requireRealBook: true }), /采集工具标识 tool/)
+
+  // 3) provenance.json 缺少 sha256 或路径穿越 -> 拒收
+  const badManifestDir = path.join(scratch, 'bad-manifest')
+  fs.mkdirSync(badManifestDir, { recursive: true })
+  const validPngName = `pc-host-pair-${shortSha}.png`
+  const validPngBuf = stampPngProvenance(MINIMAL_PNG, {
+    ...headProv,
+    mode: 'real-books',
+    tool: 'verify-design-oracle:real-books',
+    bookSource,
+  })
+  fs.writeFileSync(path.join(badManifestDir, validPngName), validPngBuf)
+  fs.writeFileSync(
+    path.join(badManifestDir, 'provenance.json'),
+    JSON.stringify({
+      ...headProv,
+      mode: 'real-books',
+      tool: 'verify-design-oracle:real-books',
+      bookSource,
+      artifacts: [{ file: validPngName }],
+    }),
+  )
+  assert.throws(() => verifyArtifactProvenance(root, badManifestDir, { requireRealBook: true }), /缺少有效 sha256/)
+
+  fs.writeFileSync(
+    path.join(badManifestDir, 'provenance.json'),
+    JSON.stringify({
+      ...headProv,
+      mode: 'real-books',
+      tool: 'verify-design-oracle:real-books',
+      bookSource,
+      artifacts: [{ file: '../escape.png', sha256: 'a'.repeat(64) }],
+    }),
+  )
+  assert.throws(() => verifyArtifactProvenance(root, badManifestDir, { requireRealBook: true }), /路径越界/)
+
+  // 4) provenance.mjs --verify-artifacts 默认不传 --require-real-book / --require-versioned-names 也必须失败关闭
+  const unverPng = path.join(scratch, 'pc-library-pair.png')
+  fs.writeFileSync(unverPng, validPngBuf)
+  const provCliUnver = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'provenance.mjs'), '--verify-artifacts', unverPng],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(provCliUnver.status, 0)
+  assert.match(`${provCliUnver.stdout}\n${provCliUnver.stderr}`, /缺少当前提交版本号/)
+
+  // 5) --mode / --oracle-dir / --pr-body 省略参数值 -> 非 0 退出（禁止静默回退或跳过）
+  const stampEmptyMode = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'provenance.mjs'), '--stamp-png', unverPng, '--book-title', bookSource.title, '--book-hash', bookSource.packageHash, '--mode'],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(stampEmptyMode.status, 0)
+  assert.match(`${stampEmptyMode.stdout}\n${stampEmptyMode.stderr}`, /--mode 缺少有效参数值/)
+
+  const mergeMissingOracleArg = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'merge-gate.mjs'), '--base', 'main', '--oracle-dir', '--skip-ssot'],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(mergeMissingOracleArg.status, 0)
+  assert.match(`${mergeMissingOracleArg.stdout}\n${mergeMissingOracleArg.stderr}`, /--oracle-dir 必须指定有效/)
+
+  const mergeMissingPrBodyArg = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'merge-gate.mjs'), '--base', 'main', '--pr-body', '--skip-ssot'],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(mergeMissingPrBodyArg.status, 0)
+  assert.match(`${mergeMissingPrBodyArg.stdout}\n${mergeMissingPrBodyArg.stderr}`, /--pr-body 必须指定有效/)
+
+  // 6) 伪造/占位/未受信任 URL 与缺少 expectedHead 绕过 -> validatePrEvidenceBody 与 merge-gate CLI 全部非 0 拒收
+  const missingHeadRes = validatePrEvidenceBody(
+    `![PC](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/pc-library-pair-${shortSha}.png)`,
+    { requireImages: true },
+  )
+  assert.equal(missingHeadRes.ok, false)
+  assert.match(missingHeadRes.errors.join('\n'), /expectedHead/)
+
+  const fakeUrlCases = [
+    { name: 'example.com 占位域名', body: `![PC](https://example.com/pc-library-pair-${shortSha}.png)`, expect: /占位\/示例域名/ },
+    { name: 'invalid 保留域名', body: `![PC](https://assets.invalid/pc-library-pair-${shortSha}.png)`, expect: /占位\/示例域名/ },
+    { name: 'placehold.co 占位图服务', body: `![PC](https://placehold.co/600x400/pc-library-pair-${shortSha}.png)`, expect: /占位\/示例域名/ },
+    { name: '任意外部未受信任域名', body: `![PC](https://evil-cdn.attacker.org/pc-library-pair-${shortSha}.png)`, expect: /未受信任或伪造的外部图片域名/ },
+    { name: '裸 IPv4 地址', body: `![PC](https://192.168.1.10/pc-library-pair-${shortSha}.png)`, expect: /裸 IP 地址/ },
+    { name: '带凭据 URL', body: `![PC](https://user:pass@raw.githubusercontent.com/org/repo/stitch/pr-assets/pc-library-pair-${shortSha}.png)`, expect: /携带凭据/ },
+    { name: '非图片扩展名 .txt', body: `![PC](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/pc-library-pair-${shortSha}.txt)`, expect: /非图片扩展名/ },
+    { name: 'github.com blob 网页链接', body: `![PC](https://github.com/org/repo/blob/main/pc-library-pair-${shortSha}.png)`, expect: /非实证资产路径/ },
+    { name: 'raw.githubusercontent.com 占位路径 fake', body: `![PC](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/fake-${shortSha}.png)`, expect: /占位\/伪造路径段/ },
+    { name: '空行内 Markdown 图片链接', body: `![PC](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/pc-library-pair-${shortSha}.png)\n![Empty]()`, expect: /本地\/相对\/失效图片路径/ },
+  ]
+
+  for (const tc of fakeUrlCases) {
+    const res = validatePrEvidenceBody(tc.body, { expectedHead: sha, requireImages: true })
+    assert.equal(res.ok, false, `expected validatePrEvidenceBody rejection for ${tc.name}`)
+    assert.match(res.errors.join('\n'), tc.expect, `unexpected error for ${tc.name}`)
+
+    const prFile = path.join(scratch, `pr-body-${fakeUrlCases.indexOf(tc)}.md`)
+    fs.writeFileSync(prFile, tc.body, 'utf8')
+    const cliRes = spawnSync(
+      process.execPath,
+      [path.join(scriptsDir, 'merge-gate.mjs'), '--base', 'main', '--pr-body', prFile, '--skip-ssot'],
+      { cwd: root, encoding: 'utf8', env },
+    )
+    assert.notEqual(cliRes.status, 0, `merge-gate CLI must reject ${tc.name}`)
+    assert.match(`${cliRes.stdout}\n${cliRes.stderr}`, tc.expect)
+  }
+
+  // 7) 跨仓库伪造 URL（配置 origin 为 lehu20001216-cpu/localdm 时拒绝指向其他 owner/repo 的链接）
+  const wrongRepoRes = validatePrEvidenceBody(
+    `![PC](https://raw.githubusercontent.com/other-owner/other-repo/stitch/pr-assets/pc-library-pair-${shortSha}.png)`,
+    { expectedHead: sha, expectedRepo: 'lehu20001216-cpu/localdm', requireImages: true },
+  )
+  assert.equal(wrongRepoRes.ok, false)
+  assert.match(wrongRepoRes.errors.join('\n'), /跨仓库\/伪造仓库/)
+})

@@ -1,4 +1,5 @@
 import { ActionPressable } from '../components/ActionPressable';
+import { toggleButtonA11y } from '../components/webAria';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import { IOSOutputFormat, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
@@ -1166,6 +1167,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
           <View style={styles.fieldInner}>
             {dockCards ? null : chips}
             <TextInput
+              accessibilityLabel="输入私聊内容"
               value={draft}
               onChangeText={(text) => {
                 updateDraft(text);
@@ -1207,13 +1209,11 @@ const WhisperComposer = React.memo(function WhisperComposer({
             ) : null}
             <ActionPressable
               testID="whisper-mic-btn"
-              accessibilityRole="button"
-              accessibilityLabel={voiceMode === 'preparing' || voiceMode === 'recording' ? '结束录音' : '开始私聊语音输入'}
-              accessibilityState={{
-                selected: voiceMode === 'preparing' || voiceMode === 'recording',
+              {...toggleButtonA11y(voiceMode === 'preparing' || voiceMode === 'recording', {
                 disabled: voiceMode === 'transcribing' || (voiceMode === 'idle' && hostBusy && !hostSpeaking),
                 busy: voiceMode === 'transcribing',
-              }}
+              })}
+              accessibilityLabel={voiceMode === 'preparing' || voiceMode === 'recording' ? '结束录音' : '开始私聊语音输入'}
               disabled={voiceMode === 'transcribing'}
               hitSlop={6}
               onPress={() => {

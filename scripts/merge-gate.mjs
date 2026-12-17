@@ -43,6 +43,14 @@ function matchRetired(filePath, patterns) {
   return null
 }
 
+function inferGithubRepoSlug(repoRoot) {
+  const res = gitRun(repoRoot, ['remote', 'get-url', 'origin'])
+  if (res.status !== 0) return ''
+  const remoteUrl = res.stdout.trim()
+  const match = remoteUrl.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/i)
+  return match ? match[1] : ''
+}
+
 export function runMergeGate(repoRoot, options = {}) {
   const baseRef = options.base || 'main'
   const branchRef = options.branch || gitRun(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim()
@@ -188,8 +196,12 @@ export function runMergeGate(repoRoot, options = {}) {
 
   // 5. 可选：核验 PR 正文附图链接（远程 HTTPS URL + 当前 commit SHA 防缓存穿透 + 零合成/占位黑名单）
   if (prBody !== null) {
+    const expectedRepo = options.expectedRepo !== undefined
+      ? String(options.expectedRepo)
+      : inferGithubRepoSlug(repoRoot)
     const prRes = validatePrEvidenceBody(prBody, {
       expectedHead: branchSha,
+      expectedRepo,
       requireImages: options.requirePrImages ?? true,
     })
     checks.push({
@@ -226,11 +238,22 @@ function runCli() {
     return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : fallback
   }
 
+  const requireArgValue = name => {
+    const val = argValue(name, '')
+    if (!val || val.startsWith('--')) {
+      throw Error(`--${name} 必须指定有效的参数值`)
+    }
+    return val
+  }
+
+  const oracleDir = hasFlag('oracle-dir') ? requireArgValue('oracle-dir') : ''
+  const prBodyFile = hasFlag('pr-body') ? requireArgValue('pr-body') : ''
+
   const result = runMergeGate(repoRoot, {
-    base: argValue('base', 'main'),
-    branch: argValue('branch', ''),
-    oracleDir: argValue('oracle-dir', ''),
-    prBodyFile: argValue('pr-body', ''),
+    base: hasFlag('base') ? requireArgValue('base') : 'main',
+    branch: hasFlag('branch') ? requireArgValue('branch') : '',
+    oracleDir,
+    prBodyFile,
     skipSsot: hasFlag('skip-ssot'),
     requireSsot: hasFlag('require-ssot'),
     allowDirty: hasFlag('allow-dirty'),

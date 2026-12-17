@@ -8,6 +8,7 @@ using System.Windows;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
+using LocalDm.Core.Hosting;
 using LocalDm.Core.Tablet;
 using LocalDm.Core.Updates;
 using LocalDm.Tablet;
@@ -69,7 +70,8 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     IReadOnlyList<PcCheckpointItem>? CheckpointItems = null,
     bool ProactiveSpeechEnabled = false,
     bool TabletMentionOnly = true,
-    bool SpeechPaused = false);
+    bool SpeechPaused = false,
+    IReadOnlyList<HintTopicState>? HintTopicStates = null);
 public sealed record PcHostFlowState(
     IReadOnlyList<string> BackfillableMaterialIds,
     bool CheckpointGateBlocked,
@@ -368,7 +370,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.HintTopics,
                 host.CheckpointItems.Select(c => new PcCheckpointItem(c.Index, c.Label, c.Solved)).ToArray(),
                 host.ProactiveSpeechEnabled,
-                host.TabletMentionOnly, host.IsSpeechPaused),
+                host.TabletMentionOnly, host.IsSpeechPaused, host.HintTopicStates),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
