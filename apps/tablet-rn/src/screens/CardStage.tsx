@@ -17,6 +17,7 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
@@ -111,6 +112,7 @@ export function CardStage() {
   const gridPinch = useMemo(() => Gesture.Pinch().onEnd((e, ok) => { if (ok !== false) runOnJS(resize)(e.scale); }), [resize]);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
   const search = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [readFilter, setReadFilter] = useState<ReadFilter>('all');
   const gridScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -795,15 +797,19 @@ export function CardStage() {
             </ActionPressable>
           ))}
         </View>
-        <GlassSurface borderRadius={SHAPE.field} style={{ flex: 1, maxWidth: grid ? 312 : Math.max(140, Math.min(280, w - 524)),
-          height: SHAPE.androidTouch, flexDirection: 'row', alignItems: 'center', paddingLeft: SPACE[4], gap: SPACE[2] }}>
+        <GlassSurface borderRadius={SHAPE.field} style={[{ flex: 1, maxWidth: grid ? 312 : Math.max(140, Math.min(280, w - 524)),
+          height: SHAPE.androidTouch, flexDirection: 'row', alignItems: 'center', paddingLeft: SPACE[4], gap: SPACE[2] },
+          Platform.OS === 'web' && searchFocused
+            ? ({ outlineStyle: 'solid', outlineOffset: -2, outlineWidth: 2, outlineColor: palette.ink } as unknown as ViewStyle)
+            : null]}>
           <AppIcon name="search" size={TYPE_SCALE.prose} color={palette.ink3} />
           <TextInput ref={search} testID="cards-search-input" accessibilityLabel="搜索线索" value={query}
-            onFocus={() => setSearchOpen(true)}
+            onFocus={() => { setSearchOpen(true); setSearchFocused(true); }}
+            onBlur={() => setSearchFocused(false)}
             onChangeText={value => { userScroll.current = false; setQuery(value); }}
             placeholder="搜索线索" placeholderTextColor={palette.ink3}
             style={[styles.searchInputInline, { color: palette.ink, fontFamily: FONT.sans },
-              Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as Record<string, unknown>) : null]}
+              Platform.OS === 'web' && searchFocused ? ({ outlineStyle: 'none' } as unknown as Record<string, unknown>) : null]}
           />
           {(searchOpen || !!query) && (
             <ActionPressable testID="cards-search-close" onPress={() => { playSfx('tap'); closeSearch(); }}

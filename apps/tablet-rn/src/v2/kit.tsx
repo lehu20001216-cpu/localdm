@@ -5,8 +5,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AppState, Platform, Pressable, StyleSheet, Text, View,
-  type PressableProps, type StyleProp, type TextStyle, type ViewStyle,
+  AppState, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  type PressableProps, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import Animated, {
   Easing, ReduceMotion, useAnimatedProps, useAnimatedStyle, useSharedValue, withDelay, withTiming,
@@ -98,6 +98,231 @@ export function V2Pressable({
     />
   );
 }
+
+// ---------- 输入框 ----------
+export interface V2TextInputProps extends TextInputProps {
+  /** 聚焦态变化回调，方便外层容器同步强调边框或高亮态 */
+  onFocusChange?: (focused: boolean) => void;
+  /** 网页端 2px 焦点环颜色，默认取高对比度的 c.acc（日夜主题均 >= 3:1） */
+  focusRingColor?: string;
+  /** 网页端内缩焦点环圆角，避免在胶囊等裁切容器内出现直角溢边 */
+  focusRingRadius?: number;
+  /** 网页端中文输入法组合态开始事件 */
+  onCompositionStart?: (event: unknown) => void;
+  /** 网页端中文输入法组合态结束事件 */
+  onCompositionEnd?: (event: unknown) => void;
+}
+
+/** 统一焦点指示的 v2 文本输入基元：网页端聚焦时绘制 2px 实线内缩焦点环，完整透传 ref、回调与 IME 组合事件。 */
+export const V2TextInput = React.forwardRef<React.ComponentRef<typeof TextInput>, V2TextInputProps>(
+  function V2TextInput(
+    {
+      style,
+      onFocus,
+      onBlur,
+      onFocusChange,
+      focusRingColor,
+      focusRingRadius,
+      onCompositionStart,
+      onCompositionEnd,
+      ...rest
+    },
+    ref,
+  ) {
+    const { c } = useV2();
+    const [focused, setFocused] = useState(false);
+
+    const handleFocus: NonNullable<TextInputProps['onFocus']> = (event) => {
+      setFocused(true);
+      onFocusChange?.(true);
+      onFocus?.(event);
+    };
+
+    const handleBlur: NonNullable<TextInputProps['onBlur']> = (event) => {
+      setFocused(false);
+      onFocusChange?.(false);
+      onBlur?.(event);
+    };
+
+    const webFocusStyle: TextStyle | null =
+      Platform.OS === 'web' && focused
+        ? ({
+            outlineStyle: 'solid',
+            outlineWidth: 2,
+            outlineColor: focusRingColor ?? c.acc,
+            outlineOffset: -2,
+            ...(focusRingRadius != null ? { borderRadius: focusRingRadius } : null),
+          } as unknown as TextStyle)
+        : null;
+
+    const webCompositionProps =
+      Platform.OS === 'web'
+        ? ({
+            ...(onCompositionStart ? { onCompositionStart } : null),
+            ...(onCompositionEnd ? { onCompositionEnd } : null),
+          } as Record<string, unknown>)
+        : null;
+
+    return (
+      <TextInput
+        ref={ref}
+        {...rest}
+        {...webCompositionProps}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+        style={[style, webFocusStyle]}
+      />
+    );
+  },
+);
+
+export interface V2CodeInputProps {
+  value: string;
+  onChangeText: (value: string) => void;
+  length?: number;
+  /** 掩码显示（如私密密码输入） */
+  secureTextEntry?: boolean;
+  /** 在当前待输入位显示闪烁光标 */
+  showCaret?: boolean;
+  /** 可选光标动画样式 */
+  caretStyle?: React.ComponentProps<typeof Animated.View>['style'];
+  keyboardType?: TextInputProps['keyboardType'];
+  editable?: boolean;
+  testID?: string;
+  inputTestID?: string;
+  accessibilityLabel: string;
+  containerStyle?: StyleProp<ViewStyle>;
+  slotStyle?: StyleProp<ViewStyle>;
+  slotWidth?: number;
+  slotHeight?: number;
+  charFontSize?: number;
+  caretHeight?: number;
+  focusRingColor?: string;
+  onFocus?: TextInputProps['onFocus'];
+  onBlur?: TextInputProps['onBlur'];
+  onFocusChange?: (focused: boolean) => void;
+}
+
+/**
+ * 统一焦点指示的 v2 分格验证码/密码输入基元：
+ * 外层使用纯非交互 View（不嵌套 button 角色），透明全覆盖 TextInput 直接承接键盘 Tab 与点按聚焦，
+ * 聚焦时在可见容器绘制 2px 高对比度焦点环并高亮当前格。
+ */
+export const V2CodeInput = React.forwardRef<React.ComponentRef<typeof TextInput>, V2CodeInputProps>(
+  function V2CodeInput(
+    {
+      value,
+      onChangeText,
+      length = 4,
+      secureTextEntry = false,
+      showCaret = false,
+      caretStyle,
+      keyboardType = 'number-pad',
+      editable = true,
+      testID,
+      inputTestID,
+      accessibilityLabel,
+      containerStyle,
+      slotStyle,
+      slotWidth = 92,
+      slotHeight = 124,
+      charFontSize = 92,
+      caretHeight = 70,
+      focusRingColor,
+      onFocus,
+      onBlur,
+      onFocusChange,
+    },
+    ref,
+  ) {
+    const { c } = useV2();
+    const [focused, setFocused] = useState(false);
+    const activeSlot = Math.min(value.length, Math.max(0, length - 1));
+
+    const handleFocus: NonNullable<TextInputProps['onFocus']> = (event) => {
+      setFocused(true);
+      onFocusChange?.(true);
+      onFocus?.(event);
+    };
+
+    const handleBlur: NonNullable<TextInputProps['onBlur']> = (event) => {
+      setFocused(false);
+      onFocusChange?.(false);
+      onBlur?.(event);
+    };
+
+    const webFocusStyle: ViewStyle | null =
+      Platform.OS === 'web' && focused
+        ? ({
+            outlineStyle: 'solid',
+            outlineWidth: 2,
+            outlineColor: focusRingColor ?? c.acc,
+            outlineOffset: -2,
+            borderRadius: 8,
+          } as unknown as ViewStyle)
+        : null;
+
+    return (
+      <View testID={testID} style={[styles.codeRow, containerStyle, webFocusStyle]}>
+        {Array.from({ length }, (_, idx) => {
+          const char = value[idx] ?? '';
+          const isCurrent = idx === value.length;
+          const isFocusedSlot = focused && idx === activeSlot;
+          const highlightBorder = isFocusedSlot || (showCaret && isCurrent);
+          return (
+            <View
+              key={idx}
+              pointerEvents="none"
+              style={[
+                styles.codeCell,
+                {
+                  width: slotWidth,
+                  height: slotHeight,
+                  borderBottomColor: highlightBorder ? c.acc : c.ink3,
+                  backgroundColor: isFocusedSlot ? c.soft : 'transparent',
+                },
+                slotStyle,
+              ]}
+            >
+              {char ? (
+                secureTextEntry ? (
+                  <View style={[styles.codeDot, { backgroundColor: c.ink }]} />
+                ) : (
+                  <Text style={[styles.codeChar, { fontSize: charFontSize, color: c.ink }]}>
+                    {char}
+                  </Text>
+                )
+              ) : showCaret && isCurrent ? (
+                <Animated.View
+                  style={[
+                    styles.codeCaret,
+                    { height: caretHeight, backgroundColor: c.acc },
+                    caretStyle,
+                  ]}
+                />
+              ) : null}
+            </View>
+          );
+        })}
+        <TextInput
+          ref={ref}
+          testID={inputTestID}
+          value={value}
+          onChangeText={onChangeText}
+          keyboardType={keyboardType}
+          maxLength={length}
+          secureTextEntry={secureTextEntry}
+          editable={editable}
+          caretHidden={Platform.OS !== 'web'}
+          accessibilityLabel={accessibilityLabel}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
+          style={styles.codeHiddenInput}
+        />
+      </View>
+    );
+  },
+);
 
 type ButtonProps = Pick<PressableProps, 'onPress' | 'disabled' | 'testID' | 'accessibilityState'> & {
   label: string;
@@ -471,4 +696,19 @@ const styles = StyleSheet.create({
   toast: { paddingVertical: 11, paddingHorizontal: 24, borderRadius: 24,
     boxShadow: SHADOW.toast },
   dialog: { width: 520, maxWidth: '88%', borderRadius: 28, paddingTop: 42, paddingHorizontal: 44, paddingBottom: 30, alignItems: 'center', gap: 14 },
+  codeRow: { flexDirection: 'row', position: 'relative' },
+  codeCell: { borderBottomWidth: 2, alignItems: 'center', justifyContent: 'center', borderRadius: 4 },
+  codeChar: { fontFamily: SONG, fontWeight: '500' },
+  codeDot: { width: 16, height: 16, borderRadius: 8 },
+  codeCaret: { width: 2 },
+  codeHiddenInput: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 1,
+    opacity: 0.01,
+    fontSize: 20,
+  },
 });

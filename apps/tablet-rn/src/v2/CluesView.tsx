@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS, useAnimatedStyle, useSharedValue, withDecay, withDelay, withRepeat, withTiming, type SharedValue,
@@ -10,7 +10,7 @@ import { ClueCompare, ClueZoom, type Box } from './ClueZoom';
 import { FadeMask } from './FadeMask';
 import { Frame, type FrameProps } from './Frame';
 import { FAN_STATIC_MAX, slidingFan, slidingSlot, staticFan, type FanSlot } from './fanLayout';
-import { Icon, IconButton, Rise, Tabs, TextButton, Toast, V2Pressable } from './kit';
+import { Icon, IconButton, Rise, Tabs, TextButton, Toast, V2Pressable, V2TextInput } from './kit';
 import { MOTION, SONG, mix, useV2 } from './theme';
 
 export type ClueFilter = 'all' | 'new' | 'opened';
@@ -48,6 +48,7 @@ export function CluesView(p: CluesViewProps) {
   const { clues, groups, groupName, matches, layout, onViewer, openId, onOpened, scope } = p;
   const [filter, setFilter] = useState<ClueFilter>('all');
   const [query, setQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
   const [group, setGroup] = useState<string | null>(null);
   const [zoom, setZoom] = useState<{ ids: string[]; index: number; from: Box | null } | null>(null);
   const [pair, setPair] = useState<{ first: string; second?: string } | null>(null);
@@ -133,9 +134,10 @@ export function CluesView(p: CluesViewProps) {
 
         <View pointerEvents="box-none" style={[styles.filters, { top: 78 + dt }]}>
           <Tabs testID="cards-read" items={FILTERS} value={filter} onChange={value => narrow(value, query)} />
-          <View style={[styles.search, { borderColor: c.ink3 }]}>
+          <View style={[styles.search, { borderColor: searchFocused ? c.acc : c.ink3 }]}>
             <Icon name="find" size={23} color={c.ink2} />
-            <TextInput testID="cards-search-input" accessibilityLabel="搜索线索" value={query} onChangeText={value => narrow(filter, value)}
+            <V2TextInput testID="cards-search-input" accessibilityLabel="搜索线索" value={query} onChangeText={value => narrow(filter, value)}
+              onFocusChange={setSearchFocused}
               placeholder="搜索线索" placeholderTextColor={c.ink3} returnKeyType="search" autoCorrect={false}
               style={[styles.input, { color: c.ink }]} />
             {!!query && <IconButton testID="cards-search-close" icon="x" size={16} label="收起搜索" style={{ width: 36 }}
@@ -390,7 +392,7 @@ const styles = StyleSheet.create({
   card: { position: 'absolute', left: '50%', top: '50%' },
   filters: { position: 'absolute', left: 48, right: 48, zIndex: 21, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   search: { width: 230, height: 46, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1.5 },
-  input: { flex: 1, minWidth: 0, height: 46, padding: 0, fontSize: 17, outlineStyle: 'none' } as object,
+  input: { flex: 1, minWidth: 0, height: 46, padding: 0, fontSize: 17 },
   pin: { position: 'absolute', right: 48, zIndex: 9, flexDirection: 'row', alignItems: 'flex-end', gap: 16 },
   rail: { position: 'absolute', left: 0, right: 0, height: 52, zIndex: 4 },
   railItem: { height: 52, justifyContent: 'center' },
