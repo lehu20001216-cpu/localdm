@@ -173,6 +173,11 @@ public sealed class MineruRunner : IDocumentTool, IDisposable
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "状态查询只支持 server 与 telemetry。");
         }
 
+        if (!File.Exists(_executable))
+        {
+            throw new DomainRuleException(DomainErrorCode.TOOL_NOT_READY, "未找到 MinerU 可执行文件。");
+        }
+
         var args = area == "server"
             ? new[] { "server", "status", "--json" }
             : ["telemetry", "status", "--json"];
