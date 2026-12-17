@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP_CONFIG = ROOT / "apps/tablet-rn/app.json"
 BRAND_NAME = "绘合 Paletale"
 BRAND_ICON = ROOT / "apps/tablet/design/logo.png"
+PROFILES = ("release", "dev-client")
 CHECKS = ("fresh_install_brand", "scan_join_empty_lobby", "manual_join", "force_quit_reopen",
           "host_offline_start", "upgrade_from_faulty_build", "open_every_modal",
           "reader_rotation_and_spread", "second_finger_rollback", "rite_unaided",
@@ -105,7 +106,8 @@ def localized_name(data):
     return next(iter(matches), None)
 
 
-def inspect(ipa_data, *, signed=False):
+def inspect(ipa_data, *, signed=False, profile="release"):
+    require(profile in PROFILES, f"Unsupported profile: {profile!r}")
     expo = json.loads(APP_CONFIG.read_text(encoding="utf-8"))["expo"]
     ios = expo["ios"]
     require(expo["name"] == BRAND_NAME
@@ -157,8 +159,17 @@ def inspect(ipa_data, *, signed=False):
                         problems.append(f"blank or transparent icon {name.removeprefix(prefix)}")
                     icon_hashes[name.removeprefix(prefix)] = sha256(data)
         require(prefix + "Assets.car" in unpacked, "Missing compiled asset catalog")
-        bundle = ipa.read(prefix + "main.jsbundle")
-        require(len(bundle) > 0, "Empty Release JS bundle")
+        bundle_name = prefix + "main.jsbundle"
+        if profile == "release":
+            require(bundle_name in unpacked, "Missing Release JS bundle")
+            bundle = ipa.read(bundle_name)
+            require(len(bundle) > 0, "Empty Release JS bundle")
+            js_hash = sha256(bundle)
+        elif bundle_name in unpacked:
+            bundle = ipa.read(bundle_name)
+            js_hash = sha256(bundle) if len(bundle) > 0 else None
+        else:
+            js_hash = None
         require(not problems, "; ".join(dict.fromkeys(problems)))
         return {
             "bundle_id": bundle_id,
@@ -168,7 +179,7 @@ def inspect(ipa_data, *, signed=False):
             "app_uuid": app_uuid,
             "icon_sha256": icon_hashes,
             "assets_sha256": sha256(ipa.read(prefix + "Assets.car")),
-            "js_sha256": sha256(bundle),
+            "js_sha256": js_hash,
         }
 
 
@@ -208,6 +219,11 @@ def check_experience(report, sample, build_number):
 def accept(data, metadata, report_path, build_record_path, experience_path):
     report = json.loads(report_path.read_text(encoding="utf-8"))
     record = json.loads(build_record_path.read_text(encoding="utf-8"))
+    require(record.get("profile", "release") == "release", "Cannot promote a non-release build record")
+    require(isinstance(metadata.get("js_sha256"), str) and bool(metadata["js_sha256"]),
+            "Release acceptance requires a non-empty js_sha256")
+    require(isinstance(record.get("package", {}).get("js_sha256"), str) and bool(record["package"]["js_sha256"]),
+            "Build record is missing release js_sha256")
     digest = sha256(data)
     require(report.get("signed_ipa_sha256") == digest, "Acceptance report covers a different signed IPA")
     require(report.get("unsigned_ipa_sha256") == record["ipa_sha256"],
@@ -235,6 +251,8 @@ def accept(data, metadata, report_path, build_record_path, experience_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ipa", type=Path)
+    parser.add_argument("--profile", choices=PROFILES, default="release",
+                        help="Build profile to validate (default: release)")
     parser.add_argument("--record", type=Path, help="Write the unsigned build record in GitHub Actions")
     parser.add_argument("--acceptance", type=Path, help="Promote the signed IPA with this iPad test report")
     parser.add_argument("--build-record", type=Path, help="Original CI candidate record for promotion")
@@ -243,20 +261,23 @@ def main():
     evidence = (args.acceptance, args.build_record, args.experience)
     if any(evidence) and (not all(evidence) or args.record):
         parser.error("--acceptance, --build-record and --experience are required together, separately from --record")
+    if args.acceptance and args.profile != "release":
+        parser.error("--acceptance is only supported for --profile release")
     data = args.ipa.read_bytes()
-    package = inspect(data, signed=bool(args.acceptance))
+    package = inspect(data, signed=bool(args.acceptance), profile=args.profile)
     if args.acceptance:
         print(f"iPad acceptance passed: {accept(data, package, args.acceptance, args.build_record, args.experience)}")
     elif args.record:
-        record = {"ipa_sha256": sha256(data), "commit": os.environ["GITHUB_SHA"],
+        record = {"profile": args.profile, "ipa_sha256": sha256(data), "commit": os.environ["GITHUB_SHA"],
                   "run": f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
                          f"/actions/runs/{os.environ['GITHUB_RUN_ID']}",
                   "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
                   "logo_sha256": sha256(BRAND_ICON.read_bytes()), "package": package}
+        args.record.parent.mkdir(parents=True, exist_ok=True)
         args.record.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"Unsigned candidate verified: {args.ipa}")
+        print(f"Unsigned candidate verified ({args.profile}): {args.ipa}")
     else:
-        print(f"Unsigned candidate verified: {args.ipa}")
+        print(f"Unsigned candidate verified ({args.profile}): {args.ipa}")
 
 
 if __name__ == "__main__":
