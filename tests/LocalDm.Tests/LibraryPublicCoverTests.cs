@@ -72,7 +72,7 @@ public sealed class LibraryPublicCoverTests : IDisposable
         var review = Assert.IsType<PcCoverResult>(Act(library, p, "browse"));
         Assert.NotNull(review.Preview);
         Assert.DoesNotContain(_root.FullName, AntiLeakJson.Serialize(review));
-        Assert.Null(library.PublicCoverFor(p));
+        Assert.NotNull(library.PublicCoverFor(p));
         var ticket = Assert.IsType<string>(review.Ticket);
         Assert.Null(Act(library, p with { Version = "2" }, "apply", ticket));
         var chosen = Assert.IsType<PcCoverResult>(Act(library, p, "apply", ticket));
@@ -162,5 +162,152 @@ public sealed class LibraryPublicCoverTests : IDisposable
         Assert.False(Accept(new { package, action = "browse", index = -1, ticket = "" }));
         Assert.False(Accept(new { package, action = "pick", index = 0, ticket = "", path = "image.jpg" }));
         Assert.False(Accept(new { package, action = "pick", index = 0, ticket = "", assetId = "role" }));
+    }
+
+    [Fact]
+    public async Task Ready_package_with_pure_image_public_cover_auto_loads_cover_without_manual_setup()
+    {
+        // 构造纯图公开封面页：该页在 PublicHandbookPageAssetIds 中，但没有任何 OCR 文本 span。
+        var basePkg = SyntheticPackage.Create();
+        var file = basePkg.SourceFiles.Single();
+        var spansWithoutPage1 = basePkg.Spans.Where(s => s.PageNumber != 1).ToArray();
+        var segmentsWithoutPage1 = basePkg.Segments.Where(s => !s.SourceSpanIds.Contains("s1")).ToArray();
+        var key = ReviewedArtwork.Digest(Encoding.UTF8.GetBytes(file.FileId)) + "-p1";
+        var asset = new TabletAsset
+        {
+            Kind = TabletAssetKind.HandbookPage,
+            AssetId = "handbook-page-" + key,
+            SourcePageNumber = 1,
+            SourceFileId = file.FileId,
+            SourceContentHash = file.ContentHash,
+            ContentHash = ReviewedArtwork.Digest(Swatch()),
+            RelativePath = "handbook-pages/" + key + ".png",
+        };
+        var p = basePkg with
+        {
+            Spans = spansWithoutPage1,
+            Segments = segmentsWithoutPage1,
+            PublicLayerReviewFingerprint = ScriptLayering.ComputePackageReviewFingerprint(basePkg.SourceFiles, spansWithoutPage1, segmentsWithoutPage1),
+            Tablet = TabletManifest.Empty with
+            {
+                PublicHandbookPageAssetIds = [asset.AssetId],
+                Assets = new Dictionary<string, TabletAsset> { [asset.AssetId] = asset },
+            },
+        };
+
+        Assert.Single(ReviewedArtwork.Eligible(p));
+        var library = await Install(p);
+        Assert.False(Directory.Exists(Path.Combine(_root.FullName, "public-covers")));
+        Assert.False(Directory.Exists(Path.Combine(_root.FullName, "cover-choices")));
+
+        var loaded = Assert.IsType<PublicCover>(PublicCoverStore.Load(Packages, p));
+        Assert.StartsWith("data:image/jpeg;base64,", loaded.Url);
+        Assert.NotNull(library.PublicCoverFor(p));
+        Assert.Equal(loaded.Url, library.PublicCoverFor(p)!.Url);
+    }
+
+    [Fact]
+    public async Task Explicit_revocation_in_cover_choices_suppresses_auto_cover_and_returns_null()
+    {
+        var p = Package();
+        var library = await Install(p);
+        var autoCover = Assert.IsType<PublicCover>(PublicCoverStore.Load(Packages, p));
+        Assert.StartsWith("data:image/jpeg;base64,", autoCover.Url);
+
+        // 用户显式撤销封面（ApprovedForPublicDisplay = false）
+        Assert.Null(CoverSelectionStore.Save(Packages, p, null, null));
+        Assert.False(autoCover.AppliesTo(p));
+        Assert.Null(PublicCoverStore.Load(Packages, p));
+
+        await library.LoadAsync(TestContext.Current.CancellationToken);
+        Assert.Null(library.PublicCoverFor(p));
+    }
+
+    [Fact]
+    public async Task Private_role_truth_and_clue_card_assets_are_never_auto_selected_as_covers()
+    {
+        // 1. 角色私密页（page 6）、真相页（page 5）、线索卡页（page 7）、主持人私密页（page 8）即使挂到 PublicHandbookPageAssetIds 也绝不能自动选为封面
+        foreach (var page in new[] { 2, 5, 6, 7, 8 })
+        {
+            var deniedPkg = Package(page);
+            await Install(deniedPkg);
+            Assert.Empty(ReviewedArtwork.Eligible(deniedPkg));
+            Assert.Null(PublicCoverStore.Load(Packages, deniedPkg));
+        }
+
+        // 2. 即使该页是纯图（无 span），只要被列入 TruthPageAssetIds 或 Cards，或 AssetKind 非 HandbookPage，也绝不能自动选为封面
+        var basePkg = SyntheticPackage.Create();
+        var file = basePkg.SourceFiles.Single();
+        var spansWithoutPage1 = basePkg.Spans.Where(s => s.PageNumber != 1).ToArray();
+        var segmentsWithoutPage1 = basePkg.Segments.Where(s => !s.SourceSpanIds.Contains("s1")).ToArray();
+        var key = ReviewedArtwork.Digest(Encoding.UTF8.GetBytes(file.FileId)) + "-p1";
+        var asset = new TabletAsset
+        {
+            Kind = TabletAssetKind.HandbookPage,
+            AssetId = "handbook-page-" + key,
+            SourcePageNumber = 1,
+            SourceFileId = file.FileId,
+            SourceContentHash = file.ContentHash,
+            ContentHash = ReviewedArtwork.Digest(Swatch()),
+            RelativePath = "handbook-pages/" + key + ".png",
+        };
+        var pureImageBase = basePkg with
+        {
+            Spans = spansWithoutPage1,
+            Segments = segmentsWithoutPage1,
+            PublicLayerReviewFingerprint = ScriptLayering.ComputePackageReviewFingerprint(basePkg.SourceFiles, spansWithoutPage1, segmentsWithoutPage1),
+        };
+
+        var truthPureImage = pureImageBase with
+        {
+            Tablet = TabletManifest.Empty with
+            {
+                PublicHandbookPageAssetIds = [asset.AssetId],
+                TruthPageAssetIds = [asset.AssetId],
+                Assets = new Dictionary<string, TabletAsset> { [asset.AssetId] = asset },
+            },
+        };
+        await Install(truthPureImage);
+        Assert.Empty(ReviewedArtwork.Eligible(truthPureImage));
+        Assert.Null(PublicCoverStore.Load(Packages, truthPureImage));
+
+        var clueCardPureImage = pureImageBase with
+        {
+            Tablet = TabletManifest.Empty with
+            {
+                PublicHandbookPageAssetIds = [asset.AssetId],
+                Cards = new Dictionary<string, TabletCard>
+                {
+                    ["card-1"] = new TabletCard
+                    {
+                        CardId = "card-1",
+                        DisplayName = "线索卡一",
+                        GroupName = "第一轮",
+                        SourceOrder = 1,
+                        FrontAssetId = asset.AssetId,
+                        PreparationState = TabletCardPreparationState.Ready,
+                    },
+                },
+                Assets = new Dictionary<string, TabletAsset> { [asset.AssetId] = asset },
+            },
+        };
+        await Install(clueCardPureImage);
+        Assert.Empty(ReviewedArtwork.Eligible(clueCardPureImage));
+        Assert.Null(PublicCoverStore.Load(Packages, clueCardPureImage));
+
+        foreach (var kind in new[] { TabletAssetKind.RolePage, TabletAssetKind.CardFront, TabletAssetKind.TruthPage })
+        {
+            var wrongKind = pureImageBase with
+            {
+                Tablet = TabletManifest.Empty with
+                {
+                    PublicHandbookPageAssetIds = [asset.AssetId],
+                    Assets = new Dictionary<string, TabletAsset> { [asset.AssetId] = asset with { Kind = kind } },
+                },
+            };
+            await Install(wrongKind);
+            Assert.Empty(ReviewedArtwork.Eligible(wrongKind));
+            Assert.Null(PublicCoverStore.Load(Packages, wrongKind));
+        }
     }
 }

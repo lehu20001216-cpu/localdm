@@ -767,14 +767,14 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
         </div>
       </div>
 
-      <Dialog open={evidenceExpanded} onOpenChange={open => { if (!open) { setEvidenceExpanded(false); evidenceButton.current?.focus() } }}>
+      <Dialog modal={false} open={evidenceExpanded} onOpenChange={open => { if (!open) { setEvidenceExpanded(false); evidenceButton.current?.focus() } }}>
         {evidenceExpanded && (
           <DialogContent
             unstyled
             hideOverlay
             showCloseButton={false}
             container={stage.current}
-            className="lb"
+            className="lb p2-subview"
             aria-label="核对依据页"
             aria-describedby={undefined}
             onClick={event => {
@@ -790,14 +790,14 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
           </DialogContent>
         )}
       </Dialog>
-      <Dialog open={assignmentTarget !== null} onOpenChange={open => { if (!open) { setAssignmentTarget(null); assignmentButton.current?.focus() } }}>
+      <Dialog modal={false} open={assignmentTarget !== null} onOpenChange={open => { if (!open) { setAssignmentTarget(null); assignmentButton.current?.focus() } }}>
         {assignmentTarget !== null && (
           <DialogContent
             unstyled
             hideOverlay
             showCloseButton={false}
             container={stage.current}
-            className="lb"
+            className="lb p2-subview"
             aria-label="选一张"
             aria-describedby={undefined}
             onClick={event => {

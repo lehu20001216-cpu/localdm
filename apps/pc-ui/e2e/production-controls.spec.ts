@@ -418,7 +418,7 @@ test('顶栏支持左键拖动、双击最大化且交互按钮排除在外', as
   await page.mouse.move(dragX, dragY)
   await page.mouse.down()
   await page.mouse.up()
-  await topbar.dispatchEvent('dblclick', { bubbles: true })
+  await page.mouse.dblclick(dragX, dragY)
 
   await expect.poll(async () => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())).toEqual(
     expect.arrayContaining(['window.drag', 'window.maximize'])
@@ -524,14 +524,29 @@ test('本局记录在回看位置时不自动滚动，贴底时继续跟随新�
   const viewport = page.getByTestId('history-scroll')
   const gap = () => viewport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)
   await expect.poll(gap).toBeLessThanOrEqual(1)
+  await expect.poll(async () => {
+    const box = await viewport.boundingBox()
+    return box ? box.x + box.width : 99999
+  }).toBeLessThanOrEqual(1440)
+  await page.waitForTimeout(380)
 
-  await viewport.evaluate(el => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')) })
+  const viewportBox = (await viewport.boundingBox())!
+  await page.mouse.move(viewportBox.x + viewportBox.width / 2, viewportBox.y + viewportBox.height / 2)
+  for (let step = 0; step < 24; step++) {
+    await page.mouse.wheel(0, -600)
+    await page.waitForTimeout(35)
+    if ((await viewport.evaluate(el => el.scrollTop)) <= 0) break
+  }
   await expect.poll(async () => viewport.evaluate(el => el.scrollTop)).toBe(0)
   await page.evaluate(() => (window as unknown as { __testBridge: { appendMessage: (id: string, text: string) => void } }).__testBridge.appendMessage('history-new-a', '合成新增记录甲'))
   await expect(log.getByText('合成新增记录甲')).toHaveCount(1)
   await expect.poll(async () => viewport.evaluate(el => el.scrollTop)).toBe(0)
 
-  await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll')) })
+  for (let step = 0; step < 24; step++) {
+    await page.mouse.wheel(0, 600)
+    await page.waitForTimeout(35)
+    if ((await gap()) <= 1) break
+  }
   await expect.poll(gap).toBeLessThanOrEqual(1)
   await page.evaluate(() => (window as unknown as { __testBridge: { appendMessage: (id: string, text: string) => void } }).__testBridge.appendMessage('history-new-b', '合成新增记录乙'))
   await expect(log.getByText('合成新增记录乙')).toHaveCount(1)
@@ -564,4 +579,35 @@ test('本局记录显示读取更早记录入口并在读取完成后移除入�
   await loadEarlier.click()
   await expect(page.getByTestId('history-scroll').getByText('合成更早记录')).toHaveCount(1)
   await expect(loadEarlier).toHaveCount(0)
+})
+
+test('全部环节目录与窄屏场控抽屉打开时，直接点击顶栏导航首击即切换并关闭', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await bootProductionHost(page)
+
+  const nav = page.getByTestId('topbar-nav')
+
+  // 1) 打开主持页「全部环节目录」，不点 × 也不按 Esc，直接点击顶栏「设置」
+  await page.getByTestId('catalog-pill').click()
+  const catalog = page.getByTestId('catalog')
+  await expect(catalog).toBeVisible()
+
+  await nav.getByRole('button', { name: '设置' }).click()
+  await expect(catalog).toBeHidden()
+  await expect(nav.getByRole('button', { name: '设置' })).toHaveAttribute('aria-current', 'page')
+
+  // 2) 切回主持页并缩窄视口（触发窄屏场控抽屉），打开「场控抽屉」后直接点击顶栏「剧本库」
+  await page.setViewportSize({ width: 900, height: 720 })
+  await nav.getByRole('button', { name: '主持' }).click()
+  await expect(nav.getByRole('button', { name: '主持' })).toHaveAttribute('aria-current', 'page')
+
+  const edge = page.getByTestId('host-control-edge')
+  await expect(edge).toBeVisible()
+  await edge.click()
+  const drawer = page.getByTestId('host-control-drawer')
+  await expect(drawer).toBeVisible()
+
+  await nav.getByRole('button', { name: '剧本库' }).click()
+  await expect(drawer).toBeHidden()
+  await expect(nav.getByRole('button', { name: '剧本库' })).toHaveAttribute('aria-current', 'page')
 })
