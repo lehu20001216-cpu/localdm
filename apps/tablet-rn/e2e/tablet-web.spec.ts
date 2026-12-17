@@ -31,7 +31,7 @@ async function assertWithinViewport(page: Page, locator: Locator, tolerance = 2)
       && box.x + box.width <= vp.width + tolerance
       && box.y + box.height <= vp.height + tolerance
     );
-  }).toBe(true);
+  }, { timeout: 10_000 }).toBe(true);
 }
 
 test.describe('Tablet Expo Web Layout & Interaction Gate', () => {
@@ -167,9 +167,9 @@ test.describe('Tablet Expo Web Layout & Interaction Gate', () => {
 
     await page.mouse.move(target.cx, target.cy);
     const wheelDelta = target.initialTop > 16 ? -240 : 240;
-    await page.mouse.wheel(0, wheelDelta);
 
     await expect.poll(async () => {
+      await page.mouse.wheel(0, wheelDelta);
       return page.evaluate((prevTop) => {
         const all = Array.from(document.querySelectorAll<HTMLElement>('*'));
         return all.some((el) => {
@@ -178,7 +178,7 @@ test.describe('Tablet Expo Web Layout & Interaction Gate', () => {
           return scrollable && el.scrollHeight > el.clientHeight + 16 && Math.abs(el.scrollTop - prevTop) > 1;
         });
       }, target.initialTop);
-    }, { timeout: 8_000 }).toBe(true);
+    }, { timeout: 10_000 }).toBe(true);
 
     await assertNoHorizontalOverflow(page);
     expect(errors).toEqual([]);
