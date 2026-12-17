@@ -48,8 +48,10 @@ class TabletPrimaryFakePc {
   sessionId = 'session-1';
   activeStory: StoryFixture | null = null;
   storyState: 'None' | 'Ready' | 'Preparing' = 'None';
+  phaseId = 'phase-1';
   phaseTitle = '第一幕';
-  reconcileRequests: Array<{ packageId?: string; storyId?: string; storyTitle?: string }> = [];
+  reconcileFailureStatuses: number[] = [];
+  reconcileRequests: Array<{ packageId?: string; storyId?: string; phaseId?: string; storyTitle?: string }> = [];
   adminOpenRequests: string[] = [];
 
   private readonly stories = new Map<string, StoryFixture>([
@@ -57,9 +59,10 @@ class TabletPrimaryFakePc {
     [STORY_B.packageId, STORY_B],
   ]);
 
-  openStory(story: StoryFixture, bumpGeneration = true) {
+  openStory(story: StoryFixture, bumpGeneration = true, phaseId = 'phase-1') {
     this.activeStory = story;
     this.storyState = 'Ready';
+    this.phaseId = phaseId;
     if (bumpGeneration) {
       this.generation += 1;
     }
@@ -70,14 +73,16 @@ class TabletPrimaryFakePc {
     this.instanceId = `pc-instance-restarted-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
     this.activeStory = null;
     this.storyState = 'None';
+    this.phaseId = '';
     this.generation = 0;
     this.sessionId = '';
   }
 
-  simulatePcRestartWithStaleStory(staleStory: StoryFixture) {
+  simulatePcRestartWithStaleStory(staleStory: StoryFixture, phaseId = 'phase-1') {
     this.instanceId = `pc-instance-stale-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
     this.activeStory = staleStory;
     this.storyState = 'Ready';
+    this.phaseId = phaseId;
     this.generation = 1;
     this.sessionId = `session-stale-${staleStory.packageId}`;
   }
@@ -89,6 +94,10 @@ class TabletPrimaryFakePc {
       throw new Error('network offline');
     }
 
+    if (path === '/tablet/ping') {
+      return jsonRes({ ok: true });
+    }
+
     if (path === '/tablet/join') {
       return jsonRes({ ok: true, isAdmin: this.isAdmin });
     }
@@ -98,6 +107,7 @@ class TabletPrimaryFakePc {
         storyTitle: this.activeStory?.title ?? '',
         storyId: this.activeStory?.storyId ?? '',
         packageId: this.activeStory?.packageId ?? '',
+        phaseId: this.activeStory ? this.phaseId : '',
         storyState: this.storyState,
         generation: this.generation,
         sessionId: this.sessionId,
@@ -141,31 +151,38 @@ class TabletPrimaryFakePc {
         return jsonRes({ ok: false, code: 'NOT_ADMIN', message: '无管理员权限' }, 403);
       }
       const body = typeof init.body === 'string'
-        ? JSON.parse(init.body) as { packageId?: string; storyId?: string; storyTitle?: string }
+        ? JSON.parse(init.body) as { packageId?: string; storyId?: string; phaseId?: string; storyTitle?: string }
         : {};
       this.reconcileRequests.push(body);
+      const forcedFailure = this.reconcileFailureStatuses.shift();
+      if (forcedFailure !== undefined) {
+        return jsonRes({ ok: false, code: forcedFailure === 409 ? 'BUSY' : 'INTERNAL_ERROR', message: '瞬时错误' }, forcedFailure);
+      }
       const target = (body.packageId ? this.stories.get(body.packageId) : undefined)
         ?? [...this.stories.values()].find((s) => s.storyId === body.storyId);
       if (!target) {
         return jsonRes({ ok: false, code: 'NOT_FOUND', message: '未找到剧本' }, 404);
       }
-      if (this.activeStory?.packageId === target.packageId && this.storyState === 'Ready') {
+      const targetPhase = body.phaseId || 'phase-1';
+      if (this.activeStory?.packageId === target.packageId && this.storyState === 'Ready' && this.phaseId === targetPhase) {
         return jsonRes({
           ok: true,
           code: 'ALREADY_ALIGNED',
           message: '当前已与平板剧本一致',
           packageId: target.packageId,
           storyId: target.storyId,
+          phaseId: this.phaseId,
           storyTitle: target.title,
         });
       }
-      this.openStory(target, true);
+      this.openStory(target, true, targetPhase);
       return jsonRes({
         ok: true,
         code: 'RECONCILED',
         message: '已按平板进度重新对齐剧本',
         packageId: target.packageId,
         storyId: target.storyId,
+        phaseId: this.phaseId,
         storyTitle: target.title,
       });
     }
@@ -334,5 +351,112 @@ describe('tablet-primary passive sync & reconnect reconciliation', () => {
     await state.poll();
     expect(pc.reconcileRequests).toHaveLength(0);
     expect(state.catalog.storyState).toBe('None');
+  });
+
+  test('retries reconcile on next poll after transient 409/500 error without letting PC empty state overwrite tablet', async () => {
+    const pc = new TabletPrimaryFakePc();
+    const state = createConnectedState(pc);
+
+    await state.poll();
+    await state.adminAction('open', STORY_A.packageId);
+    expect(state.activeStory?.packageId).toBe(STORY_A.packageId);
+
+    await simulateOffline(state, pc);
+    pc.simulatePcRestartEmpty();
+    pc.reconcileFailureStatuses.push(409, 500);
+    pc.reachable = true;
+
+    // 1st poll: reconcile hits 409 BUSY -> tablet retains Story A, not overwritten by None
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(1);
+    expect(state.catalog.storyState).toBe('Ready');
+    expect(state.catalog.packageId).toBe(STORY_A.packageId);
+    expect(state.activeStory?.packageId).toBe(STORY_A.packageId);
+
+    // 2nd poll: retries reconcile and hits 500 -> still retains Story A
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(2);
+    expect(state.catalog.storyState).toBe('Ready');
+    expect(state.catalog.packageId).toBe(STORY_A.packageId);
+
+    // 3rd poll: retries reconcile and succeeds -> PC aligned back to Story A
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(3);
+    expect(pc.activeStory?.packageId).toBe(STORY_A.packageId);
+    expect(state.catalog.storyState).toBe('Ready');
+    expect(state.catalog.packageId).toBe(STORY_A.packageId);
+  });
+
+  test('reconciles PC back to non-initial phase when PC restarts empty or behind on same story', async () => {
+    const pc = new TabletPrimaryFakePc();
+    const state = createConnectedState(pc);
+
+    await state.poll();
+    await state.adminAction('open', STORY_A.packageId);
+    // Advance to non-initial phase-2 on PC and sync to tablet
+    pc.phaseId = 'phase-2';
+    pc.generation += 1;
+    await state.poll();
+    expect(state.activeStory?.phaseId).toBe('phase-2');
+
+    // PC restarts with same story but regressed to initial phase-1
+    await simulateOffline(state, pc);
+    pc.simulatePcRestartWithStaleStory(STORY_A, 'phase-1');
+    pc.reachable = true;
+
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(1);
+    expect(pc.reconcileRequests[0]?.packageId).toBe(STORY_A.packageId);
+    expect(pc.reconcileRequests[0]?.phaseId).toBe('phase-2');
+    expect(pc.phaseId).toBe('phase-2');
+    expect(state.catalog.phaseId).toBe('phase-2');
+    expect(state.activeStory?.phaseId).toBe('phase-2');
+  });
+
+  test('reconciles PC after brief disconnect without reaching offline threshold', async () => {
+    const pc = new TabletPrimaryFakePc();
+    const state = createConnectedState(pc);
+
+    await state.poll();
+    await state.adminAction('open', STORY_B.packageId);
+    expect(state.activeStory?.packageId).toBe(STORY_B.packageId);
+
+    // Single poll failure (suspected, still online = true) + fast PC restart empty
+    pc.reachable = false;
+    await state.poll();
+    expect(state.online).toBe(true);
+
+    pc.simulatePcRestartEmpty();
+    pc.reachable = true;
+
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(1);
+    expect(pc.reconcileRequests[0]?.packageId).toBe(STORY_B.packageId);
+    expect(pc.activeStory?.packageId).toBe(STORY_B.packageId);
+    expect(state.catalog.storyState).toBe('Ready');
+  });
+
+  test('reconciles PC even when ping() recovers health to online before poll()', async () => {
+    const pc = new TabletPrimaryFakePc();
+    const state = createConnectedState(pc);
+
+    await state.poll();
+    await state.adminAction('open', STORY_A.packageId);
+    expect(state.activeStory?.packageId).toBe(STORY_A.packageId);
+
+    await simulateOffline(state, pc);
+    pc.simulatePcRestartEmpty();
+    pc.reachable = true;
+
+    // ping() succeeds first and flips health back to online before poll() runs
+    const pong = await state.ping();
+    expect(pong).toBe(true);
+    expect(state.online).toBe(true);
+
+    await state.poll();
+    expect(pc.reconcileRequests).toHaveLength(1);
+    expect(pc.reconcileRequests[0]?.packageId).toBe(STORY_A.packageId);
+    expect(pc.activeStory?.packageId).toBe(STORY_A.packageId);
+    expect(state.catalog.storyState).toBe('Ready');
   });
 });

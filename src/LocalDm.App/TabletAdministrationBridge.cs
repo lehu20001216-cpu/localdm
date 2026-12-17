@@ -250,22 +250,50 @@ public sealed class TabletAdministrationBridge(
                 var currentPackage = session.Package;
                 var currentProjection = session.Projection;
                 var currentStoryId = currentPackage is not null ? PackageTabletContent.ReaderStoryId(currentPackage) : null;
+                var requestedPhaseId = string.IsNullOrWhiteSpace(request.PhaseId) ? null : request.PhaseId.Trim();
                 var matchesCurrent = currentPackage is not null && currentProjection is not null && (
                     (!string.IsNullOrWhiteSpace(request.PackageId) && string.Equals(currentPackage.PackageId, request.PackageId, StringComparison.Ordinal)) ||
                     (!string.IsNullOrWhiteSpace(request.StoryId) && string.Equals(currentStoryId, request.StoryId, StringComparison.Ordinal)));
 
                 if (matchesCurrent && currentPackage is not null && currentProjection is not null)
                 {
+                    var hasRequestedPhase = requestedPhaseId is not null &&
+                        currentPackage.Phases.Any(p => string.Equals(p.PhaseId, requestedPhaseId, StringComparison.Ordinal));
+                    var needsPhaseAlign = hasRequestedPhase &&
+                        !string.Equals(currentProjection.CurrentPhase.PhaseId, requestedPhaseId, StringComparison.Ordinal);
+
+                    if (!needsPhaseAlign)
+                    {
+                        return new TabletReconcileResult(
+                            true,
+                            "ALREADY_ALIGNED",
+                            "电脑端已与平板当前剧本及阶段对齐。",
+                            200,
+                            Aligned: true,
+                            PackageId: currentPackage.PackageId,
+                            StoryId: currentStoryId,
+                            SessionId: currentProjection.SessionId,
+                            PhaseId: currentProjection.CurrentPhase.PhaseId,
+                            StoryState: TabletStoryState.Ready.ToString());
+                    }
+
+                    var phaseAligned = await session.ReconcilePhaseAsync(requestedPhaseId!, cancellationToken);
+                    var updatedProjection = session.Projection;
+                    if (!phaseAligned || updatedProjection is null)
+                    {
+                        return new TabletReconcileResult(false, "FAILED", "阶段对齐未完成，请刷新后重试。", 409);
+                    }
+
                     return new TabletReconcileResult(
                         true,
-                        "ALREADY_ALIGNED",
-                        "电脑端已与平板当前剧本对齐。",
+                        "RECONCILED",
+                        "已按平板当前阶段重新对齐。",
                         200,
                         Aligned: true,
                         PackageId: currentPackage.PackageId,
                         StoryId: currentStoryId,
-                        SessionId: currentProjection.SessionId,
-                        PhaseId: currentProjection.CurrentPhase.PhaseId,
+                        SessionId: updatedProjection.SessionId,
+                        PhaseId: updatedProjection.CurrentPhase.PhaseId,
                         StoryState: TabletStoryState.Ready.ToString());
                 }
 
@@ -279,6 +307,13 @@ public sealed class TabletAdministrationBridge(
                 }
 
                 await open(targetRow.Package);
+                if (requestedPhaseId is not null &&
+                    session.Projection is not null &&
+                    targetRow.Package.Phases.Any(p => string.Equals(p.PhaseId, requestedPhaseId, StringComparison.Ordinal)) &&
+                    !string.Equals(session.Projection.CurrentPhase.PhaseId, requestedPhaseId, StringComparison.Ordinal))
+                {
+                    await session.ReconcilePhaseAsync(requestedPhaseId, cancellationToken);
+                }
                 var alignedProjection = session.Projection;
                 var alignedStoryId = PackageTabletContent.ReaderStoryId(targetRow.Package);
                 return new TabletReconcileResult(

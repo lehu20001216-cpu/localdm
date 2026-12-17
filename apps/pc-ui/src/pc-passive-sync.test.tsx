@@ -261,7 +261,7 @@ describe('PC passive sync contract & library locking', () => {
       <ProductionLibrary
         adapter={makeAdapter([READY_ROW])}
         run={run}
-        tablet={makeTabletState({ running: false, storyControlMode: 'pc-local', syncState: 'waiting-tablet' })}
+        tablet={makeTabletState({ running: false, storyControlMode: 'pc-local', syncState: undefined })}
         session={makeSessionState()}
       />,
     )

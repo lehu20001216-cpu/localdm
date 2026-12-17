@@ -72,6 +72,7 @@ export interface Catalog {
   storyState: string; // 'None' | 'Preparing' | 'Ready'
   storyId?: string | null;
   packageId?: string | null;
+  phaseId?: string | null;
   generation: number;
   sessionId: string | null;
   roles: Role[];
@@ -563,6 +564,7 @@ export function parseCatalog(j: Record<string, unknown>): Catalog {
     storyState: typeof j.storyState === 'string' ? j.storyState : 'Ready',
     storyId: typeof j.storyId === 'string' && j.storyId.length > 0 ? j.storyId : null,
     packageId: typeof j.packageId === 'string' && j.packageId.length > 0 ? j.packageId : null,
+    phaseId: typeof j.phaseId === 'string' && j.phaseId.length > 0 ? j.phaseId : null,
     generation: typeof j.generation === 'number' ? Math.trunc(j.generation) : 0,
     sessionId: typeof j.sessionId === 'string' ? j.sessionId : null,
     roles: rolesRaw.map((r) => parseRole(r as Record<string, unknown>)),

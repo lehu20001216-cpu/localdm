@@ -759,15 +759,22 @@ export function ProductionLibrary({
           data-testid="pc-passive-sync-banner"
           data-sync-state={effectiveSyncState}
           style={{
-            position: 'relative',
-            zIndex: 20,
-            margin: '8px auto 0',
-            padding: '6px 14px',
+            position: 'absolute',
+            top: 76,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 12,
+            maxWidth: 'calc(100% - 48px)',
+            padding: '4px 14px',
             borderRadius: 999,
             fontSize: 12,
             lineHeight: 1.4,
             textAlign: 'center',
             opacity: 0.9,
+            pointerEvents: 'none',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
           }}
         >
           <span>{passiveSyncMessage}</span>

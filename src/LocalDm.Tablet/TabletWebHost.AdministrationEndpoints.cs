@@ -272,13 +272,30 @@ public static partial class TabletWebHost
             }
 
             state.TouchDevice(key);
+            var operationId = request.OperationId.Trim();
+            if (state.TryGetReconcileResult(operationId, out var cachedResult))
+            {
+                return Results.Json(new
+                {
+                    ok = cachedResult.Ok,
+                    code = cachedResult.Code,
+                    message = cachedResult.Message,
+                    aligned = cachedResult.Aligned,
+                    packageId = cachedResult.PackageId,
+                    storyId = cachedResult.StoryId,
+                    sessionId = cachedResult.SessionId,
+                    phaseId = cachedResult.PhaseId,
+                    storyState = cachedResult.StoryState,
+                }, UiJson, statusCode: cachedResult.HttpStatus);
+            }
+
             var reconcileRequest = new TabletReconcileRequest(
                 request.PackageId?.Trim(),
                 request.StoryId?.Trim(),
                 request.SessionId?.Trim(),
                 request.PhaseId?.Trim(),
                 request.StoryState?.Trim(),
-                request.OperationId.Trim());
+                operationId);
             var result = await admin.ReconcileAsync(
                 reconcileRequest,
                 () => state.IsAdmin(key),
@@ -286,6 +303,7 @@ public static partial class TabletWebHost
 
             if (result.Ok)
             {
+                state.RecordReconcileResult(operationId, result);
                 events.PublishEvent("state");
                 if (string.Equals(result.Code, "RECONCILED", StringComparison.Ordinal))
                 {

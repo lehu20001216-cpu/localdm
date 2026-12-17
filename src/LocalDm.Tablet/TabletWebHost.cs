@@ -501,12 +501,14 @@ public static partial class TabletWebHost
                         var deviceMask = string.Join(";", devices.Select(d => mine.Length == 0
                             ? $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}:{d.RoleId}:{d.TakeoverToken}:{d.TakenOverRoleId}:{d.LastSeenSecondsAgo}:{d.TakeoverAvailableInSeconds}"
                             : $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}:{d.RoleId}:{d.TakeoverToken}:{d.TakenOverRoleId}"));
-                        var sessionStarted = SessionStarted(CurrentSession(source, liveId));
+                        var currentSession = CurrentSession(source, liveId);
+                        var sessionStarted = SessionStarted(currentSession);
+                        var phaseId = currentSession?.CurrentPhaseId;
                         var coverUrl = state.IsConnectedCoverDevice(key) &&
                             WaitingCoverKey(content, (content as SwitchableTabletContent)?.Snapshot) is { } waitingPackage &&
                             administration?.HasWaitingPublicCover(waitingPackage) == true
                             ? $"/tablet/public-cover/{identity.Generation}" : null;
-                        var catalogEtag = ComputeShortTag("cat", $"{sessionStarted}|{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{hasAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}|{avatarMask}|{inspectionMask}|{coverUrl}");
+                        var catalogEtag = ComputeShortTag("cat", $"{sessionStarted}|{phaseId}|{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{hasAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}|{avatarMask}|{inspectionMask}|{coverUrl}");
                         if (TryReturnNotModified(context, catalogEtag))
                         {
                             return Results.StatusCode(StatusCodes.Status304NotModified);
@@ -532,6 +534,7 @@ public static partial class TabletWebHost
                             storyTitle, publicSynopsis, storyState = storyState.ToString(),
                             publicCoverUrl = coverUrl,
                             generation = identity.Generation, sessionId = identity.SessionId,
+                            phaseId,
                             roles, cards, claimedRoles, mine, isAdmin, hasAdmin, cardViews, taskIdentity, devices, sessionStarted,
                             avatars,
                             endedSessionId = state.EndedSessionId,

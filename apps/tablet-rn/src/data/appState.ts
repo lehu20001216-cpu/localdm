@@ -200,6 +200,7 @@ function catalogEquals(a: Catalog, b: Catalog): boolean {
     a.storyState !== b.storyState ||
     (a.storyId ?? null) !== (b.storyId ?? null) ||
     (a.packageId ?? null) !== (b.packageId ?? null) ||
+    (a.phaseId ?? null) !== (b.phaseId ?? null) ||
     a.sessionStarted !== b.sessionStarted ||
     a.generation !== b.generation ||
     a.sessionId !== b.sessionId ||
@@ -2219,9 +2220,7 @@ export class AppState {
         return;
       }
       const incoming = catNotModified ? this.catalog : parseCatalog(catJson);
-      const wasOfflineBeforeCatalog = !this.online;
       if (
-        wasOfflineBeforeCatalog &&
         incoming.isAdmin &&
         this.activeStorySnapshot &&
         (this.activeStorySnapshot.packageId || this.activeStorySnapshot.storyId) &&
@@ -2235,16 +2234,27 @@ export class AppState {
         const explicitlyEnded = Boolean(endedSessionId && active.sessionId && endedSessionId === active.sessionId);
         const pcEmpty = incoming.storyState === 'None' && !explicitlyEnded;
         const incomingInstanceId = incoming.taskIdentity?.instanceId ?? null;
-        const hostRestartedWithDifferentStory = Boolean(
+        const incomingPhaseId = incoming.phaseId ?? null;
+        const instanceChanged = Boolean(
           incomingInstanceId &&
             active.instanceId &&
-            incomingInstanceId !== active.instanceId &&
-            incoming.storyState === 'Ready' &&
-            ((active.packageId && incoming.packageId && incoming.packageId !== active.packageId) ||
-              (active.storyId && incoming.storyId && incoming.storyId !== active.storyId)),
+            incomingInstanceId !== active.instanceId,
         );
-        if (pcEmpty || hostRestartedWithDifferentStory) {
-          const attemptKey = `${incomingInstanceId ?? ''}:${incoming.generation}:${incoming.storyState}:${incoming.packageId ?? incoming.storyId ?? ''}`;
+        const differentStory = Boolean(
+          (active.packageId && incoming.packageId && incoming.packageId !== active.packageId) ||
+            (active.storyId && incoming.storyId && incoming.storyId !== active.storyId),
+        );
+        const differentPhase = Boolean(
+          active.phaseId &&
+            incomingPhaseId !== active.phaseId,
+        );
+        const hostRestartedWithDivergence = Boolean(
+          instanceChanged &&
+            incoming.storyState === 'Ready' &&
+            (differentStory || differentPhase),
+        );
+        if (pcEmpty || hostRestartedWithDivergence) {
+          const attemptKey = `${incomingInstanceId ?? ''}:${incoming.generation}:${incoming.storyState}:${incoming.packageId ?? incoming.storyId ?? ''}:${incomingPhaseId ?? ''}`;
           if (this.lastReconcileAttemptKey !== attemptKey) {
             this.lastReconcileAttemptKey = attemptKey;
             const outcome = await this.reconcileActiveStory(api, active);
@@ -2262,9 +2272,13 @@ export class AppState {
               this.activeStorySnapshot = null;
               this.lastReconcileAttemptKey = null;
             } else {
-              // 瞬时错误时保留平板当前激活状态，绝不让 PC 旧状态或空状态反向覆盖平板。
+              // 瞬时错误时清空 attemptKey 并提前返回，确保下次 poll() 继续重试对齐，
+              // 绝不让 PC 空状态或旧状态反向覆盖平板。
+              this.lastReconcileAttemptKey = null;
               return;
             }
+          } else {
+            return;
           }
         }
       }
@@ -2535,7 +2549,7 @@ export class AppState {
           storyId: this.catalog.storyId ?? (sameStory ? prevActive?.storyId ?? null : null),
           storyTitle: this.catalog.storyTitle,
           sessionId: this.catalog.sessionId || null,
-          phaseId: this.ui.phaseId || (sameStory ? prevActive?.phaseId ?? null : null),
+          phaseId: this.ui.phaseId || this.catalog.phaseId || (sameStory ? prevActive?.phaseId ?? null : null),
           generation: this.catalog.generation,
           instanceId: this.catalog.taskIdentity?.instanceId ?? null,
         };

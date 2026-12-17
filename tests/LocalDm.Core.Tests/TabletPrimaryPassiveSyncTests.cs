@@ -328,7 +328,21 @@ public sealed class TabletPrimaryPassiveSyncTests
                     Assert.Equal(pkgB.PackageId, doc.RootElement.GetProperty("packageId").GetString());
                 }
 
-                // 6. Reconciling again when already aligned returns ALREADY_ALIGNED.
+                // 6. Reconciling with the same OperationId is idempotent and does not re-invoke admin.ReconcileAsync.
+                var callsBeforeDup = admin.ReconcileCalls.Count;
+                var dupRes = await adminClient.PostAsJsonAsync(
+                    "/tablet/reconcile",
+                    new { packageId = pkgB.PackageId, storyId = pkgB.StoryId, operationId = "op-reconcile-b" },
+                    ct);
+                Assert.Equal(HttpStatusCode.OK, dupRes.StatusCode);
+                Assert.Equal(callsBeforeDup, admin.ReconcileCalls.Count);
+                using (var doc = JsonDocument.Parse(await dupRes.Content.ReadAsStringAsync(ct)))
+                {
+                    Assert.Equal("RECONCILED", doc.RootElement.GetProperty("code").GetString());
+                    Assert.Equal(pkgB.PackageId, doc.RootElement.GetProperty("packageId").GetString());
+                }
+
+                // 7. Reconciling again with a new OperationId when already aligned returns ALREADY_ALIGNED.
                 var alreadyRes = await adminClient.PostAsJsonAsync(
                     "/tablet/reconcile",
                     new { packageId = pkgB.PackageId, operationId = "op-reconcile-again" },
@@ -339,7 +353,7 @@ public sealed class TabletPrimaryPassiveSyncTests
                     Assert.Equal("ALREADY_ALIGNED", doc.RootElement.GetProperty("code").GetString());
                 }
 
-                // 7. Unknown packageId returns 404 NOT_FOUND.
+                // 8. Unknown packageId returns 404 NOT_FOUND.
                 var missingRes = await adminClient.PostAsJsonAsync(
                     "/tablet/reconcile",
                     new { packageId = "pkg-does-not-exist", operationId = "op-reconcile-missing" },
