@@ -56,7 +56,7 @@ export function SingleSideCardCover({
           textAlign: 'center',
         }}
       >
-        {card.displayName || card.cardId}
+        {card.displayName?.trim() || '线索卡'}
       </Text>
       {!mini ? (
         <Text

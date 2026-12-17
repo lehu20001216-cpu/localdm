@@ -606,11 +606,11 @@ public sealed class TabletSecurityAndConcurrencyTests
 
                 using var book = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct));
                 Assert.Equal(1, book.RootElement.GetProperty("handbookPageCount").GetInt32());
-                Assert.Equal(1, book.RootElement.GetProperty("truthPageCount").GetInt32());
-                Assert.True(book.RootElement.GetProperty("truthUnlocked").GetBoolean());
+                Assert.Equal(0, book.RootElement.GetProperty("truthPageCount").GetInt32());
+                Assert.False(book.RootElement.GetProperty("truthUnlocked").GetBoolean());
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/2", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
             }
             finally
             {

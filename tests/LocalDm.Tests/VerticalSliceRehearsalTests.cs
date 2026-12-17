@@ -262,8 +262,10 @@ public sealed class VerticalSliceRehearsalTests : IDisposable
             var snapStep15 = router2.Snapshot();
 
             Assert.Contains("小野可可", snapStep15.Session.RoleIds!);
-            Assert.Contains(snapStep15.Session.PrivateClueCards!, c => c.CardId == "搜索结果-3");
-            Assert.Contains(snapStep15.Session.PrivateClueReceipts!, r => r.RoleId == "小野可可" && r.CardId == "手机解锁后-2");
+            Assert.Null(snapStep15.Session.PrivateClueCards);
+            Assert.Null(snapStep15.Session.PrivateClueReceipts);
+            Assert.Contains(host2.AvailablePrivateClueOptions, c => c.CardId == "搜索结果-3");
+            Assert.Contains(host2.PrivateClueReceipts, r => r.RoleId == "小野可可" && r.CardId == "手机解锁后-2");
 
             var manualClueReq = MakeIpcRequest(
                 epoch2,

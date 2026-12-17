@@ -220,9 +220,9 @@
           "mustMatch": [
             "/tablet/handbook",
             "/tablet/truth",
-            "truthUnlocked\\s*=\\s*true"
+            "truthUnlocked\\s*=\\s*liveTruthUnlocked"
           ],
-          "description": "服务端开放手册与真相访问不设门槛"
+          "description": "服务端开放手册访问并按实时揭秘状态门控真相访问"
         }
       ]
     },

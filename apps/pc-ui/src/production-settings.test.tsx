@@ -852,4 +852,47 @@ describe('生产设置页即时生效与二维码展示', () => {
     expect(screen.getAllByTestId('diagnostics-check-detail')[1].textContent).toContain('MINERU_MISSING')
     expect(screen.getByText('4 项正常 · 1 项需关注')).toBeTruthy()
   })
+
+  it('脱敏快照仅提供 mineruConfigured/ocrConfigured 布尔状态时，设置页可展示已配置状态并触发清除与打开模型目录命令且不泄露本地路径', async () => {
+    const run = vi.fn(async () => true)
+    const snapshot = createSnapshot({
+      mineruExecutable: undefined,
+      ocrPythonPath: undefined,
+      mineruConfigured: true,
+      ocrConfigured: true,
+      mineruAvailable: true,
+      diagnostics: {
+        checking: false,
+        checkedAt: '12:00:00',
+        dictation: {
+          status: 'warn',
+          errorCode: 'DICTATION_MODEL_MISSING',
+          summary: '缺少本机听写模型',
+          detail: '请点击下方「打开模型目录」，将 Qwen3-ASR 0.6B Int8 模型放入该目录',
+          elapsedMs: 5,
+        },
+      },
+    })
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} />
+      </TooltipProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '诊断' }))
+    expect(screen.getByText('已指定自定义 OCR 路径')).toBeTruthy()
+    expect(screen.getByText('已指定自定义文档工具')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '复制路径' })).toBeNull()
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('diagnostics-clear-ocr'))
+      fireEvent.click(screen.getByTestId('diagnostics-clear-mineru'))
+      fireEvent.click(screen.getByRole('button', { name: '打开模型目录' }))
+    })
+
+    const commands = run.mock.calls.map(call => (call as unknown as [PcActionRequest])[0].command)
+    expect(commands).toContain('settings.clear-ocr')
+    expect(commands).toContain('settings.clear-mineru')
+    expect(commands).toContain('settings.open-dictation-folder')
+  })
 })

@@ -41,7 +41,7 @@ public sealed class PcRebuildLibraryPreviewTests
         Assert.Equal(new[] { "durationMinutes", "id", "playerCount", "roles", "synopsis", "title" },
             root.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
         var roles = root.GetProperty("roles").EnumerateArray().ToArray();
-        Assert.Equal(2, roles.Length);
+        Assert.Single(roles);
         var role = roles[0];
         Assert.Equal(new[] { "description", "imageUrl", "name" },
             role.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
@@ -49,6 +49,7 @@ public sealed class PcRebuildLibraryPreviewTests
         Assert.Equal("合成公开简介", root.GetProperty("synopsis").GetString());
         Assert.DoesNotContain("SYNTHETIC_PRIVATE_", root.GetRawText(), StringComparison.Ordinal);
         Assert.DoesNotContain("SYNTHETIC_FOREIGN_", root.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("SYNTHETIC_UNAPPROVED_INTRO", root.GetRawText(), StringComparison.Ordinal);
         var pending = LibraryPreviewProjection.CreateTabletOption(row with { CanStart = false });
         Assert.Null(pending.Synopsis);
         Assert.Empty(pending.Roles!);
@@ -66,7 +67,8 @@ public sealed class PcRebuildLibraryPreviewTests
         Assert.DoesNotContain("SYNTHETIC_FOREIGN_", json, StringComparison.Ordinal);
         Assert.Equal(2, preview.Roles.Count);
         Assert.Equal("合成公开介绍", preview.Roles[0].Description);
-        Assert.Equal("SYNTHETIC_UNAPPROVED_INTRO", preview.Roles[1].Description);
+        Assert.Null(preview.Roles[1].Description);
+        Assert.DoesNotContain("SYNTHETIC_UNAPPROVED_INTRO", json, StringComparison.Ordinal);
         Assert.Equal("SYNTHETIC_UNAPPROVED_PHASE", Assert.Single(preview.Phases).Title);
         Assert.Null(preview.Synopsis);
         Assert.True(preview.CanStart);

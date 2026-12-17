@@ -126,16 +126,15 @@ public static class LibraryPreviewProjection
         var package = row.Package;
         var ready = row.CanStart && package.Validation == PackageValidationState.Ready;
         var (_, blockers) = DescribeReadiness(row);
-        var synopsis = ready && !string.IsNullOrWhiteSpace(package.PublicSynopsis?.Text)
-            ? package.PublicSynopsis!.Text.Trim()
+        var synopsis = ready
+            ? PublicVisibilityPolicy.PublicSynopsisText(package.PublicSynopsis)
             : null;
         var introductions = ready ? package.Tablet?.PublicRoleIntroductions : null;
         var roles = package.Roles.Select((role, index) =>
         {
             string? description = null;
-            if (introductions is not null && introductions.TryGetValue(role.RoleId, out var entry) &&
-                !string.IsNullOrWhiteSpace(entry.Description))
-                description = entry.Description;
+            if (introductions is not null && introductions.TryGetValue(role.RoleId, out var entry))
+                description = PublicVisibilityPolicy.PublicRoleDescription(entry);
             return new PcPreviewRole(string.IsNullOrWhiteSpace(role.RoleId) ? $"角色 {index + 1:00}" : role.RoleId, description);
         }).ToArray();
         var phases = package.Phases.Select((phase, index) =>
@@ -151,11 +150,17 @@ public static class LibraryPreviewProjection
         var preview = Create(row);
         var package = row.Package;
         var assetsDir = string.IsNullOrWhiteSpace(row.FilePath) ? null : TabletMaterials.AssetsDirectory(row.FilePath);
+        var introductions = preview.CanStart ? package.Tablet?.PublicRoleIntroductions : null;
         var roles = preview.Roles.Select((role, index) =>
         {
-            if (string.IsNullOrWhiteSpace(role.Description)) return null;
+            var roleId = package.Roles[index].RoleId;
+            if (string.IsNullOrWhiteSpace(role.Description)
+                || introductions is null
+                || !introductions.TryGetValue(roleId, out var entry)
+                || !PublicVisibilityPolicy.IsRoleIntroPublic(entry))
+                return null;
             var image = assetsDir is not null
-                ? PublicIntroService.TryRenderRoleImageDataUrl(package, package.Roles[index].RoleId, assetsDir, 360)
+                ? PublicIntroService.TryRenderRoleImageDataUrl(package, roleId, assetsDir, 360)
                 : null;
             return new TabletPublicPreviewRole(role.Name, role.Description, image);
         }).OfType<TabletPublicPreviewRole>().ToArray();
@@ -177,7 +182,7 @@ public static class LibraryPreviewProjection
         var syn = package.PublicSynopsis;
         var synStatus = syn is null || string.IsNullOrWhiteSpace(syn.Text)
             ? "missing"
-            : syn.IsConfirmed ? "confirmed" : "pending";
+            : PublicVisibilityPolicy.IsSynopsisPublic(syn) ? "confirmed" : "pending";
         var synSources = (syn?.Sources ?? [])
             .Select(s => new PcIntroSource(s.FileId, string.IsNullOrWhiteSpace(s.FileName) ? s.FileId : s.FileName, s.PageNumber))
             .ToArray();
@@ -191,7 +196,7 @@ public static class LibraryPreviewProjection
             var desc = hasEntry && !string.IsNullOrWhiteSpace(entry!.Description) ? entry.Description : null;
             var status = desc is null
                 ? "missing"
-                : entry!.ApprovedForSelection && entry.Status != PublicIntroStatus.PendingReview
+                : PublicVisibilityPolicy.IsRoleIntroPublic(entry)
                     ? "confirmed"
                     : "pending";
             var imageUrl = assetsDir is not null && hasEntry && !string.IsNullOrWhiteSpace(entry!.ImageAssetId)

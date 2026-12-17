@@ -961,13 +961,16 @@ export function P5Settings({
       setMineruProbeActive(true)
     }
 
+    const ocrConfigured = Boolean(currentSetup.ocrConfigured ?? currentSetup.ocrPythonPath)
+    const mineruConfigured = Boolean(currentSetup.mineruConfigured ?? currentSetup.mineruExecutable)
+
     const ocrEval = hostDiagNotOk
       ? { ok: false, detail: '宿主诊断未完成', ms: hostDiagRes.ms }
       : diag?.ocr
         ? { ok: diag.ocr.status === 'ok', detail: diag.ocr.summary, ms: diag.ocr.elapsedMs }
         : {
-            ok: Boolean(currentSetup.ocrPythonPath),
-            detail: currentSetup.ocrPythonPath ? `已指定 OCR 解释器：${currentSetup.ocrPythonPath}` : '未单独指定 OCR 解释器（扫描件将尝试 MinerU 或系统 python）',
+            ok: ocrConfigured,
+            detail: ocrConfigured ? '已指定自定义 OCR 解释器' : '未单独指定 OCR 解释器（扫描件将尝试 MinerU 或系统 python）',
             ms: hostDiagRes.ms,
           }
 
@@ -983,9 +986,9 @@ export function P5Settings({
         ? { ok: false, detail: '宿主诊断未完成', ms: hostDiagRes.ms }
         : diag?.mineru
           ? { ok: diag.mineru.status === 'ok', detail: `${diag.mineru.summary}${diag.mineru.errorCode && diag.mineru.errorCode !== 'OK' ? ` (${diag.mineru.errorCode})` : ''}`, ms: diag.mineru.elapsedMs }
-          : (currentSetup.mineruAvailable ?? Boolean(currentSetup.mineruExecutable))
-            ? { ok: true, detail: `MinerU ${currentSetup.mineruExecutable ? '自定义路径' : '默认路径'}可用`, ms: hostDiagRes.ms }
-            : { ok: false, detail: currentSetup.mineruExecutable ? '指定路径下未找到 MinerU' : '默认位置未找到 MinerU 4.0.1；可指定文档工具路径', ms: hostDiagRes.ms }
+          : (currentSetup.mineruAvailable ?? mineruConfigured)
+            ? { ok: true, detail: `MinerU ${mineruConfigured ? '自定义路径' : '默认路径'}可用`, ms: hostDiagRes.ms }
+            : { ok: false, detail: mineruConfigured ? '已指定自定义文档工具但当前不可用' : '默认位置未找到 MinerU 4.0.1；可指定文档工具路径', ms: hostDiagRes.ms }
 
     const voiceEval = voiceRes.failed || !voiceRes.ok
       ? { ok: false, detail: '音色检测请求未通过', ms: voiceRes.ms }
@@ -1805,15 +1808,6 @@ export function P5Settings({
                           >
                             打开模型目录
                           </button>
-                          {setup.diagnostics.dictation.folderPath && (
-                            <button
-                              type="button"
-                              className="tx"
-                              onClick={() => void copyRecoveryText('dictation-path', setup.diagnostics?.dictation?.folderPath ?? '')}
-                            >
-                              {copiedRecovery === 'dictation-path' ? '已复制路径' : '复制路径'}
-                            </button>
-                          )}
                           <button type="button" className="tx" disabled={checking} onClick={() => void runDiagnostics()}>
                             重新检查
                           </button>
@@ -1822,9 +1816,9 @@ export function P5Settings({
                     )}
 
                     <V2Row label="文字识别">
-                      {setup.ocrPythonPath && (
+                      {(setup.ocrConfigured ?? Boolean(setup.ocrPythonPath)) && (
                         <>
-                          <span className="v2-line-note">{setup.ocrPythonPath}</span>
+                          <span className="v2-line-note">已指定自定义 OCR 路径</span>
                           <button
                             type="button"
                             className="tx"
@@ -1850,9 +1844,9 @@ export function P5Settings({
                     </V2Row>
 
                     <V2Row label="文档工具">
-                      {setup.mineruExecutable && (
+                      {(setup.mineruConfigured ?? Boolean(setup.mineruExecutable)) && (
                         <>
-                          <span className="v2-line-note">{setup.mineruExecutable}</span>
+                          <span className="v2-line-note">已指定自定义文档工具</span>
                           <button
                             type="button"
                             className="tx"

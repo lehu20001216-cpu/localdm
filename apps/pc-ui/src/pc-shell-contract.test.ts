@@ -275,4 +275,34 @@ describe('命令重试安全分类、设置串行判定与 MinerU 探测契约',
       executablePath: 'C:\\tools\\mineru.exe',
     })
   })
+
+  it('accepts redacted public snapshot without raw OS paths using opaque mineruConfigured and ocrConfigured flags', () => {
+    const redactedSetup = { ...snapshot.setup }
+    delete (redactedSetup as Record<string, unknown>).mineruExecutable
+    delete (redactedSetup as Record<string, unknown>).ocrPythonPath
+    const redacted = {
+      ...snapshot,
+      setup: {
+        ...redactedSetup,
+        mineruAvailable: true,
+        mineruConfigured: true,
+        ocrConfigured: true,
+        dictationAvailable: false,
+        dictationMode: 'Vad',
+        dictationVadSilenceMs: 1200,
+        dictationDevice: '默认麦克风',
+        microphones: ['默认麦克风'],
+        micTesting: false,
+        micLevel: 0,
+        diagnostics: {
+          checking: false,
+          checkedAt: '12:00:00',
+          mineru: { status: 'ok', errorCode: 'OK', summary: 'MinerU 4.0.1 就绪', detail: '服务运行中，已使用应用专属目录', elapsedMs: 12 },
+          ocr: { status: 'ok', errorCode: 'OK', summary: '备用 OCR 解释器已配置', detail: '已配置自定义 OCR 解释器且可用', elapsedMs: 12 },
+          dictation: { status: 'warn', errorCode: 'DICTATION_MODEL_MISSING', summary: '缺少本机听写模型', detail: '请点击下方「打开模型目录」放入模型', elapsedMs: 4 },
+        },
+      },
+    }
+    expect(isShellSnapshot(redacted)).toBe(true)
+  })
 })

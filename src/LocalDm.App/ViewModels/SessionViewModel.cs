@@ -833,10 +833,12 @@ public sealed class SessionViewModel : ObservableObject
         }
     }
 
-    /// <summary>重新解析真相原文（只在原文变化时做，桌边刷新不用反复拆）。</summary>
+    /// <summary>重新解析真相原文（只在原文变化时做，桌边刷新不用反复拆）。未揭秘时严格保持为空。</summary>
     private void RefreshTruthBlocks()
     {
-        var source = RevealedText ?? AllTruthTextFromPackage();
+        var source = _readSnapshot.Session is { } session && TruthAccess.IsUnlocked(session)
+            ? RevealedText
+            : null;
         if (string.Equals(source, _parsedTruthSource, StringComparison.Ordinal))
         {
             return;
@@ -846,23 +848,6 @@ public sealed class SessionViewModel : ObservableObject
         _truthBlocks = TruthDocument.Parse(source);
         OnPropertyChanged(nameof(TruthBlocks));
         OnPropertyChanged(nameof(HasTruthBlocks));
-    }
-
-    private string? AllTruthTextFromPackage()
-    {
-        if (_package is null)
-        {
-            return null;
-        }
-
-        var byId = _package.Segments.ToDictionary(s => s.SegmentId, StringComparer.Ordinal);
-        var texts = _package.Truth.RevealedSegmentIds
-            .Select(id => byId.GetValueOrDefault(id))
-            .Where(s => s is not null && s.Visibility == SegmentVisibility.Truth)
-            .Select(s => s!.OriginalText)
-            .Where(t => !string.IsNullOrWhiteSpace(t))
-            .ToArray();
-        return texts.Length > 0 ? string.Join("\n", texts) : null;
     }
 }
 

@@ -145,9 +145,11 @@ public sealed class CheckpointChecklistAndProactiveSwitchTests : IDisposable
         await host.Session.ExecuteAsync(GameCommandType.Start);
         await WaitUntilAsync(() => !host.IsBusy && host.CheckpointItems.Count == 2, ct);
         Assert.False(host.Session.CanAdvance);
-        // 验证状态 JSON 包含 label/solved，不含任何 Goal / 提示 / CheckpointId
+        // 验证公开 PC 快照不序列化 DM-only 的 checkpointItems/hintTopics，也不含任何 Goal / 提示 / CheckpointId
         var pcJson = JsonSerializer.Serialize(router.Snapshot(), PcJsonOptions);
-        Assert.Contains("\"checkpointItems\":[{\"index\":0,\"label\":\"动机\",\"solved\":false},{\"index\":1,\"label\":\"第 2 项\",\"solved\":false}]", pcJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"checkpointItems\"", pcJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"hintTopics\"", pcJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"hintTopicStates\"", pcJson, StringComparison.Ordinal);
         Assert.DoesNotContain("cp-secret-", pcJson, StringComparison.Ordinal);
         Assert.DoesNotContain("SECRET_GOAL_", pcJson, StringComparison.Ordinal);
         Assert.DoesNotContain("SECRET_LIGHT_", pcJson, StringComparison.Ordinal);

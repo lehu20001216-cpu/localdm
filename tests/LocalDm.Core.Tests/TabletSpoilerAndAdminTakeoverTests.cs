@@ -318,13 +318,14 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
                 Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
 
-                // V1: Standalone handbook and standalone truth are ALWAYS accessible before reveal.
+                // V1/Zero-spoiler: Standalone handbook is accessible before reveal; standalone truth is fail-closed until reveal.
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
 
                 using (var bookDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct)))
                 {
-                    Assert.True(bookDoc.RootElement.GetProperty("truthUnlocked").GetBoolean());
+                    Assert.False(bookDoc.RootElement.GetProperty("truthUnlocked").GetBoolean());
+                    Assert.Equal(0, bookDoc.RootElement.GetProperty("truthPageCount").GetInt32());
                     // V3: Role-book page 2 marked as truth is hidden from role/book before reveal.
                     var chapterIds = bookDoc.RootElement.GetProperty("chapters").EnumerateArray()
                         .Select(c => c.GetProperty("chapterId").GetString()!)
@@ -335,7 +336,8 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
 
                 using (var uiDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/ui", ct)))
                 {
-                    Assert.True(uiDoc.RootElement.GetProperty("reviewUnlocked").GetBoolean());
+                    Assert.False(uiDoc.RootElement.GetProperty("reviewUnlocked").GetBoolean());
+                    Assert.Equal(0, uiDoc.RootElement.GetProperty("reviewPageCount").GetInt32());
                 }
 
                 // V3: Role-book page 2 marked as truth returns 403 before reveal even when openedPages == 2.
@@ -348,17 +350,26 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
                         .Select(i => i.GetProperty("path").GetString()!)
                         .ToArray();
                     Assert.Contains("/tablet/handbook/source/1", paths);
-                    Assert.Contains("/tablet/truth/source/1", paths);
+                    Assert.DoesNotContain("/tablet/truth/source/1", paths);
                     Assert.Contains("/tablet/role/source/1", paths);
                     Assert.DoesNotContain("/tablet/role/source/2", paths);
                 }
 
-                // Transition to Revealed: V3 role-book truth page 2 is now allowed (200) and included in manifest & book.
+                // Transition to Revealed: standalone truth & V3 role-book truth page 2 are now allowed (200) and included in manifest, ui & book.
                 feed.CurrentSession = MakeSession(SessionState.Revealed);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+
+                using (var uiDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/ui", ct)))
+                {
+                    Assert.True(uiDoc.RootElement.GetProperty("reviewUnlocked").GetBoolean());
+                    Assert.Equal(1, uiDoc.RootElement.GetProperty("reviewPageCount").GetInt32());
+                }
 
                 using (var bookDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct)))
                 {
+                    Assert.True(bookDoc.RootElement.GetProperty("truthUnlocked").GetBoolean());
+                    Assert.Equal(1, bookDoc.RootElement.GetProperty("truthPageCount").GetInt32());
                     var chapterIds = bookDoc.RootElement.GetProperty("chapters").EnumerateArray()
                         .Select(c => c.GetProperty("chapterId").GetString()!)
                         .ToArray();
@@ -437,7 +448,7 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
                         .ToArray();
                     Assert.DoesNotContain(paths, p => p.StartsWith("/tablet/role/source/", StringComparison.Ordinal));
                     Assert.Contains("/tablet/handbook/source/1", paths);
-                    Assert.Contains("/tablet/truth/source/1", paths);
+                    Assert.DoesNotContain("/tablet/truth/source/1", paths);
                 }
 
                 // Open page 1 -> page 1 returns 200 and appears in manifest; page 2 still 403 and omitted.

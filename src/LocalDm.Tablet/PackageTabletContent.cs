@@ -40,9 +40,7 @@ public sealed partial class PackageTabletContent : ITabletContent
         _storyTitle = package.Title;
         StoryId = ReaderStoryId(package);
         GameId = gameId;
-        PublicSynopsis = !string.IsNullOrWhiteSpace(package.PublicSynopsis?.Text)
-            ? package.PublicSynopsis!.Text.Trim()
-            : null;
+        PublicSynopsis = PublicVisibilityPolicy.PublicSynopsisText(package.PublicSynopsis);
         _assetRoot = Path.GetFullPath(assetRoot);
         _manifest = package.Tablet
             ?? throw new InvalidOperationException("这个剧本包没有平板清单，要重新准备后才能上平板。");
@@ -79,7 +77,7 @@ public sealed partial class PackageTabletContent : ITabletContent
         for (var index = 0; index < result.Length; index++)
         {
             var role = result[index];
-            if (!introductions.TryGetValue(role.RoleId, out var intro) || !intro.ApprovedForSelection ||
+            if (!introductions.TryGetValue(role.RoleId, out var intro) || !PublicVisibilityPolicy.IsRoleIntroPublic(intro) ||
                 intro.SeatArtFrame is not { } frame || intro.ImageAssetId is not { } id ||
                 frame.ImageAssetId != id || !_manifest.Assets.TryGetValue(id, out var asset) ||
                 !frame.Matches(asset) || !frame.TryPixels(asset.PixelWidth ?? 0, asset.PixelHeight ?? 0, out _))
@@ -115,7 +113,7 @@ public sealed partial class PackageTabletContent : ITabletContent
         {
             var role = framed[i];
             if (role.PublicImageUrl is null || !introductions.TryGetValue(role.RoleId, out var info)
-                || !info.ApprovedForSelection || info.SeatFrame is not { } frame) return false;
+                || !PublicVisibilityPolicy.IsRoleIntroPublic(info) || info.SeatFrame is not { } frame) return false;
             try
             {
                 if (!TryGetCachedStartupRoleImage(role.RoleId, roleImageCache, out var bytes) ||
@@ -173,13 +171,14 @@ public sealed partial class PackageTabletContent : ITabletContent
     private TabletRole PublicRole(string roleId)
     {
         if (_manifest.PublicRoleIntroductions is null
-            || !_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info))
+            || !_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info)
+            || !PublicVisibilityPolicy.IsRoleIntroPublic(info))
             return new TabletRole(roleId, roleId);
-        var image = info.ApprovedForSelection && info.ImageAssetId is { Length: > 0 } assetId
+        var image = info.ImageAssetId is { Length: > 0 } assetId
             && _manifest.Assets.TryGetValue(assetId, out var entry)
             && entry.Kind == TabletAssetKind.PublicRoleIntroduction;
         return new TabletRole(roleId, roleId,
-            string.IsNullOrWhiteSpace(info.Description) ? null : info.Description,
+            PublicVisibilityPolicy.PublicRoleDescription(info),
             image ? $"/tablet/roles/{Uri.EscapeDataString(roleId)}/introduction/image" : null);
     }
 
@@ -191,6 +190,7 @@ public sealed partial class PackageTabletContent : ITabletContent
         if (!Roles.Any(r => r.RoleId == roleId && r.PublicImageUrl is not null)
             || _manifest.PublicRoleIntroductions is null
             || !_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info)
+            || !PublicVisibilityPolicy.IsRoleIntroPublic(info)
             || info.ImageAssetId is not { Length: > 0 } assetId
             || !_manifest.Assets.TryGetValue(assetId, out var asset)
             || asset.Kind != TabletAssetKind.PublicRoleIntroduction
@@ -442,11 +442,14 @@ public sealed partial class PackageTabletContent : ITabletContent
             items.Add(Item($"/tablet/handbook/source/{page}", asset));
         }
 
-        for (var page = 1; page <= TruthPageCount; page++)
+        if (includeRoleTruthPages)
         {
-            if (!_manifest.Assets.TryGetValue(_manifest.TruthPageAssetIds[page - 1], out var asset)
-                || asset.Kind != TabletAssetKind.TruthPage) continue;
-            items.Add(Item($"/tablet/truth/source/{page}", asset));
+            for (var page = 1; page <= TruthPageCount; page++)
+            {
+                if (!_manifest.Assets.TryGetValue(_manifest.TruthPageAssetIds[page - 1], out var asset)
+                    || asset.Kind != TabletAssetKind.TruthPage) continue;
+                items.Add(Item($"/tablet/truth/source/{page}", asset));
+            }
         }
 
         return items;

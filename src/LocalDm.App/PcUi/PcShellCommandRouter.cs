@@ -35,8 +35,8 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     [property: JsonIgnore] IReadOnlyList<string>? BackfillableMaterialIds = null,
     [property: JsonIgnore] bool CheckpointGateBlocked = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? RoleIds = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueOption>? PrivateClueCards = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueReceipt>? PrivateClueReceipts = null,
+    [property: JsonIgnore] IReadOnlyList<PcPrivateClueOption>? PrivateClueCards = null,
+    [property: JsonIgnore] IReadOnlyList<PcPrivateClueReceipt>? PrivateClueReceipts = null,
     long? PhaseElapsedSeconds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PublicCoverHash = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TabletPalettePair? PaletteOverrides = null,
@@ -71,12 +71,12 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     string? CurrentBgmId = null, bool BgmPaused = false, int BgmVolume = 100,
     IReadOnlyList<PcBgmTrack>? BgmTracks = null,
     string? SpeakingMessageId = null,
-    IReadOnlyList<string>? HintTopics = null,
-    IReadOnlyList<PcCheckpointItem>? CheckpointItems = null,
+    [property: JsonIgnore] IReadOnlyList<string>? HintTopics = null,
+    [property: JsonIgnore] IReadOnlyList<PcCheckpointItem>? CheckpointItems = null,
     bool ProactiveSpeechEnabled = false,
     bool TabletMentionOnly = true,
     bool SpeechPaused = false,
-    IReadOnlyList<HintTopicState>? HintTopicStates = null,
+    [property: JsonIgnore] IReadOnlyList<HintTopicState>? HintTopicStates = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RoundCountdownSnapshot? Countdown = null);
 public sealed record PcHostFlowState(
     IReadOnlyList<string> BackfillableMaterialIds,
@@ -90,7 +90,7 @@ public sealed record PcModel(string Id, string Provider, string Label, string Av
 public sealed record PcVoice(string Id, string Label);
 public sealed record PcDiagnosticItem(string Status, string ErrorCode, string Summary, string Detail, long ElapsedMs,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SetupCommand = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FolderPath = null,
+    [property: JsonIgnore] string? FolderPath = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? MissingItems = null);
 public sealed record PcDiagnosticsState(bool Checking,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CheckedAt = null,
@@ -99,7 +99,9 @@ public sealed record PcDiagnosticsState(bool Checking,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Dictation = null);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
     int ContextTokens, bool Busy, bool Discovering, string Status, IReadOnlyList<PcModel> Models,
-    IReadOnlyList<PcVoice> Voices, string ChatWidth = "Standard", string MineruExecutable = "", string OcrPythonPath = "",
+    IReadOnlyList<PcVoice> Voices, string ChatWidth = "Standard",
+    [property: JsonIgnore] string MineruExecutable = "",
+    [property: JsonIgnore] string OcrPythonPath = "",
     string HostPrompt = "", string FlowPrompt = "", bool CanExportLogs = false,
     bool DictationAvailable = false, string DictationMode = "Vad", int DictationVadSilenceMs = ToolSettings.DefaultDictationVadSilenceMs,
     string DictationDevice = SetupViewModel.DefaultMicrophoneOption, IReadOnlyList<string>? Microphones = null,
@@ -108,7 +110,9 @@ public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead,
     string VoiceStep = "", bool RecordingVoice = false, bool OwnVoice = false, bool Feedback = false,
     string? ExperienceJson = null, string ExperienceStatus = "", IReadOnlyList<string>? Presets = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticsState? Diagnostics = null,
-    float SpeechSpeed = 1f);
+    float SpeechSpeed = 1f,
+    bool MineruConfigured = false,
+    bool OcrConfigured = false);
 public sealed record PcChoice(string Value, string Label);
 public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
 public sealed record PcCheckedRow(string Label, bool Checked);
@@ -400,13 +404,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.PrivateAudioProgressText, session.SubmissionProgress.ToArray(),
                 [], session.CheckpointGateBlocked,
                 host.AvailableRoleIds is { Count: > 0 } roleIds ? roleIds : null,
-                host.AvailablePrivateClueOptions is { Count: > 0 } clueOptions
-                    ? clueOptions.Select(c => new PcPrivateClueOption(c.CardId, c.Label, c.GroupName, c.RecipientRoleId,
-                        "/card-image/" + CardToken(c.CardId), c.Ratio)).ToArray()
-                    : null,
-                host.PrivateClueReceipts is { Count: > 0 } clueReceipts
-                    ? clueReceipts.Select(r => new PcPrivateClueReceipt(r.RoleId, r.CardId, r.Label, r.PhaseId)).ToArray()
-                    : null,
+                null,
+                null,
                 clockAnchor.StablePhaseElapsedSeconds, BackdropHash(session.SessionStateText, cover, session.HasRevealedText), cover?.Palette,
                 PublishedMaterialImages(session.ReleasedMaterials, host.PublishedClueCards),
                 seatedCount, unsealedPagesCount, host.Messages.Count,
@@ -436,17 +435,17 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.BgmVolume,
                 host.BgmTracks.Select(t => new PcBgmTrack(t.Id, t.Title, t.PhaseTitle)).ToArray(),
                 host.SpeakingMessageId,
-                host.HintTopics,
-                host.CheckpointItems.Select(c => new PcCheckpointItem(c.Index, c.Label, c.Solved)).ToArray(),
+                null,
+                null,
                 host.ProactiveSpeechEnabled,
-                host.TabletMentionOnly, host.IsSpeechPaused, host.HintTopicStates,
+                host.TabletMentionOnly, host.IsSpeechPaused, null,
                 host.ReadCountdownSnapshot()),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
                     new PcModel(m.ModelId, m.ProviderLabel, m.DisplayName, m.Availability.ToString(), m.SupportedReasoningEfforts)).ToArray(),
                 setup.AvailableVoices.Select(v => new PcVoice(v.Name, v.DisplayName)).ToArray(),
-                setup.ChatWidthMode.ToString(), setup.MineruExecutable, setup.OcrPythonPath,
+                setup.ChatWidthMode.ToString(), "", "",
                 setup.HostPromptText, setup.FlowDraftPromptText, setup.ExportLogsCommand.CanExecute(null),
                 setup.HasDictation, setup.DictationMode.ToString(), setup.DictationVadSilenceMs,
                 setup.SelectedMicrophone, setup.AvailableMicrophones.ToArray(),
@@ -455,7 +454,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 IsMineruAvailable(setup.MineruExecutable), setup.Motion,
                 setup.VoiceStep, setup.CanCancelVoice, setup.HasOwnedVoice, setup.FeedbackEnabled,
                 setup.CurrentSettings.Experience?.Export(), setup.ExperienceStatus,
-                ExportedExperiencePresets, diagnostics, setup.SpeechSpeed),
+                ExportedExperiencePresets, diagnostics, setup.SpeechSpeed,
+                !string.IsNullOrWhiteSpace(setup.MineruExecutable),
+                !string.IsNullOrWhiteSpace(setup.OcrPythonPath)),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
@@ -1070,36 +1071,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             var dictationReport = dictationStore.InspectDiagnostics();
             dictationSw.Stop();
 
-            var mineruItem = new PcDiagnosticItem(
-                Status: mineruReport.Status,
-                ErrorCode: mineruReport.ErrorCode,
-                Summary: mineruReport.Summary,
-                Detail: mineruReport.Detail,
-                ElapsedMs: mineruReport.ElapsedMs,
-                SetupCommand: mineruReport.SetupCommand);
-            var ocrItem = new PcDiagnosticItem(
-                Status: mineruReport.OcrAvailable ? "ok" : "warn",
-                ErrorCode: mineruReport.OcrAvailable ? "OK" : "OCR_NOT_CONFIGURED",
-                Summary: mineruReport.OcrSummary,
-                Detail: mineruReport.OcrDetail,
-                ElapsedMs: mineruReport.ElapsedMs);
-            var dictationItem = new PcDiagnosticItem(
-                Status: dictationReport.Ready ? "ok" : "warn",
-                ErrorCode: dictationReport.Ready ? "OK" : "DICTATION_MODEL_MISSING",
-                Summary: dictationReport.Summary,
-                Detail: dictationReport.Ready
-                    ? $"模型目录：{dictationReport.Destination}"
-                    : $"请将 Qwen3-ASR 0.6B Int8 模型放入：{dictationReport.Destination}",
-                ElapsedMs: dictationSw.ElapsedMilliseconds,
-                FolderPath: dictationReport.Destination,
-                MissingItems: dictationReport.MissingItems.Count > 0 ? dictationReport.MissingItems : null);
-
-            Volatile.Write(ref _diagnostics, new PcDiagnosticsState(
-                Checking: false,
-                CheckedAt: DateTimeOffset.Now.ToString("HH:mm:ss"),
-                Mineru: mineruItem,
-                Ocr: ocrItem,
-                Dictation: dictationItem));
+            Volatile.Write(ref _diagnostics, BuildPublicDiagnostics(
+                mineruReport,
+                dictationReport,
+                dictationSw.ElapsedMilliseconds,
+                !string.IsNullOrWhiteSpace(ocrPython),
+                DateTimeOffset.Now.ToString("HH:mm:ss")));
         }
         catch (Exception)
         {
@@ -1114,6 +1091,61 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             Volatile.Write(ref _diagnosticsBusy, 0);
             StateChanged?.Invoke("Diagnostics");
         }
+    }
+
+    internal static PcDiagnosticsState BuildPublicDiagnostics(
+        MineruDiagnosticReport mineruReport,
+        DictationModelStore.DictationDiagnosticReport dictationReport,
+        long dictationElapsedMs,
+        bool ocrConfigured,
+        string checkedAt)
+    {
+        var mineruDetail = mineruReport.ErrorCode switch
+        {
+            "OK" => "服务运行中，已使用应用专属目录",
+            "MINERU_NOT_FOUND" => "未找到 MinerU 4.0.1，请在设置中指定路径或先安装。",
+            "MINERU_VERSION_MISMATCH" => "请安装 MinerU 4.0.1 以保证隐私预检与页码解析契约一致。",
+            "MINERU_SERVER_STOPPED" or "MINERU_TELEMETRY_NOT_DISABLED" or "MINERU_HOME_MISMATCH"
+                => "请以应用专属 MINERU_HOME 启动 MinerU 服务并显式关闭遥测。",
+            _ => "未能读取 MinerU 版本或状态，请确认文档工具配置后重试。",
+        };
+        var mineruItem = new PcDiagnosticItem(
+            Status: mineruReport.Status,
+            ErrorCode: mineruReport.ErrorCode,
+            Summary: mineruReport.Summary,
+            Detail: mineruDetail,
+            ElapsedMs: mineruReport.ElapsedMs,
+            SetupCommand: null);
+
+        var ocrDetail = mineruReport.OcrAvailable
+            ? (ocrConfigured ? "已配置自定义 OCR 解释器且可用" : "已检测到可用的备用 OCR 解释器")
+            : (ocrConfigured
+                ? "已配置自定义 OCR 解释器但当前不可用，请重新指定或清除"
+                : "可在设置中指定备用 OCR 解释器作为扫描页兜底识别");
+        var ocrItem = new PcDiagnosticItem(
+            Status: mineruReport.OcrAvailable ? "ok" : "warn",
+            ErrorCode: mineruReport.OcrAvailable ? "OK" : "OCR_NOT_CONFIGURED",
+            Summary: mineruReport.OcrSummary,
+            Detail: ocrDetail,
+            ElapsedMs: mineruReport.ElapsedMs);
+
+        var dictationItem = new PcDiagnosticItem(
+            Status: dictationReport.Ready ? "ok" : "warn",
+            ErrorCode: dictationReport.Ready ? "OK" : "DICTATION_MODEL_MISSING",
+            Summary: dictationReport.Summary,
+            Detail: dictationReport.Ready
+                ? "听写模型已就绪（位于应用专属模型目录）"
+                : "请点击下方「打开模型目录」，将 Qwen3-ASR 0.6B Int8 模型放入该目录",
+            ElapsedMs: dictationElapsedMs,
+            FolderPath: null,
+            MissingItems: dictationReport.MissingItems.Count > 0 ? dictationReport.MissingItems : null);
+
+        return new PcDiagnosticsState(
+            Checking: false,
+            CheckedAt: checkedAt,
+            Mineru: mineruItem,
+            Ocr: ocrItem,
+            Dictation: dictationItem);
     }
 
     private bool OpenDictationFolder()

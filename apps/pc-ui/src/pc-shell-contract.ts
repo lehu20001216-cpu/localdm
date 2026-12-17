@@ -61,7 +61,7 @@ export type PcModel={id:string;provider:string;label:string;availability:string;
 export type PcVoice={id:string;label:string}
 export type PcDiagnosticItem={status:'ok'|'warn'|'error'|'idle';errorCode:string;summary:string;detail:string;elapsedMs:number;setupCommand?:string;folderPath?:string;missingItems?:string[]}
 export type PcDiagnosticsState={checking:boolean;checkedAt?:string|null;mineru?:PcDiagnosticItem|null;ocr?:PcDiagnosticItem|null;dictation?:PcDiagnosticItem|null}
-export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;mineruAvailable?:boolean;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null;voiceStep?:string;recordingVoice?:boolean;ownVoice?:boolean;feedback?:boolean;experienceJson?:string|null;experienceStatus?:string;presets?:string[];updateStatus?:string;updateCheckBusy?:boolean;diagnostics?:PcDiagnosticsState|null;speechSpeed?:number}
+export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;mineruAvailable?:boolean;mineruConfigured?:boolean;ocrConfigured?:boolean;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null;voiceStep?:string;recordingVoice?:boolean;ownVoice?:boolean;feedback?:boolean;experienceJson?:string|null;experienceStatus?:string;presets?:string[];updateStatus?:string;updateCheckBusy?:boolean;diagnostics?:PcDiagnosticsState|null;speechSpeed?:number}
 type PcChoice={value:string;label:string}
 type PcCheckedRow={label:string;checked:boolean}
 type PcWizardGroup={name:string;pageCount:number;kind:string;options?:PcChoice[]}
@@ -155,7 +155,7 @@ const hostFields={isBusy:bool,isGenerating:bool,isSpeaking:bool,canSend:bool,dic
 const modelFields={id:str,provider:str,label:str,availability:str}
 const model:Validator=v=>object(modelFields)(v)||object({...modelFields,supportedReasoningEfforts:x=>x===null||array(y=>y==='low'||y==='medium'||y==='high'||y==='xhigh')(x)})(v)
 const setupFields:Record<string,Validator>={modelId:str,voiceId:str,autoRead:bool,lightTheme:bool,zoom:num,contextTokens:int,busy:bool,discovering:bool,status:str,models:array(model),voices:array(object({id:str,label:str}))}
-const setupExtendedFields:Record<string,Validator>={...setupFields,chatWidth:x=>x==='Standard'||x==='Wide'||x==='Full',mineruExecutable:str,ocrPythonPath:str,hostPrompt:str,flowPrompt:str,canExportLogs:bool}
+const setupExtendedFields:Record<string,Validator>={...setupFields,chatWidth:x=>x==='Standard'||x==='Wide'||x==='Full',hostPrompt:str,flowPrompt:str,canExportLogs:bool}
 const setupDictationFields:Record<string,Validator>={...setupExtendedFields,dictationAvailable:bool,dictationMode:x=>x==='Vad'||x==='PushToTalk',dictationVadSilenceMs:x=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=300&&x<=3000,dictationDevice:str,microphones:array(str),micTesting:bool,micLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100}
 const diagnosticItem:Validator=strictObject(
   {status:x=>x==='ok'||x==='warn'||x==='error'||x==='idle',errorCode:str,summary:str,detail:str,elapsedMs:int},
@@ -178,6 +178,26 @@ const setup:Validator=v=>{
     const {speechSpeed,...withoutSpeed}=rest
     if(typeof speechSpeed!=='number'||!Number.isFinite(speechSpeed)||speechSpeed<0.8||speechSpeed>1.5)return false
     rest=withoutSpeed
+  }
+  if(Object.hasOwn(rest,'mineruExecutable')){
+    const {mineruExecutable,...withoutMineruExe}=rest
+    if(!str(mineruExecutable))return false
+    rest=withoutMineruExe
+  }
+  if(Object.hasOwn(rest,'ocrPythonPath')){
+    const {ocrPythonPath,...withoutOcrPath}=rest
+    if(!str(ocrPythonPath))return false
+    rest=withoutOcrPath
+  }
+  if(Object.hasOwn(rest,'mineruConfigured')){
+    const {mineruConfigured,...withoutMineruCfg}=rest
+    if(!bool(mineruConfigured))return false
+    rest=withoutMineruCfg
+  }
+  if(Object.hasOwn(rest,'ocrConfigured')){
+    const {ocrConfigured,...withoutOcrCfg}=rest
+    if(!bool(ocrConfigured))return false
+    rest=withoutOcrCfg
   }
   if(!Object.hasOwn(rest,'mineruAvailable'))return setupLegacy(rest)
   const {mineruAvailable,...legacy}=rest

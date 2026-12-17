@@ -1040,8 +1040,8 @@ public static partial class TabletWebHost
                 coverPageOffset = book.CoverPageOffset,
                 handbookPageCount = activeContent.PublicHandbookPageCount,
                 publicHandbookPageCount = activeContent.PublicHandbookPageCount,
-                truthUnlocked = true,
-                truthPageCount = activeContent.TruthPageCount,
+                truthUnlocked = liveTruthUnlocked,
+                truthPageCount = liveTruthUnlocked ? activeContent.TruthPageCount : 0,
                 openedPages,
                 roundUnseal = rounds is { Count: > 0 } ? new { identity, binding = roundBinding, rounds } : null,
             });
@@ -1432,7 +1432,7 @@ public static partial class TabletWebHost
             return found ? Results.File(bytes, contentType) : Results.NotFound();
         });
 
-        MapHandbookAndTruthEndpoints(app, InvokeWithAuthoritativeSessionAsync<(TabletTaskIdentity Identity, ITabletContent? Content)>, imageScaler);
+        MapHandbookAndTruthEndpoints(app, InvokeWithLiveSessionAsync<(TabletTaskIdentity Identity, ITabletContent? Content, bool TruthUnlocked)>, imageScaler);
         MapActionEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapWhisperEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapSubmissionEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
@@ -1672,8 +1672,8 @@ public static partial class TabletWebHost
                         Messages = includeMessages ? enrichedBase.Messages : [],
                         NextSequence = includeMessages ? enrichedBase.NextSequence : 0,
                         PublicGuideCount = innerContent.PublicHandbookPageCount,
-                        ReviewUnlocked = true,
-                        ReviewPageCount = innerContent.TruthPageCount,
+                        ReviewUnlocked = projection.ReviewUnlocked,
+                        ReviewPageCount = projection.ReviewUnlocked ? innerContent.TruthPageCount : 0,
                     };
                     if (identity != state.CaptureTaskIdentity(liveId))
                     {
