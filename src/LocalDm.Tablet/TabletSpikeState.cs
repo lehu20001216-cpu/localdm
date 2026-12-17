@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -105,6 +106,39 @@ public sealed class TabletSpikeState
     private readonly string? _grantStorePath;
     private readonly string? _adminStorePath;
     private readonly Dictionary<string, string> _adminCredentials = new(StringComparer.Ordinal);
+    private string? _adminTakeoverPinHash;
+    private DateTimeOffset _adminTakeoverPinExpiresAt;
+    private int _adminTakeoverPinFailures;
+    private bool _adminTakeoverPinLockedOut;
+
+    public static readonly TimeSpan DefaultAdminTakeoverPinLifetime = TimeSpan.FromMinutes(3);
+    public const int MaxAdminTakeoverPinFailures = 5;
+
+    public sealed record AdminTakeoverPinInfo(
+        string Pin,
+        DateTimeOffset CreatedAtUtc,
+        DateTimeOffset ExpiresAtUtc,
+        int MaxAttempts);
+
+    public sealed record AdminTakeoverPinStatus(
+        bool Active,
+        DateTimeOffset? ExpiresAtUtc,
+        int FailedAttempts,
+        int RemainingAttempts,
+        bool LockedOut);
+
+    public enum AdminTakeoverStatus
+    {
+        Succeeded = 0,
+        InvalidDevice = 1,
+        NotActive = 2,
+        Expired = 3,
+        LockedOut = 4,
+        InvalidPin = 5,
+        NotPersisted = 6,
+    }
+
+    public sealed record AdminTakeoverResult(AdminTakeoverStatus Status, int RemainingAttempts = 0);
 
     /// <param name="grantStorePath">专属卡授权的保存位置；为空时只存在内存里，软件重启后要重新授权。</param>
     public TabletSpikeState(ITabletContent content, string? grantStorePath = null, IReadingProgressStore? readingProgressStore = null)
@@ -1541,7 +1575,7 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>设置或撤销指定在线设备的管理员权限；支持多管理员并允许撤销至 0 人，离线设备拒绝授权切换。</summary>
+    /// <summary>设置或撤销指定设备的管理员权限；授予时要求目标设备在线，撤销离线管理员随时允许且不影响其他管理员。</summary>
     public bool SetDeviceAdmin(string targetId, bool isAdmin, string? callerKey = null, TabletTaskIdentity? identity = null) =>
         SetDeviceAdmin(targetId, isAdmin, callerKey, identity, out _);
 
@@ -1560,10 +1594,21 @@ public sealed class TabletSpikeState
             {
                 if (identity is not null && (callerKey is null || !IsAdministrativeIdentityCurrent(identity, callerKey))) return false;
                 var target = _sessions.FirstOrDefault(pair => HashCredential(pair.Key) == targetId);
-                if (target.Key is null || target.Value.CredentialHash is null ||
-                    _timeProvider.GetUtcNow() - target.Value.LastSeen > PresenceTimeout) return false;
+                if (isAdmin)
+                {
+                    if (target.Key is null || target.Value.CredentialHash is null ||
+                        _timeProvider.GetUtcNow() - target.Value.LastSeen > PresenceTimeout) return false;
+                }
+                else
+                {
+                    if ((target.Key is null || target.Value.CredentialHash is null)
+                        && !_adminCredentials.ContainsKey(targetId))
+                    {
+                        return false;
+                    }
+                }
                 previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
-                if (isAdmin) _adminCredentials[targetId] = target.Value.CredentialHash;
+                if (isAdmin) _adminCredentials[targetId] = target.Value.CredentialHash!;
                 else _adminCredentials.Remove(targetId);
                 snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
             }
@@ -1579,6 +1624,151 @@ public sealed class TabletSpikeState
         RunLog.Write("Tablet", isAdmin ? $"授权平板管理员：{targetId}" : $"撤销平板管理员：{targetId}");
         RaiseChanged();
         return true;
+    }
+
+    /// <summary>由 PC 宿主生成一个短时有效的 6 位数字管理员接管码，供备用平板在原管理员断电离线时原子接管权限。</summary>
+    public AdminTakeoverPinInfo GenerateAdminTakeoverPin(TimeSpan? lifetime = null)
+    {
+        var pin = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
+        var ttl = lifetime is { Ticks: > 0 } ? lifetime.Value : DefaultAdminTakeoverPinLifetime;
+        var now = _timeProvider.GetUtcNow();
+        var expiresAt = now + ttl;
+        lock (_claimGate)
+        {
+            _adminTakeoverPinHash = HashCredential("admin-takeover-pin:" + pin);
+            _adminTakeoverPinExpiresAt = expiresAt;
+            _adminTakeoverPinFailures = 0;
+            _adminTakeoverPinLockedOut = false;
+        }
+        RunLog.Write("Tablet", "生成动态管理员接管码");
+        RaiseChanged();
+        return new AdminTakeoverPinInfo(pin, now, expiresAt, MaxAdminTakeoverPinFailures);
+    }
+
+    /// <summary>撤销当前管理员接管码并清除锁定状态。</summary>
+    public void RevokeAdminTakeoverPin()
+    {
+        lock (_claimGate)
+        {
+            _adminTakeoverPinHash = null;
+            _adminTakeoverPinExpiresAt = default;
+            _adminTakeoverPinFailures = 0;
+            _adminTakeoverPinLockedOut = false;
+        }
+        RaiseChanged();
+    }
+
+    /// <summary>查询当前动态管理员接管码的状态（不包含明文接管码）。</summary>
+    public AdminTakeoverPinStatus GetAdminTakeoverPinStatus()
+    {
+        lock (_claimGate)
+        {
+            var now = _timeProvider.GetUtcNow();
+            var active = _adminTakeoverPinHash is not null && !_adminTakeoverPinLockedOut && now <= _adminTakeoverPinExpiresAt;
+            var remaining = _adminTakeoverPinLockedOut
+                ? 0
+                : Math.Max(0, MaxAdminTakeoverPinFailures - _adminTakeoverPinFailures);
+            return new AdminTakeoverPinStatus(
+                active,
+                active ? _adminTakeoverPinExpiresAt : null,
+                _adminTakeoverPinFailures,
+                remaining,
+                _adminTakeoverPinLockedOut);
+        }
+    }
+
+    /// <summary>
+    /// 备用平板提交 6 位动态接管码：校验有效期与连续失败锁定（5 次锁定），
+    /// 校验通过后原子授予当前设备管理员权限并撤销原有管理员凭据（不改动 PC 倒计时与口播游标）。
+    /// </summary>
+    public AdminTakeoverResult TryTakeoverAdminWithPin(string? deviceKey, string? pin)
+    {
+        if (string.IsNullOrWhiteSpace(deviceKey))
+        {
+            return new AdminTakeoverResult(AdminTakeoverStatus.InvalidDevice);
+        }
+
+        string? newAdminId = null;
+        bool persisted;
+        lock (_adminPersistenceGate)
+        {
+            Dictionary<string, string> snapshot;
+            Dictionary<string, string> previous;
+            lock (_claimGate)
+            {
+                if (!_sessions.TryGetValue(deviceKey, out var session) || session.CredentialHash is null)
+                {
+                    return new AdminTakeoverResult(AdminTakeoverStatus.InvalidDevice);
+                }
+
+                if (_adminTakeoverPinLockedOut)
+                {
+                    return new AdminTakeoverResult(AdminTakeoverStatus.LockedOut, 0);
+                }
+
+                if (_adminTakeoverPinHash is null)
+                {
+                    return new AdminTakeoverResult(AdminTakeoverStatus.NotActive, 0);
+                }
+
+                var now = _timeProvider.GetUtcNow();
+                if (now > _adminTakeoverPinExpiresAt)
+                {
+                    _adminTakeoverPinHash = null;
+                    return new AdminTakeoverResult(AdminTakeoverStatus.Expired, 0);
+                }
+
+                var normalizedPin = pin?.Trim() ?? string.Empty;
+                var validFormat = normalizedPin.Length == 6 && normalizedPin.All(char.IsAsciiDigit);
+                var matched = validFormat
+                    && FixedTimeHexEquals(_adminTakeoverPinHash, HashCredential("admin-takeover-pin:" + normalizedPin));
+                if (!matched)
+                {
+                    _adminTakeoverPinFailures++;
+                    if (_adminTakeoverPinFailures >= MaxAdminTakeoverPinFailures)
+                    {
+                        _adminTakeoverPinLockedOut = true;
+                        _adminTakeoverPinHash = null;
+                        RunLog.Write("Tablet", "动态管理员接管码连续错误达上限，已锁定");
+                        return new AdminTakeoverResult(AdminTakeoverStatus.LockedOut, 0);
+                    }
+
+                    return new AdminTakeoverResult(
+                        AdminTakeoverStatus.InvalidPin,
+                        MaxAdminTakeoverPinFailures - _adminTakeoverPinFailures);
+                }
+
+                previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
+                newAdminId = HashCredential(deviceKey);
+                _adminCredentials.Clear();
+                _adminCredentials[newAdminId] = session.CredentialHash;
+                session.LastSeen = now;
+                session.OfflineNonce = null;
+                snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
+            }
+
+            persisted = CommitAdmins(snapshot, previous);
+            if (persisted)
+            {
+                lock (_claimGate)
+                {
+                    _adminTakeoverPinHash = null;
+                    _adminTakeoverPinExpiresAt = default;
+                    _adminTakeoverPinFailures = 0;
+                    _adminTakeoverPinLockedOut = false;
+                }
+            }
+        }
+
+        if (!persisted)
+        {
+            RaiseChanged();
+            return new AdminTakeoverResult(AdminTakeoverStatus.NotPersisted);
+        }
+
+        RunLog.Write("Tablet", $"通过动态接管码移交管理员：{newAdminId}");
+        RaiseChanged();
+        return new AdminTakeoverResult(AdminTakeoverStatus.Succeeded);
     }
 
     public bool SetRoleAdmin(string roleId, bool isAdmin)

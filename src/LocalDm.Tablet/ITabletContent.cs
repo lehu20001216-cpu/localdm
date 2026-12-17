@@ -121,7 +121,7 @@ public interface ITabletContent
     /// 别的角色的角色本一条都不能出现；揭秘门槛拦住的页同样不列。
     /// 默认空：合成探针不参与离线清单。
     /// </summary>
-    IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(string roleId) => [];
+    IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(string roleId, bool includeTruth = false) => [];
 
     /// <summary>线索卡图片的原件哈希（不读取、不缩放），供离线清单算版本；不知道时返回 false。</summary>
     bool TryGetCardContentHash(string cardId, TabletCardSide side, out string contentHash)

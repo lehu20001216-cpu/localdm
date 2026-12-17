@@ -195,13 +195,15 @@ public static partial class TabletWebHost
             HttpContext context,
             CancellationToken cancellationToken) =>
         {
-            if (TabletSessions.KeyFor(context) is null)
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
             {
                 return Results.Json(new { ok = false, code = "NO_SESSION_KEY", message = "请先加入本局。" }, statusCode: 401);
             }
 
             var role = SessionRole(state, context);
-            if (role is null)
+            var isAdmin = state.IsAdmin(key);
+            if (role is null && !isAdmin)
             {
                 return Results.Json(new { ok = false, code = "NO_ROLE", message = "请先认领角色。" }, statusCode: 403);
             }
@@ -273,10 +275,11 @@ public static partial class TabletWebHost
                 ExpectedIntent: request.Kind,
                 MaterialIds: request.MaterialIds,
                 OverrideCheckpointGate: request.OverrideCheckpointGate);
+            var actorDisplayName = role?.DisplayName ?? "管理员";
             TabletFlowActionResult result;
             try
             {
-                result = await flow.ExecuteAsync(request.Kind, actionContext, role.DisplayName, cancellationToken);
+                result = await flow.ExecuteAsync(request.Kind, actionContext, actorDisplayName, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

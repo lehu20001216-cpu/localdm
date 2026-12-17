@@ -1949,7 +1949,14 @@ export class AppState {
       } catch { /* QR fallback */ }
       discoverDone = true;
       if (address && scanToken === this.connectToken && !autoAbort.signal.aborted && !winner) {
-        winner = { address };
+        if (savedHostId) {
+          const info = await probeIdentify(address, probeFetch, 3000, autoAbort.signal);
+          if (scanToken !== this.connectToken || autoAbort.signal.aborted || winner) return;
+          if (!info || info.hostId !== savedHostId) return;
+          winner = { address, hostId: info.hostId };
+        } else {
+          winner = { address };
+        }
         autoAbort.abort();
       }
     })();

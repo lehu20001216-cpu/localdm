@@ -9,19 +9,26 @@ namespace LocalDm.Tablet;
 public static partial class TabletWebHost
 {
     private static void MapHandbookAndTruthEndpoints(WebApplication app,
-        Func<IPublicFeedSource, Func<string, (TabletTaskIdentity Identity, ITabletContent? Content)>,
-            CancellationToken, Task<(TabletTaskIdentity Identity, ITabletContent? Content)>> invoke,
+        Func<IPublicFeedSource, Func<string, bool, (TabletTaskIdentity Identity, ITabletContent? Content, bool TruthUnlocked)>,
+            CancellationToken, Task<(TabletTaskIdentity Identity, ITabletContent? Content, bool TruthUnlocked)>> invokeLive,
         ITabletImageScaler? imageScaler = null)
     {
-        // 已通过设备认证并加入当前局即可读取，不要求认领角色。
+        // 已通过设备认证并加入当前局即可读取公开手册；真相页必须等待对局揭秘（Revealed/Completed）后才放行。
         async Task<IResult> ReadPage(int page, bool truth, TabletSpikeState state, IPublicFeedSource source, TabletImagePipeline pipeline, HttpContext context)
         {
             var key = TabletSessions.KeyFor(context);
             if (key is null) return Results.NotFound();
             var staticProbe = source is not IAuthoritativeSessionSource;
-            var snapshot = await invoke(source, liveId => state.CaptureJoinedContent(key, liveId, staticProbe),
+            var snapshot = await invokeLive(
+                source,
+                (liveId, truthUnlocked) =>
+                {
+                    var captured = state.CaptureJoinedContent(key, liveId, staticProbe);
+                    return (captured.Identity, captured.Content, truthUnlocked);
+                },
                 context.RequestAborted);
             if (snapshot.Content is null) return Results.NotFound();
+            if (truth && !snapshot.TruthUnlocked) return Results.StatusCode(StatusCodes.Status403Forbidden);
             var isFull = string.Equals(context.Request.Query["full"], "1", StringComparison.Ordinal);
             var verifiedHash = string.Empty;
             var hasVerifiedHash = truth
@@ -35,10 +42,18 @@ public static partial class TabletWebHost
             var cacheControl = ResolveImageCacheControl(allowPrivateCache: false, isImmutableVersioned);
             if (hasVerifiedHash && verifiedHash.Length > 0)
             {
-                var currentFast = await invoke(source, liveId => state.CaptureJoinedContent(key, liveId, staticProbe),
+                var currentFast = await invokeLive(
+                    source,
+                    (liveId, truthUnlocked) =>
+                    {
+                        var captured = state.CaptureJoinedContent(key, liveId, staticProbe);
+                        return (captured.Identity, captured.Content, truthUnlocked);
+                    },
                     context.RequestAborted);
                 if (currentFast.Identity != snapshot.Identity || !ReferenceEquals(currentFast.Content, snapshot.Content))
                     return Results.NotFound();
+                if (truth && !currentFast.TruthUnlocked)
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
                 if (imageScaler is not null
                     && TryServeCachedScaledImage(verifiedHash, snapshot.Content, imageScaler, context, allowPrivateCache: false, cacheControl) is { } fastResult)
                     return fastResult;
@@ -48,10 +63,18 @@ public static partial class TabletWebHost
 
             var loaded = await pipeline.GetOrLoadHandbookOrTruthPageAsync(snapshot.Content, truth, page, isFull, context.RequestAborted);
             if (!loaded.Found) return Results.NotFound();
-            var current = await invoke(source, liveId => state.CaptureJoinedContent(key, liveId, staticProbe),
+            var current = await invokeLive(
+                source,
+                (liveId, truthUnlocked) =>
+                {
+                    var captured = state.CaptureJoinedContent(key, liveId, staticProbe);
+                    return (captured.Identity, captured.Content, truthUnlocked);
+                },
                 context.RequestAborted);
             if (current.Identity != snapshot.Identity || !ReferenceEquals(current.Content, snapshot.Content))
                 return Results.NotFound();
+            if (truth && !current.TruthUnlocked)
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             if (!TryValidateImmutableImageQuery(context, current.Identity.Generation, loaded.OriginalHash, out var immutableAfterLoad))
             {
                 return Results.Conflict(new { reason = "StaleMaterial" });

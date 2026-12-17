@@ -197,8 +197,8 @@ public sealed class SwitchableTabletContent : ITabletContent
         return false;
     }
 
-    public IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(string roleId) =>
-        _snapshot.Inner?.GetReaderManifestItems(roleId) ?? [];
+    public IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(string roleId, bool includeTruth = false) =>
+        _snapshot.Inner?.GetReaderManifestItems(roleId, includeTruth) ?? [];
 
     public bool TryGetCardContentHash(string cardId, TabletCardSide side, out string contentHash)
     {

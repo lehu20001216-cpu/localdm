@@ -66,9 +66,9 @@ public sealed class TabletSecurityAndConcurrencyTests
 
         Assert.Equal(HttpStatusCode.OK, (await app.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
 
-        // 原图接口不按翻开进度拦：导出 PDF 要全部页，盖页只在平板上做（2026-11-21 用户决定）。
-        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+        // 未翻页（openedPages == 0）时，原图接口必须拒绝未拆封页（403）。
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
         // 未翻页（openedPages == 0）时：role/book 不给任何带页码的章节/块。
         using (var book0 = JsonDocument.Parse(await app.GetStringAsync("/tablet/role/book", ct)))
@@ -429,7 +429,13 @@ public sealed class TabletSecurityAndConcurrencyTests
                 $"&claimEpoch={meta.RootElement.GetProperty("claimEpoch").GetInt64()}" +
                 $"&transitionEpoch={meta.RootElement.GetProperty("transitionEpoch").GetInt64()}" +
                 $"&instanceId={meta.RootElement.GetProperty("instanceId").GetString()}";
-            // 未拆封也能导出，正常第一页不受影响。
+            // 未拆封时导出原稿页应返回 403；拆封后可正常导出。
+            using (var sealedFirst = await client.GetAsync("/tablet/role/export/1?" + query, ct))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, sealedFirst.StatusCode);
+            }
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
             using var first = await client.GetAsync("/tablet/role/export/1?" + query, ct);
             Assert.Equal(HttpStatusCode.OK, first.StatusCode);
             Assert.Equal(new byte[] { 1, 1 }, await first.Content.ReadAsByteArrayAsync(ct));
@@ -607,10 +613,10 @@ public sealed class TabletSecurityAndConcurrencyTests
                 using var book = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct));
                 Assert.Equal(1, book.RootElement.GetProperty("handbookPageCount").GetInt32());
                 Assert.Equal(1, book.RootElement.GetProperty("truthPageCount").GetInt32());
-                Assert.True(book.RootElement.GetProperty("truthUnlocked").GetBoolean());
+                Assert.False(book.RootElement.GetProperty("truthUnlocked").GetBoolean());
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/2", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
             }
             finally
             {

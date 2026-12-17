@@ -406,7 +406,7 @@ public sealed partial class PackageTabletContent : ITabletContent
         return true;
     }
 
-    public IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(string roleId)
+    public IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(string roleId, bool includeTruth = false)
     {
         var items = new List<TabletReaderManifestItem>();
 
@@ -426,11 +426,14 @@ public sealed partial class PackageTabletContent : ITabletContent
             items.Add(Item($"/tablet/handbook/source/{page}", asset));
         }
 
-        for (var page = 1; page <= TruthPageCount; page++)
+        if (includeTruth)
         {
-            if (!_manifest.Assets.TryGetValue(_manifest.TruthPageAssetIds[page - 1], out var asset)
-                || asset.Kind != TabletAssetKind.TruthPage) continue;
-            items.Add(Item($"/tablet/truth/source/{page}", asset));
+            for (var page = 1; page <= TruthPageCount; page++)
+            {
+                if (!_manifest.Assets.TryGetValue(_manifest.TruthPageAssetIds[page - 1], out var asset)
+                    || asset.Kind != TabletAssetKind.TruthPage) continue;
+                items.Add(Item($"/tablet/truth/source/{page}", asset));
+            }
         }
 
         return items;
