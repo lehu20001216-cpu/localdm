@@ -15,8 +15,8 @@ import type {
 // Read-only production transport foundation. Never fall back to MockAdapter.
 export type PcContext=Readonly<{epoch:string;revision:number}>
 export type PcPackageKey=Readonly<{packageId:string;packageVersion:string;identity:string}>
-export type PcLibraryRow=Readonly<{key:PcPackageKey;title:string;playerCount:number;canStart:boolean;lastPlayedAt?:number|null;coverUrl?:string|null;accentColor?:string|null}>
-export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsis:string|null;roles:readonly {name:string;description:string|null}[];phases:readonly {title:string}[]}>
+export type PcLibraryRow=Readonly<{key:PcPackageKey;title:string;playerCount:number;canStart:boolean;lastPlayedAt?:number|null;coverUrl?:string|null;accentColor?:string|null;readinessSummary?:string|null}>
+export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsis:string|null;roles:readonly {name:string;description:string|null}[];phases:readonly {title:string}[];readinessBlockers?:readonly string[]|null}>
 export type PcIntroSource=Readonly<{fileId:string;fileName:string;pageNumber:number}>
 export type PcIntroStatus='confirmed'|'pending'|'missing'
 export type PcIntroRoleReview=Readonly<{roleId:string;displayName:string;description:string|null;status:PcIntroStatus;imageUrl:string|null;sources:readonly PcIntroSource[]}>
@@ -55,7 +55,7 @@ function isRow(o:unknown):o is PcLibraryRow{
   if(typeof o!=='object'||o===null||Array.isArray(o))return false
   const r=o as Record<string,unknown>
   const required=['key','title','playerCount','canStart']
-  const optional=['lastPlayedAt','coverUrl','accentColor']
+  const optional=['lastPlayedAt','coverUrl','accentColor','readinessSummary']
   const keys=Object.keys(r)
   if(!required.every(k=>Object.hasOwn(r,k)))return false
   if(!keys.every(k=>required.includes(k)||optional.includes(k)))return false
@@ -63,6 +63,7 @@ function isRow(o:unknown):o is PcLibraryRow{
   if(Object.hasOwn(r,'lastPlayedAt')&&r.lastPlayedAt!==null&&!integer(r.lastPlayedAt))return false
   if(Object.hasOwn(r,'coverUrl')&&!nullableText(r.coverUrl))return false
   if(Object.hasOwn(r,'accentColor')&&!nullableText(r.accentColor))return false
+  if(Object.hasOwn(r,'readinessSummary')&&!nullableText(r.readinessSummary))return false
   return true
 }
 function isCoverResult(o:unknown):o is PcCoverResult{
@@ -74,10 +75,15 @@ function isCoverResult(o:unknown):o is PcCoverResult{
     integer(o.index)&&integer(o.count)&&o.index<Math.max(1,o.count)
 }
 function isPreview(o:unknown):o is PcLibraryPreview{
-  return own(o,['key','title','playerCount','canStart','materialCount','synopsis','roles','phases'])&&
-    isKey(o.key)&&text(o.title)&&integer(o.playerCount)&&typeof o.canStart==='boolean'&&integer(o.materialCount)&&nullableText(o.synopsis)&&
-    Array.isArray(o.roles)&&o.roles.every(r=>own(r,['name','description'])&&text(r.name)&&nullableText(r.description))&&
-    Array.isArray(o.phases)&&o.phases.every(p=>own(p,['title'])&&text(p.title))
+  if(typeof o!=='object'||o===null||Array.isArray(o))return false
+  const r=o as Record<string,unknown>
+  const required=['key','title','playerCount','canStart','materialCount','synopsis','roles','phases']
+  const optional=['readinessBlockers']
+  if(!required.every(k=>Object.hasOwn(r,k))||!Object.keys(r).every(k=>required.includes(k)||optional.includes(k)))return false
+  if(Object.hasOwn(r,'readinessBlockers')&&r.readinessBlockers!==null&&(!Array.isArray(r.readinessBlockers)||!r.readinessBlockers.every(text)))return false
+  return isKey(r.key)&&text(r.title)&&integer(r.playerCount)&&typeof r.canStart==='boolean'&&integer(r.materialCount)&&nullableText(r.synopsis)&&
+    Array.isArray(r.roles)&&r.roles.every(role=>own(role,['name','description'])&&text(role.name)&&nullableText(role.description))&&
+    Array.isArray(r.phases)&&r.phases.every(p=>own(p,['title'])&&text(p.title))
 }
 function isIntroStatus(s:unknown):s is PcIntroStatus{return s==='confirmed'||s==='pending'||s==='missing'}
 function isIntroSource(s:unknown):s is PcIntroSource{return own(s,['fileId','fileName','pageNumber'])&&text(s.fileId)&&text(s.fileName)&&integer(s.pageNumber)&&s.pageNumber>=1}

@@ -42,8 +42,17 @@ export function useCoverPicker({ adapter, book, onChange, open: controlledOpen, 
   const [notice, setNotice] = useState('')
   // 浏览返回的票据留到用户点「确认」时使用，不能被这次请求自身清掉。
   const ticketRef = useRef('')
+  const choiceRef = useRef<PcCoverResult | null>(null)
   const mountedRef = useRef(true)
   const requestSeqRef = useRef(0)
+
+  const updateChoice = useCallback((updater: PcCoverResult | null | ((previous: PcCoverResult | null) => PcCoverResult | null)) => {
+    setChoice(previous => {
+      const next = typeof updater === 'function' ? updater(previous) : updater
+      choiceRef.current = next
+      return next
+    })
+  }, [])
 
   useEffect(() => {
     mountedRef.current = true
@@ -57,7 +66,7 @@ export function useCoverPicker({ adapter, book, onChange, open: controlledOpen, 
     if (pending) return
     const seq = ++requestSeqRef.current
     setPending(true)
-    setPhase(action === 'pick' ? 'picked' : action === 'apply' ? 'applied' : action === 'reset' ? 'reset' : 'reading')
+    if (action === 'browse') setPhase('reading')
     setNotice('')
     try {
       let result: PcCoverResult | undefined
@@ -83,7 +92,7 @@ export function useCoverPicker({ adapter, book, onChange, open: controlledOpen, 
       }
       if (!result || !mountedRef.current || requestSeqRef.current !== seq) return
       ticketRef.current = result.ticket ?? ''
-      setChoice(previous => {
+      updateChoice(previous => {
         if (action !== 'apply' && action !== 'reset') return result
         // 应用后宿主只回封面地址；保留刚才浏览的那张预览与页码，别让面板退化成本机图片。
         return {
@@ -97,24 +106,25 @@ export function useCoverPicker({ adapter, book, onChange, open: controlledOpen, 
         onChange(result)
         setNotice(action === 'reset' ? '已恢复默认底色' : '封面已选用，可在主持台调整背景浓淡')
         setPhase(action === 'apply' ? 'applied' : 'reset')
+      } else if (action === 'pick') {
+        setPhase(result.preview ? 'picked' : '')
       } else {
         setPhase('')
       }
     } catch {
       if (!mountedRef.current || requestSeqRef.current !== seq) return
-      setChoice(null)
-      setNotice('没有更改封面。请核对图片或重新打开详情再试。')
-      setPhase('failed')
+      setNotice(LABEL.failed)
+      if (!choiceRef.current?.preview) setPhase('failed')
     } finally {
       if (mountedRef.current && requestSeqRef.current === seq) setPending(false)
     }
-  }, [adapter, book, onChange, pending])
+  }, [adapter, book, onChange, pending, updateChoice])
 
   return {
     open,
     toggle: () => {
       if (open) { setOpen(false); return }
-      setChoice(null)
+      updateChoice(null)
       setNotice('')
       setPhase('')
       ticketRef.current = ''
@@ -160,7 +170,7 @@ export function CoverPickerPanel({ picker }: { picker: Picker }) {
   const showFigure = Boolean(choice?.preview) && !external && !failed
   const browsing = phase === '' || phase === 'picked'
   const showConfirm = !external && !failed && !pending && browsing && Boolean(choice?.ticket)
-  const message = failed ? LABEL.failed : notice || LABEL[phase] || (pending ? LABEL.reading : '')
+  const message = pending ? LABEL.reading : failed ? LABEL.failed : notice || LABEL[phase]
   const wide = !showFigure
   return <div className="cvp" role="region" aria-label="公开封面" aria-busy={pending}>
     {showFigure && <figure>

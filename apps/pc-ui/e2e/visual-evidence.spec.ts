@@ -255,7 +255,7 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
   }
   const openPreview = async () => {
     await page.getByTestId('shelf-book-1').click()
-    await page.getByRole('button', { name: '看原件' }).click()
+    await page.getByRole('button', { name: '看详情' }).click()
     await expect(page.getByTestId('shelf-detail')).toBeVisible()
   }
   const activateBook = async (name: RegExp) => {

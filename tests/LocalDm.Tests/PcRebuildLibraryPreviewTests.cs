@@ -75,4 +75,89 @@ public sealed class PcRebuildLibraryPreviewTests
         Assert.All(pending.Roles, role => Assert.Null(role.Description));
         Assert.Equal("synthetic-hash", package.Identity);
     }
+
+    [Fact]
+    public void ReadinessBlockersAndEndpointSummarySurfacePublicBlockersWithoutLeaks()
+    {
+        var epoch = Guid.NewGuid();
+        var readyPkg = Package();
+        var readyRow = new LibraryPackageRow(readyPkg.PackageId, readyPkg.Title, readyPkg.PlayerCount, readyPkg.Version,
+            "可以开局", true, 0, "C:\\private\\ready.json", readyPkg);
+
+        // Ready package omits readinessSummary and readinessBlockers
+        var readyPreview = LibraryPreviewProjection.Create(readyRow);
+        Assert.Null(readyPreview.ReadinessBlockers);
+        Assert.DoesNotContain("readinessBlockers", AntiLeakJson.Serialize(readyPreview, AntiLeakJson.WebOptions), StringComparison.Ordinal);
+
+        // Incomplete package with unconfirmed public layer, unverified phase, and lint error
+        var incompletePkg = Package() with
+        {
+            PackageId = "pkg-incomplete",
+            Validation = PackageValidationState.NeedsReview,
+            PublicLayerReviewFingerprint = null,
+            Phases =
+            [
+                new ScriptPhase
+                {
+                    PhaseId = "p1",
+                    Title = "SYNTHETIC_SECRET_PHASE",
+                    PublicSegmentIds = [],
+                    AllowedActions = [],
+                    Conditions = [],
+                    MaterialIds = ["MISSING_SECRET_MATERIAL"],
+                    IsVotePhase = false,
+                    IsRevealPhase = false,
+                    SourceSpanIds = [],
+                    SourceRef = null,
+                    AudioCues =
+                    [
+                        new PhaseAudioCue(
+                            CueId: "SPOILER_CUE_SECRET",
+                            Kind: "spoiler",
+                            RelativePath: "C:\\secret\\audio.mp3",
+                            TriggerNote: "进暗室单独听",
+                            TargetRoleId: null)
+                    ]
+                }
+            ]
+        };
+        var incompleteRow = new LibraryPackageRow(incompletePkg.PackageId, incompletePkg.Title, incompletePkg.PlayerCount, incompletePkg.Version,
+            "需要复核", false, 0, "C:\\private\\secret\\incomplete.json", incompletePkg);
+
+        var (summary, blockers) = LibraryPreviewProjection.DescribeReadiness(incompleteRow);
+        Assert.NotNull(summary);
+        Assert.NotNull(blockers);
+        Assert.Contains("待确认公开层", summary, StringComparison.Ordinal);
+        Assert.Contains("共 4 项待完成", summary, StringComparison.Ordinal);
+        Assert.Contains("公开层审核尚未确认", blockers);
+        Assert.Contains("有 1 个流程环节待核实来源依据", blockers);
+        Assert.Contains("存在专属音频尚未绑定对应角色", blockers);
+        Assert.Contains("存在流程环节引用了未找到的线索材料", blockers);
+
+        // Anti-leak check: no private paths, secret IDs, or truth text cross the boundary
+        var previewJson = AntiLeakJson.Serialize(LibraryPreviewProjection.Create(incompleteRow), AntiLeakJson.WebOptions);
+        Assert.DoesNotContain("C:\\private", previewJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("C:\\secret", previewJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("MISSING_SECRET_MATERIAL", previewJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("SPOILER_CUE_SECRET", previewJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("SYNTHETIC_PRIVATE_", previewJson, StringComparison.Ordinal);
+
+        // PcLibraryEndpoint.Handle emits readinessSummary for incomplete row and omits it for ready row
+        var endpoint = new PcLibraryEndpoint(epoch, () => [readyRow, incompleteRow]);
+        var listReq = JsonSerializer.Serialize(new { version = 1, requestId = Guid.NewGuid(), epoch, revision = 1, command = "library.list", payload = new { } });
+        var reply = endpoint.Handle(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, listReq);
+        Assert.NotNull(reply);
+        using var doc = JsonDocument.Parse(reply!);
+        var rows = doc.RootElement.GetProperty("data").EnumerateArray().ToArray();
+        Assert.Equal(2, rows.Length);
+        Assert.False(rows[0].TryGetProperty("readinessSummary", out _));
+        Assert.Equal(summary, rows[1].GetProperty("readinessSummary").GetString());
+
+        // Undeclared phases case
+        var noPhasePkg = incompletePkg with { Phases = [] };
+        var noPhaseRow = incompleteRow with { Package = noPhasePkg };
+        var (_, noPhaseBlockers) = LibraryPreviewProjection.DescribeReadiness(noPhaseRow);
+        Assert.NotNull(noPhaseBlockers);
+        Assert.Contains("尚未声明剧本流程环节", noPhaseBlockers);
+    }
 }

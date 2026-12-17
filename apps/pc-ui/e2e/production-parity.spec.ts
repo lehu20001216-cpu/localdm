@@ -574,7 +574,7 @@ test('流式生成与朗读状态反馈及独立停止入口', async ({ page }) 
 test('剧本库原件右侧玻璃侧板与角色详情共享元素交互可见', async ({ page }) => {
   await setupProductionMock(page)
   await page.getByTestId('shelf-book-1').click()
-  const trigger = page.getByRole('button', { name: '看原件', exact: true })
+  const trigger = page.getByRole('button', { name: '看详情', exact: true })
   await expect(trigger).toBeVisible()
   await trigger.click()
 

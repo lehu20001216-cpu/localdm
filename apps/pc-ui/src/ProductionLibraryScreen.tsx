@@ -561,7 +561,7 @@ export function ProductionLibrary({
 
   function startOrContinue(row: PcLibraryRow) {
     if (!row.canStart) {
-      fireLocked('library.start', () => run({ command: 'wizard.open', payload: {} }))
+      fireLocked('library.start', () => run({ command: 'library.resume', payload: row.key }))
       return
     }
     fireLocked('library.start', () => {
@@ -652,18 +652,25 @@ export function ProductionLibrary({
     [displayedRows, needle],
   )
 
+  const readinessLabel = selected?.readinessSummary?.trim() || '准备未完成'
+  const readinessBlockers = !selected || selected.canStart
+    ? []
+    : (preview?.readinessBlockers?.filter(item => item.trim().length > 0) ?? []).length > 0
+      ? preview!.readinessBlockers!.filter(item => item.trim().length > 0)
+      : [readinessLabel]
+
   const drawerSubtitle = view === 'source'
     ? '原件源页 · 按分类浏览'
     : [
         `${selected ? cnNumber(selected.playerCount) : ''}人`,
         preview?.phases.length ? `${cnNumber(preview.phases.length)}环` : null,
-        selected?.canStart ? null : '准备未完成',
+        selected?.canStart ? null : readinessLabel,
       ].filter(Boolean).join('　')
 
   const factsText = selected
     ? selected.canStart
       ? `${cnNumber(selected.playerCount)}人${preview?.phases.length ? `，${cnNumber(preview.phases.length)}环` : ''}`
-      : `${cnNumber(selected.playerCount)}人，准备未完成`
+      : `${cnNumber(selected.playerCount)}人，${readinessLabel}`
     : ''
 
   const currentPhase = preview?.phases[flowIndex] ?? preview?.phases[0] ?? null
@@ -859,7 +866,7 @@ export function ProductionLibrary({
                   onClick={event => openDrawer(event.currentTarget)}
                 >
                   <span className="o"><V2Svg path={ICON_BOOK} /></span>
-                  看原件
+                  看详情
                 </button>
                 <button
                   type="button"
@@ -1037,6 +1044,19 @@ export function ProductionLibrary({
                     aria-hidden={view !== 'ov'}
                     inert={view !== 'ov'}
                   >
+                    {!selected.canStart && readinessBlockers.length > 0 && (
+                      <section className="v2-readiness-banner" data-testid="readiness-blockers" aria-label="待完成准备项">
+                        <div className="v2-readiness-head">
+                          <span className="v2-readiness-dot" aria-hidden="true" />
+                          <span>尚有准备项待完成</span>
+                        </div>
+                        <ul className="v2-readiness-list">
+                          {readinessBlockers.map((blocker, idx) => (
+                            <li key={`${idx}-${blocker}`}>{blocker}</li>
+                          ))}
+                        </ul>
+                      </section>
+                    )}
                     <IntroCard
                       key={`${selectedKey}:synopsis`}
                       label="剧本简介"

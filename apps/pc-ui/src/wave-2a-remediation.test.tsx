@@ -232,7 +232,7 @@ describe('Wave 2A PC UI Remediation', () => {
     await waitFor(() => expect(getListCalls()).toBe(2))
     await screen.findByRole('option', { name: /测试剧本一/ })
 
-    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
     const detail = await screen.findByTestId('shelf-detail')
     fireEvent.click(within(detail).getByRole('tab', { name: '流程' }))
     const phaseItems = within(detail).getAllByTestId('preview-phase')
