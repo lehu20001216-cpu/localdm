@@ -3,6 +3,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AccessibilityInfo,
   AppState,
+  Dimensions,
+  Keyboard,
   Platform,
   Pressable,
   ScrollView,
@@ -637,6 +639,7 @@ export function ReaderView(p: ReaderViewProps) {
   const [localNotesOpen, setLocalNotesOpen] = useState(false);
   const [jumpFilter, setJumpFilter] = useState<'all' | 'bookmarked' | 'annotated'>('all');
   const [notesScope, setNotesScope] = useState<'page' | 'all'>('page');
+  const [notesKeyboardHeight, setNotesKeyboardHeight] = useState(0);
   const [internalTip, setInternalTip] = useState<string | null>(null);
   const [pillVisible, setPillVisible] = useState(false);
   const prevIdxRef = useRef<number | null>(null);
@@ -653,6 +656,41 @@ export function ReaderView(p: ReaderViewProps) {
   useEffect(() => {
     if (!jumpOpen) setJumpFilter('all');
   }, [jumpOpen]);
+
+  useEffect(() => {
+    if (!notesOpen || Platform.OS === 'web' || typeof Keyboard?.addListener !== 'function') {
+      setNotesKeyboardHeight(0);
+      return;
+    }
+    const handleKeyboardFrame = (e?: { endCoordinates?: { height?: number; screenY?: number; width?: number } }) => {
+      const coords = e?.endCoordinates;
+      if (!coords || typeof coords.height !== 'number') return;
+      if (Platform.OS === 'ios') {
+        const screen = typeof Dimensions?.get === 'function' ? Dimensions.get('screen') : null;
+        if (screen && typeof coords.screenY === 'number' && typeof coords.width === 'number') {
+          const docked = Math.abs(coords.screenY + coords.height - screen.height) < 2 && coords.width >= screen.width * 0.9;
+          setNotesKeyboardHeight(docked ? Math.max(0, coords.height) : 0);
+          return;
+        }
+        setNotesKeyboardHeight(Math.max(0, coords.height));
+        return;
+      }
+      if (typeof coords.screenY === 'number') {
+        const overlap = Math.max(0, Math.min(coords.height, h - coords.screenY));
+        setNotesKeyboardHeight(overlap);
+        return;
+      }
+      setNotesKeyboardHeight(Math.max(0, coords.height));
+    };
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, handleKeyboardFrame);
+    const hideSub = Keyboard.addListener(hideEvent, () => setNotesKeyboardHeight(0));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [notesOpen, h]);
 
   const isRole = p.section === 'book';
   const hasCover = Boolean(p.pages[0]?.isCover);
@@ -807,6 +845,10 @@ export function ReaderView(p: ReaderViewProps) {
 
   const pageKeyFor = (item: ReaderPageItem) =>
     `${isRole ? 'role' : p.manualTab === 'truth' ? 'truth' : 'manual'}-${item.pageNum}`;
+
+  const activeItem = p.pages[p.currentIndex];
+  const activeKey = activeItem ? pageKeyFor(activeItem) : '';
+  const canMarkActivePage = Boolean(activeItem && !activeItem.isCover && !isPageSealed(activeItem));
 
   const handleOpenPageZoom = (item: ReaderPageItem) => {
     if (isPageSealed(item)) {
@@ -1236,7 +1278,11 @@ export function ReaderView(p: ReaderViewProps) {
           {rows.length === 0 ? (
             <View testID="jump-empty-state" style={styles.jumpEmptyState}>
               <Text style={{ fontFamily: SONG, fontSize: 18, color: c.ink2 }}>
-                {jumpFilter === 'bookmarked' ? '还没有添加书签' : '还没有批注或笔记'}
+                {jumpFilter === 'bookmarked'
+                  ? '还没有添加书签'
+                  : jumpFilter === 'annotated'
+                    ? '还没有批注或笔记'
+                    : '还没有页面'}
               </Text>
             </View>
           ) : (
@@ -1342,7 +1388,13 @@ export function ReaderView(p: ReaderViewProps) {
   // 右侧滑出文字笔记抽屉
   const renderNotesDrawer = () => {
     if (!notesOpen) return null;
-    const allEntries = p.noteEntries ?? [];
+    const unsealedPageByNum = new Map<number, ReaderPageItem>();
+    for (const pg of p.pages) {
+      if (!pg.isCover && !isPageSealed(pg)) {
+        unsealedPageByNum.set(pg.pageNum, pg);
+      }
+    }
+    const allEntries = (p.noteEntries ?? []).filter(entry => unsealedPageByNum.has(entry.pageNum));
     const currentPageNum = activeItem && !activeItem.isCover && !isPageSealed(activeItem) ? activeItem.pageNum : null;
     const visibleNotes = notesScope === 'page'
       ? (currentPageNum !== null ? allEntries.filter(entry => entry.pageNum === currentPageNum) : [])
@@ -1350,6 +1402,7 @@ export function ReaderView(p: ReaderViewProps) {
     const draft = p.noteDraft ?? '';
     const canSave = currentPageNum !== null && draft.trim().length > 0 && Boolean(p.onAddNote);
     const drawerWidth = Math.min(400, Math.max(300, Math.round(w * (tall ? 0.58 : 0.34))));
+    const notesBottomPad = notesKeyboardHeight > 0 ? Math.max(20 + db, notesKeyboardHeight + 12) : 20 + db;
 
     return (
       <WebDialogContainer
@@ -1369,12 +1422,13 @@ export function ReaderView(p: ReaderViewProps) {
           {...WEB_NON_FOCUSABLE_PROPS}
         />
         <View
+          testID="reader-notes-panel"
           style={[
             styles.notesPanel,
             {
               width: drawerWidth,
               paddingTop: 20 + dt,
-              paddingBottom: 20 + db,
+              paddingBottom: notesBottomPad,
               backgroundColor: mix(c.pop, 0.96),
               borderLeftColor: c.hair,
               boxShadow: SHADOW.dialog,
@@ -1435,6 +1489,7 @@ export function ReaderView(p: ReaderViewProps) {
           <ScrollView
             style={styles.notesList}
             contentContainerStyle={styles.notesListContent}
+            keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
             {visibleNotes.length === 0 ? (
@@ -1445,7 +1500,7 @@ export function ReaderView(p: ReaderViewProps) {
               </View>
             ) : (
               visibleNotes.map(entry => {
-                const targetPage = p.pages.find(pg => !pg.isCover && pg.pageNum === entry.pageNum);
+                const targetPage = unsealedPageByNum.get(entry.pageNum);
                 const canJump = Boolean(targetPage && !isPageSealed(targetPage));
                 return (
                   <View
@@ -1553,9 +1608,6 @@ export function ReaderView(p: ReaderViewProps) {
     };
   }, [p.frame, tall]);
 
-  const activeItem = p.pages[p.currentIndex];
-  const activeKey = activeItem ? pageKeyFor(activeItem) : '';
-  const canMarkActivePage = Boolean(activeItem && !activeItem.isCover && !isPageSealed(activeItem));
   const shownTip = p.tip ?? internalTip;
 
   return (
@@ -1696,7 +1748,7 @@ export function ReaderView(p: ReaderViewProps) {
       {renderZoomOverlay()}
 
       <PenToolbar
-        visible={p.penBarOpen}
+        visible={p.penBarOpen && !notesOpen}
         tool={p.penTool}
         color={p.penColor}
         canUndo={p.canUndo}

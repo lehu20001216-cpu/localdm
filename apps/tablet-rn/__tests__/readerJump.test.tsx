@@ -15,6 +15,7 @@ let mockApp: any;
 let mockWin = { width: 1180, height: 820 };
 const mockScrollTo = jest.fn();
 const mockBackHandlers: Array<{ priority: number; enabled: boolean; handler: () => boolean }> = [];
+const mockKeyboardListeners = new Map<string, Set<(...args: any[]) => void>>();
 const mockPageImageSource = jest.fn((_app: unknown, kind: string, p: number) => ({
   kind: 'uri',
   uri: `http://localhost/${kind}/${p}.png`,
@@ -124,6 +125,16 @@ jest.mock('react-native', () => {
   };
   return {
     Platform: { OS: 'ios' },
+    Dimensions: {
+      get: () => mockWin,
+    },
+    Keyboard: {
+      addListener: (event: string, cb: (...args: any[]) => void) => {
+        if (!mockKeyboardListeners.has(event)) mockKeyboardListeners.set(event, new Set());
+        mockKeyboardListeners.get(event)!.add(cb);
+        return { remove: () => mockKeyboardListeners.get(event)?.delete(cb) };
+      },
+    },
     AppState: { addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       isReduceMotionEnabled: async () => false,
@@ -157,6 +168,7 @@ jest.mock('react-native', () => {
           placeholder,
           disabled: !editable,
           value: value ?? '',
+          onInput: (e: { target: { value: string } }) => onChangeText?.(e.target.value),
           onChange: (e: { target: { value: string } }) => onChangeText?.(e.target.value),
         }),
     ),
@@ -533,6 +545,7 @@ describe('ReaderView 书签、跳页筛选与文字笔记抽屉', () => {
   beforeEach(() => {
     mockWin = { width: 1180, height: 820 };
     mockBackHandlers.length = 0;
+    mockKeyboardListeners.clear();
   });
 
   it('封面与未拆封页屏蔽书签和笔记按钮，已拆封正文页正常触发书签切换', withDom(async (container, root) => {
@@ -706,5 +719,173 @@ describe('ReaderView 书签、跳页筛选与文字笔记抽屉', () => {
       expect(notesBack!.handler()).toBe(true);
     });
     expect(container.querySelector('[data-testid="reader-notes-drawer"]')).toBeNull();
+  }));
+
+  it('笔记抽屉纵深过滤未拆封页与封面笔记，阻止展示、计数与跳转', withDom(async (container, root) => {
+    const onChangeIndex = jest.fn();
+    const entries: ReaderNoteEntry[] = [
+      { id: 'n-cover', pageNum: 0, text: '封面剧透测试', createdAt: '09:00' },
+      { id: 'n-open', pageNum: 2, text: '已拆封页合法笔记', createdAt: '09:10' },
+      { id: 'n-sealed', pageNum: 4, text: '未拆封页剧透内容', createdAt: '09:20' },
+    ];
+
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView
+            {...makeReaderViewProps({
+              currentIndex: 2,
+              openedPages: 3,
+              notesOpen: true,
+              noteEntries: entries,
+              onChangeIndex,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+
+    expect(container.querySelector('[data-testid="note-item-n-open"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="note-item-n-sealed"]')).toBeNull();
+    expect(container.querySelector('[data-testid="note-item-n-cover"]')).toBeNull();
+    expect(container.querySelector('[data-testid="notes-count-label"]')?.textContent).toBe('1 条记录');
+
+    await act(async () => {
+      (container.querySelector('[data-testid="notes-scope-all"]') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('[data-testid="note-item-n-open"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="note-item-n-sealed"]')).toBeNull();
+    expect(container.querySelector('[data-testid="note-item-n-cover"]')).toBeNull();
+    expect(container.textContent).not.toContain('未拆封页剧透内容');
+    expect(container.textContent).not.toContain('封面剧透测试');
+    expect(container.querySelector('[data-testid="notes-count-label"]')?.textContent).toBe('1 条记录');
+    expect(onChangeIndex).not.toHaveBeenCalled();
+  }));
+
+  it('笔记输入触发 onChangeNoteDraft，空白草稿禁用保存按钮且不触发 onAddNote', withDom(async (container, root) => {
+    const onChangeNoteDraft = jest.fn();
+    const onAddNote = jest.fn();
+
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView
+            {...makeReaderViewProps({
+              currentIndex: 2,
+              openedPages: 3,
+              notesOpen: true,
+              noteDraft: '   \n\t  ',
+              onChangeNoteDraft,
+              onAddNote,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+
+    const saveBtn = container.querySelector('[data-testid="notes-save-btn"]') as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+    await act(async () => {
+      saveBtn.click();
+    });
+    expect(onAddNote).not.toHaveBeenCalled();
+
+    const input = container.querySelector('[data-testid="notes-draft-input"]') as HTMLTextAreaElement;
+    const setter = Object.getOwnPropertyDescriptor(input.ownerDocument.defaultView!.HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(input, '书房暗格钥匙在花瓶后');
+      input.dispatchEvent(new input.ownerDocument.defaultView!.Event('input', { bubbles: true }));
+    });
+    expect(onChangeNoteDraft).toHaveBeenCalledWith('书房暗格钥匙在花瓶后');
+  }));
+
+  it('软键盘弹起时笔记抽屉抬升底部边距，打开抽屉时隐藏画笔工具栏，空页面跳页文案准确', withDom(async (container, root) => {
+    // 1. 笔工具栏在笔记抽屉关闭时可见，打开时隐藏
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView
+            {...makeReaderViewProps({
+              currentIndex: 2,
+              openedPages: 3,
+              penBarOpen: true,
+              notesOpen: false,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    expect(container.querySelector('[data-testid="pen-toolbar"]')).not.toBeNull();
+
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView
+            {...makeReaderViewProps({
+              currentIndex: 2,
+              openedPages: 3,
+              penBarOpen: true,
+              notesOpen: true,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    expect(container.querySelector('[data-testid="pen-toolbar"]')).toBeNull();
+
+    // 2. 横屏与竖屏下软键盘弹起时 notesPanel paddingBottom 抬升以避让键盘，收起时恢复
+    const getPanelPadBottom = () =>
+      JSON.parse(container.querySelector('[data-testid="reader-notes-panel"]')!.getAttribute('data-style')!).paddingBottom as number;
+
+    const basePad = getPanelPadBottom();
+    await act(async () => {
+      mockKeyboardListeners.get('keyboardWillChangeFrame')?.forEach(cb =>
+        cb({ endCoordinates: { height: 340, screenY: 820 - 340, width: 1180 } }),
+      );
+    });
+    expect(getPanelPadBottom()).toBeGreaterThanOrEqual(352);
+
+    await act(async () => {
+      mockKeyboardListeners.get('keyboardWillHide')?.forEach(cb => cb());
+    });
+    expect(getPanelPadBottom()).toBe(basePad);
+
+    mockWin = { width: 768, height: 1024 };
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView
+            {...makeReaderViewProps({
+              currentIndex: 2,
+              openedPages: 3,
+              notesOpen: true,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    await act(async () => {
+      mockKeyboardListeners.get('keyboardWillChangeFrame')?.forEach(cb =>
+        cb({ endCoordinates: { height: 310, screenY: 1024 - 310, width: 768 } }),
+      );
+    });
+    expect(getPanelPadBottom()).toBeGreaterThanOrEqual(322);
+
+    // 3. pages 为空且筛选为“全部”时跳页网格显示“还没有页面”而非“还没有批注或笔记”
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView
+            {...makeReaderViewProps({
+              jumpOpen: true,
+              pages: [],
+              currentIndex: 0,
+              openedPages: 0,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    expect(container.querySelector('[data-testid="jump-empty-state"]')?.textContent).toBe('还没有页面');
   }));
 });
