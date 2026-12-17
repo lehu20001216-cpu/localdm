@@ -83,7 +83,7 @@ export function AvatarPickerModal(p: AvatarPickerModalProps) {
             <Image source={opt.source} contentFit="cover" transition={0} cachePolicy="memory-disk" style={StyleSheet.absoluteFill} />
           ) : (
             <Text allowFontScaling={false} style={{ fontFamily: SONG, fontWeight: '600', fontSize: size * 0.38, color: c.ink2 }}>
-              {[...opt.label][0] ?? '?'}
+              {[...opt.label.trim()][0] ?? '角'}
             </Text>
           )}
         </View>

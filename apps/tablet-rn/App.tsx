@@ -22,6 +22,7 @@ import { V2Screen } from './src/screens/V2Screen';
 import { DisconnectConfirmModal } from './src/v2-pages/DisconnectConfirmModal';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { FONT } from './src/theme/fonts';
+import { SHADOW } from './src/v2/theme';
 import { ensureLocalFonts } from './src/theme/loadFonts';
 import { ensureWebFonts } from './src/theme/webFonts';
 import { AndroidSystemUi, useAndroidBack } from './src/components/androidSystemUi';
@@ -286,11 +287,20 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
         <Shell />
       )}
       {adminNotice && app.isAdmin && !showLobby && (
-        <View pointerEvents="none" style={{position:'absolute',top:68,alignSelf:'center',maxWidth:'90%',
-          borderRadius:18,paddingVertical:10,paddingHorizontal:18,backgroundColor:COLORS.night.bg}}>
-          <Text accessibilityLiveRegion="polite" style={{color:COLORS.night.ink,fontSize:17,fontFamily:FONT.sans}}>
-            你是管理员，由你带大家进入下一环节
-          </Text>
+        <View pointerEvents="none" style={{ position: 'absolute', top: 76, left: 0, right: 0, zIndex: 72, alignItems: 'center' }}>
+          <View style={{
+            maxWidth: '90%',
+            borderRadius: 26,
+            paddingVertical: 12,
+            paddingHorizontal: 26,
+            backgroundColor: palette.panel,
+            boxShadow: SHADOW.toast,
+          }}>
+            <Text accessibilityLiveRegion="polite" numberOfLines={1}
+              style={{ color: palette.ink, fontSize: 19, fontWeight: '600', fontFamily: FONT.serif }}>
+              你是管理员，由你带大家进入下一环节
+            </Text>
+          </View>
         </View>
       )}
       {disconnectConfirmOpen && isSetupStage && (

@@ -40,16 +40,32 @@ function DownloadPanel() {
 
   // 不预取私页。只在本局已认领、当前授权且校验过的缓存中找预览。
   const group = readerCacheProgress(cache.authorizedPaths, cache.readyPaths);
-  const manual = canShow && app.handbookPageCount > 0 && cache.has('/tablet/handbook/source/1');
   const version = app.networkImageVersion;
   const covers = useMemo(() => {
-    const cached = (path: string | null) => {
-      if (!path || !cache.has(path)) return null;
-      const uri = cache.fileUrl(path) ?? cache.dataUri(path);
-      return uri ? { uri } : null;
+    const firstCached = (prefix: string, preferred?: string | null) => {
+      if (!canShow) return null;
+      const resolve = (path: string) => {
+        if (!cache.has(path)) return null;
+        const uri = cache.fileUrl(path) ?? cache.dataUri(path);
+        return uri ? { uri } : null;
+      };
+      if (preferred) {
+        const hit = resolve(preferred);
+        if (hit) return hit;
+      }
+      for (const path of cache.authorizedPaths) {
+        if (!path.startsWith(prefix)) continue;
+        const hit = resolve(path);
+        if (hit) return hit;
+      }
+      return null;
     };
-    return { handbook: cached(manual ? '/tablet/handbook/source/1' : null), cards: null, truth: null };
-  }, [cache, manual, version, generation, mine, sessionId]);
+    return {
+      handbook: firstCached('/tablet/handbook/', app.handbookPageCount > 0 ? '/tablet/handbook/source/1' : null),
+      truth: firstCached('/tablet/truth/', app.truthPageCount > 0 ? '/tablet/truth/source/1' : null),
+      cards: firstCached('/tablet/cards/'),
+    };
+  }, [cache, cache.authorizedPaths, cache.readyPaths, canShow, app.handbookPageCount, app.truthPageCount, version, generation, mine, sessionId]);
   const stacks: DownloadStackItem[] = labels.map(([key, label]) => {
     const { ready, total } = group[key];
     return { key, label, empty: !total && cache.total > 0,
