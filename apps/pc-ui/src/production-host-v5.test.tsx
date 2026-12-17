@@ -332,27 +332,28 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     expect(screen.getByRole('button', { name: '暂停背景音乐' })).toBeEnabled()
   })
 
-  it('左弹 BGM 曲库 Popover 支持切歌及 Esc / 外部点击关闭', () => {
+  it('左弹 BGM 曲库 Popover 支持切歌及 Esc / 外部点击关闭', async () => {
     const snapshot = makeV5Snapshot()
     const { sent } = renderV5(snapshot)
 
     const bgmStrip = screen.getByTestId('bgm-channel-strip')
     expect(within(bgmStrip).queryByRole('combobox')).toBeNull()
 
-    fireEvent.click(within(bgmStrip).getByTestId('bgm-list-toggle'))
+    fireEvent.keyDown(within(bgmStrip).getByTestId('bgm-list-toggle'), { key: 'Enter' })
     const pop = screen.getByTestId('bgm-popover')
     expect(pop).toBeVisible()
 
-    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.keyDown(pop, { key: 'Escape' })
     expect(screen.queryByTestId('bgm-popover')).toBeNull()
 
-    fireEvent.click(within(bgmStrip).getByTestId('bgm-list-toggle'))
+    fireEvent.keyDown(within(bgmStrip).getByTestId('bgm-list-toggle'), { key: 'Enter' })
     expect(screen.getByTestId('bgm-popover')).toBeVisible()
+    await new Promise(resolve => setTimeout(resolve, 0))
     fireEvent.pointerDown(document.body)
     expect(screen.queryByTestId('bgm-popover')).toBeNull()
 
-    fireEvent.click(within(bgmStrip).getByTestId('bgm-list-toggle'))
-    fireEvent.click(within(screen.getByTestId('bgm-popover')).getByRole('option', { name: /Spring Thaw/ }))
+    fireEvent.keyDown(within(bgmStrip).getByTestId('bgm-list-toggle'), { key: 'Enter' })
+    fireEvent.click(within(screen.getByTestId('bgm-popover')).getByRole('menuitemradio', { name: /Spring Thaw/ }))
     expect(sent).toContainEqual({ command: 'host.select-bgm', payload: { trackId: 'bgm-2' } })
     expect(screen.queryByTestId('bgm-popover')).toBeNull()
   })

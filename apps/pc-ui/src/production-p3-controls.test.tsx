@@ -104,7 +104,7 @@ describe('生产主持台 P3', () => {
     }))
     renderHost(snapshot)
     fireEvent.click(screen.getByTestId('catalog-pill'))
-    const catalog = screen.getByRole('region', { name: '全部环节目录' })
+    const catalog = screen.getByRole('dialog', { name: '全部环节目录' })
     expect(catalog).toHaveTextContent('终局')
     expect(catalog).toHaveTextContent('终章')
     expect(within(catalog).getAllByRole('button', { name: /^第 \d+ 环/ })).toHaveLength(titles.length)
@@ -144,7 +144,7 @@ describe('生产主持台 P3', () => {
 
     const pill = screen.getByTestId('catalog-pill')
     fireEvent.click(pill)
-    const catalog = screen.getByRole('region', { name: '全部环节目录' })
+    const catalog = screen.getByRole('dialog', { name: '全部环节目录' })
     expect(catalog).toBeVisible()
     expect(catalog).toHaveTextContent('第一幕')
     expect(catalog).toHaveTextContent('终幕')
@@ -156,17 +156,18 @@ describe('生产主持台 P3', () => {
     fireEvent.click(node15)
     expect(catalog).toHaveTextContent(/只读预览|仅支持预览/)
     expect(screen.queryByRole('button', { name: '跳过去' })).toBeNull()
+    fireEvent.click(screen.getByTestId('catalog-jump-cancel'))
 
     // 点击收起目录关闭面板
     fireEvent.click(screen.getByRole('button', { name: '收起目录' }))
-    expect(screen.queryByRole('region', { name: '全部环节目录' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
 
     // 点击推进按钮时立即执行推进
     fireEvent.click(pill)
-    expect(screen.getByRole('region', { name: '全部环节目录' })).toBeVisible()
+    expect(screen.getByRole('dialog', { name: '全部环节目录' })).toBeVisible()
     fireEvent.click(screen.getByTestId('flow-cta'))
     expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
-    expect(screen.queryByRole('region', { name: '全部环节目录' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
   })
 
   it('prefers-reduced-motion 下关闭态目录与弹窗保持不可见', () => {
@@ -187,7 +188,7 @@ describe('生产主持台 P3', () => {
     }))
     renderHost(snapshot)
 
-    expect(screen.queryByRole('region', { name: '全部环节目录' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
     expect(screen.getByTestId('catalog-pill')).toHaveAttribute('aria-expanded', 'false')
   })
 
@@ -263,9 +264,9 @@ describe('生产主持台 P3', () => {
     expect(sent).toContainEqual({ command: 'host.toggle-bgm', payload: {} })
     fireEvent.click(within(bgmStrip).getByTestId('bgm-play-toggle'))
     expect(sent).toContainEqual({ command: 'host.toggle-bgm-play', payload: {} })
-    fireEvent.click(within(bgmStrip).getByTestId('bgm-list-toggle'))
+    fireEvent.keyDown(within(bgmStrip).getByTestId('bgm-list-toggle'), { key: 'Enter' })
     const pop = screen.getByTestId('bgm-popover')
-    fireEvent.click(within(pop).getByRole('option', { name: /真相揭晓/ }))
+    fireEvent.click(within(pop).getByRole('menuitemradio', { name: /真相揭晓/ }))
     expect(sent).toContainEqual({ command: 'host.select-bgm', payload: { trackId: 'bgm-2-reveal' } })
     fireEvent.change(within(bgmStrip).getByRole('slider', { name: '背景音乐音量' }), { target: { value: '42' } })
     expect(sent).toContainEqual({ command: 'host.set-bgm-volume', payload: { volume: 42 } })
@@ -641,7 +642,7 @@ describe('生产主持台 P3', () => {
 
     // 28 环目录不含写死的第 9/11/15/27 环台词
     fireEvent.click(screen.getByTestId('catalog-pill'))
-    const dir = screen.getByRole('region', { name: '全部环节目录' })
+    const dir = screen.getByRole('dialog', { name: '全部环节目录' })
     expect(dir.innerHTML).not.toContain('开放一楼大厅与书房搜证')
     expect(dir.innerHTML).not.toContain('解锁二楼密室与阁楼')
   })
