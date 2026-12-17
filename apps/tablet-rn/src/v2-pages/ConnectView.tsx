@@ -40,6 +40,7 @@ export interface ConnectViewProps {
   noCamera?: boolean;
   busy?: boolean;
   panelShift?: React.ComponentProps<typeof Animated.View>['style'];
+  onPanelLayout?: (layout: { top: number; height: number }) => void;
   onConnect?: () => void;
   onOpenSystemSettings?: () => void;
   adminNotice?: boolean;
@@ -113,7 +114,7 @@ function statusCaption(status: ConnectViewStatus, connectedAddress?: string): st
 
 /** 第 7 页：连接主持电脑（对应设计稿 connect 与 ConnectScreen.tsx）。 */
 export function ConnectView(p: ConnectViewProps) {
-  const { c, s, tall, dt, reduced } = useV2();
+  const { c, w, h, s, tall, dt, db, dl, dr, reduced } = useV2();
 
   const [localMode, setLocalMode] = useState<ConnectInputMode>(p.inputMode ?? 'code');
   const [localCode, setLocalCode] = useState(p.roomCode ?? '');
@@ -203,9 +204,15 @@ export function ConnectView(p: ConnectViewProps) {
     caretOp.value = withRepeat(withTiming(0.15, { ...APP_MOTION.ringEnter }), -1, true);
   }, [reduced, caretOp]);
 
-  const vfSize = Math.round(500 * s);
-  const vfInset = Math.round(110 * s);
-  const beamTravel = Math.round(230 * s);
+  const stacked = tall || w < 760;
+  const horizontalPad = Math.max(16, Math.round((stacked ? 20 : 48) * s));
+  const availW = Math.max(240, w - dl - dr - horizontalPad * 2);
+  const vfSize = stacked
+    ? Math.min(Math.round(500 * s), Math.max(180, Math.floor(Math.min(availW, h * 0.38))))
+    : Math.min(Math.round(500 * s), Math.max(220, Math.floor(Math.min(availW * 0.44, h - 140 - dt - db))));
+  const vfScale = vfSize / 500;
+  const vfInset = Math.round(110 * vfScale);
+  const beamTravel = Math.round(230 * vfScale);
 
   const beamStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: -beamTravel + beamY.value * beamTravel }],
@@ -215,38 +222,52 @@ export function ConnectView(p: ConnectViewProps) {
     opacity: caretOp.value,
   }));
 
-  const vfLeft = Math.round((tall ? 167 : 76) * s);
-  const vfTop = Math.round((tall ? 96 : 132) * s) + dt;
-  const vstTop = Math.round((tall ? 616 : 654) * s) + dt;
+  const layoutGap = Math.round((stacked ? 24 : 48) * s);
+  const panelAvailW = stacked
+    ? Math.min(540, availW)
+    : Math.max(260, Math.min(520, availW - vfSize - layoutGap));
+  const codeSlotGap = Math.min(Math.round(20 * s), Math.max(8, Math.floor(panelAvailW * 0.04)));
+  const codeSlotW = Math.min(Math.round(92 * s), Math.max(44, Math.floor((panelAvailW - codeSlotGap * 3) / 4)));
+  const codeScale = codeSlotW / 92;
+  const ipScale = Math.min(1, panelAvailW / Math.max(1, (72 * 4 + 92 + 4 * 24) * s));
 
-  const panelLeft = Math.round((tall ? 120 : 660) * s);
-  const panelRight = Math.round((tall ? 120 : 60) * s);
-  const panelTop = Math.round((tall ? 686 : 150) * s) + dt;
-
-  const cornerSize = Math.round(54 * s);
-  const cornerRadius = Math.round(22 * s);
+  const cornerSize = Math.round(54 * vfScale);
+  const cornerRadius = Math.round(22 * vfScale);
   const cornerScale = isLocked ? 1.15 : 1;
 
   return (
     <MainRegion testID="connect-view" style={styles.root}>
       {!p.useAppBackground && <Glow />}
 
-      {/* 取景框 .vf */}
       <View
-        testID="connect-viewfinder"
+        testID="connect-layout"
         style={[
-          styles.vf,
+          styles.layout,
           {
-            left: vfLeft,
-            top: vfTop,
-            width: vfSize,
-            height: vfSize,
-            borderRadius: Math.round(40 * s),
-            backgroundColor: COVER.lo,
-            boxShadow: '0 30px 80px rgba(0,0,0,.45), inset 0 0 0 0.5px rgba(255,255,255,.2)',
+            flexDirection: stacked ? 'column' : 'row',
+            paddingTop: 72 + dt,
+            paddingBottom: 24 + db,
+            paddingLeft: dl + horizontalPad,
+            paddingRight: dr + horizontalPad,
+            gap: layoutGap,
           },
         ]}
       >
+        <View testID="connect-viewfinder-col" style={styles.vfCol}>
+          {/* 取景框 .vf */}
+          <View
+            testID="connect-viewfinder"
+            style={[
+              styles.vf,
+              {
+                width: vfSize,
+                height: vfSize,
+                borderRadius: Math.round(40 * vfScale),
+                backgroundColor: COVER.lo,
+                boxShadow: '0 30px 80px rgba(0,0,0,.45), inset 0 0 0 0.5px rgba(255,255,255,.2)',
+              },
+            ]}
+          >
         <Svg pointerEvents="none" width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
           <Defs>
             <RadialGradient id="v2vfBg" cx="40%" cy="30%" r="85%">
@@ -259,13 +280,13 @@ export function ConnectView(p: ConnectViewProps) {
         </Svg>
 
         {noCamera ? (
-          <View testID="connect-no-camera" style={[styles.noCamWrap, { gap: Math.round(16 * s) }]}>
-            <ExtraIcon name="cam0" size={Math.round(44 * s)} color={mix(COVER.ink, 0.79)} />
-            <Text style={[styles.noCamText, { fontSize: Math.round(19 * s), color: mix(COVER.ink, 0.79) }]}>
+          <View testID="connect-no-camera" style={[styles.noCamWrap, { gap: Math.round(16 * vfScale) }]}>
+            <ExtraIcon name="cam0" size={Math.round(44 * vfScale)} color={mix(COVER.ink, 0.79)} />
+            <Text style={[styles.noCamText, { fontSize: Math.max(14, Math.round(19 * vfScale)), color: mix(COVER.ink, 0.79) }]}>
               相机不可用
             </Text>
             {p.webManual ? (
-              <Text style={[styles.noCamText, { fontSize: Math.round(19 * s), color: COVER.ink }]}>
+              <Text style={[styles.noCamText, { fontSize: Math.max(14, Math.round(19 * vfScale)), color: COVER.ink }]}>
                 请用房间码或 IP 地址连接
               </Text>
             ) : (
@@ -274,7 +295,7 @@ export function ConnectView(p: ConnectViewProps) {
                 label="打开相机设置"
                 text="打开系统设置"
                 onPress={p.onOpenSystemSettings}
-                textStyle={{ color: c.acc, fontSize: Math.round(19 * s) }}
+                textStyle={{ color: c.acc, fontSize: Math.max(14, Math.round(19 * vfScale)) }}
               />
             )}
           </View>
@@ -284,7 +305,7 @@ export function ConnectView(p: ConnectViewProps) {
               <View style={StyleSheet.absoluteFill}>{p.cameraPreview}</View>
             ) : (
               <View style={styles.qrCenter} pointerEvents="none">
-                <SampleQrCard size={Math.round(200 * s)} />
+                <SampleQrCard size={Math.round(200 * vfScale)} />
               </View>
             )}
 
@@ -297,7 +318,7 @@ export function ConnectView(p: ConnectViewProps) {
                     left: vfInset,
                     right: vfInset,
                     top: vfInset,
-                    height: Math.round(280 * s),
+                    height: Math.round(280 * vfScale),
                   },
                 ]}
               >
@@ -338,53 +359,57 @@ export function ConnectView(p: ConnectViewProps) {
             ))}
           </>
         )}
-      </View>
+          </View>
 
-      {/* 取景框下方状态 .vst */}
-      <Text
-        testID="connect-status-text"
-        accessibilityRole="text"
-        style={[
-          styles.vst,
-          {
-            left: vfLeft,
-            top: vstTop,
-            width: vfSize,
-            fontSize: Math.round(18 * s),
-            color: c.ink2,
-          },
-        ]}
-      >
-        {p.webManual && p.status === 'no-camera'
-          ? '没找到，请确认两台设备连在同一网络'
-          : statusCaption(p.status, p.connectedAddress)}
-      </Text>
+          {/* 取景框下方状态 .vst */}
+          <Text
+            testID="connect-status-text"
+            accessibilityRole="text"
+            style={[
+              styles.vst,
+              {
+                marginTop: Math.round(16 * s),
+                width: vfSize,
+                fontSize: Math.max(14, Math.round(18 * s)),
+                color: c.ink2,
+              },
+            ]}
+          >
+            {p.webManual && p.status === 'no-camera'
+              ? '没找到，请确认两台设备连在同一网络'
+              : statusCaption(p.status, p.connectedAddress)}
+          </Text>
+        </View>
 
-      {/* 右侧 / 下方输入面板 .cn0 */}
-      <Animated.View
-        testID="connect-panel"
-        style={[
-          styles.panel,
-          {
-            left: panelLeft,
-            right: panelRight,
-            top: panelTop,
-            alignItems: tall ? 'center' : 'stretch',
-          },
-          p.panelShift,
-        ]}
-      >
+        {/* 右侧 / 下方输入面板 .cn0 */}
+        <Animated.View
+          testID="connect-panel"
+          onLayout={e => {
+            const { y, height } = e.nativeEvent.layout;
+            p.onPanelLayout?.({ top: y, height });
+          }}
+          style={[
+            styles.panel,
+            {
+              width: stacked ? '100%' : undefined,
+              flex: stacked ? 0 : 1,
+              maxWidth: panelAvailW,
+              alignItems: stacked ? 'center' : 'stretch',
+            },
+            p.panelShift,
+          ]}
+        >
         <ScreenHeading
           level={1}
           testID="connect-heading"
           style={[
             styles.heading,
             {
-              fontSize: Math.round(56 * s),
-              lineHeight: Math.round(56 * 1.2 * s),
+              fontSize: Math.max(28, Math.round(56 * Math.min(s, codeScale * 1.25))),
+              lineHeight: Math.max(36, Math.round(56 * 1.2 * Math.min(s, codeScale * 1.25))),
               letterSpacing: Math.round(56 * 0.04 * s),
               color: c.ink,
-              textAlign: tall ? 'center' : 'left',
+              textAlign: stacked ? 'center' : 'left',
             },
           ]}
         >
@@ -403,15 +428,15 @@ export function ConnectView(p: ConnectViewProps) {
             accessibilityLabel="4 位房间码"
             showCaret
             caretStyle={caretStyle}
-            slotWidth={Math.round(92 * s)}
-            slotHeight={Math.round(124 * s)}
-            charFontSize={Math.round(92 * s)}
-            caretHeight={Math.round(70 * s)}
+            slotWidth={codeSlotW}
+            slotHeight={Math.round(124 * codeScale)}
+            charFontSize={Math.round(92 * codeScale)}
+            caretHeight={Math.round(70 * codeScale)}
             containerStyle={{
-              gap: Math.round(20 * s),
-              marginTop: Math.round((tall ? 34 : 64) * s),
+              gap: codeSlotGap,
+              marginTop: Math.round((stacked ? 28 : 52) * s),
               marginBottom: Math.round(12 * s),
-              justifyContent: tall ? 'center' : 'flex-start',
+              justifyContent: stacked ? 'center' : 'flex-start',
             }}
           />
         ) : (
@@ -420,9 +445,9 @@ export function ConnectView(p: ConnectViewProps) {
             style={[
               styles.ipsRow,
               {
-                marginTop: Math.round((tall ? 60 : 88) * s),
-                marginBottom: Math.round(36 * s),
-                justifyContent: tall ? 'center' : 'flex-start',
+                marginTop: Math.round((stacked ? 44 : 72) * s),
+                marginBottom: Math.round(28 * s),
+                justifyContent: stacked ? 'center' : 'flex-start',
               },
             ]}
           >
@@ -443,15 +468,15 @@ export function ConnectView(p: ConnectViewProps) {
                   style={[
                     styles.ipInput,
                     {
-                      width: Math.round((idx === 4 ? 92 : 72) * s),
-                      fontSize: Math.round(34 * s),
+                      width: Math.max(idx === 4 ? 48 : 36, Math.floor((idx === 4 ? 92 : 72) * s * ipScale)),
+                      fontSize: Math.max(20, Math.round(34 * s * ipScale)),
                       color: c.ink,
                       borderBottomColor: focusedIpIdx === idx ? c.acc : c.ink3,
                     },
                   ]}
                 />
                 {IP_SEPS[idx] ? (
-                  <Text style={[styles.ipSep, { fontSize: Math.round(34 * s), color: c.ink3 }]}>
+                  <Text style={[styles.ipSep, { fontSize: Math.max(20, Math.round(34 * s * ipScale)), color: c.ink3 }]}>
                     {IP_SEPS[idx]}
                   </Text>
                 ) : null}
@@ -470,7 +495,7 @@ export function ConnectView(p: ConnectViewProps) {
               fontSize: Math.round(17 * s),
               lineHeight: Math.round(26 * s),
               color: c.acc,
-              textAlign: tall ? 'center' : 'left',
+              textAlign: stacked ? 'center' : 'left',
             },
           ]}
         >
@@ -481,8 +506,8 @@ export function ConnectView(p: ConnectViewProps) {
           style={[
             styles.ftRow,
             {
-              marginTop: Math.round(44 * s),
-              width: tall ? '100%' : undefined,
+              marginTop: Math.round((stacked ? 28 : 44) * s),
+              width: stacked ? '100%' : undefined,
             },
           ]}
         >
@@ -497,8 +522,8 @@ export function ConnectView(p: ConnectViewProps) {
             testID="connect-submit-btn"
             text={searchDisabled ? '搜索中' : '连接'}
             accessibilityLabel={searchDisabled ? '搜索中' : '连接'}
-            size={Math.round(112 * s)}
-            fontSize={Math.round(24 * s)}
+            size={Math.max(84, Math.round(112 * s))}
+            fontSize={Math.max(18, Math.round(24 * s))}
             disabled={searchDisabled}
             busy={p.busy || searchDisabled}
             hollow={searchDisabled && !p.busy}
@@ -506,7 +531,8 @@ export function ConnectView(p: ConnectViewProps) {
             onPress={p.onConnect}
           />
         </View>
-      </Animated.View>
+        </Animated.View>
+      </View>
 
       {p.tip ? <Toast text={p.tip} bottom={120} onPress={p.onDismissTip} /> : null}
       <AdminNoticeBanner visible={Boolean(p.adminNotice)} />
@@ -516,8 +542,17 @@ export function ConnectView(p: ConnectViewProps) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  layout: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  vfCol: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
   vf: {
-    position: 'absolute',
     overflow: 'hidden',
   },
   qrCenter: {
@@ -546,13 +581,12 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   vst: {
-    position: 'absolute',
     textAlign: 'center',
     fontFamily: SONG,
     fontWeight: '500',
   },
   panel: {
-    position: 'absolute',
+    minWidth: 0,
   },
   heading: {
     fontFamily: SONG,

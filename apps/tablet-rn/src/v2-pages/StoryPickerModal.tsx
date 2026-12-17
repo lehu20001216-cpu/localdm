@@ -6,6 +6,7 @@ import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import { chineseNumber } from '../v2/fanLayout';
 import { IconButton, Rise, V2Pressable } from '../v2/kit';
+import { V2_LAYERS } from '../v2/layers';
 import { SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { BackdropBlur, StoryCoverArt } from './kitExtra';
 
@@ -46,7 +47,7 @@ export function StoryPickerModal({ visible, stories, onSelectStory, onClose }: S
       accessibilityLabel="选剧本"
       testID="story-picker-modal"
       accessibilityViewIsModal
-      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 65 }]}
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: V2_LAYERS.topModal }]}
     >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={onClose} label="关闭剧本列表" />
       <Rise

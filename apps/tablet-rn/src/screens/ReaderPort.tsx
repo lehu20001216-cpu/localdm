@@ -6,7 +6,7 @@ import { resolveImageSource } from '../data/fakeAssets';
 import { pageImageSource, seatImageSource } from '../data/pageImages';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
 import { readerPaging } from '../data/readerPaging';
-import { readerInkPage } from '../utils/readerLayout';
+import { computeReaderStageLayout, readerInkPage } from '../utils/readerLayout';
 import { dur } from '../theme/design';
 import { playSfx } from '../utils/sfx';
 import { useV2 } from '../v2/theme';
@@ -24,6 +24,7 @@ export type ReaderBinding = {
   pageCount: number;
   cover: ImageSource | null;
   hasCover: boolean;
+  pageAspectRatio?: number | null;
   onNavigate: (page: number) => void;
   onUnseal: (page: number) => void;
   jumpOpen: boolean;
@@ -109,7 +110,7 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
 export function ReaderPort({ status, pages: b, justReconnected, onDevices, openPdf, pdf }: ReaderActions) {
   const app = useAppState();
   const { frame, seatModal, controls } = useSessionFrame(justReconnected, onDevices);
-  const { h, w, dt, db } = useV2();
+  const { h, w, s, dt, db, dl, dr } = useV2();
   const notes = app.readerNotes;
   const native = isNativePencilKitAvailable();
   const [fingerWriting, setFingerWriting] = useState(false);
@@ -223,12 +224,23 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     id: key + ':' + n, color: stroke.color, highlighter: stroke.tool === 'highlighter',
     points: stroke.points.map(p => [p.x * 100, p.y * 141.4]),
   })) : [];
-  const fitHeight = Math.round(Math.min(w * 0.92, 940) / 0.7071);
   const hideChrome = Boolean(b.hideChrome);
+  const stageLayout = computeReaderStageLayout({
+    width: w,
+    height: h,
+    dt,
+    db,
+    dl,
+    dr,
+    layout,
+    penBarOpen: !hideChrome && !native && b.penOpen,
+    scale: s,
+    pageAspectRatio: b.pageAspectRatio,
+  });
   const stage = layout === 'fit'
     ? <ScrollView key={key} testID="reader-fit" scrollEnabled={!hideChrome}
-        style={[StyleSheet.absoluteFill, hideChrome ? null : { top: 74 + dt, bottom: 106 + db }]}
-        contentContainerStyle={hideChrome ? { flex: 1 } : { height: Math.max(fitHeight, h - 180 - dt - db) }} showsVerticalScrollIndicator={false}>
+        style={[StyleSheet.absoluteFill, hideChrome ? null : { top: stageLayout.stageTop, bottom: stageLayout.stageBottomReserve }]}
+        contentContainerStyle={hideChrome ? { flex: 1 } : { height: Math.max(stageLayout.fitHeight, stageLayout.fitViewHeight) }} showsVerticalScrollIndicator={false}>
         {b.stage}
       </ScrollView>
     : b.stage;

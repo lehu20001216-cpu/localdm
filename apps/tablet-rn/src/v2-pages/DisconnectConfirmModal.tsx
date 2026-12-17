@@ -4,6 +4,7 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import { IconButton, Rise, TextButton, V2Pressable } from '../v2/kit';
+import { V2_LAYERS } from '../v2/layers';
 import { SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { BackdropBlur } from './kitExtra';
 
@@ -35,7 +36,7 @@ export function DisconnectConfirmModal(p: DisconnectConfirmModalProps) {
       accessibilityLabel="断开当前连接？"
       testID="disconnect-confirm-modal"
       accessibilityViewIsModal
-      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 64 }]}
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: V2_LAYERS.confirmModal }]}
     >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={p.onCancel} label="继续等待" />
       <Rise

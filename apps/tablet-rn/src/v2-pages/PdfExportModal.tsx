@@ -6,6 +6,7 @@ import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import type { RolePdfExportErrorCode } from '../data/rolePdfExport';
 import { Rise, TextButton } from '../v2/kit';
+import { V2_LAYERS } from '../v2/layers';
 import { COVER, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { BackdropBlur, V2RoundButton } from './kitExtra';
 
@@ -82,7 +83,7 @@ export function PdfExportModal(p: PdfExportModalProps) {
       accessibilityLabel={title}
       testID="pdf-export-modal"
       accessibilityViewIsModal
-      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: V2_LAYERS.modal }]}
     >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={isGenerating ? undefined : p.onClose} label="关闭导出" />
       <Rise
