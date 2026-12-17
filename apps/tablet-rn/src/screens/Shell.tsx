@@ -27,6 +27,7 @@ import { readerCacheProgress } from '../data/readerCacheProgress';
 import { AmbientBackdrop } from '../components/AmbientBackdrop';
 import { AppIcon, type IconName } from '../components/AppIcon';
 import { SpinningArc } from '../components/ChatPendingTag';
+import { AdminTakeoverModal } from '../v2-pages/AdminTakeoverModal';
 import { DevicesModal } from '../v2-pages/DevicesModal';
 import { AdminNoticeBanner } from '../v2-pages/kitExtra';
 import { V2_LAYERS } from '../v2/layers';
@@ -1355,11 +1356,21 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         {devicesOpen && app.isAdmin && !chromeHidden && (
           <V2Screen>
             <DevicesModal visible onClose={() => setDevicesOpen(false)}
+              isAdmin={app.isAdmin}
+              onRequestTakeover={!app.isAdmin ? () => {
+                setDevicesOpen(false);
+                shellControls.openTakeover();
+              } : undefined}
               devices={(app.catalog.devices ?? []).map(d => ({
                 id: d.id, name: d.label, isAdmin: d.isAdmin, isSelf: d.isSelf, online: d.online !== false,
                 avatar: { kind: 'initials', name: d.label },
               }))}
             />
+          </V2Screen>
+        )}
+        {shellControls.takeoverModal.visible && (
+          <V2Screen>
+            <AdminTakeoverModal {...shellControls.takeoverModal} />
           </V2Screen>
         )}
       </View>

@@ -88,6 +88,27 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private readonly TabletRecordingCache _recordingCache = new();
     private TabletAudioReceipts? _audioReceipts;
     private IPrivateWhisperPusher? _whisperPusher;
+    private readonly ILanFirewallService _firewallService;
+    private readonly Func<int, IReadOnlyList<LanAddressInfo>> _lanAddressResolver;
+    private readonly Action<Action> _uiDispatcher;
+    private readonly TimeProvider _timeProvider;
+    private readonly LanAddressMonitor _lanAddressMonitor;
+    private readonly AdminTakeoverPinController _takeoverPinController;
+    private readonly object _takeoverTimerGate = new();
+    private ITimer? _takeoverPinTimer;
+    private CancellationTokenSource? _firewallCts;
+    private int _activePort;
+    private FirewallCheckState _firewallState = FirewallCheckState.Unknown;
+    private string _firewallStatusText = string.Empty;
+    private string _firewallHintText = string.Empty;
+    private string _firewallCommandText = string.Empty;
+    private bool _isFirewallBusy;
+    private string _activeTakeoverPin = string.Empty;
+    private string _takeoverPinCountdown = string.Empty;
+    private string _takeoverPinStatusText = AdminTakeoverPinController.IdleSnapshot.StatusText;
+    private int _takeoverPinRemainingAttempts = TabletSpikeState.MaxAdminTakeoverPinFailures;
+    private bool _isTakeoverPinActive;
+    private bool _isTakeoverPinLockedOut;
 
     public TabletJoinViewModel(
         IPublicFeedSource feed,
@@ -98,7 +119,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         string? grantStorePath = null,
         ITabletImageScaler? imageScaler = null,
         ITabletWhisper? whisper = null,
-        LocalDm.Core.Ports.IReadingProgressStore? readingProgressStore = null)
+        LocalDm.Core.Ports.IReadingProgressStore? readingProgressStore = null,
+        ILanFirewallService? firewallService = null,
+        INetworkAddressChangeSource? networkAddressChangeSource = null,
+        Func<int, IReadOnlyList<LanAddressInfo>>? lanAddressResolver = null,
+        Action<Action>? uiDispatcher = null,
+        TimeProvider? timeProvider = null)
     {
         _feed = feed;
         _grantStorePath = grantStorePath;
@@ -110,6 +136,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         _whisper = whisper;
         _ui = ui;
         _flow = flow;
+        _firewallService = firewallService ?? new WindowsLanFirewallService();
+        _lanAddressResolver = lanAddressResolver ?? LanAddressCandidates;
+        _uiDispatcher = uiDispatcher ?? DispatchToUiThread;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _takeoverPinController = new AdminTakeoverPinController(_timeProvider);
+        _lanAddressMonitor = new LanAddressMonitor(OnNetworkAddressesChanged, networkAddressChangeSource, timeProvider: _timeProvider);
         _audioLibrary = new CurrentPackageAudioLibrary(
             () => _package,
             string.IsNullOrEmpty(grantStorePath) ? null : Path.GetDirectoryName(grantStorePath));
@@ -132,12 +164,43 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             }
             return Task.CompletedTask;
         }, () => IsRunning && AdminCount > 0);
+        GenerateTakeoverPinCommand = new RelayCommand(() =>
+        {
+            GenerateAdminTakeoverPin();
+            return Task.CompletedTask;
+        }, () => IsRunning);
+        RevokeTakeoverPinCommand = new RelayCommand(() =>
+        {
+            RevokeAdminTakeoverPin();
+            return Task.CompletedTask;
+        }, () => IsRunning && (IsTakeoverPinActive || IsTakeoverPinLockedOut));
+        CheckFirewallCommand = new RelayCommand(() => CheckFirewallAsync(), () => IsRunning && !IsFirewallBusy);
+        ConfigureFirewallCommand = new RelayCommand(() => ConfigureFirewallAsync(), () => IsRunning && !IsFirewallBusy && CanConfigureFirewall);
+        CopyFirewallCommand = new RelayCommand(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(FirewallCommandText))
+            {
+                Clipboard.SetText(FirewallCommandText);
+            }
+            return Task.CompletedTask;
+        }, () => IsRunning && !string.IsNullOrWhiteSpace(FirewallCommandText));
+        OpenFirewallSettingsCommand = new RelayCommand(() =>
+        {
+            _firewallService.TryOpenFirewallSettings();
+            return Task.CompletedTask;
+        }, () => IsRunning);
         TabletSessions.Changed += RefreshJoined;
     }
 
     public string HostId => _hostId;
     public RelayCommand ToggleCommand { get; }
     public RelayCommand ClearAdminsCommand { get; }
+    public RelayCommand GenerateTakeoverPinCommand { get; }
+    public RelayCommand RevokeTakeoverPinCommand { get; }
+    public RelayCommand CheckFirewallCommand { get; }
+    public RelayCommand ConfigureFirewallCommand { get; }
+    public RelayCommand CopyFirewallCommand { get; }
+    public RelayCommand OpenFirewallSettingsCommand { get; }
     public ITabletAdministration? Administration { get; set; }
     public event Action<string, string, string>? PrivateAudioPlayed;
     public Func<string, string, string, string, CancellationToken, Task>? PrivateAudioPlayedAsync { get; set; }
@@ -275,13 +338,158 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public TabletSpikeState.AdminTakeoverPinInfo? GenerateAdminTakeoverPin(TimeSpan? lifetime = null)
     {
         if (_server is not { } server) return null;
-        return server.Services.GetRequiredService<TabletSpikeState>().GenerateAdminTakeoverPin(lifetime);
+        var state = server.Services.GetRequiredService<TabletSpikeState>();
+        var snapshot = _takeoverPinController.Generate(state, lifetime);
+        ApplyTakeoverPinSnapshot(snapshot);
+        StartTakeoverPinTimer();
+        var status = state.GetAdminTakeoverPinStatus();
+        return new TabletSpikeState.AdminTakeoverPinInfo(
+            snapshot.ActivePin,
+            _timeProvider.GetUtcNow(),
+            status.ExpiresAtUtc ?? _timeProvider.GetUtcNow(),
+            snapshot.RemainingAttempts);
     }
 
     public void RevokeAdminTakeoverPin()
     {
         if (_server is not { } server) return;
-        server.Services.GetRequiredService<TabletSpikeState>().RevokeAdminTakeoverPin();
+        StopTakeoverPinTimer();
+        var state = server.Services.GetRequiredService<TabletSpikeState>();
+        ApplyTakeoverPinSnapshot(_takeoverPinController.Revoke(state));
+    }
+
+    public string ActiveTakeoverPin { get => _activeTakeoverPin; private set => SetProperty(ref _activeTakeoverPin, value); }
+    public string TakeoverPinCountdown { get => _takeoverPinCountdown; private set => SetProperty(ref _takeoverPinCountdown, value); }
+    public string TakeoverPinStatusText { get => _takeoverPinStatusText; private set => SetProperty(ref _takeoverPinStatusText, value); }
+    public int TakeoverPinRemainingAttempts { get => _takeoverPinRemainingAttempts; private set => SetProperty(ref _takeoverPinRemainingAttempts, value); }
+    public bool IsTakeoverPinActive
+    {
+        get => _isTakeoverPinActive;
+        private set
+        {
+            if (SetProperty(ref _isTakeoverPinActive, value))
+            {
+                RevokeTakeoverPinCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+    public bool IsTakeoverPinLockedOut
+    {
+        get => _isTakeoverPinLockedOut;
+        private set
+        {
+            if (SetProperty(ref _isTakeoverPinLockedOut, value))
+            {
+                RevokeTakeoverPinCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public FirewallCheckState FirewallState
+    {
+        get => _firewallState;
+        private set
+        {
+            if (SetProperty(ref _firewallState, value))
+            {
+                OnPropertyChanged(nameof(IsFirewallWarning));
+                OnPropertyChanged(nameof(CanConfigureFirewall));
+                ConfigureFirewallCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+    public string FirewallStatusText { get => _firewallStatusText; private set => SetProperty(ref _firewallStatusText, value); }
+    public string FirewallHintText { get => _firewallHintText; private set => SetProperty(ref _firewallHintText, value); }
+    public string FirewallCommandText
+    {
+        get => _firewallCommandText;
+        private set
+        {
+            if (SetProperty(ref _firewallCommandText, value))
+            {
+                OnPropertyChanged(nameof(HasFirewallCommand));
+                CopyFirewallCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+    public bool HasFirewallCommand => !string.IsNullOrWhiteSpace(_firewallCommandText);
+    public bool IsFirewallWarning => _firewallState is FirewallCheckState.BlockedOrMissing or FirewallCheckState.Error;
+    public bool CanConfigureFirewall => _firewallState is FirewallCheckState.BlockedOrMissing or FirewallCheckState.Error;
+    public bool IsFirewallBusy
+    {
+        get => _isFirewallBusy;
+        private set
+        {
+            if (SetProperty(ref _isFirewallBusy, value))
+            {
+                CheckFirewallCommand.RaiseCanExecuteChanged();
+                ConfigureFirewallCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public async Task CheckFirewallAsync()
+    {
+        var port = _activePort;
+        if (_disposed || !IsRunning || port <= 0)
+        {
+            return;
+        }
+
+        var cts = ReplaceFirewallCts();
+        IsFirewallBusy = true;
+        FirewallState = FirewallCheckState.Checking;
+        FirewallStatusText = $"正在检测端口 {port} 的 Windows 防火墙规则...";
+        FirewallCommandText = _firewallService.BuildNetshAddRuleCommand(port);
+        try
+        {
+            var result = await _firewallService.CheckInboundRuleAsync(port, cts.Token);
+            if (!cts.IsCancellationRequested && !_disposed && IsRunning && _activePort == port)
+            {
+                ApplyFirewallResult(result);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (!cts.IsCancellationRequested && !_disposed)
+            {
+                IsFirewallBusy = false;
+            }
+        }
+    }
+
+    public async Task ConfigureFirewallAsync()
+    {
+        var port = _activePort;
+        if (_disposed || !IsRunning || port <= 0)
+        {
+            return;
+        }
+
+        var cts = ReplaceFirewallCts();
+        IsFirewallBusy = true;
+        FirewallStatusText = $"正在请求放行端口 {port} 的防火墙入站规则...";
+        try
+        {
+            var result = await _firewallService.TryAddInboundRuleAsync(port, cts.Token);
+            if (!cts.IsCancellationRequested && !_disposed && IsRunning && _activePort == port)
+            {
+                ApplyFirewallResult(result);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (!cts.IsCancellationRequested && !_disposed)
+            {
+                IsFirewallBusy = false;
+            }
+        }
     }
     public BitmapImage? QrCode { get => _qrCode; private set => SetProperty(ref _qrCode, value); }
     public string? QrCodeDataUrl { get => _qrCodeDataUrl; private set => SetProperty(ref _qrCodeDataUrl, value); }
@@ -506,16 +714,11 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             _whisperPusher = new TabletPrivateWhisperPusher(audioState, started.Services.GetRequiredService<TabletEventStream>());
             _recordingGate = started.Services.GetRequiredService<TabletRecordingGate>();
             var actualPort = new Uri(started.Urls.First()).Port;
+            _activePort = actualPort;
             LocalUrl = $"http://127.0.0.1:{actualPort}/";
-            Addresses.Clear();
-            var candidates = LanAddressCandidates(actualPort);
-            if (candidates.Count == 0)
-            {
-                candidates = [LanAddressClassifier.CreateLoopbackFallback(LocalUrl)];
-            }
-            AddressItems = candidates;
-            foreach (var item in candidates) { Addresses.Add(item.Url); }
-            SelectedAddress = Addresses[0];
+            ApplyLanAddressCandidates(_lanAddressResolver(actualPort), resetExisting: true);
+            _lanAddressMonitor.Start();
+            ApplyTakeoverPinSnapshot(_takeoverPinController.Reset());
             if (actualPort != preferredPort)
             {
                 LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"端口 {preferredPort} 被占用，已改用 {actualPort}");
@@ -527,6 +730,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 
             SetReady(_package is null ? "电脑上还没有打开真实剧本，平板会先看到等待页。" : $"平板扫码后选角色，当前剧本：《{_package.Title}》。");
             NotifyRunning();
+            _ = ObserveFirewallCheckAsync();
         }
         finally { _gate.Release(); }
     }
@@ -647,6 +851,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         }
 
         var state = server.Services.GetRequiredService<TabletSpikeState>();
+        RefreshTakeoverPinState(state);
         AdminCount = state.AdminCount;
         ConnectedDevices = state.ConnectedDevices()
             .Select(d => new JoinedDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online))
@@ -741,6 +946,10 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 
     private async Task StopCoreAsync()
     {
+        _lanAddressMonitor.Stop();
+        StopTakeoverPinTimer();
+        CancelFirewallCts();
+        _activePort = 0;
         _recordingGate = null;
         DisposeDictationRecognizer();
         if (_audioReceipts is not null)
@@ -761,11 +970,18 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         SelectedAddress = null;
         Addresses.Clear();
         AddressItems = [];
+        OnPropertyChanged(nameof(AddressItems));
         LocalUrl = string.Empty;
         JoinedSummary = string.Empty;
         JoinedRoles = [];
         ConnectedDevices = [];
         AdminCount = 0;
+        FirewallState = FirewallCheckState.Unknown;
+        FirewallStatusText = string.Empty;
+        FirewallHintText = string.Empty;
+        FirewallCommandText = string.Empty;
+        IsFirewallBusy = false;
+        ApplyTakeoverPinSnapshot(_takeoverPinController.Reset());
         NotifyRunning();
     }
 
@@ -777,6 +993,175 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         ToggleCommand.RaiseCanExecuteChanged();
         OpenCommand.RaiseCanExecuteChanged();
         CopyCommand.RaiseCanExecuteChanged();
+        ClearAdminsCommand.RaiseCanExecuteChanged();
+        GenerateTakeoverPinCommand.RaiseCanExecuteChanged();
+        RevokeTakeoverPinCommand.RaiseCanExecuteChanged();
+        CheckFirewallCommand.RaiseCanExecuteChanged();
+        ConfigureFirewallCommand.RaiseCanExecuteChanged();
+        CopyFirewallCommand.RaiseCanExecuteChanged();
+        OpenFirewallSettingsCommand.RaiseCanExecuteChanged();
+    }
+
+    private void OnNetworkAddressesChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _uiDispatcher(() =>
+        {
+            if (_disposed || !IsRunning || _activePort <= 0)
+            {
+                return;
+            }
+
+            try
+            {
+                ApplyLanAddressCandidates(_lanAddressResolver(_activePort), resetExisting: false);
+            }
+            catch (Exception ex)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "刷新局域网地址失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.GetType().Name));
+            }
+        });
+    }
+
+    private void ApplyLanAddressCandidates(IReadOnlyList<LanAddressInfo> rawCandidates, bool resetExisting)
+    {
+        var previousCandidates = resetExisting ? [] : AddressItems;
+        var previousSelected = resetExisting ? null : SelectedAddress;
+        var reconciled = LanAddressSelectionHelper.Reconcile(previousCandidates, previousSelected, rawCandidates, LocalUrl);
+
+        if (resetExisting || reconciled.ListChanged)
+        {
+            AddressItems = reconciled.Candidates;
+            Addresses.Clear();
+            foreach (var item in reconciled.Candidates)
+            {
+                Addresses.Add(item.Url);
+            }
+            OnPropertyChanged(nameof(AddressItems));
+        }
+
+        if (resetExisting || reconciled.SelectionChanged)
+        {
+            SelectedAddress = reconciled.SelectedUrl;
+        }
+    }
+
+    private void RefreshTakeoverPinState(TabletSpikeState? state = null)
+    {
+        var targetState = state ?? CurrentSeatState;
+        var snapshot = _takeoverPinController.Refresh(targetState);
+        if (!snapshot.IsActive)
+        {
+            StopTakeoverPinTimer();
+        }
+        ApplyTakeoverPinSnapshot(snapshot);
+    }
+
+    private void ApplyTakeoverPinSnapshot(AdminTakeoverPinSnapshot snapshot)
+    {
+        ActiveTakeoverPin = snapshot.ActivePin;
+        TakeoverPinCountdown = snapshot.CountdownText;
+        TakeoverPinStatusText = snapshot.StatusText;
+        TakeoverPinRemainingAttempts = snapshot.RemainingAttempts;
+        IsTakeoverPinActive = snapshot.IsActive;
+        IsTakeoverPinLockedOut = snapshot.IsLockedOut;
+    }
+
+    private void StartTakeoverPinTimer()
+    {
+        ITimer? oldTimer;
+        lock (_takeoverTimerGate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            oldTimer = _takeoverPinTimer;
+            _takeoverPinTimer = _timeProvider.CreateTimer(
+                _ => _uiDispatcher(() =>
+                {
+                    if (!_disposed && IsRunning)
+                    {
+                        RefreshTakeoverPinState();
+                    }
+                }),
+                null,
+                TimeSpan.FromSeconds(1),
+                TimeSpan.FromSeconds(1));
+        }
+
+        oldTimer?.Dispose();
+    }
+
+    private void StopTakeoverPinTimer()
+    {
+        ITimer? timer;
+        lock (_takeoverTimerGate)
+        {
+            timer = _takeoverPinTimer;
+            _takeoverPinTimer = null;
+        }
+
+        timer?.Dispose();
+    }
+
+    private CancellationTokenSource ReplaceFirewallCts()
+    {
+        var next = new CancellationTokenSource();
+        var previous = Interlocked.Exchange(ref _firewallCts, next);
+        if (previous is not null)
+        {
+            try { previous.Cancel(); } catch { }
+            previous.Dispose();
+        }
+        return next;
+    }
+
+    private void CancelFirewallCts()
+    {
+        var previous = Interlocked.Exchange(ref _firewallCts, null);
+        if (previous is not null)
+        {
+            try { previous.Cancel(); } catch { }
+            previous.Dispose();
+        }
+    }
+
+    private async Task ObserveFirewallCheckAsync()
+    {
+        try
+        {
+            await CheckFirewallAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "防火墙检测异常：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.GetType().Name));
+        }
+    }
+
+    private void ApplyFirewallResult(FirewallCheckResult result)
+    {
+        FirewallState = result.State;
+        FirewallStatusText = result.StatusText;
+        FirewallHintText = result.HintText;
+        FirewallCommandText = result.NetshCommand;
+    }
+
+    private static void DispatchToUiThread(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        _ = dispatcher.BeginInvoke(action);
     }
 
     private static IReadOnlyList<LanAddressInfo> LanAddressCandidates(int port)
@@ -834,6 +1219,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        _lanAddressMonitor.Dispose();
+        StopTakeoverPinTimer();
+        CancelFirewallCts();
         TabletSessions.Changed -= RefreshJoined;
         _recordingGate = null;
         DisposeDictationRecognizer();

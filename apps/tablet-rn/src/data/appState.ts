@@ -3334,6 +3334,23 @@ export class AppState {
     }
   }
 
+  async takeoverAdmin(pin: string): Promise<import('./api').AdminTakeoverResult> {
+    const api = this.api;
+    if (!api) {
+      return {
+        ok: false,
+        isAdmin: false,
+        code: 'NETWORK_ERROR',
+        message: '未连上电脑，请先检查局域网连接。',
+      };
+    }
+    const result = await api.takeoverAdmin(pin);
+    if (result.ok && api === this.api) {
+      await this.refreshNow();
+    }
+    return result;
+  }
+
   setViewingTruthInHandbook(value: boolean): void {
     if (!this.truthUnlocked || this.truthPageCount === 0) {
       this.viewingTruthInHandbook = false;

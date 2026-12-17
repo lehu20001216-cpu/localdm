@@ -48,6 +48,8 @@ export interface WaitingViewProps {
   onEnterRolePick?: () => void;
   onOpenDevices?: () => void;
   onOpenSettings?: () => void;
+  isAdmin?: boolean;
+  onRequestTakeover?: () => void;
   settingsModal?: ReadingSettingsModalProps | null;
   adminNotice?: boolean;
   tip?: string | null;
@@ -371,7 +373,16 @@ export function WaitingView(p: WaitingViewProps) {
       </MainRegion>
 
       {!p.onOpenDevices && (
-        <DevicesModal visible={devicesOpen} devices={resolvedModalDevices} onClose={() => setDevicesOpen(false)} />
+        <DevicesModal
+          visible={devicesOpen}
+          devices={resolvedModalDevices}
+          isAdmin={p.isAdmin}
+          onRequestTakeover={p.onRequestTakeover ? () => {
+            setDevicesOpen(false);
+            p.onRequestTakeover?.();
+          } : undefined}
+          onClose={() => setDevicesOpen(false)}
+        />
       )}
       {p.settingsModal && <ReadingSettingsModal {...p.settingsModal} />}
       <AdminNoticeBanner visible={Boolean(p.adminNotice)} />
