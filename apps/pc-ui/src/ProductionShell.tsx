@@ -7249,9 +7249,11 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
       }
     })
   }
+  const [libraryResetNonce, setLibraryResetNonce] = useState(0)
   function navigate(id: 'library' | 'host' | 'settings') {
     setModelMenuOpen(false)
     setStageControlOpen(false)
+    if (id === 'library') setLibraryResetNonce(n => n + 1)
     setOptimisticPage(id)
     void run({ command: ('nav.' + id) as 'nav.library' | 'nav.host' | 'nav.settings', payload: {} }).then(accepted => {
       if (!accepted) setOptimisticPage(null)
@@ -7729,7 +7731,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           ) : effectivePage === 'wizard' ? (
             isP2Wizard ? <ProductionWizardP2 state={state} run={run} sharedHeader onOpenQr={tabletDialogAvailable ? openQrModal : undefined} /> : <ProductionWizard state={state} run={run} />
           ) : (
-            <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} lightTheme={effectiveLight} />
+            <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} lightTheme={effectiveLight} resetDetailNonce={libraryResetNonce} />
           )}
         </main>
         </div>

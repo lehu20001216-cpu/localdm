@@ -1136,9 +1136,9 @@
 #dm-v2 .all .hd{flex-wrap:wrap;gap:var(--v2-space-4)}
 #dm-v2 .all .hd input{min-width:10rem;font-size:clamp(1.125rem,2vw,1.625rem)}
 #dm-v2 .all .gd{grid-template-columns:repeat(auto-fill,minmax(min(8rem,100%),1fr));height:auto;max-height:none;overflow:visible;gap:var(--v2-space-5) var(--v2-space-4)}
-#dm-v2 .v2-dt-backdrop{position:fixed;inset:0;overflow-y:auto}
-#dm-v2 .dt{position:relative;inset:auto;min-height:100%;display:grid;grid-template-columns:minmax(13rem,19.5rem) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;gap:var(--v2-space-4) clamp(1.5rem,4vw,4.5rem);padding:calc(var(--v2-top-h) + var(--v2-space-4)) var(--v2-pad-x) var(--v2-space-6);align-items:stretch}
-#dm-v2 .dt .dt-aside{grid-column:1;grid-row:1/-1;align-self:start;display:flex;flex-direction:column;gap:var(--v2-space-3);min-width:0}
+#dm-v2 .v2-dt-backdrop{position:fixed;inset:0;overflow:hidden}
+#dm-v2 .dt{position:relative;inset:auto;height:100%;min-height:0;overflow:hidden;display:grid;grid-template-columns:minmax(13rem,19.5rem) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;gap:var(--v2-space-4) clamp(1.5rem,4vw,4.5rem);padding:calc(var(--v2-top-h) + var(--v2-space-4)) var(--v2-pad-x) var(--v2-space-6);align-items:stretch}
+#dm-v2 .dt .dt-aside{grid-column:1;grid-row:1/-1;align-self:start;max-height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:var(--v2-space-3);min-width:0}
 #dm-v2 .dt .cover{position:relative;left:auto;top:auto;width:100%;height:auto;aspect-ratio:330/484}
 #dm-v2 .dt .nm0{position:relative;left:auto;top:auto;width:100%;white-space:normal;font-size:clamp(1.25rem,2vw,1.875rem)}
 #dm-v2 .dt .fa{position:relative;left:auto;top:auto;width:100%;font-size:var(--v2-fs-md)}
@@ -1146,14 +1146,15 @@
 #dm-v2 .dt .dt-head{grid-column:2;grid-row:1;display:flex;align-items:center;justify-content:space-between;gap:var(--v2-space-4);min-width:0}
 #dm-v2 .dt .tabs{position:relative;left:auto;top:auto;flex-wrap:wrap;gap:var(--v2-space-3) var(--v2-space-6);padding-right:0}
 #dm-v2 .dt .bk{position:relative;right:auto;top:auto;flex:none}
-#dm-v2 .dt .bd1{grid-column:2;grid-row:2;position:relative;left:auto;right:auto;top:auto;bottom:auto;min-width:0;display:flex;flex-direction:column}
+#dm-v2 .dt .bd1{grid-column:2;grid-row:2;position:relative;left:auto;right:auto;top:auto;bottom:auto;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column}
 #dm-v2 .dt .go1{grid-column:2;grid-row:2/4;justify-self:end;align-self:end;position:relative;right:auto;bottom:auto;z-index:2}
 #dm-v2 .rls{margin-right:0!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;padding-right:8.5rem}
 #dm-v2 .rls button{height:auto;aspect-ratio:1/1;min-height:11rem}
 #dm-v2 .rl1{grid-template-columns:minmax(12rem,22rem) minmax(0,1fr);gap:var(--v2-space-6)}
 #dm-v2 .rl1>img,#dm-v2 .rl1-art img{width:100%;height:auto;aspect-ratio:440/460}
 #dm-v2 .fl1{grid-template-columns:minmax(11rem,18.75rem) minmax(0,1fr);gap:var(--v2-space-6);height:auto}
-#dm-v2 .fl1 ol{height:auto;max-height:36rem}
+#dm-v2 .fl1 ol{height:auto;max-height:none;overflow:visible}
+#dm-v2 .pgs .rw{flex-wrap:wrap;overflow-x:visible;mask:none}
 #dm-v2 .cvp{grid-template-columns:minmax(12rem,22.25rem) minmax(0,1fr);grid-template-rows:1fr auto;gap:var(--v2-space-4) var(--v2-space-6)}
 #dm-v2 .cvp figure{grid-column:1;grid-row:1/3}
 #dm-v2 .cvp figure img{width:100%;height:auto;aspect-ratio:356/500}
@@ -1282,8 +1283,11 @@
   #dm-v2 .reel{grid-column:1;grid-row:2;min-height:clamp(16rem,46dvh,28rem);--v2-cv-w:clamp(10rem,42vw,18rem)}
   #dm-v2 .facts{grid-column:1;grid-row:3;text-align:center}
   #dm-v2 .go{grid-column:1;grid-row:4;justify-self:center;justify-content:center}
-  #dm-v2 .dt{grid-template-columns:minmax(0,1fr);grid-template-rows:auto}
+  #dm-v2 .v2-dt-backdrop{overflow-y:auto}
+  #dm-v2 .dt{height:auto;min-height:100%;overflow:visible;grid-template-columns:minmax(0,1fr);grid-template-rows:auto}
   #dm-v2 .dt .dt-aside,#dm-v2 .dt .dt-head,#dm-v2 .dt .bd1,#dm-v2 .dt .go1{grid-column:1;grid-row:auto}
+  #dm-v2 .dt .dt-aside{max-height:none;overflow:visible}
+  #dm-v2 .dt .bd1{overflow-y:visible}
   #dm-v2 .dt .cover{max-width:18rem;align-self:center}
   #dm-v2 .six{max-width:100%}
   #dm-v2 .rls{grid-template-columns:repeat(auto-fill,minmax(min(10.5rem,100%),1fr));padding-right:0}
