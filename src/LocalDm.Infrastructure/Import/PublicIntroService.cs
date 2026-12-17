@@ -16,6 +16,7 @@ namespace LocalDm.Infrastructure.Import;
 public static class PublicIntroService
 {
     private static readonly JsonSerializerOptions PackageJsonOptions = new() { WriteIndented = true };
+    private static readonly RolePortraitCache PortraitCache = new();
 
     public static ScriptPackage ApplyExtraction(
         ScriptPackage package,
@@ -291,14 +292,26 @@ public static class PublicIntroService
         ScriptPackage package,
         string roleId,
         string assetsDir,
-        int maxDimension = 640)
+        int maxDimension = 640) =>
+        TryRenderRoleImageDataUrl(package, roleId, assetsDir, maxDimension, PortraitCache, EncodeThumbnailJpeg);
+
+    internal static string? TryRenderRoleImageDataUrl(
+        ScriptPackage package,
+        string roleId,
+        string assetsDir,
+        int maxDimension,
+        RolePortraitCache cache,
+        Func<byte[], int, byte[]> encodeThumbnailJpeg)
     {
         ArgumentNullException.ThrowIfNull(package);
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(encodeThumbnailJpeg);
         if (package.Tablet?.PublicRoleIntroductions is null
             || !package.Tablet.PublicRoleIntroductions.TryGetValue(roleId, out var intro)
             || string.IsNullOrWhiteSpace(intro.ImageAssetId)
             || !package.Tablet.Assets.TryGetValue(intro.ImageAssetId, out var asset)
-            || asset.Kind != TabletAssetKind.PublicRoleIntroduction)
+            || asset.Kind != TabletAssetKind.PublicRoleIntroduction
+            || string.IsNullOrWhiteSpace(asset.ContentHash))
         {
             return null;
         }
@@ -314,27 +327,31 @@ public static class PublicIntroService
             return null;
         }
 
+        var cacheKey = new RolePortraitCacheKey(fullPath, asset.ContentHash, maxDimension);
         if (!File.Exists(fullPath))
         {
+            cache.Invalidate(cacheKey);
             return null;
         }
 
+        byte[] bytes;
         try
         {
-            var bytes = File.ReadAllBytes(fullPath);
+            bytes = File.ReadAllBytes(fullPath);
             var actualHash = Convert.ToHexStringLower(SHA256.HashData(bytes));
             if (!string.Equals(actualHash, asset.ContentHash, StringComparison.OrdinalIgnoreCase))
             {
+                cache.Invalidate(cacheKey);
                 return null;
             }
-
-            var jpeg = EncodeThumbnailJpeg(bytes, maxDimension);
-            return "data:image/jpeg;base64," + Convert.ToBase64String(jpeg);
         }
         catch (Exception)
         {
+            cache.Invalidate(cacheKey);
             return null;
         }
+
+        return cache.GetOrAdd(cacheKey, bytes, encodeThumbnailJpeg);
     }
 
     private static bool IsAllowedSource(ScriptPackage package, string fileId, int pageNumber)
