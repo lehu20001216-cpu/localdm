@@ -3159,6 +3159,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
       if (!target) return
       if (paneRef.current?.contains(target)) return
       if (triggerRef?.current?.contains(target)) return
+      if (target instanceof Element && target.closest('.adv, .tools, .now, [data-testid="host-control-edge"], [data-testid="host-control-drawer"]')) return
       onCloseLog()
     }
     window.addEventListener('keydown', onKeyDown)

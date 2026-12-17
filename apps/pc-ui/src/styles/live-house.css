@@ -471,3 +471,59 @@
 .seat-admin-revoke {
   width: 100%;
 }
+
+/* 主持台输入栏默认贴近下方操作带；唤起虚拟键盘时收紧上方旁白并抬升输入栏至键盘上方可见区。 */
+#dm-v2 .sc[data-live-scene="host"] {
+  min-height: calc(100dvh - var(--v2-top-h));
+  grid-template-rows: auto 1fr auto auto auto auto auto auto;
+  align-content: stretch;
+}
+#dm-v2 .sc[data-live-scene="host"] > .ctl {
+  align-self: end;
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] {
+  padding-top: var(--v2-space-2);
+  padding-bottom: calc(var(--kb-inset, 0px) + var(--v2-space-3));
+  gap: var(--v2-space-2) clamp(1.25rem, 3vw, 3.5rem);
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .hist {
+  min-height: 2rem;
+  max-height: 4rem;
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .say {
+  max-height: 6rem;
+  font-size: var(--v2-fs-xl);
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .ctl {
+  margin-top: 0;
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .ask {
+  position: fixed;
+  left: var(--v2-pad-x);
+  right: auto;
+  width: min(55rem, calc(100vw - var(--v2-pad-x) * 2));
+  bottom: calc(var(--kb-inset, 0px) + 12px);
+  z-index: 45;
+}
+
+/* 宽屏打开本局记录时，右侧记录抽屉与主区场控并存，不阻断左侧环节推进与操作。 */
+#dm-v2:not(.nw) .sc[data-live-scene="host"]:has(.fy-log.is-open) {
+  padding-right: calc(min(35rem, 100vw) + var(--v2-space-5));
+  grid-template-columns: minmax(0, 1fr);
+}
+#dm-v2:not(.nw) .sc[data-live-scene="host"]:has(.fy-log.is-open) > aside.ans {
+  display: none;
+}
+#dm-v2:not(.nw) .sc[data-live-scene="host"]:has(.fy-log.is-open) > .adv {
+  grid-column: 1;
+  justify-self: end;
+}
+#dm-v2:not(.nw) .sc[data-live-scene="host"] .fy-log-backdrop.is-open {
+  pointer-events: none;
+  background: transparent;
+}
+
+/* 书架横卷使用 overflow: clip 防止聚焦或点击边缘卡片时触发容器隐式横向滚动导致整排偏移。 */
+#dm-v2 .reel {
+  overflow: clip;
+}

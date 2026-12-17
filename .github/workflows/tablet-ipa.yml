@@ -57,10 +57,10 @@ jobs:
             pods-${{ runner.os }}-
       - working-directory: .
         run: pnpm install --frozen-lockfile
-      - run: npx tsc --noEmit
+      - run: pnpm run typecheck
       - name: ESLint 检查
         run: npm run lint
-      - name: 运行平板单元测试（云端无本地未入库 docs/ui-redesign 时跳过 3 条设计稿生成器同步测试）
+      - name: 运行平板单元测试（含已入库生成产物完整校验）
         run: pnpm run test:ci
       - name: 生成 iOS 原生工程
         run: npx expo prebuild --platform ios --clean

@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$StagedOnly,
     [switch]$Quick,
     [switch]$Full,
@@ -112,11 +112,16 @@ try {
         node scripts/check-app-source.mjs
         Test-Step 'app 源码机械规则（对号箭头、parity 开关、脚本换行）'
 
-        # 25 条行为不变量探针只读校验（本机存在 .dev-data/invariants/mutate.py 时必跑，约 1 秒）。
-        $mutateScript = Join-Path $repoRoot '.dev-data/invariants/mutate.py'
-        if (Test-Path -LiteralPath $mutateScript) {
+        # 行为不变量探针只读校验（scripts/invariants/mutate.py 缺失时直接失败，禁止静默跳过）。
+        $mutateScript = Join-Path $repoRoot 'scripts/invariants/mutate.py'
+        if (-not (Test-Path -LiteralPath $mutateScript -PathType Leaf)) {
+            Write-Host "缺少行为不变量探针脚本：$mutateScript"
+            $global:LASTEXITCODE = 1
+            Test-Step '行为不变量探针脚本存在'
+        }
+        else {
             python $mutateScript --check
-            Test-Step '25 条行为不变量探针只读校验'
+            Test-Step '行为不变量探针只读校验'
         }
 
         # 交接文件里的 main 指向必须是个真提交；落后 HEAD 只提示不拦，交接本来就是事后回填的。
@@ -526,13 +531,11 @@ try {
                 $coreSummary = if ($coreNames.Count -gt 5) { "共 $($coreNames.Count) 个测试类: $(($coreNames | Select-Object -First 5) -join ', ')..." } else { $coreFilter }
                 Write-Host "[dotnet] 定向跨平台单测 LocalDm.Core.Tests ($coreSummary)"
                 $effectiveCoreFilter = "($coreFilter)"
-                if ($env:GITHUB_ACTIONS) { $effectiveCoreFilter += '&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file' }
                 if ($excludeHeavyTests) { $effectiveCoreFilter += '&Category!=Heavy' }
                 $coreArgs += @('--filter', $effectiveCoreFilter)
             }
             else {
                 Write-Host "[dotnet] dotnet test tests/LocalDm.Core.Tests"
-                if ($env:GITHUB_ACTIONS) { $coreArgs += @('--filter-not-method', 'LocalDm.Tests.ImportCoverageTests.Public_readiness_view_hides_secret_phrases_from_expected_file') }
                 if ($excludeHeavyTests) { $coreArgs += @('--filter-not-trait', 'Category=Heavy') }
             }
             Invoke-TimedTest 'LocalDm.Core.Tests' 10 $coreArgs
@@ -602,24 +605,9 @@ try {
 
     # 主力平板 App（Expo / React Native）。
     if ($Full) {
-        # 新 worktree 里未跟踪的 docs/ui-redesign 缺失会导致 designSpecSync/motionCasesSync 报错；
-        # 若主检出存在该目录，自动联接一次，保证隔离 worktree 也能直接通过预提交检查。
-        $designDir = Join-Path $repoRoot 'docs\ui-redesign'
-        if (-not (Test-Path $designDir)) {
-            $mainWtLine = git worktree list --porcelain 2>$null | Select-String -Pattern '^worktree ' | Select-Object -First 1
-            if ($mainWtLine) {
-                $mainRoot = $mainWtLine.Line.Substring(9).Trim()
-                $mainDesignDir = Join-Path $mainRoot 'docs\ui-redesign'
-                if (-not [string]::Equals($mainRoot, $repoRoot, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path $mainDesignDir)) {
-                    New-Item -ItemType Directory -Force -Path (Split-Path $designDir) | Out-Null
-                    New-Item -ItemType Junction -Path $designDir -Target $mainDesignDir | Out-Null
-                    Write-Host "[tablet-rn] 已自动联接主检出 docs/ui-redesign"
-                }
-            }
-        }
         Push-Location (Join-Path $repoRoot "apps/tablet-rn")
         try {
-            $missingTools = @('jest', 'eslint' | Where-Object {
+            $missingTools = @('jest', 'typescript', 'eslint' | Where-Object {
                 $manifest = "node_modules/$_/package.json"
                 !(Test-Path $manifest -PathType Leaf) -and !(Test-Path (Join-Path $repoRoot $manifest) -PathType Leaf)
             })
@@ -627,8 +615,8 @@ try {
                 pnpm --dir $repoRoot install --frozen-lockfile --prefer-offline
                 Test-Step 'tablet-rn pnpm install'
             }
-            Write-Host "[tablet-rn] tsc --noEmit"
-            npx tsc --noEmit
+            Write-Host "[tablet-rn] pnpm run typecheck"
+            pnpm run typecheck
             Test-Step 'tablet-rn 类型检查'
             Write-Host "[tablet-rn] lint"
             pnpm run lint

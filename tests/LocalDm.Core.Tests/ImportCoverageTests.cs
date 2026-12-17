@@ -123,29 +123,228 @@ public sealed class ImportCoverageTests
     [Fact]
     public void Public_readiness_view_hides_secret_phrases_from_expected_file()
     {
+        var realBookDir = Environment.GetEnvironmentVariable("LOCALDM_REAL_BOOK_DIR");
+        if (!string.IsNullOrWhiteSpace(realBookDir))
+        {
+            ValidateRealBookDirectoryAntiLeak(realBookDir);
+        }
+
         var expected = ReadGroundTruth();
-        var secrets = ExtractSecrets(expected);
+        ValidateExpectedAntiLeak(expected, TwoFilesFixture(), FixtureRoot, maskFailureDetails: false);
+    }
+
+    [Fact]
+    public void Real_book_directory_validator_reads_external_expected_without_leaking_paths_or_secrets()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "localdm-realbook-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var pdfPath = Path.Combine(tempDir, "chapter-01.pdf");
+            File.WriteAllBytes(pdfPath, [0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34]);
+            var imagePath = Path.Combine(tempDir, "clue-01.png");
+            File.WriteAllBytes(imagePath, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+            var expectedPath = Path.Combine(tempDir, "expected.json");
+            File.WriteAllText(
+                expectedPath,
+                """
+                {
+                  "playerCount": 5,
+                  "files": [
+                    { "path": "chapter-01.pdf", "pageCount": 4 },
+                    { "path": "clue-01.png", "pageCount": 1 }
+                  ],
+                  "secretPhrases": [
+                    "外置实本合成秘密短语甲",
+                    "外置实本合成秘密短语乙"
+                  ]
+                }
+                """);
+
+            ValidateRealBookDirectoryAntiLeak(tempDir);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private static void ValidateRealBookDirectoryAntiLeak(string realBookDir)
+    {
+        Assert.True(
+            Directory.Exists(realBookDir),
+            "LOCALDM_REAL_BOOK_DIR does not point to an existing directory.");
+        var expectedPath = Path.Combine(realBookDir, "expected.json");
+        Assert.True(
+            File.Exists(expectedPath),
+            "LOCALDM_REAL_BOOK_DIR is missing expected.json.");
+
+        var expectedJson = File.ReadAllText(expectedPath);
+        var files = LoadRealBookSourceFiles(realBookDir, expectedJson);
+        Assert.NotEmpty(files);
+
+        ValidateExpectedAntiLeak(expectedJson, files, realBookDir, maskFailureDetails: true);
+    }
+
+    private static SourceFile[] LoadRealBookSourceFiles(string realBookDir, string expectedJson)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(expectedJson);
+        var root = doc.RootElement;
+        var resolved = new List<SourceFile>();
+
+        if (root.TryGetProperty("files", out var filesElement)
+            && filesElement.ValueKind == System.Text.Json.JsonValueKind.Array
+            && filesElement.GetArrayLength() > 0)
+        {
+            var index = 0;
+            foreach (var entry in filesElement.EnumerateArray())
+            {
+                index++;
+                var relPath = entry.TryGetProperty("path", out var pathProp) ? pathProp.GetString() : null;
+                Assert.False(
+                    string.IsNullOrWhiteSpace(relPath),
+                    $"Real-book expected.json files[{index - 1}] is missing a relative path.");
+                var fullPath = Path.GetFullPath(Path.Combine(realBookDir, relPath!));
+                Assert.True(
+                    File.Exists(fullPath),
+                    $"Real-book source file #{index} declared in expected.json was not found on disk.");
+                var isImage = IsImageExtension(Path.GetExtension(fullPath));
+                var pageCount = isImage
+                    ? 1
+                    : (entry.TryGetProperty("pageCount", out var pagesProp) && pagesProp.TryGetInt32(out var parsed) && parsed > 0 ? parsed : 1);
+                resolved.Add(CreateSourceFile($"real-{index}", fullPath, isImage ? DocumentKind.Image : DocumentKind.TextPdf, pageCount));
+            }
+
+            return [.. resolved];
+        }
+
+        var discovered = Directory
+            .EnumerateFiles(realBookDir, "*", SearchOption.AllDirectories)
+            .Where(path => !string.Equals(Path.GetFileName(path), "expected.json", StringComparison.OrdinalIgnoreCase))
+            .Where(path => IsSupportedRealBookExtension(Path.GetExtension(path)))
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        for (var i = 0; i < discovered.Length; i++)
+        {
+            var fullPath = discovered[i];
+            var isImage = IsImageExtension(Path.GetExtension(fullPath));
+            resolved.Add(CreateSourceFile($"real-{i + 1}", fullPath, isImage ? DocumentKind.Image : DocumentKind.TextPdf, 1));
+        }
+
+        return [.. resolved];
+    }
+
+    private static bool IsImageExtension(string extension) =>
+        extension.Equals(".png", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".webp", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsSupportedRealBookExtension(string extension) =>
+        IsImageExtension(extension)
+        || extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".docx", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".txt", StringComparison.OrdinalIgnoreCase);
+
+    private static SourceFile CreateSourceFile(string id, string path, DocumentKind kind, int pages) => new()
+    {
+        FileId = id,
+        PrivatePath = path,
+        ContentHash = SourceIndex.ComputeFileHash(path),
+        PageCount = kind == DocumentKind.Image ? 1 : pages,
+        Origin = kind == DocumentKind.Image ? SourceOrder.ManifestOrder : SourceOrder.PageOrder,
+        ToolIdentity = "mineru 4.0.1",
+        ParseState = FileParseState.Complete,
+    };
+
+    private static void ValidateExpectedAntiLeak(
+        string expectedJson,
+        SourceFile[] files,
+        string rootDir,
+        bool maskFailureDetails)
+    {
+        var secrets = ExtractSecrets(expectedJson);
         Assert.NotEmpty(secrets);
 
-        var files = TwoFilesFixture();
+        var baseSpans = AllPages(files);
+        Assert.NotEmpty(baseSpans);
+        // 把 expected.json 里的每条秘密短语真正注入到原文 span、真相段落、角色私密段落与关键事实中，
+        // 防止空输入下的假绿灯。
+        var spans = baseSpans
+            .Select((span, index) => index < secrets.Length
+                ? span with
+                {
+                    OriginalText = $"{span.OriginalText} {secrets[index]}",
+                    TextHash = SourceIndex.ComputeTextHash($"{span.OriginalText} {secrets[index]}"),
+                }
+                : span)
+            .ToArray();
+        var segments = secrets
+            .Select((secret, index) => ScriptValidator.CreateSegment(
+                $"seg-expected-secret-{index}",
+                secret,
+                index % 2 == 0 ? SegmentVisibility.Truth : SegmentVisibility.Private,
+                [spans[index % spans.Length].SpanId]))
+            .ToArray();
+        var facts = secrets
+            .Select((secret, index) => new KeyFact
+            {
+                FactId = $"fact-expected-secret-{index}",
+                Text = secret,
+                SourceSpanIds = [spans[index % spans.Length].SpanId],
+                IsResolved = true,
+            })
+            .ToArray();
+
+        Assert.Equal(secrets.Length, segments.Length);
+        Assert.Equal(secrets.Length, facts.Length);
+
         var report = ScriptValidator.Validate(
             "合成剧本",
             5,
             files,
-            AllPages(files),
-            [],
-            [],
+            spans,
+            segments,
+            facts,
             toolComplete: true,
             continuationPending: false);
-        var view = PublicReadinessView.From(report);
+        Assert.True(report.CanStart);
 
+        var view = PublicReadinessView.From(report);
         var serialized = AntiLeakJson.Serialize(view);
-        foreach (var secret in secrets)
+        for (var i = 0; i < secrets.Length; i++)
         {
-            Assert.DoesNotContain(secret, serialized, StringComparison.Ordinal);
+            if (maskFailureDetails)
+            {
+                Assert.False(
+                    serialized.Contains(secrets[i], StringComparison.Ordinal),
+                    $"PublicReadinessView leaked secret phrase #{i + 1}.");
+            }
+            else
+            {
+                Assert.DoesNotContain(secrets[i], serialized, StringComparison.Ordinal);
+            }
         }
 
-        Assert.DoesNotContain(FixtureRoot, serialized, StringComparison.OrdinalIgnoreCase);
+        if (maskFailureDetails)
+        {
+            Assert.False(
+                serialized.Contains(rootDir, StringComparison.OrdinalIgnoreCase),
+                "PublicReadinessView leaked local real-book root directory path.");
+            for (var i = 0; i < files.Length; i++)
+            {
+                var fileName = Path.GetFileName(files[i].PrivatePath);
+                Assert.False(
+                    serialized.Contains(files[i].PrivatePath, StringComparison.OrdinalIgnoreCase)
+                    || (!string.IsNullOrEmpty(fileName) && serialized.Contains(fileName, StringComparison.OrdinalIgnoreCase)),
+                    $"PublicReadinessView leaked real-book source file #{i + 1} path metadata.");
+            }
+        }
+        else
+        {
+            Assert.DoesNotContain(rootDir, serialized, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Fact]
@@ -292,25 +491,29 @@ public sealed class ImportCoverageTests
     }
 
     /// <summary>
-    /// 读本机私有合成真值。
-    ///
-    /// 这份真值按约定不入库，新开的工作树里没有它。
-    /// 缺文件时要说清楚是环境缺件、不是代码坏了 ——
-    /// 否则下一个接手的人很容易去删这条测试或者给它加 Skip。
+    /// 读无版权合成剧本《灯塔回声》的已知真值（优先读入库的 fixtures/synthetic/expected.json，
+    /// 兼容本地 fixtures/synthetic/.private/expected.json）。
+    /// 缺文件时直接报错失败，禁止删测试或加 Skip。
     /// </summary>
     private static string ReadGroundTruth()
     {
-        var path = Path.Combine(FixtureRoot, ".private", "expected.json");
-        if (!File.Exists(path))
+        var committedPath = Path.Combine(FixtureRoot, "expected.json");
+        if (File.Exists(committedPath))
         {
-            throw new FileNotFoundException(
-                "缺少本机合成真值 fixtures/synthetic/.private/expected.json（按约定不入库）。"
-                + "跑 scripts/sync-local-fixtures.ps1 从另一份检出复制一份回来。"
-                + "这是环境缺件，不是代码坏了：不要删这条测试，也不要给它加 Skip。",
-                path);
+            return File.ReadAllText(committedPath);
         }
 
-        return File.ReadAllText(path);
+        var privatePath = Path.Combine(FixtureRoot, ".private", "expected.json");
+        if (File.Exists(privatePath))
+        {
+            return File.ReadAllText(privatePath);
+        }
+
+        throw new FileNotFoundException(
+            "缺少合成真值 fixtures/synthetic/expected.json。"
+            + "请运行 python3 scripts/make-synthetic-fixtures.py --expected-only 生成。"
+            + "不要删这条测试，也不要给它加 Skip。",
+            committedPath);
     }
 
     private static string[] ExtractSecrets(string expectedJson)

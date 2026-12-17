@@ -360,11 +360,11 @@ test('生产界面无可见未封装原生控件泄漏且离线资源零 404 仅
   await page.getByRole('button', { name: '剧本库', exact: true }).click()
   await page.getByRole('button', { name: '导入剧本', exact: true }).click()
   await expect(page.getByText('分清材料', { exact: true })).toBeVisible()
-  const catBtn = page.getByRole('button', { name: '角色本 · 一号位 分类' })
-  await expect(catBtn).toHaveAttribute('aria-expanded', 'false')
+  const catBtn = page.getByRole('button', { name: /角色本 · 一号位.*修改分类/ })
+  await expect(catBtn).toBeVisible()
   await catBtn.click()
-  await expect(page.getByRole('menu', { name: '角色本 · 一号位 分类选项' })).toBeVisible()
-  await catBtn.click()
+  await expect(page.getByRole('menu')).toBeVisible()
+  await page.keyboard.press('Escape')
   await assertCleanSurface()
   await page.getByRole('button', { name: '取消导入', exact: true }).click()
 
@@ -408,7 +408,7 @@ test('模型不可用或未选模型时的禁用态提示与交互保护', async
   expect(sentWithoutModel).toBe(false)
 
   await picker.click()
-  await page.getByRole('menuitem', { name: /Sonnet 5\.5/ }).click()
+  await page.getByRole('option', { name: /Sonnet 5\.5/ }).click()
   await page.keyboard.press('Escape')
   await expect(sendBtn).toBeEnabled()
 
@@ -535,8 +535,8 @@ test('p4s5 窄窗场控把手与抽屉沿设计稿几何开合', async ({ page }
   await edgeBtn.click()
   const drawer = page.getByTestId('host-control-drawer')
   await expect(drawer).toBeVisible()
-  await page.getByRole('button', { name: '收起场控' }).click()
-  await expect(drawer).toHaveAttribute('aria-hidden', 'true')
+  await drawer.getByRole('button', { name: '收起' }).click()
+  await expect(drawer).toBeHidden()
 })
 
 test('流式生成与朗读状态反馈及独立停止入口', async ({ page }) => {
@@ -602,5 +602,5 @@ test('剧本库原件右侧玻璃侧板与角色详情共享元素交互可见',
   await expect(sheet.getByTestId('preview-phase')).toHaveCount(7)
 
   await sheet.getByRole('button', { name: '收起详情' }).click()
-  await expect(sheet).toHaveAttribute('aria-hidden', 'true')
+  await expect(sheet).toBeHidden()
 })
