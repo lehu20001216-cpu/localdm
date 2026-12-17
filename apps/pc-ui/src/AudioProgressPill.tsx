@@ -74,6 +74,7 @@ export const AudioProgressPill = memo(function AudioProgressPill({
 
   useEffect(() => {
     if (audioRef.current) {
+      audioRef.current.defaultPlaybackRate = playbackRate
       audioRef.current.playbackRate = playbackRate
     }
   }, [playbackRate])
@@ -90,6 +91,7 @@ export const AudioProgressPill = memo(function AudioProgressPill({
 
     const element = new Audio(url)
     element.preload = 'metadata'
+    element.defaultPlaybackRate = playbackRateRef.current
     element.playbackRate = playbackRateRef.current
     audioRef.current = element
     const onTime = () => setCurrent(element.currentTime || 0)

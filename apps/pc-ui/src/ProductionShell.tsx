@@ -4888,13 +4888,21 @@ function ProductionHost({
   const showLaunch = prepared || (session.hasSession && session.state !== 'Prepared' && currentPhase?.number === 1 && !session.sessionClockRunning && session.label === '0:00' && !host.countdownStatus && (!host.countdown || host.countdown.status === 'Idle'))
   const countdownStatusText = (host.countdownStatus ?? '').trim()
   const countdownSnapshot: PcCountdownState | null = host.countdown && host.countdown.status !== 'Idle' ? host.countdown : null
+  const countdownTransitionKey = countdownSnapshot
+    ? countdownSnapshot.status === 'Running'
+      ? `${countdownSnapshot.version}:${countdownSnapshot.status}:${countdownSnapshot.totalSeconds}:${countdownSnapshot.targetUtc ?? ''}`
+      : `${countdownSnapshot.version}:${countdownSnapshot.status}:${countdownSnapshot.totalSeconds}:${countdownSnapshot.remainingSeconds}`
+    : null
+  const countdownIsRunningWithTarget = Boolean(
+    countdownSnapshot && countdownSnapshot.status === 'Running' && countdownSnapshot.targetUtc,
+  )
   const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now())
   useEffect(() => {
-    if (!countdownSnapshot || countdownSnapshot.status !== 'Running' || !countdownSnapshot.targetUtc) return
+    if (!countdownIsRunningWithTarget || !countdownTransitionKey) return
     setCountdownNowMs(Date.now())
     const id = window.setInterval(() => setCountdownNowMs(Date.now()), 500)
     return () => window.clearInterval(id)
-  }, [countdownSnapshot])
+  }, [countdownTransitionKey, countdownIsRunningWithTarget])
   const structuredRemaining = useMemo(() => {
     if (!countdownSnapshot) return null
     if (countdownSnapshot.status === 'Expired') return 0

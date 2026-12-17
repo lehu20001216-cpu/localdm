@@ -753,6 +753,92 @@ export function computeRoundCountdownRemainingSeconds(
   return Math.max(0, countdown.remainingSeconds);
 }
 
+export type RoundCountdownWarningThreshold = '5m' | '1m' | '0m';
+
+export interface RoundCountdownWarningState {
+  fired5m: boolean;
+  fired1m: boolean;
+  fired0m: boolean;
+}
+
+export interface RoundCountdownWarningResult {
+  nextState: RoundCountdownWarningState;
+  threshold: RoundCountdownWarningThreshold | null;
+  message: string | null;
+  reset: boolean;
+}
+
+export function createRoundCountdownWarningState(): RoundCountdownWarningState {
+  return { fired5m: false, fired1m: false, fired0m: false };
+}
+
+export function evaluateRoundCountdownWarning(
+  state: RoundCountdownWarningState,
+  countdown: RoundCountdown | null | undefined,
+  remainingSeconds: number | null,
+): RoundCountdownWarningResult {
+  if (!countdown || countdown.status === 'Idle' || remainingSeconds === null) {
+    return {
+      nextState: createRoundCountdownWarningState(),
+      threshold: null,
+      message: null,
+      reset: true,
+    };
+  }
+  if (countdown.status === 'Paused') {
+    return {
+      nextState: state,
+      threshold: null,
+      message: null,
+      reset: false,
+    };
+  }
+
+  const nextState: RoundCountdownWarningState = { ...state };
+  if (countdown.status === 'Running') {
+    if (remainingSeconds > 300) nextState.fired5m = false;
+    if (remainingSeconds > 60) nextState.fired1m = false;
+    if (remainingSeconds > 0) nextState.fired0m = false;
+  }
+
+  let threshold: RoundCountdownWarningThreshold | null = null;
+  let message: string | null = null;
+  if (countdown.status === 'Expired' || remainingSeconds === 0) {
+    threshold = '0m';
+    message = '本环节倒计时已结束';
+  } else if (remainingSeconds <= 60 && countdown.totalSeconds > 60) {
+    threshold = '1m';
+    message = '本环节剩余不足 1 分钟';
+  } else if (remainingSeconds <= 300 && countdown.totalSeconds > 300) {
+    threshold = '5m';
+    message = '本环节剩余不足 5 分钟';
+  }
+
+  if (!threshold || !message) {
+    return { nextState, threshold: null, message: null, reset: false };
+  }
+
+  if (threshold === '0m') {
+    if (nextState.fired0m) {
+      return { nextState, threshold: null, message: null, reset: false };
+    }
+    nextState.fired0m = true;
+    return { nextState, threshold, message, reset: false };
+  }
+  if (threshold === '1m') {
+    if (nextState.fired1m) {
+      return { nextState, threshold: null, message: null, reset: false };
+    }
+    nextState.fired1m = true;
+    return { nextState, threshold, message, reset: false };
+  }
+  if (nextState.fired5m) {
+    return { nextState, threshold: null, message: null, reset: false };
+  }
+  nextState.fired5m = true;
+  return { nextState, threshold, message, reset: false };
+}
+
 function parseRoundCountdown(raw: unknown): RoundCountdown | null {
   if (!isRecord(raw)) return null;
   const status = raw.status;

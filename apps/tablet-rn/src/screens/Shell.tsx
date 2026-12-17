@@ -44,8 +44,11 @@ import { pageImageSource } from '../data/pageImages';
 import {
   computeRoundCountdownRemainingSeconds,
   createRoundCountdownAnchor,
+  createRoundCountdownWarningState,
+  evaluateRoundCountdownWarning,
   roundCountdownTransitionKey,
   type RoundCountdownAnchor,
+  type RoundCountdownWarningState,
   type Section,
 } from '../data/models';
 import { CardsScreen } from '../screens/CardsScreen';
@@ -141,15 +144,13 @@ export function Shell() {
   const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now());
   const [countdownWarnText, setCountdownWarnText] = useState<string | null>(null);
   const countdownWarnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const countdownWarnFiredRef = useRef<Set<string>>(new Set());
-  const countdownZeroWarnFiredRef = useRef(false);
+  const countdownWarnStateRef = useRef<RoundCountdownWarningState>(createRoundCountdownWarningState());
   useEffect(() => () => {
     if (mentionToastTimerRef.current) clearTimeout(mentionToastTimerRef.current);
     if (countdownWarnTimerRef.current) clearTimeout(countdownWarnTimerRef.current);
   }, []);
   useEffect(() => {
-    countdownWarnFiredRef.current.clear();
-    countdownZeroWarnFiredRef.current = false;
+    countdownWarnStateRef.current = createRoundCountdownWarningState();
     setCountdownWarnText(null);
     if (countdownWarnTimerRef.current) {
       clearTimeout(countdownWarnTimerRef.current);
@@ -181,9 +182,13 @@ export function Shell() {
     [activeCountdown, countdownNowMs, countdownAnchor],
   );
   useEffect(() => {
-    if (!activeCountdown || countdownRemainingSec === null) {
-      countdownWarnFiredRef.current.clear();
-      countdownZeroWarnFiredRef.current = false;
+    const result = evaluateRoundCountdownWarning(
+      countdownWarnStateRef.current,
+      activeCountdown,
+      countdownRemainingSec,
+    );
+    countdownWarnStateRef.current = result.nextState;
+    if (result.reset) {
       setCountdownWarnText(null);
       if (countdownWarnTimerRef.current) {
         clearTimeout(countdownWarnTimerRef.current);
@@ -191,32 +196,8 @@ export function Shell() {
       }
       return;
     }
-    if (activeCountdown.status === 'Paused') return;
-    if (activeCountdown.status === 'Running' && countdownRemainingSec > 0) {
-      countdownZeroWarnFiredRef.current = false;
-    }
-    let threshold: '5m' | '1m' | '0m' | null = null;
-    let message: string | null = null;
-    if (activeCountdown.status === 'Expired' || countdownRemainingSec === 0) {
-      threshold = '0m';
-      message = '本环节倒计时已结束';
-    } else if (countdownRemainingSec <= 60 && activeCountdown.totalSeconds > 60) {
-      threshold = '1m';
-      message = '本环节剩余不足 1 分钟';
-    } else if (countdownRemainingSec <= 300 && activeCountdown.totalSeconds > 300) {
-      threshold = '5m';
-      message = '本环节剩余不足 5 分钟';
-    }
-    if (!threshold || !message) return;
-    if (threshold === '0m') {
-      if (countdownZeroWarnFiredRef.current) return;
-      countdownZeroWarnFiredRef.current = true;
-    } else {
-      const key = `${activeCountdown.version}:${threshold}`;
-      if (countdownWarnFiredRef.current.has(key)) return;
-      countdownWarnFiredRef.current.add(key);
-    }
-    setCountdownWarnText(message);
+    if (!result.message) return;
+    setCountdownWarnText(result.message);
     if (countdownWarnTimerRef.current) clearTimeout(countdownWarnTimerRef.current);
     countdownWarnTimerRef.current = setTimeout(() => setCountdownWarnText(null), 4000);
   }, [activeCountdown, countdownRemainingSec]);

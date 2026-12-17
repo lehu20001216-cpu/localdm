@@ -353,8 +353,10 @@ describe('AudioProgressPill 倍速切换与过期内联重试', () => {
 
     const rateBtn = screen.getByTestId('cap-pill-rate')
     expect(rateBtn).toHaveTextContent('1.0x')
+    expect(created[0]?.defaultPlaybackRate).toBe(1)
     fireEvent.click(rateBtn)
     expect(rateBtn).toHaveTextContent('1.25x')
+    expect(created[0]?.defaultPlaybackRate).toBe(1.25)
     expect(created[0]?.playbackRate).toBe(1.25)
 
     // 触发 error 进入过期态，应出现内联重试按钮
