@@ -197,13 +197,20 @@ async function installBridge(
 
     Object.defineProperty(window, '__testBridge', {
       value: {
-        setScene: (next: { page?: StartPage; lightTheme?: boolean; prepared?: boolean; emptySession?: boolean }) => {
+        setScene: (next: { page?: StartPage; lightTheme?: boolean; prepared?: boolean; emptySession?: boolean; extraVoices?: number }) => {
           if (next.page) {
             state.page = next.page
             state.wizard = next.page === 'wizard' ? structuredClone(wizardPayload) : null
           }
           if (typeof next.lightTheme === 'boolean') {
             state.setup.lightTheme = next.lightTheme
+          }
+          if (typeof next.extraVoices === 'number') {
+            const base = state.setup.voices.slice(0, 7)
+            for (let i = 0; i < next.extraVoices; i++) {
+              base.push({ id: `extra-v-${i}`, label: `自定义声线${i + 1}` })
+            }
+            state.setup.voices = base
           }
           if (next.emptySession) {
             state.session.hasSession = false
@@ -571,5 +578,59 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     expect(pgBox).not.toBeNull()
     expect(fdrBox).not.toBeNull()
     expect(fdrBox!.y).toBeGreaterThan(pgBox!.y + 40)
+  })
+
+  test('Dynamic content & medium-narrow windows adapt gracefully without truncation or clipping', async ({ page }) => {
+    // 1. Prep at 1024x768 preserves semicircular arc; at 800x700 transitions to fluid grid with zero horizontal overflow
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await installBridge(page, 'host', { prepared: true })
+    await page.waitForTimeout(250)
+    const arc1024 = await page.locator('#dm-v2 .prep .arc').evaluate(el => getComputedStyle(el).position)
+    expect(arc1024).toBe('absolute')
+
+    await page.setViewportSize({ width: 800, height: 700 })
+    await page.waitForTimeout(250)
+    const prep800 = await page.evaluate(() => {
+      const arc = document.querySelector('#dm-v2 .prep .arc')
+      const seats = Array.from(document.querySelectorAll('#dm-v2 .prep .st0'))
+      const outOfBounds = seats.filter(s => {
+        const r = s.getBoundingClientRect()
+        return r.left < -1 || r.right > window.innerWidth + 1
+      }).length
+      return {
+        display: arc ? getComputedStyle(arc).display : '',
+        overflowX: document.documentElement.scrollWidth - window.innerWidth,
+        outOfBounds,
+      }
+    })
+    expect(prep800.display).toBe('grid')
+    expect(prep800.overflowX).toBeLessThanOrEqual(1)
+    expect(prep800.outOfBounds).toBe(0)
+
+    // 2. Settings with 14+ voices on 1280x800: columns keep >=90px width and scroll horizontally instead of collapsing
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.evaluate(() => {
+      (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({
+        page: 'settings',
+        emptySession: true,
+        extraVoices: 12,
+      })
+    })
+    await page.waitForTimeout(250)
+    const manyVoicesMetrics = await page.locator('#dm-v2 .settings-screen .voices').evaluate(el => {
+      const cols = Array.from(el.querySelectorAll('.vo'))
+      const minColWidth = cols.reduce((min, node) => Math.min(min, node.getBoundingClientRect().width), Infinity)
+      return {
+        count: cols.length,
+        minColWidth,
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        overflowX: getComputedStyle(el).overflowX,
+      }
+    })
+    expect(manyVoicesMetrics.count).toBeGreaterThanOrEqual(14)
+    expect(manyVoicesMetrics.minColWidth).toBeGreaterThanOrEqual(90)
+    expect(manyVoicesMetrics.scrollWidth).toBeGreaterThan(manyVoicesMetrics.clientWidth)
+    expect(manyVoicesMetrics.overflowX).toBe('auto')
   })
 })

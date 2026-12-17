@@ -5846,7 +5846,7 @@ function ProductionHost({
                   aria-haspopup={canManageAdmin ? 'dialog' : undefined}
                   aria-expanded={canManageAdmin ? isPopoverOpen : undefined}
                   aria-label={canManageAdmin ? `${name}，${seat?.admin ? '管理员' : '在线'}，管理管理员权限` : statusLabel ? `${name}，${statusLabel}` : name}
-                  title={seat ? (seat.online ? (seat.admin ? '管理员' : '已连接') : isUnjoined ? '未入座' : '离线') : undefined}
+                  title={seat ? `${name} · ${seat.online ? (seat.admin ? '管理员' : '已连接') : isUnjoined ? '未入座' : '离线'}` : name}
                   onClick={event => {
                     if (!canManageAdmin) return
                     if (isPopoverOpen) {
