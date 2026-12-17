@@ -13,7 +13,7 @@ import {
   stampPngProvenance,
   writeProvenanceManifest,
 } from './provenance.mjs'
-import { prepareBlindReview, prepareBlindCodeReview, anonymizeCodeDiff } from './prepare-blind-review.mjs'
+import { prepareBlindReview, prepareBlindCodeReview, anonymizeCodeDiff, scanBlindCodeReviewLeaks } from './prepare-blind-review.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pcRequire = createRequire(path.join(here, '../apps/pc-ui/package.json'))
@@ -393,10 +393,183 @@ test('prepare-blind-review --code 生成去标识化代码差异并剥离作者/
   })
   assert.equal(redacted, '+Co-authored-by: [REDACTED]\n+const ok = 1\n')
 
-  // 4) review-branch.ps1 包含 -Blind 开关、中性 worktree 命名与 prepare-blind-review.mjs --code 调用
+  // 4) review-branch.ps1 包含 -Blind 开关、中性 worktree 命名、prepare-blind-review.mjs --code 与 --redact-branch $Ref 调用
   const ps1Src = fs.readFileSync(path.join(here, 'review-branch.ps1'), 'utf8')
   assert.match(ps1Src, /\[switch\]\$Blind/)
   assert.match(ps1Src, /dm-review-\$blindToken/)
   assert.match(ps1Src, /prepare-blind-review\.mjs/)
   assert.match(ps1Src, /--code/)
+  assert.match(ps1Src, /--redact-branch/)
+  assert.match(ps1Src, /\$Ref/)
+})
+
+test('prepare-blind-review --code 剥离 Bot/AI 脚注、脱敏 changedFiles 并在泄露扫描命中时失败关闭', t => {
+  const { root, git, env } = initTempRepo(t)
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  for (const name of ['prepare-blind-review.mjs', 'provenance.mjs', 'real-book-guard.mjs']) {
+    fs.copyFileSync(path.join(here, name), path.join(scriptsDir, name))
+  }
+  git('add', 'scripts')
+  git('commit', '-qm', 'add blind-review scripts')
+
+  const secretBranch = 'feat/alice-secret-feature'
+  git('checkout', '-qb', secretBranch)
+
+  // 文件路径本身包含作者名，文件内容包含多种 Bot/AI 脚注与 [bot] 署名
+  const leakyFileRel = 'notes/Alice Developer-notes.md'
+  fs.mkdirSync(path.join(root, 'notes'), { recursive: true })
+  fs.writeFileSync(
+    path.join(root, leakyFileRel),
+    [
+      '# Feature Notes',
+      '🤖 Generated with [Claude Code](https://claude.ai/code)',
+      'Generated with Cursor AI',
+      '*Automated PR from [Stitch Loop](https://stitch.google.com/loop/abc).*',
+      'Triggered by google-labs-stitch[bot] and dependabot[bot]',
+      'const value = 42',
+      '',
+    ].join('\n'),
+    'utf8',
+  )
+  git('add', leakyFileRel)
+  execFileSync(
+    'git',
+    [
+      '-c', 'user.name=Alice Developer',
+      '-c', 'user.email=alice.dev@corp.example',
+      '-c', 'commit.gpgsign=false',
+      '-c', 'core.hooksPath=.unused',
+      'commit', '-qm', 'add bot footer sample',
+    ],
+    { cwd: root, encoding: 'utf8', env },
+  )
+
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-blind-bot-out-'))
+  t.after(() => fs.rmSync(outDir, { recursive: true, force: true }))
+
+  // 1) Bot/AI 脚注、[bot] 署名与 changedFiles 中的作者名均被脱敏，且正常生成输出
+  const res = prepareBlindCodeReview(root, {
+    base: 'main',
+    head: secretBranch,
+    outDir,
+  })
+  assert.ok(res.changedFiles.every(f => !/Alice Developer/i.test(f)))
+  assert.ok(res.changedFiles.some(f => f.includes('[REDACTED_AUTHOR]-notes.md')))
+  for (const text of [res.diff, res.packet, fs.readFileSync(res.diffPath, 'utf8'), fs.readFileSync(res.promptPath, 'utf8')]) {
+    assert.doesNotMatch(text, /Generated with/i)
+    assert.doesNotMatch(text, /Automated PR from/i)
+    assert.doesNotMatch(text, /\[bot\]/i)
+    assert.doesNotMatch(text, /Alice Developer/i)
+    assert.match(text, /\[REDACTED_BOT_FOOTER\]/)
+    assert.match(text, /\[REDACTED_BOT\]/)
+    assert.match(text, /const value = 42/)
+  }
+
+  // 2) scanBlindCodeReviewLeaks 检出所有残留泄露类型
+  const leakCases = [
+    { name: '残留邮箱', text: 'contact: leak@corp.example', opts: {}, expect: /残留邮箱/ },
+    { name: '残留署名行', text: '+Co-authored-by: Evil Person <evil@corp.example>', opts: {}, expect: /残留作者\/提交者署名行/ },
+    { name: '残留 Bot 脚注', text: '+🤖 Generated with Claude Code', opts: {}, expect: /残留 Bot\/AI 脚注/ },
+    { name: '残留 Automated PR 脚注', text: '+*Automated PR from Stitch Loop*', opts: {}, expect: /残留 Bot\/AI 脚注/ },
+    { name: '残留 [bot] 署名', text: '+by google-labs-stitch[bot]', opts: {}, expect: /残留 \[bot\] 署名/ },
+    { name: '残留已知作者名', text: '+// written by Alice Developer', opts: { names: ['Alice Developer'] }, expect: /残留已知作者姓名/ },
+    { name: '残留分支名', text: '+// branch feat/alice-secret-feature', opts: { branches: ['feat/alice-secret-feature'] }, expect: /残留分支名/ },
+    { name: '残留工作树路径', text: `+// path ${root}`, opts: { paths: [root] }, expect: /残留本地工作树路径/ },
+  ]
+  for (const tc of leakCases) {
+    const scan = scanBlindCodeReviewLeaks(tc.text, tc.opts)
+    assert.equal(scan.ok, false, `expected leak scanner to fail for ${tc.name}`)
+    assert.match(scan.hits.map(h => h.detail).join('\n'), tc.expect, `unexpected detail for ${tc.name}`)
+  }
+
+  // 3) 脱敏后若有泄露残留，prepareBlindCodeReview 必须抛出错误且不得写入输出文件（失败关闭）
+  const failOutDir = path.join(outDir, 'fail-closed-should-not-write')
+  assert.throws(
+    () => prepareBlindCodeReview(root, {
+      base: 'main',
+      head: secretBranch,
+      outDir: failOutDir,
+      anonymize: text => text,
+    }),
+    /脱敏后泄露扫描失败/,
+  )
+  assert.equal(fs.existsSync(path.join(failOutDir, 'blind-diff.patch')), false)
+  assert.equal(fs.existsSync(path.join(failOutDir, 'blind-review-prompt.md')), false)
+})
+
+test('prepare-blind-review --code 在分离 HEAD worktree 中通过 --redact-branch 脱敏原始分支名', t => {
+  const { root, git, env } = initTempRepo(t)
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  for (const name of ['prepare-blind-review.mjs', 'provenance.mjs', 'real-book-guard.mjs']) {
+    fs.copyFileSync(path.join(here, name), path.join(scriptsDir, name))
+  }
+  git('add', 'scripts')
+  git('commit', '-qm', 'add blind-review scripts')
+
+  const secretBranch = 'feat/alice-secret-feature'
+  const extraBranch = 'fix/bob-private-branch'
+  git('checkout', '-qb', secretBranch)
+  fs.writeFileSync(
+    path.join(root, 'detached.js'),
+    [
+      `// Original branch: ${secretBranch}`,
+      `// Related branch: ${extraBranch}`,
+      'export const detachedOk = true',
+      '',
+    ].join('\n'),
+    'utf8',
+  )
+  git('add', 'detached.js')
+  git('commit', '-qm', 'commit mentioning secret branches')
+
+  // 创建分离 HEAD worktree（模拟 review-branch.ps1 -Blind 的 git worktree add --detach）
+  const detachedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-review-BLIND-'))
+  fs.rmSync(detachedDir, { recursive: true, force: true })
+  git('worktree', 'add', '-q', '--detach', detachedDir, secretBranch)
+  t.after(() => {
+    try { git('worktree', 'remove', '--force', detachedDir) } catch { /* ignore */ }
+    fs.rmSync(detachedDir, { recursive: true, force: true })
+  })
+
+  // 确认 worktree 确实处于分离 HEAD
+  const abbrev = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: detachedDir, encoding: 'utf8', env }).trim()
+  assert.equal(abbrev, 'HEAD')
+
+  // 1) 通过 --redact-branch 传入原始分支名（支持重复参数与逗号分隔），CLI 成功脱敏且退出码 0
+  const cliDetached = spawnSync(
+    process.execPath,
+    [
+      path.join(scriptsDir, 'prepare-blind-review.mjs'),
+      '--code',
+      '--repo-root', detachedDir,
+      '--base', 'main',
+      '--head', 'HEAD',
+      '--redact-branch', secretBranch,
+      '--redact-branch', `origin/${extraBranch}`,
+    ],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.equal(cliDetached.status, 0, cliDetached.stderr)
+  assert.doesNotMatch(cliDetached.stdout, /feat\/alice-secret-feature/i)
+  assert.doesNotMatch(cliDetached.stdout, /fix\/bob-private-branch/i)
+  assert.match(cliDetached.stdout, /\[REDACTED_BRANCH\]/)
+  assert.match(cliDetached.stdout, /export const detachedOk = true/)
+
+  // 2) 逗号分隔的 --redact-branch 同样生效
+  const cliComma = spawnSync(
+    process.execPath,
+    [
+      path.join(scriptsDir, 'prepare-blind-review.mjs'),
+      '--code',
+      '--repo-root', detachedDir,
+      '--base', 'main',
+      '--head', 'HEAD',
+      '--redact-branch', `${secretBranch},${extraBranch}`,
+    ],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.equal(cliComma.status, 0, cliComma.stderr)
+  assert.doesNotMatch(cliComma.stdout, /feat\/alice-secret-feature|fix\/bob-private-branch/i)
 })

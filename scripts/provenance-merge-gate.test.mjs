@@ -684,7 +684,19 @@ test('后 PR #69 反作弊加固：1x1/极小 PNG 拒收、查询参数去重、
     /IHDR 头部无效/,
   )
 
-  // 2) PR 附图 URL 查询参数 (?v=1/?v=2) 与锚点 (#a/#b) 归一化去重
+  // IHDR 块长度必须严格等于 13 字节（拒绝 length=14 的畸形 IHDR）
+  const badIhdrLenBuf = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    Buffer.from([0, 0, 0, 14]),
+    Buffer.from('IHDR', 'ascii'),
+    Buffer.alloc(14, 0),
+    Buffer.alloc(4, 0),
+  ])
+  badIhdrLenBuf.writeUInt32BE(320, 16)
+  badIhdrLenBuf.writeUInt32BE(240, 20)
+  assert.equal(readPngDimensions(badIhdrLenBuf), null)
+
+  // 2) PR 附图 URL 查询参数 (?v=1/?v=2)、锚点 (#a/#b)、路径大小写与百分号编码归一化去重
   const queryDupBody = [
     `![PC 1](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/pc-library-pair-${shortSha}.png?v=1)`,
     `![PC 2](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/pc-library-pair-${shortSha}.png?v=2)`,
@@ -700,6 +712,30 @@ test('后 PR #69 反作弊加固：1x1/极小 PNG 拒收、查询参数去重、
   const fragDupRes = validatePrEvidenceBody(fragDupBody, { expectedHead: sha, requireImages: true })
   assert.equal(fragDupRes.ok, false)
   assert.match(fragDupRes.errors.join('\n'), /重复截图 URL/)
+
+  const caseDupBody = [
+    `![PC 1](https://raw.githubusercontent.com/Org/Repo/stitch/pr-assets/pc-library-pair-${shortSha}.png)`,
+    `![PC 2](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/PC-Library-Pair-${shortSha}.png)`,
+  ].join('\n')
+  const caseDupRes = validatePrEvidenceBody(caseDupBody, { expectedHead: sha, requireImages: true })
+  assert.equal(caseDupRes.ok, false)
+  assert.match(caseDupRes.errors.join('\n'), /重复截图 URL/)
+
+  const pctEncDupBody = [
+    `![PC 1](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/pc-library-pair-${shortSha}.png)`,
+    `![PC 2](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/%70c-library-pair-${shortSha}.png)`,
+  ].join('\n')
+  const pctEncDupRes = validatePrEvidenceBody(pctEncDupBody, { expectedHead: sha, requireImages: true })
+  assert.equal(pctEncDupRes.ok, false)
+  assert.match(pctEncDupRes.errors.join('\n'), /重复截图 URL/)
+
+  const pctUpperEncDupBody = [
+    `![PC 1](https://raw.githubusercontent.com/org/repo/stitch/pr-assets/pc-library-pair-${shortSha}.png)`,
+    `![PC 2](https://raw.githubusercontent.com/ORG/REPO/stitch/pr-assets/%50c-library-pair-${shortSha}.png)`,
+  ].join('\n')
+  const pctUpperEncDupRes = validatePrEvidenceBody(pctUpperEncDupBody, { expectedHead: sha, requireImages: true })
+  assert.equal(pctUpperEncDupRes.ok, false)
+  assert.match(pctUpperEncDupRes.errors.join('\n'), /重复截图 URL/)
 
   // 3) --require-pr-evidence 与 --require-oracle-dir 失败关闭（缺参即非 0，不再静默跳过）
   const strictMissingBoth = runMergeGate(root, {
@@ -758,6 +794,58 @@ test('后 PR #69 反作弊加固：1x1/极小 PNG 拒收、查询参数去重、
     reviewSignoffFile: signoffFile,
   })
   assert.equal(fileSignoffOk.passed, true)
+
+  // --review-signoff-file 含 approved: false 时必须驳回（API 与 CLI 均失败关闭）
+  const rejectedSignoffFile = path.join(scratch, 'review-signoff-rejected.json')
+  fs.writeFileSync(rejectedSignoffFile, JSON.stringify({ approved: false, reviewer: 'clean-room-ivv' }))
+  const fileSignoffRejected = runMergeGate(root, {
+    base: 'main',
+    branch: 'HEAD',
+    skipSsot: true,
+    requireReviewSignoff: true,
+    reviewSignoffFile: rejectedSignoffFile,
+  })
+  assert.equal(fileSignoffRejected.passed, false)
+  assert.ok(fileSignoffRejected.failures.some(f => f.includes('approved !== true')))
+
+  const cliSignoffRejected = spawnSync(
+    process.execPath,
+    [
+      path.join(scriptsDir, 'merge-gate.mjs'),
+      '--base', 'main',
+      '--branch', 'HEAD',
+      '--skip-ssot',
+      '--require-review-signoff',
+      '--review-signoff-file', rejectedSignoffFile,
+    ],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(cliSignoffRejected.status, 0)
+  assert.match(`${cliSignoffRejected.stdout}\n${cliSignoffRejected.stderr}`, /approved !== true/)
+
+  // --hotfix-override 原因短于 4 个字符时必须拒收（API 与 CLI 均非 0）
+  assert.throws(
+    () => runMergeGate(root, {
+      base: 'main',
+      branch: 'HEAD',
+      skipSsot: true,
+      hotfixOverride: 'fix',
+    }),
+    /至少 4 个字符/,
+  )
+  const cliShortHotfix = spawnSync(
+    process.execPath,
+    [
+      path.join(scriptsDir, 'merge-gate.mjs'),
+      '--base', 'main',
+      '--branch', 'HEAD',
+      '--skip-ssot',
+      '--hotfix-override', 'fix',
+    ],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(cliShortHotfix.status, 0)
+  assert.match(`${cliShortHotfix.stdout}\n${cliShortHotfix.stderr}`, /至少 4 个字符/)
 
   // 5) --hotfix-override <reason>：记录审计元数据并放行缺失证据/签字，但仍强制拦截 merge-tree 冲突与 retired-shells
   const hotfixCleanCli = spawnSync(

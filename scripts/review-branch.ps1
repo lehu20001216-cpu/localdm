@@ -165,8 +165,15 @@ try {
                 Join-Path $repoRoot ".dev-data/blind-review/$blindToken"
             }
             $blindScript = Join-Path $repoRoot 'scripts/prepare-blind-review.mjs'
+            $blindArgs = @($blindScript, '--code', '--repo-root', $worktree, '--base', $base, '--head', 'HEAD', '--out-dir', $blindPacketDir)
+            if (-not [string]::IsNullOrWhiteSpace($Ref)) {
+                $blindArgs += @('--redact-branch', $Ref)
+            }
+            if (-not [string]::IsNullOrWhiteSpace($target) -and $target -ne $Ref) {
+                $blindArgs += @('--redact-branch', $target)
+            }
             Write-Host "==> 生成 Clean-Room IV&V 匿名代码盲审包：$blindPacketDir"
-            node $blindScript --code --repo-root $worktree --base $base --head HEAD --out-dir $blindPacketDir | Out-Null
+            node @blindArgs | Out-Null
             if ($LASTEXITCODE -ne 0) {
                 $checkExit = $LASTEXITCODE
                 throw "生成匿名代码盲审包失败（退出码 $LASTEXITCODE）"

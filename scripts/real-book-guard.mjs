@@ -524,7 +524,7 @@ export function validatePrEvidenceBody(markdownBody, options = {}) {
     } catch {
       normalizedPath = parsedUrl.pathname
     }
-    const dedupKey = `${parsedUrl.origin.toLowerCase()}${normalizedPath.replace(/\/{2,}/g, '/')}`
+    const dedupKey = `${parsedUrl.origin.toLowerCase()}${normalizedPath.replace(/\/{2,}/g, '/').toLowerCase()}`
     if (seenUrls.has(dedupKey)) {
       errors.push(`检测到重复截图 URL（忽略查询参数与锚点后指向同一资源，禁止用 ?v=1/?v=2 凑数）：${raw}`)
     }

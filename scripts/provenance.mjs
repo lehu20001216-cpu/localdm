@@ -297,7 +297,7 @@ export function readPngDimensions(pngBuf) {
   }
   const length = pngBuf.readUInt32BE(8)
   const type = pngBuf.subarray(12, 16).toString('ascii')
-  if (type !== 'IHDR' || length < 13 || 8 + 12 + length > pngBuf.length) {
+  if (type !== 'IHDR' || length !== 13 || 8 + 12 + length > pngBuf.length) {
     return null
   }
   const width = pngBuf.readUInt32BE(16)

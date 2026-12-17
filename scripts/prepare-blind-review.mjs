@@ -149,6 +149,52 @@ function gitCode(repoRoot, ...args) {
   return execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 << 20 })
 }
 
+function normalizePathVariants(paths = []) {
+  const pathVariants = new Set()
+  for (const p of paths) {
+    const clean = String(p || '').trim()
+    if (!clean || clean.length < 3) continue
+    pathVariants.add(clean)
+    pathVariants.add(clean.replaceAll('\\', '/'))
+    pathVariants.add(clean.replaceAll('/', '\\'))
+  }
+  return [...pathVariants].sort((a, b) => b.length - a.length)
+}
+
+function normalizeBranchVariants(branches = []) {
+  const genericRefs = new Set(['HEAD', 'main', 'master', 'origin/main', 'origin/master'])
+  const branchVariants = new Set()
+  for (const b of branches) {
+    const clean = String(b || '').trim()
+    if (!clean || clean.length < 3 || genericRefs.has(clean) || /^[a-f0-9]{7,40}$/i.test(clean)) continue
+    branchVariants.add(clean)
+    for (const prefix of ['refs/remotes/origin/', 'origin/', 'refs/heads/']) {
+      if (clean.startsWith(prefix)) {
+        const stripped = clean.slice(prefix.length)
+        if (stripped.length >= 3 && !genericRefs.has(stripped)) branchVariants.add(stripped)
+      }
+    }
+  }
+  return [...branchVariants].sort((a, b) => b.length - a.length)
+}
+
+function normalizeNameVariants(names = []) {
+  return [...new Set(names.map(n => String(n || '').trim()).filter(n => n.length >= 2))]
+    .sort((a, b) => b.length - a.length)
+}
+
+function normalizeEmailVariants(emails = []) {
+  return [...new Set(emails.map(e => String(e || '').trim()).filter(Boolean))]
+    .sort((a, b) => b.length - a.length)
+}
+
+const TRAILER_LINE_RE = /^([+-]?[ \t]*(?:\/\/|#|\*|--)?[ \t]*)(Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Tested-by|Reported-by|Author|Committer|From)\s*:\s*.*$/gim
+const UNREDACTED_TRAILER_LINE_RE = /^([+-]?[ \t]*(?:\/\/|#|\*|--)?[ \t]*)(Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Tested-by|Reported-by|Author|Committer|From)[ \t]*:(?![ \t]*\[REDACTED\][ \t]*$)[ \t]*.+$/gim
+const BOT_FOOTER_LINE_RE = /^([+-]?[ \t]*(?:\/\/|#|\*|--|<!--)?[ \t]*)(?:🤖[ \t]*)?(?:Generated\s+with\b|Automated\s+PR\s+from\b).*$/gim
+const INLINE_EMOJI_BOT_FOOTER_RE = /🤖[ \t]*Generated\s+(?:with|by)\b[^\r\n]*/gi
+const BOT_ATTRIBUTION_RE = /\b[A-Za-z0-9][A-Za-z0-9._-]*\[bot\]/gi
+const GENERIC_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g
+
 export function anonymizeCodeDiff(diffText, options = {}) {
   const {
     names = [],
@@ -160,60 +206,95 @@ export function anonymizeCodeDiff(diffText, options = {}) {
   let out = String(diffText ?? '')
 
   // 1. 原地脱敏提交者/协作署名行（兼容行首 diff 前缀与常见注释前缀 //、#、*），保留 unified diff 行号计数
-  out = out.replace(
-    /^([+-]?[ \t]*(?:\/\/|#|\*|--)?[ \t]*)(Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Tested-by|Reported-by|Author|Committer|From)\s*:\s*.*$/gim,
-    '$1$2: [REDACTED]',
-  )
+  out = out.replace(TRAILER_LINE_RE, '$1$2: [REDACTED]')
 
-  // 2. 脱敏本地工作树路径（同时覆盖正斜杠与反斜杠）
-  const pathVariants = new Set()
-  for (const p of paths) {
-    const clean = String(p || '').trim()
-    if (!clean || clean.length < 3) continue
-    pathVariants.add(clean)
-    pathVariants.add(clean.replaceAll('\\', '/'))
-    pathVariants.add(clean.replaceAll('/', '\\'))
-  }
-  const sortedPaths = [...pathVariants].sort((a, b) => b.length - a.length)
-  for (const p of sortedPaths) {
+  // 2. 原地剥离常见 AI / Bot 脚注与 [bot] 署名（保留 unified diff 行前缀与行号计数）
+  out = out.replace(BOT_FOOTER_LINE_RE, '$1[REDACTED_BOT_FOOTER]')
+  out = out.replace(INLINE_EMOJI_BOT_FOOTER_RE, '[REDACTED_BOT_FOOTER]')
+  out = out.replace(BOT_ATTRIBUTION_RE, '[REDACTED_BOT]')
+
+  // 3. 脱敏本地工作树路径（同时覆盖正斜杠与反斜杠）
+  for (const p of normalizePathVariants(paths)) {
     out = out.replace(new RegExp(escapeRegExp(p), 'gi'), '[REDACTED_WORKTREE]')
   }
 
-  // 3. 脱敏收集到的邮箱与通用邮箱格式
-  const uniqueEmails = [...new Set(emails.map(e => String(e || '').trim()).filter(Boolean))]
-    .sort((a, b) => b.length - a.length)
-  for (const email of uniqueEmails) {
+  // 4. 脱敏收集到的邮箱与通用邮箱格式
+  for (const email of normalizeEmailVariants(emails)) {
     out = out.replace(new RegExp(escapeRegExp(email), 'gi'), '[REDACTED_EMAIL]')
   }
-  out = out.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]')
+  out = out.replace(GENERIC_EMAIL_RE, '[REDACTED_EMAIL]')
 
-  // 4. 脱敏具名分支标识（忽略通用 ref 名）
-  const genericRefs = new Set(['HEAD', 'main', 'master', 'origin/main', 'origin/master'])
-  const branchVariants = new Set()
-  for (const b of branches) {
-    const clean = String(b || '').trim()
-    if (!clean || clean.length < 3 || genericRefs.has(clean) || /^[a-f0-9]{7,40}$/i.test(clean)) continue
-    branchVariants.add(clean)
-    if (clean.startsWith('origin/')) {
-      const stripped = clean.slice('origin/'.length)
-      if (stripped.length >= 3 && !genericRefs.has(stripped)) branchVariants.add(stripped)
-    }
-    if (clean.startsWith('refs/heads/')) {
-      const stripped = clean.slice('refs/heads/'.length)
-      if (stripped.length >= 3 && !genericRefs.has(stripped)) branchVariants.add(stripped)
-    }
-  }
-  for (const b of [...branchVariants].sort((a, b2) => b2.length - a.length)) {
+  // 5. 脱敏具名分支标识（忽略通用 ref 名）
+  for (const b of normalizeBranchVariants(branches)) {
     out = out.replace(new RegExp(escapeRegExp(b), 'gi'), '[REDACTED_BRANCH]')
   }
 
-  // 5. 脱敏作者/提交者姓名（长度 >= 2，避免误伤单字符代码标识）
-  const uniqueNames = [...new Set(names.map(n => String(n || '').trim()).filter(n => n.length >= 2))]
-    .sort((a, b) => b.length - a.length)
-  for (const name of uniqueNames) {
+  // 6. 脱敏作者/提交者姓名（长度 >= 2，避免误伤单字符代码标识）
+  for (const name of normalizeNameVariants(names)) {
     out = out.replace(new RegExp(escapeRegExp(name), 'gi'), '[REDACTED_AUTHOR]')
   }
 
+  return out
+}
+
+export function scanBlindCodeReviewLeaks(text, options = {}) {
+  const content = String(text ?? '')
+  const {
+    names = [],
+    emails = [],
+    branches = [],
+    paths = [],
+  } = options
+  const hits = []
+
+  const collectRegex = (category, re, detailPrefix) => {
+    const cloned = new RegExp(re.source, re.flags)
+    let m
+    while ((m = cloned.exec(content)) !== null) {
+      hits.push({ category, match: m[0], detail: `${detailPrefix}：${m[0].trim().slice(0, 120)}` })
+      if (m[0].length === 0) cloned.lastIndex++
+    }
+  }
+
+  collectRegex('email', GENERIC_EMAIL_RE, '残留邮箱地址')
+  for (const email of normalizeEmailVariants(emails)) {
+    if (new RegExp(escapeRegExp(email), 'i').test(content)) {
+      hits.push({ category: 'email', match: email, detail: `残留已知邮箱：${email}` })
+    }
+  }
+  collectRegex('trailer', UNREDACTED_TRAILER_LINE_RE, '残留作者/提交者署名行')
+  collectRegex('bot-footer', BOT_FOOTER_LINE_RE, '残留 Bot/AI 脚注')
+  collectRegex('bot-footer', INLINE_EMOJI_BOT_FOOTER_RE, '残留 AI 表情脚注')
+  collectRegex('bot-attribution', BOT_ATTRIBUTION_RE, '残留 [bot] 署名')
+
+  for (const p of normalizePathVariants(paths)) {
+    if (new RegExp(escapeRegExp(p), 'i').test(content)) {
+      hits.push({ category: 'worktree-path', match: p, detail: `残留本地工作树路径：${p}` })
+    }
+  }
+  for (const b of normalizeBranchVariants(branches)) {
+    if (new RegExp(escapeRegExp(b), 'i').test(content)) {
+      hits.push({ category: 'branch', match: b, detail: `残留分支名：${b}` })
+    }
+  }
+  for (const name of normalizeNameVariants(names)) {
+    if (new RegExp(escapeRegExp(name), 'i').test(content)) {
+      hits.push({ category: 'author-name', match: name, detail: `残留已知作者姓名：${name}` })
+    }
+  }
+
+  return { ok: hits.length === 0, hits }
+}
+
+function parseBranchList(raw) {
+  const items = Array.isArray(raw) ? raw : (raw ? [raw] : [])
+  const out = []
+  for (const item of items) {
+    for (const part of String(item || '').split(',')) {
+      const clean = part.trim()
+      if (clean) out.push(clean)
+    }
+  }
   return out
 }
 
@@ -223,6 +304,7 @@ export function prepareBlindCodeReview(repoRoot, options = {}) {
   const headRef = String(options.head || 'HEAD').trim()
   const request = String(options.request || '').trim()
   const outDir = options.outDir ? path.resolve(options.outDir) : ''
+  const anonymize = typeof options.anonymize === 'function' ? options.anonymize : anonymizeCodeDiff
 
   try {
     gitCode(absRepoRoot, 'rev-parse', '--verify', `${baseRef}^{commit}`)
@@ -237,7 +319,7 @@ export function prepareBlindCodeReview(repoRoot, options = {}) {
 
   const rawDiff = gitCode(absRepoRoot, 'diff', `${baseRef}...${headRef}`)
   const nameStatusRaw = gitCode(absRepoRoot, 'diff', '--name-status', `${baseRef}...${headRef}`).trim()
-  const changedFiles = nameStatusRaw
+  const rawChangedFiles = nameStatusRaw
     ? nameStatusRaw.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
     : []
 
@@ -265,7 +347,7 @@ export function prepareBlindCodeReview(repoRoot, options = {}) {
     }
   } catch { /* ignore */ }
 
-  const branches = [baseRef, headRef]
+  const branches = [baseRef, headRef, ...parseBranchList(options.redactBranches)]
   try {
     const curBranch = gitCode(absRepoRoot, 'rev-parse', '--abbrev-ref', 'HEAD').trim()
     if (curBranch) branches.push(curBranch)
@@ -282,10 +364,11 @@ export function prepareBlindCodeReview(repoRoot, options = {}) {
   }
 
   const redactOpts = { names, emails, branches, paths }
-  const anonymizedDiff = anonymizeCodeDiff(rawDiff, redactOpts)
+  const anonymizedDiff = anonymize(rawDiff, redactOpts)
+  const changedFiles = rawChangedFiles.map(entry => anonymize(entry, redactOpts))
   const reviewToken = `BLIND-CODE-${crypto.createHash('sha256').update(anonymizedDiff).digest('hex').slice(0, 8).toUpperCase()}`
 
-  const userRequest = anonymizeCodeDiff(
+  const userRequest = anonymize(
     request || '对照 docs/INVARIANTS.md 与 CODING_STANDARDS.md 对以下匿名代码差异执行独立盲审，指出正确性缺陷、安全/门禁绕过风险与行为回归。',
     redactOpts,
   )
@@ -327,6 +410,24 @@ export function prepareBlindCodeReview(repoRoot, options = {}) {
 
   const packet = packetLines.join('\n')
 
+  // 脱敏后泄露扫描（失败关闭：任何身份/路径/分支/Bot 脚注残留立即阻断写入与输出）
+  const leakViolations = []
+  for (const target of [
+    { label: 'diff', text: anonymizedDiff },
+    { label: 'changedFiles', text: changedFiles.join('\n') },
+    { label: 'packet', text: packet },
+  ]) {
+    const scan = scanBlindCodeReviewLeaks(target.text, redactOpts)
+    if (!scan.ok) {
+      for (const hit of scan.hits) {
+        leakViolations.push(`[${target.label}] ${hit.detail}`)
+      }
+    }
+  }
+  if (leakViolations.length) {
+    throw Error(`代码盲审脱敏后泄露扫描失败（共 ${leakViolations.length} 项，已阻断输出）：${leakViolations.join('；')}`)
+  }
+
   if (outDir) {
     fs.mkdirSync(outDir, { recursive: true })
     diffPath = path.join(outDir, 'blind-diff.patch')
@@ -352,6 +453,27 @@ function runCli() {
     const idx = argv.indexOf(`--${name}`)
     return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : fallback
   }
+  const argValues = name => {
+    const flag = `--${name}`
+    const prefix = `${flag}=`
+    const values = []
+    for (let i = 0; i < argv.length; i++) {
+      const token = argv[i]
+      if (token === flag) {
+        const next = argv[i + 1]
+        if (!next || next.startsWith('--')) {
+          throw Error(`${flag} 必须指定有效的参数值`)
+        }
+        values.push(next)
+        i++
+      } else if (token.startsWith(prefix)) {
+        const val = token.slice(prefix.length)
+        if (!val) throw Error(`${flag} 必须指定有效的参数值`)
+        values.push(val)
+      }
+    }
+    return values
+  }
   const repoRoot = argValue('repo-root', '') ? path.resolve(argValue('repo-root', '')) : path.resolve(here, '..')
 
   if (argv.includes('--code')) {
@@ -360,6 +482,7 @@ function runCli() {
       head: argValue('head', 'HEAD'),
       request: argValue('request', ''),
       outDir: argValue('out-dir', ''),
+      redactBranches: argValues('redact-branch'),
     })
     console.log(packet)
     return
