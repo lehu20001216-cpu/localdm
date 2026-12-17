@@ -14,6 +14,7 @@ const { createRoot } = require('react-dom/client');
 
 const mockAnnounce = jest.fn();
 const mockSharedValues: Array<{ value: number }> = [];
+const mockResponderProps = new Map<string, Record<string, any>>();
 let mockAppStateValue: any = {
   themePref: 'dark',
   stage: 'book',
@@ -167,8 +168,20 @@ jest.mock('react-native', () => {
       accessibilityLabel,
       accessibilityLiveRegion,
       accessibilityValue,
-    }: any) =>
-      React.createElement(
+      onStartShouldSetResponder,
+      onMoveShouldSetResponder,
+      onResponderGrant,
+      onResponderMove,
+    }: any) => {
+      if (testID) {
+        mockResponderProps.set(testID, {
+          onStartShouldSetResponder,
+          onMoveShouldSetResponder,
+          onResponderGrant,
+          onResponderMove,
+        });
+      }
+      return React.createElement(
         'div',
         {
           'data-testid': testID,
@@ -181,7 +194,8 @@ jest.mock('react-native', () => {
           'aria-valuenow': accessibilityValue?.now,
         },
         children,
-      ),
+      );
+    },
     Text: ({ children, testID, accessibilityLiveRegion }: any) =>
       React.createElement(
         'span',
@@ -207,8 +221,20 @@ jest.mock('react-native', () => {
       onFocus,
       onBlur,
       onKeyDown,
-    }: any) =>
-      React.createElement(
+      onStartShouldSetResponder,
+      onMoveShouldSetResponder,
+      onResponderGrant,
+      onResponderMove,
+    }: any) => {
+      if (testID) {
+        mockResponderProps.set(testID, {
+          onStartShouldSetResponder,
+          onMoveShouldSetResponder,
+          onResponderGrant,
+          onResponderMove,
+        });
+      }
+      return React.createElement(
         'button',
         {
           type: 'button',
@@ -230,7 +256,8 @@ jest.mock('react-native', () => {
           onKeyDown,
         },
         typeof children === 'function' ? children({ pressed: false }) : children,
-      ),
+      );
+    },
   };
 });
 
@@ -278,6 +305,7 @@ function dispatchKey(target: EventTarget, key: string) {
 beforeEach(() => {
   mockAnnounce.mockReset();
   mockSharedValues.length = 0;
+  mockResponderProps.clear();
   jest.useFakeTimers();
 });
 
@@ -576,6 +604,29 @@ describe('PensBar stroke-width keyboard and stepper parity', () => {
     expect(slider().getAttribute('role')).toBe('adjustable');
     expect(slider().getAttribute('aria-valuenow')).toBe('45');
 
+    // Touch-drag responder handlers must live on the inner View, NOT on Pressable (where usePressability clobbers them on native)
+    const pressableResponder = mockResponderProps.get('pen-width-slider');
+    expect(pressableResponder?.onStartShouldSetResponder).toBeUndefined();
+    expect(pressableResponder?.onMoveShouldSetResponder).toBeUndefined();
+    expect(pressableResponder?.onResponderGrant).toBeUndefined();
+    expect(pressableResponder?.onResponderMove).toBeUndefined();
+
+    const dragResponder = mockResponderProps.get('pen-width-slider-drag');
+    expect(dragResponder?.onStartShouldSetResponder?.()).toBe(true);
+    expect(dragResponder?.onMoveShouldSetResponder?.()).toBe(true);
+    act(() => {
+      dragResponder?.onResponderGrant?.({ nativeEvent: { locationY: 26 } });
+    });
+    expect(setPenWidthRatio).toHaveBeenLastCalledWith(0.5);
+    rerender(renderBar());
+    act(() => {
+      dragResponder?.onResponderMove?.({ nativeEvent: { locationY: 0 } });
+    });
+    expect(setPenWidthRatio).toHaveBeenLastCalledWith(1);
+    // Restore to 0.45 for keyboard & stepper assertions
+    ratio = 0.45;
+    rerender(renderBar());
+
     dispatchKey(slider(), 'ArrowUp');
     expect(setPenWidthRatio).toHaveBeenLastCalledWith(0.6);
     rerender(renderBar());
@@ -663,6 +714,46 @@ describe('ClueZoom and ClueCompare single-pointer and keyboard parity', () => {
     act(() => { zoomInBtn().click(); });
     act(() => { closeBtn().click(); });
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    unmount();
+  });
+
+  test('ClueZoom rapid zoom-in/zoom-out clicks step cleanly without mid-animation drift', () => {
+    const { container, unmount } = mount(
+      <V2Provider dark glass="regular" reduced={false}>
+        <ClueZoom
+          album={album}
+          index={0}
+          from={null}
+          total={2}
+          positionOf={c => c.order}
+          image={() => null}
+          groupName={() => '书房'}
+          onStep={jest.fn()}
+          onFlip={jest.fn()}
+          onToggleSeen={jest.fn()}
+          onClose={jest.fn()}
+          onShown={jest.fn()}
+        />
+      </V2Provider>,
+    );
+
+    const zoomInBtn = () => container.querySelector('[data-testid="clue-zoom-in"]') as HTMLButtonElement;
+    const zoomOutBtn = () => container.querySelector('[data-testid="clue-zoom-out"]') as HTMLButtonElement;
+
+    // 6 rapid clicks in one batch should step 1.0 -> 1.5 -> 2.0 -> 2.5 -> 3.0 -> 3.5 -> 4.0 (max)
+    act(() => {
+      for (let i = 0; i < 6; i++) zoomInBtn().click();
+    });
+    expect(zoomInBtn().disabled).toBe(true);
+    expect(zoomOutBtn().disabled).toBe(false);
+
+    // 6 rapid zoom-out clicks should cleanly return to 1.0 (min)
+    act(() => {
+      for (let i = 0; i < 6; i++) zoomOutBtn().click();
+    });
+    expect(zoomOutBtn().disabled).toBe(true);
+    expect(zoomInBtn().disabled).toBe(false);
 
     unmount();
   });

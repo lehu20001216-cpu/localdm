@@ -301,39 +301,45 @@ export function PensBar({
                 borderRadius: 10,
               },
             ]}
-            onStartShouldSetResponder={() => true}
-            onMoveShouldSetResponder={() => true}
-            onResponderGrant={(e) => updateSliderFromY(e.nativeEvent.locationY)}
-            onResponderMove={(e) => updateSliderFromY(e.nativeEvent.locationY)}
           >
             <View
-              style={[
-                styles.penSliderTrack,
-                {
-                  backgroundColor: designAlpha(palette.ink, 0.16),
-                },
-              ]}
+              testID={`${testIdPrefix}-width-slider-drag`}
+              style={styles.penSliderDrag}
+              onStartShouldSetResponder={() => true}
+              onMoveShouldSetResponder={() => true}
+              onResponderGrant={(e) => updateSliderFromY(e.nativeEvent.locationY)}
+              onResponderMove={(e) => updateSliderFromY(e.nativeEvent.locationY)}
             >
-              <MotionView
+              <View
+                pointerEvents="none"
                 style={[
-                  styles.penSliderFill,
-                  { height: thumbBottom, backgroundColor: palette.brass },
-                  sliderHeightMotion ?? null,
-                ]}
-              />
-              <MotionView
-                style={[
-                  styles.penSliderThumb,
+                  styles.penSliderTrack,
                   {
-                    bottom: Math.max(-6, Math.min(trackHeight - 6, thumbBottom - 6)),
-                    backgroundColor: palette.brass,
-                    ...(Platform.OS === 'web'
-                      ? ({ boxShadow: `0 2px 6px ${designAlpha(palette.ink, 0.35)}` } as unknown as Record<string, unknown>)
-                      : null),
+                    backgroundColor: designAlpha(palette.ink, 0.16),
                   },
-                  sliderBottomMotion ?? null,
                 ]}
-              />
+              >
+                <MotionView
+                  style={[
+                    styles.penSliderFill,
+                    { height: thumbBottom, backgroundColor: palette.brass },
+                    sliderHeightMotion ?? null,
+                  ]}
+                />
+                <MotionView
+                  style={[
+                    styles.penSliderThumb,
+                    {
+                      bottom: Math.max(-6, Math.min(trackHeight - 6, thumbBottom - 6)),
+                      backgroundColor: palette.brass,
+                      ...(Platform.OS === 'web'
+                        ? ({ boxShadow: `0 2px 6px ${designAlpha(palette.ink, 0.35)}` } as unknown as Record<string, unknown>)
+                        : null),
+                    },
+                    sliderBottomMotion ?? null,
+                  ]}
+                />
+              </View>
             </View>
           </Pressable>
 
@@ -495,6 +501,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 0,
+  },
+  penSliderDrag: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   penSliderTrack: {
     width: 3,

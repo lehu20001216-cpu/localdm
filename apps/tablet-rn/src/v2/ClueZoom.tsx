@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  Extrapolation, interpolate, runOnJS, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue,
+  Extrapolation, interpolate, runOnJS, useAnimatedProps, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { useAndroidBack } from '../components/androidSystemUi';
@@ -125,6 +125,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   const clue = album[index];
   const [peek, setPeek] = usePeek();
   const [zoomLevel, setZoomLevel] = useState(ZOOM_MIN);
+  const targetZoomRef = useRef(ZOOM_MIN);
   const boxFor = useCallback((item: V2Clue) => {
     const r = faceRatio(item);
     const height = Math.min((tall ? 860 : 600) * s, ((tall ? 760 : 820) * s) / r);
@@ -147,16 +148,21 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   const closing = useRef(false);
   useEffect(() => { p0.value = reduced ? 1 : withTiming(1, MOTION.zoomIn); }, [p0, reduced]);
   useEffect(() => {
-    setPeek(false); setZoomLevel(ZOOM_MIN);
+    setPeek(false);
+    targetZoomRef.current = ZOOM_MIN;
+    setZoomLevel(ZOOM_MIN);
     scale.value = 1; tx.value = 0; ty.value = 0;
   }, [clue?.id, scale, tx, ty, setPeek]);
-  useAnimatedReaction(
-    () => Math.round(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, scale.value)) * 20) / 20,
-    (now, before) => { if (now !== before) runOnJS(setZoomLevel)(now); },
-  );
+
+  const syncZoomFromGesture = useCallback((next: number) => {
+    const clamped = clampZoom(next);
+    targetZoomRef.current = clamped;
+    setZoomLevel(clamped);
+  }, []);
 
   const applyZoom = useCallback((next: number) => {
     const clamped = clampZoom(next);
+    targetZoomRef.current = clamped;
     setZoomLevel(clamped);
     scale.value = reduced ? clamped : withTiming(clamped);
     if (clamped <= 1.02) {
@@ -165,8 +171,8 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
     }
   }, [reduced, scale, tx, ty]);
 
-  const zoomIn = useCallback(() => applyZoom(zoomLevel + ZOOM_STEP), [applyZoom, zoomLevel]);
-  const zoomOut = useCallback(() => applyZoom(zoomLevel - ZOOM_STEP), [applyZoom, zoomLevel]);
+  const zoomIn = useCallback(() => applyZoom(targetZoomRef.current + ZOOM_STEP), [applyZoom]);
+  const zoomOut = useCallback(() => applyZoom(targetZoomRef.current - ZOOM_STEP), [applyZoom]);
   const resetZoom = useCallback(() => applyZoom(ZOOM_MIN), [applyZoom]);
 
   const close = () => {
@@ -225,11 +231,19 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
     const home = () => {
       'worklet';
       scale.value = withSpring(1); tx.value = withSpring(0); ty.value = withSpring(0);
+      runOnJS(syncZoomFromGesture)(ZOOM_MIN);
     };
     const pinch = Gesture.Pinch()
       .onStart(() => { multi.value = true; saved.value = { s: scale.value, x: tx.value, y: ty.value }; })
       .onUpdate(e => { scale.value = Math.min(4, Math.max(0.8, saved.value.s * e.scale)); })
-      .onEnd(() => { if (scale.value <= 1.02) home(); });
+      .onEnd(() => {
+        if (scale.value <= 1.02) home();
+        else runOnJS(syncZoomFromGesture)(scale.value);
+      })
+      .onFinalize(() => {
+        if (scale.value <= 1.02) runOnJS(syncZoomFromGesture)(ZOOM_MIN);
+        else runOnJS(syncZoomFromGesture)(scale.value);
+      });
     const choose = (e: { translationX: number; translationY: number }) => {
       'worklet';
       axis.value = Math.abs(e.translationY) > Math.abs(e.translationX) ? 2 : 1;
@@ -278,7 +292,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
       else runOnJS(callClose)();
     });
     return Gesture.Simultaneous(pinch, pan, tap);
-  }, [axis, bh, bw, callClose, callFlip, callGo, cy, index, last, multi, position, saved, scale, slot, start, tx, ty, w]);
+  }, [axis, bh, bw, callClose, callFlip, callGo, cy, index, last, multi, position, saved, scale, slot, start, syncZoomFromGesture, tx, ty, w]);
 
   const fx = from ? from.x + from.w / 2 - w / 2 : 0;
   const fy = from ? from.y + from.h / 2 - cy : 22;
