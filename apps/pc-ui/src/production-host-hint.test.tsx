@@ -250,7 +250,7 @@ describe('生产主持台常驻输入框', () => {
     expect(menu.getByRole('progressbar', { name: '上下文用量' })).toHaveAttribute('aria-valuenow', '41')
   })
 
-  it('28 环常态只显示五段丝线，可展开完整目录且沿用推进命令', () => {
+  it('28 环常态只显示五段丝线，可展开完整目录且沿用推进命令', async () => {
     const snapshot = createHostSnapshot([])
     snapshot.session.phases = Array.from({ length: 28 }, (_, index) => ({
       number: index + 1, title: `测试环节 ${index + 1}`, isCurrent: index === 13, isPast: index < 13, status: '',
@@ -259,16 +259,16 @@ describe('生产主持台常驻输入框', () => {
     const { sent } = renderHost(snapshot)
     const toggle = screen.getByTestId('catalog-pill')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('region', { name: '全部环节目录' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
 
     fireEvent.click(toggle)
-    const directory = screen.getByRole('region', { name: '全部环节目录' })
+    const directory = screen.getByRole('dialog', { name: '全部环节目录' })
     const items = within(directory).getAllByTestId('phase-directory-item')
     expect(items).toHaveLength(28)
     expect(items[13]).toHaveAttribute('aria-current', 'step')
     expect(items[27]).toHaveTextContent('测试环节 28')
     fireEvent.keyDown(directory, { key: 'Escape' })
-    expect(toggle).toHaveFocus()
+    await waitFor(() => expect(toggle).toHaveFocus())
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(sent).toEqual([])
 
