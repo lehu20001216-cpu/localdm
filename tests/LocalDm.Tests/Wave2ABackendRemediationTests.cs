@@ -244,8 +244,8 @@ public sealed class Wave2ABackendRemediationTests : IDisposable
         Assert.True(state.IsAdmin("dev-1"));
         Assert.True(state.ContentGeneration > genBefore);
 
-        // 对照：完全重置（SwitchableTabletContent.Set）清空座位与进度
-        switchable.Set(inner);
+        // 对照：完全重置（SwitchableTabletContent.SetAsync）清空座位与进度
+        await switchable.SetAsync(state, inner);
         var (seatedFullReset, unsealedFullReset) = state.GetRestartSummary();
         Assert.Equal(0, seatedFullReset);
         Assert.Equal(0, unsealedFullReset);

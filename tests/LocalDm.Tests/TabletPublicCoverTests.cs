@@ -76,9 +76,9 @@ public sealed class TabletPublicCoverTests
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/public-cover/0?file=private", ct)).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/public-cover/0", ct)).StatusCode);
 
-            content.BeginSessionTransition();
-            content.SetPreparing("测试包", Waiting);
             var state = app.Services.GetRequiredService<TabletSpikeState>();
+            content.BeginSessionTransition();
+            await content.SetPreparingAsync(state, "测试包", Waiting);
             var currentUrl = $"/tablet/public-cover/{state.ContentGeneration}";
             using (var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct)))
                 Assert.Equal(currentUrl, catalog.RootElement.GetProperty("publicCoverUrl").GetString());
