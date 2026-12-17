@@ -18,7 +18,7 @@ function hasPwsh() {
   return !probe.error && probe.status === 0
 }
 
-test('scripts/check.ps1 contract: CSS scope and zero-match full-suite fallback for frontend, dotnet, and flutter', () => {
+test('scripts/check.ps1 contract: CSS scope and zero-match full-suite fallback for frontend and dotnet', () => {
   const script = fs.readFileSync(checkPs1Path, 'utf8')
 
   // 1. Frontend scope tracks .css files and sets FullSuite on unmatched sources or style changes
@@ -30,10 +30,6 @@ test('scripts/check.ps1 contract: CSS scope and zero-match full-suite fallback f
   assert.match(script, /src\/LocalDm\\\.Core\/\(Game\|Domain\|Tablet\|Hosting\)\//)
   assert.match(script, /Test-SourceHasRelatedTests\s+\$srcFile\s+\$searchDirs/)
   assert.match(script, /\$unmatchedDotnetSources\s*\+=\s*\$srcFile/)
-
-  // 3. Flutter falls back to full flutter test when lib changes match 0 tests
-  assert.match(script, /\$runFlutterFullTests\s*=\s*\$changedFlutterLib\s*-and\s*\$flutterTestFiles\.Count\s*-eq\s*0/)
-  assert.match(script, /if\s*\(\$Full\s*-or\s*\$runFlutterFullTests\)/)
 })
 
 test('C# external-package tests use explicit Assert.Skip instead of silent early return', () => {

@@ -243,31 +243,6 @@ public static partial class TabletWebHost
             app.UseStaticFiles(staticFileOptions);
         }
 
-        // 平板 App 的网页版（apps/tablet 用 --base-href /app/ 构建）同源托管在 /app/，不用开跨域。
-        if (FindFlutterWebBuild(builder.Environment.ContentRootPath) is { } flutterWeb)
-        {
-            var flutterProvider = new PhysicalFileProvider(flutterWeb);
-            app.UseDefaultFiles(new DefaultFilesOptions { RequestPath = "/app", FileProvider = flutterProvider });
-            app.UseStaticFiles(new StaticFileOptions
-            {
-                RequestPath = "/app",
-                FileProvider = flutterProvider,
-                ServeUnknownFileTypes = true,
-                DefaultContentType = "application/octet-stream",
-                OnPrepareResponse = context =>
-                {
-                    var extension = Path.GetExtension(context.File.Name);
-                    if (extension.Equals(".html", StringComparison.OrdinalIgnoreCase)
-                        || extension.Equals(".js", StringComparison.OrdinalIgnoreCase)
-                        || extension.Equals(".json", StringComparison.OrdinalIgnoreCase)
-                        || extension.Equals(".wasm", StringComparison.OrdinalIgnoreCase))
-                    {
-                        context.Context.Response.Headers.CacheControl = "no-cache";
-                    }
-                },
-            });
-        }
-
         // 释放角色：让别的会话可以认领；同时清掉本会话的阅读状态。
         app.MapPost("/tablet/release", (TabletSpikeState state, HttpContext context) =>
         {
@@ -1727,36 +1702,6 @@ public static partial class TabletWebHost
     private static IResult RoleExportStale() => Results.Json(
         new { ok = false, code = "STALE_SESSION", message = "对局或角色本材料已变化，请重新同步后导出。" },
         statusCode: 409);
-
-    private static string? FindFlutterWebBuild(string contentRoot)
-    {
-        foreach (var root in new[] { contentRoot, AppContext.BaseDirectory })
-        {
-            var published = Path.Combine(root, "wwwroot", "app");
-            if (File.Exists(Path.Combine(published, "index.html")))
-            {
-                return published;
-            }
-        }
-
-        // Explicit source content roots may point to checkout-specific Flutter builds.
-        var sourceBuild = Path.Combine(contentRoot, "apps", "tablet", "build", "web");
-        if (File.Exists(Path.Combine(sourceBuild, "index.html")))
-        {
-            return sourceBuild;
-        }
-
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-        {
-            var build = Path.Combine(dir.FullName, "apps", "tablet", "build", "web");
-            if (File.Exists(Path.Combine(build, "index.html")))
-            {
-                return build;
-            }
-        }
-
-        return null;
-    }
 
     internal static IResult? TryServeCachedScaledImage(
         string verifiedSourceHash,

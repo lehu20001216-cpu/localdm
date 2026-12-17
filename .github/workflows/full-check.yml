@@ -30,7 +30,6 @@ jobs:
       dotnet_ui: ${{ steps.diff.outputs.dotnet_ui }}
       pc: ${{ steps.diff.outputs.pc }}
       rn: ${{ steps.diff.outputs.rn }}
-      flutter: ${{ steps.diff.outputs.flutter }}
       windows_packaging: ${{ steps.diff.outputs.windows_packaging }}
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +46,7 @@ jobs:
             BASE=$(git rev-parse HEAD^)
           fi
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            printf '%s=true\n' dotnet dotnet_ui pc rn flutter windows_packaging >> "$GITHUB_OUTPUT"
+            printf '%s=true\n' dotnet dotnet_ui pc rn windows_packaging >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git -c core.quotepath=false diff --name-only --no-renames "$BASE" HEAD > "$RUNNER_TEMP/changed"
@@ -59,7 +58,6 @@ jobs:
           if changed '^packaging/windows/'; then echo 'windows_packaging=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(apps/pc-ui/|design/tokens/|\.githooks/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs|provenance.*\.mjs|merge-gate\.mjs|real-book-guard\.mjs|blind-review\.test\.mjs))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
           if changed '^(apps/tablet-rn/|pnpm-lock\.yaml|pnpm-workspace\.yaml)'; then echo 'rn=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^apps/tablet/'; then echo 'flutter=true' >> "$GITHUB_OUTPUT"; fi
 
   dotnet-core:
     needs: scope
@@ -305,35 +303,3 @@ jobs:
         env:
           BASE: ${{ needs.scope.outputs.base }}
         run: ./scripts/check.ps1 -Since $env:BASE -Frontend tablet-rn
-
-  flutter:
-    needs: scope
-    if: needs.scope.outputs.flutter == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: apps/tablet
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          ref: ${{ inputs.ref || github.sha }}
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.8'
-          channel: stable
-          cache: true
-      - run: flutter pub get
-      - run: flutter analyze
-      - if: needs.scope.outputs.base == ''
-        run: flutter test
-      - if: needs.scope.outputs.base != ''
-        shell: pwsh
-        working-directory: .
-        env:
-          BASE: ${{ needs.scope.outputs.base }}
-        run: |
-          $tests = @((./scripts/check.ps1 -Since $env:BASE -Plan | ConvertFrom-Json).flutterTests)
-          if ($tests.Count) { Set-Location apps/tablet; flutter test @tests }
-      - run: flutter build web --base-href=/app/
