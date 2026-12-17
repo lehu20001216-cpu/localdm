@@ -174,14 +174,22 @@ export function BookTransition({
 
   useEffect(() => {
     if (externalProgress) return;
+    let active = true;
+    const finishIfActive = () => {
+      if (active) onDone();
+    };
     internalProgress.value = entering ? 0 : 1;
     internalProgress.value = withTiming(
       entering ? 1 : 0,
       timing('common.deal'),
-      (done) => {
-        if (done) runOnJS(onDone)();
+      () => {
+        'worklet';
+        runOnJS(finishIfActive)();
       },
     );
+    return () => {
+      active = false;
+    };
   }, [entering, externalProgress, internalProgress, onDone]);
 
   const dimStyle = useAnimatedStyle(() => ({

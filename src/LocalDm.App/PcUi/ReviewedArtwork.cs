@@ -41,7 +41,7 @@ internal static class ReviewedArtwork
                 || !sources.TryGetValue(asset.SourceFileId, out var file) || file.ContentHash != asset.SourceContentHash
                 || asset.SourcePageNumber < 1 || asset.SourcePageNumber > file.PageCount) continue;
             var spans = pages[(file.FileId, asset.SourcePageNumber)];
-            if (!spans.Any() || spans.Any(s => denied.Contains(s.SpanId) || !visible.Contains(s.SpanId))) continue;
+            if (spans.Any(s => denied.Contains(s.SpanId) || !visible.Contains(s.SpanId))) continue;
             var key = Digest(Encoding.UTF8.GetBytes(file.FileId)) + "-p" + asset.SourcePageNumber;
             var ext = Path.GetExtension(asset.RelativePath);
             // 只接受准备器按来源标识生成的固定位置，不跟随清单中的自由路径。
