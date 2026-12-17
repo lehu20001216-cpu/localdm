@@ -11,7 +11,7 @@ import { dur } from '../theme/design';
 import { playSfx } from '../utils/sfx';
 import { useV2 } from '../v2/theme';
 import type { FrameProps, V2Section } from '../v2/Frame';
-import { ReaderView, type ReaderPageItem } from '../v2-pages/ReaderView';
+import { ReaderView, type ReaderNoteEntry, type ReaderPageItem } from '../v2-pages/ReaderView';
 import type { PdfExportModalProps } from '../v2-pages/PdfExportModal';
 import { PEN_COLORS, type InkStroke } from '../v2-pages/PenToolbar';
 import { useTabletControls } from './useTabletControls';
@@ -125,23 +125,83 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const key = b.pageKind + '_' + paging.sourcePage(page);
   const inkPage = readerInkPage(b.pageKind, paging.sourcePage(page));
   const watchNotes = useCallback((listener: () => void) => notes.subscribe(listener), [notes]);
-  const readNotes = useCallback(() => [notes.tool, notes.penColorKey, notes.canUndo(inkPage),
-    notes.canRedo(inkPage), notes.strokesFor(inkPage).length].join(':'), [notes, inkPage]);
+  const readNotes = useCallback(() => {
+    const bookmarksKey = notes.bookmarkedPages ? [...notes.bookmarkedPages].sort((a, b) => a - b).join(',') : '';
+    const annotatedKey = notes.annotatedPages ? [...notes.annotatedPages()].sort((a, b) => a - b).join(',') : '';
+    const entriesKey = Array.isArray(notes.entries) ? notes.entries.map(e => `${e.id}@${e.page}`).join(',') : '';
+    const draft = typeof notes.draftText === 'string' ? notes.draftText : '';
+    return [
+      notes.tool,
+      notes.penColorKey,
+      notes.canUndo(inkPage),
+      notes.canRedo(inkPage),
+      notes.strokesFor(inkPage).length,
+      bookmarksKey,
+      annotatedKey,
+      entriesKey,
+      draft,
+    ].join(':');
+  }, [notes, inkPage]);
   useSyncExternalStore(watchNotes, readNotes, readNotes);
+  const annotatedSet = notes.annotatedPages?.() ?? new Set<number>();
+  const inkKeyToDisplayPage = new Map<number, number>();
   const pages: ReaderPageItem[] = [];
   if (b.hasCover) pages.push({ index: 0, pageNum: 0, isCover: true, source: b.cover });
   for (let n = 1; n <= b.pageCount; n++) {
     // 绝不给未拆正文生成图片请求；离线必须走已授权且已缓存的本座页。
     // 当前页与相邻页、以及跳页网格都应保留可渲染图源（含本地打包资源），避免退化为空白页。
-    const available = app.pageAvailable(paging.sourcePage(n), b.pageKind);
-    const shouldResolve = available && n <= opened && (b.jumpOpen || Math.abs(n - page) <= 2);
-    const raw = shouldResolve ? resolveImageSource(pageImageSource(app, b.pageKind, paging.sourcePage(n))) : null;
+    const sourceNum = paging.sourcePage(n);
+    const available = app.pageAvailable(sourceNum, b.pageKind);
+    const isOpened = n <= opened;
+    const pageInkKey = readerInkPage(b.pageKind, sourceNum);
+    if (isOpened) inkKeyToDisplayPage.set(pageInkKey, n);
+    const shouldResolve = available && isOpened && (b.jumpOpen || Math.abs(n - page) <= 2);
+    const raw = shouldResolve ? resolveImageSource(pageImageSource(app, b.pageKind, sourceNum)) : null;
     const resolved: ImageSource | null =
       typeof raw === 'number'
         ? (typeof Image?.resolveAssetSource === 'function' ? Image.resolveAssetSource(raw) ?? null : null)
         : raw;
-    pages.push({ index: pages.length, pageNum: n, source: resolved, offlineMissing: !available });
+    pages.push({
+      index: pages.length,
+      pageNum: n,
+      source: resolved,
+      offlineMissing: !available,
+      bookmarked: isOpened ? Boolean(notes.isBookmarked?.(pageInkKey)) : false,
+      annotated: isOpened ? annotatedSet.has(pageInkKey) : false,
+    });
   }
+  const noteEntries: ReaderNoteEntry[] = Array.isArray(notes.entries)
+    ? notes.entries.flatMap((entry) => {
+        const displayNum = inkKeyToDisplayPage.get(entry.page);
+        if (displayNum === undefined) return [];
+        return [{
+          id: entry.id,
+          pageNum: displayNum,
+          text: entry.text,
+          createdAt: entry.createdAt,
+          phaseTitle: entry.phaseTitle,
+        }];
+      })
+    : [];
+  const noteDraft = typeof notes.draftText === 'string' ? notes.draftText : '';
+  const handleToggleBookmark = useCallback((pageNum: number) => {
+    if (pageNum <= 0 || pageNum > opened) return;
+    const targetInkPage = readerInkPage(b.pageKind, paging.sourcePage(pageNum));
+    notes.toggleBookmark?.(targetInkPage);
+  }, [b.pageKind, notes, opened, paging]);
+  const handleAddNote = useCallback((text: string, pageNum: number) => {
+    const trimmed = text.trim();
+    if (!trimmed || pageNum <= 0 || pageNum > opened) return;
+    const targetInkPage = readerInkPage(b.pageKind, paging.sourcePage(pageNum));
+    notes.addText?.(trimmed, targetInkPage, app.ui?.phaseTitle ?? null);
+    notes.setDraftText?.('');
+  }, [app.ui?.phaseTitle, b.pageKind, notes, opened, paging]);
+  const handleChangeNoteDraft = useCallback((text: string) => {
+    notes.setDraftText?.(text);
+  }, [notes]);
+  const handleRemoveNote = useCallback((id: string) => {
+    notes.removeEntry?.(id);
+  }, [notes]);
   const layout = controls.settings.layout;
   const onLayout = (next: typeof layout) => {
     controls.settings.onChangeLayout(next);
@@ -204,6 +264,12 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
         void PencilKitBridge.clearPage(app.pencilSessionKey, app.pencilRoleKey, key);
       }}
       jumpOpen={b.jumpOpen} onChangeJumpOpen={b.onJump}
+      noteEntries={noteEntries}
+      noteDraft={noteDraft}
+      onAddNote={handleAddNote}
+      onChangeNoteDraft={handleChangeNoteDraft}
+      onRemoveNote={handleRemoveNote}
+      onToggleBookmark={handleToggleBookmark}
       pdfModal={isRole ? { ...pdf, roleName: frame.seat.name, coverSource: b.cover } : null}
       onOpenPdf={isRole ? openPdf : undefined}
       settingsModal={{ ...controls.settings, onChangeLayout: onLayout }} seatModal={seatModal}
