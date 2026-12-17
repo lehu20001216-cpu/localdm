@@ -584,7 +584,7 @@ describe('生产主持台 P3', () => {
       joinedRoles: ['一号位', '二号位'],
       roles: ['一号位', '二号位'].map(label => ({ label, admin: false, cards: [] })),
       qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
-      devices: [],
+      devices: [{ id: 'd1', label: '一号位 的平板', roleName: '一号位', admin: true, online: true }],
     }
     const adapter = {
       getShellState: () => snapshot,
@@ -700,5 +700,85 @@ describe('生产主持台 P3', () => {
 
     const inspector = screen.getByTestId('stage-inspector')
     expect(inspector).toBeVisible()
+  })
+
+  it('BGM 音量滑块快速拖动合并派发、抑制拖动中旧快照回弹，并在松手/失焦/卸载时补发最终值', async () => {
+    vi.useFakeTimers()
+    let current = makeSnapshot()
+    current.host.currentBgmId = 'bgm-1'
+    current.host.currentBgmName = '雨夜低语'
+    current.host.bgmVolume = 50
+    current.host.bgmTracks = [{ id: 'bgm-1', title: '雨夜低语', phaseTitle: '第一幕' }]
+    const listeners = new Set<() => void>()
+    const volumes: number[] = []
+    let failNext = false
+    const adapter = {
+      getShellState: () => current,
+      subscribeShell: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+      readShellState: async () => current,
+      dispose: () => {},
+      command: vi.fn(async (request: PcActionRequest) => {
+        if (request.command === 'host.set-bgm-volume') {
+          volumes.push(request.payload.volume)
+          if (failNext) {
+            failNext = false
+            throw new Error('host-rejected')
+          }
+        }
+        return { accepted: true, command: request.command }
+      }),
+    } as unknown as WebView2Adapter
+
+    const { unmount } = render(<ProductionShell adapter={adapter} />)
+    const slider = screen.getByTestId('bgm-volume-slider') as HTMLInputElement
+
+    // 快速 0..100 拖动：前缘立即发 1，中间合并，松手补发 100
+    fireEvent.pointerDown(slider)
+    for (let v = 1; v <= 100; v++) {
+      fireEvent.change(slider, { target: { value: String(v) } })
+    }
+    expect(volumes).toEqual([1])
+    expect(slider.value).toBe('100')
+    expect(screen.getByTestId('bgm-volume-value')).toHaveTextContent('100%')
+
+    // 拖动中途宿主推回旧快照 40，不应覆盖本地 volumeDraft
+    current = { ...current, host: { ...current.host, bgmVolume: 40 } }
+    act(() => { listeners.forEach(l => l()) })
+    expect(slider.value).toBe('100')
+
+    // 松手立即冲刷最终值 100
+    await act(async () => {
+      fireEvent.pointerUp(slider)
+      await Promise.resolve()
+    })
+    expect(volumes).toEqual([1, 100])
+
+    // 失焦与卸载冲刷未发送的最新值
+    await act(async () => { vi.advanceTimersByTime(100); await Promise.resolve() })
+    fireEvent.change(slider, { target: { value: '60' } })
+    fireEvent.change(slider, { target: { value: '68' } })
+    expect(volumes).toEqual([1, 100, 60])
+    await act(async () => {
+      fireEvent.blur(slider)
+      await Promise.resolve()
+    })
+    expect(volumes).toEqual([1, 100, 60, 68])
+
+    // 失败时回同步 serverVolume
+    await act(async () => { vi.advanceTimersByTime(100); await Promise.resolve() })
+    failNext = true
+    await act(async () => {
+      fireEvent.change(slider, { target: { value: '25' } })
+      await Promise.resolve()
+    })
+    expect(slider.value).toBe('40')
+
+    // 卸载前有挂起值时自动冲刷一次
+    await act(async () => { vi.advanceTimersByTime(100); await Promise.resolve() })
+    fireEvent.change(slider, { target: { value: '70' } })
+    fireEvent.change(slider, { target: { value: '82' } })
+    expect(volumes.at(-1)).toBe(70)
+    unmount()
+    expect(volumes.at(-1)).toBe(82)
   })
 })

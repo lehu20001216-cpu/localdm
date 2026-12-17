@@ -170,26 +170,52 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         _server?.Services.GetRequiredService<TabletSpikeState>().HasCardGrant(cardId, roleId) ?? false;
 
     /// <summary>当 PC 端确认公开简介或角色介绍后，如果当前平板正装载着同一包，立即刷新内存中的内容。</summary>
-    public void RefreshIfActivePackage(ScriptPackage updatedPackage, string packagePath)
-    {
-        if (_disposed || _package is null || !string.Equals(_package.PackageId, updatedPackage.PackageId, StringComparison.Ordinal))
-        {
-            return;
-        }
+    public void RefreshIfActivePackage(ScriptPackage updatedPackage, string packagePath) =>
+        _ = ObserveRefreshIfActivePackageAsync(updatedPackage, packagePath);
 
-        _package = updatedPackage;
+    /// <summary>可等待的活动剧本包刷新入口：在过渡窗口内更新平板内容并等待状态重置完成。</summary>
+    public async Task RefreshIfActivePackageAsync(ScriptPackage updatedPackage, string packagePath)
+    {
+        await _gate.WaitAsync();
         try
         {
-            var ensured = TabletMaterials.Ensure(updatedPackage, packagePath);
-            if (ensured.Tablet is not null)
+            if (_disposed || _package is null || !string.Equals(_package.PackageId, updatedPackage.PackageId, StringComparison.Ordinal))
             {
-                var assetsRoot = TabletAssetRoot.Resolve(packagePath, ensured.Tablet);
-                _content.Set(new PackageTabletContent(ensured, assetsRoot, _content.GameId, PublicIntroService.SeatThumbnail, packagePath));
+                return;
             }
+
+            _content.BeginSessionTransition();
+            try
+            {
+                _package = updatedPackage;
+                var ensured = await Task.Run(() => TabletMaterials.Ensure(updatedPackage, packagePath));
+                if (ensured.Tablet is not null)
+                {
+                    var assetsRoot = TabletAssetRoot.Resolve(packagePath, ensured.Tablet);
+                    var nextContent = await Task.Run(() =>
+                        new PackageTabletContent(ensured, assetsRoot, _content.GameId, PublicIntroService.SeatThumbnail, packagePath));
+                    await ResetStateAsync(state => _content.SetAsync(state, nextContent));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // 平板刷新失败不打断 PC 确认保存，下次开局仍会读取磁盘最新包。
+                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "刷新活动包平板内容失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
+            }
+            finally { _content.EndSessionTransition(); }
         }
-        catch (Exception)
+        finally { _gate.Release(); }
+    }
+
+    private async Task ObserveRefreshIfActivePackageAsync(ScriptPackage updatedPackage, string packagePath)
+    {
+        try
         {
-            // 平板刷新失败不打断 PC 确认保存，下次开局仍会读取磁盘最新包。
+            await RefreshIfActivePackageAsync(updatedPackage, packagePath);
+        }
+        catch (Exception ex)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "刷新活动包平板内容异常：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
         }
     }
     public string Headline { get => _headline; private set => SetProperty(ref _headline, value); }
@@ -295,15 +321,16 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     {
                         var ready = await Task.Run(() => TabletMaterials.Ensure(package, packagePath));
                         var gameId = ReaderGameId(PackageTabletContent.ReaderStoryId(ready), restart: true);
-                        _content.SetKeepingSeats(await Task.Run(() => new PackageTabletContent(ready,
-                            TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail, packagePath)));
+                        var nextContent = await Task.Run(() => new PackageTabletContent(ready,
+                            TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail, packagePath));
+                        await ResetStateAsync(state => _content.SetKeepingSeatsAsync(state, nextContent));
                         SetReady($"已保留原座位重新开局，当前剧本：《{package.Title}》。");
                         return;
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "保留座位重开备材料失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
-                        _content.SetNone();
+                        await ResetStateAsync(state => _content.SetNoneAsync(state));
                         SetReady("这本剧本的平板材料没有备好，这一局请用纸质材料。电脑端主持不受影响。");
                         return;
                     }
@@ -312,7 +339,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     ReaderGameId(PackageTabletContent.ReaderStoryId(_package), restart: true);
                 _package = null;
                 // 归档失败时上面的委托抛出，绝不发送清理标记。普通卸载不等于结束。
-                _content.SetNone(package is null ? endedSessionId : null);
+                await ResetStateAsync(state => _content.SetNoneAsync(state, package is null ? endedSessionId : null));
                 _package = package;
                 PrivateGrantStatus = string.Empty;
                 OnPropertyChanged(nameof(StoryTitle));
@@ -329,26 +356,68 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 }
 
                 _content.SetPreparing(package.Title, TabletCoverPackageKey.From(package));
+                NotifyStateChanged();
                 Headline = IsRunning ? "正在准备平板材料" : "平板服务没有启动";
                 Status = $"正在准备《{package.Title}》的平板材料（首次需要几秒，只在本机处理）。";
                 try
                 {
                     var ready = await Task.Run(() => TabletMaterials.Ensure(package, packagePath));
                     var gameId = ReaderGameId(PackageTabletContent.ReaderStoryId(ready), restart);
-                    _content.Set(await Task.Run(() => new PackageTabletContent(ready,
-                        TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail, packagePath)));
+                    var nextContent = await Task.Run(() => new PackageTabletContent(ready,
+                        TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail, packagePath));
+                    _content.Set(nextContent);
+                    SyncReadyState();
                     SetReady($"平板扫码后选角色，当前剧本：《{package.Title}》。");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "备材料失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
                     _content.SetNone();
+                    NotifyStateChanged();
                     SetReady("这本剧本的平板材料没有备好，这一局请用纸质材料。电脑端主持不受影响。");
                 }
             }
             finally { _content.EndSessionTransition(); }
         }
         finally { _gate.Release(); }
+    }
+
+    private async Task ResetStateAsync(Func<TabletSpikeState?, Task> resetAction)
+    {
+        try
+        {
+            await resetAction(CurrentSeatState);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "平板状态重置失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
+        }
+    }
+
+    private void NotifyStateChanged()
+    {
+        if (CurrentSeatState is not { } state) return;
+        try
+        {
+            state.RaiseChanged();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "平板状态广播失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
+        }
+    }
+
+    private void SyncReadyState()
+    {
+        if (CurrentSeatState is not { } state) return;
+        try
+        {
+            state.SyncReadyContent();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "平板就绪状态同步失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
+        }
     }
 
     // 同本重开复用存档 id；独立轮次只影响 PDF，不能改变各页缓存键。

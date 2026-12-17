@@ -479,7 +479,7 @@ public sealed class TabletSpeechTests
                 var said = await client.PostAsJsonAsync("/tablet/say", new { text = "你好" }, ct);
                 Assert.Equal(HttpStatusCode.Accepted, said.StatusCode);
                 var json = await said.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>(cancellationToken: ct);
-                // App 读这三个字段（apps/tablet/lib/data/app_state.dart 的 say）
+                // 平板 App 读这三个字段
                 Assert.Equal(true, json?["ok"]?.GetValue<bool>());
                 Assert.Equal("ACCEPTED", json?["code"]?.ToString());
                 Assert.Equal("已发送", json?["message"]?.ToString());

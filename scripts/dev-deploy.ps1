@@ -1,8 +1,8 @@
-﻿# 开发期快速部署脚本：不出安装包，直接 dotnet publish + robocopy 同步进本机安装目录（带备份与一键回滚）。
+# 开发期快速部署脚本：不出安装包，直接 dotnet publish + robocopy 同步进本机安装目录（带备份与一键回滚）。
 #
 # 用法：
 #   pwsh -File scripts/dev-deploy.ps1
-#   pwsh -File scripts/dev-deploy.ps1 -BuildWeb -StopRunning -Launch
+#   pwsh -File scripts/dev-deploy.ps1 -StopRunning -Launch
 #   pwsh -File scripts/dev-deploy.ps1 -Rollback -StopRunning
 #
 # 说明：
@@ -15,7 +15,6 @@ param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\LocalDm'),
     [string]$BackupDir = (Join-Path $env:LOCALAPPDATA 'Programs\LocalDm.dev-backup'),
     [string]$Configuration = 'Release',
-    [switch]$BuildWeb,
     [switch]$CheckPcUi,
     [switch]$RequireWalk,
     [switch]$RequireDesignOracle,
@@ -120,13 +119,6 @@ try {
         if (-not (Test-Path 'dist/index.html' -PathType Leaf)) { throw 'PC 前端构建产物缺失。' }
     }
     finally { Pop-Location }
-    if ($BuildWeb) {
-        Write-Host '==> 构建平板网页端 (flutter build web)...' -ForegroundColor Cyan
-        & pwsh -NoProfile -File (Join-Path $repoRoot 'apps\tablet\tool\flutter.ps1') build web --release --no-web-resources-cdn --base-href /app/ | Out-Host
-        if ($LASTEXITCODE -ne 0) {
-            throw "构建平板网页端失败，退出码：$LASTEXITCODE"
-        }
-    }
 
     # 普通 dotnet build 不带 win-x64 RID，先显式按 win-x64 还原再发布
     Write-Host '==> 还原 win-x64 依赖 (dotnet restore)...' -ForegroundColor Cyan

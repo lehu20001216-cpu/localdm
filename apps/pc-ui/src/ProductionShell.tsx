@@ -49,7 +49,7 @@ import { ProductionLibrary } from './ProductionLibraryScreen'
 import { isEmptyCommand } from './pc-shell-contract'
 import { isUiSoundEnabled, playUiSound, setUiSoundEnabled } from './ui-sound'
 import { usePendingActions } from './usePendingActions'
-import type { PcAction, PcActionRequest, PcCheckpointItem, PcHintTopicState, PcSeat, PcShellSnapshot, PcSettingsInput, PcTabletAddress, PcTabletAddressKind, PcWizardEdit } from './pc-shell-contract'
+import type { PcAction, PcActionRequest, PcCheckpointItem, PcHintTopicState, PcMineruReadinessResult, PcSeat, PcShellSnapshot, PcSettingsInput, PcTabletAddress, PcTabletAddressKind, PcWizardEdit } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 import './styles/ported/reveal.css'
 import './styles/live-house.css'
@@ -195,7 +195,7 @@ function hasStageControlContent(state: PcShellSnapshot): boolean {
     !!session.privateAudio ||
     (session.privateClueCards?.length ?? 0) > 0 ||
     (session.privateClueReceipts?.length ?? 0) > 0 ||
-    (!session.statusIsSuccess && !!session.status)
+    (!session.statusIsSuccess && (session.status ?? '').trim().length > 0)
   )
 }
 
@@ -1974,11 +1974,106 @@ function BgmChannelStrip({
   const { isPending, fireLocked } = usePendingActions()
   const rootRef = useRef<HTMLDivElement>(null)
   const listBtnRef = useRef<HTMLButtonElement>(null)
+  const runRef = useRef(run)
+  runRef.current = run
+  const serverVolumeRef = useRef(serverVolume)
+  serverVolumeRef.current = serverVolume
+  const mountedRef = useRef(true)
+  const draggingRef = useRef(false)
+  const volumeInFlightRef = useRef(false)
+  const pendingVolumeRef = useRef<number | null>(null)
+  const lastSentVolumeRef = useRef<number | null>(serverVolume)
+  const volumeThrottleTimerRef = useRef<number | null>(null)
+
+  const clearVolumeThrottle = useCallback(() => {
+    if (volumeThrottleTimerRef.current !== null) {
+      window.clearTimeout(volumeThrottleTimerRef.current)
+      volumeThrottleTimerRef.current = null
+    }
+  }, [])
+
+  const dispatchVolume = useCallback((volume: number) => {
+    volumeInFlightRef.current = true
+    lastSentVolumeRef.current = volume
+    clearVolumeThrottle()
+    volumeThrottleTimerRef.current = window.setTimeout(() => {
+      volumeThrottleTimerRef.current = null
+      if (!volumeInFlightRef.current && pendingVolumeRef.current !== null) {
+        const next = pendingVolumeRef.current
+        pendingVolumeRef.current = null
+        if (next !== lastSentVolumeRef.current) {
+          dispatchVolume(next)
+        }
+      }
+    }, 80)
+    void runRef.current({ command: 'host.set-bgm-volume', payload: { volume } }).then(ok => {
+      volumeInFlightRef.current = false
+      if (!ok) {
+        lastSentVolumeRef.current = null
+        if (mountedRef.current && !draggingRef.current && pendingVolumeRef.current === null) {
+          setVolumeDraft(serverVolumeRef.current)
+        }
+      }
+      if (pendingVolumeRef.current !== null && volumeThrottleTimerRef.current === null) {
+        const next = pendingVolumeRef.current
+        pendingVolumeRef.current = null
+        if (next !== lastSentVolumeRef.current) {
+          dispatchVolume(next)
+        }
+      }
+    }).catch(() => {
+      volumeInFlightRef.current = false
+      lastSentVolumeRef.current = null
+      if (mountedRef.current && !draggingRef.current && pendingVolumeRef.current === null) {
+        setVolumeDraft(serverVolumeRef.current)
+      }
+    })
+  }, [clearVolumeThrottle])
+
+  const flushPendingVolume = useCallback(() => {
+    draggingRef.current = false
+    clearVolumeThrottle()
+    if (!volumeInFlightRef.current && pendingVolumeRef.current !== null) {
+      const next = pendingVolumeRef.current
+      pendingVolumeRef.current = null
+      if (next !== lastSentVolumeRef.current) {
+        dispatchVolume(next)
+      }
+    }
+  }, [clearVolumeThrottle, dispatchVolume])
+
+  const handleVolumeChange = useCallback((next: number) => {
+    setVolumeDraft(next)
+    if (!volumeInFlightRef.current && volumeThrottleTimerRef.current === null) {
+      pendingVolumeRef.current = null
+      dispatchVolume(next)
+    } else {
+      pendingVolumeRef.current = next
+    }
+  }, [dispatchVolume])
 
   useEffect(() => {
+    if (draggingRef.current || volumeInFlightRef.current || pendingVolumeRef.current !== null || volumeThrottleTimerRef.current !== null) {
+      return
+    }
     setVolumeDraft(serverVolume)
+    lastSentVolumeRef.current = serverVolume
   }, [serverVolume])
 
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      draggingRef.current = false
+      clearVolumeThrottle()
+      if (pendingVolumeRef.current !== null && pendingVolumeRef.current !== lastSentVolumeRef.current) {
+        const finalVolume = pendingVolumeRef.current
+        pendingVolumeRef.current = null
+        lastSentVolumeRef.current = finalVolume
+        void runRef.current({ command: 'host.set-bgm-volume', payload: { volume: finalVolume } })
+      }
+    }
+  }, [clearVolumeThrottle])
   const activeTrack = (host.currentBgmId ? tracks.find(track => track.id === host.currentBgmId) : undefined)
     ?? tracks.find(track => track.title === host.currentBgmName)
   const activeTrackId = activeTrack?.id ?? host.currentBgmId ?? ''
@@ -2104,11 +2199,12 @@ function BgmChannelStrip({
             data-testid="bgm-volume-slider"
             value={effectiveVol}
             disabled={!hasAnyTrack}
-            onChange={e => {
-              const next = Number(e.currentTarget.value)
-              setVolumeDraft(next)
-              void run({ command: 'host.set-bgm-volume', payload: { volume: next } })
-            }}
+            onPointerDown={() => { draggingRef.current = true }}
+            onPointerUp={flushPendingVolume}
+            onPointerCancel={flushPendingVolume}
+            onKeyUp={flushPendingVolume}
+            onBlur={flushPendingVolume}
+            onChange={e => handleVolumeChange(Number(e.currentTarget.value))}
           />
           </span>
           <span className="val" data-testid="bgm-volume-value">{effectiveVol}%</span>
@@ -2205,11 +2301,12 @@ function BgmChannelStrip({
             data-testid="bgm-volume-slider"
             value={effectiveVol}
             disabled={!hasAnyTrack}
-            onChange={e => {
-              const next = Number(e.currentTarget.value)
-              setVolumeDraft(next)
-              void run({ command: 'host.set-bgm-volume', payload: { volume: next } })
-            }}
+            onPointerDown={() => { draggingRef.current = true }}
+            onPointerUp={flushPendingVolume}
+            onPointerCancel={flushPendingVolume}
+            onKeyUp={flushPendingVolume}
+            onBlur={flushPendingVolume}
+            onChange={e => handleVolumeChange(Number(e.currentTarget.value))}
           />
         </div>
         <span className="bgm-vol-num" data-testid="bgm-volume-value">{effectiveVol}%</span>
@@ -3347,7 +3444,7 @@ const HostComposerDock = memo(function HostComposerDock({
   const [moreOpen, setMoreOpen] = useState(false)
   const [hintTopicsOpen, setHintTopicsOpen] = useState(false)
   const [checkpointsOpen, setCheckpointsOpen] = useState(false)
-  const { isPending, fireLocked } = usePendingActions()
+  const { isPending, runLocked, fireLocked } = usePendingActions()
   const proactiveLabelId = useId()
   const mentionOnlyLabelId = useId()
   const [dictationUsed, setDictationUsed] = useState('')
@@ -3471,23 +3568,25 @@ const HostComposerDock = memo(function HostComposerDock({
   }, [isListening, dictationProcessing, inputText, dictationUsed])
 
   const cancelDictation = useCallback(async () => {
-    const wasPolished = !isListening && !dictationProcessing && Boolean(polishedText)
-    const prevDraft = preDictationDraftRef.current
-    const hadBackendDictation = isListening || dictationProcessing || Boolean(inputText)
-    previousPartialRef.current = ''
-    setDictTokens([])
-    setPolishedText('')
-    setDictationUsed(inputText)
-    lastAppliedDictationRef.current = inputText
-    if (wasPolished) {
-      setDraft(prevDraft)
-    }
-    preDictationDraftRef.current = ''
-    if (hadBackendDictation) {
-      await runRef.current({ command: 'voice.cancel', payload: {} })
-    }
-    window.requestAnimationFrame(() => textareaRef.current?.focus())
-  }, [isListening, dictationProcessing, inputText, polishedText])
+    await runLocked('voice.cancel', async () => {
+      const wasPolished = !isListening && !dictationProcessing && Boolean(polishedText)
+      const prevDraft = preDictationDraftRef.current
+      const hadBackendDictation = isListening || dictationProcessing || Boolean(inputText)
+      previousPartialRef.current = ''
+      setDictTokens([])
+      setPolishedText('')
+      setDictationUsed(inputText)
+      lastAppliedDictationRef.current = inputText
+      if (wasPolished) {
+        setDraft(prevDraft)
+      }
+      preDictationDraftRef.current = ''
+      if (hadBackendDictation) {
+        await runRef.current({ command: 'voice.cancel', payload: {} })
+      }
+      window.requestAnimationFrame(() => textareaRef.current?.focus())
+    })
+  }, [isListening, dictationProcessing, inputText, polishedText, runLocked])
 
   useEffect(() => {
     if (!isDictating) return
@@ -3511,18 +3610,35 @@ const HostComposerDock = memo(function HostComposerDock({
 
   const dictTokenList = dictActive ? dictTokens : null
   // The live controls disappear on polish. Keep cancel beside the status, without displacing the editor.
-  const cancelAction = <button type="button" className="ghost press cancel-btn" onClick={() => void cancelDictation()}>取消</button>
+  const cancelAction = (
+    <button
+      type="button"
+      className="ghost press cancel-btn"
+      disabled={isPending('voice.cancel')}
+      aria-busy={isPending('voice.cancel') || undefined}
+      onClick={() => void cancelDictation()}
+    >
+      取消
+    </button>
+  )
 
   const handleVoiceToggle = useCallback(async (manual = false) => {
-    if (manual) {
-      spaceHeldRef.current = false
-      pendingStopRef.current = false
-    }
-    if (isSpeakingRef.current && !isListeningRef.current) {
-      await runRef.current({ command: 'voice.stop-reading', payload: {} })
-    }
-    await runRef.current({ command: 'voice.toggle', payload: {} })
-  }, [spaceHeldRef, pendingStopRef])
+    await runLocked('voice.toggle', async () => {
+      if (manual) {
+        spaceHeldRef.current = false
+        pendingStopRef.current = false
+      }
+      if (isSpeakingRef.current && !isListeningRef.current) {
+        const stopped = await runRef.current({ command: 'voice.stop-reading', payload: {} })
+        if (!stopped || (!manual && pendingStopRef.current)) {
+          spaceHeldRef.current = false
+          pendingStopRef.current = false
+          return
+        }
+      }
+      await runRef.current({ command: 'voice.toggle', payload: {} })
+    })
+  }, [runLocked, spaceHeldRef, pendingStopRef])
 
   useEffect(() => {
     if (prepared) return
@@ -4061,7 +4177,10 @@ const HostComposerDock = memo(function HostComposerDock({
         </span>
         <em role="status" data-testid="dictation-status">{dictationTag}</em>
         {cancelAction}
-        <button type="button" className="ib go0" aria-label={isListening ? '听写中 · 点击结束' : '听写中'} disabled={dictationProcessing} onClick={() => void handleVoiceToggle(true)}>
+        <button type="button" className="ib go0" aria-label={isListening ? '听写中 · 点击结束' : '听写中'}
+          disabled={dictationProcessing || isPending('voice.toggle')}
+          aria-busy={isPending('voice.toggle') || undefined}
+          onClick={() => void handleVoiceToggle(true)}>
           <V2Icon name="stop"/>
         </button>
       </> : <>
@@ -4071,7 +4190,8 @@ const HostComposerDock = memo(function HostComposerDock({
               <button type="button" className="ib"
                 aria-label={isSpeaking ? '打断播报并语音输入' : '开始听写'}
                 title={isSpeaking ? '打断播报并语音输入 · 按住空格' : '语音输入 · 按住空格'}
-                disabled={!dictationAvailable}
+                disabled={!dictationAvailable || isPending('voice.toggle')}
+                aria-busy={isPending('voice.toggle') || undefined}
                 onClick={() => void handleVoiceToggle(true)}>
                 <V2Icon name="mic" />
               </button>
@@ -4202,7 +4322,8 @@ const HostComposerDock = memo(function HostComposerDock({
               <button type="button" className="cmp-ic ic start-mic press"
                 aria-label={isSpeaking ? '打断播报并语音输入' : '开始听写'}
                 title={isSpeaking ? '打断播报并语音输入 · 按住空格' : '语音输入 · 按住空格'}
-                disabled={!dictationAvailable}
+                disabled={!dictationAvailable || isPending('voice.toggle')}
+                aria-busy={isPending('voice.toggle') || undefined}
                 onClick={() => void handleVoiceToggle(true)}>
                 <Mic size={14} aria-hidden="true" />
               </button>
@@ -4269,7 +4390,8 @@ const HostComposerDock = memo(function HostComposerDock({
             </div>
             <div className="cmp-dict-acts">
               <button type="button" className="mic-btn press"
-                disabled={dictationProcessing}
+                disabled={dictationProcessing || isPending('voice.toggle')}
+                aria-busy={isPending('voice.toggle') || undefined}
                 aria-label={isListening ? '听写中 · 点击结束' : '听写中'}
                 onClick={() => void handleVoiceToggle(true)}>
                 <Mic size={17} aria-hidden="true" />
@@ -4679,11 +4801,11 @@ function ProductionHost({
     void run({ command: 'host.load-earlier-messages', payload: {} })
   }, [run])
   const handleReplayMessage = useCallback((messageId: string) => {
-    void run({ command: 'host.replay', payload: { text: messageId } })
-  }, [run])
+    fireLocked('host.replay', () => run({ command: 'host.replay', payload: { text: messageId } }))
+  }, [fireLocked, run])
   const handleStopReading = useCallback(() => {
-    void run({ command: 'voice.stop-reading', payload: {} })
-  }, [run])
+    fireLocked('voice.stop-reading', () => run({ command: 'voice.stop-reading', payload: {} }))
+  }, [fireLocked, run])
   const handleCloseDrawer = useCallback(() => {
     setStageControlOpen(false)
   }, [setStageControlOpen])
@@ -4990,9 +5112,13 @@ function ProductionHost({
         <V2Icon name={host.speechPaused ? 'play' : 'pause'} />
       </button>
       <button type="button" className="ib" data-testid={host.isSpeaking ? 'host-speech-wave' : undefined} aria-label="停止朗读"
-        disabled={!host.isSpeaking && !host.speechPaused} onClick={handleStopReading}><V2Icon name="stop" /></button>
+        disabled={(!host.isSpeaking && !host.speechPaused) || isPending('voice.stop-reading')}
+        aria-busy={isPending('voice.stop-reading') || undefined}
+        onClick={handleStopReading}><V2Icon name="stop" /></button>
       <button type="button" className="ib" aria-label="重播这一段" title="重播这一句"
-        disabled={!replayableMessage || host.isBusy} onClick={() => replayableMessage && handleReplayMessage(replayableMessage.id)}>
+        disabled={!replayableMessage || host.isBusy || isPending('host.replay')}
+        aria-busy={isPending('host.replay') || undefined}
+        onClick={() => replayableMessage && handleReplayMessage(replayableMessage.id)}>
         <V2Icon name="re"/>
       </button>
     </div>
@@ -5075,12 +5201,22 @@ function ProductionHost({
       </div>,
       adminTriggerRef.current?.closest('.v2-viewport-frame') ?? document.body,
     ) : null
+    const sessionError = !session.statusIsSuccess ? (session.status ?? '').trim() : ''
+    const tabletError = tablet?.error?.trim() ?? ''
+    const stageErrors = [sessionError, tabletError].filter(Boolean)
+    const stageAsideHidden = showTruth || (narrowDrawer && (!stageControlOpen || logOpen))
     const stageAsideBody = (
       <>
         {narrowDrawer && !side && (
           <div className="cl0">
             <button type="button" className="ib" aria-label="收起" onClick={close}><V2Icon name="x"/></button>
           </div>
+        )}
+        {sessionError && (
+          <p role="alert" className="error-text" style={{ fontSize: 'var(--fs-13)' }}>{sessionError}</p>
+        )}
+        {tabletError && (
+          <p role="alert" className="error-text" style={{ fontSize: 'var(--fs-13)' }}>{tabletError}</p>
         )}
         {side && side !== '私发线索' ? <>
           <h3>{side}<button type="button" className="ib" aria-label="收起" onClick={() => setSide(null)}><V2Icon name="x"/></button></h3>
@@ -5294,6 +5430,15 @@ function ProductionHost({
                       <X size={13} aria-hidden="true" />
                     </button>
                   )}
+                </div>
+              )}
+              {!hostToast && stageAsideHidden && stageErrors.length > 0 && (
+                <div
+                  data-testid="stage-error-toast"
+                  role="alert"
+                  className="fy-host-toast glass is-warn"
+                >
+                  <span>{stageErrors.join(' · ')}</span>
                 </div>
               )}
         {!prepared && (
@@ -5598,6 +5743,7 @@ export function ProductionSettings({
   onThemeChange,
   soundEnabled,
   onToggleUiSound,
+  checkMineruReadiness,
 }: {
   effort?: React.ComponentProps<typeof P5Settings>['effort']
   onSelectEffort?: React.ComponentProps<typeof P5Settings>['onSelectEffort']
@@ -5608,6 +5754,7 @@ export function ProductionSettings({
   onThemeChange?: (light: boolean, save: () => Promise<boolean>, onRejected: () => void) => void
   soundEnabled?: boolean
   onToggleUiSound?: () => void
+  checkMineruReadiness?: () => Promise<PcMineruReadinessResult>
 }) {
   const s = state.setup
   const [value, setValue] = useState<PcSettingsInput>(() => ({
@@ -5754,6 +5901,7 @@ export function ProductionSettings({
       flushNumber={flushNumber}
       soundEnabled={soundEnabled}
       onToggleUiSound={onToggleUiSound}
+      checkMineruReadiness={checkMineruReadiness}
     />
   )
 }
@@ -6277,34 +6425,40 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   }, [])
   const { isPending: isShellPending, fireLocked: fireShellLocked } = usePendingActions()
 
+  const checkMineruReadiness = useMemo(
+    () => typeof adapter.checkMineruReadiness === 'function' ? () => adapter.checkMineruReadiness() : undefined,
+    [adapter],
+  )
+
   const run: Run = useCallback(async request => {
     clearError()
-    // 推进只执行本次点击。界面状态变化并不能证明写入未执行，不能按新环节重放。
-    for (let attempt = 0; ; attempt++) {
-      try { await adapter.command(request); return true }
-      catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : ''
-        if (msg === 'context-changed' && request.command === 'session.advance') {
-          setError('状态已更新，请核对当前环节。如果还没推进，再点一次。')
-          setErrorRetry(() => () => { void runRef.current?.(request) })
-          return false
-        }
-        if (msg === 'context-changed' && attempt < 3) continue
-        const readable = msg === 'timeout'
-          ? '宿主响应超时，请稍后再试。'
-          : msg === 'host-rejected'
-            ? '当前状态暂不允许该操作（请检查模型/音色或忙碌状态）。'
-            : msg === 'transport-failed' || msg === 'disposed'
-              ? '桌面宿主连接已断开，请重试或重新打开软件。'
-              : msg === 'capacity'
-                ? '操作过于频繁，请稍候再试。'
-                : msg === 'invalid-response'
-                  ? '宿主返回数据格式异常，请稍后再试。'
-                  : '刚才的操作没有生效，请再试一次。'
+    try {
+      await adapter.command(request)
+      return true
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : ''
+      if (msg === 'context-changed') {
+        const readable = request.command === 'session.advance'
+          ? '状态已更新，请核对当前环节。如果还没推进，再点一次。'
+          : '状态已更新，请核对当前状态后再重试。'
         setError(readable)
         setErrorRetry(() => () => { void runRef.current?.(request) })
         return false
       }
+      const readable = msg === 'timeout'
+        ? '宿主响应超时，请稍后再试。'
+        : msg === 'host-rejected'
+          ? '当前状态暂不允许该操作（请检查模型/音色或忙碌状态）。'
+          : msg === 'transport-failed' || msg === 'disposed'
+            ? '桌面宿主连接已断开，请重试或重新打开软件。'
+            : msg === 'capacity'
+              ? '操作过于频繁，请稍候再试。'
+              : msg === 'invalid-response'
+                ? '宿主返回数据格式异常，请稍后再试。'
+                : '刚才的操作没有生效，请再试一次。'
+      setError(readable)
+      setErrorRetry(() => () => { void runRef.current?.(request) })
+      return false
     }
   }, [adapter, clearError])
 
@@ -6562,24 +6716,28 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const pairImages = seatImages(roster,failedPairKey === pairKey)
   const pairTotalSeats = roster.length || state.session.roleIds?.length || (state.tablet ? parseTotalSeats(state.tablet.summary, state.tablet.joinedRoles.length) : 0)
   const seatCount = roster.length ? roster.filter(s=>s.joined).length : state.tablet?.joinedRoles.length ?? 0
-  const pairReady = pairTotalSeats > 0 && seatCount >= pairTotalSeats
-  const pairRoomCode = formatRoomCode(pairAddress)
-  const seatNames = Array.from({ length: pairTotalSeats }, (_, index) => roster[index]?.name ?? state.session.roleIds?.[index] ?? (state.tablet?.roles?.length === pairTotalSeats ? state.tablet.roles[index]?.label : null) ?? seatRoleName(index))
-  const seatDevices = new Map<string, string>()
-  for (const device of state.tablet?.devices ?? []) seatDevices.set(device.roleName, device.label)
+  const pairJoinedRoles = state.tablet?.joinedRoles ?? []
   const pairDevices = state.tablet?.devices ?? []
   const pairRequiresAdmin = roster.length > 0
     ? roster.some(s => s.joined) && !roster.some(s => s.joined && s.admin && s.online)
     : pairDevices.length > 0
-      ? seatCount > 0 && !pairDevices.some(d => d.online && d.admin)
+      ? seatCount > 0 && !pairDevices.some(d => d.online && d.admin && (pairJoinedRoles.length === 0 || pairJoinedRoles.includes(d.roleName)))
       : state.tablet?.adminCount !== undefined
         ? seatCount > 0 && state.tablet.adminCount <= 0
         : false
+  const pairCanStart = Boolean(startAction?.enabled) && !pairRequiresAdmin
+  const pairReady = pairTotalSeats > 0 && seatCount >= pairTotalSeats
+  const pairRoomCode = formatRoomCode(pairAddress)
+  const seatNames = Array.from({ length: pairTotalSeats }, (_, index) => roster[index]?.name ?? state.session.roleIds?.[index] ?? (state.tablet?.roles?.length === pairTotalSeats ? state.tablet.roles[index]?.label : null) ?? seatRoleName(index))
+  const seatDevices = new Map<string, string>()
+  for (const device of pairDevices) seatDevices.set(device.roleName, device.label)
   const showPairingStartCta = effectivePage === 'host' && state.session.state === 'Prepared'
-  const pairStartDisabled = !startAction?.enabled || pairRequiresAdmin || isShellPending('session.start')
-  const seatHint = pairReady
-    ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
-    : '同一个 Wi-Fi，平板扫左边的码加入'
+  const pairStartDisabled = !pairCanStart || isShellPending('session.start')
+  const seatHint = pairRequiresAdmin
+    ? '先选一位在线平板作为管理员，再开始本局'
+    : pairReady
+      ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
+      : '同一个 Wi-Fi，平板扫左边的码加入'
 
   const showPauseWorld = effectivePage === 'host' && (shellPaused || pauseRevealing)
   const navPage: string = effectivePage
@@ -6962,6 +7120,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               onThemeChange={(light, save, onRejected) => commitThemeChange(light, save, onRejected)}
               soundEnabled={soundEnabled}
               onToggleUiSound={toggleUiSound}
+              checkMineruReadiness={checkMineruReadiness}
             />
           ) : effectivePage === 'wizard' ? (
             isP2Wizard ? <ProductionWizardP2 state={state} run={run} sharedHeader onOpenQr={tabletDialogAvailable ? openQrModal : undefined} /> : <ProductionWizard state={state} run={run} />
@@ -7116,7 +7275,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                           disabled={pairStartDisabled}
                           aria-busy={isShellPending('session.start') || undefined}
                           onClick={() => {
-                            if (startAction && isEmptyCommand(startAction.command)) {
+                            if (pairCanStart && startAction && isEmptyCommand(startAction.command)) {
                               fireShellLocked('session.start', () =>
                                 run({ command: 'session.start', payload: {} }).then(accepted => {
                                   if (accepted) setQrOpen(false)

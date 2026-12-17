@@ -1,2 +1,0 @@
-# 单测默认 30 秒超时，避免未 mock 的 Platform Channel 在 FakeAsync 中静默挂死 10 分钟。
-timeout: 30s

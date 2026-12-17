@@ -21,11 +21,14 @@ function makeSnapshot(
   options?: {
     sessionState?: string
     hasAdminOnline?: boolean
+    hasOnlineAdmin?: boolean
+    adminOnline?: boolean
     addressItems?: PcTabletAddress[] | null
     seats?: NonNullable<PcShellSnapshot['tablet']>['seats']
   },
 ): PcShellSnapshot {
-  const hasAdminOnline = options?.hasAdminOnline ?? canStart
+  const hasAdminOnline = options?.hasAdminOnline ?? options?.hasOnlineAdmin ?? canStart
+  const adminOnline = options?.adminOnline ?? true
   const addressItems = options?.addressItems === undefined ? DEFAULT_ADDRESS_ITEMS : options.addressItems
   const addresses = addressItems?.length
     ? addressItems.map(item => item.url)
@@ -78,7 +81,7 @@ function makeSnapshot(
         label: `${roleName} 的平板`,
         roleName,
         admin: hasAdminOnline && index === 0,
-        online: true,
+        online: index === 0 ? adminOnline : true,
       })),
       ...(options?.seats !== undefined ? { seats: options.seats } : {}),
     },
@@ -334,5 +337,86 @@ describe('平板扫码入座面板', () => {
     expect(btn.getAttribute('aria-label')).toBe('连接平板')
     fireEvent.click(btn)
     expect(screen.getByRole('dialog', { name: '平板扫码连接' })).toBeTruthy()
+  }, 15000)
+
+  it('有平板入座但缺少在线管理员时禁用开局按钮并提示选择管理员，零平板入座时允许仅桌面开局', async () => {
+    const noAdminSnap = makeSnapshot(['一号位'], true, 'http://192.168.1.20:5180', 'host', 6, { hasOnlineAdmin: false })
+    const commands: string[] = []
+    let currentSnap = noAdminSnap
+    const listeners = new Set<() => void>()
+    const adapter = {
+      getShellState: () => currentSnap,
+      subscribeShell: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+      readShellState: async () => currentSnap,
+      dispose: () => {},
+      command: async (request: { command: string }) => {
+        commands.push(request.command)
+        return { accepted: true, command: request.command }
+      },
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+    fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
+    const cta = screen.getByTestId('pairing-cta') as HTMLButtonElement
+    expect(cta.disabled).toBe(true)
+    expect(cta.classList.contains('is-ready')).toBe(false)
+    expect(screen.getByTestId('pairing-hint').textContent).toContain('管理员')
+    fireEvent.click(cta)
+    expect(commands).toEqual([])
+
+    // 管理员离线同样禁止开局
+    currentSnap = makeSnapshot(['一号位'], true, 'http://192.168.1.20:5180', 'host', 6, { hasOnlineAdmin: true, adminOnline: false })
+    listeners.forEach(l => l())
+    await waitFor(() => expect((screen.getByTestId('pairing-cta') as HTMLButtonElement).disabled).toBe(true))
+
+    // 零平板入座时允许桌面直接开局
+    currentSnap = makeSnapshot([], true, 'http://192.168.1.20:5180', 'host', 6, { hasOnlineAdmin: false })
+    listeners.forEach(l => l())
+    await waitFor(() => expect((screen.getByTestId('pairing-cta') as HTMLButtonElement).disabled).toBe(false))
+    expect(screen.getByTestId('pairing-cta').classList.contains('is-ready')).toBe(true)
+  }, 15000)
+
+  it('开始本局请求进行中单飞锁定并设置 aria-busy，失败时保持弹窗打开，成功后关闭弹窗', async () => {
+    const snapshot = makeSnapshot(['一号位'], true, 'http://192.168.1.20:5180', 'host', 6, { hasOnlineAdmin: true })
+    let resolveCmd!: (v: { accepted: boolean; command: string }) => void
+    let rejectCmd!: (err: Error) => void
+    let callCount = 0
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: () => {
+        callCount += 1
+        return new Promise<{ accepted: boolean; command: string }>((resolve, reject) => {
+          resolveCmd = resolve
+          rejectCmd = reject
+        })
+      },
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+    fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
+    const cta = screen.getByTestId('pairing-cta') as HTMLButtonElement
+
+    // 连点两次只发一次
+    fireEvent.click(cta)
+    fireEvent.click(cta)
+    expect(callCount).toBe(1)
+    expect(cta.disabled).toBe(true)
+    expect(cta.getAttribute('aria-busy')).toBe('true')
+    expect(cta.classList.contains('is-ready')).toBe(false)
+
+    // 失败后解锁但保持弹窗打开
+    rejectCmd(new Error('host-rejected'))
+    await waitFor(() => expect(cta.disabled).toBe(false))
+    expect(cta.getAttribute('aria-busy')).toBeNull()
+    expect(screen.getByRole('dialog', { name: '平板扫码连接' })).toBeTruthy()
+
+    // 再次点击成功后关闭弹窗
+    fireEvent.click(cta)
+    expect(callCount).toBe(2)
+    resolveCmd({ accepted: true, command: 'session.start' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '平板扫码连接' })).toBeNull())
   }, 15000)
 })

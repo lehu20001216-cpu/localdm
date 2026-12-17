@@ -242,8 +242,8 @@ public sealed class TabletActionsAndVoteTests
                 instanceId = identity.GetProperty("instanceId").GetString()
             };
             (await client.PostAsJsonAsync("/tablet/administration", old, ct)).EnsureSuccessStatusCode();
-            content.Set(new FakeTabletContent());
-            content.SetNone();
+            await content.SetAsync(state, new FakeTabletContent());
+            await content.SetNoneAsync(state);
             var stale = await client.PostAsJsonAsync("/tablet/administration", old, ct);
             Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
             using var error = JsonDocument.Parse(await stale.Content.ReadAsStringAsync(ct));
@@ -543,7 +543,7 @@ public sealed class TabletActionsAndVoteTests
                 Assert.DoesNotContain(adminSecret, persistedText, StringComparison.Ordinal);
 
                 // 模拟重新开始/换剧本：角色认领清空，但管理员保留
-                switchable.Set(new FakeTabletContent());
+                await switchable.SetAsync(state1, new FakeTabletContent());
                 using (var catAfterReset = JsonDocument.Parse(await adminClient.GetStringAsync("/tablet/catalog", ct)))
                 {
                     Assert.True(catAfterReset.RootElement.GetProperty("isAdmin").GetBoolean());

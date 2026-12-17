@@ -7,10 +7,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  type TextInput,
 } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { v2ChatInputBottom } from '../components/androidLayout';
@@ -34,7 +34,7 @@ import { ClueFace, ClueThumb, faceRatio, faceSide, type CardNode, type ClueImage
 import { ClueZoom, type Box } from '../v2/ClueZoom';
 import { FadeMask } from '../v2/FadeMask';
 import { Frame, type FrameProps, type V2Section } from '../v2/Frame';
-import { Capsule, Icon, IconButton, Rise, RoundButton, TextButton, Toast, V2Pressable } from '../v2/kit';
+import { Capsule, Icon, IconButton, Rise, RoundButton, TextButton, Toast, V2Pressable, V2TextInput } from '../v2/kit';
 import { SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
 import { ClueFanGallery } from './ClueFanGallery';
@@ -224,6 +224,7 @@ export function ChatCore(p: ChatCoreProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetDraftIds, setSheetDraftIds] = useState<string[]>([]);
   const [sheetQuery, setSheetQuery] = useState('');
+  const [sheetSearchFocused, setSheetSearchFocused] = useState(false);
   const [sheetBookmarkedOnly, setSheetBookmarkedOnly] = useState(false);
   const [sheetRound, setSheetRound] = useState<string | null>(null);
   const [sheetPerson, setSheetPerson] = useState<string | null>(null);
@@ -849,7 +850,7 @@ export function ChatCore(p: ChatCoreProps) {
               </View>
             ) : (
               <View style={styles.ipInputWrap}>
-                <TextInput
+                <V2TextInput
                   ref={inputRef}
                   testID="chat-text-input"
                   accessibilityLabel="输入"
@@ -859,16 +860,13 @@ export function ChatCore(p: ChatCoreProps) {
                   selection={controlledSel}
                   onChangeText={handleTextChange}
                   onSelectionChange={e => setCursorPos(e.nativeEvent.selection.start)}
-                  {...(Platform.OS === 'web'
-                    ? ({
-                        onCompositionStart: () => {
-                          composingRef.current = true;
-                        },
-                        onCompositionEnd: () => {
-                          composingRef.current = false;
-                        },
-                      } as Record<string, unknown>)
-                    : null)}
+                  onCompositionStart={() => {
+                    composingRef.current = true;
+                  }}
+                  onCompositionEnd={() => {
+                    composingRef.current = false;
+                  }}
+                  focusRingRadius={22}
                   placeholder={placeholderText}
                   placeholderTextColor={c.ink3}
                   returnKeyType="send"
@@ -996,13 +994,14 @@ export function ChatCore(p: ChatCoreProps) {
             </View>
             {p.availableCards.length > 0 && (
               <View style={styles.sheetFilterBar}>
-                <View style={[styles.sheetSearch, { borderColor: c.ink3 }]}>
+                <View style={[styles.sheetSearch, { borderColor: sheetSearchFocused ? c.acc : c.ink3 }]}>
                   <Icon name="find" size={18} color={c.ink2} />
-                  <TextInput
+                  <V2TextInput
                     testID="clue-picker-search-input"
                     accessibilityLabel="搜索线索卡"
                     value={sheetQuery}
                     onChangeText={setSheetQuery}
+                    onFocusChange={setSheetSearchFocused}
                     placeholder="搜索线索"
                     placeholderTextColor={c.ink3}
                     returnKeyType="search"
@@ -1856,8 +1855,7 @@ const styles = StyleSheet.create({
     fontSize: 19,
     fontFamily: FONT.sans,
     paddingHorizontal: 8,
-    outlineStyle: 'none',
-  } as object,
+  },
   recordingWave: {
     flex: 1,
     flexDirection: 'row',
@@ -1941,8 +1939,7 @@ const styles = StyleSheet.create({
     height: 36,
     padding: 0,
     fontSize: 16,
-    outlineStyle: 'none',
-  } as object,
+  },
   sheetChipsScroll: {
     flex: 1,
   },

@@ -417,7 +417,7 @@ public sealed class TabletCardViewStateTests : IDisposable
                         "/tablet/cards/card-back/view",
                         new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-2", generation = 0 },
                         ct)).StatusCode);
-                switchable.Set(new TestCardContent());
+                await switchable.SetAsync(app.Services.GetRequiredService<TabletSpikeState>(), new TestCardContent());
 
                 using var catalogAfterSwitch = JsonDocument.Parse(await tablet.GetStringAsync("/tablet/catalog", ct));
                 Assert.Empty(catalogAfterSwitch.RootElement.GetProperty("cardViews").EnumerateObject());
