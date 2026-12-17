@@ -17,7 +17,8 @@ public enum PcCommand
     TabletToggle = 82, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading, VoicePauseReading, VoiceDiscardClip,
     WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag,
     SettingsRecordVoice, SettingsCancelVoice, SettingsFindVoice, SettingsDeleteVoice, SettingsFeedback, SettingsExperience, SettingsExportExperience, LibraryCover,
-    SettingsCheckDiagnostics, SettingsOpenDictationFolder, LibraryResume
+    SettingsCheckDiagnostics, SettingsOpenDictationFolder, LibraryResume,
+    HostCountdownStart, HostCountdownPause, HostCountdownResume, HostCountdownExtend, HostCountdownCancel, HostSetSpeechSpeed
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
 public sealed record PcSourcePreviewInput(PcPackageKey Package, string FileId, int PageNumber);
@@ -32,7 +33,8 @@ public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcComm
     string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null,
     PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, bool? LightTheme = null,
     string? SubmissionId = null, IReadOnlyList<string>? MaterialIds = null, bool OverrideCheckpointGate = false,
-    string? RoleId = null, string? CardId = null, int? BgmVolume = null, PcSetCheckpointInput? CheckpointUpdate = null, bool? ProactiveEnabled = null, bool? MentionOnly = null, PcCoverInput? Cover = null, bool KeepSeats = false);
+    string? RoleId = null, string? CardId = null, int? BgmVolume = null, PcSetCheckpointInput? CheckpointUpdate = null, bool? ProactiveEnabled = null, bool? MentionOnly = null, PcCoverInput? Cover = null, bool KeepSeats = false,
+    int? CountdownMinutes = null, bool AllowPartial = false, float? SpeechSpeed = null);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -54,6 +56,9 @@ public sealed class PcIpcGuard
         ["host.resume-script"] = PcCommand.HostResumeScript,
         ["host.skip-one-script"] = PcCommand.HostSkipOneScript,
         ["host.pause-script"] = PcCommand.HostPauseScript,
+        ["host.countdown-pause"] = PcCommand.HostCountdownPause,
+        ["host.countdown-resume"] = PcCommand.HostCountdownResume,
+        ["host.countdown-cancel"] = PcCommand.HostCountdownCancel,
         ["host.flow-state"] = PcCommand.HostFlowState,
         ["host.compact"] = PcCommand.HostCompact, ["host.confirm-correction"] = PcCommand.HostConfirmCorrection,
         ["host.dismiss-correction"] = PcCommand.HostDismissCorrection,
@@ -178,6 +183,9 @@ public sealed class PcIpcGuard
             PcSetCheckpointInput? checkpointUpdate = null;
             bool? proactiveEnabled = null;
             bool? mentionOnly = null;
+            int? countdownMinutes = null;
+            var allowPartial = false;
+            float? speechSpeed = null;
             error = "invalid-command";
             switch (root.GetProperty("command").GetString())
             {
@@ -309,10 +317,32 @@ public sealed class PcIpcGuard
                         || parsedVolume is < 0 or > 100) return false;
                     bgmVolume = parsedVolume;
                     break;
+                case "host.countdown-start":
+                case "host.countdown-extend":
+                    command = root.GetProperty("command").GetString() == "host.countdown-start"
+                        ? PcCommand.HostCountdownStart
+                        : PcCommand.HostCountdownExtend;
+                    if (!ExactKeys(payload, "minutes")
+                        || payload.GetProperty("minutes").ValueKind != JsonValueKind.Number
+                        || !payload.GetProperty("minutes").TryGetInt32(out var parsedMinutes)
+                        || parsedMinutes is < 1 or > 120) return false;
+                    countdownMinutes = parsedMinutes;
+                    break;
+                case "host.set-speech-speed":
+                    command = PcCommand.HostSetSpeechSpeed;
+                    if (!ExactKeys(payload, "speed")
+                        || payload.GetProperty("speed").ValueKind != JsonValueKind.Number
+                        || !payload.GetProperty("speed").TryGetDouble(out var parsedSpeed)
+                        || !double.IsFinite(parsedSpeed)
+                        || parsedSpeed is < 0.8 or > 1.5) return false;
+                    speechSpeed = (float)parsedSpeed;
+                    break;
                 case "session.reveal-submission":
                     command = PcCommand.SessionRevealSubmission;
-                    if (!ExactKeys(payload, "submissionId")
+                    if (!HasRequiredAndOptionalKeys(payload, ["submissionId"], ["allowPartial"])
                         || !ReadText(payload.GetProperty("submissionId"), 256, out submissionId)) return false;
+                    if (payload.TryGetProperty("allowPartial", out var allowPartialProp)
+                        && !ReadBool(allowPartialProp, out allowPartial)) return false;
                     break;
                 case "session.send-private-clue":
                     command = PcCommand.SessionSendPrivateClue;
@@ -426,7 +456,8 @@ public sealed class PcIpcGuard
             }
             request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit,
                 tabletEdit, sourcePreview, confirmIntro, themeLight, submissionId, materialIds, overrideCheckpointGate,
-                targetRoleId, targetCardId, bgmVolume, checkpointUpdate, proactiveEnabled, mentionOnly, coverInput, keepSeats);
+                targetRoleId, targetCardId, bgmVolume, checkpointUpdate, proactiveEnabled, mentionOnly, coverInput, keepSeats,
+                countdownMinutes, allowPartial, speechSpeed);
             error = "";
             return true;
         }

@@ -571,7 +571,8 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
         Assert.Equal(2, emitted.Count);
         Assert.Equal(1, coalescer.ImmediateCount);
         Assert.Contains("\"isSpeaking\":false", emitted[1], StringComparison.Ordinal);
-        Assert.DoesNotContain("\"currentIndex\":", emitted[1], StringComparison.Ordinal);
+        Assert.Contains("\"currentIndex\":2", emitted[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("\"hostAutonomyMode\":", emitted[1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1056,7 +1057,13 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
         Assert.False(wireSession.TryGetProperty("backfillableMaterialIds", out _));
         Assert.False(wireSession.TryGetProperty("checkpointGateBlocked", out _));
         Assert.False(wireHost.TryGetProperty("hostAutonomyMode", out _));
-        Assert.False(wireHost.TryGetProperty("cuePlaybackCursor", out _));
+        Assert.True(wireHost.TryGetProperty("cuePlaybackCursor", out var wireCursor));
+        Assert.Equal(snap.Host.CuePlaybackCursor.PhaseId, wireCursor.GetProperty("phaseId").GetString());
+        Assert.Equal(snap.Host.CuePlaybackCursor.CurrentIndex, wireCursor.GetProperty("currentIndex").GetInt32());
+        Assert.Equal(snap.Host.CuePlaybackCursor.PlayheadStatus.ToString(), wireCursor.GetProperty("playheadStatus").GetString());
+        Assert.True(wireHost.TryGetProperty("canResumeScript", out _));
+        Assert.True(wireHost.TryGetProperty("canSkipOneScriptStep", out _));
+        Assert.True(wireHost.TryGetProperty("canPauseScript", out _));
 
         // PC IPC: host.flow-state 独立暴露混合控流状态
         var flowJson = JsonSerializer.Serialize(new

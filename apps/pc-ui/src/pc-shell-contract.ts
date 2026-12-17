@@ -1,7 +1,7 @@
 import { readPalette, type PalettePair } from '../../../design/tokens/runtimePalette'
 import type { PcPackageKey } from './webview2-adapter'
 export const emptyCommands=[
-  'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.opening','host.toggle-bgm','host.toggle-bgm-play','host.toggle-phase-audio','host.replay-script','host.skip-script','host.compact',
+  'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.opening','host.toggle-bgm','host.toggle-bgm-play','host.toggle-phase-audio','host.replay-script','host.skip-script','host.resume-script','host.skip-one-script','host.pause-script','host.countdown-pause','host.countdown-resume','host.countdown-cancel','host.compact',
   'host.confirm-correction','host.dismiss-correction','host.load-earlier-messages','session.start','session.advance','session.revert','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','session.dispatch-private-audio','settings.refresh-models',
   'settings.cancel-enrollment','settings.refresh-enrollment','settings.delete-enrollment','settings.toggle-feedback',
@@ -23,7 +23,10 @@ export type PcActionRequest=
   |{command:'host.replay';payload:{text:string}}
   |{command:'host.select-bgm';payload:{trackId:string}}
   |{command:'host.set-bgm-volume';payload:{volume:number}}
-  |{command:'session.reveal-submission';payload:{submissionId:string}}
+  |{command:'host.countdown-start';payload:{minutes:number}}
+  |{command:'host.countdown-extend';payload:{minutes:number}}
+  |{command:'host.set-speech-speed';payload:{speed:number}}
+  |{command:'session.reveal-submission';payload:{submissionId:string;allowPartial?:boolean}}
   |{command:'session.confirm-restart';payload:{keepSeats?:boolean}}
   |{command:'session.send-private-clue';payload:{roleId:string;cardId:string}}
   |{command:'window.zoom';payload:{zoom:number}}
@@ -40,7 +43,8 @@ export type PcPhase={number:number;title:string;isCurrent:boolean;isPast:boolean
 export type PcPrivateClueOption={cardId:string;label:string;groupName:string;recipientRoleId?:string|null;imageUrl?:string;ratio?:number}
 export type PcReleasedMaterialImage={materialId:string;imageUrl?:string}
 export type PcPrivateClueReceipt={roleId:string;cardId:string;label:string;phaseId:string}
-export type PcSubmissionProgress={submissionId:string;title:string;submittedCount:number;requiredCount:number;allCollected:boolean;revealed:boolean;unlockMaterialIds:string[];choiceResults?:{label:string;count:number}[];passcodes?:{roleIndex:number;code:string}[];textAnswers?:{roleIndex:number;answer:string}[]}
+export type PcSubmissionSeatStatus={roleIndex:number;roleId:string;submitted:boolean}
+export type PcSubmissionProgress={submissionId:string;title:string;submittedCount:number;requiredCount:number;allCollected:boolean;revealed:boolean;unlockMaterialIds:string[];choiceResults?:{label:string;count:number}[];passcodes?:{roleIndex:number;code:string}[];textAnswers?:{roleIndex:number;answer:string}[];seatStatuses?:PcSubmissionSeatStatus[]}
 export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[];phaseElapsedSeconds?:number;publicCoverHash?:string;paletteOverrides?:PalettePair;releasedMaterialImages?:PcReleasedMaterialImage[];seatedCount?:number;unsealedPagesCount?:number;messageCount?:number;sessionElapsedBaseSeconds?:number;sessionClockRunning?:boolean;sessionActiveSinceUtc?:string|null;phaseClockBaseElapsedSeconds?:number}
 export type PcMessageAudio={kind:'recording'|'replay';label:string;url:string;durationSeconds:number}
 export type PcDictationClip={id:string;url:string;durationSeconds:number}
@@ -48,12 +52,16 @@ export type PcHostMessage={id:string;author:string;text:string;speechState:strin
 export type PcBgmTrack={id:string;title:string;phaseTitle:string}
 export type PcCheckpointItem={index:number;label:string;solved:boolean}
 export type PcHintTopicState={topicLabel:string;hintLevelGiven:number;maxHintLevel:number;isExhausted:boolean;isSolved:boolean}
-export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;speakingMessageId?:string|null;hintTopics?:string[];hintTopicStates?:PcHintTopicState[];checkpointItems?:PcCheckpointItem[];proactiveSpeechEnabled?:boolean;tabletMentionOnly?:boolean;speechPaused?:boolean;currentBgmId?:string|null;currentBgmName?:string|null;bgmMuted?:boolean;bgmPaused?:boolean;bgmVolume?:number;bgmTracks?:PcBgmTrack[];scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
+export type PcCuePlayheadStatus='Standby'|'Running'|'Paused'|'Faulted'|'Completed'|'Skipped'
+export type PcCuePlaybackCursor={phaseId:string;currentIndex:number;playheadStatus:PcCuePlayheadStatus;committedSpeechIndices:number[];lastError?:string|null}
+export type PcCountdownStatus='Idle'|'Running'|'Paused'|'Expired'
+export type PcCountdownState={status:PcCountdownStatus;totalSeconds:number;remainingSeconds:number;targetUtc?:string|null;version:number}
+export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;countdown?:PcCountdownState|null;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;speakingMessageId?:string|null;hintTopics?:string[];hintTopicStates?:PcHintTopicState[];checkpointItems?:PcCheckpointItem[];proactiveSpeechEnabled?:boolean;tabletMentionOnly?:boolean;speechPaused?:boolean;currentBgmId?:string|null;currentBgmName?:string|null;bgmMuted?:boolean;bgmPaused?:boolean;bgmVolume?:number;bgmTracks?:PcBgmTrack[];scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;cuePlaybackCursor?:PcCuePlaybackCursor|null;canResumeScript?:boolean;canSkipOneScriptStep?:boolean;canPauseScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
 export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]|null}
 export type PcVoice={id:string;label:string}
 export type PcDiagnosticItem={status:'ok'|'warn'|'error'|'idle';errorCode:string;summary:string;detail:string;elapsedMs:number;setupCommand?:string;folderPath?:string;missingItems?:string[]}
 export type PcDiagnosticsState={checking:boolean;checkedAt?:string|null;mineru?:PcDiagnosticItem|null;ocr?:PcDiagnosticItem|null;dictation?:PcDiagnosticItem|null}
-export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;mineruAvailable?:boolean;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null;voiceStep?:string;recordingVoice?:boolean;ownVoice?:boolean;feedback?:boolean;experienceJson?:string|null;experienceStatus?:string;presets?:string[];updateStatus?:string;updateCheckBusy?:boolean;diagnostics?:PcDiagnosticsState|null}
+export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;mineruAvailable?:boolean;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null;voiceStep?:string;recordingVoice?:boolean;ownVoice?:boolean;feedback?:boolean;experienceJson?:string|null;experienceStatus?:string;presets?:string[];updateStatus?:string;updateCheckBusy?:boolean;diagnostics?:PcDiagnosticsState|null;speechSpeed?:number}
 type PcChoice={value:string;label:string}
 type PcCheckedRow={label:string;checked:boolean}
 type PcWizardGroup={name:string;pageCount:number;kind:string;options?:PcChoice[]}
@@ -118,9 +126,10 @@ const object=(fields:Record<string,Validator>):Validator=>v=>{
 const action=object({command:str,label:str,enabled:bool})
 const phase=object({number:int,title:str,isCurrent:bool,isPast:bool,status:str})
 const sessionFields={hasSession:bool,sessionId:nullable(str),revision:int,state:str,label:str,title:str,phaseTitle:str,guidance:str,status:str,statusIsSuccess:bool,phases:array(phase),conditions:array(str),pendingMaterials:array(str),releasedMaterials:array(str),revealedText:nullable(str),restartWarning:nullable(str),actions:array(action)}
+const submissionSeatStatus=object({roleIndex:int,roleId:str,submitted:bool})
 const submissionProgress=strictObject(
   {submissionId:str,title:str,submittedCount:int,requiredCount:int,allCollected:bool,revealed:bool,unlockMaterialIds:array(str)},
-  {choiceResults:array(object({label:str,count:int})),passcodes:array(object({roleIndex:int,code:str})),textAnswers:array(object({roleIndex:int,answer:str}))}
+  {choiceResults:array(object({label:str,count:int})),passcodes:array(object({roleIndex:int,code:str})),textAnswers:array(object({roleIndex:int,answer:str})),seatStatuses:array(submissionSeatStatus)}
 )
 const privateClueOption=strictObject({cardId:str,label:str,groupName:str},{recipientRoleId:nullable(str),imageUrl:v=>typeof v==='string'&&/^\/card-image\/[a-f0-9]{64}$/.test(v),ratio:v=>typeof v==='number'&&Number.isFinite(v)&&v>0.2&&v<4})
 const privateClueReceipt=object({roleId:str,cardId:str,label:str,phaseId:str})
@@ -156,7 +165,7 @@ const diagnosticsState:Validator=strictObject(
   {checking:bool},
   {checkedAt:nullable(str),mineru:nullable(diagnosticItem),ocr:nullable(diagnosticItem),dictation:nullable(diagnosticItem)}
 )
-const setupLegacy:Validator=v=>object(setupFields)(v)||object({...setupFields,lastSelectedPackageId:nullable(str)})(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,lastSelectedPackageId:nullable(str)})(v)||strictObject(setupDictationFields,{lastSelectedPackageId:nullable(str),cloudVoiceNote:nullable(str),voiceStep:str,recordingVoice:bool,ownVoice:bool,feedback:bool,experienceJson:nullable(str),experienceStatus:str,presets:array(str),updateStatus:str,updateCheckBusy:bool,diagnostics:nullable(diagnosticsState)})(v)
+const setupLegacy:Validator=v=>object(setupFields)(v)||object({...setupFields,lastSelectedPackageId:nullable(str)})(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,lastSelectedPackageId:nullable(str)})(v)||strictObject(setupDictationFields,{lastSelectedPackageId:nullable(str),cloudVoiceNote:nullable(str),voiceStep:str,recordingVoice:bool,ownVoice:bool,feedback:bool,experienceJson:nullable(str),experienceStatus:str,presets:array(str),updateStatus:str,updateCheckBusy:bool,diagnostics:nullable(diagnosticsState),speechSpeed:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0.8&&x<=1.5})(v)
 const setup:Validator=v=>{
   if(!isRecord(v))return false
   let rest=v
@@ -164,6 +173,11 @@ const setup:Validator=v=>{
     const {motion,...withoutMotion}=rest
     if(!bool(motion))return false
     rest=withoutMotion
+  }
+  if(Object.hasOwn(rest,'speechSpeed')){
+    const {speechSpeed,...withoutSpeed}=rest
+    if(typeof speechSpeed!=='number'||!Number.isFinite(speechSpeed)||speechSpeed<0.8||speechSpeed>1.5)return false
+    rest=withoutSpeed
   }
   if(!Object.hasOwn(rest,'mineruAvailable'))return setupLegacy(rest)
   const {mineruAvailable,...legacy}=rest
@@ -192,11 +206,22 @@ function strictObject(required:Record<string,Validator>,optional:Record<string,V
   }
 }
 function isRecord(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='object'&&!Array.isArray(v)}
+const cuePlayheadStatus:Validator=x=>x==='Standby'||x==='Running'||x==='Paused'||x==='Faulted'||x==='Completed'||x==='Skipped'
+const cuePlaybackCursor:Validator=strictObject(
+  {phaseId:str,currentIndex:int,playheadStatus:cuePlayheadStatus,committedSpeechIndices:array(int)},
+  {lastError:nullable(str)}
+)
+const countdownStatus:Validator=x=>x==='Idle'||x==='Running'||x==='Paused'||x==='Expired'
+const countdownState:Validator=strictObject(
+  {status:countdownStatus,totalSeconds:int,remainingSeconds:int,version:int},
+  {targetUtc:nullable(isoUtcTimestamp)}
+)
 const host:Validator=strictObject(hostFields,{
   dictationPartial:str,
   dictationLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1,
   dictationProcessing:bool,
   countdownStatus:str,
+  countdown:nullable(countdownState),
   currentSpeechSentenceIndex:nullable(int),
   currentSpeechSentenceText:nullable(str),
   currentSpeechSentenceStart:nullable(int),
@@ -216,6 +241,10 @@ const host:Validator=strictObject(hostFields,{
   scriptedPerformanceActive:bool,
   canReplayScript:bool,
   canSkipScript:bool,
+  cuePlaybackCursor:nullable(cuePlaybackCursor),
+  canResumeScript:bool,
+  canSkipOneScriptStep:bool,
+  canPauseScript:bool,
   canToggleBgmMute:bool,
   dictationClip:nullable(object({id:str,url:str,durationSeconds:num})),
   hasEarlierMessages:bool,
@@ -249,7 +278,7 @@ export function isReceipt(v:unknown):v is PcCommandReceipt{return object({accept
 export function isEmptyCommand(v:string):v is EmptyCommand{return (emptyCommands as readonly string[]).includes(v)}
 export function isIdempotentRetrySafeCommand(v:string):v is IdempotentRetrySafeCommand{return (idempotentRetrySafeCommands as readonly string[]).includes(v)}
 export function getCommandRetrySafety(v:string):CommandRetrySafety{return isIdempotentRetrySafeCommand(v)?'safe-idempotent':'non-idempotent'}
-export function isSerializedSettingsOrZoomCommand(v:string):boolean{return v.startsWith('settings.')||v==='window.zoom'||v==='host.set-bgm-volume'}
+export function isSerializedSettingsOrZoomCommand(v:string):boolean{return v.startsWith('settings.')||v==='window.zoom'||v==='host.set-bgm-volume'||v==='host.set-speech-speed'}
 export function isMineruReadinessProbeData(v:unknown):v is PcMineruReadinessProbeData{return mineruReadinessProbeData(v)}
 export function deriveFallbackMineruReadiness(
   setup?:Pick<PcSetupState,'mineruAvailable'|'mineruExecutable'|'ocrPythonPath'|'diagnostics'>|null,
