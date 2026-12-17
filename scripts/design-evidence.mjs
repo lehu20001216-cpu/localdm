@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { assertRealBookMetadata, scanForSyntheticContent } from './real-book-guard.mjs'
 
 export function digest(data) {
   return createHash('sha256').update(data).digest('hex')
@@ -10,8 +11,40 @@ export function evidenceFiles(files) {
   return files.map(file => ({ file: path.resolve(file), sha256: digest(fs.readFileSync(file)) }))
 }
 
+function assertRunRealBookIntegrity(run, label = '验收记录') {
+  if (!run || typeof run !== 'object') throw Error(`${label} 非法`)
+  if (run.mode !== 'real-books') {
+    throw Error(`${label} 仅允许 real-books 实本模式（禁止 ${run.mode || '空模式'} / synthetic / webview2 等非实本模式）`)
+  }
+  const bookSource = run.realBook || run.provenance?.bookSource
+  assertRealBookMetadata(bookSource, label)
+  const scan = scanForSyntheticContent({
+    mode: run.mode,
+    realBook: run.realBook,
+    bookSource: run.provenance?.bookSource,
+    books: run.books,
+    results: (run.results || []).map(r => ({
+      pageId: r.pageId,
+      syntheticViolations: r.syntheticViolations,
+      fallbackViolations: r.fallbackViolations,
+    })),
+  })
+  if (!scan.ok) {
+    throw Error(`${label} 命中合成或占位黑名单：${scan.hits.map(h => h.detail).join('；')}`)
+  }
+  for (const r of run.results || []) {
+    if (Array.isArray(r.syntheticViolations) && r.syntheticViolations.length) {
+      throw Error(`${label} 页面 ${r.pageId} 检出合成剧本/角色违规：${r.syntheticViolations.map(v => v.detail || v).join('；')}`)
+    }
+    if (Array.isArray(r.fallbackViolations) && r.fallbackViolations.length) {
+      throw Error(`${label} 页面 ${r.pageId} 检出纯色块/字母圆圈占位回退：${r.fallbackViolations.map(v => v.detail || v).join('；')}`)
+    }
+  }
+}
+
 // One immutable result per run. Retesting a page supersedes only that page in that mode.
 export function saveRun(root, verdict, files) {
+  assertRunRealBookIntegrity(verdict, `saveRun(${verdict?.mode || 'unknown'})`)
   const dir = path.join(root, verdict.uiHash)
   fs.mkdirSync(dir, { recursive: true })
   const id = Date.now() + '-' + randomUUID()
@@ -20,15 +53,18 @@ export function saveRun(root, verdict, files) {
   return id
 }
 
+// 全量 PC 与平板页面均强制要求真实剧本（real-books），彻底移除 synthetic 合成回退项与多余 webview2 死锁项。
+// PC 端 real-books 实跑本身已通过 --cdp 连接真实 WebView2 宿主。
 export function requiredChecks(platform, pages) {
-  return pages.flatMap(page => platform === 'rn' ? ['rn-web:' + page] : [
-    'synthetic:' + page, 'webview2:' + page,
-    ...(['pc/library', 'pc/detail'].includes(page) ? ['real-books:' + page] : []),
-  ])
+  if (!['pc', 'rn'].includes(platform)) throw Error(`未知平台：${platform}`)
+  return pages.map(page => 'real-books:' + page)
 }
 
 export function verifiedRuns(root, uiHash, required) {
   if (!required.length) throw Error('验收范围为空')
+  if (required.some(key => !key.startsWith('real-books:'))) {
+    throw Error('验收硬门禁仅接受 real-books:* 作为放行条件，禁止 synthetic:* 或其他非实本模式')
+  }
   const dir = path.join(root, uiHash)
   const byPage = new Map()
   for (const name of (fs.existsSync(dir) ? fs.readdirSync(dir) : []).sort()) {
@@ -36,6 +72,7 @@ export function verifiedRuns(root, uiHash, required) {
     const raw = fs.readFileSync(path.join(dir, name))
     const run = JSON.parse(raw)
     if (run.uiHash !== uiHash || name !== run.id + '.json') throw Error('验收记录与版本不匹配')
+    if (run.mode !== 'real-books') continue
     for (const result of run.results) {
       const key = run.mode + ':' + result.pageId
       const prior = byPage.get(key)
@@ -50,6 +87,7 @@ export function verifiedRuns(root, uiHash, required) {
   return required.map(key => {
     const { run, hash } = byPage.get(key)
     if (!checked.has(hash)) {
+      assertRunRealBookIntegrity(run, `verifiedRuns(${key})`)
       if (!run.files?.length || run.files.some(f => !fs.existsSync(f.file) || digest(fs.readFileSync(f.file)) !== f.sha256))
         throw Error('印样缺失或已改变 ' + key)
       checked.add(hash)

@@ -1166,7 +1166,7 @@ describe('Rich Chat UI 组件与页面', () => {
 
   test('测试音源仍展示由元数据提供的标题', withDom(async (container, root) => {
     await act(async () => {
-      root.render(<AudioProgressPill title="阶段语音标题" source="parity://sample" durationSeconds={13} accessibilityLabel="阶段语音" />);
+      root.render(<AudioProgressPill title="阶段语音标题" source="/tablet/audio/sample" durationSeconds={13} accessibilityLabel="阶段语音" />);
     });
     expect(container.textContent).toContain('阶段语音标题');
   }));

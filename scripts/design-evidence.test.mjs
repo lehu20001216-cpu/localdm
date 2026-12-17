@@ -4,38 +4,170 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { saveRun, requiredChecks, verifiedRuns, assertSignoff } from './design-evidence.mjs'
-import { endpoint, catalog } from './design-webview.mjs'
+import { endpoint, catalog, buildBookDetailFilename } from './design-webview.mjs'
+import {
+  validateRealBookPackage,
+  scanForSyntheticContent,
+  validateVersionedFilename,
+  validateTabletRealBookCatalog,
+} from './real-book-guard.mjs'
 
-test('同一版本的模拟、实本、宿主和子集不能互相覆盖', async t => {
+const SAMPLE_REAL_BOOK = {
+  title: '雪夜庄园实本测试卷',
+  packageHash: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
+  sourceType: 'real-book',
+}
+
+test('PC requiredChecks 无 webview2 死锁，saveRun/verifiedRuns 拦截 synthetic 与 webview2 等非 real-books 模式', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'evidence-'))
   t.after(() => fs.rmSync(root, { force: true, recursive: true }))
   const file = path.join(root, 'proof.png')
   fs.writeFileSync(file, 'original')
   const pages = ['pc/library', 'pc/host']
   const required = requiredChecks('pc', pages)
+  assert.deepEqual(required, ['real-books:pc/library', 'real-books:pc/host'])
+  assert.ok(required.every(k => k.startsWith('real-books:')))
+
   const check = () => verifiedRuns(root, 'version', required)
-  const add = (mode, list, passed = true) => saveRun(root, {
-    uiHash: 'version', mode, results: list.map(pageId => ({ pageId, passed })),
+  const add = (mode, list, passed = true, extra = {}) => saveRun(root, {
+    uiHash: 'version',
+    mode,
+    ...(mode === 'real-books' ? { realBook: SAMPLE_REAL_BOOK } : {}),
+    ...extra,
+    results: list.map(pageId => ({ pageId, passed })),
   }, [file])
-  add('synthetic', pages)
+
+  // synthetic、webview2、空模式在 saveRun 与 verifiedRuns 均被硬拦截（杜绝绕过 bookSource 校验）
+  assert.throws(() => add('synthetic', pages), /real-books/)
+  assert.throws(() => add('webview2', pages), /real-books/)
+  assert.throws(() => add('webview2', pages, true, { realBook: SAMPLE_REAL_BOOK }), /real-books/)
+  assert.throws(() => add('', pages), /real-books/)
+  assert.throws(() => verifiedRuns(root, 'version', ['synthetic:pc/library']), /real-books/)
+  assert.throws(() => verifiedRuns(root, 'version', ['webview2:pc/library']), /real-books/)
+
+  // 仅覆盖部分页面的实本记录不能放行全部页面
   add('real-books', pages.slice(0, 1))
-  add('webview2', pages.slice(0, 1))
-  assert.throws(check, /webview2:pc\/host/)
-  add('webview2', pages.slice(1))
+  assert.throws(check, /real-books:pc\/host/)
+  // 补齐其余 PC 页面 real-books 后直接通过，不再被 webview2:* 死锁
+  add('real-books', pages.slice(1))
+
   const runs = check()
+  assert.equal(runs.length, 2)
   const sign = { userQuote: '同意这组印样', review: 'review', platform: 'pc', uiHash: 'version', runs }
   assertSignoff(sign, 'version', 'pc', runs)
   assert.throws(() => assertSignoff(sign, 'version', 'rn', runs))
   assert.throws(() => verifiedRuns(root, 'other', required))
   assert.throws(() => verifiedRuns(root, 'version', []))
   await new Promise(resolve => setTimeout(resolve, 5))
-  add('synthetic', ['pc/host'], false)
-  assert.throws(check, /未通过 synthetic:pc\/host/)
+  add('real-books', ['pc/host'], false)
+  assert.throws(check, /未通过 real-books:pc\/host/)
   await new Promise(resolve => setTimeout(resolve, 5))
-  add('synthetic', ['pc/host'])
+  add('real-books', ['pc/host'])
   assert.throws(() => assertSignoff(sign, 'version', 'pc', check()))
   fs.writeFileSync(file, 'changed')
   assert.throws(check, /印样/)
+})
+
+test('captureBooks 输出文件名含当前 HEAD SHA 且不与 book.hash/runId 冲突，平板实本目录校验拦截合成数据', () => {
+  const headSha = 'e44e495715c8f2849f7ea76ca5a79bdce876001e'
+  const file = buildBookDetailFilename(
+    { title: '雪夜庄园实本测试卷', hash: 'deadbeefcafebabe1234567890abcdef1234567890abcdef1234567890abcdef' },
+    0,
+    { gitHead: headSha, runId: 'a1b2c3d4' },
+  )
+  const ver = validateVersionedFilename(file, headSha)
+  assert.equal(ver.ok, true, `captureBooks filename ${file} failed validation: ${ver.reason}`)
+  assert.ok(file.includes(headSha.slice(0, 7)))
+
+  // 平板 /api/catalog 实本校验：拒绝雨停之前、合成角色、空剧名、与 --books-root 不一致
+  const realBook = { bookTitle: '雪夜庄园实本测试卷' }
+  assert.throws(() => validateTabletRealBookCatalog({ storyTitle: '雨停之前', roles: [{ name: '林默' }] }, realBook), /合成剧本/)
+  assert.throws(() => validateTabletRealBookCatalog({ storyTitle: '雪夜庄园实本测试卷', roles: [{ name: '合成角色 1' }] }, realBook), /黑名单/)
+  assert.throws(() => validateTabletRealBookCatalog({ storyTitle: '其他剧本', roles: [{ name: '林默' }] }, realBook), /不一致/)
+  assert.throws(() => validateTabletRealBookCatalog({ storyTitle: '雪夜庄园实本测试卷', roles: [] }, realBook), /角色列表/)
+  const okCat = validateTabletRealBookCatalog({ storyTitle: '雪夜庄园实本测试卷', roles: [{ name: '林默' }, { name: '苏禾' }] }, realBook)
+  assert.equal(okCat.storyTitle, '雪夜庄园实本测试卷')
+  assert.equal(okCat.roleCount, 2)
+})
+
+test('全量 PC 与平板所有页面均强制要求 real-books，拦截合成角色/占位标记与缺失实本资产', t => {
+  const allPc = ['pc/library', 'pc/all', 'pc/detail', 'pc/wizard', 'pc/prep', 'pc/host', 'pc/send', 'pc/truth', 'pc/settings', 'pc/voice']
+  const allRn = ['rn/connect', 'rn/lobby', 'rn/pick', 'rn/wait', 'rn/download', 'rn/book', 'rn/manual', 'rn/cards', 'rn/talk', 'rn/whisper']
+
+  const pcReq = requiredChecks('pc', allPc)
+  const rnReq = requiredChecks('rn', allRn)
+  for (const p of allPc) {
+    assert.ok(pcReq.includes(`real-books:${p}`), `missing real-books requirement for ${p}`)
+    assert.ok(!pcReq.includes(`synthetic:${p}`), `synthetic must not be required for ${p}`)
+  }
+  for (const p of allRn) {
+    assert.ok(rnReq.includes(`real-books:${p}`), `missing real-books requirement for ${p}`)
+    assert.ok(!rnReq.includes(`rn-web:${p}`), `rn-web must not replace real-books for ${p}`)
+  }
+
+  // 验证平板实本闭环与缺实本元数据拦截
+  const evRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'rn-evidence-'))
+  t.after(() => fs.rmSync(evRoot, { force: true, recursive: true }))
+  const pngFile = path.join(evRoot, 'rn-pick.png')
+  fs.writeFileSync(pngFile, 'rn-img')
+
+  assert.throws(() => saveRun(evRoot, {
+    uiHash: 'v-rn',
+    mode: 'real-books',
+    results: [{ pageId: 'rn/pick', passed: true }],
+  }, [pngFile]), /bookSource/)
+
+  assert.throws(() => saveRun(evRoot, {
+    uiHash: 'v-rn',
+    mode: 'real-books',
+    realBook: { ...SAMPLE_REAL_BOOK, title: '灯塔回声' },
+    results: [{ pageId: 'rn/pick', passed: true }],
+  }, [pngFile]), /合成剧本/)
+
+  assert.throws(() => saveRun(evRoot, {
+    uiHash: 'v-rn',
+    mode: 'real-books',
+    realBook: SAMPLE_REAL_BOOK,
+    results: [{ pageId: 'rn/pick', passed: true, syntheticViolations: [{ detail: '命中矢泽理惠' }] }],
+  }, [pngFile]), /矢泽理惠|合成/)
+
+  assert.throws(() => saveRun(evRoot, {
+    uiHash: 'v-rn',
+    mode: 'real-books',
+    realBook: SAMPLE_REAL_BOOK,
+    results: [{ pageId: 'rn/pick', passed: true, fallbackViolations: [{ detail: '检出 .av-fallback 字母圆圈' }] }],
+  }, [pngFile]), /占位|av-fallback|字母圆圈/)
+
+  // 黑名单扫描覆盖合成剧本、合成角色（矢泽理惠/神谷修）与纯色块/字母圆圈标记
+  for (const bad of ['矢泽理惠', '神谷修', '灯塔回声', '雨停之前', 'fixtures/synthetic/images/01-cover.png', 'av-fallback', 'pg-placeholder', 'letter-circle', 'data-fallback="true"', '纯色占位']) {
+    const scan = scanForSyntheticContent(bad)
+    assert.equal(scan.ok, false, `expected blacklist hit for ${bad}`)
+  }
+
+  // validateRealBookPackage：缺失目录、指向 fixtures/synthetic、缺素材、含合成角色名均硬拦截
+  assert.throws(() => validateRealBookPackage(''), /缺少真实剧本包目录/)
+  assert.throws(() => validateRealBookPackage(path.join(evRoot, 'does-not-exist')), /不存在/)
+  const synthDir = path.join(evRoot, 'fixtures', 'synthetic')
+  fs.mkdirSync(path.join(synthDir, 'packages'), { recursive: true })
+  assert.throws(() => validateRealBookPackage(synthDir), /合成夹具目录/)
+
+  const bookRoot = path.join(evRoot, 'real-book-case')
+  fs.mkdirSync(path.join(bookRoot, 'packages'), { recursive: true })
+  // 含合成角色名 -> 拦截
+  fs.writeFileSync(path.join(bookRoot, 'packages', 'fake.json'), JSON.stringify({ Title: '测试卷', Roles: ['矢泽理惠', '神谷修'] }))
+  assert.throws(() => validateRealBookPackage(bookRoot), /矢泽理惠|神谷修/)
+
+  // 改为干净非商业测试实本包，但缺少 assets/public-covers -> 拦截（禁止静默降级为纯色块/字母圆圈）
+  fs.rmSync(path.join(bookRoot, 'packages', 'fake.json'))
+  fs.writeFileSync(path.join(bookRoot, 'packages', 'clean.json'), JSON.stringify({ Title: '孤岛钟声测试卷', Roles: ['林默', '苏禾'] }))
+  assert.throws(() => validateRealBookPackage(bookRoot), /缺少必需图片素材/)
+
+  // 补齐真实非空封面素材后通过
+  fs.mkdirSync(path.join(bookRoot, 'public-covers'), { recursive: true })
+  fs.writeFileSync(path.join(bookRoot, 'public-covers', 'cover.png'), Buffer.from([137, 80, 78, 71, 1, 2, 3, 4]))
+  const okPkg = validateRealBookPackage(bookRoot, '孤岛钟声测试卷')
+  assert.equal(okPkg.bookTitle, '孤岛钟声测试卷')
+  assert.equal(okPkg.assetCount, 1)
 })
 
 test('限定本机 CDP 端口，拒绝无效或远端地址', () => {
@@ -79,7 +211,7 @@ test('阶段检查拒绝未知场景、错误基线和越界未跟踪文件', t 
   t.after(() => fs.rmSync(root, { force: true, recursive: true }))
   const scripts = path.join(root, 'scripts')
   fs.mkdirSync(scripts)
-  for (const name of ['verify-design-oracle', 'design-parity', 'design-evidence', 'design-webview', 'design-task', 'provenance']) {
+  for (const name of ['verify-design-oracle', 'design-parity', 'design-evidence', 'design-webview', 'design-task', 'provenance', 'real-book-guard']) {
     fs.copyFileSync(fileURLToPath(new URL('./' + name + '.mjs', import.meta.url)), path.join(scripts, name + '.mjs'))
   }
   const env = { ...process.env }

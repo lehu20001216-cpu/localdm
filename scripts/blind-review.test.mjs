@@ -1,0 +1,305 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import http from 'node:http'
+import { createRequire } from 'node:module'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  buildVersionedEvidenceFilename,
+  getGitProvenance,
+  stampPngProvenance,
+  writeProvenanceManifest,
+} from './provenance.mjs'
+import { prepareBlindReview } from './prepare-blind-review.mjs'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const pcRequire = createRequire(path.join(here, '../apps/pc-ui/package.json'))
+const { PNG } = pcRequire('pngjs')
+const MINIMAL_PNG = PNG.sync.write(new PNG({ width: 2, height: 2 }))
+
+const CLEAN_BOOK_SOURCE = {
+  title: '雾海庄园实本测试卷',
+  packageHash: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+  sourceType: 'real-book',
+}
+
+function initTempRepo(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-blind-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key]
+  const git = (...args) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=.unused', ...args],
+      { cwd: root, encoding: 'utf8', env },
+    ).trim()
+  git('init', '-q', '-b', 'main')
+  fs.writeFileSync(path.join(root, 'README.md'), 'base\n')
+  git('add', 'README.md')
+  git('commit', '-qm', 'init')
+  return { root, git, env }
+}
+
+function writeOracleBundle(root, oracleDir, overrides = {}) {
+  fs.mkdirSync(oracleDir, { recursive: true })
+  const headProv = getGitProvenance(root)
+  const mode = overrides.mode ?? 'real-books'
+  const bookSource = overrides.bookSource === undefined ? CLEAN_BOOK_SOURCE : overrides.bookSource
+  const prov = {
+    ...headProv,
+    tool: `verify-design-oracle:${mode}`,
+    mode,
+    ...(bookSource ? { bookSource } : {}),
+    ...(overrides.provenance || {}),
+  }
+  const pngName = overrides.pngName || buildVersionedEvidenceFilename('pc-library-pair.png', headProv)
+  const pngBuf = overrides.skipWatermark
+    ? MINIMAL_PNG
+    : stampPngProvenance(MINIMAL_PNG, overrides.pngProvenance || prov)
+  fs.writeFileSync(path.join(oracleDir, pngName), pngBuf)
+
+  const verdict = {
+    mode,
+    realBook: bookSource,
+    provenance: prov,
+    activeWaivers: [],
+    results: overrides.results || [
+      {
+        pageId: 'pc/library',
+        scene: 'library',
+        pairFile: pngName,
+        passed: true,
+        syntheticViolations: [],
+        fallbackViolations: [],
+      },
+    ],
+    ...(overrides.verdictExtra || {}),
+  }
+  fs.writeFileSync(path.join(oracleDir, 'verdict.json'), JSON.stringify(verdict, null, 2))
+  writeProvenanceManifest(oracleDir, prov, [pngName])
+  return { prov, pngName }
+}
+
+test('prepare-blind-review 放行实本带水印印样，拒绝 synthetic/缺水印/黑名单/占位回退', t => {
+  const { root, git, env } = initTempRepo(t)
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  for (const name of ['prepare-blind-review.mjs', 'provenance.mjs', 'real-book-guard.mjs']) {
+    fs.copyFileSync(path.join(here, name), path.join(scriptsDir, name))
+  }
+  git('add', 'scripts')
+  git('commit', '-qm', 'add blind-review scripts')
+
+  const scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-blind-out-'))
+  t.after(() => fs.rmSync(scratchRoot, { recursive: true, force: true }))
+
+  // 1) 合法实本包 -> 通过并产出盲审任务卡
+  const okDir = path.join(scratchRoot, 'oracle-ok')
+  writeOracleBundle(root, okDir)
+  const okRes = prepareBlindReview(root, { oracleDir: okDir, skipSsot: true, requireVersionedNames: true })
+  assert.match(okRes.packet, /Clean-Room IV&V 独立盲审任务卡/)
+  assert.match(okRes.packet, /雾海庄园实本测试卷/)
+
+  // CLI 同样返回 0
+  const cliOk = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'prepare-blind-review.mjs'), '--oracle-dir', okDir, '--skip-ssot', '--require-versioned-names'],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.equal(cliOk.status, 0, cliOk.stderr)
+  assert.match(cliOk.stdout, /雾海庄园实本测试卷/)
+
+  // 2) synthetic 模式 -> 拒收并非 0 退出
+  const synthDir = path.join(scratchRoot, 'oracle-synth')
+  writeOracleBundle(root, synthDir, { mode: 'synthetic' })
+  assert.throws(() => prepareBlindReview(root, { oracleDir: synthDir, skipSsot: true }), /synthetic/)
+  const cliSynth = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'prepare-blind-review.mjs'), '--oracle-dir', synthDir, '--skip-ssot'],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(cliSynth.status, 0)
+  assert.equal(cliSynth.stdout.trim(), '')
+
+  // 3) 缺少 PNG 水印 -> 拒收
+  const noMarkDir = path.join(scratchRoot, 'oracle-nomark')
+  writeOracleBundle(root, noMarkDir, { skipWatermark: true })
+  assert.throws(() => prepareBlindReview(root, { oracleDir: noMarkDir, skipSsot: true }), /缺少有效的 git HEAD/)
+
+  // 4) 命中合成角色名（矢泽理惠 / 神谷修）-> 拒收
+  const fakeCharDir = path.join(scratchRoot, 'oracle-fake-char')
+  writeOracleBundle(root, fakeCharDir, {
+    verdictExtra: { notes: '角色：矢泽理惠、神谷修' },
+  })
+  assert.throws(() => prepareBlindReview(root, { oracleDir: fakeCharDir, skipSsot: true }), /矢泽理惠|神谷修/)
+
+  // 5) 命中纯色块 / 字母圆圈占位回退 -> 拒收
+  const fallbackDir = path.join(scratchRoot, 'oracle-fallback')
+  writeOracleBundle(root, fallbackDir, {
+    results: [
+      {
+        pageId: 'pc/detail',
+        scene: 'detail',
+        passed: false,
+        syntheticViolations: [],
+        fallbackViolations: [{ ruleId: 'real-book-placeholder-dom', detail: '检出字母圆圈占位头像（.av-fallback）' }],
+      },
+    ],
+  })
+  assert.throws(() => prepareBlindReview(root, { oracleDir: fallbackDir, skipSsot: true }), /av-fallback|字母圆圈|占位/)
+
+  // 6) 默认 CLI / API 拒绝无版本号 PNG 文件名（requireVersionedNames 默认开启）
+  const unverDir = path.join(scratchRoot, 'oracle-unversioned')
+  writeOracleBundle(root, unverDir, { pngName: 'pc-library-pair.png' })
+  assert.throws(() => prepareBlindReview(root, { oracleDir: unverDir, skipSsot: true }), /缺少当前提交版本号/)
+  const cliUnver = spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'prepare-blind-review.mjs'), '--oracle-dir', unverDir, '--skip-ssot'],
+    { cwd: root, encoding: 'utf8', env },
+  )
+  assert.notEqual(cliUnver.status, 0)
+  assert.equal(cliUnver.stdout.trim(), '')
+
+  // 7) 推进 HEAD 后，过期旧图被拒收
+  fs.writeFileSync(path.join(root, 'README.md'), 'updated\n')
+  git('add', 'README.md')
+  git('commit', '-qm', 'advance head')
+  assert.throws(() => prepareBlindReview(root, { oracleDir: okDir, skipSsot: true }), /疑似旧图误导/)
+})
+
+test('verify-design-oracle --live 零静默回退：缺 --books-root、指向合成夹具或缺少素材时立即非 0 退出', t => {
+  const { root, env } = initTempRepo(t)
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  for (const name of ['verify-design-oracle.mjs', 'design-parity.mjs', 'design-evidence.mjs', 'design-webview.mjs', 'provenance.mjs', 'real-book-guard.mjs']) {
+    fs.copyFileSync(path.join(here, name), path.join(scriptsDir, name))
+  }
+  fs.mkdirSync(path.join(root, 'apps/pc-ui/dist'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'apps/pc-ui/dist/index.html'), '<!doctype html>\n')
+  fs.copyFileSync(path.join(here, '../apps/pc-ui/package.json'), path.join(root, 'apps/pc-ui/package.json'))
+  fs.symlinkSync(path.join(here, '../node_modules'), path.join(root, 'node_modules'), 'junction')
+  fs.symlinkSync(path.join(here, '../apps/pc-ui/node_modules'), path.join(root, 'apps/pc-ui/node_modules'), 'junction')
+
+  const runOracle = (...args) => spawnSync(
+    process.execPath,
+    [path.join(scriptsDir, 'verify-design-oracle.mjs'), ...args],
+    { cwd: root, encoding: 'utf8', env },
+  )
+
+  // 1) 未传 --books-root -> 必须立即非 0 退出（禁止静默回退 synthetic）
+  const noBooks = runOracle('--live', '--skip-ssot')
+  assert.notEqual(noBooks.status, 0)
+  assert.match(`${noBooks.stdout}\n${noBooks.stderr}`, /缺少真实剧本包目录|禁止静默回退/)
+
+  // 2) 平板 --rn-only 未传 --books-root -> 同样必须非 0 退出
+  const rnNoBooks = runOracle('--live', '--rn-only', '--rn-web-dir', path.join(root, 'rn-web'), '--skip-ssot')
+  assert.notEqual(rnNoBooks.status, 0)
+  assert.match(`${rnNoBooks.stdout}\n${rnNoBooks.stderr}`, /缺少真实剧本包目录|禁止静默回退/)
+
+  // 3) --books-root 指向 fixtures/synthetic -> 拒绝
+  const synthDir = path.join(root, 'fixtures', 'synthetic')
+  fs.mkdirSync(path.join(synthDir, 'packages'), { recursive: true })
+  const synthRun = runOracle('--live', '--books-root', synthDir, '--skip-ssot')
+  assert.notEqual(synthRun.status, 0)
+  assert.match(`${synthRun.stdout}\n${synthRun.stderr}`, /合成夹具目录/)
+
+  // 4) --books-root 存在但缺少 assets/public-covers -> 拒绝（禁止降级纯色块/字母圆圈）
+  const missingAssetsDir = path.join(root, 'books-no-assets')
+  fs.mkdirSync(path.join(missingAssetsDir, 'packages'), { recursive: true })
+  fs.writeFileSync(path.join(missingAssetsDir, 'packages', 'real.json'), JSON.stringify({ Title: '山海实本测试卷' }))
+  const noAssetsRun = runOracle('--live', '--books-root', missingAssetsDir, '--skip-ssot')
+  assert.notEqual(noAssetsRun.status, 0)
+  assert.match(`${noAssetsRun.stdout}\n${noAssetsRun.stderr}`, /缺少必需图片素材/)
+
+  // 5) --books-root 存在且有素材，但 PC 未传 --cdp -> 拒绝（禁止回退合成模拟桥）
+  fs.mkdirSync(path.join(missingAssetsDir, 'assets'), { recursive: true })
+  fs.writeFileSync(path.join(missingAssetsDir, 'assets', 'cover.png'), MINIMAL_PNG)
+  const noCdpRun = runOracle('--live', '--books-root', missingAssetsDir, '--pages', 'pc/host', '--skip-ssot')
+  assert.notEqual(noCdpRun.status, 0)
+  assert.match(`${noCdpRun.stdout}\n${noCdpRun.stderr}`, /必须连接真实 WebView2 宿主/)
+
+  // 6) 平板 --rn-only 提供了 --books-root，但未提供 --tablet-host -> 拒绝（禁止回退到合成 parityShowcase）
+  const rnWebDir = path.join(root, 'rn-web')
+  fs.mkdirSync(rnWebDir, { recursive: true })
+  fs.writeFileSync(path.join(rnWebDir, 'index.html'), '<!doctype html>\n')
+  const rnNoHost = runOracle('--live', '--rn-only', '--rn-web-dir', rnWebDir, '--books-root', missingAssetsDir, '--skip-ssot')
+  assert.notEqual(rnNoHost.status, 0)
+  assert.match(`${rnNoHost.stdout}\n${rnNoHost.stderr}`, /--tablet-host|parityShowcase/)
+
+  // 7) 源码合约验证：verify-design-oracle.mjs 不得再通过 ?parity= 打开合成 parityShowcase
+  const oracleSrc = fs.readFileSync(path.join(scriptsDir, 'verify-design-oracle.mjs'), 'utf8')
+  assert.doesNotMatch(oracleSrc, /goto\([^)]*\?parity=/)
+})
+
+test('verify-design-oracle --live --rn-only 拒绝返回合成剧本（雨停之前）或剧本不匹配的 --tablet-host', async t => {
+  const { root, env } = initTempRepo(t)
+  const scriptsDir = path.join(root, 'scripts')
+  fs.mkdirSync(scriptsDir, { recursive: true })
+  for (const name of ['verify-design-oracle.mjs', 'design-parity.mjs', 'design-evidence.mjs', 'design-webview.mjs', 'provenance.mjs', 'real-book-guard.mjs']) {
+    fs.copyFileSync(path.join(here, name), path.join(scriptsDir, name))
+  }
+  fs.mkdirSync(path.join(root, 'apps/pc-ui'), { recursive: true })
+  fs.copyFileSync(path.join(here, '../apps/pc-ui/package.json'), path.join(root, 'apps/pc-ui/package.json'))
+  fs.symlinkSync(path.join(here, '../node_modules'), path.join(root, 'node_modules'), 'junction')
+  fs.symlinkSync(path.join(here, '../apps/pc-ui/node_modules'), path.join(root, 'apps/pc-ui/node_modules'), 'junction')
+
+  const booksDir = path.join(root, 'real-books')
+  fs.mkdirSync(path.join(booksDir, 'packages'), { recursive: true })
+  fs.mkdirSync(path.join(booksDir, 'assets'), { recursive: true })
+  fs.writeFileSync(path.join(booksDir, 'packages', 'real.json'), JSON.stringify({ Title: '山海实本测试卷' }))
+  fs.writeFileSync(path.join(booksDir, 'assets', 'cover.png'), MINIMAL_PNG)
+
+  const rnWebDir = path.join(root, 'rn-web')
+  fs.mkdirSync(rnWebDir, { recursive: true })
+  fs.writeFileSync(path.join(rnWebDir, 'index.html'), '<!doctype html>\n')
+
+  let catalogPayload = { storyTitle: '雨停之前', storyState: 'Ready', roles: [{ id: 'r1', name: '合成角色 1' }] }
+  const server = http.createServer((req, res) => {
+    if (req.url === '/api/catalog') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(catalogPayload))
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const { port } = server.address()
+
+  const runAsync = args => new Promise(resolve => {
+    const child = spawn(process.execPath, args, { cwd: root, env })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', d => { stdout += d })
+    child.stderr.on('data', d => { stderr += d })
+    child.on('close', status => resolve({ status, stdout, stderr }))
+  })
+
+  const synthHostRes = await runAsync([
+    path.join(scriptsDir, 'verify-design-oracle.mjs'),
+    '--live', '--rn-only',
+    '--rn-web-dir', rnWebDir,
+    '--books-root', booksDir,
+    '--tablet-host', `http://127.0.0.1:${port}`,
+    '--skip-ssot',
+  ])
+  assert.notEqual(synthHostRes.status, 0)
+  assert.match(`${synthHostRes.stdout}\n${synthHostRes.stderr}`, /合成剧本|雨停之前/)
+
+  catalogPayload = { storyTitle: '另一本无关剧本', storyState: 'Ready', roles: [{ id: 'r1', name: '林默' }] }
+  const mismatchHostRes = await runAsync([
+    path.join(scriptsDir, 'verify-design-oracle.mjs'),
+    '--live', '--rn-only',
+    '--rn-web-dir', rnWebDir,
+    '--books-root', booksDir,
+    '--tablet-host', `http://127.0.0.1:${port}`,
+    '--skip-ssot',
+  ])
+  assert.notEqual(mismatchHostRes.status, 0)
+  assert.match(`${mismatchHostRes.stdout}\n${mismatchHostRes.stderr}`, /不一致/)
+})

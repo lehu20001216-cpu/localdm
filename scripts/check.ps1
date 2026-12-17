@@ -198,7 +198,7 @@ try {
             node --test scripts/design-evidence.test.mjs
             Test-Step '验收证据与移植规则'
         }
-        if (!$Plan -and ($staged -match '^(scripts/(check\.ps1|check-selector\.test\.mjs)|apps/tablet-rn/scripts/run-jest-ci\.cjs)$')) {
+        if (!$Plan -and ($allStaged -match '^(scripts/(check\.ps1|check-selector\.test\.mjs)|apps/tablet-rn/scripts/run-jest-ci\.cjs)$')) {
             node --test scripts/check-selector.test.mjs
             Test-Step '增量选测回退与跳过防护契约'
         }
@@ -252,7 +252,7 @@ try {
                 Unmatched = $missing
                 Styles = $styles
                 FullSuite = $fullSuite
-                Typecheck = ($typeOnly -or $missing.Count -gt 0 -or $styles.Count -gt 0 -or $existing.Count -ne $code.Count -or [bool]($paths -match '^(package(-lock)?\.json|tsconfig.*\.json|.*\.d\.ts)$'))
+                Typecheck = ($typeOnly -or $missing.Count -gt 0 -or $styles.Count -gt 0 -or $existing.Count -ne $code.Count -or [bool]($paths -match '^(package(-lock)?\.json|tsconfig.*\.json|eslint\.config\.[cm]?[jt]s|.*\.d\.ts)$'))
             }
         }
         $rn = Get-FrontendScope 'apps/tablet-rn'
@@ -420,7 +420,7 @@ try {
             try {
                 $runner = if ($app -eq 'pc-ui') { 'vitest' } else { 'jest' }
                 # pnpm may hoist each dependency to the workspace root independently.
-                $missingTools = @($runner, 'typescript' | Where-Object {
+                $missingTools = @($runner, 'typescript', 'eslint' | Where-Object {
                     $manifest = "node_modules/$_/package.json"
                     !(Test-Path $manifest -PathType Leaf) -and !(Test-Path (Join-Path $repoRoot $manifest) -PathType Leaf)
                 })
@@ -442,10 +442,8 @@ try {
                 if ($scope.Typecheck -or $Frontend) {
                     pnpm run typecheck
                     Test-Step "$app typecheck"
-                    if ($app -eq 'pc-ui') {
-                        npm run lint
-                        Test-Step 'pc-ui lint'
-                    }
+                    pnpm run lint
+                    Test-Step "$app lint"
                 }
                 $tests = $scope.Tests
                 if ($scope.FullSuite) {
@@ -709,13 +707,20 @@ try {
         }
         Push-Location (Join-Path $repoRoot "apps/tablet-rn")
         try {
-            if (-not (Test-Path 'node_modules/.bin/jest.cmd' -PathType Leaf) -and -not (Test-Path (Join-Path $repoRoot 'node_modules/.bin/jest.cmd') -PathType Leaf)) {
+            $missingTools = @('jest', 'eslint' | Where-Object {
+                $manifest = "node_modules/$_/package.json"
+                !(Test-Path $manifest -PathType Leaf) -and !(Test-Path (Join-Path $repoRoot $manifest) -PathType Leaf)
+            })
+            if ($missingTools.Count) {
                 pnpm --dir $repoRoot install --frozen-lockfile --prefer-offline
                 Test-Step 'tablet-rn pnpm install'
             }
             Write-Host "[tablet-rn] tsc --noEmit"
             npx tsc --noEmit
             Test-Step 'tablet-rn 类型检查'
+            Write-Host "[tablet-rn] lint"
+            pnpm run lint
+            Test-Step 'tablet-rn lint'
             Write-Host "[tablet-rn] jest"
             pnpm run test:ci
             Test-Step 'tablet-rn jest'

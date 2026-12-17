@@ -25,6 +25,7 @@
 - 只预览范围用 `pwsh -File scripts/check.ps1 -Plan`。去掉 `-Plan` 会验证当前工作区相对 HEAD 的改动，含已有的其他任务。小改动优先直接指定测试文件。
 - `-StagedOnly` 只按暂存路径选取，`-Since <提交>` 检查到 HEAD 的差异，`-Branch` 按与 main 的共同基线选择。测试读取磁盘文件，部分暂存时要核对范围。
 - 正式全量用 `pwsh -File scripts/check.ps1 -Full`。仅复用相同干净树的全量记录，`-ForceCheck` 可强制重跑。
+- 平板 RN ESLint 检查：`pnpm run tablet:lint`；增量选测回退与跳过防护契约测试：`node --test scripts/check-selector.test.mjs`。
 - 开发部署用 `pwsh -File scripts/dev-deploy.ps1 -StopRunning -Launch`。默认只做必要构建，`-CheckPcUi` 另跑 PC 前端检查，`-RequireWalk` 只核对已有实本走查记录。
 - 完整构建用 `dotnet build LocalDm.slnx`（已开启 `UseArtifactsOutput`，导入 `. scripts/workspace-env.ps1` 后构建产物、运行态与审计缓存统一落到树外 `LOCALDM_STATE_ROOT`，源码树内零堆积）。
 - 前端单仓用 `pnpm`（`pnpm-workspace.yaml` + `pnpm-lock.yaml`，全局 CAS 存储与主库同卷硬链接，不重复拷贝 `node_modules`）；新开 worktree 会由 `.githooks/post-checkout` 自动触发 `scripts/provision-worktree.ps1` 完成离线初始化；清理已合入空 worktree 与超期树外产物用 `pwsh -File scripts/worktree-status.ps1 -PruneMerged` 和 `pwsh -File scripts/prune-artifacts.ps1`。
@@ -52,3 +53,4 @@
 | UI evidence & handoff | `docs/design-port.md` (current design, real books, isolated WebView2, review, sign-off) |
 | Design oracle landmarks, legacy-shell zeroing, waiver ledger & stage-gate | `scripts/verify-design-oracle.mjs` + `scripts/design-waivers.json` (waiver schema checked by `scripts/check-app-source.mjs`) |
 | Candidate SSOT, artifact HEAD provenance & merge-tree gate | `scripts/active-candidate.json` + `scripts/provenance.mjs` + `scripts/merge-gate.mjs` (enforced by `verify-design-oracle.mjs`, `prepare-blind-review.mjs`, `dev-deploy.ps1`, `check-app-source.mjs`) |
+| Real-book & visual evidence provenance hard gate (all PC & Tablet pages, zero synthetic/placeholder fallback, bookSource+HEAD watermarking, cache-busted PR URLs) | `scripts/real-book-guard.mjs` + `scripts/design-evidence.mjs` + `scripts/verify-design-oracle.mjs` + `scripts/prepare-blind-review.mjs` + `scripts/provenance.mjs` + `scripts/merge-gate.mjs` (tested by `design-evidence.test.mjs`, `provenance-merge-gate.test.mjs`, `blind-review.test.mjs`) |

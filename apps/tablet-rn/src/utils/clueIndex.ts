@@ -1,6 +1,18 @@
 import type { ClueCard } from '../data/models';
 
 export type ReadFilter = 'all' | 'new' | 'opened';
+export interface ClueFacets {
+  rounds: string[];
+  persons: string[];
+}
+export type ClueGroupLike = { groupName: string } | { group: string };
+export interface ClueFilterCriteria {
+  read?: ReadFilter;
+  bookmarkedOnly?: boolean;
+  round?: string | null;
+  person?: string | null;
+  query?: string;
+}
 const digits = '零一二三四五六七八九';
 const roundPrefix = /^(第?[零〇一二两三四五六七八九十百\d]+[轮幕回场])(?:[\s:：/／_·－—-]+)?(.*)$/u;
 const separator = /\s*[-－—/／:：·]\s*/u;
@@ -23,6 +35,58 @@ export function groupPath(raw: string) {
 export function groupLabel(raw: string) {
   const { round, category, person } = groupPath(raw);
   return [round, category, person].filter(Boolean).join(' · ');
+}
+
+function clueGroupOf(item: ClueGroupLike): string {
+  return 'groupName' in item ? item.groupName : item.group;
+}
+
+export function extractClueFacets(items: readonly ClueGroupLike[]): ClueFacets {
+  const rounds: string[] = [];
+  const persons: string[] = [];
+  const seenRounds = new Set<string>();
+  const seenPersons = new Set<string>();
+  for (const item of items) {
+    const { round, person } = groupPath(clueGroupOf(item));
+    if (round && !seenRounds.has(round)) {
+      seenRounds.add(round);
+      rounds.push(round);
+    }
+    if (person && !seenPersons.has(person)) {
+      seenPersons.add(person);
+      persons.push(person);
+    }
+  }
+  return { rounds, persons };
+}
+
+export function matchesClueFacets(
+  item: ClueGroupLike & { opened: boolean; bookmarked?: boolean },
+  criteria: ClueFilterCriteria,
+  matchQuery?: (query: string) => boolean,
+): boolean {
+  const read = criteria.read ?? 'all';
+  if (read !== 'all' && item.opened !== (read === 'opened')) return false;
+  if (criteria.bookmarkedOnly && !item.bookmarked) return false;
+  const { round, person } = groupPath(clueGroupOf(item));
+  if (criteria.round && round !== criteria.round) return false;
+  if (criteria.person && person !== criteria.person) return false;
+  if (criteria.query?.trim()) {
+    return matchQuery ? matchQuery(criteria.query) : false;
+  }
+  return true;
+}
+
+export function matchesClueFilters(
+  clue: ClueCard,
+  criteria: ClueFilterCriteria,
+  state: { opened: boolean; bookmarked?: boolean },
+): boolean {
+  return matchesClueFacets(
+    { groupName: clue.groupName, opened: state.opened, bookmarked: state.bookmarked },
+    criteria,
+    query => matchesClue(clue, query, state.opened),
+  );
 }
 
 function compact(s: string) {

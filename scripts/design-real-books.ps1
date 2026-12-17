@@ -1,6 +1,7 @@
 param(
     [string]$Source = (Join-Path $env:LOCALAPPDATA 'LocalDm'),
     [string]$Book = '请将我深埋',
+    [string]$Pages = 'pc/library,pc/detail',
     [string]$Out = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,14 @@ Push-Location $root
 $hostApp = $null
 $created = $false
 try {
+    $pkgSource = Join-Path $Source 'packages'
+    if (!(Test-Path $pkgSource -PathType Container)) {
+        throw "实本硬门禁阻断：找不到真实剧本包目录 $pkgSource（禁止静默回退到合成数据）"
+    }
+    $hasAssets = (Test-Path (Join-Path $Source 'assets') -PathType Container) -or (Test-Path (Join-Path $Source 'public-covers') -PathType Container)
+    if (!$hasAssets) {
+        throw "实本硬门禁阻断：找不到真实素材目录 ($Source\assets 或 $Source\public-covers)，禁止降级为纯色块/字母圆圈占位"
+    }
     if (Test-Path $data) { throw '临时数据路径已存在' }
     New-Item -ItemType Directory -Path $data | Out-Null
     $created = $true
@@ -54,7 +63,7 @@ try {
     }
     if (!$ready) { throw '隔离宿主未就绪' }
     if ($hostApp.HasExited) { throw '隔离宿主已经退出' }
-    node scripts/verify-design-oracle.mjs --live --cdp $url --books-root $data --book $Book --pages pc/library,pc/detail --out $Out
+    node scripts/verify-design-oracle.mjs --live --cdp $url --books-root $data --book $Book --pages $Pages --out $Out
     if ($LASTEXITCODE) { throw "实本检查未通过，输出目录 $Out" }
 } finally {
     if ($hostApp -and !$hostApp.HasExited) {
