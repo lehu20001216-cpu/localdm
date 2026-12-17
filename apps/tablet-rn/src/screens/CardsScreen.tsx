@@ -2,6 +2,7 @@ import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Platform } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
+import { useClueBookmarks } from '../data/clueBookmarks';
 import { resolveImageSource } from '../data/fakeAssets';
 import { cardFaceAspectRatio } from '../data/models';
 import { cardImageSource, cardThumbImageSource, isCardFaceVisible } from '../data/pageImages';
@@ -14,7 +15,7 @@ import type { ClueImage, V2Clue } from '../v2/ClueCard';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { useSessionFrame } from './ReaderPort';
-import { comparisonScope, orderCards } from './utils/clueBindings';
+import { clueBookmarkScope, comparisonScope, orderCards } from './utils/clueBindings';
 import { V2Screen } from './V2Screen';
 
 export { RollingCount } from './CardStage';
@@ -106,6 +107,8 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     return () => clearTimeout(reveal);
   }, [empty, dealt, reduced]);
 
+  const bookmarkScope = clueBookmarkScope(app);
+  const { bookmarkedIds, toggleBookmark } = useClueBookmarks(bookmarkScope);
   // app.cardViews 为原地更新的 Map。仅在可见卡片状态变化时更新对象，
   // 避免无关的聊天通知不断重置放大图的「确已展示」计时。
   const faces = available.map(card => {
@@ -121,8 +124,9 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
       ratio: cardFaceAspectRatio(card, false), backRatio: cardFaceAspectRatio(card, true),
       hasBack: card.hasBack, showBack: (bits & 1) !== 0,
       opened: app.hasInspectedCard(id), seen, fresh: !seen && fresh.has(id),
+      bookmarked: bookmarkedIds.has(id),
     };
-  }), [available, faces, app, app.cardInspectionRevision, fresh]);
+  }), [available, faces, app, app.cardInspectionRevision, fresh, bookmarkedIds]);
 
   const currentCard = useCallback((id: string) => {
     if (app.readerAuthorizationPending || scope !== comparisonScope(app)) return undefined;
@@ -149,6 +153,11 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     playSfx('tap');
     void app.toggleCardSeen(id);
   }, [app, currentCard]);
+  const onToggleBookmark = useCallback((id: string) => {
+    if (!currentCard(id)) return;
+    playSfx('tap');
+    toggleBookmark(id);
+  }, [currentCard, toggleBookmark]);
   const onShown = useCallback((id: string) => {
     const card = currentCard(id);
     if (card && isCardFaceVisible(card, app.cardView(id).showBack)) void app.inspectCard(id, 'cards');
@@ -182,7 +191,7 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     <>
       <CluesView frame={frame} clues={dealt ? clues : []} groups={groups} groupName={groupLabel}
         image={image} matches={matches} layout={layout} onLayout={chooseLayout}
-        onFlip={onFlip} onToggleSeen={onToggleSeen} onShown={onShown} onViewer={onViewer}
+        onFlip={onFlip} onToggleSeen={onToggleSeen} onToggleBookmark={onToggleBookmark} onShown={onShown} onViewer={onViewer}
         scope={scope} openId={dealt ? app.pendingFocusCardId : null}
         onOpened={onOpened} toast={toast} />
       {!app.cardViewerOpen && !viewerOpen && !modalOpen && status}

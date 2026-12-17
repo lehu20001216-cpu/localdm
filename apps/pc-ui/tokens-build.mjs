@@ -8,7 +8,7 @@ import { productColors, surfaces } from './scripts/semantic-roles.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const source = join(root, 'design/tokens/paletale.tokens.json')
-const destinations = ['apps/pc-ui/src/generated/tokens.css', 'apps/tablet/lib/generated/design_tokens.dart',
+const destinations = ['apps/pc-ui/src/generated/tokens.css',
   'apps/tablet-rn/src/theme/semantic.generated.ts', 'src/LocalDm.App/PcUi/AtmosphereTokens.g.cs']
 const check = process.argv.includes('--check')
 const out = check ? await mkdtemp(join(tmpdir(), 'localdm-tokens-')) : root
@@ -94,9 +94,10 @@ StyleDictionary.registerFormat({ name: 'localdm/native', format: ({ dictionary }
     "import { COLORS as PARITY } from './designSpec.generated';", '',
     'export const COLORS = {'
   ]
+  const camel = name => name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())
   for (const [mode, group] of [['night', 'dark'], ['day', 'light']]) {
     lines.push(`  ${mode}: {`, `    ...PARITY.${mode},`)
-    for (const name of productColors) lines.push(`    ${name}: '${values[group][name].$value.hex}',`)
+    for (const name of productColors) lines.push(`    ${camel(name)}: '${values[group][name].$value.hex}',`)
     lines.push(`    onBrass: '${values[group]['on-brass'].$value.hex}',`)
     lines.push('  },')
   }
@@ -145,12 +146,10 @@ StyleDictionary.registerFormat({ name: 'localdm/atmosphere', format: ({ dictiona
   }
   return [...lines, '}', ''].join('\n')
 } })
-StyleDictionary.registerTransform({ name: 'localdm/dart-values', type: 'value', filter: t => ['dimension','fontFamily'].includes(t.$type), transform: t => t.$type === 'dimension' ? t.$value.value : JSON.stringify(t.$value[0]) })
 const sd = new StyleDictionary({ source: [source], platforms: {
   css: { transforms: ['name/camel'], buildPath: out + '/', files: [{ destination: destinations[0], format: 'localdm/css' }] },
-  native: { transforms: ['name/camel'], buildPath: out + '/', files: [{ destination: destinations[2], format: 'localdm/native' }] },
-  atmosphere: { transforms: ['name/camel'], buildPath: out + '/', files: [{ destination: destinations[3], format: 'localdm/atmosphere' }] },
-  dart: { transforms: ['attribute/cti', 'name/camel', 'color/hex8flutter', 'localdm/dart-values'], buildPath: out + '/', files: [{ destination: destinations[1], filter: t => t.path[0] !== 'atmosphere', format: 'flutter/class.dart', options: { className: 'DesignTokens', showFileHeader: false } }] }
+  native: { transforms: ['name/camel'], buildPath: out + '/', files: [{ destination: destinations[1], format: 'localdm/native' }] },
+  atmosphere: { transforms: ['name/camel'], buildPath: out + '/', files: [{ destination: destinations[2], format: 'localdm/atmosphere' }] }
 } })
 try {
   for (const path of destinations) await mkdir(dirname(join(out, path)), { recursive: true })

@@ -126,8 +126,8 @@ describe('生产壳 PC 导入向导 p2', () => {
     render(<ProductionShell adapter={adapter} />)
     expect(document.querySelectorAll('select')).toHaveLength(0)
     expect(screen.getByText('还有 1 组没归类')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /未命名 07\.pdf/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '线索卡' }))
+    fireEvent.keyDown(screen.getByRole('button', { name: /未命名 07\.pdf/ }), { key: 'Enter' })
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '线索卡' }))
     await waitFor(() => {
       expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'group-kind' && request.payload.value === 'Clue')).toBe(true)
       expect(screen.getByText('都归好类了')).toBeTruthy()
@@ -178,6 +178,47 @@ describe('生产壳 PC 导入向导 p2', () => {
     fireEvent.click(screen.getByRole('button', { name: /查看第一轮搜证依据/ }))
     const evidenceDialog = screen.getByRole('dialog', { name: '核对依据页' })
     expect(evidenceDialog.textContent).toContain('组织者手册 · 第 2 页')
+  })
+
+  it('p2s3：指引与条件文本域遵循可见标签命名（SC 2.5.3）并保留每行一条辅助说明', () => {
+    const snapshot = makeSnapshot('Flow')
+    if (!snapshot.wizard) throw new Error('wizard fixture missing')
+    snapshot.wizard.flow = [
+      {
+        title: '阅读剧本', kind: '阅读', hint: '先读个人剧本', conditions: '读完第一幕', editable: true,
+        conditionsRemoved: false,
+        materials: [{ label: '组织者手册 · 第 4 页', checked: true }],
+        options: [{ value: 'Read', label: '阅读' }],
+      },
+      {
+        title: '第一轮搜证', kind: '搜证', hint: '开放公共线索', conditions: '', editable: true,
+        conditionsRemoved: true,
+        materials: [{ label: '组织者手册 · 第 5 页', checked: true }],
+        options: [{ value: 'Search', label: '搜证' }],
+      },
+    ]
+    const { adapter } = createMockAdapter(snapshot)
+
+    render(<ProductionShell adapter={adapter} />)
+
+    const hintTextarea = screen.getByLabelText('指引') as HTMLTextAreaElement
+    expect(hintTextarea.id).toBe('wizard-hint')
+    expect(hintTextarea.getAttribute('aria-label')).toBeNull()
+
+    const conditionsTextarea = screen.getByLabelText('进入下一环的条件') as HTMLTextAreaElement
+    expect(conditionsTextarea.id).toBe('wizard-conditions')
+    expect(conditionsTextarea.getAttribute('aria-label')).toBeNull()
+    expect(conditionsTextarea.getAttribute('placeholder')).toBe('每行一条')
+    expect(conditionsTextarea.getAttribute('aria-describedby')).toBe('wizard-conditions-hint')
+    expect(document.getElementById('wizard-conditions-hint')?.textContent).toBe('每行一条')
+
+    // 切换到 conditionsRemoved 为 true 的环节，验证动态标签名同步更新
+    fireEvent.click(screen.getByRole('button', { name: '第一轮搜证' }))
+    const removedConditionsTextarea = screen.getByLabelText('条件已移除，请复核') as HTMLTextAreaElement
+    expect(removedConditionsTextarea.id).toBe('wizard-conditions')
+    expect(removedConditionsTextarea.getAttribute('aria-label')).toBeNull()
+    expect(removedConditionsTextarea.getAttribute('aria-describedby')).toBe('wizard-conditions-hint')
+    expect(document.getElementById('wizard-conditions-hint')?.textContent).toBe('每行一条')
   })
 
   it('p2s4：卡版行数、列数和镜像控件调用现有卡片编辑命令', async () => {
@@ -521,7 +562,7 @@ describe('生产壳 PC 导入向导 p2', () => {
     expect(chooseBtn.getAttribute('aria-busy')).toBeNull()
   })
 
-  it('分类菜单 .mnu 在最右列与上翻触顶时按舞台与顶栏边界夹紧，不发生裁切', () => {
+  it('分类菜单 .mnu 由 Radix DropdownMenu 托管，支持边界防裁切并在选定后提交分类修改', async () => {
     const snapshot = makeSnapshot('Groups')
     snapshot.wizard!.groups = [
       {
@@ -538,40 +579,27 @@ describe('生产壳 PC 导入向导 p2', () => {
         ],
       },
     ]
-    const { adapter } = createMockAdapter(snapshot)
+    const { adapter, commands } = createMockAdapter(snapshot)
     render(<ProductionShell adapter={adapter} />)
 
-    const stageEl = document.querySelector('.import-screen') as HTMLDivElement
-    Object.defineProperty(stageEl, 'offsetWidth', { configurable: true, value: 1600 })
-    Object.defineProperty(stageEl, 'offsetHeight', { configurable: true, value: 860 })
-    vi.spyOn(stageEl, 'getBoundingClientRect').mockReturnValue({
-      left: 0, top: 0, right: 1600, bottom: 860, width: 1600, height: 860, x: 0, y: 0, toJSON: () => {},
-    })
-
     const trigger = screen.getByRole('button', { name: /最右列材料\.pdf/ })
-    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
-      left: 1490, top: 620, right: 1580, bottom: 696, width: 90, height: 76, x: 1490, y: 620, toJSON: () => {},
-    })
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Enter' })
 
-    fireEvent.click(trigger)
-    const menu = screen.getByRole('menu', { name: /最右列材料\.pdf 分类选项/ })
-    const leftVal = parseFloat(menu.style.left)
-    const topVal = parseFloat(menu.style.top)
-    expect(leftVal).toBeLessThanOrEqual(1600 - 190 - 16)
-    expect(leftVal).toBeGreaterThanOrEqual(16)
-    expect(topVal).toBeGreaterThanOrEqual(80)
-    expect(topVal).toBeLessThanOrEqual(860 - 16)
+    const menu = screen.getByRole('menu', { name: /最右列材料\.pdf/ })
+    expect(menu.className).toContain('mnu')
+    expect(menu.hasAttribute('data-side')).toBe(true)
+    const popperWrapper = menu.closest('[data-radix-popper-content-wrapper]') as HTMLElement | null
+    expect(popperWrapper).not.toBeNull()
 
-    // 关闭后再模拟极短舞台触发上翻超过顶栏的情况，确保 top >= 80
-    fireEvent.click(trigger)
-    Object.defineProperty(stageEl, 'offsetHeight', { configurable: true, value: 420 })
-    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
-      left: 1520, top: 120, right: 1590, bottom: 196, width: 70, height: 76, x: 1520, y: 120, toJSON: () => {},
+    const roleItem = screen.getByRole('menuitemradio', { name: '角色本' })
+    fireEvent.click(roleItem)
+    await waitFor(() => {
+      expect(commands).toContainEqual({
+        command: 'wizard.edit',
+        payload: { operation: 'group-kind', value: 'Role', row: 0, column: 0, cell: 0 },
+      })
     })
-    fireEvent.click(trigger)
-    const clampedMenu = screen.getByRole('menu', { name: /最右列材料\.pdf 分类选项/ })
-    expect(parseFloat(clampedMenu.style.top)).toBeGreaterThanOrEqual(80)
-    expect(parseFloat(clampedMenu.style.left)).toBeLessThanOrEqual(1600 - 190 - 16)
   })
 
   it('PC 04：v2-import.css 不含旧版 #p2s1 补丁覆盖，且旧版 p2.css 的 #p2s1 .drop 仅限 .p2-stage 作用域', async () => {

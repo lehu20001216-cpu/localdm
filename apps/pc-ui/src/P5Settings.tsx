@@ -8,7 +8,7 @@ import { HoldButton } from './components/ui'
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from './components/primitives/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/primitives/select'
 import { isUiSoundEnabled, playUiSound, setUiSoundEnabled } from './ui-sound'
-import type { PcActionRequest, PcSettingsInput, PcShellSnapshot } from './pc-shell-contract'
+import type { PcActionRequest, PcMineruReadinessResult, PcSettingsInput, PcShellSnapshot } from './pc-shell-contract'
 import { durationMs } from './styles/designSpec.generated'
 import './generated/v2-pc.css'
 import './styles/v2-settings.css'
@@ -43,6 +43,7 @@ type P5SettingsProps = EffortProps & {
   flushNumber: (key: 'contextTokens' | 'dictationVadSilenceMs') => void
   soundEnabled?: boolean
   onToggleUiSound?: () => void
+  checkMineruReadiness?: () => Promise<PcMineruReadinessResult>
 }
 
 const sections: { id: Section; label: string }[] = [
@@ -520,6 +521,7 @@ export function P5Settings({
   flushNumber,
   soundEnabled,
   onToggleUiSound,
+  checkMineruReadiness,
   onOpenQr, effort, onSelectEffort,
 }: P5SettingsProps) {
   const setup = state.setup
@@ -551,6 +553,9 @@ export function P5Settings({
   const [voiceDeleteError, setVoiceDeleteError] = useState('')
   const [checks, setChecks] = useState<{ status: 'idle' | 'running' | 'ok' | 'warn'; detail: string; ms?: number; duration?: number }[]>([])
   const [checking, setChecking] = useState(false)
+  const [hostDiagFailed, setHostDiagFailed] = useState(false)
+  const [mineruProbeActive, setMineruProbeActive] = useState(false)
+  const lastHostDiagCheckedAtRef = useRef<string | null | undefined>(setup.diagnostics?.checkedAt)
   const [checkSummary, setCheckSummary] = useState('尚未运行检查')
   const [copiedRecovery, setCopiedRecovery] = useState<string | null>(null)
   const checkTimersRef = useRef<number[]>([])
@@ -891,9 +896,21 @@ export function P5Settings({
   const currentModel = setup.models.find(model => model.id === value.modelId && model.availability !== 'Unavailable')
   const modelCheckDescription = currentModel ? `${displayHostModel(currentModel.label)} 响应测试` : '检查本机模型通道'
 
+  useEffect(() => {
+    const nextCheckedAt = setup.diagnostics?.checkedAt
+    if (nextCheckedAt && nextCheckedAt !== lastHostDiagCheckedAtRef.current) {
+      lastHostDiagCheckedAtRef.current = nextCheckedAt
+      setHostDiagFailed(false)
+      setMineruProbeActive(false)
+    }
+  }, [setup.diagnostics?.checkedAt])
+
   async function runDiagnostics() {
     if (checking) return
     setChecking(true)
+    setHostDiagFailed(false)
+    setMineruProbeActive(false)
+    lastHostDiagCheckedAtRef.current = latestInputRef.current.setup.diagnostics?.checkedAt
     setCheckSummary('正在逐项检查本地依赖与接口')
     setChecks([
       { status: 'running', detail: '正在检查 OCR 解释器…' },
@@ -914,8 +931,20 @@ export function P5Settings({
       }
     }
 
-    const [hostDiagRes, voiceRes, micRes, modelRes] = await Promise.all([
+    const measureMineru = async () => {
+      if (!checkMineruReadiness) return null
+      const start = performance.now()
+      try {
+        const result = await checkMineruReadiness()
+        return { result, ms: result.elapsedMs ?? Math.max(0, Math.round(performance.now() - start)), failed: false }
+      } catch {
+        return { result: null, ms: Math.max(0, Math.round(performance.now() - start)), failed: true }
+      }
+    }
+
+    const [hostDiagRes, mineruProbeRes, voiceRes, micRes, modelRes] = await Promise.all([
       measure(() => run({ command: 'settings.check-diagnostics', payload: {} })),
+      measureMineru(),
       measure(() => run({ command: 'settings.check-voices', payload: {} })),
       measure(() => run({ command: 'settings.refresh-microphones', payload: {} })),
       measure(() => run({ command: 'settings.refresh-models', payload: {} })),
@@ -923,24 +952,37 @@ export function P5Settings({
 
     const { setup: currentSetup, micOptions: currentMics } = latestInputRef.current
     const diag = currentSetup.diagnostics
+    const hostDiagNotOk = hostDiagRes.failed || !hostDiagRes.ok
+    setHostDiagFailed(hostDiagNotOk)
+    if (mineruProbeRes) {
+      setMineruProbeActive(true)
+    }
 
-    const ocrEval = diag?.ocr
-      ? { ok: diag.ocr.status === 'ok', detail: diag.ocr.summary, ms: diag.ocr.elapsedMs }
-      : hostDiagRes.failed
-        ? { ok: false, detail: '宿主诊断未完成', ms: hostDiagRes.ms }
+    const ocrEval = hostDiagNotOk
+      ? { ok: false, detail: '宿主诊断未完成', ms: hostDiagRes.ms }
+      : diag?.ocr
+        ? { ok: diag.ocr.status === 'ok', detail: diag.ocr.summary, ms: diag.ocr.elapsedMs }
         : {
             ok: Boolean(currentSetup.ocrPythonPath),
             detail: currentSetup.ocrPythonPath ? `已指定 OCR 解释器：${currentSetup.ocrPythonPath}` : '未单独指定 OCR 解释器（扫描件将尝试 MinerU 或系统 python）',
             ms: hostDiagRes.ms,
           }
 
-    const mineruEval = diag?.mineru
-      ? { ok: diag.mineru.status === 'ok', detail: `${diag.mineru.summary}${diag.mineru.errorCode && diag.mineru.errorCode !== 'OK' ? ` (${diag.mineru.errorCode})` : ''}`, ms: diag.mineru.elapsedMs }
-      : hostDiagRes.failed
+    const mineruEval = mineruProbeRes
+      ? mineruProbeRes.failed || !mineruProbeRes.result
+        ? { ok: false, detail: 'MinerU 实时探测未通过', ms: mineruProbeRes.ms }
+        : {
+            ok: mineruProbeRes.result.status === 'ready' && mineruProbeRes.result.verified,
+            detail: `${mineruProbeRes.result.summary}${mineruProbeRes.result.errorCode && mineruProbeRes.result.errorCode !== 'OK' ? ` (${mineruProbeRes.result.errorCode})` : ''}`,
+            ms: mineruProbeRes.ms,
+          }
+      : hostDiagNotOk
         ? { ok: false, detail: '宿主诊断未完成', ms: hostDiagRes.ms }
-        : (currentSetup.mineruAvailable ?? Boolean(currentSetup.mineruExecutable))
-          ? { ok: true, detail: `MinerU ${currentSetup.mineruExecutable ? '自定义路径' : '默认路径'}可用`, ms: hostDiagRes.ms }
-          : { ok: false, detail: currentSetup.mineruExecutable ? '指定路径下未找到 MinerU' : '默认位置未找到 MinerU 4.0.1；可指定文档工具路径', ms: hostDiagRes.ms }
+        : diag?.mineru
+          ? { ok: diag.mineru.status === 'ok', detail: `${diag.mineru.summary}${diag.mineru.errorCode && diag.mineru.errorCode !== 'OK' ? ` (${diag.mineru.errorCode})` : ''}`, ms: diag.mineru.elapsedMs }
+          : (currentSetup.mineruAvailable ?? Boolean(currentSetup.mineruExecutable))
+            ? { ok: true, detail: `MinerU ${currentSetup.mineruExecutable ? '自定义路径' : '默认路径'}可用`, ms: hostDiagRes.ms }
+            : { ok: false, detail: currentSetup.mineruExecutable ? '指定路径下未找到 MinerU' : '默认位置未找到 MinerU 4.0.1；可指定文档工具路径', ms: hostDiagRes.ms }
 
     const voiceEval = voiceRes.failed || !voiceRes.ok
       ? { ok: false, detail: '音色检测请求未通过', ms: voiceRes.ms }
@@ -1612,7 +1654,7 @@ export function P5Settings({
                         description,
                       }
                     }
-                    if (liveItem) {
+                    if (liveItem && !((index === 0 || index === 1) && hostDiagFailed) && !(index === 1 && mineruProbeActive)) {
                       const summaryText = index === 1 && liveItem.errorCode && liveItem.errorCode !== 'OK'
                         ? `${liveItem.summary} (${liveItem.errorCode})`
                         : index === 3 && micOptions.length > 0

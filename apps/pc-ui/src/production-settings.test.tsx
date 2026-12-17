@@ -757,4 +757,99 @@ describe('生产设置页即时生效与二维码展示', () => {
     expect(details?.textContent).toContain('MINERU_MISSING')
     expect(details?.querySelector('code')?.textContent).toBe('pip install mineru==4.0.1')
   })
+
+  it('settings.check-diagnostics 返回 false 时，即使缓存的 ocrPythonPath 与 mineruAvailable 为真也必须标为需关注', async () => {
+    const run = vi.fn(async (req: PcActionRequest) => req.command !== 'settings.check-diagnostics')
+    const snapshot = createSnapshot({
+      ocrPythonPath: 'C:/Python312/python.exe',
+      mineruAvailable: true,
+      mineruExecutable: 'C:/tools/mineru.exe',
+    })
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} />
+      </TooltipProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '诊断' }))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('diagnostics-rerun'))
+    })
+
+    const details = screen.getAllByTestId('diagnostics-check-detail').map(el => el.textContent ?? '')
+    expect(details[0]).toContain('宿主诊断未完成')
+    expect(details[1]).toContain('宿主诊断未完成')
+    expect(screen.getByText('3 项正常 · 2 项需关注')).toBeTruthy()
+  })
+
+  it('runDiagnostics 调用 checkMineruReadiness：实时 ready 标绿，unavailable 与 unverified 标为需关注', async () => {
+    const run = vi.fn(async () => true)
+    const snapshot = createSnapshot({ ocrPythonPath: 'C:/Python312/python.exe', mineruAvailable: true })
+
+    // 1. Live ready -> ok (5 项正常)
+    const liveReady = vi.fn(async () => ({
+      status: 'ready' as const,
+      available: true,
+      verified: true,
+      source: 'live' as const,
+      supported: true,
+      summary: 'MinerU 实时探测可用',
+      elapsedMs: 18,
+    }))
+    const { rerender } = render(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} checkMineruReadiness={liveReady} />
+      </TooltipProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '诊断' }))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('diagnostics-rerun'))
+    })
+    expect(liveReady).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByTestId('diagnostics-check-detail')[1].textContent).toContain('MinerU 实时探测可用')
+    expect(screen.getByText('5 项正常 · 0 项需关注')).toBeTruthy()
+
+    // 2. Unverified -> warn (4 项正常 · 1 项需关注)
+    const unverified = vi.fn(async () => ({
+      status: 'unverified' as const,
+      available: null,
+      verified: false,
+      source: 'unverified' as const,
+      supported: false,
+      summary: '宿主不支持 MinerU 实时探测，当前 OCR/PDF 就绪状态未验证',
+    }))
+    rerender(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} checkMineruReadiness={unverified} />
+      </TooltipProvider>,
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('diagnostics-rerun'))
+    })
+    expect(unverified).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByTestId('diagnostics-check-detail')[1].textContent).toContain('未验证')
+    expect(screen.getByText('4 项正常 · 1 项需关注')).toBeTruthy()
+
+    // 3. Unavailable -> warn (4 项正常 · 1 项需关注)
+    const unavailable = vi.fn(async () => ({
+      status: 'unavailable' as const,
+      available: false,
+      verified: true,
+      source: 'live' as const,
+      supported: true,
+      summary: 'MinerU 实时探测不可用',
+      errorCode: 'MINERU_MISSING',
+    }))
+    rerender(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} checkMineruReadiness={unavailable} />
+      </TooltipProvider>,
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('diagnostics-rerun'))
+    })
+    expect(unavailable).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByTestId('diagnostics-check-detail')[1].textContent).toContain('MINERU_MISSING')
+    expect(screen.getByText('4 项正常 · 1 项需关注')).toBeTruthy()
+  })
 })

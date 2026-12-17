@@ -1,5 +1,7 @@
 import { comparisonScope, orderCards } from './utils/clueBindings';
 import { ActionPressable } from '../components/ActionPressable';
+import { WebDialogContainer } from '../components/WebDialogContainer';
+import { WEB_NON_FOCUSABLE_PROPS, toggleButtonA11y } from '../components/webAria';
 import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import { BlurView } from 'expo-blur';
 import { useAndroidBack } from '../components/androidSystemUi';
@@ -17,6 +19,7 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
@@ -111,6 +114,7 @@ export function CardStage() {
   const gridPinch = useMemo(() => Gesture.Pinch().onEnd((e, ok) => { if (ok !== false) runOnJS(resize)(e.scale); }), [resize]);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
   const search = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [readFilter, setReadFilter] = useState<ReadFilter>('all');
   const gridScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -612,9 +616,8 @@ export function CardStage() {
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <ActionPressable
               testID="cards-filter-ALL"
-              accessibilityRole="button"
+              {...toggleButtonA11y(activeGroup === 'ALL')}
               accessibilityLabel={'全部 ' + availableTotal + ' 张'}
-              accessibilityState={{ selected: activeGroup === 'ALL' }}
               onPress={all}
               style={styles.option}
             >
@@ -666,9 +669,8 @@ export function CardStage() {
               >
                 <Pressable
                   testID={'cards-toc-' + g.name}
-                  accessibilityRole="button"
                   disabled={g.paused}
-                  accessibilityState={{ selected, disabled: g.paused }}
+                  {...toggleButtonA11y(selected, { disabled: g.paused })}
                   accessibilityLabel={
                     g.name + '，' + (g.paused ? '暂停' : ids.length + ' 张') + (fresh ? '，新线索' : '')
                   }
@@ -726,9 +728,8 @@ export function CardStage() {
             ].map((chip) => (
               <ActionPressable
                 key={chip.key}
-                accessibilityRole="button"
+                {...toggleButtonA11y(activeGroup === chip.key)}
                 accessibilityLabel={'筛选 ' + chip.label}
-                accessibilityState={{ selected: activeGroup === chip.key }}
                 style={styles.option}
                 onPress={() => {
                   all();
@@ -761,9 +762,8 @@ export function CardStage() {
         {[true, false].map((toGrid) => (
           <ActionPressable
             key={String(toGrid)}
-            accessibilityRole="button"
+            {...toggleButtonA11y(grid === toGrid)}
             testID={grid !== toGrid ? 'cards-layout-btn' : 'cards-layout-current'}
-            accessibilityState={{ selected: grid === toGrid }}
             accessibilityLabel={toGrid ? '全部平铺' : '一组一幕'}
             onPress={() => {
               playSfx('tap');
@@ -782,9 +782,9 @@ export function CardStage() {
       </GlassSurface>
       <View style={[styles.tools, { top: topPad + 52, left: sidePad, right: toolsRight, gap: SPACE[4],
         justifyContent: grid ? 'space-between' : 'flex-start' }]}>
-        <View style={{ flexDirection: 'row', gap: w > 760 ? SPACE[4] : SPACE[1] }}>
+        <View accessibilityRole="tablist" style={{ flexDirection: 'row', gap: w > 760 ? SPACE[4] : SPACE[1] }}>
           {([['all', '全部'], ['new', '没翻开过'], ['opened', '已翻开过']] as const).map(([key, label]) => (
-            <ActionPressable key={key} testID={'cards-read-' + key} accessibilityRole="button"
+            <ActionPressable key={key} testID={'cards-read-' + key} accessibilityRole="tab"
               accessibilityLabel={label} accessibilityState={{ selected: readFilter === key }}
               style={[styles.option, { paddingHorizontal: SPACE[1], borderBottomWidth: 2,
                 borderColor: readFilter === key ? palette.brass : 'transparent' }]}
@@ -795,15 +795,19 @@ export function CardStage() {
             </ActionPressable>
           ))}
         </View>
-        <GlassSurface borderRadius={SHAPE.field} style={{ flex: 1, maxWidth: grid ? 312 : Math.max(140, Math.min(280, w - 524)),
-          height: SHAPE.androidTouch, flexDirection: 'row', alignItems: 'center', paddingLeft: SPACE[4], gap: SPACE[2] }}>
+        <GlassSurface borderRadius={SHAPE.field} style={[{ flex: 1, maxWidth: grid ? 312 : Math.max(140, Math.min(280, w - 524)),
+          height: SHAPE.androidTouch, flexDirection: 'row', alignItems: 'center', paddingLeft: SPACE[4], gap: SPACE[2] },
+          Platform.OS === 'web' && searchFocused
+            ? ({ outlineStyle: 'solid', outlineOffset: -2, outlineWidth: 2, outlineColor: palette.ink } as unknown as ViewStyle)
+            : null]}>
           <AppIcon name="search" size={TYPE_SCALE.prose} color={palette.ink3} />
           <TextInput ref={search} testID="cards-search-input" accessibilityLabel="搜索线索" value={query}
-            onFocus={() => setSearchOpen(true)}
+            onFocus={() => { setSearchOpen(true); setSearchFocused(true); }}
+            onBlur={() => setSearchFocused(false)}
             onChangeText={value => { userScroll.current = false; setQuery(value); }}
             placeholder="搜索线索" placeholderTextColor={palette.ink3}
             style={[styles.searchInputInline, { color: palette.ink, fontFamily: FONT.sans },
-              Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as Record<string, unknown>) : null]}
+              Platform.OS === 'web' && searchFocused ? ({ outlineStyle: 'none' } as unknown as Record<string, unknown>) : null]}
           />
           {(searchOpen || !!query) && (
             <ActionPressable testID="cards-search-close" onPress={() => { playSfx('tap'); closeSearch(); }}
@@ -855,9 +859,8 @@ export function CardStage() {
                     key={group.name}
                     testID={`cards-filter-${group.name}`}
                     disabled={group.paused}
-                    accessibilityRole="button"
+                    {...toggleButtonA11y(selected, { disabled: group.paused })}
                     accessibilityLabel={`${group.name} ${available.length} 张${group.paused ? '，暂停' : ''}`}
-                    accessibilityState={{ selected, disabled: group.paused }}
                     onPress={() => {
                       setGroupsOpen(false);
                       userScroll.current = false;
@@ -954,8 +957,7 @@ const GridCardCell = React.memo(function GridCardCell({
     <Pressable
       ref={(node) => register(card.cardId, node as ViewRef | null)}
       testID={(grid ? 'grid-card-' : 'scene-card-') + card.cardId}
-      accessibilityRole="button"
-      accessibilityState={{ selected: grid ? selected : active }}
+      {...toggleButtonA11y(grid ? selected : active)}
       accessibilityLabel={
         formatCardDisplayTitle(card) + (!seen || fresh ? '，未读' : '，已看过') + (showBack ? '，背面' : '')
       }
@@ -1475,7 +1477,7 @@ function FocusLayer({
   return (
     <Modal supportedOrientations={MODAL_ORIENTATIONS} transparent statusBarTranslucent visible onRequestClose={callClose}>
       <GestureHandlerRootView style={{ flex: 1 }}>
-        <View style={styles.focusRoot}>
+        <WebDialogContainer visible onClose={callClose} accessibilityLabel={title} style={styles.focusRoot}>
           <Animated.View style={[StyleSheet.absoluteFill, backdropStyle]} pointerEvents="none">
             <BlurView
               intensity={40}
@@ -1569,9 +1571,8 @@ function FocusLayer({
               testID="cards-focus-seen-btn"
               style={[styles.action, { backgroundColor: view.seen ? palette.inkFaint : palette.brass },
                 onCompare && win.width < 420 && { paddingHorizontal: SPACE[2] }]}
-              accessibilityRole="button"
               disabled={rowDisabled}
-              accessibilityState={{ selected: view.seen }}
+              {...toggleButtonA11y(view.seen)}
               accessibilityLabel={view.seen ? '取消已看过' : '标为已看过'}
               onPress={() => {
                 playSfx('tap');
@@ -1603,7 +1604,7 @@ function FocusLayer({
             </GlassSurface>
           </Animated.View>
           <CardsArrivalToast message={toast} top={insets.top + 48} reducedMotion={reduced} />
-        </View>
+        </WebDialogContainer>
       </GestureHandlerRootView>
     </Modal>
   );
@@ -1642,11 +1643,11 @@ function ComparisonLayer({ first, second, toast, scope, onSwap, onClosed, onFlip
   return (
     <Modal supportedOrientations={MODAL_ORIENTATIONS} transparent statusBarTranslucent visible onRequestClose={onClosed}>
       <GestureHandlerRootView style={{ flex: 1 }}>
-        <View style={[styles.focusRoot, { backgroundColor: palette.deep, alignItems: 'center',
+        <WebDialogContainer visible onClose={onClosed} accessibilityLabel="并排查看线索卡" style={[styles.focusRoot, { backgroundColor: palette.deep, alignItems: 'center',
           paddingLeft: insets.left + gap, paddingRight: insets.right + gap,
           paddingTop: insets.top + gap, paddingBottom: insets.bottom + gap, gap }]}>
           <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button"
-            accessibilityLabel="关闭并排查看" onPress={onClosed} />
+            accessibilityLabel="关闭并排查看" {...WEB_NON_FOCUSABLE_PROPS} onPress={onClosed} />
           <Animated.View testID="comparison-panes" pointerEvents="box-none"
             style={[{ flexDirection: stack ? 'column' : 'row', gap }, joinStyle]}>
             {[first, second].map((card, index) => (
@@ -1663,7 +1664,7 @@ function ComparisonLayer({ first, second, toast, scope, onSwap, onClosed, onFlip
             </ActionPressable>
           </GlassSurface>
           <CardsArrivalToast message={toast} top={insets.top + SHAPE.androidTouch} reducedMotion={reduced} />
-        </View>
+        </WebDialogContainer>
       </GestureHandlerRootView>
     </Modal>
   );
@@ -1782,8 +1783,8 @@ function ComparisonPane({ card, width, height, scope, name, onFlip }: {
           <Text style={{ color: palette.ink }}>{flipLabel}</Text>
         </ActionPressable>
         <ActionPressable style={[styles.option, { borderRadius: SHAPE.capsule,
-          backgroundColor: view.seen ? palette.inkFaint : palette.brass }]} accessibilityRole="button"
-          accessibilityLabel={name + '，' + seenLabel} accessibilityState={{ selected: view.seen }}
+          backgroundColor: view.seen ? palette.inkFaint : palette.brass }]} {...toggleButtonA11y(view.seen)}
+          accessibilityLabel={name + '，' + seenLabel}
           onPress={() => { if (current()) void app.toggleCardSeen(card.cardId); }}>
           <Text style={{ color: view.seen ? palette.ink : palette.on }}>{seenLabel}</Text>
         </ActionPressable>

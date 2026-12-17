@@ -102,7 +102,7 @@
 #dm-v2 .settings-screen{background:var(--bg)}
 #dm-v2 .settings-screen.sc-under{pointer-events:none}
 #dm-v2 .settings-screen.sc-under *{transition:none!important}
-#dm-v2 .settings-screen .pane{overflow-x:hidden;overscroll-behavior:contain}
+#dm-v2 .settings-screen .pane{overflow-x:clip;overscroll-behavior:contain}
 #dm-v2 .settings-screen .voices{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(184px,1fr);overflow-x:auto;overflow-y:hidden;padding-right:28px;padding-bottom:8px;scroll-snap-type:x proximity;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--ink3) 60%,transparent) transparent;-webkit-mask-image:linear-gradient(90deg,var(--v2-mask-solid) calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,var(--v2-mask-solid) calc(100% - 28px),transparent)}
 #dm-v2 .settings-screen .vo{min-width:0;height:100%;scroll-snap-align:start}
 #dm-v2 .settings-screen .vo b,#dm-v2 .settings-screen .vo span{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -193,4 +193,63 @@
   #dm-v2 .settings-screen .th:not(:disabled):active,
   #dm-v2 .settings-screen .pp button:not(:disabled):active,
   #dm-v2 .settings-screen .ok:not(:disabled):active{transform:none;opacity:.76;filter:contrast(1.08)}
+}
+
+/* ===== Fluid responsive Settings layout (WCAG 2.2 SC 1.4.4 / 1.4.10 / 2.5.8) ===== */
+#dm-v2 .settings-screen .settings-content{position:relative;flex:1 0 auto;width:100%;display:grid;grid-template-columns:minmax(10.5rem,14.5rem) minmax(0,1fr);gap:clamp(1.25rem,3vw,4.5rem);padding:var(--v2-space-6) var(--v2-pad-x) var(--v2-space-8);align-items:start}
+#dm-v2 .settings-screen .settings-content:has(.rec){grid-template-columns:minmax(0,1fr);justify-items:center}
+#dm-v2 .settings-screen .side{position:sticky;left:auto;top:calc(var(--v2-top-h) + var(--v2-space-4));width:auto;min-width:0}
+#dm-v2 .settings-screen .side button{font-size:clamp(1.125rem,1.6vw,1.5625rem);min-height:var(--v2-target-comfort);padding:var(--v2-space-2) 0;width:100%;text-align:left}
+#dm-v2 .settings-screen .pane{position:relative;left:auto;right:auto;top:auto;bottom:auto;min-width:0;width:100%;overflow-x:clip;overflow-y:visible}
+#dm-v2 .settings-screen .line{flex-wrap:wrap;gap:var(--v2-space-3) var(--v2-space-6);padding-block:var(--v2-space-3);min-height:4.25rem;font-size:var(--v2-fs-lg)}
+#dm-v2 .settings-screen .line>b{min-width:min(10rem,100%);white-space:normal}
+#dm-v2 .settings-screen .opt{flex-wrap:wrap;gap:var(--v2-space-3) var(--v2-space-5);max-width:100%}
+#dm-v2 .settings-screen .val{min-width:4.5rem;font-size:var(--v2-fs-md)}
+#dm-v2 .settings-screen .two{grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:var(--v2-space-5)}
+#dm-v2 .settings-screen .ppl,#dm-v2 .settings-screen .grt,#dm-v2 .settings-screen .chk{grid-template-columns:repeat(auto-fit,minmax(min(7.5rem,100%),1fr))}
+#dm-v2 .settings-screen .pp img,#dm-v2 .settings-screen .pp .pp-av{width:clamp(4.5rem,9vw,7.5rem);height:clamp(4.5rem,9vw,7.5rem);max-width:100%}
+#dm-v2 .settings-screen .pp .tx{min-height:var(--v2-target-icon);min-width:var(--v2-target-icon);height:auto}
+#dm-v2 .settings-screen .rul{width:min(21rem,100%);max-width:100%}
+#dm-v2 .settings-screen .adv0 .rul{width:min(12.5rem,100%)}
+#dm-v2 .settings-screen .backdrop-range{flex-wrap:wrap;max-width:100%}
+#dm-v2 .settings-screen .backdrop-range input[type=range]{width:min(21rem,100%);max-width:100%}
+#dm-v2 .settings-screen .sel>.mt{max-width:100%}
+#dm-v2 .settings-screen .v2-line-note{max-width:100%}
+#dm-v2 .settings-screen .p5-validation{position:sticky;left:auto;right:auto;bottom:var(--v2-space-3);grid-column:1/-1;width:100%}
+#dm-v2 .settings-screen .p5-dhead-bar{flex-wrap:wrap;gap:var(--v2-space-3)}
+#dm-v2 .settings-screen .mic-hero{height:auto;min-height:10rem;flex-wrap:wrap;gap:var(--v2-space-6)}
+#dm-v2 .settings-screen .mic{min-width:min(14rem,100%);height:8rem}
+
+/* Voice enrollment view (.rec) fluid layout */
+#dm-v2 .settings-screen .rec{position:relative;inset:auto;width:100%;max-width:74rem;padding:var(--v2-space-4) 0;gap:var(--v2-space-5)}
+#dm-v2 .settings-screen .hint{position:relative;top:auto;left:auto;right:auto;margin-bottom:var(--v2-space-4);font-size:var(--v2-fs-lg)}
+#dm-v2 .settings-screen .read{width:100%;max-width:74rem;margin-top:0;font-size:clamp(1.375rem,3vw,2.875rem)}
+#dm-v2 .settings-screen .wave{position:relative;left:auto;right:auto;bottom:auto;width:100%;max-width:100%;height:5.5rem}
+#dm-v2 .settings-screen .rb{position:relative;left:auto;right:auto;bottom:auto;width:100%;margin-top:var(--v2-space-4)}
+#dm-v2 .settings-screen .mid{grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr));gap:var(--v2-space-4);width:100%;max-width:44rem;justify-items:center}
+#dm-v2 .settings-screen .mid .rg{justify-self:center}
+#dm-v2 .settings-screen .ok{max-width:100%}
+
+@media (max-width: 1100px){
+  #dm-v2 .settings-screen .settings-content{grid-template-columns:minmax(0,1fr);gap:var(--v2-space-5)}
+  #dm-v2 .settings-screen .side{position:static;display:flex;flex-wrap:wrap;gap:var(--v2-space-2) var(--v2-space-5);border-bottom:1px solid var(--hair);padding-bottom:var(--v2-space-3)}
+  #dm-v2 .settings-screen .side button{width:auto;padding:var(--v2-space-2) var(--v2-space-1)}
+  #dm-v2 .settings-screen .side button.on{translate:none;color:var(--acc)}
+  #dm-v2 .settings-screen .side button.on::before{display:none}
+  #dm-v2 .settings-screen .adv0,#dm-v2 .settings-screen .doc{columns:1}
+  #dm-v2 .settings-screen .adv0 .line>b{white-space:normal}
+}
+
+@media (max-width: 640px){
+  #dm-v2 .settings-screen .settings-content{padding:var(--v2-space-3)}
+  #dm-v2 .settings-screen .p5-validation{position:static}
+  #dm-v2 .settings-screen .line{font-size:var(--v2-fs-base);gap:var(--v2-space-2) var(--v2-space-4)}
+  #dm-v2 .settings-screen .th{height:10rem}
+  #dm-v2 .settings-screen .th img{width:4rem;height:6.25rem;right:1rem;top:1rem}
+  #dm-v2 .settings-screen .th img+img{right:4.5rem}
+  #dm-v2 .settings-screen .th img+img+img{right:8rem}
+  #dm-v2 .settings-screen .th b{font-size:var(--v2-fs-xl);left:1rem;bottom:0.75rem}
+  #dm-v2 .settings-screen .table-preset .preset-actions{flex-wrap:wrap;gap:var(--v2-space-4);justify-content:flex-start}
+  #dm-v2 .settings-screen .p5-diag-cta-row{margin:var(--v2-space-4) 0;justify-content:center}
+  #dm-v2 .settings-screen .v2-cline{grid-template-columns:2.5rem minmax(0,1fr)}
 }

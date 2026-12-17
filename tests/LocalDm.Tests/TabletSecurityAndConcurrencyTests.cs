@@ -12,13 +12,14 @@ using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Tablet;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
 public sealed class TabletSecurityAndConcurrencyTests
 {
     [Fact]
-    public void TryClaim_inside_gate_rejects_when_story_is_not_ready_or_role_missing()
+    public async Task TryClaim_inside_gate_rejects_when_story_is_not_ready_or_role_missing()
     {
         var content = new SwitchableTabletContent();
         var state = new TabletSpikeState(content);
@@ -26,10 +27,10 @@ public sealed class TabletSecurityAndConcurrencyTests
         // None 与 Preparing 状态下，锁内应拒绝认领。
         Assert.False(state.TryClaim("k1", "r1"));
 
-        content.SetPreparing("准备中");
+        await content.SetPreparingAsync(state, "准备中");
         Assert.False(state.TryClaim("k1", "r1"));
 
-        content.Set(new MinimalContent("r1"));
+        await content.SetAsync(state, new MinimalContent("r1"));
         Assert.False(state.TryClaim("k1", "missing-role"));
         Assert.True(state.TryClaim("k1", "r1"));
     }
@@ -130,7 +131,7 @@ public sealed class TabletSecurityAndConcurrencyTests
             await source.ReadStarted.Task.WaitAsync(ct);
             // 模拟沿用同一存档 ID 重开：旧消息已经取到，尚未返回。
             source.Advance();
-            content.Set(new MinimalContent("r1"));
+            await content.SetAsync(app.Services.GetRequiredService<TabletSpikeState>(), new MinimalContent("r1"));
             source.Release.TrySetResult();
 
             using var stale = JsonDocument.Parse(await pending);
@@ -285,7 +286,7 @@ public sealed class TabletSecurityAndConcurrencyTests
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
             Assert.Equal(new byte[] { 1 }, await client.GetByteArrayAsync("/tablet/handbook/source/1", ct));
-            content.Set(new ExportContent(2, false));
+            await content.SetAsync(app.Services.GetRequiredService<TabletSpikeState>(), new ExportContent(2, false));
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
             using var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
             Assert.Equal("", catalog.RootElement.GetProperty("mine").GetString());
@@ -328,7 +329,7 @@ public sealed class TabletSecurityAndConcurrencyTests
             impostor.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "manualdevice123456789");
             impostor.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('b', 32));
             Assert.Equal(HttpStatusCode.Forbidden, (await impostor.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
-            content.Set(new ExportContent(2, false));
+            await content.SetAsync(app.Services.GetRequiredService<TabletSpikeState>(), new ExportContent(2, false));
             foreach (var path in new[] { "/tablet/handbook/source/1", "/tablet/truth/source/1" })
                 Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(path, ct)).StatusCode);
             await client.GetStringAsync("/tablet/catalog", ct);
@@ -361,7 +362,7 @@ public sealed class TabletSecurityAndConcurrencyTests
             // 用专用 after 区分后台事件采样，不依赖随机延迟。
             var pending = client.GetStringAsync("/tablet/ui?after=42", ct);
             await ui.Entered.Task.WaitAsync(ct);
-            content.Set(new MinimalContent("r1"));
+            await content.SetAsync(app.Services.GetRequiredService<TabletSpikeState>(), new MinimalContent("r1"));
             ui.Release.TrySetResult();
             using var stale = JsonDocument.Parse(await pending);
             Assert.True(stale.RootElement.GetProperty("resyncRequired").GetBoolean());
@@ -437,7 +438,7 @@ public sealed class TabletSecurityAndConcurrencyTests
             var pending = client.GetAsync("/tablet/role/export/2?" + query, ct);
             await oldContent.ReadStarted.Task.WaitAsync(ct);
             if (mode == "restart")
-                content.Set(new ExportContent(2, blockSecond: false));
+                await content.SetAsync(app.Services.GetRequiredService<TabletSpikeState>(), new ExportContent(2, blockSecond: false));
             else
                 Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/release", null, ct)).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);

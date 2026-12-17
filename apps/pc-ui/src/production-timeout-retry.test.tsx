@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProductionShell } from './ProductionShell'
 import { CATALOG_LOAD_TIMEOUT_MS, PREVIEW_LOAD_TIMEOUT_MS } from './ProductionLibraryScreen'
 import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
-import type { PcLibraryPreview, PcLibraryRow, WebView2Adapter } from './webview2-adapter'
+import { WebView2Adapter } from './webview2-adapter'
+import type { PcLibraryPreview, PcLibraryRow, PcTransport } from './webview2-adapter'
 
 function makeRow(id: string, title: string): PcLibraryRow {
   return {
@@ -335,5 +336,62 @@ describe('PC v2 timeout & retry recovery', () => {
     expect(command).toHaveBeenCalledTimes(2)
     expect(command).toHaveBeenNthCalledWith(2, { command: 'session.advance', payload: {} })
     expect(screen.queryByTestId('production-error')).toBeNull()
+  })
+
+  it('非幂等命令遇到 context-changed 时外壳仅调用一次 adapter.command 并提示核对状态后重试', async () => {
+    const command = vi.fn<(request: PcActionRequest) => Promise<{ accepted: boolean; command: string }>>()
+      .mockRejectedValue(new Error('context-changed'))
+    const snap = makeHostSnapshot()
+    snap.host.dictationAvailable = true
+    const { adapter } = createMockAdapter(snap, { command })
+    render(<ProductionShell adapter={adapter} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '开始听写' }))
+    await act(async () => { await Promise.resolve() })
+
+    expect(command).toHaveBeenCalledTimes(1)
+    expect(command).toHaveBeenCalledWith({ command: 'voice.toggle', payload: {} })
+    const errBanner = screen.getByTestId('production-error')
+    expect(errBanner).toHaveTextContent('状态已更新，请核对当前状态后再重试。')
+    expect(within(errBanner).getByRole('button', { name: '重试' })).toBeInTheDocument()
+  })
+
+  it('幂等只读命令在 WebView2Adapter.command 内仍可在 context-changed 时自动重试最多三次', async () => {
+    const epoch = '44444444-4444-4444-8444-444444444444'
+    let receive: (data: unknown) => void = () => {}
+    let attempts = 0
+    const transport: PcTransport = {
+      send(msg) {
+        attempts += 1
+        if (attempts < 3) {
+          queueMicrotask(() => {
+            adapter.updateContext({ epoch, revision: attempts + 1 })
+          })
+          return
+        }
+        queueMicrotask(() => {
+          receive({
+            version: 1,
+            requestId: msg.requestId,
+            epoch,
+            revision: msg.revision,
+            ok: true,
+            data: { accepted: true, command: msg.command },
+          })
+        })
+      },
+      subscribe(listener) {
+        receive = listener
+        return () => { receive = () => {} }
+      },
+    }
+    const adapter = new WebView2Adapter(transport, { epoch, revision: 1 })
+    try {
+      const receipt = await adapter.command({ command: 'settings.check-diagnostics', payload: {} })
+      expect(receipt).toEqual({ accepted: true, command: 'settings.check-diagnostics' })
+      expect(attempts).toBe(3)
+    } finally {
+      adapter.dispose()
+    }
   })
 })

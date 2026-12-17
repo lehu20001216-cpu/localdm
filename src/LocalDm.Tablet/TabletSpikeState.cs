@@ -5,6 +5,7 @@ using System.Text;
 using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
+using LocalDm.Core.Storage;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
@@ -126,12 +127,6 @@ public sealed class TabletSpikeState
             ? null
             : Path.Combine(Path.GetDirectoryName(grantStorePath) ?? string.Empty, "tablet-admins.json");
         LoadAdmins();
-        if (content is SwitchableTabletContent switchable)
-        {
-            // 换剧本：所有设备的认领与阅读状态一并清掉，页面自动回到选角色页或等待页。
-            switchable.Changed += () => _ = ResetAllAndRaiseChangedAsync();
-            switchable.ChangedKeepingSeats += () => _ = ResetForReplayKeepingSeatsAsync();
-        }
     }
 
     public event Action? Changed;
@@ -363,7 +358,8 @@ public sealed class TabletSpikeState
     /// <summary>当前剧本状态；合成探针与真实包始终是 Ready。</summary>
     public TabletStoryState StoryState => Content.StoryState;
 
-    private async Task ResetAllAndRaiseChangedAsync()
+    /// <summary>清空全部设备认领、卡片状态与授权并递增内容代次；由调用方在会话切换窗口内显式等待完成。</summary>
+    public async Task ResetAllAndRaiseChangedAsync()
     {
         ITabletContent? readyInner = null;
         int readyGeneration = 0;
@@ -400,10 +396,41 @@ public sealed class TabletSpikeState
         }
         finally { _claimMutationGate.Release(); }
 
-        RaiseChanged();
-        if (readyInner is not null)
+        NotifyResetCompleted(readyInner, readyGeneration);
+    }
+
+    /// <summary>过渡期内已完成全量重置后，新剧本装载就绪时同步广播并预热缩图（不重复重置或递增代次）。</summary>
+    public void SyncReadyContent()
+    {
+        ITabletContent? readyInner = null;
+        int readyGeneration = 0;
+        lock (_claimGate)
         {
-            CardsPrewarmRequested?.Invoke(readyInner, readyGeneration, null);
+            var (storyState, inner) = ResolveActiveContent();
+            if (storyState == TabletStoryState.Ready && inner is not null)
+            {
+                readyInner = inner;
+                readyGeneration = ContentGeneration;
+            }
+        }
+
+        NotifyResetCompleted(readyInner, readyGeneration);
+    }
+
+    private void NotifyResetCompleted(ITabletContent? readyInner, int readyGeneration)
+    {
+        try
+        {
+            RaiseChanged();
+            if (readyInner is not null)
+            {
+                CardsPrewarmRequested?.Invoke(readyInner, readyGeneration, null);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            RunLog.Write("Tablet", "平板状态重置通知失败：" + ex.GetType().Name);
+            throw;
         }
     }
 
@@ -463,11 +490,7 @@ public sealed class TabletSpikeState
         }
         finally { _claimMutationGate.Release(); }
 
-        RaiseChanged();
-        if (readyInner is not null)
-        {
-            CardsPrewarmRequested?.Invoke(readyInner, readyGeneration, null);
-        }
+        NotifyResetCompleted(readyInner, readyGeneration);
     }
 
     /// <summary>内容来源：合成探针或真实剧本包。</summary>
@@ -706,9 +729,7 @@ public sealed class TabletSpikeState
         if (_grantStorePath is null) return true;
         try
         {
-            var temp = _grantStorePath + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(saved));
-            File.Move(temp, _grantStorePath, overwrite: true);
+            AtomicFileWriter.WriteAllText(_grantStorePath, JsonSerializer.Serialize(saved));
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1666,17 +1687,8 @@ public sealed class TabletSpikeState
         if (_adminStorePath is null) return true;
         try
         {
-            var directory = Path.GetDirectoryName(_adminStorePath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            var temporary = Path.Combine(
-                string.IsNullOrEmpty(directory) ? "." : directory,
-                $".{Path.GetFileName(_adminStorePath)}.{Path.GetRandomFileName()}.tmp");
-            _writeAdminFile(temporary, JsonSerializer.Serialize(snapshot));
-            File.Move(temporary, _adminStorePath, overwrite: true);
+            var payload = JsonSerializer.Serialize(snapshot);
+            AtomicFileWriter.WriteWith(_adminStorePath, temporary => _writeAdminFile(temporary, payload));
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -2294,12 +2306,14 @@ public sealed class TabletSpikeState
             foreach (var cardId in ledger.PubliclyOpenedCardIds.Union(ledger.PublicCardVersionsById.Keys))
             {
                 var version = ledger.PublicCardVersionsById.GetValueOrDefault(cardId);
-                if (_cardViews.TryGetValue(cardId, out var current) && current.Version > version)
+                var restored = new TabletCardViewState(ledger.PubliclyOpenedCardIds.Contains(cardId), version);
+                if (_cardViews.TryGetValue(cardId, out var current)
+                    && (current.Version > version || current == restored))
                 {
                     continue;
                 }
 
-                _cardViews[cardId] = new TabletCardViewState(ledger.PubliclyOpenedCardIds.Contains(cardId), version);
+                _cardViews[cardId] = restored;
                 Interlocked.Increment(ref _cardViewsVersion);
                 Interlocked.Increment(ref _stateVersion);
             }

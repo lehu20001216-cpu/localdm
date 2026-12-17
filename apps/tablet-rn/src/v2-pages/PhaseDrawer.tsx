@@ -4,10 +4,12 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { WebDialogContainer } from '../components/WebDialogContainer';
+import { toggleButtonA11y } from '../components/webAria';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
 import { chineseNumber } from '../v2/fanLayout';
-import { Dialog, Icon, TextButton, V2Pressable } from '../v2/kit';
+import { Dialog, Icon, LiveStatusRegion, TextButton, V2Pressable } from '../v2/kit';
 import { MOTION, SONG, fade, mix, useV2 } from '../v2/theme';
 import { type DeviceItem } from './DevicesModal';
 import { ExtraIcon } from './icons';
@@ -271,8 +273,15 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
   };
 
   return (
-    <View testID="phase-drawer-overlay" accessibilityViewIsModal
-      onTouchStart={event => { if (event.nativeEvent.touches.length > 1) cancel(); }} style={[StyleSheet.absoluteFill, { zIndex: 60 }]}>
+    <WebDialogContainer
+      visible={p.visible}
+      onClose={handleCloseTop}
+      accessibilityLabel="控场"
+      testID="phase-drawer-overlay"
+      accessibilityViewIsModal
+      onTouchStart={event => { if (event.nativeEvent.touches.length > 1) cancel(); }}
+      style={[StyleSheet.absoluteFill, { zIndex: 60 }]}
+    >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={handleCloseTop} label="关闭控场" />
 
       <GestureDetector gesture={swipeClose}>
@@ -297,7 +306,18 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
               管理员：{p.adminName}
             </Text>
           )}
-          <View style={[styles.listWrap, { opacity: p.paused ? 0.55 : 1 }]}>
+          {p.paused && (
+            <LiveStatusRegion
+              mode="status"
+              testID="phase-paused-badge"
+              style={[styles.pausedBadge, { borderColor: c.controlBorder, backgroundColor: c.soft }]}
+            >
+              <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 15, color: c.acc }}>
+                已暂停
+              </Text>
+            </LiveStatusRegion>
+          )}
+          <View testID="phase-timeline-wrap" style={styles.listWrap}>
             <ScrollView
               ref={listRef}
               testID="phase-timeline-scroll"
@@ -329,7 +349,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
                         };
                         if (current) scrollCurrentToCenter();
                       }}
-                      style={[styles.row, past && { opacity: 0.65 }]}
+                      style={styles.row}
                     >
                       <Text
                         style={{
@@ -403,13 +423,17 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
           )}
 
           {p.isAdmin && p.mode === 'checkpoint' && (
-            <Text testID="phase-checkpoint-hint" style={[styles.checkpointText, { color: c.acc }]}>
-              还有 {p.remainingCheckpoints ?? 2} 个卡点没过
-            </Text>
+            <LiveStatusRegion mode="status" testID="phase-checkpoint-live">
+              <Text testID="phase-checkpoint-hint" style={[styles.checkpointText, { color: c.acc }]}>
+                还有 {p.remainingCheckpoints ?? 2} 个卡点没过
+              </Text>
+            </LiveStatusRegion>
           )}
 
           {p.feedback ? (
-            <Text accessibilityLiveRegion="polite" style={{ fontFamily: SONG, fontSize: 15, color: c.acc, paddingTop: 6 }}>{p.feedback}</Text>
+            <LiveStatusRegion mode="status" testID="phase-feedback-live">
+              <Text style={{ fontFamily: SONG, fontSize: 15, color: c.acc, paddingTop: 6 }}>{p.feedback}</Text>
+            </LiveStatusRegion>
           ) : null}
 
           {p.isAdmin ? (
@@ -569,9 +593,8 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
                   testID="phase-tool-devices"
                   feedback="soft"
                   disabled={occupied}
-                  accessibilityRole="button"
+                  {...toggleButtonA11y(tool === 'devices', { disabled: occupied })}
                   accessibilityLabel="设备"
-                  accessibilityState={{ selected: tool === 'devices', disabled: occupied }}
                   onPress={() => setTool(t => (t === 'devices' ? '' : 'devices'))}
                   style={styles.toolBtn}
                 >
@@ -583,9 +606,8 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
                   testID="phase-tool-more"
                   feedback="soft"
                   disabled={occupied}
-                  accessibilityRole="button"
+                  {...toggleButtonA11y(tool === 'more', { disabled: occupied })}
                   accessibilityLabel="更多"
-                  accessibilityState={{ selected: tool === 'more', disabled: occupied }}
                   onPress={() => setTool(t => (t === 'more' ? '' : 'more'))}
                   style={styles.toolBtn}
                 >
@@ -630,7 +652,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
         }}
         onClose={() => setStoryPickerOpen(false)}
       />
-    </View>
+    </WebDialogContainer>
   );
 }
 
@@ -647,6 +669,14 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 0,
     position: 'relative',
+  },
+  pausedBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 8,
   },
   listScroll: {
     flex: 1,
