@@ -109,7 +109,7 @@
 **举手与发言队列**
 - `TabletFloorQueue.cs` **不能整个删**：它还管「有平板正在录音时主持别抢话」。保留 `StartTabletRecording`、`EndTabletRecording`、`IsTabletRecording`、`TryRunIfNoTabletRecording` 和录音租约，把类改名为符合它剩余职责的名字；删队列、`Change`、`Read`、`PrioritySpeakerChanged`、`RemoveUnclaimed`。
 - 删 `/tablet/floor` 接口、`floor` 事件、电脑的发言队列面板和 `tablet.floor-next`、`tablet.floor-select` 命令、平板 `appState.ts` 的轮询与 `changeFloor`、`ProactiveDirector` 的队首优先。删完核对主持主动说话的其他条件不变。
-- 旧 Flutter 端 `apps/tablet` 的 `talk.dart`、`app_state.dart` 也有举手按钮和轮询，一起删，否则它会一直请求 404。
+- 旧 Flutter 端已在 `dc6732c2` 整体删除，这一条不用再做。
 - `TabletFloorQueueTests.cs` 里录音互斥的用例保留并搬走，其余删。
 
 ## 文档一起改

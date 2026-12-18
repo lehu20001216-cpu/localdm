@@ -248,6 +248,17 @@ test('check-app-source 拦截跨端源码读取测试、硬编码历史 commit S
   // 干净仓库通过
   assert.equal(runCheck().status, 0)
 
+  // 0) 界面源码出现对号箭头 -> 拦截；写在注释或测试里不算
+  const ui = path.join(root, 'apps/pc-ui/src/Badge.tsx')
+  fs.mkdirSync(path.dirname(ui), { recursive: true })
+  fs.writeFileSync(ui, "export const done = '已完成 ✓'\n")
+  const glyph = runCheck()
+  assert.notEqual(glyph.status, 0)
+  assert.match(glyph.stdout, /Badge\.tsx:1 界面用了 ✓/)
+  fs.writeFileSync(ui, "// 旧版用过 → 箭头\nexport const done = '已完成'\n")
+  assert.equal(runCheck().status, 0)
+  fs.rmSync(ui)
+
   // 1) pc-ui 测试读取 tablet-rn / tablet（含斜杠、反斜杠、path.join/resolve 分段） -> 拦截
   const pcTest = path.join(root, 'apps/pc-ui/src/cross.test.ts')
   fs.mkdirSync(path.dirname(pcTest), { recursive: true })

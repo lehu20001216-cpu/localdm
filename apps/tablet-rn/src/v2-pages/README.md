@@ -1,5 +1,7 @@
 # 第二版平板剩余界面
 
+> 文中作为「旧代码」对照的 `ReadingSheet.tsx`、`RoleSheet.tsx`、`PhaseSheet.tsx` 已在 `ec4a63fd` 删除；提到的 `__tests__/noHandMotion.test.ts` 已在 `c149b45f` 删除，颜色字面量目前没有自动检查。对照表只说明当时的来源。
+
 这里放第二版平板除选角（`PickView`）与线索（`CluesView`）外的界面组件。外观、字号、间距、动效曲线与状态切换严格对照设计稿源码，只接收数据和回调，不碰网络、存储、权限与真实状态；`src/v2` 原有文件未作任何改动。
 
 ---
@@ -187,7 +189,7 @@
 
 ### Props 接线表
 
-| 组件 / props | 对应旧代码（`src/components/PhaseSheet.tsx`、`DevicesPopover.tsx`、`Shell.tsx`） |
+| 组件 / props | 对应旧代码（`PhaseSheet.tsx`、`DevicesPopover.tsx`、`Shell.tsx`） |
 |---|---|
 | `PhaseDrawer.visible` / `onClose` | `PhaseSheet` 的 `visible` / `onClose`（点空白遮罩、右滑超 64px 或速度超 500、Android 返回键 / Web Esc 关） |
 | `phases` / `currentPhaseIndex` | `ui.phases`（映射 `{ id, title, description: index === currentPhaseIndex ? ui.hint : undefined }`）与 `currentPhaseIndex`（打开时自动滚到视口中部） |

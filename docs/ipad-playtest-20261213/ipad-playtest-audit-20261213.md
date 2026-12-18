@@ -1,5 +1,7 @@
 # 平板实玩跨端审查 · 2026-12-13
 
+> 历史快照：内容停在 2026-12-13，不再更新，文中的路径、文件名和状态可能已过时。
+
 工作树 `fix/ipad-playtest-20261213`，对照 `c5a1b322` **加带入的未提交工作**。本次是源码走查与合成回归，不是实机通关。下文文件名默认位于 `apps/tablet-rn/src/`；Swift 入口在 `apps/tablet-rn/modules/localdm-pencil-kit/ios/LocalDmPencilKitModule.swift`。所有门槛以用户最新要求为准。
 
 ## 证据与限制

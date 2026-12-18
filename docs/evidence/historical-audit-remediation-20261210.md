@@ -1,5 +1,7 @@
 # LocalDm 历史审计修复记录（2026-12-10）
 
+> 历史快照：内容停在 2026-12-10，不再更新，文中的路径、文件名和状态可能已过时。
+
 工作目录：`C:/Users/ASUS/.t3/worktrees/dm/t3-5d67a413-769babebbb51e758`
 分支：`t3/localdm-audit-remediation`
 基线：`c6dc5891`。仅纳入请求指定的 `44385d87`；未触碰 `docs/ui-redesign/` 未跟踪目录。

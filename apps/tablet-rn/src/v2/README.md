@@ -8,7 +8,7 @@
 2. 外观不对、缺状态、props 不够用，停下来说明，由设计这边改。不要自己补样式。
 3. 标「要新开发」的没有现成数据，先传 `null`。不要拿别的图顶替。
 4. 原有的 `testID` 和读屏文字已保留，换掉旧屏时让旧测试继续通过。对不上的列在最后一节。
-5. 颜色和动效时长只在 `theme.tsx`。`__tests__/noHandMotion.test.ts` 会查。
+5. 颜色和动效时长只在 `theme.tsx`。目前只有 `__tests__/v2GridAndPalette.test.ts` 查 `APP_COLORS` / `COLORS` 引用，颜色字面量和时长没有自动检查。
 6. 整个应用外面包一层 `V2Provider`：`dark` 取 `app.night`，`glass` 取设置里的玻璃档位，系统开了「降低透明度」传 `solid`，`reduced` 取 `useAppReducedMotion()`。
 
 ## 选角：`PickView`
@@ -35,7 +35,7 @@
 | `released / onPickAgain` | `app.releasedSeatNotice` / `app.setReleasedNotice(null)` |
 | `offline / onRetry` | `!app.online && app.api` 时的 `app.linkFailureText` / `app.refreshNow()` |
 | `onChangePc` | `app.disconnect()` |
-| `onSeat / onSettings` | 打开 `RoleSheet` / `ReadingSheet` |
+| `onSeat / onSettings` | 打开 `RoleSeatModal` / `ReadingSettingsModal`（`src/v2-pages/`） |
 
 按住计时、切到后台取消、没按满退回，都在 `HoldDial` 里。断线时要取消按住：`onHoldCancel` 之外，容器在 `onClaim` 里照旧检查 `app.online`。
 

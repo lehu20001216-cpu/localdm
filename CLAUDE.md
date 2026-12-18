@@ -37,22 +37,22 @@
 - Current state: `HANDOFF.md`（仅作最新基线指针，详细实况以 `git log -n 10` 与 `docs/audit/` 为准）
 - 画稿、改界面、翻新页面前先读 `DESIGN.md`，先发它要求的三行再动手。
 - UI/UX review & mockup-adaptation standards: `CODING_STANDARDS.md`
-- Active v2 UI design oracle (PC + Tablet HTML): `.local/design/第二版/` (legacy `docs/ui-redesign/` is retired; PC shares Chromium WebView2 and ports design HTML/CSS/SVG directly)
-- Behavioral safety invariants & mutation probe: `docs/INVARIANTS.md` + `python .dev-data/invariants/mutate.py --check`
+- Active v2 UI design oracle (PC + Tablet HTML): `.local/design/第二版/` (the legacy ui-redesign drafts are retired; PC shares Chromium WebView2 and ports design HTML/CSS/SVG directly)
+- Behavioral safety invariants & mutation probe: `docs/INVARIANTS.md` + `python scripts/invariants/mutate.py --check`
 
 ## Rules and what enforces them
 | Rule | Enforced by |
 |---|---|
 | UI text has no ✓ → ← › | `scripts/check-app-source.mjs` (full check + CI) |
-| No parity-only appearance switches in app code | same script; fixture entries in `scripts/parity-flags-allow.json` |
 | Repo files are LF (tests and shebang scripts parse `\n`) & `.githooks/*` executable (`100755`) | `.gitattributes` `* text=auto eol=lf`; `scripts/check-app-source.mjs` checks `#!` LF and `git ls-files --stage -- .githooks` mode `100755` |
 | Theme contrast & non-dangling CSS custom properties | `apps/pc-ui/src/design-literal-guard.test.ts` |
 | Widescreen layout, dark scrollbars, reduced-motion overlays & real-data invariants | `apps/pc-ui/src/widescreen-layout-guard.test.ts` + `npm --prefix apps/pc-ui run build && npm --prefix apps/pc-ui run test:widescreen` (global overrides in `apps/pc-ui/src/styles/global-widescreen.css`) |
+| Local paths in tracked docs exist (docs headed `> 历史快照` are skipped) | `scripts/check-doc-links.mjs` (`check.ps1` when a `.md` is staged, and `-Full`) |
 | Dependency change ships its lock file | `scripts/check.ps1` staged check |
 | Fresh worktree builds .NET | `scripts/check.ps1` restores unrestored projects |
 | Fast commit checks | `.githooks/pre-commit` checks staged whitespace, locks, active design scope and changed gate tests. All worktrees share the main checkout's copy: `git config core.hooksPath D:/2/dev/dm/.githooks`. |
 | Formal Windows release | `packaging/windows/Publish.ps1` requires `scripts/check.ps1 -Full`, emits `artifacts/SHA256SUMS.txt` + `artifacts/windows-build-record.json` (verify with `sha256sum -c artifacts/SHA256SUMS.txt` or `Get-FileHash -Algorithm SHA256`). Unsigned local publish smoke check: `dotnet restore src/LocalDm.App/LocalDm.App.csproj -r win-x64 && dotnet publish src/LocalDm.App/LocalDm.App.csproj -c Release -r win-x64 --self-contained true -p:PublishProfile=WinX64 -p:SkipPcUiBuild=true` |
 | UI evidence & handoff | `docs/design-port.md` (current design, real books, isolated WebView2, review, sign-off) |
 | Design oracle landmarks, legacy-shell zeroing, waiver ledger & stage-gate | `scripts/verify-design-oracle.mjs` + `scripts/design-waivers.json` (waiver schema checked by `scripts/check-app-source.mjs`) |
-| Candidate SSOT, artifact HEAD provenance & merge-tree gate | `scripts/active-candidate.json` + `scripts/provenance.mjs` + `scripts/merge-gate.mjs` (enforced by `verify-design-oracle.mjs`, `prepare-blind-review.mjs`, `dev-deploy.ps1`, `check-app-source.mjs`) |
+| Artifact HEAD provenance & merge-tree gate | `scripts/provenance.mjs` + `scripts/merge-gate.mjs` (provenance run by `dev-deploy.ps1`, merge gate by CI `full-check.yml`; the optional active-candidate pointer file is absent, so its lock is skipped; tested by `provenance-merge-gate.test.mjs`) |
 | Real-book & visual evidence provenance hard gate (all PC & Tablet pages, zero synthetic/placeholder fallback, bookSource+HEAD watermarking, cache-busted PR URLs) | `scripts/real-book-guard.mjs` + `scripts/design-evidence.mjs` + `scripts/verify-design-oracle.mjs` + `scripts/prepare-blind-review.mjs` + `scripts/provenance.mjs` + `scripts/merge-gate.mjs` (tested by `design-evidence.test.mjs`, `provenance-merge-gate.test.mjs`, `blind-review.test.mjs`) |

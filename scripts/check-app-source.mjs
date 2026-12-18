@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // app 源码与仓库文件的机械规则（全量检查与 CI 执行）。每条规则报错时写明该怎么改。
 //   node scripts/check-app-source.mjs [--root <repo>]
+// 0. 界面不用 ✓ ✔ → ← ›（apps/pc-ui/src、apps/tablet-rn/src，注释和测试不计）。
 // 1. 带 #! 的脚本必须是 LF 换行（.gitattributes 全仓库 eol=lf，不准再按扩展名覆盖），否则 CRLF 检出后跑不起来。
 // 2. 禁止在 apps/ 测试中用 toHaveScreenshot 建立自指视觉快照基线；视觉还原一律走外部设计真值 scripts/verify-design-oracle.mjs。
 // 3. scripts/design-waivers.json 中的每条豁免必须带真实用户批准日期（YYYY-MM-DD）与用户原话（userQuote），严禁施工方/验收方自填免责。
@@ -36,6 +37,18 @@ function stripComments(text) {
 }
 
 const failures = []
+
+// 0. 界面不用 ✓ ✔ → ← ›：状态和流向用圆点、底色、细线表达（注释和测试不计）。
+for (const base of ['apps/pc-ui/src', 'apps/tablet-rn/src', 'apps/tablet-rn/App.tsx']) {
+  for (const f of walk(path.join(root, base))) {
+    const rel = path.relative(root, f).split(path.sep).join('/')
+    if (!/\.(tsx?|jsx?|css)$/.test(rel) || /(__tests__|\.test\.|\.generated\.)/.test(rel)) continue
+    stripComments(fs.readFileSync(f, 'utf8')).split('\n').forEach((line, i) => {
+      const hit = line.match(/[✓✔→←›]/g)
+      if (hit) failures.push(`${rel}:${i + 1} 界面用了 ${[...new Set(hit)].join(' ')}：用户不要对号和箭头，改用圆点「·」、底色或细线。`)
+    })
+  }
+}
 
 // 1. 拦截自指视觉快照（toHaveScreenshot 自己拍自己当基线）
 for (const e2eBase of ['apps/pc-ui/e2e', 'apps/tablet-rn']) {

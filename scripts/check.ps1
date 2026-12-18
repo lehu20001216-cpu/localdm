@@ -99,8 +99,10 @@ try {
         Test-Step '本工作树设计任务范围'
     }
     if ($Full) {
-        node --test scripts/design-evidence.test.mjs scripts/check-selector.test.mjs
-        Test-Step '验收证据、移植规则与选测回退契约'
+        node --test scripts/design-evidence.test.mjs scripts/check-selector.test.mjs scripts/check-doc-links.test.mjs
+        Test-Step '验收证据、移植规则、选测回退与文档断链契约'
+        node scripts/check-doc-links.mjs
+        Test-Step '文档里的本地路径都已入库'
         # 检查常用说明文件里的旧模型配置。
         $staleMagpie = @(Select-String -Path CLAUDE.md, docs/user-guide.md -Pattern 'Magpie' |
             Where-Object { $_.Line -notmatch '不再依赖 Magpie' })
@@ -108,9 +110,8 @@ try {
         $global:LASTEXITCODE = [int]($staleMagpie.Count -gt 0)
         Test-Step '说明文件里的 Magpie 残留'
 
-        # 比对专用外观开关（?parity= 刷分）只准减不准增，登记表 scripts/parity-flags-allow.json。
         node scripts/check-app-source.mjs
-        Test-Step 'app 源码机械规则（对号箭头、parity 开关、脚本换行）'
+        Test-Step 'app 源码机械规则（对号箭头、脚本换行等）'
 
         # 行为不变量探针只读校验（scripts/invariants/mutate.py 缺失时直接失败，禁止静默跳过）。
         $mutateScript = Join-Path $repoRoot 'scripts/invariants/mutate.py'
@@ -198,6 +199,14 @@ try {
         if (!$Plan -and ($staged -match '^scripts/(design-.*|verify-design-oracle|prepare-blind-review)\.(mjs|ps1)$')) {
             node --test scripts/design-evidence.test.mjs
             Test-Step '验收证据与移植规则'
+        }
+        if (!$Plan -and ($allStaged -match '\.md$|^scripts/check-doc-links')) {
+            node scripts/check-doc-links.mjs
+            Test-Step '文档里的本地路径都已入库'
+        }
+        if (!$Plan -and ($allStaged -match '^scripts/check-doc-links')) {
+            node --test scripts/check-doc-links.test.mjs
+            Test-Step '文档断链检查契约'
         }
         if (!$Plan -and ($allStaged -match '^(scripts/(check\.ps1|check-selector\.test\.mjs)|apps/tablet-rn/scripts/run-jest-ci\.cjs)$')) {
             node --test scripts/check-selector.test.mjs
