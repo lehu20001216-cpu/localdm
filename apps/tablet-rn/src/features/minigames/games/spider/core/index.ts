@@ -1,0 +1,67 @@
+export {
+  COLUMN_COUNT,
+  COMPLETED_RUNS_TO_WIN,
+  DEAL_SIZE,
+  EMPTY_COLUMN_DEAL_REASON,
+  EMPTY_STOCK_DEAL_REASON,
+  GAME_WON_DEAL_REASON,
+  INITIAL_STOCK_CARDS,
+  INITIAL_TABLEAU_CARDS,
+  LONG_COLUMN_COUNT,
+  LONG_COLUMN_INITIAL_CARDS,
+  MAX_UNDO_STEPS,
+  RUN_LENGTH,
+  SHORT_COLUMN_INITIAL_CARDS,
+  SPIDER_SCHEMA_VERSION,
+  TOTAL_CARDS,
+  type CompletedRun,
+  type DealFailureCode,
+  type DealResult,
+  type DealValidation,
+  type MoveResult,
+  type Rank,
+  type Rng,
+  type SerializedSpiderState,
+  type SmartTapResult,
+  type SpiderAction,
+  type SpiderCard,
+  type SpiderHint,
+  type SpiderState,
+  type SpiderStatus,
+  type SpiderUndoEntry,
+  type Suit,
+  type SuitMode,
+} from './types';
+
+export {
+  ALL_SUITS,
+  collectAllCardIds,
+  createDeckCards,
+  dealInitialLayout,
+  expectedSuitCounts,
+  hasValid104CardPartition,
+  isSuit,
+  isSuitMode,
+  shuffleDeck,
+  validateCardIds104,
+  verifySuitDistribution,
+  type InitialLayout,
+} from './deck';
+
+export {
+  canDeal,
+  canDropOn,
+  canPickUp,
+  canUndo,
+  createSpiderState,
+  createSpiderStateFromDeck,
+  dealFromStock,
+  moveCards,
+  replaySpiderState,
+  spiderReducer,
+  undoSpiderState,
+} from './rules';
+
+export { findLegalTargets, getHints, resolveSmartTap } from './assist';
+
+export { deserializeSpiderState, serializeSpiderState } from './serialization';
