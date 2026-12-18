@@ -1126,6 +1126,16 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void ResetBackgroundMusic()
+    {
+        _phaseBgmController?.Reset();
+        _backgroundMusicControl?.Stop();
+        SetCurrentBgm(null);
+        OnPropertyChanged(nameof(BgmTracks));
+        OnPropertyChanged(nameof(CanToggleBgmMute));
+        OnPropertyChanged(nameof(IsBgmPaused));
+    }
+
     public bool ToggleBgmMute()
     {
         if (!CanToggleBgmMute || _backgroundMusicControl is null)
@@ -1711,8 +1721,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
             _activePendingPackage = package;
             StopCountdown();
-            _phaseBgmController?.Reset();
-            SetCurrentBgm(null);
+            ResetBackgroundMusic();
             _session.Attach(package, session);
             SyncPhaseClockAnchor(session, DateTimeOffset.UtcNow);
             _countdownSessionId = session.SessionId;
@@ -1720,6 +1729,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             _countdownSessionState = session.State;
             OnPropertyChanged(nameof(BgmTracks));
             OnPropertyChanged(nameof(CanToggleBgmMute));
+            OnPropertyChanged(nameof(IsBgmPaused));
             _dictation?.SetHotwords(ScriptHotwordsExtractor.Extract(package));
             OnPropertyChanged(nameof(SessionSummary));
             OnPropertyChanged(nameof(PhaseElapsedSeconds));
@@ -1831,6 +1841,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             SetPendingProposal(null);
             _activePendingPackage = null;
             _session.Detach();
+            ResetBackgroundMusic();
             ClearPrivateDispatchMemory();
             Messages.Clear();
             ResetPublicHistory();

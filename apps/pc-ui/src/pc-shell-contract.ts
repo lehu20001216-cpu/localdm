@@ -11,6 +11,7 @@ export const emptyCommands=[
 ] as const
 export type EmptyCommand=typeof emptyCommands[number]
 export type PcSettingsInput={modelId:string;voiceId:string;autoRead:boolean;lightTheme:boolean;zoom:number;contextTokens:number;chatWidth?:'Standard'|'Wide'|'Full';dictationMode?:'Vad'|'PushToTalk';dictationVadSilenceMs?:number;dictationDevice?:string;motion?:boolean}
+export type PcPreferencesInput=Omit<PcSettingsInput,'modelId'|'voiceId'>
 export type PcWizardEdit={operation:'title'|'players'|'group-kind'|'flow-title'|'flow-kind'|'flow-hint'|'flow-conditions'|'flow-material'|'flow-delete'|'flow-move'|'layer'|'draft-page'|'blank-confirm'|'role-poster'|'bgm-tracklist-ocr'|'bgm-usage-ocr'|'bgm-track-audio'|'card-grant'|'card-flip'|'card-rows'|'card-columns'|'card-mirror'|'card-present'|'card-recipient';row:number;column:number;cell:number;value:string}
 export type PcActionRequest=
   |{command:EmptyCommand;payload:Record<string,never>}
@@ -34,6 +35,7 @@ export type PcActionRequest=
   |{command:'settings.experience'|'settings.export-experience';payload:{text:string}}
   |{command:'settings.enroll';payload:{consent:true}}
   |{command:'settings.save';payload:PcSettingsInput}
+  |{command:'settings.save-preferences';payload:PcPreferencesInput}
   |{command:'settings.theme';payload:{lightTheme:boolean}}
   |{command:'wizard.edit';payload:PcWizardEdit}
   |{command:'settings.preview-selected-voice';payload:{text:string}}
@@ -61,7 +63,7 @@ export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;
 export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]|null}
 export type PcVoice={id:string;label:string}
 export type PcDiagnosticItem={status:'ok'|'warn'|'error'|'idle';errorCode:string;summary:string;detail:string;elapsedMs:number;setupCommand?:string;folderPath?:string;missingItems?:string[]}
-export type PcDiagnosticsState={checking:boolean;checkedAt?:string|null;mineru?:PcDiagnosticItem|null;ocr?:PcDiagnosticItem|null;dictation?:PcDiagnosticItem|null}
+export type PcDiagnosticsState={checking:boolean;checkedAt?:string|null;mineru?:PcDiagnosticItem|null;ocr?:PcDiagnosticItem|null;dictation?:PcDiagnosticItem|null;voices?:PcDiagnosticItem|null;models?:PcDiagnosticItem|null}
 export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;mineruAvailable?:boolean;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null;voiceStep?:string;recordingVoice?:boolean;ownVoice?:boolean;feedback?:boolean;experienceJson?:string|null;experienceStatus?:string;presets?:string[];updateStatus?:string;updateCheckBusy?:boolean;diagnostics?:PcDiagnosticsState|null;speechSpeed?:number}
 type PcChoice={value:string;label:string}
 type PcCheckedRow={label:string;checked:boolean}
@@ -172,7 +174,7 @@ const diagnosticItem:Validator=strictObject(
 )
 const diagnosticsState:Validator=strictObject(
   {checking:bool},
-  {checkedAt:nullable(str),mineru:nullable(diagnosticItem),ocr:nullable(diagnosticItem),dictation:nullable(diagnosticItem)}
+  {checkedAt:nullable(str),mineru:nullable(diagnosticItem),ocr:nullable(diagnosticItem),dictation:nullable(diagnosticItem),voices:nullable(diagnosticItem),models:nullable(diagnosticItem)}
 )
 const setupLegacy:Validator=v=>object(setupFields)(v)||object({...setupFields,lastSelectedPackageId:nullable(str)})(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,lastSelectedPackageId:nullable(str)})(v)||strictObject(setupDictationFields,{lastSelectedPackageId:nullable(str),cloudVoiceNote:nullable(str),voiceStep:str,recordingVoice:bool,ownVoice:bool,feedback:bool,experienceJson:nullable(str),experienceStatus:str,presets:array(str),updateStatus:str,updateCheckBusy:bool,diagnostics:nullable(diagnosticsState),speechSpeed:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0.8&&x<=1.5})(v)
 const setup:Validator=v=>{

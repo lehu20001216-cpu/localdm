@@ -96,7 +96,9 @@ public sealed record PcDiagnosticsState(bool Checking,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CheckedAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Mineru = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Ocr = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Dictation = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Dictation = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Voices = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Models = null);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
     int ContextTokens, bool Busy, bool Discovering, string Status, IReadOnlyList<PcModel> Models,
     IReadOnlyList<PcVoice> Voices, string ChatWidth = "Standard", string MineruExecutable = "", string OcrPythonPath = "",
@@ -674,6 +676,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SettingsRefreshMicrophones => Run(setup.RefreshMicrophonesCommand, !setup.Busy),
             PcCommand.SettingsToggleMicTest => ToggleMicTest(request.Text),
             PcCommand.SettingsSave => Save(request.Settings),
+            PcCommand.SettingsSavePreferences => SavePreferences(request.Settings),
             PcCommand.SettingsTheme => SaveTheme(request.LightTheme),
             PcCommand.SettingsPickMineru => PickExecutable(false),
             PcCommand.SettingsPickOcr => PickExecutable(true),
@@ -1001,6 +1004,45 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         return Run(setup.SaveCommand);
     }
 
+    private bool SavePreferences(PcSettingsInput? input)
+    {
+        var setup = shell.Setup;
+        if (input is null || setup.Busy || shell.Host.IsBusy ||
+            input.ContextTokens is < ToolSettings.MinContextWindowTokens or > ToolSettings.MaxContextWindowTokens)
+        {
+            return false;
+        }
+        DictationMode? parsedDictationMode = null;
+        if (input.DictationMode is { } dMode)
+        {
+            if (!Enum.TryParse<DictationMode>(dMode, out var candidateMode) || !Enum.IsDefined(candidateMode)) return false;
+            parsedDictationMode = candidateMode;
+        }
+        if (input.DictationVadSilenceMs is { } vadMs &&
+            vadMs is < ToolSettings.MinDictationVadSilenceMs or > ToolSettings.MaxDictationVadSilenceMs) return false;
+        ChatWidthMode? parsedChatWidth = null;
+        if (input.ChatWidth is { } width)
+        {
+            if (!Enum.TryParse<ChatWidthMode>(width, out var candidateWidth) || !Enum.IsDefined(candidateWidth)) return false;
+            parsedChatWidth = candidateWidth;
+        }
+        setup.AutoRead = input.AutoRead;
+        setup.LightTheme = input.LightTheme;
+        setup.UiScale = input.Zoom;
+        setup.ContextWindowTokens = input.ContextTokens;
+        if (input.Motion is { } motion) setup.Motion = motion;
+        if (parsedChatWidth is { } resolvedWidth) setup.ChatWidthMode = resolvedWidth;
+        if (parsedDictationMode is { } resolvedDictationMode) setup.DictationMode = resolvedDictationMode;
+        if (input.DictationVadSilenceMs is { } validVadMs) setup.DictationVadSilenceMs = validVadMs;
+        if (input.DictationDevice is { } device)
+        {
+            setup.SelectedMicrophone = device == SetupViewModel.DefaultMicrophoneOption ||
+                setup.AvailableMicrophones.Contains(device, StringComparer.Ordinal)
+                ? device : SetupViewModel.DefaultMicrophoneOption;
+        }
+        return Run(setup.SaveCommand);
+    }
+
     private bool SaveTheme(bool? lightTheme)
     {
         var setup = shell.Setup;
@@ -1137,8 +1179,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         if (Interlocked.CompareExchange(ref _diagnosticsBusy, 1, 0) != 0) return false;
         var prev = Volatile.Read(ref _diagnostics);
         InvalidateMineruAvailabilityCache();
-        Volatile.Write(ref _diagnostics, new PcDiagnosticsState(Checking: true, CheckedAt: prev?.CheckedAt,
-            Mineru: prev?.Mineru, Ocr: prev?.Ocr, Dictation: prev?.Dictation));
+        Volatile.Write(ref _diagnostics, new PcDiagnosticsState(Checking: true, CheckedAt: prev?.CheckedAt));
         StateChanged?.Invoke("Diagnostics");
         var mineruExe = shell.Setup.MineruExecutable;
         var ocrPython = shell.Setup.OcrPythonPath;
@@ -1147,59 +1188,162 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         return true;
     }
 
+    private static async Task<T> RunOnUiAsync<T>(Func<T> action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            return await dispatcher.InvokeAsync(action);
+        }
+
+        return action();
+    }
+
     private async Task ObserveDiagnosticsAsync(string mineruExe, string ocrPython, string dataRoot)
     {
+        var prevCheckedAt = Volatile.Read(ref _diagnostics)?.CheckedAt;
+        PcDiagnosticItem? mineruItem = null;
+        PcDiagnosticItem? ocrItem = null;
+        PcDiagnosticItem? dictationItem = null;
+        PcDiagnosticItem? voicesItem = null;
+        PcDiagnosticItem? modelsItem = null;
+
+        void PublishIncremental()
+        {
+            Volatile.Write(ref _diagnostics, new PcDiagnosticsState(
+                Checking: true,
+                CheckedAt: prevCheckedAt,
+                Mineru: mineruItem,
+                Ocr: ocrItem,
+                Dictation: dictationItem,
+                Voices: voicesItem,
+                Models: modelsItem));
+            StateChanged?.Invoke("Diagnostics");
+        }
+
         try
         {
-            var appOwnedHome = string.IsNullOrWhiteSpace(dataRoot)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalDm", "mineru-home")
-                : Path.Combine(dataRoot, "mineru-home");
-            var mineruReport = await MineruPageExtractor.CheckDiagnosticsAsync(mineruExe, appOwnedHome, ocrPython, CancellationToken.None);
+            var voicesSw = Stopwatch.StartNew();
+            try
+            {
+                var voiceCount = await RunOnUiAsync(() =>
+                {
+                    shell.Setup.RefreshVoices();
+                    return shell.Setup.AvailableVoices.Count;
+                });
+                voicesSw.Stop();
+                voicesItem = new PcDiagnosticItem(
+                    Status: voiceCount > 0 ? "ok" : "warn",
+                    ErrorCode: voiceCount > 0 ? "OK" : "VOICES_NOT_FOUND",
+                    Summary: voiceCount > 0 ? $"{voiceCount} 个可用音色已列出" : "未发现可用音色",
+                    Detail: voiceCount > 0 ? $"已检测到 {voiceCount} 个可用语音通道。" : "本机未检测到可用中文音色。",
+                    ElapsedMs: voicesSw.ElapsedMilliseconds);
+            }
+            catch (Exception)
+            {
+                voicesSw.Stop();
+                voicesItem = new PcDiagnosticItem("error", "VOICES_CHECK_FAILED", "音色检测失败", "请稍后重试。", voicesSw.ElapsedMilliseconds);
+            }
+            PublishIncremental();
 
             var dictationSw = Stopwatch.StartNew();
-            var dictationStore = new DictationModelStore(string.IsNullOrWhiteSpace(dataRoot)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalDm")
-                : dataRoot);
-            var dictationReport = dictationStore.InspectDiagnostics();
-            dictationSw.Stop();
+            try
+            {
+                var dictationStore = new DictationModelStore(string.IsNullOrWhiteSpace(dataRoot)
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalDm")
+                    : dataRoot);
+                var dictationReport = dictationStore.InspectDiagnostics();
+                var micCount = await RunOnUiAsync(() =>
+                {
+                    shell.Setup.RefreshMicrophones();
+                    return shell.Setup.AvailableMicrophones.Count;
+                });
+                dictationSw.Stop();
+                dictationItem = new PcDiagnosticItem(
+                    Status: dictationReport.Ready ? "ok" : "warn",
+                    ErrorCode: dictationReport.Ready ? "OK" : "DICTATION_MODEL_MISSING",
+                    Summary: $"{dictationReport.Summary} · {micCount} 个麦克风",
+                    Detail: dictationReport.Ready
+                        ? $"模型目录：{dictationReport.Destination}"
+                        : $"请将 Qwen3-ASR 0.6B Int8 模型放入：{dictationReport.Destination}",
+                    ElapsedMs: dictationSw.ElapsedMilliseconds,
+                    FolderPath: dictationReport.Destination,
+                    MissingItems: dictationReport.MissingItems.Count > 0 ? dictationReport.MissingItems : null);
+            }
+            catch (Exception)
+            {
+                dictationSw.Stop();
+                dictationItem = new PcDiagnosticItem("error", "DICTATION_CHECK_FAILED", "听写检测失败", "请稍后重试。", dictationSw.ElapsedMilliseconds);
+            }
+            PublishIncremental();
 
-            var mineruItem = new PcDiagnosticItem(
-                Status: mineruReport.Status,
-                ErrorCode: mineruReport.ErrorCode,
-                Summary: mineruReport.Summary,
-                Detail: mineruReport.Detail,
-                ElapsedMs: mineruReport.ElapsedMs,
-                SetupCommand: mineruReport.SetupCommand);
-            var ocrItem = new PcDiagnosticItem(
-                Status: mineruReport.OcrAvailable ? "ok" : "warn",
-                ErrorCode: mineruReport.OcrAvailable ? "OK" : "OCR_NOT_CONFIGURED",
-                Summary: mineruReport.OcrSummary,
-                Detail: mineruReport.OcrDetail,
-                ElapsedMs: mineruReport.ElapsedMs);
-            var dictationItem = new PcDiagnosticItem(
-                Status: dictationReport.Ready ? "ok" : "warn",
-                ErrorCode: dictationReport.Ready ? "OK" : "DICTATION_MODEL_MISSING",
-                Summary: dictationReport.Summary,
-                Detail: dictationReport.Ready
-                    ? $"模型目录：{dictationReport.Destination}"
-                    : $"请将 Qwen3-ASR 0.6B Int8 模型放入：{dictationReport.Destination}",
-                ElapsedMs: dictationSw.ElapsedMilliseconds,
-                FolderPath: dictationReport.Destination,
-                MissingItems: dictationReport.MissingItems.Count > 0 ? dictationReport.MissingItems : null);
+            try
+            {
+                var appOwnedHome = string.IsNullOrWhiteSpace(dataRoot)
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalDm", "mineru-home")
+                    : Path.Combine(dataRoot, "mineru-home");
+                var mineruReport = await MineruPageExtractor.CheckDiagnosticsAsync(mineruExe, appOwnedHome, ocrPython, CancellationToken.None);
+
+                mineruItem = new PcDiagnosticItem(
+                    Status: mineruReport.Status,
+                    ErrorCode: mineruReport.ErrorCode,
+                    Summary: mineruReport.Summary,
+                    Detail: mineruReport.Detail,
+                    ElapsedMs: mineruReport.ElapsedMs,
+                    SetupCommand: mineruReport.SetupCommand);
+                ocrItem = new PcDiagnosticItem(
+                    Status: mineruReport.OcrAvailable ? "ok" : "warn",
+                    ErrorCode: mineruReport.OcrAvailable ? "OK" : "OCR_NOT_CONFIGURED",
+                    Summary: mineruReport.OcrSummary,
+                    Detail: mineruReport.OcrDetail,
+                    ElapsedMs: mineruReport.ElapsedMs);
+            }
+            catch (Exception)
+            {
+                mineruItem = new PcDiagnosticItem("error", "DIAGNOSTICS_FAILED", "文档解析检测失败", "请稍后重试。", 0);
+                ocrItem = new PcDiagnosticItem("error", "DIAGNOSTICS_FAILED", "OCR 检测失败", "请稍后重试。", 0);
+            }
+            PublishIncremental();
+
+            var modelsSw = Stopwatch.StartNew();
+            try
+            {
+                await shell.Setup.RefreshModelsAsync(CancellationToken.None);
+                var availableModels = await RunOnUiAsync(() =>
+                    shell.Setup.NativeModels.Count(m => !string.IsNullOrWhiteSpace(m.ModelId) && m.Availability != ModelAvailability.Unavailable));
+                modelsSw.Stop();
+                modelsItem = new PcDiagnosticItem(
+                    Status: availableModels > 0 ? "ok" : "warn",
+                    ErrorCode: availableModels > 0 ? "OK" : "MODELS_NOT_FOUND",
+                    Summary: availableModels > 0 ? $"发现 {availableModels} 个可用模型通道" : "未发现可用模型",
+                    Detail: availableModels > 0 ? $"本机已就绪 {availableModels} 个候选模型通道。" : "未检测到可用的本机或 CLI 模型通道。",
+                    ElapsedMs: modelsSw.ElapsedMilliseconds);
+            }
+            catch (Exception)
+            {
+                modelsSw.Stop();
+                modelsItem = new PcDiagnosticItem("error", "MODELS_CHECK_FAILED", "模型检测失败", "请稍后重试。", modelsSw.ElapsedMilliseconds);
+            }
 
             Volatile.Write(ref _diagnostics, new PcDiagnosticsState(
                 Checking: false,
                 CheckedAt: DateTimeOffset.Now.ToString("HH:mm:ss"),
                 Mineru: mineruItem,
                 Ocr: ocrItem,
-                Dictation: dictationItem));
+                Dictation: dictationItem,
+                Voices: voicesItem,
+                Models: modelsItem));
         }
         catch (Exception)
         {
             Volatile.Write(ref _diagnostics, new PcDiagnosticsState(
                 Checking: false,
                 CheckedAt: DateTimeOffset.Now.ToString("HH:mm:ss"),
-                Mineru: new PcDiagnosticItem("error", "DIAGNOSTICS_FAILED", "诊断执行失败", "请稍后重试。", 0)));
+                Mineru: mineruItem ?? new PcDiagnosticItem("error", "DIAGNOSTICS_FAILED", "诊断执行失败", "请稍后重试。", 0),
+                Ocr: ocrItem,
+                Dictation: dictationItem,
+                Voices: voicesItem,
+                Models: modelsItem));
         }
         finally
         {
