@@ -29,12 +29,12 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'workspace-env.ps1')
 $failures = [System.Collections.Generic.List[string]]::new()
 
-# 全量检查跑完所有步骤再汇总，免得前面一项失败就看不到后面的；提交前的暂存检查失败即停。
+# 跑完所有步骤再汇总，免得前面一项失败就看不到后面的（12-18：.NET 一项失败让平板测试整段没跑）；只有提交前的暂存检查失败即停。
 function Test-Step([string]$name) {
     if ($LASTEXITCODE -eq 0) { return }
     $script:failures.Add("$name（退出码 $LASTEXITCODE）")
     Write-Host "失败：$name"
-    if ($incremental) { exit $LASTEXITCODE }
+    if ($StagedOnly) { exit $LASTEXITCODE }
 }
 
 # 测试进程卡死（例如 UI 线程死锁）时按时限杀掉整棵进程树，记为失败而不是一直挂着。

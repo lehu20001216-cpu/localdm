@@ -21,7 +21,7 @@
 
 ## 常用入口
 
-- C# 定向测试（先构建再加 `--no-build`，勿用 `--project` 触发 MTP 报错）：`dotnet build tests/LocalDm.Tests -v q && dotnet test tests/LocalDm.Tests --no-build --filter "FullyQualifiedName~关键字"`。
+- C# 定向测试（先构建再加 `--no-build`，勿用 `--project` 触发 MTP 报错）：`dotnet build tests/LocalDm.Tests -v q && dotnet test tests/LocalDm.Tests --no-build --filter "FullyQualifiedName~关键字"`。Core 测试同理，按类用 `--filter-class LocalDm.Tests.类名`；树已由 `check.ps1` 构建过时先 `. scripts/workspace-env.ps1`，否则找不到产物、误报 VSTest。
 - 只预览范围用 `pwsh -File scripts/check.ps1 -Plan`。去掉 `-Plan` 会验证当前工作区相对 HEAD 的改动，含已有的其他任务。小改动优先直接指定测试文件。
 - `-StagedOnly` 只按暂存路径选取，`-Since <提交>` 检查到 HEAD 的差异，`-Branch` 按与 main 的共同基线选择。测试读取磁盘文件，部分暂存时要核对范围。
 - 正式全量用 `pwsh -File scripts/check.ps1 -Full`。仅复用相同干净树的全量记录，`-ForceCheck` 可强制重跑。
