@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useMemo } from 'react';
-import { useWindowDimensions } from 'react-native';
+import React, { createContext, useContext, useEffect, useMemo } from 'react';
+import { Platform, useWindowDimensions } from 'react-native';
 import { Easing } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FONT } from '../theme/fonts';
@@ -129,6 +129,11 @@ export function resolveV2Colors(dark: boolean, palette?: Palette): V2Colors {
 const Appearance = createContext<(V2Appearance & { c: V2Colors }) | null>(null);
 export function V2Provider({ dark, glass, reduced, palette, children }: V2Appearance & { palette?: Palette; children: React.ReactNode }) {
   const value = useMemo(() => ({ dark, glass, reduced, c: resolveV2Colors(dark, palette) }), [dark, glass, reduced, palette]);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined' || !document.documentElement) return;
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+    document.documentElement.style.setProperty('--localdm-focus-ring', value.c.acc);
+  }, [dark, value.c.acc]);
   return <Appearance.Provider value={value}>{children}</Appearance.Provider>;
 }
 

@@ -70,6 +70,7 @@ export interface NativePencilCanvasProps {
   onPencilTouch?: (finger?: boolean) => void;
   onDismissDragUpdate?: (dy: number) => void;
   onDismissDragEnd?: (velocityY: number) => void;
+  onDrawingPresenceChanged?: (hasStrokes: boolean, pageKey?: string) => void;
   onImageSize?: (width: number, height: number) => void;
 }
 
@@ -115,6 +116,7 @@ export function NativePencilCanvas({
   onPencilTouch,
   onDismissDragUpdate,
   onDismissDragEnd,
+  onDrawingPresenceChanged,
   onImageSize,
 }: NativePencilCanvasProps) {
   const draft = useSyncExternalStore(
@@ -227,6 +229,15 @@ export function NativePencilCanvas({
           }}
           onDismissDragEnd={(e: { nativeEvent?: { velocityY?: number } }) => {
             onDismissDragEnd?.(e.nativeEvent?.velocityY ?? 0);
+          }}
+          onDrawingPresenceChanged={(e: { nativeEvent?: { pageKey?: string; hasStrokes?: boolean } }) => {
+            const event = e.nativeEvent;
+            if (!event || typeof event.hasStrokes !== 'boolean') return;
+            if (event.pageKey && event.pageKey !== pageKey) return;
+            if (inkNotes && inkPage !== undefined) {
+              inkNotes.setNativePageAnnotated?.(inkPage, event.hasStrokes);
+            }
+            onDrawingPresenceChanged?.(event.hasStrokes, event.pageKey ?? pageKey);
           }}
         />
       </View>

@@ -223,12 +223,14 @@ export class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
     return { bytes: new Uint8Array(bytes), digest };
   }
 
+  private writeNonce = 0;
+
   async write(key: string, bytes: Uint8Array, digest: string): Promise<void> {
     const uri = await this.openDir();
     const { File } = this.fsMod;
     const binFile = new File(uri, `${key}.bin`);
     const shaFile = new File(uri, `${key}.sha256`);
-    const stamp = `${key}.${Date.now()}.part`;
+    const stamp = `${key}.${Date.now()}.${++this.writeNonce}.part`;
     const partBin = new File(uri, stamp);
     const partSha = new File(uri, `${stamp}.sha`);
     let binMoved = false;
@@ -306,6 +308,8 @@ export function createReaderCacheStorage(fixedDirectory?: string | null): Reader
  * 离线阅读缓存：只加载明确授权的资源，持久化原始字节与 SHA-256 摘要，读取时重新校验。
  */
 export class OfflineReaderCache {
+  private static readonly ACTIVATE_CONCURRENCY = 4;
+  private static readonly INDEX_FLUSH_BATCH_SIZE = 25;
   private readonly store: ReaderCacheStorage;
   private _maxBytes: number;
   private scope: ReaderCacheScope | null = null;
@@ -314,11 +318,34 @@ export class OfflineReaderCache {
   private readonly verifiedBytes = new Map<string, Uint8Array>();
   private readonly resolvedKeys = new Map<string, string>();
   private epoch = 0;
+  private clearEpoch = 0;
   private _busy = false;
   lastError: string | null = null;
   private snapshotOperations: Promise<void> = Promise.resolve();
   private resourceOperations: Promise<void> = Promise.resolve();
+  private readonly activeWrites = new Set<Promise<void>>();
   private readonly activeRetryCancels = new Set<() => void>();
+
+  private trackWrite<T>(operation: Promise<T>): Promise<T> {
+    const tracked = operation.then(() => {}, () => {});
+    this.activeWrites.add(tracked);
+    void tracked.finally(() => {
+      this.activeWrites.delete(tracked);
+    });
+    return operation;
+  }
+
+  private async drainActiveWrites(): Promise<void> {
+    while (this.activeWrites.size > 0) {
+      await Promise.allSettled(Array.from(this.activeWrites));
+    }
+  }
+
+  private async drainWrites(): Promise<void> {
+    await this.drainActiveWrites();
+    await this.resourceOperations;
+    await this.drainActiveWrites();
+  }
   /** 当前清单里每条路径的版本；读取和写入都以它决定键。 */
   private readonly versions = new Map<string, string>();
   /** 本地目录里已经存过的「路径 -> 版本」，用来认出并删掉被换掉的旧文件。 */
@@ -596,32 +623,42 @@ export class OfflineReaderCache {
     this._busy = true;
     try {
       await this.ensureFormat();
-      await this.resourceOperations;
+      await this.drainWrites();
       if (epoch !== this.epoch) return;
+      const pendingPaths: string[] = [];
       for (const path of this.allowed) {
-        if (this.verifiedSizes.has(path) && this.resolvedKeys.has(path)) {
-          continue;
-        }
-        try {
-          const hashedKey = await readerEntryKey(path, this.versionOf(path));
-          if (epoch !== this.epoch) return;
-          this.resolvedKeys.set(path, hashedKey);
-          const record = await this.store.read(hashedKey);
-          if (epoch !== this.epoch) return;
-          if (
-            record &&
-            record.bytes.length > 0 &&
-            (await sha256Hex(record.bytes)) === record.digest &&
-            this.usedBytes + record.bytes.length <= this.maxBytes
-          ) {
-            if (epoch !== this.epoch) return;
-            this.recordVerified(path, record.bytes);
-          }
-        } catch {
-          if (epoch !== this.epoch) return;
-          this.lastError = '离线缓存读取失败，请重新准备。';
+        if (!(this.verifiedSizes.has(path) && this.resolvedKeys.has(path))) {
+          pendingPaths.push(path);
         }
       }
+      if (pendingPaths.length === 0) return;
+
+      let cursor = 0;
+      const workerCount = Math.min(OfflineReaderCache.ACTIVATE_CONCURRENCY, pendingPaths.length);
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (cursor < pendingPaths.length && epoch === this.epoch) {
+            const path = pendingPaths[cursor++];
+            if (path === undefined) continue;
+            try {
+              const hashedKey = await readerEntryKey(path, this.versionOf(path));
+              if (epoch !== this.epoch) return;
+              this.resolvedKeys.set(path, hashedKey);
+              const record = await this.store.read(hashedKey);
+              if (epoch !== this.epoch) return;
+              if (!record || record.bytes.length === 0) continue;
+              const actualDigest = await sha256Hex(record.bytes);
+              if (epoch !== this.epoch) return;
+              if (actualDigest === record.digest && this.usedBytes + record.bytes.length <= this.maxBytes) {
+                this.recordVerified(path, record.bytes);
+              }
+            } catch {
+              if (epoch !== this.epoch) return;
+              this.lastError = '离线缓存读取失败，请重新准备。';
+            }
+          }
+        }),
+      );
     } finally {
       if (epoch === this.epoch) {
         this._busy = false;
@@ -639,6 +676,7 @@ export class OfflineReaderCache {
     }
     const entries: Array<[string, string]> = pathList.map((path) => [path, this.versionOf(path)]);
     const operation = this.resourceOperations.then(async () => {
+      await this.drainActiveWrites();
       for (const [path, version] of entries) {
         await this.store.remove(await readerEntryKey(path, version));
         this.indexed.delete(this.indexSlot(path, scope));
@@ -655,7 +693,7 @@ export class OfflineReaderCache {
     const epoch = this.epoch;
     const allowed = new Set(this.allowed);
     const versions = new Map(this.versions);
-    await this.resourceOperations;
+    await this.drainWrites();
     if (epoch !== this.epoch || scope !== this.scope) return;
     await this.activate(scope, allowed, { versions });
   }
@@ -686,6 +724,7 @@ export class OfflineReaderCache {
     const scope = this.scope;
     if (!scope || this._busy) return;
     const epoch = ++this.epoch;
+    const clearEpoch = this.clearEpoch;
     const paths = Array.from(this.allowed);
     const concurrency = Math.max(1, Math.min(4, Math.trunc(options?.concurrency ?? 2)));
     this._busy = true;
@@ -693,6 +732,31 @@ export class OfflineReaderCache {
     let lastProgressAt = 0;
     let cursor = 0;
     let quotaExceeded = false;
+    let reservedBytes = 0;
+    let dirtyCount = 0;
+    let pendingOldRemovals: Array<{ path: string; version: string }> = [];
+
+    const flushIndexIfDirty = async (): Promise<void> => {
+      if (dirtyCount === 0 && pendingOldRemovals.length === 0) return;
+      const removals = pendingOldRemovals;
+      pendingOldRemovals = [];
+      dirtyCount = 0;
+      const flushOp = this.resourceOperations.then(async () => {
+        await this.saveIndex();
+        for (const old of removals) {
+          try {
+            await this.store.remove(await readerEntryKey(old.path, old.version));
+          } catch {
+            // ignore old-version cleanup failure after durable index flush
+          }
+        }
+      });
+      this.resourceOperations = flushOp.then(
+        () => {},
+        () => {},
+      );
+      await flushOp;
+    };
 
     const processPath = async (path: string): Promise<void> => {
       if (epoch !== this.epoch || quotaExceeded) return;
@@ -740,31 +804,40 @@ export class OfflineReaderCache {
         const version = this.versionOf(path);
         const hashedKey = await readerEntryKey(path, version);
         if (epoch !== this.epoch || quotaExceeded) return;
-        const writeOp = this.resourceOperations.then(async () => {
-          if (epoch !== this.epoch || quotaExceeded) return;
-          if (this.usedBytes + data!.length > this._maxBytes) {
-            this.lastError = '当前离线缓存配额不足，请清理后重试。';
-            quotaExceeded = true;
-            return;
+        if (this.usedBytes + reservedBytes + data.length > this._maxBytes) {
+          this.lastError = '当前离线缓存配额不足，请清理后重试。';
+          quotaExceeded = true;
+          return;
+        }
+        reservedBytes += data.length;
+        let released = false;
+        const releaseReservation = () => {
+          if (!released) {
+            released = true;
+            reservedBytes -= data!.length;
           }
+        };
+        try {
+          await this.trackWrite(this.store.write(hashedKey, data, digest));
+          if (epoch !== this.epoch) return;
           this.resolvedKeys.set(path, hashedKey);
-          await this.store.write(hashedKey, data!, digest);
           const slot = this.indexSlot(path, scope);
           const previous = this.indexed.get(slot);
           if (previous !== version) {
             this.indexed.set(slot, version);
-            await this.saveIndex();
-            if (previous !== undefined) await this.store.remove(await readerEntryKey(path, previous));
+            dirtyCount += 1;
+            if (previous !== undefined) {
+              pendingOldRemovals.push({ path, version: previous });
+            }
           }
-          if (epoch === this.epoch) {
-            this.recordVerified(path, data!);
+          releaseReservation();
+          this.recordVerified(path, data);
+          if (dirtyCount >= OfflineReaderCache.INDEX_FLUSH_BATCH_SIZE) {
+            await flushIndexIfDirty();
           }
-        });
-        this.resourceOperations = writeOp.then(
-          () => {},
-          () => {},
-        );
-        await writeOp;
+        } finally {
+          releaseReservation();
+        }
       } catch (err) {
         if (epoch !== this.epoch) return;
         const detail = err instanceof Error ? err.message.trim() : String(err);
@@ -783,6 +856,9 @@ export class OfflineReaderCache {
     };
 
     try {
+      await this.ensureFormat();
+      await this.drainWrites();
+      if (epoch !== this.epoch) return;
       const workerCount = Math.min(concurrency, Math.max(1, paths.length));
       await Promise.all(
         Array.from({ length: workerCount }, async () => {
@@ -795,6 +871,19 @@ export class OfflineReaderCache {
         }),
       );
     } finally {
+      await this.drainActiveWrites();
+      if (clearEpoch === this.clearEpoch && (dirtyCount > 0 || pendingOldRemovals.length > 0)) {
+        try {
+          await flushIndexIfDirty();
+        } catch (err) {
+          if (epoch === this.epoch) {
+            const detail = err instanceof Error ? err.message.trim() : String(err);
+            this.lastError = detail
+              ? `离线资源写入失败：${detail}`
+              : '离线资源写入失败，请检查存储空间或重试。';
+          }
+        }
+      }
       if (epoch === this.epoch) {
         this._busy = false;
         options?.onProgress?.();
@@ -803,6 +892,7 @@ export class OfflineReaderCache {
   }
 
   async clear(): Promise<void> {
+    ++this.clearEpoch;
     this.cancel();
     this.verifiedSizes.clear();
     this.verifiedBytes.clear();
@@ -813,8 +903,16 @@ export class OfflineReaderCache {
     this.formatReady = null;
     this.allowed = new Set();
     this.lastError = null;
-    const cleanup = Promise.all([pendingFormat?.catch(() => {}), this.resourceOperations, this.snapshotOperations])
-      .then(() => this.store.clearAll());
+    const cleanup = Promise.all([
+      pendingFormat?.catch(() => {}),
+      this.drainActiveWrites(),
+      this.resourceOperations,
+      this.snapshotOperations,
+    ])
+      .then(async () => {
+        await this.drainActiveWrites();
+        await this.store.clearAll();
+      });
     this.resourceOperations = cleanup.then(() => {}, () => {});
     this.snapshotOperations = cleanup.then(() => {}, () => {});
     try {

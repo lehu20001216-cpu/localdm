@@ -48,6 +48,7 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
     public bool HostSpeaking => speech.IsSpeaking;
     public bool HostPaused => speech.IsPaused;
     public bool MentionOnly => speech.MentionOnly;
+    public float SpeechSpeed => speech.SpeechSpeed;
 
     /// <summary>
     /// 校验发言规则并提交给主持宿主。

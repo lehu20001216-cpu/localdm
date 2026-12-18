@@ -13,6 +13,7 @@ import { easingSpec, timing } from '../theme/designEasing';
 import { designSweepAnimation } from '../theme/designEquivalents';
 import { useAppReducedMotion } from '../theme/motion';
 import { playSfx } from '../utils/sfx';
+import { AdminTakeoverModal } from '../v2-pages/AdminTakeoverModal';
 import { WaitingView, type WaitingReadiness, type WaitingViewMode } from '../v2-pages/WaitingView';
 import { publicCoverRoute } from '../data/publicStoryCover';
 import { usePublicStoryCovers } from './usePublicStoryCovers';
@@ -76,7 +77,10 @@ export function WaitingScreen() {
           hiddenDevices={controls.devices.length - peers.length} readiness={readiness}
           openedStory={opened ? { title: storyTitle, playerCount: roles.length, cover } : null}
           onChangePc={controls.changePc} onRetryReconnect={() => { void app.refreshNow(); }} onEnterRolePick={enter}
-          onOpenSettings={controls.openSettings} settingsModal={controls.settings}
+          onOpenSettings={controls.openSettings}
+          isAdmin={app.isAdmin === true}
+          onRequestTakeover={!app.isAdmin ? controls.openTakeover : undefined}
+          settingsModal={controls.settings}
           preparingSweep={sweep ? (
             <DesignSweepLayer animation={designSweepAnimation(1.1, -0.1, { ...sweep, reducedMotion })}
               colors={['transparent', alpha(palette.brass, 0.18), alpha(palette.brass, 0.58),
@@ -91,6 +95,7 @@ export function WaitingScreen() {
               {content}
             </MotionView>
           )} />
+        <AdminTakeoverModal {...controls.takeoverModal} />
       </V2Screen>
       {MINIGAMES_WAITING_ENTRY_ENABLED && miniGames ? (
         <View pointerEvents="box-none" style={waitingStyles.entryWrap}>
