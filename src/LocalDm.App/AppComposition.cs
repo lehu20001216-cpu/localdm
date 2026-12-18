@@ -203,7 +203,9 @@ public sealed class AppComposition : IDisposable
             flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher),
             grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"),
             whisper: new TabletWhisperBridge(host, System.Windows.Application.Current.Dispatcher),
-            readingProgressStore: _context.Store as LocalDm.Core.Ports.IReadingProgressStore);
+            readingProgressStore: _context.Store as LocalDm.Core.Ports.IReadingProgressStore,
+            modelGateway: ModelGateway,
+            modelConfig: () => (setup.CurrentSettings.ModelId, setup.CurrentSettings.ModelProvider));
         host.Session.SetSeatStartGuard(() => tablet.CanStartWithSeats);
         host.AdminRoleNames = () => tablet.CurrentSeatState?.ConnectedDevices()
             .Where(d => d.IsAdmin && d.RoleId is not null)
@@ -403,11 +405,20 @@ public sealed class AppComposition : IDisposable
         if (_tablet is null) { return; }
         await _tablet.StartAsync();
         var rows = _library?.AllPackages.ToArray() ?? [];
-        _ = Task.Run(() =>
+        _ = Task.Run(async () =>
         {
+            var currentSettings = Settings.Load();
             foreach (var row in rows.Where(r => r.Package.Tablet is null && !string.IsNullOrEmpty(r.FilePath)))
             {
-                try { LocalDm.Infrastructure.Import.TabletMaterials.Ensure(row.Package, row.FilePath); }
+                try
+                {
+                    await LocalDm.Infrastructure.Import.TabletMaterials.EnsureAsync(
+                        row.Package,
+                        row.FilePath,
+                        ModelGateway,
+                        currentSettings.ModelId,
+                        currentSettings.ModelProvider);
+                }
                 catch (Exception ex) { LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "后台补材料失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name))); }
             }
         });

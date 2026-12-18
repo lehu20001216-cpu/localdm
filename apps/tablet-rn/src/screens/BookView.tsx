@@ -691,7 +691,16 @@ export function BookView({
   const effectivePage = effectiveHasCover && showingCover ? 0 : page;
   const minDotPage = effectiveHasCover ? 0 : 1;
 
-  const metrics = computeBookStage(width, height, insets.top, insets.bottom, insets.left, insets.right);
+  const hasStageUnsealBar = Boolean(isRole && app.currentStageUnsealInfo);
+  const metrics = computeBookStage(
+    width,
+    height,
+    insets.top,
+    insets.bottom,
+    insets.left,
+    insets.right,
+    { hasStageUnsealBar },
+  );
   const s = metrics.scale;
   const r = Math.max(2, Math.round(4 * s));
 
@@ -1492,9 +1501,68 @@ export function BookView({
         )
       ) : null}
 
+      {/* 角色本阶段一键批量拆封入口（位于书页底部与页点条之间的预留带内，不越过停读边界） */}
+      {hasStageUnsealBar && app.currentStageUnsealInfo ? (
+        <View
+          testID="book-stage-unseal-row"
+          pointerEvents="box-none"
+          style={{
+            position: 'absolute',
+            left: metrics.barX,
+            top: metrics.stageUnsealTop,
+            width: metrics.barWidth,
+            height: metrics.stageUnsealHeight,
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 46,
+          }}
+        >
+          {!app.currentStageUnsealInfo.completed ? (
+            <ActionPressable
+              testID="book-stage-unseal-btn"
+              accessibilityRole="button"
+              accessibilityLabel={`一键拆封本阶段（至第 ${app.currentStageUnsealInfo.displayEndPage} 页）`}
+              onPress={() => {
+                playSfx('tap');
+                void app.openCurrentStage();
+              }}
+              style={{
+                paddingVertical: 9,
+                paddingHorizontal: 20,
+                borderRadius: 999,
+                backgroundColor: palette.brass,
+              }}
+            >
+              <Text style={{ fontFamily: FONT.serif, fontWeight: '600', fontSize: 15, color: palette.deep }}>
+                {`一键拆封本阶段（至第 ${app.currentStageUnsealInfo.displayEndPage} 页）`}
+              </Text>
+            </ActionPressable>
+          ) : (
+            <View
+              testID="book-stage-completed-badge"
+              style={{
+                paddingVertical: 6,
+                paddingHorizontal: 14,
+                borderRadius: 999,
+                backgroundColor: designAlpha(palette.deep, 0.82),
+                borderWidth: 1,
+                borderColor: designAlpha(palette.brass, 0.35),
+              }}
+            >
+              <Text style={{ fontFamily: FONT.serif, fontSize: 13, color: palette.ink2 }}>
+                {app.currentStageUnsealInfo.hasNextStage
+                  ? `本阶段已全部拆封（至第 ${app.currentStageUnsealInfo.displayEndPage} 页） · 等待主持人放行下一阶段`
+                  : `本阶段已全部拆封（至第 ${app.currentStageUnsealInfo.displayEndPage} 页）`}
+              </Text>
+            </View>
+          )}
+        </View>
+      ) : null}
+
       {/* 底部 600x52 液态玻璃页点拖拽条 + 悬浮页码 #tip */}
       <GestureDetector gesture={dotsGesture}>
         <View
+          testID="book-dot-bar"
           style={{
             position: 'absolute',
             left: metrics.barX,
@@ -1515,11 +1583,12 @@ export function BookView({
             shakeX={shakeX}
           />
           <Animated.View
+            testID="book-scrub-tip"
             pointerEvents="none"
             style={[
               styles.tipWrap,
               {
-                top: -58 * s,
+                top: metrics.tipTopOffset,
                 left: metrics.dotCenterX(effectivePage, pageCount, minDotPage) - 36,
               },
               tipStyle,
