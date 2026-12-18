@@ -211,6 +211,104 @@ public sealed class TabletEventStreamTests
         Assert.Contains("\"resyncRequired\":true", sseOutput, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Opening")]
+    [InlineData("AskStatus")]
+    [InlineData("AskRules")]
+    [InlineData("Replay")]
+    [InlineData("DismissCorrection")]
+    [InlineData("SpeechSpeed")]
+    public async Task Fallback_poll_detects_host_action_flags_and_speech_speed_changes(string changedField)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ui = new CountingUiSource
+        {
+            Snapshot = new TabletUiProjection
+            {
+                SessionId = "s-test",
+                Title = "测试剧本",
+                State = "Playing",
+                Revision = 1,
+                PhaseId = "p1",
+                PhaseTitle = "第一幕",
+                PhaseIndex = 0,
+                PhaseCount = 2,
+                Phases = [],
+                Controls = [],
+                ControlsNote = "",
+                ReleasedMaterialCount = 0,
+                Messages = [],
+                NextSequence = 0,
+                HostBusy = false,
+                HostSpeaking = false,
+                HostActions = new TabletHostActions(false, false, false, false, false, false, null, null),
+            },
+        };
+        var feed = new EmptyPublicFeedSource();
+        var state = new TabletSpikeState(NewContent());
+        var speechPort = new MutableTabletSpeech { SpeechSpeed = 1.0f };
+        var speech = new TabletSpeechService(state, speechPort, TimeProvider.System, feed);
+        using var stream = new TabletEventStream(
+            ui,
+            feed,
+            speech,
+            state,
+            fallbackPollInterval: TimeSpan.FromMilliseconds(20));
+
+        await stream.StartAsync(ct);
+        try
+        {
+            using var subCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var body = new MemoryStream();
+            var httpContext = new DefaultHttpContext { RequestAborted = subCts.Token };
+            httpContext.Items[TabletSessions.CookieName] = "dev-1";
+            httpContext.Response.Body = body;
+
+            var firstRead = ui.WaitForReadCountAsync(1, ct);
+            var streamTask = stream.StreamAsync(httpContext);
+            await firstRead.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+            var currentActions = ui.Snapshot.HostActions!;
+            switch (changedField)
+            {
+                case "Opening":
+                    ui.Snapshot = ui.Snapshot with { HostActions = currentActions with { Opening = true } };
+                    break;
+                case "AskStatus":
+                    ui.Snapshot = ui.Snapshot with { HostActions = currentActions with { AskStatus = true } };
+                    break;
+                case "AskRules":
+                    ui.Snapshot = ui.Snapshot with { HostActions = currentActions with { AskRules = true } };
+                    break;
+                case "Replay":
+                    ui.Snapshot = ui.Snapshot with { HostActions = currentActions with { Replay = true } };
+                    break;
+                case "DismissCorrection":
+                    ui.Snapshot = ui.Snapshot with { HostActions = currentActions with { DismissCorrection = true } };
+                    break;
+                case "SpeechSpeed":
+                    speechPort.SpeechSpeed = 1.25f;
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(changedField), changedField, null);
+            }
+
+            var readAfterMutation = ui.WaitForReadCountAsync(ui.ReadCount + 2, ct);
+            await readAfterMutation.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+            subCts.Cancel();
+            try { await streamTask; } catch (OperationCanceledException) { }
+
+            var sseOutput = Encoding.UTF8.GetString(body.ToArray());
+            var stateEvents = sseOutput.Split("event: state", StringSplitOptions.None).Length - 1;
+            Assert.True(stateEvents >= 2, $"Expected fallback poll to emit state event after changing {changedField}, got {stateEvents}.");
+        }
+        finally
+        {
+            await stream.StopAsync(CancellationToken.None);
+        }
+    }
+
     private static SpikeTabletContent NewContent() => new(new TabletSpikeData
     {
         Roles = [],
@@ -229,8 +327,20 @@ public sealed class TabletEventStreamTests
         public bool StopSpeaking() => false;
     }
 
+    private sealed class MutableTabletSpeech : ITabletSpeech
+    {
+        public bool IsBusy => false;
+        public bool IsSpeaking => false;
+        public float SpeechSpeed { get; set; } = 1.0f;
+        public Task<TabletSpeechAck> SubmitAsync(string roleName, string text) =>
+            Task.FromResult(TabletSpeechAck.Rejected(TabletSpeechOutcome.NoSession));
+        public bool StopSpeaking() => false;
+    }
+
     private sealed class CountingUiSource : ITabletUiSource
     {
+        private readonly object _waitGate = new();
+        private readonly List<(int Target, TaskCompletionSource Signal)> _waiters = [];
         private int _reads;
         public int ReadCount => Volatile.Read(ref _reads);
         public TabletUiProjection Snapshot { get; set; } = new()
@@ -253,9 +363,31 @@ public sealed class TabletEventStreamTests
             HostSpeaking = false,
         };
 
+        public Task WaitForReadCountAsync(int target, CancellationToken cancellationToken)
+        {
+            lock (_waitGate)
+            {
+                if (_reads >= target) return Task.CompletedTask;
+                var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waiters.Add((target, tcs));
+                return tcs.Task.WaitAsync(cancellationToken);
+            }
+        }
+
         public Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
         {
-            Interlocked.Increment(ref _reads);
+            var count = Interlocked.Increment(ref _reads);
+            lock (_waitGate)
+            {
+                for (var i = _waiters.Count - 1; i >= 0; i--)
+                {
+                    if (count >= _waiters[i].Target)
+                    {
+                        _waiters[i].Signal.TrySetResult();
+                        _waiters.RemoveAt(i);
+                    }
+                }
+            }
             return Task.FromResult<TabletUiProjection?>(Snapshot);
         }
     }

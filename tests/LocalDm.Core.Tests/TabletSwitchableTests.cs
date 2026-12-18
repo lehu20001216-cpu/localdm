@@ -1,7 +1,11 @@
+using System.Net;
+using System.Text.Json;
 using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 using LocalDm.Tablet;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
@@ -241,11 +245,169 @@ public sealed class TabletSwitchableTests
         }
     }
 
-    private sealed class FakeContent(bool withPrivateCard = false) : ITabletContent
+    [Fact]
+    public void ReplaceContentInPlace_updates_synopsis_and_role_intros_while_preserving_all_active_tablet_state()
+    {
+        var content = new SwitchableTabletContent();
+        content.Set(new FakeContent(
+            withPrivateCard: true,
+            publicSynopsis: "旧公开简介",
+            roleDescription: "旧角色介绍"));
+        var state = new TabletSpikeState(content);
+
+        Assert.True(state.AuthenticateDevice("dev-1", null));
+        Assert.True(state.AuthenticateDevice("dev-2", null));
+        state.JoinCurrentSession("dev-2", "s-1");
+        Assert.True(state.TryClaim("dev-1", "r1"));
+        Assert.True(state.SetSessionStarted("s-1", true, "s-1"));
+        Assert.True(state.OpenPage("dev-1", 1));
+        state.Session("dev-1").ReadingOffset = 128;
+        Assert.Equal(200, state.NotifySeatHold("dev-2", "s-1", "r2", active: true, "holdtok001"));
+        Assert.True(state.SetCardGrant("card-1", "r1", true));
+        var cardViewStatus = state.TryUpdateCardView(
+            "dev-1",
+            "card-1",
+            seen: true,
+            showBack: true,
+            expectedVersion: 0,
+            sessionId: "s-1",
+            generation: state.ContentGeneration,
+            authoritativeSessionId: "s-1",
+            out _,
+            out _,
+            out _);
+        Assert.Equal(TabletSpikeState.CardViewUpdateStatus.Updated, cardViewStatus);
+
+        var genBefore = state.ContentGeneration;
+        var versionBefore = state.StateVersion;
+        var changedCount = 0;
+        state.Changed += () => Interlocked.Increment(ref changedCount);
+
+        content.ReplaceContentInPlace(
+            new FakeContent(
+                withPrivateCard: true,
+                publicSynopsis: "新确认公开简介",
+                roleDescription: "新确认角色介绍"),
+            state);
+
+        Assert.Equal("新确认公开简介", content.PublicSynopsis);
+        Assert.Equal("新确认角色介绍", content.Roles.Single(r => r.RoleId == "r1").PublicDescription);
+        Assert.Equal(genBefore, state.ContentGeneration);
+        Assert.True(state.StateVersion > versionBefore, "Expected ReplaceContentInPlace to increment StateVersion.");
+        Assert.True(changedCount >= 1, "Expected ReplaceContentInPlace to broadcast via SyncReadyContent.");
+
+        // All live session state must remain completely intact.
+        Assert.Contains("r1", state.ClaimedRoles);
+        Assert.Equal("r1", state.Session("dev-1").RoleId);
+        Assert.Contains("r2", state.HeldSeats);
+        Assert.Equal(1, state.Session("dev-1").OpenedPages);
+        Assert.Equal(128, state.Session("dev-1").ReadingOffset);
+        Assert.True(state.HasCardGrant("card-1", "r1"));
+        var views = state.CapturePublicTaskState("s-1").CardViews;
+        Assert.True(views.TryGetValue("card-1", out var cardView));
+        Assert.True(cardView.Seen);
+    }
+
+    [Fact]
+    public async Task ReplaceContentInPlace_invalidates_catalog_etag_and_returns_200_with_updated_intros()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-etag-replace-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var content = new SwitchableTabletContent();
+        content.Set(new FakeContent(
+            withPrivateCard: true,
+            publicSynopsis: "旧公开简介",
+            roleDescription: "旧角色介绍"));
+        var app = TabletWebHost.Create(
+            content,
+            new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            root);
+        try
+        {
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "etagtestdevice1234567890");
+            client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, "etagtestsecret0123456789abcdef0123456789abcdef01");
+
+            string oldEtag;
+            using (var first = await client.GetAsync("/tablet/catalog", ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+                oldEtag = first.Headers.ETag?.Tag ?? string.Empty;
+                Assert.False(string.IsNullOrWhiteSpace(oldEtag));
+                using var doc = JsonDocument.Parse(await first.Content.ReadAsStringAsync(ct));
+                Assert.Equal("旧公开简介", doc.RootElement.GetProperty("publicSynopsis").GetString());
+                var r1 = doc.RootElement.GetProperty("roles").EnumerateArray()
+                    .Single(r => r.GetProperty("roleId").GetString() == "r1");
+                Assert.Equal("旧角色介绍", r1.GetProperty("publicDescription").GetString());
+            }
+
+            using (var notModifiedReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/catalog"))
+            {
+                notModifiedReq.Headers.TryAddWithoutValidation("If-None-Match", oldEtag);
+                using var notModifiedRes = await client.SendAsync(notModifiedReq, ct);
+                Assert.Equal(HttpStatusCode.NotModified, notModifiedRes.StatusCode);
+            }
+
+            var versionBefore = state.StateVersion;
+            content.ReplaceContentInPlace(
+                new FakeContent(
+                    withPrivateCard: true,
+                    publicSynopsis: "新确认公开简介",
+                    roleDescription: "新确认角色介绍"),
+                state);
+
+            Assert.True(state.StateVersion > versionBefore, "Expected StateVersion to increment after ReplaceContentInPlace.");
+
+            using (var afterReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/catalog"))
+            {
+                afterReq.Headers.TryAddWithoutValidation("If-None-Match", oldEtag);
+                using var afterRes = await client.SendAsync(afterReq, ct);
+                Assert.Equal(HttpStatusCode.OK, afterRes.StatusCode);
+                var newEtag = afterRes.Headers.ETag?.Tag ?? string.Empty;
+                Assert.False(string.IsNullOrWhiteSpace(newEtag));
+                Assert.NotEqual(oldEtag, newEtag);
+
+                using var doc = JsonDocument.Parse(await afterRes.Content.ReadAsStringAsync(ct));
+                Assert.Equal("新确认公开简介", doc.RootElement.GetProperty("publicSynopsis").GetString());
+                var r1 = doc.RootElement.GetProperty("roles").EnumerateArray()
+                    .Single(r => r.GetProperty("roleId").GetString() == "r1");
+                Assert.Equal("新确认角色介绍", r1.GetProperty("publicDescription").GetString());
+            }
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    private sealed class EmptyPublicFeedSource : IPublicFeedSource
+    {
+        public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) =>
+            Task.FromResult(new PublicFeedSnapshot { SessionId = "s-test", Messages = [], NextSequence = 0 });
+    }
+
+    private sealed class FakeContent(
+        bool withPrivateCard = false,
+        string? publicSynopsis = null,
+        string? roleDescription = null) : ITabletContent
     {
         public string StoryTitle => "乙";
+        public string? PublicSynopsis => publicSynopsis;
 
-        public IReadOnlyList<TabletRole> Roles => [new TabletRole("r1", "角色一")];
+        public IReadOnlyList<TabletRole> Roles =>
+        [
+            new TabletRole("r1", "角色一", roleDescription),
+            new TabletRole("r2", "角色二"),
+        ];
 
         public IReadOnlyList<TabletCatalogItem> Cards => withPrivateCard
             ? [new TabletCatalogItem

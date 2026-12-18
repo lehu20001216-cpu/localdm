@@ -61,7 +61,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SwitchableTabletContent _content = new();
     private ScriptPackage? _package;
-    private WebApplication? _server;
+    private volatile WebApplication? _server;
     private string _status = "平板入口还没有启动。";
     private string _headline = "平板服务没有启动";
     private string? _errorText;
@@ -125,6 +125,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         LocalDm.Core.Ports.IReadingProgressStore? readingProgressStore = null,
         LocalDm.Core.Ports.IMagpieGateway? modelGateway = null,
         Func<(string? ModelId, string? ModelProvider)>? modelConfig = null,
+        Action<Action>? dispatchToUi = null,
         ILanFirewallService? firewallService = null,
         INetworkAddressChangeSource? networkAddressChangeSource = null,
         Func<int, IReadOnlyList<LanAddressInfo>>? lanAddressResolver = null,
@@ -145,7 +146,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         _flow = flow;
         _firewallService = firewallService ?? new WindowsLanFirewallService();
         _lanAddressResolver = lanAddressResolver ?? LanAddressCandidates;
-        _uiDispatcher = uiDispatcher ?? DispatchToUiThread;
+        _uiDispatcher = uiDispatcher ?? dispatchToUi ?? DispatchToWpfUi;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _takeoverPinController = new AdminTakeoverPinController(_timeProvider);
         _lanAddressMonitor = new LanAddressMonitor(OnNetworkAddressesChanged, networkAddressChangeSource, timeProvider: _timeProvider);
@@ -197,6 +198,23 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             return Task.CompletedTask;
         }, () => IsRunning);
         TabletSessions.Changed += OnTabletSessionsChanged;
+    }
+
+    private static void DispatchToWpfUi(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+        {
+            return;
+        }
+
+        _ = dispatcher.BeginInvoke(action);
     }
 
     public string HostId => _hostId;
@@ -254,6 +272,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 return;
             }
 
+            var replaced = false;
             _content.BeginSessionTransition();
             try
             {
@@ -266,7 +285,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     var nextContent = await PackageTabletContent.CreateAsync(
                         ensured, assetsRoot, _content.GameId, PublicIntroService.SeatThumbnail, packagePath,
                         _modelGateway, modelId, modelProvider);
-                    await ResetStateAsync(state => _content.SetAsync(state, nextContent));
+                    _content.ReplaceContentInPlace(nextContent);
+                    replaced = true;
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -275,6 +295,11 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "刷新活动包平板内容失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
             }
             finally { _content.EndSessionTransition(); }
+
+            if (replaced)
+            {
+                SyncReadyState();
+            }
         }
         finally { _gate.Release(); }
     }
@@ -913,22 +938,19 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 
     private void OnTabletSessionsChanged()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _uiDispatcher(() =>
-        {
-            if (!_disposed)
-            {
-                RefreshJoined();
-            }
-        });
+        if (_disposed) return;
+        RefreshJoined();
     }
 
     private void RefreshJoined()
     {
+        if (_disposed) return;
+        _uiDispatcher(RefreshJoinedCore);
+    }
+
+    private void RefreshJoinedCore()
+    {
+        if (_disposed) return;
         var server = _server;
         if (server is null)
         {
@@ -941,7 +963,21 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
-        var state = server.Services.GetRequiredService<TabletSpikeState>();
+        TabletSpikeState state;
+        try
+        {
+            state = server.Services.GetRequiredService<TabletSpikeState>();
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        if (_disposed || !ReferenceEquals(_server, server))
+        {
+            return;
+        }
+
         RefreshTakeoverPinState(state);
         AdminCount = state.AdminCount;
         ConnectedDevices = state.ConnectedDevices()
@@ -1241,18 +1277,6 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         FirewallStatusText = result.StatusText;
         FirewallHintText = result.HintText;
         FirewallCommandText = result.NetshCommand;
-    }
-
-    private static void DispatchToUiThread(Action action)
-    {
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        _ = dispatcher.BeginInvoke(action);
     }
 
     private static IReadOnlyList<LanAddressInfo> LanAddressCandidates(int port)

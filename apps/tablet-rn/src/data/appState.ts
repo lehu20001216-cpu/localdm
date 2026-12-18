@@ -1842,25 +1842,42 @@ export class AppState {
               typeof decoded.phaseTitle === 'string' ||
               typeof decoded.phaseId === 'string')
           ) {
-            const mergedUi = parseTableUi({
-              ...this.ui,
-              ...decoded,
-              sessionId: typeof decoded.sessionId === 'string' ? decoded.sessionId : this.ui.sessionId,
-              contentGeneration:
-                typeof decoded.contentGeneration === 'number'
-                  ? decoded.contentGeneration
-                  : this.ui.contentGeneration,
-            });
-            if (!tableUiEquals(this.ui, mergedUi)) {
-              this.ui = mergedUi;
-              dirty = true;
-            }
-            if (this.ui.reviewUnlocked && !this.truthUnlocked && !this.bookReloadPending) {
-              this.bookReloadPending = true;
+            const incomingSessionId = typeof decoded.sessionId === 'string' ? decoded.sessionId : '';
+            const hasNumericGeneration = typeof decoded.contentGeneration === 'number';
+            const sessionMatches =
+              this._sessionId === null || (incomingSessionId.length > 0 && incomingSessionId === this._sessionId);
+            const generationMatches =
+              this._generation === null || (hasNumericGeneration && decoded.contentGeneration === this._generation);
+            if (sessionMatches && generationMatches) {
+              const incomingGeneration = hasNumericGeneration
+                ? (decoded.contentGeneration as number)
+                : this.ui.contentGeneration;
+              const mergedUi = parseTableUi({
+                ...this.ui,
+                ...decoded,
+                sessionId: incomingSessionId || this.ui.sessionId,
+                contentGeneration: incomingGeneration,
+              });
+              if (!tableUiEquals(this.ui, mergedUi)) {
+                this.ui = mergedUi;
+                dirty = true;
+              }
+              const hasFullPhaseState =
+                Array.isArray(decoded.controls) &&
+                Array.isArray(decoded.phases) &&
+                typeof decoded.revision === 'number';
+              if (!hasFullPhaseState) {
+                needsFallbackPoll = true;
+              }
+              if (this.ui.reviewUnlocked && !this.truthUnlocked && !this.bookReloadPending) {
+                this.bookReloadPending = true;
+                needsFallbackPoll = true;
+                dirty = true;
+              }
+              handledInline = true;
+            } else {
               needsFallbackPoll = true;
-              dirty = true;
             }
-            handledInline = true;
           }
 
           if (dirty) {
@@ -1890,14 +1907,20 @@ export class AppState {
     this.sseConnected = true;
     if (this.api) {
       this.startPollingWithInterval(AppState.pollHealthySseMs);
+      this.scheduleLiveRefresh();
     }
   };
 
   private onSseDisconnected = (): void => {
+    const prevConnected = this.sseConnected;
+    const prevInterrupted = this.previewInterrupted;
     this.sseConnected = false;
     this.previewInterrupted = this.streamingPublicMessage !== null;
     if (this.api) {
       this.startPollingWithInterval(AppState.pollEveryMs);
+    }
+    if (prevConnected !== this.sseConnected || prevInterrupted !== this.previewInterrupted) {
+      this.notify();
     }
   };
 
@@ -3403,7 +3426,13 @@ export class AppState {
       });
       const j = JSON.parse(await response.text()) as Record<string, unknown>;
       const ok = j.ok === true;
-      if (ok && api === this.api) await this.refreshAfterTransition();
+      const staleConflict =
+        response.status === 409 ||
+        j.code === 'STALE_CONTEXT' ||
+        j.code === 'STALE_REVISION' ||
+        j.code === 'STALE_SESSION' ||
+        j.code === 'ACTION_UNAVAILABLE';
+      if ((ok || staleConflict) && api === this.api) await this.refreshAfterTransition();
       return { ok, message: typeof j.message === 'string' ? j.message : '操作失败' };
     } catch {
       return { ok: false, message: '没连上电脑，请稍后再试' };
