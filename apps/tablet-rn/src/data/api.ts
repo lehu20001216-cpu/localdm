@@ -851,6 +851,62 @@ export class TabletApi implements TabletSubmissionClient {
     };
   }
 
+  async getSharedBoardEvents(afterSeq = 0): Promise<{ status: number; body: Record<string, unknown> | null }> {
+    const query = afterSeq > 0 ? `?afterSeq=${encodeURIComponent(String(Math.trunc(afterSeq)))}` : '';
+    const response = await this.get(`/tablet/board/events${query}`);
+    let body: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(await response.text()) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      body = null;
+    }
+    return { status: response.status, body };
+  }
+
+  async postSharedBoardEvent(payload: {
+    clientOpId: string;
+    kind: string;
+    payload: Record<string, unknown>;
+    sessionId?: string | null;
+    generation?: number | null;
+    roleId?: string | null;
+  }): Promise<{ status: number; body: Record<string, unknown> | null }> {
+    const response = await this.post('/tablet/board/events', payload);
+    let body: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(await response.text()) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      body = null;
+    }
+    return { status: response.status, body };
+  }
+
+  async postSharedBoardPresence(payload: {
+    active: boolean;
+    writing?: boolean;
+    sessionId?: string | null;
+    generation?: number | null;
+    roleId?: string | null;
+  }): Promise<{ status: number; body: Record<string, unknown> | null }> {
+    const response = await this.post('/tablet/board/presence', payload);
+    let body: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(await response.text()) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      body = null;
+    }
+    return { status: response.status, body };
+  }
+
   close(): void {
     this.closed = true;
     for (const c of this.controllers) {

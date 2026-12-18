@@ -208,5 +208,24 @@ internal static class SqliteSchemaSql
             updated_at         TEXT NOT NULL,
             PRIMARY KEY (session_id, role_id)
         );
+
+        -- 共享黑板只增事件流：按 (session_id, generation) 严格隔离，seq 单调递增；
+        -- (session_id, generation, client_op_id) 唯一，保障断网重连补发幂等。
+        CREATE TABLE IF NOT EXISTS shared_board_events (
+            session_id     TEXT NOT NULL,
+            generation     INTEGER NOT NULL,
+            seq            INTEGER NOT NULL,
+            event_id       TEXT NOT NULL,
+            client_op_id   TEXT NOT NULL,
+            kind           TEXT NOT NULL,
+            author_role_id TEXT NOT NULL,
+            payload_json   TEXT NOT NULL,
+            created_at     TEXT NOT NULL,
+            PRIMARY KEY (session_id, generation, seq),
+            UNIQUE (session_id, generation, client_op_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_shared_board_events_scope
+            ON shared_board_events (session_id, generation, seq);
         """;
 }

@@ -7,9 +7,9 @@ import { chineseNumber } from './fanLayout';
 import { V2_LAYERS } from './layers';
 import { SONG, useV2 } from './theme';
 
-export type V2Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper';
+export type V2Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper' | 'board';
 const TABS: readonly (readonly [V2Section, string])[] = [
-  ['book', '角色本'], ['cards', '线索'], ['manual', '手册'], ['talk', '对话'], ['whisper', '私聊'],
+  ['book', '角色本'], ['cards', '线索'], ['manual', '手册'], ['talk', '对话'], ['whisper', '私聊'], ['board', '黑板'],
 ];
 
 /** 局内每一页共用的顶栏和底部导航，数据来自 Shell。 */

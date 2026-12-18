@@ -204,6 +204,7 @@ public sealed class AppComposition : IDisposable
             grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"),
             whisper: new TabletWhisperBridge(host, System.Windows.Application.Current.Dispatcher),
             readingProgressStore: _context.Store as LocalDm.Core.Ports.IReadingProgressStore,
+            sharedBoardStore: _context.Store as LocalDm.Core.Ports.ISharedBoardStore,
             modelGateway: ModelGateway,
             modelConfig: () => (setup.CurrentSettings.ModelId, setup.CurrentSettings.ModelProvider));
         host.Session.SetSeatStartGuard(() => tablet.CanStartWithSeats);

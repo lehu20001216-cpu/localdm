@@ -79,6 +79,7 @@ struct LocalDmBoardElementDTO: Codable {
   let imageDataUri: String?
   let sourceLabel: String?
   let dimmed: Bool?
+  let canDelete: Bool?
 }
 
 enum LocalDmBoardStrokeCodec {
@@ -337,6 +338,7 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
       sourceBadgeLabel.text = nil
     }
 
+    deleteBadgeView.isHidden = (item.canDelete == false)
     alpha = (item.dimmed ?? false) ? 0.22 : 1.0
     setNeedsLayout()
   }
@@ -509,6 +511,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   let canvasView = LocalDmBoardPKCanvasView()
   private var elementViews: [String: LocalDmBoardElementView] = [:]
   private var isApplyingProgrammaticDrawing = false
+  private var lastReadOnlyStrokesJson = ""
   private var blankLongPressRecognizer: UILongPressGestureRecognizer?
 
   required init(appContext: AppContext? = nil) {
@@ -598,9 +601,14 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     canvasView.isUserInteractionEnabled = !nextReadOnly
     LocalDmBoardCanvasManager.shared.setToolPickerVisible(nextShowToolPicker && !nextReadOnly, for: self)
     applyElements(json: nextElementsJson)
-    if !nextReadOnlyStrokesJson.isEmpty {
-      let decoded = LocalDmBoardStrokeCodec.importDrawing(from: nextReadOnlyStrokesJson)
-      readOnlyCanvasView.drawing = decoded.drawing
+    if nextReadOnlyStrokesJson != lastReadOnlyStrokesJson {
+      lastReadOnlyStrokesJson = nextReadOnlyStrokesJson
+      if nextReadOnlyStrokesJson.isEmpty {
+        readOnlyCanvasView.drawing = PKDrawing()
+      } else {
+        let decoded = LocalDmBoardStrokeCodec.importDrawing(from: nextReadOnlyStrokesJson)
+        readOnlyCanvasView.drawing = decoded.drawing
+      }
     }
   }
 

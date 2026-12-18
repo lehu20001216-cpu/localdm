@@ -79,6 +79,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private readonly string _hostId;
     private readonly ITabletImageScaler _imageScaler;
     private readonly LocalDm.Core.Ports.IReadingProgressStore? _readingProgressStore;
+    private readonly LocalDm.Core.Ports.ISharedBoardStore? _sharedBoardStore;
     private readonly object _dictationGate = new();
     private DictationRecognizer? _dictationRecognizer;
     private TabletRecordingGate? _recordingGate;
@@ -130,11 +131,13 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         INetworkAddressChangeSource? networkAddressChangeSource = null,
         Func<int, IReadOnlyList<LanAddressInfo>>? lanAddressResolver = null,
         Action<Action>? uiDispatcher = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        LocalDm.Core.Ports.ISharedBoardStore? sharedBoardStore = null)
     {
         _feed = feed;
         _grantStorePath = grantStorePath;
         _readingProgressStore = readingProgressStore;
+        _sharedBoardStore = sharedBoardStore ?? readingProgressStore as LocalDm.Core.Ports.ISharedBoardStore;
         _modelGateway = modelGateway;
         _modelConfig = modelConfig;
         _hostId = TabletHostIdentity.LoadOrCreate(string.IsNullOrEmpty(grantStorePath) ? null : Path.GetDirectoryName(grantStorePath));
@@ -780,6 +783,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                         audioLibrary: _audioLibrary, recordingCache: _recordingCache,
                         hostId: _hostId,
                         readingProgressStore: _readingProgressStore,
+                        sharedBoardStore: _sharedBoardStore,
                         persistPrivateAudioPlayed: (sessionId, phaseId, cueId, roleId, ct) =>
                             PrivateAudioPlayedAsync is { } handler
                                 ? handler(sessionId, phaseId, cueId, roleId, ct)

@@ -178,6 +178,57 @@ public sealed class TabletEventStream(
         Publish("whisper", data, deviceKey, identity);
     }
 
+    public void PublishSharedBoardEvent(SharedBoardEventRecord evt)
+    {
+        ArgumentNullException.ThrowIfNull(evt);
+        object? payload = null;
+        try
+        {
+            payload = JsonSerializer.Deserialize<JsonElement>(evt.PayloadJson);
+        }
+        catch
+        {
+            // fallback to raw string if payload is not valid JSON
+            payload = evt.PayloadJson;
+        }
+        var data = JsonSerializer.Serialize(new
+        {
+            type = "shared_board_event",
+            sessionId = evt.SessionId,
+            generation = evt.Generation,
+            @event = new
+            {
+                seq = evt.Seq,
+                eventId = evt.EventId,
+                clientOpId = evt.ClientOpId,
+                kind = evt.Kind,
+                authorRoleId = evt.AuthorRoleId,
+                payload,
+                createdAt = evt.CreatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            },
+        }, ChatMessageBlockJson.Options);
+        Publish("shared_board_event", data);
+    }
+
+    public void PublishSharedBoardPresence(
+        string sessionId,
+        int generation,
+        IReadOnlyList<SharedBoardPresenceEntry> viewers)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return;
+        }
+        var data = JsonSerializer.Serialize(new
+        {
+            type = "shared_board_presence",
+            sessionId,
+            generation,
+            viewers = viewers.Select(v => new { roleId = v.RoleId, writing = v.Writing }).ToArray(),
+        }, ChatMessageBlockJson.Options);
+        Publish("shared_board_presence", data);
+    }
+
     public void PublishWhisperStream(string deviceKey, TabletTaskIdentity identity, string requestId, string text, bool done)
     {
         if (string.IsNullOrEmpty(deviceKey) || string.IsNullOrEmpty(requestId))
