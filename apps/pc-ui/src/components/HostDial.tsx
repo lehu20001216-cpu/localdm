@@ -10,11 +10,12 @@ export function Spectrum({ seed, n }: { seed: number; n: number }) {
   })
 }
 
-export function HostDial({ phases, advanceAction: primaryAction, blocked, onAdvance }: {
-  phases: readonly PcPhase[]; advanceAction?: PcAction; blocked: boolean; onAdvance: () => void
+export function HostDial({ phases, advanceAction: primaryAction, blocked, checkpointGateBlocked = false, onAdvance }: {
+  phases: readonly PcPhase[]; advanceAction?: PcAction; blocked: boolean; checkpointGateBlocked?: boolean; onAdvance: () => void
 }) {
   // 原稿 391 提供环形外观。PC 原有命令为单击确认，平板主按钮的按住判定不能搬到这里。
-  const enabled = !blocked && !!primaryAction?.enabled && primaryAction.command === 'session.advance'
+  const isGateOverride = checkpointGateBlocked && !blocked && primaryAction?.command === 'session.advance'
+  const enabled = isGateOverride || (!blocked && !!primaryAction?.enabled && primaryAction.command === 'session.advance')
   const totalPhases = Math.max(1, phases.length)
   const gapRad = .053
   const accessibleLabel = primaryAction?.label
@@ -23,9 +24,10 @@ export function HostDial({ phases, advanceAction: primaryAction, blocked, onAdva
   return (
         <button
           type="button"
-          className="dial"
+          className={'dial' + (isGateOverride ? ' is-gate-blocked' : '')}
           data-testid="flow-cta"
-          aria-label={accessibleLabel}
+          data-checkpoint-blocked={isGateOverride ? 'true' : undefined}
+          aria-label={isGateOverride ? '强行推进，必要推理节点未达标，点击确认' : accessibleLabel}
           disabled={!enabled}
           onClick={onAdvance}
         >
@@ -39,7 +41,7 @@ export function HostDial({ phases, advanceAction: primaryAction, blocked, onAdva
             })}
             <circle cx="74" cy="74" r="56" pathLength={1} />
           </svg>
-          <span className="cta">推进</span>
+          <span className="cta">{isGateOverride ? '强行推进' : '推进'}</span>
         </button>
   )
 }

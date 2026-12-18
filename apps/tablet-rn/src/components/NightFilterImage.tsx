@@ -20,6 +20,9 @@ export function NightFilterImage({
   transition: _transition = 0,
   cachePolicy: _cachePolicy = 'memory-disk',
   recyclingKey,
+  alt,
+  accessibilityLabel,
+  decorative = false,
   onDisplay,
   onError,
   onImageSize,
@@ -33,6 +36,9 @@ export function NightFilterImage({
   transition?: 0;
   cachePolicy?: 'memory-disk';
   recyclingKey?: string;
+  alt?: string;
+  accessibilityLabel?: string;
+  decorative?: boolean;
   onDisplay?: () => void;
   onError?: () => void;
   onImageSize?: (width: number, height: number) => void;
@@ -70,10 +76,18 @@ export function NightFilterImage({
             : undefined
       : undefined;
 
+  const isDecorative = decorative || alt === '';
+  const resolvedAlt = isDecorative ? '' : (alt ?? accessibilityLabel ?? '剧本图片');
+
   return (
     <View style={[styles.wrap, style]}>
       <Image
         source={source}
+        alt={resolvedAlt}
+        accessibilityLabel={resolvedAlt}
+        accessible={!isDecorative}
+        accessibilityElementsHidden={isDecorative}
+        importantForAccessibility={isDecorative ? 'no' : 'auto'}
         contentFit={contentFit}
         blurRadius={blurRadius}
         transition={0}

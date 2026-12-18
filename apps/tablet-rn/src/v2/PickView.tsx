@@ -8,7 +8,7 @@ import { WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { FadeMask } from './FadeMask';
 import { verticalColumns } from './fanLayout';
-import { Avatar, Capsule, Dialog, Glow, HoldDial, IconButton, Rise, RoundButton, TextButton, Toast, V2Pressable, VerticalText } from './kit';
+import { Avatar, Capsule, Dialog, Glow, HoldDial, IconButton, MainRegion, Rise, RoundButton, ScreenHeading, TextButton, Toast, V2Pressable, VerticalText } from './kit';
 import { SONG, useV2 } from './theme';
 
 export interface PickRole {
@@ -118,44 +118,115 @@ export function PickView(p: PickViewProps) {
   return (
     <View style={StyleSheet.absoluteFill}>
       <Glow />
-      <GestureDetector gesture={swipe}>
-        <View style={StyleSheet.absoluteFill}>
-          {role?.art && (
-            <FadeMask
-              pointerEvents="none"
-              style={{ position: 'absolute', left: 0, top: 0, width: w, height: tall ? h * 0.72 : h, opacity: c.artAlpha }}
-              fades={tall
-                ? [{ axis: 'y', stops: [[0, 0], [0.14, 1], [0.66, 1], [1, 0]] }]
-                : [{ axis: 'x', stops: [[0, 0], [0.06, 0], [0.34, 0.55], [0.58, 1], [1, 1]] }, { axis: 'y', stops: [[0, 0.45], [0.12, 1], [0.6, 1], [0.96, 0], [1, 0]] }]}
-            >
-              <Image source={role.art} contentFit="cover" contentPosition={{ left: '62%', top: '50%' }} cachePolicy="memory-disk"
-                transition={reduced ? 0 : 700} style={StyleSheet.absoluteFill} />
-            </FadeMask>
-          )}
-        </View>
-      </GestureDetector>
-
-      {role && (
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <View accessibilityRole="header" key={role.id} style={{ position: 'absolute', left: (tall ? 44 : 54) * s, top: (tall ? 100 : 104) * s + dt }}>
-            <VerticalText columns={[role.name]} size={nameSize} pitch={nameSize * 1.04} columnWidth={nameSize * 1.05} animateFrom={0}
-              style={{ fontFamily: SONG, fontWeight: '600', color: c.ink, textShadowColor: `rgba(${c.veil},.9)`, textShadowRadius: 40, textShadowOffset: { width: 0, height: 2 } }} />
+      <MainRegion testID="pick-main" style={StyleSheet.absoluteFill}>
+        <ScreenHeading level={1} visuallyHidden testID="pick-screen-heading">
+          {role ? `${p.title ? `${p.title} · ` : ''}选角色：${role.name}` : (p.title || '选角色')}
+        </ScreenHeading>
+        <GestureDetector gesture={swipe}>
+          <View style={StyleSheet.absoluteFill}>
+            {role?.art && (
+              <FadeMask
+                pointerEvents="none"
+                style={{ position: 'absolute', left: 0, top: 0, width: w, height: tall ? h * 0.72 : h, opacity: c.artAlpha }}
+                fades={tall
+                  ? [{ axis: 'y', stops: [[0, 0], [0.14, 1], [0.66, 1], [1, 0]] }]
+                  : [{ axis: 'x', stops: [[0, 0], [0.06, 0], [0.34, 0.55], [0.58, 1], [1, 1]] }, { axis: 'y', stops: [[0, 0.45], [0.12, 1], [0.6, 1], [0.96, 0], [1, 0]] }]}
+              >
+                <Image source={role.art} alt={`${role.name}人物立绘`} accessibilityLabel={`${role.name}人物立绘`} contentFit="cover" contentPosition={{ left: '62%', top: '50%' }} cachePolicy="memory-disk"
+                  transition={reduced ? 0 : 700} style={StyleSheet.absoluteFill} />
+              </FadeMask>
+            )}
           </View>
-          {!!role.intro && (
-            <Rise key={role.id + '-intro'} from={0} delay={250} duration={1000} style={tall
-              ? { position: 'absolute', left: 54 * s, right: 54 * s, top: h * 0.727 }
-              : { position: 'absolute', left: (54 + 172) * s, top: 116 * s + dt }}>
-              {tall
-                ? <Text numberOfLines={3} style={{ fontFamily: SONG, fontWeight: '500', fontSize: introSize, lineHeight: introSize * 1.7,
-                    letterSpacing: introSize * 0.16, color: c.ink }}>{role.intro.replace(/\s*\n\s*/g, '')}</Text>
-                : <VerticalText columns={introColumns.slice(0, 4)} size={introSize} pitch={introSize * 1.16} columnWidth={introSize * 2}
-                    style={{ fontFamily: SONG, fontWeight: '500', color: c.ink, textShadowColor: `rgba(${c.veil},1)`, textShadowRadius: 18 }} />}
-            </Rise>
-          )}
-        </View>
-      )}
+        </GestureDetector>
 
-      <View pointerEvents="box-none" style={[styles.top, { top: 14 + dt, gap: 24, paddingRight: 22 }]}>
+        {role && (
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <View key={role.id} style={{ position: 'absolute', left: (tall ? 44 : 54) * s, top: (tall ? 100 : 104) * s + dt }}>
+              <VerticalText columns={[role.name]} size={nameSize} pitch={nameSize * 1.04} columnWidth={nameSize * 1.05} animateFrom={0}
+                style={{ fontFamily: SONG, fontWeight: '600', color: c.ink, textShadowColor: `rgba(${c.veil},.9)`, textShadowRadius: 40, textShadowOffset: { width: 0, height: 2 } }} />
+            </View>
+            {!!role.intro && (
+              <Rise key={role.id + '-intro'} from={0} delay={250} duration={1000} style={tall
+                ? { position: 'absolute', left: 54 * s, right: 54 * s, top: h * 0.727 }
+                : { position: 'absolute', left: (54 + 172) * s, top: 116 * s + dt }}>
+                {tall
+                  ? <Text numberOfLines={3} style={{ fontFamily: SONG, fontWeight: '500', fontSize: introSize, lineHeight: introSize * 1.7,
+                      letterSpacing: introSize * 0.16, color: c.ink }}>{role.intro.replace(/\s*\n\s*/g, '')}</Text>
+                  : <VerticalText columns={introColumns.slice(0, 4)} size={introSize} pitch={introSize * 1.16} columnWidth={introSize * 2}
+                      style={{ fontFamily: SONG, fontWeight: '500', color: c.ink, textShadowColor: `rgba(${c.veil},1)`, textShadowRadius: 18 }} />}
+              </Rise>
+            )}
+          </View>
+        )}
+
+        {/* 人多时头像行自己横滑，不挤到认领键，右边渐隐 */}
+        <FadeMask style={{ position: 'absolute', left: 0, width: rowWidth, bottom: (tall ? 60 : 44) + db }}
+          fades={[{ axis: 'x', stops: [[0, 1], [fadeStop, 1], [1, 0]] }]}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
+          contentContainerStyle={{ gap: tall ? 12 : 20, paddingHorizontal: 54, paddingTop: 8, alignItems: 'center' }}>
+          {p.roles.map((r, i) => {
+            const on = r.id === role?.id;
+            const note = r.state === 'takeover' ? '可接管' : '';
+            return (
+              <V2Pressable key={r.id} testID={`role-seat-${i}`} feedback="scale" dimWhenDisabled={false} accessibilityRole="radio" accessibilityLabel={r.name}
+                accessibilityHint={r.state === 'takeover' ? '已离线，可接管' : r.state === 'taken' ? r.owner || '已有人选' : '查看人物'}
+                accessibilityState={{ checked: on, disabled: locked }} disabled={locked} onPress={() => p.onSelect(r.id)}
+                style={{ alignItems: 'center', gap: 8, minWidth: faceSize }}>
+                <View style={{ borderRadius: faceSize, boxShadow: on ? `0 0 0 3px ${c.bg}, 0 0 0 5px ${c.acc}` : undefined }}>
+                  <Avatar source={r.face} name={r.name} size={faceSize} dim={on ? undefined : r.state === 'taken' ? 'taken' : 'idle'} decorative />
+                </View>
+                <Text style={{ fontFamily: SONG, fontSize: 17, fontWeight: on ? '700' : '500', color: on ? c.ink : r.state === 'taken' ? c.ink3 : c.ink2 }}>{r.name}</Text>
+                {!!note && <Text style={{ fontFamily: SONG, fontSize: 13, color: c.ink3, marginTop: -6 }}>{note}</Text>}
+              </V2Pressable>
+            );
+          })}
+        </ScrollView>
+        </FadeMask>
+
+        <View pointerEvents="box-none" style={{ position: 'absolute', right: claimRight, bottom: (tall ? 52 : 34) + db, flexDirection: 'row', alignItems: 'center', gap: 26 }}>
+          {seated ? <>
+            <View accessibilityLiveRegion="polite" style={[{ alignItems: 'flex-end', gap: 4 }, tall && { position: 'absolute', right: 0, bottom: 128, width: w - 94 }]}>
+              <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 24, color: p.phase === 'full' ? c.acc : c.ink }}>{status}</Text>
+              {!!p.admins && <Text testID="seat-admin-names" style={{ fontFamily: SONG, fontSize: 15, color: c.ink2 }}>{p.admins}</Text>}
+            </View>
+            {p.phase === 'joined' && <RoundButton testID="seat-skip" text="先往后" label="先往后走" onPress={p.onContinue} />}
+          </> : <>
+            {showTakenOwner && (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.ownerWrap,
+                  tall
+                    ? { position: 'absolute', right: 0, bottom: 124, maxWidth: ownerMaxW }
+                    : { maxWidth: ownerMaxW },
+                ]}
+              >
+                <Text
+                  testID="role-owner"
+                  numberOfLines={tall ? 2 : undefined}
+                  ellipsizeMode={tall ? 'tail' : undefined}
+                  style={[
+                    styles.ownerText,
+                    { fontSize: tall ? 14 : 16, lineHeight: tall ? 19 : 22, color: c.ink2 },
+                  ]}
+                >
+                  {ownerText}
+                </Text>
+              </View>
+            )}
+            {!intro && claim()}
+          </>}
+          {!!p.released && !seated && <TextButton testID="role-release-pick-again" text="选择座位" onPress={p.onPickAgain} textStyle={{ fontSize: 22, fontWeight: '600', color: c.acc }} />}
+        </View>
+      </MainRegion>
+
+      <View
+        testID="pick-banner"
+        accessibilityLabel="顶部栏"
+        pointerEvents="box-none"
+        style={[styles.top, { top: 14 + dt, gap: 24, paddingRight: 22 }]}
+        {...({ role: 'banner' } as Record<string, unknown>)}
+      >
         <Text numberOfLines={1} style={{ marginLeft: 26, fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink, flexShrink: 1 }}>{p.title}</Text>
         <Capsule><IconButton testID="rolepick-change-pc-btn" icon="pc" label="换电脑" onPress={p.onChangePc} /></Capsule>
         <View style={{ flex: 1 }} />
@@ -164,66 +235,6 @@ export function PickView(p: PickViewProps) {
           {seated && <IconButton testID="seat-details" icon="seat" label="我的座位" onPress={p.onSeat} />}
           <IconButton testID="tool-settings-btn" icon="set" label="设置" onPress={p.onSettings} />
         </Capsule>
-      </View>
-
-      {/* 人多时头像行自己横滑，不挤到认领键，右边渐隐 */}
-      <FadeMask style={{ position: 'absolute', left: 0, width: rowWidth, bottom: (tall ? 60 : 44) + db }}
-        fades={[{ axis: 'x', stops: [[0, 1], [fadeStop, 1], [1, 0]] }]}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
-        contentContainerStyle={{ gap: tall ? 12 : 20, paddingHorizontal: 54, paddingTop: 8, alignItems: 'center' }}>
-        {p.roles.map((r, i) => {
-          const on = r.id === role?.id;
-          const note = r.state === 'takeover' ? '可接管' : '';
-          return (
-            <V2Pressable key={r.id} testID={`role-seat-${i}`} feedback="scale" dimWhenDisabled={false} accessibilityRole="radio" accessibilityLabel={r.name}
-              accessibilityHint={r.state === 'takeover' ? '已离线，可接管' : r.state === 'taken' ? r.owner || '已有人选' : '查看人物'}
-              accessibilityState={{ checked: on, disabled: locked }} disabled={locked} onPress={() => p.onSelect(r.id)}
-              style={{ alignItems: 'center', gap: 8, minWidth: faceSize }}>
-              <View style={{ borderRadius: faceSize, boxShadow: on ? `0 0 0 3px ${c.bg}, 0 0 0 5px ${c.acc}` : undefined }}>
-                <Avatar source={r.face} name={r.name} size={faceSize} dim={on ? undefined : r.state === 'taken' ? 'taken' : 'idle'} />
-              </View>
-              <Text style={{ fontFamily: SONG, fontSize: 17, fontWeight: on ? '700' : '500', color: on ? c.ink : r.state === 'taken' ? c.ink3 : c.ink2 }}>{r.name}</Text>
-              {!!note && <Text style={{ fontFamily: SONG, fontSize: 13, color: c.ink3, marginTop: -6 }}>{note}</Text>}
-            </V2Pressable>
-          );
-        })}
-      </ScrollView>
-      </FadeMask>
-
-      <View pointerEvents="box-none" style={{ position: 'absolute', right: claimRight, bottom: (tall ? 52 : 34) + db, flexDirection: 'row', alignItems: 'center', gap: 26 }}>
-        {seated ? <>
-          <View accessibilityLiveRegion="polite" style={[{ alignItems: 'flex-end', gap: 4 }, tall && { position: 'absolute', right: 0, bottom: 128, width: w - 94 }]}>
-            <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 24, color: p.phase === 'full' ? c.acc : c.ink }}>{status}</Text>
-            {!!p.admins && <Text testID="seat-admin-names" style={{ fontFamily: SONG, fontSize: 15, color: c.ink2 }}>{p.admins}</Text>}
-          </View>
-          {p.phase === 'joined' && <RoundButton testID="seat-skip" text="先往后" label="先往后走" onPress={p.onContinue} />}
-        </> : <>
-          {showTakenOwner && (
-            <View
-              pointerEvents="none"
-              style={[
-                styles.ownerWrap,
-                tall
-                  ? { position: 'absolute', right: 0, bottom: 124, maxWidth: ownerMaxW }
-                  : { maxWidth: ownerMaxW },
-              ]}
-            >
-              <Text
-                testID="role-owner"
-                numberOfLines={tall ? 2 : undefined}
-                ellipsizeMode={tall ? 'tail' : undefined}
-                style={[
-                  styles.ownerText,
-                  { fontSize: tall ? 14 : 16, lineHeight: tall ? 19 : 22, color: c.ink2 },
-                ]}
-              >
-                {ownerText}
-              </Text>
-            </View>
-          )}
-          {!intro && claim()}
-        </>}
-        {!!p.released && !seated && <TextButton testID="role-release-pick-again" text="选择座位" onPress={p.onPickAgain} textStyle={{ fontSize: 22, fontWeight: '600', color: c.acc }} />}
       </View>
 
       {intro && role && (
@@ -243,7 +254,7 @@ export function PickView(p: PickViewProps) {
           />
           <View pointerEvents="box-none" style={{ flex: 1, alignItems: 'center', paddingTop: 70 + dt, paddingBottom: 190 + db }}>
             {role.page && <Rise from={22} duration={350} style={{ flex: 1, aspectRatio: 0.7071, maxWidth: '88%' }}>
-              <Image source={role.page} contentFit="contain" cachePolicy="memory-disk" style={{ flex: 1 }} />
+              <Image source={role.page} alt={`${role.name}人物介绍页`} accessibilityLabel={`${role.name}人物介绍页`} contentFit="contain" cachePolicy="memory-disk" style={{ flex: 1 }} />
             </Rise>}
           </View>
           <View pointerEvents="box-none" style={[styles.introBar, { bottom: 24 + db }]}>
@@ -284,9 +295,9 @@ export function PickView(p: PickViewProps) {
         </WebDialogContainer>
       )}
 
-      {!!p.error && !seated && <Toast text={p.error} label="关闭认领提示" bottom={216 + db} onPress={p.onDismissError} />}
+      {!!p.error && !seated && <Toast text={p.error} label={`${p.error}，关闭认领提示`} bottom={216 + db} onPress={p.onDismissError} />}
       {!!p.released && !seated && <Toast text={p.released} bottom={216 + db} />}
-      {!!p.offline && <Toast text={`${p.offline}　点这里重连`} label="正在重连，点击重试" bottom={280 + db} onPress={p.onRetry} />}
+      {!!p.offline && <Toast text={`${p.offline}　点这里重连`} label={`${p.offline}　点这里重连`} bottom={280 + db} onPress={p.onRetry} />}
 
       {confirming && (
         <Dialog title={`接管「${role.name}」`} body="原平板离线已超过 45 秒。接管后保留阅读进度，原平板会退出这个角色。" onClose={() => setAsking(null)}>

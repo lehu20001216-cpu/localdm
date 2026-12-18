@@ -127,9 +127,9 @@ public sealed class PcRebuildLibraryPreviewTests
         var (summary, blockers) = LibraryPreviewProjection.DescribeReadiness(incompleteRow);
         Assert.NotNull(summary);
         Assert.NotNull(blockers);
-        Assert.Contains("待确认公开层", summary, StringComparison.Ordinal);
-        Assert.Contains("共 4 项待完成", summary, StringComparison.Ordinal);
-        Assert.Contains("公开层审核尚未确认", blockers);
+        Assert.Contains("待核实流程", summary, StringComparison.Ordinal);
+        Assert.Contains("共 3 项待完成", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("公开层审核尚未确认", blockers);
         Assert.Contains("有 1 个流程环节待核实来源依据", blockers);
         Assert.Contains("存在专属音频尚未绑定对应角色", blockers);
         Assert.Contains("存在流程环节引用了未找到的线索材料", blockers);

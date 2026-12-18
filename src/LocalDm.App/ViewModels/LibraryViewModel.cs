@@ -470,7 +470,7 @@ public sealed record LibraryPackageRow(
     ScriptPackage Package)
 {
     internal PublicCover? Artwork { get; init; }
-    internal PublicCover? ApprovedCover => CanStart && Artwork?.AppliesTo(Package) == true ? Artwork : null;
+    internal PublicCover? ApprovedCover => Artwork?.AppliesTo(Package) == true ? Artwork : null;
     internal string? PrecomputedReadinessSummary { get; init; }
     internal IReadOnlyList<string>? PrecomputedReadinessBlockers { get; init; }
     internal bool HasPrecomputedReadiness { get; init; }

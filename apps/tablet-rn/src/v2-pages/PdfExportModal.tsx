@@ -125,6 +125,8 @@ export function PdfExportModal(p: PdfExportModalProps) {
               <>
                 <Image
                   source={p.coverSource}
+                  alt={`${p.roleName}角色本封面`}
+                  accessibilityLabel={`${p.roleName}角色本封面`}
                   contentFit="cover"
                   transition={0}
                   cachePolicy="memory-disk"
@@ -137,6 +139,11 @@ export function PdfExportModal(p: PdfExportModalProps) {
                 <View pointerEvents="none" style={[styles.revealClip, { height: `${q}%` }]}>
                   <Image
                     source={p.coverSource}
+                    alt=""
+                    accessibilityLabel=""
+                    accessible={false}
+                    accessibilityElementsHidden
+                    importantForAccessibility="no"
                     contentFit="cover"
                     transition={0}
                     cachePolicy="memory-disk"

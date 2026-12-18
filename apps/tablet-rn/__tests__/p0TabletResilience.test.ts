@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { AppState } from '../src/data/appState';
 import { computeJitteredBackoffMs, TabletApi, type FetchLike, type HttpResponseLike } from '../src/data/api';
+import { captureTaskIdentity, isTaskIdentityCurrent } from '../src/data/taskIdentity';
 import { ImageLoadScheduler, isAbortError } from '../src/data/imageLoadScheduler';
 import { LiveEvents, type LiveEventsConnector } from '../src/data/liveEvents';
 import { OfflineReaderCache, setReaderCacheTestAdapters } from '../src/data/offlineReaderCache';
@@ -699,6 +700,267 @@ describe('P0 平板零误报断线、背压调度、SSE 增量直推与本地优
     expect(state.readerCache.has('/tablet/cards/card-1/front')).toBe(true);
 
     unsub();
+    state.dispose();
+  });
+
+  test('6. 冷启动主机短暂离线且 readerCache.activate 期间发生客户端轮换：仍完成离线恢复、启动定时轮询与 SSE，主机恢复后持续同步', async () => {
+    const page1Bytes = new Uint8Array([11, 22, 33, 44]);
+    let reachable = true;
+    let phaseTitle = '第一幕';
+    let catalogCalls = 0;
+    let liveConnectCount = 0;
+
+    const handler: FetchLike = async (url, init) => {
+      const p = new URL(url).pathname;
+      if (!reachable) throw new Error('network down');
+      if (p === '/tablet/join') return jsonRes({ ok: true });
+      if (p === '/tablet/identify') return jsonRes({ hostId: 'host-rot' });
+      if (p === '/tablet/catalog') {
+        catalogCalls += 1;
+        return jsonRes({
+          storyTitle: '夜雨山庄',
+          storyState: 'Ready',
+          generation: 1,
+          sessionId: 'sess-rot',
+          roles: [{ roleId: 'role-1', displayName: '一' }],
+          cards: [],
+          claimedRoles: ['role-1'],
+          mine: 'role-1',
+        });
+      }
+      if (p === '/tablet/role/book') {
+        return jsonRes({ roleId: 'role-1', storyTitle: '夜雨山庄', chapters: [], sourcePageCount: 2, openedPages: 1 });
+      }
+      if (p === '/tablet/role/progress') return jsonRes({}, 404);
+      if (p === '/tablet/public') {
+        return jsonRes({ sessionId: 'sess-rot', generation: 1, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
+      }
+      if (p === '/tablet/ui') {
+        return jsonRes({
+          sessionId: 'sess-rot',
+          contentGeneration: 1,
+          phaseTitle,
+          phaseIndex: 1,
+          phaseCount: 2,
+          phases: [],
+          controlsNote: '',
+          pendingMaterialCount: 0,
+          releasedMaterialCount: 0,
+        });
+      }
+      if (p.startsWith('/tablet/role/source/')) {
+        if (init?.method === 'HEAD') return imgRes(page1Bytes, 200);
+        return imgRes(page1Bytes, 200);
+      }
+      return jsonRes({}, 404);
+    };
+
+    // 先在线同步一次，落盘离线快照
+    const seed = new AppState();
+    seed.readerCache = OfflineReaderCache.at(tmpDir);
+    seed.setTestTransport({ fetchFn: handler, liveConnector: async () => ({ status: 503 }), rng: () => 0.5 });
+    await seed.connect('pc:5188');
+    expect(seed.stage).toBe('inGame');
+    seed.dispose();
+
+    // 冷启动时主机不可达，并在 readerCache.activate 期间触发第 2 次重试失败轮换 TabletApi
+    jest.useFakeTimers();
+    reachable = false;
+    catalogCalls = 0;
+
+    const state = new AppState();
+    const cache = OfflineReaderCache.at(tmpDir);
+    state.readerCache = cache;
+    state.setTestTransport({
+      fetchFn: handler,
+      liveConnector: async () => {
+        liveConnectCount += 1;
+        return { status: 503 };
+      },
+      rng: () => 0.5,
+    });
+
+    let releaseActivate!: () => void;
+    let activateEntered!: () => void;
+    const activateEnteredPromise = new Promise<void>((r) => { activateEntered = r; });
+    const origActivate = cache.activate.bind(cache);
+    jest.spyOn(cache, 'activate').mockImplementation(async (...args) => {
+      activateEntered();
+      await new Promise<void>((r) => { releaseActivate = r; });
+      return origActivate(...args);
+    });
+
+    const connectPromise = state.connect('pc:5188');
+    await activateEnteredPromise;
+
+    const initialApi = state.api!;
+    expect(initialApi).not.toBeNull();
+    const initialIdentity = captureTaskIdentity(state)!;
+    expect(state.reconnectAttempt).toBe(1);
+
+    // 推进重试定时器触发第 2 次控制面失败，触发 TabletApi 轮换（不递增 connectToken）
+    await jest.advanceTimersByTimeAsync(1500);
+    expect(state.api).not.toBe(initialApi);
+    expect(state.reconnectAttempt).toBeGreaterThanOrEqual(2);
+    // 轮换后的旧 TabletApi 身份必须失效
+    expect(isTaskIdentityCurrent(state, initialIdentity)).toBe(false);
+
+    // 放行 activate，离线恢复必须正常完成并启动定时轮询与 LiveEvents
+    releaseActivate();
+    await connectPromise;
+
+    expect(state.stage).toBe('inGame');
+    expect(state.online).toBe(false);
+    expect(state.myRoleId).toBe('role-1');
+    expect(state.openedPages).toBe(1);
+    expect(state.currentPollIntervalMs).toBeGreaterThan(0);
+    expect(liveConnectCount).toBeGreaterThanOrEqual(1);
+
+    // 主机恢复后，定时轮询继续拉取并持续应用后续更新（不会冻结在一次重试后）
+    reachable = true;
+    phaseTitle = '第二幕';
+    await jest.advanceTimersByTimeAsync(state.currentPollIntervalMs + 500);
+    expect(state.online).toBe(true);
+    expect(state.ui.phaseTitle).toBe('第二幕');
+
+    phaseTitle = '第三幕';
+    await jest.advanceTimersByTimeAsync(state.currentPollIntervalMs + 500);
+    expect(state.ui.phaseTitle).toBe('第三幕');
+    expect(catalogCalls).toBeGreaterThanOrEqual(2);
+
+    state.dispose();
+  });
+
+  test('7. readerCache.activate 期间手动 disconnect 或切主机重连：中止旧恢复且不启动旧会话轮询/SSE，旧客户端迟到响应被拦截', async () => {
+    const page1Bytes = new Uint8Array([7, 8, 9]);
+    let reachable = true;
+    let liveHosts: string[] = [];
+
+    const handler: FetchLike = async (url, init) => {
+      const p = new URL(url).pathname;
+      if (!reachable) throw new Error('network down');
+      if (p === '/tablet/join') return jsonRes({ ok: true });
+      if (p === '/tablet/identify') return jsonRes({ hostId: 'host-cancel' });
+      if (p === '/tablet/catalog') {
+        return jsonRes({
+          storyTitle: '夜雨山庄',
+          storyState: 'Ready',
+          generation: 1,
+          sessionId: 'sess-cancel',
+          roles: [{ roleId: 'role-1', displayName: '一' }],
+          cards: [],
+          claimedRoles: ['role-1'],
+          mine: 'role-1',
+        });
+      }
+      if (p === '/tablet/role/book') {
+        return jsonRes({ roleId: 'role-1', storyTitle: '夜雨山庄', chapters: [], sourcePageCount: 1, openedPages: 1 });
+      }
+      if (p === '/tablet/role/progress') return jsonRes({}, 404);
+      if (p === '/tablet/public') {
+        return jsonRes({ sessionId: 'sess-cancel', generation: 1, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
+      }
+      if (p === '/tablet/ui') {
+        return jsonRes({
+          sessionId: 'sess-cancel',
+          contentGeneration: 1,
+          phaseTitle: '第一幕',
+          phaseIndex: 1,
+          phaseCount: 1,
+          phases: [],
+          controlsNote: '',
+          pendingMaterialCount: 0,
+          releasedMaterialCount: 0,
+        });
+      }
+      if (p.startsWith('/tablet/role/source/')) {
+        if (init?.method === 'HEAD') return imgRes(page1Bytes, 200);
+        return imgRes(page1Bytes, 200);
+      }
+      return jsonRes({}, 404);
+    };
+
+    const seed = new AppState();
+    seed.readerCache = OfflineReaderCache.at(tmpDir);
+    seed.setTestTransport({ fetchFn: handler, liveConnector: async () => ({ status: 503 }) });
+    await seed.connect('pc:5188');
+    seed.dispose();
+
+    // 场景 A：activate 期间发起新 connect 到另一主机，旧会话中止，仅新主机启动轮询/SSE
+    reachable = false;
+    liveHosts = [];
+    const state = new AppState();
+    const cache = OfflineReaderCache.at(tmpDir);
+    state.readerCache = cache;
+    state.setTestTransport({
+      fetchFn: handler,
+      liveConnector: async (url) => {
+        liveHosts.push(new URL(url).host);
+        return { status: 503 };
+      },
+    });
+
+    let releaseFirstActivate!: () => void;
+    let firstEntered!: () => void;
+    const firstEnteredPromise = new Promise<void>((r) => { firstEntered = r; });
+    const origActivate = cache.activate.bind(cache);
+    jest.spyOn(cache, 'activate').mockImplementationOnce(async (...args) => {
+      firstEntered();
+      await new Promise<void>((r) => { releaseFirstActivate = r; });
+      return origActivate(...args);
+    });
+
+    const oldConnect = state.connect('pc:5188');
+    await firstEnteredPromise;
+    const newConnect = state.connect('other-host:5188');
+    releaseFirstActivate();
+    await Promise.all([oldConnect, newConnect]);
+
+    expect(state.serverAddress).toBe('other-host:5188');
+    expect(state.stage).toBe('waitingStory');
+    expect(liveHosts.every((h) => h === 'other-host:5188')).toBe(true);
+
+    // 场景 B：activate 期间手动 disconnect，中止旧恢复且不启动轮询/SSE
+    liveHosts = [];
+    let releaseSecondActivate!: () => void;
+    let secondEntered!: () => void;
+    const secondEnteredPromise = new Promise<void>((r) => { secondEntered = r; });
+    jest.spyOn(cache, 'activate').mockImplementationOnce(async (...args) => {
+      secondEntered();
+      await new Promise<void>((r) => { releaseSecondActivate = r; });
+      return origActivate(...args);
+    });
+
+    const connectB = state.connect('pc:5188');
+    await secondEnteredPromise;
+    await state.disconnect();
+    releaseSecondActivate();
+    await connectB;
+
+    expect(state.stage).toBe('connect');
+    expect(state.currentPollIntervalMs).toBe(0);
+    expect(liveHosts).toHaveLength(0);
+
+    // 场景 C：轮换淘汰的旧 TabletApi 迟到 ping 响应必须被拒绝
+    let resolveStalePing!: (res: HttpResponseLike) => void;
+    const staleState = new AppState();
+    staleState.stage = 'inGame';
+    staleState.serverAddress = 'pc:5188';
+    staleState.api = new TabletApi('http://pc:5188/', 'dev-stale', async (url) => {
+      if (new URL(url).pathname === '/tablet/ping') {
+        return new Promise<HttpResponseLike>((res) => { resolveStalePing = res; });
+      }
+      throw new Error('down');
+    });
+    const pendingPing = staleState.ping();
+    // 连续 2 次 poll 失败触发 api 轮换
+    await staleState.poll();
+    await staleState.poll();
+    resolveStalePing(jsonRes({ ok: true }));
+    expect(await pendingPing).toBe(false);
+    expect(staleState.connectionHealth).not.toBe('online');
+
+    staleState.dispose();
     state.dispose();
   });
 });

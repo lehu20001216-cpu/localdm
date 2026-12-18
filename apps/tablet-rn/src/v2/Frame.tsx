@@ -101,22 +101,22 @@ export function Frame({
           {...bannerProps}
         >
           <View style={styles.row}>
-            <V2Pressable testID="nav-seat" accessibilityRole="button" accessibilityLabel={`当前角色 ${p.seat.name}，点击管理座位`}
+            <V2Pressable testID="nav-seat" accessibilityRole="button" accessibilityLabel={`${p.seat.name}，当前角色，点击管理座位`}
               onPress={p.onSeat} hitSlop={6} style={[styles.row, { minHeight: 46 }]}>
               <View style={{ borderRadius: 22, boxShadow: p.seat.admin ? `0 0 0 2px ${c.bg}, 0 0 0 3.5px ${c.acc}` : undefined }}>
-                <Avatar source={p.seat.avatar} name={p.seat.name} size={40} />
+                <Avatar source={p.seat.avatar} name={p.seat.name} size={40} decorative />
               </View>
               {!tall && <Text numberOfLines={1} style={[serif, { fontSize: 18 }]}>{p.seat.name}</Text>}
             </V2Pressable>
             {p.seat.admin && !tall && (
-              <V2Pressable accessibilityRole="button" accessibilityLabel="查看平板设备" onPress={p.onDevices} hitSlop={6} style={styles.admin}>
+              <V2Pressable accessibilityRole="button" accessibilityLabel="管理员，查看平板设备" onPress={p.onDevices} hitSlop={6} style={styles.admin}>
                 <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 15, color: c.acc }}>管理员</Text>
               </V2Pressable>
             )}
           </View>
           {p.phase && (
             <V2Pressable testID="nav-phase" accessibilityRole="button"
-              accessibilityLabel={p.phase.number > 0 ? `第 ${p.phase.number} 个环节 ${p.phase.name}，看全部环节` : `${p.phase.name}，看全部环节`}
+              accessibilityLabel={p.phase.number > 0 ? `${chineseNumber(p.phase.number)} ${p.phase.name}，第 ${p.phase.number} 个环节，看全部环节` : `${p.phase.name}，看全部环节`}
               onPress={p.onPhase} style={[styles.row, { height: 48, paddingHorizontal: tall ? 0 : 8, flexShrink: 1, minWidth: 0 }]}>
               {p.phase.number > 0 && (
                 <Text allowFontScaling={false} numberOfLines={1} style={[serif, { fontSize: 32, fontWeight: '900', color: c.acc, flexShrink: 0 }]}>{chineseNumber(p.phase.number)}</Text>

@@ -977,7 +977,7 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
-    public void Unreviewed_public_page_is_private_in_built_package()
+    public void Declared_public_page_is_preserved_without_manual_review_confirmation()
     {
         var root = TempDir();
         try
@@ -987,7 +987,7 @@ public sealed class TabletSecurityAndConcurrencyTests
             var pdfHash = TabletAssetBuilder.ComputeFileHash(pdfPath);
 
             var built = RealScriptPackageBuilder.Build(
-                "未审核公开段包",
+                "未确认公开段包",
                 4,
                 [
                     new RealScriptPackageBuilder.ExtractedPage
@@ -997,7 +997,7 @@ public sealed class TabletSecurityAndConcurrencyTests
                         PageNumber = 1,
                         PageLabel = "p1",
                         SourcePageNumber = 1,
-                        Text = "未审核正文",
+                        Text = "公开正文",
                         FileId = "f-org",
                         SpanId = "sp-org-1",
                     },
@@ -1034,8 +1034,8 @@ public sealed class TabletSecurityAndConcurrencyTests
                     ],
                 });
 
-            Assert.DoesNotContain(built.Package.Segments, s => s.Visibility == SegmentVisibility.Public);
-            Assert.Empty(built.Package.Phases.SelectMany(p => p.PublicSegmentIds));
+            Assert.Contains(built.Package.Segments, s => s.Visibility == SegmentVisibility.Public);
+            Assert.DoesNotContain("PUBLIC_LAYER_REVIEW_REQUIRED", built.Readiness.IssueCategories);
             var assetsDir = Path.Combine(root, "assets");
             var manifest = TabletPackagePreparer.Prepare(built.Package, assetsDir);
             Assert.Single(manifest.PublicHandbookPageAssetIds);

@@ -452,7 +452,8 @@ public sealed class ImportWizardViewModel : ObservableObject
         ScanCommand = new RelayCommand(ScanAsync, () => !Busy && Directory.Exists(FolderPath));
         AddStepCommand = new RelayCommand(() => { AddStep(); return Task.CompletedTask; });
         BuildCommand = new RelayCommand(BuildAsync, () => CanBuild);
-        OpenBuiltCommand = new RelayCommand(OpenBuiltAsync, () => _canStartAfterBuild);
+        OpenBuiltCommand = new RelayCommand(OpenBuiltAsync, () => !Busy && _canStartAfterBuild);
+        SaveCardsAndOpenBuiltCommand = new RelayCommand(SaveCardsAndOpenBuiltAsync, () => !Busy && _canStartAfterBuild);
         SaveCardsCommand = new RelayCommand(SaveCardsAsync, () => !Busy && _built is not null);
         RedraftSelectedPagesCommand = new RelayCommand(() => RedraftFlowWithSelectedPagesAsync(), () => !Busy && _extraction is not null);
         ConfirmPublicLayerReviewCommand = new RelayCommand(() =>
@@ -601,6 +602,9 @@ public sealed class ImportWizardViewModel : ObservableObject
         get => _status;
         private set => SetProperty(ref _status, value);
     }
+
+    /// <summary>清除过期的状态提示（如重新编辑线索卡后）。</summary>
+    public void ClearStatus() => Status = string.Empty;
 
     /// <summary>③ 页的进度：第 N / 共 M 页。不含任何识别文字。</summary>
     public string ProgressText
@@ -783,6 +787,7 @@ public sealed class ImportWizardViewModel : ObservableObject
     public RelayCommand BuildCommand { get; }
 
     public RelayCommand OpenBuiltCommand { get; }
+    public RelayCommand SaveCardsAndOpenBuiltCommand { get; }
 
     private CancellationTokenSource? _extractionCts;
 
@@ -1763,13 +1768,16 @@ public sealed class ImportWizardViewModel : ObservableObject
     }
 
     /// <summary>把确认过的版式和领取者按源文件 hash 存起来，再按新版式重新准备平板材料。</summary>
-    public async Task SaveCardsAsync()
+    public Task SaveCardsAsync() => SaveCardsCoreAsync();
+
+    private async Task<bool> SaveCardsCoreAsync()
     {
-        if (_built is null || _builtPath is null)
+        if (Busy || _built is null || _builtPath is null)
         {
-            return;
+            return false;
         }
 
+        Status = string.Empty;
         var package = _built;
         var path = _builtPath;
         var removeKeys = CardGroups.SelectMany(g => g.Sheets).SelectMany(s => s.Proposal.Keys).ToArray();
@@ -1794,16 +1802,38 @@ public sealed class ImportWizardViewModel : ObservableObject
             LocalDm.Core.Diagnostics.RunLog.Write("Import", $"线索卡版式已确认：{entries.Count} 个源文件，{CardGroups.Sum(g => g.CardCount)} 张");
             UpdateReadiness(tablet);
             Status = "线索卡已确认，平板材料已重新准备。";
+            return true;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or DomainRuleException or UnauthorizedAccessException)
         {
             Status = "保存线索卡失败：" + ex.Message;
             LocalDm.Core.Diagnostics.RunLog.Write("Import", "保存线索卡失败：" + ex.GetType().Name);
+            return false;
         }
         finally
         {
             Busy = false;
         }
+    }
+
+    /// <summary>原子执行保存线索卡（若存在）并在保存成功且仍可开局时打开建好的剧本包。</summary>
+    public async Task SaveCardsAndOpenBuiltAsync()
+    {
+        if (Busy || _built is null || !_canStartAfterBuild)
+        {
+            return;
+        }
+
+        if (HasCardGroups)
+        {
+            var saved = await SaveCardsCoreAsync();
+            if (!saved || !_canStartAfterBuild)
+            {
+                return;
+            }
+        }
+
+        await OpenBuiltAsync();
     }
 
     /// <summary>起草失败的原因（给界面与验收看）；成功时为 null。</summary>
@@ -1814,7 +1844,7 @@ public sealed class ImportWizardViewModel : ObservableObject
 
     private Task OpenBuiltAsync()
     {
-        if (_built is not null)
+        if (!Busy && _built is not null && _canStartAfterBuild)
         {
             PackageBuilt?.Invoke(this, _built);
         }
@@ -2032,6 +2062,8 @@ public sealed class ImportWizardViewModel : ObservableObject
         ScanCommand.RaiseCanExecuteChanged();
         BuildCommand.RaiseCanExecuteChanged();
         OpenBuiltCommand.RaiseCanExecuteChanged();
+        SaveCardsAndOpenBuiltCommand.RaiseCanExecuteChanged();
+        SaveCardsCommand.RaiseCanExecuteChanged();
         OnPropertyChanged(nameof(CanGoBack));
         OnPropertyChanged(nameof(CanGoNext));
         OnPropertyChanged(nameof(CanBuild));

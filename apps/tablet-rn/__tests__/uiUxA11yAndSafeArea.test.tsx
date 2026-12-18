@@ -467,7 +467,7 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     const modeScan = container.querySelector<HTMLButtonElement>('[data-testid="connect-mode-scan"]')!;
     expect(modeScan.getAttribute('role')).toBe('button');
     expect(modeScan.getAttribute('aria-label')).toBe('扫码');
-    expect(container.querySelector('[aria-label="打开相机设置"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="打开系统设置，配置相机权限"]')).not.toBeNull();
   }));
 
   test('自动发现时显示搜索状态与失败恢复方式', withDom(async (container, root) => {
@@ -575,7 +575,7 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     expect(waitTop.left).toBe(36);
     const goPickBtn = container.querySelector<HTMLButtonElement>('[data-testid="waiting-pick-btn"]')!;
     expect(goPickBtn.getAttribute('role')).toBe('button');
-    expect(goPickBtn.getAttribute('aria-label')).toBe('去选角色');
+    expect(goPickBtn.getAttribute('aria-label')).toBe('选角，去选角色');
   }));
 
   test('CardsScreen 核心交互控件具备 accessibilityRole、accessibilityLabel 与热区', withDom(async (container, root) => {
