@@ -147,14 +147,20 @@ export function useAudioClipPlayback(source: AudioSourceLike): {
       play() {
         const element = audioRef.current;
         if (!element) return;
+        const seq = probeSeqRef.current;
         void Promise.resolve(element.play()).catch(() => {
-          if (audioRef.current !== element) return;
-          setStatus((prev) => ({
-            ...prev,
-            playing: false,
-            error: '浏览器拒绝或无法播放音频',
-            errorKind: 'unknown',
-          }));
+          if (audioRef.current !== element || probeSeqRef.current !== seq) return;
+          setStatus((prev) => {
+            if (prev.errorKind === 'expired' || prev.errorKind === 'network') {
+              return prev.playing ? { ...prev, playing: false } : prev;
+            }
+            return {
+              ...prev,
+              playing: false,
+              error: '浏览器拒绝或无法播放音频',
+              errorKind: 'unknown',
+            };
+          });
         });
       },
       pause() {

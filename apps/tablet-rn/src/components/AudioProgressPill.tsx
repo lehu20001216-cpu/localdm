@@ -163,14 +163,17 @@ export function AudioProgressPill({
         : 0;
   const finished = status.didJustFinish;
 
+  const isUnsupported = status.errorKind === 'unsupported';
   const statusMessage =
     inferredExpired || isControlledDemo
       ? null
-      : status.error
-        ? '音频加载失败，请检查连接后重试。'
-        : status.isLoaded === false
-          ? '正在加载音频…'
-          : null;
+      : isUnsupported
+        ? (status.error || '当前环境不支持音频播放')
+        : status.error
+          ? '音频加载失败，请检查连接后重试。'
+          : status.isLoaded === false
+            ? '正在加载音频…'
+            : null;
 
   useEffect(() => {
     const stop = () => {
@@ -372,7 +375,7 @@ export function AudioProgressPill({
       ) : null}
 
       {statusMessage ? (
-        status.error ? (
+        status.error && !isUnsupported ? (
           <View style={styles.statusErrorRow}>
             <Text
               accessibilityRole="status"

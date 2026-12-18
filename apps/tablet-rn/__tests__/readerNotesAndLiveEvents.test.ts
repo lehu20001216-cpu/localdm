@@ -939,4 +939,70 @@ describe('ReaderNotes 恢复期并发编辑合并与作用域隔离', () => {
       getPrefSpy.mockRestore();
     }
   });
+
+  test('恢复期间对同一书签连续切换两次及编辑草稿后清空为 "" 时保留最终并发状态', async () => {
+    const seed = new ReaderNotes();
+    await seed.bind('sess-edge', 'role-a');
+    seed.toggleBookmark(2);
+    seed.toggleBookmark(4);
+    seed.setDraftText('持久旧草稿');
+    await seed.flush();
+
+    const originalGetPref = storage.getPref;
+    const gates: Array<() => void> = [];
+    const getPrefSpy = jest.spyOn(storage, 'getPref').mockImplementation(async (key: string) => {
+      const value = await originalGetPref(key);
+      if (
+        key.includes('.notebook.') ||
+        key.includes('.notebook-draft.') ||
+        key.includes('.bookmarks.')
+      ) {
+        await new Promise<void>((resolve) => {
+          gates.push(resolve);
+        });
+      }
+      return value;
+    });
+
+    try {
+      const notes = new ReaderNotes();
+      const bindPromise = notes.bind('sess-edge', 'role-a');
+      for (let i = 0; i < 10 && gates.length < 3; i++) {
+        await Promise.resolve();
+      }
+      expect(gates.length).toBeGreaterThanOrEqual(3);
+
+      // 同一书签切换两次：第 4 页原已收藏，切换两次后最终态为 false；第 7 页原未收藏，切换两次后最终态仍为 false
+      expect(notes.toggleBookmark(4)).toBe(true);
+      expect(notes.toggleBookmark(4)).toBe(false);
+      expect(notes.toggleBookmark(7)).toBe(true);
+      expect(notes.toggleBookmark(7)).toBe(false);
+
+      // 草稿先编辑再清空为 ""：恢复完成后不得被旧草稿回填
+      notes.setDraftText('临时输入');
+      notes.setDraftText('');
+
+      while (gates.length > 0) {
+        gates.shift()!();
+      }
+      await bindPromise;
+
+      expect(notes.isBookmarked(2)).toBe(true);
+      expect(notes.isBookmarked(4)).toBe(false);
+      expect(notes.isBookmarked(7)).toBe(false);
+      expect(notes.draftText).toBe('');
+
+      await notes.flush();
+      getPrefSpy.mockRestore();
+
+      const reopened = new ReaderNotes();
+      await reopened.bind('sess-edge', 'role-a');
+      expect(reopened.isBookmarked(2)).toBe(true);
+      expect(reopened.isBookmarked(4)).toBe(false);
+      expect(reopened.isBookmarked(7)).toBe(false);
+      expect(reopened.draftText).toBe('');
+    } finally {
+      getPrefSpy.mockRestore();
+    }
+  });
 });
