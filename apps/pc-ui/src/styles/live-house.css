@@ -710,6 +710,11 @@
   max-height: none;
 }
 
+#dm-v2 .sc[data-live-scene="host"] > .ctl .cap,
+#dm-v2 .tru .ctl .cap {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
 #dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] {
   padding-top: var(--v2-space-2);
   padding-bottom: calc(var(--kb-inset, 0px) + var(--v2-space-3));
