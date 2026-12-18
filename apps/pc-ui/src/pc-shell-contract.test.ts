@@ -123,6 +123,13 @@ it('严格校验可选的 tablet.addressItems 结构化网卡元数据并兼容�
   expect(isShellSnapshot({...snapshot,tablet:{...baseTablet,addressItems:[{...validItems[0],extra:'bad'}]}})).toBe(false)
 })
 
+it('校验可选的 session.checkpointGateBlocked 布尔字段并保持缺省兼容',()=>{
+  expect(isShellSnapshot(snapshot)).toBe(true)
+  expect(isShellSnapshot({...snapshot,session:{...snapshot.session,checkpointGateBlocked:true}})).toBe(true)
+  expect(isShellSnapshot({...snapshot,session:{...snapshot.session,checkpointGateBlocked:false}})).toBe(true)
+  expect(isShellSnapshot({...snapshot,session:{...snapshot.session,checkpointGateBlocked:'yes'}})).toBe(false)
+})
+
 describe('命令重试安全分类、设置串行判定与 MinerU 探测契约',()=>{
   it('显式白名单仅允许只读或幂等刷新命令自动重试，变更类命令一律归为非幂等',()=>{
     for (const cmd of [

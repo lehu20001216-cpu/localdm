@@ -154,7 +154,27 @@ describe('PC Shell IPC 合约扩展（倒计时 / 演出游标 / 席位提交 / 
 describe('主持台倒计时手动控制、部分揭晓、演出播控条与实时语速', () => {
   it('支持快捷预设启动倒计时，并在运行/暂停态下发送暂停、继续、延时与取消命令', async () => {
     const commands: Array<{ command: string; payload?: unknown }> = []
-    const runningSnapshot = makeSnapshot({
+    let currentSnapshot = makeSnapshot()
+    const listeners = new Set<() => void>()
+    const adapter = {
+      getShellState: () => currentSnapshot,
+      subscribeShell: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+      readShellState: async () => currentSnapshot,
+      dispose: () => {},
+      command: async (request: { command: string; payload?: unknown }) => {
+        commands.push({ command: request.command, payload: request.payload })
+        return { accepted: true, command: request.command }
+      },
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+
+    fireEvent.click(screen.getByTestId('countdown-preset-10'))
+    await waitFor(() => {
+      expect(commands).toContainEqual({ command: 'host.countdown-start', payload: { minutes: 10 } })
+    })
+
+    currentSnapshot = makeSnapshot({
       host: {
         countdown: {
           status: 'Running',
@@ -165,16 +185,16 @@ describe('主持台倒计时手动控制、部分揭晓、演出播控条与实�
         },
       },
     })
-    render(<ProductionShell adapter={makeAdapter(runningSnapshot, commands)} />)
+    listeners.forEach(listener => listener())
+    await waitFor(() => expect(screen.getByTestId('countdown-toggle-pause')).toBeVisible())
 
-    fireEvent.click(screen.getByTestId('countdown-preset-10'))
+    expect((screen.getByTestId('countdown-preset-10') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(screen.getByTestId('countdown-toggle-pause'))
     fireEvent.click(screen.getByTestId('countdown-extend-1'))
     fireEvent.click(screen.getByTestId('countdown-extend-5'))
     fireEvent.click(screen.getByTestId('countdown-cancel'))
 
     await waitFor(() => {
-      expect(commands).toContainEqual({ command: 'host.countdown-start', payload: { minutes: 10 } })
       expect(commands).toContainEqual({ command: 'host.countdown-pause', payload: {} })
       expect(commands).toContainEqual({ command: 'host.countdown-extend', payload: { minutes: 1 } })
       expect(commands).toContainEqual({ command: 'host.countdown-extend', payload: { minutes: 5 } })

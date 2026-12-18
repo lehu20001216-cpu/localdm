@@ -283,11 +283,22 @@ export function matchesClue(c: ClueCard, term: string, opened: boolean): boolean
   return opened && !!c.inspected && !!c.inspectedText && compact(c.inspectedText).includes(query);
 }
 
-// Match explicit group/number references in host prose. Ambiguous short forms
-// must stay plain text; a numeric card title alone is not a reference.
-export function clueMentions(text: string, cards: readonly ClueCard[]) {
-  const references: { from: number; to: number; card: ClueCard }[] = [];
-  if (!/\d/u.test(text)) return references;
+interface CompiledClueMatcher {
+  readonly pattern: RegExp;
+  readonly card: ClueCard;
+}
+
+interface CompiledClueIndex {
+  readonly byOrder: ReadonlyMap<number, readonly CompiledClueMatcher[]>;
+  readonly digitSuffixMatchers: readonly CompiledClueMatcher[];
+}
+
+const clueMatcherCache = new WeakMap<readonly ClueCard[], CompiledClueIndex>();
+
+function getCompiledClueIndex(cards: readonly ClueCard[]): CompiledClueIndex {
+  const cached = clueMatcherCache.get(cards);
+  if (cached) return cached;
+
   const aliases = new Map<string, ClueCard | null>();
   for (const card of cards) {
     if (!card.isAvailable || card.sourceOrder <= 0) continue;
@@ -300,14 +311,70 @@ export function clueMentions(text: string, cards: readonly ClueCard[]) {
       aliases.set(key, aliases.has(key) ? null : card);
     }
   }
+
+  const byOrder = new Map<number, CompiledClueMatcher[]>();
+  const digitSuffixMatchers: CompiledClueMatcher[] = [];
   for (const [key, card] of aliases) {
     if (!card) continue;
-    const label = key.split('\0')[0]!.replace(/[.*+?^$()|[\]{}\\]/gu, '\\$&');
+    const rawLabel = key.split('\0')[0]!;
+    const label = rawLabel.replace(/[.*+?^$()|[\]{}\\]/gu, '\\$&');
     const pattern = new RegExp(label + '[\\s·#：:-]*(?:的)?(?:第)?\\s*0*' + card.sourceOrder +
       '(?!\\d)(?:\\s*[号张])?', 'gu');
-    let hit;
+    const entry: CompiledClueMatcher = { pattern, card };
+    if (/\d$/u.test(rawLabel)) {
+      digitSuffixMatchers.push(entry);
+    } else {
+      let bucket = byOrder.get(card.sourceOrder);
+      if (!bucket) {
+        bucket = [];
+        byOrder.set(card.sourceOrder, bucket);
+      }
+      bucket.push(entry);
+    }
+  }
+
+  const compiled: CompiledClueIndex = { byOrder, digitSuffixMatchers };
+  clueMatcherCache.set(cards, compiled);
+  return compiled;
+}
+
+const TEXT_DIGITS_RE = /\d+/gu;
+
+// Match explicit group/number references in host prose. Ambiguous short forms
+// must stay plain text; a numeric card title alone is not a reference.
+export function clueMentions(text: string, cards: readonly ClueCard[]) {
+  const references: { from: number; to: number; card: ClueCard }[] = [];
+  if (!cards.length) return references;
+
+  TEXT_DIGITS_RE.lastIndex = 0;
+  let numMatch: RegExpExecArray | null;
+  let orders: Set<number> | null = null;
+  while ((numMatch = TEXT_DIGITS_RE.exec(text)) !== null) {
+    const num = Number(numMatch[0]);
+    if (Number.isSafeInteger(num) && num > 0) {
+      if (!orders) orders = new Set<number>();
+      orders.add(num);
+    }
+  }
+  if (!orders) return references;
+
+  const { byOrder, digitSuffixMatchers } = getCompiledClueIndex(cards);
+  for (const order of orders) {
+    const bucket = byOrder.get(order);
+    if (!bucket) continue;
+    for (const { pattern, card } of bucket) {
+      pattern.lastIndex = 0;
+      let hit: RegExpExecArray | null;
+      while ((hit = pattern.exec(text))) references.push({ from: hit.index, to: pattern.lastIndex, card });
+    }
+  }
+  for (const { pattern, card } of digitSuffixMatchers) {
+    pattern.lastIndex = 0;
+    let hit: RegExpExecArray | null;
     while ((hit = pattern.exec(text))) references.push({ from: hit.index, to: pattern.lastIndex, card });
   }
+
+  if (references.length <= 1) return references;
   references.sort((a, b) => a.from - b.from || b.to - a.to);
   let end = 0;
   return references.filter(hit => {

@@ -169,7 +169,12 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
       extra: retained.length ? <ChatMessageBlocks blocks={retained} isHost={host} textColor={palette.ink}
         source={source} deliveryId={source === 'whisper' && seq > 0 ? seq : undefined} /> : null };
   }, [byId, palette.ink, source]);
-  const open = (next: AvatarTarget | null) => { app.clearAvatarError(); setTarget(next); };
+  const open = useCallback((next: AvatarTarget | null) => {
+    app.clearAvatarError();
+    setTarget(next);
+  }, [app]);
+  const onPressMeAvatar = useCallback(() => open('me'), [open]);
+  const onPressHostAvatar = useCallback(() => open('host'), [open]);
   const playback: ChatCoreProps['playback'] = !mine ? 'idle' : app.hostPaused ? 'paused' : app.hostSpeaking ? 'speaking' : 'idle';
   const base = {
     ...cards, frame: { ...frame, tools: chrome.offlineTabs }, adminNotice: Boolean(chrome.adminNotice), roles: peers, meAvatar, hostAvatar, hostModelLabel,
@@ -177,7 +182,7 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
     hostBusy: app.hostBusy && playback === 'idle', playback,
     onTogglePlayback: () => { if (app.myRoleId) void (app.hostPaused ? app.resumeSpeaking() : app.pauseSpeaking()); },
     onStopPlayback: () => { if (app.myRoleId) void app.stopSpeaking(); },
-    onPressMeAvatar: () => open('me'), onPressHostAvatar: () => open('host'),
+    onPressMeAvatar, onPressHostAvatar,
     avatarPicker: target ? picker(app, target, () => open(null)) : null,
     downloadBanner: app.downloadBannerVisible
       ? { state: app.downloadInterrupted ? 'failed' as const : 'downloading' as const, progress: app.downloadPercent } : null,

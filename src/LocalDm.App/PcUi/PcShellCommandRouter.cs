@@ -33,7 +33,7 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     string PrivateAudio = "",
     IReadOnlyList<PhaseSubmissionProgress>? SubmissionProgress = null,
     [property: JsonIgnore] IReadOnlyList<string>? BackfillableMaterialIds = null,
-    [property: JsonIgnore] bool CheckpointGateBlocked = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CheckpointGateBlocked = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? RoleIds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueOption>? PrivateClueCards = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueReceipt>? PrivateClueReceipts = null,
@@ -667,7 +667,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.WizardBack => wizard is not null && Run(wizard.BackCommand, wizard.CanGoBack),
             PcCommand.WizardCancel => CancelWizard(),
             PcCommand.WizardBuild => wizard is not null && Run(wizard.BuildCommand, wizard.CanBuild),
-            PcCommand.WizardFinish => wizard is not null && Run(wizard.OpenBuiltCommand, wizard.IsDoneStep),
+            PcCommand.WizardFinish => wizard is not null && Run(
+                wizard.HasCardGroups ? wizard.SaveCardsAndOpenBuiltCommand : wizard.OpenBuiltCommand,
+                wizard.IsDoneStep && !wizard.Busy),
             PcCommand.WizardConfirmPublic => wizard is not null && Run(wizard.ConfirmPublicLayerReviewCommand, wizard.IsFlowStep && !wizard.Busy),
             PcCommand.WizardSaveCards => wizard is not null && Run(wizard.SaveCardsCommand, wizard.IsDoneStep),
             PcCommand.WizardEdit => EditWizard(request.Edit),
@@ -1297,18 +1299,18 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         }
         if (!wizard.IsDoneStep || !IsIndex(row, wizard.CardGroups.Count)) return false;
         var cards = wizard.CardGroups[row];
-        if (op == "card-grant" && Flag(value)) { cards.RequiresGrant = value == "true"; return true; }
-        if (op == "card-flip" && Flag(value)) { cards.Flipped = value == "true"; return true; }
+        if (op == "card-grant" && Flag(value)) { cards.RequiresGrant = value == "true"; wizard.ClearStatus(); return true; }
+        if (op == "card-flip" && Flag(value)) { cards.Flipped = value == "true"; wizard.ClearStatus(); return true; }
         if (!IsIndex(column, cards.Sheets.Count)) return false;
         var sheet = cards.Sheets[column];
-        if (op == "card-rows" && Number(value, 1, 8, out var rows)) { sheet.Rows = rows; return true; }
-        if (op == "card-columns" && Number(value, 1, 8, out var columns)) { sheet.Columns = columns; return true; }
-        if (op == "card-mirror" && sheet.HasFace && Flag(value)) { sheet.Mirrored = value == "true"; return true; }
+        if (op == "card-rows" && Number(value, 1, 8, out var rows)) { sheet.Rows = rows; wizard.ClearStatus(); return true; }
+        if (op == "card-columns" && Number(value, 1, 8, out var columns)) { sheet.Columns = columns; wizard.ClearStatus(); return true; }
+        if (op == "card-mirror" && sheet.HasFace && Flag(value)) { sheet.Mirrored = value == "true"; wizard.ClearStatus(); return true; }
         if (!IsIndex(cell, sheet.Cells.Count)) return false;
         var target = sheet.Cells[cell];
-        if (op == "card-present" && Flag(value)) { target.HasCard = value == "true"; return true; }
+        if (op == "card-present" && Flag(value)) { target.HasCard = value == "true"; wizard.ClearStatus(); return true; }
         if (op == "card-recipient" && target.ShowRecipient && target.RoleOptions.Contains(value, StringComparer.Ordinal))
-        { target.SelectedRole = value; return true; }
+        { target.SelectedRole = value; wizard.ClearStatus(); return true; }
         return false;
     }
 
