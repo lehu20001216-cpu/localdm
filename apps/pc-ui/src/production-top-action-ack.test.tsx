@@ -66,7 +66,7 @@ it('推进得到结果之前，用户连点不会送出第二次推进', async (
   const done = new Promise<void>(resolve => { finish = resolve })
   const sent = vi.fn(() => done)
   mount(sent)
-  const next = screen.getByRole('button', { name: '进入下一环' })
+  const next = screen.getByRole('button', { name: /推进.*进入下一环/ })
   fireEvent.click(next)
   fireEvent.click(next)
   expect(sent).toHaveBeenCalledTimes(1)
@@ -77,7 +77,7 @@ it('推进得到结果之前，用户连点不会送出第二次推进', async (
 it('推进遇到状态切换只提醒核对，不自动再走一环', async () => {
   const sent = vi.fn(async () => { throw new Error('context-changed') })
   mount(sent)
-  fireEvent.click(screen.getByRole('button', { name: '进入下一环' }))
+  fireEvent.click(screen.getByRole('button', { name: /推进.*进入下一环/ }))
   await waitFor(() => expect(screen.getByRole('alert')).toBeVisible())
   expect(sent).toHaveBeenCalledTimes(1)
 })
