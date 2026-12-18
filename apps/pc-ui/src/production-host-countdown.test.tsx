@@ -377,5 +377,6 @@ describe('生产主持台倒计时', () => {
     act(() => { listeners.forEach(listener => listener()) })
     await waitFor(() => expect(screen.getByTestId('countdown-timeup')).toHaveTextContent('阅读时间到'))
     expect(screen.getByTestId('countdown-ring').classList.contains('is-ended')).toBe(true)
+    expect(screen.getByTestId('countdown-presets-active')).toHaveTextContent('倒计时已到期')
   })
 })

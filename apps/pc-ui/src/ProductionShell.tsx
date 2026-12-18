@@ -2839,10 +2839,12 @@ function nextSpeechSpeed(speed: number | undefined): number {
 const RoundCountdownPresetBar = memo(function RoundCountdownPresetBar({
   disabled,
   activeCountdown = false,
+  countdownEnded = false,
   run,
 }: {
   disabled: boolean
   activeCountdown?: boolean
+  countdownEnded?: boolean
   run: Run
 }) {
   const { isPending, fireLocked } = usePendingActions()
@@ -2856,7 +2858,7 @@ const RoundCountdownPresetBar = memo(function RoundCountdownPresetBar({
     >
       {activeCountdown ? (
         <span className="cdn-presets-status" data-testid="countdown-presets-active" role="status">
-          倒计时进行中
+          {countdownEnded ? '倒计时已到期' : '倒计时进行中'}
         </span>
       ) : (
         <span className="cdn-presets-label">快速设定</span>
@@ -2869,7 +2871,7 @@ const RoundCountdownPresetBar = memo(function RoundCountdownPresetBar({
           data-testid={`countdown-preset-${minutes}`}
           disabled={disabled || activeCountdown || isPending(`host.countdown-start:${minutes}`)}
           aria-busy={isPending(`host.countdown-start:${minutes}`) || undefined}
-          title={activeCountdown ? '已有倒计时正在进行，请先取消当前计时再重新设定' : `设定 ${minutes} 分钟倒计时`}
+          title={activeCountdown ? (countdownEnded ? '当前倒计时已到期，请先结束或延长当前计时再重新设定' : '已有倒计时正在进行，请先取消当前计时再重新设定') : `设定 ${minutes} 分钟倒计时`}
           onClick={() => fireLocked(`host.countdown-start:${minutes}`, () => run({ command: 'host.countdown-start', payload: { minutes } }))}
         >
           {minutes}分钟
@@ -6008,7 +6010,7 @@ function ProductionHost({
         </> : <>
           <div className="clk"><b className="num" title="仅当前环节计时"><PhaseClockText session={session} compact /></b></div>
           {session.hasSession && (session.state === 'Playing' || session.state === 'Paused') && (
-            <RoundCountdownPresetBar disabled={false} activeCountdown={hasCountdown} run={run} />
+            <RoundCountdownPresetBar disabled={false} activeCountdown={hasCountdown} countdownEnded={countdownEnded} run={run} />
           )}
           <div className="seats">
             {liveSeatEntries.map(({ key, name, seat, portrait }, k) => {
@@ -6475,6 +6477,7 @@ function ProductionHost({
         advanceAction={advanceAction}
         revertAction={revertAction}
         completeAction={revealMode ? completeAction : undefined}
+        checkpointGateBlocked={Boolean(session.checkpointGateBlocked)}
         revealMode={revealMode}
         revealActive={revealActive}
         revealRecapVisible={revealRecapVisible}

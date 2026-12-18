@@ -46,9 +46,9 @@ public sealed class SecretSubmissionRevealGuardTests : IDisposable
         using var innerStore = new SessionStore(dbPath);
         await innerStore.InitializeAsync(ct);
 
-        var readEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var allowReadContinue = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var wrappedStore = new DelayedSecretSubmissionStore(innerStore, readEntered, allowReadContinue);
+        var revealEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowRevealContinue = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wrappedStore = new DelayedSecretSubmissionStore(innerStore, revealEntered, allowRevealContinue);
         var gateway = new CountingGateway();
         var tts = new StubTts();
         var bus = new NoopBus();
@@ -91,24 +91,25 @@ public sealed class SecretSubmissionRevealGuardTests : IDisposable
             },
             ct));
 
+        var streamCallsBeforeReveal = gateway.StreamCallCount;
         var firstCall = host.RevealSecretSubmissionAsync("vote-1");
-        await readEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        await revealEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
         // Second overlapping call must be rejected immediately with busy status
         await host.RevealSecretSubmissionAsync("vote-1");
         Assert.Equal("主持正在忙，请稍后再揭晓。", host.Status);
 
-        allowReadContinue.TrySetResult();
+        allowRevealContinue.TrySetResult();
         await firstCall;
 
         Assert.Equal(1, wrappedStore.RevealCallCount);
-        Assert.Equal(1, gateway.StreamCallCount);
+        Assert.Equal(streamCallsBeforeReveal + 1, gateway.StreamCallCount);
     }
 
     private sealed class DelayedSecretSubmissionStore(
         SessionStore inner,
-        TaskCompletionSource readEntered,
-        TaskCompletionSource allowReadContinue) : ISessionStore, ISecretSubmissionStore
+        TaskCompletionSource revealEntered,
+        TaskCompletionSource allowRevealContinue) : ISessionStore, ISecretSubmissionStore
     {
         private int _revealCalls;
         private int _delayedOnce;
@@ -137,16 +138,9 @@ public sealed class SecretSubmissionRevealGuardTests : IDisposable
         public Task<DmConversationSnapshot?> LoadDmConversationAsync(string sessionId, CancellationToken cancellationToken) =>
             inner.LoadDmConversationAsync(sessionId, cancellationToken);
 
-        public async Task<IReadOnlyList<SecretSubmissionRecord>> ReadSecretSubmissionsAsync(
-            string sessionId, string phaseId, CancellationToken cancellationToken)
-        {
-            if (Interlocked.Exchange(ref _delayedOnce, 1) == 0)
-            {
-                readEntered.TrySetResult();
-                await allowReadContinue.Task.WaitAsync(cancellationToken);
-            }
-            return await inner.ReadSecretSubmissionsAsync(sessionId, phaseId, cancellationToken);
-        }
+        public Task<IReadOnlyList<SecretSubmissionRecord>> ReadSecretSubmissionsAsync(
+            string sessionId, string phaseId, CancellationToken cancellationToken) =>
+            inner.ReadSecretSubmissionsAsync(sessionId, phaseId, cancellationToken);
 
         public Task<bool> TryUpsertSecretSubmissionAsync(
             SecretSubmissionRecord submission,
@@ -156,7 +150,7 @@ public sealed class SecretSubmissionRevealGuardTests : IDisposable
             CancellationToken cancellationToken) =>
             inner.TryUpsertSecretSubmissionAsync(submission, expectedRevision, isCurrent, commitIfCurrent, cancellationToken);
 
-        public Task<bool> TryRevealSecretSubmissionsAsync(
+        public async Task<bool> TryRevealSecretSubmissionsAsync(
             string sessionId,
             string phaseId,
             string submissionId,
@@ -166,7 +160,12 @@ public sealed class SecretSubmissionRevealGuardTests : IDisposable
             CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _revealCalls);
-            return inner.TryRevealSecretSubmissionsAsync(
+            if (Interlocked.Exchange(ref _delayedOnce, 1) == 0)
+            {
+                revealEntered.TrySetResult();
+                await allowRevealContinue.Task.WaitAsync(cancellationToken);
+            }
+            return await inner.TryRevealSecretSubmissionsAsync(
                 sessionId, phaseId, submissionId, expectedRevision, isCurrent, commitIfCurrent, cancellationToken);
         }
     }
