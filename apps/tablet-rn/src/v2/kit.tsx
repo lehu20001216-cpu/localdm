@@ -17,6 +17,7 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { WEB_NON_FOCUSABLE_PROPS, normalizeButtonA11yProps } from '../components/webAria';
 import { type KeyDownEventLike, webKeyProps } from '../utils/webKeyboard';
+import { V2_LAYERS } from './layers';
 import { MOTION, SHADOW, SONG, mix, useV2 } from './theme';
 
 
@@ -886,7 +887,7 @@ export function Dialog({ title, body, children, onClose }: { title: string; body
       onClose={onClose}
       labelledBy={titleId}
       accessibilityLabel={title}
-      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 60 }]}
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: V2_LAYERS.drawer }]}
     >
       <Pressable accessibilityRole="button" accessibilityLabel="取消" {...WEB_NON_FOCUSABLE_PROPS} onPress={onClose}
         style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(${c.veil},.62)` }]} />
@@ -906,7 +907,7 @@ const styles = StyleSheet.create({
   capsule: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 3, paddingHorizontal: 8 },
   tab: { height: 46, justifyContent: 'center', borderBottomWidth: 2 },
   dial: { width: 136, height: 136, alignItems: 'center', justifyContent: 'center' },
-  toastRow: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 70 },
+  toastRow: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: V2_LAYERS.toast },
   toast: { paddingVertical: 11, paddingHorizontal: 24, borderRadius: 24,
     boxShadow: SHADOW.toast },
   dialog: { width: 520, maxWidth: '88%', borderRadius: 28, paddingTop: 42, paddingHorizontal: 44, paddingBottom: 30, alignItems: 'center', gap: 14 },
