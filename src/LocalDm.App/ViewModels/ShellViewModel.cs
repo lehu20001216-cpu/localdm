@@ -129,8 +129,14 @@ public sealed class ShellViewModel : ObservableObject
         ShowHostCommand = new RelayCommand(() => { Current = _host; return Task.CompletedTask; });
         ShowImportCommand = new RelayCommand(ShowImportAsync, () => _wizard is not null);
 
-        // 首页选定剧本后自动切到主持台，用户不必自己再找入口
-        _library.PackageOpened += (_, _) => Current = _host;
+        // 首页选定剧本后自动切到主持台，用户不必自己再找入口（平板主控模式下禁止 PC 侧抢占切本）
+        _library.PackageOpened += (_, _) =>
+        {
+            if (!_library.IsTabletPrimaryControlLocked)
+            {
+                Current = _host;
+            }
+        };
 
         // 剧本库的「导入新剧本」：向导是剧本库里的一个切换视图，不另开窗口。
         if (_wizard is not null)
