@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MotionView } from '../theme/cssMotion';
 import { designAnimation } from '../theme/designAnimation';
 import { AppIcon } from './AppIcon';
+import { sliderA11y } from './webAria';
 import { useAudioClipPlayback, type AudioSourceLike } from './audioClipPlayback';
 import { withAlpha } from './chatPalette';
 import { playSfx } from '../utils/sfx';
@@ -306,7 +307,12 @@ export function AudioProgressPill({
 
         <Pressable
           hitSlop={hitArea(32)}
-          accessibilityRole="adjustable"
+          {...sliderA11y({
+            min: 0,
+            max: 100,
+            now: Math.round(fraction * 100),
+            text: `播放进度 ${Math.round(fraction * 100)}%`,
+          })}
           accessibilityLabel="点击或拖动调整播放位置"
           accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
           disabled={inferredExpired}

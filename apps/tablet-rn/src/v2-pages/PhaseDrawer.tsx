@@ -1,5 +1,5 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
@@ -9,7 +9,7 @@ import { toggleButtonA11y } from '../components/webAria';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
 import { chineseNumber } from '../v2/fanLayout';
-import { Dialog, Icon, LiveStatusRegion, TextButton, V2Pressable } from '../v2/kit';
+import { Dialog, Icon, IconButton, LiveStatusRegion, TextButton, V2Pressable } from '../v2/kit';
 import { V2_LAYERS } from '../v2/layers';
 import { MOTION, SONG, fade, mix, useV2 } from '../v2/theme';
 import { type DeviceItem } from './DevicesModal';
@@ -92,6 +92,7 @@ const CONFIRM_COPY: Record<PhaseConfirmKind, { title: string; body: string; acti
 /** 控场右侧滑出抽屉（对应设计稿 .mk + .dw 与 PhaseSheet.tsx）。 */
 export function PhaseDrawer(p: PhaseDrawerProps) {
   const { c, w, dt, db, reduced } = useV2();
+  const titleId = useId();
   const drawerW = Math.min(470, Math.max(300, w - 24));
 
   const [tool, setTool] = useState<PhaseToolPanel>(p.initialTool ?? '');
@@ -277,23 +278,24 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
     <WebDialogContainer
       visible={p.visible}
       onClose={handleCloseTop}
-      accessibilityLabel="控场"
+      labelledBy={titleId}
+      accessibilityLabel={p.isAdmin ? '控场' : '环节进度'}
       testID="phase-drawer-overlay"
       accessibilityViewIsModal
       onTouchStart={event => { if (event.nativeEvent.touches.length > 1) cancel(); }}
       style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.drawer }]}
     >
-      <BackdropBlur opacity={0.6} blurPx={10} onPress={handleCloseTop} label="关闭控场" />
+      <BackdropBlur opacity={0.6} blurPx={10} onPress={handleCloseTop} label={p.isAdmin ? '关闭控场' : '关闭环节进度'} />
 
       <GestureDetector gesture={swipeClose}>
         <Animated.View
           testID="phase-drawer-panel"
-          accessibilityLabel="控场"
+          accessibilityLabel={p.isAdmin ? '控场' : '环节进度'}
           style={[
             styles.drawer,
             {
               width: drawerW,
-              paddingTop: 40 + dt,
+              paddingTop: 28 + dt,
               paddingBottom: 40 + db,
               backgroundColor: mix(c.pop, 0.97),
               boxShadow: `-30px 0 80px ${fade(0.5)}`,
@@ -301,6 +303,23 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
             panelAnimStyle,
           ]}
         >
+          <View style={styles.drawerHeader}>
+            <Text
+              id={titleId}
+              nativeID={titleId}
+              accessibilityRole="header"
+              style={{ fontFamily: SONG, fontWeight: '600', fontSize: 18, color: c.ink2 }}
+            >
+              {p.isAdmin ? '控场' : '环节进度'}
+            </Text>
+            <IconButton
+              testID="phase-drawer-close"
+              icon="x"
+              size={20}
+              label={p.isAdmin ? '关闭控场' : '关闭环节进度'}
+              onPress={handleCloseTop}
+            />
+          </View>
           {p.isAdmin && !!p.adminName && (
             <Text testID="phase-admin-names" accessibilityLiveRegion="polite"
               style={{ fontFamily: SONG, fontSize: 15, color: c.ink2, paddingBottom: 8 }}>
@@ -665,6 +684,13 @@ const styles = StyleSheet.create({
     bottom: 0,
     paddingHorizontal: 44,
     flexDirection: 'column',
+  },
+  drawerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+    marginRight: -10,
   },
   listWrap: {
     flex: 1,
