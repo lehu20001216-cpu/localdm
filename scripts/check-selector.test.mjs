@@ -301,16 +301,28 @@ test('resolve-ci-scope.mjs: shared apps/ modules, workspace/app manifests, scrip
   assert.equal(isolatedPc.frontend['pc-ui'].forceFullSuite, false)
   assert.equal(isolatedPc.frontend['pc-ui'].forceTypecheck, false)
 
-  // 5. Script test targets trigger pc job
+  // 5. Script test targets trigger pc / rn jobs
   for (const scriptPath of [
     'scripts/validate-tablet-ipa.py',
     'scripts/test_validate_tablet_ipa.py',
     'scripts/build-blind-review-bundle.mjs',
     'scripts/build-blind-review-bundle.test.mjs',
     'scripts/resolve-ci-scope.mjs',
+    'scripts/check-e2e-antigaming.mjs',
+    'scripts/check-e2e-antigaming.test.mjs',
   ]) {
     const res = resolveScope([scriptPath])
     assert.equal(res.jobs.pc, true, `${scriptPath} must trigger pc`)
+  }
+  for (const rnTriggerPath of [
+    '.github/workflows/full-check.yml',
+    'scripts/check-e2e-antigaming.mjs',
+    'scripts/check-e2e-antigaming.test.mjs',
+    'scripts/validate-device-acceptance.mjs',
+    'scripts/validate-device-acceptance.test.mjs',
+  ]) {
+    const res = resolveScope([rnTriggerPath])
+    assert.equal(res.jobs.rn, true, `${rnTriggerPath} must trigger rn`)
   }
 
   // 6. workflow_dispatch, schedule, and push to main preserve full-run behavior

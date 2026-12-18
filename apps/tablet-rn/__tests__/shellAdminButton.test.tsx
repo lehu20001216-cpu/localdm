@@ -272,7 +272,7 @@ test.each([true, false])('桌面对局顶栏仅对管理员显示「管理员」
     });
 
     const buttons = Array.from(container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>);
-    const adminBtn = buttons.find((b) => b.getAttribute('aria-label') === '查看平板设备');
+    const adminBtn = buttons.find((b) => b.getAttribute('aria-label') === '管理员，查看平板设备');
     expect(adminBtn !== undefined).toBe(isAdmin);
 
     if (isAdmin && adminBtn) {

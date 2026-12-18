@@ -741,6 +741,7 @@ describe('平板端遮挡与层级多视口回归测试', () => {
 
       // 点击顶栏「管理员」或「查看平板设备」按钮打开 DevicesModal
       const devicesTrigger =
+        container.querySelector<HTMLButtonElement>('[aria-label="管理员，查看平板设备"]') ??
         container.querySelector<HTMLButtonElement>('[aria-label="查看平板设备"]') ??
         container.querySelector<HTMLButtonElement>('[data-testid="tool-devices-btn"]');
       expect(devicesTrigger).not.toBeNull();

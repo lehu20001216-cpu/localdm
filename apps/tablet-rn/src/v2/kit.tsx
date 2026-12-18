@@ -81,17 +81,32 @@ export function V2Pressable({
   feedback = 'opacity',
   dimWhenDisabled = true,
   disabled,
+  onFocus,
+  onBlur,
   style,
   ...rest
 }: V2PressableProps) {
   const { c, reduced } = useV2();
+  const [focused, setFocused] = useState(false);
   const isDisabled = disabled === true;
-  const a11yProps = normalizeButtonA11yProps(rest.accessibilityRole, rest.accessibilityState);
+  const a11yProps = normalizeButtonA11yProps(
+    rest.accessibilityRole,
+    rest.accessibilityState,
+    rest.accessibilityValue,
+  );
   return (
     <Pressable
       {...rest}
       {...a11yProps}
       disabled={disabled}
+      onFocus={event => {
+        if (Platform.OS === 'web') setFocused(true);
+        onFocus?.(event);
+      }}
+      onBlur={event => {
+        if (Platform.OS === 'web') setFocused(false);
+        onBlur?.(event);
+      }}
       style={state => {
         const base = typeof style === 'function' ? style(state) : style;
         const pressedStyle: ViewStyle | false =
@@ -104,8 +119,17 @@ export function V2Pressable({
                 ? { backgroundColor: c.soft, opacity: 0.85 }
                 : { opacity: 0.72 }
             : false;
+        const webFocusStyle: ViewStyle | false =
+          Platform.OS === 'web' && !isDisabled && (focused || Boolean((state as { focused?: boolean }).focused))
+            ? ({
+                outlineStyle: 'solid',
+                outlineWidth: 2,
+                outlineColor: c.acc,
+                outlineOffset: -2,
+              } as unknown as ViewStyle)
+            : false;
         const disabledStyle: ViewStyle | false = isDisabled && dimWhenDisabled ? { opacity: 0.45 } : false;
-        return [base, pressedStyle, disabledStyle];
+        return [base, pressedStyle, webFocusStyle, disabledStyle];
       }}
     />
   );
@@ -345,11 +369,17 @@ type ButtonProps = Pick<PressableProps, 'onPress' | 'disabled' | 'testID' | 'acc
 /** 46×46 裸图标按钮，放在 Capsule 里。 */
 export function IconButton({ icon, label, on, style, size, ...rest }: ButtonProps & { icon: V2Icon; size?: number }) {
   const { c, reduced } = useV2();
+  const [focused, setFocused] = useState(false);
   return (
     <Pressable {...rest} accessibilityRole="button" accessibilityLabel={label} hitSlop={2}
-      style={({ pressed }) => [
+      onFocus={() => { if (Platform.OS === 'web') setFocused(true); }}
+      onBlur={() => { if (Platform.OS === 'web') setFocused(false); }}
+      style={state => [
         styles.icon,
-        pressed && !rest.disabled && (reduced ? { opacity: 0.72, backgroundColor: c.soft } : { transform: [{ scale: 0.9 }], backgroundColor: c.soft }),
+        state.pressed && !rest.disabled && (reduced ? { opacity: 0.72, backgroundColor: c.soft } : { transform: [{ scale: 0.9 }], backgroundColor: c.soft }),
+        Platform.OS === 'web' && !rest.disabled && (focused || Boolean((state as { focused?: boolean }).focused))
+          ? ({ outlineStyle: 'solid', outlineWidth: 2, outlineColor: c.acc, outlineOffset: -2 } as unknown as ViewStyle)
+          : false,
         rest.disabled === true && { opacity: 0.3 },
         style,
       ]}>
@@ -833,11 +863,20 @@ function RoundFace({ text, size = 88, fontSize = 22, disabled }: { text: string;
 export function RoundButton({ text, label, size = 104, fontSize = 20, onPress, disabled, testID }: {
   text: string; label?: string; size?: number; fontSize?: number; onPress: () => void; disabled?: boolean; testID?: string;
 }) {
-  const { reduced } = useV2();
+  const { c, reduced } = useV2();
+  const [focused, setFocused] = useState(false);
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label ?? text}
       accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={disabled ? undefined : onPress}
-      style={({ pressed }) => [disabled && { opacity: 0.45 }, !disabled && pressed && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.94 }] })]}>
+      onFocus={() => { if (Platform.OS === 'web') setFocused(true); }}
+      onBlur={() => { if (Platform.OS === 'web') setFocused(false); }}
+      style={state => [
+        disabled && { opacity: 0.45 },
+        !disabled && state.pressed && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.94 }] }),
+        Platform.OS === 'web' && !disabled && (focused || Boolean((state as { focused?: boolean }).focused))
+          ? ({ borderRadius: size / 2, outlineStyle: 'solid', outlineWidth: 2, outlineColor: c.acc, outlineOffset: 2 } as unknown as ViewStyle)
+          : false,
+      ]}>
       <RoundFace text={text} size={size} fontSize={fontSize} />
     </Pressable>
   );
@@ -846,14 +885,20 @@ export function RoundButton({ text, label, size = 104, fontSize = 20, onPress, d
 // ---------- 头像、提示、对话框 ----------
 // iOS 只认亮度滤镜，灰度会被忽略
 const GREY = { filter: 'grayscale(1) brightness(0.5)' } as object;
-export function Avatar({ source, name, size, dim }: { source: ImageSource | null; name: string; size: number; dim?: 'taken' | 'idle' }) {
+export function Avatar({ source, name, size, dim, decorative = false }: {
+  source: ImageSource | null; name: string; size: number; dim?: 'taken' | 'idle'; decorative?: boolean;
+}) {
   const { c } = useV2();
   const [failed, setFailed] = useState<unknown>(null);
+  const avatarAlt = decorative ? '' : (name ? `${name}的头像` : '头像');
   return (
     <View style={[styles.center, { width: size, height: size, borderRadius: size / 2, overflow: 'hidden', backgroundColor: c.soft,
       opacity: dim === 'taken' ? 0.6 : dim === 'idle' ? 0.7 : 1 }]}>
       {source && failed !== source
-        ? <Image source={source} contentFit="cover" transition={0} cachePolicy="memory-disk" onError={() => setFailed(source)}
+        ? <Image source={source} alt={avatarAlt} accessibilityLabel={avatarAlt}
+            accessible={!decorative} accessibilityElementsHidden={decorative}
+            importantForAccessibility={decorative ? 'no' : 'auto'}
+            contentFit="cover" transition={0} cachePolicy="memory-disk" onError={() => setFailed(source)}
             style={[StyleSheet.absoluteFill, dim === 'taken' && GREY]} />
         : <Text allowFontScaling={false} style={{ fontFamily: SONG, fontWeight: '600', fontSize: size * 0.42, color: c.ink2 }}>{[...name][0]}</Text>}
     </View>

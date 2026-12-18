@@ -631,6 +631,153 @@ public sealed class SessionViewModel : ObservableObject
     public Task AdvanceWithOverrideAsync() =>
         ExecuteAsync(GameCommandType.Advance, overrideCheckpointGate: true);
 
+    /// <summary>
+    /// 重连对齐专用：按平板端当前激活的阶段 ID 将本局推进或回退到对应阶段，
+    /// 所有变更均通过规则引擎与 CommandDispatcher 持久化并释放沿途公开材料。
+    /// </summary>
+    public async Task<bool> ReconcilePhaseAsync(
+        string targetPhaseId,
+        CancellationToken cancellationToken = default)
+    {
+        if (_package is null || _projection is null || string.IsNullOrWhiteSpace(targetPhaseId))
+        {
+            return false;
+        }
+
+        var targetIndex = FindPhaseIndex(_package, targetPhaseId);
+        if (targetIndex < 0)
+        {
+            return false;
+        }
+
+        if (string.Equals(_projection.CurrentPhase.PhaseId, targetPhaseId, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        SetCommandBusy(true);
+        GameCommandType? lastCommittedType = null;
+        try
+        {
+            var autonomyMode = AutonomyModeProvider?.Invoke() ?? HostAutonomyMode.Assisted;
+
+            async Task<bool> DispatchStepAsync(GameCommandType type, bool overrideGate = false)
+            {
+                if (_package is null || _projection is null) return false;
+                var cmd = new GameCommand
+                {
+                    SessionId = _projection.SessionId,
+                    OperationId = Guid.NewGuid().ToString("N"),
+                    ExpectedRevision = _projection.Revision,
+                    Type = type,
+                    OverrideCheckpointGate = overrideGate,
+                    Actor = AutonomyActor.HumanOperator,
+                };
+                var res = await _dispatcher.DispatchAsync(cmd, _package, cancellationToken, autonomyMode);
+                if (res.Outcome != DispatchOutcome.Committed || res.Projection is null)
+                {
+                    return false;
+                }
+                _projection = res.Projection;
+                CheckpointGateBlocked = false;
+                PublishReadSnapshot();
+                RefreshView(_package, _projection);
+                lastCommittedType = type;
+                return true;
+            }
+
+            if (IsPrepared)
+            {
+                if (!await DispatchStepAsync(GameCommandType.Start))
+                {
+                    return false;
+                }
+            }
+            else if (IsPaused)
+            {
+                if (!await DispatchStepAsync(GameCommandType.Resume))
+                {
+                    return false;
+                }
+            }
+
+            var guard = _package.Phases.Count + 4;
+            while (guard-- > 0 && _projection is not null &&
+                   !string.Equals(_projection.CurrentPhase.PhaseId, targetPhaseId, StringComparison.Ordinal))
+            {
+                var currentIndex = FindPhaseIndex(_package, _projection.CurrentPhase.PhaseId);
+                if (currentIndex < 0 || currentIndex == targetIndex)
+                {
+                    break;
+                }
+
+                if (currentIndex < targetIndex)
+                {
+                    if (await DispatchStepAsync(GameCommandType.Advance, overrideGate: true))
+                    {
+                        continue;
+                    }
+
+                    // 跨越揭秘阶段进入最终复盘阶段时，按规则引擎顺序执行 Reveal -> Complete。
+                    if (IsPlaying && _package.Phases[currentIndex].IsRevealPhase)
+                    {
+                        if (!await DispatchStepAsync(GameCommandType.Reveal))
+                        {
+                            break;
+                        }
+                        if (currentIndex + 1 == targetIndex)
+                        {
+                            await DispatchStepAsync(GameCommandType.Complete);
+                        }
+                        continue;
+                    }
+                    else if (IsRevealed && currentIndex + 1 == targetIndex)
+                    {
+                        if (!await DispatchStepAsync(GameCommandType.Complete))
+                        {
+                            break;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+                else
+                {
+                    if (!await DispatchStepAsync(GameCommandType.RevertPhase))
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (lastCommittedType is { } committedType && _projection is not null)
+            {
+                Status = CommandStatus(committedType, _projection);
+                StatusIsSuccess = true;
+                Committed?.Invoke(this, committedType);
+            }
+
+            return _projection is not null &&
+                   string.Equals(_projection.CurrentPhase.PhaseId, targetPhaseId, StringComparison.Ordinal);
+        }
+        finally
+        {
+            SetCommandBusy(false);
+        }
+    }
+
+    private static int FindPhaseIndex(ScriptPackage package, string phaseId)
+    {
+        for (var i = 0; i < package.Phases.Count; i++)
+        {
+            if (string.Equals(package.Phases[i].PhaseId, phaseId, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     public async Task<TabletFlowActionResult> ExecuteFromTabletAsync(
         TabletUiControlKind kind,
         TabletActionContext context,

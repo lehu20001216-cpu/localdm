@@ -1027,6 +1027,12 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
         await host.Session.ExecuteAsync(GameCommandType.Advance);
         Assert.Equal(pkg.Phases[1].PhaseId, host.Session.Projection!.CurrentPhase.PhaseId);
         Assert.True(host.Session.CheckpointGateBlocked);
+        using (var blockedDoc = JsonDocument.Parse(JsonSerializer.Serialize(router.Snapshot(), new JsonSerializerOptions(JsonSerializerDefaults.Web))))
+        {
+            var blockedSession = blockedDoc.RootElement.GetProperty("session");
+            Assert.True(blockedSession.TryGetProperty("checkpointGateBlocked", out var blockedProp));
+            Assert.True(blockedProp.GetBoolean());
+        }
 
             // PC IPC: session.advance permits a deliberate checkpoint override.
         var advJson = JsonSerializer.Serialize(new

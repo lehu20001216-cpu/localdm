@@ -18,8 +18,8 @@ const CI_PATTERNS = {
   dotnet_ui:
     /^(src\/LocalDm\.App\/|tests\/LocalDm\.UiTests\/|apps\/pc-ui\/|apps\/[^/]+\.[jt]sx?$|LocalDm\.slnx$|Directory\.|global\.json$|packaging\/windows\/)/,
   windows_packaging: /^packaging\/windows\//,
-  pc: /^(apps\/pc-ui\/|apps\/[^/]+\.[jt]sx?$|design\/tokens\/|\.githooks\/|\.github\/workflows\/full-check\.yml$|apps\/tablet-rn\/scripts\/run-jest-ci\.cjs$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|scripts\/(check\.ps1$|check-selector\.test\.mjs$|resolve-ci-scope\.mjs$|check-app-source\.mjs$|parity-flags-allow\.json$|design-.*\.(mjs|json|ps1)$|prepare-blind-review\.mjs$|verify-design-oracle\.mjs$|provenance.*\.mjs$|merge-gate\.mjs$|real-book-guard\.mjs$|blind-review\.test\.mjs$|build-blind-review-bundle(\.test)?\.mjs$|validate-tablet-ipa\.py$|test_validate_tablet_ipa\.py$|invariants\/))/,
-  rn: /^(apps\/tablet-rn\/|apps\/[^/]+\.[jt]sx?$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$)/,
+  pc: /^(apps\/pc-ui\/|apps\/[^/]+\.[jt]sx?$|design\/tokens\/|\.githooks\/|\.github\/workflows\/full-check\.yml$|apps\/tablet-rn\/scripts\/run-jest-ci\.cjs$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|scripts\/(check\.ps1$|check-selector\.test\.mjs$|resolve-ci-scope\.mjs$|check-app-source\.mjs$|check-e2e-antigaming\.(mjs|test\.mjs)$|parity-flags-allow\.json$|design-.*\.(mjs|json|ps1)$|prepare-blind-review\.mjs$|verify-design-oracle\.mjs$|provenance.*\.mjs$|merge-gate\.mjs$|real-book-guard\.mjs$|blind-review\.test\.mjs$|build-blind-review-bundle(\.test)?\.mjs$|validate-tablet-ipa\.py$|test_validate_tablet_ipa\.py$|invariants\/))/,
+  rn: /^(apps\/tablet-rn\/|apps\/[^/]+\.[jt]sx?$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.github\/workflows\/full-check\.yml$|scripts\/(check-e2e-antigaming\.(mjs|test\.mjs)$|validate-device-acceptance\.(mjs|test\.mjs)$))/,
   tla: /^(verification\/|src\/LocalDm\.(Core|Tablet)\/|apps\/tablet-rn\/|\.github\/workflows\/full-check\.yml$)/,
   tla_broken: /^verification\//,
 }

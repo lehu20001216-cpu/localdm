@@ -714,4 +714,92 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
     });
     expect(setBookViewOpen).toHaveBeenCalledWith(false);
   }));
+
+  test('Tablet v2 renderFrame 拆封：离线返回 false 显示离线提示，在线拒绝显示重试提示，卸载后迟到拒绝不报错，正常确认翻到新页', withDom(async (container, root) => {
+    let latestBinding: any = null;
+    const renderFrame = (binding: any) => {
+      latestBinding = binding;
+      return React.createElement(
+        'div',
+        { 'data-testid': 'v2-frame' },
+        binding.tip ? React.createElement('span', { 'data-testid': 'v2-toast' }, binding.tip) : null,
+      );
+    };
+
+    // 1. 离线状态下 openPage 同步返回 false -> 展示离线提示
+    const offlineOpenPage = jest.fn(() => false);
+    mockApp = makeApp({ online: false, openedPages: 1, page: 1, openPage: offlineOpenPage });
+    await act(async () => {
+      root.render(React.createElement(ReaderScreen, { mode: 'role', renderFrame }));
+    });
+    await act(async () => {
+      latestBinding.onUnseal(2);
+    });
+    expect(offlineOpenPage).toHaveBeenCalledWith(2, expect.any(Function), expect.any(Function));
+    expect(container.querySelector('[data-testid="v2-toast"]')?.textContent).toContain('离线');
+
+    // 2. 在线状态下 openPage 同步返回 false -> 展示重试提示
+    const onlineFalseOpenPage = jest.fn(() => false);
+    mockApp = makeApp({ online: true, openedPages: 1, page: 1, openPage: onlineFalseOpenPage });
+    await act(async () => {
+      root.render(React.createElement(ReaderScreen, { mode: 'role', renderFrame }));
+    });
+    await act(async () => {
+      latestBinding.onUnseal(2);
+    });
+    expect(container.querySelector('[data-testid="v2-toast"]')?.textContent).toContain('重新长按');
+
+    // 3. 在线状态下 openPage 异步触发 onRejected -> 展示失败重试提示
+    let triggerRejected: (() => void) | undefined;
+    let triggerConfirmed: (() => void) | undefined;
+    const asyncOpenPage = jest.fn((_n: number, onConfirmed?: () => void, onRejected?: () => void) => {
+      triggerConfirmed = onConfirmed;
+      triggerRejected = onRejected;
+      return true;
+    });
+    mockApp = makeApp({ online: true, openedPages: 1, page: 1, openPage: asyncOpenPage });
+    await act(async () => {
+      root.render(React.createElement(ReaderScreen, { mode: 'role', renderFrame }));
+    });
+    await act(async () => {
+      latestBinding.dismiss();
+    });
+    expect(container.querySelector('[data-testid="v2-toast"]')).toBeNull();
+
+    await act(async () => {
+      latestBinding.onUnseal(2);
+    });
+    await act(async () => {
+      triggerRejected?.();
+    });
+    expect(container.querySelector('[data-testid="v2-toast"]')?.textContent).toContain('拆封失败');
+
+    // 4. 正常确认 -> 翻到目标页
+    await act(async () => {
+      latestBinding.onUnseal(2);
+    });
+    await act(async () => {
+      mockApp.openedPages = 2;
+      triggerConfirmed?.();
+    });
+    expect(mockApp.setPage).toHaveBeenCalledWith(2);
+
+    // 5. 组件卸载后迟到的 onRejected 不得抛错或触发状态更新
+    let lateReject: (() => void) | undefined;
+    const lateOpenPage = jest.fn((_n: number, _ok?: () => void, onRejected?: () => void) => {
+      lateReject = onRejected;
+      return true;
+    });
+    mockApp = makeApp({ online: true, openedPages: 2, page: 2, openPage: lateOpenPage });
+    await act(async () => {
+      root.render(React.createElement(ReaderScreen, { mode: 'role', renderFrame }));
+    });
+    await act(async () => {
+      latestBinding.onUnseal(3);
+    });
+    await act(async () => {
+      root.unmount();
+    });
+    expect(() => lateReject?.()).not.toThrow();
+  }));
 });

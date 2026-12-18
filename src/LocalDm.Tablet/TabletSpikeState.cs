@@ -94,11 +94,45 @@ public sealed class TabletSpikeState
     private readonly SemaphoreSlim _whisperWriteGate = new(1, 1);
     // 私密提交写入与私聊独立串行；最终身份核验不在认领状态锁内做 SQLite commit。
     private readonly SemaphoreSlim _submissionWriteGate = new(1, 1);
+    // 阅读进度持久化独立串行；最终身份核验与提交边界通过 ExecuteTrackedCommit 登记。
+    private readonly SemaphoreSlim _readingProgressWriteGate = new(1, 1);
     // 串行化认领写操作与私聊事务提交（先取此锁再短暂取 _claimGate），绝不阻塞公屏只读快照。
     private readonly SemaphoreSlim _claimMutationGate = new(1, 1);
     // 持久化操作各自串行；只能先取持久化锁再短暂取状态锁，不能反向取锁。
     private readonly object _grantPersistenceGate = new();
     private readonly object _adminPersistenceGate = new();
+    private readonly object _reconcileOpsGate = new();
+    private readonly Dictionary<string, TabletReconcileResult> _reconcileOps = new(StringComparer.Ordinal);
+    private readonly Queue<string> _reconcileOpOrder = new();
+    private const int MaxReconcileOpCache = 128;
+
+    public bool TryGetReconcileResult(string operationId, out TabletReconcileResult result)
+    {
+        lock (_reconcileOpsGate)
+        {
+            return _reconcileOps.TryGetValue(operationId, out result!);
+        }
+    }
+
+    public void RecordReconcileResult(string operationId, TabletReconcileResult result)
+    {
+        if (string.IsNullOrWhiteSpace(operationId)) return;
+        lock (_reconcileOpsGate)
+        {
+            if (_reconcileOps.ContainsKey(operationId))
+            {
+                _reconcileOps[operationId] = result;
+                return;
+            }
+            while (_reconcileOpOrder.Count >= MaxReconcileOpCache)
+            {
+                var oldest = _reconcileOpOrder.Dequeue();
+                _reconcileOps.Remove(oldest);
+            }
+            _reconcileOps[operationId] = result;
+            _reconcileOpOrder.Enqueue(operationId);
+        }
+    }
     private readonly Action<string, string> _writeAdminFile;
     private readonly Action<string, string> _logWriter;
     private readonly TimeProvider _timeProvider;
@@ -318,6 +352,25 @@ public sealed class TabletSpikeState
         finally { _submissionWriteGate.Release(); }
     }
 
+    public async Task<bool> TryCommitReadingProgressAsync(
+        TabletTaskIdentity identity,
+        string sessionKey,
+        Func<Func<bool>, ConditionalReadingProgressCommit, CancellationToken, Task<bool>> persist,
+        CancellationToken cancellationToken)
+    {
+        await _readingProgressWriteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!IsTaskIdentityCurrent(identity, sessionKey)) return false;
+
+            return await persist(
+                () => IsTaskIdentityCurrent(identity, sessionKey),
+                ExecuteTrackedCommit,
+                cancellationToken).ConfigureAwait(false);
+        }
+        finally { _readingProgressWriteGate.Release(); }
+    }
+
     private bool ExecuteTrackedCommit(Func<bool> isCurrent, Action commit)
     {
         lock (_claimGate)
@@ -458,6 +511,7 @@ public sealed class TabletSpikeState
                     Interlocked.Increment(ref _cardViewsVersion);
                     Interlocked.Increment(ref _stateVersion);
                     _cardGrants.Clear();
+                    _restoredReadingProgress.Clear();
                     _allowedReadingStageByRole.Clear();
                     _globalAllowedReadingStage = 1;
                     _activeSessionId = null;
@@ -486,6 +540,7 @@ public sealed class TabletSpikeState
         int readyGeneration = 0;
         lock (_claimGate)
         {
+            Interlocked.Increment(ref _stateVersion);
             var (storyState, inner) = ResolveActiveContent();
             if (storyState == TabletStoryState.Ready && inner is not null)
             {
@@ -563,6 +618,7 @@ public sealed class TabletSpikeState
                     Interlocked.Increment(ref _cardViewsVersion);
                     Interlocked.Increment(ref _stateVersion);
                     _cardGrants.Clear();
+                    _restoredReadingProgress.Clear();
                     _allowedReadingStageByRole.Clear();
                     _globalAllowedReadingStage = 1;
                     _activeSessionId = null;
@@ -1028,9 +1084,26 @@ public sealed class TabletSpikeState
             return;
         }
 
+        int generation;
+        lock (_claimGate)
+        {
+            if (_resetPendingCount > 0 || Content is SwitchableTabletContent switching && switching.IsTransitioning)
+            {
+                return;
+            }
+            generation = ContentGeneration;
+        }
+
         var persisted = await _readingProgressStore.LoadSessionReadingProgressAsync(sessionId, cancellationToken).ConfigureAwait(false);
         lock (_claimGate)
         {
+            if (_resetPendingCount > 0
+                || Content is SwitchableTabletContent activeSwitch && activeSwitch.IsTransitioning
+                || ContentGeneration != generation)
+            {
+                return;
+            }
+
             var (_, activeContent) = ResolveActiveContent();
             foreach (var (roleId, record) in persisted)
             {
@@ -1065,14 +1138,13 @@ public sealed class TabletSpikeState
     {
         lock (_claimGate)
         {
-            if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(roleId))
+            if (string.IsNullOrWhiteSpace(sessionId)
+                || string.IsNullOrWhiteSpace(roleId)
+                || _resetPendingCount > 0
+                || Content is SwitchableTabletContent activeSwitch && activeSwitch.IsTransitioning)
             {
                 return;
             }
-
-            var safeOffset = Math.Max(0, characterOffset);
-            var clamped = ReadingSettings.Clamp(settings);
-            _restoredReadingProgress[(sessionId, roleId)] = (safeOffset, clamped);
 
             if (!_sessions.TryGetValue(key, out var session)
                 || !string.Equals(session.RoleId, roleId, StringComparison.Ordinal)
@@ -1080,6 +1152,10 @@ public sealed class TabletSpikeState
             {
                 return;
             }
+
+            var safeOffset = Math.Max(0, characterOffset);
+            var clamped = ReadingSettings.Clamp(settings);
+            _restoredReadingProgress[(sessionId, roleId)] = (safeOffset, clamped);
 
             var (_, activeContent) = ResolveActiveContent();
             var maxPage = activeContent is not null && activeContent.RoleBooks.TryGetValue(roleId, out var book)
@@ -1747,6 +1823,7 @@ public sealed class TabletSpikeState
 
         string? newAdminId = null;
         bool persisted;
+        AdminTakeoverResult? earlyNotifyResult = null;
         lock (_adminPersistenceGate)
         {
             Dictionary<string, string> snapshot;
@@ -1772,49 +1849,73 @@ public sealed class TabletSpikeState
                 if (now > _adminTakeoverPinExpiresAt)
                 {
                     _adminTakeoverPinHash = null;
-                    return new AdminTakeoverResult(AdminTakeoverStatus.Expired, 0);
+                    earlyNotifyResult = new AdminTakeoverResult(AdminTakeoverStatus.Expired, 0);
+                    snapshot = [];
+                    previous = [];
                 }
-
-                var normalizedPin = pin?.Trim() ?? string.Empty;
-                var validFormat = normalizedPin.Length == 6 && normalizedPin.All(char.IsAsciiDigit);
-                var matched = validFormat
-                    && FixedTimeHexEquals(_adminTakeoverPinHash, HashCredential("admin-takeover-pin:" + normalizedPin));
-                if (!matched)
+                else
                 {
-                    _adminTakeoverPinFailures++;
-                    if (_adminTakeoverPinFailures >= MaxAdminTakeoverPinFailures)
+                    var normalizedPin = pin?.Trim() ?? string.Empty;
+                    var validFormat = normalizedPin.Length == 6 && normalizedPin.All(char.IsAsciiDigit);
+                    var matched = validFormat
+                        && FixedTimeHexEquals(_adminTakeoverPinHash, HashCredential("admin-takeover-pin:" + normalizedPin));
+                    if (!matched)
                     {
-                        _adminTakeoverPinLockedOut = true;
-                        _adminTakeoverPinHash = null;
-                        RunLog.Write("Tablet", "动态管理员接管码连续错误达上限，已锁定");
-                        return new AdminTakeoverResult(AdminTakeoverStatus.LockedOut, 0);
+                        _adminTakeoverPinFailures++;
+                        if (_adminTakeoverPinFailures >= MaxAdminTakeoverPinFailures)
+                        {
+                            _adminTakeoverPinLockedOut = true;
+                            _adminTakeoverPinHash = null;
+                            RunLog.Write("Tablet", "动态管理员接管码连续错误达上限，已锁定");
+                            earlyNotifyResult = new AdminTakeoverResult(AdminTakeoverStatus.LockedOut, 0);
+                        }
+                        else
+                        {
+                            earlyNotifyResult = new AdminTakeoverResult(
+                                AdminTakeoverStatus.InvalidPin,
+                                MaxAdminTakeoverPinFailures - _adminTakeoverPinFailures);
+                        }
+
+                        snapshot = [];
+                        previous = [];
                     }
-
-                    return new AdminTakeoverResult(
-                        AdminTakeoverStatus.InvalidPin,
-                        MaxAdminTakeoverPinFailures - _adminTakeoverPinFailures);
+                    else
+                    {
+                        previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
+                        newAdminId = HashCredential(deviceKey);
+                        _adminCredentials.Clear();
+                        _adminCredentials[newAdminId] = session.CredentialHash;
+                        session.LastSeen = now;
+                        session.OfflineNonce = null;
+                        snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
+                    }
                 }
-
-                previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
-                newAdminId = HashCredential(deviceKey);
-                _adminCredentials.Clear();
-                _adminCredentials[newAdminId] = session.CredentialHash;
-                session.LastSeen = now;
-                session.OfflineNonce = null;
-                snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
             }
 
-            persisted = CommitAdmins(snapshot, previous);
-            if (persisted)
+            if (earlyNotifyResult is not null)
             {
-                lock (_claimGate)
+                persisted = false;
+            }
+            else
+            {
+                persisted = CommitAdmins(snapshot, previous);
+                if (persisted)
                 {
-                    _adminTakeoverPinHash = null;
-                    _adminTakeoverPinExpiresAt = default;
-                    _adminTakeoverPinFailures = 0;
-                    _adminTakeoverPinLockedOut = false;
+                    lock (_claimGate)
+                    {
+                        _adminTakeoverPinHash = null;
+                        _adminTakeoverPinExpiresAt = default;
+                        _adminTakeoverPinFailures = 0;
+                        _adminTakeoverPinLockedOut = false;
+                    }
                 }
             }
+        }
+
+        if (earlyNotifyResult is not null)
+        {
+            RaiseChanged();
+            return earlyNotifyResult;
         }
 
         if (!persisted)
@@ -2448,6 +2549,7 @@ public sealed class TabletSpikeState
                 // 空会话也可能是断开或重载，绝不能推断为管理员结束。
                 _cardViews.Clear();
                 _cardGrants.Clear();
+                _restoredReadingProgress.Clear();
                 _activeSessionId = null;
                 _startedSessionId = null;
                 Interlocked.Increment(ref _cardViewsVersion);
@@ -2462,6 +2564,7 @@ public sealed class TabletSpikeState
         {
             _cardViews.Clear();
             _cardGrants.Clear();
+            _restoredReadingProgress.Clear();
             _startedSessionId = null;
             Interlocked.Increment(ref _cardViewsVersion);
             Interlocked.Increment(ref _stateVersion);

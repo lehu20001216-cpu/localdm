@@ -319,6 +319,11 @@ jobs:
       - name: 平板 IPA 校验脚本单元测试
         working-directory: .
         run: python3 -m unittest scripts/test_validate_tablet_ipa.py -v
+      - name: E2E 反作弊静态扫描与单元测试
+        working-directory: .
+        run: |
+          node --test scripts/check-e2e-antigaming.test.mjs
+          node scripts/check-e2e-antigaming.mjs
       - if: needs.scope.outputs.base == ''
         run: npm run typecheck
       - run: npm run lint
@@ -374,7 +379,7 @@ jobs:
   tablet-rn:
     needs: scope
     if: needs.scope.outputs.rn == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -393,6 +398,12 @@ jobs:
         run: pnpm install --frozen-lockfile
       - if: needs.scope.outputs.pc != 'true'
         run: node ../../scripts/check-app-source.mjs
+      - name: E2E 反作弊与真机验收清单校验
+        working-directory: .
+        run: |
+          node --test scripts/check-e2e-antigaming.test.mjs scripts/validate-device-acceptance.test.mjs
+          node scripts/check-e2e-antigaming.mjs
+          node scripts/validate-device-acceptance.mjs
       - run: npm run lint
       - if: needs.scope.outputs.base == ''
         run: pnpm run typecheck
@@ -404,3 +415,30 @@ jobs:
         env:
           BASE: ${{ needs.scope.outputs.base }}
         run: ./scripts/check.ps1 -Since $env:BASE -Frontend tablet-rn
+      - name: 导出平板端 Expo Web 静态产物
+        run: pnpm run build:web
+      - name: 读取 Playwright 版本
+        id: playwright-version
+        working-directory: .
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const text = fs.readFileSync('pnpm-lock.yaml', 'utf8');
+            const m = text.match(/'@playwright\/test':\r?\n\s+specifier:[^\r\n]+\r?\n\s+version:\s*([^\s(]+)/);
+            if (!m || !m[1]) {
+              console.error('Failed to resolve @playwright/test version from pnpm-lock.yaml');
+              process.exit(1);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + m[1] + '\n');
+          "
+      - name: 缓存 Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ubuntu-24.04-playwright-${{ steps.playwright-version.outputs.version }}
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install chromium
+      - name: 运行平板端 Expo Web Playwright 布局与交互门禁（768x1024 & 1180x820）
+        run: pnpm run test:e2e:web

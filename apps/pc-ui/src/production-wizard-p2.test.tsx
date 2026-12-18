@@ -245,7 +245,7 @@ describe('生产壳 PC 导入向导 p2', () => {
     })
   })
 
-  it('p2s5：分配卡片后先保存卡版再完成导入', async () => {
+  it('p2s5：分配卡片后直接派发 wizard.finish 由后端原子保存并完成导入', async () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
     const snapshot = makeSnapshot('Done')
     if (!snapshot.wizard) throw new Error('wizard fixture missing')
@@ -280,10 +280,33 @@ describe('生产壳 PC 导入向导 p2', () => {
     })
 
     await waitFor(() => {
-      const saveIndex = commands.findIndex(request => request.command === 'wizard.save-cards')
-      const finishIndex = commands.findIndex(request => request.command === 'wizard.finish')
-      expect(saveIndex).toBeGreaterThanOrEqual(0)
-      expect(finishIndex).toBeGreaterThan(saveIndex)
+      expect(commands.some(request => request.command === 'wizard.finish')).toBe(true)
+      expect(commands.some(request => request.command === 'wizard.save-cards')).toBe(false)
+    })
+  })
+
+  it('p2s5：仅 wizard.save-cards 可用时派发保存卡版，且不受旧 status 文案干扰', async () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+    const snapshot = makeSnapshot('Done')
+    if (!snapshot.wizard) throw new Error('wizard fixture missing')
+    snapshot.wizard.status = '保存线索卡失败：文件被占用'
+    snapshot.wizard.actions = [
+      { command: 'wizard.finish', label: '完成导入', enabled: false },
+      { command: 'wizard.save-cards', label: '保存卡版', enabled: true },
+    ]
+    const { adapter, commands } = createMockAdapter(snapshot)
+
+    render(<ProductionShell adapter={adapter} />)
+    const finishButton = screen.getByTestId('wizard-next') as HTMLButtonElement
+    expect(finishButton.disabled).toBe(false)
+    await act(async () => {
+      fireEvent.click(finishButton)
+      await Promise.resolve()
+    })
+
+    await waitFor(() => {
+      expect(commands.filter(request => request.command === 'wizard.save-cards')).toHaveLength(1)
+      expect(commands.some(request => request.command === 'wizard.finish')).toBe(false)
     })
   })
 

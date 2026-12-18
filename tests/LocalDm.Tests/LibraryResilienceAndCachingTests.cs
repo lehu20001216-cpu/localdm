@@ -441,7 +441,7 @@ public sealed class LibraryResilienceAndCachingTests : IDisposable
             TinyPngBytes(),
             "/public-cover/test.png",
             palette: null,
-            stillApproved: () => true);
+            stillCurrent: () => true);
         await sta.Dispatcher.InvokeAsync(() => vm.ReplaceCover(vm.Packages[0] with { Artwork = cover }));
         Assert.Equal(0, bridge.CachedOptionCount);
 

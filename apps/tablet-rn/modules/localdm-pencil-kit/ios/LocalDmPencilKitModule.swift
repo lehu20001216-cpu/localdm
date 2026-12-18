@@ -162,6 +162,57 @@ final class PencilNoteStore {
     }
   }
 
+  func annotatedPageKeys(sessionKey: String, roleId: String, completion: @escaping ([String]) -> Void) {
+    let safeSession = sanitize(sessionKey)
+    let safeRole = sanitize(roleId)
+    let prefix = "\(safeSession)|\(safeRole)|"
+    let roleDir = rootDirectory
+      .appendingPathComponent(safeSession, isDirectory: true)
+      .appendingPathComponent(safeRole, isDirectory: true)
+
+    ioQueue.async { [weak self] in
+      guard let self else {
+        completion([])
+        return
+      }
+      self.lock.lock()
+      let loadedSnapshot = self.loadedKeys
+      let memorySnapshot = self.memoryCache
+      self.lock.unlock()
+
+      var annotated = Set<String>()
+      var handledPageKeys = Set<String>()
+
+      for key in loadedSnapshot where key.hasPrefix(prefix) {
+        let pageKey = String(key.dropFirst(prefix.count))
+        guard !pageKey.isEmpty else { continue }
+        handledPageKeys.insert(pageKey)
+        if let drawing = memorySnapshot[key], !drawing.strokes.isEmpty {
+          annotated.insert(pageKey)
+        }
+      }
+
+      if let entries = try? self.fileManager.contentsOfDirectory(
+        at: roleDir,
+        includingPropertiesForKeys: [.fileSizeKey],
+        options: [.skipsHiddenFiles]
+      ) {
+        for entry in entries where entry.pathExtension == "pkdrawing" {
+          let pageKey = entry.deletingPathExtension().lastPathComponent
+          guard !pageKey.isEmpty, !handledPageKeys.contains(pageKey) else { continue }
+          if let data = try? Data(contentsOf: entry),
+             !data.isEmpty,
+             let drawing = try? PKDrawing(data: data),
+             !drawing.strokes.isEmpty {
+            annotated.insert(pageKey)
+          }
+        }
+      }
+
+      completion(annotated.sorted())
+    }
+  }
+
   func clearOtherSessions(keeping keepSessionKey: String?) {
     let keepName = keepSessionKey.map { sanitize($0) }
     lock.lock()
@@ -513,6 +564,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
   let onSecondFingerCancellation = EventDispatcher()
   let onDismissDragUpdate = EventDispatcher()
   let onDismissDragEnd = EventDispatcher()
+  let onDrawingPresenceChanged = EventDispatcher()
 
   private let scrollView = UIScrollView()
   private let contentContainer = UIView()
@@ -575,6 +627,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
   private var saveWorkItem: DispatchWorkItem?
   private var isLoadingDrawing = false
   private var lastReportedZoomed = false
+  private var lastReportedHasStrokes: Bool? = nil
   private var drawingScale: CGFloat = 1
   private var lastCanonicalDrawing = PKDrawing()
   private var lastLayoutBoundsSize: CGSize = .zero
@@ -768,6 +821,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
       scrollView.zoomScale = 1.0
       syncCanvasContentScale(forZoomScale: 1.0)
       lastReportedZoomed = false
+      lastReportedHasStrokes = nil
     }
 
     let interactiveChanged = interactive != self.isInteractive
@@ -1008,6 +1062,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     guard let target = PageInkHistory.shared.step(inkPage, from: lastCanonicalDrawing, redo: redo) else { return }
     applyCanonicalDrawing(target)
     publishDrawing()
+    emitDrawingPresenceIfChanged(!lastCanonicalDrawing.strokes.isEmpty)
   }
 
   func resetZoomScale() {
@@ -1023,6 +1078,14 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     saveWorkItem?.cancel()
     saveWorkItem = nil
     applyCanonicalDrawing(canonicalDrawing)
+    emitDrawingPresenceIfChanged(!lastCanonicalDrawing.strokes.isEmpty)
+  }
+
+  private func emitDrawingPresenceIfChanged(_ hasStrokes: Bool) {
+    guard !pageKey.isEmpty else { return }
+    if lastReportedHasStrokes == hasStrokes { return }
+    lastReportedHasStrokes = hasStrokes
+    onDrawingPresenceChanged(["pageKey": pageKey, "hasStrokes": hasStrokes])
   }
 
   private func applyCanonicalDrawing(_ canonicalDrawing: PKDrawing) {
@@ -1065,6 +1128,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     canvasView.drawingGestureRecognizer.isEnabled = !rejectFingerSequence
     canvasView.undoManager?.removeAllActions()
     applyCanonicalDrawing(PKDrawing())
+    emitDrawingPresenceIfChanged(false)
   }
 
   func applyTool(_ tool: PKTool) { canvasView.tool = tool }
@@ -1308,6 +1372,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
       self.applyCanonicalDrawing(drawing)
       self.inkLoaded = true
       self.canvasView.drawingGestureRecognizer.isEnabled = !self.rejectFingerSequence
+      self.emitDrawingPresenceIfChanged(!drawing.strokes.isEmpty)
     }
   }
 
@@ -1362,6 +1427,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     isLoadingDrawing = false
     lastCanonicalDrawing = PencilGeometry.rescale(final, from: drawingScale, to: 1)
     publishDrawing()
+    emitDrawingPresenceIfChanged(!lastCanonicalDrawing.strokes.isEmpty)
   }
 
   private func scheduleSave() {
@@ -1445,12 +1511,17 @@ public class LocalDmPencilKitModule: Module {
     AsyncFunction("preloadDrawings") { (sessionKey: String, roleId: String, pageKeys: [String]) in
       PencilNoteStore.shared.preloadDrawings(sessionKey: sessionKey, roleId: roleId, pageKeys: pageKeys)
     }
+    AsyncFunction("listAnnotatedPages") { (sessionKey: String, roleId: String, promise: Promise) in
+      PencilNoteStore.shared.annotatedPageKeys(sessionKey: sessionKey, roleId: roleId) { pageKeys in
+        promise.resolve(pageKeys)
+      }
+    }
     AsyncFunction("resetZoom") { (pageKey: String?) in
       DispatchQueue.main.async { PencilCanvasManager.shared.resetZoom(pageKey: pageKey) }
     }
 
     View(LocalDmPencilKitCanvasView.self) {
-      Events("onReady", "onZoomChanged", "onTap", "onEdgePage", "onLongPress", "onPencilTouch", "onSecondFingerCancellation", "onDismissDragUpdate", "onDismissDragEnd")
+      Events("onReady", "onZoomChanged", "onTap", "onEdgePage", "onLongPress", "onPencilTouch", "onSecondFingerCancellation", "onDismissDragUpdate", "onDismissDragEnd", "onDrawingPresenceChanged")
 
       Prop("sessionKey") { (view: LocalDmPencilKitCanvasView, v: String) in view.nextSessionKey = v }
       Prop("roleId") { (view: LocalDmPencilKitCanvasView, v: String) in view.nextRoleId = v }

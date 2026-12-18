@@ -22,7 +22,12 @@ jest.mock('expo-glass-effect', () => ({
   GlassView: ({ children }: { children?: React.ReactNode }) => children ?? null,
   isLiquidGlassAvailable: () => false,
 }));
-jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-symbols', () => {
+  const React = require('react');
+  return {
+    SymbolView: ({ tintColor }: { tintColor?: string }) => React.createElement('span', { 'data-stroke': tintColor }),
+  };
+});
 jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('expo-linear-gradient', () => ({ LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null }));
 jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
@@ -39,7 +44,7 @@ jest.mock('react-native-svg', () => {
     Circle: shape,
     Ellipse: shape,
     Line: shape,
-    Path: shape,
+    Path: ({ stroke }: { stroke?: string }) => React.createElement('div', { 'data-stroke': stroke }),
     Polyline: ({ stroke }: { stroke?: string }) =>
       React.createElement('div', { 'data-testid': 'ink-polyline', 'data-stroke': stroke }),
     Rect: shape,
@@ -480,5 +485,84 @@ describe('ReaderView', () => {
     expect(normalizeInkPoint(50, 70.7, 100, 141.4)).toEqual([50, 70.7]);
     expect(normalizeInkPoint(10, 10, 0, 0)).toEqual([100, 141.4]);
     expect(normalizeInkPoint(-5, -10, 100, 100)).toEqual([0, 0]);
+  });
+
+  it('iPad 原生 PencilKit 模式下 penActive 点亮笔按钮并显示清空笔迹，同时保持 JS PenToolbar 隐藏', () => {
+    const dom = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root'));
+    const container = dom.window.document;
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView
+            {...makeProps({
+              currentIndex: 1,
+              stageSlot: <div data-testid="native-stage-slot" />,
+              penBarOpen: false,
+              penActive: true,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+
+    const clearHold = container.querySelector('[data-testid="reader-clear-ink-hold"]');
+    const penBtn = container.querySelector('[data-testid="reader-pen-btn"]');
+    const jsPenBar = container.querySelector('[data-testid="pen-toolbar"]');
+    const activePenStroke = penBtn?.querySelector('[data-stroke]')?.getAttribute('data-stroke');
+    expect(clearHold).not.toBeNull();
+    expect(activePenStroke).toBeTruthy();
+    expect(jsPenBar).toBeNull();
+
+    // 关闭原生笔工具后，清空按钮隐藏且笔按钮不再高亮
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView
+            {...makeProps({
+              currentIndex: 1,
+              stageSlot: <div data-testid="native-stage-slot" />,
+              penBarOpen: false,
+              penActive: false,
+            })}
+          />
+        </V2Provider>,
+      );
+    });
+    const inactivePenStroke = container
+      .querySelector('[data-testid="reader-pen-btn"] [data-stroke]')
+      ?.getAttribute('data-stroke');
+    expect(container.querySelector('[data-testid="reader-clear-ink-hold"]')).toBeNull();
+    expect(inactivePenStroke).toBeTruthy();
+    expect(inactivePenStroke).not.toBe(activePenStroke);
+    act(() => root.unmount());
+  });
+
+  it('跳页网格按有批注筛选仅展示带批注页并渲染金点徽标', () => {
+    const dom = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root'));
+    const container = dom.window.document;
+    const base = makeProps({ currentIndex: 1, jumpOpen: true });
+    const annotatedPages = base.pages.map((pg) =>
+      pg.pageNum === 2 || pg.pageNum === 3 ? { ...pg, annotated: true } : { ...pg, annotated: false },
+    );
+    act(() => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView {...base} pages={annotatedPages} />
+        </V2Provider>,
+      );
+    });
+
+    const filterAnnotated = container.querySelector('[data-testid="jump-filter-annotated"]') as HTMLButtonElement;
+    expect(filterAnnotated).not.toBeNull();
+    act(() => filterAnnotated.click());
+
+    expect(container.querySelector('[data-testid="jump-cell-2"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="jump-cell-3"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="jump-cell-1"]')).toBeNull();
+    expect(container.querySelector('[data-testid="jump-badge-annotated-2"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="jump-badge-annotated-3"]')).not.toBeNull();
+    act(() => root.unmount());
   });
 });

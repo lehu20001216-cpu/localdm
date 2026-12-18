@@ -224,6 +224,62 @@ export type ConditionalJsonResult<T> =
   | { status: 'notModified'; etag: string | null }
   | { status: 'error'; httpStatus: number };
 
+export type AdminTakeoverCode =
+  | 'OK'
+  | 'INVALID_PIN'
+  | 'LOCKED_OUT'
+  | 'PIN_EXPIRED'
+  | 'NO_ACTIVE_PIN'
+  | 'STORAGE_FAILED'
+  | 'INVALID_DEVICE'
+  | 'NO_SESSION_KEY'
+  | 'NETWORK_ERROR';
+
+export interface AdminTakeoverResult {
+  ok: boolean;
+  isAdmin: boolean;
+  code: AdminTakeoverCode;
+  remainingAttempts?: number;
+  message: string;
+}
+
+const KNOWN_TAKEOVER_CODES = new Set<AdminTakeoverCode>([
+  'OK',
+  'INVALID_PIN',
+  'LOCKED_OUT',
+  'PIN_EXPIRED',
+  'NO_ACTIVE_PIN',
+  'STORAGE_FAILED',
+  'INVALID_DEVICE',
+  'NO_SESSION_KEY',
+]);
+
+function defaultTakeoverMessage(code: AdminTakeoverCode, remainingAttempts?: number): string {
+  switch (code) {
+    case 'OK':
+      return '已接管管理员权限。';
+    case 'INVALID_PIN':
+      return typeof remainingAttempts === 'number'
+        ? `接管码错误，还可再试 ${remainingAttempts} 次。`
+        : '接管码错误，请核对电脑端显示的 6 位数字。';
+    case 'LOCKED_OUT':
+      return '错误次数过多，接管码已锁定，请在电脑端重新生成。';
+    case 'PIN_EXPIRED':
+      return '接管码已过期，请在电脑端重新生成。';
+    case 'NO_ACTIVE_PIN':
+      return '电脑端未开启管理员接管码，请先在电脑端点击「生成接管码」。';
+    case 'STORAGE_FAILED':
+      return '管理员权限保存失败，请重试。';
+    case 'INVALID_DEVICE':
+      return '设备凭据无效，请重新连接主持电脑。';
+    case 'NO_SESSION_KEY':
+      return '请先加入本局后再尝试接管管理员。';
+    case 'NETWORK_ERROR':
+    default:
+      return '无法连接到主持电脑，请检查局域网后重试。';
+  }
+}
+
 export class TabletApi implements TabletSubmissionClient {
   readonly base: string;
   readonly device: string;
@@ -537,6 +593,62 @@ export class TabletApi implements TabletSubmissionClient {
     return this.post('/tablet/say/ended', recordingId || recordingSeq !== undefined
       ? { ...(recordingId ? { recordingId } : {}), ...(recordingSeq !== undefined ? { recordingSeq } : {}) }
       : undefined);
+  }
+
+  async takeoverAdmin(pin: string): Promise<AdminTakeoverResult> {
+    const normalizedPin = pin.trim();
+    try {
+      const response = await this.post('/tablet/admin/takeover', { pin: normalizedPin });
+      const parsed = await this.readJson(response);
+      const record = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+      const rawCode = typeof record?.code === 'string' ? record.code : '';
+      const remainingAttempts = typeof record?.remainingAttempts === 'number' && Number.isFinite(record.remainingAttempts)
+        ? Math.max(0, Math.trunc(record.remainingAttempts))
+        : undefined;
+      const ok = response.status === 200 && record?.ok === true;
+      const code: AdminTakeoverCode = ok
+        ? 'OK'
+        : KNOWN_TAKEOVER_CODES.has(rawCode as AdminTakeoverCode)
+          ? (rawCode as AdminTakeoverCode)
+          : response.status === 401
+            ? 'NO_SESSION_KEY'
+            : response.status === 404
+              ? 'NO_ACTIVE_PIN'
+              : response.status === 410
+                ? 'PIN_EXPIRED'
+                : response.status === 429
+                  ? 'LOCKED_OUT'
+                  : response.status === 503
+                    ? 'STORAGE_FAILED'
+                    : response.status === 400
+                      ? 'INVALID_PIN'
+                      : 'INVALID_DEVICE';
+
+      let message = typeof record?.message === 'string' && record.message.trim().length > 0
+        ? record.message.trim()
+        : defaultTakeoverMessage(code, remainingAttempts);
+
+      if (code === 'INVALID_PIN' && typeof remainingAttempts === 'number' && !message.includes(String(remainingAttempts))) {
+        const clean = message.replace(/[。！!]+$/, '');
+        message = `${clean}，还可再试 ${remainingAttempts} 次。`;
+      }
+
+      return {
+        ok,
+        isAdmin: ok && record?.isAdmin !== false,
+        code,
+        ...(remainingAttempts !== undefined ? { remainingAttempts } : {}),
+        message,
+      };
+    } catch (error) {
+      const failure = classifyLinkFailure(error);
+      return {
+        ok: false,
+        isAdmin: false,
+        code: 'NETWORK_ERROR',
+        message: describeLinkFailure(failure, error),
+      };
+    }
   }
 
   async json<T = Record<string, unknown>>(path: string): Promise<T | null> {

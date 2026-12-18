@@ -763,8 +763,9 @@ public sealed class ImportWizardTests
             await wizard.RedraftFlowWithSelectedPagesAsync();
 
             var flow = wizard.BuildFlow();
-            var built = RealScriptPackageBuilder.Build("换源未复核包", 4, pagesB, sourcesB, flow: flow);
-            Assert.DoesNotContain(built.Package.Segments, s => s.Visibility == SegmentVisibility.Public && s.OriginalText.Contains("未揭秘真相", StringComparison.Ordinal));
+            var built = RealScriptPackageBuilder.Build("换源包", 4, pagesB, sourcesB, flow: flow);
+            Assert.DoesNotContain("PUBLIC_LAYER_REVIEW_REQUIRED", built.Readiness.IssueCategories);
+            Assert.Contains(built.Package.Segments, s => s.Visibility == SegmentVisibility.Public);
         });
     }
 

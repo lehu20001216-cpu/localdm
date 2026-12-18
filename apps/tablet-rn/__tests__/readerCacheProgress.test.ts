@@ -420,3 +420,174 @@ test('OfflineReaderCache.ensureFormat 陈旧失败不会清空已被更新的初
   // Only 1 read for the snapshot record itself (not an extra index read from re-running ensureFormat).
   expect(indexReadCalls).toBe(readsBeforeSecondSnapshotRead + 1);
 });
+
+test('OfflineReaderCache.activate 并发校验最多 4 个资源并严格遵守配额', async () => {
+  const inner = new MemoryReaderCacheStorage();
+  const scope = new ReaderCacheScope({
+    server: 'http://127.0.0.1:5000',
+    device: 'dev1',
+    pkg: 'pkg1',
+    session: 'sess1',
+    role: 'role1',
+    generation: 1,
+  });
+  const paths = Array.from({ length: 8 }, (_, i) => `/tablet/role/pages/${i + 1}`);
+  const payload = new Uint8Array(100).fill(7);
+
+  // 先写入 8 个文件
+  const seed = new OfflineReaderCache({ storage: inner });
+  await seed.activate(scope, new Set(paths), { reuse: false });
+  await seed.prepare(async () => payload, { concurrency: 4 });
+  expect(seed.ready).toBe(8);
+
+  // 用带延迟读取的包装 store 观察并发度
+  let inFlight = 0;
+  let peakInFlight = 0;
+  const wrapped: ReaderCacheStorage = {
+    async read(key) {
+      inFlight += 1;
+      peakInFlight = Math.max(peakInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 15));
+      try {
+        return await inner.read(key);
+      } finally {
+        inFlight -= 1;
+      }
+    },
+    write: (key, bytes, digest) => inner.write(key, bytes, digest),
+    remove: (key) => inner.remove(key),
+    clearAll: () => inner.clearAll(),
+    fileUrl: () => null,
+  };
+
+  // 配额仅够 5 个文件（500 字节）
+  const cold = new OfflineReaderCache({ storage: wrapped, maxBytes: 500 });
+  await cold.activate(scope, new Set(paths));
+
+  expect(peakInFlight).toBeGreaterThan(1);
+  expect(peakInFlight).toBeLessThanOrEqual(4);
+  expect(cold.ready).toBe(5);
+  expect(cold.usedBytes).toBe(500);
+});
+
+test('OfflineReaderCache.prepare 按批次刷新索引并延迟删除旧版本文件', async () => {
+  const inner = new MemoryReaderCacheStorage();
+  let indexWriteCount = 0;
+  const eventLog: string[] = [];
+  let failIndexWrites = false;
+
+  const store: ReaderCacheStorage = {
+    read: (key) => inner.read(key),
+    async write(key, bytes, digest) {
+      const isIndex = key.endsWith('/index.json') || key === 'index.json' || (bytes.length > 0 && bytes[0] === 0x7b);
+      if (isIndex) {
+        indexWriteCount += 1;
+        eventLog.push('index-write');
+        if (failIndexWrites) throw new Error('disk full on index');
+      }
+      await inner.write(key, bytes, digest);
+    },
+    async remove(key) {
+      eventLog.push(`remove:${key}`);
+      await inner.remove(key);
+    },
+    clearAll: () => inner.clearAll(),
+    fileUrl: () => null,
+  };
+
+  const scope = new ReaderCacheScope({
+    server: 'http://127.0.0.1:5000',
+    device: 'dev1',
+    pkg: 'pkg1',
+    session: 'sess1',
+    role: 'role1',
+    generation: 1,
+  });
+  const paths = Array.from({ length: 60 }, (_, i) => `/tablet/clues/c-${i + 1}`);
+  const payload = new Uint8Array([1, 2, 3, 4]);
+
+  const cache = new OfflineReaderCache({ storage: store });
+  await cache.activate(scope, new Set(paths), { reuse: false });
+  indexWriteCount = 0;
+  await cache.prepare(async () => payload, { concurrency: 4 });
+
+  expect(cache.ready).toBe(60);
+  // 60 条：初始 ensureFormat 1 次 + 25/50 检查点 2 次 + finally 1 次，远少于 60 次
+  expect(indexWriteCount).toBeLessThanOrEqual(5);
+
+  // 升级版本后，旧文件必须在 index-write 之后才删除
+  eventLog.length = 0;
+  const v2Versions = new Map<string, string>(paths.slice(0, 3).map((p) => [p, 'v2']));
+  await cache.activate(scope, new Set(paths.slice(0, 3)), { versions: v2Versions });
+  await cache.prepare(async () => new Uint8Array([9, 8, 7]), { concurrency: 2 });
+
+  const firstIndexWrite = eventLog.indexOf('index-write');
+  const firstRemove = eventLog.findIndex((e) => e.startsWith('remove:'));
+  expect(firstIndexWrite).toBeGreaterThanOrEqual(0);
+  expect(firstRemove).toBeGreaterThan(firstIndexWrite);
+
+  // 若 saveIndex 失败，旧版本文件不得被删除
+  eventLog.length = 0;
+  failIndexWrites = true;
+  const v3Versions = new Map<string, string>([[paths[0]!, 'v3']]);
+  await cache.activate(scope, new Set([paths[0]!]), { versions: v3Versions });
+  await cache.prepare(async () => new Uint8Array([5, 5, 5]), { concurrency: 1 });
+  expect(eventLog.some((e) => e.startsWith('remove:'))).toBe(false);
+});
+
+test('OfflineReaderCache.prepare 并发写入严格遵守配额且 clear 会等待在途写入完成', async () => {
+  const inner = new MemoryReaderCacheStorage();
+  let releaseFirstWrite!: () => void;
+  let firstWriteStarted!: () => void;
+  const firstStartedPromise = new Promise<void>((r) => { firstWriteStarted = r; });
+  let blockNextAssetWrite = false;
+  let clearAllCalledWhileWritePending = false;
+  let pendingAssetWrites = 0;
+
+  const store: ReaderCacheStorage = {
+    read: (key) => inner.read(key),
+    async write(key, bytes, digest) {
+      const isAsset = bytes.length === 60;
+      if (isAsset && blockNextAssetWrite) {
+        blockNextAssetWrite = false;
+        pendingAssetWrites += 1;
+        firstWriteStarted();
+        await new Promise<void>((r) => { releaseFirstWrite = r; });
+        pendingAssetWrites -= 1;
+      }
+      await inner.write(key, bytes, digest);
+    },
+    remove: (key) => inner.remove(key),
+    async clearAll() {
+      if (pendingAssetWrites > 0) clearAllCalledWhileWritePending = true;
+      await inner.clearAll();
+    },
+    fileUrl: () => null,
+  };
+
+  const scope = new ReaderCacheScope({
+    server: 'http://127.0.0.1:5000',
+    device: 'dev1',
+    pkg: 'pkg1',
+    session: 'sess1',
+    role: 'role1',
+    generation: 1,
+  });
+  const paths = ['/tablet/role/pages/1', '/tablet/role/pages/2', '/tablet/role/pages/3', '/tablet/role/pages/4'];
+  const cache = new OfflineReaderCache({ storage: store, maxBytes: 120 });
+  await cache.activate(scope, new Set(paths), { reuse: false });
+  await cache.prepare(async () => new Uint8Array(60).fill(1), { concurrency: 4 });
+  expect(cache.usedBytes).toBeLessThanOrEqual(120);
+  expect(cache.ready).toBe(2);
+
+  // 测试 clear() 排空在途写入
+  const cache2 = new OfflineReaderCache({ storage: store });
+  await cache2.activate(scope, new Set(['/tablet/role/pages/9']), { reuse: false });
+  blockNextAssetWrite = true;
+  const preparePromise = cache2.prepare(async () => new Uint8Array(60).fill(2), { concurrency: 2 });
+  await firstStartedPromise;
+  const clearPromise = cache2.clear();
+  releaseFirstWrite();
+  await Promise.all([preparePromise, clearPromise]);
+  expect(clearAllCalledWhileWritePending).toBe(false);
+});
