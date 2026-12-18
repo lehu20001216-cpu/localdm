@@ -185,7 +185,8 @@ if (-not $ReverseOnly) {
 
         $bootSw = [System.Diagnostics.Stopwatch]::StartNew()
         $hasSnapshot = (-not $ColdBoot) -and (-not $ResetSnapshot) -and (-not [string]::IsNullOrWhiteSpace($Snapshot)) -and (Test-SnapshotExists $emulator $AvdName)
-        $emuArgs = @('-avd', $AvdName, '-netdelay', 'none', '-netspeed', 'full', '-no-snapshot-save')
+        # -gpu host：不指定时无窗口模拟器会落到 SwiftShader（CPU 软件渲染），12-18 实测 GLES 渲染器为 SwiftShader。
+        $emuArgs = @('-avd', $AvdName, '-gpu', 'host', '-netdelay', 'none', '-netspeed', 'full', '-no-snapshot-save')
         if ($hasSnapshot) {
             Write-Host "==> 正在从只读黄金快照唤醒横屏平板模拟器：$AvdName ($Snapshot)..." -ForegroundColor Cyan
             $emuArgs += @('-snapshot', $Snapshot)

@@ -140,10 +140,13 @@ try {
     & pnpm exec expo prebuild --platform android --clean --no-install
     if ($LASTEXITCODE -ne 0) { throw "expo prebuild 失败（exit=$LASTEXITCODE）。" }
 
-    Write-Host '  [2/3] 编译 Android Debug APK (gradlew assembleDebug)...'
+    # 只编目标设备的 ABI（默认四种全编，C++ 编译量 4 倍，16 核全开会吃满 15 GB 内存）；prebuild --clean 会重写 gradle.properties，所以从命令行传。
+    $abi = (& $adb -s $targetSerial shell getprop ro.product.cpu.abi 2>$null | Out-String).Trim()
+    if (-not $abi) { $abi = 'x86_64' }
+    Write-Host "  [2/3] 编译 Android Debug APK (gradlew assembleDebug，ABI=$abi，并行 4)..."
     Push-Location (Join-Path $tabletDir 'android')
     try {
-        & .\gradlew.bat assembleDebug
+        & .\gradlew.bat assembleDebug "-PreactNativeArchitectures=$abi" --max-workers=4
         if ($LASTEXITCODE -ne 0) { throw "Gradle assembleDebug 失败（exit=$LASTEXITCODE）。" }
     } finally {
         Pop-Location
