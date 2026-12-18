@@ -89,8 +89,8 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
     opacity: caretOpacity.value,
   }));
 
-  useAndroidBack(72, visible, () => {
-    if (!submitting) {
+  useAndroidBack(110, visible, () => {
+    if (!submitting && !submittingRef.current) {
       onClose();
     }
     return true;

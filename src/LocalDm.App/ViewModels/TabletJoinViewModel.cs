@@ -775,7 +775,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 WebApplication? server = null;
                 try
                 {
-                    server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://{BindAddress}:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
+                    server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://{BindAddress}:{port}"], _webRoot, _speech, time: _timeProvider, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
                         transcribe: TranscribeAudio, administration: Administration, imageScaler: _imageScaler, whisper: _whisper,
                         audioLibrary: _audioLibrary, recordingCache: _recordingCache,
                         hostId: _hostId,

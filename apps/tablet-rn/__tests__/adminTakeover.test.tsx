@@ -1,7 +1,9 @@
 import React, { act } from 'react';
+import { BackHandler, Platform } from 'react-native';
 import { JSDOM } from 'jsdom';
-import { TabletApi, type FetchLike, type HttpResponseLike } from '../src/data/api';
+import { TabletApi, type AdminTakeoverResult, type FetchLike, type HttpResponseLike } from '../src/data/api';
 import { AppState } from '../src/data/appState';
+import { AndroidSystemUi } from '../src/components/androidSystemUi';
 import { V2Provider } from '../src/v2/theme';
 import { AdminTakeoverModal } from '../src/v2-pages/AdminTakeoverModal';
 import { DevicesModal } from '../src/v2-pages/DevicesModal';
@@ -11,6 +13,10 @@ import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
 const { createRoot } = require('react-dom/client');
 
 let mockWindowSize = { width: 1194, height: 834 };
+
+function dispatchAndroidBack(): boolean {
+  return (BackHandler as unknown as { __dispatch: () => boolean }).__dispatch();
+}
 
 jest.mock('expo-crypto', () => ({}));
 jest.mock('expo-file-system', () => ({}));
@@ -85,8 +91,29 @@ jest.mock('react-native-reanimated', () => {
 });
 jest.mock('react-native', () => {
   const React = require('react');
+  const backListeners = new Set<() => boolean>();
+  const platform: { OS: string; select: <T>(spec: Record<string, T>) => T | undefined } = {
+    OS: 'ios',
+    select: (spec) => spec[platform.OS] ?? spec.default,
+  };
   return {
-    Platform: { OS: 'ios' },
+    Platform: platform,
+    BackHandler: {
+      addEventListener: (_event: string, cb: () => boolean) => {
+        backListeners.add(cb);
+        return {
+          remove: () => {
+            backListeners.delete(cb);
+          },
+        };
+      },
+      __dispatch: () => {
+        for (const listener of [...backListeners]) {
+          if (listener()) return true;
+        }
+        return false;
+      },
+    },
     AppState: { addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       isReduceMotionEnabled: async () => false,
@@ -466,5 +493,106 @@ describe('AdminTakeoverModal & non-admin entry points', () => {
     act(() => btn.click());
     expect(onTakeover).toHaveBeenCalledTimes(1);
     unmount();
+  });
+
+  it('intercepts Android hardware Back ahead of PhaseDrawer and blocks dismissal while submitting', async () => {
+    const prevOS = Platform.OS;
+    (Platform as { OS: string }).OS = 'android';
+    const onCloseDrawer = jest.fn();
+    const onCloseModal = jest.fn();
+    let resolveSubmit!: (value: AdminTakeoverResult) => void;
+    const onSubmit = jest.fn(
+      () =>
+        new Promise<AdminTakeoverResult>((resolve) => {
+          resolveSubmit = resolve;
+        }),
+    );
+
+    const { container, unmount } = mountWithV2(
+      <>
+        <AndroidSystemUi />
+        <PhaseDrawer
+          visible
+          onClose={onCloseDrawer}
+          phases={[{ title: '第一幕' }]}
+          currentPhaseIndex={0}
+          mode="mid"
+          isAdmin={false}
+          adminName="张三"
+          adminAvatar={{ kind: 'initials', name: '张' }}
+          paused={false}
+          devices={[]}
+          stories={[]}
+          onStartGame={() => {}}
+          onAdvancePhase={() => {}}
+          onOverrideCheckpoint={() => {}}
+          onTogglePause={() => {}}
+          onReplay={() => {}}
+          onHostCommand={() => {}}
+          onRevertPhase={() => {}}
+          onRevealTruth={() => {}}
+          onSelectStory={() => {}}
+          onRestartGame={() => {}}
+          onEndGame={() => {}}
+          onRequestTakeover={() => {}}
+        />
+        <AdminTakeoverModal visible onClose={onCloseModal} onSubmit={onSubmit} />
+      </>,
+    );
+
+    try {
+      // Idle: Android Back closes AdminTakeoverModal and does NOT close PhaseDrawer.
+      let handled = false;
+      act(() => {
+        handled = dispatchAndroidBack();
+      });
+      expect(handled).toBe(true);
+      expect(onCloseModal).toHaveBeenCalledTimes(1);
+      expect(onCloseDrawer).not.toHaveBeenCalled();
+
+      // Enter 6-digit PIN and start submitting.
+      const input = container.querySelector('[data-testid="admin-takeover-pin-input"]') as HTMLInputElement;
+      const submitBtn = container.querySelector('[data-testid="admin-takeover-submit-btn"]') as HTMLButtonElement;
+      const nativeInputSetter = Object.getOwnPropertyDescriptor(
+        (global as any).window.HTMLInputElement.prototype,
+        'value',
+      )!.set!;
+      act(() => {
+        nativeInputSetter.call(input, '482910');
+        input.dispatchEvent(new (global as any).window.Event('input', { bubbles: true }));
+      });
+      act(() => {
+        submitBtn.click();
+      });
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+
+      // While submitting: Android Back closes neither AdminTakeoverModal nor PhaseDrawer.
+      act(() => {
+        handled = dispatchAndroidBack();
+      });
+      expect(handled).toBe(true);
+      expect(onCloseModal).toHaveBeenCalledTimes(1);
+      expect(onCloseDrawer).not.toHaveBeenCalled();
+
+      // Once submission finishes with an error, Android Back can close AdminTakeoverModal again.
+      await act(async () => {
+        resolveSubmit({
+          ok: false,
+          isAdmin: false,
+          code: 'INVALID_PIN',
+          remainingAttempts: 4,
+          message: '接管码错误，还可再试 4 次。',
+        });
+      });
+      act(() => {
+        handled = dispatchAndroidBack();
+      });
+      expect(handled).toBe(true);
+      expect(onCloseModal).toHaveBeenCalledTimes(2);
+      expect(onCloseDrawer).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      (Platform as { OS: string }).OS = prevOS;
+    }
   });
 });
