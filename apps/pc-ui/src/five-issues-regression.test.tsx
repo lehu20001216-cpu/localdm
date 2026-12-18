@@ -326,6 +326,139 @@ describe('Issue 3: HoldButton 异步状态复位与离线管理员撤销', () =>
     expect(btn).not.toHaveAttribute('aria-busy')
   })
 
+  it('HoldButton 保留外部传入的 aria-busy={true} 状态', () => {
+    const { rerender } = render(
+      <HoldButton durationMs={300} aria-busy={true} onHoldComplete={() => {}}>按住确认</HoldButton>,
+    )
+    const btn = screen.getByRole('button', { name: /按住确认/ })
+    expect(btn).toHaveAttribute('aria-busy', 'true')
+
+    rerender(
+      <HoldButton durationMs={300} aria-busy={false} onHoldComplete={() => {}}>按住确认</HoldButton>,
+    )
+    expect(btn).not.toHaveAttribute('aria-busy')
+  })
+
+  it('ctrl-clear-admins 在 IPC 挂起期间保持 aria-busy="true" 并阻止重复触发，失败或完成后自动复位可重试', async () => {
+    const deferreds: Array<{ resolve: (res: { accepted: boolean; command: string }) => void; reject: (err: Error) => void }> = []
+    const snap = makeHostSnapshot({
+      tablet: {
+        running: true,
+        summary: '2 / 2',
+        status: '已开启',
+        error: null,
+        localUrl: 'http://127.0.0.1:5188/',
+        joinedRoles: ['甲', '乙'],
+        adminCount: 2,
+        roles: [
+          { label: '甲', admin: true, cards: [{ label: '线索 A', granted: false }] },
+          { label: '乙', admin: true, cards: [] },
+        ],
+        devices: [
+          { id: 'd1', label: '平板 1', roleName: '甲', admin: true, online: true },
+          { id: 'd2', label: '平板 2', roleName: '乙', admin: true, online: true },
+        ],
+        seats: [
+          { roleId: 'r1', name: '甲', image: null, joined: true, holding: false, online: true, device: '平板 1', admin: true, deviceId: 'd1' },
+          { roleId: 'r2', name: '乙', image: null, joined: true, holding: false, online: true, device: '平板 2', admin: true, deviceId: 'd2' },
+        ],
+      },
+    })
+
+    const { sent } = renderProductionShell(snap, (req) => {
+      if (req.command === 'tablet.edit') {
+        return new Promise((resolve, reject) => { deferreds.push({ resolve, reject }) })
+      }
+      return Promise.resolve({ accepted: true, command: req.command })
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '专属卡授权' }))
+    const clearBtn = screen.getByTestId('ctrl-clear-admins')
+
+    vi.useFakeTimers()
+    fireEvent.pointerDown(clearBtn, { button: 0 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(950) })
+
+    const clearEdits = () => sent.filter((c) => c.command === 'tablet.edit')
+    expect(clearEdits()).toHaveLength(1)
+    expect(clearBtn).toHaveAttribute('aria-busy', 'true')
+
+    // Duplicate hold while in-flight must be blocked
+    fireEvent.pointerDown(clearBtn, { button: 0 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(950) })
+    expect(clearEdits()).toHaveLength(1)
+
+    // Rejection resets cleanly and allows retry
+    await act(async () => { deferreds.shift()?.reject(new Error('clear-failed')) })
+    expect(clearBtn).not.toHaveAttribute('aria-busy')
+
+    fireEvent.pointerDown(clearBtn, { button: 0 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(950) })
+    expect(clearEdits()).toHaveLength(2)
+    expect(clearBtn).toHaveAttribute('aria-busy', 'true')
+
+    // Settlement resets cleanly
+    await act(async () => { deferreds.shift()?.resolve({ accepted: true, command: 'tablet.edit' }) })
+    expect(clearBtn).not.toHaveAttribute('aria-busy')
+  })
+
+  it('HoldActionButton (ctrl-reveal / end-cta) 在 IPC 挂起期间保持 aria-busy="true" 并阻止重复触发，失败或完成后自动复位', async () => {
+    const deferreds: Record<string, Array<{ resolve: (res: { accepted: boolean; command: string }) => void; reject: (err: Error) => void }>> = {
+      'session.reveal': [],
+      'session.complete': [],
+    }
+    const snap = makeHostSnapshot({
+      session: {
+        actions: [
+          { command: 'session.reveal', label: '揭晓真相', enabled: true },
+          { command: 'session.complete', label: '结束本局', enabled: true },
+        ],
+      },
+    })
+
+    const { sent } = renderProductionShell(snap, (req) => {
+      if (req.command === 'session.reveal' || req.command === 'session.complete') {
+        return new Promise((resolve, reject) => {
+          deferreds[req.command].push({ resolve, reject })
+        })
+      }
+      return Promise.resolve({ accepted: true, command: req.command })
+    })
+
+    vi.useFakeTimers()
+
+    for (const [testId, cmd] of [['ctrl-reveal', 'session.reveal'], ['end-cta', 'session.complete']] as const) {
+      const btn = screen.getByTestId(testId)
+      const countFor = () => sent.filter((c) => c.command === cmd).length
+
+      fireEvent.pointerDown(btn, { button: 0 })
+      await act(async () => { await vi.advanceTimersByTimeAsync(950) })
+      expect(countFor()).toBe(1)
+      expect(btn).toHaveAttribute('aria-busy', 'true')
+      expect(btn).toBeDisabled()
+
+      // Duplicate activation while pending must be ignored
+      fireEvent.pointerDown(btn, { button: 0 })
+      await act(async () => { await vi.advanceTimersByTimeAsync(950) })
+      expect(countFor()).toBe(1)
+
+      // Rejection resets aria-busy and re-enables button for retry
+      await act(async () => { deferreds[cmd].shift()?.reject(new Error(`${cmd}-failed`)) })
+      expect(btn).not.toHaveAttribute('aria-busy')
+      expect(btn).not.toBeDisabled()
+
+      // Retry succeeds and resets cleanly on settlement
+      fireEvent.pointerDown(btn, { button: 0 })
+      await act(async () => { await vi.advanceTimersByTimeAsync(950) })
+      expect(countFor()).toBe(2)
+      expect(btn).toHaveAttribute('aria-busy', 'true')
+
+      await act(async () => { deferreds[cmd].shift()?.resolve({ accepted: true, command: cmd }) })
+      expect(btn).not.toHaveAttribute('aria-busy')
+      expect(btn).not.toBeDisabled()
+    }
+  })
+
   it('直播页离线管理员座位可打开浮层并按住撤销，不显示授权；撤销失败显示内联错误且可重试；离线普通座位保持禁用', async () => {
     let failNext = true
     const snap = makeHostSnapshot({

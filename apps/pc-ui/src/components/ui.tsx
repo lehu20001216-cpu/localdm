@@ -108,7 +108,7 @@ type HoldButtonProps=Omit<ButtonHTMLAttributes<HTMLButtonElement>,'onClick'|'onP
   srSuffix?:string
   armedLabel?:string
 } & VariantProps<typeof buttonVariants>
-export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='default',size='default',className,disabled,style,srSuffix,armedLabel,children,'aria-describedby':ariaDescribedBy,'aria-label':ariaLabel,...props}:HoldButtonProps){
+export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='default',size='default',className,disabled,style,srSuffix,armedLabel,children,'aria-busy':ariaBusy,'aria-describedby':ariaDescribedBy,'aria-label':ariaLabel,...props}:HoldButtonProps){
   const [progress,setProgress]=useState(0)
   const [holding,setHolding]=useState(false)
   const [armed,setArmed]=useState(false)
@@ -232,7 +232,7 @@ export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='defa
   const normalizedLabel=normalizeAriaLabel(ariaLabel)
   const effectiveAriaLabel=normalizedLabel?(armed?`${normalizedLabel}，再次确认`:normalizedLabel):undefined
   return <>
-    <button {...props} type="button" disabled={disabled} aria-busy={pending||undefined} aria-label={effectiveAriaLabel} aria-describedby={describedBy} data-hold-tone={tone} data-armed={armed?'true':undefined} className={cn(buttonVariants({variant,size}),'fy-hold',holding&&'is-holding',armed&&'is-armed',done&&'is-done',className)} style={holdStyle}
+    <button {...props} type="button" disabled={disabled} aria-busy={pending||ariaBusy||undefined} aria-label={effectiveAriaLabel} aria-describedby={describedBy} data-hold-tone={tone} data-armed={armed?'true':undefined} className={cn(buttonVariants({variant,size}),'fy-hold',holding&&'is-holding',armed&&'is-armed',done&&'is-done',className)} style={holdStyle}
       onPointerDown={onPointerDown} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop}
       onLostPointerCapture={event=>{stop();props.onLostPointerCapture?.(event)}}
       onBlur={event=>{stop();setArmed(false);props.onBlur?.(event)}}

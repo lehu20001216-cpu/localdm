@@ -601,7 +601,6 @@ function hasExclusiveCardsToGrant(tablet: PcShellSnapshot['tablet']): boolean {
 }
 
 function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot; run: Run; compact?: boolean }) {
-  const [clearAdminsAttempt, setClearAdminsAttempt] = useState(0)
   const t = state.tablet
   const devices = t?.devices ?? []
   const roles = t?.roles ?? []
@@ -648,18 +647,13 @@ function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot;
       {t.grantStatus && <p role="status" className="muted">{t.grantStatus}</p>}
       {adminCount > 1 && (
         <HoldButton
-          key={`clear-admins-${clearAdminsAttempt}`}
           variant="ghost"
           size="sm"
           tone="warning"
           durationMs={REVERT_HOLD_MS}
           className="fy-text-link"
           data-testid="ctrl-clear-admins"
-          onHoldComplete={() => {
-            void edit('clear-admins', 0, 0, false).catch(() => false).finally(() => {
-              setClearAdminsAttempt(n => n + 1)
-            })
-          }}
+          onHoldComplete={() => edit('clear-admins', 0, 0, false)}
         >
           撤销全部管理员（{adminCount}）
         </HoldButton>
@@ -704,14 +698,12 @@ function HoldActionButton({ action, run, variant = 'outline', size = 'default', 
   className?: string
   testId?: string
 }) {
-  const { isPending, fireLocked } = usePendingActions()
-  const [attempt, setAttempt] = useState(0)
+  const { isPending, runLocked } = usePendingActions()
   if (!isEmptyCommand(action.command)) return null
   const cmd = action.command
   const pending = isPending(cmd)
   return (
     <HoldButton
-      key={`${cmd}-${attempt}`}
       variant={variant}
       size={size}
       tone={tone}
@@ -720,11 +712,7 @@ function HoldActionButton({ action, run, variant = 'outline', size = 'default', 
       data-testid={testId}
       disabled={!action.enabled || pending}
       aria-busy={pending || undefined}
-      onHoldComplete={() => {
-        fireLocked(cmd, () => run({ command: cmd, payload: {} }).finally(() => {
-          setAttempt(n => n + 1)
-        }))
-      }}
+      onHoldComplete={() => runLocked(cmd, () => run({ command: cmd, payload: {} }))}
     >
       {action.label}
     </HoldButton>
