@@ -666,13 +666,13 @@
 }
 
 /* 统一垂直滚动消息流（历史消息 + 最新主持人播报共存于同一滚动容器，禁止横向/纵向截断）。
-   <= 1100px 未锁定 100dvh 网格时给 .hist 视口自适应高度，保证长对话内部可滚且不把输入栏顶出视口。 */
+   <= 1100px 未锁定 100dvh 网格时按剩余视口高度约束 .hist，保证长对话内部可滚且矮屏（如 640x360）与竖屏（768x1024）均不把输入栏顶出视口。 */
 #dm-v2 .sc[data-live-scene="host"] > .hist {
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
   gap: var(--v2-space-4);
-  height: clamp(9rem, 40dvh, 26rem);
+  height: clamp(4.5rem, calc(100dvh - 18rem), 26rem);
   min-height: 0;
   max-height: none;
   overflow-y: auto;
