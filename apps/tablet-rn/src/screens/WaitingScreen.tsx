@@ -21,11 +21,34 @@ import { usePublicStoryCovers } from './usePublicStoryCovers';
 import { useTabletControls } from './useTabletControls';
 import { V2Screen } from './V2Screen';
 
+const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+
+type SafeAreaInsets = typeof ZERO_INSETS;
+let useSafeAreaInsetsImpl: () => SafeAreaInsets = () => ZERO_INSETS;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const mod = require('react-native-safe-area-context') as { useSafeAreaInsets?: () => SafeAreaInsets };
+  if (typeof mod?.useSafeAreaInsets === 'function') {
+    useSafeAreaInsetsImpl = mod.useSafeAreaInsets;
+  }
+} catch {
+  // Isolated unit tests that mock react-native without TurboModuleRegistry fall back to zero insets.
+}
+
+function useSafeInsetsFallback(): SafeAreaInsets {
+  try {
+    return useSafeAreaInsetsImpl();
+  } catch {
+    return ZERO_INSETS;
+  }
+}
+
 export function WaitingScreen() {
   const app = useAppState();
   const controls = useTabletControls();
   const palette = useTheme();
   const miniGames = useOptionalMiniGames();
+  const insets = useSafeInsetsFallback();
   const reducedMotion = useAppReducedMotion();
   const { storyTitle, storyState, generation, sessionId, roles, cards, publicCoverUrl } = app.catalog;
   const opened = app.online && storyState === 'Ready' && !!storyTitle.trim() && roles.length > 0;
@@ -106,7 +129,13 @@ export function WaitingScreen() {
             <View
               pointerEvents="box-none"
               testID="waiting-minigame-entry-wrap"
-              style={waitingStyles.entryWrap}
+              style={[
+                waitingStyles.entryWrap,
+                {
+                  left: Math.max(24, insets.left + 16),
+                  bottom: Math.max(24, insets.bottom + 16),
+                },
+              ]}
             >
               <MinigameEntryButton
                 variant="capsule"
@@ -125,8 +154,6 @@ export function WaitingScreen() {
 const waitingStyles = StyleSheet.create({
   entryWrap: {
     position: 'absolute',
-    left: 24,
-    bottom: 24,
     zIndex: V2_LAYERS.floatingControl,
   },
 });

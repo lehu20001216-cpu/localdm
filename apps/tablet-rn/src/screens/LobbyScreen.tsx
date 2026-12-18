@@ -25,11 +25,34 @@ export function publicStories(list: PackageSummary[]): LobbyStoryItem[] {
   }));
 }
 
+const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+
+type SafeAreaInsets = typeof ZERO_INSETS;
+let useSafeAreaInsetsImpl: () => SafeAreaInsets = () => ZERO_INSETS;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const mod = require('react-native-safe-area-context') as { useSafeAreaInsets?: () => SafeAreaInsets };
+  if (typeof mod?.useSafeAreaInsets === 'function') {
+    useSafeAreaInsetsImpl = mod.useSafeAreaInsets;
+  }
+} catch {
+  // Isolated unit tests that mock react-native without TurboModuleRegistry fall back to zero insets.
+}
+
+function useSafeInsetsFallback(): SafeAreaInsets {
+  try {
+    return useSafeAreaInsetsImpl();
+  } catch {
+    return ZERO_INSETS;
+  }
+}
+
 export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   const app = useAppState();
   const controls = useTabletControls();
   const palette = useTheme();
   const miniGames = useOptionalMiniGames();
+  const insets = useSafeInsetsFallback();
   const [view, setView] = useState<{ api: typeof app.api; generation: number; instance?: string; packages: PackageSummary[] } | null>(null);
   const api = app.api;
   const { generation, sessionId } = app.catalog;
@@ -141,7 +164,13 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
             <View
               pointerEvents="box-none"
               testID="lobby-minigame-entry-wrap"
-              style={lobbyStyles.entryWrap}
+              style={[
+                lobbyStyles.entryWrap,
+                {
+                  left: Math.max(24, insets.left + 16),
+                  bottom: Math.max(24, insets.bottom + 16),
+                },
+              ]}
             >
               <MinigameEntryButton
                 variant="capsule"
@@ -160,8 +189,6 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
 const lobbyStyles = StyleSheet.create({
   entryWrap: {
     position: 'absolute',
-    left: 24,
-    bottom: 24,
     zIndex: V2_LAYERS.floatingControl,
   },
 });
