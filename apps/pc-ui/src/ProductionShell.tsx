@@ -601,7 +601,6 @@ function hasExclusiveCardsToGrant(tablet: PcShellSnapshot['tablet']): boolean {
 }
 
 function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot; run: Run; compact?: boolean }) {
-  const [clearAdminsAttempt, setClearAdminsAttempt] = useState(0)
   const t = state.tablet
   const devices = t?.devices ?? []
   const roles = t?.roles ?? []
@@ -648,18 +647,13 @@ function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot;
       {t.grantStatus && <p role="status" className="muted">{t.grantStatus}</p>}
       {adminCount > 1 && (
         <HoldButton
-          key={`clear-admins-${clearAdminsAttempt}`}
           variant="ghost"
           size="sm"
           tone="warning"
           durationMs={REVERT_HOLD_MS}
           className="fy-text-link"
           data-testid="ctrl-clear-admins"
-          onHoldComplete={() => {
-            void edit('clear-admins', 0, 0, false).catch(() => false).finally(() => {
-              setClearAdminsAttempt(n => n + 1)
-            })
-          }}
+          onHoldComplete={() => edit('clear-admins', 0, 0, false)}
         >
           撤销全部管理员（{adminCount}）
         </HoldButton>
@@ -704,14 +698,12 @@ function HoldActionButton({ action, run, variant = 'outline', size = 'default', 
   className?: string
   testId?: string
 }) {
-  const { isPending, fireLocked } = usePendingActions()
-  const [attempt, setAttempt] = useState(0)
+  const { isPending, runLocked } = usePendingActions()
   if (!isEmptyCommand(action.command)) return null
   const cmd = action.command
   const pending = isPending(cmd)
   return (
     <HoldButton
-      key={`${cmd}-${attempt}`}
       variant={variant}
       size={size}
       tone={tone}
@@ -720,11 +712,7 @@ function HoldActionButton({ action, run, variant = 'outline', size = 'default', 
       data-testid={testId}
       disabled={!action.enabled || pending}
       aria-busy={pending || undefined}
-      onHoldComplete={() => {
-        fireLocked(cmd, () => run({ command: cmd, payload: {} }).finally(() => {
-          setAttempt(n => n + 1)
-        }))
-      }}
+      onHoldComplete={() => runLocked(cmd, () => run({ command: cmd, payload: {} }))}
     >
       {action.label}
     </HoldButton>
@@ -1009,12 +997,19 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
 
   const handleConfirmRevert = () => {
     setRevertComplete(true)
-    void run({ command: 'session.revert', payload: {} }).then(success => {
-      if (!success) { closeRevert(); return }
+    return run({ command: 'session.revert', payload: {} }).then(success => {
+      if (!success) {
+        setRevertComplete(false)
+        return false
+      }
       revertTimer.current = window.setTimeout(() => {
         setRevertClosing(true)
         revertTimer.current = window.setTimeout(closeRevert, 300)
       }, 450)
+      return true
+    }, () => {
+      setRevertComplete(false)
+      return false
     })
   }
 
@@ -5435,11 +5430,13 @@ function ProductionHost({
 
   const [adminSeatKey, setAdminSeatKey] = useState<string | null>(null)
   const [adminAnchorRect, setAdminAnchorRect] = useState<DOMRect | null>(null)
+  const [adminActionError, setAdminActionError] = useState('')
   const adminTriggerRef = useRef<HTMLButtonElement | null>(null)
   const adminPopoverRef = useRef<HTMLDivElement | null>(null)
   const closeAdminPopover = useCallback((restoreFocus = false) => {
     setAdminSeatKey(null)
     setAdminAnchorRect(null)
+    setAdminActionError('')
     if (restoreFocus) {
       const trigger = adminTriggerRef.current
       if (trigger?.isConnected && !trigger.disabled) {
@@ -5447,12 +5444,84 @@ function ProductionHost({
       }
     }
   }, [])
+  const serverSpeechSpeed = typeof state.setup.speechSpeed === 'number' && Number.isFinite(state.setup.speechSpeed)
+    ? Math.round(Math.min(1.5, Math.max(0.8, state.setup.speechSpeed)) * 100) / 100
+    : 1
+  const [speechSpeedDraft, setSpeechSpeedDraft] = useState(serverSpeechSpeed)
+  const speechSpeedDraftRef = useRef(speechSpeedDraft)
+  speechSpeedDraftRef.current = speechSpeedDraft
+  const serverSpeechSpeedRef = useRef(serverSpeechSpeed)
+  serverSpeechSpeedRef.current = serverSpeechSpeed
+  const speechSpeedInFlightRef = useRef(false)
+  const pendingSpeechSpeedRef = useRef<number | null>(null)
+  const speechSpeedMountedRef = useRef(true)
+  const speechSpeedRunRef = useRef(run)
+  speechSpeedRunRef.current = run
+  const dispatchSpeechSpeed = useCallback((speed: number) => {
+    speechSpeedInFlightRef.current = true
+    void speechSpeedRunRef.current({ command: 'host.set-speech-speed', payload: { speed } }).then(ok => {
+      speechSpeedInFlightRef.current = false
+      if (pendingSpeechSpeedRef.current !== null) {
+        const next = pendingSpeechSpeedRef.current
+        pendingSpeechSpeedRef.current = null
+        dispatchSpeechSpeed(next)
+        return
+      }
+      if (!ok && speechSpeedMountedRef.current) {
+        speechSpeedDraftRef.current = serverSpeechSpeedRef.current
+        setSpeechSpeedDraft(serverSpeechSpeedRef.current)
+      }
+    }).catch(() => {
+      speechSpeedInFlightRef.current = false
+      if (pendingSpeechSpeedRef.current !== null) {
+        const next = pendingSpeechSpeedRef.current
+        pendingSpeechSpeedRef.current = null
+        dispatchSpeechSpeed(next)
+        return
+      }
+      if (speechSpeedMountedRef.current) {
+        speechSpeedDraftRef.current = serverSpeechSpeedRef.current
+        setSpeechSpeedDraft(serverSpeechSpeedRef.current)
+      }
+    })
+  }, [])
+  useEffect(() => {
+    if (speechSpeedInFlightRef.current || pendingSpeechSpeedRef.current !== null) return
+    speechSpeedDraftRef.current = serverSpeechSpeed
+    setSpeechSpeedDraft(serverSpeechSpeed)
+  }, [serverSpeechSpeed])
+  useEffect(() => {
+    speechSpeedMountedRef.current = true
+    return () => {
+      speechSpeedMountedRef.current = false
+      if (pendingSpeechSpeedRef.current !== null) {
+        const finalSpeed = pendingSpeechSpeedRef.current
+        pendingSpeechSpeedRef.current = null
+        void speechSpeedRunRef.current({ command: 'host.set-speech-speed', payload: { speed: finalSpeed } })
+      }
+    }
+  }, [])
+  const handleCycleSpeechSpeed = useCallback(() => {
+    const next = nextSpeechSpeed(speechSpeedDraftRef.current)
+    speechSpeedDraftRef.current = next
+    setSpeechSpeedDraft(next)
+    playUiSound('tap')
+    if (!speechSpeedInFlightRef.current) {
+      dispatchSpeechSpeed(next)
+    } else {
+      pendingSpeechSpeedRef.current = next
+    }
+  }, [dispatchSpeechSpeed])
   const findOnlineSeatDevice = (seat: PcSeat | undefined) => {
-    if (!seat || !seat.online) return null
+    if (!seat || (!seat.online && !seat.admin)) return null
     const devices = tablet?.devices ?? []
-    const matches = devices.filter(d => d.online && (seat.deviceId
-      ? d.id === seat.deviceId
-      : d.roleName === seat.name && d.label === seat.device))
+    const matches = devices.filter(d => {
+      const idMatch = seat.deviceId
+        ? d.id === seat.deviceId
+        : d.roleName === seat.name && d.label === seat.device
+      if (!idMatch) return false
+      return seat.online ? d.online : (d.admin || !d.online)
+    })
     if (matches.length !== 1) return null
     return { device: matches[0], row: devices.indexOf(matches[0]) }
   }
@@ -5859,11 +5928,11 @@ function ProductionHost({
             stage compact={narrowDrawer}
             onAdmin={(seat, desired) => {
               const devices = tablet?.devices ?? []
-              const matches = devices.filter(d => d.online && (seat.deviceId
+              const matches = devices.filter(d => (desired ? d.online : (d.online || d.admin)) && (seat.deviceId
                 ? d.id === seat.deviceId
                 : d.roleName === seat.name && d.label === seat.device))
-              if (matches.length !== 1) return
-              void run({ command: 'tablet.edit', payload: {
+              if (matches.length !== 1) return false
+              return run({ command: 'tablet.edit', payload: {
                 operation:'device-admin', row:devices.indexOf(matches[0]), column:0, desired,
               } })
             }} />
@@ -5950,14 +6019,10 @@ function ProductionHost({
         <V2Icon name="re"/>
       </button>
       <button type="button" className="ib speed-btn" data-testid="host-speech-speed-btn"
-        aria-label={`朗读语速 ${formatSpeechSpeed(state.setup.speechSpeed)}，点击切换`}
+        aria-label={`朗读语速 ${formatSpeechSpeed(speechSpeedDraft)}，点击切换`}
         title="切换主持朗读语速"
-        onClick={() => {
-          const next = nextSpeechSpeed(state.setup.speechSpeed)
-          void run({ command: 'host.set-speech-speed', payload: { speed: next } })
-          playUiSound('tap')
-        }}>
-        {formatSpeechSpeed(state.setup.speechSpeed)}
+        onClick={handleCycleSpeechSpeed}>
+        {formatSpeechSpeed(speechSpeedDraft)}
       </button>
     </div>
     )
@@ -5987,7 +6052,7 @@ function ProductionHost({
         <div className="seat-admin-popover-hd">
           <span className="seat-admin-popover-name">{activeAdminEntry.name}</span>
           <span className={'seat-admin-popover-badge' + (activeAdminEntry.seat.admin ? ' is-admin' : '')}>
-            {activeAdminEntry.seat.admin ? '管理员' : '在线'}
+            {activeAdminEntry.seat.admin ? (activeAdminEntry.seat.online ? '管理员' : '管理员 · 离线') : '在线'}
           </span>
         </div>
         {activeAdminMatch.device.label && (
@@ -6005,17 +6070,26 @@ function ProductionHost({
               variant="outline"
               tone="warning"
               onHoldComplete={() => {
-                void run({
+                setAdminActionError('')
+                return run({
                   command: 'tablet.edit',
                   payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: false },
                 }).then(accepted => {
-                  if (accepted) closeAdminPopover(true)
+                  if (accepted) {
+                    closeAdminPopover(true)
+                  } else {
+                    setAdminActionError('撤销管理员未生效，请重试。')
+                  }
+                  return accepted
+                }, () => {
+                  setAdminActionError('撤销管理员失败，请重试。')
+                  return false
                 })
               }}
             >
               按住撤销
             </HoldButton>
-          ) : (
+          ) : activeAdminEntry.seat.online ? (
             <button
               type="button"
               className="seat-admin-grant"
@@ -6023,20 +6097,25 @@ function ProductionHost({
               disabled={isPending(`tablet.edit:device-admin:${activeAdminMatch.row}`)}
               aria-busy={isPending(`tablet.edit:device-admin:${activeAdminMatch.row}`) || undefined}
               onClick={() => {
+                setAdminActionError('')
                 fireLocked(`tablet.edit:device-admin:${activeAdminMatch.row}`, () =>
                   run({
                     command: 'tablet.edit',
                     payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: true },
                   }).then(accepted => {
                     if (accepted) closeAdminPopover(true)
+                    else setAdminActionError('设为管理员未生效，请重试。')
                     return accepted
                   }))
               }}
             >
               设为管理员
             </button>
-          )}
+          ) : null}
         </div>
+        {adminActionError && (
+          <p role="alert" data-testid="seat-admin-error" className="seat-admin-popover-error">{adminActionError}</p>
+        )}
       </div>,
       adminTriggerRef.current?.closest('.v2-viewport-frame') ?? document.body,
     ) : null
@@ -6154,14 +6233,15 @@ function ProductionHost({
                   disabled={!canManageAdmin}
                   aria-haspopup={canManageAdmin ? 'dialog' : undefined}
                   aria-expanded={canManageAdmin ? isPopoverOpen : undefined}
-                  aria-label={canManageAdmin ? `${name}，${seat?.admin ? '管理员' : '在线'}，管理管理员权限` : statusLabel ? `${name}，${statusLabel}` : name}
-                  title={seat ? `${name} · ${seat.online ? (seat.admin ? '管理员' : '已连接') : isUnjoined ? '未入座' : '离线'}` : name}
+                  aria-label={canManageAdmin ? `${name}，${seat?.admin ? (seat.online ? '管理员' : '管理员，离线') : '在线'}，管理管理员权限` : statusLabel ? `${name}，${statusLabel}` : name}
+                  title={seat ? `${name} · ${seat.online ? (seat.admin ? '管理员' : '已连接') : isUnjoined ? '未入座' : seat.admin ? '管理员 · 离线' : '离线'}` : name}
                   onClick={event => {
                     if (!canManageAdmin) return
                     if (isPopoverOpen) {
                       closeAdminPopover(true)
                       return
                     }
+                    setAdminActionError('')
                     adminTriggerRef.current = event.currentTarget
                     setAdminAnchorRect(event.currentTarget.getBoundingClientRect())
                     setAdminSeatKey(key)
@@ -6488,11 +6568,11 @@ function ProductionHost({
                       <SeatArc key={session.sessionId} seats={arrivalSeats} active={prepReady && prepared} reducedMotion={reducedMotion}
                         onAdmin={(seat, desired) => {
                           const devices = tablet?.devices ?? []
-                          const matches = devices.filter(d => d.online && (seat.deviceId
+                          const matches = devices.filter(d => (desired ? d.online : (d.online || d.admin)) && (seat.deviceId
                             ? d.id === seat.deviceId
                             : d.roleName === seat.name && d.label === seat.device))
-                          if (matches.length !== 1) return
-                          void run({ command: 'tablet.edit', payload: {
+                          if (matches.length !== 1) return false
+                          return run({ command: 'tablet.edit', payload: {
                             operation: 'device-admin', row: devices.indexOf(matches[0]), column: 0, desired,
                           } })
                         }} />
@@ -6733,8 +6813,18 @@ export function ProductionSettings({
     })
   }, [s])
 
-  useEffect(() => () => {
-    if (numTimerRef.current !== null) window.clearTimeout(numTimerRef.current)
+  const [saveError, setSaveError] = useState('')
+  const [generalSaved, setGeneralSaved] = useState(false)
+  const latestSetupRef = useRef(s)
+  latestSetupRef.current = s
+  const mountedSettingsRef = useRef(true)
+
+  useEffect(() => {
+    mountedSettingsRef.current = true
+    return () => {
+      mountedSettingsRef.current = false
+      if (numTimerRef.current !== null) window.clearTimeout(numTimerRef.current)
+    }
   }, [])
 
   const micOptions = s.microphones && s.microphones.length > 0 ? s.microphones : ['系统默认']
@@ -6745,61 +6835,122 @@ export function ProductionSettings({
   const micLevel = Number.isFinite(s.micLevel) ? Math.min(100, Math.max(0, s.micLevel ?? 0)) : 0
   const activeLightTheme = effectiveLight ?? value.lightTheme
 
-  function isValidInput(v: PcSettingsInput): boolean {
+  function hasModelAndVoice(v: PcSettingsInput): boolean {
+    return !!v.modelId && v.modelId !== 'none' && !!v.voiceId && v.voiceId !== 'none'
+  }
+
+  function hasValidGeneralPreferences(v: PcSettingsInput): boolean {
     const vad = v.dictationVadSilenceMs ?? 420
     return !s.busy &&
-      !!v.modelId && v.modelId !== 'none' &&
-      !!v.voiceId && v.voiceId !== 'none' &&
       Number.isSafeInteger(v.contextTokens) && v.contextTokens >= 8192 && v.contextTokens <= 2000000 &&
       Number.isSafeInteger(vad) && vad >= 300 && vad <= 3000
   }
 
-  function persist(next: PcSettingsInput, fallbackTheme?: boolean): Promise<boolean> {
+  function confirmedValueFor<K extends keyof PcSettingsInput>(key: K): PcSettingsInput[K] {
+    const cur = latestSetupRef.current
+    switch (key) {
+      case 'chatWidth': return (cur.chatWidth ?? 'Standard') as PcSettingsInput[K]
+      case 'dictationMode': return (cur.dictationMode ?? 'Vad') as PcSettingsInput[K]
+      case 'dictationVadSilenceMs': return (cur.dictationVadSilenceMs ?? 420) as PcSettingsInput[K]
+      case 'dictationDevice': return (cur.dictationDevice ?? '系统默认') as PcSettingsInput[K]
+      case 'motion': return (cur.motion ?? true) as PcSettingsInput[K]
+      default: return cur[key]
+    }
+  }
+
+  function rollbackKey<K extends keyof PcSettingsInput>(k: K) {
+    if (!mountedSettingsRef.current) return
+    const confirmed = confirmedValueFor(k)
+    const restored = { ...latestRef.current, [k]: confirmed }
+    latestRef.current = restored
+    setValue(restored)
+    setSaveError('设置未能保存到宿主，已恢复原值，请稍后重试。')
+  }
+
+  function persist(next: PcSettingsInput): Promise<boolean> {
     if (numTimerRef.current !== null) {
       window.clearTimeout(numTimerRef.current)
       numTimerRef.current = null
     }
-    if (!isValidInput(next)) {
-      if (fallbackTheme !== undefined && !s.busy) {
-        return run({ command: 'settings.theme', payload: { lightTheme: fallbackTheme } })
-      }
+    if (!hasValidGeneralPreferences(next)) {
       return Promise.resolve(false)
     }
     const mic = micOptions.includes(next.dictationDevice ?? '') ? (next.dictationDevice ?? '系统默认') : micOptions[0]
-    return run({ command: 'settings.save', payload: { ...next, dictationDevice: mic } })
+    if (hasModelAndVoice(next)) {
+      return run({ command: 'settings.save', payload: { ...next, dictationDevice: mic } }).then(ok => {
+        if (mountedSettingsRef.current) {
+          if (ok) {
+            setSaveError('')
+            setGeneralSaved(false)
+          }
+        }
+        return ok
+      })
+    }
+    return run({
+      command: 'settings.save-preferences',
+      payload: {
+        autoRead: next.autoRead,
+        lightTheme: next.lightTheme,
+        zoom: next.zoom,
+        contextTokens: next.contextTokens,
+        chatWidth: next.chatWidth,
+        dictationMode: next.dictationMode,
+        dictationVadSilenceMs: next.dictationVadSilenceMs,
+        dictationDevice: mic,
+        motion: next.motion,
+      },
+    }).then(ok => {
+      if (mountedSettingsRef.current) {
+        if (ok) {
+          setSaveError('')
+          setGeneralSaved(true)
+        }
+      }
+      return ok
+    })
   }
 
   function updateImmediate<K extends keyof PcSettingsInput>(k: K, v: PcSettingsInput[K]) {
     const next = { ...latestRef.current, [k]: v }
     latestRef.current = next
     setValue(next)
+    setSaveError('')
     if (k === 'lightTheme') {
-      const restoreTheme = () => {
-        const restored = { ...latestRef.current, lightTheme: s.lightTheme }
-        latestRef.current = restored
-        setValue(restored)
-      }
+      const restoreTheme = () => rollbackKey('lightTheme')
       const light = Boolean(v)
-      const save = () => persist(next, light)
+      const save = () => persist(next).catch(() => false)
       if (onThemeChange) onThemeChange(light, save, restoreTheme)
       else void save().then(saved => { if (!saved) restoreTheme() })
       return
     }
-    void persist(next)
+    if ((k === 'modelId' || k === 'voiceId') && !hasModelAndVoice(next)) {
+      return
+    }
+    void persist(next).then(saved => {
+      if (!saved) rollbackKey(k)
+    }, () => {
+      rollbackKey(k)
+    })
   }
 
   function updateNumber(k: 'contextTokens' | 'dictationVadSilenceMs', v: number) {
     const next = { ...latestRef.current, [k]: v }
     latestRef.current = next
     setValue(next)
+    setSaveError('')
     if (numTimerRef.current !== null) {
       window.clearTimeout(numTimerRef.current)
       numTimerRef.current = null
     }
-    if (isValidInput(next)) {
+    if (hasValidGeneralPreferences(next)) {
       numTimerRef.current = window.setTimeout(() => {
         numTimerRef.current = null
-        void persist(latestRef.current)
+        void persist(latestRef.current).then(saved => {
+          if (!saved) rollbackKey(k)
+        }, () => {
+          rollbackKey(k)
+        })
       }, 350)
     }
   }
@@ -6808,13 +6959,21 @@ export function ProductionSettings({
     if (numTimerRef.current !== null) {
       window.clearTimeout(numTimerRef.current)
       numTimerRef.current = null
-      void persist(latestRef.current)
+      void persist(latestRef.current).then(saved => {
+        if (!saved) rollbackKey(k)
+      }, () => {
+        rollbackKey(k)
+      })
       return
     }
     const cur = latestRef.current[k]
     const savedVal = k === 'contextTokens' ? s.contextTokens : (s.dictationVadSilenceMs ?? 420)
-    if (cur !== savedVal) {
-      void persist(latestRef.current)
+    if (cur !== savedVal && hasValidGeneralPreferences(latestRef.current)) {
+      void persist(latestRef.current).then(saved => {
+        if (!saved) rollbackKey(k)
+      }, () => {
+        rollbackKey(k)
+      })
     }
   }
 
@@ -6831,6 +6990,8 @@ export function ProductionSettings({
       micOptions={micOptions}
       micLevel={micLevel}
       validationMessage={!vadValid ? '停顿分段阈值须在 300 至 3000 毫秒之间。' : !tokensValid ? '上下文长度须在 8192 至 2000000 之间。' : undefined}
+      saveError={saveError}
+      generalSaved={generalSaved}
       updateImmediate={updateImmediate}
       updateNumber={updateNumber}
       flushNumber={flushNumber}
@@ -7978,7 +8139,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     durationMs={REVERT_HOLD_MS}
                     data-testid="restart-confirm-hold"
                     disabled={!confirmRestart.enabled}
-                    onHoldComplete={() => void run({ command: 'session.confirm-restart', payload: { keepSeats: keepSeatsOnRestart } })}
+                    onHoldComplete={() => run({ command: 'session.confirm-restart', payload: { keepSeats: keepSeatsOnRestart } })}
                   >
                     {keepSeatsOnRestart ? '按住保留座位重开' : '按住完全重置'}
                   </HoldButton>
