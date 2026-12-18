@@ -141,11 +141,11 @@
 | #91 | `12-12 19:49` (`claudeAgent:b364a037`) | 点线索卡闪退（`UIViewController __supportedInterfaceOrientations`） | 已实现 | `apps/tablet-rn/src/utils/modalOrientations.ts`（12-13 已确认修复） | 全量弹窗横竖屏旋转复核 |
 | #92 | `12-13 00:08` (`9e4a0fe1` #1) | 双指撤销没了 | 仅旧版实现（V2 断线） | 旧 `ReaderScreen.tsx` 有 `historyTap(2, undoFallback)`；V2 `PenToolbar.tsx` 仅单指 `Pan` | **已纳入批次 A 待修** |
 | #93 | `12-13 00:08` (`9e4a0fe1` #2) | 右上角撤销笔记按键无用 | 部分实现 | V2 `ReaderPort.tsx` `onUndo` 未调用 `PencilKitBridge.undo`，`canUndo` 未读原生栈 | **已纳入批次 A 待修** |
-| #94 | `12-13 00:08` (`9e4a0fe1` #3) | 角色本放大后向右拖过边缘翻页；滑到未拆页不用退全屏就能长按拆封 | 部分实现 | `ReaderScreen.tsx` + `readerDrag.ts` 支持溢出 `60px` 翻页；V2 `ReaderView.tsx` 放大层无缩放 | **已纳入批次 B 核实收口** |
-| #95 | `12-13 00:08` (`9e4a0fe1` #4) | 竖屏留白与没法放大（此前锁横屏、13 寸竖屏漏判） | 已实现（代码层） | `app.json` 已放开 `orientation: "default"`、`requireFullScreen: false`；`ReaderScreen.tsx` 用 `winW < winH` | **纳入批次 B 竖屏真机复核** |
+| #94 | `12-13 00:08` (`9e4a0fe1` #3) | 角色本放大后向右拖过边缘翻页；滑到未拆页不用退全屏就能长按拆封 | 已实现（代码层） | `ReaderScreen.tsx`（`zoomLayer` + `fs-sealed-page`）与 `ReaderView.tsx`（放大浮层 `readerDrag` 60px 溢出翻页 + `zoom-sealed-page` 长按拆封）均已对齐并补齐回归测试 | iPad 真机复核放大拖动 60px 溢出翻页手感与全屏内长按拆封 |
+| #95 | `12-13 00:08` (`9e4a0fe1` #4) | 竖屏留白与没法放大（此前锁横屏、13 寸竖屏漏判） | 已实现（代码层） | `app.json` 已放开 `orientation: "default"`、`requireFullScreen: false`；`ReaderScreen.tsx` 用 `winW < winH`；`ReaderView.tsx` 修正 13 寸竖屏放大宽上限（740->960）并补齐多尺寸竖屏与防遮挡回归测试 | 13 寸/11 寸 iPad 竖屏实机复核页边距、放大比例与工具栏防遮挡 |
 | #96 | `12-13 00:08` (`9e4a0fe1` #5) | 一键解锁到第一回合、第二回合末页（保留逐页长按） | 已实现 | PR #107 已合入：`appState.ts` `openCurrentStage()` + `StageUnsealBar` | 真机实测按回合拆封即可 |
-| #97 | `12-13 00:08` (`9e4a0fe1` #6) | 每次解封页面先变白再变黄（颜色跳变） | 部分实现 | `ReaderScreen.tsx` `PageSlot` 加 `dur('common.settle200')` 防闪白；预解析前后 2 页 | **纳入批次 B 真机录屏核实** |
-| #98 | `12-13 00:08` (`9e4a0fe1` #7) | 角色本单击放大、双指捏合放大，且放大后笔照常写、不弹系统 `Select All / Insert Space` | 部分实现 | `ReaderScreen.tsx` 支持全屏双击/捏合；V2 `ReaderView.tsx` 放大浮层缺双指无级缩放 | **纳入批次 B 统一缩放与真机测选词菜单** |
+| #97 | `12-13 00:08` (`9e4a0fe1` #6) | 每次解封页面先变白再变黄（颜色跳变） | 已实现（代码层） | `ReaderScreen.tsx` `PageSlot` 加 `dur('common.settle200')` 与前后 2 页预解析；`NumeralFill.tsx` 补齐共享 `resolveNightTintColor` 夜间/护眼/反白滤镜蒙层，原生 `PencilImageCache` 异步滤镜就绪前不裸露白底 | **必须 iPad 真机夜间/护眼/反白模式录屏逐帧确认无先白后黄闪白** |
+| #98 | `12-13 00:08` (`9e4a0fe1` #7) | 角色本单击放大、双指捏合放大，且放大后笔照常写、不弹系统 `Select All / Insert Space` | 已实现（代码层） | `ReaderScreen.tsx` 与 V2 `ReaderView.tsx` 放大浮层均已支持双指无级缩放与双击缩放（主舞台保留 R3 双指捏合跨页）；原生 `PageInk.swift` 仅在 `PageCanvas: PKCanvasView` 局部覆写 `canPerformAction` 拦截系统编辑菜单，不影响输入框 | iPad 真机复核单击/捏合放大、Apple Pencil 书写、画布不弹 `Select All / Insert Space` 且对话/笔记输入框选词粘贴正常 |
 | #99 | `12-13 00:08` (`9e4a0fe1` #8) | 加手写字功能（12-13 澄清：手指也能画线，右上角笔旁加开关） | 已实现 | V2 `ReaderView.tsx`（`zoom-finger-btn`）与 `ReaderScreen.tsx` 已实现「手指书写」开关 | 真机复核开关手感 |
 | #100 | `12-13 00:08` (`9e4a0fe1` #9) | 写字按着不动变直线（参考 Notability，笔和手指均支持） | 仅旧版实现（V2 断线） | 旧 `StylusInkOverlay.tsx` + `readerNotes.ts` `straightenDraft()` 已实现；V2 `InkCanvasOverlay` 缺失 | **已纳入批次 A 待修** |
 | #101 | `12-13 00:08` (`9e4a0fe1` #10) | 右上角清空明确为「清空本页」且只清本页 | 部分实现 | `ReaderPort.tsx` 逻辑只清本页，但 V2 按钮文案仍写「按住清空」 | **已纳入批次 A 改文案** |
@@ -153,7 +153,7 @@
 | #103 | `12-13 00:08` (`9e4a0fe1` #12) | 平板删除软件重装后角色不释放，需离线 45 秒接管并保留进度与笔记 | 部分实现 | `appState.ts` 实现离线接管与 `restoreReaderSnapshot`，PR #105、#113 补强重连与草稿隔离 | 卸载重装会清空未同步本地笔记；需真机测接管 |
 | #104 | `12-13 00:08` (`9e4a0fe1` #13) | 主持人说完话列表往上移，要求贴底跟随并给「回到最新」 | 已实现（代码层） | `ChatCore.tsx` `followingRef` + `onContentSizeChange` +「回到最新」按钮 | 真机实测连续流式发言不跳动 |
 | #105 | `12-13 00:08` (`9e4a0fe1` #14) | 加小游戏功能（扫雷、消消乐、数独） | 未实现（本轮排除） | 12-13 明确不在本轮范围，全仓无代码 | 本轮排除，仅作备忘 |
-| #106 | `12-13 00:08` (`9e4a0fe1`) | 每次给主持人说话长按头像 @ 太费劲，输入框旁加常驻「问主持人」按钮 | 部分实现 | 已有长按头像与 `@` 选人条；V2 输入框旁常驻按钮待核 | **已纳入批次 B 核实补齐** |
+| #106 | `12-13 00:08` (`9e4a0fe1`) | 每次给主持人说话长按头像 @ 太费劲，输入框旁加常驻「问主持人」按钮 | 已实现（代码层） | `TalkScreen.tsx` 与 V2 `ChatCore.tsx` 均已有常驻 `talk-ask-host` 按钮，并已补齐空闲/有草稿/主持忙碌/附卡及竖横屏回归测试 | iPad 真机复核对话栏「问主持人」点击即插 `@主持人 ` 且不遮挡输入框 |
 
 ---
 
