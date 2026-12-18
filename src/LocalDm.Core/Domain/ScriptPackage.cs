@@ -71,6 +71,13 @@ public sealed record ScriptPackage
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TabletManifest? Tablet { get; init; }
 
+    /// <summary>
+    /// 导入入库清单：记录剧本文件夹全部文件与 zip 去重展开成员的相对路径、SHA-256、去向与原因。
+    /// 旧包为 null 且不写进 JSON，不改变已有包的 Identity 与审核指纹。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImportInventory? ImportInventory { get; init; }
+
 }
 
 /// <summary>选角前可公开给所有玩家的剧本简介。</summary>

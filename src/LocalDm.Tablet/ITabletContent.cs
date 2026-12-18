@@ -1,3 +1,4 @@
+using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
@@ -64,6 +65,9 @@ public interface ITabletContent
 
     /// <summary>经审核可公开的组织者流程页数（与 <see cref="HandbookPageCount"/> 同义）。</summary>
     int PublicHandbookPageCount => HandbookPageCount;
+
+    /// <summary>官方勘误文本：追加在平板「组织者手册」页签末尾，所有平板随时可查看。</summary>
+    IReadOnlyList<ErrataDocument> HandbookErrata => [];
 
     /// <summary>真相/复盘原稿页数。</summary>
     int TruthPageCount => 0;

@@ -615,8 +615,9 @@ export function ReaderScreen({
 
   // 切换页码时后台静默预加载相邻页（page - 1 / +1 / +2）及角色本原生手写笔迹，受并发背压约束且翻页立即取消过期请求。
   useEffect(() => {
+    const maxImagePage = pageKind === 'handbook' ? app.handbookImagePageCount : pageCount;
     const candidates = [currentPage - 1, currentPage + 1, currentPage + 2]
-      .filter((p) => p >= 1 && p <= pageCount && (!isRole || p <= openedPages));
+      .filter((p) => p >= 1 && p <= maxImagePage && (!isRole || p <= openedPages));
     if (isRole && typeof PencilKitBridge?.preloadDrawings === 'function') {
       const drawingKeys = [-2, -1, 0, 1, 2]
         .map((d) => currentPage + d)
@@ -1286,13 +1287,16 @@ export function ReaderScreen({
                       : !isRole
                         ? 0.5
                         : palette.isDark ? 0.5 : 0.82;
+            const errataPage = pageKind === 'handbook' && p > app.handbookImagePageCount
+              ? (app.handbookErrata[p - app.handbookImagePageCount - 1] ?? null)
+              : null;
             const src = isCoverSlot
               ? coverSrc
-              : sealed && !sealReady && app.api
+              : errataPage || (sealed && !sealReady && app.api)
                 ? null
                 : resolveImageSource(pageImageSource(app, pageKind, sourcePage(p)));
             const aspectKey = `${pageKind}_${sourcePage(p)}`;
-            const pageAspect = !isRole
+            const pageAspect = !isRole && !errataPage
               ? (manualPageAspects[aspectKey] ?? resolveSourceAspectRatio(src))
               : null;
             let slotW = centerW;
@@ -1323,6 +1327,7 @@ export function ReaderScreen({
             }
             const apiPath = `/tablet/${pageKind}/source/${sourcePage(p)}`;
             const cachedOnDevice = isCoverSlot
+              || Boolean(errataPage)
               || app.online
               || !offlineStripShown
               || (app.api
@@ -1334,6 +1339,7 @@ export function ReaderScreen({
                 key={`${pageKind}_${p}`}
                 pageNum={p}
                 isCover={isCoverSlot}
+                errataPage={errataPage}
                 coverRoleName={coverRole?.displayName}
                 coverStoryTitle={app.catalog?.storyTitle}
                 coverOnline={app.online}
@@ -1373,7 +1379,7 @@ export function ReaderScreen({
                 expandAnimKey={isCenter && !isCoverSlot ? expandTick : 0}
                 expandFrom={isCenter && !isCoverSlot ? expandFrom : undefined}
                 pageKey={`${pageKind}_${sourcePage(p)}`}
-                imageUrl={isCoverSlot || sealed ? null : pageUrlOf(p)}
+                imageUrl={isCoverSlot || sealed || errataPage ? null : pageUrlOf(p)}
                 sessionKey={app.pencilSessionKey}
                 roleId={app.pencilRoleKey}
                 deviceHeader={app.api?.device}
@@ -2190,6 +2196,7 @@ export function ReaderScreen({
 function TrioPageSlot({
   pageNum,
   isCover = false,
+  errataPage = null,
   coverRoleName,
   coverStoryTitle,
   coverOnline = true,
@@ -2241,6 +2248,7 @@ function TrioPageSlot({
 }: {
   pageNum: number;
   isCover?: boolean;
+  errataPage?: { title: string; text: string } | null;
   coverRoleName?: string;
   coverStoryTitle?: string;
   coverOnline?: boolean;
@@ -2642,6 +2650,22 @@ function TrioPageSlot({
               scale={Math.min(1, width / 400)}
               palette={palette}
             />
+          ) : errataPage ? (
+            <ScrollView
+              testID={`reader-errata-page-${pageNum}`}
+              style={{ flex: 1, width: '100%', backgroundColor: paperBgResolved }}
+              contentContainerStyle={{ padding: 28, gap: 14 }}
+            >
+              <Text style={{ fontSize: 13, fontWeight: '600', color: palette.brass }}>
+                官方勘误 · 与手册冲突时以勘误为准
+              </Text>
+              <Text style={{ fontSize: 20, fontWeight: '700', color: palette.ink, fontFamily: FONT.serif }}>
+                {errataPage.title}
+              </Text>
+              <Text style={{ fontSize: 15, lineHeight: 24, color: palette.ink }}>
+                {errataPage.text}
+              </Text>
+            </ScrollView>
           ) : offlineMissing ? (
             <View style={styles.offlinePageMissing}>
               <Text style={[styles.offlineMissingNum, { color: palette.ink3, fontFamily: FONT.serif }, FONT.tabularNums]}>

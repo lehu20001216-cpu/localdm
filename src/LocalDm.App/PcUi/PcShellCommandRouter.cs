@@ -119,13 +119,22 @@ public sealed record PcLayerRow(string Label, string Value, IReadOnlyList<string
 public sealed record PcCardCell(string Label, bool Present, string Recipient);
 public sealed record PcCardSheet(string Name, int Rows, int Columns, bool Mirrored, bool HasFace, IReadOnlyList<PcCardCell> Cells);
 public sealed record PcCardGroup(string Name, bool RequiresGrant, bool Flipped, IReadOnlyList<string> Roles, IReadOnlyList<PcCardSheet> Sheets);
+public sealed record PcWizardRolePoster(string RelativePath, string FileName, string? AssignedRoleId, IReadOnlyList<string> RoleOptions);
+public sealed record PcWizardBgmTrack(int Order, string Title, string? Artist, string? MatchedAudioPath);
+public sealed record PcWizardBgmReview(
+    string? TracklistOcrText,
+    string? UsageOcrText,
+    IReadOnlyList<PcWizardBgmTrack> Tracks,
+    IReadOnlyList<string> AudioOptions);
 public sealed record PcWizardState(string Step, string Label, bool FolderSelected, string Title, int PlayerCount,
     string Status, string Progress, string Readiness, bool Busy,
     IReadOnlyList<PcWizardGroup> Groups, IReadOnlyList<PcWizardFlow> Flow, IReadOnlyList<PcAction> Actions,
     IReadOnlyList<PcLayerRow>? Layers = null, IReadOnlyList<PcCheckedRow>? DraftPages = null,
     IReadOnlyList<PcCardGroup>? Cards = null, bool HasBlankFiles = false, bool BlankFilesConfirmed = false,
     bool PublicLayerReviewConfirmed = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Preflight = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Preflight = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcWizardRolePoster>? RolePosters = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcWizardBgmReview? BgmReview = null);
 public sealed record PcTabletCard(string Label, bool Granted);
 public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabletCard> Cards);
 public sealed record PcTabletDevice(string Id, string Label, string RoleName, bool Admin, bool Online);
@@ -395,7 +404,21 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                     g.Sheets.Select(s => new PcCardSheet(s.Name, s.Rows, s.Columns, s.Mirrored, s.HasFace,
                         s.Cells.Select(c => new PcCardCell(c.Label, c.HasCard, c.SelectedRole)).ToArray())).ToArray())).ToArray(),
                 wizard.HasBlankFiles, wizard.BlankFilesConfirmed, wizard.PublicLayerReviewConfirmed,
-                diagnostics?.Mineru is { Status: not "ok" } preflight ? preflight : null);
+                diagnostics?.Mineru is { Status: not "ok" } preflight ? preflight : null,
+                wizard.IsFlowStep && wizard.RolePosterEntries.Count > 0
+                    ? wizard.RolePosterEntries.Select(entry => new PcWizardRolePoster(
+                        entry.RelativePath,
+                        entry.RelativePath.Split('/').LastOrDefault(s => s.Length > 0) ?? entry.RelativePath,
+                        entry.AssignedRoleId,
+                        wizard.AvailableRoleNames)).ToArray()
+                    : null,
+                wizard.IsFlowStep && wizard.CurrentBgmManifest is { } bgm
+                    ? new PcWizardBgmReview(
+                        bgm.TracklistOcr?.EffectiveText,
+                        bgm.UsageOcr?.EffectiveText,
+                        bgm.Tracks.OrderBy(t => t.Index).Select(t => new PcWizardBgmTrack(t.Index, t.Title, t.Artist, t.MatchedAudioRelativePath)).ToArray(),
+                        wizard.AvailableAudioPaths)
+                    : null);
         }
         var cover = ActiveCover();
         var (seatedCount, unsealedPagesCount) = seats?.GetRestartSummary() ?? (0, 0);
@@ -1273,6 +1296,25 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             { wizard.FlowDraftPageOptions[row].IsSelected = value == "true"; return true; }
             if (op == "blank-confirm" && wizard.HasBlankFiles && Flag(value))
             { wizard.BlankFilesConfirmed = value == "true"; return true; }
+            if (op == "role-poster" && IsIndex(row, wizard.RolePosterEntries.Count))
+            {
+                var entry = wizard.RolePosterEntries[row];
+                var roleId = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+                if (roleId is not null && !wizard.AvailableRoleNames.Contains(roleId, StringComparer.Ordinal)) return false;
+                wizard.AssignRolePoster(entry.RelativePath, roleId);
+                return true;
+            }
+            if (op == "bgm-tracklist-ocr" && value.Length <= 16384)
+            { wizard.UpdateBgmOcrText(isTracklist: true, value); return true; }
+            if (op == "bgm-usage-ocr" && value.Length <= 16384)
+            { wizard.UpdateBgmOcrText(isTracklist: false, value); return true; }
+            if (op == "bgm-track-audio")
+            {
+                var audioPath = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+                if (audioPath is not null && !wizard.AvailableAudioPaths.Contains(audioPath, StringComparer.Ordinal)) return false;
+                wizard.AssignBgmTrackAudio(row, audioPath);
+                return true;
+            }
             if (!IsIndex(row, wizard.FlowSteps.Count)) return false;
             var step = wizard.FlowSteps[row];
             switch (op)
