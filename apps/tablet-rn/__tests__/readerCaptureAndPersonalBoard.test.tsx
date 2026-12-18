@@ -1295,4 +1295,212 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     mockPlatformOS = 'web';
     mockNativeBoardAvailable = false;
   }));
+
+  test('syncFromNativeStrokes：数量不变坐标整体平移（套索挪动）时落盘为新坐标且可撤销回原坐标', async () => {
+    mockStorage.clear();
+    const notes = new ReaderNotes();
+    await notes.bind('sess-lasso-1', 'role-a', 'dev-1', 2);
+    const personalBoard = new PersonalBoardStore(notes);
+    await personalBoard.bind('sess-lasso-1', 'role-a', 2);
+
+    const original = personalBoard.commitStroke({
+      color: '#c0392b',
+      width: 3,
+      points: [
+        { x: 100, y: 120 },
+        { x: 180, y: 160 },
+      ],
+    })!;
+    expect(personalBoard.strokes).toHaveLength(1);
+
+    const movedPoints = [
+      { x: 240, y: 260 },
+      { x: 320, y: 300 },
+    ];
+    const changed = personalBoard.syncFromNativeStrokes([
+      {
+        id: 'pk-moved-0',
+        color: '#c0392b',
+        width: 3,
+        points: movedPoints,
+      },
+    ]);
+
+    expect(changed).toBe(true);
+    expect(personalBoard.strokes).toHaveLength(1);
+    expect(personalBoard.strokes[0]!.points[0]).toMatchObject({ x: 240, y: 260 });
+    expect(personalBoard.strokes[0]!.points[1]).toMatchObject({ x: 320, y: 300 });
+
+    await personalBoard.flush();
+    const reloaded = new PersonalBoardStore(notes);
+    await reloaded.bind('sess-lasso-1', 'role-a', 2);
+    expect(reloaded.strokes).toHaveLength(1);
+    expect(reloaded.strokes[0]!.points[0]).toMatchObject({ x: 240, y: 260 });
+
+    // 单次撤销即回到原坐标
+    expect(personalBoard.undo()).toBe(true);
+    expect(personalBoard.strokes).toHaveLength(1);
+    expect(personalBoard.strokes[0]!.id).toBe(original.id);
+    expect(personalBoard.strokes[0]!.points[0]).toMatchObject({ x: 100, y: 120 });
+    expect(personalBoard.strokes[0]!.points[1]).toMatchObject({ x: 180, y: 160 });
+
+    // 重做恢复到新坐标
+    expect(personalBoard.redo()).toBe(true);
+    expect(personalBoard.strokes).toHaveLength(1);
+    expect(personalBoard.strokes[0]!.points[0]).toMatchObject({ x: 240, y: 260 });
+  });
+
+  test('syncFromNativeStrokes：一笔被像素橡皮拆成两段时原笔画删除、两段新增且不重复', async () => {
+    mockStorage.clear();
+    const notes = new ReaderNotes();
+    await notes.bind('sess-split-1', 'role-a', 'dev-1', 1);
+    const personalBoard = new PersonalBoardStore(notes);
+    await personalBoard.bind('sess-split-1', 'role-a', 1);
+
+    const original = personalBoard.commitStroke({
+      color: '#f4f1e6',
+      width: 2.6,
+      points: [
+        { x: 10, y: 10 },
+        { x: 50, y: 10 },
+        { x: 90, y: 10 },
+      ],
+    })!;
+    expect(personalBoard.strokes).toHaveLength(1);
+
+    const seg1 = {
+      id: 'pk-seg-1',
+      color: '#f4f1e6',
+      width: 2.6,
+      points: [
+        { x: 10, y: 10 },
+        { x: 35, y: 10 },
+      ],
+    };
+    const seg2 = {
+      id: 'pk-seg-2',
+      color: '#f4f1e6',
+      width: 2.6,
+      points: [
+        { x: 65, y: 10 },
+        { x: 90, y: 10 },
+      ],
+    };
+
+    const changed = personalBoard.syncFromNativeStrokes([seg1, seg2]);
+    expect(changed).toBe(true);
+    expect(personalBoard.strokes).toHaveLength(2);
+    expect(personalBoard.strokes.some((s) => s.id === original.id)).toBe(false);
+    expect(personalBoard.strokes.map((s) => s.points[0]!.x).sort((a, b) => a - b)).toEqual([10, 65]);
+
+    // 一次撤销恢复原单笔
+    expect(personalBoard.undo()).toBe(true);
+    expect(personalBoard.strokes).toHaveLength(1);
+    expect(personalBoard.strokes[0]!.id).toBe(original.id);
+  });
+
+  test('ReaderPort 兜底绑定 effect：未绑定时调用 app.bindReaderNotes() 而非漏传参数的 notes.bind / personalBoard.bind', withDom(async (_container, root) => {
+    mockWin = { width: 1180, height: 820 };
+    mockPlatformOS = 'web';
+    mockNativeBoardAvailable = false;
+
+    const notes = new ReaderNotes();
+    const notesBindSpy = jest.spyOn(notes, 'bind');
+    const personalBoard = new PersonalBoardStore(notes);
+    const boardBindSpy = jest.spyOn(personalBoard, 'bind');
+    const bindReaderNotes = jest.fn(async () => {
+      await notes.bind('sess-fallback-1', 'role-a', 'dev-9', 3);
+      await personalBoard.bind('sess-fallback-1', 'role-a', 3);
+    });
+
+    mockApp = {
+      sessionId: 'sess-fallback-1',
+      serverAddress: 'http://127.0.0.1:4310',
+      boardIsolationScope: { sessionId: 'sess-fallback-1', generation: 3, roleId: 'role-a' },
+      pencilSessionKey: 'sess-fallback-1',
+      pencilRoleKey: 'role-a',
+      online: true,
+      connectionHealth: 'good',
+      isAdmin: false,
+      networkImageVersion: 'v1',
+      taskIdentityEpoch: 1,
+      readerAuthorizationPending: false,
+      myRoleId: 'role-a',
+      myRole: { roleId: 'role-a', displayName: '林医生', seatImage: null },
+      catalog: { storyTitle: '测试剧本', mine: 'role-a', roles: [{ roleId: 'role-a', displayName: '林医生', seatImage: null }] },
+      ui: { phaseIndex: 1, phaseTitle: '第一幕' },
+      handbookPageCount: 0,
+      truthPageCount: 0,
+      truthUnlocked: false,
+      hasNewCards: false,
+      unreadTalk: false,
+      unreadWhisper: false,
+      personalBoardOpen: false,
+      pencilToolPickerVisible: false,
+      fingerWriting: false,
+      readerNotes: notes,
+      personalBoard,
+      appClipboard: new AppClipboard(),
+      sharedBoardQueue: new SharedBoardPendingQueue(),
+      readerCache: { dataUri: () => null, fileUrl: () => null },
+      api: null,
+      bindReaderNotes,
+      pageAvailable: () => true,
+      setPersonalBoardOpen: jest.fn(),
+      setPencilToolPickerVisible: jest.fn(),
+      setFingerWriting: jest.fn(),
+      setViewingTruthInHandbook: jest.fn(),
+      select: jest.fn(),
+      refreshNow: jest.fn(async () => {}),
+      release: jest.fn(async () => {}),
+      setReleasedNotice: jest.fn(),
+    };
+
+    const binding = {
+      pageKind: 'role' as const,
+      stage: <div data-testid="mock-stage" />,
+      displayPage: 2,
+      pageCount: 4,
+      cover: null,
+      hasCover: true,
+      onNavigate: jest.fn(),
+      onUnseal: jest.fn(),
+      jumpOpen: false,
+      onJump: jest.fn(),
+      penOpen: false,
+      onPen: jest.fn(),
+      onSpread: jest.fn(),
+      tip: null,
+      dismiss: jest.fn(),
+    };
+
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderPort
+            pages={binding}
+            openPdf={jest.fn()}
+            pdf={{
+              visible: false,
+              stage: 'pick',
+              totalPages: 4,
+              openedPages: 4,
+              progress: 0,
+              error: null,
+              onExportAll: jest.fn(),
+              onShare: jest.fn(),
+              onRetry: jest.fn(),
+              onClose: jest.fn(),
+            }}
+            justReconnected={false}
+            onDevices={jest.fn()}
+          />
+        </V2Provider>,
+      );
+    });
+
+    expect(bindReaderNotes).toHaveBeenCalledTimes(1);
+    expect(notesBindSpy).toHaveBeenCalledWith('sess-fallback-1', 'role-a', 'dev-9', 3);
+    expect(boardBindSpy).toHaveBeenCalledWith('sess-fallback-1', 'role-a', 3);
+  }));
 });

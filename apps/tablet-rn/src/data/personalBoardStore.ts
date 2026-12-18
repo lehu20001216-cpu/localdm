@@ -42,6 +42,11 @@ export interface SourceJumpValidationResult {
 export type PersonalBoardCommand =
   | { kind: 'add-stroke'; stroke: BoardStroke }
   | { kind: 'erase-strokes'; removed: Array<{ index: number; stroke: BoardStroke }> }
+  | {
+      kind: 'replace-strokes';
+      removed: Array<{ index: number; stroke: BoardStroke }>;
+      added: BoardStroke[];
+    }
   | { kind: 'add-entry'; entry: NotebookEntry }
   | {
       kind: 'move-entry';
@@ -292,12 +297,50 @@ export function computeBoardStrokesRenderSignature(strokes: readonly BoardStroke
     .join('\n');
 }
 
-function strokeGeometrySignature(stroke: Pick<BoardStroke, 'points'>): string {
-  const pts = stroke.points;
-  if (!pts.length) return '0';
-  const first = pts[0]!;
-  const last = pts[pts.length - 1]!;
-  return `${pts.length}:${Math.round(first.x)},${Math.round(first.y)}:${Math.round(last.x)},${Math.round(last.y)}`;
+export function strokeGeometryFingerprint(
+  stroke: Pick<BoardStroke, 'color' | 'width' | 'points'>,
+): string {
+  const first = stroke.points[0];
+  const last = stroke.points[stroke.points.length - 1];
+  return `${stroke.color}|${Math.round((stroke.width ?? 2.6) * 10)}|${stroke.points.length}|${Math.round(first?.x ?? 0)},${Math.round(first?.y ?? 0)}|${Math.round(last?.x ?? 0)},${Math.round(last?.y ?? 0)}`;
+}
+
+export function diffStrokesByFingerprint<T extends Pick<BoardStroke, 'color' | 'width' | 'points'>>(
+  prev: readonly T[],
+  next: readonly BoardStroke[],
+): {
+  kept: T[];
+  removed: Array<{ index: number; stroke: T }>;
+  added: BoardStroke[];
+} {
+  const prevMap = new Map<string, Array<{ index: number; stroke: T }>>();
+  prev.forEach((stroke, index) => {
+    const fp = strokeGeometryFingerprint(stroke);
+    const bucket = prevMap.get(fp);
+    if (bucket) bucket.push({ index, stroke });
+    else prevMap.set(fp, [{ index, stroke }]);
+  });
+
+  const added: BoardStroke[] = [];
+  const matchedIndices = new Set<number>();
+  for (const s of next) {
+    const fp = strokeGeometryFingerprint(s);
+    const bucket = prevMap.get(fp);
+    if (bucket && bucket.length > 0) {
+      const matched = bucket.shift()!;
+      matchedIndices.add(matched.index);
+    } else if (s.points.length > 0) {
+      added.push(s);
+    }
+  }
+
+  const kept: T[] = [];
+  const removed: Array<{ index: number; stroke: T }> = [];
+  prev.forEach((stroke, index) => {
+    if (matchedIndices.has(index)) kept.push(stroke);
+    else removed.push({ index, stroke });
+  });
+  return { kept, removed, added };
 }
 
 function sanitizeStoredBoardStrokes(raw: unknown): BoardStroke[] {
@@ -501,54 +544,54 @@ export class PersonalBoardStore {
 
   /**
    * 从 iOS 原生 PencilKit `onDrawingCommitted` 同步笔画：
-   * - 新增笔画自动触发「整笔落入贴图绑定」并进入统一撤销栈；
-   * - 原生橡皮擦除笔画也进入同一撤销栈，支持三指或顶栏撤销恢复。
+   * 按几何指纹双向比对增删，覆盖落笔、整笔擦除、像素橡皮拆段与套索挪动/缩放；
+   * 同一次回调里同时存在删除与新增时合并为单条 replace-strokes 命令，撤销可一次性还原。
    */
   syncFromNativeStrokes(nativeStrokes: readonly BoardStroke[]): boolean {
-    const prev = this._strokes;
-    if (nativeStrokes.length > prev.length) {
+    const { kept, removed, added } = diffStrokesByFingerprint(this._strokes, nativeStrokes);
+    if (removed.length === 0 && added.length === 0) return false;
+
+    if (removed.length === 0) {
       let changed = false;
-      for (let i = prev.length; i < nativeStrokes.length; i++) {
-        const added = nativeStrokes[i];
-        if (!added || !added.points.length) continue;
-        this.commitStroke({
-          color: added.color,
-          width: added.width,
-          highlighter: added.highlighter,
-          points: added.points,
-          authorRoleId: added.authorRoleId ?? this.scope.roleId,
+      for (const s of added) {
+        const committed = this.commitStroke({
+          color: s.color,
+          width: s.width,
+          highlighter: s.highlighter,
+          points: s.points,
+          authorRoleId: s.authorRoleId ?? this.scope.roleId,
         });
-        changed = true;
+        if (committed) changed = true;
       }
       return changed;
     }
 
-    if (nativeStrokes.length < prev.length) {
-      const remainingCounts = new Map<string, number>();
-      for (const s of nativeStrokes) {
-        const sig = strokeGeometrySignature(s);
-        remainingCounts.set(sig, (remainingCounts.get(sig) ?? 0) + 1);
-      }
-      const removed: Array<{ index: number; stroke: BoardStroke }> = [];
-      const kept: BoardStroke[] = [];
-      prev.forEach((stroke, index) => {
-        const sig = strokeGeometrySignature(stroke);
-        const count = remainingCounts.get(sig) ?? 0;
-        if (count > 0) {
-          remainingCounts.set(sig, count - 1);
-          kept.push(stroke);
-        } else {
-          removed.push({ index, stroke: cloneStroke(stroke) });
-        }
-      });
-      if (!removed.length) return false;
+    if (added.length === 0) {
+      const removedClones = removed.map((r) => ({ index: r.index, stroke: cloneStroke(r.stroke) }));
       this._strokes = kept;
       this.persistStrokes();
-      this.pushCommand({ kind: 'erase-strokes', removed });
+      this.pushCommand({ kind: 'erase-strokes', removed: removedClones });
       return true;
     }
 
-    return false;
+    const created: BoardStroke[] = added.map((s) => ({
+      id: `bs-${Date.now()}-${++nextBoardStrokeSeq}`,
+      color: s.color,
+      width: s.width,
+      highlighter: s.highlighter,
+      points: s.points.map((pt) => ({ ...pt })),
+      boundEntryId: this.findBindingStickerId(s),
+      authorRoleId: s.authorRoleId ?? this.scope.roleId,
+    }));
+    const removedClones = removed.map((r) => ({ index: r.index, stroke: cloneStroke(r.stroke) }));
+    this._strokes = [...kept, ...created];
+    this.persistStrokes();
+    this.pushCommand({
+      kind: 'replace-strokes',
+      removed: removedClones,
+      added: created.map(cloneStroke),
+    });
+    return true;
   }
 
   eraseStrokesAt(x: number, y: number, radius = 18): boolean {
@@ -747,6 +790,17 @@ export class PersonalBoardStore {
         this.persistStrokes();
         break;
       }
+      case 'replace-strokes': {
+        const addedIds = new Set(cmd.added.map((s) => s.id));
+        const next = this._strokes.filter((s) => !addedIds.has(s.id));
+        const sorted = [...cmd.removed].sort((a, b) => a.index - b.index);
+        for (const item of sorted) {
+          next.splice(Math.min(item.index, next.length), 0, cloneStroke(item.stroke));
+        }
+        this._strokes = next;
+        this.persistStrokes();
+        break;
+      }
       case 'add-entry': {
         this.readerNotes.removeEntry(cmd.entry.id);
         break;
@@ -803,6 +857,15 @@ export class PersonalBoardStore {
       case 'erase-strokes': {
         const removeIds = new Set(cmd.removed.map((r) => r.stroke.id));
         this._strokes = this._strokes.filter((s) => !removeIds.has(s.id));
+        this.persistStrokes();
+        break;
+      }
+      case 'replace-strokes': {
+        const removeIds = new Set(cmd.removed.map((r) => r.stroke.id));
+        this._strokes = [
+          ...this._strokes.filter((s) => !removeIds.has(s.id)),
+          ...cmd.added.map(cloneStroke),
+        ];
         this.persistStrokes();
         break;
       }
