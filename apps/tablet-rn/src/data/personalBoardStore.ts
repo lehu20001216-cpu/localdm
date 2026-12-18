@@ -279,6 +279,19 @@ export function parseNativeBoardStrokesJson(json: string): BoardStroke[] {
   }
 }
 
+export function computeBoardStrokesRenderSignature(strokes: readonly BoardStroke[]): string {
+  if (!strokes.length) return '';
+  return strokes
+    .map((stroke) => {
+      const tool = stroke.highlighter ? 'marker' : 'pen';
+      const color = (stroke.color || '#f4f1e6').trim().toLowerCase();
+      const width = Number.isFinite(stroke.width) && stroke.width > 0 ? Math.round(stroke.width * 100) : 260;
+      const pts = stroke.points.map((pt) => `${Math.round(pt.x * 100)},${Math.round(pt.y * 100)}`).join(';');
+      return `${tool}|${color}|${width}|${pts}`;
+    })
+    .join('\n');
+}
+
 function strokeGeometrySignature(stroke: Pick<BoardStroke, 'points'>): string {
   const pts = stroke.points;
   if (!pts.length) return '0';

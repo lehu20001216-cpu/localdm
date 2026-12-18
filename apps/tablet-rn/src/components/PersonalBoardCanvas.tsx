@@ -15,6 +15,7 @@ import { requireNativeViewManager } from 'expo-modules-core';
 import { BoardCanvasBridge, isNativeBoardCanvasAvailable } from '../data/nativeBridge';
 import type { NotebookEntry } from '../data/readerNotes';
 import {
+  computeBoardStrokesRenderSignature,
   parseNativeBoardStrokesJson,
   resolveBoardEntriesWithLayout,
   serializeBoardStrokesToNativeJson,
@@ -62,6 +63,10 @@ function getNativeBoardView(): React.ComponentType<Record<string, unknown>> | nu
   } catch {
     return null;
   }
+}
+
+export function isPersonalBoardNativeActive(): boolean {
+  return Boolean(getNativeBoardView());
 }
 
 function isEntryDimmed(entry: NotebookEntry, onlyCurrentPage: boolean, currentPageNum: number | null): boolean {
@@ -265,7 +270,7 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
   const [nativeEditEntryId, setNativeEditEntryId] = useState<string | null>(null);
   const [nativeEditDraft, setNativeEditDraft] = useState('');
   const draftPointsRef = useRef<BoardStrokePoint[]>([]);
-  const lastNativeStrokeJsonRef = useRef<string | null>(null);
+  const lastNativeStrokeSigRef = useRef<string | null>(null);
 
   const laidOut = useMemo(() => resolveBoardEntriesWithLayout(props.entries), [props.entries]);
 
@@ -289,22 +294,23 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
     );
   }, [nativeActive, laidOut, props.onlyCurrentPage, props.currentPageNum]);
 
-  const serializedStrokesJson = useMemo(
-    () => (nativeActive ? serializeBoardStrokesToNativeJson(props.strokes) : ''),
+  const strokesRenderSignature = useMemo(
+    () => (nativeActive ? computeBoardStrokesRenderSignature(props.strokes) : ''),
     [nativeActive, props.strokes],
   );
 
   // Sync JS stroke state (undo/redo/move-bound/clear/initial load) -> native PKCanvasView
+  // Compare pure render signature (ignoring id/boundEntryId/authorRoleId) so native draws never echo back.
   useEffect(() => {
     if (!nativeActive) return;
-    if (lastNativeStrokeJsonRef.current === serializedStrokesJson) return;
-    lastNativeStrokeJsonRef.current = serializedStrokesJson;
+    if (lastNativeStrokeSigRef.current === strokesRenderSignature) return;
+    lastNativeStrokeSigRef.current = strokesRenderSignature;
     if (props.strokes.length === 0) {
       void BoardCanvasBridge.clearCanvas('personal');
     } else {
-      void BoardCanvasBridge.applyStrokes('personal', serializedStrokesJson);
+      void BoardCanvasBridge.applyStrokes('personal', serializeBoardStrokesToNativeJson(props.strokes));
     }
-  }, [nativeActive, props.strokes.length, serializedStrokesJson]);
+  }, [nativeActive, props.strokes, strokesRenderSignature]);
 
   // Sync unified undo/redo availability -> native LocalDmBoardBridgedUndoManager
   useEffect(() => {
@@ -379,7 +385,7 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
             const rawJson = ev?.nativeEvent?.json;
             if (typeof rawJson !== 'string') return;
             const parsed = parseNativeBoardStrokesJson(rawJson);
-            lastNativeStrokeJsonRef.current = serializeBoardStrokesToNativeJson(parsed);
+            lastNativeStrokeSigRef.current = computeBoardStrokesRenderSignature(parsed);
             if (props.onSyncNativeStrokes) {
               props.onSyncNativeStrokes(parsed);
             } else if (parsed.length > props.strokes.length) {

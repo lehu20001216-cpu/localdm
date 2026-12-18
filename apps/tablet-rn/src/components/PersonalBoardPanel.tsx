@@ -5,7 +5,11 @@ import type { BoardStroke, BoardStrokePoint } from '../data/personalBoardStore';
 import { ExtraIconButton } from '../v2-pages/icons';
 import { IconButton, V2Pressable } from '../v2/kit';
 import { SONG, mix, useV2 } from '../v2/theme';
-import { PersonalBoardCanvas, type BoardToolMode } from './PersonalBoardCanvas';
+import {
+  isPersonalBoardNativeActive,
+  PersonalBoardCanvas,
+  type BoardToolMode,
+} from './PersonalBoardCanvas';
 
 export type PersonalBoardViewMode = 'canvas' | 'list';
 
@@ -102,6 +106,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
   const [composerOpen, setComposerOpen] = useState(false);
   const [draftText, setDraftText] = useState('');
   const [focusedEntryId, setFocusedEntryId] = useState<string | null>(null);
+  const nativeActive = isPersonalBoardNativeActive();
 
   const pageGroups = useMemo(
     () => buildPageGroups(props.entries, onlyCurrentPage, props.currentPageNum),
@@ -301,7 +306,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
             }}
           />
 
-          {/* Compact bottom tool bar for Web/fallback pen, eraser, scroll & clear */}
+          {/* Compact bottom tool bar: trimmed to hint + clear when native PKToolPicker is active */}
           <View
             testID="personal-board-toolbar"
             style={[
@@ -313,61 +318,72 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
               },
             ]}
           >
-            <V2Pressable
-              testID="personal-board-tool-scroll"
-              accessibilityRole="button"
-              accessibilityLabel="滚动模式"
-              onPress={() => setToolMode('scroll')}
-              style={[styles.toolChip, toolMode === 'scroll' ? { backgroundColor: 'rgba(237,209,154,0.2)' } : null]}
-            >
-              <Text style={{ fontFamily: SONG, fontSize: 13, color: toolMode === 'scroll' ? c.acc : c.ink2 }}>
-                浏览
+            {nativeActive ? (
+              <Text
+                testID="personal-board-native-hint"
+                style={{ fontFamily: SONG, fontSize: 12, color: c.ink3, paddingHorizontal: 6 }}
+              >
+                手写笔直写
               </Text>
-            </V2Pressable>
-            <V2Pressable
-              testID="personal-board-tool-pen"
-              accessibilityRole="button"
-              accessibilityLabel="黑板写字"
-              onPress={() => setToolMode('pen')}
-              style={[styles.toolChip, toolMode === 'pen' ? { backgroundColor: 'rgba(237,209,154,0.2)' } : null]}
-            >
-              <Text style={{ fontFamily: SONG, fontSize: 13, color: toolMode === 'pen' ? c.acc : c.ink2 }}>
-                写字
-              </Text>
-            </V2Pressable>
-            <V2Pressable
-              testID="personal-board-tool-eraser"
-              accessibilityRole="button"
-              accessibilityLabel="黑板橡皮"
-              onPress={() => setToolMode('eraser')}
-              style={[styles.toolChip, toolMode === 'eraser' ? { backgroundColor: 'rgba(237,209,154,0.2)' } : null]}
-            >
-              <Text style={{ fontFamily: SONG, fontSize: 13, color: toolMode === 'eraser' ? c.acc : c.ink2 }}>
-                橡皮
-              </Text>
-            </V2Pressable>
-            <View style={styles.colorRow}>
-              {BOARD_PEN_COLORS.map((hex) => (
+            ) : (
+              <>
                 <V2Pressable
-                  key={hex}
-                  testID={`personal-board-color-${hex.slice(1)}`}
+                  testID="personal-board-tool-scroll"
                   accessibilityRole="button"
-                  accessibilityLabel={`选择笔色 ${hex}`}
-                  onPress={() => {
-                    setPenColor(hex);
-                    setToolMode('pen');
-                  }}
-                  style={[
-                    styles.colorDot,
-                    {
-                      backgroundColor: hex,
-                      borderColor: penColor === hex ? c.acc : 'rgba(255,255,255,0.25)',
-                      borderWidth: penColor === hex ? 2 : 1,
-                    },
-                  ]}
-                />
-              ))}
-            </View>
+                  accessibilityLabel="滚动模式"
+                  onPress={() => setToolMode('scroll')}
+                  style={[styles.toolChip, toolMode === 'scroll' ? { backgroundColor: 'rgba(237,209,154,0.2)' } : null]}
+                >
+                  <Text style={{ fontFamily: SONG, fontSize: 13, color: toolMode === 'scroll' ? c.acc : c.ink2 }}>
+                    浏览
+                  </Text>
+                </V2Pressable>
+                <V2Pressable
+                  testID="personal-board-tool-pen"
+                  accessibilityRole="button"
+                  accessibilityLabel="黑板写字"
+                  onPress={() => setToolMode('pen')}
+                  style={[styles.toolChip, toolMode === 'pen' ? { backgroundColor: 'rgba(237,209,154,0.2)' } : null]}
+                >
+                  <Text style={{ fontFamily: SONG, fontSize: 13, color: toolMode === 'pen' ? c.acc : c.ink2 }}>
+                    写字
+                  </Text>
+                </V2Pressable>
+                <V2Pressable
+                  testID="personal-board-tool-eraser"
+                  accessibilityRole="button"
+                  accessibilityLabel="黑板橡皮"
+                  onPress={() => setToolMode('eraser')}
+                  style={[styles.toolChip, toolMode === 'eraser' ? { backgroundColor: 'rgba(237,209,154,0.2)' } : null]}
+                >
+                  <Text style={{ fontFamily: SONG, fontSize: 13, color: toolMode === 'eraser' ? c.acc : c.ink2 }}>
+                    橡皮
+                  </Text>
+                </V2Pressable>
+                <View style={styles.colorRow}>
+                  {BOARD_PEN_COLORS.map((hex) => (
+                    <V2Pressable
+                      key={hex}
+                      testID={`personal-board-color-${hex.slice(1)}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`选择笔色 ${hex}`}
+                      onPress={() => {
+                        setPenColor(hex);
+                        setToolMode('pen');
+                      }}
+                      style={[
+                        styles.colorDot,
+                        {
+                          backgroundColor: hex,
+                          borderColor: penColor === hex ? c.acc : 'rgba(255,255,255,0.25)',
+                          borderWidth: penColor === hex ? 2 : 1,
+                        },
+                      ]}
+                    />
+                  ))}
+                </View>
+              </>
+            )}
             <V2Pressable
               testID="personal-board-clear-btn"
               accessibilityRole="button"

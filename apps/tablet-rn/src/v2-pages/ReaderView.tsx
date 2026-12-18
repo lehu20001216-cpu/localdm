@@ -2730,7 +2730,7 @@ export function ReaderView(p: ReaderViewProps) {
               bottom: 0,
               right: 0,
               width: personalBoardWidth,
-              zIndex: 45,
+              zIndex: 55,
             },
             personalBoardAnimStyle,
           ]}

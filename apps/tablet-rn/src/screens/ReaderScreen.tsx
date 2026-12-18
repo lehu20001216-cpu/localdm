@@ -3494,9 +3494,9 @@ function FullscreenReaderOverlay({
       onClose={onClose}
       style={
         splitBoard
-          ? [{ position: 'absolute', left: 0, top: 0, bottom: 0, width: fsAvailW, zIndex: 50 }]
+          ? [{ position: 'absolute', left: 0, top: 0, bottom: 0, width: fsAvailW, zIndex: 40 }]
           : Platform.OS === 'web'
-            ? [StyleSheet.absoluteFill, { zIndex: 50 }]
+            ? [StyleSheet.absoluteFill, { zIndex: isRole && app.personalBoardOpen ? 40 : 50 }]
             : undefined
       }
     >

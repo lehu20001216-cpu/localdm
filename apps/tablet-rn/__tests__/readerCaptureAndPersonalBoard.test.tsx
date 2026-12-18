@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import { AppClipboard } from '../src/data/appClipboard';
 import {
   PersonalBoardStore,
+  computeBoardStrokesRenderSignature,
   isStrokeFullyInsideRect,
   resolveBoardEntriesWithLayout,
   validateSourceJumpBack,
@@ -10,6 +11,7 @@ import { captureReaderPageRegion, executeReaderCaptureAction } from '../src/data
 import { ReaderNotes } from '../src/data/readerNotes';
 import { SharedBoardPendingQueue } from '../src/data/sharedBoardQueue';
 import { PersonalBoardCanvas } from '../src/components/PersonalBoardCanvas';
+import { PersonalBoardPanel } from '../src/components/PersonalBoardPanel';
 import { ReaderPort } from '../src/screens/ReaderPort';
 import { ReaderScreen } from '../src/screens/ReaderScreen';
 import { V2Provider } from '../src/v2/theme';
@@ -745,6 +747,7 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     const portraitBoardStyle = JSON.parse(container.querySelector('[data-testid="reader-personal-board-container"]')!.getAttribute('data-style')!);
     expect(portraitBoardStyle.width).toBeGreaterThanOrEqual(320);
     expect(portraitBoardStyle.width).toBeLessThan(768);
+    expect(portraitBoardStyle.zIndex).toBeGreaterThan(50);
   }));
 
   test('ReaderPort + ReaderScreen 真实入口：横屏个人黑板打开时读本收缩左半边无侧页露出，全屏放大锁在左半边且禁用点空白关闭', withDom(async (container, root) => {
@@ -1163,7 +1166,10 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     expect(mockBoardCanvasBridge.syncUndoState).toHaveBeenCalledWith('personal', true, false);
     expect(mockBoardCanvasBridge.scrollToPoint).toHaveBeenCalledWith('personal', 100, 120);
 
-    // 模拟原生 PKCanvasView 提交一笔完全落在贴图内部的笔迹
+    // 模拟原生 PKCanvasView 提交一笔完全落在贴图内部的笔迹（真实 Swift LocalDmBoardColorDTO {r,g,b,a} + id="pk-0"）
+    mockBoardCanvasBridge.applyStrokes.mockClear();
+    mockBoardCanvasBridge.clearCanvas.mockClear();
+    const initialApplyCalls = mockBoardCanvasBridge.applyStrokes.mock.calls.length;
     await act(async () => {
       lastNativeBoardProps!.onDrawingCommitted({
         nativeEvent: {
@@ -1171,12 +1177,34 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
             version: 1,
             strokes: [
               {
-                id: 'native-s-1',
+                id: 'pk-0',
                 inkType: 'pen',
-                color: '#c0392b',
+                color: { r: 192 / 255, g: 57 / 255, b: 43 / 255, a: 1 },
+                boundEntryId: null,
+                authorRoleId: null,
                 points: [
-                  { x: 140, y: 160, width: 3 },
-                  { x: 220, y: 200, width: 3 },
+                  {
+                    x: 140,
+                    y: 160,
+                    timeOffset: 0,
+                    width: 3,
+                    height: 3,
+                    opacity: 1,
+                    force: 0.72,
+                    azimuth: 0.3,
+                    altitude: 1.1,
+                  },
+                  {
+                    x: 220,
+                    y: 200,
+                    timeOffset: 0.016,
+                    width: 3,
+                    height: 3,
+                    opacity: 1,
+                    force: 0.85,
+                    azimuth: 0.35,
+                    altitude: 1.05,
+                  },
                 ],
               },
             ],
@@ -1185,16 +1213,40 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
       });
     });
 
+    // PersonalBoardStore 入库并分配新 id（bs-...）与 boundEntryId/authorRoleId
     expect(personalBoard.strokes).toHaveLength(1);
-    expect(personalBoard.strokes[0]!.boundEntryId).toBe(sticker.id);
+    const committed = personalBoard.strokes[0]!;
+    expect(committed.id).toMatch(/^bs-/);
+    expect(committed.color).toBe('#c0392b');
+    expect(committed.boundEntryId).toBe(sticker.id);
+    expect(committed.authorRoleId).toBe('role-a');
 
-    // 挪动贴图带动绑定笔迹变化 -> JS 应通过 applyStrokes 同步新坐标回原生画布
-    mockBoardCanvasBridge.applyStrokes.mockClear();
+    // 纯渲染签名忽略 id / boundEntryId / authorRoleId
+    expect(
+      computeBoardStrokesRenderSignature([
+        { ...committed, id: 'pk-0', boundEntryId: null, authorRoleId: null },
+      ]),
+    ).toBe(computeBoardStrokesRenderSignature([committed]));
+
+    // 专门防回环断言：状态更新触发重新渲染后，applyStrokes 调用次数绝不增加
+    await renderNativeCanvas(null);
+    expect(mockBoardCanvasBridge.applyStrokes).toHaveBeenCalledTimes(initialApplyCalls);
+    expect(mockBoardCanvasBridge.clearCanvas).not.toHaveBeenCalled();
+
+    // 挪动贴图带动绑定笔迹平移 -> 真正发生画布内容变化，applyStrokes 才被调用
     await act(async () => {
       personalBoard.moveEntry(sticker.id, 160, 180);
     });
     await renderNativeCanvas(null);
-    expect(mockBoardCanvasBridge.applyStrokes).toHaveBeenCalledWith('personal', expect.any(String));
+    expect(mockBoardCanvasBridge.applyStrokes).toHaveBeenCalledTimes(initialApplyCalls + 1);
+    expect(mockBoardCanvasBridge.applyStrokes).toHaveBeenLastCalledWith('personal', expect.any(String));
+
+    // 执行撤销挪图 -> 绑定笔迹坐标恢复，applyStrokes 再次被调用
+    await act(async () => {
+      personalBoard.undo();
+    });
+    await renderNativeCanvas(null);
+    expect(mockBoardCanvasBridge.applyStrokes).toHaveBeenCalledTimes(initialApplyCalls + 2);
 
     // 清空画板 -> 应调用 Native clearCanvas
     mockBoardCanvasBridge.clearCanvas.mockClear();
@@ -1202,7 +1254,43 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
       personalBoard.clearBoard();
     });
     await renderNativeCanvas(null);
-    expect(mockBoardCanvasBridge.clearCanvas).toHaveBeenCalled();
+    expect(mockBoardCanvasBridge.clearCanvas).toHaveBeenCalledTimes(1);
+
+    // iOS 启用原生 PKToolPicker 时，PersonalBoardPanel 底部工具条收起 JS 备用按钮，仅保留提示与清空
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <PersonalBoardPanel
+            entries={notes.entries}
+            strokes={personalBoard.strokes}
+            currentPageNum={2}
+            canUndo={personalBoard.canUndo}
+            canRedo={personalBoard.canRedo}
+            hasClipboardItem={false}
+            showToolPicker
+            onAddTextBox={jest.fn()}
+            onCommitStroke={jest.fn()}
+            onSyncNativeStrokes={(strokes) => personalBoard.syncFromNativeStrokes(strokes)}
+            onEraseAt={jest.fn()}
+            onMoveEntry={jest.fn()}
+            onUpdateEntryText={jest.fn()}
+            onDeleteEntry={jest.fn()}
+            onUndo={jest.fn()}
+            onRedo={jest.fn()}
+            onClearBoard={jest.fn()}
+            onPasteFromClipboard={jest.fn()}
+            onJumpToSource={jest.fn()}
+            onClose={jest.fn()}
+          />
+        </V2Provider>,
+      );
+    });
+    expect(container.querySelector('[data-testid="personal-board-native-hint"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="personal-board-clear-btn"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="personal-board-tool-scroll"]')).toBeNull();
+    expect(container.querySelector('[data-testid="personal-board-tool-pen"]')).toBeNull();
+    expect(container.querySelector('[data-testid="personal-board-tool-eraser"]')).toBeNull();
+    expect(container.querySelector('[data-testid="personal-board-color-f4f1e6"]')).toBeNull();
 
     mockPlatformOS = 'web';
     mockNativeBoardAvailable = false;
