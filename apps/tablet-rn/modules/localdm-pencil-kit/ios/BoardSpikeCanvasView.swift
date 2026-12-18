@@ -1,6 +1,7 @@
 import ExpoModulesCore
 import PencilKit
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 // MARK: - Bridged UndoManager (Boundary 9)
 
@@ -76,9 +77,6 @@ final class BoardSpikeBridgedUndoManager: UndoManager {
 
 final class BoardSpikePKCanvasView: PKCanvasView {
   let bridgedUndoManager = BoardSpikeBridgedUndoManager()
-  /// When finger drawing is enabled, returns true if a finger touch at `point`
-  /// lands on a sticker/text box and should NOT produce ink (Apple Pencil still writes).
-  var shouldBlockFingerInkAt: ((CGPoint) -> Bool)?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -101,19 +99,78 @@ final class BoardSpikePKCanvasView: PKCanvasView {
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
     false
   }
+}
 
-  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    if let shouldBlockFingerInkAt, shouldBlockFingerInkAt(point),
-       let touches = event?.allTouches, !touches.isEmpty {
-      let beganTouches = touches.filter { $0.phase == .began }
-      let candidateTouches = beganTouches.isEmpty ? Array(touches) : beganTouches
-      let hasPencil = candidateTouches.contains { $0.type == .pencil }
-      let hasFinger = candidateTouches.contains { $0.type == .direct }
-      if hasFinger && !hasPencil {
-        return nil
+/// Lightweight direct-touch tracker attached to `BoardSpikeCanvasView` that monitors
+/// active finger touches landing inside `elementsLayer` so `PKCanvasView.drawingPolicy`
+/// switches to `.pencilOnly` while any finger is on an element (preventing finger ink on
+/// stickers/text boxes without ever swallowing simultaneous Apple Pencil strokes).
+private final class BoardSpikeElementFingerTrackerGestureRecognizer: UIGestureRecognizer {
+  private(set) var activeTouchIds: Set<ObjectIdentifier> = []
+  var isTouchOnElement: ((UITouch) -> Bool)?
+  var onActiveTouchesChanged: (() -> Void)?
+
+  var hasActiveElementFingers: Bool {
+    !activeTouchIds.isEmpty
+  }
+
+  override init(target: Any?, action: Selector?) {
+    super.init(target: target, action: action)
+    allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
+    cancelsTouchesInView = false
+    delaysTouchesBegan = false
+    delaysTouchesEnded = false
+  }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesBegan(touches, with: event)
+    var didInsert = false
+    for touch in touches where touch.type == .direct {
+      if isTouchOnElement?(touch) == true {
+        activeTouchIds.insert(ObjectIdentifier(touch))
+        didInsert = true
       }
     }
-    return super.hitTest(point, with: event)
+    if didInsert {
+      onActiveTouchesChanged?()
+    }
+  }
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesEnded(touches, with: event)
+    removeTouches(touches)
+  }
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesCancelled(touches, with: event)
+    removeTouches(touches)
+  }
+
+  override func reset() {
+    super.reset()
+    if !activeTouchIds.isEmpty {
+      activeTouchIds.removeAll()
+      onActiveTouchesChanged?()
+    }
+  }
+
+  func clearActiveTouches() {
+    if !activeTouchIds.isEmpty {
+      activeTouchIds.removeAll()
+      onActiveTouchesChanged?()
+    }
+  }
+
+  private func removeTouches(_ touches: Set<UITouch>) {
+    var didRemove = false
+    for touch in touches {
+      if activeTouchIds.remove(ObjectIdentifier(touch)) != nil {
+        didRemove = true
+      }
+    }
+    if didRemove {
+      onActiveTouchesChanged?()
+    }
   }
 }
 
@@ -821,6 +878,7 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
   private let elementLongPressDrag = UILongPressGestureRecognizer()
   private let elementSingleTap = UITapGestureRecognizer()
   private let elementDoubleTap = UITapGestureRecognizer()
+  private let elementFingerTracker = BoardSpikeElementFingerTrackerGestureRecognizer()
 
   private var elementViewsById: [String: BoardSpikeElementContainerView] = [:]
   private var activeDraggingView: BoardSpikeElementContainerView?
@@ -912,11 +970,6 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     canvasView.drawingPolicy = .pencilOnly
     canvasView.delegate = self
     canvasView.tool = PKInkingTool(.pen, color: UIColor(white: 0.96, alpha: 1.0), width: 4.5)
-    canvasView.shouldBlockFingerInkAt = { [weak self] pointInCanvas in
-      guard let self, self.allowFingerDrawing else { return false }
-      let ptInElements = self.canvasView.convert(pointInCanvas, to: self.elementsLayer)
-      return self.hitTestElement(at: ptInElements) != nil
-    }
     contentContainer.addSubview(canvasView)
   }
 
@@ -926,6 +979,19 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     // Scroll & zoom respond ONLY to fingers, never Apple Pencil.
     scrollView.panGestureRecognizer.allowedTouchTypes = fingerOnly
     scrollView.pinchGestureRecognizer?.allowedTouchTypes = fingerOnly
+
+    // Track active finger touches landing on elements so finger drawing never inks on elements
+    // while Apple Pencil continues to draw uninterrupted.
+    elementFingerTracker.isTouchOnElement = { [weak self] touch in
+      guard let self else { return false }
+      let ptInElements = touch.location(in: self.elementsLayer)
+      return self.hitTestElement(at: ptInElements) != nil
+    }
+    elementFingerTracker.onActiveTouchesChanged = { [weak self] in
+      self?.updateDrawingPolicy()
+    }
+    elementFingerTracker.delegate = self
+    addGestureRecognizer(elementFingerTracker)
 
     // Boundary 8: Long press (~0.5s) on sticker/text box with finger enters drag mode.
     elementLongPressDrag.minimumPressDuration = 0.5
@@ -978,8 +1044,11 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
       if !instanceId.isEmpty {
         registerAndNotifyReady()
       }
-    } else if !instanceId.isEmpty {
-      BoardSpikeCanvasManager.shared.unregister(self, instanceId: instanceId)
+    } else {
+      elementFingerTracker.clearActiveTouches()
+      if !instanceId.isEmpty {
+        BoardSpikeCanvasManager.shared.unregister(self, instanceId: instanceId)
+      }
     }
   }
 
@@ -1015,7 +1084,8 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     let canvasInteractive = !isReadOnly && editingTextBox == nil
     canvasView.isUserInteractionEnabled = canvasInteractive
     canvasView.drawingGestureRecognizer.isEnabled = canvasInteractive
-    canvasView.drawingPolicy = allowFingerDrawing ? .anyInput : .pencilOnly
+    elementFingerTracker.isEnabled = !isReadOnly
+    updateDrawingPolicy()
 
     // Finger default pans canvas with 1 finger; when finger drawing is on, require 2 fingers to pan.
     scrollView.panGestureRecognizer.minimumNumberOfTouches = allowFingerDrawing ? 2 : 1
@@ -1053,8 +1123,12 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
 
     let incomingIds = Set(items.map(\.id))
     for (existingId, view) in elementViewsById where !incomingIds.contains(existingId) {
-      if let textBox = view as? BoardSpikeTextBoxView, editingTextBox === textBox {
-        finishEditingTextBox(textBox, committedText: nil)
+      if let textBox = view as? BoardSpikeTextBoxView {
+        textBox.onTextCommitted = nil
+        textBox.endEditingIfNeeded()
+        if editingTextBox === textBox {
+          finishEditingTextBox(textBox, committedText: nil)
+        }
       }
       view.removeFromSuperview()
       elementViewsById.removeValue(forKey: existingId)
@@ -1104,6 +1178,17 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     return nil
   }
 
+  private func updateDrawingPolicy() {
+    let shouldAllowFinger = allowFingerDrawing
+      && !isReadOnly
+      && editingTextBox == nil
+      && !elementFingerTracker.hasActiveElementFingers
+    let targetPolicy: PKCanvasViewDrawingPolicy = shouldAllowFinger ? .anyInput : .pencilOnly
+    if canvasView.drawingPolicy != targetPolicy {
+      canvasView.drawingPolicy = targetPolicy
+    }
+  }
+
   private func beginEditingTextBox(_ textBox: BoardSpikeTextBoxView) {
     if let previous = editingTextBox, previous !== textBox {
       previous.endEditingIfNeeded()
@@ -1114,6 +1199,7 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     // cursor/selection and Apple Pencil can use system Scribble inside UITextView.
     canvasView.isUserInteractionEnabled = false
     canvasView.drawingGestureRecognizer.isEnabled = false
+    updateDrawingPolicy()
     textBox.beginEditing()
   }
 
@@ -1123,6 +1209,7 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     }
     canvasView.isUserInteractionEnabled = !isReadOnly
     canvasView.drawingGestureRecognizer.isEnabled = !isReadOnly
+    updateDrawingPolicy()
     if let committedText {
       onElementTextChanged(["id": textBox.elementId, "text": committedText])
     }
@@ -1138,6 +1225,7 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     editingTextBox = nil
     canvasView.isUserInteractionEnabled = !isReadOnly
     canvasView.drawingGestureRecognizer.isEnabled = !isReadOnly
+    updateDrawingPolicy()
     if !isReadOnly {
       canvasView.becomeFirstResponder()
     }
@@ -1165,6 +1253,9 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     _ gestureRecognizer: UIGestureRecognizer,
     shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
   ) -> Bool {
+    if gestureRecognizer === elementFingerTracker || otherGestureRecognizer === elementFingerTracker {
+      return true
+    }
     // Allow Apple Pencil drawing on PKCanvasView simultaneously while a finger drags an element!
     if (gestureRecognizer === elementLongPressDrag && otherGestureRecognizer === canvasView.drawingGestureRecognizer) ||
        (gestureRecognizer === canvasView.drawingGestureRecognizer && otherGestureRecognizer === elementLongPressDrag) {
