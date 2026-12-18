@@ -2,7 +2,7 @@ import { LiveEvents, type LiveEventsConnector } from '../src/data/liveEvents';
 import { ReaderNotes, SCRATCH_WRITE_DEBOUNCE_MS } from '../src/data/readerNotes';
 import * as storage from '../src/data/storage';
 import { getPref, resetMemoryKeyValueStore, setPref } from '../src/data/storage';
-import { readerInkPage } from '../src/utils/readerLayout';
+import { parseNativeInkPageKey, readerInkPage } from '../src/utils/readerLayout';
 
 describe('ReaderNotes 笔记隔离与 LiveEvents 事件流', () => {
   beforeEach(() => {
@@ -194,6 +194,45 @@ describe('ReaderNotes 笔记隔离与 LiveEvents 事件流', () => {
     notes.removeEntry(page2EntryId);
     expect(notes.annotatedPages().has(2)).toBe(false);
     expect([...notes.annotatedPages()].sort((a, b) => a - b)).toEqual([handbookKey, 5]);
+  });
+
+  test('parseNativeInkPageKey 解析合法页键并拒绝非法输入', () => {
+    expect(parseNativeInkPageKey('role_3')).toBe(3);
+    expect(parseNativeInkPageKey('handbook_2')).toBe(readerInkPage('handbook', 2));
+    expect(parseNativeInkPageKey('truth_1')).toBe(readerInkPage('truth', 1));
+    expect(parseNativeInkPageKey(' role_12 ')).toBe(12);
+    expect(parseNativeInkPageKey('')).toBeNull();
+    expect(parseNativeInkPageKey('role_0')).toBeNull();
+    expect(parseNativeInkPageKey('other_3')).toBeNull();
+    expect(parseNativeInkPageKey('role_3.5')).toBeNull();
+    expect(parseNativeInkPageKey('3')).toBeNull();
+  });
+
+  test('ReaderNotes 合并原生 PencilKit 批注页并响应单页更新、清空与重绑定', async () => {
+    const notes = new ReaderNotes();
+    await notes.bind('session-pk', 'role-a');
+    const handbookKey = readerInkPage('handbook', 2);
+
+    // 1. Hydrate from native store (listAnnotatedPages)
+    notes.setNativeAnnotatedPages([3, handbookKey]);
+    expect([...notes.annotatedPages()].sort((a, b) => a - b)).toEqual([handbookKey, 3]);
+
+    // 2. Live drawing presence callback adds/removes page
+    notes.setNativePageAnnotated(5, true);
+    expect(notes.annotatedPages().has(5)).toBe(true);
+
+    // Undo / erase last stroke removes page from annotatedPages
+    notes.setNativePageAnnotated(5, false);
+    expect(notes.annotatedPages().has(5)).toBe(false);
+
+    // 3. Clearing strokes on a page clears its native annotated flag too
+    notes.clearPageStrokes(3);
+    expect(notes.annotatedPages().has(3)).toBe(false);
+    expect(notes.annotatedPages().has(handbookKey)).toBe(true);
+
+    // 4. Rebinding to another role/session clears stale native annotated pages
+    await notes.bind('session-pk', 'role-b');
+    expect([...notes.annotatedPages()]).toEqual([]);
   });
 
   test('随手草稿防抖落盘并在重建实例后恢复，且与现有笔记键向后兼容', async () => {

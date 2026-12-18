@@ -114,6 +114,8 @@ export interface ReaderViewProps {
   penTool: PenTool;
   penColor: string;
   penBarOpen: boolean;
+  /** 笔工具是否处于激活态（iPad 原生 PencilKit 时与 JS penBarOpen 解耦） */
+  penActive?: boolean;
   fingerWriting: boolean;
   canUndo: boolean;
   canRedo: boolean;
@@ -939,6 +941,7 @@ export function ReaderView(p: ReaderViewProps) {
   }, [zoomIndex, p.fingerWriting, p.penBarOpen, stepPage]);
 
   const hideChrome = Boolean(p.hideChrome);
+  const penActive = p.penActive ?? p.penBarOpen;
   const penToolbarVisible =
     !hideChrome &&
     p.penBarOpen &&
@@ -1312,7 +1315,7 @@ export function ReaderView(p: ReaderViewProps) {
                 testID="zoom-pen-btn"
                 icon="pen"
                 label="笔"
-                on={p.penBarOpen}
+                on={penActive}
                 onPress={p.onTogglePenBar}
               />
               <ExtraIconButton
@@ -1920,7 +1923,7 @@ export function ReaderView(p: ReaderViewProps) {
                 onPress={p.onOpenPdf}
               />
             )}
-            {p.stageSlot && p.penBarOpen && canMarkActivePage && (
+            {p.stageSlot && penActive && canMarkActivePage && (
               <HoldIconButton testID="reader-clear-ink-hold" holdMs={1200} icon="trash" label="清空本页笔迹"
                 onDone={() => p.onClearPage(activeKey)} />
             )}
@@ -1928,7 +1931,7 @@ export function ReaderView(p: ReaderViewProps) {
               testID="reader-pen-btn"
               icon="pen"
               label="笔"
-              on={p.penBarOpen}
+              on={penActive}
               onPress={p.onTogglePenBar}
             />
           </>
