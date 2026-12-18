@@ -1,4 +1,4 @@
-# 开发期快速部署脚本：不出安装包，直接 dotnet publish + robocopy 同步进本机安装目录（带备份与一键回滚）。
+﻿# 开发期快速部署脚本：不出安装包，直接 dotnet publish + robocopy 同步进本机安装目录（带备份与一键回滚）。
 #
 # 用法：
 #   pwsh -File scripts/dev-deploy.ps1
@@ -86,6 +86,16 @@ $sw = [Diagnostics.Stopwatch]::StartNew()
 $unmergedBranches = @(git -C $repoRoot for-each-ref --no-merged=HEAD --format='%(refname:short)' refs/heads 2>$null | Where-Object { $_ -and $_ -notmatch '^materials/' })
 if ($unmergedBranches.Count -gt 0) {
     Write-Host "==> 注意：以下本地分支尚未合入当前分支（请确认是否需要先合并）：$($unmergedBranches -join ', ')" -ForegroundColor Yellow
+}
+
+# 预检：提醒 HEAD 相对 origin/main 的领先（未推送）与落后提交数，避免发包遗漏本地或云端修复
+$driftRaw = (git -C $repoRoot rev-list --left-right --count 'HEAD...origin/main' 2>$null | Out-String).Trim()
+if ($driftRaw -match '^(\d+)\s+(\d+)$') {
+    $aheadCount = [int]$Matches[1]
+    $behindCount = [int]$Matches[2]
+    if ($aheadCount -gt 0 -or $behindCount -gt 0) {
+        Write-Host "==> 注意：当前 HEAD 相对 origin/main 领先 $aheadCount 个未推送提交、落后 $behindCount 个云端提交（发正式包前请先核对合并）。" -ForegroundColor Yellow
+    }
 }
 
 # 保护 packages.lock.json：-r win-x64 还原会修改锁文件导致 git 工作树变脏，结束后无条件写回原始字节

@@ -1,5 +1,6 @@
 const common = {
   testMatch: ['**/__tests__/**/*.test.ts?(x)'],
+  setupFiles: ['<rootDir>/jest.quiet-dom.setup.js'],
   // 动效用例只在 motion project（jest-expo/web）里跑：ios/android 的原生 preset 加载不了
   // Reanimated 的 worklets 运行时，跑起来只会报「Cannot read properties of undefined」。
   // 这些文件依赖 Reanimated 的 web 运行时（CSS 动画 / 拨动画时钟），只在 motion project 里跑

@@ -76,9 +76,11 @@ async function up() {
   mkdirSync(path.join(data, 'packages'), { recursive: true });
   mkdirSync(path.join(data, 'assets'), { recursive: true });
   for (const f of readdirSync(path.join(live, 'packages'))) if (f.startsWith(pkg.PackageId) && f.endsWith('.json')) cpSync(path.join(live, 'packages', f), path.join(data, 'packages', f));
-  const manifest = readFileSync(path.join(live, 'assets', `${pkg.PackageId}.tablet.json`), 'utf8');
+  const tabletManifestPath = path.join(live, 'assets', `${pkg.PackageId}.tablet.json`);
+  const manifest = existsSync(tabletManifestPath) ? readFileSync(tabletManifestPath, 'utf8') : JSON.stringify(pkg.Tablet ?? {});
+  const assetFp = pkg.Tablet?.AssetRootFingerprint;
   for (const f of readdirSync(path.join(live, 'assets'), { withFileTypes: true })) {
-    if (f.isDirectory() ? manifest.includes(f.name) || JSON.stringify(pkg).includes(f.name) : f.name.startsWith(pkg.PackageId) || f.name === 'card-layouts.json')
+    if (f.isDirectory() ? f.name === assetFp || manifest.includes(f.name) || JSON.stringify(pkg).includes(f.name) : f.name.startsWith(pkg.PackageId) || f.name === 'card-layouts.json')
       cpSync(path.join(live, 'assets', f.name), path.join(data, 'assets', f.name), { recursive: true });
   }
   const settings = { ...readJson(path.join(live, 'settings.json')), ModelId: 'codex/story-walk-offline', AutoRead: false, ProactiveSpeechEnabled: false, UiScale: 1, LightTheme: theme === 'light' };
@@ -90,8 +92,18 @@ async function up() {
   const proj = path.join(repo, 'src/LocalDm.App');
   const b = spawnSync('dotnet', ['build', proj, '-c', 'Debug', '-p:SkipPcUiBuild=true', '-v', 'q', '--nologo'], { encoding: 'utf8' });
   if (b.status !== 0) throw new Error(`构建失败\n${b.stdout.slice(-2000)}`);
-  const bin = path.join(proj, 'bin/Debug');
-  const exe = path.join(bin, readdirSync(bin).find((d) => existsSync(path.join(bin, d, 'LocalDm.exe'))), 'LocalDm.exe');
+  const binCandidates = [
+    process.env.LOCALDM_ARTIFACTS_ROOT ? path.join(process.env.LOCALDM_ARTIFACTS_ROOT, 'bin', 'LocalDm.App', 'debug') : null,
+    path.join(repo, 'artifacts', 'bin', 'LocalDm.App', 'debug'),
+    path.join(proj, 'bin', 'Debug'),
+  ].filter((d) => d && existsSync(d));
+  let exe = null;
+  for (const bin of binCandidates) {
+    if (existsSync(path.join(bin, 'LocalDm.exe'))) { exe = path.join(bin, 'LocalDm.exe'); break; }
+    const sub = readdirSync(bin).find((d) => existsSync(path.join(bin, d, 'LocalDm.exe')));
+    if (sub) { exe = path.join(bin, sub, 'LocalDm.exe'); break; }
+  }
+  if (!exe) throw new Error(`未找到 LocalDm.exe，已检查：${binCandidates.join(', ')}`);
 
   start('vite', `npx vite --host 127.0.0.1 --port ${PORT.vite} --strictPort`, path.join(repo, 'apps/pc-ui'));
   start('expo', `npx expo start --web --port ${PORT.expo}`, path.join(repo, 'apps/tablet-rn'), { BROWSER: 'none', EXPO_NO_TELEMETRY: '1' });

@@ -226,5 +226,19 @@ for (const line of git('ls-files', '--stage', '--', '.githooks').split('\n').fil
   }
 }
 
+// 8. 拦截 scripts/ 中孤立假设子包独立 node_modules/.bin/（未适配 pnpm 单仓提升）
+for (const f of walk(path.join(root, 'scripts'))) {
+  const rel = path.relative(root, f).split(path.sep).join('/')
+  if (rel.startsWith('scripts/archive/') || !/\.(ps1|mjs|cjs|js|sh)$/i.test(rel)) continue
+  if (rel === 'scripts/check-app-source.mjs') continue
+  const text = fs.readFileSync(f, 'utf8')
+  if (/apps[/\\](?:pc-ui|tablet-rn)[/\\]node_modules[/\\]\.bin/i.test(text)) {
+    const hasRootFallback = /['"]node_modules[/\\]\.bin/i.test(text)
+    if (!hasRootFallback) {
+      failures.push(`${rel} 硬编码了子包 node_modules/.bin 路径而缺少仓根 node_modules/.bin 回退（仓库已迁移 pnpm 单仓）。`)
+    }
+  }
+}
+
 for (const f of failures) console.log(f)
 process.exit(failures.length ? 1 : 0)

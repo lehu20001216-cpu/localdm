@@ -31,7 +31,10 @@
 - 平板闪退先拉崩溃报告：`pwsh -File scripts/ipad-device.ps1 crashes`，同一脚本还能看原生日志、查和装 ipa。
 - 交付 ipa 前按 `apps/tablet-rn/README.md` 的真机清单验收。文件名带「未验收」的只装一台试，不发给其他人。
 - 开局时调线索卡图、查角色读到第几页：`python scripts/story-query.py --help`。
-- Current state: `HANDOFF.md`
+- Android 平板 SIL 预览与声明式验收（黄金快照 / 指纹按需构壳 / 隔离沙盒 / T3 `agent-device` 验收）：`pwsh -File scripts/android-sil-build.ps1 -SaveGolden` → `pwsh -File scripts/dev-sil.ps1 -Android -Story 请将我深埋` → `node scripts/android-sil-accept.mjs --plan`。
+- 真实 AI 主持隔离演练（不碰正式存档，日志落盘树外）：`pwsh -File scripts/host-rehearsal.ps1 -Story 请将我深埋 -Model claude/opus-5.5`。
+- 发包或跨端同步核查前先比对云端漂移：`git fetch origin --prune && git rev-list --left-right --count HEAD...origin/main`。
+- Current state: `HANDOFF.md`（仅作最新基线指针，详细实况以 `git log -n 10` 与 `docs/audit/` 为准）
 - 画稿、改界面、翻新页面前先读 `DESIGN.md`，先发它要求的三行再动手。
 - UI/UX review & mockup-adaptation standards: `CODING_STANDARDS.md`
 - Active v2 UI design oracle (PC + Tablet HTML): `.local/design/第二版/` (legacy `docs/ui-redesign/` is retired; PC shares Chromium WebView2 and ports design HTML/CSS/SVG directly)
