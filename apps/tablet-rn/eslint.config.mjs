@@ -83,6 +83,15 @@ export default tseslint.config(
               ],
               message: 'games/lobby/shared 禁止直接导入主应用状态、API、SSE 或屏幕模块，必须通过 host/ 桥接',
             },
+            {
+              group: [
+                '../host/bridge',
+                '../../host/bridge',
+                '../../../host/bridge',
+                '**/host/bridge',
+              ],
+              message: 'games/lobby/shared 禁止直接导入 host/bridge，必须由 MiniGameHost 经由 props 透传',
+            },
           ],
         },
       ],
@@ -104,6 +113,7 @@ export default tseslint.config(
           patterns: [
             { group: ['expo', 'expo-*', '@expo/*'], message: 'minigames core/ 禁止导入 expo* 模块' },
             { group: ['@/data', '@/data/*', '**/data/*', '**/screens/*', '../../../../*', '../../../../../*'], message: 'minigames core/ 禁止导入主应用模块' },
+            { group: ['../../host/*', '../../../host/*', '*/host/*', '**/host/*'], message: 'minigames core/ 禁止导入 host/* 宿主模块' },
           ],
         },
       ],

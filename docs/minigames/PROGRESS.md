@@ -38,10 +38,17 @@
   - `games/_devDummy/core/devDummyCore.ts`、`games/_devDummy/DevDummyGame.tsx`（仅 `__DEV__` 注册）
 - **最小化主应用接入**：
   - `apps/tablet-rn/src/v2/layers.ts`：新增 `minigameHost: 58`、`minigameBanner: 59`（低于 `drawer: 60`、`modal: 62`、`confirmModal: 64`）
-  - `apps/tablet-rn/App.tsx`：在 `RootRouter` 挂载 `MiniGameProvider` 与 `MiniGameHost`（位于 `DisconnectConfirmModal` 之下）
+  - `apps/tablet-rn/App.tsx`：在 `RootRouter` 挂载 `MiniGameProvider` 与 `MiniGameHost`（位于 `DisconnectConfirmModal` 之下），并在主内容容器上按 `isOpen` 设置 `importantForAccessibility` 与 `pointerEvents` 屏蔽底层读屏与触摸穿透
   - `apps/tablet-rn/src/screens/WaitingScreen.tsx` & `LobbyScreen.tsx`：左下辅助区接入“小游戏角”胶囊入口（受 `MINIGAMES_WAITING_ENTRY_ENABLED` 控制）
   - `apps/tablet-rn/src/screens/Shell.tsx`：右上辅助工具区接入低调图标入口（受 `MINIGAMES_INGAME_ENTRY_ENABLED` 控制，未改动底部导航栏）
-  - `apps/tablet-rn/eslint.config.mjs`：新增三层 `no-restricted-imports` 隔离门禁规则
+  - `apps/tablet-rn/eslint.config.mjs`：新增三层 `no-restricted-imports` 隔离门禁规则（含 `core/` 禁止导入 `host/*`、`games/lobby/shared` 禁止直接导入 `host/bridge`）
+- **独立盲审第 1 轮修复与加固**：
+  - 修复打开覆层时重置队列覆盖进行中 `roleSelect` / `disconnected` 常驻条的问题（改为在关闭分支重置）
+  - 修复 `appPaused` 变化触发存档加载 `useEffect` 导致游戏组件卸载重装的问题（改为 `appPausedRef` + 独立暂停/恢复 `useEffect`）
+  - 普通提醒横幅自动消失时长按 `PLAN-v2.md:160` 统一为 `4000ms`（4 秒）
+  - 消除 `MiniGameHost.tsx` 与 `bridge.ts` 的 2 处 ESLint warning，实现新增文件 0 errors / 0 warnings
+  - `ThirdPartyNoticesModal` 注册 `useAndroidBack(59, visible, ...)` 确保返回键先关弹窗再关大厅
+  - `storage.ts` 串行化 `migrateWaitingRoomStorage` 与 `loadGameSave`（`pendingMigration` 锁），消除 `roomId` 切换竞态
 - **零新增依赖**：`package.json` 与 `pnpm-lock.yaml` 零改动，无 WebView / Skia / 音频引入。
 
 ### 3. 自动化验证结果（真实命令输出）
@@ -49,10 +56,10 @@
 | 命令 | 结果 |
 | :--- | :--- |
 | `pnpm --filter localdm-tablet typecheck` | 通过（exit 0，0 errors） |
-| `pnpm --filter localdm-tablet lint` | 通过（exit 0，0 errors；新增文件 0 warnings） |
+| `pnpm --filter localdm-tablet lint` | 通过（exit 0，0 errors；新增文件 `src/features/minigames` & `__tests__/minigames` 实测 0 errors / 0 warnings） |
 | `node scripts/check-app-source.mjs` | 通过（exit 0） |
-| `pnpm --filter localdm-tablet test:ci` | 通过（260 passed / 260 total suites，1804 passed / 1804 total tests，含 `ios` 与 `android` 双项目及 `webModalAndAriaA11y` 静态无障碍门禁） |
-| `__tests__/minigames/*` 专项（6 个测试套件，ios+android 共 12 个 suite） | 全部通过（54 passed / 54 total）：含隔离边界+反证测试、零外链扫描、提醒队列、存档防抖/串行/坏档恢复/迁移/清档、计时器、双层 ErrorBoundary + 60 秒 2 次熔断 + Android 返回键逐层退回 + 50 次开关无泄漏、`devDummyCore` 10000 步随机压测与非法动作反证 |
+| `pnpm --filter localdm-tablet test:ci` | 通过（260 passed / 260 total suites，1816 passed / 1816 total tests，含 `ios` 与 `android` 双项目及 `webModalAndAriaA11y` 静态无障碍门禁） |
+| `__tests__/minigames/*` 专项（6 个测试套件，ios+android 共 12 个 suite） | 全部通过（66 passed / 66 total）：含三层隔离边界+反证测试（含 `core -> host/*`、`games/lobby/shared -> host/bridge`）、零外链扫描、提醒队列（4s 自动淡出 / 3s 合并 / 优先级 / 倒计时校准）、存档防抖/串行/坏档恢复/迁移防竞态/清档、计时器、双层 ErrorBoundary + 60 秒 2 次熔断 + 离线/选角打开常驻条保留 + 切后台不卸载游戏 + Android 返回键逐层退回（含 `ThirdPartyNoticesModal` 59→58→0）+ 50 次开关无泄漏、`devDummyCore` 10000 步随机压测与非法动作反证 |
 
 ### 4. 待真机验收项（当前：**未验证**）
 

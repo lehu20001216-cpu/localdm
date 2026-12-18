@@ -164,19 +164,16 @@ export function useMinigameBridge(
   }, []);
 
   const selfDevice = app.catalog?.devices?.find((d) => d.isSelf);
+  const stage = app.stage;
+  const storyState = app.catalog?.storyState ?? 'None';
+  const online = app.online ?? false;
+  const hasNewCards = Boolean(app.hasNewCards);
+  const cardCount = app.catalog?.cards?.length ?? 0;
+  const unreadWhisper = app.unreadWhisper ?? 0;
+  const lastAssistantWhisperSeq = getLastAssistantWhisperSeq(app.whisperMessages ?? []);
+  const phaseKey = `${app.ui?.phaseId ?? ''}:${app.ui?.phaseIndex ?? 0}:${app.ui?.revision ?? 0}`;
+  const myRoleId = app.myRoleId ?? null;
   const takenOverRoleId = selfDevice?.takenOverRoleId ?? null;
-  const currentSnapshot: BridgeSnapshot = {
-    stage: app.stage,
-    storyState: app.catalog?.storyState ?? 'None',
-    online: app.online ?? false,
-    hasNewCards: Boolean(app.hasNewCards),
-    cardCount: app.catalog?.cards?.length ?? 0,
-    unreadWhisper: app.unreadWhisper ?? 0,
-    lastAssistantWhisperSeq: getLastAssistantWhisperSeq(app.whisperMessages ?? []),
-    phaseKey: `${app.ui?.phaseId ?? ''}:${app.ui?.phaseIndex ?? 0}:${app.ui?.revision ?? 0}`,
-    myRoleId: app.myRoleId ?? null,
-    takenOverRoleId,
-  };
 
   const baselineRef = useRef<BridgeSnapshot | null>(null);
 
@@ -185,6 +182,19 @@ export function useMinigameBridge(
       baselineRef.current = null;
       return;
     }
+
+    const currentSnapshot: BridgeSnapshot = {
+      stage,
+      storyState,
+      online,
+      hasNewCards,
+      cardCount,
+      unreadWhisper,
+      lastAssistantWhisperSeq,
+      phaseKey,
+      myRoleId,
+      takenOverRoleId,
+    };
 
     const now = Date.now();
     if (!baselineRef.current) {
@@ -324,16 +334,16 @@ export function useMinigameBridge(
     isOpen,
     roomId,
     nextEventId,
-    currentSnapshot.stage,
-    currentSnapshot.storyState,
-    currentSnapshot.online,
-    currentSnapshot.hasNewCards,
-    currentSnapshot.cardCount,
-    currentSnapshot.unreadWhisper,
-    currentSnapshot.lastAssistantWhisperSeq,
-    currentSnapshot.phaseKey,
-    currentSnapshot.myRoleId,
-    currentSnapshot.takenOverRoleId,
+    stage,
+    storyState,
+    online,
+    hasNewCards,
+    cardCount,
+    unreadWhisper,
+    lastAssistantWhisperSeq,
+    phaseKey,
+    myRoleId,
+    takenOverRoleId,
   ]);
 
   // 4. 仅在打开小游戏 + inGame + 在线时只读轮询 /tablet/submissions (2.5s)

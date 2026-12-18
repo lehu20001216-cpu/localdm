@@ -21,7 +21,7 @@ import { LobbyScreen } from './src/screens/LobbyScreen';
 import { V2Screen } from './src/screens/V2Screen';
 import { DisconnectConfirmModal } from './src/v2-pages/DisconnectConfirmModal';
 import { AdminNoticeBanner } from './src/v2-pages/kitExtra';
-import { MiniGameProvider } from './src/features/minigames/host/MiniGameContext';
+import { MiniGameProvider, useMiniGames } from './src/features/minigames/host/MiniGameContext';
 import { MiniGameHost } from './src/features/minigames/host/MiniGameHost';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { ensureLocalFonts } from './src/theme/loadFonts';
@@ -199,6 +199,20 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
   return { forceCameraUnavailable: params.get('camoff') === '1' };
 }
 
+function MainAppContentContainer({ children }: { children: React.ReactNode }) {
+  const { isOpen } = useMiniGames();
+  return (
+    <View
+      testID="main-app-content-container"
+      style={styles.root}
+      importantForAccessibility={isOpen ? 'no-hide-descendants' : 'auto'}
+      pointerEvents={isOpen ? 'none' : 'auto'}
+    >
+      {children}
+    </View>
+  );
+}
+
 export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable: boolean }) {
   const app = useAppState();
   const prevStageRef = useRef<Stage>(app.stage);
@@ -280,27 +294,29 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
         {Platform.OS === 'android' ? <AndroidSystemUi /> : null}
         {Platform.OS !== 'web' && app.stage === 'inGame' && !app.showDemoMode && friction.epoch > 0
           ? <ExperienceSampler epoch={friction.epoch} /> : null}
-        {app.stage !== 'inGame' || showDownload || waitingForCache ? <AmbientBackdrop /> : null}
-        {app.stage === 'connect' ? (
-          <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
-        ) : app.stage === 'waitingStory' || app.stage === 'preparing' ? (
-          showLobby ? <LobbyScreen adminNotice={adminNotice && app.isAdmin} /> : <WaitingScreen />
-        ) : app.stage === 'pickRole' || app.stage === 'waitingSeats' ? (
-          <RolePickScreen />
-        ) : waitingForCache ? (
-          prevStageRef.current === 'pickRole' || prevStageRef.current === 'waitingSeats' ? <RolePickScreen /> : <View style={styles.root} />
-        ) : showDownload ? (
-          <DownloadScreen />
-        ) : (
-          <Shell adminNotice={adminNotice && app.isAdmin} />
-        )}
-        {adminNotice && app.isAdmin && !showLobby && !inShell && !disconnectConfirmOpen && !app.readingSheetOpen && !app.phaseSheetOpen && !app.roleSheetOpen && (
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 45 }]}>
-            <V2Screen>
-              <AdminNoticeBanner visible />
-            </V2Screen>
-          </View>
-        )}
+        <MainAppContentContainer>
+          {app.stage !== 'inGame' || showDownload || waitingForCache ? <AmbientBackdrop /> : null}
+          {app.stage === 'connect' ? (
+            <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
+          ) : app.stage === 'waitingStory' || app.stage === 'preparing' ? (
+            showLobby ? <LobbyScreen adminNotice={adminNotice && app.isAdmin} /> : <WaitingScreen />
+          ) : app.stage === 'pickRole' || app.stage === 'waitingSeats' ? (
+            <RolePickScreen />
+          ) : waitingForCache ? (
+            prevStageRef.current === 'pickRole' || prevStageRef.current === 'waitingSeats' ? <RolePickScreen /> : <View style={styles.root} />
+          ) : showDownload ? (
+            <DownloadScreen />
+          ) : (
+            <Shell adminNotice={adminNotice && app.isAdmin} />
+          )}
+          {adminNotice && app.isAdmin && !showLobby && !inShell && !disconnectConfirmOpen && !app.readingSheetOpen && !app.phaseSheetOpen && !app.roleSheetOpen && (
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 45 }]}>
+              <V2Screen>
+                <AdminNoticeBanner visible />
+              </V2Screen>
+            </View>
+          )}
+        </MainAppContentContainer>
         <MiniGameHost />
         {disconnectConfirmOpen && isSetupStage && (
           <View style={[StyleSheet.absoluteFill, { zIndex: 64 }]} pointerEvents="box-none">

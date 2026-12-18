@@ -1,5 +1,6 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useAndroidBack } from '../../../components/androidSystemUi';
 import { getMinigamePalette } from '../shared/palette';
 import type { MinigameThemeMode } from '../types';
 
@@ -60,6 +61,11 @@ export function ThirdPartyNoticesModal({
   theme,
   onClose,
 }: ThirdPartyNoticesModalProps) {
+  useAndroidBack(59, visible, () => {
+    onClose();
+    return true;
+  });
+
   if (!visible) return null;
   const p = getMinigamePalette(theme);
 

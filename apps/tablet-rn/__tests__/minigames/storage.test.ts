@@ -120,6 +120,33 @@ describe('minigames storage', () => {
     expect(loaded?.state.counter).toBe(42);
   });
 
+  it('serializes loadGameSave behind in-flight migrateWaitingRoomStorage so roomId switch never reads null', async () => {
+    const { adapter } = createMemoryAdapter({
+      setDelayMs: (key) => (key.includes('sess-race') ? 30 : 0),
+    });
+    const mgr = new MinigameStorageManager(adapter, 0);
+
+    mgr.scheduleSave(
+      'host:192.168.1.20:5188',
+      'devDummy',
+      { version: 1, counter: 77, steps: 9, dragCount: 0, longPressCount: 0, lastGesture: 'none' },
+      5_432,
+      1000,
+    );
+    await mgr.flush();
+
+    // 模拟 roomId 切换瞬间：migrateWaitingRoomStorage 尚未完成，loadGameSave 立刻触发
+    const migratePromise = mgr.migrateWaitingRoomStorage('host:192.168.1.20:5188', 'sess-race');
+    const loadPromise = mgr.loadGameSave('sess-race', 'devDummy', isValidDevDummyState);
+    const [migrated, loaded] = await Promise.all([migratePromise, loadPromise]);
+
+    expect(migrated).toBe(1);
+    expect(loaded).not.toBeNull();
+    expect(loaded?.roomId).toBe('sess-race');
+    expect(loaded?.elapsedMs).toBe(5_432);
+    expect(loaded?.state.counter).toBe(77);
+  });
+
   it('clears room or all minigame keys without ever touching main app keys', async () => {
     const { map, adapter } = createMemoryAdapter();
     map.set('localdm.theme', 'dark');

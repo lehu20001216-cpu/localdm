@@ -56,6 +56,7 @@ export class MinigameStorageManager {
   private readonly debounceMs: number;
   private readonly pendingByGame = new Map<GameId, PendingWrite>();
   private readonly serialQueueByGame = new Map<GameId, Promise<void>>();
+  private pendingMigration: Promise<void> = Promise.resolve();
 
   constructor(adapter: StorageAdapter = defaultAdapter, debounceMs = DEFAULT_SAVE_DEBOUNCE_MS) {
     this.adapter = adapter;
@@ -161,6 +162,7 @@ export class MinigameStorageManager {
     gameId: GameId,
     validateState: (raw: unknown) => raw is TState,
   ): Promise<MinigameSaveEnvelope<TState> | null> {
+    await this.pendingMigration;
     await this.flushGame(gameId);
     const normalizedRoom = sanitizeSegment(roomId);
     const key = buildMinigameStorageKey(normalizedRoom, gameId);
@@ -225,6 +227,7 @@ export class MinigameStorageManager {
   }
 
   async clearRoomMinigameStorage(roomId: string): Promise<number> {
+    await this.pendingMigration;
     await this.flush();
     const targetRoom = sanitizeSegment(roomId);
     const keys = await this.safeGetAllKeys();
@@ -241,6 +244,7 @@ export class MinigameStorageManager {
   }
 
   async clearOtherRoomsMinigameStorage(keepRoomId: string): Promise<number> {
+    await this.pendingMigration;
     await this.flush();
     const keepRoom = sanitizeSegment(keepRoomId);
     const keys = await this.safeGetAllKeys();
@@ -271,7 +275,17 @@ export class MinigameStorageManager {
     return removed;
   }
 
-  async migrateWaitingRoomStorage(oldRoomId: string, newRoomId: string): Promise<number> {
+  migrateWaitingRoomStorage(oldRoomId: string, newRoomId: string): Promise<number> {
+    const prev = this.pendingMigration;
+    const run = prev.then(() => this.runMigrateWaitingRoomStorage(oldRoomId, newRoomId));
+    this.pendingMigration = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async runMigrateWaitingRoomStorage(oldRoomId: string, newRoomId: string): Promise<number> {
     const fromRoom = sanitizeSegment(oldRoomId);
     const toRoom = sanitizeSegment(newRoomId);
     if (fromRoom === toRoom) return 0;

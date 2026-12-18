@@ -52,7 +52,7 @@ export function validateMinigameSource(relativePath: string, source: string): Bo
     });
   }
 
-  // 2. games/*/core/** 严禁导入 React / RN / Expo / 主应用模块
+  // 2. games/*/core/** 严禁导入 React / RN / Expo / host/* / 主应用模块
   if (/^games\/[^/]+\/core\//.test(rel)) {
     for (const spec of imports) {
       if (
@@ -65,6 +65,7 @@ export function validateMinigameSource(relativePath: string, source: string): Bo
         spec.startsWith('@/data') ||
         spec.includes('/data/') ||
         spec.includes('/screens/') ||
+        /(?:^|\/)host(?:$|\/)/.test(spec) ||
         spec.startsWith('../../../..')
       ) {
         violations.push({
@@ -76,17 +77,18 @@ export function validateMinigameSource(relativePath: string, source: string): Bo
     }
   }
 
-  // 3. games/、lobby/、shared/ 严禁导入主应用状态/API/SSE/屏幕
+  // 3. games/、lobby/、shared/ 严禁导入主应用状态/API/SSE/屏幕，也禁止直接导入 host/bridge
   if (/^(games|lobby|shared)\//.test(rel)) {
     for (const spec of imports) {
       if (
         /(?:^|\/)data\/(appState|AppStateContext|api|liveEvents)(?:$|\/)/.test(spec) ||
-        /(?:^|\/)screens\//.test(spec)
+        /(?:^|\/)screens\//.test(spec) ||
+        /(?:^|\/)host\/bridge(?:$|[./])/.test(spec)
       ) {
         violations.push({
           file: rel,
           rule: 'ui-no-main-app-store',
-          detail: `games/lobby/shared 禁止导入主应用模块 ${spec}`,
+          detail: `games/lobby/shared 禁止导入主应用模块或 host/bridge：${spec}`,
         });
       }
     }
@@ -193,6 +195,40 @@ describe('minigames boundary & isolation gate', () => {
         'function bad(app: any) { app.disconnect(); }',
       );
       expect(v.map((x) => x.rule)).toContain('bridge-read-only');
+    });
+
+    it('rejects core/ importing host/* modules', () => {
+      const v1 = validateMinigameSource(
+        'games/minesweeper/core/board.ts',
+        "import { minigameStorage } from '../../../host/storage';",
+      );
+      expect(v1.map((x) => x.rule)).toContain('core-pure-ts');
+
+      const v2 = validateMinigameSource(
+        'games/minesweeper/core/board.ts',
+        "import { MinigameTimer } from '../../host/timer';",
+      );
+      expect(v2.map((x) => x.rule)).toContain('core-pure-ts');
+    });
+
+    it('rejects games/lobby/shared importing host/bridge directly', () => {
+      const v1 = validateMinigameSource(
+        'games/_devDummy/DevDummyGame.tsx',
+        "import { useMinigameBridge } from '../../host/bridge';",
+      );
+      expect(v1.map((x) => x.rule)).toContain('ui-no-main-app-store');
+
+      const v2 = validateMinigameSource(
+        'lobby/MiniGameLobby.tsx',
+        "import { useMinigameBridge } from '../host/bridge';",
+      );
+      expect(v2.map((x) => x.rule)).toContain('ui-no-main-app-store');
+
+      const v3 = validateMinigameSource(
+        'shared/GameShellHeader.tsx',
+        "import { resolveMinigameRoomId } from '../host/bridge';",
+      );
+      expect(v3.map((x) => x.rule)).toContain('ui-no-main-app-store');
     });
   });
 });

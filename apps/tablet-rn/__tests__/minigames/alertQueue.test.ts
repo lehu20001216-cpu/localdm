@@ -61,7 +61,8 @@ describe('minigames alertQueue', () => {
     expect(state.banner).toBeNull();
   });
 
-  it('merges multiple banner events within 3 seconds and auto-fades after 6 seconds', () => {
+  it('merges multiple banner events within 3 seconds and auto-fades after 4 seconds', () => {
+    expect(BANNER_AUTO_DISMISS_MS).toBe(4000);
     let state = createAlertQueueState(1000);
     state = enqueueHostEvent(state, { id: 'c1', type: 'newClue', receivedAt: 2000 }, 2000);
     expect(state.banner?.title).toBe('有新线索');
@@ -76,11 +77,11 @@ describe('minigames alertQueue', () => {
     expect(state.banner?.title).toBe('有 3 条新动态');
     expect(state.banner?.count).toBe(3);
 
-    // 6 秒前仍在
+    // 4 秒前仍在
     state = tickAlertQueue(state, 4800 + BANNER_AUTO_DISMISS_MS - 1);
     expect(state.banner).not.toBeNull();
 
-    // 满 6 秒自动淡出
+    // 满 4 秒自动淡出
     state = tickAlertQueue(state, 4800 + BANNER_AUTO_DISMISS_MS);
     expect(state.banner).toBeNull();
 

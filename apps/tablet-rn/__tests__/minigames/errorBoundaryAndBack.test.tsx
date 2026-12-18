@@ -19,8 +19,33 @@ jest.mock('../../src/theme/ThemeContext', () => ({
 }));
 
 const mockSelect = jest.fn();
-const mockAppState = {
-  stage: 'inGame' as const,
+const mockAppState: {
+  stage: 'connect' | 'waitingStory' | 'preparing' | 'pickRole' | 'waitingSeats' | 'inGame';
+  section: string;
+  online: boolean;
+  api: any;
+  sessionId: string;
+  serverAddress: string;
+  myRoleId: string | null;
+  unreadTalk: number;
+  unreadWhisper: number;
+  hasNewCards: boolean;
+  whisperMessages: any[];
+  catalog: {
+    sessionId: string;
+    storyState: string;
+    cards: any[];
+    devices: any[];
+  };
+  ui: {
+    phaseId: string;
+    phaseIndex: number;
+    revision: number;
+    countdown: any;
+  };
+  select: jest.Mock;
+} = {
+  stage: 'inGame',
   section: 'book',
   online: true,
   api: null,
@@ -110,6 +135,11 @@ jest.mock('react-native', () => {
           },
         };
       },
+      __emitChange: (nextState: string) => {
+        for (const fn of Array.from(appStateListeners)) {
+          (fn as any)(nextState);
+        }
+      },
       __listenerCount: () => appStateListeners.size,
     },
     BackHandler: {
@@ -140,6 +170,14 @@ jest.mock('expo-keep-awake', () => ({
   useKeepAwake: () => {},
 }));
 
+jest.mock('expo-haptics', () => ({
+  selectionAsync: jest.fn(() => Promise.resolve()),
+  impactAsync: jest.fn(() => Promise.resolve()),
+  notificationAsync: jest.fn(() => Promise.resolve()),
+  ImpactFeedbackStyle: { Light: 'Light', Medium: 'Medium', Heavy: 'Heavy' },
+  NotificationFeedbackType: { Success: 'Success', Warning: 'Warning', Error: 'Error' },
+}));
+
 describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50x open/close', () => {
   let dom: JSDOM;
   let container: HTMLDivElement;
@@ -159,6 +197,8 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     dom.window.document.body.appendChild(container);
     root = createRoot(container);
     mockSelect.mockClear();
+    mockAppState.stage = 'inGame';
+    mockAppState.online = true;
   });
 
   afterEach(() => {
@@ -354,5 +394,155 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     expect(container.querySelector('[data-testid="minigame-host-overlay"]')).toBeNull();
     expect(activeIntervals.size).toBe(0);
     expect((require('react-native').AppState as any).__listenerCount()).toBe(baseAppListeners);
+  });
+
+  it('preserves ongoing disconnected and roleSelect persistent alerts when opening overlay', async () => {
+    let api!: ReturnType<typeof useMiniGames>;
+
+    function Harness() {
+      api = useMiniGames();
+      return <MiniGameHost />;
+    }
+
+    // 1) 离线态打开：常驻断线细条必须稳定渲染且不被重置清空
+    mockAppState.stage = 'inGame';
+    mockAppState.online = false;
+    await act(async () => {
+      root.render(
+        <MiniGameProvider>
+          <Harness />
+        </MiniGameProvider>,
+      );
+    });
+    await act(async () => {
+      api.openMinigames();
+    });
+    expect(container.querySelector('[data-testid="minigame-persistent-disconnected"]')).not.toBeNull();
+
+    // 关闭后再以选角态重新打开：选角常驻高亮条必须稳定渲染且不被覆盖
+    await act(async () => {
+      api.closeMinigames();
+    });
+    mockAppState.stage = 'pickRole';
+    mockAppState.online = true;
+    await act(async () => {
+      root.render(
+        <MiniGameProvider>
+          <Harness />
+        </MiniGameProvider>,
+      );
+    });
+    await act(async () => {
+      api.openMinigames();
+    });
+    expect(container.querySelector('[data-testid="minigame-persistent-roleSelect"]')).not.toBeNull();
+  });
+
+  it('keeps active game mounted and preserves local UI state across AppState background/foreground transitions', async () => {
+    let api!: ReturnType<typeof useMiniGames>;
+
+    function Harness() {
+      api = useMiniGames();
+      return <MiniGameHost />;
+    }
+
+    await act(async () => {
+      root.render(
+        <MiniGameProvider>
+          <Harness />
+        </MiniGameProvider>,
+      );
+    });
+
+    await act(async () => {
+      api.openMinigames('devDummy');
+    });
+    // 等待异步存档加载完成
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const gameElBefore = container.querySelector('[data-testid="dev-dummy-game"]');
+    expect(gameElBefore).not.toBeNull();
+
+    // 点击两次 +1，改变局内状态
+    const incBtn = container.querySelector('[data-testid="dev-dummy-inc-btn"]') as HTMLButtonElement | null;
+    expect(incBtn).not.toBeNull();
+    await act(async () => {
+      incBtn!.click();
+    });
+    await act(async () => {
+      incBtn!.click();
+    });
+    expect(container.querySelector('[data-testid="dev-dummy-stats"]')?.textContent).toContain('计数：2');
+
+    // 切后台 -> 回前台，游戏组件不得卸载重装，本地计数必须保留
+    const rnAppState = require('react-native').AppState as any;
+    await act(async () => {
+      rnAppState.__emitChange('background');
+    });
+    expect(container.querySelector('[data-testid="dev-dummy-game"]')).toBe(gameElBefore);
+    expect(container.querySelector('[data-testid="dev-dummy-stats"]')?.textContent).toContain('计数：2');
+
+    await act(async () => {
+      rnAppState.__emitChange('active');
+    });
+    expect(container.querySelector('[data-testid="dev-dummy-game"]')).toBe(gameElBefore);
+    expect(container.querySelector('[data-testid="dev-dummy-stats"]')?.textContent).toContain('计数：2');
+  });
+
+  it('closes ThirdPartyNoticesModal first on Android back (priority 59) before closing lobby (priority 58)', async () => {
+    const rootDisconnectTriggered = jest.fn();
+    let api!: ReturnType<typeof useMiniGames>;
+
+    function Harness() {
+      api = useMiniGames();
+      useAndroidBack(0, true, () => {
+        rootDisconnectTriggered();
+        return true;
+      });
+      return (
+        <View>
+          <AndroidSystemUi />
+          <MiniGameHost />
+        </View>
+      );
+    }
+
+    await act(async () => {
+      root.render(
+        <MiniGameProvider>
+          <Harness />
+        </MiniGameProvider>,
+      );
+    });
+
+    await act(async () => {
+      api.openMinigames();
+    });
+    expect(api.isOpen).toBe(true);
+
+    const noticesBtn = container.querySelector('[data-testid="minigame-lobby-notices-btn"]') as HTMLButtonElement | null;
+    expect(noticesBtn).not.toBeNull();
+    await act(async () => {
+      noticesBtn!.click();
+    });
+    expect(container.querySelector('[data-testid="minigame-notices-modal"]')).not.toBeNull();
+
+    // 第 1 次返回键：仅关闭“关于/第三方声明”弹窗，小游戏大厅保持打开
+    await act(async () => {
+      (BackHandler as any).__triggerBack();
+    });
+    expect(container.querySelector('[data-testid="minigame-notices-modal"]')).toBeNull();
+    expect(api.isOpen).toBe(true);
+    expect(rootDisconnectTriggered).not.toHaveBeenCalled();
+
+    // 第 2 次返回键：关闭小游戏大厅
+    await act(async () => {
+      (BackHandler as any).__triggerBack();
+    });
+    expect(api.isOpen).toBe(false);
+    expect(rootDisconnectTriggered).not.toHaveBeenCalled();
   });
 });

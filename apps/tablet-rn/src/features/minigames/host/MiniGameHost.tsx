@@ -62,6 +62,8 @@ export function MiniGameHost() {
   const timerRef = useRef<MinigameTimer>(new MinigameTimer(0));
   const activeGameIdRef = useRef<GameId | null>(activeGameId);
   activeGameIdRef.current = activeGameId;
+  const appPausedRef = useRef(appPaused);
+  appPausedRef.current = appPaused;
 
   const flushAndPause = useCallback(() => {
     timerRef.current.pause();
@@ -87,13 +89,13 @@ export function MiniGameHost() {
 
   const bridge = useMinigameBridge(isOpen, handleClose, handleIncomingEvent);
 
-  // 打开/关闭覆层时重置提醒队列基线，避免重放关闭期间旧事件
+  // 关闭覆层时重置提醒队列与暂停态，避免打开时覆写 bridge 刚派发的进行中选角/断线常驻条
   useEffect(() => {
-    if (isOpen) {
-      setAlertState(createAlertQueueState(Date.now()));
-    } else {
+    if (!isOpen) {
       flushAndPause();
+      setAppPaused(false);
       setExternalGameError(null);
+      setAlertState(createAlertQueueState(Date.now()));
     }
   }, [isOpen, flushAndPause]);
 
@@ -161,10 +163,22 @@ export function MiniGameHost() {
     };
   }, [isOpen, flushAndPause]);
 
+  // 仅通过专门的暂停/恢复效果控制计时器，绝不因 appPaused 变化卸载重装游戏组件
+  useEffect(() => {
+    if (!isOpen) return;
+    if (appPaused) {
+      timerRef.current.pause();
+      setDisplayElapsedMs(timerRef.current.getElapsedMs());
+    } else if (activeGameIdRef.current) {
+      timerRef.current.resume();
+    }
+  }, [isOpen, appPaused]);
+
   // 加载当前游戏存档并初始化计时器
   useEffect(() => {
+    const timer = timerRef.current;
     if (!isOpen || !activeGameId) {
-      timerRef.current.pause();
+      timer.pause();
       return;
     }
     const reg = getGameById(activeGameId);
@@ -173,7 +187,7 @@ export function MiniGameHost() {
     let cancelled = false;
     setExternalGameError(null);
     setLoadedSave({ gameId: activeGameId, roomId: bridge.roomId, state: null, ready: false });
-    timerRef.current.reset(0, false);
+    timer.reset(0, false);
     setDisplayElapsedMs(0);
 
     void minigameStorage
@@ -181,7 +195,7 @@ export function MiniGameHost() {
       .then((envelope) => {
         if (cancelled) return;
         const initialMs = envelope?.elapsedMs ?? 0;
-        timerRef.current.reset(initialMs, !appPaused);
+        timer.reset(initialMs, !appPausedRef.current);
         setDisplayElapsedMs(initialMs);
         setLoadedSave({
           gameId: activeGameId,
@@ -193,10 +207,10 @@ export function MiniGameHost() {
 
     return () => {
       cancelled = true;
-      timerRef.current.pause();
+      timer.pause();
       void minigameStorage.flush(activeGameId);
     };
-  }, [isOpen, activeGameId, bridge.roomId, gameInstanceKey, appPaused]);
+  }, [isOpen, activeGameId, bridge.roomId, gameInstanceKey]);
 
   // 仅在覆层打开时以 1 秒节拍刷新计时显示与横幅超时（关闭后零定时器残留）
   useEffect(() => {

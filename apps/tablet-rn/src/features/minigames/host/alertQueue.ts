@@ -1,6 +1,6 @@
 import type { HostEvent, HostEventType, NavTarget } from '../types';
 
-export const BANNER_AUTO_DISMISS_MS = 6000;
+export const BANNER_AUTO_DISMISS_MS = 4000;
 export const BANNER_MERGE_WINDOW_MS = 3000;
 export const BALLOT_URGENT_THRESHOLD_SECONDS = 15;
 
