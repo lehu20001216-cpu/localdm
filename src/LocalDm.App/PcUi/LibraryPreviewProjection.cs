@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
+using System.Threading;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Import;
@@ -32,11 +33,37 @@ public sealed record PcSourceThumbnail(string DataUrl);
 /// Never read source documents or serialize the package itself.</summary>
 public static class LibraryPreviewProjection
 {
+    internal static readonly AsyncLocal<Action?> OnLintInvokedForTest = new();
+
     public static (string? Summary, IReadOnlyList<string>? Blockers) DescribeReadiness(LibraryPackageRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        var package = row.Package;
-        var ready = row.CanStart && package.Validation == PackageValidationState.Ready;
+        if (row.HasValidPrecomputedReadiness)
+        {
+            return (row.PrecomputedReadinessSummary, row.PrecomputedReadinessBlockers);
+        }
+
+        return ComputeReadiness(row.Package, row.CanStart);
+    }
+
+    internal static LibraryPackageRow WithPrecomputedReadiness(LibraryPackageRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        var (summary, blockers) = ComputeReadiness(row.Package, row.CanStart);
+        return row with
+        {
+            PrecomputedReadinessSummary = summary,
+            PrecomputedReadinessBlockers = blockers,
+            HasPrecomputedReadiness = true,
+            ReadinessComputedForPackage = row.Package,
+            ReadinessComputedForCanStart = row.CanStart,
+        };
+    }
+
+    internal static (string? Summary, IReadOnlyList<string>? Blockers) ComputeReadiness(ScriptPackage package, bool canStart)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        var ready = canStart && package.Validation == PackageValidationState.Ready;
         if (ready)
         {
             return (null, null);
@@ -73,6 +100,7 @@ public static class LibraryPreviewProjection
             }
         }
 
+        OnLintInvokedForTest.Value?.Invoke();
         var lintReport = PackageLinter.Lint(package);
         foreach (var error in lintReport.Errors)
         {
