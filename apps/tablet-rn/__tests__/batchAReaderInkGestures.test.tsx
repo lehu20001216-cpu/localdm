@@ -30,7 +30,9 @@ const mockPencilKitClearPage = jest.fn(async () => {
     listener({ sessionKey: 'sess-1', roleId: 'role-a', pageKey: 'role_1', ...mockNativeHistory });
   }
 });
-const mockPencilKitGetHistoryState = jest.fn(async () => ({ ...mockNativeHistory }));
+const mockPencilKitGetHistoryState = jest.fn(
+  async (_sessionKey?: string, _roleId?: string, _pageKey?: string) => ({ ...mockNativeHistory }),
+);
 
 const mockGesturesByTestId = new Map<string, any>();
 
@@ -572,7 +574,7 @@ describe('Batch A: Reader ink, gestures, PencilKit undo/redo & width slider', ()
     expect(onClearPage).toHaveBeenCalledWith('role-1');
   }));
 
-  test('#32 PenToolbar 笔画粗细滑块联动笔迹渲染，且不含禁用符号', withDom(async (container, root) => {
+  test('#32 PenToolbar 笔画粗细滑块联动笔迹渲染，且不含禁用符号', withDom(async (container, root, dom) => {
     let widthRatio = 0.2;
     const onChangePenWidthRatio = jest.fn((next: number) => {
       widthRatio = next;
@@ -613,6 +615,14 @@ describe('Batch A: Reader ink, gestures, PencilKit undo/redo & width slider', ()
     act(() => { incBtn.click(); });
     expect(onChangePenWidthRatio).toHaveBeenCalled();
     expect(widthRatio).toBeGreaterThan(0.2);
+
+    // #32 top of track (y = 4 with 4px vertical inset) reaches exact 1.0
+    const sliderDrag = container.querySelector('[data-testid="pen-width-slider-drag"]') as HTMLElement;
+    expect(sliderDrag).not.toBeNull();
+    act(() => {
+      sliderDrag.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, clientY: 4 }));
+    });
+    expect(widthRatio).toBe(1);
 
     // Verify stroke width changes in InkCanvasOverlay when rendering committed strokes
     const committed: InkStroke[] = [];
@@ -767,5 +777,263 @@ describe('Batch A: Reader ink, gestures, PencilKit undo/redo & width slider', ()
     expect(mockPencilKitRedo).toHaveBeenCalledWith('role_1');
     expect(zoomUndoBtn!.disabled).toBe(false);
     expect(zoomRedoBtn!.disabled).toBe(true);
+  }));
+
+  test('#92 苹果笔+手指同时落屏触发 fail() 后抬起，双指撤销仍能恢复触发', withDom(async (_container, root) => {
+    const onUndo = jest.fn();
+    const onRedo = jest.fn();
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <InkCanvasOverlay
+            strokes={[]}
+            tool="pen"
+            color="#1E1A16"
+            penBarOpen
+            fingerWriting={false}
+            enabled
+            onUndo={onUndo}
+            onRedo={onRedo}
+          />
+        </V2Provider>,
+      );
+    });
+
+    const gestures = collectGestures(mockGesturesByTestId.get('ink-canvas-overlay'));
+    const pan = gestures.find(g => g.__kind === 'Pan');
+    const undoTap = gestures.find(g => g.__kind === 'Tap' && g.minPointers === 2);
+    expect(pan).toBeDefined();
+    expect(undoTap).toBeDefined();
+
+    // 1. Apple Pencil + palm/finger touch down simultaneously -> pan calls manager.fail() and may NOT call onFinalize
+    const panFail = jest.fn();
+    act(() => {
+      pan.onTouchesDown?.(
+        { pointerType: 1, numberOfTouches: 2, allTouches: [{ id: 1, pointerType: 1 }, { id: 2, pointerType: 0 }] },
+        { activate: jest.fn(), fail: panFail },
+      );
+    });
+    expect(panFail).toHaveBeenCalledTimes(1);
+
+    // While stylus is still down (only finger lifted), stylus protection remains active
+    const blockedFail = jest.fn();
+    act(() => {
+      pan.onTouchesUp?.({
+        numberOfTouches: 1,
+        allTouches: [{ id: 1, pointerType: 1 }],
+        changedTouches: [{ id: 2, pointerType: 0 }],
+      });
+      undoTap.onTouchesDown?.(
+        { pointerType: 0, numberOfTouches: 2, allTouches: [{ pointerType: 0 }, { pointerType: 0 }] },
+        { fail: blockedFail },
+      );
+    });
+    expect(blockedFail).toHaveBeenCalledTimes(1);
+
+    // Once stylus lifts (onTouchesUp with no remaining stylus), stylusDownSV resets and 2-finger undo recovers
+    const recoverFail = jest.fn();
+    act(() => {
+      pan.onTouchesUp?.({
+        numberOfTouches: 0,
+        allTouches: [],
+        changedTouches: [{ id: 1, pointerType: 1 }],
+      });
+      undoTap.onTouchesDown?.(
+        { pointerType: 0, numberOfTouches: 2, allTouches: [{ pointerType: 0 }, { pointerType: 0 }] },
+        { fail: recoverFail },
+      );
+      undoTap.onEnd?.({}, true);
+    });
+    expect(recoverFail).not.toHaveBeenCalled();
+    expect(onUndo).toHaveBeenCalledTimes(1);
+
+    // 2. If Apple Pencil is interrupted by a second finger during stroke (onFinalize with numberOfPointers > 0),
+    // stylusDownSV must NOT clear until stylus actually lifts/cancels
+    act(() => {
+      pan.onTouchesDown?.(
+        { pointerType: 1, numberOfTouches: 1, allTouches: [{ id: 3, pointerType: 1 }] },
+        { activate: jest.fn(), fail: jest.fn() },
+      );
+      pan.onFinalize?.({ numberOfPointers: 2 }, false);
+    });
+    const stillBlockedFail = jest.fn();
+    act(() => {
+      undoTap.onTouchesDown?.(
+        { pointerType: 0, numberOfTouches: 2, allTouches: [{ pointerType: 0 }, { pointerType: 0 }] },
+        { fail: stillBlockedFail },
+      );
+    });
+    expect(stillBlockedFail).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      pan.onTouchesCancelled?.({ numberOfTouches: 0, allTouches: [] });
+      undoTap.onEnd?.({}, true);
+    });
+    expect(onUndo).toHaveBeenCalledTimes(2);
+  }));
+
+  test('#93 快速翻页时旧页延迟返回的 getHistoryState 不会覆盖新页状态', withDom(async (container, root) => {
+    const { useNativePencilHistory } = require('../src/utils/useNativePencilHistory');
+    const pendingResolvers: Array<{ pageKey: string; resolve: (val: { canUndo: boolean; canRedo: boolean }) => void }> = [];
+    mockPencilKitGetHistoryState.mockImplementation((_s?: string, _r?: string, pageKey?: string) => {
+      return new Promise<{ canUndo: boolean; canRedo: boolean }>(resolve => {
+        pendingResolvers.push({ pageKey: pageKey ?? '', resolve });
+      });
+    });
+
+    function Probe({ pageKey }: { pageKey: string }) {
+      const { history } = useNativePencilHistory(true, 'sess-1', 'role-a', pageKey);
+      return React.createElement('div', {
+        'data-testid': 'history-probe',
+        'data-undo': String(history.canUndo),
+        'data-redo': String(history.canRedo),
+      });
+    }
+
+    // Mount page 1
+    await act(async () => {
+      root.render(<Probe pageKey="role_1" />);
+    });
+    expect(pendingResolvers).toHaveLength(1);
+    expect(pendingResolvers[0]!.pageKey).toBe('role_1');
+
+    // Flip rapidly to page 2 before page 1's getHistoryState resolves
+    await act(async () => {
+      root.render(<Probe pageKey="role_2" />);
+    });
+    expect(pendingResolvers).toHaveLength(2);
+    expect(pendingResolvers[1]!.pageKey).toBe('role_2');
+
+    // Page 2 resolves first with { canUndo: false, canRedo: true }
+    await act(async () => {
+      pendingResolvers[1]!.resolve({ canUndo: false, canRedo: true });
+      await Promise.resolve();
+    });
+    const probe = container.querySelector('[data-testid="history-probe"]')!;
+    expect(probe.getAttribute('data-undo')).toBe('false');
+    expect(probe.getAttribute('data-redo')).toBe('true');
+
+    // Page 1's stale request resolves later with { canUndo: true, canRedo: false } -> MUST NOT overwrite page 2
+    await act(async () => {
+      pendingResolvers[0]!.resolve({ canUndo: true, canRedo: false });
+      await Promise.resolve();
+    });
+    expect(probe.getAttribute('data-undo')).toBe('false');
+    expect(probe.getAttribute('data-redo')).toBe('true');
+
+    // Flipping to page 3 immediately resets to EMPTY_HISTORY before page 3 resolves
+    await act(async () => {
+      root.render(<Probe pageKey="role_3" />);
+    });
+    expect(probe.getAttribute('data-undo')).toBe('false');
+    expect(probe.getAttribute('data-redo')).toBe('false');
+
+    // Restore default mock implementation
+    mockPencilKitGetHistoryState.mockImplementation(async () => ({ ...mockNativeHistory }));
+  }));
+
+  test('#100 ReaderPort -> ReaderNotes 拉直笔画落盘闭环', withDom(async (_container, root) => {
+    mockPencilKitAvailable = false;
+    const notes = new ReaderNotes();
+    await notes.bind('sess-1', 'role-a', 'dev-1');
+    notes.selectTool('pen');
+    mockApp = {
+      api: { baseUrl: 'http://localhost', deviceId: 'dev-1', deviceSecret: 'sec' },
+      myRole: { roleId: 'role-a', displayName: '林晚', seatImage: null },
+      myRoleId: 'role-a',
+      catalog: { storyTitle: '测试本', roles: [{ roleId: 'role-a', displayName: '林晚' }] },
+      ui: { phaseIndex: 1, phaseTitle: '第一幕' },
+      isAdmin: false,
+      online: true,
+      connectionHealth: 'healthy',
+      hasNewCards: false,
+      unreadTalk: false,
+      unreadWhisper: false,
+      handbookPageCount: 2,
+      truthUnlocked: false,
+      truthPageCount: 0,
+      rolePageCount: 2,
+      openedPages: 2,
+      page: 1,
+      roleOpenedPages: 2,
+      roleDisplayPageCount: 2,
+      roleDisplayOpenedPages: 2,
+      roleCoverPage: null,
+      pencilSessionKey: 'sess-1',
+      pencilRoleKey: 'role-a',
+      pencilToolPickerVisible: false,
+      currentStageUnsealInfo: null,
+      readerAuthorizationPending: false,
+      networkImageVersion: 1,
+      taskIdentityEpoch: 1,
+      serverAddress: 'http://localhost',
+      readerNotes: notes,
+      pageAvailable: () => true,
+      setPencilToolPickerVisible: jest.fn(),
+      select: jest.fn(),
+      refreshNow: jest.fn(),
+      notify: jest.fn(),
+    };
+
+    const binding: ReaderBinding = {
+      pageKind: 'role',
+      stage: null,
+      displayPage: 1,
+      pageCount: 2,
+      cover: null,
+      hasCover: false,
+      onNavigate: jest.fn(),
+      onUnseal: jest.fn(),
+      jumpOpen: false,
+      onJump: jest.fn(),
+      penOpen: true,
+      onPen: jest.fn(),
+      onSpread: jest.fn(),
+      tip: null,
+      dismiss: jest.fn(),
+    };
+
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderPort
+            pages={binding}
+            openPdf={jest.fn()}
+            pdf={{
+              visible: false,
+              stage: 'pick',
+              totalPages: 2,
+              openedPages: 2,
+              progress: 0,
+              onExportAll: jest.fn(),
+              onShare: jest.fn(),
+              onRetry: jest.fn(),
+              onClose: jest.fn(),
+            }}
+            justReconnected={false}
+            onDevices={jest.fn()}
+          />
+        </V2Provider>,
+      );
+    });
+
+    const overlayGesture = mockGesturesByTestId.get('ink-canvas-overlay');
+    const pan = collectGestures(overlayGesture).find(g => g.__kind === 'Pan');
+    expect(pan).toBeDefined();
+
+    // Draw a curved 3-point stroke, hold 450ms to straighten, drag endpoint, then finalize
+    act(() => {
+      pan.onStart?.({ x: 20, y: 20, pointerType: 1, numberOfPointers: 1 });
+      pan.onUpdate?.({ x: 80, y: 120, numberOfPointers: 1 });
+      pan.onUpdate?.({ x: 160, y: 40, numberOfPointers: 1 });
+      jest.advanceTimersByTime(460);
+      pan.onUpdate?.({ x: 220, y: 90, numberOfPointers: 1 });
+      pan.onFinalize?.({ numberOfPointers: 0 }, true);
+    });
+
+    const persisted = notes.committedStrokesFor(1);
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]!.points).toHaveLength(2);
+    expect(persisted[0]!.points[1]!.x).toBeGreaterThan(persisted[0]!.points[0]!.x);
   }));
 });

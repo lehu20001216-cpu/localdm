@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PencilKitBridge, type PencilKitHistoryState } from '../data/nativeBridge';
 
 const EMPTY_HISTORY: PencilKitHistoryState = { canUndo: false, canRedo: false };
@@ -13,49 +13,59 @@ export function useNativePencilHistory(
   pageKey: string,
 ): { history: PencilKitHistoryState; refresh: () => void } {
   const [history, setHistory] = useState<PencilKitHistoryState>(EMPTY_HISTORY);
+  const mountedRef = useRef(true);
+  const reqSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      reqSeqRef.current += 1;
+    };
+  }, []);
 
   const refresh = useCallback(() => {
+    const seq = ++reqSeqRef.current;
     if (!enabled || !pageKey || typeof PencilKitBridge?.getHistoryState !== 'function') {
       setHistory(EMPTY_HISTORY);
       return;
     }
-    let active = true;
     void PencilKitBridge.getHistoryState(sessionKey, roleId, pageKey).then(next => {
-      if (!active || !next) return;
+      if (!mountedRef.current || seq !== reqSeqRef.current || !next) return;
+      const canUndo = Boolean(next.canUndo);
+      const canRedo = Boolean(next.canRedo);
       setHistory(prev =>
-        prev.canUndo === next.canUndo && prev.canRedo === next.canRedo
+        prev.canUndo === canUndo && prev.canRedo === canRedo
           ? prev
-          : { canUndo: Boolean(next.canUndo), canRedo: Boolean(next.canRedo) },
+          : { canUndo, canRedo },
       );
     });
-    return () => {
-      active = false;
-    };
   }, [enabled, sessionKey, roleId, pageKey]);
 
   useEffect(() => {
+    const seq = ++reqSeqRef.current;
+    setHistory(EMPTY_HISTORY);
     if (!enabled || !pageKey) {
-      setHistory(EMPTY_HISTORY);
       return;
     }
-    let alive = true;
     if (typeof PencilKitBridge?.getHistoryState === 'function') {
       void PencilKitBridge.getHistoryState(sessionKey, roleId, pageKey).then(next => {
-        if (!alive || !next) return;
+        if (!mountedRef.current || seq !== reqSeqRef.current || !next) return;
         setHistory({ canUndo: Boolean(next.canUndo), canRedo: Boolean(next.canRedo) });
       });
     }
     const unsub =
       typeof PencilKitBridge?.addHistoryListener === 'function'
         ? PencilKitBridge.addHistoryListener(event => {
-            if (!alive) return;
+            if (!mountedRef.current) return;
             if (event.sessionKey === sessionKey && event.roleId === roleId && event.pageKey === pageKey) {
+              reqSeqRef.current += 1;
               setHistory({ canUndo: Boolean(event.canUndo), canRedo: Boolean(event.canRedo) });
             }
           })
         : () => {};
     return () => {
-      alive = false;
+      reqSeqRef.current += 1;
       unsub();
     };
   }, [enabled, sessionKey, roleId, pageKey]);

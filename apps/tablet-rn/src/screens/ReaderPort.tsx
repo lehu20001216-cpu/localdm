@@ -306,7 +306,8 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
         const [start, ...rest] = stroke.points;
         notes.beginStroke(inkPage, start![0], start![1], 100, 141.4);
         for (const [x, y] of rest) notes.extendStroke(x, y, 100, 141.4);
-        notes.endStroke(Boolean(stroke.straightened));
+        if (stroke.straightened) notes.straightenDraft();
+        notes.endStroke();
       }}
       onEraseAt={(id, [x, y]) => { if (id === inkKey && writable) notes.eraseNear(inkPage, { x: x / 100, y: y / 141.4 }); }}
       onUndo={id => {

@@ -756,6 +756,7 @@ export function ReaderView(p: ReaderViewProps) {
           } else {
             notesSwipeX.value = withTiming(notesDrawerWidth, APP_MOTION.fadeQuick, ok => {
               if (ok) runOnJS(closeNotesDrawer)();
+              else notesSwipeX.value = withSpring(0);
             });
           }
         } else {

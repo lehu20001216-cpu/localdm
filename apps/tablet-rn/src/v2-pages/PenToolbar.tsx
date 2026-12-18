@@ -40,6 +40,7 @@ const MAX_WIDTH_RATIO = 1;
 const DEFAULT_WIDTH_RATIO = 0.45;
 const WIDTH_STEP = 0.15;
 const SLIDER_TRACK_HEIGHT = 56;
+const SLIDER_VERTICAL_INSET = 4;
 const STRAIGHTEN_HOLD_MS = 450;
 const STRAIGHTEN_HOLD_SLOP = 4;
 const STRAIGHTEN_MIN_LENGTH = 16;
@@ -115,7 +116,10 @@ export function PenToolbar(p: PenToolbarProps) {
   };
 
   const updateSliderFromY = (y: number) => {
-    const ratio = Math.max(MIN_WIDTH_RATIO, Math.min(MAX_WIDTH_RATIO, 1 - y / SLIDER_TRACK_HEIGHT));
+    const ratio = Math.max(
+      MIN_WIDTH_RATIO,
+      Math.min(MAX_WIDTH_RATIO, 1 - (y - SLIDER_VERTICAL_INSET) / SLIDER_TRACK_HEIGHT),
+    );
     setClampedWidthRatio(ratio);
   };
 
@@ -324,7 +328,6 @@ export interface InkCanvasOverlayProps {
   onStylusActivate?: () => void;
   onUndo?: () => void;
   onRedo?: () => void;
-  onStraightenDraft?: () => void;
 }
 
 const VIEW_W = 100;
@@ -371,7 +374,6 @@ export function InkCanvasOverlay({
   onStylusActivate,
   onUndo,
   onRedo,
-  onStraightenDraft,
 }: InkCanvasOverlayProps) {
   const { c } = useV2();
   const [draft, setDraft] = useState<InkStroke | null>(null);
@@ -391,7 +393,6 @@ export function InkCanvasOverlay({
     onStylusActivate,
     onUndo,
     onRedo,
-    onStraightenDraft,
   });
   latest.current = {
     tool,
@@ -404,7 +405,6 @@ export function InkCanvasOverlay({
     onStylusActivate,
     onUndo,
     onRedo,
-    onStraightenDraft,
   };
   const canvasW = size.w;
   const canvasH = size.h;
@@ -415,6 +415,12 @@ export function InkCanvasOverlay({
       holdRef.current.timer = undefined;
     }
   };
+
+  useEffect(() => {
+    if (!enabled) {
+      stylusDownSV.value = 0;
+    }
+  }, [enabled, stylusDownSV]);
 
   useEffect(() => {
     return () => {
@@ -502,7 +508,6 @@ export function InkCanvasOverlay({
       };
       draftRef.current = straightened;
       setDraft(straightened);
-      latest.current.onStraightenDraft?.();
     }, STRAIGHTEN_HOLD_MS);
   };
 
@@ -526,6 +531,34 @@ export function InkCanvasOverlay({
   };
 
   const composedGesture = useMemo(() => {
+    const hasRemainingStylus = (e: {
+      numberOfTouches?: number;
+      allTouches?: ReadonlyArray<{ id?: number; pointerType?: number }>;
+      changedTouches?: ReadonlyArray<{ id?: number; pointerType?: number }>;
+    }) => {
+      'worklet';
+      const count = e.numberOfTouches ?? e.allTouches?.length ?? 0;
+      if (count <= 0) return false;
+      const touches = e.allTouches;
+      if (!touches || touches.length === 0) return false;
+      const changed = e.changedTouches;
+      for (let i = 0; i < touches.length; i += 1) {
+        const t = touches[i];
+        if (!t || t.pointerType !== STYLUS_POINTER_TYPE) continue;
+        let lifted = false;
+        if (changed && t.id !== undefined) {
+          for (let j = 0; j < changed.length; j += 1) {
+            if (changed[j]?.id === t.id) {
+              lifted = true;
+              break;
+            }
+          }
+        }
+        if (!lifted) return true;
+      }
+      return false;
+    };
+
     const pan = Gesture.Pan()
       .enabled(enabled)
       .minDistance(0)
@@ -558,11 +591,26 @@ export function InkCanvasOverlay({
         }
         runOnJS(extendPoint)(e.x, e.y);
       })
-      .onFinalize((_, ok) => {
+      .onFinalize((e, ok) => {
         'worklet';
-        stylusDownSV.value = 0;
+        const remainingPointers = (e as { numberOfPointers?: number } | undefined)?.numberOfPointers ?? 0;
+        if (remainingPointers === 0) {
+          stylusDownSV.value = 0;
+        }
         runOnJS(finishStroke)(ok === false);
       });
+    pan.onTouchesUp?.(e => {
+      'worklet';
+      if (!hasRemainingStylus(e as { numberOfTouches?: number; allTouches?: ReadonlyArray<{ id?: number; pointerType?: number }>; changedTouches?: ReadonlyArray<{ id?: number; pointerType?: number }> })) {
+        stylusDownSV.value = 0;
+      }
+    });
+    pan.onTouchesCancelled?.(e => {
+      'worklet';
+      if (!hasRemainingStylus(e as { numberOfTouches?: number; allTouches?: ReadonlyArray<{ id?: number; pointerType?: number }>; changedTouches?: ReadonlyArray<{ id?: number; pointerType?: number }> })) {
+        stylusDownSV.value = 0;
+      }
+    });
     pan.maxPointers?.(1);
 
     const makeHistoryTap = (count: 2 | 3, hasHandler: boolean, apply: () => void) => {
