@@ -97,6 +97,14 @@ function nearestStroke(strokes: readonly InkStroke[], pt: InkPoint): number {
 }
 
 export type NotebookEntryChannel = 'talk' | 'whisper' | 'card' | 'book';
+export type NotebookEntryKind = 'text' | 'capture' | 'card' | 'message';
+
+export interface NotebookCropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface NotebookEntry {
   id: string;
@@ -111,6 +119,61 @@ export interface NotebookEntry {
   sourceChannel?: NotebookEntryChannel | null;
   roleId?: string | null;
   cardId?: string | null;
+  kind?: NotebookEntryKind | null;
+  imageDataUri?: string | null;
+  cropRect?: NotebookCropRect | null;
+  sourceRoleId?: string | null;
+  sourceLabel?: string | null;
+  boardX?: number | null;
+  boardY?: number | null;
+  boardW?: number | null;
+  boardH?: number | null;
+}
+
+export interface AddCaptureNoteOptions {
+  page: number;
+  imageDataUri: string;
+  cropRect?: NotebookCropRect | null;
+  sourceRoleId?: string | null;
+  sourceLabel?: string | null;
+  text?: string;
+  phaseTitle?: string | null;
+  boardX?: number | null;
+  boardY?: number | null;
+  boardW?: number | null;
+  boardH?: number | null;
+}
+
+export function formatRolePageSourceLabel(page: number): string {
+  return `角色本 第 ${page} 页`;
+}
+
+export function defaultBoardFrameForEntry(
+  entry: NotebookEntry,
+  orderIndex: number,
+): { x: number; y: number; width: number; height: number } {
+  const isCapture = entry.kind === 'capture' || Boolean(entry.imageDataUri);
+  const width =
+    typeof entry.boardW === 'number' && Number.isFinite(entry.boardW) && entry.boardW >= 80
+      ? entry.boardW
+      : isCapture
+        ? 300
+        : 272;
+  const height =
+    typeof entry.boardH === 'number' && Number.isFinite(entry.boardH) && entry.boardH >= 48
+      ? entry.boardH
+      : isCapture
+        ? 148
+        : 108;
+  const x =
+    typeof entry.boardX === 'number' && Number.isFinite(entry.boardX)
+      ? entry.boardX
+      : 42 + (orderIndex % 2) * 28;
+  const y =
+    typeof entry.boardY === 'number' && Number.isFinite(entry.boardY)
+      ? entry.boardY
+      : 96 + orderIndex * 144;
+  return { x, y, width, height };
 }
 
 export interface AddMessageNoteOptions {
@@ -372,6 +435,10 @@ export class ReaderNotes {
 
   setShowcaseInMemory(on: boolean): void {
     this.showcaseInMemory = on;
+  }
+
+  get isShowcaseInMemory(): boolean {
+    return this.showcaseInMemory;
   }
 
   get isBound(): boolean {
@@ -757,6 +824,21 @@ export class ReaderNotes {
               rawChannel === 'talk' || rawChannel === 'whisper' || rawChannel === 'card' || rawChannel === 'book'
                 ? rawChannel
                 : null;
+            const rawKind = item.kind;
+            const kind: NotebookEntryKind | null =
+              rawKind === 'text' || rawKind === 'capture' || rawKind === 'card' || rawKind === 'message'
+                ? rawKind
+                : null;
+            const rawCrop = item.cropRect;
+            const cropRect: NotebookCropRect | null =
+              rawCrop &&
+              typeof rawCrop === 'object' &&
+              typeof rawCrop.x === 'number' &&
+              typeof rawCrop.y === 'number' &&
+              typeof rawCrop.width === 'number' &&
+              typeof rawCrop.height === 'number'
+                ? { x: rawCrop.x, y: rawCrop.y, width: rawCrop.width, height: rawCrop.height }
+                : null;
             return {
               id: String(item.id ?? ''),
               page: Number.isFinite(rawPage) ? rawPage : 1,
@@ -770,6 +852,15 @@ export class ReaderNotes {
               sourceChannel,
               roleId: typeof item.roleId === 'string' ? item.roleId : null,
               cardId: typeof item.cardId === 'string' ? item.cardId : null,
+              kind,
+              imageDataUri: typeof item.imageDataUri === 'string' ? item.imageDataUri : null,
+              cropRect,
+              sourceRoleId: typeof item.sourceRoleId === 'string' ? item.sourceRoleId : null,
+              sourceLabel: typeof item.sourceLabel === 'string' ? item.sourceLabel : null,
+              boardX: typeof item.boardX === 'number' && Number.isFinite(item.boardX) ? item.boardX : null,
+              boardY: typeof item.boardY === 'number' && Number.isFinite(item.boardY) ? item.boardY : null,
+              boardW: typeof item.boardW === 'number' && Number.isFinite(item.boardW) ? item.boardW : null,
+              boardH: typeof item.boardH === 'number' && Number.isFinite(item.boardH) ? item.boardH : null,
             };
           });
         }
@@ -1320,16 +1411,107 @@ export class ReaderNotes {
     return entry;
   }
 
-  addText(text: string, page: number, phaseTitle?: string | null): void {
-    if (!this.isBound || text.trim().length === 0) return;
+  addText(
+    text: string,
+    page: number,
+    phaseTitle?: string | null,
+    options?: {
+      sourceRoleId?: string | null;
+      sourceLabel?: string | null;
+      boardX?: number | null;
+      boardY?: number | null;
+      boardW?: number | null;
+      boardH?: number | null;
+    },
+  ): NotebookEntry | null {
+    if (!this.isBound || text.trim().length === 0) return null;
     const entry: NotebookEntry = {
       id: `${Date.now()}-${++nextEntrySeq}`,
       page,
       text: text.trim(),
       createdAt: this.formatNoteTimestamp(),
       phaseTitle: phaseTitle ?? undefined,
+      sourceChannel: page > 0 ? 'book' : null,
+      kind: 'text',
+      sourceRoleId: options?.sourceRoleId ?? this.roleId,
+      sourceLabel: options?.sourceLabel ?? (page > 0 ? formatRolePageSourceLabel(page) : null),
+      boardX: options?.boardX ?? null,
+      boardY: options?.boardY ?? null,
+      boardW: options?.boardW ?? null,
+      boardH: options?.boardH ?? null,
     };
-    this.prependEntry(entry);
+    return this.prependEntry(entry);
+  }
+
+  addCaptureNote(options: AddCaptureNoteOptions): NotebookEntry | null {
+    if (!this.isBound || !options.imageDataUri.trim()) return null;
+    const page = Number.isSafeInteger(options.page) && options.page > 0 ? options.page : 0;
+    const sourceLabel = options.sourceLabel?.trim() || (page > 0 ? formatRolePageSourceLabel(page) : '截取片段');
+    const entry: NotebookEntry = {
+      id: `${Date.now()}-${++nextEntrySeq}`,
+      page,
+      text: (options.text ?? '').trim(),
+      createdAt: this.formatNoteTimestamp(),
+      phaseTitle: options.phaseTitle ?? null,
+      sourceChannel: page > 0 ? 'book' : null,
+      kind: 'capture',
+      imageDataUri: options.imageDataUri,
+      cropRect: options.cropRect ?? null,
+      sourceRoleId: options.sourceRoleId ?? this.roleId,
+      sourceLabel,
+      boardX: options.boardX ?? null,
+      boardY: options.boardY ?? null,
+      boardW: options.boardW ?? null,
+      boardH: options.boardH ?? null,
+    };
+    return this.prependEntry(entry);
+  }
+
+  updateEntry(
+    id: string,
+    patch: Partial<Pick<NotebookEntry, 'text' | 'boardX' | 'boardY' | 'boardW' | 'boardH' | 'sourceLabel'>>,
+  ): NotebookEntry | null {
+    const idx = this._entries.findIndex((e) => e.id === id);
+    if (idx < 0) return null;
+    const updated: NotebookEntry = { ...this._entries[idx]!, ...patch };
+    const next = this._entries.slice();
+    next[idx] = updated;
+    this._entries = next;
+    if (this.activeRestore) {
+      const addedIdx = this.activeRestore.addedEntries.findIndex((e) => e.id === id);
+      if (addedIdx >= 0) {
+        this.activeRestore.addedEntries[addedIdx] = updated;
+      }
+    }
+    this.notify();
+    this.saveNotebook();
+    return updated;
+  }
+
+  restoreEntry(entry: NotebookEntry, index = 0): void {
+    if (!this.isBound || this.disposed) return;
+    if (this._entries.some((e) => e.id === entry.id)) return;
+    const clamped = Math.max(0, Math.min(this._entries.length, index));
+    const next = this._entries.slice();
+    next.splice(clamped, 0, { ...entry });
+    this._entries = next;
+    if (this.activeRestore) {
+      this.activeRestore.removedEntryIds.delete(entry.id);
+      this.activeRestore.addedEntries.unshift({ ...entry });
+    }
+    this.notify();
+    this.saveNotebook();
+  }
+
+  replaceEntries(entries: readonly NotebookEntry[]): void {
+    if (!this.isBound || this.disposed) return;
+    this._entries = entries.map((e) => ({ ...e }));
+    if (this.activeRestore) {
+      this.activeRestore.addedEntries = entries.map((e) => ({ ...e }));
+      this.activeRestore.removedEntryIds.clear();
+    }
+    this.notify();
+    this.saveNotebook();
   }
 
   addCardNote(

@@ -21,6 +21,10 @@ import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { toggleButtonA11y, WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
 import { WebDialogContainer } from '../components/WebDialogContainer';
+import { PersonalBoardPanel } from '../components/PersonalBoardPanel';
+import { ReaderCaptureOverlay, type ReaderCaptureAction } from '../components/ReaderCaptureOverlay';
+import type { BoardStroke, BoardStrokePoint } from '../data/personalBoardStore';
+import type { NotebookCropRect, NotebookEntry } from '../data/readerNotes';
 import { APP_MOTION } from '../theme/appMotion';
 import { readerDrag } from '../utils/readerDrag';
 import {
@@ -75,6 +79,34 @@ export interface ReaderNoteEntry {
   text: string;
   createdAt?: string;
   phaseTitle?: string | null;
+}
+
+export interface PersonalBoardReaderConfig {
+  open: boolean;
+  onChangeOpen: (open: boolean) => void;
+  entries: readonly NotebookEntry[];
+  strokes: readonly BoardStroke[];
+  canUndo: boolean;
+  canRedo: boolean;
+  hasClipboardItem: boolean;
+  allowFingerDrawing?: boolean;
+  showToolPicker?: boolean;
+  onAddTextBox: (text: string, pageNum: number) => void;
+  onCommitStroke: (points: BoardStrokePoint[], color: string) => void;
+  onEraseAt: (x: number, y: number) => void;
+  onMoveEntry: (entryId: string, toX: number, toY: number) => void;
+  onUpdateEntryText: (entryId: string, text: string) => void;
+  onDeleteEntry: (entryId: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onClearBoard: () => void;
+  onPasteFromClipboard: (x?: number, y?: number) => void;
+  onJumpToSource: (entry: NotebookEntry) => void;
+}
+
+export interface ReaderCaptureConfig {
+  busy?: boolean;
+  onAction: (action: ReaderCaptureAction, cropRect: NotebookCropRect, pageNum: number) => void | Promise<void>;
 }
 
 export interface ReaderViewProps {
@@ -144,6 +176,8 @@ export interface ReaderViewProps {
   onToggleBookmark?: (pageNum: number) => void;
   notesOpen?: boolean;
   onChangeNotesOpen?: (open: boolean) => void;
+  personalBoard?: PersonalBoardReaderConfig | null;
+  readerCapture?: ReaderCaptureConfig | null;
   pdfModal?: PdfExportModalProps | null;
   onOpenPdf?: () => void;
   settingsModal?: ReadingSettingsModalProps | null;
@@ -719,12 +753,14 @@ export function ReaderView(p: ReaderViewProps) {
   const [localZoom, setLocalZoom] = useState<number | null>(null);
   const [localJump, setLocalJump] = useState(false);
   const [localNotesOpen, setLocalNotesOpen] = useState(false);
+  const [captureActive, setCaptureActive] = useState(false);
   const [jumpFilter, setJumpFilter] = useState<'all' | 'bookmarked' | 'annotated'>('all');
   const [notesScope, setNotesScope] = useState<'page' | 'all'>('page');
   const [notesKeyboardHeight, setNotesKeyboardHeight] = useState(0);
   const [internalTip, setInternalTip] = useState<string | null>(null);
   const [pillVisible, setPillVisible] = useState(false);
   const prevIdxRef = useRef<number | null>(null);
+  const restoreSpreadOnBoardCloseRef = useRef(false);
   const pillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const windowHeightRef = useRef(h);
@@ -734,8 +770,51 @@ export function ReaderView(p: ReaderViewProps) {
   const setZoomIndex = p.onChangeZoomIndex ?? setLocalZoom;
   const jumpOpen = p.jumpOpen !== undefined ? p.jumpOpen : localJump;
   const setJumpOpen = p.onChangeJumpOpen ?? setLocalJump;
-  const notesOpen = p.notesOpen !== undefined ? p.notesOpen : localNotesOpen;
+  const hasPersonalBoard = Boolean(p.personalBoard);
+  const personalBoardOpen = hasPersonalBoard ? Boolean(p.personalBoard?.open) : false;
+  const notesOpen = hasPersonalBoard ? false : (p.notesOpen !== undefined ? p.notesOpen : localNotesOpen);
   const setNotesOpen = p.onChangeNotesOpen ?? setLocalNotesOpen;
+  const splitLandscape = personalBoardOpen && !tall;
+  const readerPaneWidth = splitLandscape ? Math.round(w / 2) : w;
+  const personalBoardWidth = splitLandscape
+    ? w - readerPaneWidth
+    : Math.min(w - 32, Math.max(320, Math.round(w * 0.82)));
+  const boardSlideX = useSharedValue(personalBoardOpen ? 0 : personalBoardWidth);
+
+  useEffect(() => {
+    boardSlideX.value = reduced
+      ? (personalBoardOpen ? 0 : personalBoardWidth)
+      : withTiming(personalBoardOpen ? 0 : personalBoardWidth, { duration: 350 });
+  }, [personalBoardOpen, personalBoardWidth, reduced, boardSlideX]);
+
+  const personalBoardAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: boardSlideX.value }],
+  }));
+
+  const setPersonalBoardVisible = useCallback(
+    (nextOpen: boolean) => {
+      if (!p.personalBoard) return;
+      if (nextOpen && !p.personalBoard.open && p.layout === 'two') {
+        restoreSpreadOnBoardCloseRef.current = true;
+        p.onChangeLayout('orig');
+      } else if (!nextOpen && p.personalBoard.open && restoreSpreadOnBoardCloseRef.current) {
+        restoreSpreadOnBoardCloseRef.current = false;
+        p.onChangeLayout('two');
+      }
+      p.personalBoard.onChangeOpen(nextOpen);
+    },
+    [p],
+  );
+
+  useAndroidBack(36, captureActive, () => {
+    setCaptureActive(false);
+    return true;
+  });
+
+  useAndroidBack(35, personalBoardOpen, () => {
+    setPersonalBoardVisible(false);
+    return true;
+  });
   const notesDrawerWidth = Math.min(400, Math.max(300, Math.round(w * (tall ? 0.58 : 0.34))));
   const notesSwipeX = useSharedValue(0);
 
@@ -1069,7 +1148,12 @@ export function ReaderView(p: ReaderViewProps) {
 
   const zoomItem = zoomIndex !== null ? p.pages[zoomIndex] : undefined;
   const zoomSealed = Boolean(zoomItem && isPageSealed(zoomItem));
-  const zoomViewportW = tall ? Math.min(960, Math.max(240, w - 48 - dl - dr)) : Math.min(980, Math.max(320, w - 80 - dl - dr));
+  const zoomHostW = splitLandscape ? readerPaneWidth : w;
+  const zoomViewportW = splitLandscape
+    ? Math.max(220, readerPaneWidth - 32 - dl)
+    : tall
+      ? Math.min(960, Math.max(240, w - 48 - dl - dr))
+      : Math.min(980, Math.max(320, w - 80 - dl - dr));
   const zoomViewportAspect = (zoomItem && !isRole ? resolveManualItemAspect(zoomItem) : null) ?? 0.7071;
   const zoomViewportH = Math.max(120, Math.round(zoomViewportW / zoomViewportAspect));
 
@@ -1120,6 +1204,10 @@ export function ReaderView(p: ReaderViewProps) {
           return;
         }
         if (e.pointerType === stylusType) return;
+        if (personalBoardOpen && savedZoomScale.value <= 1.05 && e.scale < 0.85) {
+          runOnJS(setZoomIndex)(null);
+          return;
+        }
         if (zoomScale.value <= 1.05) {
           zoomScale.value = withSpring(1);
           savedZoomScale.value = 1;
@@ -1317,6 +1405,8 @@ export function ReaderView(p: ReaderViewProps) {
     zoomViewportH,
     zoomViewportHeightSV,
     w,
+    personalBoardOpen,
+    setZoomIndex,
   ]);
 
   const zoomPageAnimStyle = useAnimatedStyle(() => ({
@@ -1346,12 +1436,12 @@ export function ReaderView(p: ReaderViewProps) {
   const stageUnsealVisible = hasStageUnsealBar && !jumpOpen && !notesOpen;
 
   const stageLayout = computeReaderStageLayout({
-    width: w,
+    width: readerPaneWidth,
     height: h,
     dt,
     db,
     dl,
-    dr,
+    dr: splitLandscape ? 12 : dr,
     layout: p.layout,
     penBarOpen: penToolbarVisible,
     hasTopStatusPill: Boolean(p.downloadBanner || p.hostStatus),
@@ -1554,13 +1644,13 @@ export function ReaderView(p: ReaderViewProps) {
             const tx = dist ? sgn * pw * (tall ? 0.86 : 0.95) + (dist - 1) * pw * 0.8 : 0;
             const scale = dist ? 0.82 : 1;
             const rot = dist ? -sgn * 22 : 0;
-            const opacity = dist > 1 ? 0 : !isRole && !on ? 0.5 : 1;
+            const opacity = splitLandscape ? (on ? 1 : 0) : (dist > 1 ? 0 : !isRole && !on ? 0.5 : 1);
 
             return (
               <DeckLeafSlot
                 key={`${pageKeyFor(item)}-${k}`}
                 testID={on ? 'reader-active-leaf' : `reader-side-leaf-${k}`}
-                w={w}
+                w={readerPaneWidth}
                 pw={leafW}
                 ph={leafH}
                 pageTop={leafTop}
@@ -1628,15 +1718,8 @@ export function ReaderView(p: ReaderViewProps) {
     const zoomW = zoomViewportW;
     const zoomH = zoomViewportH;
 
-    return (
-      <WebDialogContainer
-        visible
-        accessibilityLabel="放大阅读"
-        onClose={() => setZoomIndex(null)}
-        testID="reader-zoom-overlay"
-        accessibilityViewIsModal
-        style={[StyleSheet.absoluteFill, { zIndex: 40 }]}
-      >
+    const zoomOverlayContent = (
+      <>
         <BackdropBlur opacity={0.94} blurPx={22} />
         <View style={styles.overlayColumn}>
           <View
@@ -1646,9 +1729,9 @@ export function ReaderView(p: ReaderViewProps) {
               styles.zoomTopBar,
               {
                 paddingTop: dt,
-                paddingLeft: 30 + dl,
-                paddingRight: 30 + dr,
-                gap: tall ? 14 : 24,
+                paddingLeft: (splitLandscape ? 18 : 30) + dl,
+                paddingRight: (splitLandscape ? 16 : 30) + (splitLandscape ? 0 : dr),
+                gap: tall || splitLandscape ? 10 : 24,
               },
             ]}
           >
@@ -1657,6 +1740,15 @@ export function ReaderView(p: ReaderViewProps) {
             </ScreenHeading>
             <View style={{ flex: 1 }} />
             <Capsule>
+              {!sealed && isRole && p.readerCapture && (
+                <ExtraIconButton
+                  testID="zoom-capture-btn"
+                  icon="crop"
+                  label="截取"
+                  on={captureActive}
+                  onPress={() => setCaptureActive(prev => !prev)}
+                />
+              )}
               {!sealed && isRole && p.onToggleFingerWriting && <ExtraIconButton
                 testID="zoom-finger-btn"
                 icon="hand"
@@ -1703,7 +1795,7 @@ export function ReaderView(p: ReaderViewProps) {
                 </>
               )}
               <IconButton
-                testID="zoom-close-btn"
+                testID={personalBoardOpen ? 'zoom-divider-close-btn' : 'zoom-close-btn'}
                 icon="x"
                 label="关闭"
                 onPress={() => setZoomIndex(null)}
@@ -1713,7 +1805,7 @@ export function ReaderView(p: ReaderViewProps) {
           <GestureDetector gesture={zoomGesture}>
             <ScrollView
               testID="reader-zoom-scroll"
-              scrollEnabled={!zoomedIn}
+              scrollEnabled={!zoomedIn && !captureActive}
               onLayout={e => {
                 const lh = e?.nativeEvent?.layout?.height;
                 if (typeof lh === 'number' && lh > 0) {
@@ -1728,20 +1820,22 @@ export function ReaderView(p: ReaderViewProps) {
                   paddingTop: 12,
                   paddingBottom: 40 + db,
                   paddingLeft: dl,
-                  paddingRight: dr,
+                  paddingRight: splitLandscape ? 12 : dr,
                   flexGrow: 1,
                 },
               ]}
               showsVerticalScrollIndicator={false}
             >
-              <Pressable
-                testID="zoom-backdrop-close"
-                accessibilityRole="button"
-                accessibilityLabel="关闭放大阅读"
-                onPress={() => setZoomIndex(null)}
-                style={StyleSheet.absoluteFill}
-                {...WEB_NON_FOCUSABLE_PROPS}
-              />
+              {!personalBoardOpen && (
+                <Pressable
+                  testID="zoom-backdrop-close"
+                  accessibilityRole="button"
+                  accessibilityLabel="关闭放大阅读"
+                  onPress={() => setZoomIndex(null)}
+                  style={StyleSheet.absoluteFill}
+                  {...WEB_NON_FOCUSABLE_PROPS}
+                />
+              )}
               <Animated.View testID="reader-zoom-page" style={[styles.zoomCard, { width: zoomW, height: zoomH }, zoomPageAnimStyle]}>
                 {sealed ? (
                   <View testID="zoom-sealed-page" style={StyleSheet.absoluteFill}>
@@ -1789,7 +1883,7 @@ export function ReaderView(p: ReaderViewProps) {
                         penWidthRatio={p.penWidthRatio}
                         penBarOpen={p.penBarOpen}
                         fingerWriting={p.fingerWriting}
-                        enabled
+                        enabled={!captureActive}
                         darkPaper={p.paperTone === 'nr'}
                         onCommitStroke={st => p.onCommitStroke(pageKey, st)}
                         onEraseAt={pt => p.onEraseAt(pageKey, pt)}
@@ -1802,12 +1896,56 @@ export function ReaderView(p: ReaderViewProps) {
                         }}
                       />
                     )}
+                    {isRole && captureActive && p.readerCapture && (
+                      <ReaderCaptureOverlay
+                        visible
+                        pageNum={item.pageNum}
+                        busy={p.readerCapture.busy}
+                        onCancel={() => setCaptureActive(false)}
+                        onAction={(action, cropRect) => {
+                          setCaptureActive(false);
+                          void p.readerCapture?.onAction(action, cropRect, item.pageNum);
+                        }}
+                      />
+                    )}
                   </>
                 )}
               </Animated.View>
             </ScrollView>
           </GestureDetector>
         </View>
+      </>
+    );
+
+    if (personalBoardOpen) {
+      return (
+        <View
+          testID="reader-zoom-overlay"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              left: 0,
+              right: undefined,
+              width: zoomHostW,
+              zIndex: 24,
+            },
+          ]}
+        >
+          {zoomOverlayContent}
+        </View>
+      );
+    }
+
+    return (
+      <WebDialogContainer
+        visible
+        accessibilityLabel="放大阅读"
+        onClose={() => setZoomIndex(null)}
+        testID="reader-zoom-overlay"
+        accessibilityViewIsModal
+        style={[StyleSheet.absoluteFill, { zIndex: 40 }]}
+      >
+        {zoomOverlayContent}
       </WebDialogContainer>
     );
   };
@@ -2319,14 +2457,33 @@ export function ReaderView(p: ReaderViewProps) {
                 }}
               />
             )}
-            {canMarkActivePage && (p.onAddNote || p.noteEntries !== undefined) && (
+            {isRole && canMarkActivePage && p.readerCapture && (
+              <ExtraIconButton
+                testID="reader-capture-btn"
+                icon="crop"
+                label="截取"
+                on={captureActive}
+                onPress={() => setCaptureActive(prev => !prev)}
+              />
+            )}
+            {hasPersonalBoard ? (
               <ExtraIconButton
                 testID="reader-notes-btn"
-                icon="note"
-                label="笔记"
-                on={notesOpen}
-                onPress={() => setNotesOpen(!notesOpen)}
+                icon="board"
+                label="个人黑板"
+                on={personalBoardOpen}
+                onPress={() => setPersonalBoardVisible(!personalBoardOpen)}
               />
+            ) : (
+              canMarkActivePage && (p.onAddNote || p.noteEntries !== undefined) && (
+                <ExtraIconButton
+                  testID="reader-notes-btn"
+                  icon="note"
+                  label="笔记"
+                  on={notesOpen}
+                  onPress={() => setNotesOpen(!notesOpen)}
+                />
+              )
             )}
             {isRole && p.onOpenPdf && (
               <ExtraIconButton
@@ -2354,7 +2511,27 @@ export function ReaderView(p: ReaderViewProps) {
         <ScreenHeading level={1} visuallyHidden testID="reader-screen-heading">
           {isRole ? '角色本阅读' : p.manualTab === 'truth' ? '真相复盘阅读' : '流程手册阅读'}
         </ScreenHeading>
-        {p.stageSlot ?? renderStage()}
+        <View
+          testID="reader-split-left"
+          style={[
+            StyleSheet.absoluteFill,
+            splitLandscape ? { right: undefined, width: readerPaneWidth } : null,
+          ]}
+        >
+          {p.stageSlot ?? renderStage()}
+          {isRole && captureActive && zoomIndex === null && activeItem && !activeItem.isCover && !isPageSealed(activeItem) && p.readerCapture && (
+            <ReaderCaptureOverlay
+              visible
+              pageNum={activeItem.pageNum}
+              busy={p.readerCapture.busy}
+              onCancel={() => setCaptureActive(false)}
+              onAction={(action, cropRect) => {
+                setCaptureActive(false);
+                void p.readerCapture?.onAction(action, cropRect, activeItem.pageNum);
+              }}
+            />
+          )}
+        </View>
 
         {stageUnsealVisible && p.stageUnseal && (
           <View
@@ -2398,7 +2575,15 @@ export function ReaderView(p: ReaderViewProps) {
         )}
 
         {!hideChrome && p.pages.length > 0 && (
-          <View testID="reader-page-dots-row" pointerEvents="box-none" style={[styles.dotsRow, { bottom: READER_DOTS_BOTTOM_OFFSET + db }]}>
+          <View
+            testID="reader-page-dots-row"
+            pointerEvents="box-none"
+            style={[
+              styles.dotsRow,
+              { bottom: READER_DOTS_BOTTOM_OFFSET + db },
+              splitLandscape && personalBoardOpen ? { right: personalBoardWidth } : null,
+            ]}
+          >
             {pillVisible && activeItem && (
               <Rise
                 testID="reader-page-pill"
@@ -2471,8 +2656,47 @@ export function ReaderView(p: ReaderViewProps) {
 
       {!hideChrome && !jumpOpen && !notesOpen && !p.settingsModal?.visible && !p.pdfModal?.visible && !p.seatModal?.visible && p.statusSlot}
       {!hideChrome && renderJumpGrid()}
-      {!hideChrome && renderNotesDrawer()}
+      {!hideChrome && !hasPersonalBoard && renderNotesDrawer()}
       {!hideChrome && renderZoomOverlay()}
+      {!hideChrome && hasPersonalBoard && personalBoardOpen && p.personalBoard && (
+        <Animated.View
+          testID="reader-personal-board-container"
+          style={[
+            {
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              right: 0,
+              width: personalBoardWidth,
+              zIndex: 45,
+            },
+            personalBoardAnimStyle,
+          ]}
+        >
+          <PersonalBoardPanel
+            entries={p.personalBoard.entries}
+            strokes={p.personalBoard.strokes}
+            currentPageNum={activeItem && !activeItem.isCover && !isPageSealed(activeItem) ? activeItem.pageNum : null}
+            canUndo={p.personalBoard.canUndo}
+            canRedo={p.personalBoard.canRedo}
+            hasClipboardItem={p.personalBoard.hasClipboardItem}
+            allowFingerDrawing={p.personalBoard.allowFingerDrawing}
+            showToolPicker={p.personalBoard.showToolPicker}
+            onAddTextBox={p.personalBoard.onAddTextBox}
+            onCommitStroke={p.personalBoard.onCommitStroke}
+            onEraseAt={p.personalBoard.onEraseAt}
+            onMoveEntry={p.personalBoard.onMoveEntry}
+            onUpdateEntryText={p.personalBoard.onUpdateEntryText}
+            onDeleteEntry={p.personalBoard.onDeleteEntry}
+            onUndo={p.personalBoard.onUndo}
+            onRedo={p.personalBoard.onRedo}
+            onClearBoard={p.personalBoard.onClearBoard}
+            onPasteFromClipboard={p.personalBoard.onPasteFromClipboard}
+            onJumpToSource={p.personalBoard.onJumpToSource}
+            onClose={() => setPersonalBoardVisible(false)}
+          />
+        </Animated.View>
+      )}
 
       <PenToolbar
         visible={penToolbarVisible}

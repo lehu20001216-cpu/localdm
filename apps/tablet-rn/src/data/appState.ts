@@ -89,6 +89,9 @@ import {
 import { PencilKitBridge } from './nativeBridge';
 import { friction } from './friction';
 import { ReaderNotes } from './readerNotes';
+import { AppClipboard, type BoardIsolationScope } from './appClipboard';
+import { PersonalBoardStore } from './personalBoardStore';
+import { SharedBoardPendingQueue } from './sharedBoardQueue';
 import { readerPaging } from './readerPaging';
 import { TalkReadScope } from './talkReadScope';
 import { getPref, setPref } from './storage';
@@ -623,6 +626,10 @@ export class AppState {
   streamingWhisper: { requestId: string; text: string } | null = null;
   private readonly confirmedWhisperRequests = new Set<string>();
   readonly readerNotes = new ReaderNotes();
+  readonly personalBoard = new PersonalBoardStore(this.readerNotes);
+  readonly appClipboard = new AppClipboard();
+  readonly sharedBoardQueue = new SharedBoardPendingQueue();
+  personalBoardOpen = false;
   pendingComposerPrefill: ComposerPrefill | null = null;
   private composerPrefillSeq = 0;
   readonly cardViews = new Map<string, CardViewState>();
@@ -1542,14 +1549,42 @@ export class AppState {
     this.scratchpadStyles.clear();
   }
 
+  get boardIsolationScope(): BoardIsolationScope {
+    return {
+      sessionId: this._sessionId ?? 'prototype-session',
+      generation: this._generation ?? this.catalog.generation ?? null,
+      roleId: this.myRoleId ?? this.catalog.mine ?? 'prototype-role',
+    };
+  }
+
+  setPersonalBoardOpen(open: boolean): void {
+    if (this.personalBoardOpen === open) return;
+    this.personalBoardOpen = open;
+    this.notify();
+  }
+
+  private unbindBoardScopes(): void {
+    void this.personalBoard.bind(null, null, null);
+    this.appClipboard.clear();
+    this.sharedBoardQueue.clear();
+    this.personalBoardOpen = false;
+  }
+
   async bindReaderNotes(): Promise<void> {
+    const sessionId = this._sessionId ?? 'prototype-session';
+    const roleId = this.myRoleId ?? this.catalog.mine ?? 'prototype-role';
+    const generation = this._generation ?? this.catalog.generation;
+    const scope: BoardIsolationScope = { sessionId, generation: generation ?? null, roleId };
+    this.appClipboard.setScope(scope);
+    this.sharedBoardQueue.setScope(scope);
     await Promise.all([
       this.readerNotes.bind(
-        this._sessionId ?? 'prototype-session',
-        this.myRoleId ?? this.catalog.mine ?? 'prototype-role',
+        sessionId,
+        roleId,
         this.api?.device ?? null,
-        this._generation ?? this.catalog.generation,
+        generation,
       ),
+      this.personalBoard.bind(sessionId, roleId, generation),
       this.restoreScratchpad(),
     ]);
   }
@@ -2264,6 +2299,7 @@ export class AppState {
     this.reconcilingActiveStory = false;
     this.lastReconcileAttemptKey = null;
     void this.readerNotes.bind(null, null);
+    this.unbindBoardScopes();
     this.catalog = emptyCatalog();
     this.book = emptyRoleBook();
     this.rolePageCount = 0;
@@ -2314,6 +2350,7 @@ export class AppState {
     this.api = null;
     void friction.snapshot();
     this.readerNotes.dispose();
+    this.unbindBoardScopes();
     this.listeners.clear();
   }
 
@@ -2822,6 +2859,7 @@ export class AppState {
     if (incoming.length === 0) {
       if (this._sessionId !== null) {
         void this.readerNotes.bind(null, null);
+        this.unbindBoardScopes();
         this.resetReaderAuthorization(true);
         this.resetCardViews();
         this._sessionId = null;
@@ -2842,6 +2880,7 @@ export class AppState {
     }
     if (this._sessionId === incoming) return false;
     void this.readerNotes.bind(null, null);
+    this.unbindBoardScopes();
     const switchedFromKnown = this._sessionId !== null;
     if (switchedFromKnown) {
       this.pendingComposerPrefill = null;
@@ -3873,6 +3912,7 @@ export class AppState {
     this.rolePageCount = 0;
     this.myRoleId = null;
     void this.readerNotes.bind(null, null);
+    this.unbindBoardScopes();
     this.page = 1;
     this.handbookPage = 1;
     this.openedPages = 0;

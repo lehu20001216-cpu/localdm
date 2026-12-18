@@ -5,7 +5,11 @@ import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { pageImageSource, seatImageSource } from '../data/pageImages';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
+import { validateSourceJumpBack, type BoardStrokePoint } from '../data/personalBoardStore';
+import { captureReaderPageRegion } from '../data/readerCapture';
+import type { NotebookCropRect, NotebookEntry } from '../data/readerNotes';
 import { readerPaging } from '../data/readerPaging';
+import type { ReaderCaptureAction } from '../components/ReaderCaptureOverlay';
 import { computeReaderStageLayout, parseNativeInkPageKey, readerInkPage } from '../utils/readerLayout';
 import { useNativePencilHistory } from '../utils/useNativePencilHistory';
 import { dur } from '../theme/design';
@@ -113,9 +117,45 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const { frame, seatModal, controls } = useSessionFrame(justReconnected, onDevices);
   const { h, w, s, dt, db, dl, dr } = useV2();
   const notes = app.readerNotes;
+  const personalBoard = app.personalBoard;
+  const appClipboard = app.appClipboard;
   const native = isNativePencilKitAvailable();
   const [fingerWriting, setFingerWriting] = useState(false);
   const [stageUnsealBusy, setStageUnsealBusy] = useState(false);
+  const [captureBusy, setCaptureBusy] = useState(false);
+  const [boardTip, setBoardTip] = useState<string | null>(null);
+  const watchBoard = useCallback((listener: () => void) => {
+    const u1 = personalBoard?.subscribe?.(listener);
+    const u2 = appClipboard?.subscribe?.(listener);
+    const u3 = notes?.subscribe?.(listener);
+    return () => {
+      u1?.();
+      u2?.();
+      u3?.();
+    };
+  }, [personalBoard, appClipboard, notes]);
+  const readBoard = useCallback(() => {
+    if (!personalBoard || !appClipboard) return 'none';
+    return [
+      notes.entries.length,
+      notes.entries[0]?.id ?? '',
+      notes.entries[0]?.text ?? '',
+      personalBoard.strokes.length,
+      personalBoard.canUndo ? 1 : 0,
+      personalBoard.canRedo ? 1 : 0,
+      appClipboard.hasItem(app.boardIsolationScope) ? 1 : 0,
+    ].join(':');
+  }, [notes, personalBoard, appClipboard, app.boardIsolationScope]);
+  useSyncExternalStore(watchBoard, readBoard, readBoard);
+  useEffect(() => {
+    if (!personalBoard || !app.sessionId || !app.myRoleId) return;
+    if (!notes.isBound) {
+      void notes.bind?.(app.sessionId, app.myRoleId);
+    }
+    if (!personalBoard.isBound) {
+      void personalBoard.bind?.(app.sessionId, app.myRoleId, app.boardIsolationScope?.generation ?? null);
+    }
+  }, [notes, personalBoard, app.sessionId, app.myRoleId, app.boardIsolationScope]);
   useEffect(() => {
     if (!native) return;
     if (!app.sessionId || !app.myRoleId) {
@@ -233,6 +273,143 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const handleRemoveNote = useCallback((id: string) => {
     notes.removeEntry?.(id);
   }, [notes]);
+  const handleJumpToSource = useCallback((entry: NotebookEntry) => {
+    const validation = validateSourceJumpBack({
+      entry,
+      currentRoleId: app.myRoleId ?? app.catalog.mine ?? null,
+      openedPages: opened,
+      totalPages: b.pageCount,
+    });
+    if (!validation.allowed) {
+      setBoardTip(validation.message ?? '当前无法跳转到该出处');
+      return;
+    }
+    b.onNavigate(entry.page);
+  }, [app.myRoleId, app.catalog.mine, opened, b]);
+
+  const handleCaptureAction = useCallback(async (
+    action: ReaderCaptureAction,
+    cropRect: NotebookCropRect,
+    pageNum: number,
+  ) => {
+    if (captureBusy || !isRole || pageNum <= 0 || pageNum > opened) return;
+    setCaptureBusy(true);
+    try {
+      const sourceNum = paging.sourcePage(pageNum);
+      const rawSrc = resolveImageSource(pageImageSource(app, 'role', sourceNum));
+      const imageUri =
+        typeof rawSrc === 'object' && rawSrc !== null && 'uri' in rawSrc && typeof rawSrc.uri === 'string'
+          ? rawSrc.uri
+          : null;
+      const targetInkPage = readerInkPage('role', sourceNum);
+      const captured = await captureReaderPageRegion({
+        sessionKey: app.pencilSessionKey,
+        roleKey: app.pencilRoleKey,
+        sourcePage: sourceNum,
+        displayPage: pageNum,
+        imageUri,
+        strokes: notes.committedStrokesFor(targetInkPage),
+        cropRect,
+        maxDimension: 480,
+      });
+      const scope = app.boardIsolationScope;
+      const roleId = app.myRoleId ?? app.catalog.mine ?? null;
+
+      if (action === 'copy') {
+        app.appClipboard.write(scope, {
+          kind: 'reader-capture',
+          imageDataUri: captured.imageDataUri,
+          sourcePage: pageNum,
+          sourceRoleId: roleId,
+          sourceLabel: captured.sourceLabel,
+          cropRect: captured.cropRect,
+          width: captured.width,
+          height: captured.height,
+        });
+        setBoardTip('已复制到应用内剪贴板');
+      } else if (action === 'paste-mine') {
+        app.personalBoard.pasteSticker({
+          page: pageNum,
+          imageDataUri: captured.imageDataUri,
+          cropRect: captured.cropRect,
+          sourceRoleId: roleId,
+          sourceLabel: captured.sourceLabel,
+          phaseTitle: app.ui?.phaseTitle ?? null,
+          width: Math.min(320, Math.max(160, captured.width)),
+          height: Math.min(200, Math.max(96, captured.height)),
+        });
+        if (!app.personalBoardOpen) {
+          app.setPersonalBoardOpen(true);
+        } else {
+          setBoardTip('已贴到个人黑板');
+        }
+      } else if (action === 'paste-shared') {
+        app.sharedBoardQueue.enqueue(scope, {
+          kind: 'reader-capture',
+          imageDataUri: captured.imageDataUri,
+          sourcePage: pageNum,
+          sourceRoleId: roleId,
+          sourceLabel: captured.sourceLabel,
+          cropRect: captured.cropRect,
+          width: captured.width,
+          height: captured.height,
+        });
+        setBoardTip('已贴到共享黑板');
+      } else if (action === 'ask-host') {
+        app.prefillComposer({
+          target: 'talk',
+          mentionHost: true,
+          quote: {
+            speakerName: '',
+            text: `${captured.sourceLabel} 截取片段`,
+          },
+        });
+        app.select('talk');
+      } else if (action === 'note') {
+        notes.addCaptureNote({
+          page: pageNum,
+          imageDataUri: captured.imageDataUri,
+          cropRect: captured.cropRect,
+          sourceRoleId: roleId,
+          sourceLabel: captured.sourceLabel,
+          phaseTitle: app.ui?.phaseTitle ?? null,
+        });
+        setBoardTip('已记入笔记');
+      }
+    } finally {
+      setCaptureBusy(false);
+    }
+  }, [app, captureBusy, isRole, notes, opened, paging]);
+
+  const handlePasteFromClipboard = useCallback((x?: number, y?: number) => {
+    const item = app.appClipboard.read(app.boardIsolationScope);
+    if (!item) {
+      setBoardTip('剪贴板暂无可粘贴内容');
+      return;
+    }
+    if (item.imageDataUri) {
+      app.personalBoard.pasteSticker({
+        page: item.sourcePage,
+        imageDataUri: item.imageDataUri,
+        cropRect: item.cropRect ?? null,
+        sourceRoleId: item.sourceRoleId,
+        sourceLabel: item.sourceLabel,
+        phaseTitle: app.ui?.phaseTitle ?? null,
+        x,
+        y,
+        width: item.width ? Math.min(320, Math.max(160, item.width)) : 300,
+        height: item.height ? Math.min(200, Math.max(96, item.height)) : 148,
+      });
+    } else if (item.text) {
+      app.personalBoard.addTextBox({
+        text: item.text,
+        page: item.sourcePage,
+        phaseTitle: app.ui?.phaseTitle ?? null,
+        x,
+        y,
+      });
+    }
+  }, [app]);
   const layout = controls.settings.layout;
   const onLayout = (next: typeof layout) => {
     controls.settings.onChangeLayout(next);
@@ -362,10 +539,54 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       onChangeNoteDraft={handleChangeNoteDraft}
       onRemoveNote={handleRemoveNote}
       onToggleBookmark={handleToggleBookmark}
+      personalBoard={personalBoard && appClipboard ? {
+        open: Boolean(app.personalBoardOpen),
+        onChangeOpen: (open) => app.setPersonalBoardOpen?.(open),
+        entries: notes.entries,
+        strokes: personalBoard.strokes,
+        canUndo: personalBoard.canUndo,
+        canRedo: personalBoard.canRedo,
+        hasClipboardItem: appClipboard.hasItem(app.boardIsolationScope),
+        allowFingerDrawing: fingerWriting,
+        showToolPicker: native && app.pencilToolPickerVisible,
+        onAddTextBox: (text, pageNum) => {
+          personalBoard.addTextBox({ text, page: pageNum, phaseTitle: app.ui?.phaseTitle ?? null });
+        },
+        onCommitStroke: (points: BoardStrokePoint[], color: string) => {
+          personalBoard.commitStroke({ color, width: 2.6, points });
+        },
+        onEraseAt: (x, y) => {
+          personalBoard.eraseStrokesAt(x, y);
+        },
+        onMoveEntry: (entryId, toX, toY) => {
+          personalBoard.moveEntry(entryId, toX, toY);
+        },
+        onUpdateEntryText: (entryId, text) => {
+          personalBoard.updateEntryText(entryId, text);
+        },
+        onDeleteEntry: (entryId) => {
+          personalBoard.deleteEntry(entryId);
+        },
+        onUndo: () => {
+          personalBoard.undo();
+        },
+        onRedo: () => {
+          personalBoard.redo();
+        },
+        onClearBoard: () => {
+          personalBoard.clearBoard();
+        },
+        onPasteFromClipboard: handlePasteFromClipboard,
+        onJumpToSource: handleJumpToSource,
+      } : null}
+      readerCapture={isRole ? {
+        busy: captureBusy,
+        onAction: handleCaptureAction,
+      } : null}
       pdfModal={isRole ? { ...pdf, roleName: frame.seat.name, coverSource: b.cover } : null}
       onOpenPdf={isRole ? openPdf : undefined}
       settingsModal={{ ...controls.settings, onChangeLayout: onLayout }} seatModal={seatModal}
-      tip={b.tip} onDismissTip={b.dismiss}
+      tip={boardTip ?? b.tip} onDismissTip={() => { setBoardTip(null); b.dismiss(); }}
     />
   );
 }

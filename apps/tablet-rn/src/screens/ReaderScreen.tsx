@@ -1596,7 +1596,7 @@ export function ReaderScreen({
     </>
   );
   if (renderFrame) {
-    if (viewerPage !== null) return zoomLayer;
+    if (viewerPage !== null && !app.personalBoardOpen) return zoomLayer;
     const go = (n: number) => {
       if (n < minPage || n > pageCount || n > openedPages + 1) return;
       if (n === 0) {
@@ -1611,7 +1611,7 @@ export function ReaderScreen({
       }
     };
     return renderFrame({
-      pageKind, stage: readingStage, hideChrome, pageCount, displayPage, hasCover: hasRoleCover, cover: typeof coverSrc === 'number' ? null : coverSrc,
+      pageKind, stage: viewerPage !== null ? zoomLayer : readingStage, hideChrome, pageCount, displayPage, hasCover: hasRoleCover, cover: typeof coverSrc === 'number' ? null : coverSrc,
       pageAspectRatio: activeManualAspect,
       onNavigate: go,
       onUnseal: n => {
