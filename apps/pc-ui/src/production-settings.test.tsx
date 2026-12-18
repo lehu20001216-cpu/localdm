@@ -203,7 +203,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     fireEvent.blur(screen.getByLabelText('停顿分段阈值（毫秒）'))
     fireEvent.click(screen.getByRole('button', { name: '按住说话' }))
     fireEvent.click(screen.getByRole('button', { name: '刷新' }))
-    fireEvent.click(screen.getByRole('button', { name: '测试麦克风' }))
+    fireEvent.click(screen.getByRole('button', { name: /试音.*测试麦克风/ }))
 
     expect(sent).toContainEqual({ command: 'settings.refresh-microphones', payload: {} })
     expect(sent).toContainEqual({ command: 'settings.toggle-mic-test', payload: { device: '系统默认' } })
@@ -213,7 +213,7 @@ describe('生产设置页即时生效与二维码展示', () => {
         <ProductionSettings state={createSnapshot({ micTesting: true, micLevel: 64.4 })} run={run} />
       </TooltipProvider>
     )
-    expect(screen.getByRole('button', { name: '停止测试' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /停止测试/ })).toBeTruthy()
     expect(screen.getByRole('progressbar', { name: '麦克风电平' }).getAttribute('aria-valuenow')).toBe('64')
 
     const lastSave = [...sent].reverse().find(r => r.command === 'settings.save')
@@ -383,16 +383,16 @@ describe('生产设置页即时生效与二维码展示', () => {
       models: [{ id: 'codex/gpt-6.2-sol', provider: 'OpenAI', label: 'gpt-6.2-sol', availability: 'Available', supportedReasoningEfforts: ['medium'] }],
     })
     render(<TooltipProvider><ProductionSettings state={snapshot} run={run} /></TooltipProvider>)
-    const trigger = screen.getByRole('button', { name: '模型选择' })
+    const trigger = screen.getByRole('button', { name: /模型选择/ })
     expect(trigger.textContent).toContain('当前不可用')
     expect(trigger.textContent).not.toContain('private-id')
     fireEvent.click(trigger)
     expect((screen.getByRole('option', { name: /当前不可用/ }) as HTMLButtonElement).disabled).toBe(true)
     const option = screen.getByRole('option', { name: 'GPT 6.2 Sol' })
-    expect(within(option).getByRole('img', { name: '模型图标' })).toBeTruthy()
+    expect(option.querySelector('.host-model-mark svg[aria-hidden="true"]')).toBeTruthy()
     fireEvent.click(option)
     expect(trigger.textContent).toContain('GPT 6.2 Sol')
-    expect(within(trigger).getByRole('img', { name: '模型图标' })).toBeTruthy()
+    expect(trigger.querySelector('.host-model-mark svg[aria-hidden="true"]')).toBeTruthy()
     expect(run).toHaveBeenCalledWith(expect.objectContaining({
       command: 'settings.save', payload: expect.objectContaining({ modelId: 'codex/gpt-6.2-sol' }),
     }))
@@ -416,7 +416,7 @@ describe('生产设置页即时生效与二维码展示', () => {
       </TooltipProvider>
     )
 
-    const trigger = screen.getByRole('button', { name: '模型选择' })
+    const trigger = screen.getByRole('button', { name: /模型选择/ })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByRole('listbox', { name: '模型列表' })).toBeNull()
 
@@ -477,7 +477,7 @@ describe('生产设置页即时生效与二维码展示', () => {
 
     fireEvent.click(screen.getByRole('switch', { name: '自动朗读' }))
     expect(sent).toContainEqual({
-      command: 'settings.save',
+      command: 'settings.save-preferences',
       payload: expect.objectContaining({ autoRead: true }),
     })
 
@@ -487,14 +487,14 @@ describe('生产设置页即时生效与二维码展示', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '全宽' }))
     expect(sent).toContainEqual({
-      command: 'settings.save',
+      command: 'settings.save-preferences',
       payload: expect.objectContaining({ chatWidth: 'Full' }),
     })
 
     fireEvent.click(screen.getByRole('button', { name: '语音听写' }))
     fireEvent.click(screen.getByRole('button', { name: '按住说话' }))
     expect(sent).toContainEqual({
-      command: 'settings.save',
+      command: 'settings.save-preferences',
       payload: expect.objectContaining({ dictationMode: 'PushToTalk' }),
     })
   })
@@ -540,7 +540,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     fireEvent.click(screen.getByTestId('appearance-zoom-125'))
     expect(sent).toContainEqual({ command: 'window.zoom', payload: { zoom: 1.25 } })
     expect(sent).toContainEqual({
-      command: 'settings.save',
+      command: 'settings.save-preferences',
       payload: expect.objectContaining({ zoom: 1.25 }),
     })
 
@@ -549,7 +549,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     fireEvent.click(motionSwitch)
     expect(motionSwitch.getAttribute('aria-checked')).toBe('false')
     expect(sent).toContainEqual({
-      command: 'settings.save',
+      command: 'settings.save-preferences',
       payload: expect.objectContaining({ motion: false }),
     })
 
@@ -648,7 +648,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     let latestSnapshot = snapshot
     let rerenderRef: ((ui: ReactElement) => void) | null = null
     const run = vi.fn(async (req: PcActionRequest) => {
-      if (req.command === 'settings.check-voices') {
+      if (req.command === 'settings.check-diagnostics') {
         latestSnapshot = {
           ...latestSnapshot,
           setup: { ...latestSnapshot.setup, voices: [{ id: 'v1', label: '新音色' }] },
@@ -779,7 +779,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     const details = screen.getAllByTestId('diagnostics-check-detail').map(el => el.textContent ?? '')
     expect(details[0]).toContain('宿主诊断未完成')
     expect(details[1]).toContain('宿主诊断未完成')
-    expect(screen.getByText('3 项正常 · 2 项需关注')).toBeTruthy()
+    expect(screen.getByText('0 项正常 · 5 项需关注')).toBeTruthy()
   })
 
   it('runDiagnostics 调用 checkMineruReadiness：实时 ready 标绿，unavailable 与 unverified 标为需关注', async () => {
@@ -851,5 +851,77 @@ describe('生产设置页即时生效与二维码展示', () => {
     expect(unavailable).toHaveBeenCalledTimes(1)
     expect(screen.getAllByTestId('diagnostics-check-detail')[1].textContent).toContain('MINERU_MISSING')
     expect(screen.getByText('4 项正常 · 1 项需关注')).toBeTruthy()
+  })
+
+  it('在平板设置页展示管理员接管码与 Windows 防火墙状态并派发全部 tablet.edit 操作', () => {
+    const sent: PcActionRequest[] = []
+    const run = vi.fn(async (req: PcActionRequest) => {
+      sent.push(req)
+      return true
+    })
+    const state: PcShellSnapshot = {
+      ...createSnapshot(),
+      tablet: {
+        running: true,
+        summary: '1 / 4',
+        status: '服务已开启',
+        error: null,
+        localUrl: 'http://127.0.0.1:5188/',
+        joinedRoles: ['甲'],
+        addresses: ['http://192.168.1.10:5188/'],
+        selectedAddress: 'http://192.168.1.10:5188/',
+        roles: [],
+        grantStatus: '',
+        adminCount: 1,
+        devices: [{ id: 'd1', label: '1号平板', roleName: '甲', admin: true, online: true }],
+        takeoverPin: {
+          activePin: '482910',
+          countdown: '02:55',
+          statusText: '接管码有效，剩余 02:55（剩余尝试 4 次）。',
+          isActive: true,
+          isLockedOut: false,
+          remainingAttempts: 4,
+        },
+        firewall: {
+          state: 'BlockedOrMissing',
+          statusText: '未检测到端口 5188 的防火墙放行规则',
+          hintText: '请点击一键放行端口或复制命令。',
+          commandText: 'netsh advfirewall firewall add rule name="LocalDm Tablet (TCP 5188)" dir=in action=allow protocol=TCP localport=5188 profile=private,domain',
+          isBusy: false,
+          canConfigure: true,
+        },
+      },
+    }
+
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={state} run={run} />
+      </TooltipProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /平板/ }))
+
+    expect(screen.getByTestId('settings-takeover-pin').textContent).toBe('482910')
+    expect(screen.getByTestId('settings-takeover-countdown').textContent).toContain('02:55')
+    expect(screen.getByTestId('settings-firewall-status').textContent).toContain('5188')
+    expect(screen.getByTestId('settings-firewall-command').textContent).toContain('netsh advfirewall')
+
+    fireEvent.click(screen.getByTestId('settings-takeover-generate'))
+    fireEvent.click(screen.getByTestId('settings-takeover-revoke'))
+    fireEvent.click(screen.getByTestId('settings-firewall-check'))
+    fireEvent.click(screen.getByTestId('settings-firewall-configure'))
+    fireEvent.click(screen.getByTestId('settings-firewall-copy'))
+    fireEvent.click(screen.getByTestId('settings-firewall-open-settings'))
+
+    const ops = sent
+      .filter(req => req.command === 'tablet.edit')
+      .map(req => (req.payload as { operation: string }).operation)
+    expect(ops).toEqual([
+      'generate-takeover-pin',
+      'revoke-takeover-pin',
+      'check-firewall',
+      'configure-firewall',
+      'copy-firewall-command',
+      'open-firewall-settings',
+    ])
   })
 })

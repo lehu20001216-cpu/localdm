@@ -742,4 +742,281 @@ test.describe('PC Host View: Unified Scrollable Chat Feed & Viewport-Adaptive La
     expect(narrowMetrics.histMaxHeight).toBe('none')
     expect(narrowMetrics.histHeight).toBeGreaterThan(200)
   })
+
+  test('4-tier chat font size scales history, player bubbles, system events, log drawer, more-menu buttons, and latest host narration monotonically without overflow or occlusion', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const messages = buildConversationMessages(30)
+    // Mark latest broadcast as speech-failed so .say small metadata is rendered alongside .q b
+    messages[messages.length - 1] = {
+      ...messages[messages.length - 1],
+      speechState: 'Failed',
+      speechNote: '语音合成超时',
+    }
+    // Inject a system event message right before the latest broadcast
+    messages.splice(messages.length - 1, 0, {
+      id: 'sys-event-1',
+      author: '',
+      text: '第一轮公开搜证线索已同步到各座位平板。',
+      speechState: 'Done',
+      speechNote: '',
+      canReplay: false,
+    })
+    await installHostBridge(page, messages)
+
+    const readingCol = page.getByTestId('host-reading-column')
+    const moreBtn = page.getByRole('button', { name: '更多主持操作' })
+    const logBtn = page.getByRole('button', { name: '本局记录' })
+    await expect(readingCol).toBeVisible()
+
+    // Open More menu once and verify the 4 font-size buttons render strictly increasing font sizes
+    await moreBtn.click()
+    const menuBtnSizes = await page.evaluate(() => {
+      const tiers = ['compact', 'standard', 'comfort', 'theater'] as const
+      return Object.fromEntries(
+        tiers.map(tier => {
+          const el = document.querySelector(`[data-testid="narration-size-${tier}"]`) as HTMLElement
+          return [tier, parseFloat(getComputedStyle(el).fontSize)]
+        }),
+      ) as Record<(typeof tiers)[number], number>
+    })
+    expect(menuBtnSizes.compact, 'more-menu compact < standard').toBeLessThan(menuBtnSizes.standard)
+    expect(menuBtnSizes.standard, 'more-menu standard < comfort').toBeLessThan(menuBtnSizes.comfort)
+    expect(menuBtnSizes.comfort, 'more-menu comfort < theater').toBeLessThan(menuBtnSizes.theater)
+    await page.keyboard.press('Escape')
+
+    const sizes = ['compact', 'standard', 'comfort', 'theater'] as const
+    type TierMetrics = {
+      playerMeta: number
+      sayMeta: number
+      histHost: number
+      playerText: number
+      systemEvent: number
+      latestSay: number
+      logItem: number
+      logWho: number
+    }
+    const measured: Record<string, TierMetrics> = {}
+
+    for (const size of sizes) {
+      await moreBtn.click()
+      const radio = page.getByTestId(`narration-size-${size}`)
+      await expect(radio).toBeVisible()
+      await radio.click()
+      await expect(readingCol).toHaveAttribute('data-size', size)
+      await page.keyboard.press('Escape')
+
+      // Open the log drawer after closing More menu so Escape never dismisses the drawer
+      await logBtn.click()
+      await expect(page.locator('#dm-v2 .fy-log.is-open')).toBeVisible()
+
+      measured[size] = await page.evaluate(() => {
+        const feed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
+        const histHost = feed.querySelector('[data-msg-id="hist-dm-29"]') as HTMLElement
+        const playerMeta = feed.querySelector('[data-msg-id="hist-p-30"] b') as HTMLElement
+        const playerText = feed.querySelector('[data-msg-id="hist-p-30"] .q-txt') as HTMLElement
+        const systemEvent = Array.from(feed.querySelectorAll<HTMLElement>(':scope > p'))
+          .find(el => (el.textContent ?? '').includes('第一轮公开搜证线索已同步')) as HTMLElement
+        const latestSay = feed.querySelector('[data-testid="current-subtitle"]') as HTMLElement
+        const sayMeta = latestSay.querySelector('small') as HTMLElement
+        const logDrawer = document.querySelector('#dm-v2 .fy-log.is-open') as HTMLElement
+        const logItem = logDrawer.querySelector('.log-item') as HTMLElement
+        const logWho = logDrawer.querySelector('.log-who') as HTMLElement
+        return {
+          playerMeta: parseFloat(getComputedStyle(playerMeta).fontSize),
+          sayMeta: parseFloat(getComputedStyle(sayMeta).fontSize),
+          histHost: parseFloat(getComputedStyle(histHost).fontSize),
+          playerText: parseFloat(getComputedStyle(playerText).fontSize),
+          systemEvent: parseFloat(getComputedStyle(systemEvent).fontSize),
+          latestSay: parseFloat(getComputedStyle(latestSay).fontSize),
+          logItem: parseFloat(getComputedStyle(logItem).fontSize),
+          logWho: parseFloat(getComputedStyle(logWho).fontSize),
+        }
+      })
+
+      await page.getByRole('button', { name: '关闭本局记录' }).click()
+      await expect(page.locator('#dm-v2 .fy-log.is-open')).toHaveCount(0)
+
+      // Strict visual hierarchy at every tier: meta < chat < latestSay (no inversion)
+      expect(measured[size].playerMeta, `${size}: .q b < histHost`).toBeLessThan(measured[size].histHost)
+      expect(measured[size].playerMeta, `${size}: .q b < playerText`).toBeLessThan(measured[size].playerText)
+      expect(measured[size].sayMeta, `${size}: .say small < histHost`).toBeLessThan(measured[size].histHost)
+      expect(measured[size].sayMeta, `${size}: .say small < playerText`).toBeLessThan(measured[size].playerText)
+      expect(measured[size].logWho, `${size}: .log-who < .log-item`).toBeLessThan(measured[size].logItem)
+      expect(measured[size].latestSay, `${size}: .say should be larger than history`).toBeGreaterThan(measured[size].histHost)
+      expect(measured[size].latestSay, `${size}: .say should be larger than player bubble`).toBeGreaterThan(measured[size].playerText)
+    }
+
+    // Strictly monotonic scaling across all 4 tiers for every message and drawer element
+    for (const key of ['playerMeta', 'sayMeta', 'histHost', 'playerText', 'systemEvent', 'latestSay', 'logItem', 'logWho'] as const) {
+      expect(measured.compact[key], `${key}: compact < standard`).toBeLessThan(measured.standard[key])
+      expect(measured.standard[key], `${key}: standard < comfort`).toBeLessThan(measured.comfort[key])
+      expect(measured.comfort[key], `${key}: comfort < theater`).toBeLessThan(measured.theater[key])
+    }
+
+    // At theater (largest) tier: zero horizontal overflow/clipping, composer & floating pill unoccluded
+    const feed = page.getByTestId('chat-scroll')
+    const composer = page.getByTestId('composer')
+    const feedBox = (await feed.boundingBox())!
+    const composerBox = (await composer.boundingBox())!
+    expect(composerBox.y).toBeGreaterThanOrEqual(feedBox.y + feedBox.height - 1)
+    expect(composerBox.y + composerBox.height).toBeLessThanOrEqual(900 + 1)
+
+    // Scroll up to reveal 回到最新 floating pill and verify no overlap with composer
+    await page.mouse.move(feedBox.x + feedBox.width / 2, feedBox.y + feedBox.height / 2)
+    for (let i = 0; i < 6; i++) {
+      await page.mouse.wheel(0, -320)
+    }
+    const backBtn = page.getByTestId('scroll-to-bottom')
+    await expect(backBtn).toBeVisible()
+    const backBox = (await backBtn.boundingBox())!
+    expect(backBox.y + backBox.height).toBeLessThanOrEqual(composerBox.y + 1)
+
+    const overflowCheck = await page.evaluate(() => {
+      const chatFeed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
+      const items = Array.from(chatFeed.querySelectorAll<HTMLElement>('p, .q-txt, .say'))
+      const clipped = items
+        .filter(el => el.scrollWidth > el.clientWidth + 1)
+        .map(el => ({ text: (el.textContent ?? '').slice(0, 24), sw: el.scrollWidth, cw: el.clientWidth }))
+      return {
+        feedSw: chatFeed.scrollWidth,
+        feedCw: chatFeed.clientWidth,
+        docSw: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+        clipped,
+      }
+    })
+    expect(overflowCheck.feedSw).toBeLessThanOrEqual(overflowCheck.feedCw + 1)
+    expect(overflowCheck.docSw).toBeLessThanOrEqual(overflowCheck.innerW + 1)
+    expect(overflowCheck.clipped).toEqual([])
+  })
+
+  test('keyboard-open state at 1920x1080 desktop keeps 4 tiers strictly monotonic and preserves meta < chat < say hierarchy', async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 })
+    const messages = buildConversationMessages(12)
+    messages[messages.length - 1] = {
+      ...messages[messages.length - 1],
+      speechState: 'Failed',
+      speechNote: '语音合成超时',
+    }
+    await installHostBridge(page, messages)
+
+    await page.evaluate(() => {
+      const root = document.getElementById('dm-v2')!
+      root.setAttribute('data-keyboard-open', 'true')
+      root.style.setProperty('--kb-inset', '260px')
+    })
+
+    const readingCol = page.getByTestId('host-reading-column')
+    const moreBtn = page.getByRole('button', { name: '更多主持操作' })
+    const sizes = ['compact', 'standard', 'comfort', 'theater'] as const
+    const kbMeasured: Record<string, { playerMeta: number; sayMeta: number; histHost: number; playerText: number; latestSay: number }> = {}
+
+    for (const size of sizes) {
+      await moreBtn.click()
+      const radio = page.getByTestId(`narration-size-${size}`)
+      await expect(radio).toBeVisible()
+      await radio.click()
+      await expect(readingCol).toHaveAttribute('data-size', size)
+      await page.keyboard.press('Escape')
+
+      kbMeasured[size] = await page.evaluate(() => {
+        const feed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
+        const histHost = feed.querySelector('[data-msg-id="hist-dm-11"]') as HTMLElement
+        const playerMeta = feed.querySelector('[data-msg-id="hist-p-12"] b') as HTMLElement
+        const playerText = feed.querySelector('[data-msg-id="hist-p-12"] .q-txt') as HTMLElement
+        const latestSay = feed.querySelector('[data-testid="current-subtitle"]') as HTMLElement
+        const sayMeta = latestSay.querySelector('small') as HTMLElement
+        return {
+          playerMeta: parseFloat(getComputedStyle(playerMeta).fontSize),
+          sayMeta: parseFloat(getComputedStyle(sayMeta).fontSize),
+          histHost: parseFloat(getComputedStyle(histHost).fontSize),
+          playerText: parseFloat(getComputedStyle(playerText).fontSize),
+          latestSay: parseFloat(getComputedStyle(latestSay).fontSize),
+        }
+      })
+
+      expect(kbMeasured[size].playerMeta, `kb ${size}: .q b < histHost`).toBeLessThan(kbMeasured[size].histHost)
+      expect(kbMeasured[size].playerMeta, `kb ${size}: .q b < playerText`).toBeLessThan(kbMeasured[size].playerText)
+      expect(kbMeasured[size].sayMeta, `kb ${size}: .say small < histHost`).toBeLessThan(kbMeasured[size].histHost)
+      expect(kbMeasured[size].sayMeta, `kb ${size}: .say small < playerText`).toBeLessThan(kbMeasured[size].playerText)
+      expect(kbMeasured[size].histHost, `kb ${size}: histHost < .say`).toBeLessThan(kbMeasured[size].latestSay)
+      expect(kbMeasured[size].playerText, `kb ${size}: playerText < .say`).toBeLessThan(kbMeasured[size].latestSay)
+    }
+
+    for (const key of ['playerMeta', 'sayMeta', 'histHost', 'playerText', 'latestSay'] as const) {
+      expect(kbMeasured.compact[key], `kb ${key}: compact < standard`).toBeLessThan(kbMeasured.standard[key])
+      expect(kbMeasured.standard[key], `kb ${key}: standard < comfort`).toBeLessThan(kbMeasured.comfort[key])
+      expect(kbMeasured.comfort[key], `kb ${key}: comfort < theater`).toBeLessThan(kbMeasured.theater[key])
+    }
+  })
+
+  test('theater chat font size stays unclipped in narrow single-column, empty opening, and keyboard-open states', async ({ page }) => {
+    // 1. Narrow single-column (1024x768) with many messages at theater size
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await page.addInitScript(() => {
+      window.localStorage.setItem('localdm.pc.narrationSize', 'theater')
+    })
+    await installHostBridge(page, buildConversationMessages(24))
+
+    await expect(page.getByTestId('host-reading-column')).toHaveAttribute('data-size', 'theater')
+    const narrowCheck = await page.evaluate(() => {
+      const feed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
+      const histHost = feed.querySelector('[data-msg-id="hist-dm-23"]') as HTMLElement
+      const playerText = feed.querySelector('[data-msg-id="hist-p-24"] .q-txt') as HTMLElement
+      const items = Array.from(feed.querySelectorAll<HTMLElement>('p, .q-txt, .say'))
+      const clipped = items.filter(el => el.scrollWidth > el.clientWidth + 1).length
+      return {
+        histFontSize: parseFloat(getComputedStyle(histHost).fontSize),
+        playerFontSize: parseFloat(getComputedStyle(playerText).fontSize),
+        docSw: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+        feedSw: feed.scrollWidth,
+        feedCw: feed.clientWidth,
+        clipped,
+      }
+    })
+    expect(narrowCheck.histFontSize).toBeGreaterThanOrEqual(21)
+    expect(narrowCheck.playerFontSize).toBeGreaterThanOrEqual(21)
+    expect(narrowCheck.docSw).toBeLessThanOrEqual(narrowCheck.innerW + 1)
+    expect(narrowCheck.feedSw).toBeLessThanOrEqual(narrowCheck.feedCw + 1)
+    expect(narrowCheck.clipped).toBe(0)
+    await expect(page.getByTestId('composer')).toBeVisible()
+
+    // 2. Keyboard-open state at 1440x900
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.evaluate(() => {
+      const root = document.getElementById('dm-v2')!
+      root.setAttribute('data-keyboard-open', 'true')
+      root.style.setProperty('--kb-inset', '260px')
+    })
+    const kbComposerBox = (await page.getByTestId('composer').boundingBox())!
+    expect(kbComposerBox.y + kbComposerBox.height).toBeLessThanOrEqual(900 - 260 + 2)
+    const kbFeedOverflow = await page.evaluate(() => {
+      const feed = document.querySelector('[data-testid="chat-scroll"]') as HTMLElement
+      return { sw: feed.scrollWidth, cw: feed.clientWidth }
+    })
+    expect(kbFeedOverflow.sw).toBeLessThanOrEqual(kbFeedOverflow.cw + 1)
+
+    // 3. Empty opening state at theater size
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await installHostBridge(page, [])
+    await expect(page.getByTestId('host-reading-column')).toHaveAttribute('data-size', 'theater')
+    const emptySay = page.getByTestId('current-subtitle')
+    await expect(emptySay).toBeVisible()
+    const emptyMetrics = await page.evaluate(() => {
+      const say = document.querySelector('[data-testid="current-subtitle"]') as HTMLElement
+      const composer = document.querySelector('[data-testid="composer"]') as HTMLElement
+      const sayRect = say.getBoundingClientRect()
+      const compRect = composer.getBoundingClientRect()
+      return {
+        sayFontSize: parseFloat(getComputedStyle(say).fontSize),
+        saySw: say.scrollWidth,
+        sayCw: say.clientWidth,
+        overlapsComposer: sayRect.bottom > compRect.top + 1,
+      }
+    })
+    expect(emptyMetrics.sayFontSize).toBeGreaterThanOrEqual(30)
+    expect(emptyMetrics.saySw).toBeLessThanOrEqual(emptyMetrics.sayCw + 1)
+    expect(emptyMetrics.overlapsComposer).toBe(false)
+  })
 })

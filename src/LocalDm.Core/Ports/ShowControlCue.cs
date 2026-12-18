@@ -9,7 +9,10 @@ public enum ShowControlCueKind
     Fx,
 }
 
-public sealed record ShowControlCue(ShowControlCueKind Kind, string Target);
+public sealed record ShowControlCue(
+    ShowControlCueKind Kind,
+    string Target,
+    IReadOnlyList<string>? PlaylistTargets = null);
 
 /// <summary>非阻塞发布主持词中的演出事件。</summary>
 public interface IShowControlBus
@@ -45,4 +48,6 @@ public interface IBackgroundMusicControl
     int Volume => 100;
 
     void SetVolume(int volume) { }
+
+    void Stop() { }
 }

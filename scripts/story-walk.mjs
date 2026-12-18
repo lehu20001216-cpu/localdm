@@ -187,6 +187,30 @@ const inspect = () => {
   return { hard: [...new Set(hard)], soft: [...new Set(soft)] };
 };
 
+async function waitForUiSettle(page) {
+  await page.evaluate(async () => {
+    if (document.fonts) await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+}
+
+async function assertRenderedBounds(page, label) {
+  const geom = await page.evaluate(() => {
+    const doc = document.documentElement;
+    const rect = document.body.getBoundingClientRect();
+    return {
+      scrollWidth: doc.scrollWidth,
+      clientWidth: doc.clientWidth,
+      bodyWidth: rect.width,
+      bodyHeight: rect.height,
+    };
+  });
+  if (geom.bodyWidth <= 0 || geom.bodyHeight <= 0) {
+    throw new Error(`${label}: rendered body boundingBox is empty (${geom.bodyWidth}x${geom.bodyHeight})`);
+  }
+  return geom;
+}
+
 async function openTablet(browser, view, n = 0) {
   const context = await browser.newContext({ viewport: view, hasTouch: true });
   await context.addInitScript(([s, t]) => { localStorage.setItem('device', s.device); localStorage.setItem('device_secret', s.secret); localStorage.setItem('theme', t); localStorage.setItem('localdm.themePref', t); }, [seat(n), theme]);
@@ -194,53 +218,63 @@ async function openTablet(browser, view, n = 0) {
   const tag = view.width > view.height ? '横' : '竖';
   page.on('pageerror', (e) => fail(`${tag}屏`, `页面报错 ${e.message.slice(0, 160)}`));
   await page.goto(TABLET, { waitUntil: 'load', timeout: 240_000 });
-  await page.waitForTimeout(5000);
+  await page.waitForFunction(() => document.body && document.body.innerText.trim().length > 0, null, { timeout: 30_000 });
+  await waitForUiSettle(page);
   const cdp = await context.newCDPSession(page);
   const loc = (t, exact) => page.getByLabel(t, { exact }).or(page.getByText(t, { exact })).or(page.getByTestId(t)).filter({ visible: true }).first();
   return {
     page, tag, view,
     has: (t, exact = false) => loc(t, exact).isVisible().catch(() => false),
-    async tap(t, { exact = false, wait = 1200, must = true } = {}) {
+    async tap(t, { exact = false, must = true } = {}) {
       try { await loc(t, exact).click({ timeout: 4000 }); } catch { if (must) fail(`${tag}屏`, `点不到「${t}」`); return false; }
-      await page.waitForTimeout(wait); return true;
+      await waitForUiSettle(page); return true;
     },
-    async touch(x, y, wait = 1100) { await page.touchscreen.tap(x, y); await page.waitForTimeout(wait); },
+    async touch(x, y) { await page.touchscreen.tap(x, y); await waitForUiSettle(page); },
     async swipe(x0, y0, x1, y1) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0 }] });
-      for (let i = 1; i <= 12; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + ((x1 - x0) * i) / 12, y: y0 + ((y1 - y0) * i) / 12 }] }); await page.waitForTimeout(18); }
+      for (let i = 1; i <= 12; i++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + ((x1 - x0) * i) / 12, y: y0 + ((y1 - y0) * i) / 12 }] });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+      }
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      await page.waitForTimeout(1300);
+      await waitForUiSettle(page);
     },
     async hold(t, ms = 2600) {
-      const r = await loc(t, false).boundingBox().catch(() => null); if (!r) return fail(`${tag}屏`, `没有「${t}」`);
-      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2); await page.mouse.down(); await page.waitForTimeout(ms); await page.mouse.up(); await page.waitForTimeout(800);
+      const target = loc(t, false);
+      const r = await target.boundingBox().catch(() => null); if (!r) return fail(`${tag}屏`, `没有「${t}」`);
+      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+      await page.mouse.down();
+      await target.waitFor({ state: 'hidden', timeout: Math.max(4000, ms + 2000) }).catch(() => {});
+      await page.mouse.up();
+      await waitForUiSettle(page);
     },
     shot: (n) => capture(page, `${tag}-${n}`),
   };
 }
 let index = 0;
 async function capture(page, name) {
-  await page.waitForTimeout(600);
+  await waitForUiSettle(page);
   if ((await page.evaluate(() => document.body.innerText)).includes('正在连接宿主服务')) fail(name, '电脑页连不上宿主');
   const file = `${String(++index).padStart(3, '0')}-${name}.png`;
-  await page.screenshot({ path: path.join(shots, file) });
+  await assertRenderedBounds(page, file);
   const r = await page.evaluate(inspect);
   for (const h of r.hard) fail(file, h);
   if (r.soft.length) notes.push({ where: file, what: r.soft });
+  await page.screenshot({ path: path.join(shots, file) });
 }
 
 // ---------- 走查 ----------
 async function join(t, role) {
   await t.shot('进场');
-  if (await t.has('去选角色')) await t.tap('去选角色', { wait: 2500 });
+  if (await t.has('去选角色')) await t.tap('去选角色');
   await t.shot('选角');
   await t.tap(role);
   if (await t.tap('人物介绍', { must: false })) { await t.shot('人物介绍'); await t.page.keyboard.press('Escape'); await t.touch(8, 8); }
   await t.hold('按住认领');
-  await t.page.waitForTimeout(2500); await t.shot('认领后');
-  for (let i = 0; i < 60 && !(await t.has('开始阅读')); i++) await t.page.waitForTimeout(1000);
+  await waitForUiSettle(t.page); await t.shot('认领后');
+  await t.page.getByText('开始阅读').first().waitFor({ state: 'visible', timeout: 60_000 }).catch(() => {});
   await t.shot('下载完成');
-  await t.tap('开始阅读', { wait: 2500 });
+  await t.tap('开始阅读');
 }
 
 async function everyPage(t, label) {
@@ -281,7 +315,9 @@ async function gestures(t) {
 async function pcPages(browser) {
   const page = await browser.newPage({ viewport: { width: 1536, height: 864 } });
   page.on('pageerror', (e) => fail('电脑', `页面报错 ${e.message.slice(0, 160)}`));
-  await page.goto(PC, { timeout: 90_000 }); await page.waitForTimeout(4000);
+  await page.goto(PC, { timeout: 90_000 });
+  await page.waitForFunction(() => document.body && document.body.innerText.trim().length > 0, null, { timeout: 30_000 });
+  await waitForUiSettle(page);
   return page;
 }
 
@@ -326,7 +362,9 @@ async function walk() {
       if (step < pkg.Phases.length && !(await (phase.IsRevealPhase ? flow('Complete') : flow('Advance', { overrideCheckpointGate: true })))) { fail('流程', `第 ${step} 环推不动`); break; }
     }
     // 断线重连：刷新后要回到本局。
-    await land.page.reload({ waitUntil: 'load' }); await land.page.waitForTimeout(9000); await land.shot('刷新后');
+    await land.page.reload({ waitUntil: 'load' });
+    await land.page.getByText(/线索|开始阅读/).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
+    await land.shot('刷新后');
     if (!(await land.has('线索', true)) && !(await land.has('开始阅读'))) fail('重连', '刷新后没有回到本局');
   } finally { await browser.close(); }
   writeFileSync(path.join(data, 'report.json'), JSON.stringify({ story: pkg.Title, theme, at: new Date().toISOString(), shots: index, problems, notes }, null, 1));

@@ -1,8 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { useAppState } from '../data/AppStateContext';
+import { MINIGAMES_WAITING_ENTRY_ENABLED } from '../features/minigames/featureFlags';
+import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
+import { MinigameEntryButton } from '../features/minigames/shared/MinigameEntryButton';
+import { useTheme } from '../theme/ThemeContext';
 import type { AdminActionContext, PackageSummary } from '../data/models';
 import { playSfx } from '../utils/sfx';
+import { AdminTakeoverModal } from '../v2-pages/AdminTakeoverModal';
 import { LobbyView, circularOffset, type LobbyStoryItem } from '../v2-pages/LobbyView';
+import { V2_LAYERS } from '../v2/layers';
 import { publicCoverRoute } from '../data/publicStoryCover';
 import { usePublicStoryCovers } from './usePublicStoryCovers';
 import { useTabletControls } from './useTabletControls';
@@ -18,9 +26,14 @@ export function publicStories(list: PackageSummary[]): LobbyStoryItem[] {
   }));
 }
 
+const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+
 export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   const app = useAppState();
   const controls = useTabletControls();
+  const palette = useTheme();
+  const miniGames = useOptionalMiniGames();
+  const insets = useContext(SafeAreaInsetsContext) ?? ZERO_INSETS;
   const [view, setView] = useState<{ api: typeof app.api; generation: number; instance?: string; packages: PackageSummary[] } | null>(null);
   const api = app.api;
   const { generation, sessionId } = app.catalog;
@@ -102,6 +115,12 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
     }
   };
 
+  const showMinigameEntry =
+    MINIGAMES_WAITING_ENTRY_ENABLED &&
+    Boolean(miniGames) &&
+    !controls.settings.visible &&
+    !controls.takeoverModal.visible;
+
   return (
     <V2Screen>
       <LobbyView adminNotice={adminNotice} stories={stories} activeIndex={index}
@@ -117,8 +136,40 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
         }}
         onHoldCancel={() => { action.current = null; }}
         onSelectStory={story => void open(story)}
-        onOpenSettings={controls.openSettings} settingsModal={controls.settings}
-        tip={tip} onDismissTip={() => setTip('')} />
+        onOpenSettings={controls.openSettings}
+        onRequestTakeover={!app.isAdmin ? controls.openTakeover : undefined}
+        settingsModal={controls.settings}
+        tip={tip} onDismissTip={() => setTip('')}
+        floatingOverlay={
+          showMinigameEntry && miniGames ? (
+            <View
+              pointerEvents="box-none"
+              testID="lobby-minigame-entry-wrap"
+              style={[
+                lobbyStyles.entryWrap,
+                {
+                  left: Math.max(24, insets.left + 16),
+                  bottom: Math.max(24, insets.bottom + 16),
+                },
+              ]}
+            >
+              <MinigameEntryButton
+                variant="capsule"
+                theme={palette.isDark ? 'dark' : 'light'}
+                testID="lobby-minigame-entry-btn"
+                onPress={() => miniGames.openMinigames()}
+              />
+            </View>
+          ) : null
+        } />
+      <AdminTakeoverModal {...controls.takeoverModal} />
     </V2Screen>
   );
 }
+
+const lobbyStyles = StyleSheet.create({
+  entryWrap: {
+    position: 'absolute',
+    zIndex: V2_LAYERS.floatingControl,
+  },
+});

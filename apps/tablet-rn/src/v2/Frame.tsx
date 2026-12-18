@@ -1,15 +1,15 @@
 import type { ImageSource } from 'expo-image';
 import React, { useCallback, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { v2NavGap } from '../components/androidLayout';
+import { v2NavMetrics } from '../components/androidLayout';
 import { Avatar, Capsule, Glow, Icon, IconButton, V2Pressable } from './kit';
 import { chineseNumber } from './fanLayout';
 import { V2_LAYERS } from './layers';
 import { SONG, useV2 } from './theme';
 
-export type V2Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper';
+export type V2Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper' | 'board' | 'timeline';
 const TABS: readonly (readonly [V2Section, string])[] = [
-  ['book', '角色本'], ['cards', '线索'], ['manual', '手册'], ['talk', '对话'], ['whisper', '私聊'],
+  ['book', '角色本'], ['cards', '线索'], ['manual', '手册'], ['talk', '对话'], ['whisper', '私聊'], ['board', '黑板'], ['timeline', '时间线'],
 ];
 
 /** 局内每一页共用的顶栏和底部导航，数据来自 Shell。 */
@@ -54,7 +54,7 @@ export function Frame({
   const serif = { fontFamily: SONG, color: c.ink, fontWeight: '600' } as const;
   const notice = p.network === 'offline' ? '离线阅读中' : p.network === 'reconnecting' ? '重连中' : p.network === 'back' ? '已重新连上' : '';
   const tabs = p.availableSections ? TABS.filter(([key]) => p.availableSections!.includes(key)) : TABS;
-  const navGap = v2NavGap(w);
+  const navMetrics = v2NavMetrics(w, tabs.length);
 
   const handleSkipToMain = useCallback(() => {
     const node = mainRef.current as unknown as { focus?: (opts?: { preventScroll?: boolean }) => void } | null;
@@ -101,22 +101,22 @@ export function Frame({
           {...bannerProps}
         >
           <View style={styles.row}>
-            <V2Pressable testID="nav-seat" accessibilityRole="button" accessibilityLabel={`当前角色 ${p.seat.name}，点击管理座位`}
+            <V2Pressable testID="nav-seat" accessibilityRole="button" accessibilityLabel={`${p.seat.name}，当前角色，点击管理座位`}
               onPress={p.onSeat} hitSlop={6} style={[styles.row, { minHeight: 46 }]}>
               <View style={{ borderRadius: 22, boxShadow: p.seat.admin ? `0 0 0 2px ${c.bg}, 0 0 0 3.5px ${c.acc}` : undefined }}>
-                <Avatar source={p.seat.avatar} name={p.seat.name} size={40} />
+                <Avatar source={p.seat.avatar} name={p.seat.name} size={40} decorative />
               </View>
               {!tall && <Text numberOfLines={1} style={[serif, { fontSize: 18 }]}>{p.seat.name}</Text>}
             </V2Pressable>
             {p.seat.admin && !tall && (
-              <V2Pressable accessibilityRole="button" accessibilityLabel="查看平板设备" onPress={p.onDevices} hitSlop={6} style={styles.admin}>
+              <V2Pressable accessibilityRole="button" accessibilityLabel="管理员，查看平板设备" onPress={p.onDevices} hitSlop={6} style={styles.admin}>
                 <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 15, color: c.acc }}>管理员</Text>
               </V2Pressable>
             )}
           </View>
           {p.phase && (
             <V2Pressable testID="nav-phase" accessibilityRole="button"
-              accessibilityLabel={p.phase.number > 0 ? `第 ${p.phase.number} 个环节 ${p.phase.name}，看全部环节` : `${p.phase.name}，看全部环节`}
+              accessibilityLabel={p.phase.number > 0 ? `${chineseNumber(p.phase.number)} ${p.phase.name}，第 ${p.phase.number} 个环节，看全部环节` : `${p.phase.name}，看全部环节`}
               onPress={p.onPhase} style={[styles.row, { height: 48, paddingHorizontal: tall ? 0 : 8, flexShrink: 1, minWidth: 0 }]}>
               {p.phase.number > 0 && (
                 <Text allowFontScaling={false} numberOfLines={1} style={[serif, { fontSize: 32, fontWeight: '900', color: c.acc, flexShrink: 0 }]}>{chineseNumber(p.phase.number)}</Text>
@@ -150,13 +150,14 @@ export function Frame({
           style={[styles.nav, { height: 64 + db, paddingBottom: db }]}
           {...navProps}
         >
-          <View style={[styles.navList, { gap: navGap }]} accessibilityRole="tablist">
+          <View style={[styles.navList, { gap: navMetrics.gap }]} accessibilityRole="tablist">
             {tabs.map(([key, label]) => (
               <V2Pressable key={key} testID={`nav-${key}`} accessibilityRole="tab" accessibilityLabel={p.fresh.includes(key) ? `${label}，有新内容` : label}
-                accessibilityState={{ selected: key === p.section }} onPress={() => p.onSection(key)} style={styles.navItem}>
-                <Text style={{ fontFamily: SONG, fontSize: 20, fontWeight: key === p.section ? '700' : '500',
+                accessibilityState={{ selected: key === p.section }} onPress={() => p.onSection(key)}
+                style={[styles.navItem, { paddingHorizontal: navMetrics.itemPaddingHorizontal }]}>
+                <Text numberOfLines={1} style={{ fontFamily: SONG, fontSize: navMetrics.fontSize, fontWeight: key === p.section ? '700' : '500',
                   color: key === p.section ? c.acc : c.ink2 }}>{label}</Text>
-                {p.fresh.includes(key) && key !== p.section && <View style={[styles.dot, { backgroundColor: c.acc }]} />}
+                {p.fresh.includes(key) && key !== p.section && <View style={[styles.dot, { backgroundColor: c.acc, right: navMetrics.dotRight }]} />}
               </V2Pressable>
             ))}
           </View>
@@ -175,7 +176,7 @@ const styles = StyleSheet.create({
   top: { position: 'absolute', zIndex: V2_LAYERS.frameChrome, left: 26, right: 26, height: 50, flexDirection: 'row', alignItems: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   admin: { height: 46, justifyContent: 'center' },
-  nav: { position: 'absolute', zIndex: V2_LAYERS.frameChrome, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+  nav: { position: 'absolute', zIndex: V2_LAYERS.frameChrome, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
   navList: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   navItem: { height: 56, paddingHorizontal: 6, justifyContent: 'center' },
   dot: { position: 'absolute', right: -6, top: 13, width: 7, height: 7, borderRadius: 4 },

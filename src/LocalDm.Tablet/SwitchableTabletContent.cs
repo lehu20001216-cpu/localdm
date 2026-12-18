@@ -1,3 +1,4 @@
+using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
@@ -105,6 +106,13 @@ public sealed class SwitchableTabletContent : ITabletContent
         return state is null ? Task.CompletedTask : state.ResetForReplayKeepingSeatsAsync();
     }
 
+    /// <summary>原地替换当前就绪内容（如确认公开简介或角色介绍），保留全部座位、阅读进度与卡片授权并仅同步广播。</summary>
+    public void ReplaceContentInPlace(ITabletContent content, TabletSpikeState? state = null)
+    {
+        Set(content);
+        state?.SyncReadyContent();
+    }
+
     public bool TryGetCardImage(
         string cardId,
         TabletCardSide side,
@@ -126,6 +134,8 @@ public sealed class SwitchableTabletContent : ITabletContent
     public int HandbookPageCount => _snapshot.Inner?.HandbookPageCount ?? 0;
 
     public int PublicHandbookPageCount => _snapshot.Inner?.PublicHandbookPageCount ?? 0;
+
+    public IReadOnlyList<ErrataDocument> HandbookErrata => _snapshot.Inner?.HandbookErrata ?? [];
 
     public int TruthPageCount => _snapshot.Inner?.TruthPageCount ?? 0;
 

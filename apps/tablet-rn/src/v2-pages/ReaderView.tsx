@@ -15,13 +15,18 @@ import {
   type ImageStyle,
   type ViewStyle,
 } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming, runOnJS } from 'react-native-reanimated';
+import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming, runOnJS } from 'react-native-reanimated';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { toggleButtonA11y, WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
 import { WebDialogContainer } from '../components/WebDialogContainer';
+import { PersonalBoardPanel } from '../components/PersonalBoardPanel';
+import { ReaderCaptureOverlay, type ReaderCaptureAction } from '../components/ReaderCaptureOverlay';
+import type { BoardStroke, BoardStrokePoint } from '../data/personalBoardStore';
+import type { NotebookCropRect, NotebookEntry } from '../data/readerNotes';
 import { APP_MOTION } from '../theme/appMotion';
+import { readerDrag } from '../utils/readerDrag';
 import {
   computeFittedPageDimensions,
   computeReaderStageLayout,
@@ -76,6 +81,35 @@ export interface ReaderNoteEntry {
   phaseTitle?: string | null;
 }
 
+export interface PersonalBoardReaderConfig {
+  open: boolean;
+  onChangeOpen: (open: boolean) => void;
+  entries: readonly NotebookEntry[];
+  strokes: readonly BoardStroke[];
+  canUndo: boolean;
+  canRedo: boolean;
+  hasClipboardItem: boolean;
+  allowFingerDrawing?: boolean;
+  showToolPicker?: boolean;
+  onAddTextBox: (text: string, pageNum: number) => void;
+  onCommitStroke: (points: BoardStrokePoint[], color: string) => void;
+  onSyncNativeStrokes?: (strokes: BoardStroke[]) => void;
+  onEraseAt: (x: number, y: number) => void;
+  onMoveEntry: (entryId: string, toX: number, toY: number) => void;
+  onUpdateEntryText: (entryId: string, text: string) => void;
+  onDeleteEntry: (entryId: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onClearBoard: () => void;
+  onPasteFromClipboard: (x?: number, y?: number) => void;
+  onJumpToSource: (entry: NotebookEntry) => void;
+}
+
+export interface ReaderCaptureConfig {
+  busy?: boolean;
+  onAction: (action: ReaderCaptureAction, cropRect: NotebookCropRect, pageNum: number) => void | Promise<void>;
+}
+
 export interface ReaderViewProps {
   section: 'book' | 'manual';
   /** 正式接线复用原有原生画布和连续捏合舞台；预览仍可独立使用。 */
@@ -113,7 +147,10 @@ export interface ReaderViewProps {
   strokesByKey: Readonly<Record<string, readonly InkStroke[]>>;
   penTool: PenTool;
   penColor: string;
+  penWidthRatio?: number;
   penBarOpen: boolean;
+  /** 笔工具是否处于激活态（iPad 原生 PencilKit 时与 JS penBarOpen 解耦） */
+  penActive?: boolean;
   fingerWriting: boolean;
   canUndo: boolean;
   canRedo: boolean;
@@ -121,6 +158,7 @@ export interface ReaderViewProps {
   onToggleFingerWriting?: () => void;
   onChangePenTool: (tool: PenTool) => void;
   onChangePenColor: (color: string) => void;
+  onChangePenWidthRatio?: (ratio: number) => void;
   onCommitStroke: (pageKey: string, stroke: InkStroke) => void;
   onEraseAt: (pageKey: string, pt: [number, number]) => void;
   onUndo: (pageKey: string) => void;
@@ -139,6 +177,8 @@ export interface ReaderViewProps {
   onToggleBookmark?: (pageNum: number) => void;
   notesOpen?: boolean;
   onChangeNotesOpen?: (open: boolean) => void;
+  personalBoard?: PersonalBoardReaderConfig | null;
+  readerCapture?: ReaderCaptureConfig | null;
   pdfModal?: PdfExportModalProps | null;
   onOpenPdf?: () => void;
   settingsModal?: ReadingSettingsModalProps | null;
@@ -225,10 +265,14 @@ function PagePaperImage({
     );
   }
 
+  const pageAlt = isCover ? '角色本封面' : `第 ${fallbackNum} 页`;
+
   return (
     <View style={styles.paperClip}>
       <Image
         source={source}
+        alt={pageAlt}
+        accessibilityLabel={pageAlt}
         contentFit={isManual ? 'contain' : 'cover'}
         transition={0}
         cachePolicy="memory-disk"
@@ -705,17 +749,19 @@ function DeckLeafSlot({
 
 /** 第二版「角色本」与「手册/真相」通用阅读器：支持单页 3D、双页捏合跨页、适宽、长按拆封、放大手写、跳页、PDF 导出与阅读设置。 */
 export function ReaderView(p: ReaderViewProps) {
-  const { c, dark, w, h, tall, s, dt, db, dl, dr } = useV2();
+  const { c, dark, w, h, tall, s, dt, db, dl, dr, reduced } = useV2();
 
   const [localZoom, setLocalZoom] = useState<number | null>(null);
   const [localJump, setLocalJump] = useState(false);
   const [localNotesOpen, setLocalNotesOpen] = useState(false);
+  const [captureActive, setCaptureActive] = useState(false);
   const [jumpFilter, setJumpFilter] = useState<'all' | 'bookmarked' | 'annotated'>('all');
   const [notesScope, setNotesScope] = useState<'page' | 'all'>('page');
   const [notesKeyboardHeight, setNotesKeyboardHeight] = useState(0);
   const [internalTip, setInternalTip] = useState<string | null>(null);
   const [pillVisible, setPillVisible] = useState(false);
   const prevIdxRef = useRef<number | null>(null);
+  const restoreSpreadOnBoardCloseRef = useRef(false);
   const pillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const windowHeightRef = useRef(h);
@@ -725,8 +771,156 @@ export function ReaderView(p: ReaderViewProps) {
   const setZoomIndex = p.onChangeZoomIndex ?? setLocalZoom;
   const jumpOpen = p.jumpOpen !== undefined ? p.jumpOpen : localJump;
   const setJumpOpen = p.onChangeJumpOpen ?? setLocalJump;
-  const notesOpen = p.notesOpen !== undefined ? p.notesOpen : localNotesOpen;
+  const hasPersonalBoard = Boolean(p.personalBoard);
+  const personalBoardOpen = hasPersonalBoard ? Boolean(p.personalBoard?.open) : false;
+  const notesOpen = hasPersonalBoard ? false : (p.notesOpen !== undefined ? p.notesOpen : localNotesOpen);
   const setNotesOpen = p.onChangeNotesOpen ?? setLocalNotesOpen;
+  const splitLandscape = personalBoardOpen && !tall;
+  const readerPaneWidth = splitLandscape ? Math.round(w / 2) : w;
+  const personalBoardWidth = splitLandscape
+    ? w - readerPaneWidth
+    : Math.min(w - 32, Math.max(320, Math.round(w * 0.82)));
+  const [personalBoardMounted, setPersonalBoardMounted] = useState(personalBoardOpen);
+  const boardUnmountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevPersonalBoardOpenRef = useRef(personalBoardOpen);
+  const boardSlideX = useSharedValue(personalBoardOpen ? 0 : personalBoardWidth);
+
+  const finishPersonalBoardExit = useCallback(() => {
+    if (boardUnmountTimerRef.current !== null) {
+      clearTimeout(boardUnmountTimerRef.current);
+      boardUnmountTimerRef.current = null;
+    }
+    setPersonalBoardMounted(false);
+  }, []);
+
+  // 统一由 personalBoardOpen 状态变化驱动双页跨页自动收起与关闭恢复（覆盖顶栏按钮与「贴到我的」直开）
+  const { layout: readerLayout, onChangeLayout } = p;
+  useEffect(() => {
+    const prev = prevPersonalBoardOpenRef.current;
+    prevPersonalBoardOpenRef.current = personalBoardOpen;
+    if (!hasPersonalBoard || prev === personalBoardOpen) return;
+    if (personalBoardOpen && readerLayout === 'two') {
+      restoreSpreadOnBoardCloseRef.current = true;
+      onChangeLayout('orig');
+    } else if (!personalBoardOpen && restoreSpreadOnBoardCloseRef.current) {
+      restoreSpreadOnBoardCloseRef.current = false;
+      onChangeLayout('two');
+    }
+  }, [hasPersonalBoard, personalBoardOpen, readerLayout, onChangeLayout]);
+
+  // 0.35s 弹簧曲线拉出/收起，关闭时保留挂载直到退出动画完成
+  useEffect(() => {
+    if (boardUnmountTimerRef.current !== null) {
+      clearTimeout(boardUnmountTimerRef.current);
+      boardUnmountTimerRef.current = null;
+    }
+    if (personalBoardOpen) {
+      setPersonalBoardMounted(true);
+      boardSlideX.value = reduced
+        ? 0
+        : withSpring(0, { duration: 350, dampingRatio: 0.88 });
+      return;
+    }
+    if (reduced) {
+      boardSlideX.value = personalBoardWidth;
+      setPersonalBoardMounted(false);
+      return;
+    }
+    boardSlideX.value = withSpring(
+      personalBoardWidth,
+      { duration: 350, dampingRatio: 0.88 },
+      (finished) => {
+        'worklet';
+        if (finished) {
+          runOnJS(finishPersonalBoardExit)();
+        }
+      },
+    );
+    boardUnmountTimerRef.current = setTimeout(() => {
+      boardUnmountTimerRef.current = null;
+      setPersonalBoardMounted(false);
+    }, 380);
+    return () => {
+      if (boardUnmountTimerRef.current !== null) {
+        clearTimeout(boardUnmountTimerRef.current);
+        boardUnmountTimerRef.current = null;
+      }
+    };
+  }, [personalBoardOpen, personalBoardWidth, reduced, boardSlideX, finishPersonalBoardExit]);
+
+  const personalBoardAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: boardSlideX.value }],
+  }));
+
+  const setPersonalBoardVisible = useCallback(
+    (nextOpen: boolean) => {
+      if (!p.personalBoard) return;
+      if (nextOpen && !p.personalBoard.open && p.layout === 'two' && !restoreSpreadOnBoardCloseRef.current) {
+        restoreSpreadOnBoardCloseRef.current = true;
+        p.onChangeLayout('orig');
+      } else if (!nextOpen && p.personalBoard.open && restoreSpreadOnBoardCloseRef.current) {
+        restoreSpreadOnBoardCloseRef.current = false;
+        p.onChangeLayout('two');
+      }
+      p.personalBoard.onChangeOpen(nextOpen);
+    },
+    [p],
+  );
+
+  useAndroidBack(36, captureActive, () => {
+    setCaptureActive(false);
+    return true;
+  });
+
+  useAndroidBack(35, personalBoardOpen, () => {
+    setPersonalBoardVisible(false);
+    return true;
+  });
+  const notesDrawerWidth = Math.min(400, Math.max(300, Math.round(w * (tall ? 0.58 : 0.34))));
+  const notesSwipeX = useSharedValue(0);
+
+  useEffect(() => {
+    notesSwipeX.value = 0;
+  }, [notesOpen, notesDrawerWidth, notesSwipeX]);
+
+  const closeNotesDrawer = useCallback(() => {
+    setNotesOpen(false);
+  }, [setNotesOpen]);
+
+  const notesSwipeClose = useMemo(() => {
+    const pan = Gesture.Pan()
+      .enabled(notesOpen)
+      .activeOffsetX(18)
+      .failOffsetY([-14, 14])
+      .onUpdate(e => {
+        notesSwipeX.value = Math.max(0, e.translationX);
+      })
+      .onEnd((e, success) => {
+        if (!success) return;
+        if (e.translationX > notesDrawerWidth * 0.3 || e.velocityX > 500) {
+          if (reduced) {
+            notesSwipeX.value = 0;
+            runOnJS(closeNotesDrawer)();
+          } else {
+            notesSwipeX.value = withTiming(notesDrawerWidth, APP_MOTION.fadeQuick, ok => {
+              if (ok) runOnJS(closeNotesDrawer)();
+              else notesSwipeX.value = withSpring(0);
+            });
+          }
+        } else {
+          notesSwipeX.value = reduced ? 0 : withSpring(0);
+        }
+      })
+      .onFinalize((_, ok) => {
+        if (!ok) notesSwipeX.value = reduced ? 0 : withSpring(0);
+      });
+    pan.maxPointers?.(1);
+    return pan;
+  }, [notesOpen, notesDrawerWidth, reduced, notesSwipeX, closeNotesDrawer]);
+
+  const notesPanelAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: reduced ? 0 : notesSwipeX.value }],
+  }));
 
   useEffect(() => {
     if (!jumpOpen) setJumpFilter('all');
@@ -848,6 +1042,15 @@ export function ReaderView(p: ReaderViewProps) {
   const stepPage = useCallback(
     (dir: -1 | 1) => {
       if (!p.pages.length) return;
+      if (zoomIndex !== null) {
+        const next = Math.max(0, Math.min(maxReachableIdx, zoomIndex + dir));
+        if (next === zoomIndex) return;
+        setZoomIndex(next);
+        if (!isPageSealed(p.pages[next])) {
+          p.onChangeIndex(next);
+        }
+        return;
+      }
       const cIdx = p.currentIndex;
       const st =
         p.layout === 'two'
@@ -859,15 +1062,7 @@ export function ReaderView(p: ReaderViewProps) {
                 ? 1
                 : 3
           : 1;
-      let next = Math.max(0, Math.min(maxReachableIdx, cIdx + dir * st));
-      if (zoomIndex !== null) {
-        while (next > 0 && isPageSealed(p.pages[next])) next -= 1;
-        if (!isPageSealed(p.pages[next])) {
-          setZoomIndex(next);
-          p.onChangeIndex(next);
-        }
-        return;
-      }
+      const next = Math.max(0, Math.min(maxReachableIdx, cIdx + dir * st));
       if (next !== cIdx) p.onChangeIndex(next);
     },
     [p, maxReachableIdx, zoomIndex, isPageSealed, setZoomIndex],
@@ -925,30 +1120,6 @@ export function ReaderView(p: ReaderViewProps) {
     return Gesture.Simultaneous(pan, pinch);
   }, [p.pages.length, p.fingerWriting, p.penBarOpen, p.layout, p.onChangeLayout, stepPage]);
 
-  const zoomSwipe = useMemo(() => {
-    const captureTouchForInk = p.fingerWriting || (Platform.OS === 'web' && p.penBarOpen);
-    return Gesture.Pan()
-      .enabled(zoomIndex !== null && !captureTouchForInk)
-      .activeOffsetX([-32, 32])
-      .failOffsetY([-22, 22])
-      .onEnd(e => {
-        if (Math.abs(e.translationX) > 48 && Math.abs(e.translationX) > Math.abs(e.translationY) * 1.3) {
-          runOnJS(stepPage)(e.translationX < 0 ? 1 : -1);
-        }
-      });
-  }, [zoomIndex, p.fingerWriting, p.penBarOpen, stepPage]);
-
-  const hideChrome = Boolean(p.hideChrome);
-  const penToolbarVisible =
-    !hideChrome &&
-    p.penBarOpen &&
-    !jumpOpen &&
-    !notesOpen &&
-    !p.settingsModal?.visible &&
-    !p.pdfModal?.visible &&
-    !p.seatModal?.visible &&
-    !p.avatarPicker?.visible;
-
   const pageKeyFor = useCallback(
     (item: ReaderPageItem) =>
       `${isRole ? 'role' : p.manualTab === 'truth' ? 'truth' : 'manual'}-${item.pageNum}`,
@@ -990,6 +1161,335 @@ export function ReaderView(p: ReaderViewProps) {
     [isRole, measuredManualAspects, pageKeyFor],
   );
 
+  const [zoomedIn, setZoomedIn] = useState(false);
+  const [measuredZoomScrollH, setMeasuredZoomScrollH] = useState<number | null>(null);
+  const zoomScale = useSharedValue(1);
+  const savedZoomScale = useSharedValue(1);
+  const zoomTx = useSharedValue(0);
+  const zoomTy = useSharedValue(0);
+  const savedZoomTx = useSharedValue(0);
+  const savedZoomTy = useSharedValue(0);
+  const zoomPinching = useSharedValue(false);
+  const zoomPanStartX = useSharedValue(0);
+  const zoomPanStartY = useSharedValue(0);
+  const zoomPanTracking = useSharedValue(false);
+  const zoomPanActivated = useSharedValue(false);
+
+  const zoomScrollH = measuredZoomScrollH ?? Math.max(120, h - dt - 56);
+  const zoomViewportHeightSV = useSharedValue(zoomScrollH);
+
+  useEffect(() => {
+    zoomViewportHeightSV.value = zoomScrollH;
+  }, [zoomScrollH, zoomViewportHeightSV]);
+
+  useEffect(() => {
+    setZoomedIn(false);
+    if (zoomIndex === null) setMeasuredZoomScrollH(null);
+    zoomScale.value = 1;
+    savedZoomScale.value = 1;
+    zoomTx.value = 0;
+    zoomTy.value = 0;
+    savedZoomTx.value = 0;
+    savedZoomTy.value = 0;
+    zoomPinching.value = false;
+    zoomPanTracking.value = false;
+    zoomPanActivated.value = false;
+  }, [
+    zoomIndex,
+    zoomScale,
+    savedZoomScale,
+    zoomTx,
+    zoomTy,
+    savedZoomTx,
+    savedZoomTy,
+    zoomPinching,
+    zoomPanTracking,
+    zoomPanActivated,
+  ]);
+
+  const zoomItem = zoomIndex !== null ? p.pages[zoomIndex] : undefined;
+  const zoomSealed = Boolean(zoomItem && isPageSealed(zoomItem));
+  const zoomHostW = splitLandscape ? readerPaneWidth : w;
+  const zoomViewportW = splitLandscape
+    ? Math.max(220, readerPaneWidth - 32 - dl)
+    : tall
+      ? Math.min(960, Math.max(240, w - 48 - dl - dr))
+      : Math.min(980, Math.max(320, w - 80 - dl - dr));
+  const zoomViewportAspect = (zoomItem && !isRole ? resolveManualItemAspect(zoomItem) : null) ?? 0.7071;
+  const zoomViewportH = Math.max(120, Math.round(zoomViewportW / zoomViewportAspect));
+
+  const zoomGesture = useMemo(() => {
+    const stylusType = PointerType?.STYLUS ?? 1;
+    const captureTouchForInk = !zoomSealed && (p.fingerWriting || (Platform.OS === 'web' && p.penBarOpen));
+    let pinch = Gesture.Pinch().enabled(zoomIndex !== null && !zoomSealed);
+    if (typeof (pinch as { onTouchesDown?: unknown }).onTouchesDown === 'function') {
+      pinch = pinch.onTouchesDown((e, stateManager) => {
+        'worklet';
+        const first = e.allTouches?.[0] as { pointerType?: number } | undefined;
+        const type = e.pointerType ?? first?.pointerType;
+        if (type === stylusType) {
+          stateManager.fail();
+        }
+      });
+    }
+    pinch = pinch
+      .onUpdate(e => {
+        'worklet';
+        if (e.pointerType === stylusType) return;
+        if (!zoomPinching.value && Math.abs(e.scale - 1) < 0.035) return;
+        zoomPinching.value = true;
+        const nextScale = Math.min(4, Math.max(1, savedZoomScale.value * e.scale));
+        zoomScale.value = nextScale;
+        const bounds = readerDrag(
+          zoomTx.value,
+          zoomTy.value,
+          0,
+          0,
+          nextScale,
+          zoomViewportW,
+          zoomViewportH,
+          w,
+          zoomViewportHeightSV.value,
+        );
+        zoomTx.value = bounds.tx;
+        zoomTy.value = bounds.ty;
+      })
+      .onEnd((e, ok) => {
+        'worklet';
+        zoomPinching.value = false;
+        if (ok === false) {
+          zoomScale.value = savedZoomScale.value;
+          zoomTx.value = savedZoomTx.value;
+          zoomTy.value = savedZoomTy.value;
+          runOnJS(setZoomedIn)(savedZoomScale.value > 1.05);
+          return;
+        }
+        if (e.pointerType === stylusType) return;
+        if (personalBoardOpen && savedZoomScale.value <= 1.05 && e.scale < 0.85) {
+          runOnJS(setZoomIndex)(null);
+          return;
+        }
+        if (zoomScale.value <= 1.05) {
+          zoomScale.value = withSpring(1);
+          savedZoomScale.value = 1;
+          zoomTx.value = withSpring(0);
+          zoomTy.value = withSpring(0);
+          savedZoomTx.value = 0;
+          savedZoomTy.value = 0;
+          runOnJS(setZoomedIn)(false);
+        } else {
+          savedZoomScale.value = zoomScale.value;
+          savedZoomTx.value = zoomTx.value;
+          savedZoomTy.value = zoomTy.value;
+          runOnJS(setZoomedIn)(true);
+        }
+      });
+
+    let pan = Gesture.Pan().enabled(zoomIndex !== null && !captureTouchForInk);
+    if (typeof (pan as { manualActivation?: unknown }).manualActivation === 'function') {
+      pan = pan.manualActivation(true);
+    }
+    if (typeof (pan as { onTouchesDown?: unknown }).onTouchesDown === 'function') {
+      pan = pan.onTouchesDown((e, stateManager) => {
+        'worklet';
+        const first = e.allTouches?.[0] as
+          | { pointerType?: number; x?: number; y?: number; absoluteX?: number; absoluteY?: number }
+          | undefined;
+        const type = e.pointerType ?? first?.pointerType;
+        const touchCount = e.numberOfTouches ?? e.allTouches?.length ?? 1;
+        if (type === stylusType || touchCount > 1 || zoomPinching.value) {
+          zoomPanTracking.value = false;
+          zoomPanActivated.value = false;
+          stateManager.fail();
+          return;
+        }
+        zoomPanStartX.value = first?.absoluteX ?? first?.x ?? 0;
+        zoomPanStartY.value = first?.absoluteY ?? first?.y ?? 0;
+        zoomPanTracking.value = true;
+        zoomPanActivated.value = false;
+      });
+    }
+    if (typeof (pan as { onTouchesMove?: unknown }).onTouchesMove === 'function') {
+      pan = pan.onTouchesMove((e, stateManager) => {
+        'worklet';
+        const first = e.allTouches?.[0] as
+          | { pointerType?: number; x?: number; y?: number; absoluteX?: number; absoluteY?: number }
+          | undefined;
+        const type = e.pointerType ?? first?.pointerType;
+        const touchCount = e.numberOfTouches ?? e.allTouches?.length ?? 1;
+        if (type === stylusType || touchCount > 1 || zoomPinching.value) {
+          zoomPanTracking.value = false;
+          zoomPanActivated.value = false;
+          stateManager.fail();
+          return;
+        }
+        if (!zoomPanTracking.value || zoomPanActivated.value) return;
+        const curX = first?.absoluteX ?? first?.x ?? zoomPanStartX.value;
+        const curY = first?.absoluteY ?? first?.y ?? zoomPanStartY.value;
+        const dx = curX - zoomPanStartX.value;
+        const dy = curY - zoomPanStartY.value;
+        if (zoomScale.value > 1.05) {
+          if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+            zoomPanActivated.value = true;
+            stateManager.activate();
+          }
+          return;
+        }
+        if (Math.abs(dy) > 22 && Math.abs(dy) > Math.abs(dx)) {
+          zoomPanTracking.value = false;
+          stateManager.fail();
+          return;
+        }
+        if (Math.abs(dx) > 32 && Math.abs(dx) > Math.abs(dy)) {
+          zoomPanActivated.value = true;
+          stateManager.activate();
+        }
+      });
+    }
+    if (typeof (pan as { onTouchesUp?: unknown }).onTouchesUp === 'function') {
+      pan = pan.onTouchesUp((_e, stateManager) => {
+        'worklet';
+        if (!zoomPanActivated.value) {
+          zoomPanTracking.value = false;
+          stateManager.fail();
+        }
+      });
+    }
+    pan = pan
+      .onUpdate(e => {
+        'worklet';
+        if (zoomPinching.value || e.pointerType === stylusType) return;
+        if (zoomScale.value > 1.05) {
+          const bounded = readerDrag(
+            savedZoomTx.value,
+            savedZoomTy.value,
+            e.translationX,
+            e.translationY,
+            zoomScale.value,
+            zoomViewportW,
+            zoomViewportH,
+            w,
+            zoomViewportHeightSV.value,
+          );
+          zoomTx.value = bounded.tx;
+          zoomTy.value = bounded.ty;
+        }
+      })
+      .onEnd((e, ok) => {
+        'worklet';
+        if (ok === false) {
+          zoomTx.value = savedZoomTx.value;
+          zoomTy.value = savedZoomTy.value;
+          return;
+        }
+        if (zoomPinching.value || e.pointerType === stylusType) return;
+        if (zoomScale.value > 1.05) {
+          const bounded = readerDrag(
+            savedZoomTx.value,
+            savedZoomTy.value,
+            e.translationX,
+            e.translationY,
+            zoomScale.value,
+            zoomViewportW,
+            zoomViewportH,
+            w,
+            zoomViewportHeightSV.value,
+          );
+          savedZoomTx.value = zoomTx.value = bounded.tx;
+          savedZoomTy.value = zoomTy.value = bounded.ty;
+          if (bounded.direction === 1 || bounded.direction === -1) {
+            runOnJS(stepPage)(bounded.direction);
+          }
+          return;
+        }
+        if (Math.abs(e.translationX) > 48 && Math.abs(e.translationX) > Math.abs(e.translationY) * 1.3) {
+          runOnJS(stepPage)(e.translationX < 0 ? 1 : -1);
+        }
+      })
+      .onFinalize(() => {
+        'worklet';
+        zoomPanTracking.value = false;
+        zoomPanActivated.value = false;
+      });
+
+    let doubleTap = Gesture.Tap().enabled(zoomIndex !== null && !zoomSealed && !captureTouchForInk);
+    if (typeof (doubleTap as { numberOfTaps?: unknown }).numberOfTaps === 'function') {
+      doubleTap = doubleTap.numberOfTaps(2);
+    }
+    if (typeof (doubleTap as { onTouchesDown?: unknown }).onTouchesDown === 'function') {
+      doubleTap = doubleTap.onTouchesDown((e, stateManager) => {
+        'worklet';
+        const first = e.allTouches?.[0] as { pointerType?: number } | undefined;
+        const type = e.pointerType ?? first?.pointerType;
+        if (type === stylusType) {
+          stateManager.fail();
+        }
+      });
+    }
+    doubleTap = doubleTap.onEnd((e, ok) => {
+      'worklet';
+      if (ok === false || e.pointerType === stylusType) return;
+      if (zoomScale.value > 1.05) {
+        zoomScale.value = withSpring(1);
+        savedZoomScale.value = 1;
+        zoomTx.value = withSpring(0);
+        zoomTy.value = withSpring(0);
+        savedZoomTx.value = 0;
+        savedZoomTy.value = 0;
+        runOnJS(setZoomedIn)(false);
+      } else {
+        zoomScale.value = withSpring(2.5);
+        savedZoomScale.value = 2.5;
+        runOnJS(setZoomedIn)(true);
+      }
+    });
+
+    return Gesture.Simultaneous(pinch, pan, doubleTap);
+  }, [
+    zoomIndex,
+    zoomSealed,
+    p.fingerWriting,
+    p.penBarOpen,
+    stepPage,
+    zoomScale,
+    savedZoomScale,
+    zoomTx,
+    zoomTy,
+    savedZoomTx,
+    savedZoomTy,
+    zoomPinching,
+    zoomPanStartX,
+    zoomPanStartY,
+    zoomPanTracking,
+    zoomPanActivated,
+    zoomViewportW,
+    zoomViewportH,
+    zoomViewportHeightSV,
+    w,
+    personalBoardOpen,
+    setZoomIndex,
+  ]);
+
+  const zoomPageAnimStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: zoomTx.value },
+      { translateY: zoomTy.value },
+      { scale: zoomScale.value },
+    ],
+  }));
+
+  const hideChrome = Boolean(p.hideChrome);
+  const penActive = p.penActive ?? p.penBarOpen;
+  const penToolbarVisible =
+    !hideChrome &&
+    p.penBarOpen &&
+    !jumpOpen &&
+    !notesOpen &&
+    !p.settingsModal?.visible &&
+    !p.pdfModal?.visible &&
+    !p.seatModal?.visible &&
+    !p.avatarPicker?.visible;
+
   const activeItem = p.pages[p.currentIndex];
   const activeManualAspect = resolveManualItemAspect(activeItem);
 
@@ -997,12 +1497,12 @@ export function ReaderView(p: ReaderViewProps) {
   const stageUnsealVisible = hasStageUnsealBar && !jumpOpen && !notesOpen;
 
   const stageLayout = computeReaderStageLayout({
-    width: w,
+    width: readerPaneWidth,
     height: h,
     dt,
     db,
     dl,
-    dr,
+    dr: splitLandscape ? 12 : dr,
     layout: p.layout,
     penBarOpen: penToolbarVisible,
     hasTopStatusPill: Boolean(p.downloadBanner || p.hostStatus),
@@ -1058,6 +1558,7 @@ export function ReaderView(p: ReaderViewProps) {
             strokes={strokes}
             tool={p.penTool}
             color={p.penColor}
+            penWidthRatio={p.penWidthRatio}
             penBarOpen={p.penBarOpen}
             fingerWriting={p.fingerWriting}
             enabled={inkEnabled}
@@ -1065,6 +1566,12 @@ export function ReaderView(p: ReaderViewProps) {
             onCommitStroke={st => p.onCommitStroke(pageKey, st)}
             onEraseAt={pt => p.onEraseAt(pageKey, pt)}
             onStylusActivate={p.onStylusActivate}
+            onUndo={() => {
+              if (p.canUndo) p.onUndo(pageKey);
+            }}
+            onRedo={() => {
+              if (p.canRedo) p.onRedo(pageKey);
+            }}
           />
         )}
 
@@ -1198,13 +1705,13 @@ export function ReaderView(p: ReaderViewProps) {
             const tx = dist ? sgn * pw * (tall ? 0.86 : 0.95) + (dist - 1) * pw * 0.8 : 0;
             const scale = dist ? 0.82 : 1;
             const rot = dist ? -sgn * 22 : 0;
-            const opacity = dist > 1 ? 0 : !isRole && !on ? 0.5 : 1;
+            const opacity = splitLandscape ? (on ? 1 : 0) : (dist > 1 ? 0 : !isRole && !on ? 0.5 : 1);
 
             return (
               <DeckLeafSlot
                 key={`${pageKeyFor(item)}-${k}`}
                 testID={on ? 'reader-active-leaf' : `reader-side-leaf-${k}`}
-                w={w}
+                w={readerPaneWidth}
                 pw={leafW}
                 ph={leafH}
                 pageTop={leafTop}
@@ -1266,11 +1773,229 @@ export function ReaderView(p: ReaderViewProps) {
     if (zoomIndex === null) return null;
     const item = p.pages[zoomIndex];
     if (!item) return null;
+    const sealed = isPageSealed(item);
     const pageKey = pageKeyFor(item);
     const strokes = p.strokesByKey[pageKey] ?? [];
-    const zoomAspect = (!isRole ? resolveManualItemAspect(item) : null) ?? 0.7071;
-    const zoomW = tall ? Math.min(740, Math.max(240, w - 48 - dl - dr)) : Math.min(980, Math.max(320, w - 80 - dl - dr));
-    const zoomH = Math.max(120, Math.round(zoomW / zoomAspect));
+    const zoomW = zoomViewportW;
+    const zoomH = zoomViewportH;
+
+    const zoomOverlayContent = (
+      <>
+        <BackdropBlur opacity={0.94} blurPx={22} />
+        <View style={styles.overlayColumn}>
+          <View
+            testID="reader-zoom-header"
+            pointerEvents="box-none"
+            style={[
+              styles.zoomTopBar,
+              {
+                paddingTop: dt,
+                paddingLeft: (splitLandscape ? 18 : 30) + dl,
+                paddingRight: (splitLandscape ? 16 : 30) + (splitLandscape ? 0 : dr),
+                gap: tall || splitLandscape ? 10 : 24,
+              },
+            ]}
+          >
+            <ScreenHeading level={2} testID="reader-zoom-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, color: c.ink }}>
+              {formatLabel(item)}
+            </ScreenHeading>
+            <View style={{ flex: 1 }} />
+            <Capsule>
+              {!sealed && isRole && p.readerCapture && (
+                <ExtraIconButton
+                  testID="zoom-capture-btn"
+                  icon="crop"
+                  label="截取"
+                  on={captureActive}
+                  onPress={() => setCaptureActive(prev => !prev)}
+                />
+              )}
+              {!sealed && isRole && p.onToggleFingerWriting && <ExtraIconButton
+                testID="zoom-finger-btn"
+                icon="hand"
+                label="手指书写"
+                on={p.fingerWriting}
+                onPress={p.onToggleFingerWriting}
+              />}
+              {!sealed && (
+                <>
+                  <ExtraIconButton
+                    testID="zoom-pen-btn"
+                    icon="pen"
+                    label="笔"
+                    on={penActive}
+                    onPress={p.onTogglePenBar}
+                  />
+                  <ExtraIconButton
+                    testID="zoom-undo-btn"
+                    icon="undo"
+                    label="撤销"
+                    disabled={!p.canUndo}
+                    accessibilityState={{ disabled: !p.canUndo }}
+                    onPress={() => {
+                      if (p.canUndo) p.onUndo(pageKey);
+                    }}
+                  />
+                  <ExtraIconButton
+                    testID="zoom-redo-btn"
+                    icon="redo"
+                    label="重做"
+                    disabled={!p.canRedo}
+                    accessibilityState={{ disabled: !p.canRedo }}
+                    onPress={() => {
+                      if (p.canRedo) p.onRedo(pageKey);
+                    }}
+                  />
+                  <HoldIconButton
+                    testID="zoom-clear-hold-btn"
+                    holdMs={1100}
+                    icon="trash"
+                    label="清空本页"
+                    onDone={() => p.onClearPage(pageKey)}
+                  />
+                </>
+              )}
+              <IconButton
+                testID={personalBoardOpen ? 'zoom-divider-close-btn' : 'zoom-close-btn'}
+                icon="x"
+                label="关闭"
+                onPress={() => setZoomIndex(null)}
+              />
+            </Capsule>
+          </View>
+          <GestureDetector gesture={zoomGesture}>
+            <ScrollView
+              testID="reader-zoom-scroll"
+              scrollEnabled={!zoomedIn && !captureActive}
+              onLayout={e => {
+                const lh = e?.nativeEvent?.layout?.height;
+                if (typeof lh === 'number' && lh > 0) {
+                  zoomViewportHeightSV.value = lh;
+                  setMeasuredZoomScrollH(prev => (prev !== null && Math.abs(prev - lh) < 1 ? prev : lh));
+                }
+              }}
+              style={styles.overlayScroll}
+              contentContainerStyle={[
+                styles.zoomScroll,
+                {
+                  paddingTop: 12,
+                  paddingBottom: 40 + db,
+                  paddingLeft: dl,
+                  paddingRight: splitLandscape ? 12 : dr,
+                  flexGrow: 1,
+                },
+              ]}
+              showsVerticalScrollIndicator={false}
+            >
+              {!personalBoardOpen && (
+                <Pressable
+                  testID="zoom-backdrop-close"
+                  accessibilityRole="button"
+                  accessibilityLabel="关闭放大阅读"
+                  onPress={() => setZoomIndex(null)}
+                  style={StyleSheet.absoluteFill}
+                  {...WEB_NON_FOCUSABLE_PROPS}
+                />
+              )}
+              <Animated.View testID="reader-zoom-page" style={[styles.zoomCard, { width: zoomW, height: zoomH }, zoomPageAnimStyle]}>
+                {sealed ? (
+                  <View testID="zoom-sealed-page" style={StyleSheet.absoluteFill}>
+                    <SealedFace
+                      pageNum={item.pageNum}
+                      pw={zoomW}
+                      active
+                      canUnseal={
+                        item.pageNum === p.openedPages + 1 &&
+                        (!p.stageUnseal || item.pageNum <= p.stageUnseal.displayEndPage)
+                      }
+                      paperTone={p.paperTone}
+                      holdMs={p.unsealHoldMs ?? APP_MOTION.afterRevealFade.duration}
+                      onUnseal={() => {
+                        p.onUnsealPage?.(item.pageNum);
+                        p.onChangeIndex(item.index);
+                      }}
+                      onShortTap={() =>
+                        flashTip(
+                          p.stageUnseal && item.pageNum > p.stageUnseal.displayEndPage
+                            ? '已到达本阶段停读点，请等待主持人放行下一阶段'
+                            : item.pageNum === p.openedPages + 1
+                              ? `长按拆开第 ${item.pageNum} 页`
+                              : `先拆第 ${p.openedPages + 1} 页`,
+                        )
+                      }
+                    />
+                  </View>
+                ) : (
+                  <>
+                    <PagePaperImage
+                      source={item.source}
+                      isCover={Boolean(item.isCover)}
+                      isManual={!isRole}
+                      paperTone={p.paperTone}
+                      dark={dark}
+                      fallbackNum={item.pageNum}
+                      onImageSize={!isRole ? (imgW, imgH) => recordManualAspect(pageKey, imgW, imgH) : undefined}
+                    />
+                    {!item.isCover && (
+                      <InkCanvasOverlay
+                        strokes={strokes}
+                        tool={p.penTool}
+                        color={p.penColor}
+                        penWidthRatio={p.penWidthRatio}
+                        penBarOpen={p.penBarOpen}
+                        fingerWriting={p.fingerWriting}
+                        enabled={!captureActive}
+                        darkPaper={p.paperTone === 'nr'}
+                        onCommitStroke={st => p.onCommitStroke(pageKey, st)}
+                        onEraseAt={pt => p.onEraseAt(pageKey, pt)}
+                        onStylusActivate={p.onStylusActivate}
+                        onUndo={() => {
+                          if (p.canUndo) p.onUndo(pageKey);
+                        }}
+                        onRedo={() => {
+                          if (p.canRedo) p.onRedo(pageKey);
+                        }}
+                      />
+                    )}
+                    {isRole && captureActive && p.readerCapture && (
+                      <ReaderCaptureOverlay
+                        visible
+                        pageNum={item.pageNum}
+                        busy={p.readerCapture.busy}
+                        onCancel={() => setCaptureActive(false)}
+                        onAction={(action, cropRect) => {
+                          setCaptureActive(false);
+                          void p.readerCapture?.onAction(action, cropRect, item.pageNum);
+                        }}
+                      />
+                    )}
+                  </>
+                )}
+              </Animated.View>
+            </ScrollView>
+          </GestureDetector>
+        </View>
+      </>
+    );
+
+    if (personalBoardOpen) {
+      return (
+        <View
+          testID="reader-zoom-overlay"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              left: 0,
+              right: undefined,
+              width: zoomHostW,
+              zIndex: 24,
+            },
+          ]}
+        >
+          {zoomOverlayContent}
+        </View>
+      );
+    }
 
     return (
       <WebDialogContainer
@@ -1281,126 +2006,7 @@ export function ReaderView(p: ReaderViewProps) {
         accessibilityViewIsModal
         style={[StyleSheet.absoluteFill, { zIndex: 40 }]}
       >
-        <BackdropBlur opacity={0.94} blurPx={22} />
-        <View style={styles.overlayColumn}>
-          <View
-            testID="reader-zoom-header"
-            pointerEvents="box-none"
-            style={[
-              styles.zoomTopBar,
-              {
-                paddingTop: dt,
-                paddingLeft: 30 + dl,
-                paddingRight: 30 + dr,
-                gap: tall ? 14 : 24,
-              },
-            ]}
-          >
-            <ScreenHeading level={2} testID="reader-zoom-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 20, color: c.ink }}>
-              {formatLabel(item)}
-            </ScreenHeading>
-            <View style={{ flex: 1 }} />
-            <Capsule>
-              {isRole && p.onToggleFingerWriting && <ExtraIconButton
-                testID="zoom-finger-btn"
-                icon="hand"
-                label="手指书写"
-                on={p.fingerWriting}
-                onPress={p.onToggleFingerWriting}
-              />}
-              <ExtraIconButton
-                testID="zoom-pen-btn"
-                icon="pen"
-                label="笔"
-                on={p.penBarOpen}
-                onPress={p.onTogglePenBar}
-              />
-              <ExtraIconButton
-                testID="zoom-undo-btn"
-                icon="undo"
-                label="撤销"
-                disabled={!p.canUndo}
-                accessibilityState={{ disabled: !p.canUndo }}
-                onPress={() => {
-                  if (p.canUndo) p.onUndo(pageKey);
-                }}
-              />
-              <ExtraIconButton
-                testID="zoom-redo-btn"
-                icon="redo"
-                label="重做"
-                disabled={!p.canRedo}
-                accessibilityState={{ disabled: !p.canRedo }}
-                onPress={() => {
-                  if (p.canRedo) p.onRedo(pageKey);
-                }}
-              />
-              <HoldIconButton
-                testID="zoom-clear-hold-btn"
-                icon="trash"
-                label="按住清空"
-                onDone={() => p.onClearPage(pageKey)}
-              />
-              <IconButton
-                testID="zoom-close-btn"
-                icon="x"
-                label="关闭"
-                onPress={() => setZoomIndex(null)}
-              />
-            </Capsule>
-          </View>
-          <GestureDetector gesture={zoomSwipe}>
-            <ScrollView
-              testID="reader-zoom-scroll"
-              style={styles.overlayScroll}
-              contentContainerStyle={[
-                styles.zoomScroll,
-                {
-                  paddingTop: 12,
-                  paddingBottom: 40 + db,
-                  paddingLeft: dl,
-                  paddingRight: dr,
-                  flexGrow: 1,
-                },
-              ]}
-              showsVerticalScrollIndicator={false}
-            >
-              <Pressable
-                testID="zoom-backdrop-close"
-                accessibilityRole="button"
-                accessibilityLabel="关闭放大阅读"
-                onPress={() => setZoomIndex(null)}
-                style={StyleSheet.absoluteFill}
-                {...WEB_NON_FOCUSABLE_PROPS}
-              />
-              <View testID="reader-zoom-page" style={[styles.zoomCard, { width: zoomW, height: zoomH }]}>
-                <PagePaperImage
-                  source={item.source}
-                  isCover={Boolean(item.isCover)}
-                  isManual={!isRole}
-                  paperTone={p.paperTone}
-                  dark={dark}
-                  fallbackNum={item.pageNum}
-                  onImageSize={!isRole ? (imgW, imgH) => recordManualAspect(pageKey, imgW, imgH) : undefined}
-                />
-                {!item.isCover && (
-                  <InkCanvasOverlay
-                    strokes={strokes}
-                    tool={p.penTool}
-                    color={p.penColor}
-                    penBarOpen={p.penBarOpen}
-                    fingerWriting={p.fingerWriting}
-                    enabled
-                    darkPaper={p.paperTone === 'nr'}
-                    onCommitStroke={st => p.onCommitStroke(pageKey, st)}
-                    onEraseAt={pt => p.onEraseAt(pageKey, pt)}
-                    onStylusActivate={p.onStylusActivate}
-                  />
-                )}
-              </View>
-            </ScrollView>
-          </GestureDetector>
-        </View>
+        {zoomOverlayContent}
       </WebDialogContainer>
     );
   };
@@ -1566,7 +2172,7 @@ export function ReaderView(p: ReaderViewProps) {
                       testID={`jump-cell-${item.isCover ? 'cover' : item.pageNum}`}
                       feedback="scale"
                       {...toggleButtonA11y(active, { disabled })}
-                      accessibilityLabel={sealed ? `第 ${item.pageNum} 页，还没拆封` : `跳转到${label}`}
+                      accessibilityLabel={sealed ? `${label}，还没拆封` : `${label}，跳转`}
                       disabled={disabled}
                       onPress={() => {
                         p.onChangeIndex(item.index);
@@ -1667,7 +2273,6 @@ export function ReaderView(p: ReaderViewProps) {
       : allEntries;
     const draft = p.noteDraft ?? '';
     const canSave = currentPageNum !== null && draft.trim().length > 0 && Boolean(p.onAddNote);
-    const drawerWidth = Math.min(400, Math.max(300, Math.round(w * (tall ? 0.58 : 0.34))));
     const notesBottomPad = notesKeyboardHeight > 0 ? Math.max(20 + db, notesKeyboardHeight + 12) : 20 + db;
 
     return (
@@ -1687,21 +2292,30 @@ export function ReaderView(p: ReaderViewProps) {
           style={[StyleSheet.absoluteFill, { backgroundColor: fade(0.42) }]}
           {...WEB_NON_FOCUSABLE_PROPS}
         />
-        <View
-          testID="reader-notes-panel"
-          style={[
-            styles.notesPanel,
-            {
-              width: drawerWidth,
-              paddingTop: 20 + dt,
-              paddingBottom: notesBottomPad,
-              backgroundColor: mix(c.pop, 0.96),
-              borderLeftColor: c.hair,
-              boxShadow: SHADOW.dialog,
-            },
-            Platform.OS === 'web' ? WEB_BLUR_22 : null,
-          ]}
-        >
+        <GestureDetector gesture={notesSwipeClose}>
+          <Animated.View
+            testID="reader-notes-swipe"
+            style={[
+              styles.notesPanelSlide,
+              { width: notesDrawerWidth },
+              notesPanelAnimStyle,
+            ]}
+          >
+            <View
+              testID="reader-notes-panel"
+              style={[
+                styles.notesPanel,
+                {
+                  width: notesDrawerWidth,
+                  paddingTop: 20 + dt,
+                  paddingBottom: notesBottomPad,
+                  backgroundColor: mix(c.pop, 0.96),
+                  borderLeftColor: c.hair,
+                  boxShadow: SHADOW.dialog,
+                },
+                Platform.OS === 'web' ? WEB_BLUR_22 : null,
+              ]}
+            >
           <View style={[styles.notesHeader, { borderBottomColor: c.hair }]}>
             <View style={styles.notesTitleRow}>
               <ExtraIcon name="note" size={20} color={c.acc} />
@@ -1854,7 +2468,9 @@ export function ReaderView(p: ReaderViewProps) {
               </View>
             </View>
           </View>
-        </View>
+            </View>
+          </Animated.View>
+        </GestureDetector>
       </WebDialogContainer>
     );
   };
@@ -1902,14 +2518,33 @@ export function ReaderView(p: ReaderViewProps) {
                 }}
               />
             )}
-            {canMarkActivePage && (p.onAddNote || p.noteEntries !== undefined) && (
+            {isRole && canMarkActivePage && p.readerCapture && (
+              <ExtraIconButton
+                testID="reader-capture-btn"
+                icon="crop"
+                label="截取"
+                on={captureActive}
+                onPress={() => setCaptureActive(prev => !prev)}
+              />
+            )}
+            {hasPersonalBoard ? (
               <ExtraIconButton
                 testID="reader-notes-btn"
-                icon="note"
-                label="笔记"
-                on={notesOpen}
-                onPress={() => setNotesOpen(!notesOpen)}
+                icon="board"
+                label="个人黑板"
+                on={personalBoardOpen}
+                onPress={() => setPersonalBoardVisible(!personalBoardOpen)}
               />
+            ) : (
+              canMarkActivePage && (p.onAddNote || p.noteEntries !== undefined) && (
+                <ExtraIconButton
+                  testID="reader-notes-btn"
+                  icon="note"
+                  label="笔记"
+                  on={notesOpen}
+                  onPress={() => setNotesOpen(!notesOpen)}
+                />
+              )
             )}
             {isRole && p.onOpenPdf && (
               <ExtraIconButton
@@ -1920,15 +2555,15 @@ export function ReaderView(p: ReaderViewProps) {
                 onPress={p.onOpenPdf}
               />
             )}
-            {p.stageSlot && p.penBarOpen && canMarkActivePage && (
-              <HoldIconButton testID="reader-clear-ink-hold" holdMs={1200} icon="trash" label="清空本页笔迹"
+            {p.stageSlot && penActive && canMarkActivePage && (
+              <HoldIconButton testID="reader-clear-ink-hold" holdMs={1100} icon="trash" label="清空本页"
                 onDone={() => p.onClearPage(activeKey)} />
             )}
             <ExtraIconButton
               testID="reader-pen-btn"
               icon="pen"
               label="笔"
-              on={p.penBarOpen}
+              on={penActive}
               onPress={p.onTogglePenBar}
             />
           </>
@@ -1937,7 +2572,27 @@ export function ReaderView(p: ReaderViewProps) {
         <ScreenHeading level={1} visuallyHidden testID="reader-screen-heading">
           {isRole ? '角色本阅读' : p.manualTab === 'truth' ? '真相复盘阅读' : '流程手册阅读'}
         </ScreenHeading>
-        {p.stageSlot ?? renderStage()}
+        <View
+          testID="reader-split-left"
+          style={[
+            StyleSheet.absoluteFill,
+            splitLandscape ? { right: undefined, width: readerPaneWidth } : null,
+          ]}
+        >
+          {p.stageSlot ?? renderStage()}
+          {isRole && captureActive && zoomIndex === null && activeItem && !activeItem.isCover && !isPageSealed(activeItem) && p.readerCapture && (
+            <ReaderCaptureOverlay
+              visible
+              pageNum={activeItem.pageNum}
+              busy={p.readerCapture.busy}
+              onCancel={() => setCaptureActive(false)}
+              onAction={(action, cropRect) => {
+                setCaptureActive(false);
+                void p.readerCapture?.onAction(action, cropRect, activeItem.pageNum);
+              }}
+            />
+          )}
+        </View>
 
         {stageUnsealVisible && p.stageUnseal && (
           <View
@@ -1981,7 +2636,15 @@ export function ReaderView(p: ReaderViewProps) {
         )}
 
         {!hideChrome && p.pages.length > 0 && (
-          <View testID="reader-page-dots-row" pointerEvents="box-none" style={[styles.dotsRow, { bottom: READER_DOTS_BOTTOM_OFFSET + db }]}>
+          <View
+            testID="reader-page-dots-row"
+            pointerEvents="box-none"
+            style={[
+              styles.dotsRow,
+              { bottom: READER_DOTS_BOTTOM_OFFSET + db },
+              splitLandscape && personalBoardOpen ? { right: personalBoardWidth } : null,
+            ]}
+          >
             {pillVisible && activeItem && (
               <Rise
                 testID="reader-page-pill"
@@ -2054,17 +2717,60 @@ export function ReaderView(p: ReaderViewProps) {
 
       {!hideChrome && !jumpOpen && !notesOpen && !p.settingsModal?.visible && !p.pdfModal?.visible && !p.seatModal?.visible && p.statusSlot}
       {!hideChrome && renderJumpGrid()}
-      {!hideChrome && renderNotesDrawer()}
+      {!hideChrome && !hasPersonalBoard && renderNotesDrawer()}
       {!hideChrome && renderZoomOverlay()}
+      {!hideChrome && hasPersonalBoard && personalBoardMounted && p.personalBoard && (
+        <Animated.View
+          testID="reader-personal-board-container"
+          pointerEvents={personalBoardOpen ? 'auto' : 'none'}
+          style={[
+            {
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              right: 0,
+              width: personalBoardWidth,
+              zIndex: 55,
+            },
+            personalBoardAnimStyle,
+          ]}
+        >
+          <PersonalBoardPanel
+            entries={p.personalBoard.entries}
+            strokes={p.personalBoard.strokes}
+            currentPageNum={activeItem && !activeItem.isCover && !isPageSealed(activeItem) ? activeItem.pageNum : null}
+            canUndo={p.personalBoard.canUndo}
+            canRedo={p.personalBoard.canRedo}
+            hasClipboardItem={p.personalBoard.hasClipboardItem}
+            allowFingerDrawing={p.personalBoard.allowFingerDrawing}
+            showToolPicker={p.personalBoard.showToolPicker}
+            onAddTextBox={p.personalBoard.onAddTextBox}
+            onCommitStroke={p.personalBoard.onCommitStroke}
+            onSyncNativeStrokes={p.personalBoard.onSyncNativeStrokes}
+            onEraseAt={p.personalBoard.onEraseAt}
+            onMoveEntry={p.personalBoard.onMoveEntry}
+            onUpdateEntryText={p.personalBoard.onUpdateEntryText}
+            onDeleteEntry={p.personalBoard.onDeleteEntry}
+            onUndo={p.personalBoard.onUndo}
+            onRedo={p.personalBoard.onRedo}
+            onClearBoard={p.personalBoard.onClearBoard}
+            onPasteFromClipboard={p.personalBoard.onPasteFromClipboard}
+            onJumpToSource={p.personalBoard.onJumpToSource}
+            onClose={() => setPersonalBoardVisible(false)}
+          />
+        </Animated.View>
+      )}
 
       <PenToolbar
         visible={penToolbarVisible}
         tool={p.penTool}
         color={p.penColor}
+        penWidthRatio={p.penWidthRatio}
         canUndo={p.canUndo}
         canRedo={p.canRedo}
         onChangeTool={p.onChangePenTool}
         onChangeColor={p.onChangePenColor}
+        onChangePenWidthRatio={p.onChangePenWidthRatio}
         onUndo={() => p.onUndo(zoomIndex !== null && p.pages[zoomIndex] ? pageKeyFor(p.pages[zoomIndex]!) : activeKey)}
         onRedo={() => p.onRedo(zoomIndex !== null && p.pages[zoomIndex] ? pageKeyFor(p.pages[zoomIndex]!) : activeKey)}
         onClose={() => {
@@ -2353,11 +3059,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  notesPanel: {
+  notesPanelSlide: {
     position: 'absolute',
     top: 0,
     bottom: 0,
     right: 0,
+  },
+  notesPanel: {
+    flex: 1,
     borderLeftWidth: 1,
     paddingHorizontal: 20,
     justifyContent: 'space-between',

@@ -41,7 +41,7 @@ import { ProductionBoot } from './ProductionBoot'
 import { P5Settings } from './P5Settings'
 import { NARRATION_SIZE_OPTIONS, useNarrationSize, type NarrationSizeKey } from './narration-size'
 import { groupPhases } from './phase-groups'
-import { HostModelMark } from './HostModelMark'
+import { displayHostModel, HostModelMark } from './HostModelMark'
 import { BackdropControl, HostBackdrop, publicHostBackdropHash } from './HostBackdrop'
 import { getVerticalTitleDensity, splitVerticalTitleTokens } from './shelf-layout'
 import { ProductionWizardP2 } from './ProductionWizardP2'
@@ -601,7 +601,6 @@ function hasExclusiveCardsToGrant(tablet: PcShellSnapshot['tablet']): boolean {
 }
 
 function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot; run: Run; compact?: boolean }) {
-  const [clearAdminsAttempt, setClearAdminsAttempt] = useState(0)
   const t = state.tablet
   const devices = t?.devices ?? []
   const roles = t?.roles ?? []
@@ -648,18 +647,13 @@ function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot;
       {t.grantStatus && <p role="status" className="muted">{t.grantStatus}</p>}
       {adminCount > 1 && (
         <HoldButton
-          key={`clear-admins-${clearAdminsAttempt}`}
           variant="ghost"
           size="sm"
           tone="warning"
           durationMs={REVERT_HOLD_MS}
           className="fy-text-link"
           data-testid="ctrl-clear-admins"
-          onHoldComplete={() => {
-            void edit('clear-admins', 0, 0, false).catch(() => false).finally(() => {
-              setClearAdminsAttempt(n => n + 1)
-            })
-          }}
+          onHoldComplete={() => edit('clear-admins', 0, 0, false)}
         >
           撤销全部管理员（{adminCount}）
         </HoldButton>
@@ -704,14 +698,12 @@ function HoldActionButton({ action, run, variant = 'outline', size = 'default', 
   className?: string
   testId?: string
 }) {
-  const { isPending, fireLocked } = usePendingActions()
-  const [attempt, setAttempt] = useState(0)
+  const { isPending, runLocked } = usePendingActions()
   if (!isEmptyCommand(action.command)) return null
   const cmd = action.command
   const pending = isPending(cmd)
   return (
     <HoldButton
-      key={`${cmd}-${attempt}`}
       variant={variant}
       size={size}
       tone={tone}
@@ -720,24 +712,21 @@ function HoldActionButton({ action, run, variant = 'outline', size = 'default', 
       data-testid={testId}
       disabled={!action.enabled || pending}
       aria-busy={pending || undefined}
-      onHoldComplete={() => {
-        fireLocked(cmd, () => run({ command: cmd, payload: {} }).finally(() => {
-          setAttempt(n => n + 1)
-        }))
-      }}
+      onHoldComplete={() => runLocked(cmd, () => run({ command: cmd, payload: {} }))}
     >
       {action.label}
     </HoldButton>
   )
 }
 
-const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance, phases, advanceAction, revertAction, completeAction, run, revealMode = false, revealActive = false, revealRecapVisible = false, revealNodeCount = 0, launchDraw = false }: {
+const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance, phases, advanceAction, revertAction, completeAction, checkpointGateBlocked = false, run, revealMode = false, revealActive = false, revealRecapVisible = false, revealNodeCount = 0, launchDraw = false }: {
   stage?: boolean
   phases: PcShellSnapshot['session']['phases']
   stageGuidance?: string
   advanceAction?: PcAction
   revertAction?: PcAction
   completeAction?: PcAction
+  checkpointGateBlocked?: boolean
   run: Run
   revealMode?: boolean
   revealActive?: boolean
@@ -747,6 +736,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
 }) {
   const [indexOpen, setIndexOpen] = useState(false)
   const [confirmRevertOpen, setConfirmRevertOpen] = useState(false)
+  const [confirmOverrideOpen, setConfirmOverrideOpen] = useState(false)
   const [advancePending, setAdvancePending] = useState(false)
   const [revertComplete, setRevertComplete] = useState(false)
   const [revertClosing, setRevertClosing] = useState(false)
@@ -969,16 +959,57 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
     }
   }, [launchDraw, phaseCount])
 
+  useEffect(() => {
+    if (!checkpointGateBlocked) {
+      setConfirmOverrideOpen(false)
+    }
+  }, [checkpointGateBlocked, currentIndex])
+
   if (!phases.length) return null
+
+  const isCheckpointGateBlocked = checkpointGateBlocked && advanceCommand === 'session.advance' && !advanceAction?.enabled
+
+  const handleConfirmOverride = () => {
+    if (advancePending) return
+    setConfirmOverrideOpen(false)
+    setAdvancePending(true)
+    void run({ command: 'session.advance', payload: { overrideCheckpointGate: true } }).finally(() => setAdvancePending(false))
+  }
+
+  const overrideDialog = confirmOverrideOpen && isCheckpointGateBlocked ? (
+    <Dialog open onOpenChange={open => { if (!open) setConfirmOverrideOpen(false) }}>
+      <DialogContent className="fy-revert-dialog fy-override-dialog" data-testid="checkpoint-override-dialog" showCloseButton={false}>
+        <DialogTitle data-testid="checkpoint-override-title">强制推进到下一环</DialogTitle>
+        <DialogDescription className="fy-revert-description" data-testid="checkpoint-override-desc">
+          当前环节仍有必要推理节点未达标。确认后将跳过节点门禁并直接进入{next ? `「${phaseDisplayTitle(next.title)}」` : '下一环'}。
+        </DialogDescription>
+        <div className="fy-revert-acts">
+          <DialogClose asChild>
+            <Button variant="outline" size="sm" data-testid="checkpoint-override-cancel" onClick={() => setConfirmOverrideOpen(false)}>取消</Button>
+          </DialogClose>
+          <Button variant="default" size="sm" data-testid="checkpoint-override-confirm" disabled={advancePending} onClick={handleConfirmOverride}>
+            确认强行推进
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  ) : null
 
   const handleConfirmRevert = () => {
     setRevertComplete(true)
-    void run({ command: 'session.revert', payload: {} }).then(success => {
-      if (!success) { closeRevert(); return }
+    return run({ command: 'session.revert', payload: {} }).then(success => {
+      if (!success) {
+        setRevertComplete(false)
+        return false
+      }
       revertTimer.current = window.setTimeout(() => {
         setRevertClosing(true)
         revertTimer.current = window.setTimeout(closeRevert, 300)
       }, 450)
+      return true
+    }, () => {
+      setRevertComplete(false)
+      return false
     })
   }
 
@@ -1056,20 +1087,33 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
               <V2Icon name="back" />
             </button>
           )}
-        <p>{next ? phaseDisplayTitle(next.title) : nextLabel}</p>
+        <p>
+          {next ? phaseDisplayTitle(next.title) : nextLabel}
+          {isCheckpointGateBlocked && (
+            <span className="adv-gate-note" data-testid="checkpoint-gate-blocked-note" role="status">
+              必要节点未达标 · 点击确认强行推进
+            </span>
+          )}
+        </p>
         <HostDial key={currentIndex} phases={phases} advanceAction={advanceAction}
-          blocked={advancePending || confirmRevertOpen || !advanceCommand || !isEmptyCommand(advanceCommand)}
+          checkpointGateBlocked={isCheckpointGateBlocked}
+          blocked={advancePending || confirmRevertOpen || confirmOverrideOpen || !advanceCommand || !isEmptyCommand(advanceCommand)}
           onAdvance={() => {
             if (advancePending || !advanceCommand || !isEmptyCommand(advanceCommand)) return
             skipIndexFocusReturnRef.current = true
             setIndexOpen(false)
             setJumpTarget(null)
             setHoveredTip(null)
+            if (isCheckpointGateBlocked) {
+              setConfirmOverrideOpen(true)
+              return
+            }
             setAdvancePending(true)
             void run({ command: advanceCommand, payload: {} }).finally(() => setAdvancePending(false))
           }} />
       </div>
       </>}
+      {overrideDialog}
       <Dialog
         modal={false}
         open={indexOpen}
@@ -1312,15 +1356,22 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
               退回上一环
             </button>
           )}
-          <button type="button" className="fy-step-next"
+          <button type="button" className={'fy-step-next' + (isCheckpointGateBlocked ? ' is-gate-blocked' : '')}
             data-testid="flow-cta"
-            aria-label={advanceAction?.label || nextLabel}
-            disabled={!advanceAction?.enabled || !advanceCommand || !isEmptyCommand(advanceCommand)}
-            title={next?.title ?? advanceAction?.label}
+            data-checkpoint-blocked={isCheckpointGateBlocked ? 'true' : undefined}
+            aria-label={isCheckpointGateBlocked
+              ? '必要节点未达标 · 强行推进，点击确认'
+              : (advanceAction?.label ? (advanceAction.label.includes(nextLabel) ? advanceAction.label : `${nextLabel}，${advanceAction.label}`) : nextLabel)}
+            disabled={(!isCheckpointGateBlocked && !advanceAction?.enabled) || advancePending || !advanceCommand || !isEmptyCommand(advanceCommand)}
+            title={isCheckpointGateBlocked ? '必要推理节点未达标，点击确认强行推进' : (next?.title ?? advanceAction?.label)}
             onClick={() => {
               setIndexOpen(false)
               setJumpTarget(null)
               setHoveredTip(null)
+              if (isCheckpointGateBlocked) {
+                setConfirmOverrideOpen(true)
+                return
+              }
               if (advanceCommand && isEmptyCommand(advanceCommand)) void run({ command: advanceCommand, payload: {} })
             }}>
             <svg className="house-dial" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
@@ -1328,8 +1379,9 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
               <circle cx="12" cy="12" r="10" pathLength={phases.length} strokeWidth="2" strokeDasharray={`${completed} ${phases.length}`} transform="rotate(-90 12 12)" />
               <circle cx="12" cy="12" r="2" fill="currentColor" />
             </svg>
-            <span className="fy-step-title">{nextLabel}</span>
+            <span className="fy-step-title">{isCheckpointGateBlocked ? '必要节点未达标 · 强行推进' : nextLabel}</span>
           </button>
+          {overrideDialog}
         </div>
       )}
       <div
@@ -1589,7 +1641,6 @@ function SubmissionProgressSection({
                 <button
                   type="button"
                   className="rev-btn press"
-                  aria-label={item.revealed ? '该项已完成' : '揭晓'}
                   disabled={item.revealed || !canSessionReveal || isPending(revealPendingKey)}
                   aria-busy={isPending(revealPendingKey) || undefined}
                   onClick={() => {
@@ -1882,7 +1933,7 @@ function PrivateAudioSection({
         <div className="pa-v2-footer">
           {privateAudioCues.length > 0 && receiptCounts}
           <button type="button" className="cta s press" data-testid={actionId} disabled={actionDisabled}
-            aria-label={privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : privateAudioAction.label}
+            aria-label={privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : (privateAudioAction.label.includes('分发') ? privateAudioAction.label : `分发：${privateAudioAction.label}`)}
             onClick={() => void dispatchPrivateAudio()}>
             {privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : '分发'}
           </button>
@@ -2366,11 +2417,11 @@ function BgmChannelStrip({
           <button
             type="button"
             className="g" ref={listBtnRef} data-testid="bgm-list-toggle"
-            aria-label="切换背景音乐曲目"
             disabled={tracks.length === 0}
             title={tracks.length > 0 ? '点击切换曲目' : undefined}
           >
             {activeTrack?.title || host.currentBgmName || '暂无可用配乐'}
+            <span className="sr-only">，切换背景音乐曲目</span>
           </button>
         )}
           <button
@@ -2434,7 +2485,6 @@ function BgmChannelStrip({
         <button
           type="button"
           className="bgm-vc-info"
-          aria-label="切换背景音乐曲目"
           aria-expanded={tracks.length > 0 ? popOpen : undefined}
           aria-haspopup={tracks.length > 0 ? 'menu' : undefined}
           disabled={tracks.length === 0}
@@ -2444,6 +2494,7 @@ function BgmChannelStrip({
         >
           <div className="bgm-vc-name">{activeTrack?.title || host.currentBgmName || '暂无可用配乐'}</div>
           <div className="bgm-vc-sub">{activeTrack?.phaseTitle || (bgmMuted ? '已静音' : bgmPaused ? '已暂停' : '本幕配乐')}</div>
+          <span className="sr-only">，切换背景音乐曲目</span>
         </button>
         <div className="bgm-ic-grp">
           {tracks.length > 0 && (
@@ -2783,23 +2834,40 @@ function nextSpeechSpeed(speed: number | undefined): number {
 
 const RoundCountdownPresetBar = memo(function RoundCountdownPresetBar({
   disabled,
+  activeCountdown = false,
+  countdownEnded = false,
   run,
 }: {
   disabled: boolean
+  activeCountdown?: boolean
+  countdownEnded?: boolean
   run: Run
 }) {
   const { isPending, fireLocked } = usePendingActions()
   return (
-    <div className="cdn-presets" data-testid="countdown-presets" role="group" aria-label="快速设定倒计时">
-      <span className="cdn-presets-label">快速设定</span>
+    <div
+      className={'cdn-presets' + (activeCountdown ? ' is-active' : '')}
+      data-testid="countdown-presets"
+      data-active={activeCountdown ? 'true' : undefined}
+      role="group"
+      aria-label="快速设定倒计时"
+    >
+      {activeCountdown ? (
+        <span className="cdn-presets-status" data-testid="countdown-presets-active" role="status">
+          {countdownEnded ? '倒计时已到期' : '倒计时进行中'}
+        </span>
+      ) : (
+        <span className="cdn-presets-label">快速设定</span>
+      )}
       {COUNTDOWN_PRESET_MINUTES.map(minutes => (
         <button
           key={minutes}
           type="button"
           className="cdn-preset-btn press"
           data-testid={`countdown-preset-${minutes}`}
-          disabled={disabled || isPending(`host.countdown-start:${minutes}`)}
+          disabled={disabled || activeCountdown || isPending(`host.countdown-start:${minutes}`)}
           aria-busy={isPending(`host.countdown-start:${minutes}`) || undefined}
+          title={activeCountdown ? (countdownEnded ? '当前倒计时已到期，请先结束或延长当前计时再重新设定' : '已有倒计时正在进行，请先取消当前计时再重新设定') : `设定 ${minutes} 分钟倒计时`}
           onClick={() => fireLocked(`host.countdown-start:${minutes}`, () => run({ command: 'host.countdown-start', payload: { minutes } }))}
         >
           {minutes}分钟
@@ -3423,6 +3491,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
   onStopReading,
   onFloatPillsChange,
   openingAction,
+  narrationSize = 'standard',
   reducedMotion,
   run,
 }: {
@@ -3449,6 +3518,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
   onStopReading: () => void
   onFloatPillsChange: (state: HostFloatPillsState | null) => void
   openingAction: PcAction | undefined
+  narrationSize?: NarrationSizeKey
   reducedMotion: boolean
   run: Run
 }) {
@@ -3813,7 +3883,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
 
   return (
     <div className="fy-stage-scroll" ref={scrollRef} onScroll={syncScrollPills} data-testid="chat-scroll">
-      <div className="dg-state script-stack" data-testid="host-reading-column">
+      <div className="dg-state script-stack" data-testid="host-reading-column" data-size={narrationSize}>
         <div className="script transcript fy-live-transcript">
           {hasEarlierMessages && (
             <button
@@ -4469,8 +4539,8 @@ const HostComposerDock = memo(function HostComposerDock({
               <i />
             </span>
           </DropdownMenuCheckboxItem>
-          <div className={stage ? 'ln' : 'p3-narration-size-row'} role="group" aria-label="字幕字号">
-            <span className="p3-size-label">字幕字号</span>
+          <div className={stage ? 'ln' : 'p3-narration-size-row'} role="group" aria-label="聊天字号">
+            <span className="p3-size-label">聊天字号</span>
             <DropdownMenuRadioGroup
               className="p3-size-pills"
               value={narrationSize}
@@ -4482,8 +4552,8 @@ const HostComposerDock = memo(function HostComposerDock({
                   unstyled
                   value={opt.value}
                   data-testid={`narration-size-${opt.value}`}
-                  aria-label={opt.label}
-                  className={(stage ? 'gz' : 'p3-size-pill press') + (narrationSize === opt.value ? ' on' : '')}
+                  aria-label={stage ? `字号 ${opt.label}` : opt.label}
+                  className={(stage ? `gz gz-${opt.px}` : 'p3-size-pill press') + (narrationSize === opt.value ? ' on' : '')}
                   onSelect={event => event.preventDefault()}
                 >
                   {stage ? '字' : opt.label}
@@ -4620,7 +4690,7 @@ const HostComposerDock = memo(function HostComposerDock({
                   type="button"
                   className={(stage ? 'mt' : 'cmp-model mdl-btn press') + (modelMenuOpen ? ' on' : '')}
                   data-testid="composer-model-pill"
-                  aria-label="模型与思考档位"
+                  aria-label={`${displayHostModel(modelLabel)}，模型与思考档位`}
                   aria-expanded={modelMenuOpen}
                   aria-haspopup="dialog"
                   title={`切换主持模型与思考深度（当前：${effortLabel}）`}
@@ -4632,7 +4702,7 @@ const HostComposerDock = memo(function HostComposerDock({
                     }
                   }}
                 >
-                  <HostModelMark label={modelLabel} />
+                  <HostModelMark label={modelLabel} decorative />
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <polyline points="6 9 12 15 18 9" />
                   </svg>
@@ -4676,7 +4746,7 @@ const HostComposerDock = memo(function HostComposerDock({
                           }}
                         >
                           <i aria-hidden="true" />
-                          <HostModelMark label={candidate.label || candidate.id} />
+                          <HostModelMark label={candidate.label || candidate.id} decorative />
                           <small>{modelMenuHint(candidate.label, candidate.provider)}</small>
                         </button>
                       ))}
@@ -5281,20 +5351,177 @@ function ProductionHost({
   const [hostToastFading, setHostToastFading] = useState(false)
   const [floatPills, setFloatPills] = useState<HostFloatPillsState | null>(null)
   const { isPending, fireLocked } = usePendingActions()
+  const [countdownAnnouncement, setCountdownAnnouncement] = useState('')
+  const countdownAnnounceRef = useRef<{
+    hasCountdown: boolean
+    paused: boolean
+    ended: boolean
+    remaining: number | null
+    announced5m: boolean
+    announced1m: boolean
+  }>({
+    hasCountdown,
+    paused: countdownPaused,
+    ended: countdownEnded,
+    remaining: countdownRemaining,
+    announced5m: countdownRemaining !== null && countdownRemaining <= 300,
+    announced1m: countdownRemaining !== null && countdownRemaining <= 60,
+  })
+  useEffect(() => {
+    const prev = countdownAnnounceRef.current
+    let nextMessage: string | null = null
+    let announced5m = prev.announced5m
+    let announced1m = prev.announced1m
+
+    if (!hasCountdown) {
+      if (prev.hasCountdown) {
+        nextMessage = '倒计时已取消'
+      }
+      announced5m = false
+      announced1m = false
+    } else {
+      if (countdownRemaining !== null && countdownRemaining > 300) announced5m = false
+      if (countdownRemaining !== null && countdownRemaining > 60) announced1m = false
+
+      if (countdownEnded && !prev.ended) {
+        nextMessage = '阅读时间到'
+        announced5m = true
+        announced1m = true
+      } else if ((!prev.hasCountdown || prev.ended) && !countdownEnded) {
+        if (countdownPaused) {
+          nextMessage = '倒计时已暂停'
+        } else if (countdownRemaining !== null && countdownRemaining > 0) {
+          const mins = Math.floor(countdownRemaining / 60)
+          const secs = countdownRemaining % 60
+          const durationText = secs === 0 && mins > 0 ? `${mins} 分钟` : formatPhaseClock(countdownRemaining)
+          nextMessage = `倒计时已开始，剩余 ${durationText}`
+        } else {
+          nextMessage = '倒计时已开始'
+        }
+        announced5m = countdownRemaining !== null && countdownRemaining <= 300
+        announced1m = countdownRemaining !== null && countdownRemaining <= 60
+      } else if (countdownPaused && !prev.paused && !countdownEnded) {
+        nextMessage = '倒计时已暂停'
+      } else if (!countdownPaused && prev.paused && !countdownEnded) {
+        nextMessage = '倒计时已继续'
+      } else if (!countdownPaused && !countdownEnded && countdownRemaining !== null) {
+        if (countdownRemaining <= 60 && countdownRemaining > 0 && !announced1m && (prev.remaining === null || prev.remaining > 60)) {
+          nextMessage = '倒计时剩余 1 分钟'
+          announced1m = true
+        } else if (countdownRemaining <= 300 && countdownRemaining > 60 && !announced5m && (prev.remaining === null || prev.remaining > 300)) {
+          nextMessage = '倒计时剩余 5 分钟'
+          announced5m = true
+        }
+      }
+    }
+
+    countdownAnnounceRef.current = {
+      hasCountdown,
+      paused: countdownPaused,
+      ended: countdownEnded,
+      remaining: countdownRemaining,
+      announced5m,
+      announced1m,
+    }
+    if (nextMessage !== null) {
+      setCountdownAnnouncement(nextMessage)
+    }
+  }, [hasCountdown, countdownPaused, countdownEnded, countdownRemaining])
+
   const [adminSeatKey, setAdminSeatKey] = useState<string | null>(null)
   const [adminAnchorRect, setAdminAnchorRect] = useState<DOMRect | null>(null)
+  const [adminActionError, setAdminActionError] = useState('')
   const adminTriggerRef = useRef<HTMLButtonElement | null>(null)
   const adminPopoverRef = useRef<HTMLDivElement | null>(null)
-  const closeAdminPopover = useCallback(() => {
+  const closeAdminPopover = useCallback((restoreFocus = false) => {
     setAdminSeatKey(null)
     setAdminAnchorRect(null)
+    setAdminActionError('')
+    if (restoreFocus) {
+      const trigger = adminTriggerRef.current
+      if (trigger?.isConnected && !trigger.disabled) {
+        trigger.focus()
+      }
+    }
   }, [])
+  const serverSpeechSpeed = typeof state.setup.speechSpeed === 'number' && Number.isFinite(state.setup.speechSpeed)
+    ? Math.round(Math.min(1.5, Math.max(0.8, state.setup.speechSpeed)) * 100) / 100
+    : 1
+  const [speechSpeedDraft, setSpeechSpeedDraft] = useState(serverSpeechSpeed)
+  const speechSpeedDraftRef = useRef(speechSpeedDraft)
+  speechSpeedDraftRef.current = speechSpeedDraft
+  const serverSpeechSpeedRef = useRef(serverSpeechSpeed)
+  serverSpeechSpeedRef.current = serverSpeechSpeed
+  const speechSpeedInFlightRef = useRef(false)
+  const pendingSpeechSpeedRef = useRef<number | null>(null)
+  const speechSpeedMountedRef = useRef(true)
+  const speechSpeedRunRef = useRef(run)
+  speechSpeedRunRef.current = run
+  const dispatchSpeechSpeed = useCallback((speed: number) => {
+    speechSpeedInFlightRef.current = true
+    void speechSpeedRunRef.current({ command: 'host.set-speech-speed', payload: { speed } }).then(ok => {
+      speechSpeedInFlightRef.current = false
+      if (pendingSpeechSpeedRef.current !== null) {
+        const next = pendingSpeechSpeedRef.current
+        pendingSpeechSpeedRef.current = null
+        dispatchSpeechSpeed(next)
+        return
+      }
+      if (!ok && speechSpeedMountedRef.current) {
+        speechSpeedDraftRef.current = serverSpeechSpeedRef.current
+        setSpeechSpeedDraft(serverSpeechSpeedRef.current)
+      }
+    }).catch(() => {
+      speechSpeedInFlightRef.current = false
+      if (pendingSpeechSpeedRef.current !== null) {
+        const next = pendingSpeechSpeedRef.current
+        pendingSpeechSpeedRef.current = null
+        dispatchSpeechSpeed(next)
+        return
+      }
+      if (speechSpeedMountedRef.current) {
+        speechSpeedDraftRef.current = serverSpeechSpeedRef.current
+        setSpeechSpeedDraft(serverSpeechSpeedRef.current)
+      }
+    })
+  }, [])
+  useEffect(() => {
+    if (speechSpeedInFlightRef.current || pendingSpeechSpeedRef.current !== null) return
+    speechSpeedDraftRef.current = serverSpeechSpeed
+    setSpeechSpeedDraft(serverSpeechSpeed)
+  }, [serverSpeechSpeed])
+  useEffect(() => {
+    speechSpeedMountedRef.current = true
+    return () => {
+      speechSpeedMountedRef.current = false
+      if (pendingSpeechSpeedRef.current !== null) {
+        const finalSpeed = pendingSpeechSpeedRef.current
+        pendingSpeechSpeedRef.current = null
+        void speechSpeedRunRef.current({ command: 'host.set-speech-speed', payload: { speed: finalSpeed } })
+      }
+    }
+  }, [])
+  const handleCycleSpeechSpeed = useCallback(() => {
+    const next = nextSpeechSpeed(speechSpeedDraftRef.current)
+    speechSpeedDraftRef.current = next
+    setSpeechSpeedDraft(next)
+    playUiSound('tap')
+    if (!speechSpeedInFlightRef.current) {
+      dispatchSpeechSpeed(next)
+    } else {
+      pendingSpeechSpeedRef.current = next
+    }
+  }, [dispatchSpeechSpeed])
   const findOnlineSeatDevice = (seat: PcSeat | undefined) => {
-    if (!seat || !seat.online) return null
+    if (!seat || (!seat.online && !seat.admin)) return null
     const devices = tablet?.devices ?? []
-    const matches = devices.filter(d => d.online && (seat.deviceId
-      ? d.id === seat.deviceId
-      : d.roleName === seat.name && d.label === seat.device))
+    const matches = devices.filter(d => {
+      const idMatch = seat.deviceId
+        ? d.id === seat.deviceId
+        : d.roleName === seat.name && d.label === seat.device
+      if (!idMatch) return false
+      return seat.online ? d.online : (d.admin || !d.online)
+    })
     if (matches.length !== 1) return null
     return { device: matches[0], row: devices.indexOf(matches[0]) }
   }
@@ -5343,20 +5570,56 @@ function ProductionHost({
 
   useEffect(() => {
     if (!isAdminPopoverActive) return
+    const popover = adminPopoverRef.current
+    if (!popover) return
+    const primaryControl = popover.querySelector<HTMLElement>(
+      'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+    )
+    ;(primaryControl ?? popover).focus()
+  }, [isAdminPopoverActive, adminSeatKey])
+
+  useEffect(() => {
+    if (!isAdminPopoverActive) return
     const onPointerDown = (event: globalThis.PointerEvent) => {
       const target = event.target as Node | null
       if (!target) return
       if (adminPopoverRef.current?.contains(target) || adminTriggerRef.current?.contains(target)) return
-      closeAdminPopover()
+      closeAdminPopover(false)
     }
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      closeAdminPopover()
-      adminTriggerRef.current?.focus()
+      if (event.defaultPrevented) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeAdminPopover(true)
+        return
+      }
+      if (event.key === 'Tab') {
+        const popover = adminPopoverRef.current
+        if (!popover) return
+        const focusables = Array.from(popover.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        ))
+        if (focusables.length === 0) {
+          event.preventDefault()
+          popover.focus()
+          return
+        }
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        const active = document.activeElement
+        if (event.shiftKey) {
+          if (active === first || !popover.contains(active)) {
+            event.preventDefault()
+            last.focus()
+          }
+        } else if (active === last || !popover.contains(active)) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
     }
     const onResize = () => {
-      closeAdminPopover()
+      closeAdminPopover(false)
     }
     const onScroll = (event: Event) => {
       const target = event.target
@@ -5365,7 +5628,7 @@ function ProductionHost({
         || target === document
         || (target instanceof Node && (!adminTriggerRef.current || target.contains(adminTriggerRef.current)))
       ) {
-        closeAdminPopover()
+        closeAdminPopover(false)
       }
     }
     window.addEventListener('pointerdown', onPointerDown)
@@ -5577,6 +5840,7 @@ function ProductionHost({
     onStopReading: handleStopReading,
     onFloatPillsChange: setFloatPills,
     openingAction,
+    narrationSize,
     reducedMotion,
     run,
   }
@@ -5664,11 +5928,11 @@ function ProductionHost({
             stage compact={narrowDrawer}
             onAdmin={(seat, desired) => {
               const devices = tablet?.devices ?? []
-              const matches = devices.filter(d => d.online && (seat.deviceId
+              const matches = devices.filter(d => (desired ? d.online : (d.online || d.admin)) && (seat.deviceId
                 ? d.id === seat.deviceId
                 : d.roleName === seat.name && d.label === seat.device))
-              if (matches.length !== 1) return
-              void run({ command: 'tablet.edit', payload: {
+              if (matches.length !== 1) return false
+              return run({ command: 'tablet.edit', payload: {
                 operation:'device-admin', row:devices.indexOf(matches[0]), column:0, desired,
               } })
             }} />
@@ -5699,7 +5963,7 @@ function ProductionHost({
               ? <button type="button" className="cta" data-testid="prep-start"
                   disabled={!startAction.enabled || requiresAdmin || isPending('session.start')}
                   aria-busy={isPending('session.start') || undefined}
-                  aria-label={startAction.label || '开始这一局'}
+                  aria-label={startAction.label ? (startAction.label.includes('开始') ? startAction.label : `开始，${startAction.label}`) : '开始这一局'}
                   onClick={() => fireLocked('session.start', () => run({command:'session.start',payload:{}}))}>开始</button>
               : <span role="status">{prepared ? '等待开局操作' : '已开局'}</span>}
           </div>
@@ -5731,7 +5995,8 @@ function ProductionHost({
       </button>
     )
     const canGrant = tablet?.running && hasExclusiveCardsToGrant(tablet) && ((tablet.devices?.length ?? 0)>0 || (tablet.adminCount ?? 0)>0)
-    const showCountdown = hasCountdown && !host.isSpeaking && !host.isGenerating
+    const showCountdown = hasCountdown
+    const countdownSubdued = host.isSpeaking || host.isGenerating
     const speechButtons = (
     <div className="cap">
       <span className={host.isSpeaking && !host.speechPaused ? 'bars run' : 'bars'} role="status" aria-label={host.isSpeaking ? '正在朗读' : '未在朗读'}>
@@ -5754,14 +6019,10 @@ function ProductionHost({
         <V2Icon name="re"/>
       </button>
       <button type="button" className="ib speed-btn" data-testid="host-speech-speed-btn"
-        aria-label={`朗读语速 ${formatSpeechSpeed(state.setup.speechSpeed)}，点击切换`}
+        aria-label={`朗读语速 ${formatSpeechSpeed(speechSpeedDraft)}，点击切换`}
         title="切换主持朗读语速"
-        onClick={() => {
-          const next = nextSpeechSpeed(state.setup.speechSpeed)
-          void run({ command: 'host.set-speech-speed', payload: { speed: next } })
-          playUiSound('tap')
-        }}>
-        {formatSpeechSpeed(state.setup.speechSpeed)}
+        onClick={handleCycleSpeechSpeed}>
+        {formatSpeechSpeed(speechSpeedDraft)}
       </button>
     </div>
     )
@@ -5784,13 +6045,14 @@ function ProductionHost({
         className="seat-admin-popover"
         style={adminPopoverStyle}
         role="dialog"
+        tabIndex={-1}
         aria-label={`${activeAdminEntry.name} 权限管理`}
         data-testid="seat-admin-popover"
       >
         <div className="seat-admin-popover-hd">
           <span className="seat-admin-popover-name">{activeAdminEntry.name}</span>
           <span className={'seat-admin-popover-badge' + (activeAdminEntry.seat.admin ? ' is-admin' : '')}>
-            {activeAdminEntry.seat.admin ? '管理员' : '在线'}
+            {activeAdminEntry.seat.admin ? (activeAdminEntry.seat.online ? '管理员' : '管理员 · 离线') : '在线'}
           </span>
         </div>
         {activeAdminMatch.device.label && (
@@ -5808,17 +6070,26 @@ function ProductionHost({
               variant="outline"
               tone="warning"
               onHoldComplete={() => {
-                void run({
+                setAdminActionError('')
+                return run({
                   command: 'tablet.edit',
                   payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: false },
                 }).then(accepted => {
-                  if (accepted) closeAdminPopover()
+                  if (accepted) {
+                    closeAdminPopover(true)
+                  } else {
+                    setAdminActionError('撤销管理员未生效，请重试。')
+                  }
+                  return accepted
+                }, () => {
+                  setAdminActionError('撤销管理员失败，请重试。')
+                  return false
                 })
               }}
             >
               按住撤销
             </HoldButton>
-          ) : (
+          ) : activeAdminEntry.seat.online ? (
             <button
               type="button"
               className="seat-admin-grant"
@@ -5826,20 +6097,25 @@ function ProductionHost({
               disabled={isPending(`tablet.edit:device-admin:${activeAdminMatch.row}`)}
               aria-busy={isPending(`tablet.edit:device-admin:${activeAdminMatch.row}`) || undefined}
               onClick={() => {
+                setAdminActionError('')
                 fireLocked(`tablet.edit:device-admin:${activeAdminMatch.row}`, () =>
                   run({
                     command: 'tablet.edit',
                     payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: true },
                   }).then(accepted => {
-                    if (accepted) closeAdminPopover()
+                    if (accepted) closeAdminPopover(true)
+                    else setAdminActionError('设为管理员未生效，请重试。')
                     return accepted
                   }))
               }}
             >
               设为管理员
             </button>
-          )}
+          ) : null}
         </div>
+        {adminActionError && (
+          <p role="alert" data-testid="seat-admin-error" className="seat-admin-popover-error">{adminActionError}</p>
+        )}
       </div>,
       adminTriggerRef.current?.closest('.v2-viewport-frame') ?? document.body,
     ) : null
@@ -5937,7 +6213,7 @@ function ProductionHost({
         </> : <>
           <div className="clk"><b className="num" title="仅当前环节计时"><PhaseClockText session={session} compact /></b></div>
           {session.hasSession && (session.state === 'Playing' || session.state === 'Paused') && (
-            <RoundCountdownPresetBar disabled={false} run={run} />
+            <RoundCountdownPresetBar disabled={false} activeCountdown={hasCountdown} countdownEnded={countdownEnded} run={run} />
           )}
           <div className="seats">
             {liveSeatEntries.map(({ key, name, seat, portrait }, k) => {
@@ -5957,14 +6233,15 @@ function ProductionHost({
                   disabled={!canManageAdmin}
                   aria-haspopup={canManageAdmin ? 'dialog' : undefined}
                   aria-expanded={canManageAdmin ? isPopoverOpen : undefined}
-                  aria-label={canManageAdmin ? `${name}，${seat?.admin ? '管理员' : '在线'}，管理管理员权限` : statusLabel ? `${name}，${statusLabel}` : name}
-                  title={seat ? `${name} · ${seat.online ? (seat.admin ? '管理员' : '已连接') : isUnjoined ? '未入座' : '离线'}` : name}
+                  aria-label={canManageAdmin ? `${name}，${seat?.admin ? (seat.online ? '管理员' : '管理员，离线') : '在线'}，管理管理员权限` : statusLabel ? `${name}，${statusLabel}` : name}
+                  title={seat ? `${name} · ${seat.online ? (seat.admin ? '管理员' : '已连接') : isUnjoined ? '未入座' : seat.admin ? '管理员 · 离线' : '离线'}` : name}
                   onClick={event => {
                     if (!canManageAdmin) return
                     if (isPopoverOpen) {
-                      closeAdminPopover()
+                      closeAdminPopover(true)
                       return
                     }
+                    setAdminActionError('')
                     adminTriggerRef.current = event.currentTarget
                     setAdminAnchorRect(event.currentTarget.getBoundingClientRect())
                     setAdminSeatKey(key)
@@ -6045,12 +6322,14 @@ function ProductionHost({
         </div> : <>
         <h1 className="sr-only">{session.title || '主持'}{session.phaseTitle ? ` · ${session.phaseTitle}` : ''}</h1>
         <HostBackdrop state={state} stage/>
+        <span className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="countdown-announcer">
+          {countdownAnnouncement}
+        </span>
         {showCountdown && (
           <div
-            className={'cdn cdn-docked' + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-ended' : '') + (countdownPaused ? ' is-paused' : '')}
+            className={'cdn cdn-docked' + (countdownSubdued ? ' is-subdued' : '') + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-ended' : '') + (countdownPaused ? ' is-paused' : '')}
             data-testid="countdown-ring"
-            role="status"
-            aria-live="polite"
+            data-subdued={countdownSubdued ? 'true' : undefined}
           >
             <div className="cdn-docked-meta">
               <span className="cdn-docked-dot" aria-hidden="true" />
@@ -6133,7 +6412,8 @@ function ProductionHost({
             completeAction && <HoldActionButton action={completeAction} run={run} variant="default" testId="end-cta"/>}
         </div></div>
         <PhaseTimeline stage stageGuidance={session.guidance} phases={session.phases}
-          advanceAction={advanceAction} revertAction={revertAction} run={run}/>
+          advanceAction={advanceAction} revertAction={revertAction}
+          checkpointGateBlocked={Boolean(session.checkpointGateBlocked)} run={run}/>
         </>}
               {hostToast && (
                 <div
@@ -6202,6 +6482,7 @@ function ProductionHost({
     <div
       className={'fy-host dg dg-local dg-host' + (isDictating ? ' is-dictating' : '') + (logOpen ? ' has-log is-logged' : '') + (showInlineDrawer ? ' has-drawer' : '') + hostPanelLayout + narrowDrawerClasses + chatWidthClass + (showLaunch ? ' is-prepared' : '') + (session.hasSession && session.state !== 'Prepared' ? ' is-session-running' : '') + (hasCountdown ? ' has-countdown' : '') + (countdownWarn ? ' is-countdown-warn' : '') + (countdownEnded ? ' is-countdown-done' : '') + (host.bgmMuted ? ' is-bgm-muted' : '') + (revealMode ? ' is-reveal' : '') + (revealLit ? ' is-lit lit' : '') + (revealTitleFormed ? ' t1' : '') + (revealBeamOpen ? ' t2' : '') + (revealRecapVisible ? ' t3' : '') + (isPaused || pauseRestoring ? ' is-paused' : '') + (pauseRestoring ? ' resumed is-resuming' : '')}
       data-live-scene={showLaunch ? undefined : 'host'}
+      data-size={narrationSize}
       style={{ '--narration-fs': activeNarrationOption.cssVar } as CSSProperties}
     >
       <div className="main-wrap">
@@ -6287,11 +6568,11 @@ function ProductionHost({
                       <SeatArc key={session.sessionId} seats={arrivalSeats} active={prepReady && prepared} reducedMotion={reducedMotion}
                         onAdmin={(seat, desired) => {
                           const devices = tablet?.devices ?? []
-                          const matches = devices.filter(d => d.online && (seat.deviceId
+                          const matches = devices.filter(d => (desired ? d.online : (d.online || d.admin)) && (seat.deviceId
                             ? d.id === seat.deviceId
                             : d.roleName === seat.name && d.label === seat.device))
-                          if (matches.length !== 1) return
-                          void run({ command: 'tablet.edit', payload: {
+                          if (matches.length !== 1) return false
+                          return run({ command: 'tablet.edit', payload: {
                             operation: 'device-admin', row: devices.indexOf(matches[0]), column: 0, desired,
                           } })
                         }} />
@@ -6402,6 +6683,7 @@ function ProductionHost({
         advanceAction={advanceAction}
         revertAction={revertAction}
         completeAction={revealMode ? completeAction : undefined}
+        checkpointGateBlocked={Boolean(session.checkpointGateBlocked)}
         revealMode={revealMode}
         revealActive={revealActive}
         revealRecapVisible={revealRecapVisible}
@@ -6531,8 +6813,18 @@ export function ProductionSettings({
     })
   }, [s])
 
-  useEffect(() => () => {
-    if (numTimerRef.current !== null) window.clearTimeout(numTimerRef.current)
+  const [saveError, setSaveError] = useState('')
+  const [generalSaved, setGeneralSaved] = useState(false)
+  const latestSetupRef = useRef(s)
+  latestSetupRef.current = s
+  const mountedSettingsRef = useRef(true)
+
+  useEffect(() => {
+    mountedSettingsRef.current = true
+    return () => {
+      mountedSettingsRef.current = false
+      if (numTimerRef.current !== null) window.clearTimeout(numTimerRef.current)
+    }
   }, [])
 
   const micOptions = s.microphones && s.microphones.length > 0 ? s.microphones : ['系统默认']
@@ -6543,61 +6835,122 @@ export function ProductionSettings({
   const micLevel = Number.isFinite(s.micLevel) ? Math.min(100, Math.max(0, s.micLevel ?? 0)) : 0
   const activeLightTheme = effectiveLight ?? value.lightTheme
 
-  function isValidInput(v: PcSettingsInput): boolean {
+  function hasModelAndVoice(v: PcSettingsInput): boolean {
+    return !!v.modelId && v.modelId !== 'none' && !!v.voiceId && v.voiceId !== 'none'
+  }
+
+  function hasValidGeneralPreferences(v: PcSettingsInput): boolean {
     const vad = v.dictationVadSilenceMs ?? 420
     return !s.busy &&
-      !!v.modelId && v.modelId !== 'none' &&
-      !!v.voiceId && v.voiceId !== 'none' &&
       Number.isSafeInteger(v.contextTokens) && v.contextTokens >= 8192 && v.contextTokens <= 2000000 &&
       Number.isSafeInteger(vad) && vad >= 300 && vad <= 3000
   }
 
-  function persist(next: PcSettingsInput, fallbackTheme?: boolean): Promise<boolean> {
+  function confirmedValueFor<K extends keyof PcSettingsInput>(key: K): PcSettingsInput[K] {
+    const cur = latestSetupRef.current
+    switch (key) {
+      case 'chatWidth': return (cur.chatWidth ?? 'Standard') as PcSettingsInput[K]
+      case 'dictationMode': return (cur.dictationMode ?? 'Vad') as PcSettingsInput[K]
+      case 'dictationVadSilenceMs': return (cur.dictationVadSilenceMs ?? 420) as PcSettingsInput[K]
+      case 'dictationDevice': return (cur.dictationDevice ?? '系统默认') as PcSettingsInput[K]
+      case 'motion': return (cur.motion ?? true) as PcSettingsInput[K]
+      default: return cur[key]
+    }
+  }
+
+  function rollbackKey<K extends keyof PcSettingsInput>(k: K) {
+    if (!mountedSettingsRef.current) return
+    const confirmed = confirmedValueFor(k)
+    const restored = { ...latestRef.current, [k]: confirmed }
+    latestRef.current = restored
+    setValue(restored)
+    setSaveError('设置未能保存到宿主，已恢复原值，请稍后重试。')
+  }
+
+  function persist(next: PcSettingsInput): Promise<boolean> {
     if (numTimerRef.current !== null) {
       window.clearTimeout(numTimerRef.current)
       numTimerRef.current = null
     }
-    if (!isValidInput(next)) {
-      if (fallbackTheme !== undefined && !s.busy) {
-        return run({ command: 'settings.theme', payload: { lightTheme: fallbackTheme } })
-      }
+    if (!hasValidGeneralPreferences(next)) {
       return Promise.resolve(false)
     }
     const mic = micOptions.includes(next.dictationDevice ?? '') ? (next.dictationDevice ?? '系统默认') : micOptions[0]
-    return run({ command: 'settings.save', payload: { ...next, dictationDevice: mic } })
+    if (hasModelAndVoice(next)) {
+      return run({ command: 'settings.save', payload: { ...next, dictationDevice: mic } }).then(ok => {
+        if (mountedSettingsRef.current) {
+          if (ok) {
+            setSaveError('')
+            setGeneralSaved(false)
+          }
+        }
+        return ok
+      })
+    }
+    return run({
+      command: 'settings.save-preferences',
+      payload: {
+        autoRead: next.autoRead,
+        lightTheme: next.lightTheme,
+        zoom: next.zoom,
+        contextTokens: next.contextTokens,
+        chatWidth: next.chatWidth,
+        dictationMode: next.dictationMode,
+        dictationVadSilenceMs: next.dictationVadSilenceMs,
+        dictationDevice: mic,
+        motion: next.motion,
+      },
+    }).then(ok => {
+      if (mountedSettingsRef.current) {
+        if (ok) {
+          setSaveError('')
+          setGeneralSaved(true)
+        }
+      }
+      return ok
+    })
   }
 
   function updateImmediate<K extends keyof PcSettingsInput>(k: K, v: PcSettingsInput[K]) {
     const next = { ...latestRef.current, [k]: v }
     latestRef.current = next
     setValue(next)
+    setSaveError('')
     if (k === 'lightTheme') {
-      const restoreTheme = () => {
-        const restored = { ...latestRef.current, lightTheme: s.lightTheme }
-        latestRef.current = restored
-        setValue(restored)
-      }
+      const restoreTheme = () => rollbackKey('lightTheme')
       const light = Boolean(v)
-      const save = () => persist(next, light)
+      const save = () => persist(next).catch(() => false)
       if (onThemeChange) onThemeChange(light, save, restoreTheme)
       else void save().then(saved => { if (!saved) restoreTheme() })
       return
     }
-    void persist(next)
+    if ((k === 'modelId' || k === 'voiceId') && !hasModelAndVoice(next)) {
+      return
+    }
+    void persist(next).then(saved => {
+      if (!saved) rollbackKey(k)
+    }, () => {
+      rollbackKey(k)
+    })
   }
 
   function updateNumber(k: 'contextTokens' | 'dictationVadSilenceMs', v: number) {
     const next = { ...latestRef.current, [k]: v }
     latestRef.current = next
     setValue(next)
+    setSaveError('')
     if (numTimerRef.current !== null) {
       window.clearTimeout(numTimerRef.current)
       numTimerRef.current = null
     }
-    if (isValidInput(next)) {
+    if (hasValidGeneralPreferences(next)) {
       numTimerRef.current = window.setTimeout(() => {
         numTimerRef.current = null
-        void persist(latestRef.current)
+        void persist(latestRef.current).then(saved => {
+          if (!saved) rollbackKey(k)
+        }, () => {
+          rollbackKey(k)
+        })
       }, 350)
     }
   }
@@ -6606,13 +6959,21 @@ export function ProductionSettings({
     if (numTimerRef.current !== null) {
       window.clearTimeout(numTimerRef.current)
       numTimerRef.current = null
-      void persist(latestRef.current)
+      void persist(latestRef.current).then(saved => {
+        if (!saved) rollbackKey(k)
+      }, () => {
+        rollbackKey(k)
+      })
       return
     }
     const cur = latestRef.current[k]
     const savedVal = k === 'contextTokens' ? s.contextTokens : (s.dictationVadSilenceMs ?? 420)
-    if (cur !== savedVal) {
-      void persist(latestRef.current)
+    if (cur !== savedVal && hasValidGeneralPreferences(latestRef.current)) {
+      void persist(latestRef.current).then(saved => {
+        if (!saved) rollbackKey(k)
+      }, () => {
+        rollbackKey(k)
+      })
     }
   }
 
@@ -6629,6 +6990,8 @@ export function ProductionSettings({
       micOptions={micOptions}
       micLevel={micLevel}
       validationMessage={!vadValid ? '停顿分段阈值须在 300 至 3000 毫秒之间。' : !tokensValid ? '上下文长度须在 8192 至 2000000 之间。' : undefined}
+      saveError={saveError}
+      generalSaved={generalSaved}
       updateImmediate={updateImmediate}
       updateNumber={updateNumber}
       flushNumber={flushNumber}
@@ -7776,7 +8139,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     durationMs={REVERT_HOLD_MS}
                     data-testid="restart-confirm-hold"
                     disabled={!confirmRestart.enabled}
-                    onHoldComplete={() => void run({ command: 'session.confirm-restart', payload: { keepSeats: keepSeatsOnRestart } })}
+                    onHoldComplete={() => run({ command: 'session.confirm-restart', payload: { keepSeats: keepSeatsOnRestart } })}
                   >
                     {keepSeatsOnRestart ? '按住保留座位重开' : '按住完全重置'}
                   </HoldButton>
@@ -7950,6 +8313,62 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     {pairAddressError && (
                       <p className="fy-pair-error" role="alert" data-testid="network-error">{pairAddressError}</p>
                     )}
+                    {state.tablet.firewall && (
+                      <div className="fy-pair-fw" data-testid="network-firewall-panel">
+                        <div className="fy-pair-fw-head">
+                          <strong>局域网防火墙</strong>
+                          <span data-testid="network-firewall-status">{state.tablet.firewall.statusText || '等待检测'}</span>
+                        </div>
+                        {state.tablet.firewall.hintText && (
+                          <p className="fy-pair-fw-hint">{state.tablet.firewall.hintText}</p>
+                        )}
+                        <div className="fy-pair-fw-actions">
+                          <button
+                            type="button"
+                            className="fy-pair-mini-btn"
+                            data-testid="network-firewall-check"
+                            disabled={state.tablet.firewall.isBusy}
+                            onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'check-firewall', row: 0, column: 0, desired: true } })}
+                          >
+                            {state.tablet.firewall.isBusy ? '检测中…' : '检测防火墙'}
+                          </button>
+                          {state.tablet.firewall.canConfigure && (
+                            <button
+                              type="button"
+                              className="fy-pair-mini-btn is-accent"
+                              data-testid="network-firewall-configure"
+                              disabled={state.tablet.firewall.isBusy}
+                              onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'configure-firewall', row: 0, column: 0, desired: true } })}
+                            >
+                              一键放行端口
+                            </button>
+                          )}
+                          {state.tablet.firewall.commandText && (
+                            <button
+                              type="button"
+                              className="fy-pair-mini-btn"
+                              data-testid="network-firewall-copy"
+                              onClick={() => {
+                                void run({ command: 'tablet.edit', payload: { operation: 'copy-firewall-command', row: 0, column: 0, desired: true } })
+                                if (state.tablet?.firewall?.commandText) {
+                                  void navigator.clipboard?.writeText(state.tablet.firewall.commandText).catch(() => {})
+                                }
+                              }}
+                            >
+                              复制命令
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="fy-pair-mini-btn"
+                            data-testid="network-firewall-open-settings"
+                            onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'open-firewall-settings', row: 0, column: 0, desired: true } })}
+                          >
+                            防火墙设置
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     <div className="p5-pair-foot foot">
                       <div className="p5-seat-dots seatsmini">
                         <div className="dots">{Array.from({ length: pairTotalSeats }, (_, index) => <i key={index} className={index < seatCount ? 'on' : ''} />)}</div>
@@ -7980,6 +8399,72 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                         )
                       })}
                     </div>
+                    {state.tablet.takeoverPin && (
+                      <div className="fy-pair-pin" data-testid="pairing-takeover-panel">
+                        <div className="fy-pair-pin-head">
+                          <span>管理员接管码</span>
+                          {state.tablet.takeoverPin.isActive && state.tablet.takeoverPin.countdown && (
+                            <span className="fy-pair-pin-timer" data-testid="pairing-takeover-countdown">
+                              剩余 {state.tablet.takeoverPin.countdown}
+                            </span>
+                          )}
+                        </div>
+                        {state.tablet.takeoverPin.isActive && state.tablet.takeoverPin.activePin ? (
+                          <strong className="fy-pair-pin-digits" data-testid="pairing-takeover-pin">
+                            {state.tablet.takeoverPin.activePin}
+                          </strong>
+                        ) : (
+                          <p className="fy-pair-pin-note" data-testid="pairing-takeover-status">
+                            {state.tablet.takeoverPin.statusText}
+                          </p>
+                        )}
+                        <div className="fy-pair-pin-actions">
+                          <button
+                            type="button"
+                            className="fy-pair-mini-btn"
+                            data-testid="pairing-takeover-generate"
+                            onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'generate-takeover-pin', row: 0, column: 0, desired: true } })}
+                          >
+                            {state.tablet.takeoverPin.isActive ? '重新生成' : '生成接管码'}
+                          </button>
+                          {(state.tablet.takeoverPin.isActive || state.tablet.takeoverPin.isLockedOut) && (
+                            <button
+                              type="button"
+                              className="fy-pair-mini-btn"
+                              data-testid="pairing-takeover-revoke"
+                              onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'revoke-takeover-pin', row: 0, column: 0, desired: false } })}
+                            >
+                              撤销
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {state.tablet.firewall && (state.tablet.firewall.state === 'BlockedOrMissing' || state.tablet.firewall.state === 'Error') && (
+                      <div className="fy-pair-fw-warn" role="status" data-testid="pairing-firewall-warning">
+                        <span>{state.tablet.firewall.statusText}</span>
+                        <div className="fy-pair-fw-actions">
+                          {state.tablet.firewall.canConfigure && (
+                            <button
+                              type="button"
+                              className="fy-pair-mini-btn is-accent"
+                              data-testid="pairing-firewall-configure"
+                              disabled={state.tablet.firewall.isBusy}
+                              onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'configure-firewall', row: 0, column: 0, desired: true } })}
+                            >
+                              一键放行
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="fy-pair-mini-btn"
+                            onClick={() => { setPairAddressError(null); setPairView('address') }}
+                          >
+                            网络与防火墙
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {showPairingStartCta ? (
                       <>
                         {pairRequiresAdmin && (

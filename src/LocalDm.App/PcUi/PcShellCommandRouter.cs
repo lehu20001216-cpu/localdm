@@ -33,7 +33,7 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     string PrivateAudio = "",
     IReadOnlyList<PhaseSubmissionProgress>? SubmissionProgress = null,
     [property: JsonIgnore] IReadOnlyList<string>? BackfillableMaterialIds = null,
-    [property: JsonIgnore] bool CheckpointGateBlocked = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CheckpointGateBlocked = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? RoleIds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueOption>? PrivateClueCards = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueReceipt>? PrivateClueReceipts = null,
@@ -96,7 +96,9 @@ public sealed record PcDiagnosticsState(bool Checking,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CheckedAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Mineru = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Ocr = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Dictation = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Dictation = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Voices = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Models = null);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
     int ContextTokens, bool Busy, bool Discovering, string Status, IReadOnlyList<PcModel> Models,
     IReadOnlyList<PcVoice> Voices, string ChatWidth = "Standard", string MineruExecutable = "", string OcrPythonPath = "",
@@ -119,13 +121,22 @@ public sealed record PcLayerRow(string Label, string Value, IReadOnlyList<string
 public sealed record PcCardCell(string Label, bool Present, string Recipient);
 public sealed record PcCardSheet(string Name, int Rows, int Columns, bool Mirrored, bool HasFace, IReadOnlyList<PcCardCell> Cells);
 public sealed record PcCardGroup(string Name, bool RequiresGrant, bool Flipped, IReadOnlyList<string> Roles, IReadOnlyList<PcCardSheet> Sheets);
+public sealed record PcWizardRolePoster(string RelativePath, string FileName, string? AssignedRoleId, IReadOnlyList<string> RoleOptions);
+public sealed record PcWizardBgmTrack(int Order, string Title, string? Artist, string? MatchedAudioPath);
+public sealed record PcWizardBgmReview(
+    string? TracklistOcrText,
+    string? UsageOcrText,
+    IReadOnlyList<PcWizardBgmTrack> Tracks,
+    IReadOnlyList<string> AudioOptions);
 public sealed record PcWizardState(string Step, string Label, bool FolderSelected, string Title, int PlayerCount,
     string Status, string Progress, string Readiness, bool Busy,
     IReadOnlyList<PcWizardGroup> Groups, IReadOnlyList<PcWizardFlow> Flow, IReadOnlyList<PcAction> Actions,
     IReadOnlyList<PcLayerRow>? Layers = null, IReadOnlyList<PcCheckedRow>? DraftPages = null,
     IReadOnlyList<PcCardGroup>? Cards = null, bool HasBlankFiles = false, bool BlankFilesConfirmed = false,
     bool PublicLayerReviewConfirmed = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Preflight = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Preflight = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcWizardRolePoster>? RolePosters = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcWizardBgmReview? BgmReview = null);
 public sealed record PcTabletCard(string Label, bool Granted);
 public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabletCard> Cards);
 public sealed record PcTabletDevice(string Id, string Label, string RoleName, bool Admin, bool Online);
@@ -144,12 +155,16 @@ public static class PcSeats
         }).ToArray();
 }
 public sealed record PcTabletAddress(string Url, string Kind, string AdapterName, bool HasGateway, int Rank, bool Recommended);
+public sealed record PcTabletTakeoverPin(string ActivePin, string Countdown, string StatusText, bool IsActive, bool IsLockedOut, int RemainingAttempts);
+public sealed record PcTabletFirewall(string State, string StatusText, string HintText, string CommandText, bool IsBusy, bool CanConfigure);
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
     string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
     string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "",
     int AdminCount = 0, string? QrCodeDataUrl = null,
     IReadOnlyList<PcTabletDevice>? Devices = null, IReadOnlyList<PcSeat>? Seats = null,
     IReadOnlyList<PcTabletAddress>? AddressItems = null,
+    PcTabletTakeoverPin? TakeoverPin = null,
+    PcTabletFirewall? Firewall = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StoryControlMode = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncState = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncedStoryTitle = null,
@@ -391,7 +406,21 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                     g.Sheets.Select(s => new PcCardSheet(s.Name, s.Rows, s.Columns, s.Mirrored, s.HasFace,
                         s.Cells.Select(c => new PcCardCell(c.Label, c.HasCard, c.SelectedRole)).ToArray())).ToArray())).ToArray(),
                 wizard.HasBlankFiles, wizard.BlankFilesConfirmed, wizard.PublicLayerReviewConfirmed,
-                diagnostics?.Mineru is { Status: not "ok" } preflight ? preflight : null);
+                diagnostics?.Mineru is { Status: not "ok" } preflight ? preflight : null,
+                wizard.IsFlowStep && wizard.RolePosterEntries.Count > 0
+                    ? wizard.RolePosterEntries.Select(entry => new PcWizardRolePoster(
+                        entry.RelativePath,
+                        entry.RelativePath.Split('/').LastOrDefault(s => s.Length > 0) ?? entry.RelativePath,
+                        entry.AssignedRoleId,
+                        wizard.AvailableRoleNames)).ToArray()
+                    : null,
+                wizard.IsFlowStep && wizard.CurrentBgmManifest is { } bgm
+                    ? new PcWizardBgmReview(
+                        bgm.TracklistOcr?.EffectiveText,
+                        bgm.UsageOcr?.EffectiveText,
+                        bgm.Tracks.OrderBy(t => t.Index).Select(t => new PcWizardBgmTrack(t.Index, t.Title, t.Artist, t.MatchedAudioRelativePath)).ToArray(),
+                        wizard.AvailableAudioPaths)
+                    : null);
         }
         var cover = ActiveCover();
         var (seatedCount, unsealedPagesCount) = seats?.GetRestartSummary() ?? (0, 0);
@@ -511,6 +540,20 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcSeats.Project(tablet.TabletContent.Roles, seats?.ClaimedRoles.ToArray() ?? [],
                 seats?.HeldSeats ?? [], seats?.ConnectedDevices() ?? []),
             tablet.AddressItems.Select(a => new PcTabletAddress(a.Url, a.Kind, a.AdapterName, a.HasGateway, a.Rank, a.Recommended)).ToArray(),
+            new PcTabletTakeoverPin(
+                tablet.ActiveTakeoverPin,
+                tablet.TakeoverPinCountdown,
+                tablet.TakeoverPinStatusText,
+                tablet.IsTakeoverPinActive,
+                tablet.IsTakeoverPinLockedOut,
+                tablet.TakeoverPinRemainingAttempts),
+            new PcTabletFirewall(
+                tablet.FirewallState.ToString(),
+                tablet.FirewallStatusText,
+                tablet.FirewallHintText,
+                tablet.FirewallCommandText,
+                tablet.IsFirewallBusy,
+                tablet.CanConfigureFirewall),
             storyControlMode,
             syncState,
             string.IsNullOrWhiteSpace(syncedStoryTitle) ? null : syncedStoryTitle,
@@ -633,6 +676,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SettingsRefreshMicrophones => Run(setup.RefreshMicrophonesCommand, !setup.Busy),
             PcCommand.SettingsToggleMicTest => ToggleMicTest(request.Text),
             PcCommand.SettingsSave => Save(request.Settings),
+            PcCommand.SettingsSavePreferences => SavePreferences(request.Settings),
             PcCommand.SettingsTheme => SaveTheme(request.LightTheme),
             PcCommand.SettingsPickMineru => PickExecutable(false),
             PcCommand.SettingsPickOcr => PickExecutable(true),
@@ -649,7 +693,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.WizardBack => wizard is not null && Run(wizard.BackCommand, wizard.CanGoBack),
             PcCommand.WizardCancel => CancelWizard(),
             PcCommand.WizardBuild => wizard is not null && Run(wizard.BuildCommand, wizard.CanBuild),
-            PcCommand.WizardFinish => wizard is not null && Run(wizard.OpenBuiltCommand, wizard.IsDoneStep),
+            PcCommand.WizardFinish => wizard is not null && Run(
+                wizard.HasCardGroups ? wizard.SaveCardsAndOpenBuiltCommand : wizard.OpenBuiltCommand,
+                wizard.IsDoneStep && !wizard.Busy),
             PcCommand.WizardConfirmPublic => wizard is not null && Run(wizard.ConfirmPublicLayerReviewCommand, wizard.IsFlowStep && !wizard.Busy),
             PcCommand.WizardSaveCards => wizard is not null && Run(wizard.SaveCardsCommand, wizard.IsDoneStep),
             PcCommand.WizardEdit => EditWizard(request.Edit),
@@ -958,6 +1004,45 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         return Run(setup.SaveCommand);
     }
 
+    private bool SavePreferences(PcSettingsInput? input)
+    {
+        var setup = shell.Setup;
+        if (input is null || setup.Busy || shell.Host.IsBusy ||
+            input.ContextTokens is < ToolSettings.MinContextWindowTokens or > ToolSettings.MaxContextWindowTokens)
+        {
+            return false;
+        }
+        DictationMode? parsedDictationMode = null;
+        if (input.DictationMode is { } dMode)
+        {
+            if (!Enum.TryParse<DictationMode>(dMode, out var candidateMode) || !Enum.IsDefined(candidateMode)) return false;
+            parsedDictationMode = candidateMode;
+        }
+        if (input.DictationVadSilenceMs is { } vadMs &&
+            vadMs is < ToolSettings.MinDictationVadSilenceMs or > ToolSettings.MaxDictationVadSilenceMs) return false;
+        ChatWidthMode? parsedChatWidth = null;
+        if (input.ChatWidth is { } width)
+        {
+            if (!Enum.TryParse<ChatWidthMode>(width, out var candidateWidth) || !Enum.IsDefined(candidateWidth)) return false;
+            parsedChatWidth = candidateWidth;
+        }
+        setup.AutoRead = input.AutoRead;
+        setup.LightTheme = input.LightTheme;
+        setup.UiScale = input.Zoom;
+        setup.ContextWindowTokens = input.ContextTokens;
+        if (input.Motion is { } motion) setup.Motion = motion;
+        if (parsedChatWidth is { } resolvedWidth) setup.ChatWidthMode = resolvedWidth;
+        if (parsedDictationMode is { } resolvedDictationMode) setup.DictationMode = resolvedDictationMode;
+        if (input.DictationVadSilenceMs is { } validVadMs) setup.DictationVadSilenceMs = validVadMs;
+        if (input.DictationDevice is { } device)
+        {
+            setup.SelectedMicrophone = device == SetupViewModel.DefaultMicrophoneOption ||
+                setup.AvailableMicrophones.Contains(device, StringComparer.Ordinal)
+                ? device : SetupViewModel.DefaultMicrophoneOption;
+        }
+        return Run(setup.SaveCommand);
+    }
+
     private bool SaveTheme(bool? lightTheme)
     {
         var setup = shell.Setup;
@@ -1094,8 +1179,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         if (Interlocked.CompareExchange(ref _diagnosticsBusy, 1, 0) != 0) return false;
         var prev = Volatile.Read(ref _diagnostics);
         InvalidateMineruAvailabilityCache();
-        Volatile.Write(ref _diagnostics, new PcDiagnosticsState(Checking: true, CheckedAt: prev?.CheckedAt,
-            Mineru: prev?.Mineru, Ocr: prev?.Ocr, Dictation: prev?.Dictation));
+        Volatile.Write(ref _diagnostics, new PcDiagnosticsState(Checking: true, CheckedAt: prev?.CheckedAt));
         StateChanged?.Invoke("Diagnostics");
         var mineruExe = shell.Setup.MineruExecutable;
         var ocrPython = shell.Setup.OcrPythonPath;
@@ -1104,59 +1188,162 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         return true;
     }
 
+    private static async Task<T> RunOnUiAsync<T>(Func<T> action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            return await dispatcher.InvokeAsync(action);
+        }
+
+        return action();
+    }
+
     private async Task ObserveDiagnosticsAsync(string mineruExe, string ocrPython, string dataRoot)
     {
+        var prevCheckedAt = Volatile.Read(ref _diagnostics)?.CheckedAt;
+        PcDiagnosticItem? mineruItem = null;
+        PcDiagnosticItem? ocrItem = null;
+        PcDiagnosticItem? dictationItem = null;
+        PcDiagnosticItem? voicesItem = null;
+        PcDiagnosticItem? modelsItem = null;
+
+        void PublishIncremental()
+        {
+            Volatile.Write(ref _diagnostics, new PcDiagnosticsState(
+                Checking: true,
+                CheckedAt: prevCheckedAt,
+                Mineru: mineruItem,
+                Ocr: ocrItem,
+                Dictation: dictationItem,
+                Voices: voicesItem,
+                Models: modelsItem));
+            StateChanged?.Invoke("Diagnostics");
+        }
+
         try
         {
-            var appOwnedHome = string.IsNullOrWhiteSpace(dataRoot)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalDm", "mineru-home")
-                : Path.Combine(dataRoot, "mineru-home");
-            var mineruReport = await MineruPageExtractor.CheckDiagnosticsAsync(mineruExe, appOwnedHome, ocrPython, CancellationToken.None);
+            var voicesSw = Stopwatch.StartNew();
+            try
+            {
+                var voiceCount = await RunOnUiAsync(() =>
+                {
+                    shell.Setup.RefreshVoices();
+                    return shell.Setup.AvailableVoices.Count;
+                });
+                voicesSw.Stop();
+                voicesItem = new PcDiagnosticItem(
+                    Status: voiceCount > 0 ? "ok" : "warn",
+                    ErrorCode: voiceCount > 0 ? "OK" : "VOICES_NOT_FOUND",
+                    Summary: voiceCount > 0 ? $"{voiceCount} 个可用音色已列出" : "未发现可用音色",
+                    Detail: voiceCount > 0 ? $"已检测到 {voiceCount} 个可用语音通道。" : "本机未检测到可用中文音色。",
+                    ElapsedMs: voicesSw.ElapsedMilliseconds);
+            }
+            catch (Exception)
+            {
+                voicesSw.Stop();
+                voicesItem = new PcDiagnosticItem("error", "VOICES_CHECK_FAILED", "音色检测失败", "请稍后重试。", voicesSw.ElapsedMilliseconds);
+            }
+            PublishIncremental();
 
             var dictationSw = Stopwatch.StartNew();
-            var dictationStore = new DictationModelStore(string.IsNullOrWhiteSpace(dataRoot)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalDm")
-                : dataRoot);
-            var dictationReport = dictationStore.InspectDiagnostics();
-            dictationSw.Stop();
+            try
+            {
+                var dictationStore = new DictationModelStore(string.IsNullOrWhiteSpace(dataRoot)
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalDm")
+                    : dataRoot);
+                var dictationReport = dictationStore.InspectDiagnostics();
+                var micCount = await RunOnUiAsync(() =>
+                {
+                    shell.Setup.RefreshMicrophones();
+                    return shell.Setup.AvailableMicrophones.Count;
+                });
+                dictationSw.Stop();
+                dictationItem = new PcDiagnosticItem(
+                    Status: dictationReport.Ready ? "ok" : "warn",
+                    ErrorCode: dictationReport.Ready ? "OK" : "DICTATION_MODEL_MISSING",
+                    Summary: $"{dictationReport.Summary} · {micCount} 个麦克风",
+                    Detail: dictationReport.Ready
+                        ? $"模型目录：{dictationReport.Destination}"
+                        : $"请将 Qwen3-ASR 0.6B Int8 模型放入：{dictationReport.Destination}",
+                    ElapsedMs: dictationSw.ElapsedMilliseconds,
+                    FolderPath: dictationReport.Destination,
+                    MissingItems: dictationReport.MissingItems.Count > 0 ? dictationReport.MissingItems : null);
+            }
+            catch (Exception)
+            {
+                dictationSw.Stop();
+                dictationItem = new PcDiagnosticItem("error", "DICTATION_CHECK_FAILED", "听写检测失败", "请稍后重试。", dictationSw.ElapsedMilliseconds);
+            }
+            PublishIncremental();
 
-            var mineruItem = new PcDiagnosticItem(
-                Status: mineruReport.Status,
-                ErrorCode: mineruReport.ErrorCode,
-                Summary: mineruReport.Summary,
-                Detail: mineruReport.Detail,
-                ElapsedMs: mineruReport.ElapsedMs,
-                SetupCommand: mineruReport.SetupCommand);
-            var ocrItem = new PcDiagnosticItem(
-                Status: mineruReport.OcrAvailable ? "ok" : "warn",
-                ErrorCode: mineruReport.OcrAvailable ? "OK" : "OCR_NOT_CONFIGURED",
-                Summary: mineruReport.OcrSummary,
-                Detail: mineruReport.OcrDetail,
-                ElapsedMs: mineruReport.ElapsedMs);
-            var dictationItem = new PcDiagnosticItem(
-                Status: dictationReport.Ready ? "ok" : "warn",
-                ErrorCode: dictationReport.Ready ? "OK" : "DICTATION_MODEL_MISSING",
-                Summary: dictationReport.Summary,
-                Detail: dictationReport.Ready
-                    ? $"模型目录：{dictationReport.Destination}"
-                    : $"请将 Qwen3-ASR 0.6B Int8 模型放入：{dictationReport.Destination}",
-                ElapsedMs: dictationSw.ElapsedMilliseconds,
-                FolderPath: dictationReport.Destination,
-                MissingItems: dictationReport.MissingItems.Count > 0 ? dictationReport.MissingItems : null);
+            try
+            {
+                var appOwnedHome = string.IsNullOrWhiteSpace(dataRoot)
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalDm", "mineru-home")
+                    : Path.Combine(dataRoot, "mineru-home");
+                var mineruReport = await MineruPageExtractor.CheckDiagnosticsAsync(mineruExe, appOwnedHome, ocrPython, CancellationToken.None);
+
+                mineruItem = new PcDiagnosticItem(
+                    Status: mineruReport.Status,
+                    ErrorCode: mineruReport.ErrorCode,
+                    Summary: mineruReport.Summary,
+                    Detail: mineruReport.Detail,
+                    ElapsedMs: mineruReport.ElapsedMs,
+                    SetupCommand: mineruReport.SetupCommand);
+                ocrItem = new PcDiagnosticItem(
+                    Status: mineruReport.OcrAvailable ? "ok" : "warn",
+                    ErrorCode: mineruReport.OcrAvailable ? "OK" : "OCR_NOT_CONFIGURED",
+                    Summary: mineruReport.OcrSummary,
+                    Detail: mineruReport.OcrDetail,
+                    ElapsedMs: mineruReport.ElapsedMs);
+            }
+            catch (Exception)
+            {
+                mineruItem = new PcDiagnosticItem("error", "DIAGNOSTICS_FAILED", "文档解析检测失败", "请稍后重试。", 0);
+                ocrItem = new PcDiagnosticItem("error", "DIAGNOSTICS_FAILED", "OCR 检测失败", "请稍后重试。", 0);
+            }
+            PublishIncremental();
+
+            var modelsSw = Stopwatch.StartNew();
+            try
+            {
+                await shell.Setup.RefreshModelsAsync(CancellationToken.None);
+                var availableModels = await RunOnUiAsync(() =>
+                    shell.Setup.NativeModels.Count(m => !string.IsNullOrWhiteSpace(m.ModelId) && m.Availability != ModelAvailability.Unavailable));
+                modelsSw.Stop();
+                modelsItem = new PcDiagnosticItem(
+                    Status: availableModels > 0 ? "ok" : "warn",
+                    ErrorCode: availableModels > 0 ? "OK" : "MODELS_NOT_FOUND",
+                    Summary: availableModels > 0 ? $"发现 {availableModels} 个可用模型通道" : "未发现可用模型",
+                    Detail: availableModels > 0 ? $"本机已就绪 {availableModels} 个候选模型通道。" : "未检测到可用的本机或 CLI 模型通道。",
+                    ElapsedMs: modelsSw.ElapsedMilliseconds);
+            }
+            catch (Exception)
+            {
+                modelsSw.Stop();
+                modelsItem = new PcDiagnosticItem("error", "MODELS_CHECK_FAILED", "模型检测失败", "请稍后重试。", modelsSw.ElapsedMilliseconds);
+            }
 
             Volatile.Write(ref _diagnostics, new PcDiagnosticsState(
                 Checking: false,
                 CheckedAt: DateTimeOffset.Now.ToString("HH:mm:ss"),
                 Mineru: mineruItem,
                 Ocr: ocrItem,
-                Dictation: dictationItem));
+                Dictation: dictationItem,
+                Voices: voicesItem,
+                Models: modelsItem));
         }
         catch (Exception)
         {
             Volatile.Write(ref _diagnostics, new PcDiagnosticsState(
                 Checking: false,
                 CheckedAt: DateTimeOffset.Now.ToString("HH:mm:ss"),
-                Mineru: new PcDiagnosticItem("error", "DIAGNOSTICS_FAILED", "诊断执行失败", "请稍后重试。", 0)));
+                Mineru: mineruItem ?? new PcDiagnosticItem("error", "DIAGNOSTICS_FAILED", "诊断执行失败", "请稍后重试。", 0),
+                Ocr: ocrItem,
+                Dictation: dictationItem,
+                Voices: voicesItem,
+                Models: modelsItem));
         }
         finally
         {
@@ -1195,6 +1382,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             if (row < 0 || row >= tablet.Addresses.Count) return false;
             tablet.SelectedAddress = tablet.Addresses[row]; return true;
         }
+        if (op == "generate-takeover-pin") return Run(tablet.GenerateTakeoverPinCommand);
+        if (op == "revoke-takeover-pin") return Run(tablet.RevokeTakeoverPinCommand);
+        if (op == "check-firewall") return Run(tablet.CheckFirewallCommand);
+        if (op == "configure-firewall") return Run(tablet.ConfigureFirewallCommand);
+        if (op == "copy-firewall-command") return Run(tablet.CopyFirewallCommand);
+        if (op == "open-firewall-settings") return Run(tablet.OpenFirewallSettingsCommand);
         if (!shell.IsSetupActive && !shell.IsHostActive) return false;
         if (op == "clear-admins") return Run(tablet.ClearAdminsCommand, tablet.AdminCount > 0);
         if (op == "device-admin")
@@ -1247,6 +1440,25 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             { wizard.FlowDraftPageOptions[row].IsSelected = value == "true"; return true; }
             if (op == "blank-confirm" && wizard.HasBlankFiles && Flag(value))
             { wizard.BlankFilesConfirmed = value == "true"; return true; }
+            if (op == "role-poster" && IsIndex(row, wizard.RolePosterEntries.Count))
+            {
+                var entry = wizard.RolePosterEntries[row];
+                var roleId = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+                if (roleId is not null && !wizard.AvailableRoleNames.Contains(roleId, StringComparer.Ordinal)) return false;
+                wizard.AssignRolePoster(entry.RelativePath, roleId);
+                return true;
+            }
+            if (op == "bgm-tracklist-ocr" && value.Length <= 16384)
+            { wizard.UpdateBgmOcrText(isTracklist: true, value); return true; }
+            if (op == "bgm-usage-ocr" && value.Length <= 16384)
+            { wizard.UpdateBgmOcrText(isTracklist: false, value); return true; }
+            if (op == "bgm-track-audio")
+            {
+                var audioPath = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+                if (audioPath is not null && !wizard.AvailableAudioPaths.Contains(audioPath, StringComparer.Ordinal)) return false;
+                wizard.AssignBgmTrackAudio(row, audioPath);
+                return true;
+            }
             if (!IsIndex(row, wizard.FlowSteps.Count)) return false;
             var step = wizard.FlowSteps[row];
             switch (op)
@@ -1273,18 +1485,18 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         }
         if (!wizard.IsDoneStep || !IsIndex(row, wizard.CardGroups.Count)) return false;
         var cards = wizard.CardGroups[row];
-        if (op == "card-grant" && Flag(value)) { cards.RequiresGrant = value == "true"; return true; }
-        if (op == "card-flip" && Flag(value)) { cards.Flipped = value == "true"; return true; }
+        if (op == "card-grant" && Flag(value)) { cards.RequiresGrant = value == "true"; wizard.ClearStatus(); return true; }
+        if (op == "card-flip" && Flag(value)) { cards.Flipped = value == "true"; wizard.ClearStatus(); return true; }
         if (!IsIndex(column, cards.Sheets.Count)) return false;
         var sheet = cards.Sheets[column];
-        if (op == "card-rows" && Number(value, 1, 8, out var rows)) { sheet.Rows = rows; return true; }
-        if (op == "card-columns" && Number(value, 1, 8, out var columns)) { sheet.Columns = columns; return true; }
-        if (op == "card-mirror" && sheet.HasFace && Flag(value)) { sheet.Mirrored = value == "true"; return true; }
+        if (op == "card-rows" && Number(value, 1, 8, out var rows)) { sheet.Rows = rows; wizard.ClearStatus(); return true; }
+        if (op == "card-columns" && Number(value, 1, 8, out var columns)) { sheet.Columns = columns; wizard.ClearStatus(); return true; }
+        if (op == "card-mirror" && sheet.HasFace && Flag(value)) { sheet.Mirrored = value == "true"; wizard.ClearStatus(); return true; }
         if (!IsIndex(cell, sheet.Cells.Count)) return false;
         var target = sheet.Cells[cell];
-        if (op == "card-present" && Flag(value)) { target.HasCard = value == "true"; return true; }
+        if (op == "card-present" && Flag(value)) { target.HasCard = value == "true"; wizard.ClearStatus(); return true; }
         if (op == "card-recipient" && target.ShowRecipient && target.RoleOptions.Contains(value, StringComparer.Ordinal))
-        { target.SelectedRole = value; return true; }
+        { target.SelectedRole = value; wizard.ClearStatus(); return true; }
         return false;
     }
 

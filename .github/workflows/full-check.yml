@@ -50,24 +50,16 @@ jobs:
           set -eu
           # 手动运行或每日定时跑全部任务。推送没有可靠基线时只看最后一个提交。
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_EVENT_NAME" == schedule ]]; then
-            printf '%s=true\n' dotnet dotnet_ui dotnet_heavy_core pc rn windows_packaging tla tla_broken >> "$GITHUB_OUTPUT"
+            node scripts/resolve-ci-scope.mjs --event-name "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --github-output "$GITHUB_OUTPUT" > /dev/null
             exit 0
           fi
           if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             BASE=$(git rev-parse HEAD^)
           fi
           git -c core.quotepath=false diff --name-only --no-renames "$BASE" HEAD > "$RUNNER_TEMP/changed"
-          changed() { grep -Eq "$1" "$RUNNER_TEMP/changed"; }
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
-          if changed '^scripts/check\.ps1$'; then pwsh -NoProfile -File scripts/check.ps1 -Since "$BASE" -Plan; fi
-          if changed '^(src/|tests/|tools/LocalDm\.Probe/|fixtures/|scripts/make-synthetic-fixtures\.py$|LocalDm.slnx|Directory\.|global.json|packaging/windows/)'; then echo 'dotnet=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^(src/LocalDm\.(Core|Tablet|Storage)/|tests/LocalDm\.Core\.Tests/|fixtures/synthetic/|LocalDm\.slnx|Directory\.|global\.json)'; then echo 'dotnet_heavy_core=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^(src/LocalDm\.App/|tests/LocalDm\.UiTests/|apps/pc-ui/|LocalDm\.slnx|Directory\.|global\.json|packaging/windows/)'; then echo 'dotnet_ui=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^packaging/windows/'; then echo 'windows_packaging=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^(apps/pc-ui/|design/tokens/|\.githooks/|\.github/workflows/full-check\.yml$|apps/tablet-rn/scripts/run-jest-ci\.cjs$|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|scripts/(check\.ps1$|check-selector\.test\.mjs$|check-app-source\.mjs|parity-flags-allow\.json|design-.*\.(mjs|json|ps1)|prepare-blind-review\.mjs|verify-design-oracle\.mjs|provenance.*\.mjs|merge-gate\.mjs|real-book-guard\.mjs|blind-review\.test\.mjs|invariants/))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^(apps/tablet-rn/|pnpm-lock\.yaml|pnpm-workspace\.yaml)'; then echo 'rn=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^(verification/|src/LocalDm\.(Core|Tablet)/|apps/tablet-rn/|\.github/workflows/full-check\.yml$)' || [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then echo 'tla=true' >> "$GITHUB_OUTPUT"; fi
-          if changed '^verification/' || [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then echo 'tla_broken=true' >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^scripts/(check\.ps1|resolve-ci-scope\.mjs)$' "$RUNNER_TEMP/changed"; then pwsh -NoProfile -File scripts/check.ps1 -Since "$BASE" -Plan; fi
+          node scripts/resolve-ci-scope.mjs --from-file "$RUNNER_TEMP/changed" --event-name "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --github-output "$GITHUB_OUTPUT" > /dev/null
 
   provenance-gate:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
@@ -88,8 +80,10 @@ jobs:
         run: |
           python3 scripts/invariants/mutate.py --check
           python3 scripts/invariants/mutate.py --self-test
+      - name: 平板 IPA 校验脚本单元测试
+        run: python3 -m unittest scripts/test_validate_tablet_ipa.py -v
       - name: 实本溯源、盲审与合并门禁防伪回归测试
-        run: node --test scripts/design-evidence.test.mjs scripts/provenance-merge-gate.test.mjs scripts/blind-review.test.mjs
+        run: node --test scripts/design-evidence.test.mjs scripts/provenance-merge-gate.test.mjs scripts/blind-review.test.mjs scripts/build-blind-review-bundle.test.mjs
       - name: 溯源指针与架构合并门禁自检
         shell: bash
         env:
@@ -321,7 +315,15 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: 实本溯源、盲审与合并门禁防伪回归测试
         working-directory: .
-        run: node --test scripts/provenance-merge-gate.test.mjs scripts/blind-review.test.mjs
+        run: node --test scripts/provenance-merge-gate.test.mjs scripts/blind-review.test.mjs scripts/build-blind-review-bundle.test.mjs
+      - name: 平板 IPA 校验脚本单元测试
+        working-directory: .
+        run: python3 -m unittest scripts/test_validate_tablet_ipa.py -v
+      - name: E2E 反作弊静态扫描与单元测试
+        working-directory: .
+        run: |
+          node --test scripts/check-e2e-antigaming.test.mjs
+          node scripts/check-e2e-antigaming.mjs
       - if: needs.scope.outputs.base == ''
         run: npm run typecheck
       - run: npm run lint
@@ -357,7 +359,7 @@ jobs:
           key: ${{ runner.os }}-ubuntu-24.04-playwright-${{ steps.playwright-version.outputs.version }}
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install chromium
-      - name: 运行 PC Playwright 核心 E2E（PR 6 组核心链路）
+      - name: 运行 PC Playwright 核心 E2E（PR 8 组核心链路）
         if: github.event_name == 'pull_request'
         run: pnpm run test:e2e:core
       - name: 运行 PC Playwright 全量 E2E（main / 每日定时 / 手动全套 19 组）
@@ -377,7 +379,7 @@ jobs:
   tablet-rn:
     needs: scope
     if: needs.scope.outputs.rn == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -396,6 +398,12 @@ jobs:
         run: pnpm install --frozen-lockfile
       - if: needs.scope.outputs.pc != 'true'
         run: node ../../scripts/check-app-source.mjs
+      - name: E2E 反作弊与真机验收清单校验
+        working-directory: .
+        run: |
+          node --test scripts/check-e2e-antigaming.test.mjs scripts/validate-device-acceptance.test.mjs
+          node scripts/check-e2e-antigaming.mjs
+          node scripts/validate-device-acceptance.mjs
       - run: npm run lint
       - if: needs.scope.outputs.base == ''
         run: pnpm run typecheck
@@ -407,3 +415,71 @@ jobs:
         env:
           BASE: ${{ needs.scope.outputs.base }}
         run: ./scripts/check.ps1 -Since $env:BASE -Frontend tablet-rn
+      - name: 导出平板端 Expo Web 静态产物
+        run: pnpm run build:web
+      - name: 读取 Playwright 版本
+        id: playwright-version
+        working-directory: .
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const text = fs.readFileSync('pnpm-lock.yaml', 'utf8');
+            const m = text.match(/'@playwright\/test':\r?\n\s+specifier:[^\r\n]+\r?\n\s+version:\s*([^\s(]+)/);
+            if (!m || !m[1]) {
+              console.error('Failed to resolve @playwright/test version from pnpm-lock.yaml');
+              process.exit(1);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + m[1] + '\n');
+          "
+      - name: 缓存 Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ubuntu-24.04-playwright-${{ steps.playwright-version.outputs.version }}
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install chromium
+      - name: 运行平板端 Expo Web Playwright 布局与交互门禁（768x1024 & 1180x820）
+        run: pnpm run test:e2e:web
+
+  # iOS 原生编译把关：Swift 在 Windows 上编不了，12-18 一摞黑板 PR 带着 2000+ 行从没编译过的 Swift 走到了验收。
+  # 只编模拟器版、不签名、不出 ipa；能挡住编译错误，挡不住真机手感。
+  # 只手动触发：macOS 机时按 10 倍扣额度（同 tablet-ipa.yml）。改了 Swift 的一摞 PR 只在最上层跑一次：
+  #   gh workflow run full-check.yml --ref <分支>
+  ios-native-build:
+    needs: scope
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/tablet-rn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - name: 缓存 CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/.cocoapods
+          key: pods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/tablet-rn/app.json', 'apps/tablet-rn/modules/**/*.podspec') }}
+          restore-keys: |
+            pods-${{ runner.os }}-
+      - working-directory: .
+        run: pnpm install --frozen-lockfile
+      - name: 生成 iOS 原生工程
+        run: npx expo prebuild --platform ios --clean
+      - name: 编译 iOS 模拟器版（不签名）
+        run: |
+          WS=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WS" .xcworkspace)
+          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -60
+          exit ${PIPESTATUS[0]}

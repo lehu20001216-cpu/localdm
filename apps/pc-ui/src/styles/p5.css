@@ -66,8 +66,23 @@
 .fy-qr-dialog.is-address p5-nic { width: 100%; display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) 16px; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 16px; background: color-mix(in srgb, var(--ink) 4%, transparent); text-align: left; transition: border-color var(--dur-350), background var(--dur-350), transform var(--dur-280) var(--ease-0d3-1d4-0d45-1), opacity var(--dur-350); }
 .fy-qr-dialog.is-address p5-nic:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .fy-qr-dialog.is-address p5-nic.sel { border-color: color-mix(in srgb, var(--brass) 65%, transparent); background: color-mix(in srgb, var(--brass) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brass) 35%, transparent); }
-.fy-qr-dialog.is-address p5-nic.dim { opacity: .44; }
-.fy-qr-dialog.is-address p5-nic.dim.sel { opacity: .82; }
+.fy-qr-dialog.is-address .p5-nic.dim,
+#p5s1 .nic.dim { opacity: 1; border-style: dashed; }
+.fy-qr-dialog.is-address .p5-nic.dim:not(.sel):not(:hover),
+#p5s1 .nic.dim:not(.sel):not(:hover) { background: color-mix(in srgb, var(--ink) 2%, transparent); }
+.fy-qr-dialog.is-address .p5-nic.dim .name,
+#p5s1 .nic.dim .name { color: var(--ink2); }
+.fy-qr-dialog.is-address .p5-nic.dim .ip,
+.fy-qr-dialog.is-address .p5-nic.dim .adapter-name,
+#p5s1 .nic.dim .ip { color: var(--ink3); }
+.fy-qr-dialog.is-address .p5-nic.dim.sel,
+#p5s1 .nic.dim.sel { opacity: 1; border-style: solid; }
+.fy-qr-dialog.is-address .p5-nic.dim.sel .name,
+#p5s1 .nic.dim.sel .name { color: var(--ink); }
+.fy-qr-dialog.is-address .p5-nic .rec,
+#p5s1 .nic .rec { background: var(--panel); border: 1px solid color-mix(in srgb, var(--brass) 35%, transparent); color: var(--brass); }
+#p5s1 .qrhint,
+#p5s1 .rhead span { color: var(--ink2); }
 .fy-qr-dialog.is-address p5-nic .ico { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 12px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink2); }
 .fy-qr-dialog.is-address p5-nic.sel .ico { background: color-mix(in srgb, var(--brass) 20%, transparent); color: var(--brass); }
 .fy-qr-dialog.is-address p5-nic .meta { flex: 1; min-width: 0; }
@@ -94,6 +109,22 @@
 .fy-qr-dialog.is-address .p5-nic .nic-right .ip { margin-top: 0; }
 .fy-qr-dialog.is-address .fy-pair-error { margin: var(--space-2) 0 0; font-size: var(--fs-12); color: var(--warn); }
 .fy-qr-dialog .fy-pair-admin-note { margin: var(--space-2) 0 0; font-size: var(--fs-12); color: var(--warn); text-align: center; }
+.fy-qr-dialog .fy-pair-pin,
+.fy-qr-dialog .fy-pair-fw,
+.fy-qr-dialog .fy-pair-fw-warn { margin-top: var(--space-2); padding: 10px 12px; border: 1px solid var(--hair); border-radius: 10px; background: color-mix(in srgb, var(--ink) 4%, transparent); display: flex; flex-direction: column; gap: 6px; }
+.fy-qr-dialog .fy-pair-fw-warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--hair)); }
+.fy-qr-dialog .fy-pair-pin-head,
+.fy-qr-dialog .fy-pair-fw-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-12); color: var(--ink2); }
+.fy-qr-dialog .fy-pair-pin-timer { font-family: var(--mono, monospace); color: var(--brass); }
+.fy-qr-dialog .fy-pair-pin-digits { font-family: var(--mono, monospace); font-size: 22px; letter-spacing: 0.2em; color: var(--ink); text-align: center; padding: 4px 0; }
+.fy-qr-dialog .fy-pair-pin-note,
+.fy-qr-dialog .fy-pair-fw-hint { margin: 0; font-size: var(--fs-12); color: var(--ink3); line-height: 1.4; }
+.fy-qr-dialog .fy-pair-pin-actions,
+.fy-qr-dialog .fy-pair-fw-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.fy-qr-dialog .fy-pair-mini-btn { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--hair); background: transparent; color: var(--ink2); font-size: var(--fs-12); cursor: pointer; }
+.fy-qr-dialog .fy-pair-mini-btn:hover:not(:disabled) { border-color: var(--brass); color: var(--ink); }
+.fy-qr-dialog .fy-pair-mini-btn.is-accent { border-color: var(--brass); color: var(--brass); }
+.fy-qr-dialog .fy-pair-mini-btn:disabled { opacity: 0.45; cursor: default; }
 .fy-qr-dialog .fy-pair-close-btn { margin-top: auto; width: 100%; }
 
 @media (max-width: 1000px) {

@@ -1,12 +1,17 @@
-import React, { useCallback, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Image, ScrollView, StyleSheet } from 'react-native';
 import type { ImageSource } from 'expo-image';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { pageImageSource, seatImageSource } from '../data/pageImages';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
+import { validateSourceJumpBack, type BoardStroke, type BoardStrokePoint } from '../data/personalBoardStore';
+import { executeReaderCaptureAction } from '../data/readerCapture';
+import type { NotebookCropRect, NotebookEntry } from '../data/readerNotes';
 import { readerPaging } from '../data/readerPaging';
-import { computeReaderStageLayout, readerInkPage } from '../utils/readerLayout';
+import type { ReaderCaptureAction } from '../components/ReaderCaptureOverlay';
+import { computeReaderStageLayout, parseNativeInkPageKey, readerInkPage } from '../utils/readerLayout';
+import { useNativePencilHistory } from '../utils/useNativePencilHistory';
 import { dur } from '../theme/design';
 import { playSfx } from '../utils/sfx';
 import { useV2 } from '../v2/theme';
@@ -54,6 +59,7 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
   if (app.hasNewCards) fresh.push('cards');
   if (app.unreadTalk) fresh.push('talk');
   if (app.unreadWhisper && app.myRoleId) fresh.push('whisper');
+  if (app.sharedBoard?.hasUnread) fresh.push('board');
   // 头像按内容命名。仅复用本局本座同一凭据的请求描述，避免每次轮询/退场又请求旧座图片。
   const { api, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online } = app;
   const face = role?.seatImage && app.catalog.roles.every(r => !!r.seatImage) ? role.seatImage : null;
@@ -62,8 +68,8 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
     [api, face, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online]);
   const hasManual = app.handbookPageCount > 0 || (app.truthUnlocked && app.truthPageCount > 0);
   const availableSections: V2Section[] = hasManual
-    ? ['book', 'cards', 'manual', 'talk', 'whisper']
-    : ['book', 'cards', 'talk', 'whisper'];
+    ? ['book', 'cards', 'manual', 'talk', 'whisper', 'board', 'timeline']
+    : ['book', 'cards', 'talk', 'whisper', 'board', 'timeline'];
   const frame: Omit<FrameProps, 'section'> = {
     fresh,
     availableSections,
@@ -112,9 +118,58 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const { frame, seatModal, controls } = useSessionFrame(justReconnected, onDevices);
   const { h, w, s, dt, db, dl, dr } = useV2();
   const notes = app.readerNotes;
+  const personalBoard = app.personalBoard;
+  const appClipboard = app.appClipboard;
   const native = isNativePencilKitAvailable();
   const [fingerWriting, setFingerWriting] = useState(false);
   const [stageUnsealBusy, setStageUnsealBusy] = useState(false);
+  const [captureBusy, setCaptureBusy] = useState(false);
+  const [boardTip, setBoardTip] = useState<string | null>(null);
+  const watchBoard = useCallback((listener: () => void) => {
+    const u1 = personalBoard?.subscribe?.(listener);
+    const u2 = appClipboard?.subscribe?.(listener);
+    const u3 = notes?.subscribe?.(listener);
+    return () => {
+      u1?.();
+      u2?.();
+      u3?.();
+    };
+  }, [personalBoard, appClipboard, notes]);
+  const readBoard = useCallback(() => {
+    if (!personalBoard || !appClipboard) return 'none';
+    return [
+      notes.revision ?? 0,
+      personalBoard.revision ?? 0,
+      appClipboard.revision ?? 0,
+    ].join(':');
+  }, [notes, personalBoard, appClipboard]);
+  useSyncExternalStore(watchBoard, readBoard, readBoard);
+  useEffect(() => {
+    if (!personalBoard || !app.sessionId || !app.myRoleId) return;
+    if (!notes.isBound || !personalBoard.isBound) {
+      void app.bindReaderNotes();
+    }
+  }, [app, notes, personalBoard, app.sessionId, app.myRoleId]);
+  useEffect(() => {
+    if (!native) return;
+    if (!app.sessionId || !app.myRoleId) {
+      notes.setNativeAnnotatedPages?.([]);
+      return;
+    }
+    let active = true;
+    void PencilKitBridge.listAnnotatedPages(app.pencilSessionKey, app.pencilRoleKey).then((pageKeys) => {
+      if (!active) return;
+      const mapped: number[] = [];
+      for (const pageKey of pageKeys) {
+        const parsed = parseNativeInkPageKey(pageKey);
+        if (parsed !== null) mapped.push(parsed);
+      }
+      notes.setNativeAnnotatedPages?.(mapped);
+    });
+    return () => {
+      active = false;
+    };
+  }, [native, app.sessionId, app.myRoleId, app.pencilSessionKey, app.pencilRoleKey, b.jumpOpen, notes]);
   const onToggleFingerWriting = useCallback(() => {
     const next = !fingerWriting;
     setFingerWriting(next);
@@ -127,6 +182,12 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const writable = page > 0 && page <= opened && app.pageAvailable(paging.sourcePage(page), b.pageKind);
   const key = b.pageKind + '_' + paging.sourcePage(page);
   const inkPage = readerInkPage(b.pageKind, paging.sourcePage(page));
+  const { history: nativeHistory, refresh: refreshNativeHistory } = useNativePencilHistory(
+    native && writable,
+    app.pencilSessionKey,
+    app.pencilRoleKey,
+    key,
+  );
   const watchNotes = useCallback((listener: () => void) => notes.subscribe(listener), [notes]);
   const readNotes = useCallback(() => {
     const bookmarksKey = notes.bookmarkedPages ? [...notes.bookmarkedPages].sort((a, b) => a - b).join(',') : '';
@@ -136,6 +197,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     return [
       notes.tool,
       notes.penColorKey,
+      notes.penWidthRatio ?? 0.45,
       notes.canUndo(inkPage),
       notes.canRedo(inkPage),
       notes.strokesFor(inkPage).length,
@@ -205,6 +267,73 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const handleRemoveNote = useCallback((id: string) => {
     notes.removeEntry?.(id);
   }, [notes]);
+  const handleJumpToSource = useCallback((entry: NotebookEntry) => {
+    const validation = validateSourceJumpBack({
+      entry,
+      currentRoleId: app.myRoleId ?? app.catalog.mine ?? null,
+      openedPages: opened,
+      totalPages: b.pageCount,
+    });
+    if (!validation.allowed) {
+      setBoardTip(validation.message ?? '当前无法跳转到该出处');
+      return;
+    }
+    b.onNavigate(entry.page);
+  }, [app.myRoleId, app.catalog.mine, opened, b]);
+
+  const handleCaptureAction = useCallback(async (
+    action: ReaderCaptureAction,
+    cropRect: NotebookCropRect,
+    pageNum: number,
+  ) => {
+    if (captureBusy || !isRole || pageNum <= 0 || pageNum > opened) return;
+    setCaptureBusy(true);
+    try {
+      await executeReaderCaptureAction(app, {
+        action,
+        cropRect,
+        displayPage: pageNum,
+        sourcePage: paging.sourcePage(pageNum),
+        onTip: setBoardTip,
+      });
+    } finally {
+      setCaptureBusy(false);
+    }
+  }, [app, captureBusy, isRole, opened, paging]);
+
+  const handlePasteFromClipboard = useCallback((x?: number, y?: number) => {
+    const item = app.appClipboard.read(app.boardIsolationScope);
+    if (!item) {
+      setBoardTip('剪贴板暂无可粘贴内容');
+      return;
+    }
+    if (item.imageDataUri) {
+      app.personalBoard.pasteSticker({
+        page: item.sourcePage,
+        imageDataUri: item.imageDataUri,
+        cropRect: item.cropRect ?? null,
+        sourceRoleId: item.sourceRoleId,
+        sourceLabel: item.sourceLabel,
+        phaseTitle: app.ui?.phaseTitle ?? null,
+        x,
+        y,
+        width: item.width ? Math.min(320, Math.max(160, item.width)) : 300,
+        height: item.height ? Math.min(200, Math.max(96, item.height)) : 148,
+      });
+    } else if (item.text) {
+      app.personalBoard.addTextBox({
+        text: item.text,
+        page: item.sourcePage,
+        sourceLabel: item.sourceLabel,
+        sourceRoleId: item.sourceRoleId,
+        phaseTitle: app.ui?.phaseTitle ?? null,
+        x,
+        y,
+        width: item.width ? Math.min(380, Math.max(220, item.width)) : undefined,
+        height: item.height ? Math.min(340, Math.max(108, item.height)) : undefined,
+      });
+    }
+  }, [app]);
   const layout = controls.settings.layout;
   const onLayout = (next: typeof layout) => {
     controls.settings.onChangeLayout(next);
@@ -223,12 +352,16 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const inkKey = (isRole ? 'role' : b.pageKind === 'truth' ? 'truth' : 'manual') + '-' + page;
   const ink: InkStroke[] = writable ? notes.strokesFor(inkPage).map((stroke, n) => ({
     id: key + ':' + n, color: stroke.color, highlighter: stroke.tool === 'highlighter',
+    width: Number.isFinite(stroke.width) && stroke.width > 0 ? stroke.width * 100 : undefined,
     points: stroke.points.map(p => [p.x * 100, p.y * 141.4]),
   })) : [];
+  const canUndo = writable && (native ? nativeHistory.canUndo || notes.canUndo(inkPage) : notes.canUndo(inkPage));
+  const canRedo = writable && (native ? nativeHistory.canRedo || notes.canRedo(inkPage) : notes.canRedo(inkPage));
   const hideChrome = Boolean(b.hideChrome);
   const stageInfo = isRole ? app.currentStageUnsealInfo : null;
+  const splitLandscapeBoard = Boolean(isRole && app.personalBoardOpen && w >= h);
   const stageLayout = computeReaderStageLayout({
-    width: w,
+    width: splitLandscapeBoard ? Math.round(w / 2) : w,
     height: h,
     dt,
     db,
@@ -277,8 +410,12 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       onChangeManualTab={tab => { playSfx('tap'); app.setViewingTruthInHandbook(tab === 'truth'); }}
       layout={layout} onChangeLayout={onLayout} paperTone={controls.settings.paperTone} flipMode={controls.settings.flipMode}
       strokesByKey={{ [inkKey]: ink }} penTool={tool === 'eraser' ? 'rub' : tool === 'highlighter' ? 'hl' : 'pen'}
-      penColor={shade?.color ?? PEN_COLORS[0]!.color} penBarOpen={!native && b.penOpen} fingerWriting={fingerWriting}
-      canUndo={writable && notes.canUndo(inkPage)} canRedo={writable && notes.canRedo(inkPage)}
+      penColor={shade?.color ?? PEN_COLORS[0]!.color}
+      penWidthRatio={notes.penWidthRatio ?? 0.45}
+      penBarOpen={!native && b.penOpen}
+      penActive={native ? app.pencilToolPickerVisible : b.penOpen}
+      fingerWriting={fingerWriting}
+      canUndo={canUndo} canRedo={canRedo}
       onTogglePenBar={() => pen(native ? !app.pencilToolPickerVisible : !b.penOpen)}
       onToggleFingerWriting={onToggleFingerWriting}
       onChangePenTool={t => notes.selectTool(t === 'rub' ? 'eraser' : t === 'hl' ? 'highlighter' : 'pen')}
@@ -286,21 +423,39 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
         const id = PEN_COLORS.find(n => color === n.color)?.id;
         if (id) notes.setPenColorKey(id === 'red' ? 'warn' : id);
       }}
+      onChangePenWidthRatio={ratio => notes.setPenWidthRatio?.(ratio)}
       onCommitStroke={(id, stroke) => {
         if (!writable || id !== inkKey || !stroke.points.length) return;
         if (notes.tool === 'off') notes.selectTool('pen');
         const [start, ...rest] = stroke.points;
         notes.beginStroke(inkPage, start![0], start![1], 100, 141.4);
         for (const [x, y] of rest) notes.extendStroke(x, y, 100, 141.4);
+        if (stroke.straightened) notes.straightenDraft();
         notes.endStroke();
       }}
       onEraseAt={(id, [x, y]) => { if (id === inkKey && writable) notes.eraseNear(inkPage, { x: x / 100, y: y / 141.4 }); }}
-      onUndo={id => { if (id === inkKey && writable) notes.undoStroke(inkPage); }}
-      onRedo={id => { if (id === inkKey && writable) notes.redoStroke(inkPage); }}
+      onUndo={id => {
+        if (id !== inkKey || !writable) return;
+        if (native) {
+          void PencilKitBridge.undo?.(key)?.then(() => refreshNativeHistory());
+        }
+        if (notes.canUndo(inkPage)) {
+          notes.undoStroke(inkPage);
+        }
+      }}
+      onRedo={id => {
+        if (id !== inkKey || !writable) return;
+        if (native) {
+          void PencilKitBridge.redo?.(key)?.then(() => refreshNativeHistory());
+        }
+        if (notes.canRedo(inkPage)) {
+          notes.redoStroke(inkPage);
+        }
+      }}
       onClearPage={id => {
         if (!writable || id !== inkKey) return;
         notes.clearPageStrokes(inkPage);
-        void PencilKitBridge.clearPage(app.pencilSessionKey, app.pencilRoleKey, key);
+        void PencilKitBridge.clearPage(app.pencilSessionKey, app.pencilRoleKey, key)?.then(() => refreshNativeHistory());
       }}
       jumpOpen={b.jumpOpen} onChangeJumpOpen={b.onJump}
       noteEntries={noteEntries}
@@ -309,10 +464,57 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       onChangeNoteDraft={handleChangeNoteDraft}
       onRemoveNote={handleRemoveNote}
       onToggleBookmark={handleToggleBookmark}
+      personalBoard={personalBoard && appClipboard ? {
+        open: Boolean(app.personalBoardOpen),
+        onChangeOpen: (open) => app.setPersonalBoardOpen?.(open),
+        entries: notes.entries,
+        strokes: personalBoard.strokes,
+        canUndo: personalBoard.canUndo,
+        canRedo: personalBoard.canRedo,
+        hasClipboardItem: appClipboard.hasItem(app.boardIsolationScope),
+        allowFingerDrawing: fingerWriting,
+        showToolPicker: native && app.pencilToolPickerVisible,
+        onAddTextBox: (text, pageNum) => {
+          personalBoard.addTextBox({ text, page: pageNum, phaseTitle: app.ui?.phaseTitle ?? null });
+        },
+        onCommitStroke: (points: BoardStrokePoint[], color: string) => {
+          personalBoard.commitStroke({ color, width: 2.6, points });
+        },
+        onSyncNativeStrokes: (strokes: BoardStroke[]) => {
+          personalBoard.syncFromNativeStrokes(strokes);
+        },
+        onEraseAt: (x, y) => {
+          personalBoard.eraseStrokesAt(x, y);
+        },
+        onMoveEntry: (entryId, toX, toY) => {
+          personalBoard.moveEntry(entryId, toX, toY);
+        },
+        onUpdateEntryText: (entryId, text) => {
+          personalBoard.updateEntryText(entryId, text);
+        },
+        onDeleteEntry: (entryId) => {
+          personalBoard.deleteEntry(entryId);
+        },
+        onUndo: () => {
+          personalBoard.undo();
+        },
+        onRedo: () => {
+          personalBoard.redo();
+        },
+        onClearBoard: () => {
+          personalBoard.clearBoard();
+        },
+        onPasteFromClipboard: handlePasteFromClipboard,
+        onJumpToSource: handleJumpToSource,
+      } : null}
+      readerCapture={isRole ? {
+        busy: captureBusy,
+        onAction: handleCaptureAction,
+      } : null}
       pdfModal={isRole ? { ...pdf, roleName: frame.seat.name, coverSource: b.cover } : null}
       onOpenPdf={isRole ? openPdf : undefined}
       settingsModal={{ ...controls.settings, onChangeLayout: onLayout }} seatModal={seatModal}
-      tip={b.tip} onDismissTip={b.dismiss}
+      tip={boardTip ?? b.tip} onDismissTip={() => { setBoardTip(null); b.dismiss(); }}
     />
   );
 }

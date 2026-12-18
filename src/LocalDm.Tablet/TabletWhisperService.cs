@@ -13,6 +13,16 @@ public sealed record TabletWhisperResult(
     public bool Ok => HttpStatus is >= 200 and < 300;
 }
 
+public sealed record TabletShareCardWhisperResult(
+    int HttpStatus,
+    string Code,
+    string Message,
+    PrivateMessage? TargetMessage = null,
+    PrivateMessage? SenderMessage = null)
+{
+    public bool Ok => HttpStatus is >= 200 and < 300;
+}
+
 /// <summary>校验设备与角色身份，按角色读取/写入私聊，不经过公屏发言忙碌闸。</summary>
 public sealed class TabletWhisperService(
     TabletSpikeState state,
@@ -183,6 +193,107 @@ public sealed class TabletWhisperService(
         }
     }
 
+    public async Task<TabletShareCardWhisperResult> ShareCardAsync(
+        string? deviceKey,
+        TabletTaskIdentity? capturedIdentity,
+        string? targetRoleId,
+        string? cardId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(deviceKey))
+            return new TabletShareCardWhisperResult(401, "NO_SESSION_KEY", "请先从电脑上的二维码或网址重新打开本页。");
+        var identity = capturedIdentity ?? state.CaptureCurrentTaskIdentity(deviceKey);
+        var senderRole = identity.RoleId is null
+            ? null
+            : state.Roles.FirstOrDefault(role => string.Equals(role.RoleId, identity.RoleId, StringComparison.Ordinal));
+        if (senderRole is null || identity.RoleId is null)
+            return new TabletShareCardWhisperResult(403, "NO_ROLE", "请先认领角色。");
+        if (!state.IsTaskIdentityCurrent(identity, deviceKey)) return ShareStale();
+
+        var trimmedTargetRoleId = targetRoleId?.Trim();
+        if (string.IsNullOrEmpty(trimmedTargetRoleId))
+        {
+            return new TabletShareCardWhisperResult(400, "INVALID_TARGET", "请选择要出示线索的目标角色。");
+        }
+
+        if (string.Equals(trimmedTargetRoleId, identity.RoleId, StringComparison.Ordinal))
+        {
+            return new TabletShareCardWhisperResult(400, "SELF_TARGET", "不能把线索卡私聊出示给自己。");
+        }
+
+        var targetRole = state.Roles.FirstOrDefault(role => string.Equals(role.RoleId, trimmedTargetRoleId, StringComparison.Ordinal));
+        if (targetRole is null)
+        {
+            return new TabletShareCardWhisperResult(400, "INVALID_TARGET", "目标角色不存在。");
+        }
+
+        var trimmedCardId = cardId?.Trim();
+        if (string.IsNullOrEmpty(trimmedCardId))
+        {
+            return new TabletShareCardWhisperResult(400, "EMPTY_CARD", "请选择要出示的线索卡。");
+        }
+
+        var (package, session) = (source as ISessionSnapshotReader)?.ReadCurrentSessionSnapshot() ?? (null, null);
+        var attachment = ChatBlockSanitizer.ValidatePlayerAttachments(
+            [trimmedCardId],
+            new ChatBlockSanitizationContext
+            {
+                Content = state.Content,
+                Package = package,
+                Session = session,
+                IsPrivate = true,
+                RoleId = identity.RoleId,
+                HasCardGrant = state.HasCardGrant,
+            });
+        if (!attachment.Ok || attachment.Cards.Count == 0)
+        {
+            return new TabletShareCardWhisperResult(attachment.HttpStatus, attachment.Code, attachment.Message);
+        }
+
+        var verifiedCard = attachment.Cards[0];
+        var senderRoleName = string.IsNullOrWhiteSpace(senderRole.DisplayName) ? senderRole.RoleId : senderRole.DisplayName.Trim();
+        var targetRoleName = string.IsNullOrWhiteSpace(targetRole.DisplayName) ? targetRole.RoleId : targetRole.DisplayName.Trim();
+
+        try
+        {
+            var shared = await whisper.ShareCardAsync(
+                identity.SessionId,
+                identity.RoleId,
+                senderRoleName,
+                trimmedTargetRoleId,
+                targetRoleName,
+                verifiedCard,
+                append => state.TryCommitShareCardWhisperAsync(identity, deviceKey, append, cancellationToken),
+                cancellationToken);
+
+            if (shared is null || !state.IsTaskIdentityCurrent(identity, deviceKey))
+            {
+                return ShareStale();
+            }
+
+            var pusher = new TabletPrivateWhisperPusher(state, events);
+            pusher.Publish(identity.SessionId, trimmedTargetRoleId, shared.TargetMessage);
+            if (shared.SenderMessage is not null)
+            {
+                pusher.Publish(identity.SessionId, identity.RoleId, shared.SenderMessage);
+            }
+
+            return new TabletShareCardWhisperResult(
+                200,
+                "OK",
+                $"已通过私聊发给 {targetRoleName}",
+                shared.TargetMessage,
+                shared.SenderMessage);
+        }
+        catch (DomainRuleException ex)
+        {
+            return new TabletShareCardWhisperResult(
+                ex.Code == DomainErrorCode.STORAGE_FAILED ? 500 : 409,
+                ex.Code.ToString(),
+                ex.PublicReason);
+        }
+    }
+
     private static TabletWhisperResult Failure(DomainRuleException exception) => new(
         exception.Code == DomainErrorCode.STORAGE_FAILED ? 500 : 409,
         exception.Code.ToString(),
@@ -190,6 +301,8 @@ public sealed class TabletWhisperService(
         []);
 
     private static TabletWhisperResult Stale() => new(409, "STALE_SESSION", "对局或角色已变化，请重新同步后再私聊。", []);
+
+    private static TabletShareCardWhisperResult ShareStale() => new(409, "STALE_SESSION", "对局或角色已变化，请重新同步后再私聊。");
 }
 
 internal sealed class NoTabletWhisper : ITabletWhisper

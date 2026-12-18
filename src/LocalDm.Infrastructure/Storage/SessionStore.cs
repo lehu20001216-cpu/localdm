@@ -12,7 +12,7 @@ namespace LocalDm.Infrastructure.Storage;
 /// 事务失败时三者均不改变。单进程串行处理写操作（同一 SemaphoreSlim）。
 /// </summary>
 public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMessageHistory, IPrivateMessageStore,
-    IPrivateAssetDispatchStore, ISecretSubmissionStore, IReadingProgressStore, IDisposable
+    IPrivateAssetDispatchStore, ISecretSubmissionStore, IReadingProgressStore, ISharedBoardStore, IDisposable
 {
     private const int MaxPublicMessageTailCacheSize = 512;
 
@@ -497,7 +497,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             // 逐票记录与阅读进度也按 session_id 隔离；同本重开会复用 session_id，必须在同一事务全部清空。
             foreach (var table in new[]
             {
-                "role_reading_progress", "private_asset_dispatches", "phase_cue_playback", "secret_submissions", "tablet_vote_ballots",
+                "shared_board_events", "role_reading_progress", "private_asset_dispatches", "phase_cue_playback", "secret_submissions", "tablet_vote_ballots",
                 "checkpoint_progress", "public_messages", "private_messages", "dm_conversations",
                 "events", "operation_receipts", "epistemic_ledger", "sessions",
             })
@@ -1013,7 +1013,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 command.Transaction = transaction;
                 command.CommandText =
                     "UPDATE secret_submissions SET revealed = 1 " +
-                    "WHERE session_id = $session AND phase_id = $phase AND submission_id = $submission";
+                    "WHERE session_id = $session AND phase_id = $phase AND submission_id = $submission AND revealed = 0";
                 command.Parameters.AddWithValue("$session", sessionId);
                 command.Parameters.AddWithValue("$phase", phaseId);
                 command.Parameters.AddWithValue("$submission", submissionId);
@@ -1222,6 +1222,111 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 CreatedAt = createdAt,
                 Blocks = blocks is { Count: > 0 } ? blocks : null,
             };
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<TabletShareCardMessages?> TryAppendPrivateCardShareAsync(
+        string sessionId,
+        string senderRoleId,
+        string senderText,
+        IReadOnlyList<ChatMessageBlock>? senderBlocks,
+        string targetRoleId,
+        string targetText,
+        IReadOnlyList<ChatMessageBlock>? targetBlocks,
+        Func<bool> isCurrent,
+        ConditionalPrivateMessageCommit commitIfCurrent,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)
+            || string.IsNullOrWhiteSpace(senderRoleId)
+            || string.IsNullOrWhiteSpace(targetRoleId)
+            || string.IsNullOrWhiteSpace(senderText)
+            || string.IsNullOrWhiteSpace(targetText))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "私聊出示线索卡缺少对局、角色或文本。");
+        }
+
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
+            if (!isCurrent()) return null;
+
+            async Task<long> NextSequenceAsync(string role)
+            {
+                await using var latest = connection.CreateCommand();
+                latest.Transaction = transaction;
+                latest.CommandText = "SELECT COALESCE(MAX(sequence), 0) FROM private_messages WHERE session_id = $session AND role_id = $role";
+                latest.Parameters.AddWithValue("$session", sessionId);
+                latest.Parameters.AddWithValue("$role", role);
+                return Convert.ToInt64(await latest.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) + 1;
+            }
+
+            var targetSequence = await NextSequenceAsync(targetRoleId).ConfigureAwait(false);
+            var senderSequence = await NextSequenceAsync(senderRoleId).ConfigureAwait(false);
+            var createdAt = DateTimeOffset.UtcNow;
+            var createdAtText = createdAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+
+            var trimmedTargetText = targetText.Trim();
+            var trimmedSenderText = senderText.Trim();
+            await InsertPrivateMessageAsync(
+                connection,
+                transaction,
+                sessionId,
+                targetRoleId,
+                targetSequence,
+                "assistant",
+                trimmedTargetText,
+                ChatMessageBlockJson.Serialize(targetBlocks),
+                createdAtText,
+                cancellationToken).ConfigureAwait(false);
+            await InsertPrivateMessageAsync(
+                connection,
+                transaction,
+                sessionId,
+                senderRoleId,
+                senderSequence,
+                "user",
+                trimmedSenderText,
+                ChatMessageBlockJson.Serialize(senderBlocks),
+                createdAtText,
+                cancellationToken).ConfigureAwait(false);
+
+            if (!isCurrent()) return null;
+            FaultInjector?.Invoke(TransactionFaultPoint.BeforeCommit);
+            if (!commitIfCurrent(isCurrent, () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                FaultInjector?.Invoke(TransactionFaultPoint.BeforePrivateMessageCommit);
+                transaction.Commit();
+            }))
+            {
+                return null;
+            }
+
+            var targetMessage = new PrivateMessage
+            {
+                Sequence = targetSequence,
+                Role = PrivateMessageRole.Assistant,
+                Content = trimmedTargetText,
+                CreatedAt = createdAt,
+                Blocks = targetBlocks is { Count: > 0 } ? targetBlocks : null,
+            };
+            var senderMessage = new PrivateMessage
+            {
+                Sequence = senderSequence,
+                Role = PrivateMessageRole.User,
+                Content = trimmedSenderText,
+                CreatedAt = createdAt,
+                Blocks = senderBlocks is { Count: > 0 } ? senderBlocks : null,
+            };
+            return new TabletShareCardMessages(targetMessage, senderMessage);
         }
         finally
         {
@@ -2404,19 +2509,43 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         }
     }
 
-    public async Task SaveReadingProgressAsync(
+    public Task SaveReadingProgressAsync(
         string sessionId,
         string roleId,
         long characterOffset,
         ReadingSettings settings,
+        CancellationToken cancellationToken) =>
+        SaveReadingProgressAsync(
+            sessionId,
+            roleId,
+            characterOffset,
+            settings,
+            static () => true,
+            static (isCurrent, commit) =>
+            {
+                if (!isCurrent()) return false;
+                commit();
+                return true;
+            },
+            cancellationToken);
+
+    public async Task<bool> SaveReadingProgressAsync(
+        string sessionId,
+        string roleId,
+        long characterOffset,
+        ReadingSettings settings,
+        Func<bool> isCurrent,
+        ConditionalReadingProgressCommit commitIfCurrent,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(roleId))
         {
-            return;
+            return false;
         }
 
         ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(isCurrent);
+        ArgumentNullException.ThrowIfNull(commitIfCurrent);
         var clamped = ReadingSettings.Clamp(settings);
         var safeOffset = Math.Max(0, characterOffset);
 
@@ -2425,31 +2554,47 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         try
         {
             await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = connection.CreateCommand();
-            command.CommandText =
-                "INSERT INTO role_reading_progress " +
-                "(session_id, role_id, character_offset, font_size, line_spacing, focus_mode, prefer_text, source_page_number, columns, updated_at) " +
-                "VALUES ($session, $role, $offset, $fontSize, $lineSpacing, $focusMode, $preferText, $sourcePage, $columns, $updatedAt) " +
-                "ON CONFLICT (session_id, role_id) DO UPDATE SET " +
-                "character_offset = excluded.character_offset, " +
-                "font_size = excluded.font_size, " +
-                "line_spacing = excluded.line_spacing, " +
-                "focus_mode = excluded.focus_mode, " +
-                "prefer_text = excluded.prefer_text, " +
-                "source_page_number = excluded.source_page_number, " +
-                "columns = excluded.columns, " +
-                "updated_at = excluded.updated_at";
-            command.Parameters.AddWithValue("$session", sessionId);
-            command.Parameters.AddWithValue("$role", roleId);
-            command.Parameters.AddWithValue("$offset", safeOffset);
-            command.Parameters.AddWithValue("$fontSize", clamped.FontSize);
-            command.Parameters.AddWithValue("$lineSpacing", clamped.LineSpacing);
-            command.Parameters.AddWithValue("$focusMode", clamped.FocusMode ? 1 : 0);
-            command.Parameters.AddWithValue("$preferText", clamped.PreferText ? 1 : 0);
-            command.Parameters.AddWithValue("$sourcePage", clamped.SourcePageNumber);
-            command.Parameters.AddWithValue("$columns", clamped.Columns);
-            command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
+            if (!isCurrent())
+            {
+                return false;
+            }
+
+            await using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    "INSERT INTO role_reading_progress " +
+                    "(session_id, role_id, character_offset, font_size, line_spacing, focus_mode, prefer_text, source_page_number, columns, updated_at) " +
+                    "VALUES ($session, $role, $offset, $fontSize, $lineSpacing, $focusMode, $preferText, $sourcePage, $columns, $updatedAt) " +
+                    "ON CONFLICT (session_id, role_id) DO UPDATE SET " +
+                    "character_offset = excluded.character_offset, " +
+                    "font_size = excluded.font_size, " +
+                    "line_spacing = excluded.line_spacing, " +
+                    "focus_mode = excluded.focus_mode, " +
+                    "prefer_text = excluded.prefer_text, " +
+                    "source_page_number = excluded.source_page_number, " +
+                    "columns = excluded.columns, " +
+                    "updated_at = excluded.updated_at";
+                command.Parameters.AddWithValue("$session", sessionId);
+                command.Parameters.AddWithValue("$role", roleId);
+                command.Parameters.AddWithValue("$offset", safeOffset);
+                command.Parameters.AddWithValue("$fontSize", clamped.FontSize);
+                command.Parameters.AddWithValue("$lineSpacing", clamped.LineSpacing);
+                command.Parameters.AddWithValue("$focusMode", clamped.FocusMode ? 1 : 0);
+                command.Parameters.AddWithValue("$preferText", clamped.PreferText ? 1 : 0);
+                command.Parameters.AddWithValue("$sourcePage", clamped.SourcePageNumber);
+                command.Parameters.AddWithValue("$columns", clamped.Columns);
+                command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return commitIfCurrent(isCurrent, () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                FaultInjector?.Invoke(TransactionFaultPoint.BeforeCommit);
+                transaction.Commit();
+            });
         }
         finally
         {
@@ -2533,6 +2678,146 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             ? parsed
             : DateTimeOffset.MinValue;
         return new RoleReadingProgressRecord(sessionId, roleId, offset, settings, updatedAt);
+    }
+
+    public async Task<IReadOnlyList<SharedBoardEventRecord>> ReadSharedBoardEventsAsync(
+        string sessionId,
+        int generation,
+        long afterSeq,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return [];
+        }
+
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT seq, session_id, generation, event_id, client_op_id, kind, author_role_id, payload_json, created_at " +
+            "FROM shared_board_events " +
+            "WHERE session_id = $session AND generation = $generation AND seq > $afterSeq " +
+            "ORDER BY seq ASC";
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$generation", generation);
+        command.Parameters.AddWithValue("$afterSeq", Math.Max(0, afterSeq));
+
+        var list = new List<SharedBoardEventRecord>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(ReadSharedBoardEvent(reader));
+        }
+        return list;
+    }
+
+    public async Task<SharedBoardAppendResult> AppendSharedBoardEventAsync(
+        SharedBoardEventWrite write,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
+
+            await using (var existingCmd = connection.CreateCommand())
+            {
+                existingCmd.Transaction = transaction;
+                existingCmd.CommandText =
+                    "SELECT seq, session_id, generation, event_id, client_op_id, kind, author_role_id, payload_json, created_at " +
+                    "FROM shared_board_events " +
+                    "WHERE session_id = $session AND generation = $generation AND client_op_id = $clientOpId " +
+                    "LIMIT 1";
+                existingCmd.Parameters.AddWithValue("$session", write.SessionId);
+                existingCmd.Parameters.AddWithValue("$generation", write.Generation);
+                existingCmd.Parameters.AddWithValue("$clientOpId", write.ClientOpId);
+                await using var reader = await existingCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    var existing = ReadSharedBoardEvent(reader);
+                    await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    return new SharedBoardAppendResult(existing, Deduplicated: true);
+                }
+            }
+
+            long nextSeq;
+            await using (var maxCmd = connection.CreateCommand())
+            {
+                maxCmd.Transaction = transaction;
+                maxCmd.CommandText =
+                    "SELECT COALESCE(MAX(seq), 0) + 1 FROM shared_board_events " +
+                    "WHERE session_id = $session AND generation = $generation";
+                maxCmd.Parameters.AddWithValue("$session", write.SessionId);
+                maxCmd.Parameters.AddWithValue("$generation", write.Generation);
+                nextSeq = Convert.ToInt64(await maxCmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+                    System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            var createdAtStr = write.CreatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+            await using (var insertCmd = connection.CreateCommand())
+            {
+                insertCmd.Transaction = transaction;
+                insertCmd.CommandText =
+                    "INSERT INTO shared_board_events " +
+                    "(session_id, generation, seq, event_id, client_op_id, kind, author_role_id, payload_json, created_at) " +
+                    "VALUES ($session, $generation, $seq, $eventId, $clientOpId, $kind, $authorRoleId, $payloadJson, $createdAt)";
+                insertCmd.Parameters.AddWithValue("$session", write.SessionId);
+                insertCmd.Parameters.AddWithValue("$generation", write.Generation);
+                insertCmd.Parameters.AddWithValue("$seq", nextSeq);
+                insertCmd.Parameters.AddWithValue("$eventId", write.EventId);
+                insertCmd.Parameters.AddWithValue("$clientOpId", write.ClientOpId);
+                insertCmd.Parameters.AddWithValue("$kind", write.Kind);
+                insertCmd.Parameters.AddWithValue("$authorRoleId", write.AuthorRoleId);
+                insertCmd.Parameters.AddWithValue("$payloadJson", write.PayloadJson);
+                insertCmd.Parameters.AddWithValue("$createdAt", createdAtStr);
+                await insertCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return new SharedBoardAppendResult(new SharedBoardEventRecord
+            {
+                Seq = nextSeq,
+                SessionId = write.SessionId,
+                Generation = write.Generation,
+                EventId = write.EventId,
+                ClientOpId = write.ClientOpId,
+                Kind = write.Kind,
+                AuthorRoleId = write.AuthorRoleId,
+                PayloadJson = write.PayloadJson,
+                CreatedAt = write.CreatedAt,
+            }, Deduplicated: false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    private static SharedBoardEventRecord ReadSharedBoardEvent(SqliteDataReader reader)
+    {
+        var createdAt = DateTimeOffset.TryParse(
+            reader.GetString(8),
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.RoundtripKind,
+            out var parsed)
+            ? parsed
+            : DateTimeOffset.MinValue;
+        return new SharedBoardEventRecord
+        {
+            Seq = reader.GetInt64(0),
+            SessionId = reader.GetString(1),
+            Generation = reader.GetInt32(2),
+            EventId = reader.GetString(3),
+            ClientOpId = reader.GetString(4),
+            Kind = reader.GetString(5),
+            AuthorRoleId = reader.GetString(6),
+            PayloadJson = reader.GetString(7),
+            CreatedAt = createdAt,
+        };
     }
 
     private static string LoadSchema() => SqliteSchemaSql.Text;

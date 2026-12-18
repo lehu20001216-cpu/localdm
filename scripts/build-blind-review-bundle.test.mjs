@@ -229,7 +229,8 @@ test('stripIdentifyingMetadata and scanForMetadataLeaks handle non-ASCII/Chinese
   assert.equal(leak.findings.filter(f => f.kind === 'author-name').length, 2)
 })
 
-test('buildBlindReviewBundle sorts files by deterministic code-point order and CLI scrubs PR_AUTHOR_LOGIN', t => {
+// Windows 文件系统不分大小写，A.txt 与 a.txt 无法并存，这条只在 Linux CI 上跑
+test('buildBlindReviewBundle sorts files by deterministic code-point order and CLI scrubs PR_AUTHOR_LOGIN', { skip: process.platform === 'win32' && '大小写不敏感的文件系统' }, t => {
   const { root, git, baseSha } = initTempRepo(t)
 
   git(['checkout', '-qb', 'feat/sort-and-cli'])
@@ -246,7 +247,7 @@ test('buildBlindReviewBundle sorts files by deterministic code-point order and C
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdm-bundle-cli-'))
   t.after(() => fs.rmSync(outDir, { recursive: true, force: true }))
 
-  const scriptPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), 'build-blind-review-bundle.mjs')
+  const scriptPath = path.resolve(import.meta.dirname, 'build-blind-review-bundle.mjs')
   const stdout = execFileSync(
     process.execPath,
     [scriptPath, '--repo', root, '--base', baseSha, '--head', headSha, '--out-dir', outDir, '--json'],

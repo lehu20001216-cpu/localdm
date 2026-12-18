@@ -38,6 +38,8 @@ type P5SettingsProps = EffortProps & {
   micOptions: string[]
   micLevel: number
   validationMessage?: string
+  saveError?: string
+  generalSaved?: boolean
   updateImmediate: <K extends keyof PcSettingsInput>(key: K, value: PcSettingsInput[K]) => void
   updateNumber: (key: 'contextTokens' | 'dictationVadSilenceMs', value: number) => void
   flushNumber: (key: 'contextTokens' | 'dictationVadSilenceMs') => void
@@ -112,16 +114,16 @@ function hasBrandLogo(id: string): boolean {
   return lower.includes('claude') || lower.includes('codex') || lower.includes('gpt') || lower.includes('openai')
 }
 
-function ModelItemMark({ id, rawName }: { id: string; rawName: string }) {
+function ModelItemMark({ id, rawName, decorative = false }: { id: string; rawName: string; decorative?: boolean }) {
   if (hasBrandLogo(id)) {
     return (
       <span className="host-model-mark">
-        <BrandLogo id={id} />
+        <BrandLogo id={id} decorative={decorative} />
         <span>{displayHostModel(rawName)}</span>
       </span>
     )
   }
-  return <HostModelMark label={rawName} />
+  return <HostModelMark label={rawName} decorative={decorative} />
 }
 
 function wavBars(seed: number, count: number, amp = 1) {
@@ -148,12 +150,6 @@ const zoomOptions = [
 
 function isModelVoiceSelected(v: PcSettingsInput): boolean {
   return !!v.modelId && v.modelId !== 'none' && !!v.voiceId && v.voiceId !== 'none'
-}
-
-function hasValidNumbers(v: PcSettingsInput): boolean {
-  const vad = v.dictationVadSilenceMs ?? 420
-  return Number.isSafeInteger(v.contextTokens) && v.contextTokens >= 8192 && v.contextTokens <= 2000000 &&
-    Number.isSafeInteger(vad) && vad >= 300 && vad <= 3000
 }
 
 function formatContextTokens(tokens: number): string {
@@ -367,7 +363,6 @@ function V2ModelPicker({
             type="button"
             className="mt"
             data-slot="select-trigger"
-            aria-label="模型选择"
             aria-haspopup="dialog"
             aria-expanded={open}
             aria-controls={open ? listboxId : undefined}
@@ -378,10 +373,11 @@ function V2ModelPicker({
               <span>未选择</span>
             ) : (
               <>
-                <ModelItemMark id={current.value} rawName={current.rawName} />
+                <ModelItemMark id={current.value} rawName={current.rawName} decorative />
                 {current.disabled ? <em>（当前不可用）</em> : <em>{levels[effort ?? 'default']}</em>}
               </>
             )}
+            <span className="sr-only">，模型选择</span>
             <V2Svg path={ICON_DOWN} className="i" />
           </button>
         </DialogTrigger>
@@ -446,7 +442,7 @@ function V2ModelPicker({
                     key={option.value}
                     type="button"
                     role="option"
-                    aria-label={option.label}
+                    aria-label={option.value === 'none' ? '未选择' : option.label}
                     aria-selected={value === option.value}
                     disabled={option.disabled}
                     className={value === option.value ? 'on' : ''}
@@ -460,7 +456,7 @@ function V2ModelPicker({
                       <span>未选择</span>
                     ) : (
                       <>
-                        <ModelItemMark id={option.value} rawName={option.rawName} />
+                        <ModelItemMark id={option.value} rawName={option.rawName} decorative />
                         {option.disabled ? <span>（当前不可用）</span> : null}
                       </>
                     )}
@@ -516,6 +512,8 @@ export function P5Settings({
   micOptions,
   micLevel,
   validationMessage,
+  saveError: saveErrorProp,
+  generalSaved,
   updateImmediate,
   updateNumber,
   flushNumber,
@@ -551,22 +549,18 @@ export function P5Settings({
   const voicePreviewSeenSpeakingRef = useRef(false)
   const voiceTimerRef = useRef<number | null>(null)
   const [voiceDeleteError, setVoiceDeleteError] = useState('')
-  const [checks, setChecks] = useState<{ status: 'idle' | 'running' | 'ok' | 'warn'; detail: string; ms?: number; duration?: number }[]>([])
   const [checking, setChecking] = useState(false)
+  const [diagRequested, setDiagRequested] = useState(false)
   const [hostDiagFailed, setHostDiagFailed] = useState(false)
-  const [mineruProbeActive, setMineruProbeActive] = useState(false)
+  const [mineruProbeResult, setMineruProbeResult] = useState<{ status: 'ok' | 'warn'; detail: string; ms: number } | null>(null)
   const lastHostDiagCheckedAtRef = useRef<string | null | undefined>(setup.diagnostics?.checkedAt)
-  const [checkSummary, setCheckSummary] = useState('尚未运行检查')
   const [copiedRecovery, setCopiedRecovery] = useState<string | null>(null)
-  const checkTimersRef = useRef<number[]>([])
   const [openPrompts, setOpenPrompts] = useState<string[]>([])
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null)
   const copyTimerRef = useRef<number | null>(null)
   const [narrationSize, setNarrationSize] = useNarrationSize()
-  const [saveError, setSaveError] = useState('')
+  const [localSaveError, setLocalSaveError] = useState('')
   const [tabletError, setTabletError] = useState('')
-  const [holdAttemptKeys, setHoldAttemptKeys] = useState<Record<string, number>>({})
-  const fallbackNumTimerRef = useRef<number | null>(null)
   const dirtyNumberRef = useRef<'contextTokens' | 'dictationVadSilenceMs' | null>(null)
   const latestInputRef = useRef({ value, activeMic, setup, micOptions })
   latestInputRef.current = { value, activeMic, setup, micOptions }
@@ -574,6 +568,94 @@ export function P5Settings({
   flushNumberRef.current = flushNumber
   const runRef = useRef(run)
   runRef.current = run
+  const serverSpeechSpeed = typeof setup.speechSpeed === 'number' && Number.isFinite(setup.speechSpeed)
+    ? Math.round(Math.min(1.5, Math.max(0.8, setup.speechSpeed)) * 100) / 100
+    : 1
+  const [speedDraft, setSpeedDraft] = useState(serverSpeechSpeed)
+  const serverSpeechSpeedRef = useRef(serverSpeechSpeed)
+  serverSpeechSpeedRef.current = serverSpeechSpeed
+  const speedDraggingRef = useRef(false)
+  const speedTimerRef = useRef<number | null>(null)
+  const speedInFlightRef = useRef(false)
+  const speedPendingRef = useRef<number | null>(null)
+  const speedLastSentRef = useRef<number | null>(serverSpeechSpeed)
+  const speedMountedRef = useRef(true)
+
+  const dispatchSpeechSpeed = (speed: number) => {
+    speedInFlightRef.current = true
+    speedLastSentRef.current = speed
+    void runRef.current({ command: 'host.set-speech-speed', payload: { speed } }).then(ok => {
+      speedInFlightRef.current = false
+      if (!ok) {
+        speedLastSentRef.current = null
+      }
+      if (speedPendingRef.current !== null && speedTimerRef.current === null) {
+        const next = speedPendingRef.current
+        speedPendingRef.current = null
+        if (next !== speedLastSentRef.current) {
+          dispatchSpeechSpeed(next)
+          return
+        }
+      }
+      if (!ok && speedMountedRef.current && !speedDraggingRef.current && speedPendingRef.current === null) {
+        setSpeedDraft(serverSpeechSpeedRef.current)
+      }
+    }).catch(() => {
+      speedInFlightRef.current = false
+      speedLastSentRef.current = null
+      if (speedPendingRef.current !== null && speedTimerRef.current === null) {
+        const next = speedPendingRef.current
+        speedPendingRef.current = null
+        dispatchSpeechSpeed(next)
+        return
+      }
+      if (speedMountedRef.current && !speedDraggingRef.current && speedPendingRef.current === null) {
+        setSpeedDraft(serverSpeechSpeedRef.current)
+      }
+    })
+  }
+
+  const handleSpeedDraftChange = (next: number) => {
+    const clamped = Math.round(Math.min(1.5, Math.max(0.8, next)) * 100) / 100
+    setSpeedDraft(clamped)
+    speedPendingRef.current = clamped
+    if (speedTimerRef.current !== null) {
+      window.clearTimeout(speedTimerRef.current)
+    }
+    speedTimerRef.current = window.setTimeout(() => {
+      speedTimerRef.current = null
+      if (!speedInFlightRef.current && speedPendingRef.current !== null) {
+        const target = speedPendingRef.current
+        speedPendingRef.current = null
+        if (target !== speedLastSentRef.current) {
+          dispatchSpeechSpeed(target)
+        }
+      }
+    }, 160)
+  }
+
+  const flushSpeechSpeed = () => {
+    speedDraggingRef.current = false
+    if (speedTimerRef.current !== null) {
+      window.clearTimeout(speedTimerRef.current)
+      speedTimerRef.current = null
+    }
+    if (!speedInFlightRef.current && speedPendingRef.current !== null) {
+      const target = speedPendingRef.current
+      speedPendingRef.current = null
+      if (target !== speedLastSentRef.current) {
+        dispatchSpeechSpeed(target)
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (speedDraggingRef.current || speedTimerRef.current !== null || speedInFlightRef.current || speedPendingRef.current !== null) {
+      return
+    }
+    setSpeedDraft(serverSpeechSpeed)
+    speedLastSentRef.current = serverSpeechSpeed
+  }, [serverSpeechSpeed])
 
   const inVoiceView = voiceOpen || Boolean(setup.recordingVoice)
   const [brokenSeat, setBrokenSeat] = useState('')
@@ -658,21 +740,27 @@ export function P5Settings({
     setLocalTheme(activeLightTheme ? 'day' : 'night')
   }, [activeLightTheme])
 
-  useEffect(() => () => {
-    if (voiceTimerRef.current !== null) window.clearTimeout(voiceTimerRef.current)
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
-    checkTimersRef.current.forEach(timer => window.clearTimeout(timer))
-    underRef.current?.remove()
-    if (fallbackNumTimerRef.current !== null) {
-      window.clearTimeout(fallbackNumTimerRef.current)
-      fallbackNumTimerRef.current = null
-      const latest = latestInputRef.current
-      if (!isModelVoiceSelected(latest.value) && !latest.setup.busy && hasValidNumbers(latest.value)) {
-        const mic = latest.micOptions.includes(latest.value.dictationDevice ?? '') ? (latest.value.dictationDevice ?? '系统默认') : latest.activeMic
-        void runRef.current({ command: 'settings.save', payload: { ...latest.value, dictationDevice: mic } })
+  useEffect(() => {
+    speedMountedRef.current = true
+    return () => {
+      speedMountedRef.current = false
+      speedDraggingRef.current = false
+      if (voiceTimerRef.current !== null) window.clearTimeout(voiceTimerRef.current)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      underRef.current?.remove()
+      if (speedTimerRef.current !== null) {
+        window.clearTimeout(speedTimerRef.current)
+        speedTimerRef.current = null
       }
-    } else if (dirtyNumberRef.current !== null) {
-      flushNumberRef.current(dirtyNumberRef.current)
+      if (speedPendingRef.current !== null && speedPendingRef.current !== speedLastSentRef.current) {
+        const finalSpeed = speedPendingRef.current
+        speedPendingRef.current = null
+        speedLastSentRef.current = finalSpeed
+        void runRef.current({ command: 'host.set-speech-speed', payload: { speed: finalSpeed } })
+      }
+      if (dirtyNumberRef.current !== null) {
+        flushNumberRef.current(dirtyNumberRef.current)
+      }
     }
   }, [])
 
@@ -722,8 +810,11 @@ export function P5Settings({
   const dictationMode = value.dictationMode ?? 'Vad'
   const activeZoom = zoomOptions.find(option => Math.abs(Number(option.value) - value.zoom) < 0.01)?.value ?? ''
   const hasSelection = isModelVoiceSelected(value)
+  const effectiveSaveError = saveErrorProp || localSaveError
   const fallbackStatus = !hasSelection
-    ? '尚未选择模型或音色：常规外观、字幕与听写设置仍会自动保存。'
+    ? (generalSaved
+        ? '常规外观、字幕与听写设置已自动保存；开局前需先选择模型与音色。'
+        : '尚未选择模型或音色：常规外观、字幕与听写设置仍会自动保存。')
     : setup.status && setup.status !== '就绪' && setup.status !== '已就绪' && setup.status !== '已保存' ? setup.status : ''
   const roles = state.tablet?.roles ?? []
   const hasValidVoiceSelected = Boolean(value.voiceId && value.voiceId !== 'none' && setup.voices.some(v => v.id === value.voiceId))
@@ -736,56 +827,24 @@ export function P5Settings({
     { id: 'flow', title: '流程推进与纠偏', path: 'prompts/phase_flow.md', text: setup.flowPrompt ?? '' },
   ]
 
-  function saveDirect(next: PcSettingsInput) {
-    const mic = micOptions.includes(next.dictationDevice ?? '') ? (next.dictationDevice ?? '系统默认') : activeMic
-    void run({ command: 'settings.save', payload: { ...next, dictationDevice: mic } }).then(ok => {
-      setSaveError(ok ? '' : '设置未能保存到宿主，请检查状态后重试。')
-    })
-  }
-
   function commitImmediate<K extends keyof PcSettingsInput>(key: K, nextVal: PcSettingsInput[K]) {
-    if (fallbackNumTimerRef.current !== null) {
-      window.clearTimeout(fallbackNumTimerRef.current)
-      fallbackNumTimerRef.current = null
-    }
     dirtyNumberRef.current = null
     const next = { ...latestInputRef.current.value, [key]: nextVal }
     latestInputRef.current.value = next
-    setSaveError('')
+    setLocalSaveError('')
     updateImmediate(key, nextVal)
-    if (!isModelVoiceSelected(next) && !setup.busy && hasValidNumbers(next)) {
-      saveDirect(next)
-    }
   }
 
   function commitNumber(key: 'contextTokens' | 'dictationVadSilenceMs', nextVal: number) {
     const next = { ...latestInputRef.current.value, [key]: nextVal }
     latestInputRef.current.value = next
     dirtyNumberRef.current = key
+    setLocalSaveError('')
     updateNumber(key, nextVal)
-    if (fallbackNumTimerRef.current !== null) {
-      window.clearTimeout(fallbackNumTimerRef.current)
-      fallbackNumTimerRef.current = null
-    }
-    if (!isModelVoiceSelected(next) && !setup.busy && hasValidNumbers(next)) {
-      fallbackNumTimerRef.current = window.setTimeout(() => {
-        fallbackNumTimerRef.current = null
-        dirtyNumberRef.current = null
-        saveDirect(latestInputRef.current.value)
-      }, 350)
-    }
   }
 
   function commitFlushNumber(key: 'contextTokens' | 'dictationVadSilenceMs') {
     dirtyNumberRef.current = null
-    if (fallbackNumTimerRef.current !== null) {
-      window.clearTimeout(fallbackNumTimerRef.current)
-      fallbackNumTimerRef.current = null
-      const next = latestInputRef.current.value
-      if (!isModelVoiceSelected(next) && !setup.busy && hasValidNumbers(next)) {
-        saveDirect(next)
-      }
-    }
     flushNumber(key)
   }
 
@@ -884,15 +943,31 @@ export function P5Settings({
     }
   }
 
-  function toggleTabletEdit(operation: 'device-admin' | 'grant' | 'release-role' | 'clear-admins', row: number, column = 0, desired = true, deviceId?: string) {
+  function toggleTabletEdit(
+    operation:
+      | 'device-admin'
+      | 'grant'
+      | 'release-role'
+      | 'clear-admins'
+      | 'generate-takeover-pin'
+      | 'revoke-takeover-pin'
+      | 'check-firewall'
+      | 'configure-firewall'
+      | 'copy-firewall-command'
+      | 'open-firewall-settings',
+    row = 0,
+    column = 0,
+    desired = true,
+  ): Promise<boolean> {
     setTabletError('')
-    void run({ command: 'tablet.edit', payload: { operation, row, column, desired } }).then(ok => {
+    return run({ command: 'tablet.edit', payload: { operation, row, column, desired } }).then(ok => {
       if (!ok) {
-        if (operation === 'device-admin' && !desired && deviceId) {
-          setHoldAttemptKeys(prev => ({ ...prev, [deviceId]: (prev[deviceId] ?? 0) + 1 }))
-        }
         setTabletError('平板操作未生效，请重试。')
       }
+      return ok
+    }, () => {
+      setTabletError('平板操作未生效，请重试。')
+      return false
     })
   }
 
@@ -904,114 +979,52 @@ export function P5Settings({
     if (nextCheckedAt && nextCheckedAt !== lastHostDiagCheckedAtRef.current) {
       lastHostDiagCheckedAtRef.current = nextCheckedAt
       setHostDiagFailed(false)
-      setMineruProbeActive(false)
+      setMineruProbeResult(null)
     }
   }, [setup.diagnostics?.checkedAt])
 
   async function runDiagnostics() {
-    if (checking) return
+    if (checking || setup.diagnostics?.checking) return
     setChecking(true)
     setHostDiagFailed(false)
-    setMineruProbeActive(false)
+    setMineruProbeResult(null)
     lastHostDiagCheckedAtRef.current = latestInputRef.current.setup.diagnostics?.checkedAt
-    setCheckSummary('正在逐项检查本地依赖与接口')
-    setChecks([
-      { status: 'running', detail: '正在检查 OCR 解释器…' },
-      { status: 'running', detail: '正在检查 MinerU 4.0.1 隐私预检…' },
-      { status: 'running', detail: '正在检查可用音色…' },
-      { status: 'running', detail: '正在检查本机听写与麦克风…' },
-      { status: 'running', detail: '正在检查模型通道…' },
-    ])
     playUiSound('tap')
-
-    const measure = async (fn: () => Promise<boolean>) => {
-      const start = performance.now()
-      try {
-        const ok = await fn()
-        return { ok, ms: Math.max(0, Math.round(performance.now() - start)), failed: false }
-      } catch {
-        return { ok: false, ms: Math.max(0, Math.round(performance.now() - start)), failed: true }
-      }
-    }
 
     const measureMineru = async () => {
       if (!checkMineruReadiness) return null
       const start = performance.now()
       try {
         const result = await checkMineruReadiness()
-        return { result, ms: result.elapsedMs ?? Math.max(0, Math.round(performance.now() - start)), failed: false }
+        const ms = result.elapsedMs ?? Math.max(0, Math.round(performance.now() - start))
+        const ok = result.status === 'ready' && result.verified
+        const detail = `${result.summary}${result.errorCode && result.errorCode !== 'OK' ? ` (${result.errorCode})` : ''}`
+        return { status: (ok ? 'ok' : 'warn') as 'ok' | 'warn', detail, ms }
       } catch {
-        return { result: null, ms: Math.max(0, Math.round(performance.now() - start)), failed: true }
+        return { status: 'warn' as const, detail: 'MinerU 实时探测未通过', ms: Math.max(0, Math.round(performance.now() - start)) }
       }
     }
 
-    const [hostDiagRes, mineruProbeRes, voiceRes, micRes, modelRes] = await Promise.all([
-      measure(() => run({ command: 'settings.check-diagnostics', payload: {} })),
-      measureMineru(),
-      measure(() => run({ command: 'settings.check-voices', payload: {} })),
-      measure(() => run({ command: 'settings.refresh-microphones', payload: {} })),
-      measure(() => run({ command: 'settings.refresh-models', payload: {} })),
-    ])
-
-    const { setup: currentSetup, micOptions: currentMics } = latestInputRef.current
-    const diag = currentSetup.diagnostics
-    const hostDiagNotOk = hostDiagRes.failed || !hostDiagRes.ok
-    setHostDiagFailed(hostDiagNotOk)
-    if (mineruProbeRes) {
-      setMineruProbeActive(true)
+    let hostOk = false
+    let mineruProbe: { status: 'ok' | 'warn'; detail: string; ms: number } | null = null
+    try {
+      const [ok, probe] = await Promise.all([
+        run({ command: 'settings.check-diagnostics', payload: {} }).catch(() => false),
+        measureMineru(),
+      ])
+      hostOk = ok
+      mineruProbe = probe
+    } finally {
+      setHostDiagFailed(!hostOk)
+      if (hostOk) {
+        setDiagRequested(true)
+      }
+      if (mineruProbe) {
+        setMineruProbeResult(mineruProbe)
+      }
+      setChecking(false)
+      playUiSound('done')
     }
-
-    const ocrEval = hostDiagNotOk
-      ? { ok: false, detail: '宿主诊断未完成', ms: hostDiagRes.ms }
-      : diag?.ocr
-        ? { ok: diag.ocr.status === 'ok', detail: diag.ocr.summary, ms: diag.ocr.elapsedMs }
-        : {
-            ok: Boolean(currentSetup.ocrPythonPath),
-            detail: currentSetup.ocrPythonPath ? `已指定 OCR 解释器：${currentSetup.ocrPythonPath}` : '未单独指定 OCR 解释器（扫描件将尝试 MinerU 或系统 python）',
-            ms: hostDiagRes.ms,
-          }
-
-    const mineruEval = mineruProbeRes
-      ? mineruProbeRes.failed || !mineruProbeRes.result
-        ? { ok: false, detail: 'MinerU 实时探测未通过', ms: mineruProbeRes.ms }
-        : {
-            ok: mineruProbeRes.result.status === 'ready' && mineruProbeRes.result.verified,
-            detail: `${mineruProbeRes.result.summary}${mineruProbeRes.result.errorCode && mineruProbeRes.result.errorCode !== 'OK' ? ` (${mineruProbeRes.result.errorCode})` : ''}`,
-            ms: mineruProbeRes.ms,
-          }
-      : hostDiagNotOk
-        ? { ok: false, detail: '宿主诊断未完成', ms: hostDiagRes.ms }
-        : diag?.mineru
-          ? { ok: diag.mineru.status === 'ok', detail: `${diag.mineru.summary}${diag.mineru.errorCode && diag.mineru.errorCode !== 'OK' ? ` (${diag.mineru.errorCode})` : ''}`, ms: diag.mineru.elapsedMs }
-          : (currentSetup.mineruAvailable ?? Boolean(currentSetup.mineruExecutable))
-            ? { ok: true, detail: `MinerU ${currentSetup.mineruExecutable ? '自定义路径' : '默认路径'}可用`, ms: hostDiagRes.ms }
-            : { ok: false, detail: currentSetup.mineruExecutable ? '指定路径下未找到 MinerU' : '默认位置未找到 MinerU 4.0.1；可指定文档工具路径', ms: hostDiagRes.ms }
-
-    const voiceEval = voiceRes.failed || !voiceRes.ok
-      ? { ok: false, detail: '音色检测请求未通过', ms: voiceRes.ms }
-      : { ok: currentSetup.voices.length > 0, detail: currentSetup.voices.length > 0 ? `${currentSetup.voices.length} 个可用音色已列出` : '未发现可用音色', ms: voiceRes.ms }
-
-    const dictationEval = diag?.dictation
-      ? { ok: diag.dictation.status === 'ok' && micRes.ok, detail: `${diag.dictation.summary} · ${currentMics.length} 个麦克风`, ms: Math.max(diag.dictation.elapsedMs, micRes.ms) }
-      : micRes.failed || !micRes.ok
-        ? { ok: false, detail: '麦克风刷新请求未通过', ms: micRes.ms }
-        : { ok: currentSetup.dictationAvailable !== false, detail: currentSetup.dictationAvailable === false ? '宿主报告当前不可用（请检查 Qwen3-ASR 0.6B 模型）' : `${currentMics.length} 个麦克风设备`, ms: micRes.ms }
-
-    const hasAvailableModel = currentSetup.models.some(model => model.availability !== 'Unavailable')
-    const modelEval = modelRes.failed || !modelRes.ok
-      ? { ok: false, detail: '模型刷新请求未通过', ms: modelRes.ms }
-      : { ok: hasAvailableModel, detail: hasAvailableModel ? '发现可用模型通道' : '未发现可用模型', ms: modelRes.ms }
-
-    const nextChecks = [ocrEval, mineruEval, voiceEval, dictationEval, modelEval].map(item => ({
-      status: (item.ok ? 'ok' : 'warn') as 'ok' | 'warn',
-      detail: item.detail,
-      ms: item.ms,
-    }))
-    const okCount = nextChecks.filter(item => item.status === 'ok').length
-    setChecks(nextChecks)
-    setCheckSummary(`${okCount} 项正常 · ${nextChecks.length - okCount} 项需关注`)
-    setChecking(false)
-    playUiSound('done')
   }
 
   async function copyRecoveryText(key: string, text: string) {
@@ -1022,7 +1035,7 @@ export function P5Settings({
       playUiSound('done')
       window.setTimeout(() => setCopiedRecovery(prev => (prev === key ? null : prev)), 1600)
     } catch {
-      setSaveError('剪贴板写入失败，请手动复制。')
+      setLocalSaveError('剪贴板写入失败，请手动复制。')
     }
   }
 
@@ -1035,7 +1048,7 @@ export function P5Settings({
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = window.setTimeout(() => setCopiedPrompt(null), 1500)
     } catch {
-      setSaveError('剪贴板写入失败，请手动复制。')
+      setLocalSaveError('剪贴板写入失败，请手动复制。')
     }
   }
 
@@ -1102,7 +1115,7 @@ export function P5Settings({
                         durationMs={900}
                         srSuffix="局后删除云端音色"
                         disabled={setup.busy || ['Playing', 'Paused'].includes(state.session.state)}
-                        onHoldComplete={() => void handleDeleteEnrollment()}
+                        onHoldComplete={() => handleDeleteEnrollment()}
                       >
                         <span className="o"><V2Svg path={ICON_BIN} /></span>
                         <span>按住删除</span>
@@ -1290,16 +1303,8 @@ export function P5Settings({
 
                     <V2Row label="朗读语速" description="实时调节主持人朗读速度，下一句起生效" testId="settings-row-speech-speed">
                       {(() => {
-                        const rawSpeed = typeof setup.speechSpeed === 'number' && Number.isFinite(setup.speechSpeed)
-                          ? Math.min(1.5, Math.max(0.8, setup.speechSpeed))
-                          : 1
-                        const speedPct = `${((rawSpeed - 0.8) / (1.5 - 0.8)) * 100}%`
-                        const speedLabel = `${rawSpeed.toFixed(2).replace(/0$/, '')}x`
-                        const applySpeed = (next: number) => {
-                          const clamped = Math.round(Math.min(1.5, Math.max(0.8, next)) * 100) / 100
-                          void run({ command: 'host.set-speech-speed', payload: { speed: clamped } })
-                          playUiSound('tap')
-                        }
+                        const speedPct = `${((speedDraft - 0.8) / (1.5 - 0.8)) * 100}%`
+                        const speedLabel = `${speedDraft.toFixed(2).replace(/0$/, '')}x`
                         return (
                           <>
                             <span className="rul" style={{ '--p': speedPct } as CSSProperties}>
@@ -1312,8 +1317,13 @@ export function P5Settings({
                                 min={0.8}
                                 max={1.5}
                                 step={0.05}
-                                value={rawSpeed}
-                                onChange={event => applySpeed(Number(event.currentTarget.value))}
+                                value={speedDraft}
+                                onPointerDown={() => { speedDraggingRef.current = true }}
+                                onPointerUp={flushSpeechSpeed}
+                                onPointerCancel={flushSpeechSpeed}
+                                onBlur={flushSpeechSpeed}
+                                onKeyUp={flushSpeechSpeed}
+                                onChange={event => handleSpeedDraftChange(Number(event.currentTarget.value))}
                               />
                             </span>
                             <span className="val num" data-testid="settings-speech-speed-value" style={{ whiteSpace: 'nowrap' }}>{speedLabel}</span>
@@ -1389,7 +1399,7 @@ export function P5Settings({
                         type="button"
                         className="cta s"
                         data-testid="dictation-mic-test"
-                        aria-label={setup.micTesting ? '停止测试' : '测试麦克风'}
+                        aria-label={setup.micTesting ? '停止测试麦克风' : '试音，测试麦克风'}
                         disabled={setup.busy || setup.dictationAvailable === false || isPending('settings.toggle-mic-test')}
                         aria-busy={isPending('settings.toggle-mic-test') || undefined}
                         onClick={() => fireLocked('settings.toggle-mic-test', () => run({ command: 'settings.toggle-mic-test', payload: { device: activeMic } }))}
@@ -1498,7 +1508,7 @@ export function P5Settings({
                             key={opt.value}
                             type="button"
                             data-testid={`appearance-narration-${opt.px}`}
-                            aria-label={opt.settingsLabel}
+                            aria-label={`字号 ${opt.settingsLabel}`}
                             aria-pressed={narrationSize === opt.value}
                             className={`gz gz-${opt.px}` + (narrationSize === opt.value ? ' on' : '')}
                             onClick={() => { setNarrationSize(opt.value); playUiSound('tap') }}
@@ -1586,14 +1596,14 @@ export function P5Settings({
                             <small><span>{device.roleName || '还没选角色'}</span>{' · '}<span>{device.online ? '在线' : '离线'}</span></small>
                             {device.online && (device.admin ? (
                               <HoldButton
-                                key={`${device.id}-${holdAttemptKeys[device.id] ?? 0}`}
+                                key={device.id}
                                 className="tx p5-hold"
                                 data-testid="tablet-revoke-hold"
                                 variant="ghost"
                                 tone="warning"
                                 size="sm"
                                 durationMs={900}
-                                onHoldComplete={() => toggleTabletEdit('device-admin', index, 0, false, device.id)}
+                                onHoldComplete={() => toggleTabletEdit('device-admin', index, 0, false)}
                               >
                                 按住撤销
                               </HoldButton>
@@ -1602,7 +1612,7 @@ export function P5Settings({
                                 type="button"
                                 className="tx"
                                 data-testid="tablet-grant-admin"
-                                onClick={() => toggleTabletEdit('device-admin', index, 0, true)}
+                                onClick={() => void toggleTabletEdit('device-admin', index, 0, true)}
                               >
                                 设为管理员
                               </button>
@@ -1636,6 +1646,127 @@ export function P5Settings({
                         <HoldButton className="tx" variant="ghost" durationMs={900} onHoldComplete={() => toggleTabletEdit('clear-admins', 0, 0, false)}>按住撤销全部</HoldButton>
                       </V2Row>
                     ) : null}
+
+                    {state.tablet?.running && state.tablet.takeoverPin && (
+                      <section className="p5-recovery-card p5-takeover-card" aria-label="管理员接管码" data-testid="settings-takeover-card">
+                        <div className="p5-recovery-head">
+                          <strong>管理员接管码</strong>
+                          {state.tablet.takeoverPin.isActive && state.tablet.takeoverPin.countdown && (
+                            <span className="p5-recovery-code" data-testid="settings-takeover-countdown">
+                              剩余 {state.tablet.takeoverPin.countdown}
+                            </span>
+                          )}
+                        </div>
+                        {state.tablet.takeoverPin.isActive && state.tablet.takeoverPin.activePin && (
+                          <output className="p5-takeover-pin" data-testid="settings-takeover-pin" aria-label={`管理员接管码 ${state.tablet.takeoverPin.activePin}`}>
+                            {state.tablet.takeoverPin.activePin}
+                          </output>
+                        )}
+                        <p className="p5-takeover-status" data-testid="settings-takeover-status">
+                          {state.tablet.takeoverPin.statusText}
+                        </p>
+                        {state.tablet.takeoverPin.isLockedOut && (
+                          <p role="alert" className="p5-takeover-lockout" data-testid="settings-takeover-lockout">
+                            接管码已因连续输错 5 次被锁定，请重新生成。
+                          </p>
+                        )}
+                        <div className="p5-recovery-actions">
+                          <button
+                            type="button"
+                            className="tx"
+                            data-testid="settings-takeover-generate"
+                            onClick={() => toggleTabletEdit('generate-takeover-pin', 0, 0, true)}
+                          >
+                            {state.tablet.takeoverPin.isActive ? '重新生成接管码' : '生成接管码'}
+                          </button>
+                          <button
+                            type="button"
+                            className="tx"
+                            data-testid="settings-takeover-revoke"
+                            disabled={!state.tablet.takeoverPin.isActive && !state.tablet.takeoverPin.isLockedOut}
+                            onClick={() => toggleTabletEdit('revoke-takeover-pin', 0, 0, false)}
+                          >
+                            撤销接管码
+                          </button>
+                        </div>
+                      </section>
+                    )}
+
+                    {state.tablet?.running && state.tablet.firewall && (
+                      <section className="p5-recovery-card p5-firewall-card" aria-label="局域网防火墙状态" data-testid="settings-firewall-card">
+                        <div className="p5-recovery-head">
+                          <strong>局域网防火墙状态</strong>
+                          <span className="p5-recovery-code" data-testid="settings-firewall-state">
+                            {state.tablet.firewall.state === 'Ready'
+                              ? '已放行'
+                              : state.tablet.firewall.state === 'Checking'
+                                ? '检测中'
+                                : state.tablet.firewall.state === 'UnsupportedPlatform'
+                                  ? '非 Windows'
+                                  : state.tablet.firewall.state === 'BlockedOrMissing' || state.tablet.firewall.state === 'Error'
+                                    ? '需处理'
+                                    : '未检测'}
+                          </span>
+                        </div>
+                        {state.tablet.firewall.statusText && (
+                          <p data-testid="settings-firewall-status">{state.tablet.firewall.statusText}</p>
+                        )}
+                        {state.tablet.firewall.hintText && (
+                          <p className="p5-firewall-hint" data-testid="settings-firewall-hint">{state.tablet.firewall.hintText}</p>
+                        )}
+                        {state.tablet.firewall.commandText && (
+                          <div className="p5-recovery-cmd">
+                            <code data-testid="settings-firewall-command">{state.tablet.firewall.commandText}</code>
+                            <button
+                              type="button"
+                              className="tx"
+                              data-testid="settings-firewall-copy"
+                              onClick={() => {
+                                toggleTabletEdit('copy-firewall-command', 0, 0, true)
+                                if (state.tablet?.firewall?.commandText) {
+                                  void navigator.clipboard?.writeText(state.tablet.firewall.commandText).catch(() => {})
+                                }
+                              }}
+                            >
+                              复制放行命令
+                            </button>
+                          </div>
+                        )}
+                        <div className="p5-recovery-actions">
+                          <button
+                            type="button"
+                            className="tx"
+                            data-testid="settings-firewall-check"
+                            disabled={state.tablet.firewall.isBusy}
+                            aria-busy={state.tablet.firewall.isBusy || undefined}
+                            onClick={() => toggleTabletEdit('check-firewall', 0, 0, true)}
+                          >
+                            {state.tablet.firewall.isBusy ? '检测中…' : '检测防火墙'}
+                          </button>
+                          {state.tablet.firewall.canConfigure && (
+                            <button
+                              type="button"
+                              className="tx"
+                              data-testid="settings-firewall-configure"
+                              disabled={state.tablet.firewall.isBusy}
+                              aria-busy={state.tablet.firewall.isBusy || undefined}
+                              onClick={() => toggleTabletEdit('configure-firewall', 0, 0, true)}
+                            >
+                              一键放行端口
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="tx"
+                            data-testid="settings-firewall-open-settings"
+                            onClick={() => toggleTabletEdit('open-firewall-settings', 0, 0, true)}
+                          >
+                            防火墙设置
+                          </button>
+                        </div>
+                      </section>
+                    )}
+
                     {tabletError && <p role="alert" className="v2-line-note">{tabletError}</p>}
 
                     <V2Row label="手机解锁后的专属卡" description="控制各角色手机解锁后的专属线索卡">
@@ -1680,21 +1811,31 @@ export function P5Settings({
 
                 {section === 'diagnostics' && (() => {
                   const hostChecking = Boolean(setup.diagnostics?.checking)
+                  const activeChecking = hostChecking || checking
+                  const runningDetails = [
+                    '正在检查 OCR 解释器…',
+                    '正在检查 MinerU 4.0.1 隐私预检…',
+                    '正在检查可用音色…',
+                    '正在检查本机听写与麦克风…',
+                    '正在检查模型通道…',
+                  ] as const
                   const resolvedChecks = diagRows.map(([, description], index) => {
-                    const liveItem = index === 0 ? setup.diagnostics?.ocr : index === 1 ? setup.diagnostics?.mineru : index === 3 ? setup.diagnostics?.dictation : undefined
-                    const isHostBackedRow = index === 0 || index === 1 || index === 3
-                    if (hostChecking && isHostBackedRow) {
-                      return {
-                        status: 'running' as const,
-                        detail: index === 0 ? '正在检查 OCR 解释器…' : index === 1 ? '正在检查 MinerU 4.0.1 隐私预检…' : '正在检查本机听写与麦克风…',
-                        ms: undefined as number | undefined,
-                        description,
-                      }
+                    const liveItem = index === 0
+                      ? setup.diagnostics?.ocr
+                      : index === 1
+                        ? setup.diagnostics?.mineru
+                        : index === 2
+                          ? setup.diagnostics?.voices
+                          : index === 3
+                            ? setup.diagnostics?.dictation
+                            : setup.diagnostics?.models
+                    if (index === 1 && mineruProbeResult && !activeChecking) {
+                      return { ...mineruProbeResult, description }
                     }
-                    if (liveItem && !((index === 0 || index === 1) && hostDiagFailed) && !(index === 1 && mineruProbeActive)) {
+                    if (liveItem && !hostDiagFailed) {
                       const summaryText = index === 1 && liveItem.errorCode && liveItem.errorCode !== 'OK'
                         ? `${liveItem.summary} (${liveItem.errorCode})`
-                        : index === 3 && micOptions.length > 0
+                        : index === 3 && micOptions.length > 0 && !liveItem.summary.includes('麦克风')
                           ? `${liveItem.summary} · ${micOptions.length} 个麦克风`
                           : liveItem.summary
                       return {
@@ -1704,9 +1845,68 @@ export function P5Settings({
                         description,
                       }
                     }
-                    const fallback = checks[index]
-                    if (fallback) {
-                      return { ...fallback, description }
+                    if (activeChecking) {
+                      return {
+                        status: 'running' as const,
+                        detail: runningDetails[index],
+                        ms: undefined as number | undefined,
+                        description,
+                      }
+                    }
+                    if (hostDiagFailed) {
+                      return {
+                        status: 'warn' as const,
+                        detail: '宿主诊断未完成',
+                        ms: undefined as number | undefined,
+                        description,
+                      }
+                    }
+                    if (diagRequested) {
+                      if (index === 0) {
+                        const ok = Boolean(setup.ocrPythonPath)
+                        return {
+                          status: (ok ? 'ok' : 'warn') as 'ok' | 'warn',
+                          detail: ok ? `已指定 OCR 解释器：${setup.ocrPythonPath}` : '未单独指定 OCR 解释器（扫描件将尝试 MinerU 或系统 python）',
+                          ms: undefined as number | undefined,
+                          description,
+                        }
+                      }
+                      if (index === 1) {
+                        const ok = Boolean(setup.mineruAvailable ?? setup.mineruExecutable)
+                        return {
+                          status: (ok ? 'ok' : 'warn') as 'ok' | 'warn',
+                          detail: ok
+                            ? `MinerU ${setup.mineruExecutable ? '自定义路径' : '默认路径'}可用`
+                            : setup.mineruExecutable ? '指定路径下未找到 MinerU' : '默认位置未找到 MinerU 4.0.1；可指定文档工具路径',
+                          ms: undefined as number | undefined,
+                          description,
+                        }
+                      }
+                      if (index === 2) {
+                        const ok = setup.voices.length > 0
+                        return {
+                          status: (ok ? 'ok' : 'warn') as 'ok' | 'warn',
+                          detail: ok ? `${setup.voices.length} 个可用音色已列出` : '未发现可用音色',
+                          ms: undefined as number | undefined,
+                          description,
+                        }
+                      }
+                      if (index === 3) {
+                        const ok = setup.dictationAvailable !== false
+                        return {
+                          status: (ok ? 'ok' : 'warn') as 'ok' | 'warn',
+                          detail: ok ? `${micOptions.length} 个麦克风设备` : '宿主报告当前不可用（请检查 Qwen3-ASR 0.6B 模型）',
+                          ms: undefined as number | undefined,
+                          description,
+                        }
+                      }
+                      const hasAvailableModel = setup.models.some(model => model.availability !== 'Unavailable')
+                      return {
+                        status: (hasAvailableModel ? 'ok' : 'warn') as 'ok' | 'warn',
+                        detail: hasAvailableModel ? '发现可用模型通道' : '未发现可用模型',
+                        ms: undefined as number | undefined,
+                        description,
+                      }
                     }
                     return {
                       status: 'idle' as const,
@@ -1718,16 +1918,17 @@ export function P5Settings({
                   const hasMeasured = resolvedChecks.some(item => item.status === 'ok' || item.status === 'warn')
                   const okCount = resolvedChecks.filter(item => item.status === 'ok').length
                   const warnCount = resolvedChecks.filter(item => item.status === 'warn').length
-                  const headerSummary = hostChecking || checking
+                  const checkedAt = setup.diagnostics?.checkedAt
+                  const headerSummary = activeChecking
                     ? '正在检查本机依赖…'
                     : hasMeasured
-                      ? `${okCount} 项正常 · ${warnCount} 项需关注`
-                      : checkSummary
+                      ? `${okCount} 项正常 · ${warnCount} 项需关注${checkedAt ? ` · ${checkedAt}` : ''}`
+                      : '尚未运行检查'
                   return (
                   <>
                     <div className="p5-dhead-bar">
                       <h2 data-testid="diagnostics-title">依赖与连接诊断</h2>
-                      <span>{headerSummary}</span>
+                      <span data-testid="diagnostics-summary">{headerSummary}</span>
                     </div>
 
                     <div className="chk">
@@ -1758,7 +1959,7 @@ export function P5Settings({
                         </div>
                         <p>{setup.diagnostics.mineru.summary} — {setup.diagnostics.mineru.detail}</p>
                         <div className="p5-recovery-actions">
-                          <button type="button" className="tx" disabled={checking} onClick={() => void runDiagnostics()}>
+                          <button type="button" className="tx" disabled={activeChecking} onClick={() => void runDiagnostics()}>
                             重新检查
                           </button>
                         </div>
@@ -1814,7 +2015,7 @@ export function P5Settings({
                               {copiedRecovery === 'dictation-path' ? '已复制路径' : '复制路径'}
                             </button>
                           )}
-                          <button type="button" className="tx" disabled={checking} onClick={() => void runDiagnostics()}>
+                          <button type="button" className="tx" disabled={activeChecking} onClick={() => void runDiagnostics()}>
                             重新检查
                           </button>
                         </div>
@@ -1921,10 +2122,10 @@ export function P5Settings({
                         type="button"
                         className="cta"
                         data-testid="diagnostics-rerun"
-                        disabled={checking || hostChecking}
+                        disabled={activeChecking}
                         onClick={runDiagnostics}
                       >
-                        {checking || hostChecking ? '检查中…' : hasMeasured ? '重新检查' : '全部检查'}
+                        {activeChecking ? '检查中…' : hasMeasured ? '重新检查' : '全部检查'}
                       </button>
                     </div>
                   </>
@@ -1999,10 +2200,25 @@ export function P5Settings({
         {!inVoiceView && (
           validationMessage ? (
             <p role="alert" className="p5-validation">{validationMessage}</p>
-          ) : saveError ? (
-            <p role="alert" className="p5-validation">{saveError}</p>
+          ) : effectiveSaveError ? (
+            <p role="alert" className="p5-validation">{effectiveSaveError}</p>
           ) : fallbackStatus ? (
-            <p role="status" className="p5-validation is-status">{fallbackStatus}</p>
+            <p role="status" className="p5-validation is-status">
+              <span>{fallbackStatus}</span>
+              {!hasSelection && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    className="tx"
+                    data-testid="settings-goto-host"
+                    onClick={() => setSection('host')}
+                  >
+                    前往主持人页选择
+                  </button>
+                </>
+              )}
+            </p>
           ) : null
         )}
       </div>

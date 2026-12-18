@@ -29,6 +29,10 @@ export const V2_LAYERS = {
   adminBanner: 46,
   /** 壳层旧版底部胶囊（低于 overlayHost） */
   shellCapsule: 50,
+  /** 离线小游戏覆层宿主（高于主局页面，严格低于抽屉与主局强制弹窗） */
+  minigameHost: 58,
+  /** 离线小游戏顶部提醒横幅（高于小游戏内容，严格低于抽屉与主局强制弹窗） */
+  minigameBanner: 59,
   /** 抽屉类浮层（PhaseDrawer、通用 Modal） */
   drawer: 60,
   /** 底部附卡抽屉（clue-attach-sheet） */

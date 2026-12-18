@@ -320,6 +320,25 @@ public sealed class ScriptPackageIndex
             }
         }
 
+        if (package.ImportInventory?.ErrataDocuments is { Count: > 0 } errataDocs)
+        {
+            var nonEmpty = errataDocs.Where(doc => !string.IsNullOrWhiteSpace(doc.PlainText)).ToArray();
+            if (nonEmpty.Length > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("【官方勘误（与手册冲突时以勘误为准）】");
+                foreach (var doc in nonEmpty)
+                {
+                    if (!string.IsNullOrWhiteSpace(doc.Title))
+                    {
+                        sb.AppendLine($"（{doc.Title}）");
+                    }
+
+                    sb.AppendLine(doc.PlainText.Trim());
+                }
+            }
+        }
+
         return sb.ToString().TrimEnd();
     }
 

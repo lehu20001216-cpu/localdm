@@ -41,7 +41,8 @@ public static partial class TabletWebHost
         string? hostId = null,
         IReadingProgressStore? readingProgressStore = null,
         Func<string, string, string, string, CancellationToken, Task>? persistPrivateAudioPlayed = null,
-        Action<string, string>? logWriter = null)
+        Action<string, string>? logWriter = null,
+        ISharedBoardStore? sharedBoardStore = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -56,7 +57,9 @@ public static partial class TabletWebHost
         }
 
         var resolvedReadingProgressStore = readingProgressStore ?? source as IReadingProgressStore;
+        var resolvedSharedBoardStore = sharedBoardStore ?? source as ISharedBoardStore ?? readingProgressStore as ISharedBoardStore ?? new InMemorySharedBoardStore();
         builder.Services.AddSingleton(content);
+        builder.Services.AddSingleton(resolvedSharedBoardStore);
         builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath, File.WriteAllText, time, resolvedReadingProgressStore, logWriter));
         if (resolvedReadingProgressStore is not null) builder.Services.AddSingleton(resolvedReadingProgressStore);
         if (persistPrivateAudioPlayed is not null)
@@ -81,6 +84,7 @@ public static partial class TabletWebHost
         if (imageScaler is not null) builder.Services.AddSingleton(imageScaler);
         builder.Services.AddSingleton<TabletSpeechService>();
         builder.Services.AddSingleton<TabletWhisperService>();
+        builder.Services.AddSingleton<TabletSharedBoardService>();
         builder.Services.AddSingleton<TabletSubmissionService>();
         builder.Services.AddSingleton<TabletRecordingGate>();
         builder.Services.AddSingleton<TabletEventStream>();
@@ -1071,6 +1075,11 @@ public static partial class TabletWebHost
                 coverPageOffset = book.CoverPageOffset,
                 handbookPageCount = activeContent.PublicHandbookPageCount,
                 publicHandbookPageCount = activeContent.PublicHandbookPageCount,
+                handbookErrata = activeContent.HandbookErrata.Select(e => new
+                {
+                    title = e.Title,
+                    text = e.PlainText,
+                }),
                 truthUnlocked = true,
                 truthPageCount = activeContent.TruthPageCount,
                 openedPages,
@@ -1374,12 +1383,22 @@ public static partial class TabletWebHost
 
                 if (!string.IsNullOrWhiteSpace(persistSessionId))
                 {
-                    await resolvedReadingProgressStore.SaveReadingProgressAsync(
-                        persistSessionId,
-                        savedRoleId,
-                        savedOffset,
-                        savedSettings,
+                    var committed = await state.TryCommitReadingProgressAsync(
+                        identity,
+                        key,
+                        (isCurrent, commitIfCurrent, ct) => resolvedReadingProgressStore.SaveReadingProgressAsync(
+                            persistSessionId,
+                            savedRoleId,
+                            savedOffset,
+                            savedSettings,
+                            isCurrent,
+                            commitIfCurrent,
+                            ct),
                         context.RequestAborted);
+                    if (!committed)
+                    {
+                        return Results.Json(new { saved = false, code = "STALE_CONTEXT", message = "阅读身份已变化，请重新同步。" }, statusCode: 409);
+                    }
                 }
             }
 
@@ -1611,6 +1630,7 @@ public static partial class TabletWebHost
         MapHandbookAndTruthEndpoints(app, InvokeWithAuthoritativeSessionAsync<(TabletTaskIdentity Identity, ITabletContent? Content)>, imageScaler);
         MapActionEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapWhisperEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
+        MapSharedBoardEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapSubmissionEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapAudioEndpoint(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>,
             InvokeWithAuthoritativeSessionAsync<bool>, transcribe);

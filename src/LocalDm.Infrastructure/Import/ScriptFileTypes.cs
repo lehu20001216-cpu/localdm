@@ -11,6 +11,12 @@ public static class ScriptFileTypes
     /// <summary>图片页的扩展名（小写，含点）。</summary>
     public static readonly IReadOnlyList<string> ImageExtensions = [".jpg", ".jpeg", ".png", ".webp"];
 
+    /// <summary>音频文件的扩展名（小写，含点）。</summary>
+    public static readonly IReadOnlyList<string> AudioExtensions = [".mp3", ".wav", ".flac", ".ogg", ".oga", ".m4a", ".aac"];
+
+    /// <summary>文档/文本参考资料的扩展名（小写，含点）。</summary>
+    public static readonly IReadOnlyList<string> DocumentExtensions = [".txt", ".docx", ".doc", ".md", ".rtf"];
+
     /// <summary>不是材料的杂项文件。</summary>
     public static readonly IReadOnlyList<string> JunkFiles = ["thumbs.db", ".ds_store", "desktop.ini"];
 
@@ -20,8 +26,19 @@ public static class ScriptFileTypes
     public static bool IsPdf(string path) =>
         string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase);
 
+    public static bool IsAudio(string path) =>
+        AudioExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
+    public static bool IsArchive(string path) =>
+        string.Equals(Path.GetExtension(path), ".zip", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsDocument(string path) =>
+        DocumentExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
     public static bool IsJunk(string path) =>
         JunkFiles.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsHiddenFileOrDirectory(string path) => IsHidden(path);
 
     /// <summary>是图片或 PDF，且不是杂项文件。</summary>
     public static bool IsMaterial(string path) =>

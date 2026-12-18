@@ -52,3 +52,26 @@ it('光带只在入座亮度过渡到顶时回落，不响应子节点或其他�
   rerender(view(4))
   expect(container.querySelector('.gleam')).toBeNull()
 })
+
+it('离线管理员座位仍允许长按撤销管理员权限，离线普通座位不显示授权入口', async () => {
+  const calls: Array<{ roleId: string; desired: boolean }> = []
+  const mixed = [
+    { roleId: 'r-off-admin', name: '离线管理', device: '平板 1', online: false, admin: true, holding: false, joined: true, image: null },
+    { roleId: 'r-off-plain', name: '离线玩家', device: '平板 2', online: false, admin: false, holding: false, joined: true, image: null },
+  ]
+  const { getByRole, queryByRole } = render(
+    <SeatArc
+      active
+      reducedMotion={false}
+      seats={mixed}
+      onAdmin={async (seat, desired) => {
+        calls.push({ roleId: seat.roleId, desired })
+        return true
+      }}
+    />,
+  )
+  // Offline admin seat has revoke button; offline plain seat has no grant button
+  const revokeBtn = getByRole('button', { name: /按住撤销.*离线管理|离线管理.*撤销|撤销/ })
+  expect(revokeBtn).toBeTruthy()
+  expect(queryByRole('button', { name: /离线玩家.*管理员|授权.*离线玩家/ })).toBeNull()
+})

@@ -12,8 +12,10 @@ import { designTransition } from '../theme/designAnimation';
 import { easingSpec } from '../theme/designEasing';
 import { MotionView } from '../theme/cssMotion';
 import { playSfx } from '../utils/sfx';
+import { useNativePencilHistory } from '../utils/useNativePencilHistory';
 import { type KeyDownEventLike, webKeyProps } from '../utils/webKeyboard';
 import { AppIcon } from './AppIcon';
+import { sliderA11y } from './webAria';
 import { DesignGlowLayer } from './DesignOverlayLayers';
 import { GlassSurface } from './GlassSurface';
 import { StylusInkOverlay } from './StylusInkOverlay';
@@ -71,8 +73,14 @@ export function PensBar({
   const [sliderFocused, setSliderFocused] = useState(false);
   const trackHeight = 52;
   const thumbBottom = Math.round(widthRatio * trackHeight);
-  const canUndo = notes?.canUndo?.(inkPage) ?? false;
-  const canRedo = notes?.canRedo?.(inkPage) ?? false;
+  const { history: nativeHistory, refresh: refreshNativeHistory } = useNativePencilHistory(
+    nativeAvailable,
+    app.pencilSessionKey,
+    app.pencilRoleKey,
+    pageKey,
+  );
+  const canUndo = (notes?.canUndo?.(inkPage) ?? false) || (nativeAvailable && nativeHistory.canUndo);
+  const canRedo = (notes?.canRedo?.(inkPage) ?? false) || (nativeAvailable && nativeHistory.canRedo);
 
   const toolMotion = designTransition(['backgroundColor', 'color', 'transform'], {
     duration: [dur('common.colorShift'), dur('common.colorShift'), dur('common.overshoot2380')],
@@ -282,9 +290,13 @@ export function PensBar({
           <Pressable
             testID={`${testIdPrefix}-width-slider`}
             accessible
-            accessibilityRole="adjustable"
+            {...sliderA11y({
+              min: 10,
+              max: 100,
+              now: Math.round(widthRatio * 100),
+              text: `笔迹粗细 ${Math.round(widthRatio * 100)}%`,
+            })}
             accessibilityLabel="笔迹粗细"
-            accessibilityValue={{ min: 10, max: 100, now: Math.round(widthRatio * 100) }}
             accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
             onAccessibilityAction={(e) => {
               if (e.nativeEvent.actionName === 'increment') stepWidth(1);
@@ -370,7 +382,9 @@ export function PensBar({
           onPress={() => {
             playSfx('tap');
             notes?.undoStroke?.(inkPage);
-            void PencilKitBridge.undo(pageKey);
+            if (nativeAvailable) {
+              void PencilKitBridge.undo?.(pageKey)?.then(() => refreshNativeHistory());
+            }
           }}
           style={[styles.penItem, !canUndo && { opacity: 0.65 }]}
         >
@@ -385,7 +399,9 @@ export function PensBar({
           onPress={() => {
             playSfx('tap');
             notes?.redoStroke?.(inkPage);
-            void PencilKitBridge.redo(pageKey);
+            if (nativeAvailable) {
+              void PencilKitBridge.redo?.(pageKey)?.then(() => refreshNativeHistory());
+            }
           }}
           style={[styles.penItem, !canRedo && { opacity: 0.65 }]}
         >

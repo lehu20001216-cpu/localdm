@@ -162,6 +162,57 @@ final class PencilNoteStore {
     }
   }
 
+  func annotatedPageKeys(sessionKey: String, roleId: String, completion: @escaping ([String]) -> Void) {
+    let safeSession = sanitize(sessionKey)
+    let safeRole = sanitize(roleId)
+    let prefix = "\(safeSession)|\(safeRole)|"
+    let roleDir = rootDirectory
+      .appendingPathComponent(safeSession, isDirectory: true)
+      .appendingPathComponent(safeRole, isDirectory: true)
+
+    ioQueue.async { [weak self] in
+      guard let self else {
+        completion([])
+        return
+      }
+      self.lock.lock()
+      let loadedSnapshot = self.loadedKeys
+      let memorySnapshot = self.memoryCache
+      self.lock.unlock()
+
+      var annotated = Set<String>()
+      var handledPageKeys = Set<String>()
+
+      for key in loadedSnapshot where key.hasPrefix(prefix) {
+        let pageKey = String(key.dropFirst(prefix.count))
+        guard !pageKey.isEmpty else { continue }
+        handledPageKeys.insert(pageKey)
+        if let drawing = memorySnapshot[key], !drawing.strokes.isEmpty {
+          annotated.insert(pageKey)
+        }
+      }
+
+      if let entries = try? self.fileManager.contentsOfDirectory(
+        at: roleDir,
+        includingPropertiesForKeys: [.fileSizeKey],
+        options: [.skipsHiddenFiles]
+      ) {
+        for entry in entries where entry.pathExtension == "pkdrawing" {
+          let pageKey = entry.deletingPathExtension().lastPathComponent
+          guard !pageKey.isEmpty, !handledPageKeys.contains(pageKey) else { continue }
+          if let data = try? Data(contentsOf: entry),
+             !data.isEmpty,
+             let drawing = try? PKDrawing(data: data),
+             !drawing.strokes.isEmpty {
+            annotated.insert(pageKey)
+          }
+        }
+      }
+
+      completion(annotated.sorted())
+    }
+  }
+
   func clearOtherSessions(keeping keepSessionKey: String?) {
     let keepName = keepSessionKey.map { sanitize($0) }
     lock.lock()
@@ -399,6 +450,7 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
   private var activeViews = NSHashTable<LocalDmPencilKitCanvasView>.weakObjects()
   private weak var focusedView: LocalDmPencilKitCanvasView?
   private var lastSelectedTool: PKTool?
+  var onHistoryStateChanged: ((_ sessionKey: String, _ roleId: String, _ pageKey: String, _ canUndo: Bool, _ canRedo: Bool) -> Void)?
 
   override init() {
     super.init()
@@ -470,6 +522,18 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
   func redo(pageKey: String?) { targetView(pageKey: pageKey)?.performRedo() }
   func resetZoom(pageKey: String?) { targetView(pageKey: pageKey)?.resetZoomScale() }
 
+  func historyState(sessionKey: String, roleId: String, pageKey: String?) -> [String: Bool] {
+    let key = (pageKey?.isEmpty == false) ? pageKey! : (focusedView?.pageKey ?? "")
+    guard !key.isEmpty else { return ["canUndo": false, "canRedo": false] }
+    let state = PageInkHistory.shared.historyState(InkPage(session: sessionKey, role: roleId, page: key))
+    return ["canUndo": state.canUndo, "canRedo": state.canRedo]
+  }
+
+  func notifyHistoryChanged(sessionKey: String, roleId: String, pageKey: String) {
+    let state = PageInkHistory.shared.historyState(InkPage(session: sessionKey, role: roleId, page: pageKey))
+    onHistoryStateChanged?(sessionKey, roleId, pageKey, state.canUndo, state.canRedo)
+  }
+
   func clearPage(sessionKey: String, roleId: String, pageKey: String?) {
     let key = (pageKey?.isEmpty == false) ? pageKey! : (focusedView?.pageKey ?? "")
     guard !key.isEmpty else { return }
@@ -478,6 +542,7 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
     for view in activeViews.allObjects where view.matches(sessionKey: sessionKey, roleId: roleId, pageKey: key) {
       view.clearCanvas()
     }
+    notifyHistoryChanged(sessionKey: sessionKey, roleId: roleId, pageKey: key)
   }
 
   func broadcastDrawing(_ canonicalDrawing: PKDrawing, from sender: LocalDmPencilKitCanvasView, sessionKey: String, roleId: String, pageKey: String) {
@@ -513,6 +578,8 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
   let onSecondFingerCancellation = EventDispatcher()
   let onDismissDragUpdate = EventDispatcher()
   let onDismissDragEnd = EventDispatcher()
+  let onHistoryChanged = EventDispatcher()
+  let onDrawingPresenceChanged = EventDispatcher()
 
   private let scrollView = UIScrollView()
   private let contentContainer = UIView()
@@ -575,6 +642,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
   private var saveWorkItem: DispatchWorkItem?
   private var isLoadingDrawing = false
   private var lastReportedZoomed = false
+  private var lastReportedHasStrokes: Bool? = nil
   private var drawingScale: CGFloat = 1
   private var lastCanonicalDrawing = PKDrawing()
   private var lastLayoutBoundsSize: CGSize = .zero
@@ -768,6 +836,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
       scrollView.zoomScale = 1.0
       syncCanvasContentScale(forZoomScale: 1.0)
       lastReportedZoomed = false
+      lastReportedHasStrokes = nil
     }
 
     let interactiveChanged = interactive != self.isInteractive
@@ -1008,6 +1077,14 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     guard let target = PageInkHistory.shared.step(inkPage, from: lastCanonicalDrawing, redo: redo) else { return }
     applyCanonicalDrawing(target)
     publishDrawing()
+    emitHistoryState()
+    emitDrawingPresenceIfChanged(!lastCanonicalDrawing.strokes.isEmpty)
+  }
+
+  private func emitHistoryState() {
+    let state = PageInkHistory.shared.historyState(inkPage)
+    onHistoryChanged(["pageKey": pageKey, "canUndo": state.canUndo, "canRedo": state.canRedo])
+    PencilCanvasManager.shared.notifyHistoryChanged(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
   }
 
   func resetZoomScale() {
@@ -1023,6 +1100,16 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     saveWorkItem?.cancel()
     saveWorkItem = nil
     applyCanonicalDrawing(canonicalDrawing)
+    let state = PageInkHistory.shared.historyState(inkPage)
+    onHistoryChanged(["pageKey": pageKey, "canUndo": state.canUndo, "canRedo": state.canRedo])
+    emitDrawingPresenceIfChanged(!lastCanonicalDrawing.strokes.isEmpty)
+  }
+
+  private func emitDrawingPresenceIfChanged(_ hasStrokes: Bool) {
+    guard !pageKey.isEmpty else { return }
+    if lastReportedHasStrokes == hasStrokes { return }
+    lastReportedHasStrokes = hasStrokes
+    onDrawingPresenceChanged(["pageKey": pageKey, "hasStrokes": hasStrokes])
   }
 
   private func applyCanonicalDrawing(_ canonicalDrawing: PKDrawing) {
@@ -1065,6 +1152,9 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     canvasView.drawingGestureRecognizer.isEnabled = !rejectFingerSequence
     canvasView.undoManager?.removeAllActions()
     applyCanonicalDrawing(PKDrawing())
+    let state = PageInkHistory.shared.historyState(inkPage)
+    onHistoryChanged(["pageKey": pageKey, "canUndo": state.canUndo, "canRedo": state.canRedo])
+    emitDrawingPresenceIfChanged(false)
   }
 
   func applyTool(_ tool: PKTool) { canvasView.tool = tool }
@@ -1308,6 +1398,9 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
       self.applyCanonicalDrawing(drawing)
       self.inkLoaded = true
       self.canvasView.drawingGestureRecognizer.isEnabled = !self.rejectFingerSequence
+      let state = PageInkHistory.shared.historyState(self.inkPage)
+      self.onHistoryChanged(["pageKey": self.pageKey, "canUndo": state.canUndo, "canRedo": state.canRedo])
+      self.emitDrawingPresenceIfChanged(!drawing.strokes.isEmpty)
     }
   }
 
@@ -1362,6 +1455,8 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     isLoadingDrawing = false
     lastCanonicalDrawing = PencilGeometry.rescale(final, from: drawingScale, to: 1)
     publishDrawing()
+    emitHistoryState()
+    emitDrawingPresenceIfChanged(!lastCanonicalDrawing.strokes.isEmpty)
   }
 
   private func scheduleSave() {
@@ -1393,6 +1488,24 @@ public class LocalDmPencilKitModule: Module {
   public func definition() -> ModuleDefinition {
     Name("LocalDmPencilKit")
 
+    Events("onHistoryChanged")
+
+    OnCreate {
+      PencilCanvasManager.shared.onHistoryStateChanged = { [weak self] sessionKey, roleId, pageKey, canUndo, canRedo in
+        self?.sendEvent("onHistoryChanged", [
+          "sessionKey": sessionKey,
+          "roleId": roleId,
+          "pageKey": pageKey,
+          "canUndo": canUndo,
+          "canRedo": canRedo,
+        ])
+      }
+    }
+
+    OnDestroy {
+      PencilCanvasManager.shared.onHistoryStateChanged = nil
+    }
+
     AsyncFunction("setToolPickerVisible") { (visible: Bool) in
       DispatchQueue.main.async { PencilCanvasManager.shared.setToolPickerVisible(visible) }
     }
@@ -1401,6 +1514,12 @@ public class LocalDmPencilKitModule: Module {
     }
     AsyncFunction("redo") { (pageKey: String?) in
       DispatchQueue.main.async { PencilCanvasManager.shared.redo(pageKey: pageKey) }
+    }
+    AsyncFunction("getHistoryState") { (sessionKey: String, roleId: String, pageKey: String?, promise: Promise) in
+      DispatchQueue.main.async {
+        let state = PencilCanvasManager.shared.historyState(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
+        promise.resolve(state)
+      }
     }
     AsyncFunction("clearPage") { (sessionKey: String, roleId: String, pageKey: String?) in
       DispatchQueue.main.async {
@@ -1415,28 +1534,45 @@ public class LocalDmPencilKitModule: Module {
     }
     AsyncFunction("renderRolePdfPage") { (sessionKey: String, roleId: String, page: Int, source: String, promise: Promise) in
       DispatchQueue.global(qos: .userInitiated).async {
-        do {
-          let drawing = try PencilNoteStore.shared.drawingForPdf(sessionKey: sessionKey, roleId: roleId, page: page)
-          guard !drawing.strokes.isEmpty else { promise.resolve(source); return }
-          guard let data = Data(base64Encoded: source), let image = UIImage(data: data), image.size.width > 0 else {
-            promise.reject("PDF_PAGE_INVALID", "原稿图片无法解析")
-            return
-          }
-          let scale = PencilGeometry.scale(forCanvasWidth: image.size.width)
-          let bounds = CGRect(origin: .zero, size: image.size)
-          let canonical = CGRect(x: 0, y: 0, width: PencilGeometry.canonicalWidth, height: image.size.height / scale)
-          let format = UIGraphicsImageRendererFormat()
-          format.scale = 1
-          format.opaque = true
-          let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
-          let result = renderer.jpegData(withCompressionQuality: 0.96) { context in
-            UIColor.white.setFill()
-            context.fill(bounds)
-            image.draw(in: bounds)
-            drawing.image(from: canonical, scale: scale).draw(in: bounds)
-          }
-          promise.resolve(result.base64EncodedString())
-        } catch { promise.reject("PDF_INK_FAILED", "读取本页批注失败") }
+        Self.renderCompositeRolePdfPage(
+          sessionKey: sessionKey,
+          roleId: roleId,
+          page: page,
+          source: source,
+          cropRect: nil,
+          maxDimension: nil,
+          promise: promise
+        )
+      }
+    }
+    AsyncFunction("renderRolePdfPageCropped") { (
+      sessionKey: String,
+      roleId: String,
+      page: Int,
+      source: String,
+      cropX: Double,
+      cropY: Double,
+      cropW: Double,
+      cropH: Double,
+      maxDimension: Double,
+      promise: Promise
+    ) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        let clampedX = min(max(cropX, 0), 0.98)
+        let clampedY = min(max(cropY, 0), 0.98)
+        let clampedW = min(max(cropW, 0.02), 1 - clampedX)
+        let clampedH = min(max(cropH, 0.02), 1 - clampedY)
+        let normalizedRect = CGRect(x: clampedX, y: clampedY, width: clampedW, height: clampedH)
+        let maxDim = maxDimension > 32 ? CGFloat(maxDimension) : 640
+        Self.renderCompositeRolePdfPage(
+          sessionKey: sessionKey,
+          roleId: roleId,
+          page: page,
+          source: source,
+          cropRect: normalizedRect,
+          maxDimension: maxDim,
+          promise: promise
+        )
       }
     }
     AsyncFunction("preloadImages") { (urls: [String], deviceHeader: String?, secretHeader: String?) in
@@ -1445,12 +1581,17 @@ public class LocalDmPencilKitModule: Module {
     AsyncFunction("preloadDrawings") { (sessionKey: String, roleId: String, pageKeys: [String]) in
       PencilNoteStore.shared.preloadDrawings(sessionKey: sessionKey, roleId: roleId, pageKeys: pageKeys)
     }
+    AsyncFunction("listAnnotatedPages") { (sessionKey: String, roleId: String, promise: Promise) in
+      PencilNoteStore.shared.annotatedPageKeys(sessionKey: sessionKey, roleId: roleId) { pageKeys in
+        promise.resolve(pageKeys)
+      }
+    }
     AsyncFunction("resetZoom") { (pageKey: String?) in
       DispatchQueue.main.async { PencilCanvasManager.shared.resetZoom(pageKey: pageKey) }
     }
 
     View(LocalDmPencilKitCanvasView.self) {
-      Events("onReady", "onZoomChanged", "onTap", "onEdgePage", "onLongPress", "onPencilTouch", "onSecondFingerCancellation", "onDismissDragUpdate", "onDismissDragEnd")
+      Events("onReady", "onZoomChanged", "onTap", "onEdgePage", "onLongPress", "onPencilTouch", "onSecondFingerCancellation", "onDismissDragUpdate", "onDismissDragEnd", "onHistoryChanged", "onDrawingPresenceChanged")
 
       Prop("sessionKey") { (view: LocalDmPencilKitCanvasView, v: String) in view.nextSessionKey = v }
       Prop("roleId") { (view: LocalDmPencilKitCanvasView, v: String) in view.nextRoleId = v }
@@ -1474,6 +1615,76 @@ public class LocalDmPencilKitModule: Module {
       OnViewDidUpdateProps { (view: LocalDmPencilKitCanvasView) in
         view.commitProps()
       }
+    }
+  }
+
+  private static func renderCompositeRolePdfPage(
+    sessionKey: String,
+    roleId: String,
+    page: Int,
+    source: String,
+    cropRect: CGRect?,
+    maxDimension: CGFloat?,
+    promise: Promise
+  ) {
+    do {
+      let drawing = try PencilNoteStore.shared.drawingForPdf(sessionKey: sessionKey, roleId: roleId, page: page)
+      if cropRect == nil && drawing.strokes.isEmpty {
+        promise.resolve(source)
+        return
+      }
+      guard let data = Data(base64Encoded: source), let image = UIImage(data: data), image.size.width > 0 else {
+        promise.reject("PDF_PAGE_INVALID", "原稿图片无法解析")
+        return
+      }
+      let scale = PencilGeometry.scale(forCanvasWidth: image.size.width)
+      let bounds = CGRect(origin: .zero, size: image.size)
+      let canonical = CGRect(x: 0, y: 0, width: PencilGeometry.canonicalWidth, height: image.size.height / scale)
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      format.opaque = true
+      let fullRenderer = UIGraphicsImageRenderer(size: image.size, format: format)
+      let compositeImage = fullRenderer.image { context in
+        UIColor.white.setFill()
+        context.fill(bounds)
+        image.draw(in: bounds)
+        if !drawing.strokes.isEmpty {
+          drawing.image(from: canonical, scale: scale).draw(in: bounds)
+        }
+      }
+      guard let normCrop = cropRect else {
+        guard let jpeg = compositeImage.jpegData(compressionQuality: 0.96) else {
+          promise.reject("PDF_INK_FAILED", "批注编码失败")
+          return
+        }
+        promise.resolve(jpeg.base64EncodedString())
+        return
+      }
+      let pixelCrop = CGRect(
+        x: floor(normCrop.origin.x * image.size.width),
+        y: floor(normCrop.origin.y * image.size.height),
+        width: max(8, ceil(normCrop.size.width * image.size.width)),
+        height: max(8, ceil(normCrop.size.height * image.size.height))
+      ).intersection(bounds)
+      guard let cgCropped = compositeImage.cgImage?.cropping(to: pixelCrop) else {
+        promise.reject("PDF_CROP_FAILED", "截取区域无效")
+        return
+      }
+      let croppedUI = UIImage(cgImage: cgCropped)
+      let limit = maxDimension ?? 640
+      let longest = max(croppedUI.size.width, croppedUI.size.height)
+      let resizeRatio = longest > limit ? (limit / longest) : 1
+      let targetSize = CGSize(
+        width: max(8, round(croppedUI.size.width * resizeRatio)),
+        height: max(8, round(croppedUI.size.height * resizeRatio))
+      )
+      let thumbRenderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+      let result = thumbRenderer.jpegData(withCompressionQuality: 0.8) { _ in
+        croppedUI.draw(in: CGRect(origin: .zero, size: targetSize))
+      }
+      promise.resolve(result.base64EncodedString())
+    } catch {
+      promise.reject("PDF_INK_FAILED", "读取本页批注失败")
     }
   }
 }

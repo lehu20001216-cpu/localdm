@@ -59,10 +59,12 @@ export interface LobbyViewProps {
   onSelectStory?: (story: LobbyStoryItem) => void;
   onOpenDevices?: () => void;
   onOpenSettings?: () => void;
+  onRequestTakeover?: () => void;
   settingsModal?: ReadingSettingsModalProps | null;
   adminNotice?: boolean;
   tip?: string | null;
   onDismissTip?: () => void;
+  floatingOverlay?: React.ReactNode;
 }
 
 export function circularOffset(index: number, active: number, total: number): number {
@@ -304,7 +306,7 @@ export function LobbyView(p: LobbyViewProps) {
             disabled={locked}
             testID="lobby-devices-btn"
             text={`${onlineCount} 台平板`}
-            label="查看已连平板"
+            label={`${onlineCount} 台平板，查看已连平板`}
             onPress={handleOpenDevices}
             style={{ paddingHorizontal: 14 }}
           />
@@ -537,11 +539,37 @@ export function LobbyView(p: LobbyViewProps) {
               <View
                 testID="lobby-wait-admin"
                 style={styles.pickFlowWrap}
-                pointerEvents="none"
+                pointerEvents="box-none"
               >
-                <Text style={[styles.pickLabel, { fontSize: Math.round(17 * s), color: c.ink2 }]}>
+                <Text
+                  pointerEvents="none"
+                  style={[styles.pickLabel, { fontSize: Math.round(17 * s), color: c.ink2 }]}
+                >
                   {p.hasAdmin === false ? '请在电脑端授予平板管理员权限后选本' : '等管理员选剧本'}
                 </Text>
+                {p.onRequestTakeover ? (
+                  <V2Pressable
+                    testID="lobby-takeover-admin-btn"
+                    feedback="opacity"
+                    accessibilityRole="button"
+                    accessibilityLabel="接管管理员"
+                    onPress={p.onRequestTakeover}
+                    style={styles.takeoverLinkBtn}
+                  >
+                    <Text
+                      style={[
+                        styles.takeoverLinkText,
+                        {
+                          fontSize: Math.round(15 * s),
+                          color: c.acc,
+                          borderBottomColor: c.acc,
+                        },
+                      ]}
+                    >
+                      接管管理员
+                    </Text>
+                  </V2Pressable>
+                ) : null}
               </View>
             )
           )}
@@ -593,11 +621,37 @@ export function LobbyView(p: LobbyViewProps) {
                   styles.pickWrap,
                   { right: Math.round(44 * s), bottom: Math.round(38 * s) + db, alignItems: 'center' },
                 ]}
-                pointerEvents="none"
+                pointerEvents="box-none"
               >
-                <Text style={[styles.pickLabel, { fontSize: Math.round(17 * s), color: c.ink2 }]}>
+                <Text
+                  pointerEvents="none"
+                  style={[styles.pickLabel, { fontSize: Math.round(17 * s), color: c.ink2 }]}
+                >
                   {p.hasAdmin === false ? '请在电脑端授予平板管理员权限后选本' : '等管理员选剧本'}
                 </Text>
+                {p.onRequestTakeover ? (
+                  <V2Pressable
+                    testID="lobby-takeover-admin-btn"
+                    feedback="opacity"
+                    accessibilityRole="button"
+                    accessibilityLabel="接管管理员"
+                    onPress={p.onRequestTakeover}
+                    style={styles.takeoverLinkBtn}
+                  >
+                    <Text
+                      style={[
+                        styles.takeoverLinkText,
+                        {
+                          fontSize: Math.round(15 * s),
+                          color: c.acc,
+                          borderBottomColor: c.acc,
+                        },
+                      ]}
+                    >
+                      接管管理员
+                    </Text>
+                  </V2Pressable>
+                ) : null}
               </View>
             )
           )}
@@ -605,11 +659,17 @@ export function LobbyView(p: LobbyViewProps) {
         </MainRegion>
       )}
 
+      {!modalOpen ? p.floatingOverlay : null}
       {p.tip ? <Toast text={p.tip} bottom={120 + db} onPress={p.onDismissTip} /> : null}
       {!p.onOpenDevices && (
         <DevicesModal
           visible={devicesOpen}
           devices={resolvedModalDevices}
+          isAdmin={p.isAdmin}
+          onRequestTakeover={p.onRequestTakeover ? () => {
+            setDevicesOpen(false);
+            p.onRequestTakeover?.();
+          } : undefined}
           onClose={() => setDevicesOpen(false)}
         />
       )}
@@ -637,6 +697,17 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '500',
     flexShrink: 1,
+  },
+  takeoverLinkBtn: {
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  takeoverLinkText: {
+    fontFamily: SONG,
+    fontWeight: '500',
+    borderBottomWidth: 1,
+    paddingBottom: 2,
   },
   emptyStage: {
     flex: 1,

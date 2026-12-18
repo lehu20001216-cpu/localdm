@@ -7,14 +7,32 @@ import Animated, {
 } from 'react-native-reanimated';
 import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { CardActionBar } from '../components/CardActionBar';
+import { CardRelatedRecordsSheet } from '../components/CardRelatedRecordsSheet';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { WEB_NON_FOCUSABLE_PROPS, toggleButtonA11y } from '../components/webAria';
+import type { CardRelatedMessage } from '../data/appState';
+import type { ClueCard, Role } from '../data/models';
+import type { NotebookEntry } from '../data/readerNotes';
 import { rubberPosition, swipeSpring, swipeTarget, usePagedPosition } from '../utils/pagedPosition';
 import { ClueFace, faceRatio, faceSide, type ClueImage, type V2Clue } from './ClueCard';
 import { Capsule, IconButton, Rise, TextButton } from './kit';
 import { MOTION, SHADOW, SONG, useV2 } from './theme';
 
 export interface Box { x: number; y: number; w: number; h: number }
+
+export interface ClueZoomCardActions {
+  resolveCard: (cardId: string) => ClueCard | undefined;
+  isRecalled: (cardId: string) => boolean;
+  otherRoles: readonly Role[];
+  relatedMessagesForCard: (cardId: string) => readonly CardRelatedMessage[];
+  relatedNotesForCard: (cardId: string) => readonly NotebookEntry[];
+  notesRevision?: number;
+  onAskHost: (cardId: string) => void;
+  onShareToRole: (card: ClueCard, role: Role) => Promise<{ ok: boolean; message: string }>;
+  onJumpToChannel: (channel: 'talk' | 'whisper', sequence?: number) => void;
+  onAddCardNote: (cardId: string, text: string) => boolean;
+}
 interface Shared {
   image: ClueImage;
   groupName: (group: string) => string;
@@ -121,7 +139,7 @@ function usePeek() {
 }
 
 /** 放大看一张。左右滑换张，双指缩放，点卡翻面，点空白或上下拖走关闭。 */
-export function ClueZoom({ album, index, from, total, positionOf, onStep, onCompare, onToGroup, ...p }: Shared & {
+export function ClueZoom({ album, index, from, total, positionOf, onStep, onCompare, onToGroup, cardActions, ...p }: Shared & {
   /** 打开那一刻的卡片次序；标已看过后次序不变 */
   album: readonly V2Clue[];
   index: number;
@@ -133,12 +151,17 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   onCompare?: () => void;
   /** 从别的页打开时，用「去线索页」代替并排 */
   onToGroup?: () => void;
+  /** 真实运行态卡片操作栏与相关记录绑定（问主持人 · 给某某看 · 相关记录 · 已收回态） */
+  cardActions?: ClueZoomCardActions;
 }) {
   const { c, w, h, s, tall, dt, db, reduced } = useV2();
   const clue = album[index];
   const [peek, setPeek] = usePeek();
   const [zoomLevel, setZoomLevel] = useState(ZOOM_MIN);
+  const [relatedOpen, setRelatedOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const targetZoomRef = useRef(ZOOM_MIN);
+  const isRecalled = Boolean(clue && cardActions?.isRecalled(clue.id));
   const boxFor = useCallback((item: V2Clue) => {
     const r = faceRatio(item);
     const height = Math.min((tall ? 860 : 600) * s, ((tall ? 760 : 820) * s) / r);
@@ -165,6 +188,8 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   useEffect(() => { p0.value = reduced ? 1 : withTiming(1, MOTION.zoomIn); }, [p0, reduced]);
   useEffect(() => {
     setPeek(false);
+    setRelatedOpen(false);
+    setShareOpen(false);
     targetZoomRef.current = ZOOM_MIN;
     setZoomLevel(ZOOM_MIN);
     scale.value = 1; tx.value = 0; ty.value = 0;
@@ -201,20 +226,33 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   };
   const flip = () => {
     if (Date.now() < suppressTapUntil.current) return;
-    if (!clue) return;
+    if (relatedOpen || shareOpen) {
+      setRelatedOpen(false);
+      setShareOpen(false);
+      return;
+    }
+    if (!clue || isRecalled) return;
     if (!clue.hasBack && clue.showBack) setPeek(true); else p.onFlip(clue.id);
   };
   const go = (target: number) => {
     if (target < 0 || target > last || target === index) return;
     onStep(target);
   };
-  const latest = useRef({ close, flip, go, zoomIn, zoomOut, resetZoom, index });
-  latest.current = { close, flip, go, zoomIn, zoomOut, resetZoom, index };
+  const dismissOverlaysOrClose = () => {
+    if (relatedOpen || shareOpen) {
+      setRelatedOpen(false);
+      setShareOpen(false);
+      return;
+    }
+    close();
+  };
+  const latest = useRef({ close: dismissOverlaysOrClose, flip, go, zoomIn, zoomOut, resetZoom, index });
+  latest.current = { close: dismissOverlaysOrClose, flip, go, zoomIn, zoomOut, resetZoom, index };
   const callClose = useCallback(() => latest.current.close(), []);
   const callFlip = useCallback(() => latest.current.flip(), []);
   // 手势松手时位置已经在滑了；点按钮换张则由 position 跟过去
   const callGo = useCallback((target: number) => { settle(target); latest.current.go(target); }, [settle]);
-  useAndroidBack(85, true, () => { close(); return true; });
+  useAndroidBack(85, true, () => { dismissOverlaysOrClose(); return true; });
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
@@ -327,12 +365,35 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   }));
   const chrome = useAnimatedStyle(() => ({ opacity: p0.value * interpolate(scale.value, [1.05, 1.2], [1, 0], Extrapolation.CLAMP) }));
   const barOpacity = useAnimatedStyle(() => ({ opacity: p0.value }));
+  const { groupName } = p;
+  const resolvedCard = useMemo<ClueCard | undefined>(() => {
+    if (!clue || !cardActions) return undefined;
+    return cardActions.resolveCard(clue.id) ?? {
+      cardId: clue.id,
+      displayName: `${groupName(clue.group)} ${clue.order}`,
+      groupName: clue.group,
+      sourceOrder: clue.order,
+      hasBack: clue.hasBack,
+      isAvailable: !isRecalled,
+    };
+  }, [clue, cardActions, isRecalled, groupName]);
+  const relatedMessages = useMemo(
+    () => (clue && cardActions ? cardActions.relatedMessagesForCard(clue.id) : []),
+    [clue, cardActions],
+  );
+  const relatedNotes = useMemo(
+    () => (clue && cardActions ? cardActions.relatedNotesForCard(clue.id) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [clue, cardActions, cardActions?.notesRevision],
+  );
+  const relatedCount = relatedMessages.length + relatedNotes.length;
   if (!clue) return null;
+  const activeCardLabel = p.groupName(clue.group);
   return (
     <WebDialogContainer
       visible
-      onClose={close}
-      accessibilityLabel={`${p.groupName(clue.group)} 编号 ${clue.order}`}
+      onClose={dismissOverlaysOrClose}
+      accessibilityLabel={`${activeCardLabel} 编号 ${clue.order}${isRecalled ? ' 已收回' : ''}`}
       accessibilityViewIsModal
       style={[StyleSheet.absoluteFill, { zIndex: 50 }]}
     >
@@ -343,11 +404,32 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
             const item = album[i];
             if (!item) return null;
             const b = boxFor(item);
+            const itemRecalled = cardActions?.isRecalled(item.id) ?? false;
             return (
               <ZoomSlot key={item.id} i={i} position={position} slot={slot} scale={scale} tx={tx} ty={ty}
                 style={{ left: (w - b.w) / 2, top: cy - b.h / 2, width: b.w, height: b.h }}>
-                <FlipCard clue={item} w={b.w} h={b.h} peek={peek && i === index} active={i === index}
-                  groupName={p.groupName(item.group)} image={p.image} onShown={p.onShown} onRetryInteract={onRetryInteract} />
+                {itemRecalled ? (
+                  <View
+                    testID={i === index ? 'viewer-recalled-state' : undefined}
+                    style={[
+                      styles.recalledCard,
+                      {
+                        width: b.w,
+                        height: b.h,
+                        backgroundColor: c.pop,
+                        borderColor: c.hair,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.recalledBadge, { color: c.acc }]}>已收回</Text>
+                    <Text style={[styles.recalledHint, { color: c.ink2 }]}>
+                      主持人已收回这张线索卡，仍可在下方查看相关记录
+                    </Text>
+                  </View>
+                ) : (
+                  <FlipCard clue={item} w={b.w} h={b.h} peek={peek && i === index} active={i === index}
+                    groupName={p.groupName(item.group)} image={p.image} onShown={p.onShown} onRetryInteract={onRetryInteract} />
+                )}
               </ZoomSlot>
             );
           })}
@@ -355,16 +437,65 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
       </GestureDetector>
       <Animated.View pointerEvents="none" style={[styles.title, { top: 26 + dt }, chrome]}>
         <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 20, color: c.ink2 }}>
-          {p.groupName(clue.group)}　编号 {clue.order}　{positionOf(clue)} / {total}
+          {activeCardLabel}　编号 {clue.order}　{positionOf(clue)} / {total}
+          {isRecalled && '　已收回'}
           {clue.seen && !clue.fresh && <Text testID={`focus-seen-mark-${clue.id}`}>　已看</Text>}
         </Text>
       </Animated.View>
-      <Animated.View testID="clue-zoom-bar" pointerEvents="box-none" style={[styles.bar, { bottom: 24 + db }, barOpacity]}>
+      <Animated.View testID="clue-zoom-bar" pointerEvents="box-none" style={[styles.bar, { bottom: 20 + db }, barOpacity]}>
+        {cardActions && resolvedCard ? (
+          <View pointerEvents={zoomLevel > 1.05 ? 'none' : 'box-none'} style={styles.actionsStack}>
+            {relatedOpen ? (
+              <View style={styles.relatedSheetWrap}>
+                <CardRelatedRecordsSheet
+                  cardTitle={`${activeCardLabel}　编号 ${clue.order}`}
+                  messages={relatedMessages}
+                  notes={relatedNotes}
+                  onJumpToChannel={(channel, sequence) => {
+                    setRelatedOpen(false);
+                    p.onClose();
+                    cardActions.onJumpToChannel(channel, sequence);
+                  }}
+                  onAddNote={(text) => cardActions.onAddCardNote(clue.id, text)}
+                  onClose={() => setRelatedOpen(false)}
+                />
+              </View>
+            ) : null}
+            <CardActionBar
+              card={resolvedCard}
+              seen={clue.seen}
+              seenTestID="cards-focus-seen-btn"
+              isRecalled={isRecalled}
+              otherRoles={cardActions.otherRoles}
+              relatedCount={relatedCount}
+              relatedOpen={relatedOpen}
+              shareOpen={shareOpen}
+              onShareOpenChange={(next) => {
+                setShareOpen(next);
+                if (next) setRelatedOpen(false);
+              }}
+              onToggleSeen={() => p.onToggleSeen(clue.id)}
+              onAskHost={() => {
+                setShareOpen(false);
+                setRelatedOpen(false);
+                p.onClose();
+                cardActions.onAskHost(clue.id);
+              }}
+              onShareToRole={(role) => cardActions.onShareToRole(resolvedCard, role)}
+              onToggleRelated={() => {
+                setShareOpen(false);
+                setRelatedOpen((prev) => !prev);
+              }}
+            />
+          </View>
+        ) : null}
         <Capsule style={styles.zoomBarCapsule}>
           <IconButton testID="clue-zoom-prev" icon="prv" label="上一张" disabled={index === 0} onPress={() => go(index - 1)} />
-          <IconButton testID="clue-zoom-flip" icon="flip" label={flipLabel(clue)} onPress={() => { setPeek(false); p.onFlip(clue.id); }} />
-          <TextButton testID="cards-focus-seen-btn" text={seenLabel(clue)} on={clue.seen} {...toggleButtonA11y(clue.seen)}
-            onPress={() => p.onToggleSeen(clue.id)} style={{ paddingHorizontal: 14 }} />
+          <IconButton testID="clue-zoom-flip" icon="flip" label={flipLabel(clue)} disabled={isRecalled} onPress={() => { if (!isRecalled) { setPeek(false); p.onFlip(clue.id); } }} />
+          {!cardActions && (
+            <TextButton testID="cards-focus-seen-btn" text={seenLabel(clue)} on={clue.seen} {...toggleButtonA11y(clue.seen)}
+              onPress={() => p.onToggleSeen(clue.id)} style={{ paddingHorizontal: 14 }} />
+          )}
           {p.onToggleBookmark && (
             <IconButton testID="cards-focus-bookmark-btn" icon={clue.bookmarked ? 'starFill' : 'star'} label={bookmarkLabel(clue)}
               on={!!clue.bookmarked} accessibilityState={{ selected: !!clue.bookmarked }}
@@ -594,7 +725,7 @@ function Pane({
             label={`${name}，${bookmarkLabel(clue)}`} on={!!clue.bookmarked} {...toggleButtonA11y(!!clue.bookmarked)}
             onPress={() => p.onToggleBookmark?.(clue.id)} />
         )}
-        <TextButton text={seenLabel(clue)} label={`${name}，${seenLabel(clue)}`} on={clue.seen} {...toggleButtonA11y(clue.seen)}
+        <TextButton text={seenLabel(clue)} label={`${seenLabel(clue)}，${name}`} on={clue.seen} {...toggleButtonA11y(clue.seen)}
           onPress={() => p.onToggleSeen(clue.id)} textStyle={{ fontSize: 17 }} />
         <IconButton
           testID={`clue-compare-pane-${paneIndex}-zoom-out`}
@@ -629,6 +760,27 @@ const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   slot: { position: 'absolute' },
   title: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
-  bar: { position: 'absolute', left: 0, right: 0, alignItems: 'center', paddingHorizontal: 12 },
+  bar: { position: 'absolute', left: 0, right: 0, alignItems: 'center', paddingHorizontal: 12, gap: 8 },
+  actionsStack: { width: '100%', alignItems: 'center', gap: 8 },
+  relatedSheetWrap: { width: '100%', maxWidth: 460, alignItems: 'center' },
+  recalledCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    gap: 10,
+  },
+  recalledBadge: {
+    fontFamily: SONG,
+    fontSize: 24,
+    fontWeight: '700',
+  },
+  recalledHint: {
+    fontFamily: SONG,
+    fontSize: 15,
+    lineHeight: 22,
+    textAlign: 'center',
+  },
   zoomBarCapsule: { flexWrap: 'wrap', justifyContent: 'center', maxWidth: '100%' },
 });

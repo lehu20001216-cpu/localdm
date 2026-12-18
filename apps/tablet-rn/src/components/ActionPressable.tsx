@@ -7,13 +7,13 @@ import { normalizeButtonA11yProps } from './webAria';
 // Keep the native responder and every supplied event. A negative outline offset
 // avoids moving content and works inside clipping glass surfaces too.
 export function ActionPressable(props: PressableProps) {
-  const { style, onFocus, onBlur, onHoverIn, onHoverOut, accessibilityRole, accessibilityState } = props;
+  const { style, onFocus, onBlur, onHoverIn, onHoverOut, accessibilityRole, accessibilityState, accessibilityValue } = props;
   const [focus, setFocus] = useState(false);
   const [hover, setHover] = useState(false);
   const palette = useTheme();
   const busy = accessibilityState?.busy === true;
   const disabled = props.disabled === true || accessibilityState?.disabled === true;
-  const a11yProps = normalizeButtonA11yProps(accessibilityRole, accessibilityState);
+  const a11yProps = normalizeButtonA11yProps(accessibilityRole, accessibilityState, accessibilityValue);
   return (
     <Pressable
       {...props}

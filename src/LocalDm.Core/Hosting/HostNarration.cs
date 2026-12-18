@@ -152,6 +152,25 @@ public static class HostNarration
             system.AppendLine(segment.OriginalText);
         }
 
+        if (package.ImportInventory?.ErrataDocuments is { Count: > 0 } errataDocs)
+        {
+            var nonEmpty = errataDocs.Where(doc => !string.IsNullOrWhiteSpace(doc.PlainText)).ToArray();
+            if (nonEmpty.Length > 0)
+            {
+                system.AppendLine();
+                system.AppendLine("【官方勘误（与手册冲突时以勘误为准）】");
+                foreach (var doc in nonEmpty)
+                {
+                    if (!string.IsNullOrWhiteSpace(doc.Title))
+                    {
+                        system.AppendLine($"（{doc.Title}）");
+                    }
+
+                    system.AppendLine(doc.PlainText.Trim());
+                }
+            }
+        }
+
         system.AppendLine();
         system.AppendLine($"【角色本：{roleId}】");
         foreach (var segment in roleBookSegments)

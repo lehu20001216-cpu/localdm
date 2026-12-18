@@ -1,0 +1,2625 @@
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type GestureResponderEvent,
+} from 'react-native';
+import { Image } from 'expo-image';
+import { useAppState } from '../data/AppStateContext';
+import {
+  cardImageSource,
+  isCardFaceVisible,
+  seatImageSource,
+} from '../data/pageImages';
+import { validateSourceJumpBack } from '../data/personalBoardStore';
+import {
+  buildTimelineRangeExport,
+  computeLaneEventRows,
+  type PositionedLaneEvent,
+  type TimelineEvent,
+  type TimelineLane,
+  type TimelineTick,
+} from '../data/personalTimelineStore';
+import { Frame } from '../v2/Frame';
+import { FadeMask } from '../v2/FadeMask';
+import { Avatar, Icon, IconButton, V2Pressable } from '../v2/kit';
+import { V2_LAYERS } from '../v2/layers';
+import { SONG, useV2 } from '../v2/theme';
+import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
+import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import { useSessionFrame } from './ReaderPort';
+import { V2Screen } from './V2Screen';
+
+export interface TimelineScreenProps {
+  justReconnected?: boolean;
+  onDevices?: () => void;
+}
+
+const STACK_HEIGHT = 92;
+const LANE_LINE_OFFSET = 22;
+const LANE_TOP_PAD = 34;
+const LANE_BOTTOM_PAD = 16;
+const AXIS_LINE_Y = 52;
+const COL_PAD = 24;
+const ZOOM_OUT_SCALE = 0.52;
+
+type InlineEditorState =
+  | { mode: 'create'; laneId: string; tickId: string; place: string; text: string }
+  | { mode: 'edit'; eventId: string; laneId: string; tickId: string; place: string; text: string };
+
+interface ToastState {
+  message: string;
+  undoable: boolean;
+}
+
+function touchDistance(e: GestureResponderEvent): number | null {
+  const touches = e.nativeEvent.touches;
+  if (!touches || touches.length < 2) return null;
+  const dx = touches[0]!.pageX - touches[1]!.pageX;
+  const dy = touches[0]!.pageY - touches[1]!.pageY;
+  return Math.hypot(dx, dy);
+}
+
+function TimelineScreenContent({
+  justReconnected = false,
+  onDevices = () => {},
+}: TimelineScreenProps) {
+  const app = useAppState();
+  const { frame, seatModal, controls } = useSessionFrame(justReconnected, onDevices);
+  const { c, w, tall, dt, db } = useV2();
+
+  const timeline = app.personalTimeline;
+  const clipboard = app.appClipboard;
+  const scope = app.boardIsolationScope;
+
+  const watchStores = useCallback(
+    (listener: () => void) => {
+      const u1 = timeline.subscribe(listener);
+      const u2 = clipboard.subscribe(listener);
+      return () => {
+        u1();
+        u2();
+      };
+    },
+    [timeline, clipboard],
+  );
+  const readRevision = useCallback(
+    () => `${timeline.revision}:${clipboard.revision}`,
+    [timeline, clipboard],
+  );
+  useSyncExternalStore(watchStores, readRevision, readRevision);
+
+  useEffect(() => {
+    if (!timeline.isBound && (app.myRoleId || app.catalog.mine)) {
+      void app.bindReaderNotes();
+    }
+  }, [app, timeline.isBound]);
+
+  // Interactive UI states covering all 14 mockup states
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const [selectedEventLaneId, setSelectedEventLaneId] = useState<string | null>(null);
+  const [mountEventId, setMountEventId] = useState<string | null>(null);
+  const [spanEventId, setSpanEventId] = useState<string | null>(null);
+  const [moveEventState, setMoveEventState] = useState<{ eventId: string; fromLaneId: string } | null>(null);
+  const [inlineEditor, setInlineEditor] = useState<InlineEditorState | null>(null);
+  const [editingTickId, setEditingTickId] = useState<string | null>(null);
+  const [tickDraft, setTickDraft] = useState('');
+  const [draggingTickId, setDraggingTickId] = useState<string | null>(null);
+  const [laneMenuId, setLaneMenuId] = useState<string | null>(null);
+  const [pasteMenuCell, setPasteMenuCell] = useState<{ laneId: string; tickId: string } | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [customRoleName, setCustomRoleName] = useState('');
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [cropActive, setCropActive] = useState(false);
+  const [cropAnchor, setCropAnchor] = useState<{ laneIdx: number; tickIdx: number } | null>(null);
+  const [cropRange, setCropRange] = useState<{
+    startLaneIdx: number;
+    endLaneIdx: number;
+    startTickIdx: number;
+    endTickIdx: number;
+  } | null>(null);
+  const [zoomedOut, setZoomedOut] = useState(false);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pinchStartDistRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
+
+  const showToast = useCallback((message: string, undoable = false, ms = 3000) => {
+    setToast({ message, undoable });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), ms);
+  }, []);
+
+  const clearPopovers = useCallback(() => {
+    setSelectedEventId(null);
+    setSelectedEventLaneId(null);
+    setMountEventId(null);
+    setSpanEventId(null);
+    setMoveEventState(null);
+    setEditingTickId(null);
+    setDraggingTickId(null);
+    setLaneMenuId(null);
+    setPasteMenuCell(null);
+    setAddOpen(false);
+    setMoreOpen(false);
+  }, []);
+
+  // Keyboard undo/redo on Web & iPad hardware keyboard
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z') {
+        ev.preventDefault();
+        if (ev.shiftKey) {
+          timeline.redo();
+        } else {
+          timeline.undo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [timeline]);
+
+  const ticks = timeline.getTicks();
+  const visibleLanes = timeline.getVisibleLanes();
+  const events = timeline.getEvents();
+  const isEmpty = timeline.isEmpty;
+
+  const currentRoleId = app.myRoleId ?? app.catalog.mine ?? null;
+
+  const roleById = useMemo(() => {
+    const m = new Map<string, { displayName: string; seatImage?: string | null }>();
+    for (const r of app.catalog.roles) {
+      m.set(r.roleId, { displayName: r.displayName, seatImage: r.seatImage });
+    }
+    return m;
+  }, [app.catalog.roles]);
+
+  const resolveAvatar = useCallback(
+    (lane: TimelineLane) => {
+      if (lane.isCustom) return null;
+      const rid = lane.isSelf ? currentRoleId : lane.roleId;
+      if (!rid) return null;
+      const role = roleById.get(rid);
+      if (!role?.seatImage) return null;
+      return seatImageSource(app.api, role.seatImage) ?? null;
+    },
+    [app.api, currentRoleId, roleById],
+  );
+
+  // Live clue card catalog & flip view snapshot (always reactive even if catalog.cards mutates in place)
+  const catalogCardsRef = useRef(app.catalog.cards);
+  catalogCardsRef.current = app.catalog.cards;
+
+  const findLiveCard = useCallback((cardId: string) => {
+    const found = catalogCardsRef.current.find((card) => card.cardId === cardId);
+    return found && found.isAvailable !== false ? found : null;
+  }, []);
+
+  const cardViewsSignature = app.catalog.cards
+    .map((card) => {
+      const view = app.cardViews.get(card.cardId);
+      return `${card.cardId}:${view?.showBack ? 1 : 0}:${view?.seen ? 1 : 0}:${view?.version ?? 0}`;
+    })
+    .join('|');
+
+  const cardViewsSnapshot = useMemo(() => {
+    const snap = new Map<string, { seen: boolean; showBack: boolean; version: number }>();
+    for (const part of cardViewsSignature.split('|')) {
+      if (!part) continue;
+      const tokens = part.split(':');
+      if (tokens.length < 4) continue;
+      const version = Number(tokens.pop() ?? 0);
+      const seen = tokens.pop() === '1';
+      const showBack = tokens.pop() === '1';
+      const cardId = tokens.join(':');
+      snap.set(cardId, { seen, showBack, version });
+    }
+    return snap;
+  }, [cardViewsSignature]);
+
+  // Responsive dimensions: ~4 columns per screen at 1x, scaled down at 0.52x overview
+  const scale = zoomedOut ? ZOOM_OUT_SCALE : 1;
+  const baseNameColW = tall ? 132 : 178;
+  const baseTickW = Math.max(204, Math.min(272, Math.floor((w - baseNameColW - 48) / 4)));
+  const nameColW = Math.round(baseNameColW * scale);
+  const tickW = Math.round(baseTickW * scale);
+  const colPad = Math.round(COL_PAD * scale);
+  const stackH = Math.round(STACK_HEIGHT * scale);
+  const laneTopPad = Math.round(LANE_TOP_PAD * scale);
+  const laneBottomPad = Math.round(LANE_BOTTOM_PAD * scale);
+  const laneLineOffset = Math.round(LANE_LINE_OFFSET * scale);
+  const axisLineY = Math.round(AXIS_LINE_Y * scale);
+  const axisHeaderH = Math.round(78 * scale);
+
+  const displayTicks: readonly TimelineTick[] = useMemo(() => {
+    if (!isEmpty) return ticks;
+    return [
+      { id: '__placeholder_0', label: '' },
+      { id: '__placeholder_1', label: '' },
+    ];
+  }, [isEmpty, ticks]);
+
+  const rows = useMemo(() => {
+    let cursorY = 0;
+    return visibleLanes.map((lane) => {
+      const computed = isEmpty
+        ? { items: [] as PositionedLaneEvent[], trackCount: 1 }
+        : computeLaneEventRows(ticks, lane.id, events);
+      const height = laneTopPad + computed.trackCount * stackH + laneBottomPad;
+      const row = {
+        lane,
+        y: cursorY,
+        height,
+        lineY: cursorY + laneLineOffset,
+        items: computed.items,
+        trackCount: computed.trackCount,
+      };
+      cursorY += height;
+      return row;
+    });
+  }, [visibleLanes, isEmpty, ticks, events, laneTopPad, stackH, laneBottomPad, laneLineOffset]);
+
+  const totalRowsH = rows.reduce((sum, r) => sum + r.height, 0);
+  const contentWidth = Math.max(
+    w - nameColW,
+    displayTicks.length * tickW + Math.round(120 * scale),
+  );
+
+  // Roles available to add in「加一个人」popover
+  const addableRoles = useMemo(() => {
+    const visibleRoleIds = new Set(
+      visibleLanes
+        .filter((l) => !l.isCustom && l.roleId)
+        .map((l) => l.roleId!),
+    );
+    return app.catalog.roles.filter(
+      (r) => r.roleId !== currentRoleId && !visibleRoleIds.has(r.roleId),
+    );
+  }, [app.catalog.roles, currentRoleId, visibleLanes]);
+
+  // ---- Handlers ----
+
+  const handleToggleAdd = useCallback(() => {
+    setAddOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setMoreOpen(false);
+        setCropActive(false);
+        setCropAnchor(null);
+        setCropRange(null);
+        setSelectedEventId(null);
+        setMountEventId(null);
+        setEditingTickId(null);
+        setLaneMenuId(null);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleCrop = useCallback(() => {
+    if (ticks.length === 0 || visibleLanes.length === 0) {
+      showToast('时间线还没有可框选的内容', false, 2000);
+      return;
+    }
+    setCropActive((prev) => {
+      const next = !prev;
+      if (next) {
+        clearPopovers();
+        setCropAnchor(null);
+        setCropRange({
+          startLaneIdx: 0,
+          endLaneIdx: Math.min(visibleLanes.length - 1, 2),
+          startTickIdx: 0,
+          endTickIdx: Math.min(ticks.length - 1, 2),
+        });
+      } else {
+        setCropAnchor(null);
+        setCropRange(null);
+      }
+      return next;
+    });
+  }, [ticks.length, visibleLanes.length, clearPopovers, showToast]);
+
+  const handleToggleMore = useCallback(() => {
+    setMoreOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setAddOpen(false);
+        setSelectedEventId(null);
+        setMountEventId(null);
+        setEditingTickId(null);
+        setLaneMenuId(null);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleTapEmptyPlaceholderTick = useCallback(
+    (index: number) => {
+      const created = timeline.insertTick({ label: '', index });
+      setEditingTickId(created.id);
+      setTickDraft('');
+    },
+    [timeline],
+  );
+
+  const handleTapCell = useCallback(
+    (laneId: string, tickId: string) => {
+      setPasteMenuCell(null);
+      setLaneMenuId(null);
+      setAddOpen(false);
+      setMoreOpen(false);
+
+      if (cropActive) {
+        const lIdx = visibleLanes.findIndex((l) => l.id === laneId);
+        const tIdx = ticks.findIndex((t) => t.id === tickId);
+        if (lIdx >= 0 && tIdx >= 0) {
+          if (!cropAnchor) {
+            setCropAnchor({ laneIdx: lIdx, tickIdx: tIdx });
+            setCropRange({
+              startLaneIdx: lIdx,
+              endLaneIdx: lIdx,
+              startTickIdx: tIdx,
+              endTickIdx: tIdx,
+            });
+          } else {
+            setCropRange({
+              startLaneIdx: Math.min(cropAnchor.laneIdx, lIdx),
+              endLaneIdx: Math.max(cropAnchor.laneIdx, lIdx),
+              startTickIdx: Math.min(cropAnchor.tickIdx, tIdx),
+              endTickIdx: Math.max(cropAnchor.tickIdx, tIdx),
+            });
+            setCropAnchor(null);
+          }
+        }
+        return;
+      }
+
+      if (moveEventState) {
+        timeline.moveEvent(moveEventState.eventId, {
+          fromLaneId: moveEventState.fromLaneId,
+          toLaneId: laneId,
+          toStartTickId: tickId,
+        });
+        setMoveEventState(null);
+        setSelectedEventId(null);
+        setSelectedEventLaneId(null);
+        setMountEventId(null);
+        return;
+      }
+
+      if (spanEventId) {
+        timeline.resizeEventSpan(spanEventId, tickId);
+        setSpanEventId(null);
+        setSelectedEventId(null);
+        setSelectedEventLaneId(null);
+        setMountEventId(null);
+        return;
+      }
+
+      if (editingTickId) {
+        timeline.updateTickLabel(editingTickId, tickDraft);
+        setEditingTickId(null);
+      }
+
+      setSelectedEventId(null);
+      setSelectedEventLaneId(null);
+      setMountEventId(null);
+      setInlineEditor({
+        mode: 'create',
+        laneId,
+        tickId,
+        place: '',
+        text: '',
+      });
+    },
+    [cropActive, cropAnchor, visibleLanes, ticks, moveEventState, spanEventId, editingTickId, tickDraft, timeline],
+  );
+
+  const handleLongPressCell = useCallback(
+    (laneId: string, tickId: string) => {
+      if (cropActive) return;
+      const clip = clipboard.read(scope);
+      if (!clip) {
+        showToast('剪贴板为空，可先在线索卡或读本中复制', false, 2000);
+        return;
+      }
+      clearPopovers();
+      setPasteMenuCell({ laneId, tickId });
+    },
+    [cropActive, clipboard, scope, clearPopovers, showToast],
+  );
+
+  const handleConfirmPasteCell = useCallback(() => {
+    if (!pasteMenuCell) return;
+    const clip = clipboard.read(scope);
+    if (!clip) {
+      setPasteMenuCell(null);
+      return;
+    }
+    let realTickId = pasteMenuCell.tickId;
+    if (isEmpty || realTickId.startsWith('__placeholder_')) {
+      const created = timeline.insertTick({ label: '时间 1' });
+      realTickId = created.id;
+    }
+    timeline.pasteClipboardItem(clip, pasteMenuCell.laneId, realTickId);
+    setPasteMenuCell(null);
+  }, [pasteMenuCell, clipboard, scope, isEmpty, timeline]);
+
+  const handleCommitInlineEditor = useCallback(() => {
+    if (!inlineEditor) return;
+    const place = inlineEditor.place.trim();
+    const text = inlineEditor.text.trim();
+    if (!place && !text) {
+      setInlineEditor(null);
+      return;
+    }
+    if (inlineEditor.mode === 'create') {
+      let targetTickId = inlineEditor.tickId;
+      if (isEmpty || targetTickId.startsWith('__placeholder_')) {
+        const created = timeline.insertTick({ label: '时间 1' });
+        targetTickId = created.id;
+      }
+      timeline.addEvent({
+        laneIds: [inlineEditor.laneId],
+        startTickId: targetTickId,
+        place,
+        text,
+      });
+    } else {
+      timeline.updateEvent(inlineEditor.eventId, { place, text });
+    }
+    setInlineEditor(null);
+  }, [inlineEditor, isEmpty, timeline]);
+
+  const handleTapTick = useCallback(
+    (tick: TimelineTick, idx: number) => {
+      if (isEmpty || tick.id.startsWith('__placeholder_')) {
+        handleTapEmptyPlaceholderTick(idx);
+        return;
+      }
+      if (draggingTickId) {
+        if (draggingTickId !== tick.id) {
+          timeline.reorderTick(draggingTickId, idx);
+        }
+        setDraggingTickId(null);
+        return;
+      }
+      clearPopovers();
+      setEditingTickId(tick.id);
+      setTickDraft(tick.label);
+    },
+    [isEmpty, handleTapEmptyPlaceholderTick, draggingTickId, timeline, clearPopovers],
+  );
+
+  const handleLongPressTick = useCallback(
+    (tick: TimelineTick) => {
+      if (isEmpty || tick.id.startsWith('__placeholder_')) return;
+      clearPopovers();
+      setDraggingTickId(tick.id);
+    },
+    [isEmpty, clearPopovers],
+  );
+
+  const handleCommitTickDraft = useCallback(() => {
+    if (!editingTickId) return;
+    timeline.updateTickLabel(editingTickId, tickDraft);
+  }, [editingTickId, tickDraft, timeline]);
+
+  const handleCloseTickEdit = useCallback(() => {
+    if (editingTickId) {
+      timeline.updateTickLabel(editingTickId, tickDraft);
+    }
+    setEditingTickId(null);
+  }, [editingTickId, tickDraft, timeline]);
+
+  const handleDeleteTick = useCallback(
+    (tickId: string) => {
+      const feedback = timeline.deleteTick(tickId);
+      setEditingTickId(null);
+      if (feedback?.toast) {
+        showToast(feedback.toast, Boolean(feedback.undoableToast), 3000);
+      }
+    },
+    [timeline, showToast],
+  );
+
+  const handleHideLane = useCallback(
+    (laneId: string) => {
+      const feedback = timeline.hideLane(laneId);
+      setLaneMenuId(null);
+      if (feedback?.toast) {
+        showToast(feedback.toast, Boolean(feedback.undoableToast), 3000);
+      }
+    },
+    [timeline, showToast],
+  );
+
+  const handleClearTimeline = useCallback(() => {
+    setMoreOpen(false);
+    const feedback = timeline.clearTimeline();
+    clearPopovers();
+    if (feedback?.toast) {
+      showToast(feedback.toast, Boolean(feedback.undoableToast), 3000);
+    }
+  }, [timeline, clearPopovers, showToast]);
+
+  const handleCopyEvent = useCallback(
+    (ev: TimelineEvent) => {
+      if (ev.kind === 'card' && ev.cardId) {
+        clipboard.write(scope, {
+          kind: 'card',
+          cardId: ev.cardId,
+          text: ev.cardId,
+          sourcePage: ev.sourcePage ?? 0,
+          sourceRoleId: ev.sourceRoleId ?? currentRoleId,
+          sourceLabel: ev.sourceLabel ?? ev.cardId,
+        });
+      } else {
+        clipboard.write(scope, {
+          kind: 'text',
+          text: [ev.place, ev.text].filter(Boolean).join('：'),
+          sourcePage: ev.sourcePage ?? 0,
+          sourceRoleId: ev.sourceRoleId ?? currentRoleId,
+          sourceLabel: ev.sourceLabel ?? '个人时间线',
+        });
+      }
+      setSelectedEventId(null);
+      showToast('已复制，可贴到黑板或时间线', false, 2000);
+    },
+    [clipboard, scope, currentRoleId, showToast],
+  );
+
+  const handleCropAction = useCallback(
+    (action: 'copy' | 'share') => {
+      if (!cropRange) return;
+      const selectedLanes = visibleLanes.slice(
+        Math.min(cropRange.startLaneIdx, cropRange.endLaneIdx),
+        Math.max(cropRange.startLaneIdx, cropRange.endLaneIdx) + 1,
+      );
+      const selectedTicks = ticks.slice(
+        Math.min(cropRange.startTickIdx, cropRange.endTickIdx),
+        Math.max(cropRange.startTickIdx, cropRange.endTickIdx) + 1,
+      );
+      const exported = buildTimelineRangeExport(
+        timeline.getSnapshot(),
+        {
+          laneIds: selectedLanes.map((l) => l.id),
+          tickIds: selectedTicks.map((t) => t.id),
+        },
+        (cardId) => findLiveCard(cardId)?.displayName ?? cardId,
+      );
+
+      if (action === 'copy') {
+        clipboard.write(scope, {
+          kind: 'text',
+          text: exported.summaryText,
+          sourcePage: 0,
+          sourceRoleId: currentRoleId,
+          sourceLabel: exported.sourceLabel,
+          width: exported.width,
+          height: exported.height,
+        });
+        showToast('已复制时间线片段', false, 2200);
+      } else {
+        app.sharedBoardQueue.enqueue(scope, {
+          kind: 'text',
+          text: exported.summaryText,
+          sourcePage: 0,
+          sourceRoleId: currentRoleId,
+          sourceLabel: exported.sourceLabel,
+          width: exported.width,
+          height: exported.height,
+        });
+        showToast('已贴到共享黑板', false, 2500);
+      }
+
+      setCropActive(false);
+      setCropAnchor(null);
+      setCropRange(null);
+    },
+    [cropRange, visibleLanes, ticks, timeline, findLiveCard, clipboard, scope, currentRoleId, app.sharedBoardQueue, showToast],
+  );
+
+  const handleJumpEventSource = useCallback(
+    (ev: TimelineEvent) => {
+      if (ev.kind === 'card' && ev.cardId) {
+        const card = findLiveCard(ev.cardId);
+        if (!card) {
+          showToast('该线索卡已被收回', false, 2000);
+          return;
+        }
+        const view = cardViewsSnapshot.get(card.cardId) ?? app.cardViews.get(card.cardId);
+        if (!isCardFaceVisible(card, Boolean(view?.showBack))) {
+          showToast('该线索卡尚未翻开，请前往线索页翻开后查看', false, 2200);
+          return;
+        }
+        if (typeof app.jumpToCard === 'function') {
+          app.jumpToCard(card.cardId);
+        } else {
+          void app.inspectCard(card.cardId, 'cards');
+          app.select('cards');
+        }
+        return;
+      }
+
+      if (ev.sourcePage && ev.sourcePage > 0) {
+        const check = validateSourceJumpBack({
+          entry: { page: ev.sourcePage, sourceRoleId: ev.sourceRoleId ?? null },
+          currentRoleId,
+          openedPages: app.openedPages ?? 0,
+          totalPages: app.rolePageCount ?? 0,
+        });
+        if (!check.allowed) {
+          showToast(check.message ?? '当前无法跳转至该出处', false, 2400);
+          return;
+        }
+        app.setPage(ev.sourcePage);
+        app.select('book');
+      }
+    },
+    [app, findLiveCard, cardViewsSnapshot, currentRoleId, showToast],
+  );
+
+  const handleAddCustomRole = useCallback(() => {
+    const trimmed = customRoleName.trim();
+    if (!trimmed) return;
+    timeline.addCustomLane(trimmed);
+    setCustomRoleName('');
+    setAddOpen(false);
+  }, [customRoleName, timeline]);
+
+  // Two-finger pinch gesture on stage
+  const handleTouchStart = useCallback((e: GestureResponderEvent) => {
+    const d = touchDistance(e);
+    if (d !== null) {
+      pinchStartDistRef.current = d;
+    }
+  }, []);
+
+  const handleTouchMove = useCallback((e: GestureResponderEvent) => {
+    const start = pinchStartDistRef.current;
+    if (start === null) return;
+    const cur = touchDistance(e);
+    if (cur === null) return;
+    if (cur < start * 0.78 && !zoomedOut) {
+      setZoomedOut(true);
+      pinchStartDistRef.current = cur;
+    } else if (cur > start * 1.25 && zoomedOut) {
+      setZoomedOut(false);
+      pinchStartDistRef.current = cur;
+    }
+  }, [zoomedOut]);
+
+  const handleTouchEnd = useCallback(() => {
+    pinchStartDistRef.current = null;
+  }, []);
+
+  const visibleLaneIdSet = useMemo(() => new Set(visibleLanes.map((l) => l.id)), [visibleLanes]);
+  const laneById = useMemo(() => new Map(visibleLanes.map((l) => [l.id, l])), [visibleLanes]);
+
+  const topTools = (
+    <>
+      <IconButton
+        testID="timeline-toolbar-undo-btn"
+        icon="undo"
+        label="撤销"
+        disabled={!timeline.canUndo}
+        onPress={() => timeline.undo()}
+      />
+      <IconButton
+        testID="timeline-add-btn"
+        icon="userPlus"
+        label="加一个人"
+        on={addOpen}
+        onPress={handleToggleAdd}
+      />
+      <IconButton
+        testID="timeline-crop-btn"
+        icon="lasso"
+        label="框选一段"
+        on={cropActive}
+        onPress={handleToggleCrop}
+      />
+      <IconButton
+        testID="timeline-more-btn"
+        icon="more"
+        label="更多"
+        on={moreOpen}
+        onPress={handleToggleMore}
+      />
+    </>
+  );
+
+  const overlay = (
+    <>
+      {/* 加一个人弹层 */}
+      {addOpen && (
+        <View
+          testID="timeline-add-popover"
+          style={[
+            styles.popover,
+            {
+              top: 76 + dt,
+              right: 26,
+              backgroundColor: 'rgba(44,48,46,0.95)',
+              borderColor: 'rgba(255,255,255,0.14)',
+            },
+          ]}
+        >
+          {addableRoles.map((role) => (
+            <V2Pressable
+              key={role.roleId}
+              testID={`timeline-add-role-${role.roleId}`}
+              accessibilityRole="button"
+              accessibilityLabel={`加入${role.displayName}`}
+              onPress={() => {
+                timeline.addRoleLane(role.roleId, role.displayName);
+                setAddOpen(false);
+              }}
+              style={styles.popRoleItem}
+            >
+              <Avatar
+                source={role.seatImage ? seatImageSource(app.api, role.seatImage) ?? null : null}
+                name={role.displayName}
+                size={46}
+              />
+              <Text style={[styles.popRoleLabel, { color: c.ink2 }]}>{role.displayName}</Text>
+            </V2Pressable>
+          ))}
+          <View style={styles.customRoleWrap}>
+            <View style={styles.customRoleInputRow}>
+              <Icon name="pen" size={18} color={c.ink3} />
+              <TextInput
+                testID="timeline-custom-name-input"
+                value={customRoleName}
+                onChangeText={setCustomRoleName}
+                placeholder="写一个名字"
+                placeholderTextColor={c.ink3}
+                onSubmitEditing={handleAddCustomRole}
+                style={[styles.customRoleInput, { color: c.ink }]}
+              />
+              <V2Pressable
+                testID="timeline-custom-name-submit"
+                accessibilityRole="button"
+                accessibilityLabel="加入自定义角色"
+                onPress={handleAddCustomRole}
+                style={[styles.customRoleBtn, { borderColor: c.acc }]}
+              >
+                <Text style={[styles.customRoleBtnText, { color: c.acc }]}>加入</Text>
+              </V2Pressable>
+            </View>
+          </View>
+        </View>
+      )}
+
+      {/* 更多菜单（撤销、重做、全局缩小、清空时间线） */}
+      {moreOpen && (
+        <View
+          testID="timeline-more-popover"
+          style={[
+            styles.moreMenu,
+            {
+              top: 76 + dt,
+              right: 26,
+              backgroundColor: 'rgba(44,48,46,0.95)',
+              borderColor: 'rgba(255,255,255,0.14)',
+            },
+          ]}
+        >
+          <V2Pressable
+            testID="timeline-undo-btn"
+            disabled={!timeline.canUndo}
+            accessibilityRole="button"
+            accessibilityLabel="撤销"
+            onPress={() => {
+              timeline.undo();
+              setMoreOpen(false);
+            }}
+            style={styles.moreItem}
+          >
+            <Icon name="undo" size={18} color={c.ink} />
+            <Text style={[styles.moreItemText, { color: c.ink }]}>撤销</Text>
+          </V2Pressable>
+          <V2Pressable
+            testID="timeline-redo-btn"
+            disabled={!timeline.canRedo}
+            accessibilityRole="button"
+            accessibilityLabel="重做"
+            onPress={() => {
+              timeline.redo();
+              setMoreOpen(false);
+            }}
+            style={styles.moreItem}
+          >
+            <Icon name="redo" size={18} color={c.ink} />
+            <Text style={[styles.moreItemText, { color: c.ink }]}>重做</Text>
+          </V2Pressable>
+          <V2Pressable
+            testID="timeline-zoom-toggle-btn"
+            accessibilityRole="button"
+            accessibilityLabel={zoomedOut ? '恢复原大' : '缩小看全局'}
+            onPress={() => {
+              setZoomedOut((v) => !v);
+              setMoreOpen(false);
+            }}
+            style={styles.moreItem}
+          >
+            <Icon name={zoomedOut ? 'zoomIn' : 'zoomOut'} size={18} color={c.ink} />
+            <Text style={[styles.moreItemText, { color: c.ink }]}>
+              {zoomedOut ? '恢复原大' : '缩小看全局'}
+            </Text>
+          </V2Pressable>
+          <V2Pressable
+            testID="timeline-clear-btn"
+            accessibilityRole="button"
+            accessibilityLabel="清空时间线"
+            onPress={handleClearTimeline}
+            style={styles.moreItem}
+          >
+            <Text style={[styles.moreItemText, { color: '#ff6b5e' }]}>清空时间线</Text>
+          </V2Pressable>
+        </View>
+      )}
+
+      {/* 缩小看全局时的快捷恢复胶囊 */}
+      {zoomedOut && (
+        <V2Pressable
+          testID="timeline-zoom-reset"
+          accessibilityRole="button"
+          accessibilityLabel="恢复原大"
+          onPress={() => setZoomedOut(false)}
+          style={[
+            styles.zoomResetPill,
+            {
+              bottom: 78 + db,
+              backgroundColor: 'rgba(40,46,43,0.82)',
+              borderColor: 'rgba(255,255,255,0.18)',
+            },
+          ]}
+        >
+          <Text style={[styles.zoomResetText, { color: c.acc }]}>全局预览 · 点此恢复原大</Text>
+        </V2Pressable>
+      )}
+
+      {/* 底部 3 秒「撤销」Toast（删列 / 移出泳道 / 清空）或提示 Toast */}
+      {toast && (
+        <View
+          testID="timeline-undo-toast"
+          style={[
+            styles.undoToast,
+            {
+              bottom: 78 + db,
+              backgroundColor: 'rgba(40,46,43,0.88)',
+              borderColor: 'rgba(255,255,255,0.18)',
+            },
+          ]}
+        >
+          <Text style={[styles.undoToastText, { color: c.ink }]}>{toast.message}</Text>
+          {toast.undoable && (
+            <V2Pressable
+              testID="timeline-undo-toast-btn"
+              accessibilityRole="button"
+              accessibilityLabel="撤销"
+              onPress={() => {
+                timeline.undo();
+                setToast(null);
+              }}
+            >
+              <Text style={[styles.undoToastAction, { color: c.acc }]}>撤销</Text>
+            </V2Pressable>
+          )}
+        </View>
+      )}
+    </>
+  );
+
+  // Compute crop overlay rectangle in right-scroll coordinates
+  const cropBoxRect = useMemo(() => {
+    if (!cropActive || !cropRange || rows.length === 0 || ticks.length === 0) return null;
+    const loL = Math.max(0, Math.min(rows.length - 1, Math.min(cropRange.startLaneIdx, cropRange.endLaneIdx)));
+    const hiL = Math.max(0, Math.min(rows.length - 1, Math.max(cropRange.startLaneIdx, cropRange.endLaneIdx)));
+    const loT = Math.max(0, Math.min(ticks.length - 1, Math.min(cropRange.startTickIdx, cropRange.endTickIdx)));
+    const hiT = Math.max(0, Math.min(ticks.length - 1, Math.max(cropRange.startTickIdx, cropRange.endTickIdx)));
+    const topRow = rows[loL]!;
+    const botRow = rows[hiL]!;
+    return {
+      left: loT * tickW,
+      top: axisHeaderH + topRow.y,
+      width: (hiT - loT + 1) * tickW,
+      height: botRow.y + botRow.height - topRow.y,
+    };
+  }, [cropActive, cropRange, rows, ticks.length, tickW, axisHeaderH]);
+
+  return (
+    <Frame {...frame} section="timeline" tools={topTools} overlay={overlay}>
+      <View
+        testID="timeline-stage"
+        style={[
+          styles.stage,
+          {
+            top: 84 + dt,
+            bottom: 68 + db,
+          },
+        ]}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        {/* 移动 / 拉长 / 重排 模式提示条 */}
+        {(moveEventState || spanEventId || draggingTickId) && (
+          <View
+            testID="timeline-mode-banner"
+            style={[styles.modeBanner, { backgroundColor: 'rgba(40,46,43,0.85)' }]}
+          >
+            <Text style={[styles.modeBannerText, { color: c.acc }]}>
+              {moveEventState
+                ? '点击目标格子以移动该事件'
+                : spanEventId
+                  ? '点击目标时间点以拉长或缩短时段'
+                  : '点击目标时间点位置以完成重排'}
+            </Text>
+            <V2Pressable
+              testID="timeline-mode-cancel"
+              onPress={() => {
+                setMoveEventState(null);
+                setSpanEventId(null);
+                setDraggingTickId(null);
+              }}
+            >
+              <Text style={[styles.modeBannerCancel, { color: c.ink2 }]}>完成</Text>
+            </V2Pressable>
+          </View>
+        )}
+
+        <ScrollView
+          testID="timeline-vertical-scroll"
+          style={styles.flex1}
+          contentContainerStyle={{ minHeight: axisHeaderH + totalRowsH + 60 }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.splitRow}>
+            {/* 左侧固定人名列 */}
+            <View
+              testID="timeline-names-column"
+              style={[styles.namesCol, { width: nameColW, paddingTop: axisHeaderH }]}
+            >
+              {rows.map((row) => {
+                const { lane } = row;
+                const avatarSrc = resolveAvatar(lane);
+                const menuOpen = laneMenuId === lane.id;
+                return (
+                  <View
+                    key={lane.id}
+                    testID={`timeline-lane-name-${lane.id}`}
+                    style={[styles.laneNameCell, { height: row.height }]}
+                  >
+                    <V2Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={lane.isSelf ? '我' : `${lane.name}，点击可移出`}
+                      onPress={() => {
+                        if (lane.isSelf) return;
+                        setLaneMenuId((prev) => (prev === lane.id ? null : lane.id));
+                      }}
+                      onLongPress={() => {
+                        if (lane.isSelf) return;
+                        setLaneMenuId(lane.id);
+                      }}
+                      style={[
+                        styles.laneNameBtn,
+                        { top: Math.max(0, laneLineOffset - Math.round(23 * scale)) },
+                      ]}
+                    >
+                      {!lane.isCustom && (
+                        <Avatar
+                          source={avatarSrc}
+                          name={lane.name}
+                          size={Math.max(24, Math.round(46 * scale))}
+                          decorative
+                        />
+                      )}
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.laneNameText,
+                          {
+                            fontSize: Math.max(12, Math.round((lane.isCustom ? 24 : 19) * scale)),
+                            color: lane.isSelf ? c.acc : lane.isCustom ? '#f4f1e6' : c.ink,
+                            fontStyle: lane.isCustom ? 'italic' : 'normal',
+                          },
+                        ]}
+                      >
+                        {lane.name}
+                      </Text>
+                    </V2Pressable>
+
+                    {menuOpen && !lane.isSelf && (
+                      <View
+                        testID="timeline-lane-menu"
+                        style={[styles.editMenu, { left: 26, top: Math.max(0, laneLineOffset - 46) }]}
+                      >
+                        <V2Pressable
+                          testID="timeline-lane-hide-btn"
+                          accessibilityRole="button"
+                          accessibilityLabel={`移出${lane.name}`}
+                          onPress={() => handleHideLane(lane.id)}
+                          style={styles.editMenuBtn}
+                        >
+                          <Text style={[styles.editMenuText, { color: '#ff6b5e' }]}>移出</Text>
+                        </V2Pressable>
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+
+            {/* 右侧横向滚动 + 两头渐隐 */}
+            <FadeMask
+              style={styles.flex1}
+              fades={
+                zoomedOut || cropActive
+                  ? []
+                  : [{ axis: 'x', stops: [[0, 0], [0.04, 1], [0.92, 1], [1, 0]] }]
+              }
+            >
+              <ScrollView
+                testID="timeline-horizontal-scroll"
+                horizontal
+                keyboardShouldPersistTaps="handled"
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{
+                  width: contentWidth,
+                  minHeight: axisHeaderH + totalRowsH + 60,
+                }}
+              >
+                <View style={{ width: contentWidth, minHeight: axisHeaderH + totalRowsH + 60 }}>
+                  {/* 顶部时间轴细线 */}
+                  <View
+                    style={[
+                      styles.axisLine,
+                      { top: axisLineY, width: contentWidth },
+                    ]}
+                  />
+
+                  {/* 长按拖动时间点时的整列抬起高亮 */}
+                  {draggingTickId && (() => {
+                    const dIdx = displayTicks.findIndex((t) => t.id === draggingTickId);
+                    if (dIdx < 0) return null;
+                    return (
+                      <View
+                        testID="timeline-tick-lift"
+                        pointerEvents="none"
+                        style={[
+                          styles.tickLift,
+                          {
+                            left: dIdx * tickW,
+                            width: Math.max(40, tickW - 10),
+                            height: axisHeaderH + totalRowsH + 8,
+                          },
+                        ]}
+                      />
+                    );
+                  })()}
+
+                  {/* 时间点圆点与文字 + 间隙插点 */}
+                  {displayTicks.map((tick, idx) => {
+                    const x = idx * tickW + colPad;
+                    const isEditing = editingTickId === tick.id;
+                    const isDragging = draggingTickId === tick.id;
+                    return (
+                      <React.Fragment key={tick.id}>
+                        {/* 轴上空隙点击插入新时间点 */}
+                        {!isEmpty && (
+                          <Pressable
+                            testID={`timeline-axis-gap-${idx}`}
+                            accessibilityRole="button"
+                            accessibilityLabel="在此插入时间点"
+                            onPress={() => {
+                              const inserted = timeline.insertTick({ label: '', index: idx });
+                              setEditingTickId(inserted.id);
+                              setTickDraft('');
+                            }}
+                            style={[
+                              styles.axisGapHit,
+                              { left: Math.max(0, idx * tickW - 10), top: 0, height: axisHeaderH },
+                            ]}
+                          />
+                        )}
+
+                        {isEditing ? (
+                          <View style={[styles.tickEditWrap, { left: x - 6, top: 2 }]}>
+                            <TextInput
+                              testID="timeline-tick-input"
+                              value={tickDraft}
+                              onChangeText={setTickDraft}
+                              onSubmitEditing={handleCloseTickEdit}
+                              onBlur={handleCommitTickDraft}
+                              placeholder="写时间"
+                              placeholderTextColor={c.ink3}
+                              autoFocus
+                              style={[
+                                styles.tickEditInput,
+                                {
+                                  color: c.ink,
+                                  borderBottomColor: c.acc,
+                                  fontSize: Math.max(12, Math.round(20 * scale)),
+                                },
+                              ]}
+                            />
+                          </View>
+                        ) : (
+                          <V2Pressable
+                            testID={isEmpty ? `timeline-empty-tick-${idx}` : `timeline-tick-${tick.id}`}
+                            accessibilityRole="button"
+                            accessibilityLabel={tick.label || '写时间'}
+                            onPress={() => handleTapTick(tick, idx)}
+                            onLongPress={() => handleLongPressTick(tick)}
+                            style={[styles.tickLabelBtn, { left: x - 6, top: 4 }]}
+                          >
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.tickLabelText,
+                                {
+                                  fontSize: Math.max(11, Math.round(20 * scale)),
+                                  color: isDragging
+                                    ? c.acc
+                                    : isEmpty || !tick.label
+                                      ? c.ink3
+                                      : c.ink,
+                                  fontWeight: isEmpty || !tick.label ? '500' : '600',
+                                },
+                              ]}
+                            >
+                              {tick.label || '写时间'}
+                            </Text>
+                          </V2Pressable>
+                        )}
+
+                        {/* 时间轴圆点 */}
+                        <View
+                          style={[
+                            styles.axisDot,
+                            {
+                              left: x - 3.5,
+                              top: axisLineY - 3.5,
+                              backgroundColor: isEditing || isDragging ? c.acc : c.ink3,
+                            },
+                          ]}
+                        />
+
+                        {/* 时间点编辑菜单 */}
+                        {isEditing && (
+                          <View
+                            testID="timeline-tick-menu"
+                            style={[styles.editMenu, { left: Math.max(8, x - 48), top: axisLineY + 14 }]}
+                          >
+                            <V2Pressable
+                              testID="timeline-tick-insert-before"
+                              onPress={() => {
+                                timeline.updateTickLabel(tick.id, tickDraft);
+                                const t = timeline.insertTickRelative(tick.id, 'before', '');
+                                setEditingTickId(t.id);
+                                setTickDraft('');
+                              }}
+                              style={styles.editMenuBtn}
+                            >
+                              <Text style={styles.editMenuText}>前面加一格</Text>
+                            </V2Pressable>
+                            <V2Pressable
+                              testID="timeline-tick-insert-after"
+                              onPress={() => {
+                                timeline.updateTickLabel(tick.id, tickDraft);
+                                const t = timeline.insertTickRelative(tick.id, 'after', '');
+                                setEditingTickId(t.id);
+                                setTickDraft('');
+                              }}
+                              style={[styles.editMenuBtn, styles.editMenuBorder]}
+                            >
+                              <Text style={styles.editMenuText}>后面加一格</Text>
+                            </V2Pressable>
+                            {idx > 0 && (
+                              <V2Pressable
+                                testID="timeline-tick-move-left"
+                                onPress={() => {
+                                  timeline.updateTickLabel(tick.id, tickDraft);
+                                  timeline.reorderTick(tick.id, idx - 1);
+                                  setEditingTickId(null);
+                                }}
+                                style={[styles.editMenuBtn, styles.editMenuBorder]}
+                              >
+                                <Text style={styles.editMenuText}>左移</Text>
+                              </V2Pressable>
+                            )}
+                            {idx < ticks.length - 1 && (
+                              <V2Pressable
+                                testID="timeline-tick-move-right"
+                                onPress={() => {
+                                  timeline.updateTickLabel(tick.id, tickDraft);
+                                  timeline.reorderTick(tick.id, idx + 1);
+                                  setEditingTickId(null);
+                                }}
+                                style={[styles.editMenuBtn, styles.editMenuBorder]}
+                              >
+                                <Text style={styles.editMenuText}>右移</Text>
+                              </V2Pressable>
+                            )}
+                            <V2Pressable
+                              testID="timeline-tick-delete"
+                              onPress={() => handleDeleteTick(tick.id)}
+                              style={[styles.editMenuBtn, styles.editMenuBorder]}
+                            >
+                              <Text style={[styles.editMenuText, { color: '#ff6b5e' }]}>删掉</Text>
+                            </V2Pressable>
+                            <V2Pressable
+                              testID="timeline-tick-done"
+                              onPress={handleCloseTickEdit}
+                              style={[styles.editMenuBtn, styles.editMenuBorder]}
+                            >
+                              <Text style={[styles.editMenuText, { color: c.acc }]}>完成</Text>
+                            </V2Pressable>
+                          </View>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+
+                  {/* 末尾新增时间点按钮 */}
+                  {!isEmpty && (
+                    <V2Pressable
+                      testID="timeline-tick-append"
+                      accessibilityRole="button"
+                      accessibilityLabel="追加一个时间点"
+                      onPress={() => {
+                        const created = timeline.insertTick({ label: '' });
+                        setEditingTickId(created.id);
+                        setTickDraft('');
+                      }}
+                      style={[
+                        styles.appendTickBtn,
+                        { left: displayTicks.length * tickW + 8, top: 4 },
+                      ]}
+                    >
+                      <Text style={[styles.tickLabelText, { color: c.ink3, fontSize: Math.max(11, Math.round(18 * scale)) }]}>
+                        + 时间
+                      </Text>
+                    </V2Pressable>
+                  )}
+
+                  {/* 空态引导文案 */}
+                  {isEmpty && (
+                    <Pressable
+                      testID="timeline-empty-lane-tap"
+                      onPress={() => handleTapCell(visibleLanes[0]?.id ?? 'lane-me', '__placeholder_0')}
+                      style={[styles.emptyHintWrap, { left: colPad, top: axisHeaderH + 64 }]}
+                    >
+                      <Text testID="timeline-empty-hint" style={[styles.emptyHintText, { color: c.ink3 }]}>
+                        点线上记一件事
+                      </Text>
+                    </Pressable>
+                  )}
+
+                  {/* 每条泳道：一条横向细线 + 格子点击热区 + 事件点/线段/卡片 */}
+                  {rows.map((row) => {
+                    const rowTop = axisHeaderH + row.y;
+                    const lineAbsY = rowTop + laneLineOffset;
+                    return (
+                      <React.Fragment key={row.lane.id}>
+                        {/* 泳道横向细线 */}
+                        <View
+                          style={[
+                            styles.laneLine,
+                            { top: lineAbsY, width: contentWidth },
+                          ]}
+                        />
+
+                        {/* 泳道格子点击/长按热区 */}
+                        {displayTicks.map((tick, tIdx) => (
+                          <Pressable
+                            key={`${row.lane.id}-${tick.id}`}
+                            testID={`timeline-cell-${row.lane.id}-${tick.id}`}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${row.lane.name} ${tick.label || '时间格'}`}
+                            onPress={() => handleTapCell(row.lane.id, tick.id)}
+                            onLongPress={() => handleLongPressCell(row.lane.id, tick.id)}
+                            style={[
+                              styles.cellHit,
+                              {
+                                left: tIdx * tickW,
+                                top: rowTop,
+                                width: tickW,
+                                height: row.height,
+                              },
+                            ]}
+                          />
+                        ))}
+
+                        {/* 长按空格弹出「粘贴」菜单 */}
+                        {pasteMenuCell &&
+                          pasteMenuCell.laneId === row.lane.id && (() => {
+                            const tIdx = displayTicks.findIndex((t) => t.id === pasteMenuCell.tickId);
+                            const clip = clipboard.read(scope);
+                            if (tIdx < 0 || !clip) return null;
+                            const px = tIdx * tickW + colPad;
+                            return (
+                              <View
+                                testID="timeline-cell-paste-menu"
+                                style={[styles.editMenu, { left: Math.max(8, px - 24), top: Math.max(0, lineAbsY - 48) }]}
+                              >
+                                <V2Pressable
+                                  testID="timeline-cell-paste-btn"
+                                  onPress={handleConfirmPasteCell}
+                                  style={styles.editMenuBtn}
+                                >
+                                  <Text style={styles.editMenuText}>
+                                    {clip.kind === 'card' ? '粘贴线索卡' : '粘贴'}
+                                  </Text>
+                                </V2Pressable>
+                              </View>
+                            );
+                          })()}
+
+                        {/* 泳道上的事件与线索卡 */}
+                        {row.items.map((item) => {
+                          const ev = item.event;
+                          const x1 = item.startIndex * tickW + colPad;
+                          const x2 = item.endIndex * tickW + colPad;
+                          const cardTop = lineAbsY + Math.round(18 * scale) + item.track * stackH;
+                          const isSelected =
+                            (selectedEventId === ev.id && selectedEventLaneId === row.lane.id) ||
+                            mountEventId === ev.id ||
+                            spanEventId === ev.id;
+                          const isSpanning = spanEventId === ev.id;
+                          const isEditingThis =
+                            inlineEditor?.mode === 'edit' &&
+                            inlineEditor.eventId === ev.id &&
+                            inlineEditor.laneId === row.lane.id;
+
+                          const otherMountedLanes = ev.laneIds
+                            .filter((id) => id !== row.lane.id && visibleLaneIdSet.has(id))
+                            .map((id) => laneById.get(id))
+                            .filter((l): l is TimelineLane => Boolean(l));
+
+                          const cardWidth = Math.max(
+                            Math.round((baseTickW - 48) * scale),
+                            x2 - x1 + Math.round((baseTickW - 60) * scale),
+                          );
+
+                          // Live clue card resolution
+                          const liveCard = ev.kind === 'card' && ev.cardId ? findLiveCard(ev.cardId) : null;
+                          const liveView = ev.kind === 'card' && ev.cardId
+                            ? cardViewsSnapshot.get(ev.cardId) ?? app.cardViews.get(ev.cardId) ?? null
+                            : null;
+                          const isRetractedCard = ev.kind === 'card' && !liveCard;
+                          const cardFaceVisible = Boolean(
+                            liveCard && isCardFaceVisible(liveCard, Boolean(liveView?.showBack)),
+                          );
+                          const cardFaceSide: 'front' | 'back' =
+                            liveCard?.hasBack && liveView?.showBack ? 'back' : 'front';
+                          const cardThumbSource =
+                            liveCard && cardFaceVisible
+                              ? cardImageSource(app, liveCard.cardId, cardFaceSide)
+                              : null;
+
+                          return (
+                            <React.Fragment key={`${row.lane.id}-${ev.id}`}>
+                              {/* 轨道 0：横线上的实心点与跨时段加粗线段 */}
+                              {item.track === 0 ? (
+                                <>
+                                  {x2 > x1 && (
+                                    <>
+                                      <View
+                                        testID={`timeline-span-bar-${ev.id}`}
+                                        style={[
+                                          styles.spanBar,
+                                          {
+                                            left: x1,
+                                            width: x2 - x1,
+                                            top: lineAbsY - 1,
+                                            backgroundColor: isSelected
+                                              ? c.acc
+                                              : 'rgba(236,232,222,0.55)',
+                                          },
+                                        ]}
+                                      />
+                                      <View
+                                        style={[
+                                          styles.dotSolid,
+                                          {
+                                            left: x2 - 5.5,
+                                            top: lineAbsY - 5.5,
+                                            backgroundColor: isSelected ? c.acc : c.ink,
+                                          },
+                                        ]}
+                                      />
+                                    </>
+                                  )}
+                                  <View
+                                    testID={`timeline-dot-solid-${row.lane.id}-${ev.id}`}
+                                    style={[
+                                      styles.dotSolid,
+                                      {
+                                        left: x1 - 5.5,
+                                        top: lineAbsY - 5.5,
+                                        backgroundColor: isSelected ? c.acc : c.ink,
+                                      },
+                                    ]}
+                                  />
+                                </>
+                              ) : (
+                                /* 轨道 >= 1：一格多条叠放用空心点，跨多列同样绘制加粗线段 */
+                                (() => {
+                                  const stackedDotY = cardTop + Math.round(10 * scale);
+                                  return (
+                                    <>
+                                      {x2 > x1 && (
+                                        <>
+                                          <View
+                                            testID={`timeline-span-bar-${ev.id}`}
+                                            style={[
+                                              styles.spanBar,
+                                              {
+                                                left: x1 + 5.5,
+                                                width: Math.max(0, x2 - x1 - 11),
+                                                top: stackedDotY + 4,
+                                                backgroundColor: isSelected
+                                                  ? c.acc
+                                                  : 'rgba(236,232,222,0.55)',
+                                              },
+                                            ]}
+                                          />
+                                          <View
+                                            style={[
+                                              styles.dotHollow,
+                                              {
+                                                left: x2 - 5.5,
+                                                top: stackedDotY,
+                                                borderColor: isSelected ? c.acc : c.ink2,
+                                              },
+                                            ]}
+                                          />
+                                        </>
+                                      )}
+                                      <View
+                                        testID={`timeline-dot-hollow-${row.lane.id}-${ev.id}`}
+                                        style={[
+                                          styles.dotHollow,
+                                          {
+                                            left: x1 - 5.5,
+                                            top: stackedDotY,
+                                            borderColor: isSelected ? c.acc : c.ink2,
+                                          },
+                                        ]}
+                                      />
+                                    </>
+                                  );
+                                })()
+                              )}
+
+                              {/* 拉长手柄 + 虚线预览（状态：拖右边缘） */}
+                              {isSpanning && (
+                                <>
+                                  <View
+                                    testID="timeline-span-handle"
+                                    style={[
+                                      styles.spanHandle,
+                                      {
+                                        left: x2 - 6,
+                                        top: lineAbsY - 15,
+                                        backgroundColor: c.acc,
+                                      },
+                                    ]}
+                                  />
+                                  {item.endIndex < ticks.length - 1 && (
+                                    <>
+                                      <View
+                                        testID="timeline-span-ghost"
+                                        style={[
+                                          styles.spanGhost,
+                                          {
+                                            left: x2 + 10,
+                                            width: Math.max(12, tickW - 10),
+                                            top: lineAbsY - 1,
+                                          },
+                                        ]}
+                                      />
+                                      <Pressable
+                                        testID="timeline-span-extend-next"
+                                        accessibilityRole="button"
+                                        accessibilityLabel="拉长到下一格"
+                                        onPress={() => {
+                                          const nextTick = ticks[item.endIndex + 1];
+                                          if (nextTick) {
+                                            timeline.resizeEventSpan(ev.id, nextTick.id);
+                                            if (item.endIndex + 1 >= ticks.length - 1) {
+                                              setSpanEventId(null);
+                                            }
+                                          }
+                                        }}
+                                        style={[
+                                          styles.dotHollow,
+                                          {
+                                            left: x2 + tickW - 5.5,
+                                            top: lineAbsY - 5.5,
+                                            borderColor: c.acc,
+                                          },
+                                        ]}
+                                      />
+                                    </>
+                                  )}
+                                </>
+                              )}
+
+                              {/* 事件卡片正文 / 行内编辑 */}
+                              {isEditingThis && inlineEditor ? (
+                                <View
+                                  testID="timeline-inline-editor"
+                                  style={[
+                                    styles.inlineEditor,
+                                    { left: x1 - 6, top: cardTop, width: cardWidth },
+                                  ]}
+                                >
+                                  <TextInput
+                                    testID="timeline-editor-place"
+                                    value={inlineEditor.place}
+                                    onChangeText={(val) =>
+                                      setInlineEditor((prev) => (prev ? { ...prev, place: val } : null))
+                                    }
+                                    placeholder="地点"
+                                    placeholderTextColor={c.ink3}
+                                    autoFocus
+                                    style={[styles.editorPlaceInput, { color: c.acc }]}
+                                  />
+                                  <TextInput
+                                    testID="timeline-editor-text"
+                                    value={inlineEditor.text}
+                                    onChangeText={(val) =>
+                                      setInlineEditor((prev) => (prev ? { ...prev, text: val } : null))
+                                    }
+                                    placeholder="发生了什么"
+                                    placeholderTextColor={c.ink3}
+                                    onSubmitEditing={handleCommitInlineEditor}
+                                    style={[styles.editorTextInput, { color: c.ink }]}
+                                  />
+                                  <View style={styles.editorActions}>
+                                    <V2Pressable
+                                      testID="timeline-editor-save"
+                                      onPress={handleCommitInlineEditor}
+                                    >
+                                      <Text style={[styles.editorActionText, { color: c.acc }]}>完成</Text>
+                                    </V2Pressable>
+                                    <V2Pressable
+                                      testID="timeline-editor-cancel"
+                                      onPress={() => setInlineEditor(null)}
+                                    >
+                                      <Text style={[styles.editorActionText, { color: c.ink3 }]}>取消</Text>
+                                    </V2Pressable>
+                                  </View>
+                                </View>
+                              ) : (
+                                <View
+                                  pointerEvents={
+                                    moveEventState || spanEventId || cropActive ? 'none' : 'auto'
+                                  }
+                                  style={[
+                                    styles.eventCard,
+                                    {
+                                      left: x1 + (item.track > 0 ? Math.round(16 * scale) : -6),
+                                      top: cardTop,
+                                      width: cardWidth,
+                                    },
+                                  ]}
+                                >
+                                  {ev.kind === 'card' ? (
+                                    <View style={styles.clueCardRow}>
+                                      <V2Pressable
+                                        testID={`timeline-event-${row.lane.id}-${ev.id}`}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={ev.sourceLabel || '线索卡'}
+                                        onPress={() => {
+                                          if (moveEventState || spanEventId || cropActive) {
+                                            handleTapCell(row.lane.id, ev.startTickId);
+                                            return;
+                                          }
+                                          if (selectedEventId === ev.id && selectedEventLaneId === row.lane.id) {
+                                            setSelectedEventId(null);
+                                            setSelectedEventLaneId(null);
+                                            setMountEventId(null);
+                                          } else {
+                                            clearPopovers();
+                                            setSelectedEventId(ev.id);
+                                            setSelectedEventLaneId(row.lane.id);
+                                          }
+                                        }}
+                                        onLongPress={() => {
+                                          if (moveEventState || spanEventId || cropActive) return;
+                                          clearPopovers();
+                                          setSelectedEventId(ev.id);
+                                          setSelectedEventLaneId(row.lane.id);
+                                        }}
+                                      >
+                                        {isRetractedCard ? (
+                                          <View
+                                            testID={`timeline-card-retracted-${ev.id}`}
+                                            style={[styles.clueCardPlaceholder, { borderColor: c.ink3 }]}
+                                          >
+                                            <Text style={[styles.clueCardStateText, { color: c.ink3 }]}>
+                                              已收回
+                                            </Text>
+                                          </View>
+                                        ) : !cardFaceVisible ? (
+                                          <View
+                                            testID={`timeline-card-covered-${ev.id}`}
+                                            style={[styles.clueCardPlaceholder, { borderColor: c.acc }]}
+                                          >
+                                            <Text style={[styles.clueCardStateText, { color: c.ink2 }]}>
+                                              未翻开
+                                            </Text>
+                                          </View>
+                                        ) : (
+                                          <View
+                                            testID={`timeline-card-visible-${ev.id}-${cardFaceSide}`}
+                                            style={styles.clueCardThumbWrap}
+                                          >
+                                            {cardThumbSource && cardThumbSource.kind === 'uri' && cardThumbSource.uri ? (
+                                              <Image
+                                                source={{
+                                                  uri: cardThumbSource.uri,
+                                                  headers: cardThumbSource.headers,
+                                                }}
+                                                style={styles.clueCardThumb}
+                                                contentFit="cover"
+                                              />
+                                            ) : (
+                                              <View style={[styles.clueCardPlaceholder, { borderColor: c.ink2 }]}>
+                                                <Text style={[styles.clueCardStateText, { color: c.ink }]}>
+                                                  {liveCard?.displayName ?? '线索卡'}
+                                                </Text>
+                                              </View>
+                                            )}
+                                          </View>
+                                        )}
+                                      </V2Pressable>
+                                      <View style={styles.clueCardMeta}>
+                                        <View style={styles.eventTitleRow}>
+                                          <Text
+                                            numberOfLines={1}
+                                            style={[
+                                              styles.eventSourceText,
+                                              { color: isRetractedCard ? c.ink3 : c.ink2 },
+                                            ]}
+                                          >
+                                            {isRetractedCard
+                                              ? `${ev.sourceLabel || '线索卡'}（已收回）`
+                                              : ev.sourceLabel || liveCard?.displayName || '线索卡'}
+                                          </Text>
+                                          {otherMountedLanes.length > 0 && (
+                                            <View
+                                              testID={`timeline-mounted-avatars-${ev.id}`}
+                                              style={styles.mountedAvatars}
+                                            >
+                                              {otherMountedLanes.map((ol) => (
+                                                <View key={ol.id} style={styles.miniAvatarWrap}>
+                                                  <Avatar
+                                                    source={resolveAvatar(ol)}
+                                                    name={ol.name}
+                                                    size={Math.max(14, Math.round(22 * scale))}
+                                                    decorative
+                                                  />
+                                                </View>
+                                              ))}
+                                            </View>
+                                          )}
+                                        </View>
+                                        {!isRetractedCard && (
+                                          <V2Pressable
+                                            testID={`timeline-card-jump-${ev.id}`}
+                                            accessibilityRole="button"
+                                            accessibilityLabel="查看出处"
+                                            onPress={() => handleJumpEventSource(ev)}
+                                          >
+                                            <Text style={[styles.jumpLinkText, { color: c.acc }]}>
+                                              查看出处
+                                            </Text>
+                                          </V2Pressable>
+                                        )}
+                                      </View>
+                                    </View>
+                                  ) : (
+                                    <>
+                                      <V2Pressable
+                                        testID={`timeline-event-${row.lane.id}-${ev.id}`}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`${ev.place} ${ev.text}`.trim()}
+                                        onPress={() => {
+                                          if (moveEventState || spanEventId || cropActive) {
+                                            handleTapCell(row.lane.id, ev.startTickId);
+                                            return;
+                                          }
+                                          if (selectedEventId === ev.id && selectedEventLaneId === row.lane.id) {
+                                            setSelectedEventId(null);
+                                            setSelectedEventLaneId(null);
+                                            setMountEventId(null);
+                                          } else {
+                                            clearPopovers();
+                                            setSelectedEventId(ev.id);
+                                            setSelectedEventLaneId(row.lane.id);
+                                          }
+                                        }}
+                                        onLongPress={() => {
+                                          if (moveEventState || spanEventId || cropActive) return;
+                                          clearPopovers();
+                                          setSelectedEventId(ev.id);
+                                          setSelectedEventLaneId(row.lane.id);
+                                        }}
+                                      >
+                                        {(ev.place || otherMountedLanes.length > 0) && (
+                                          <View style={styles.eventTitleRow}>
+                                            {!!ev.place && (
+                                              <Text
+                                                numberOfLines={1}
+                                                style={[
+                                                  styles.eventPlaceText,
+                                                  {
+                                                    fontSize: Math.max(12, Math.round(21 * scale)),
+                                                    color: isSelected ? c.acc : c.ink,
+                                                  },
+                                                ]}
+                                              >
+                                                {ev.place}
+                                              </Text>
+                                            )}
+                                            {otherMountedLanes.length > 0 && (
+                                              <View
+                                                testID={`timeline-mounted-avatars-${ev.id}`}
+                                                style={styles.mountedAvatars}
+                                              >
+                                                {otherMountedLanes.map((ol) => (
+                                                  <View key={ol.id} style={styles.miniAvatarWrap}>
+                                                    <Avatar
+                                                      source={resolveAvatar(ol)}
+                                                      name={ol.name}
+                                                      size={Math.max(14, Math.round(22 * scale))}
+                                                      decorative
+                                                    />
+                                                  </View>
+                                                ))}
+                                              </View>
+                                            )}
+                                          </View>
+                                        )}
+                                        {!!ev.text && (
+                                          <Text
+                                            numberOfLines={2}
+                                            style={[
+                                              styles.eventBodyText,
+                                              {
+                                                fontSize: Math.max(10, Math.round(16 * scale)),
+                                                color: c.ink2,
+                                              },
+                                            ]}
+                                          >
+                                            {ev.text}
+                                          </Text>
+                                        )}
+                                      </V2Pressable>
+                                      {!!ev.sourceLabel && (
+                                        <V2Pressable
+                                          testID={`timeline-event-source-${ev.id}`}
+                                          disabled={!ev.sourcePage}
+                                          dimWhenDisabled={false}
+                                          onPress={() => handleJumpEventSource(ev)}
+                                        >
+                                          <Text
+                                            numberOfLines={1}
+                                            style={[
+                                              styles.eventSourceText,
+                                              {
+                                                fontSize: Math.max(9, Math.round(14 * scale)),
+                                                color: ev.sourcePage ? c.acc : c.ink3,
+                                              },
+                                            ]}
+                                          >
+                                            {ev.sourceLabel}
+                                          </Text>
+                                        </V2Pressable>
+                                      )}
+                                    </>
+                                  )}
+                                </View>
+                              )}
+
+                              {/* 选中/长按事件操作菜单 */}
+                              {selectedEventId === ev.id &&
+                                selectedEventLaneId === row.lane.id &&
+                                !mountEventId &&
+                                !spanEventId && (
+                                  <View
+                                    testID="timeline-event-menu"
+                                    style={[
+                                      styles.editMenu,
+                                      { left: Math.max(8, x1 - 36), top: Math.max(0, lineAbsY - 52) },
+                                    ]}
+                                  >
+                                    {ev.kind !== 'card' && (
+                                      <V2Pressable
+                                        testID="timeline-ev-edit"
+                                        onPress={() => {
+                                          setSelectedEventId(null);
+                                          setInlineEditor({
+                                            mode: 'edit',
+                                            eventId: ev.id,
+                                            laneId: row.lane.id,
+                                            tickId: ev.startTickId,
+                                            place: ev.place,
+                                            text: ev.text,
+                                          });
+                                        }}
+                                        style={styles.editMenuBtn}
+                                      >
+                                        <Text style={styles.editMenuText}>编辑</Text>
+                                      </V2Pressable>
+                                    )}
+                                    <V2Pressable
+                                      testID="timeline-ev-copy"
+                                      onPress={() => handleCopyEvent(ev)}
+                                      style={[styles.editMenuBtn, ev.kind !== 'card' && styles.editMenuBorder]}
+                                    >
+                                      <Text style={styles.editMenuText}>复制</Text>
+                                    </V2Pressable>
+                                    <V2Pressable
+                                      testID="timeline-ev-mount"
+                                      onPress={() => setMountEventId(ev.id)}
+                                      style={[styles.editMenuBtn, styles.editMenuBorder]}
+                                    >
+                                      <Text style={styles.editMenuText}>挂到别人</Text>
+                                    </V2Pressable>
+                                    <V2Pressable
+                                      testID="timeline-ev-span"
+                                      onPress={() => {
+                                        setSelectedEventId(null);
+                                        setSpanEventId(ev.id);
+                                      }}
+                                      style={[styles.editMenuBtn, styles.editMenuBorder]}
+                                    >
+                                      <Text style={styles.editMenuText}>拉长</Text>
+                                    </V2Pressable>
+                                    <V2Pressable
+                                      testID="timeline-ev-move"
+                                      onPress={() => {
+                                        setSelectedEventId(null);
+                                        setMoveEventState({ eventId: ev.id, fromLaneId: row.lane.id });
+                                      }}
+                                      style={[styles.editMenuBtn, styles.editMenuBorder]}
+                                    >
+                                      <Text style={styles.editMenuText}>移动</Text>
+                                    </V2Pressable>
+                                    <V2Pressable
+                                      testID="timeline-ev-delete"
+                                      onPress={() => {
+                                        // 删单个事件：直接删进命令栈，不弹底部 Toast
+                                        timeline.deleteEvent(ev.id);
+                                        setSelectedEventId(null);
+                                      }}
+                                      style={[styles.editMenuBtn, styles.editMenuBorder]}
+                                    >
+                                      <Text style={[styles.editMenuText, { color: '#ff6b5e' }]}>删除</Text>
+                                    </V2Pressable>
+                                  </View>
+                                )}
+
+                              {/* 挂到别人头像弹层 */}
+                              {mountEventId === ev.id && selectedEventLaneId === row.lane.id && (
+                                <View
+                                  testID="timeline-mount-popover"
+                                  style={[
+                                    styles.mountPopover,
+                                    {
+                                      left: Math.max(8, x1 - 40),
+                                      top: cardTop + 72,
+                                      backgroundColor: 'rgba(44,48,46,0.95)',
+                                      borderColor: 'rgba(255,255,255,0.14)',
+                                    },
+                                  ]}
+                                >
+                                  {visibleLanes.map((ml) => {
+                                    const mounted = ev.laneIds.includes(ml.id);
+                                    return (
+                                      <V2Pressable
+                                        key={ml.id}
+                                        testID={`timeline-mount-toggle-${ml.id}`}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`${mounted ? '取消挂到' : '挂到'}${ml.name}`}
+                                        onPress={() => {
+                                          const wasMounted = ev.laneIds.includes(ml.id);
+                                          const toggled = timeline.toggleEventLane(ev.id, ml.id);
+                                          if (toggled && wasMounted && ml.id === row.lane.id) {
+                                            setMountEventId(null);
+                                            setSelectedEventId(null);
+                                            setSelectedEventLaneId(null);
+                                          }
+                                        }}
+                                        style={styles.popRoleItem}
+                                      >
+                                        <View
+                                          style={[
+                                            styles.mountAvatarRing,
+                                            mounted
+                                              ? { borderColor: c.acc, opacity: 1 }
+                                              : { borderColor: 'transparent', opacity: 0.45 },
+                                          ]}
+                                        >
+                                          {ml.isCustom ? (
+                                            <View style={styles.customInitialBadge}>
+                                              <Text style={styles.customInitialText}>
+                                                {ml.name.slice(0, 1)}
+                                              </Text>
+                                            </View>
+                                          ) : (
+                                            <Avatar
+                                              source={resolveAvatar(ml)}
+                                              name={ml.name}
+                                              size={42}
+                                              decorative
+                                            />
+                                          )}
+                                        </View>
+                                        <Text
+                                          style={[
+                                            styles.popRoleLabel,
+                                            { color: mounted ? c.ink : c.ink2 },
+                                          ]}
+                                        >
+                                          {ml.name}
+                                        </Text>
+                                      </V2Pressable>
+                                    );
+                                  })}
+                                  <V2Pressable
+                                    testID="timeline-mount-close"
+                                    accessibilityRole="button"
+                                    accessibilityLabel="完成挂载"
+                                    onPress={() => {
+                                      setMountEventId(null);
+                                      setSelectedEventId(null);
+                                      setSelectedEventLaneId(null);
+                                    }}
+                                    style={[styles.mountCloseBtn, { borderColor: c.acc }]}
+                                  >
+                                    <Text style={[styles.mountCloseText, { color: c.acc }]}>完成</Text>
+                                  </V2Pressable>
+                                </View>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+
+                        {/* 点空格新建行内编辑器 */}
+                        {inlineEditor?.mode === 'create' &&
+                          inlineEditor.laneId === row.lane.id && (() => {
+                            const tIdx = displayTicks.findIndex((t) => t.id === inlineEditor.tickId);
+                            if (tIdx < 0) return null;
+                            const ex = tIdx * tickW + colPad;
+                            return (
+                              <>
+                                <View
+                                  style={[
+                                    styles.dotSolid,
+                                    {
+                                      left: ex - 5.5,
+                                      top: lineAbsY - 5.5,
+                                      backgroundColor: c.acc,
+                                    },
+                                  ]}
+                                />
+                                <View
+                                  testID="timeline-inline-editor"
+                                  style={[
+                                    styles.inlineEditor,
+                                    {
+                                      left: ex - 6,
+                                      top: lineAbsY + Math.round(18 * scale),
+                                      width: Math.max(160, tickW - 32),
+                                    },
+                                  ]}
+                                >
+                                  <TextInput
+                                    testID="timeline-editor-place"
+                                    value={inlineEditor.place}
+                                    onChangeText={(val) =>
+                                      setInlineEditor((prev) => (prev ? { ...prev, place: val } : null))
+                                    }
+                                    placeholder="地点"
+                                    placeholderTextColor={c.ink3}
+                                    autoFocus
+                                    style={[styles.editorPlaceInput, { color: c.acc }]}
+                                  />
+                                  <TextInput
+                                    testID="timeline-editor-text"
+                                    value={inlineEditor.text}
+                                    onChangeText={(val) =>
+                                      setInlineEditor((prev) => (prev ? { ...prev, text: val } : null))
+                                    }
+                                    placeholder="发生了什么"
+                                    placeholderTextColor={c.ink3}
+                                    onSubmitEditing={handleCommitInlineEditor}
+                                    style={[styles.editorTextInput, { color: c.ink }]}
+                                  />
+                                  <View style={styles.editorActions}>
+                                    <V2Pressable
+                                      testID="timeline-editor-save"
+                                      onPress={handleCommitInlineEditor}
+                                    >
+                                      <Text style={[styles.editorActionText, { color: c.acc }]}>完成</Text>
+                                    </V2Pressable>
+                                    <V2Pressable
+                                      testID="timeline-editor-cancel"
+                                      onPress={() => setInlineEditor(null)}
+                                    >
+                                      <Text style={[styles.editorActionText, { color: c.ink3 }]}>取消</Text>
+                                    </V2Pressable>
+                                  </View>
+                                </View>
+                              </>
+                            );
+                          })()}
+                      </React.Fragment>
+                    );
+                  })}
+
+                  {/* 框选一段选框 + 菜单（复制 · 贴到共享） */}
+                  {cropBoxRect && (
+                    <>
+                      <View
+                        testID="timeline-crop-box"
+                        pointerEvents="none"
+                        style={[
+                          styles.cropBox,
+                          {
+                            left: cropBoxRect.left,
+                            top: cropBoxRect.top,
+                            width: cropBoxRect.width,
+                            height: cropBoxRect.height,
+                          },
+                        ]}
+                      >
+                        <View style={[styles.cropHandle, { left: -6, top: -6 }]} />
+                        <View style={[styles.cropHandle, { right: -6, top: -6 }]} />
+                        <View style={[styles.cropHandle, { left: -6, bottom: -6 }]} />
+                        <View style={[styles.cropHandle, { right: -6, bottom: -6 }]} />
+                      </View>
+                      <View
+                        testID="timeline-crop-menu"
+                        style={[
+                          styles.editMenu,
+                          {
+                            left: Math.max(8, cropBoxRect.left + cropBoxRect.width / 2 - 72),
+                            top: Math.max(4, cropBoxRect.top - 48),
+                          },
+                        ]}
+                      >
+                        <V2Pressable
+                          testID="timeline-crop-copy"
+                          onPress={() => handleCropAction('copy')}
+                          style={styles.editMenuBtn}
+                        >
+                          <Text style={styles.editMenuText}>复制</Text>
+                        </V2Pressable>
+                        <V2Pressable
+                          testID="timeline-crop-share"
+                          onPress={() => handleCropAction('share')}
+                          style={[styles.editMenuBtn, styles.editMenuBorder]}
+                        >
+                          <Text style={[styles.editMenuText, { color: c.acc }]}>贴到共享</Text>
+                        </V2Pressable>
+                      </View>
+                    </>
+                  )}
+
+                  {/* 舞台空白区点击关闭时间点编辑态与浮层 */}
+                  <Pressable
+                    testID="timeline-stage-blank"
+                    accessibilityRole="none"
+                    onPress={() => {
+                      handleCloseTickEdit();
+                      clearPopovers();
+                    }}
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      top: axisHeaderH + totalRowsH,
+                      width: contentWidth,
+                      height: 60,
+                    }}
+                  />
+                </View>
+              </ScrollView>
+            </FadeMask>
+          </View>
+        </ScrollView>
+      </View>
+
+      <RoleSeatModal {...seatModal} />
+      <ReadingSettingsModal {...controls.settings} />
+    </Frame>
+  );
+}
+
+export function TimelineScreen(props: TimelineScreenProps) {
+  return (
+    <V2Screen>
+      <TimelineScreenContent {...props} />
+    </V2Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex1: { flex: 1 },
+  stage: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    overflow: 'hidden',
+  },
+  splitRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  namesCol: {
+    zIndex: 5,
+  },
+  laneNameCell: {
+    position: 'relative',
+    justifyContent: 'flex-start',
+  },
+  laneNameBtn: {
+    position: 'absolute',
+    left: 24,
+    right: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  laneNameText: {
+    fontFamily: SONG,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  axisLine: {
+    position: 'absolute',
+    left: 0,
+    height: 1,
+    backgroundColor: 'rgba(236,232,222,0.16)',
+  },
+  axisDot: {
+    position: 'absolute',
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  axisGapHit: {
+    position: 'absolute',
+    width: 24,
+    zIndex: 4,
+  },
+  tickLabelBtn: {
+    position: 'absolute',
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+    zIndex: 6,
+  },
+  tickLabelText: {
+    fontFamily: SONG,
+  },
+  tickEditWrap: {
+    position: 'absolute',
+    zIndex: 12,
+  },
+  tickEditInput: {
+    fontFamily: SONG,
+    fontWeight: '600',
+    minWidth: 110,
+    paddingVertical: 2,
+    borderBottomWidth: 1.5,
+  },
+  tickLift: {
+    position: 'absolute',
+    top: -4,
+    borderRadius: 14,
+    backgroundColor: 'rgba(237,209,154,0.08)',
+  },
+  appendTickBtn: {
+    position: 'absolute',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    zIndex: 6,
+  },
+  laneLine: {
+    position: 'absolute',
+    left: 0,
+    height: 1,
+    backgroundColor: 'rgba(236,232,222,0.2)',
+  },
+  cellHit: {
+    position: 'absolute',
+    zIndex: 2,
+  },
+  spanBar: {
+    position: 'absolute',
+    height: 3,
+    borderRadius: 2,
+    zIndex: 4,
+  },
+  dotSolid: {
+    position: 'absolute',
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    zIndex: 5,
+  },
+  dotHollow: {
+    position: 'absolute',
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    borderWidth: 1.6,
+    backgroundColor: 'transparent',
+    zIndex: 5,
+  },
+  spanHandle: {
+    position: 'absolute',
+    width: 12,
+    height: 30,
+    borderRadius: 6,
+    zIndex: 8,
+  },
+  spanGhost: {
+    position: 'absolute',
+    height: 0,
+    borderTopWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(237,209,154,0.65)',
+    zIndex: 4,
+  },
+  eventCard: {
+    position: 'absolute',
+    zIndex: 6,
+  },
+  eventTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  eventPlaceText: {
+    fontFamily: SONG,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  eventBodyText: {
+    fontFamily: SONG,
+    marginTop: 2,
+    lineHeight: 22,
+  },
+  eventSourceText: {
+    fontFamily: SONG,
+    marginTop: 3,
+  },
+  mountedAvatars: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  miniAvatarWrap: {
+    marginLeft: -4,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  clueCardRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 10,
+  },
+  clueCardThumbWrap: {
+    width: 58,
+    height: 76,
+    borderRadius: 6,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(0,0,0,0.3)',
+  },
+  clueCardThumb: {
+    width: 58,
+    height: 76,
+  },
+  clueCardPlaceholder: {
+    width: 58,
+    height: 76,
+    borderRadius: 6,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    backgroundColor: 'rgba(20,26,24,0.65)',
+  },
+  clueCardStateText: {
+    fontFamily: SONG,
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  clueCardMeta: {
+    flex: 1,
+    gap: 4,
+  },
+  jumpLinkText: {
+    fontFamily: SONG,
+    fontSize: 13,
+  },
+  inlineEditor: {
+    position: 'absolute',
+    zIndex: 14,
+    padding: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(20,26,24,0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(237,209,154,0.35)',
+    gap: 6,
+  },
+  editorPlaceInput: {
+    fontFamily: SONG,
+    fontSize: 18,
+    fontWeight: '600',
+    paddingVertical: 2,
+  },
+  editorTextInput: {
+    fontFamily: SONG,
+    fontSize: 15,
+    paddingVertical: 2,
+  },
+  editorActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 14,
+    marginTop: 2,
+  },
+  editorActionText: {
+    fontFamily: SONG,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  editMenu: {
+    position: 'absolute',
+    zIndex: 25,
+    flexDirection: 'row',
+    borderRadius: 10,
+    backgroundColor: 'rgba(58,58,60,0.96)',
+    overflow: 'hidden',
+  },
+  editMenuBtn: {
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+  },
+  editMenuBorder: {
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderLeftColor: 'rgba(255,255,255,0.18)',
+  },
+  editMenuText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontFamily: SONG,
+  },
+  popover: {
+    position: 'absolute',
+    zIndex: V2_LAYERS.frameChrome + 10,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 16,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: 520,
+  },
+  mountPopover: {
+    position: 'absolute',
+    zIndex: 26,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  popRoleItem: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  popRoleLabel: {
+    fontFamily: SONG,
+    fontSize: 13,
+  },
+  mountAvatarRing: {
+    borderWidth: 2,
+    borderRadius: 25,
+    padding: 2,
+  },
+  mountCloseBtn: {
+    alignSelf: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginLeft: 4,
+  },
+  mountCloseText: {
+    fontFamily: SONG,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  customInitialBadge: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  customInitialText: {
+    fontFamily: SONG,
+    fontSize: 20,
+    color: '#f4f1e6',
+    fontStyle: 'italic',
+  },
+  customRoleWrap: {
+    justifyContent: 'center',
+  },
+  customRoleInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(236,232,222,0.3)',
+    paddingBottom: 4,
+  },
+  customRoleInput: {
+    fontFamily: SONG,
+    fontSize: 18,
+    minWidth: 120,
+    paddingVertical: 2,
+  },
+  customRoleBtn: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  customRoleBtnText: {
+    fontFamily: SONG,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  moreMenu: {
+    position: 'absolute',
+    zIndex: V2_LAYERS.frameChrome + 10,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 6,
+    minWidth: 156,
+  },
+  moreItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+  },
+  moreItemText: {
+    fontFamily: SONG,
+    fontSize: 15,
+  },
+  cropBox: {
+    position: 'absolute',
+    zIndex: 18,
+    borderWidth: 1.5,
+    borderColor: '#4f9bff',
+    borderRadius: 4,
+    backgroundColor: 'rgba(79,155,255,0.06)',
+  },
+  cropHandle: {
+    position: 'absolute',
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: '#ffffff',
+    borderWidth: 1.5,
+    borderColor: '#4f9bff',
+  },
+  emptyHintWrap: {
+    position: 'absolute',
+    zIndex: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+  },
+  emptyHintText: {
+    fontFamily: SONG,
+    fontSize: 21,
+  },
+  modeBanner: {
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    paddingHorizontal: 18,
+    paddingVertical: 7,
+    borderRadius: 20,
+    marginBottom: 6,
+    zIndex: 20,
+  },
+  modeBannerText: {
+    fontFamily: SONG,
+    fontSize: 14,
+  },
+  modeBannerCancel: {
+    fontFamily: SONG,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  zoomResetPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: V2_LAYERS.frameChrome + 8,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderRadius: 24,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  zoomResetText: {
+    fontFamily: SONG,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  undoToast: {
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: V2_LAYERS.frameChrome + 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 20,
+    paddingHorizontal: 22,
+    paddingVertical: 11,
+    borderRadius: 28,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  undoToastText: {
+    fontFamily: SONG,
+    fontSize: 17,
+    fontWeight: '500',
+  },
+  undoToastAction: {
+    fontFamily: SONG,
+    fontSize: 17,
+    fontWeight: '700',
+  },
+});

@@ -48,10 +48,13 @@ export interface WaitingViewProps {
   onEnterRolePick?: () => void;
   onOpenDevices?: () => void;
   onOpenSettings?: () => void;
+  isAdmin?: boolean;
+  onRequestTakeover?: () => void;
   settingsModal?: ReadingSettingsModalProps | null;
   adminNotice?: boolean;
   tip?: string | null;
   onDismissTip?: () => void;
+  floatingOverlay?: React.ReactNode;
 }
 
 const READINESS_LABELS: ReadonlyArray<readonly [keyof WaitingReadiness, string]> = [
@@ -199,7 +202,7 @@ export function WaitingView(p: WaitingViewProps) {
         <V2RoundButton
           testID="waiting-pick-btn"
           text="选角"
-          accessibilityLabel="去选角色"
+          accessibilityLabel="选角，去选角色"
           size={Math.round(116 * s)}
           fontSize={Math.round(25 * s)}
           onPress={p.onEnterRolePick}
@@ -236,7 +239,7 @@ export function WaitingView(p: WaitingViewProps) {
           <TextButton
             testID="waiting-devices-btn"
             text={`${onlineCount} 台平板`}
-            label="查看已连平板"
+            label={`${onlineCount} 台平板，查看已连平板`}
             onPress={handleOpenDevices}
             style={{ paddingHorizontal: 14 }}
           />
@@ -290,7 +293,7 @@ export function WaitingView(p: WaitingViewProps) {
                         <TextButton
                           testID="waiting-retry-reconnect-btn"
                           text="重试"
-                          label="重新连接主持电脑"
+                          label="重试，重新连接主持电脑"
                           onPress={handleRetryReconnect}
                           style={{ paddingHorizontal: 18 }}
                         />
@@ -370,8 +373,18 @@ export function WaitingView(p: WaitingViewProps) {
         )}
       </MainRegion>
 
+      {!devicesOpen && !p.settingsModal?.visible ? p.floatingOverlay : null}
       {!p.onOpenDevices && (
-        <DevicesModal visible={devicesOpen} devices={resolvedModalDevices} onClose={() => setDevicesOpen(false)} />
+        <DevicesModal
+          visible={devicesOpen}
+          devices={resolvedModalDevices}
+          isAdmin={p.isAdmin}
+          onRequestTakeover={p.onRequestTakeover ? () => {
+            setDevicesOpen(false);
+            p.onRequestTakeover?.();
+          } : undefined}
+          onClose={() => setDevicesOpen(false)}
+        />
       )}
       {p.settingsModal && <ReadingSettingsModal {...p.settingsModal} />}
       <AdminNoticeBanner visible={Boolean(p.adminNotice)} />

@@ -100,7 +100,7 @@ public sealed class PublicCoverTests : IDisposable
         Assert.NotEqual(pair.Dark.Bg, second.Dark.Bg);
         Assert.NotEqual(pair.Light.Bg, second.Light.Bg);
         Assert.NotEqual(second.ToString(), pair.ToString());
-        File.WriteAllText(Approval, Metadata(bytes, false));
+        File.Delete(Image);
         Assert.Null(library.PublicCoverFor(_package));
         Assert.False(Catalog(library).TryGetProperty("coverUrl", out _));
     }
@@ -140,44 +140,35 @@ public sealed class PublicCoverTests : IDisposable
         session.Attach(_package with { ContentHash = new string('8', 64) }, current);
         Assert.Null(await Read());
         session.Attach(_package, current);
-        File.Delete(Approval);
+        File.Delete(Image);
         Assert.Null(await Read());
     }
 
     [Fact]
-    public async Task Missing_or_mismatched_metadata_is_not_public_even_with_a_usable_image()
+    public async Task External_cover_loads_without_approval_metadata_and_falls_back_to_null_when_no_images_exist()
     {
         var ct = TestContext.Current.CancellationToken;
         var data = Swatch(35, 185, 90);
         var library = Install(data);
-        var valid = Metadata(data);
-        foreach (var bad in new[] { "{", Metadata(data, false), Metadata([42]), valid.Replace(_package.Identity, new string('d', 64)),
-            valid.Replace(_package.PackageId, "different"), valid.Replace("\"version\":\"1\"", "\"version\":\"2\""),
-            "{\"approvedForPublicDisplay\":true," + valid[1..], "{\"path\":\"../private.png\"," + valid[1..], new string(' ', 4097) + valid })
-        {
-            File.WriteAllText(Approval, bad);
-            await library.LoadAsync(ct);
-            Assert.True(Assert.Single(library.Packages).CanStart);
-            Assert.Null(library.PublicCoverFor(_package));
-            Assert.False(Catalog(library).TryGetProperty("accentColor", out _));
-        }
-        File.WriteAllText(Approval, valid);
+        File.Delete(Approval);
         await library.LoadAsync(ct);
+        Assert.True(Assert.Single(library.Packages).CanStart);
         Assert.NotNull(library.PublicCoverFor(_package));
+        Assert.True(Catalog(library).TryGetProperty("accentColor", out _));
+
         foreach (var wrong in new ScriptPackage?[] { null, _package with { PackageId = "other" },
             _package with { ContentHash = new string('d', 64) }, _package with { Version = "2" },
             _package with { Validation = PackageValidationState.NeedsReview } })
             Assert.Null(library.PublicCoverFor(wrong));
-        File.Delete(Approval);
+
+        File.Delete(Image);
         await library.LoadAsync(ct);
         Assert.Null(library.PublicCoverFor(_package));
+        Assert.False(Catalog(library).TryGetProperty("coverUrl", out _));
     }
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    private static extern bool CreateHardLink(string link, string target, IntPtr reserved);
-
     [Fact]
-    public void Rejects_unsafe_locations_and_malformed_or_oversized_images()
+    public void Rejects_invalid_identity_and_malformed_or_oversized_images()
     {
         var valid = Swatch(31, 25, 122);
         var wide = valid.ToArray();
@@ -194,8 +185,6 @@ public sealed class PublicCoverTests : IDisposable
         Install(valid);
         Assert.Null(PublicCoverStore.Load(Packages, _package with { ContentHash = "../private" }));
         Assert.NotNull(PublicCoverStore.Load(Packages, _package));
-        Assert.True(CreateHardLink(Path.Combine(_root.FullName, "alias.png"), Image, IntPtr.Zero));
-        Assert.Null(PublicCoverStore.Load(Packages, _package));
     }
 
     [Theory]

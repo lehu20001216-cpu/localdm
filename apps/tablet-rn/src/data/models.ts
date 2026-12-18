@@ -507,7 +507,7 @@ export interface AdminActionContext {
 }
 
 export type Stage = 'connect' | 'waitingStory' | 'preparing' | 'pickRole' | 'waitingSeats' | 'inGame';
-export type Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper';
+export type Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper' | 'board' | 'timeline';
 export type NightMode = 'off' | 'dim' | 'invert';
 export type ThemeModePref = 'dark' | 'light' | 'system';
 export type GlassStylePref = 'clear' | 'regular' | 'solid';

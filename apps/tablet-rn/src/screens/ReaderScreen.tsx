@@ -49,10 +49,14 @@ import {
 } from '../utils/readerLayout';
 import { readerDecision } from '../utils/readerDecision';
 import { readerDrag } from '../utils/readerDrag';
+import { useNativePencilHistory } from '../utils/useNativePencilHistory';
 import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
 import { FallbackInkPad, PensBar } from '../components/PensBar';
+import { ReaderCaptureOverlay, type ReaderCaptureAction } from '../components/ReaderCaptureOverlay';
 import { StylusInkOverlay } from '../components/StylusInkOverlay';
+import { executeReaderCaptureAction } from '../data/readerCapture';
+import type { NotebookCropRect } from '../data/readerNotes';
 import { DEFAULT_PAGE_ASPECT, computeContainedPageRect, screenPointToNormalizedPagePoint } from '../data/inkGeometry';
 import { readerPaging } from '../data/readerPaging';
 import { roleIntroImageSource, pageImageSource, pageImageUri, prefetchAdjacentPages } from '../data/pageImages';
@@ -615,8 +619,9 @@ export function ReaderScreen({
 
   // 切换页码时后台静默预加载相邻页（page - 1 / +1 / +2）及角色本原生手写笔迹，受并发背压约束且翻页立即取消过期请求。
   useEffect(() => {
+    const maxImagePage = pageKind === 'handbook' ? app.handbookImagePageCount : pageCount;
     const candidates = [currentPage - 1, currentPage + 1, currentPage + 2]
-      .filter((p) => p >= 1 && p <= pageCount && (!isRole || p <= openedPages));
+      .filter((p) => p >= 1 && p <= maxImagePage && (!isRole || p <= openedPages));
     if (isRole && typeof PencilKitBridge?.preloadDrawings === 'function') {
       const drawingKeys = [-2, -1, 0, 1, 2]
         .map((d) => currentPage + d)
@@ -630,10 +635,26 @@ export function ReaderScreen({
     return prefetchAdjacentPages(app, pageKind, candidates.map(sourcePage), { scope: `reader:${pageKind}` });
   }, [app, app.online, app.networkImageVersion, app.pencilSessionKey, app.pencilRoleKey, currentPage, isRole, openedPages, pageCount, pageKind, sourcePage]);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const showToast = (msg: string) => {
+    if (!mountedRef.current) return;
     setToastMsg(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToastMsg(null), 2400);
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      if (mountedRef.current) setToastMsg(null);
+    }, 2400);
   };
 
   useEffect(() => {
@@ -660,7 +681,8 @@ export function ReaderScreen({
     opacity: penBarShown ? 1 : 0,
   }));
 
-  const effectiveW = winW;
+  const splitPersonalBoard = Boolean(isRole && app.personalBoardOpen && !isPortrait);
+  const effectiveW = splitPersonalBoard ? Math.round(winW / 2) : winW;
   const stageScale = Math.min(effectiveW / 1180, winH / 820);
   const portraitScale = Math.min(effectiveW / 820, winH / 1180);
   const manualScale = isPortrait ? portraitScale : stageScale;
@@ -725,7 +747,7 @@ export function ReaderScreen({
   const size = Math.max(0.6, Math.min(1.25, isPortrait
     ? Math.min(winW / 834, winH / 1194) : Math.min(winW / 1194, winH / 834)));
   const frameStageLayout = computeReaderStageLayout({
-    width: winW,
+    width: effectiveW,
     height: winH,
     dt: Math.max(0, insets.top - 12),
     db: Math.max(0, insets.bottom - 8),
@@ -810,8 +832,8 @@ export function ReaderScreen({
               ? 440
               : centerW * 0.5 + sideGap + (centerW * sideScale) * 0.5;
 
-  // 隔一页的也先挂上（平时全透明），滑动途中才不会突然冒出来
-  const pageRangeDelta = [-2, -1, 0, 1, 2];
+  // 隔一页的也先挂上（平时全透明），滑动途中才不会突然冒出来；横屏打开个人黑板时隐藏前后露边页，保证当前页居中在左半边
+  const pageRangeDelta = splitPersonalBoard ? [0] : [-2, -1, 0, 1, 2];
   const pagesToShow = pageRangeDelta
     .map((d) => displayPage + d)
     .filter((p) => p >= minPage && p <= pageCount);
@@ -1223,11 +1245,21 @@ export function ReaderScreen({
 
       {/* 三页并排舞台（enter 态保持挂载以便跟手捏入不断触） */}
       {viewerPage === null && !bookView && liveMorphMode !== 'exit' && bookTransition !== 'exit' ? (
+      <View
+        testID="reader-trio-stage"
+        style={{
+          flex: 1,
+          width: splitPersonalBoard ? effectiveW : '100%',
+          alignSelf: splitPersonalBoard ? 'flex-start' : 'center',
+        }}
+      >
       <GestureDetector gesture={Gesture.Simultaneous(swipeGesture, enterPinchGesture)}>
         <Animated.View
           style={[
             styles.stage,
             {
+              width: splitPersonalBoard ? effectiveW : '100%',
+              alignSelf: splitPersonalBoard ? 'flex-start' : 'center',
               paddingTop: stageTopPad,
               paddingBottom: stageBottomPad,
               opacity: liveMorphMode !== null || bookTransition !== null ? 0 : 1,
@@ -1255,8 +1287,10 @@ export function ReaderScreen({
                     ? Math.round(-620 * stageScale)
                     : Math.round(620 * stageScale)
               : delta * sideOffset;
-            const baseOpacity = penBarOpen
-              ? 0.55
+            const baseOpacity = splitPersonalBoard
+              ? 0
+              : penBarOpen
+                ? 0.55
               : isPortraitRoleFull
                 ? 0
                 : isSpreadPreview
@@ -1270,13 +1304,16 @@ export function ReaderScreen({
                       : !isRole
                         ? 0.5
                         : palette.isDark ? 0.5 : 0.82;
+            const errataPage = pageKind === 'handbook' && p > app.handbookImagePageCount
+              ? (app.handbookErrata[p - app.handbookImagePageCount - 1] ?? null)
+              : null;
             const src = isCoverSlot
               ? coverSrc
-              : sealed && !sealReady && app.api
+              : errataPage || (sealed && !sealReady && app.api)
                 ? null
                 : resolveImageSource(pageImageSource(app, pageKind, sourcePage(p)));
             const aspectKey = `${pageKind}_${sourcePage(p)}`;
-            const pageAspect = !isRole
+            const pageAspect = !isRole && !errataPage
               ? (manualPageAspects[aspectKey] ?? resolveSourceAspectRatio(src))
               : null;
             let slotW = centerW;
@@ -1307,6 +1344,7 @@ export function ReaderScreen({
             }
             const apiPath = `/tablet/${pageKind}/source/${sourcePage(p)}`;
             const cachedOnDevice = isCoverSlot
+              || Boolean(errataPage)
               || app.online
               || !offlineStripShown
               || (app.api
@@ -1318,6 +1356,7 @@ export function ReaderScreen({
                 key={`${pageKind}_${p}`}
                 pageNum={p}
                 isCover={isCoverSlot}
+                errataPage={errataPage}
                 coverRoleName={coverRole?.displayName}
                 coverStoryTitle={app.catalog?.storyTitle}
                 coverOnline={app.online}
@@ -1357,7 +1396,7 @@ export function ReaderScreen({
                 expandAnimKey={isCenter && !isCoverSlot ? expandTick : 0}
                 expandFrom={isCenter && !isCoverSlot ? expandFrom : undefined}
                 pageKey={`${pageKind}_${sourcePage(p)}`}
-                imageUrl={isCoverSlot || sealed ? null : pageUrlOf(p)}
+                imageUrl={isCoverSlot || sealed || errataPage ? null : pageUrlOf(p)}
                 sessionKey={app.pencilSessionKey}
                 roleId={app.pencilRoleKey}
                 deviceHeader={app.api?.device}
@@ -1436,6 +1475,7 @@ export function ReaderScreen({
           })}
         </Animated.View>
       </GestureDetector>
+      </View>
       ) : null}
 
       {/* 离线阅读底部缩略条 .strip（t3s7：仅离线或恢复瞬态呈现） */}
@@ -1573,7 +1613,7 @@ export function ReaderScreen({
     </>
   );
   if (renderFrame) {
-    if (viewerPage !== null) return zoomLayer;
+    if (viewerPage !== null && !app.personalBoardOpen) return zoomLayer;
     const go = (n: number) => {
       if (n < minPage || n > pageCount || n > openedPages + 1) return;
       if (n === 0) {
@@ -1588,12 +1628,26 @@ export function ReaderScreen({
       }
     };
     return renderFrame({
-      pageKind, stage: readingStage, hideChrome, pageCount, displayPage, hasCover: hasRoleCover, cover: typeof coverSrc === 'number' ? null : coverSrc,
+      pageKind, stage: viewerPage !== null ? zoomLayer : readingStage, hideChrome, pageCount, displayPage, hasCover: hasRoleCover, cover: typeof coverSrc === 'number' ? null : coverSrc,
       pageAspectRatio: activeManualAspect,
       onNavigate: go,
       onUnseal: n => {
         if (isRole && n === openedPages + 1 && n <= pageCount) {
-          app.openPage(n, () => { setCoverVisible(false); setCurrentPage(n); });
+          const accepted = app.openPage(
+            n,
+            () => {
+              if (!mountedRef.current) return;
+              setCoverVisible(false);
+              setCurrentPage(n);
+            },
+            () => {
+              if (!mountedRef.current) return;
+              showToast('拆封失败，请重新长按');
+            },
+          );
+          if (!accepted) {
+            showToast(app.online ? '这页暂时无法拆封，请重新长按' : '离线状态下无法拆封新页，请连上主机后重试');
+          }
         }
       },
       jumpOpen, onJump: setJumpVisible, penOpen: penBarOpen,
@@ -2160,6 +2214,7 @@ export function ReaderScreen({
 function TrioPageSlot({
   pageNum,
   isCover = false,
+  errataPage = null,
   coverRoleName,
   coverStoryTitle,
   coverOnline = true,
@@ -2211,6 +2266,7 @@ function TrioPageSlot({
 }: {
   pageNum: number;
   isCover?: boolean;
+  errataPage?: { title: string; text: string } | null;
   coverRoleName?: string;
   coverStoryTitle?: string;
   coverOnline?: boolean;
@@ -2612,6 +2668,22 @@ function TrioPageSlot({
               scale={Math.min(1, width / 400)}
               palette={palette}
             />
+          ) : errataPage ? (
+            <ScrollView
+              testID={`reader-errata-page-${pageNum}`}
+              style={{ flex: 1, width: '100%', backgroundColor: paperBgResolved }}
+              contentContainerStyle={{ padding: 28, gap: 14 }}
+            >
+              <Text style={{ fontSize: 13, fontWeight: '600', color: palette.brass }}>
+                官方勘误 · 与手册冲突时以勘误为准
+              </Text>
+              <Text style={{ fontSize: 20, fontWeight: '700', color: palette.ink, fontFamily: FONT.serif }}>
+                {errataPage.title}
+              </Text>
+              <Text style={{ fontSize: 15, lineHeight: 24, color: palette.ink }}>
+                {errataPage.text}
+              </Text>
+            </ScrollView>
           ) : offlineMissing ? (
             <View style={styles.offlinePageMissing}>
               <Text style={[styles.offlineMissingNum, { color: palette.ink3, fontFamily: FONT.serif }, FONT.tabularNums]}>
@@ -2725,7 +2797,7 @@ function TrioPageSlot({
               pointerEvents={sealed ? 'auto' : 'none'}
               style={[StyleSheet.absoluteFill, styles.sealedWrap, { backgroundColor: paperBgResolved }, sealedCoverStyle]}
             >
-              <NumeralFill page={pageNum} width={width} height={height} source={source} progress={holdProgress} reveal={reveal} />
+              <NumeralFill page={pageNum} width={width} height={height} source={source} progress={holdProgress} reveal={reveal} nightMode={nightMode} paperTone={paperTone} />
             </Animated.View>
           ) : !isCover && (sealed || revealing) ? (
             <WebFrostedSeal
@@ -2908,6 +2980,8 @@ function FullscreenReaderOverlay({
   };
   const [isZoomed, setIsZoomed] = useState(false);
   const [fsPenOpen, setFsPenOpen] = useState(() => Boolean(app.readerPenOpen));
+  const [fsCaptureActive, setFsCaptureActive] = useState(false);
+  const [fsCaptureBusy, setFsCaptureBusy] = useState(false);
   const [eraseProgress, setEraseProgress] = useState(0);
   const [clearedTick, setClearedTick] = useState(0);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -2920,7 +2994,10 @@ function FullscreenReaderOverlay({
     setPage((prev) => (prev === clamped ? prev : clamped));
   }, [externalPage, maxPage]);
 
-  const fsAvailW = winW;
+  const isPortrait = winW < winH;
+  const boardOpen = Boolean(isRole && app.personalBoardOpen);
+  const splitBoard = Boolean(boardOpen && !isPortrait);
+  const fsAvailW = splitBoard ? Math.round(winW / 2) : winW;
   const decision = readerDecision({
     mode: sealed ? 'sealed' : 'full', portrait: winW < winH, finger: isRole && fingerWriting,
     zoom: isZoomed, network: app.connectionHealth,
@@ -3067,6 +3144,10 @@ function FullscreenReaderOverlay({
           return;
         }
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
+        if (boardOpen && savedScale.value <= 1.05 && e.scale < 0.85) {
+          runOnJS(onClose)();
+          return;
+        }
         savedScale.value = scale.value;
         savedTx.value = tx.value;
         savedTy.value = ty.value;
@@ -3246,7 +3327,7 @@ function FullscreenReaderOverlay({
         e.y <= pageHitBottom;
       if (inPage && supportsInk) {
         runOnJS(toggleControls)();
-      } else {
+      } else if (!boardOpen) {
         runOnJS(onClose)();
       }
     }),
@@ -3254,6 +3335,24 @@ function FullscreenReaderOverlay({
 
   const undoFallback = () => app.readerNotes?.undoStroke?.(inkPage);
   const redoFallback = () => app.readerNotes?.redoStroke?.(inkPage);
+  const watchFsNotes = useCallback(
+    (listener: () => void) =>
+      typeof app.readerNotes?.subscribe === 'function' ? app.readerNotes.subscribe(listener) : () => {},
+    [app.readerNotes],
+  );
+  const readFsNotesHistory = useCallback(
+    () => `${Boolean(app.readerNotes?.canUndo?.(inkPage))}:${Boolean(app.readerNotes?.canRedo?.(inkPage))}`,
+    [app.readerNotes, inkPage],
+  );
+  useSyncExternalStore(watchFsNotes, readFsNotesHistory, readFsNotesHistory);
+  const { history: nativeFsHistory, refresh: refreshNativeFsHistory } = useNativePencilHistory(
+    useNativeRoleCanvas && !sealed,
+    app.pencilSessionKey,
+    app.pencilRoleKey,
+    pageKey,
+  );
+  const canFsUndo = !sealed && (useNativeRoleCanvas ? nativeFsHistory.canUndo : Boolean(app.readerNotes?.canUndo?.(inkPage)));
+  const canFsRedo = !sealed && (useNativeRoleCanvas ? nativeFsHistory.canRedo : Boolean(app.readerNotes?.canRedo?.(inkPage)));
   const historyTap = (count: number, apply: () => void) => attachStylusGuard(
     Gesture.Tap().enabled(supportsInk && decision.twoTap === 'undo').minPointers(count).maxDistance(8).maxDuration(250)
       .onEnd((_e, ok) => {
@@ -3361,8 +3460,30 @@ function FullscreenReaderOverlay({
   const handleNativeMarginPress = () => {
     if (isZoomed) {
       resetZoomAll();
-    } else {
+    } else if (!boardOpen) {
       onClose();
+    }
+  };
+
+  const handleFullscreenCaptureAction = async (
+    action: ReaderCaptureAction,
+    cropRect: NotebookCropRect,
+  ) => {
+    if (fsCaptureBusy || !isRole || sealed) return;
+    setFsCaptureBusy(true);
+    try {
+      await executeReaderCaptureAction(app, {
+        action,
+        cropRect,
+        displayPage: page,
+        sourcePage: sourcePage(page),
+        onTip: (msg) => {
+          app.pendingToast = msg;
+          app.notify();
+        },
+      });
+    } finally {
+      setFsCaptureBusy(false);
     }
   };
 
@@ -3371,10 +3492,20 @@ function FullscreenReaderOverlay({
       visible
       accessibilityLabel="全屏阅读"
       onClose={onClose}
-      style={Platform.OS === 'web' ? [StyleSheet.absoluteFill, { zIndex: 50 }] : undefined}
+      style={
+        splitBoard
+          ? [{ position: 'absolute', left: 0, top: 0, bottom: 0, width: fsAvailW, zIndex: 40 }]
+          : Platform.OS === 'web'
+            ? [StyleSheet.absoluteFill, { zIndex: isRole && app.personalBoardOpen ? 40 : 50 }]
+            : undefined
+      }
     >
       <View
-        style={[styles.fsRoot, { backgroundColor: designAlpha(palette.deep, 0.97) }]}
+        style={[
+          styles.fsRoot,
+          { backgroundColor: designAlpha(palette.deep, 0.97) },
+          splitBoard ? { width: fsAvailW } : null,
+        ]}
         testID="fullscreen-reader-overlay"
         onAccessibilityEscape={onClose}
         accessibilityActions={[{ name: 'escape', label: '关闭全屏阅读' }]}
@@ -3457,15 +3588,17 @@ function FullscreenReaderOverlay({
                   }
                 }}
               />
-              {!fingerActive && !isZoomed && containedRect.y > 1 ? (
+              {!fingerActive && !isZoomed && !boardOpen && containedRect.y > 1 ? (
                 <>
                   <Pressable
+                    testID="fs-margin-top"
                     accessibilityRole="button"
                     accessibilityLabel="关闭全屏阅读"
                     onPress={handleNativeMarginPress}
                     style={{ position: 'absolute', left: 0, right: 0, top: 0, height: containedRect.y }}
                   />
                   <Pressable
+                    testID="fs-margin-bottom"
                     accessibilityRole="button"
                     accessibilityLabel="关闭全屏阅读"
                     onPress={handleNativeMarginPress}
@@ -3479,9 +3612,10 @@ function FullscreenReaderOverlay({
                   />
                 </>
               ) : null}
-              {!fingerActive && !isZoomed && containedRect.x > 1 ? (
+              {!fingerActive && !isZoomed && !boardOpen && containedRect.x > 1 ? (
                 <>
                   <Pressable
+                    testID="fs-margin-left"
                     accessibilityRole="button"
                     accessibilityLabel="关闭全屏阅读"
                     onPress={handleNativeMarginPress}
@@ -3494,6 +3628,7 @@ function FullscreenReaderOverlay({
                     }}
                   />
                   <Pressable
+                    testID="fs-margin-right"
                     accessibilityRole="button"
                     accessibilityLabel="关闭全屏阅读"
                     onPress={handleNativeMarginPress}
@@ -3648,6 +3783,32 @@ function FullscreenReaderOverlay({
           </View>
 
           <View style={styles.fsTopRight}>
+            {isRole && !sealed ? (
+              <ActionPressable
+                testID="fs-capture-btn"
+                {...toggleButtonA11y(fsCaptureActive)}
+                accessibilityLabel="截取当前页片段"
+                hitSlop={5}
+                onPress={() => {
+                  playSfx('tap');
+                  setFsCaptureActive((prev) => !prev);
+                }}
+              >
+                <GlassSurface
+                  borderRadius={20}
+                  tintColor={fsCaptureActive ? designAlpha(palette.brass, 0.24) : undefined}
+                  style={[
+                    styles.fsToolBtn,
+                    { width: 'auto', paddingHorizontal: 12 },
+                    fsCaptureActive ? { borderColor: designAlpha(palette.brass, 0.55), borderWidth: 1 } : null,
+                  ]}
+                >
+                  <Text style={{ fontFamily: FONT.serif, fontSize: 13, color: fsCaptureActive ? palette.brass : palette.ink }}>
+                    截取
+                  </Text>
+                </GlassSurface>
+              </ActionPressable>
+            ) : null}
             {supportsInk ? (
               <>
                 {isRole ? (
@@ -3715,14 +3876,18 @@ function FullscreenReaderOverlay({
                   testID="fs-undo-btn"
                   accessibilityRole="button"
                   accessibilityLabel={`撤销第 ${page} 页笔画`}
+                  accessibilityState={{ disabled: !canFsUndo }}
+                  disabled={!canFsUndo}
                   hitSlop={6}
                   onPress={() => {
+                    if (!canFsUndo) return;
                     playSfx('tap');
-                    if (useNativeRoleCanvas) void PencilKitBridge.undo(pageKey);
-                    else undoFallback();
+                    if (useNativeRoleCanvas) {
+                      void PencilKitBridge.undo?.(pageKey)?.then(() => refreshNativeFsHistory());
+                    } else undoFallback();
                   }}
                 >
-                  <GlassSurface borderRadius={20} style={styles.fsToolBtn}>
+                  <GlassSurface borderRadius={20} style={[styles.fsToolBtn, !canFsUndo && { opacity: 0.42 }]}>
                     <AppIcon name="undo" size={16} color={palette.ink} />
                   </GlassSurface>
                 </ActionPressable>
@@ -3730,15 +3895,19 @@ function FullscreenReaderOverlay({
                   testID="fs-redo-btn"
                   accessibilityRole="button"
                   accessibilityLabel={`重做第 ${page} 页笔画`}
+                  accessibilityState={{ disabled: !canFsRedo }}
+                  disabled={!canFsRedo}
                   hitSlop={6}
                   onPress={() => {
+                    if (!canFsRedo) return;
                     playSfx('tap');
                     setClearedTick(0);
-                    if (useNativeRoleCanvas) void PencilKitBridge.redo(pageKey);
-                    else redoFallback();
+                    if (useNativeRoleCanvas) {
+                      void PencilKitBridge.redo?.(pageKey)?.then(() => refreshNativeFsHistory());
+                    } else redoFallback();
                   }}
                 >
-                  <GlassSurface borderRadius={20} style={styles.fsToolBtn}>
+                  <GlassSurface borderRadius={20} style={[styles.fsToolBtn, !canFsRedo && { opacity: 0.42 }]}>
                     <AppIcon name="redo" size={16} color={palette.ink} />
                   </GlassSurface>
                 </ActionPressable>
@@ -3760,7 +3929,7 @@ function FullscreenReaderOverlay({
                 />
               </>
             ) : null}
-            {fingerActive || sealed ? (
+            {fingerActive || sealed || boardOpen ? (
               <ActionPressable testID="fs-close-btn" accessibilityRole="button" accessibilityLabel="关闭全屏阅读"
                 hitSlop={5} onPress={onClose}>
                 <GlassSurface borderRadius={20} style={styles.fsToolBtn}>
@@ -3770,6 +3939,19 @@ function FullscreenReaderOverlay({
             ) : null}
           </View>
         </View>
+      ) : null}
+
+      {isRole && !sealed && fsCaptureActive ? (
+        <ReaderCaptureOverlay
+          visible
+          pageNum={page}
+          busy={fsCaptureBusy}
+          onCancel={() => setFsCaptureActive(false)}
+          onAction={(action, cropRect) => {
+            setFsCaptureActive(false);
+            void handleFullscreenCaptureAction(action, cropRect);
+          }}
+        />
       ) : null}
       </View>
     </WebDialogContainer>

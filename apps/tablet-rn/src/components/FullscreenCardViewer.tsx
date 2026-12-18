@@ -24,10 +24,11 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AbstractClueFace } from './AbstractClueFace';
 import { AppIcon } from './AppIcon';
+import { CardActionBar } from './CardActionBar';
+import { CardRelatedRecordsSheet } from './CardRelatedRecordsSheet';
 import { ClueSeenMark } from './ClueSeenMark';
 import { GlassSurface } from './GlassSurface';
 import { WebDialogContainer } from './WebDialogContainer';
-import { toggleButtonA11y } from './webAria';
 import { NightFilterImage } from './NightFilterImage';
 import { SingleSideCardCover } from './SingleSideCardCover';
 import { useAndroidBack } from './androidSystemUi';
@@ -105,7 +106,43 @@ export function FullscreenCardViewer({
   const [pinching, setPinching] = useState(false);
   const [barsDisabled, setBarsDisabled] = useState(false);
   const [peekSingleBack, setPeekSingleBack] = useState(false);
+  const [relatedOpen, setRelatedOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [actionBarHeight, setActionBarHeight] = useState(40);
+  const [, setNotesRev] = useState(0);
   const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const catalog = app.catalog;
+  const catalogCards = catalog?.cards;
+  const catalogLoaded = Boolean(
+    catalog &&
+      Array.isArray(catalogCards) &&
+      (catalogCards.length > 0 ||
+        app.online ||
+        catalog.storyState === 'Ready' ||
+        catalog.storyTitle ||
+        catalog.sessionId ||
+        (typeof catalog.generation === 'number' && catalog.generation > 0) ||
+        (catalog.roles?.length ?? 0) > 0),
+  );
+  const latestCard = activeCard
+    ? catalogCards && catalogCards.length > 0
+      ? catalogCards.find((c) => c.cardId === activeCard.cardId) ?? activeCard
+      : activeCard
+    : undefined;
+  const isRecalled = Boolean(
+    activeCard &&
+      (!activeCard.isAvailable ||
+        (catalogLoaded &&
+          catalogCards &&
+          !catalogCards.some((c) => c.cardId === activeCard.cardId && c.isAvailable))),
+  );
+
+  useEffect(() => {
+    const notes = app.readerNotes;
+    if (!notes || typeof notes.subscribe !== 'function') return;
+    return notes.subscribe(() => setNotesRev((n) => n + 1));
+  }, [app.readerNotes]);
 
   useEffect(() => {
     setIndex(clampIndex(initialIndex, gallery.length));
@@ -150,6 +187,8 @@ export function FullscreenCardViewer({
     zoomedSV.value = false;
     setBarsDisabled(false);
     setPeekSingleBack(false);
+    setRelatedOpen(false);
+    setShareOpen(false);
     if (peekTimerRef.current) {
       clearTimeout(peekTimerRef.current);
       peekTimerRef.current = null;
@@ -186,6 +225,11 @@ export function FullscreenCardViewer({
   };
 
   useAndroidBack(90, true, () => {
+    if (relatedOpen || shareOpen) {
+      setRelatedOpen(false);
+      setShareOpen(false);
+      return true;
+    }
     closeViewer();
     return true;
   });
@@ -199,7 +243,7 @@ export function FullscreenCardViewer({
   };
 
   const triggerFlip = () => {
-    if (!activeCard) return;
+    if (!activeCard || isRecalled) return;
     playSfx('tap');
     const faceVisible = isCardFaceVisible(activeCard, showBack);
     if (!activeCard.hasBack && faceVisible) {
@@ -239,15 +283,27 @@ export function FullscreenCardViewer({
   triggerFlipRef.current = triggerFlip;
   const closeViewerRef = useRef(closeViewer);
   closeViewerRef.current = closeViewer;
+  const overlayOpenRef = useRef(false);
+  overlayOpenRef.current = relatedOpen || shareOpen;
   const callStepTo = useRef((target: number) => {
     if (target === activeIdxRef.current) return;
     settle(target);
     stepCardRef.current(target - activeIdxRef.current);
   }).current;
   const callTriggerFlip = useRef(() => {
+    if (overlayOpenRef.current) {
+      setRelatedOpen(false);
+      setShareOpen(false);
+      return;
+    }
     triggerFlipRef.current();
   }).current;
   const callCloseViewer = useRef(() => {
+    if (overlayOpenRef.current) {
+      setRelatedOpen(false);
+      setShareOpen(false);
+      return;
+    }
     closeViewerRef.current();
   }).current;
 
@@ -395,14 +451,17 @@ export function FullscreenCardViewer({
 
   const topOffset = Math.max(32, insets.top + 16);
   const bottomOffset = Math.max(28, insets.bottom + 18);
+  const topReserve = topOffset + 40 + 12;
+  const bottomReserve = bottomOffset + Math.max(40, actionBarHeight) + 16;
   const maxStageW = Math.max(200, winW - 48);
-  const maxStageH = Math.max(200, winH - (topOffset + 38 + 12) - (bottomOffset + 40 + 12));
+  const maxStageH = Math.max(180, winH - 2 * Math.max(topReserve, bottomReserve));
   const fit = (c: ClueCard, back: boolean) => {
     const r = cardFaceAspectRatio(c, back);
     const w = Math.round(Math.min(maxStageW, maxStageH * r));
     return { w, h: Math.round(w / r) };
   };
-  const { w: cardW, h: cardH } = activeCard ? fit(activeCard, showBack) : { w: 0, h: 0 };
+  const displayActiveCard = latestCard ?? activeCard;
+  const { w: cardW, h: cardH } = displayActiveCard ? fit(displayActiveCard, showBack) : { w: 0, h: 0 };
 
   useEffect(() => {
     hit.value = {
@@ -413,10 +472,55 @@ export function FullscreenCardViewer({
     };
   }, [winW, winH, cardW, cardH, hit]);
 
+  const myRoleId = app.catalog?.mine ?? app.myRoleId ?? null;
+  const otherRoles = useMemo(
+    () => (app.catalog?.roles ?? []).filter((r) => r.roleId !== myRoleId),
+    [app.catalog?.roles, myRoleId],
+  );
+
   if (!activeCard) return null;
 
   const activeSeen = app.cardView(activeCard.cardId).seen;
-  const activeCardLabel = formatCardDisplayTitle(activeCard);
+  const activeCardLabel = formatCardDisplayTitle(latestCard ?? activeCard);
+  const relatedMessages = app.relatedMessagesForCard?.(activeCard.cardId) ?? [];
+  const relatedNotes = app.readerNotes?.entriesForCard?.(activeCard.cardId) ?? [];
+  const relatedCount = relatedMessages.length + relatedNotes.length;
+
+  const handleAskHost = () => {
+    if (isRecalled) return;
+    setRelatedOpen(false);
+    setShareOpen(false);
+    app.askHostWithCard?.(activeCard.cardId);
+    onClose();
+  };
+
+  const handleShareToRole = async (role: (typeof otherRoles)[number]) => {
+    if (isRecalled) {
+      return { ok: false, message: '这张线索卡已收回，无法出示' };
+    }
+    if (typeof app.shareCardViaWhisper === 'function') {
+      return app.shareCardViaWhisper(latestCard ?? activeCard, role);
+    }
+    return { ok: false, message: '当前暂不可发送私聊' };
+  };
+
+  const handleJumpToChannel = (channel: 'talk' | 'whisper', sequence?: number) => {
+    setRelatedOpen(false);
+    setShareOpen(false);
+    if (typeof app.jumpToMessage === 'function') {
+      app.jumpToMessage(channel, sequence);
+    } else {
+      app.select?.(channel);
+    }
+    onClose();
+  };
+
+  const handleAddCardNote = (text: string): boolean => {
+    const entry = app.readerNotes?.addCardNote?.(activeCard.cardId, text, {
+      phaseTitle: app.ui?.phaseTitle ?? null,
+    });
+    return Boolean(entry);
+  };
 
   const flipAccessibilityLabel = !activeCard.hasBack
     ? showBack
@@ -473,9 +577,22 @@ export function FullscreenCardViewer({
                   const c = gallery[i];
                   if (!c) return null;
                   const current = i === activeIdx;
+                  const resolvedCard = current
+                    ? (latestCard ?? c)
+                    : (catalogCards && catalogCards.length > 0
+                        ? catalogCards.find((item) => item.cardId === c.cardId) ?? c
+                        : c);
                   const side = sideOverrides?.get(c.cardId);
                   const back = current ? showBack : side ? side === 'back' : app.cardView(c.cardId).showBack;
-                  const size = fit(c, back);
+                  const size = fit(resolvedCard, back);
+                  const cardRecalled = current
+                    ? isRecalled
+                    : !resolvedCard.isAvailable ||
+                      Boolean(
+                        catalogCards &&
+                          catalogCards.length > 0 &&
+                          !catalogCards.some((item) => item.cardId === c.cardId && item.isAvailable),
+                      );
                   return (
                     <View
                       key={c.cardId}
@@ -486,7 +603,7 @@ export function FullscreenCardViewer({
                     >
                       <Animated.View style={current ? imgStyle : null}>
                         <ViewerCard
-                          card={c}
+                          card={resolvedCard}
                           width={size.w}
                           height={size.h}
                           showBack={back}
@@ -494,9 +611,10 @@ export function FullscreenCardViewer({
                           position={position}
                           slot={i}
                           onPresented={current ? onCardViewed : undefined}
-                          flipTarget={current ? flipTarget : c.hasBack && back ? 1 : 0}
+                          flipTarget={current ? flipTarget : resolvedCard.hasBack && back ? 1 : 0}
                           seen={app.cardView(c.cardId).seen && !freshCardIds?.has(c.cardId)}
                           seenTestID={current ? 'viewer-seen-mark' : undefined}
+                          recalled={cardRecalled}
                         />
                       </Animated.View>
                     </View>
@@ -530,7 +648,7 @@ export function FullscreenCardViewer({
             <View style={styles.topLeft}>
               <GlassSurface borderRadius={20} style={styles.titlePill}>
                 <Text style={[styles.titleText, { color: palette.ink, fontFamily: FONT.sans }]} numberOfLines={1}>
-                  {activeCardLabel}　编号 {activeCard.sourceOrder}
+                  {activeCardLabel}　编号 {activeCard.sourceOrder}{isRecalled ? ' · 已收回' : ''}
                 </Text>
               </GlassSurface>
             </View>
@@ -583,46 +701,42 @@ export function FullscreenCardViewer({
             pointerEvents={barsDisabled ? 'none' : 'box-none'}
             style={[styles.bottomBar, { bottom: bottomOffset }, closeStyle]}
           >
-            <ActionPressable
-              testID="viewer-seen-btn"
-              {...toggleButtonA11y(activeSeen)}
-              accessibilityLabel={activeSeen ? '取消已看过' : '标为已看过'}
-              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-              onPress={() => {
-                playSfx('tap');
+            {relatedOpen ? (
+              <View style={styles.relatedSheetWrap}>
+                <CardRelatedRecordsSheet
+                  cardTitle={`${activeCardLabel}　编号 ${activeCard.sourceOrder}`}
+                  messages={relatedMessages}
+                  notes={relatedNotes}
+                  onJumpToChannel={handleJumpToChannel}
+                  onAddNote={handleAddCardNote}
+                  onClose={() => setRelatedOpen(false)}
+                />
+              </View>
+            ) : null}
+
+            <CardActionBar
+              card={latestCard ?? activeCard}
+              seen={activeSeen}
+              isRecalled={isRecalled}
+              otherRoles={otherRoles}
+              relatedCount={relatedCount}
+              relatedOpen={relatedOpen}
+              shareOpen={shareOpen}
+              onShareOpenChange={(next) => {
+                setShareOpen(next);
+                if (next) setRelatedOpen(false);
+              }}
+              onBarHeightChange={(h) => setActionBarHeight((prev) => (prev === h ? prev : h))}
+              onToggleSeen={() => {
                 void app.toggleCardSeen(activeCard.cardId);
               }}
-            >
-              {activeSeen ? (
-                <View style={[styles.seenBtn, styles.seenBtnActive, { backgroundColor: palette.brass }]}>
-                  <Text
-                    style={[
-                      styles.seenText,
-                      {
-                        color: palette.on,
-                        fontFamily: FONT.sans,
-                      },
-                    ]}
-                  >
-                    取消已看过
-                  </Text>
-                </View>
-              ) : (
-                <GlassSurface borderRadius={20} style={styles.seenBtn}>
-                  <Text
-                    style={[
-                      styles.seenText,
-                      {
-                        color: palette.ink,
-                        fontFamily: FONT.sans,
-                      },
-                    ]}
-                  >
-                    标为已看过
-                  </Text>
-                </GlassSurface>
-              )}
-            </ActionPressable>
+              onAskHost={handleAskHost}
+              onShareToRole={handleShareToRole}
+              onToggleRelated={() => {
+                setShareOpen(false);
+                setRelatedOpen((prev) => !prev);
+              }}
+            />
           </Animated.View>
         </Animated.View>
         </WebDialogContainer>
@@ -631,7 +745,7 @@ export function FullscreenCardViewer({
   );
 }
 
-function ViewerCard({ card, width, height, showBack, flipTarget, seen, seenTestID, onPresented, presentation, position, slot }: {
+function ViewerCard({ card, width, height, showBack, flipTarget, seen, seenTestID, onPresented, presentation, position, slot, recalled = false }: {
   presentation: SharedValue<number>;
   position: SharedValue<number>;
   slot: number;
@@ -643,8 +757,10 @@ function ViewerCard({ card, width, height, showBack, flipTarget, seen, seenTestI
   flipTarget: number;
   seen: boolean;
   seenTestID?: string;
+  recalled?: boolean;
 }) {
   const app = useAppState();
+  const palette = useTheme();
   const flipVal = useSharedValue(flipTarget);
   useEffect(() => {
     flipVal.value = withTiming(flipTarget, APP_MOTION.flipSettle);
@@ -685,7 +801,28 @@ function ViewerCard({ card, width, height, showBack, flipTarget, seen, seenTestI
   };
   return (
     <View style={{ width, height, position: 'relative' }}>
-      {!isCardFaceVisible(card, showBack) ? (
+      {recalled ? (
+        <View
+          testID="viewer-recalled-state"
+          style={[
+            styles.recalledCard,
+            {
+              width,
+              height,
+              borderRadius: radius,
+              backgroundColor: palette.isDark ? 'rgba(20, 29, 25, 0.94)' : palette.panel,
+              borderColor: designAlpha(palette.isDark ? '#edd19a' : palette.brass, 0.34),
+            },
+          ]}
+        >
+          <Text style={[styles.recalledBadge, { color: palette.isDark ? '#edd19a' : palette.brass, fontFamily: FONT.serif }]}>
+            已收回
+          </Text>
+          <Text style={[styles.recalledSub, { color: palette.ink2, fontFamily: FONT.serif }]}>
+            这张线索卡已被收回，暂无法查看卡面
+          </Text>
+        </View>
+      ) : !isCardFaceVisible(card, showBack) ? (
         <View style={{ width, height, borderRadius: radius, overflow: 'hidden' }}>
           <SingleSideCardCover card={card} />
         </View>
@@ -798,10 +935,31 @@ const styles = StyleSheet.create({
   },
   bottomBar: {
     position: 'absolute',
-    left: 0,
-    right: 0,
+    left: SPACE[4],
+    right: SPACE[4],
     alignItems: 'center',
     justifyContent: 'center',
+    gap: SPACE[3],
+  },
+  relatedSheetWrap: {
+    width: '100%',
+    alignItems: 'center',
+  },
+  recalledCard: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    paddingHorizontal: SPACE[6],
+    gap: SPACE[2],
+  },
+  recalledBadge: {
+    fontSize: 22,
+    fontWeight: '600',
+    letterSpacing: 2,
+  },
+  recalledSub: {
+    fontSize: 14,
+    textAlign: 'center',
   },
   seenBtn: {
     height: 40,

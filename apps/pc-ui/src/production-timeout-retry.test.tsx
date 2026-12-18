@@ -315,7 +315,7 @@ describe('PC v2 timeout & retry recovery', () => {
     const { adapter } = createMockAdapter(makeHostSnapshot(), { command })
     render(<ProductionShell adapter={adapter} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '进入下一环' }))
+    fireEvent.click(screen.getByRole('button', { name: /推进.*进入下一环/ }))
     await act(async () => { await Promise.resolve() })
 
     const errBanner = screen.getByTestId('production-error')

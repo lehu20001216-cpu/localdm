@@ -16,6 +16,7 @@ import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { useSessionFrame } from './ReaderPort';
 import { clueBookmarkScope, comparisonScope, orderCards } from './utils/clueBindings';
+import { useClueZoomCardActions } from './utils/useClueZoomCardActions';
 import { V2Screen } from './V2Screen';
 
 export { RollingCount } from './CardStage';
@@ -195,6 +196,7 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
   useEffect(() => () => onViewer(false), [onViewer]);
 
   const { frame, seatModal, controls } = useSessionFrame(justReconnected ?? false, onDevices ?? (() => {}));
+  const cardActions = useClueZoomCardActions(app);
   const modalOpen = controls.settings.visible || seatModal.visible;
 
   return (
@@ -203,7 +205,7 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
         image={image} matches={matches} layout={layout} onLayout={chooseLayout}
         onFlip={onFlip} onToggleSeen={onToggleSeen} onToggleBookmark={onToggleBookmark} onShown={onShown} onViewer={onViewer}
         scope={scope} openId={dealt ? app.pendingFocusCardId : null}
-        onOpened={onOpened} toast={toast} />
+        onOpened={onOpened} toast={toast} cardActions={cardActions} />
       {!app.cardViewerOpen && !viewerOpen && !modalOpen && status}
       <ReadingSettingsModal {...controls.settings} />
       <RoleSeatModal {...seatModal} />

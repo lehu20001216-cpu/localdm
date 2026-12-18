@@ -3,9 +3,12 @@ import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
 /// Keep PencilKit's responder chain isolated; navigation and another canvas must never clear it.
+/// Suppress PencilKit's system edit menu (Select All / Insert Space) locally on the drawing canvas only;
+/// normal UITextField / UITextView inputs keep full system text selection and paste menus.
 final class PageCanvas: PKCanvasView {
   private let localUndo = UndoManager()
   override var undoManager: UndoManager? { localUndo }
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool { false }
 }
 
 struct InkPage: Hashable {
@@ -29,6 +32,18 @@ final class PageInkHistory {
   func clear(_ key: InkPage) {
     stacks.removeValue(forKey: key)
     order.removeAll { $0 == key }
+  }
+
+  func canUndo(_ key: InkPage) -> Bool {
+    !(stacks[key]?.past.isEmpty ?? true)
+  }
+
+  func canRedo(_ key: InkPage) -> Bool {
+    !(stacks[key]?.future.isEmpty ?? true)
+  }
+
+  func historyState(_ key: InkPage) -> (canUndo: Bool, canRedo: Bool) {
+    (canUndo(key), canRedo(key))
   }
 
   func keep(session: String?) {

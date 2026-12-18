@@ -52,7 +52,9 @@ public static class PublicIntroService
 
         foreach (var role in basePackage.Roles)
         {
-            if (!force && intros.TryGetValue(role.RoleId, out var existing) && existing.ApprovedForSelection)
+            var hasExisting = intros.TryGetValue(role.RoleId, out var existing);
+            var hasRolePoster = hasExisting && existing?.ImageAssetId?.StartsWith("public-role-poster-", StringComparison.Ordinal) == true;
+            if (!force && hasExisting && existing!.ApprovedForSelection && !string.IsNullOrWhiteSpace(existing.Description))
             {
                 continue;
             }
@@ -62,9 +64,11 @@ public static class PublicIntroService
                 continue;
             }
 
-            string? imageAssetId = null;
-            SeatArtFrame? art = null;
-            if (extracted.PortraitSource is { } portrait &&
+            string? imageAssetId = hasRolePoster ? existing!.ImageAssetId : null;
+            SeatArtFrame? art = hasRolePoster ? existing!.SeatArtFrame : null;
+            SeatFrame? seatFrame = hasRolePoster ? existing!.SeatFrame : null;
+            if (!hasRolePoster &&
+                extracted.PortraitSource is { } portrait &&
                 assetRoot is not null &&
                 fileById.TryGetValue(portrait.FileId, out var portraitFile))
             {
@@ -72,6 +76,9 @@ public static class PublicIntroService
                 {
                     assets[asset.AssetId] = asset;
                     imageAssetId = asset.AssetId;
+                    seatFrame = extracted.SeatFrame is { } frame &&
+                        frame.TryPixels(asset.PixelWidth ?? 0, asset.PixelHeight ?? 0, out _)
+                        ? frame : null;
                 }
             }
 
@@ -82,9 +89,7 @@ public static class PublicIntroService
                 Description = extracted.Description,
                 ImageAssetId = imageAssetId,
                 SeatArtFrame = art,
-                SeatFrame = imageAssetId is not null && extracted.SeatFrame is { } frame &&
-                    frame.TryPixels(assets[imageAssetId].PixelWidth ?? 0, assets[imageAssetId].PixelHeight ?? 0, out _)
-                    ? frame : null,
+                SeatFrame = seatFrame,
                 Sources = extracted.Sources,
             };
         }
@@ -221,6 +226,43 @@ public static class PublicIntroService
         {
             Tablet = manifest with { PublicRoleIntroductions = intros },
         };
+    }
+
+    /// <summary>
+    /// 直接从来源图片或 PDF 提取指定页的图像字节，用于本机书架默认封面展示。
+    /// </summary>
+    public static byte[]? TryRenderSourcePageBytes(SourceFile file, int pageNumber = 1)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        if (pageNumber < 1 || pageNumber > file.PageCount || string.IsNullOrWhiteSpace(file.PrivatePath) || !File.Exists(file.PrivatePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (ScriptFileTypes.IsPdf(file.PrivatePath))
+            {
+                if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763))
+                {
+                    return null;
+                }
+
+                var rendered = RoleSourceAssetBuilder.RenderPdfPages(file, [pageNumber]);
+                return rendered.Count > 0 ? rendered[0].Png : null;
+            }
+
+            if (ScriptFileTypes.IsImage(file.PrivatePath) && pageNumber == 1)
+            {
+                return File.ReadAllBytes(file.PrivatePath);
+            }
+
+            return null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     /// <summary>

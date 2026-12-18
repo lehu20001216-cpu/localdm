@@ -589,9 +589,9 @@ describe('Android v2 Visual & System Parity', () => {
     }
 
     const cases = [
-      { w: 1280, h: 800, insets: { top: 0, bottom: 0, left: 24, right: 0 }, expectedGap: 56 },
-      { w: 800, h: 1280, insets: { top: 24, bottom: 16, left: 0, right: 0 }, expectedGap: 56 },
-      { w: 1194, h: 834, insets: { top: 20, bottom: 20, left: 0, right: 0 }, expectedGap: 56 },
+      { w: 1280, h: 800, insets: { top: 0, bottom: 0, left: 24, right: 0 }, expectedGap: 44 },
+      { w: 800, h: 1280, insets: { top: 24, bottom: 16, left: 0, right: 0 }, expectedGap: 32 },
+      { w: 1194, h: 834, insets: { top: 20, bottom: 20, left: 0, right: 0 }, expectedGap: 44 },
       { w: 600, h: 960, insets: { top: 24, bottom: 16, left: 0, right: 0 }, expectedGap: 24 },
     ];
 

@@ -54,6 +54,8 @@ import {
   type Section,
 } from '../data/models';
 import { CardsScreen } from '../screens/CardsScreen';
+import { BoardScreen } from '../screens/BoardScreen';
+import { TimelineScreen } from '../screens/TimelineScreen';
 import { ReaderScreen } from '../screens/ReaderScreen';
 import { ReaderPort, type ReaderBinding } from './ReaderPort';
 import { V2Screen } from './V2Screen';
@@ -74,6 +76,9 @@ import { DesignGlowLayer } from '../components/DesignOverlayLayers';
 import { MotionView } from '../theme/cssMotion';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
+import { MINIGAMES_INGAME_ENTRY_ENABLED } from '../features/minigames/featureFlags';
+import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
+import { MinigameEntryButton } from '../features/minigames/shared/MinigameEntryButton';
 
 interface NavTab {
   key: Section;
@@ -138,6 +143,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   }, [conversationIdentity]);
   useAndroidBack(60, app.immersive, () => { app.toggleImmersive(false); return true; });
   const palette = useTheme();
+  const miniGames = useOptionalMiniGames();
   const shellControls = useTabletControls();
   const wallpaperUri = shellControls.settings.wallpaperUri ?? null;
   const [devicesOpen, setDevicesOpen] = useState(false);
@@ -381,6 +387,8 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
       ...(hasManual ? [{ key: 'manual' as const, icon: 'manual' as const, label: '手册' }] : []),
       { key: 'talk', icon: 'chat', label: '对话' },
       ...(hasRole ? [{ key: 'whisper' as const, icon: 'seal' as const, label: '私聊' }] : []),
+      { key: 'board', icon: 'draft', label: '黑板' },
+      { key: 'timeline', icon: 'note', label: '时间线' },
     ],
     [hasManual, hasRole],
   );
@@ -397,6 +405,8 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
     },
   };
   const cardsFrame = activeSection === 'cards' && !app.readerAuthorizationPending;
+  const boardFrame = activeSection === 'board' && !app.readerAuthorizationPending;
+  const timelineFrame = activeSection === 'timeline' && !app.readerAuthorizationPending;
   const readingFrame = (activeSection === 'book' || activeSection === 'manual') && !app.readerAuthorizationPending;
   const ambientSrc = useMemo(() => {
     if (app.section === 'book') {
@@ -758,6 +768,10 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
             <ReaderScreen key={readerIdentity} mode="manual" renderFrame={renderReader} />
           ) : activeSection === 'cards' ? (
             <CardsScreen status={activityStrip} justReconnected={justReconnected} onDevices={() => setDevicesOpen(v => !v)} />
+          ) : activeSection === 'board' ? (
+            <BoardScreen justReconnected={justReconnected} onDevices={() => setDevicesOpen(v => !v)} />
+          ) : activeSection === 'timeline' ? (
+            <TimelineScreen justReconnected={justReconnected} onDevices={() => setDevicesOpen(v => !v)} />
           ) : activeSection === 'whisper' ? (
             <WhisperScreen
               key={conversationIdentity}
@@ -887,7 +901,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
       })()}
 
       {/* 左上：座位 + 环节 */}
-      {!chatFrame && !cardsFrame && !readingFrame && <Animated.View
+      {!chatFrame && !cardsFrame && !readingFrame && !boardFrame && !timelineFrame && <Animated.View
         style={[
           styles.tl,
           { top: topPad, left: sidePad },
@@ -1113,10 +1127,10 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         ) : null}
       </Animated.View>}
 
-      {!chatFrame && !cardsFrame && !readingFrame && activityStrip}
+      {!chatFrame && !cardsFrame && !readingFrame && !boardFrame && !timelineFrame && activityStrip}
 
       {/* 右上：手册使用 [跳页, 手写批注, 设置]，角色本使用 [导出 PDF, 设置]，其余页面显示设置 */}
-      {!chatFrame && !cardsFrame && !readingFrame && <Animated.View
+      {!chatFrame && !cardsFrame && !readingFrame && !boardFrame && !timelineFrame && <Animated.View
         style={[styles.tr, { top: topPad }, trStyle]}
         pointerEvents={chromeHidden ? 'none' : 'box-none'}
         onLayout={(e) => {
@@ -1188,8 +1202,29 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         </Animated.View>
       </Animated.View>}
 
+      {MINIGAMES_INGAME_ENTRY_ENABLED && miniGames && !chromeHidden && !backdropDimmed && !app.personalBoardOpen ? (
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.minigameEntryFloat,
+            {
+              top: topPad + 54,
+              right: Math.max(16, insets.right + 16),
+              zIndex: V2_LAYERS.floatingControl,
+            },
+          ]}
+        >
+          <MinigameEntryButton
+            variant="icon"
+            theme={palette.isDark ? 'dark' : 'light'}
+            testID="shell-minigame-entry-btn"
+            onPress={() => miniGames.openMinigames()}
+          />
+        </View>
+      ) : null}
+
       {/* 底部液态玻璃胶囊导航 */}
-      {!chatFrame && !cardsFrame && !readingFrame && <Animated.View
+      {!chatFrame && !cardsFrame && !readingFrame && !boardFrame && !timelineFrame && <Animated.View
         testID="shell-bottom-capsule"
         style={[
           styles.capWrap,
@@ -1799,6 +1834,9 @@ const styles = StyleSheet.create({
     right: 0,
     alignItems: 'center',
     zIndex: V2_LAYERS.toast,
+  },
+  minigameEntryFloat: {
+    position: 'absolute',
   },
   mentionToastPill: {
     paddingHorizontal: 16,

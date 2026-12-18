@@ -44,6 +44,12 @@ const ICONS = {
   star: { sf: 'star', shapes: [{ d: STAR_PATH }] },
   starFill: { sf: 'star.fill', shapes: [{ d: STAR_PATH, fill: true }] },
   dev: { sf: 'ipad', shapes: [{ r: [4, 2, 16, 20, 2] }, { d: 'M12 18h.01' }] },
+  userPlus: { sf: 'person.badge.plus', shapes: [{ d: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2' }, { c: [9, 7, 4] }, { d: 'M19 8v6M22 11h-6' }] },
+  lasso: { sf: 'rectangle.dashed', shapes: [{ d: 'M5 3a2 2 0 0 0-2 2M19 3a2 2 0 0 1 2 2M21 19a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M9 21h1M14 3h1M14 21h1M3 9v1M21 9v1M3 14v1M21 14v1' }] },
+  more: { sf: 'ellipsis', shapes: [{ c: [5, 12, 1] }, { c: [12, 12, 1] }, { c: [19, 12, 1] }] },
+  undo: { sf: 'arrow.uturn.backward', shapes: [{ d: 'M9 14 4 9l5-5' }, { d: 'M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11' }] },
+  redo: { sf: 'arrow.uturn.forward', shapes: [{ d: 'm15 14 5-5-5-5' }, { d: 'M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13' }] },
+  pen: { sf: 'pencil', shapes: [{ d: 'M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z' }] },
 } satisfies Record<string, { sf: SFSymbol; shapes: Shape[] }>;
 export type V2Icon = keyof typeof ICONS;
 
@@ -81,17 +87,32 @@ export function V2Pressable({
   feedback = 'opacity',
   dimWhenDisabled = true,
   disabled,
+  onFocus,
+  onBlur,
   style,
   ...rest
 }: V2PressableProps) {
   const { c, reduced } = useV2();
+  const [focused, setFocused] = useState(false);
   const isDisabled = disabled === true;
-  const a11yProps = normalizeButtonA11yProps(rest.accessibilityRole, rest.accessibilityState);
+  const a11yProps = normalizeButtonA11yProps(
+    rest.accessibilityRole,
+    rest.accessibilityState,
+    rest.accessibilityValue,
+  );
   return (
     <Pressable
       {...rest}
       {...a11yProps}
       disabled={disabled}
+      onFocus={event => {
+        if (Platform.OS === 'web') setFocused(true);
+        onFocus?.(event);
+      }}
+      onBlur={event => {
+        if (Platform.OS === 'web') setFocused(false);
+        onBlur?.(event);
+      }}
       style={state => {
         const base = typeof style === 'function' ? style(state) : style;
         const pressedStyle: ViewStyle | false =
@@ -104,8 +125,17 @@ export function V2Pressable({
                 ? { backgroundColor: c.soft, opacity: 0.85 }
                 : { opacity: 0.72 }
             : false;
+        const webFocusStyle: ViewStyle | false =
+          Platform.OS === 'web' && !isDisabled && (focused || Boolean((state as { focused?: boolean }).focused))
+            ? ({
+                outlineStyle: 'solid',
+                outlineWidth: 2,
+                outlineColor: c.acc,
+                outlineOffset: -2,
+              } as unknown as ViewStyle)
+            : false;
         const disabledStyle: ViewStyle | false = isDisabled && dimWhenDisabled ? { opacity: 0.45 } : false;
-        return [base, pressedStyle, disabledStyle];
+        return [base, pressedStyle, webFocusStyle, disabledStyle];
       }}
     />
   );
@@ -345,11 +375,17 @@ type ButtonProps = Pick<PressableProps, 'onPress' | 'disabled' | 'testID' | 'acc
 /** 46×46 裸图标按钮，放在 Capsule 里。 */
 export function IconButton({ icon, label, on, style, size, ...rest }: ButtonProps & { icon: V2Icon; size?: number }) {
   const { c, reduced } = useV2();
+  const [focused, setFocused] = useState(false);
   return (
     <Pressable {...rest} accessibilityRole="button" accessibilityLabel={label} hitSlop={2}
-      style={({ pressed }) => [
+      onFocus={() => { if (Platform.OS === 'web') setFocused(true); }}
+      onBlur={() => { if (Platform.OS === 'web') setFocused(false); }}
+      style={state => [
         styles.icon,
-        pressed && !rest.disabled && (reduced ? { opacity: 0.72, backgroundColor: c.soft } : { transform: [{ scale: 0.9 }], backgroundColor: c.soft }),
+        state.pressed && !rest.disabled && (reduced ? { opacity: 0.72, backgroundColor: c.soft } : { transform: [{ scale: 0.9 }], backgroundColor: c.soft }),
+        Platform.OS === 'web' && !rest.disabled && (focused || Boolean((state as { focused?: boolean }).focused))
+          ? ({ outlineStyle: 'solid', outlineWidth: 2, outlineColor: c.acc, outlineOffset: -2 } as unknown as ViewStyle)
+          : false,
         rest.disabled === true && { opacity: 0.3 },
         style,
       ]}>
@@ -833,11 +869,20 @@ function RoundFace({ text, size = 88, fontSize = 22, disabled }: { text: string;
 export function RoundButton({ text, label, size = 104, fontSize = 20, onPress, disabled, testID }: {
   text: string; label?: string; size?: number; fontSize?: number; onPress: () => void; disabled?: boolean; testID?: string;
 }) {
-  const { reduced } = useV2();
+  const { c, reduced } = useV2();
+  const [focused, setFocused] = useState(false);
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label ?? text}
       accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={disabled ? undefined : onPress}
-      style={({ pressed }) => [disabled && { opacity: 0.45 }, !disabled && pressed && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.94 }] })]}>
+      onFocus={() => { if (Platform.OS === 'web') setFocused(true); }}
+      onBlur={() => { if (Platform.OS === 'web') setFocused(false); }}
+      style={state => [
+        disabled && { opacity: 0.45 },
+        !disabled && state.pressed && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.94 }] }),
+        Platform.OS === 'web' && !disabled && (focused || Boolean((state as { focused?: boolean }).focused))
+          ? ({ borderRadius: size / 2, outlineStyle: 'solid', outlineWidth: 2, outlineColor: c.acc, outlineOffset: 2 } as unknown as ViewStyle)
+          : false,
+      ]}>
       <RoundFace text={text} size={size} fontSize={fontSize} />
     </Pressable>
   );
@@ -846,14 +891,20 @@ export function RoundButton({ text, label, size = 104, fontSize = 20, onPress, d
 // ---------- 头像、提示、对话框 ----------
 // iOS 只认亮度滤镜，灰度会被忽略
 const GREY = { filter: 'grayscale(1) brightness(0.5)' } as object;
-export function Avatar({ source, name, size, dim }: { source: ImageSource | null; name: string; size: number; dim?: 'taken' | 'idle' }) {
+export function Avatar({ source, name, size, dim, decorative = false }: {
+  source: ImageSource | null; name: string; size: number; dim?: 'taken' | 'idle'; decorative?: boolean;
+}) {
   const { c } = useV2();
   const [failed, setFailed] = useState<unknown>(null);
+  const avatarAlt = decorative ? '' : (name ? `${name}的头像` : '头像');
   return (
     <View style={[styles.center, { width: size, height: size, borderRadius: size / 2, overflow: 'hidden', backgroundColor: c.soft,
       opacity: dim === 'taken' ? 0.6 : dim === 'idle' ? 0.7 : 1 }]}>
       {source && failed !== source
-        ? <Image source={source} contentFit="cover" transition={0} cachePolicy="memory-disk" onError={() => setFailed(source)}
+        ? <Image source={source} alt={avatarAlt} accessibilityLabel={avatarAlt}
+            accessible={!decorative} accessibilityElementsHidden={decorative}
+            importantForAccessibility={decorative ? 'no' : 'auto'}
+            contentFit="cover" transition={0} cachePolicy="memory-disk" onError={() => setFailed(source)}
             style={[StyleSheet.absoluteFill, dim === 'taken' && GREY]} />
         : <Text allowFontScaling={false} style={{ fontFamily: SONG, fontWeight: '600', fontSize: size * 0.42, color: c.ink2 }}>{[...name][0]}</Text>}
     </View>

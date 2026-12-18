@@ -356,6 +356,19 @@ public sealed class SessionStoreConcurrencyAndHardeningTests : IDisposable
                 characterOffset: 4200,
                 new ReadingSettings { SourcePageNumber = 12 },
                 ct);
+            await store.AppendSharedBoardEventAsync(
+                new LocalDm.Core.Tablet.SharedBoardEventWrite
+                {
+                    SessionId = sid,
+                    Generation = 1,
+                    EventId = $"sb-evt-{sid}",
+                    ClientOpId = $"sb-op-{sid}",
+                    Kind = LocalDm.Core.Tablet.SharedBoardEventKinds.AddElement,
+                    AuthorRoleId = "role-a",
+                    PayloadJson = "{\"element\":{\"id\":\"el-1\",\"kind\":\"text\",\"text\":\"hi\"}}",
+                    CreatedAt = DateTimeOffset.UtcNow,
+                },
+                ct);
 
             await using var raw = await store.OpenAsync(ct);
             await using var ballot = raw.CreateCommand();

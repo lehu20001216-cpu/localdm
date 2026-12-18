@@ -65,12 +65,14 @@ export interface ChatMessageBlocksProps {
   blocks: readonly ChatMessageBlock[];
   source: 'chat' | 'whisper';
   deliveryId?: number;
+  messageKey?: string;
   isHost: boolean;
   textStyle?: StyleProp<TextStyle>;
   textColor: string;
   stackGap?: number;
   onOpenCards?: (album: ChatClueAlbum) => void;
   onOpenPhotoViewer?: (req: PhotoViewerOpenRequest) => void;
+  onLongPressText?: () => void;
   fanSpreadOpen?: boolean;
   audioOverrides?: Readonly<Record<string, { playing?: boolean; fraction?: number }>>;
   mentionNames?: readonly string[];
@@ -115,7 +117,12 @@ export function HostClueText({ text, color, names, open }: {
             style={{ color: palette.brass, textDecorationLine: 'underline' }}
             onPress={() => open
               ? open({ cards: [card], initialSides: new Map([[card.cardId, 'front']]) })
-              : app.jumpToCard(card.cardId)}>
+              : app.jumpToCard(card.cardId)}
+            onLongPress={(e) => {
+              e?.stopPropagation?.();
+              if (open) open({ cards: [card], initialSides: new Map([[card.cardId, 'front']]) });
+              else app.jumpToCard(card.cardId);
+            }}>
             {prose.slice(from, to)}
           </Text>
         </React.Fragment>;
@@ -129,12 +136,14 @@ export function ChatMessageBlocks({
   blocks,
   source,
   deliveryId,
+  messageKey,
   isHost,
   textStyle,
   textColor,
   stackGap = 12,
   onOpenCards,
   onOpenPhotoViewer,
+  onLongPressText,
   fanSpreadOpen = false,
   audioOverrides,
   mentionNames,
@@ -203,8 +212,8 @@ export function ChatMessageBlocks({
         }
         const { block } = item;
         if (block.kind === 'text') {
-          return (
-            <Text key={item.key} style={textStyle}>
+          const textNode = (
+            <Text style={textStyle}>
               {isHost ? <HostClueText text={block.text} color={textColor} names={mentionNames} open={onOpenCards} /> : renderMarkdownBold(
                 block.text,
                 textColor,
@@ -213,6 +222,19 @@ export function ChatMessageBlocks({
                   : undefined,
               )}
             </Text>
+          );
+          if (!onLongPressText) {
+            return <React.Fragment key={item.key}>{textNode}</React.Fragment>;
+          }
+          return (
+            <Pressable
+              key={item.key}
+              testID={messageKey ? `chat-msg-text-body-${messageKey}-${item.key}` : `chat-msg-text-body-${item.key}`}
+              delayLongPress={380}
+              onLongPress={onLongPressText}
+            >
+              {textNode}
+            </Pressable>
           );
         }
         if (block.kind === 'action_card') {

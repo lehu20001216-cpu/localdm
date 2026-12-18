@@ -464,6 +464,23 @@ public interface IPrivateMessageStore
         IReadOnlyList<ChatMessageBlock>? blocks,
         CancellationToken cancellationToken) =>
         Task.FromException<PrivateMessage>(new DomainRuleException(DomainErrorCode.NOT_READY, "本局存档还不支持主持主动私发。"));
+
+    /// <summary>
+    /// 玩家向同局另一位角色私聊出示线索卡：在同一事务内写入目标角色收到的线索卡消息与发送方侧的出示记录，绝不调模型。
+    /// </summary>
+    Task<TabletShareCardMessages?> TryAppendPrivateCardShareAsync(
+        string sessionId,
+        string senderRoleId,
+        string senderText,
+        IReadOnlyList<ChatMessageBlock>? senderBlocks,
+        string targetRoleId,
+        string targetText,
+        IReadOnlyList<ChatMessageBlock>? targetBlocks,
+        Func<bool> isCurrent,
+        ConditionalPrivateMessageCommit commitIfCurrent,
+        CancellationToken cancellationToken) =>
+        Task.FromException<TabletShareCardMessages?>(
+            new DomainRuleException(DomainErrorCode.NOT_READY, "本局存档还不支持私聊出示线索卡。"));
 }
 
 /// <summary>一个存档绑定了哪份冻结包。只有标识与进度，没有任何剧情文本。</summary>
@@ -540,6 +557,8 @@ public sealed record RoleReadingProgressRecord(
     LocalDm.Core.Tablet.ReadingSettings Settings,
     DateTimeOffset UpdatedAt);
 
+public delegate bool ConditionalReadingProgressCommit(Func<bool> isCurrent, Action commit);
+
 /// <summary>角色本阅读进度与阅读设置存储契约。</summary>
 public interface IReadingProgressStore
 {
@@ -548,6 +567,15 @@ public interface IReadingProgressStore
         string roleId,
         long characterOffset,
         LocalDm.Core.Tablet.ReadingSettings settings,
+        CancellationToken cancellationToken);
+
+    Task<bool> SaveReadingProgressAsync(
+        string sessionId,
+        string roleId,
+        long characterOffset,
+        LocalDm.Core.Tablet.ReadingSettings settings,
+        Func<bool> isCurrent,
+        ConditionalReadingProgressCommit commitIfCurrent,
         CancellationToken cancellationToken);
 
     Task<RoleReadingProgressRecord?> LoadReadingProgressAsync(
