@@ -9,6 +9,11 @@ export interface GameShellHeaderProps {
   theme: MinigameThemeMode;
   elapsedMs: number;
   paused: boolean;
+  /** 默认 true（始终二次确认）；传入 false 时点击重开直接触发（如尚未开局或已结束）。 */
+  requireResetConfirm?: boolean;
+  canPause?: boolean;
+  onTogglePause?: () => void;
+  onOpenHelp?: () => void;
   onExitToLobby: () => void;
   onResetGame: () => void;
   onReturnToMain: () => void;
@@ -19,6 +24,10 @@ export function GameShellHeader({
   theme,
   elapsedMs,
   paused,
+  requireResetConfirm = true,
+  canPause = true,
+  onTogglePause,
+  onOpenHelp,
   onExitToLobby,
   onResetGame,
   onReturnToMain,
@@ -50,6 +59,41 @@ export function GameShellHeader({
           </Text>
         </View>
 
+        {onTogglePause ? (
+          <Pressable
+            testID="minigame-header-pause-btn"
+            accessibilityRole="button"
+            accessibilityLabel={paused ? '继续游戏' : '暂停游戏'}
+            accessibilityState={{ disabled: !canPause }}
+            disabled={!canPause}
+            onPress={onTogglePause}
+            style={[
+              styles.btn,
+              {
+                backgroundColor: paused ? p.accentSoft : p.surfaceElevated,
+                borderColor: paused ? p.accent : p.cardBorder,
+                opacity: canPause ? 1 : 0.5,
+              },
+            ]}
+          >
+            <Text style={[styles.btnText, { color: paused ? p.accent : p.ink }]}>
+              {paused ? '继续' : '暂停'}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {onOpenHelp ? (
+          <Pressable
+            testID="minigame-header-help-btn"
+            accessibilityRole="button"
+            accessibilityLabel="玩法说明"
+            onPress={onOpenHelp}
+            style={[styles.btn, { backgroundColor: p.surfaceElevated, borderColor: p.cardBorder }]}
+          >
+            <Text style={[styles.btnText, { color: p.ink }]}>玩法说明</Text>
+          </Pressable>
+        ) : null}
+
         {confirmReset ? (
           <View style={styles.confirmRow}>
             <Pressable
@@ -79,7 +123,13 @@ export function GameShellHeader({
             testID="minigame-header-reset-btn"
             accessibilityRole="button"
             accessibilityLabel="重置本局"
-            onPress={() => setConfirmReset(true)}
+            onPress={() => {
+              if (requireResetConfirm) {
+                setConfirmReset(true);
+              } else {
+                onResetGame();
+              }
+            }}
             style={[styles.btn, { backgroundColor: p.surfaceElevated, borderColor: p.cardBorder }]}
           >
             <Text style={[styles.btnText, { color: p.ink }]}>重开</Text>

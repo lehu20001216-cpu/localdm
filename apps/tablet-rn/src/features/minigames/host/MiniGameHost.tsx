@@ -57,13 +57,15 @@ export function MiniGameHost() {
   const [gameInstanceKey, setGameInstanceKey] = useState(0);
   const [externalGameError, setExternalGameError] = useState<Error | null>(null);
   const [appPaused, setAppPaused] = useState(false);
+  const [gamePaused, setGamePaused] = useState(false);
   const [displayElapsedMs, setDisplayElapsedMs] = useState(0);
 
   const timerRef = useRef<MinigameTimer>(new MinigameTimer(0));
   const activeGameIdRef = useRef<GameId | null>(activeGameId);
   activeGameIdRef.current = activeGameId;
-  const appPausedRef = useRef(appPaused);
-  appPausedRef.current = appPaused;
+  const effectivePaused = appPaused || gamePaused;
+  const effectivePausedRef = useRef(effectivePaused);
+  effectivePausedRef.current = effectivePaused;
 
   const flushAndPause = useCallback(() => {
     timerRef.current.pause();
@@ -94,6 +96,7 @@ export function MiniGameHost() {
     if (!isOpen) {
       flushAndPause();
       setAppPaused(false);
+      setGamePaused(false);
       setExternalGameError(null);
       setAlertState(createAlertQueueState(Date.now()));
     }
@@ -163,16 +166,16 @@ export function MiniGameHost() {
     };
   }, [isOpen, flushAndPause]);
 
-  // 仅通过专门的暂停/恢复效果控制计时器，绝不因 appPaused 变化卸载重装游戏组件
+  // 仅通过专门的暂停/恢复效果控制计时器，绝不因暂停态变化卸载重装游戏组件
   useEffect(() => {
     if (!isOpen) return;
-    if (appPaused) {
+    if (effectivePaused) {
       timerRef.current.pause();
       setDisplayElapsedMs(timerRef.current.getElapsedMs());
     } else if (activeGameIdRef.current) {
       timerRef.current.resume();
     }
-  }, [isOpen, appPaused]);
+  }, [isOpen, effectivePaused]);
 
   // 加载当前游戏存档并初始化计时器
   useEffect(() => {
@@ -186,6 +189,7 @@ export function MiniGameHost() {
 
     let cancelled = false;
     setExternalGameError(null);
+    setGamePaused(false);
     setLoadedSave({ gameId: activeGameId, roomId: bridge.roomId, state: null, ready: false });
     timer.reset(0, false);
     setDisplayElapsedMs(0);
@@ -195,7 +199,7 @@ export function MiniGameHost() {
       .then((envelope) => {
         if (cancelled) return;
         const initialMs = envelope?.elapsedMs ?? 0;
-        timer.reset(initialMs, !appPausedRef.current);
+        timer.reset(initialMs, !effectivePausedRef.current);
         setDisplayElapsedMs(initialMs);
         setLoadedSave({
           gameId: activeGameId,
@@ -263,7 +267,7 @@ export function MiniGameHost() {
   const handleResetGameSave = async () => {
     if (!activeGameId) return;
     await minigameStorage.deleteGameSave(bridge.roomId, activeGameId);
-    timerRef.current.reset(0, !appPaused);
+    timerRef.current.reset(0, !effectivePausedRef.current);
     setDisplayElapsedMs(0);
   };
 
@@ -500,9 +504,10 @@ export function MiniGameHost() {
                   onSaveState={handleSaveGameState}
                   onResetSavedState={handleResetGameSave}
                   onResetTimer={() => {
-                    timerRef.current.reset(0, !appPaused);
+                    timerRef.current.reset(0, !effectivePausedRef.current);
                     setDisplayElapsedMs(0);
                   }}
+                  onSetTimerPaused={setGamePaused}
                   onExitToLobby={handleBackToLobby}
                   onReturnToMain={handleClose}
                   onReportFatalError={(err) => setExternalGameError(err)}

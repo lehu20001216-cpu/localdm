@@ -70,3 +70,51 @@
 - [ ] **未验证**：局中打开小游戏时，主机发起密投确认弹窗（`SecretSubmissionOverlay`，layer 62）与断连确认弹窗（layer 64）可正确叠放于小游戏覆层（58/59）之上。
 - [ ] **未验证**：平板浏览器（Safari / Chrome）在 `GestureSurface` 区域拖动与长按 350ms，确认不触发页面串滚、选字或系统右键菜单。
 - [ ] **未验证**：真机浅色与深色主题切换时小游戏大厅、提醒横幅与假游戏界面的视觉观感与对比度实测。
+
+---
+
+## Stage 1：扫雷（Minesweeper）
+
+**状态**：自动验收全绿，等待真机验收。
+
+### 1. Stage 1 交付摘要
+
+- **纯逻辑核**（`apps/tablet-rn/src/features/minigames/games/minesweeper/core/`，零 React / RN / Expo / `host/*` / 主应用导入，随机数由 `rng` 注入）：
+  - `types.ts`、`minesweeperCore.ts`：
+    - 三档规格：简单（9×9，10 雷）、中等（12×12，22 雷）、困难（16 列×12 行，34 雷）。
+    - 纯函数 reducer：`(state, action, rng) => state`，覆盖 `newGame` / `reveal` / `toggleFlag` / `chord` / `reset`。
+    - **首次点击安全**：首次翻格后布雷，严格保证点击格及周围 8 格（3×3 安全区，含四角与边缘）无雷且总雷数严格匹配档位。
+    - **迭代 BFS 展开**：显式队列（head 指针）迭代展开 0 雷连通区与数字边界，零递归。
+    - **数字格速开（Chord）**：仅当周围 8 格旗数严格等于数字时展开其余未翻开且未插旗邻居；误标旗导致踩雷时判负并记录踩中雷索引与误标旗状态。
+    - **胜负判定**：所有非雷格翻开即判胜并自动标完剩余雷；踩雷即判负。
+    - **坐标转置映射**：`getDisplayDimensions` / `displayToLogical` / `logicalToDisplay` 实现困难档横屏 16×12 与竖屏 12×16 双向映射，旋转只改变显示、绝不改动底层局面。
+    - **严格存档校验**：`serializeMinesweeperState` / `deserializeMinesweeperState` / `isValidMinesweeperState`，版本、维度、雷数、邻雷数、状态不变量任一异常返回 `null`。
+- **界面与交互**（`apps/tablet-rn/src/features/minigames/games/minesweeper/ui/`）：
+  - `layout.ts`：`computeMinesweeperLayout` 纯函数计算横竖屏排布与单格尺寸，严格保证单格 `>= 40pt`（横屏控制区放侧边、竖屏放底部；空间不足时保持 40pt 并启用双向平稳滚动）。
+  - `MinesweeperGame.tsx`：
+    - 支持“挖雷 / 插旗”模式切换 + 格内 350ms 长按插旗（`safeTimeout` + `longPressFiredRef` 严格吞掉长按后的松手轻点，Web 端屏蔽 `contextmenu` / `user-select` / `-webkit-touch-callout`）。
+    - 支持暂停（遮罩隐藏盘面并联动宿主计时器暂停）、进行中重开二次确认、进行中切换难度二次确认、玩法说明弹窗（注册 `useAndroidBack(59, ...)`）、剩余雷数与已用时间显示、胜负明确横幅提示（标出踩中雷 `✹` 与误标旗 `✕`）及 `safeHaptics` 静音触觉反馈。
+    - 全部操作走 `safeDispatch`，卸载时清理全部长按定时器，零发声。
+- **共享宿主与色板增强**：
+  - `shared/palette.ts`：补齐亮暗两套扫雷格子底色/边框/踩雷/误标旗/旗帜色板，亮暗两套数字 1～8 与已翻开底色（`mineCellRevealedBg`）的 WCAG 2.1 对比度均实测 `>= 4.5:1`。
+  - `types.ts` & `host/MiniGameHost.tsx`：新增可选 `onSetTimerPaused` 回调，使游戏在首击前、手动暂停或终局后可暂停宿主计时器（不影响既有后台暂停逻辑）。
+  - `shared/GameShellHeader.tsx`：向后兼容地支持可选暂停、玩法说明按钮与按局内状态控制重开二次确认。
+  - `registry.ts` & `lobby/MiniGameLobby.tsx`：在生产与开发态均正式上架“扫雷”，`_devDummy` 仍仅 `__DEV__` 可见。
+- **零新增依赖**：`package.json` 与 `pnpm-lock.yaml` 零改动、零外链。
+
+### 2. Stage 1 自动化验证结果（真实命令输出）
+
+| 命令 | 结果 |
+| :--- | :--- |
+| `pnpm --filter localdm-tablet typecheck` | 通过（exit 0，0 errors） |
+| `pnpm --filter localdm-tablet exec eslint src/features/minigames __tests__/minigames` | 通过（exit 0，0 errors，0 warnings） |
+| `pnpm --filter localdm-tablet lint` | 通过（exit 0，0 errors；`src/features/minigames` 与 `__tests__/minigames` 0 errors / 0 warnings） |
+| `node scripts/check-app-source.mjs` | 通过（exit 0） |
+| `pnpm --filter localdm-tablet test:ci` | 通过（264 passed / 264 total suites，1842 passed / 1842 total tests，含 `ios` 与 `android` 双项目及 `webModalAndAriaA11y` 静态无障碍门禁） |
+| 新增扫雷测试套件（`minesweeperCore.test.ts`、`minesweeperUi.test.tsx`） | 全部通过：覆盖三档各 1000 随机种子首点安全（含四角/四边/内部）、迭代 BFS、数字格速开（旗数不足/相等/误标旗判负）、胜负判定与自动标雷、存档往返与坏档拦截、横竖屏转置双射与局面不变性、12000 步随机压测、非法坐标/动作反证拦截、亮暗两套 1～8 数字 WCAG `>= 4.5:1` 数学校验，以及 UI 模式切换、350ms 长按不误触轻点、进行中重开/换难度二次确认、暂停与玩法说明弹窗、横竖屏布局切换与单格 `>= 40pt` |
+
+### 3. Stage 1 待真机验收项（当前：**未验证**）
+
+- [ ] **未验证**：iPad / Android 平板 / 平板浏览器（Safari / Chrome）长按 350ms 插旗不弹出系统菜单或选中文字，且松手不误触翻格。
+- [ ] **未验证**：真机切出主局或锁屏 1 分钟后返回扫雷，实测计时不增加且残局完整恢复。
+- [ ] **未验证**：真机浅色与深色主题下扫雷数字 1～8、旗帜、踩中雷与误标旗的视觉清晰度与横竖屏旋转转置体验。

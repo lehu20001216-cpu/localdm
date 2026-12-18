@@ -1,17 +1,14 @@
 import type { GameId, GameMeta, RegisteredGame } from './types';
 import { DevDummyGame } from './games/_devDummy/DevDummyGame';
 import { isValidDevDummyState, type DevDummyState } from './games/_devDummy/core/devDummyCore';
+import { isValidMinesweeperState } from './games/minesweeper/core/minesweeperCore';
+import type { MinesweeperState } from './games/minesweeper/core/types';
+import { MinesweeperGame } from './games/minesweeper/ui/MinesweeperGame';
 
 /**
- * 阶段 1–4 规划中的四款内置离线小游戏占位（Stage 0 在大厅展示「敬请期待」）。
+ * 尚未接入的内置离线小游戏占位（在大厅展示「敬请期待」）。
  */
 export const COMING_SOON_GAMES: readonly GameMeta[] = [
-  {
-    id: 'minesweeper',
-    title: '扫雷',
-    subtitle: '9×9 / 12×12 / 16×12 自适应横竖屏，首点安全与长按插旗。',
-    available: false,
-  },
   {
     id: 'sudoku',
     title: '数独',
@@ -32,6 +29,17 @@ export const COMING_SOON_GAMES: readonly GameMeta[] = [
   },
 ];
 
+const MINESWEEPER_REGISTRATION: RegisteredGame<MinesweeperState> = {
+  meta: {
+    id: 'minesweeper',
+    title: '扫雷',
+    subtitle: '9×9 / 12×12 / 16×12 自适应横竖屏，首点安全、长按插旗与数字速开。',
+    available: true,
+  },
+  Component: MinesweeperGame,
+  validateState: isValidMinesweeperState,
+};
+
 const DEV_DUMMY_REGISTRATION: RegisteredGame<DevDummyState> = {
   meta: {
     id: 'devDummy',
@@ -51,9 +59,9 @@ function isDevRuntime(): boolean {
 
 export function getRegisteredGames(isDev = isDevRuntime()): readonly RegisteredGame<any>[] {
   if (isDev) {
-    return [DEV_DUMMY_REGISTRATION];
+    return [MINESWEEPER_REGISTRATION, DEV_DUMMY_REGISTRATION];
   }
-  return [];
+  return [MINESWEEPER_REGISTRATION];
 }
 
 export function getGameById(id: GameId, isDev = isDevRuntime()): RegisteredGame<any> | null {

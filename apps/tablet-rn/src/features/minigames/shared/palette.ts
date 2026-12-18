@@ -25,8 +25,15 @@ export interface MinigamePalette {
   scrim: string;
   badgeBg: string;
   badgeInk: string;
-  /** 供后续扫雷数字 1-8 使用的高对比度色板（>= 4.5:1）。 */
+  /** 供扫雷数字 1-8 使用的高对比度色板（与 mineCellRevealedBg 对比度均 >= 4.5:1）。 */
   mineNumbers: readonly [string, string, string, string, string, string, string, string];
+  mineCellHiddenBg: string;
+  mineCellHiddenBorder: string;
+  mineCellRevealedBg: string;
+  mineCellRevealedBorder: string;
+  mineCellMineBg: string;
+  mineCellWrongFlagBg: string;
+  mineFlagColor: string;
 }
 
 export const MINIGAME_PALETTE: Readonly<Record<MinigameThemeMode, MinigamePalette>> = {
@@ -56,6 +63,13 @@ export const MINIGAME_PALETTE: Readonly<Record<MinigameThemeMode, MinigamePalett
     badgeBg: '#E7DEC9',
     badgeInk: '#3D352B',
     mineNumbers: ['#1A4D8F', '#1F6B3B', '#A62323', '#3D2B85', '#7A2E1D', '#0E666B', '#2C2824', '#5A554E'],
+    mineCellHiddenBg: '#E5DCC9',
+    mineCellHiddenBorder: '#C3B499',
+    mineCellRevealedBg: '#F8F4EC',
+    mineCellRevealedBorder: '#DDD3BF',
+    mineCellMineBg: '#F9D2CF',
+    mineCellWrongFlagBg: '#FFE8B6',
+    mineFlagColor: '#B3261E',
   },
   dark: {
     mode: 'dark',
@@ -83,6 +97,13 @@ export const MINIGAME_PALETTE: Readonly<Record<MinigameThemeMode, MinigamePalett
     badgeBg: '#2E3632',
     badgeInk: '#E3DACB',
     mineNumbers: ['#7AB4FF', '#73D695', '#FF8A80', '#B79CFF', '#F2A365', '#64D8CB', '#E6DFD3', '#B0A99D'],
+    mineCellHiddenBg: '#2D3632',
+    mineCellHiddenBorder: '#46544E',
+    mineCellRevealedBg: '#1B201E',
+    mineCellRevealedBorder: '#2C3430',
+    mineCellMineBg: '#5C221E',
+    mineCellWrongFlagBg: '#523A12',
+    mineFlagColor: '#FF8A80',
   },
 };
 

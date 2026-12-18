@@ -72,6 +72,8 @@ export interface GameProps<TState = unknown> {
   onSaveState: (state: TState) => void;
   onResetSavedState: () => Promise<void>;
   onResetTimer: () => void;
+  /** 可选：游戏内部主动暂停/恢复宿主计时器（如手动暂停、首击前或终局后）。 */
+  onSetTimerPaused?: (paused: boolean) => void;
   onExitToLobby: () => void;
   onReturnToMain: () => void;
   onReportFatalError: (error: Error) => void;
