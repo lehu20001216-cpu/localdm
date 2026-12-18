@@ -18,6 +18,21 @@ jest.mock('../../src/components/androidSystemUi', () => ({
   useAndroidBack: (...args: any[]) => mockUseAndroidBack(...args),
 }));
 
+jest.mock('react-native-svg', () => {
+  const ReactMod = require('react');
+  const makeSvg = (name: string) => (props: any) =>
+    ReactMod.createElement('span', { 'data-svg': name }, props.children);
+  return {
+    __esModule: true,
+    default: makeSvg('Svg'),
+    Svg: makeSvg('Svg'),
+    Circle: makeSvg('Circle'),
+    Polygon: makeSvg('Polygon'),
+    Rect: makeSvg('Rect'),
+    Path: makeSvg('Path'),
+  };
+});
+
 jest.mock('expo-haptics', () => ({
   selectionAsync: jest.fn().mockResolvedValue(undefined),
   impactAsync: jest.fn().mockResolvedValue(undefined),

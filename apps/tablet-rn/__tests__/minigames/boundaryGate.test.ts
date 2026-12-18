@@ -63,7 +63,8 @@ export function validateMinigameSource(relativePath: string, source: string): Bo
         spec.startsWith('expo-') ||
         spec.startsWith('@expo/') ||
         spec.startsWith('@/data') ||
-        spec.includes('/data/') ||
+        /(?:^|\/)data\/(appState|AppStateContext|api|liveEvents)(?:$|\/)/.test(spec) ||
+        (spec.includes('/data/') && !spec.startsWith('../data/')) ||
         spec.includes('/screens/') ||
         /(?:^|\/)host(?:$|\/)/.test(spec) ||
         spec.startsWith('../../../..')

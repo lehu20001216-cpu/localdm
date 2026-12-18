@@ -34,6 +34,47 @@ export interface MinigamePalette {
   mineCellMineBg: string;
   mineCellWrongFlagBg: string;
   mineFlagColor: string;
+  /** 数独色板令牌（亮暗两套，预置/填入/冲突/高亮/草稿清晰可辨）。 */
+  sudokuBoardBg: string;
+  sudokuCellBg: string;
+  sudokuPeerBg: string;
+  sudokuSameDigitBg: string;
+  sudokuSelectedBg: string;
+  sudokuConflictBg: string;
+  sudokuGridThin: string;
+  sudokuGridThick: string;
+  sudokuGivenInk: string;
+  sudokuEnteredInk: string;
+  sudokuConflictInk: string;
+  sudokuNoteInk: string;
+  /** 消消乐色板令牌（6 种复古徽章棋子的主色、描边、内徽高光）。 */
+  match3BoardBg: string;
+  match3CellBg: string;
+  match3SelectedBorder: string;
+  match3ClearHighlightBg: string;
+  match3InvalidBg: string;
+  match3Pieces: readonly [
+    { fill: string; stroke: string; detail: string },
+    { fill: string; stroke: string; detail: string },
+    { fill: string; stroke: string; detail: string },
+    { fill: string; stroke: string; detail: string },
+    { fill: string; stroke: string; detail: string },
+    { fill: string; stroke: string; detail: string },
+  ];
+  /** 蜘蛛纸牌色板令牌（暗色牌面采用暖灰底 #E5DDD0，禁止纯白）。 */
+  spiderFeltBg: string;
+  spiderColumnSlotBg: string;
+  spiderCardFaceBg: string;
+  spiderCardFaceBorder: string;
+  spiderCardBackBg: string;
+  spiderCardBackPattern: string;
+  spiderBlackSuit: string;
+  spiderRedSuit: string;
+  spiderSelectedBorder: string;
+  spiderTargetBorder: string;
+  spiderTargetBg: string;
+  spiderHintBorder: string;
+  spiderHintBg: string;
 }
 
 export const MINIGAME_PALETTE: Readonly<Record<MinigameThemeMode, MinigamePalette>> = {
@@ -70,6 +111,44 @@ export const MINIGAME_PALETTE: Readonly<Record<MinigameThemeMode, MinigamePalett
     mineCellMineBg: '#F9D2CF',
     mineCellWrongFlagBg: '#FFE8B6',
     mineFlagColor: '#B3261E',
+    sudokuBoardBg: '#EFE9DC',
+    sudokuCellBg: '#FBF8F1',
+    sudokuPeerBg: '#EFE7D6',
+    sudokuSameDigitBg: '#E5D5B5',
+    sudokuSelectedBg: '#D8BE8C',
+    sudokuConflictBg: '#FAD8D5',
+    sudokuGridThin: '#C9BEA8',
+    sudokuGridThick: '#4F4639',
+    sudokuGivenInk: '#1F1B16',
+    sudokuEnteredInk: '#1E4E8C',
+    sudokuConflictInk: '#B3261E',
+    sudokuNoteInk: '#6E6456',
+    match3BoardBg: '#E8DFCE',
+    match3CellBg: '#F7F2E7',
+    match3SelectedBorder: '#8B6225',
+    match3ClearHighlightBg: '#FBE5AE',
+    match3InvalidBg: '#FAD8D5',
+    match3Pieces: [
+      { fill: '#B8332A', stroke: '#7A1D16', detail: '#FDE8E6' },
+      { fill: '#1F5C9E', stroke: '#123A66', detail: '#E3F0FC' },
+      { fill: '#227447', stroke: '#134A2B', detail: '#E2F5EA' },
+      { fill: '#C28219', stroke: '#7E5109', detail: '#FFF5DC' },
+      { fill: '#6F3B8E', stroke: '#46215C', detail: '#F2E7FA' },
+      { fill: '#B55B24', stroke: '#753610', detail: '#FCECE1' },
+    ],
+    spiderFeltBg: '#DCE5DC',
+    spiderColumnSlotBg: 'rgba(34, 62, 44, 0.08)',
+    spiderCardFaceBg: '#FDFBF7',
+    spiderCardFaceBorder: '#C5BBA8',
+    spiderCardBackBg: '#395248',
+    spiderCardBackPattern: '#5E7C70',
+    spiderBlackSuit: '#1D1B18',
+    spiderRedSuit: '#B3261E',
+    spiderSelectedBorder: '#8B6225',
+    spiderTargetBorder: '#1E6B43',
+    spiderTargetBg: 'rgba(30, 107, 67, 0.14)',
+    spiderHintBorder: '#9A5B00',
+    spiderHintBg: 'rgba(154, 91, 0, 0.16)',
   },
   dark: {
     mode: 'dark',
@@ -104,6 +183,44 @@ export const MINIGAME_PALETTE: Readonly<Record<MinigameThemeMode, MinigamePalett
     mineCellMineBg: '#5C221E',
     mineCellWrongFlagBg: '#523A12',
     mineFlagColor: '#FF8A80',
+    sudokuBoardBg: '#1A201D',
+    sudokuCellBg: '#202724',
+    sudokuPeerBg: '#29322E',
+    sudokuSameDigitBg: '#3D3525',
+    sudokuSelectedBg: '#52442A',
+    sudokuConflictBg: '#572320',
+    sudokuGridThin: '#36413C',
+    sudokuGridThick: '#A99F8E',
+    sudokuGivenInk: '#F4EFE6',
+    sudokuEnteredInk: '#7DB8FF',
+    sudokuConflictInk: '#FF8A80',
+    sudokuNoteInk: '#A8A092',
+    match3BoardBg: '#1A201D',
+    match3CellBg: '#232A27',
+    match3SelectedBorder: '#E2B76E',
+    match3ClearHighlightBg: '#5A471E',
+    match3InvalidBg: '#5C2522',
+    match3Pieces: [
+      { fill: '#D9574E', stroke: '#7A251F', detail: '#FFEAE8' },
+      { fill: '#4E94E6', stroke: '#1E4A7D', detail: '#E6F2FF' },
+      { fill: '#46B376', stroke: '#1B5E38', detail: '#E4FAEE' },
+      { fill: '#E3A73C', stroke: '#7D5713', detail: '#FFF6DE' },
+      { fill: '#A86FD1', stroke: '#552E73', detail: '#F5EBFF' },
+      { fill: '#E08245', stroke: '#7A3E18', detail: '#FFF0E4' },
+    ],
+    spiderFeltBg: '#16221C',
+    spiderColumnSlotBg: 'rgba(229, 221, 208, 0.06)',
+    spiderCardFaceBg: '#E5DDD0',
+    spiderCardFaceBorder: '#9F9584',
+    spiderCardBackBg: '#2D433B',
+    spiderCardBackPattern: '#557267',
+    spiderBlackSuit: '#1D1B18',
+    spiderRedSuit: '#A3211A',
+    spiderSelectedBorder: '#E2B76E',
+    spiderTargetBorder: '#6AD199',
+    spiderTargetBg: 'rgba(106, 209, 153, 0.18)',
+    spiderHintBorder: '#F0B654',
+    spiderHintBg: 'rgba(240, 182, 84, 0.22)',
   },
 };
 

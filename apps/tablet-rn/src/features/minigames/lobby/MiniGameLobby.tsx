@@ -95,33 +95,35 @@ export function MiniGameLobby({
           </View>
         )}
 
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: p.inkMuted }]}>即将上线（敬请期待）</Text>
-          <View style={styles.grid}>
-            {COMING_SOON_GAMES.map((meta) => (
-              <View
-                key={meta.id}
-                testID={`minigame-coming-soon-${meta.id}`}
-                style={[
-                  styles.card,
-                  {
-                    backgroundColor: p.surface,
-                    borderColor: p.cardBorder,
-                    opacity: 0.72,
-                  },
-                ]}
-              >
-                <View style={styles.cardHeader}>
-                  <Text style={[styles.cardTitle, { color: p.ink }]}>{meta.title}</Text>
-                  <View style={[styles.badge, { backgroundColor: p.badgeBg }]}>
-                    <Text style={[styles.badgeText, { color: p.badgeInk }]}>敬请期待</Text>
+        {COMING_SOON_GAMES.length > 0 ? (
+          <View style={styles.section}>
+            <Text style={[styles.sectionTitle, { color: p.inkMuted }]}>即将上线（敬请期待）</Text>
+            <View style={styles.grid}>
+              {COMING_SOON_GAMES.map((meta) => (
+                <View
+                  key={meta.id}
+                  testID={`minigame-coming-soon-${meta.id}`}
+                  style={[
+                    styles.card,
+                    {
+                      backgroundColor: p.surface,
+                      borderColor: p.cardBorder,
+                      opacity: 0.72,
+                    },
+                  ]}
+                >
+                  <View style={styles.cardHeader}>
+                    <Text style={[styles.cardTitle, { color: p.ink }]}>{meta.title}</Text>
+                    <View style={[styles.badge, { backgroundColor: p.badgeBg }]}>
+                      <Text style={[styles.badgeText, { color: p.badgeInk }]}>敬请期待</Text>
+                    </View>
                   </View>
+                  <Text style={[styles.cardSubtitle, { color: p.inkSubtle }]}>{meta.subtitle}</Text>
                 </View>
-                <Text style={[styles.cardSubtitle, { color: p.inkSubtle }]}>{meta.subtitle}</Text>
-              </View>
-            ))}
+              ))}
+            </View>
           </View>
-        </View>
+        ) : null}
 
         <View style={styles.footer}>
           <Pressable
