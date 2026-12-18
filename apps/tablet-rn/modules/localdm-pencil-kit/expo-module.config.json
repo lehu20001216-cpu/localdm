@@ -1,6 +1,6 @@
 {
   "platforms": ["apple"],
   "apple": {
-    "modules": ["LocalDmPencilKitModule"]
+    "modules": ["LocalDmPencilKitModule", "BoardSpikeModule"]
   }
 }

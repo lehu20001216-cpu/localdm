@@ -14,8 +14,31 @@ final class BoardSpikeBridgedUndoManager: UndoManager {
   private var externalCanUndo = false
   private var externalCanRedo = false
 
+  override init() {
+    super.init()
+    groupsByEvent = false
+    super.disableUndoRegistration()
+  }
+
   override var canUndo: Bool { externalCanUndo }
   override var canRedo: Bool { externalCanRedo }
+
+  override func enableUndoRegistration() {
+    // No-op: keep undo registration permanently disabled so selector, block,
+    // and invocation registration paths are all swallowed without throwing.
+  }
+
+  override func disableUndoRegistration() {
+    // No-op: registration is disabled in init() and must remain disabled.
+  }
+
+  override func beginUndoGrouping() {
+    // No-op: prevent PKCanvasView from opening nested groups while disabled.
+  }
+
+  override func endUndoGrouping() {
+    // No-op: paired with beginUndoGrouping().
+  }
 
   override func registerUndo(withTarget target: Any, selector: Selector, object anObject: Any?) {
     // Intentionally swallow PKCanvasView's internal undo registrations.
@@ -23,6 +46,11 @@ final class BoardSpikeBridgedUndoManager: UndoManager {
   }
 
   override func undo() {
+    guard externalCanUndo else { return }
+    onRequestUndo?("system_undo_manager")
+  }
+
+  override func undoNestedGroup() {
     guard externalCanUndo else { return }
     onRequestUndo?("system_undo_manager")
   }
@@ -48,6 +76,19 @@ final class BoardSpikeBridgedUndoManager: UndoManager {
 
 final class BoardSpikePKCanvasView: PKCanvasView {
   let bridgedUndoManager = BoardSpikeBridgedUndoManager()
+  /// When finger drawing is enabled, returns true if a finger touch at `point`
+  /// lands on a sticker/text box and should NOT produce ink (Apple Pencil still writes).
+  var shouldBlockFingerInkAt: ((CGPoint) -> Bool)?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    overrideUserInterfaceStyle = .dark
+  }
+
+  required init?(coder: NSCoder) {
+    super.init(coder: coder)
+    overrideUserInterfaceStyle = .dark
+  }
 
   override var undoManager: UndoManager? { bridgedUndoManager }
 
@@ -59,6 +100,20 @@ final class BoardSpikePKCanvasView: PKCanvasView {
 
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
     false
+  }
+
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    if let shouldBlockFingerInkAt, shouldBlockFingerInkAt(point),
+       let touches = event?.allTouches, !touches.isEmpty {
+      let beganTouches = touches.filter { $0.phase == .began }
+      let candidateTouches = beganTouches.isEmpty ? Array(touches) : beganTouches
+      let hasPencil = candidateTouches.contains { $0.type == .pencil }
+      let hasFinger = candidateTouches.contains { $0.type == .direct }
+      if hasFinger && !hasPencil {
+        return nil
+      }
+    }
+    return super.hitTest(point, with: event)
   }
 }
 
@@ -81,6 +136,12 @@ struct BoardSpikeStrokePointDTO: Codable {
   let force: Double
   let azimuth: Double
   let altitude: Double
+  let secondaryScale: Double?
+}
+
+struct BoardSpikeMaskElementDTO: Codable {
+  let op: String // "M" | "L" | "Q" | "C" | "Z"
+  let points: [Double]
 }
 
 struct BoardSpikeStrokeDTO: Codable {
@@ -88,6 +149,8 @@ struct BoardSpikeStrokeDTO: Codable {
   let color: BoardSpikeColorDTO
   let transform: [Double]
   let creationTime: Double
+  let randomSeed: UInt32?
+  let mask: [BoardSpikeMaskElementDTO]?
   let points: [BoardSpikeStrokePointDTO]
 }
 
@@ -184,6 +247,96 @@ enum BoardSpikeStrokeCodec {
     value.isFinite ? value : fallback
   }
 
+  private static func encodeMask(_ mask: UIBezierPath?) -> [BoardSpikeMaskElementDTO]? {
+    guard let mask else { return nil }
+    var elements: [BoardSpikeMaskElementDTO] = []
+    mask.cgPath.applyWithBlock { elementPtr in
+      let element = elementPtr.pointee
+      let pts = element.points
+      switch element.type {
+      case .moveToPoint:
+        elements.append(
+          BoardSpikeMaskElementDTO(
+            op: "M",
+            points: [finite(Double(pts[0].x)), finite(Double(pts[0].y))]
+          )
+        )
+      case .addLineToPoint:
+        elements.append(
+          BoardSpikeMaskElementDTO(
+            op: "L",
+            points: [finite(Double(pts[0].x)), finite(Double(pts[0].y))]
+          )
+        )
+      case .addQuadCurveToPoint:
+        elements.append(
+          BoardSpikeMaskElementDTO(
+            op: "Q",
+            points: [
+              finite(Double(pts[0].x)), finite(Double(pts[0].y)),
+              finite(Double(pts[1].x)), finite(Double(pts[1].y)),
+            ]
+          )
+        )
+      case .addCurveToPoint:
+        elements.append(
+          BoardSpikeMaskElementDTO(
+            op: "C",
+            points: [
+              finite(Double(pts[0].x)), finite(Double(pts[0].y)),
+              finite(Double(pts[1].x)), finite(Double(pts[1].y)),
+              finite(Double(pts[2].x)), finite(Double(pts[2].y)),
+            ]
+          )
+        )
+      case .closeSubpath:
+        elements.append(BoardSpikeMaskElementDTO(op: "Z", points: []))
+      @unknown default:
+        break
+      }
+    }
+    return elements.isEmpty ? nil : elements
+  }
+
+  private static func decodeMask(_ elements: [BoardSpikeMaskElementDTO]?) -> UIBezierPath? {
+    guard let elements, !elements.isEmpty else { return nil }
+    let path = UIBezierPath()
+    var hasCommand = false
+    for el in elements {
+      switch el.op {
+      case "M":
+        guard el.points.count >= 2 else { continue }
+        path.move(to: CGPoint(x: finite(el.points[0]), y: finite(el.points[1])))
+        hasCommand = true
+      case "L":
+        guard el.points.count >= 2 else { continue }
+        path.addLine(to: CGPoint(x: finite(el.points[0]), y: finite(el.points[1])))
+        hasCommand = true
+      case "Q":
+        guard el.points.count >= 4 else { continue }
+        path.addQuadCurve(
+          to: CGPoint(x: finite(el.points[2]), y: finite(el.points[3])),
+          controlPoint: CGPoint(x: finite(el.points[0]), y: finite(el.points[1]))
+        )
+        hasCommand = true
+      case "C":
+        guard el.points.count >= 6 else { continue }
+        path.addCurve(
+          to: CGPoint(x: finite(el.points[4]), y: finite(el.points[5])),
+          controlPoint1: CGPoint(x: finite(el.points[0]), y: finite(el.points[1])),
+          controlPoint2: CGPoint(x: finite(el.points[2]), y: finite(el.points[3]))
+        )
+        hasCommand = true
+      case "Z":
+        path.close()
+        hasCommand = true
+      default:
+        continue
+      }
+    }
+    return hasCommand ? path : nil
+  }
+
   static func exportDrawing(_ drawing: PKDrawing) -> BoardSpikeStrokeExportResult {
     let start = CACurrentMediaTime()
     var totalPoints = 0
@@ -195,6 +348,12 @@ enum BoardSpikeStrokeCodec {
       var encodedPoints: [BoardSpikeStrokePointDTO] = []
       encodedPoints.reserveCapacity(path.count)
       for point in path {
+        let secondaryScale: Double?
+        if #available(iOS 17.0, *) {
+          secondaryScale = max(0, finite(Double(point.secondaryScale), fallback: 1.0))
+        } else {
+          secondaryScale = nil
+        }
         encodedPoints.append(
           BoardSpikeStrokePointDTO(
             x: finite(Double(point.location.x)),
@@ -205,7 +364,8 @@ enum BoardSpikeStrokeCodec {
             opacity: clamp01(Double(point.opacity)),
             force: max(0, finite(Double(point.force))),
             azimuth: finite(Double(point.azimuth)),
-            altitude: finite(Double(point.altitude), fallback: Double.pi * 0.5)
+            altitude: finite(Double(point.altitude), fallback: Double.pi * 0.5),
+            secondaryScale: secondaryScale
           )
         )
       }
@@ -224,6 +384,8 @@ enum BoardSpikeStrokeCodec {
             finite(Double(t.ty), fallback: 0),
           ],
           creationTime: finite(path.creationDate.timeIntervalSince1970),
+          randomSeed: stroke.randomSeed,
+          mask: encodeMask(stroke.mask),
           points: encodedPoints
         )
       )
@@ -265,20 +427,38 @@ enum BoardSpikeStrokeCodec {
       var controlPoints: [PKStrokePoint] = []
       controlPoints.reserveCapacity(dto.points.count)
       for pt in dto.points {
-        controlPoints.append(
-          PKStrokePoint(
-            location: CGPoint(x: finite(pt.x), y: finite(pt.y)),
-            timeOffset: max(0, finite(pt.timeOffset)),
-            size: CGSize(
-              width: max(0.1, finite(pt.width, fallback: 1)),
-              height: max(0.1, finite(pt.height, fallback: 1))
-            ),
-            opacity: CGFloat(clamp01(pt.opacity)),
-            force: CGFloat(max(0, finite(pt.force))),
-            azimuth: CGFloat(finite(pt.azimuth)),
-            altitude: CGFloat(finite(pt.altitude, fallback: Double.pi * 0.5))
+        if #available(iOS 17.0, *), let secScale = pt.secondaryScale {
+          controlPoints.append(
+            PKStrokePoint(
+              location: CGPoint(x: finite(pt.x), y: finite(pt.y)),
+              timeOffset: max(0, finite(pt.timeOffset)),
+              size: CGSize(
+                width: max(0.1, finite(pt.width, fallback: 1)),
+                height: max(0.1, finite(pt.height, fallback: 1))
+              ),
+              opacity: CGFloat(clamp01(pt.opacity)),
+              force: CGFloat(max(0, finite(pt.force))),
+              azimuth: CGFloat(finite(pt.azimuth)),
+              altitude: CGFloat(finite(pt.altitude, fallback: Double.pi * 0.5)),
+              secondaryScale: CGFloat(max(0, finite(secScale, fallback: 1.0)))
+            )
           )
-        )
+        } else {
+          controlPoints.append(
+            PKStrokePoint(
+              location: CGPoint(x: finite(pt.x), y: finite(pt.y)),
+              timeOffset: max(0, finite(pt.timeOffset)),
+              size: CGSize(
+                width: max(0.1, finite(pt.width, fallback: 1)),
+                height: max(0.1, finite(pt.height, fallback: 1))
+              ),
+              opacity: CGFloat(clamp01(pt.opacity)),
+              force: CGFloat(max(0, finite(pt.force))),
+              azimuth: CGFloat(finite(pt.azimuth)),
+              altitude: CGFloat(finite(pt.altitude, fallback: Double.pi * 0.5))
+            )
+          )
+        }
       }
       totalPoints += controlPoints.count
       let ink = PKInk(
@@ -307,7 +487,16 @@ enum BoardSpikeStrokeCodec {
       } else {
         transform = .identity
       }
-      rebuiltStrokes.append(PKStroke(ink: ink, path: path, transform: transform))
+      let mask = decodeMask(dto.mask)
+      if let randomSeed = dto.randomSeed {
+        rebuiltStrokes.append(
+          PKStroke(ink: ink, path: path, transform: transform, mask: mask, randomSeed: randomSeed)
+        )
+      } else {
+        rebuiltStrokes.append(
+          PKStroke(ink: ink, path: path, transform: transform, mask: mask)
+        )
+      }
     }
 
     let drawing = PKDrawing(strokes: rebuiltStrokes)
@@ -389,35 +578,49 @@ private final class BoardSpikeBlackboardBackgroundView: UIView {
 private class BoardSpikeElementContainerView: UIView {
   let elementId: String
   let elementKind: String
+  /// Inner visual wrapper receives the subtle drag scale feedback so the outer
+  /// container always preserves `transform == .identity` (no frame/center drift).
+  let visualContentView = UIView()
 
   init(id: String, kind: String, frame: CGRect) {
     self.elementId = id
     self.elementKind = kind
     super.init(frame: frame)
-    layer.cornerRadius = 12
-    layer.borderWidth = 1.5
-    layer.borderColor = UIColor(white: 1.0, alpha: 0.22).cgColor
-    clipsToBounds = true
+    backgroundColor = .clear
+    clipsToBounds = false
+
+    visualContentView.frame = bounds
+    visualContentView.layer.cornerRadius = 12
+    visualContentView.layer.borderWidth = 1.5
+    visualContentView.layer.borderColor = UIColor(white: 1.0, alpha: 0.22).cgColor
+    visualContentView.clipsToBounds = true
+    addSubview(visualContentView)
   }
 
   required init?(coder: NSCoder) { nil }
 
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    visualContentView.bounds = bounds
+    visualContentView.center = CGPoint(x: bounds.midX, y: bounds.midY)
+  }
+
   func setVisualState(selected: Bool, dragging: Bool) {
     if dragging {
-      layer.borderColor = UIColor(red: 0.929, green: 0.820, blue: 0.604, alpha: 1.0).cgColor
-      layer.borderWidth = 2.5
-      transform = CGAffineTransform(scaleX: 1.03, y: 1.03)
-      alpha = 0.94
+      visualContentView.layer.borderColor = UIColor(red: 0.929, green: 0.820, blue: 0.604, alpha: 1.0).cgColor
+      visualContentView.layer.borderWidth = 2.5
+      visualContentView.transform = CGAffineTransform(scaleX: 1.03, y: 1.03)
+      visualContentView.alpha = 0.94
     } else if selected {
-      layer.borderColor = UIColor(red: 0.929, green: 0.820, blue: 0.604, alpha: 0.95).cgColor
-      layer.borderWidth = 2.2
-      transform = .identity
-      alpha = 1.0
+      visualContentView.layer.borderColor = UIColor(red: 0.929, green: 0.820, blue: 0.604, alpha: 0.95).cgColor
+      visualContentView.layer.borderWidth = 2.2
+      visualContentView.transform = .identity
+      visualContentView.alpha = 1.0
     } else {
-      layer.borderColor = UIColor(white: 1.0, alpha: 0.22).cgColor
-      layer.borderWidth = 1.5
-      transform = .identity
-      alpha = 1.0
+      visualContentView.layer.borderColor = UIColor(white: 1.0, alpha: 0.22).cgColor
+      visualContentView.layer.borderWidth = 1.5
+      visualContentView.transform = .identity
+      visualContentView.alpha = 1.0
     }
   }
 }
@@ -432,7 +635,7 @@ private final class BoardSpikeStickerView: BoardSpikeElementContainerView {
       kind: "sticker",
       frame: CGRect(x: dto.x, y: dto.y, width: dto.width, height: dto.height)
     )
-    backgroundColor = UIColor(red: 0.145, green: 0.192, blue: 0.168, alpha: 0.95)
+    visualContentView.backgroundColor = UIColor(red: 0.145, green: 0.192, blue: 0.168, alpha: 0.95)
     imageView.contentMode = .scaleAspectFill
     imageView.clipsToBounds = true
     imageView.image = Self.renderSampleStickerImage(
@@ -440,7 +643,7 @@ private final class BoardSpikeStickerView: BoardSpikeElementContainerView {
       title: dto.title,
       body: dto.text
     )
-    addSubview(imageView)
+    visualContentView.addSubview(imageView)
 
     badgeLabel.font = UIFont.systemFont(ofSize: 11, weight: .medium)
     badgeLabel.textColor = UIColor(red: 0.929, green: 0.820, blue: 0.604, alpha: 0.95)
@@ -448,18 +651,19 @@ private final class BoardSpikeStickerView: BoardSpikeElementContainerView {
     badgeLabel.layer.cornerRadius = 6
     badgeLabel.clipsToBounds = true
     badgeLabel.text = "  \(dto.sourceLabel.isEmpty ? "示例贴图" : dto.sourceLabel)  "
-    addSubview(badgeLabel)
+    visualContentView.addSubview(badgeLabel)
   }
 
   required init?(coder: NSCoder) { nil }
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    imageView.frame = bounds
+    let innerBounds = visualContentView.bounds
+    imageView.frame = innerBounds
     badgeLabel.sizeToFit()
     let badgeH: CGFloat = 22
-    let badgeW = min(bounds.width - 16, badgeLabel.bounds.width + 8)
-    badgeLabel.frame = CGRect(x: 8, y: bounds.height - badgeH - 8, width: badgeW, height: badgeH)
+    let badgeW = min(innerBounds.width - 16, badgeLabel.bounds.width + 8)
+    badgeLabel.frame = CGRect(x: 8, y: innerBounds.height - badgeH - 8, width: badgeW, height: badgeH)
   }
 
   private static func renderSampleStickerImage(size: CGSize, title: String, body: String) -> UIImage {
@@ -505,12 +709,12 @@ private final class BoardSpikeTextBoxView: BoardSpikeElementContainerView, UITex
       kind: "text",
       frame: CGRect(x: dto.x, y: dto.y, width: dto.width, height: dto.height)
     )
-    backgroundColor = UIColor(red: 0.08, green: 0.13, blue: 0.11, alpha: 0.88)
+    visualContentView.backgroundColor = UIColor(red: 0.08, green: 0.13, blue: 0.11, alpha: 0.88)
 
     headerLabel.font = UIFont.systemFont(ofSize: 11, weight: .semibold)
     headerLabel.textColor = UIColor(red: 0.929, green: 0.820, blue: 0.604, alpha: 0.9)
     headerLabel.text = dto.title.isEmpty ? "文字框（双击编辑 / 长按 0.5 秒拖动）" : dto.title
-    addSubview(headerLabel)
+    visualContentView.addSubview(headerLabel)
 
     textView.backgroundColor = .clear
     textView.textColor = UIColor(white: 0.95, alpha: 1.0)
@@ -520,15 +724,16 @@ private final class BoardSpikeTextBoxView: BoardSpikeElementContainerView, UITex
     textView.isEditable = true
     textView.delegate = self
     textView.isUserInteractionEnabled = false // Enabled only during active finger double-tap editing
-    addSubview(textView)
+    visualContentView.addSubview(textView)
   }
 
   required init?(coder: NSCoder) { nil }
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    headerLabel.frame = CGRect(x: 10, y: 6, width: bounds.width - 20, height: 18)
-    textView.frame = CGRect(x: 6, y: 26, width: bounds.width - 12, height: max(20, bounds.height - 32))
+    let innerBounds = visualContentView.bounds
+    headerLabel.frame = CGRect(x: 10, y: 6, width: innerBounds.width - 20, height: 18)
+    textView.frame = CGRect(x: 6, y: 26, width: innerBounds.width - 12, height: max(20, innerBounds.height - 32))
   }
 
   func beginEditing() {
@@ -580,7 +785,7 @@ final class BoardSpikeCanvasManager {
 
   func view(for instanceId: String?) -> BoardSpikeCanvasView? {
     let key = (instanceId?.isEmpty == false) ? instanceId! : "primary"
-    return viewsById[key]?.view ?? viewsById.values.compactMap(\.view).first
+    return viewsById[key]?.view
   }
 
   func setToolPickerVisible(_ visible: Bool, for view: BoardSpikeCanvasView) {
@@ -619,12 +824,14 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
 
   private var elementViewsById: [String: BoardSpikeElementContainerView] = [:]
   private var activeDraggingView: BoardSpikeElementContainerView?
+  private weak var editingTextBox: BoardSpikeTextBoxView?
   private var dragStartOrigin: CGPoint = .zero
   private var dragStartTouchInContainer: CGPoint = .zero
   private var selectedElementId: String = ""
   private var lastElementsJson: String = ""
 
   private var isApplyingExternalDrawing = false
+  private var isSyncingViewport = false
   private var drawingBeforeStroke: PKDrawing?
   private var committedDrawing = PKDrawing()
   private var toolActive = false
@@ -638,12 +845,13 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
   var nextElementsJson: String = "[]"
   var nextSelectedElementId: String = ""
 
-  private(set) var instanceId: String = "primary"
+  private(set) var instanceId: String = ""
   private(set) var isReadOnly: Bool = false
   private var allowFingerDrawing: Bool = false
   private var showToolPicker: Bool = false
 
   // Events exported to React Native
+  let onReady = EventDispatcher()
   let onDrawingCommitted = EventDispatcher()
   let onElementMoved = EventDispatcher()
   let onElementSelected = EventDispatcher()
@@ -661,7 +869,9 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
   }
 
   deinit {
-    BoardSpikeCanvasManager.shared.unregister(self, instanceId: instanceId)
+    if !instanceId.isEmpty {
+      BoardSpikeCanvasManager.shared.unregister(self, instanceId: instanceId)
+    }
   }
 
   override var undoManager: UndoManager? {
@@ -695,12 +905,18 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
 
     // Layer 3 (Top): Native PKCanvasView so ink always renders on top of stickers/text boxes
     canvasView.frame = contentContainer.bounds
+    canvasView.overrideUserInterfaceStyle = .dark
     canvasView.backgroundColor = .clear
     canvasView.isOpaque = false
     canvasView.isScrollEnabled = false
     canvasView.drawingPolicy = .pencilOnly
     canvasView.delegate = self
     canvasView.tool = PKInkingTool(.pen, color: UIColor(white: 0.96, alpha: 1.0), width: 4.5)
+    canvasView.shouldBlockFingerInkAt = { [weak self] pointInCanvas in
+      guard let self, self.allowFingerDrawing else { return false }
+      let ptInElements = self.canvasView.convert(pointInCanvas, to: self.elementsLayer)
+      return self.hitTestElement(at: ptInElements) != nil
+    }
     contentContainer.addSubview(canvasView)
   }
 
@@ -759,31 +975,46 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
   override func didMoveToWindow() {
     super.didMoveToWindow()
     if window != nil {
-      BoardSpikeCanvasManager.shared.register(self, instanceId: instanceId)
-      if !isReadOnly && showToolPicker {
-        DispatchQueue.main.async { [weak self] in
-          guard let self, self.window != nil, !self.isReadOnly, self.showToolPicker else { return }
-          BoardSpikeCanvasManager.shared.setToolPickerVisible(true, for: self)
-        }
+      if !instanceId.isEmpty {
+        registerAndNotifyReady()
       }
-    } else {
+    } else if !instanceId.isEmpty {
       BoardSpikeCanvasManager.shared.unregister(self, instanceId: instanceId)
+    }
+  }
+
+  private func registerAndNotifyReady() {
+    guard window != nil, !instanceId.isEmpty else { return }
+    BoardSpikeCanvasManager.shared.register(self, instanceId: instanceId)
+    let currentId = instanceId
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.window != nil, self.instanceId == currentId else { return }
+      self.syncFromPrimaryIfCompare()
+      self.onReady(["instanceId": currentId])
+      if !self.isReadOnly && self.showToolPicker && self.editingTextBox == nil {
+        BoardSpikeCanvasManager.shared.setToolPickerVisible(true, for: self)
+      }
     }
   }
 
   func commitProps() {
     let resolvedId = nextInstanceId.isEmpty ? "primary" : nextInstanceId
     if resolvedId != instanceId {
-      BoardSpikeCanvasManager.shared.unregister(self, instanceId: instanceId)
+      if !instanceId.isEmpty {
+        BoardSpikeCanvasManager.shared.unregister(self, instanceId: instanceId)
+      }
       instanceId = resolvedId
-      BoardSpikeCanvasManager.shared.register(self, instanceId: instanceId)
+      if window != nil {
+        registerAndNotifyReady()
+      }
     }
 
     isReadOnly = nextReadOnly
     allowFingerDrawing = !isReadOnly && nextAllowFingerDrawing
 
-    canvasView.isUserInteractionEnabled = !isReadOnly
-    canvasView.drawingGestureRecognizer.isEnabled = !isReadOnly
+    let canvasInteractive = !isReadOnly && editingTextBox == nil
+    canvasView.isUserInteractionEnabled = canvasInteractive
+    canvasView.drawingGestureRecognizer.isEnabled = canvasInteractive
     canvasView.drawingPolicy = allowFingerDrawing ? .anyInput : .pencilOnly
 
     // Finger default pans canvas with 1 finger; when finger drawing is on, require 2 fingers to pan.
@@ -822,6 +1053,9 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
 
     let incomingIds = Set(items.map(\.id))
     for (existingId, view) in elementViewsById where !incomingIds.contains(existingId) {
+      if let textBox = view as? BoardSpikeTextBoxView, editingTextBox === textBox {
+        finishEditingTextBox(textBox, committedText: nil)
+      }
       view.removeFromSuperview()
       elementViewsById.removeValue(forKey: existingId)
     }
@@ -829,7 +1063,8 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     for dto in items {
       if let existing = elementViewsById[dto.id] {
         if activeDraggingView !== existing {
-          existing.frame = CGRect(x: dto.x, y: dto.y, width: dto.width, height: dto.height)
+          existing.bounds = CGRect(origin: .zero, size: CGSize(width: dto.width, height: dto.height))
+          existing.center = CGPoint(x: dto.x + dto.width * 0.5, y: dto.y + dto.height * 0.5)
         }
         if let textBox = existing as? BoardSpikeTextBoxView, !textBox.textView.isFirstResponder {
           textBox.textView.text = dto.text
@@ -838,12 +1073,9 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
         let created: BoardSpikeElementContainerView
         if dto.kind == "text" {
           let box = BoardSpikeTextBoxView(dto: dto)
-          box.onTextCommitted = { [weak self] elementId, text in
-            guard let self else { return }
-            self.onElementTextChanged(["id": elementId, "text": text])
-            if !self.isReadOnly {
-              self.canvasView.becomeFirstResponder()
-            }
+          box.onTextCommitted = { [weak self, weak box] _, text in
+            guard let self, let box else { return }
+            self.finishEditingTextBox(box, committedText: text)
           }
           created = box
         } else {
@@ -872,10 +1104,40 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     return nil
   }
 
+  private func beginEditingTextBox(_ textBox: BoardSpikeTextBoxView) {
+    if let previous = editingTextBox, previous !== textBox {
+      previous.endEditingIfNeeded()
+    }
+    editingTextBox = textBox
+    elementsLayer.bringSubviewToFront(textBox)
+    // Temporarily disable top PKCanvasView hit-testing so fingers can move the
+    // cursor/selection and Apple Pencil can use system Scribble inside UITextView.
+    canvasView.isUserInteractionEnabled = false
+    canvasView.drawingGestureRecognizer.isEnabled = false
+    textBox.beginEditing()
+  }
+
+  private func finishEditingTextBox(_ textBox: BoardSpikeTextBoxView, committedText: String?) {
+    if editingTextBox === textBox {
+      editingTextBox = nil
+    }
+    canvasView.isUserInteractionEnabled = !isReadOnly
+    canvasView.drawingGestureRecognizer.isEnabled = !isReadOnly
+    if let committedText {
+      onElementTextChanged(["id": textBox.elementId, "text": committedText])
+    }
+    if !isReadOnly {
+      canvasView.becomeFirstResponder()
+    }
+  }
+
   private func endAllTextEditing() {
     for view in elementViewsById.values {
       (view as? BoardSpikeTextBoxView)?.endEditingIfNeeded()
     }
+    editingTextBox = nil
+    canvasView.isUserInteractionEnabled = !isReadOnly
+    canvasView.drawingGestureRecognizer.isEnabled = !isReadOnly
     if !isReadOnly {
       canvasView.becomeFirstResponder()
     }
@@ -919,7 +1181,10 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
       endAllTextEditing()
       activeDraggingView = target
       selectedElementId = target.elementId
-      dragStartOrigin = target.frame.origin
+      dragStartOrigin = CGPoint(
+        x: target.center.x - target.bounds.width * 0.5,
+        y: target.center.y - target.bounds.height * 0.5
+      )
       dragStartTouchInContainer = pointInContainer
       elementsLayer.bringSubviewToFront(target)
       scrollView.isScrollEnabled = false
@@ -932,16 +1197,22 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
       guard let target = activeDraggingView else { return }
       let dx = pointInContainer.x - dragStartTouchInContainer.x
       let dy = pointInContainer.y - dragStartTouchInContainer.y
-      let clampedX = min(max(0, dragStartOrigin.x + dx), boardSize.width - target.frame.width)
-      let clampedY = min(max(0, dragStartOrigin.y + dy), boardSize.height - target.frame.height)
-      target.frame.origin = CGPoint(x: clampedX, y: clampedY)
+      let clampedX = min(max(0, dragStartOrigin.x + dx), boardSize.width - target.bounds.width)
+      let clampedY = min(max(0, dragStartOrigin.y + dy), boardSize.height - target.bounds.height)
+      target.center = CGPoint(
+        x: clampedX + target.bounds.width * 0.5,
+        y: clampedY + target.bounds.height * 0.5
+      )
 
     case .ended, .cancelled, .failed:
       guard let target = activeDraggingView else {
         scrollView.isScrollEnabled = true
         return
       }
-      let finalOrigin = target.frame.origin
+      let finalOrigin = CGPoint(
+        x: target.center.x - target.bounds.width * 0.5,
+        y: target.center.y - target.bounds.height * 0.5
+      )
       let fromOrigin = dragStartOrigin
       activeDraggingView = nil
       scrollView.isScrollEnabled = true
@@ -957,7 +1228,10 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
         ])
         onTouchTelemetry(["event": "finger_drag_ended", "elementId": target.elementId])
       } else {
-        target.frame.origin = fromOrigin
+        target.center = CGPoint(
+          x: fromOrigin.x + target.bounds.width * 0.5,
+          y: fromOrigin.y + target.bounds.height * 0.5
+        )
       }
 
     default:
@@ -990,7 +1264,7 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
       selectedElementId = textBox.elementId
       refreshElementVisualStates()
       onElementSelected(["id": textBox.elementId])
-      textBox.beginEditing()
+      beginEditingTextBox(textBox)
     }
   }
 
@@ -1000,10 +1274,41 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     contentContainer
   }
 
+  func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    syncCompareViewportIfPrimary()
+  }
+
   func scrollViewDidZoom(_ scrollView: UIScrollView) {
     let offsetX = max(0, (scrollView.bounds.width - contentContainer.frame.width) * 0.5)
     let offsetY = max(0, (scrollView.bounds.height - contentContainer.frame.height) * 0.5)
     contentContainer.frame.origin = CGPoint(x: offsetX, y: offsetY)
+    syncCompareViewportIfPrimary()
+  }
+
+  func syncViewport(zoomScale: CGFloat, contentOffset: CGPoint) {
+    guard !isSyncingViewport else { return }
+    isSyncingViewport = true
+    defer { isSyncingViewport = false }
+    let clampedZoom = min(max(zoomScale, scrollView.minimumZoomScale), scrollView.maximumZoomScale)
+    if abs(scrollView.zoomScale - clampedZoom) > 0.0001 {
+      scrollView.setZoomScale(clampedZoom, animated: false)
+    }
+    scrollView.setContentOffset(contentOffset, animated: false)
+  }
+
+  private func syncCompareViewportIfPrimary() {
+    guard instanceId == "primary", !isSyncingViewport else { return }
+    BoardSpikeCanvasManager.shared.view(for: "compare")?.syncViewport(
+      zoomScale: scrollView.zoomScale,
+      contentOffset: scrollView.contentOffset
+    )
+  }
+
+  private func syncFromPrimaryIfCompare() {
+    guard instanceId == "compare",
+          let primary = BoardSpikeCanvasManager.shared.view(for: "primary")
+    else { return }
+    syncViewport(zoomScale: primary.scrollView.zoomScale, contentOffset: primary.scrollView.contentOffset)
   }
 
   func resetViewport(animated: Bool) {
@@ -1053,7 +1358,9 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     let afterExport = BoardSpikeStrokeCodec.exportDrawing(current)
     let delta = afterExport.strokeCount - beforeExport.strokeCount
     let actionKind: String
-    if delta > 0 {
+    if canvasView.tool is PKEraserTool {
+      actionKind = "erase"
+    } else if delta > 0 {
       actionKind = "add"
     } else if delta < 0 {
       actionKind = "erase"
@@ -1089,10 +1396,12 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     let imported = BoardSpikeStrokeCodec.importDrawing(from: json)
     isApplyingExternalDrawing = true
     canvasView.drawing = imported.drawing
-    committedDrawing = imported.drawing
+    committedDrawing = canvasView.drawing
     drawingBeforeStroke = nil
     isApplyingExternalDrawing = false
+    syncFromPrimaryIfCompare()
     return [
+      "applied": true,
       "strokeCount": imported.strokeCount,
       "pointCount": imported.pointCount,
       "deserializeMs": imported.deserializeMs,
@@ -1105,7 +1414,7 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
     canvasView.drawing = PKDrawing()
     let imported = BoardSpikeStrokeCodec.importDrawing(from: exported.json)
     canvasView.drawing = imported.drawing
-    committedDrawing = imported.drawing
+    committedDrawing = canvasView.drawing
     drawingBeforeStroke = nil
     isApplyingExternalDrawing = false
     return [
@@ -1122,7 +1431,7 @@ final class BoardSpikeCanvasView: ExpoView, UIScrollViewDelegate, PKCanvasViewDe
   func clearCanvasDrawing() {
     isApplyingExternalDrawing = true
     canvasView.drawing = PKDrawing()
-    committedDrawing = PKDrawing()
+    committedDrawing = canvasView.drawing
     drawingBeforeStroke = nil
     isApplyingExternalDrawing = false
   }

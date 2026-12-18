@@ -153,4 +153,64 @@ describe('boardStrokeCodec (Boundary 10 point-array roundtrip)', () => {
     expect(formatByteSize(2048)).toBe('2.0 KB');
     expect(formatByteSize(1.5 * 1024 * 1024)).toBe('1.50 MB');
   });
+
+  test('roundtrips randomSeed, mask bezier elements, and iOS 17+ secondaryScale while staying backward-compatible', () => {
+    const doc: BoardStrokeDocument = {
+      version: 1,
+      strokes: [
+        {
+          inkType: 'pencil',
+          color: { r: 0.9, g: 0.9, b: 0.85, a: 1 },
+          transform: [1, 0, 0, 1, 0, 0],
+          creationTime: 1734500200,
+          randomSeed: 305419896,
+          mask: [
+            { op: 'M', points: [10, 20] },
+            { op: 'L', points: [90, 20] },
+            { op: 'Q', points: [100, 50, 90, 80] },
+            { op: 'C', points: [60, 90, 40, 90, 10, 80] },
+            { op: 'Z', points: [] },
+          ],
+          points: [
+            {
+              x: 15,
+              y: 25,
+              timeOffset: 0,
+              width: 3,
+              height: 3,
+              opacity: 0.8,
+              force: 0.5,
+              azimuth: 0.3,
+              altitude: 1.1,
+              secondaryScale: 1.25,
+            },
+          ],
+        },
+      ],
+    };
+
+    const json = serializeBoardStrokeDocument(doc);
+    const parsed = parseBoardStrokeDocument(json);
+    expect(parsed).toEqual(doc);
+
+    // Legacy JSON without randomSeed/mask/secondaryScale still parses cleanly without injecting extra keys
+    const legacyJson = JSON.stringify({
+      version: 1,
+      strokes: [
+        {
+          inkType: 'pen',
+          color: { r: 1, g: 1, b: 1, a: 1 },
+          transform: [1, 0, 0, 1, 0, 0],
+          creationTime: 100,
+          points: [
+            { x: 1, y: 2, timeOffset: 0, width: 2, height: 2, opacity: 1, force: 0.5, azimuth: 0, altitude: 1 },
+          ],
+        },
+      ],
+    });
+    const legacyParsed = parseBoardStrokeDocument(legacyJson);
+    expect(legacyParsed.strokes[0]?.randomSeed).toBeUndefined();
+    expect(legacyParsed.strokes[0]?.mask).toBeUndefined();
+    expect(legacyParsed.strokes[0]?.points[0]?.secondaryScale).toBeUndefined();
+  });
 });

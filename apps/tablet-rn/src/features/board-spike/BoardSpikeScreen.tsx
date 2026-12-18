@@ -17,6 +17,7 @@ import {
   type BoardElementMovedEvent,
   type BoardElementSelectedEvent,
   type BoardElementTextChangedEvent,
+  type BoardReadyEvent,
   type BoardSystemUndoRedoEvent,
   type BoardTouchTelemetryEvent,
 } from '../../../modules/localdm-pencil-kit/src';
@@ -124,7 +125,9 @@ export function BoardSpikeScreen({ onClose }: BoardSpikeScreenProps) {
   const [allowFingerDrawing, setAllowFingerDrawing] = useState(false);
   const [showToolPicker, setShowToolPicker] = useState(true);
   const [compareLayout, setCompareLayout] = useState<CompareLayout>('off');
+  const [compareReady, setCompareReady] = useState(false);
   const [compareStrokesJson, setCompareStrokesJson] = useState<string>(EMPTY_STROKE_DOCUMENT_JSON);
+  const [compareApplySeq, setCompareApplySeq] = useState(0);
   const [roundtripReport, setRoundtripReport] = useState<RoundtripReport | null>(null);
   const [showJsonPreview, setShowJsonPreview] = useState(false);
 
@@ -142,6 +145,14 @@ export function BoardSpikeScreen({ onClose }: BoardSpikeScreenProps) {
   const stackRef = useRef(commandStack);
   stackRef.current = commandStack;
   const nextIdSeqRef = useRef(2);
+  const pendingCompareMetaRef = useRef<{
+    mode: 'horizontal' | 'vertical';
+    strokeCount: number;
+    pointCount: number;
+    byteLength: number;
+    serializeMs: number;
+    previewJson: string;
+  } | null>(null);
 
   const elementsJson = useMemo(() => JSON.stringify(elements), [elements]);
   const currentStats = useMemo(() => measureStrokeDocumentStats(strokesJson), [strokesJson]);
@@ -155,14 +166,43 @@ export function BoardSpikeScreen({ onClose }: BoardSpikeScreenProps) {
     void BoardSpikeBridge.syncUndoState('primary', canUndo, canRedo);
   }, [nativeAvailable, canUndo, canRedo]);
 
-  // Apply comparison strokes whenever comparison canvas mounts or updates.
+  // Apply comparison strokes only after the "compare" native view has mounted and fired onReady.
   useEffect(() => {
-    if (!nativeAvailable || compareLayout === 'off') return;
-    const timer = setTimeout(() => {
-      void BoardSpikeBridge.applyStrokes('compare', compareStrokesJson);
-    }, 60);
-    return () => clearTimeout(timer);
-  }, [nativeAvailable, compareLayout, compareStrokesJson]);
+    if (!nativeAvailable || compareLayout === 'off' || !compareReady) return;
+    let cancelled = false;
+    void BoardSpikeBridge.applyStrokes('compare', compareStrokesJson).then((applied) => {
+      if (cancelled || !applied || applied.applied === false) return;
+      const meta = pendingCompareMetaRef.current;
+      if (!meta) return;
+      const deserializeMs = applied.deserializeMs;
+      const totalMs = meta.serializeMs + deserializeMs;
+      setRoundtripReport({
+        modeLabel:
+          meta.mode === 'horizontal'
+            ? '左右同屏对照（左原迹 / 右点阵重建）'
+            : '上下同屏对照（上原迹 / 下点阵重建）',
+        strokeCount: meta.strokeCount,
+        pointCount: meta.pointCount,
+        byteLength: meta.byteLength,
+        serializeMs: meta.serializeMs,
+        deserializeMs,
+        totalMs,
+        previewJson: meta.previewJson,
+      });
+      setEventLog(
+        `边界 10 对照就绪：${meta.strokeCount} 笔 / ${meta.pointCount} 点 · 体积 ${formatByteSize(meta.byteLength)} · 往返 ${totalMs.toFixed(1)}ms`,
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [nativeAvailable, compareLayout, compareReady, compareStrokesJson, compareApplySeq]);
+
+  const handleCompareReady = useCallback((event: BoardReadyEvent) => {
+    if (event.instanceId === 'compare') {
+      setCompareReady(true);
+    }
+  }, []);
 
   const performUndo = useCallback(
     (sourceLabel: string) => {
@@ -188,7 +228,7 @@ export function BoardSpikeScreen({ onClose }: BoardSpikeScreenProps) {
         }
       }
       setEventLog(
-        `${sourceLabel} → 已撤回「${result.appliedCommand.label}」（剩余可撤 ${result.stack.past.length} / 可重做 ${result.stack.future.length}）`,
+        `${sourceLabel}：已撤回「${result.appliedCommand.label}」（剩余可撤 ${result.stack.past.length} / 可重做 ${result.stack.future.length}）`,
       );
     },
     [nativeAvailable],
@@ -218,7 +258,7 @@ export function BoardSpikeScreen({ onClose }: BoardSpikeScreenProps) {
         }
       }
       setEventLog(
-        `${sourceLabel} → 已重做「${result.appliedCommand.label}」（剩余可撤 ${result.stack.past.length} / 可重做 ${result.stack.future.length}）`,
+        `${sourceLabel}：已重做「${result.appliedCommand.label}」（剩余可撤 ${result.stack.past.length} / 可重做 ${result.stack.future.length}）`,
       );
     },
     [nativeAvailable],
@@ -269,7 +309,7 @@ export function BoardSpikeScreen({ onClose }: BoardSpikeScreenProps) {
     setElements(nextElements);
     setCommandStack(nextStack);
     setEventLog(
-      `已入栈「${label}」（(${Math.round(event.fromX)}, ${Math.round(event.fromY)}) → (${Math.round(event.toX)}, ${Math.round(event.toY)})）`,
+      `已入栈「${label}」（从 (${Math.round(event.fromX)}, ${Math.round(event.fromY)}) 移至 (${Math.round(event.toX)}, ${Math.round(event.toY)})）`,
     );
   }, []);
 
@@ -470,24 +510,18 @@ export function BoardSpikeScreen({ onClose }: BoardSpikeScreenProps) {
       const exported = await BoardSpikeBridge.exportStrokes('primary');
       if (!exported) return;
       const normalized = serializeBoardStrokeDocument(parseBoardStrokeDocument(exported.json));
-      setCompareLayout(mode);
-      setCompareStrokesJson(normalized);
-      const applied = await BoardSpikeBridge.applyStrokes('compare', normalized);
-      const deserializeMs = applied?.deserializeMs ?? 0;
-      const totalMs = exported.serializeMs + deserializeMs;
-      setRoundtripReport({
-        modeLabel: mode === 'horizontal' ? '左右同屏对照（左原迹 / 右点阵重建）' : '上下同屏对照（上原迹 / 下点阵重建）',
+      pendingCompareMetaRef.current = {
+        mode,
         strokeCount: exported.strokeCount,
         pointCount: exported.pointCount,
         byteLength: exported.byteLength,
         serializeMs: exported.serializeMs,
-        deserializeMs,
-        totalMs,
         previewJson: normalized.slice(0, 600),
-      });
-      setEventLog(
-        `边界 10 对照就绪：${exported.strokeCount} 笔 / ${exported.pointCount} 点 · 体积 ${formatByteSize(exported.byteLength)} · 往返 ${totalMs.toFixed(1)}ms`,
-      );
+      };
+      setCompareLayout(mode);
+      setCompareStrokesJson(normalized);
+      setCompareApplySeq((seq) => seq + 1);
+      setEventLog('正在等待对照黑板就绪并重建点阵笔画...');
     },
     [nativeAvailable],
   );
@@ -542,7 +576,7 @@ export function BoardSpikeScreen({ onClose }: BoardSpikeScreenProps) {
             >
               <View style={styles.checkCardTop}>
                 <Text style={[styles.checkBadge, checked && styles.checkBadgeDone]}>
-                  {checked ? `✓ ${item.badge}` : item.badge}
+                  {checked ? `已通过 ${item.badge}` : item.badge}
                 </Text>
                 <Text style={styles.checkTitle}>{item.title}</Text>
               </View>
@@ -628,7 +662,11 @@ export function BoardSpikeScreen({ onClose }: BoardSpikeScreenProps) {
           <ActionChip
             testID="board-spike-compare-close"
             label="收起对照屏"
-            onPress={() => setCompareLayout('off')}
+            onPress={() => {
+              pendingCompareMetaRef.current = null;
+              setCompareReady(false);
+              setCompareLayout('off');
+            }}
           />
         ) : null}
         <ActionChip
@@ -728,6 +766,7 @@ export function BoardSpikeScreen({ onClose }: BoardSpikeScreenProps) {
                 elementsJson={elementsJson}
                 selectedElementId=""
                 style={styles.nativeCanvas}
+                onReady={handleCompareReady}
               />
             ) : (
               <View testID="board-spike-fallback-compare" style={styles.fallbackCanvas}>

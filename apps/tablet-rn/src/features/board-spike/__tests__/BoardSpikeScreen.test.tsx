@@ -109,6 +109,15 @@ describe('BoardSpikeScreen', () => {
       const redoBtn = byTestId('board-spike-redo-btn') as HTMLButtonElement;
       expect(redoBtn.disabled).toBe(false);
 
+      // Toggle checklist item and verify plain-Chinese UI copy without forbidden symbols
+      const checkB8 = byTestId('board-spike-check-b8') as HTMLButtonElement;
+      await act(async () => {
+        checkB8.click();
+      });
+      expect(checkB8.textContent).toContain('已通过');
+      expect(container.textContent).not.toContain('✓');
+      expect(container.textContent).not.toContain('→');
+
       // Run point-array roundtrip comparison -> opens comparison pane & displays metrics
       const compareBtn = byTestId('board-spike-compare-horizontal') as HTMLButtonElement;
       await act(async () => {

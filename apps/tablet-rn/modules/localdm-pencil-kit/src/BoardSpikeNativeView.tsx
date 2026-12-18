@@ -6,6 +6,7 @@ import type {
   BoardElementMovedEvent,
   BoardElementSelectedEvent,
   BoardElementTextChangedEvent,
+  BoardReadyEvent,
   BoardRoundtripMetrics,
   BoardSpikeNativeViewProps,
   BoardStrokeApplyResult,
@@ -36,6 +37,7 @@ type RawBoardSpikeViewProps = {
   elementsJson: string;
   selectedElementId?: string;
   style?: StyleProp<ViewStyle>;
+  onReady?: (e: NativeEventWrapper<BoardReadyEvent>) => void;
   onDrawingCommitted?: (e: NativeEventWrapper<BoardDrawingCommittedEvent>) => void;
   onElementMoved?: (e: NativeEventWrapper<BoardElementMovedEvent>) => void;
   onElementSelected?: (e: NativeEventWrapper<BoardElementSelectedEvent>) => void;
@@ -51,7 +53,7 @@ function getBoardSpikeModule(): BoardSpikeNativeModule | null {
   if (Platform.OS !== 'ios') return null;
   if (cachedNativeModule !== undefined) return cachedNativeModule;
   try {
-    cachedNativeModule = requireOptionalNativeModule<BoardSpikeNativeModule>('LocalDmPencilKit');
+    cachedNativeModule = requireOptionalNativeModule<BoardSpikeNativeModule>('BoardSpikeCanvasView');
   } catch {
     cachedNativeModule = null;
   }
@@ -67,10 +69,7 @@ function getNativeView(): React.ComponentType<RawBoardSpikeViewProps> | null {
   if (Platform.OS !== 'ios' || !isBoardSpikeNativeAvailable()) return null;
   if (NativeBoardSpikeView) return NativeBoardSpikeView;
   try {
-    NativeBoardSpikeView = requireNativeViewManager<RawBoardSpikeViewProps>(
-      'LocalDmPencilKit',
-      'BoardSpikeCanvasView',
-    );
+    NativeBoardSpikeView = requireNativeViewManager<RawBoardSpikeViewProps>('BoardSpikeCanvasView');
   } catch {
     NativeBoardSpikeView = null;
   }
@@ -151,6 +150,7 @@ export function BoardSpikeNativeView({
   elementsJson,
   selectedElementId = '',
   style,
+  onReady,
   onDrawingCommitted,
   onElementMoved,
   onElementSelected,
@@ -168,6 +168,7 @@ export function BoardSpikeNativeView({
     elementsJson,
     selectedElementId,
     style: style as StyleProp<ViewStyle>,
+    onReady: onReady ? (e) => onReady(e.nativeEvent) : undefined,
     onDrawingCommitted: onDrawingCommitted ? (e) => onDrawingCommitted(e.nativeEvent) : undefined,
     onElementMoved: onElementMoved ? (e) => onElementMoved(e.nativeEvent) : undefined,
     onElementSelected: onElementSelected ? (e) => onElementSelected(e.nativeEvent) : undefined,

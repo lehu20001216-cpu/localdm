@@ -3,6 +3,8 @@ import type {
   BoardStroke,
   BoardStrokeColor,
   BoardStrokeDocument,
+  BoardStrokeMaskElement,
+  BoardStrokeMaskOp,
   BoardStrokePoint,
 } from '../../../modules/localdm-pencil-kit/src';
 
@@ -69,12 +71,59 @@ function normalizeTransform(raw: unknown): [number, number, number, number, numb
   ];
 }
 
+const MASK_OP_POINT_COUNTS: Record<BoardStrokeMaskOp, number> = {
+  M: 2,
+  L: 2,
+  Q: 4,
+  C: 6,
+  Z: 0,
+};
+
+function normalizeMask(raw: unknown): BoardStrokeMaskElement[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const elements: BoardStrokeMaskElement[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const op = obj.op;
+    if (op !== 'M' && op !== 'L' && op !== 'Q' && op !== 'C' && op !== 'Z') continue;
+    const requiredLen = MASK_OP_POINT_COUNTS[op];
+    if (requiredLen === 0) {
+      elements.push({ op, points: [] });
+      continue;
+    }
+    if (!Array.isArray(obj.points) || obj.points.length < requiredLen) continue;
+    const pts: number[] = [];
+    let valid = true;
+    for (let i = 0; i < requiredLen; i += 1) {
+      const n = obj.points[i];
+      if (typeof n !== 'number' || !Number.isFinite(n)) {
+        valid = false;
+        break;
+      }
+      pts.push(n);
+    }
+    if (valid) {
+      elements.push({ op, points: pts });
+    }
+  }
+  return elements.length > 0 ? elements : undefined;
+}
+
+function normalizeRandomSeed(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
+  const truncated = Math.trunc(raw);
+  if (truncated < 0) return 0;
+  if (truncated > 0xffffffff) return 0xffffffff;
+  return truncated;
+}
+
 function normalizePoint(raw: unknown): BoardStrokePoint | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   if (typeof obj.x !== 'number' || !Number.isFinite(obj.x)) return null;
   if (typeof obj.y !== 'number' || !Number.isFinite(obj.y)) return null;
-  return {
+  const point: BoardStrokePoint = {
     x: obj.x,
     y: obj.y,
     timeOffset: Math.max(0, finiteNumber(obj.timeOffset, 0)),
@@ -85,6 +134,10 @@ function normalizePoint(raw: unknown): BoardStrokePoint | null {
     azimuth: finiteNumber(obj.azimuth, 0),
     altitude: finiteNumber(obj.altitude, Math.PI * 0.5),
   };
+  if (typeof obj.secondaryScale === 'number' && Number.isFinite(obj.secondaryScale)) {
+    point.secondaryScale = Math.max(0, obj.secondaryScale);
+  }
+  return point;
 }
 
 function normalizeStroke(raw: unknown): BoardStroke | null {
@@ -97,13 +150,22 @@ function normalizeStroke(raw: unknown): BoardStroke | null {
     if (pt) points.push(pt);
   }
   if (points.length === 0) return null;
-  return {
+  const stroke: BoardStroke = {
     inkType: normalizeInkType(obj.inkType),
     color: normalizeColor(obj.color),
     transform: normalizeTransform(obj.transform),
     creationTime: finiteNumber(obj.creationTime, 0),
     points,
   };
+  const randomSeed = normalizeRandomSeed(obj.randomSeed);
+  if (randomSeed !== undefined) {
+    stroke.randomSeed = randomSeed;
+  }
+  const mask = normalizeMask(obj.mask);
+  if (mask !== undefined) {
+    stroke.mask = mask;
+  }
+  return stroke;
 }
 
 export function createEmptyStrokeDocument(): BoardStrokeDocument {

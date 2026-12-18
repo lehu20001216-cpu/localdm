@@ -24,6 +24,15 @@ export interface BoardStrokePoint {
   force: number;
   azimuth: number;
   altitude: number;
+  /** Optional iOS 17+ secondaryScale for Pencil Pro / barrel roll fidelity */
+  secondaryScale?: number;
+}
+
+export type BoardStrokeMaskOp = 'M' | 'L' | 'Q' | 'C' | 'Z';
+
+export interface BoardStrokeMaskElement {
+  op: BoardStrokeMaskOp;
+  points: number[];
 }
 
 export interface BoardStroke {
@@ -32,6 +41,10 @@ export interface BoardStroke {
   /** 6-element CGAffineTransform [a, b, c, d, tx, ty] */
   transform: [number, number, number, number, number, number];
   creationTime: number;
+  /** Optional iOS 16+ PencilKit randomSeed for textured ink fidelity */
+  randomSeed?: number;
+  /** Optional UIBezierPath mask elements preserved across pixel-eraser cuts */
+  mask?: BoardStrokeMaskElement[];
   points: BoardStrokePoint[];
 }
 
@@ -52,6 +65,10 @@ export interface BoardElement {
   title: string;
   text: string;
   sourceLabel: string;
+}
+
+export interface BoardReadyEvent {
+  instanceId: string;
 }
 
 export interface BoardDrawingCommittedEvent {
@@ -101,6 +118,7 @@ export interface BoardStrokeExportResult {
 }
 
 export interface BoardStrokeApplyResult {
+  applied?: boolean;
   strokeCount: number;
   pointCount: number;
   deserializeMs: number;
@@ -124,6 +142,7 @@ export interface BoardSpikeNativeViewProps {
   elementsJson: string;
   selectedElementId?: string;
   style?: unknown;
+  onReady?: (event: BoardReadyEvent) => void;
   onDrawingCommitted?: (event: BoardDrawingCommittedEvent) => void;
   onElementMoved?: (event: BoardElementMovedEvent) => void;
   onElementSelected?: (event: BoardElementSelectedEvent) => void;
