@@ -4,6 +4,7 @@ using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
 using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 
 namespace LocalDm.Infrastructure.Voice;
 
@@ -1068,15 +1069,17 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
     {
         private readonly IReadOnlyList<string> _paths;
         private readonly object _gate = new();
-        private AudioFileReader? _current;
+        private AudioFileReader? _currentReader;
+        private NAudio.Wave.ISampleProvider? _current;
         private int _index;
         private bool _disposed;
 
         public PlaylistLoopingSampleProvider(IReadOnlyList<string> paths)
         {
             _paths = paths;
-            _current = new AudioFileReader(paths[0]);
-            WaveFormat = _current.WaveFormat;
+            _currentReader = new AudioFileReader(paths[0]);
+            _current = _currentReader;
+            WaveFormat = _currentReader.WaveFormat;
         }
 
         public WaveFormat WaveFormat { get; }
@@ -1085,7 +1088,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         {
             lock (_gate)
             {
-                if (_disposed || _current is null)
+                if (_disposed || _current is null || _currentReader is null)
                 {
                     return 0;
                 }
@@ -1104,30 +1107,63 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
                     attempts++;
                     if (_paths.Count == 1)
                     {
-                        if (_current.Length == 0)
+                        if (_currentReader.Length == 0)
                         {
                             break;
                         }
 
-                        _current.Position = 0;
+                        _currentReader.Position = 0;
                         continue;
                     }
 
                     _index = (_index + 1) % _paths.Count;
+                    AudioFileReader? nextReader = null;
                     try
                     {
-                        var next = new AudioFileReader(_paths[_index]);
-                        _current.Dispose();
-                        _current = next;
+                        nextReader = new AudioFileReader(_paths[_index]);
+                        var adapted = AdaptToWaveFormat(nextReader, WaveFormat);
+                        _currentReader.Dispose();
+                        _currentReader = nextReader;
+                        _current = adapted;
                     }
                     catch (Exception)
                     {
+                        nextReader?.Dispose();
                         break;
                     }
                 }
 
                 return totalRead;
             }
+        }
+
+        private static NAudio.Wave.ISampleProvider AdaptToWaveFormat(
+            NAudio.Wave.ISampleProvider source,
+            WaveFormat targetFormat)
+        {
+            var provider = source;
+            if (provider.WaveFormat.Channels != targetFormat.Channels)
+            {
+                if (provider.WaveFormat.Channels == 1 && targetFormat.Channels == 2)
+                {
+                    provider = new MonoToStereoSampleProvider(provider);
+                }
+                else if (provider.WaveFormat.Channels == 2 && targetFormat.Channels == 1)
+                {
+                    provider = new StereoToMonoSampleProvider(provider);
+                }
+                else
+                {
+                    provider = new MultiplexingSampleProvider([provider], targetFormat.Channels);
+                }
+            }
+
+            if (provider.WaveFormat.SampleRate != targetFormat.SampleRate)
+            {
+                provider = new WdlResamplingSampleProvider(provider, targetFormat.SampleRate);
+            }
+
+            return provider;
         }
 
         public void Dispose()
@@ -1140,7 +1176,8 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
                 }
 
                 _disposed = true;
-                _current?.Dispose();
+                _currentReader?.Dispose();
+                _currentReader = null;
                 _current = null;
             }
         }

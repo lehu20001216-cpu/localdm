@@ -914,6 +914,53 @@ public sealed class ImportInventoryTests : IDisposable
         Assert.Null(applied.Steps[3].AudioCues);
     }
 
+    [Fact]
+    public void BgmUsageParser_ApplyToFlow_preserves_private_and_spoiler_bgm_cues()
+    {
+        var bgm = new BgmManifest
+        {
+            UsageOcr = new BgmOcrArtifact
+            {
+                SourceRelativePath = "BGM用法.txt",
+                Sha256 = new string('2', 64),
+                RawOcrText = "开场：循环播放 1\n",
+            },
+            Tracks =
+            [
+                new BgmTrackEntry { Index = 1, Title = "曲一", MatchedAudioRelativePath = "音频/1.mp3" },
+            ],
+        };
+
+        var flow = new ScriptFlow
+        {
+            Steps =
+            [
+                new ScriptFlowStep
+                {
+                    StepId = "s1",
+                    Title = "开场",
+                    Kind = ScriptStepKind.Intro,
+                    AudioCues =
+                    [
+                        new PhaseAudioCue("old-public", "bgm", "音频/old.mp3", "旧公共BGM"),
+                        new PhaseAudioCue("priv-bgm", "bgm", "音频/private.mp3", "私密BGM", TargetRoleId: "role-1"),
+                        new PhaseAudioCue("spoil-bgm", "spoiler", "音频/spoiler.mp3", "剧透BGM"),
+                        new PhaseAudioCue("sfx-1", "sfx", "音频/knock.mp3", "敲门声"),
+                    ],
+                },
+            ],
+        };
+
+        var applied = BgmUsageParser.ApplyToFlow(flow, bgm);
+        var cues = applied.Steps[0].AudioCues;
+        Assert.NotNull(cues);
+        Assert.Contains(cues!, c => c.RelativePath == "音频/1.mp3");
+        Assert.DoesNotContain(cues!, c => c.RelativePath == "音频/old.mp3");
+        Assert.Contains(cues!, c => c.RelativePath == "音频/private.mp3" && c.IsPrivateCue);
+        Assert.Contains(cues!, c => c.RelativePath == "音频/spoiler.mp3" && c.IsSpoilerCue);
+        Assert.Contains(cues!, c => c.RelativePath == "音频/knock.mp3" && c.Kind == "sfx");
+    }
+
     private static void WriteFile(string root, string relativePath, byte[] bytes)
     {
         var full = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));

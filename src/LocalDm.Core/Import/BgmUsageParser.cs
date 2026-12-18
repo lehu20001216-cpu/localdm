@@ -203,9 +203,11 @@ public static partial class BgmUsageParser
                 continue;
             }
 
-            // 保留非 bgm 的现有音频（如 sfx / spoiler），并用歌单顺序的 bgm cue 替换原 bgm
-            var nonBgm = (step.AudioCues ?? [])
-                .Where(c => !string.Equals(c.Kind, "bgm", StringComparison.OrdinalIgnoreCase))
+            // 保留非 bgm 以及私密/剧透 BGM cue，并用歌单顺序的公共 bgm cue 替换原公共 bgm
+            var preserved = (step.AudioCues ?? [])
+                .Where(c => !string.Equals(c.Kind, "bgm", StringComparison.OrdinalIgnoreCase)
+                    || c.IsPrivateCue
+                    || c.IsSpoilerCue)
                 .ToList();
 
             var bgmCues = new List<PhaseAudioCue>(assigned.Count);
@@ -221,7 +223,7 @@ public static partial class BgmUsageParser
 
             updatedSteps[i] = step with
             {
-                AudioCues = [.. bgmCues, .. nonBgm],
+                AudioCues = [.. bgmCues, .. preserved],
             };
         }
 

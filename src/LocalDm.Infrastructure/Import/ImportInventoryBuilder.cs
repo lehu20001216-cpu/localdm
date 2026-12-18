@@ -963,7 +963,7 @@ public static class ImportInventoryBuilder
                     {
                         using var previewStream = zipEntry.Open();
                         var buffer = new byte[512];
-                        var read = previewStream.Read(buffer, 0, buffer.Length);
+                        var read = previewStream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
                         previewBytes = read == buffer.Length ? buffer : buffer[..read];
                     }
 
