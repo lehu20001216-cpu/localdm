@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>黑板稿 · 共享黑板 / 读本 + 个人黑板</title>
+<title>黑板稿 · 共享黑板 / 读本 + 个人黑板 / 时间线</title>
 <style>
 :root{--song:"Songti SC","Noto Serif SC","Source Han Serif SC","SimSun",serif;--hand:"Kaiti SC","STKaiti","KaiTi","楷体",serif;--bg:#090c0b;--acc:#edd19a;--ink:#ece8de;--ink2:rgba(236,232,222,.72);--ink3:rgba(236,232,222,.45)}
 *{box-sizing:border-box;margin:0}
@@ -57,7 +57,8 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
 .pk .u{align-self:center;display:flex;gap:16px;margin-right:6px}.pk .u svg{width:24px;stroke:#bbb;fill:none;stroke-width:2}
 /* iOS 编辑菜单（示意，真机是 UIEditMenuInteraction） */
 .menu{position:absolute;z-index:31;display:flex;border-radius:10px;background:rgba(58,58,60,.96);box-shadow:0 8px 30px rgba(0,0,0,.5);font:15px -apple-system,"PingFang SC",system-ui,sans-serif;color:#fff}
-.menu span{padding:10px 15px}.menu span+span{border-left:.5px solid rgba(255,255,255,.18)}
+.menu span{padding:10px 15px;white-space:nowrap}
+.menu.up::after{top:-7px;bottom:auto;border-top:0;border-bottom:7px solid rgba(58,58,60,.96)}.menu span+span{border-left:.5px solid rgba(255,255,255,.18)}
 .menu::after{content:"";position:absolute;left:50%;bottom:-7px;translate:-50% 0;border:7px solid transparent;border-top-color:rgba(58,58,60,.96);border-bottom:0}
 .who{position:absolute;z-index:31;font:500 15px var(--song);color:var(--ink2);white-space:nowrap}
 .sel{position:absolute;border:1.5px solid #4f9bff;border-radius:4px}
@@ -114,6 +115,51 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
 .li .hw{position:static}.li .t{font:500 20px/1.5 var(--song)}
 .only .lg.x{display:none}
 .toast{position:absolute;z-index:40;left:683px;translate:-50% 0;top:30px;padding:12px 24px;border-radius:30px;font:500 18px var(--song);background:rgba(40,46,43,.7);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18)}
+/* ③ 时间线：和线索、手册页同一层墨绿光晕 */
+#c{background:var(--bg)}
+#c::before{content:"";position:absolute;inset:0;background:radial-gradient(60% 78% at 62% 32%,rgba(70,86,79,.72),transparent),radial-gradient(46% 50% at 2% 100%,rgba(70,86,79,.3),transparent)}
+#c .tlv{position:absolute;left:0;right:0;top:100px;bottom:86px;overflow:hidden}
+#c .sc{position:absolute;inset:0;-webkit-mask-image:linear-gradient(90deg,transparent 176px,#000 236px,#000 calc(100% - 110px),transparent);mask-image:linear-gradient(90deg,transparent 176px,#000 236px,#000 calc(100% - 110px),transparent)}
+#c .grid{position:absolute;left:0;top:0;transform-origin:0 0;transition:transform .38s cubic-bezier(.32,.72,0,1)}
+#c .ax{position:absolute;top:4px;font:600 20px var(--song);color:var(--ink);white-space:nowrap}
+#c .ax.ph{color:var(--ink3);font-weight:500}
+#c .ad{position:absolute;width:7px;height:7px;border-radius:50%;background:var(--ink3);translate:-50% -50%}
+#c .axl{position:absolute;height:1px;background:rgba(236,232,222,.16)}
+#c .ln{position:absolute;height:1px;background:rgba(236,232,222,.2)}
+#c .seg2{position:absolute;height:3px;border-radius:2px;background:rgba(236,232,222,.55);translate:0 -1px}
+#c .dt{position:absolute;width:11px;height:11px;border-radius:50%;background:var(--ink);translate:-50% -50%;box-shadow:0 0 0 4px rgba(9,12,11,.6)}
+#c .dt.o{background:transparent;box-shadow:inset 0 0 0 1.6px var(--ink2)}
+#c .dt.on{background:var(--acc);box-shadow:0 0 0 5px rgba(237,209,154,.2)}
+#c .ev{position:absolute}
+#c .ev b{display:flex;align-items:center;gap:10px;font:600 21px/1.4 var(--song);color:var(--ink);white-space:nowrap}
+#c .ev b.red{color:#ff8a7a}#c .ev.on b{color:var(--acc)}
+#c .ev p{font:16px/1.5 var(--song);color:var(--ink2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:2px}
+#c .ev .s{font:14px var(--song);color:var(--ink3);margin-top:3px}
+#c .ev .mf{display:flex;margin-left:6px}#c .ev .mf img{width:22px;height:22px;border-radius:50%;box-shadow:0 0 0 2px rgba(20,26,24,1);margin-left:-6px}
+#c .ev.card{display:flex;gap:12px;align-items:flex-end}#c .ev.card img{width:64px;box-shadow:0 8px 20px rgba(0,0,0,.5)}
+#c .hd{position:absolute;width:12px;height:30px;border-radius:6px;background:var(--acc);translate:-50% -50%}
+#c .ghost{position:absolute;height:0;border-top:2px dashed rgba(237,209,154,.6)}
+#c .ev.edit b::after{content:"";width:2px;height:22px;background:var(--acc);margin-left:-8px}
+#c .ev.edit p{color:var(--ink3)}
+#c .tedit{position:absolute;top:4px;font:600 20px var(--song);color:var(--ink);border-bottom:1.5px solid var(--acc);padding-right:4px}
+#c .tedit::after{content:"";display:inline-block;width:2px;height:20px;background:var(--acc);vertical-align:-3px;margin-left:2px}
+#c .lift{position:absolute;top:-4px;border-radius:14px;background:rgba(237,209,154,.06);box-shadow:0 24px 60px rgba(0,0,0,.45)}
+#c .names{position:absolute;left:0;top:0;width:178px}
+#c .nm2{position:absolute;left:30px;display:flex;align-items:center;gap:12px;font:600 19px var(--song);translate:0 -50%}
+#c .nm2 img{width:46px;height:46px;border-radius:50%}
+#c .nm2.me{color:var(--acc)}#c .nm2.hand{font:500 28px var(--hand);color:#f4f1e6}
+#c .plus{position:absolute;left:33px;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:rgba(40,46,43,.55);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18)}
+#c .plus svg,#c .pop svg{width:20px;stroke:var(--ink2);fill:none;stroke-width:1.8;stroke-linecap:round}
+#c .pop{position:absolute;z-index:31;width:max-content;white-space:nowrap;padding:16px 18px;border-radius:22px;background:rgba(44,48,46,.92);backdrop-filter:blur(22px);box-shadow:0 10px 40px rgba(0,0,0,.5),inset 0 0 0 .5px rgba(255,255,255,.14);display:flex;gap:18px;align-items:flex-start}
+#c .pop .f{display:grid;justify-items:center;gap:6px;font:14px var(--song);color:var(--ink2)}
+#c .pop .f img,#c .pop .f i{width:46px;height:46px;border-radius:50%;opacity:.45}
+#c .pop .f.on img,#c .pop .f.on i{opacity:1;box-shadow:0 0 0 2px rgba(44,48,46,1),0 0 0 4px var(--acc)}#c .pop .f.on{color:var(--ink)}
+#c .pop .f i{display:grid;place-items:center;font:500 22px var(--hand);font-style:normal;color:#f4f1e6;background:rgba(255,255,255,.08)}
+#c .pop .w{display:grid;justify-items:center;gap:6px}
+#c .pop .w span{width:170px;height:46px;border-bottom:1px solid rgba(236,232,222,.3);display:flex;align-items:center;gap:8px;font:500 24px var(--hand);color:var(--ink3)}
+#c .utoast{position:absolute;z-index:40;left:50%;translate:-50% 0;bottom:104px;display:flex;gap:22px;padding:12px 24px;border-radius:30px;font:500 18px var(--song);background:rgba(40,46,43,.8);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18)}
+#c .utoast b{color:var(--acc)}
+#c .emp{position:absolute;font:21px var(--song);color:var(--ink3)}
 .hint{font:12px system-ui;color:#777;padding:8px 24px 0;text-align:center}
 </style>
 </head>
@@ -122,6 +168,7 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
   <b>黑板稿</b>
   <button data-p="a" class="on">共享黑板</button>
   <button data-p="b">读本 + 个人黑板</button>
+  <button data-p="c">时间线</button>
   <span class="sep"></span>
   <span id="st"></span>
 </div>
@@ -302,9 +349,97 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
   <div class="toast s-shared" style="display:none">已贴到共享黑板</div>
   <div class="nav"><u class="on">角色本</u><u>线索</u><u>手册</u><u>对话</u><u>私聊</u><u class="dot">黑板</u><u>时间线</u></div>
 </section>
+
+<!-- ③ 个人时间线 -->
+<section class="pg" id="c">
+  <div class="top">
+    <div class="me" style="background-image:url(img/脸-0.webp)"></div>
+    <div class="nm">小野可可</div>
+    <div class="ph"><i>十五</i><span>补充调查</span></div>
+    <div class="cap">
+      <s title="加一个人" id="addb"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg></s>
+      <s title="框选一段"><svg viewBox="0 0 24 24"><path d="M5 3a2 2 0 0 0-2 2M19 3a2 2 0 0 1 2 2M21 19a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M9 21h1M14 3h1M14 21h1M3 9v1M21 9v1M3 14v1M21 14v1"/></svg></s>
+      <s title="更多"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></s>
+    </div>
+  </div>
+  <div class="tlv" id="tlv"></div>
+  <div class="nav"><u>角色本</u><u>线索</u><u>手册</u><u>对话</u><u>私聊</u><u>黑板</u><u class="on">时间线</u></div>
+</section>
 </div></div>
 <script>
-const S={a:[['正常','n'],['长按自己贴的','mdel'],['长按后拖动','drag'],['删除后','del'],['长按别人贴的','sel'],['空白处长按','paste'],['收起工具盘','nopen']],b:[['拉出黑板','open'],['放大','zoom'],['① 框选原文','crop'],['② 点「贴到我的」','after'],['点「贴到共享」','shared'],['黑板上长按粘贴','pm'],['「本页」开','only'],['按页列表','list']]};
+const S={a:[['正常','n'],['长按自己贴的','mdel'],['长按后拖动','drag'],['删除后','del'],['长按别人贴的','sel'],['空白处长按','paste'],['收起工具盘','nopen']],b:[['拉出黑板','open'],['放大','zoom'],['① 框选原文','crop'],['② 点「贴到我的」','after'],['点「贴到共享」','shared'],['黑板上长按粘贴','pm'],['「本页」开','only'],['按页列表','list']],c:[['正常','n'],['空','empty'],['点空格新建','new'],['长按事件','evsel'],['挂到别人','mount'],['拖右边缘','span'],['点时间点','tick'],['长按拖时间点','tdrag'],['删掉这格后','tdel'],['点人名','lane'],['移出后','ldel'],['加一个人','add'],['框选一段','crop'],['捏合缩小','zoom']]};
+// ---- 时间线：数据（《请将我深埋》，小野可可记的） ----
+const TK=['5月18日 下午','5月18日 21:30','5月19日 下午','5月20日 18:30','19:52','20:05','20:08','20:30','21:10'];
+const LN=[{id:'me',n:'我',f:'脸-0'},{id:'gm',n:'高木折浩',f:'脸-4'},{id:'sm',n:'森田木果',f:'脸-1'},{id:'gh',n:'高海敏',f:'脸-5'},{id:'js',n:'教授',hand:1}];
+const FACE=Object.fromEntries(LN.map(l=>[l.id,l.f]));
+const EV=[
+ {id:'e1',on:['me'],s:0,e:0,p:'学校',t:'找高木折浩，他也收到了匿名邮件'},
+ {id:'e2',on:['me'],s:1,e:1,p:'寝室',t:'拿了快递回寝室，另外两人都不在'},
+ {id:'e3',on:['me'],s:2,e:2,p:'学校',t:'和高木碰头，说了偷药的事'},
+ {id:'bar',on:['me','gm','sm','gh'],s:3,e:3,p:'酒吧',t:'赴约，那五个人也在'},
+ {id:'e5',on:['me'],s:4,e:4,p:'',t:'醒来，收到教授的消息'},
+ {id:'e6',on:['me'],s:5,e:6,p:'行政楼五楼',t:'去校长办公室找教授'},
+ {id:'e7',on:['me'],s:7,e:7,p:'草坪',t:'广播响起，睡着了'},
+ {id:'e8',on:['me'],s:8,e:8,p:'寝室',t:'起身走回寝室'},
+ {id:'g1',on:['gm'],s:0,e:0,p:'学校',t:'也收到了匿名邮件'},
+ {id:'g2',on:['gm'],s:2,e:2,p:'学校',t:'准备了一把木工钉枪防身'},
+ {id:'s1',on:['sm'],s:1,e:1,p:'不在寝室？',t:'我回寝室时她还没回来',red:1},
+ {id:'q1',on:['sm','gh'],s:1,e:1,p:'寝室',t:'「那会儿我们俩都在寝室」',src:'高海敏说的'},
+ {id:'j1',on:['js'],s:5,e:6,p:'校长办公室？',t:'消息里约在这里'},
+ {id:'c1',on:['js'],s:7,e:7,card:'c5-0-f.webp',src:'线索 · 案发现场'},
+];
+const GX=220,TW=272,LY=78,SH=92,PAD=24;
+function tl(){
+  const c=document.getElementById('tlv');
+  let ticks=TK.map((t,i)=>i),lanes=LN.slice(),evs=EV;
+  if(M.empty){ticks=[0,1];lanes=[LN[0]];evs=[]}
+  if(M.tdel)ticks=ticks.filter(i=>i!==4);
+  if(M.ldel)lanes=lanes.filter(l=>l.id!=='gm');
+  const X=i=>GX+ticks.indexOf(i)*TW+PAD+(M.tdrag&&i===5?-80:0), ids=new Set(lanes.map(l=>l.id));
+  let y=LY,rows=[];
+  for(const l of lanes){
+    const mine=evs.filter(e=>e.on.includes(l.id)).map(e=>{const v=ticks.filter(i=>i>=e.s&&i<=e.e);return v.length?{...e,a:v[0],b:v[v.length-1]}:null}).filter(Boolean).sort((a,b)=>ticks.indexOf(a.a)-ticks.indexOf(b.a));
+    const ends=[];for(const e of mine){let k=ends.findIndex(x=>x<ticks.indexOf(e.a));if(k<0){k=ends.length;ends.push(-1)}ends[k]=ticks.indexOf(e.b);e.k=k}
+    const h=34+Math.max(1,ends.length)*SH+16;rows.push({l,y,h,ly:y+22,mine});y+=h;
+  }
+  const W=GX+ticks.length*TW+120;let g='';
+  // 时间轴：一条细线，时间点是圆点，字在圆点上方
+  g+=`<div class="axl" style="left:${GX}px;width:${W-GX}px;top:52px"></div>`;
+  ticks.forEach(i=>{
+    if(M.tick&&i===4)g+=`<div class="tedit" style="left:${X(i)-6}px">19:52</div>`;
+    else g+=`<div class="ax${M.empty?' ph':''}" style="left:${X(i)-6}px${M.tdrag&&i===5?';color:var(--acc)':''}">${M.empty?'写时间':TK[i]}</div>`;
+    g+=`<i class="ad" style="left:${X(i)}px;top:52px${(M.tick&&i===4)||(M.tdrag&&i===5)?';background:var(--acc)':''}"></i>`});
+  if(M.tdrag)g+=`<div class="lift" style="left:${X(5)-PAD}px;width:${TW-10}px;height:${y+4}px"></div>`;
+  for(const r of rows){
+    g+=`<div class="ln" style="left:${GX}px;width:${W-GX}px;top:${r.ly}px"></div>`;
+    for(const e of r.mine){
+      const x=X(e.a),x2=X(e.b),ty=r.ly+18+e.k*SH,on=(M.evsel||M.mount)&&e.id==='bar'||M.span&&e.id==='e6';
+      const others=e.on.filter(o=>o!==r.l.id&&ids.has(o)&&FACE[o]).map(o=>`<img src="img/${FACE[o]}.webp">`).join('');
+      if(e.k===0){
+        if(x2>x)g+=`<div class="seg2" style="left:${x}px;width:${x2-x}px;top:${r.ly}px${on?';background:var(--acc)':''}"></div><i class="dt${on?' on':''}" style="left:${x2}px;top:${r.ly}px"></i>`;
+        g+=`<i class="dt${on?' on':''}" style="left:${x}px;top:${r.ly}px"></i>`;
+      } else g+=`<i class="dt o" style="left:${x}px;top:${ty+14}px"></i>`;
+      const tx=x+(e.k?16:-6),w=Math.max(TW-48,x2-x+TW-60);
+      if(e.card)g+=`<div class="ev card" style="left:${tx}px;top:${ty}px"><img src="img/${e.card}"><div class="s">${e.src}</div></div>`;
+      else g+=`<div class="ev${on?' on':''}" style="left:${tx}px;top:${ty}px;width:${w}px">${e.p||others?`<b class="${e.red?'red':''}">${e.p}${others?`<span class="mf">${others}</span>`:''}</b>`:''}<p>${e.t}</p>${e.src?`<div class="s">${e.src}</div>`:''}</div>`;
+    }}
+  const ry=id=>rows.find(r=>r.l.id===id);
+  if(M.span){const r=ry('me');g+=`<i class="hd" style="left:${X(6)}px;top:${r.ly}px"></i><div class="ghost" style="left:${X(6)+10}px;width:${TW-10}px;top:${r.ly-1}px"></div><i class="dt o" style="left:${X(7)}px;top:${r.ly}px"></i>`}
+  if(M.new){const r=ry('gh');g+=`<i class="dt on" style="left:${X(2)}px;top:${r.ly}px"></i><div class="ev edit" style="left:${X(2)-6}px;top:${r.ly+18}px;width:${TW-48}px"><b>教学楼</b><p>发生了什么</p></div>`}
+  if(M.evsel){const r=ry('me');g+=`<div class="menu" style="left:${X(3)-40}px;top:${r.ly-56}px"><span>复制</span><span>挂到别人</span><span style="color:#ff6b5e">删除</span></div>`}
+  if(M.mount){const r=ry('me');g+=`<div class="pop" style="left:${X(3)-70}px;top:${r.ly+100}px">${lanes.map(l=>`<div class="f${['me','gm','sm','gh'].includes(l.id)?' on':''}">${l.f?`<img src="img/${l.f}.webp">`:`<i>${l.n[0]}</i>`}${l.n}</div>`).join('')}</div>`}
+  if(M.tick)g+=`<div class="menu up" style="left:${X(4)-70}px;top:72px"><span>前面加一格</span><span>后面加一格</span><span style="color:#ff6b5e">删掉</span></div>`;
+  if(M.crop){const a=ry('me'),b=ry('sm');g+=`<div class="sel" style="left:${X(1)-PAD}px;top:${a.y}px;width:${3*TW}px;height:${b.y+b.h-a.y}px;background:rgba(79,155,255,.06)"><i style="left:-6px;top:-6px"></i><i style="right:-6px;top:-6px"></i><i style="left:-6px;bottom:-6px"></i><i style="right:-6px;bottom:-6px"></i></div><div class="menu" style="left:${X(2)-20}px;top:${a.y-50}px"><span>复制</span><span>贴到共享</span></div>`}
+  if(M.empty)g+=`<div class="emp" style="left:${GX+PAD}px;top:${LY+90}px">点线上记一件事</div>`;
+  let n=`<div class="names">`;
+  for(const r of rows){const l=r.l;n+=`<div class="nm2${l.id==='me'?' me':''}${l.hand?' hand':''}" style="top:${r.ly}px">${l.f?`<img src="img/${l.f}.webp">`:''}${l.n}</div>`}
+  n+=`</div>`;
+  if(M.lane){const r=ry('gm');n+=`<div class="menu" style="left:58px;top:${r.ly-76}px"><span style="color:#ff6b5e">移出</span></div>`}
+  let ad='';if(M.add)ad=`<div class="pop" style="right:30px;top:4px"><div class="f"><img src="img/脸-2.webp">藤原子蛟</div><div class="f"><img src="img/脸-3.webp">酒井艺</div><div class="w"><span><svg viewBox="0 0 24 24"><path d="M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/></svg>写一个名字</span></div></div>`;
+  const sx=M.span?-3*TW:M.tick?-TW:M.tdrag?-2*TW:0,z=M.zoom?.52:1;
+  c.innerHTML=`<div class="sc"${M.zoom?' style="-webkit-mask-image:none;mask-image:none"':''}><div class="grid" style="width:${W}px;height:${y+60}px;transform:translateX(${sx}px) scale(${z})">${g}</div></div><div class="grid" style="transform:scale(${z})">${n}</div>`
+   +ad+(M.tdel?'<div class="utoast">已删掉「19:52」<b>撤销</b></div>':'')+(M.ldel?'<div class="utoast">已移出高木折浩<b>撤销</b></div>':'');
+}
 let P='a',M={};
 const $=q=>document.querySelectorAll(q),show=(q,v)=>$(q).forEach(e=>e.style.display=v?'':'none');
 function draw(){
@@ -313,10 +448,10 @@ function draw(){
   document.getElementById('st').innerHTML=S[P].map(([t,k])=>`<button data-k="${k}" class="${M[k]?'on':''}">${t}</button>`).join('');
   show('#a .s-sel',M.sel);show('#a .s-del',M.mdel&&!M.del);const A=document.getElementById('a');A.classList.toggle('drag',!!M.drag);A.classList.toggle('del',!!M.del);show('#a .s-paste',M.paste);show('#a .s-pen',!M.nopen);
   show('#b .s-crop',M.crop);const B=document.getElementById('b');B.classList.toggle('open',!!M.open);B.classList.toggle('zoom',!!M.zoom);document.getElementById('pm').style.display=M.pm?'':'none';show('#b .s-after',M.after);show('#b .s-shared',M.shared);const pn=document.querySelector('#b .panel');pn.classList.toggle('list',!!M.list);document.getElementById('lt').classList.toggle('on',!!M.list);
-  document.getElementById('sw').classList.toggle('on',!!M.only);document.getElementById('pb').classList.toggle('only',!!M.only);document.getElementById('pl').classList.toggle('only',!!M.only);
+  document.getElementById('sw').classList.toggle('on',!!M.only);tl();document.getElementById('addb').classList.toggle('on',P==='c'&&!!M.add);document.getElementById('pb').classList.toggle('only',!!M.only);document.getElementById('pl').classList.toggle('only',!!M.only);
 }
 document.querySelector('.bar').onclick=e=>{const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.p){P=b.dataset.p;M={}}else{const k=b.dataset.k;M[k]=!M[k];if(k==='n')M={};if(k==='after'&&M.after){M.crop=false;M.shared=false}if(k==='shared'&&M.shared){M.crop=false;M.after=false;M.open=false}if(k==='drag'&&M.drag){M.mdel=false;M.del=false}if(k==='del'&&M.del)M.drag=false;if(M.pm||M.after||M.only||M.list)M.open=true}draw()};
+  if(b.dataset.p){P=b.dataset.p;M={}}else{const k=b.dataset.k;M[k]=!M[k];if(k==='n')M={};if(P==='c'&&M[k]&&k!=='zoom')M={[k]:1};if(k==='after'&&M.after){M.crop=false;M.shared=false}if(k==='shared'&&M.shared){M.crop=false;M.after=false;M.open=false}if(k==='drag'&&M.drag){M.mdel=false;M.del=false}if(k==='del'&&M.del)M.drag=false;if(M.pm||M.after||M.only||M.list)M.open=true}draw()};
 function fit(){const d=document.getElementById('dev'),s=Math.min(1,(innerWidth-48)/1366);d.style.transform=`scale(${s})`;d.parentElement.style.height=(1024*s+48)+'px'}
 addEventListener('resize',fit);fit();draw();
 </script>
