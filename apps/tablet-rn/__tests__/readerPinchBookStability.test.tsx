@@ -91,6 +91,8 @@ jest.mock('../src/v2-pages/ReaderView', () => {
   };
 });
 
+// Keep this suite focused on ReaderPort/ReaderView stability; real BookTransition
+// withTiming completion/interruption coverage lives in __tests__/bookTransition.test.tsx.
 jest.mock('../src/screens/BookTransition', () => {
   const React = require('react');
   return {

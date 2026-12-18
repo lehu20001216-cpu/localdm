@@ -44,7 +44,7 @@
 
 ## 要记得
 - 现行唯一设计真值在 `.local/design/第二版/`（`第二版-电脑全部.html`、`第二版-平板全部.html`）；根目录未跟踪的 `docs/ui-redesign/` 为第一代退役旧稿，勿再引用。
-- 25 条行为底线见 `docs/INVARIANTS.md`，探针只读校验命令：`python .dev-data/invariants/mutate.py --check`（已接入 `scripts/check.ps1 -Full`）。
+- 25 条行为底线见 `docs/INVARIANTS.md`，探针只读校验命令：`python scripts/invariants/mutate.py --check`（已接入 `scripts/check.ps1 -Full`）。
 - 阅读进度写入带局次和认领身份，电脑和全部平板发版时须同步换包。
 
 ## 先读

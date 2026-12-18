@@ -57,6 +57,26 @@ function Get-Filter([string[]]$names) {
     return $null
 }
 
+function Resolve-PythonCommand {
+    $candidates = @(Get-Command python3, python -All -ErrorAction SilentlyContinue)
+    foreach ($candidate in $candidates) {
+        if (-not $candidate.Source) { continue }
+        try {
+            $global:LASTEXITCODE = 0
+            & $candidate.Source --version *>$null
+            if ($LASTEXITCODE -eq 0) {
+                $global:LASTEXITCODE = 0
+                return $candidate.Source
+            }
+        }
+        catch {
+            # 忽略无法启动的候选解释器（如 Windows Store 占位 stub），继续探测下一个。
+        }
+    }
+    $global:LASTEXITCODE = 0
+    return $null
+}
+
 Push-Location $repoRoot
 try {
     # 发布只认完整检查过的干净树。旧记录混合了暂存与全量结果，不再读取。
@@ -99,8 +119,8 @@ try {
         Test-Step '本工作树设计任务范围'
     }
     if ($Full) {
-        node --test scripts/design-evidence.test.mjs scripts/check-selector.test.mjs
-        Test-Step '验收证据、移植规则与选测回退契约'
+        node --test scripts/design-evidence.test.mjs scripts/check-selector.test.mjs scripts/build-blind-review-bundle.test.mjs
+        Test-Step '验收证据、移植规则、盲审打包与选测回退契约'
         # 检查常用说明文件里的旧模型配置。
         $staleMagpie = @(Select-String -Path CLAUDE.md, docs/user-guide.md -Pattern 'Magpie' |
             Where-Object { $_.Line -notmatch '不再依赖 Magpie' })
@@ -113,15 +133,23 @@ try {
         Test-Step 'app 源码机械规则（对号箭头、parity 开关、脚本换行）'
 
         # 行为不变量探针只读校验（scripts/invariants/mutate.py 缺失时直接失败，禁止静默跳过）。
+        $pythonCmd = Resolve-PythonCommand
         $mutateScript = Join-Path $repoRoot 'scripts/invariants/mutate.py'
         if (-not (Test-Path -LiteralPath $mutateScript -PathType Leaf)) {
             Write-Host "缺少行为不变量探针脚本：$mutateScript"
             $global:LASTEXITCODE = 1
             Test-Step '行为不变量探针脚本存在'
         }
+        elseif (-not $pythonCmd) {
+            Write-Host '未找到 python3 或 python，无法执行行为不变量探针与 IPA 校验单测'
+            $global:LASTEXITCODE = 1
+            Test-Step 'Python 解释器可用'
+        }
         else {
-            python $mutateScript --check
+            & $pythonCmd $mutateScript --check
             Test-Step '行为不变量探针只读校验'
+            & $pythonCmd -m unittest scripts/test_validate_tablet_ipa.py -v
+            Test-Step '平板 IPA 校验脚本单测'
         }
 
         # 交接文件里的 main 指向必须是个真提交；落后 HEAD 只提示不拦，交接本来就是事后回填的。
@@ -159,6 +187,10 @@ try {
         }
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $allStaged = $staged
+        $resolverScript = Join-Path $repoRoot 'scripts/resolve-ci-scope.mjs'
+        $resolvedJson = ($allStaged -join "`n") | node $resolverScript --stdin
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $resolvedScope = $resolvedJson | ConvertFrom-Json
         if ($Frontend) {
             $staged = @($staged | Where-Object {
                 if ($Frontend -eq 'dotnet') { $_ -notmatch '^(apps|design)/' }
@@ -199,9 +231,25 @@ try {
             node --test scripts/design-evidence.test.mjs
             Test-Step '验收证据与移植规则'
         }
-        if (!$Plan -and ($allStaged -match '^(scripts/(check\.ps1|check-selector\.test\.mjs)|apps/tablet-rn/scripts/run-jest-ci\.cjs)$')) {
+        if (!$Plan -and ($allStaged -match '^(scripts/(check\.ps1|check-selector\.test\.mjs|resolve-ci-scope\.mjs)|apps/tablet-rn/scripts/run-jest-ci\.cjs)$')) {
             node --test scripts/check-selector.test.mjs
-            Test-Step '增量选测回退与跳过防护契约'
+            Test-Step '增量选测回退、共享范围解析器与跳过防护契约'
+        }
+        if (!$Plan -and ($allStaged -match '^scripts/build-blind-review-bundle(\.test)?\.mjs$')) {
+            node --test scripts/build-blind-review-bundle.test.mjs
+            Test-Step '盲审打包脚本单测'
+        }
+        if (!$Plan -and ($allStaged -match '^scripts/(validate-tablet-ipa|test_validate_tablet_ipa)\.py$')) {
+            $pythonCmd = Resolve-PythonCommand
+            if (-not $pythonCmd) {
+                Write-Host '未找到 python3 或 python，无法执行平板 IPA 校验脚本单测'
+                $global:LASTEXITCODE = 1
+                Test-Step 'Python 解释器可用'
+            }
+            else {
+                & $pythonCmd -m unittest scripts/test_validate_tablet_ipa.py -v
+                Test-Step '平板 IPA 校验脚本单测'
+            }
         }
         if ($Quick) {
             git diff --cached --check
@@ -247,13 +295,20 @@ try {
                     $tests += '__tests__/regressionInvariants.test.ts'
                 }
             }
-            $fullSuite = ($missing.Count -gt 0) -or ($styles.Count -gt 0) -or ($deletedSources.Count -gt 0 -and $tests.Count -eq 0)
+            $appKey = if ($root -eq 'apps/pc-ui') { 'pc-ui' } else { 'tablet-rn' }
+            $appActive = (-not $Frontend) -or ($Frontend -eq $appKey)
+            $sharedScope = if ($appActive -and $resolvedScope -and $resolvedScope.frontend) { $resolvedScope.frontend.$appKey } else { $null }
+            $forceFullSuite = [bool]($sharedScope -and $sharedScope.forceFullSuite)
+            $forceTypecheck = [bool]($sharedScope -and $sharedScope.forceTypecheck)
+            $sharedReasons = if ($sharedScope -and $sharedScope.reasons) { @($sharedScope.reasons) } else { @() }
+            $fullSuite = ($missing.Count -gt 0) -or ($styles.Count -gt 0) -or ($deletedSources.Count -gt 0 -and $tests.Count -eq 0) -or $forceFullSuite
             [pscustomobject]@{
                 Tests = @($tests | Sort-Object -Unique)
                 Unmatched = $missing
                 Styles = $styles
+                SharedReasons = $sharedReasons
                 FullSuite = $fullSuite
-                Typecheck = ($typeOnly -or $missing.Count -gt 0 -or $styles.Count -gt 0 -or $existing.Count -ne $code.Count -or [bool]($paths -match '^(package(-lock)?\.json|tsconfig.*\.json|eslint\.config\.[cm]?[jt]s|.*\.d\.ts)$'))
+                Typecheck = ($forceTypecheck -or $typeOnly -or $missing.Count -gt 0 -or $styles.Count -gt 0 -or $existing.Count -ne $code.Count -or [bool]($paths -match '^(package(-lock)?\.json|tsconfig.*\.json|eslint\.config\.[cm]?[jt]s|.*\.d\.ts)$'))
             }
         }
         $rn = Get-FrontendScope 'apps/tablet-rn'
@@ -416,6 +471,7 @@ try {
                     $reasons = @()
                     if ($scope.Unmatched.Count) { $reasons += "无直接测试 ($($scope.Unmatched -join ', '))" }
                     if ($scope.Styles.Count) { $reasons += "样式表改动 ($($scope.Styles -join ', '))" }
+                    if ($scope.SharedReasons.Count) { $reasons += $scope.SharedReasons }
                     if (-not $reasons.Count) { $reasons += '源码删除且无直接测试' }
                     Write-Host "[$app] 增量选测未覆盖全部改动（$($reasons -join '；')），自动回退执行全量单元测试"
                 }
