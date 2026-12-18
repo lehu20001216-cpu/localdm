@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>黑板稿 · 共享黑板 / 读本 + 个人黑板</title>
+<style>
+:root{--song:"Songti SC","Noto Serif SC","Source Han Serif SC","SimSun",serif;--hand:"Kaiti SC","STKaiti","KaiTi","楷体",serif;--bg:#090c0b;--acc:#edd19a;--ink:#ece8de;--ink2:rgba(236,232,222,.72);--ink3:rgba(236,232,222,.45)}
+*{box-sizing:border-box;margin:0}
+body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100vh}
+/* 稿子外的切换条（不属于界面） */
+.bar{position:sticky;top:0;z-index:99;display:flex;gap:22px;align-items:center;padding:12px 24px;background:#111;border-bottom:1px solid #2a2a2a;font:14px system-ui,sans-serif;color:#bbb;flex-wrap:wrap}
+.bar b{color:#eee;font-weight:600}.bar button{background:none;border:0;color:#999;font:inherit;cursor:pointer;padding:4px 2px;border-bottom:2px solid transparent}
+.bar button.on{color:#fff;border-color:#edd19a}.bar .sep{width:1px;height:18px;background:#333}
+.stage{display:grid;place-items:center;padding:24px}
+.dev{width:1366px;height:1024px;position:relative;overflow:hidden;border-radius:28px;background:var(--bg);box-shadow:0 0 0 10px #000,0 30px 90px rgba(0,0,0,.6);transform-origin:top center}
+.pg{display:none;position:absolute;inset:0}.pg.on{display:block}
+/* 顶栏、底栏（沿用现有平板） */
+.top{position:absolute;z-index:20;left:30px;right:30px;top:20px;height:60px;display:flex;align-items:center;gap:16px}
+.me{width:52px;height:52px;border-radius:50%;background:center/cover}
+.top .nm{font:600 22px var(--song)}.top .ph{display:flex;align-items:baseline;gap:10px;margin-left:30px}
+.top .ph i{font:600 40px var(--song);color:var(--acc);font-style:normal}.top .ph span{font:600 22px var(--song)}
+.cap{margin-left:auto;display:flex;gap:6px;padding:8px 14px;border-radius:40px;background:rgba(40,46,43,.55);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18)}
+.cap s{width:46px;height:46px;display:grid;place-items:center;border-radius:50%;text-decoration:none}
+.cap s.on{background:rgba(237,209,154,.16)}.cap svg{width:26px;height:26px;stroke:var(--ink);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.cap s.on svg{stroke:var(--acc)}
+.nav{position:absolute;z-index:20;left:0;right:0;bottom:0;height:86px;display:flex;justify-content:center;gap:64px;align-items:center;font:500 23px var(--song);color:var(--ink2);background:linear-gradient(transparent,rgba(9,12,11,.85) 45%)}
+.nav .on{color:var(--acc);font-weight:700}.nav u{position:relative;text-decoration:none}.nav u.dot::after{content:"";position:absolute;right:-9px;top:-2px;width:7px;height:7px;border-radius:50%;background:var(--acc)}
+/* 黑板纹理：墨绿底 + 粉笔灰 + 擦痕 */
+.slate{position:absolute;background:
+ radial-gradient(60% 40% at 30% 35%,rgba(255,255,255,.05),transparent 70%),
+ radial-gradient(45% 30% at 72% 62%,rgba(255,255,255,.04),transparent 70%),
+ radial-gradient(120% 90% at 50% 40%,#2a3a33,#1c2823 60%,#141d19);overflow:hidden}
+.slate::before{content:"";position:absolute;inset:0;opacity:.55;mix-blend-mode:screen;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23n)'/%3E%3C/svg%3E")}
+.slate::after{content:"";position:absolute;inset:0;pointer-events:none;background:
+ linear-gradient(100deg,transparent 18%,rgba(255,255,255,.035) 24%,transparent 33%),
+ linear-gradient(80deg,transparent 58%,rgba(255,255,255,.03) 63%,transparent 71%)}
+.ink{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.ink path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.hw{position:absolute;font-family:var(--hand);white-space:nowrap;line-height:1.25}
+/* 贴图：一块图 + 左下出处 */
+.paste{position:absolute;box-shadow:0 10px 26px rgba(0,0,0,.45)}.paste img{display:block;width:100%}
+.src{position:absolute;left:0;bottom:-26px;font:500 14px var(--song);color:var(--ink3);white-space:nowrap}
+.src b{color:var(--ink2);font-weight:500}
+.tbox{position:absolute;font:500 22px/1.5 var(--song);color:var(--ink)}
+/* 在场 */
+.here{position:absolute;z-index:21;left:30px;top:96px;display:flex;gap:8px}.here img{width:38px;height:38px;border-radius:50%}
+.here img.w{box-shadow:0 0 0 2px var(--bg),0 0 0 3.5px var(--acc)}
+/* 共享 / 我的 */
+.seg{position:absolute;z-index:21;left:50%;translate:-50% 0;top:36px;display:flex;gap:30px;font:600 21px var(--song);color:var(--ink3)}
+.seg .on{color:var(--ink);border-bottom:1.5px solid var(--ink);padding-bottom:5px}
+/* 系统工具盘（示意，真机是 PKToolPicker） */
+.pk{position:absolute;z-index:30;display:flex;align-items:flex-end;gap:16px;padding:10px 22px 0;height:96px;border-radius:24px;background:rgba(44,44,46,.92);box-shadow:0 10px 40px rgba(0,0,0,.5),inset 0 0 0 .5px rgba(255,255,255,.12)}
+.pk .t{width:26px;border-radius:5px 5px 0 0;background:linear-gradient(#e9e9ea,#c9c9cc);position:relative}
+.pk .t::before{content:"";position:absolute;left:50%;top:-18px;translate:-50% 0;border:13px solid transparent;border-bottom:18px solid #e9e9ea;border-top:0}
+.pk .t i{position:absolute;left:4px;right:4px;top:26px;height:8px;border-radius:2px}
+.pk .c{align-self:center;display:grid;grid-template-columns:repeat(3,22px);gap:9px;margin-left:10px}
+.pk .c span{width:22px;height:22px;border-radius:50%}.pk .c span.on{box-shadow:0 0 0 2px rgba(44,44,46,1),0 0 0 4px #fff}
+.pk .u{align-self:center;display:flex;gap:16px;margin-right:6px}.pk .u svg{width:24px;stroke:#bbb;fill:none;stroke-width:2}
+/* iOS 编辑菜单（示意，真机是 UIEditMenuInteraction） */
+.menu{position:absolute;z-index:31;display:flex;border-radius:10px;background:rgba(58,58,60,.96);box-shadow:0 8px 30px rgba(0,0,0,.5);font:15px -apple-system,"PingFang SC",system-ui,sans-serif;color:#fff}
+.menu span{padding:10px 15px}.menu span+span{border-left:.5px solid rgba(255,255,255,.18)}
+.menu::after{content:"";position:absolute;left:50%;bottom:-7px;translate:-50% 0;border:7px solid transparent;border-top-color:rgba(58,58,60,.96);border-bottom:0}
+.who{position:absolute;z-index:31;font:500 15px var(--song);color:var(--ink2);white-space:nowrap}
+.sel{position:absolute;border:1.5px solid #4f9bff;border-radius:4px}
+.sel i{position:absolute;width:11px;height:11px;border-radius:50%;background:#fff;border:1.5px solid #4f9bff}
+/* 读本 */
+.book{position:absolute;left:0;top:0;bottom:0;background:#0d100f}
+.page{position:absolute;background:#f3f1ec;box-shadow:0 20px 60px rgba(0,0,0,.5)}.page img{display:block;width:100%;filter:brightness(.84) sepia(.22)}
+.split{position:absolute;top:0;bottom:0;width:22px;display:grid;place-items:center;z-index:12;cursor:col-resize}
+.split::before{content:"";width:5px;height:64px;border-radius:3px;background:rgba(236,232,222,.35)}
+.panel{position:absolute;top:0;bottom:0;right:0}
+.sw{position:absolute;z-index:22;display:flex;align-items:center;gap:10px;font:500 18px var(--song);color:var(--ink2)}
+.sw i{width:44px;height:26px;border-radius:13px;background:rgba(255,255,255,.18);position:relative}
+.sw i::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.2s}
+.sw.on i{background:#5f9e6e}.sw.on i::after{left:21px}
+.dim{transition:opacity .25s}.only .dim{opacity:.22}
+
+/* 读本动画：页面只用 transform 动，和黑板同一条曲线 */
+#b{--ease:cubic-bezier(.32,.72,0,1);--d:.38s}
+#b .page{left:0;top:0;width:560px;transform-origin:0 0;transition:transform var(--d) var(--ease),opacity var(--d) var(--ease)}
+#b .cur{transform:translate(403px,108px);z-index:3}
+#b .pv{transform:translate(-200px,132px) scale(.94);opacity:.45}
+#b .nx{transform:translate(1006px,132px) scale(.94);opacity:.45}
+#b .panel{left:680px;width:686px;z-index:10;transform:translateX(686px);transition:transform var(--d) var(--ease)}
+#b .split{left:669px;opacity:0;transition:opacity var(--d)}
+#b.open .panel{transform:none}#b.open .split{opacity:1}
+#b.open .cur{transform:translate(60px,108px)}
+#b.open .pv{transform:translate(-640px,108px);opacity:0}
+#b.open .nx{transform:translate(760px,108px);opacity:0}
+#b .pno{position:absolute;top:912px;left:403px;width:560px;text-align:center;font:500 15px var(--song);color:var(--ink3);transition:left var(--d) var(--ease),opacity .2s}
+#b.open .pno{left:60px}
+#b .rcap{position:absolute;z-index:22;right:30px;top:20px}#b .otxt{display:none}#b.open .otxt{display:grid}#b.open .obd{background:rgba(237,209,154,.16)}#b.open .obd svg{stroke:var(--acc)}
+#b .zbg{position:absolute;inset:0;z-index:2;background:#050706;opacity:0;pointer-events:none;transition:opacity var(--d)}
+#b .zx{position:absolute;z-index:12;top:24px;right:30px;width:48px;height:48px;border-radius:50%;display:none;place-items:center;background:rgba(40,46,43,.6);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.2)}
+#b .zx svg{width:24px;stroke:var(--ink);stroke-width:1.8;fill:none;stroke-linecap:round}
+#b.zoom .zbg{opacity:1}#b.zoom .zx{display:grid}#b.zoom .top,#b.zoom .nav,#b.zoom .pno,#b.zoom .rcap{opacity:0;pointer-events:none}
+#b.zoom .cur{transform:translate(43px,-60px) scale(2.36)}
+#b.zoom .pv,#b.zoom .nx{opacity:0}
+#b.zoom.open .cur{transform:translate(0,0) scale(1.2143)}
+#b.zoom.open .zx{right:auto;left:610px}
+#b.zoom.open .rcap{opacity:1;pointer-events:auto}
+#b .top,#b .nav,#b .rcap{transition:opacity .2s}
+.rtop{right:auto!important;width:640px}
+
+#a .world{position:absolute;inset:0;transform-origin:0 0;transition:transform .38s cubic-bezier(.32,.72,0,1)}
+#a.fit .world{transform:translate(150px,140px) scale(.42)}
+#a .vp{position:absolute;display:none;border:3px solid rgba(237,209,154,.55);border-radius:14px}
+#a .vp img{position:absolute;left:-22px;top:-22px;width:56px;height:56px;border-radius:50%;box-shadow:0 0 0 4px #1c2823}
+#a.fit .vp{display:block}#a.fit .fitb{background:rgba(237,209,154,.16)}#a.fit .fitb svg{stroke:var(--acc)}
+#a.del .mine1{display:none}
+.hint{font:12px system-ui;color:#777;padding:8px 24px 0;text-align:center}
+</style>
+</head>
+<body>
+<div class="bar">
+  <b>黑板稿</b>
+  <button data-p="a" class="on">共享黑板</button>
+  <button data-p="b">读本 + 个人黑板</button>
+  <span class="sep"></span>
+  <span id="st"></span>
+</div>
+<div class="hint">真实剧本《请将我深埋》，横屏 iPad Pro 1366×1024，夜间。工具盘和编辑菜单是系统控件的示意，真机由 iOS 自己画。</div>
+<div class="stage"><div class="dev" id="dev">
+
+<!-- ① 共享黑板 -->
+<section class="pg on" id="a">
+  <div class="slate" style="inset:0"></div>
+  <div class="top">
+    <div class="me" style="background-image:url(img/脸-0.webp)"></div>
+    <div class="nm">小野可可</div>
+    <div class="ph"><i>十五</i><span>补充调查</span></div>
+    <div class="cap">
+      <s class="on" title="笔"><svg viewBox="0 0 24 24"><path d="M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/></svg></s>
+      <s title="文字"><svg viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg></s>
+      <s title="整理"><svg viewBox="0 0 24 24"><path d="M5 3a2 2 0 0 0-2 2M19 3a2 2 0 0 1 2 2M21 19a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M9 21h1M14 3h1M14 21h1M3 9v1M21 9v1M3 14v1M21 14v1"/></svg></s>
+      <s class="fitb" title="看全部"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></s>
+      <s title="更多"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></s>
+    </div>
+  </div>
+  <div class="seg"><span class="on">共享</span><span>我的</span></div>
+  <div class="here">
+    <img class="w" src="img/脸-4.webp"><img src="img/脸-0.webp"><img src="img/脸-1.webp"><img src="img/脸-5.webp">
+  </div>
+
+  <div class="world">
+  <!-- 板上内容：贴的卡、截取、文字框、手写 -->
+  <div class="paste mine1" style="left:118px;top:214px;width:176px;rotate:-1.5deg"><img src="img/c5-0-f.webp"><div class="src"><b>线索</b> · 案发现场</div></div>
+  <div class="paste" style="left:560px;top:196px;width:168px;rotate:1deg"><img src="img/c1-0-f.webp"><div class="src"><b>线索</b> · 警方卷宗</div></div>
+  <div class="paste" id="crop1" style="left:946px;top:222px;width:330px;height:150px;overflow:hidden;background:#f3f1ec">
+    <img src="img/本0-4.webp" style="width:860px;margin:-652px 0 0 -170px;filter:brightness(.84) sepia(.22)">
+    <svg class="ink" viewBox="0 0 330 150"><path d="M22 88 C90 92 170 90 300 86" stroke="#c0392b" stroke-width="3"/></svg>
+    <div class="src" style="bottom:-26px"><b>森田木果</b> · 角色本</div>
+  </div>
+
+  <div class="tbox" style="left:420px;top:520px">钉枪是谁准备的？</div>
+  <div class="hw" style="left:432px;top:578px;font-size:34px;color:#f4f1e6;rotate:-2deg">高木——他自己说的</div>
+  <div class="hw" style="left:906px;top:460px;font-size:30px;color:#f5d76e;rotate:1.5deg">20:05 谁还去过行政楼五楼？</div>
+  <div class="hw" style="left:140px;top:500px;font-size:36px;color:#f4f1e6;rotate:-3deg">那晚在场</div>
+  <div class="hw" style="left:150px;top:560px;font-size:28px;color:#f4f1e6;rotate:-2deg">高木 · 森田 · 高海敏</div>
+  <div class="hw" style="left:930px;top:560px;font-size:28px;color:#ff8a7a;rotate:-1deg">森田：不在寝室？</div>
+  <div class="hw" style="left:930px;top:606px;font-size:28px;color:#ff8a7a;rotate:-1deg">高海敏：俩人都在</div>
+  <svg class="ink" viewBox="0 0 1366 1024">
+    <!-- 圈、划线、勾连（手画，无箭头） -->
+    <path d="M128 552 C140 520 300 512 412 540 C470 556 440 622 320 630 C200 636 118 610 128 552" stroke="#f4f1e6" stroke-width="2.6" opacity=".8"/>
+    <path d="M305 395 C340 450 380 490 420 515" stroke="#f4f1e6" stroke-width="2.2" opacity=".7"/>
+    <path d="M730 330 C800 360 860 420 900 455" stroke="#f5d76e" stroke-width="2.4" opacity=".85"/>
+    <path d="M918 650 C1000 662 1120 660 1180 648" stroke="#ff8a7a" stroke-width="2.4"/>
+    <path d="M1150 560 C1190 540 1230 580 1200 610 C1180 630 1150 612 1150 590" stroke="#ff8a7a" stroke-width="2.2"/>
+    <path d="M430 640 L700 640" stroke="#f4f1e6" stroke-width="2" opacity=".5"/>
+    <path d="M760 736 C820 726 920 730 1000 740" stroke="#f4f1e6" stroke-width="2" opacity=".35"/>
+  </svg>
+  <div class="hw" style="left:470px;top:700px;font-size:40px;color:#f4f1e6;opacity:.92;rotate:-1deg">谁在说谎？</div>
+  <!-- 画面外：往右下拖才看得到 -->
+  <div class="paste" style="left:1560px;top:1120px;width:300px;rotate:-1deg"><img src="img/c10-0-f.webp"><div class="src"><b>线索</b> · 手机解锁后</div></div>
+  <div class="hw" style="left:1560px;top:1020px;font-size:40px;color:#f5d76e;rotate:-2deg">手机密码 0121 是谁设的？</div>
+  <div class="hw" style="left:1920px;top:1200px;font-size:30px;color:#f4f1e6;rotate:-1deg">第二幕再看</div>
+  <div class="tbox" style="left:200px;top:1180px;font-size:26px">时间顺序：18 日下午 · 21:30 · 19 日下午 · 20 日 18:30</div>
+  <svg class="ink" style="width:2400px;height:1700px" viewBox="0 0 2400 1700"><path d="M1240 660 C1400 760 1500 900 1560 1010" stroke="#f5d76e" stroke-width="2.4" opacity=".7"/><path d="M190 1240 C500 1250 900 1248 1180 1236" stroke="#f4f1e6" stroke-width="2" opacity=".5"/></svg>
+  <!-- 看全部时：别人正在看哪一块 -->
+  <div class="vp" style="left:0;top:0;width:1366px;height:1024px"><img src="img/脸-4.webp"></div>
+  <div class="vp" style="left:1100px;top:760px;width:1100px;height:820px"><img src="img/脸-1.webp"></div>
+  </div>
+
+  <!-- 状态：长按看署名 + 选中 -->
+  <div class="s-sel" style="display:none">
+    <div class="sel" style="left:552px;top:188px;width:186px;height:262px"><i style="left:-6px;top:-6px"></i><i style="right:-6px;top:-6px"></i><i style="left:-6px;bottom:-6px"></i><i style="right:-6px;bottom:-6px"></i></div>
+    <div class="menu" style="left:588px;top:126px"><span>复制</span></div>
+    <div class="who" style="left:556px;top:460px">高木折浩 贴的</div>
+  </div>
+  <div class="s-del" style="display:none">
+    <div class="sel" style="left:108px;top:202px;width:198px;height:300px"><i style="left:-6px;top:-6px"></i><i style="right:-6px;top:-6px"></i><i style="left:-6px;bottom:-6px"></i><i style="right:-6px;bottom:-6px"></i></div>
+    <div class="menu" style="left:96px;top:140px"><span>复制</span><span>剪切</span><span style="color:#ff6b5e">删除</span></div>
+    <div class="who" style="left:316px;top:470px">我贴的</div>
+  </div>
+  <div class="s-paste" style="display:none">
+    <div class="menu" style="left:760px;top:770px"><span>粘贴</span></div>
+  </div>
+
+  <div class="pk s-pen" style="left:50%;translate:-50% 0;bottom:104px">
+    <div class="u"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></svg></div>
+    <div class="t" style="height:66px"><i style="background:#f4f1e6"></i></div>
+    <div class="t" style="height:58px"><i style="background:#f5d76e;height:14px"></i></div>
+    <div class="t" style="height:58px"><i style="background:#888"></i></div>
+    <div class="t" style="height:52px;background:linear-gradient(#f7f7f7,#ddd)"></div>
+    <div class="t" style="height:52px;background:repeating-linear-gradient(#e9e9ea 0 4px,#c9c9cc 4px 6px)"></div>
+    <div class="c"><span class="on" style="background:#f4f1e6"></span><span style="background:#f5d76e"></span><span style="background:#ff8a7a"></span><span style="background:#7fb4ff"></span><span style="background:#9be29b"></span><span style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red)"></span></div>
+  </div>
+
+  <div class="nav"><u>角色本</u><u>线索</u><u>手册</u><u>对话</u><u>私聊</u><u class="on">黑板</u><u>时间线</u></div>
+</section>
+
+<!-- ② 读本 + 侧边个人黑板 -->
+<section class="pg" id="b">
+  <div class="book" style="right:0"></div>
+  <div class="zbg"></div>
+  <div class="page pv" style="height:792px"><img src="img/本-4.webp"></div>
+  <div class="page nx" style="height:792px"><img src="img/本-6.webp"></div>
+  <div class="page cur" style="height:792px">
+    <img src="img/本0-4.webp">
+    <svg class="ink" viewBox="0 0 560 792">
+      <path d="M118 307 C220 311 330 309 446 305" stroke="#c0392b" stroke-width="2.6"/>
+      <path d="M112 424 C200 428 300 425 404 422" stroke="#d4a017" stroke-width="7" opacity=".35"/>
+    </svg>
+    <div class="s-crop" style="display:none">
+      <div class="sel" style="left:98px;top:268px;width:372px;height:100px;background:rgba(79,155,255,.08)"><i style="left:-6px;top:-6px"></i><i style="right:-6px;top:-6px"></i><i style="left:-6px;bottom:-6px"></i><i style="right:-6px;bottom:-6px"></i></div>
+      <div class="menu" style="left:250px;top:210px"><span>复制</span></div>
+    </div>
+  </div>
+  <div class="pno">6</div>
+  <div class="zx" title="关闭放大"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></div>
+
+  <div class="top rtop">
+    <div class="me" style="background-image:url(img/脸-0.webp)"></div>
+    <div class="nm">小野可可</div>
+    <div class="ph"><i>十五</i><span>补充调查</span></div>
+  </div>
+  <div class="split"></div>
+
+  <div class="panel">
+    <div class="slate" style="inset:0"></div>
+    <div class="sw" id="sw" style="left:34px;top:36px"><i></i>本页</div>
+    <div id="pb" style="position:absolute;inset:0">
+      <div class="paste s-after" style="display:none;left:40px;top:430px;width:372px;height:100px;overflow:hidden;background:#f3f1ec">
+        <img src="img/本0-4.webp" style="width:560px;margin:-268px 0 0 -98px;filter:brightness(.84) sepia(.22)">
+        <svg class="ink" viewBox="0 0 372 100"><path d="M20 39 C122 43 232 41 348 37" stroke="#c0392b" stroke-width="2.6"/></svg>
+        <div class="src"><b>角色本 6</b></div>
+      </div>
+      <div class="hw" style="left:46px;top:150px;font-size:30px;color:#f4f1e6;rotate:-2deg">黑影 = 谁？</div>
+      <div class="hw" style="left:60px;top:198px;font-size:24px;color:#f5d76e;rotate:-1deg">走廊尽头 · 没看清脸</div>
+      <div class="src" style="position:absolute;left:46px;top:236px;bottom:auto">角色本 6</div>
+      <div class="dim">
+        <div class="tbox" style="left:330px;top:150px;font-size:19px;width:230px">醒来在教学楼，六个人都不认识彼此</div>
+        <div class="src" style="position:absolute;left:330px;top:212px;bottom:auto">角色本 3</div>
+        <div class="paste" style="left:420px;top:600px;width:140px;rotate:2deg"><img src="img/c1-0-f.webp"><div class="src"><b>线索</b> · 警方卷宗</div></div>
+        <div class="hw" style="left:50px;top:640px;font-size:28px;color:#f4f1e6;rotate:-2deg">高木——钉枪</div>
+        <div class="hw" style="left:50px;top:690px;font-size:28px;color:#ff8a7a;rotate:-1deg">森田那晚去哪了</div>
+        <svg class="ink" viewBox="0 0 686 1024"><path d="M40 740 C120 752 220 748 290 736" stroke="#ff8a7a" stroke-width="2.2"/><path d="M300 664 C340 666 380 660 410 650" stroke="#f4f1e6" stroke-width="2" opacity=".7"/></svg>
+      </div>
+    </div>
+    <div class="menu" style="left:150px;top:420px;display:none" id="pm"><span>粘贴</span></div>
+    <div class="pk" style="left:24px;bottom:104px;transform:scale(.86);transform-origin:left bottom">
+      <div class="t" style="height:66px"><i style="background:#f4f1e6"></i></div>
+      <div class="t" style="height:58px"><i style="background:#f5d76e;height:14px"></i></div>
+      <div class="t" style="height:52px;background:linear-gradient(#f7f7f7,#ddd)"></div>
+      <div class="t" style="height:52px;background:repeating-linear-gradient(#e9e9ea 0 4px,#c9c9cc 4px 6px)"></div>
+      <div class="c"><span class="on" style="background:#f4f1e6"></span><span style="background:#f5d76e"></span><span style="background:#ff8a7a"></span></div>
+    </div>
+  </div>
+  <div class="cap rcap">
+    <s class="on" title="笔"><svg viewBox="0 0 24 24"><path d="M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/></svg></s>
+    <s title="截取"><svg viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2"/></svg></s>
+    <s class="otxt" title="文字"><svg viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg></s>
+    <s class="obd" title="个人黑板"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg></s>
+  </div>
+
+  <div class="nav"><u class="on">角色本</u><u>线索</u><u>手册</u><u>对话</u><u>私聊</u><u class="dot">黑板</u><u>时间线</u></div>
+</section>
+</div></div>
+<script>
+const S={a:[['正常','n'],['看全部','fit'],['长按自己贴的','mdel'],['删除后','del'],['长按别人贴的','sel'],['空白处长按','paste'],['收起工具盘','nopen']],b:[['拉出黑板','open'],['放大','zoom'],['① 框选原文','crop'],['② 黑板上长按','pm'],['③ 粘贴后','after'],['「本页」开','only']]};
+let P='a',M={};
+const $=q=>document.querySelectorAll(q),show=(q,v)=>$(q).forEach(e=>e.style.display=v?'':'none');
+function draw(){
+  $('.bar [data-p]').forEach(b=>b.classList.toggle('on',b.dataset.p===P));
+  $('.pg').forEach(p=>p.classList.toggle('on',p.id===P));
+  document.getElementById('st').innerHTML=S[P].map(([t,k])=>`<button data-k="${k}" class="${M[k]?'on':''}">${t}</button>`).join('');
+  show('#a .s-sel',M.sel);show('#a .s-del',M.mdel&&!M.del);const A=document.getElementById('a');A.classList.toggle('fit',!!M.fit);A.classList.toggle('del',!!M.del);show('#a .s-paste',M.paste);show('#a .s-pen',!M.nopen);
+  show('#b .s-crop',M.crop);const B=document.getElementById('b');B.classList.toggle('open',!!M.open);B.classList.toggle('zoom',!!M.zoom);document.getElementById('pm').style.display=M.pm?'':'none';show('#b .s-after',M.after);
+  document.getElementById('sw').classList.toggle('on',!!M.only);document.getElementById('pb').classList.toggle('only',!!M.only);
+}
+document.querySelector('.bar').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.p){P=b.dataset.p;M={}}else{const k=b.dataset.k;M[k]=!M[k];if(k==='n')M={};if(M.pm||M.after||M.only)M.open=true}draw()};
+function fit(){const d=document.getElementById('dev'),s=Math.min(1,(innerWidth-48)/1366);d.style.transform=`scale(${s})`;d.parentElement.style.height=(1024*s+48)+'px'}
+addEventListener('resize',fit);fit();draw();
+</script>
+</body>
+</html>
