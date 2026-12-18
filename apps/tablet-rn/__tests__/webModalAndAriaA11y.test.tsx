@@ -242,8 +242,9 @@ describe('WebDialogContainer & useWebModalA11y', () => {
       const firstBtn = document.getElementById('first-btn') as HTMLButtonElement;
       const lastBtn = document.getElementById('last-btn') as HTMLButtonElement;
       expect(document.activeElement).toBe(firstBtn);
+      expect(firstBtn.getAttribute('data-localdm-auto-focus')).toBe('1');
 
-      // Shift+Tab on first element wraps to last
+      // Shift+Tab on first element wraps to last and clears programmatic marker
       const shiftTab = new document.defaultView!.KeyboardEvent('keydown', {
         key: 'Tab',
         shiftKey: true,
@@ -253,6 +254,7 @@ describe('WebDialogContainer & useWebModalA11y', () => {
       document.dispatchEvent(shiftTab);
       expect(shiftTab.defaultPrevented).toBe(true);
       expect(document.activeElement).toBe(lastBtn);
+      expect(firstBtn.hasAttribute('data-localdm-auto-focus')).toBe(false);
 
       // Tab on last element wraps to first
       const forwardTab = new document.defaultView!.KeyboardEvent('keydown', {

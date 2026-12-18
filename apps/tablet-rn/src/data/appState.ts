@@ -72,11 +72,13 @@ import {
   parsePrivateMessages,
   parsePublicMessage,
   parseRoleBook,
+  parseRoleReadingStagePlan,
   parseTableUi,
   seatTakeoverToken,
   type PublicMessage,
   type Role,
   type RoleBook,
+  type RoleReadingStagePlan,
   type Section,
   type Stage,
   type TableUi,
@@ -182,12 +184,55 @@ function cardViewsRecordEqual(a: Record<string, CardViewState>, b: Record<string
   return true;
 }
 
+export interface ActiveStorySnapshot {
+  packageId: string | null;
+  storyId: string | null;
+  storyTitle: string;
+  sessionId: string | null;
+  phaseId: string | null;
+  generation: number;
+  instanceId: string | null;
+}
+
+function readingStagePlansEqual(
+  a: RoleReadingStagePlan | null | undefined,
+  b: RoleReadingStagePlan | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return !a && !b;
+  if (
+    a.allowedStageIndex !== b.allowedStageIndex ||
+    a.allowedMaxPage !== b.allowedMaxPage ||
+    a.stages.length !== b.stages.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.stages.length; i++) {
+    const sa = a.stages[i]!;
+    const sb = b.stages[i]!;
+    if (
+      sa.stageIndex !== sb.stageIndex ||
+      sa.stageId !== sb.stageId ||
+      sa.label !== sb.label ||
+      sa.startPage !== sb.startPage ||
+      sa.endPage !== sb.endPage ||
+      (sa.stopEvidence ?? null) !== (sb.stopEvidence ?? null)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function catalogEquals(a: Catalog, b: Catalog): boolean {
   if (a === b) return true;
   if (
     a.storyTitle !== b.storyTitle ||
     a.publicCoverUrl !== b.publicCoverUrl ||
     a.storyState !== b.storyState ||
+    (a.storyId ?? null) !== (b.storyId ?? null) ||
+    (a.packageId ?? null) !== (b.packageId ?? null) ||
+    (a.phaseId ?? null) !== (b.phaseId ?? null) ||
     a.sessionStarted !== b.sessionStarted ||
     a.generation !== b.generation ||
     a.sessionId !== b.sessionId ||
@@ -197,7 +242,8 @@ function catalogEquals(a: Catalog, b: Catalog): boolean {
     a.hasCardViews !== b.hasCardViews ||
     a.roles.length !== b.roles.length ||
     a.cards.length !== b.cards.length ||
-    !setsEqual(a.claimedRoles, b.claimedRoles)
+    !setsEqual(a.claimedRoles, b.claimedRoles) ||
+    !readingStagePlansEqual(a.readingStages, b.readingStages)
   ) {
     return false;
   }
@@ -912,6 +958,9 @@ export class AppState {
   flipMode: 'slide' | 'tap' = 'slide';
 
   private _connectionHealth: ConnectionHealth = 'online';
+  private activeStorySnapshot: ActiveStorySnapshot | null = null;
+  private reconcilingActiveStory = false;
+  private lastReconcileAttemptKey: string | null = null;
   consecutiveControlFailures = 0;
   disconnectCount = 0;
   lastRetryDelayMs = 0;
@@ -927,6 +976,11 @@ export class AppState {
 
   get connectionHealth(): ConnectionHealth {
     return this._connectionHealth;
+  }
+
+  /** 平板当前激活的权威剧本与阶段快照（断线期间保留，仅在主动结束本局或断开连接时清空）。 */
+  get activeStory(): ActiveStorySnapshot | null {
+    return this.activeStorySnapshot;
   }
 
   get online(): boolean {
@@ -953,6 +1007,7 @@ export class AppState {
   private readerTransition: Promise<void> = Promise.resolve();
   private confirmedReaderBook: Record<string, unknown> | null = null;
   private confirmedReaderCatalog: Record<string, unknown> | null = null;
+  readingStages: RoleReadingStagePlan | null = null;
   private readerCacheIdentity: string | null = null;
   private readerCacheRevision: string | null = null;
   private readerCardVersions: string | null = null;
@@ -1444,6 +1499,7 @@ export class AppState {
       this.readerNotes.bind(
         this._sessionId ?? 'prototype-session',
         this.myRoleId ?? this.catalog.mine ?? 'prototype-role',
+        this.api?.device ?? null,
       ),
       this.restoreScratchpad(),
     ]);
@@ -1786,25 +1842,42 @@ export class AppState {
               typeof decoded.phaseTitle === 'string' ||
               typeof decoded.phaseId === 'string')
           ) {
-            const mergedUi = parseTableUi({
-              ...this.ui,
-              ...decoded,
-              sessionId: typeof decoded.sessionId === 'string' ? decoded.sessionId : this.ui.sessionId,
-              contentGeneration:
-                typeof decoded.contentGeneration === 'number'
-                  ? decoded.contentGeneration
-                  : this.ui.contentGeneration,
-            });
-            if (!tableUiEquals(this.ui, mergedUi)) {
-              this.ui = mergedUi;
-              dirty = true;
-            }
-            if (this.ui.reviewUnlocked && !this.truthUnlocked && !this.bookReloadPending) {
-              this.bookReloadPending = true;
+            const incomingSessionId = typeof decoded.sessionId === 'string' ? decoded.sessionId : '';
+            const hasNumericGeneration = typeof decoded.contentGeneration === 'number';
+            const sessionMatches =
+              this._sessionId === null || (incomingSessionId.length > 0 && incomingSessionId === this._sessionId);
+            const generationMatches =
+              this._generation === null || (hasNumericGeneration && decoded.contentGeneration === this._generation);
+            if (sessionMatches && generationMatches) {
+              const incomingGeneration = hasNumericGeneration
+                ? (decoded.contentGeneration as number)
+                : this.ui.contentGeneration;
+              const mergedUi = parseTableUi({
+                ...this.ui,
+                ...decoded,
+                sessionId: incomingSessionId || this.ui.sessionId,
+                contentGeneration: incomingGeneration,
+              });
+              if (!tableUiEquals(this.ui, mergedUi)) {
+                this.ui = mergedUi;
+                dirty = true;
+              }
+              const hasFullPhaseState =
+                Array.isArray(decoded.controls) &&
+                Array.isArray(decoded.phases) &&
+                typeof decoded.revision === 'number';
+              if (!hasFullPhaseState) {
+                needsFallbackPoll = true;
+              }
+              if (this.ui.reviewUnlocked && !this.truthUnlocked && !this.bookReloadPending) {
+                this.bookReloadPending = true;
+                needsFallbackPoll = true;
+                dirty = true;
+              }
+              handledInline = true;
+            } else {
               needsFallbackPoll = true;
-              dirty = true;
             }
-            handledInline = true;
           }
 
           if (dirty) {
@@ -1834,14 +1907,20 @@ export class AppState {
     this.sseConnected = true;
     if (this.api) {
       this.startPollingWithInterval(AppState.pollHealthySseMs);
+      this.scheduleLiveRefresh();
     }
   };
 
   private onSseDisconnected = (): void => {
+    const prevConnected = this.sseConnected;
+    const prevInterrupted = this.previewInterrupted;
     this.sseConnected = false;
     this.previewInterrupted = this.streamingPublicMessage !== null;
     if (this.api) {
       this.startPollingWithInterval(AppState.pollEveryMs);
+    }
+    if (prevConnected !== this.sseConnected || prevInterrupted !== this.previewInterrupted) {
+      this.notify();
     }
   };
 
@@ -2123,6 +2202,9 @@ export class AppState {
     this.api = null;
     if (!preserveAddress) await TabletApi.clearAddress();
     this.myRoleId = null;
+    this.activeStorySnapshot = null;
+    this.reconcilingActiveStory = false;
+    this.lastReconcileAttemptKey = null;
     void this.readerNotes.bind(null, null);
     this.catalog = emptyCatalog();
     this.book = emptyRoleBook();
@@ -2196,6 +2278,76 @@ export class AppState {
         return;
       }
       const incoming = catNotModified ? this.catalog : parseCatalog(catJson);
+      if (
+        incoming.isAdmin &&
+        this.activeStorySnapshot &&
+        (this.activeStorySnapshot.packageId || this.activeStorySnapshot.storyId) &&
+        !this.reconcilingActiveStory
+      ) {
+        const active = this.activeStorySnapshot;
+        const endedSessionId =
+          typeof catJson.endedSessionId === 'string' && catJson.endedSessionId.length > 0
+            ? catJson.endedSessionId
+            : null;
+        const explicitlyEnded = Boolean(endedSessionId && active.sessionId && endedSessionId === active.sessionId);
+        const pcEmpty = incoming.storyState === 'None' && !explicitlyEnded;
+        const incomingInstanceId = incoming.taskIdentity?.instanceId ?? null;
+        const incomingPhaseId = incoming.phaseId ?? null;
+        const instanceChanged = Boolean(
+          incomingInstanceId &&
+            active.instanceId &&
+            incomingInstanceId !== active.instanceId,
+        );
+        const differentStory = Boolean(
+          (active.packageId && incoming.packageId && incoming.packageId !== active.packageId) ||
+            (active.storyId && incoming.storyId && incoming.storyId !== active.storyId),
+        );
+        const differentPhase = Boolean(
+          active.phaseId &&
+            incomingPhaseId !== active.phaseId,
+        );
+        const hostRestartedWithDivergence = Boolean(
+          instanceChanged &&
+            incoming.storyState === 'Ready' &&
+            (differentStory || differentPhase),
+        );
+        if (pcEmpty || hostRestartedWithDivergence) {
+          const attemptKey = `${incomingInstanceId ?? ''}:${incoming.generation}:${incoming.storyState}:${incoming.packageId ?? incoming.storyId ?? ''}:${incomingPhaseId ?? ''}`;
+          if (this.lastReconcileAttemptKey !== attemptKey) {
+            this.lastReconcileAttemptKey = attemptKey;
+            const reconcileResult = await this.reconcileActiveStory(api, active);
+            if (!isTaskIdentityCurrent(this, identity)) return;
+            if (reconcileResult.outcome === 'aligned') {
+              this.activeStorySnapshot = {
+                ...active,
+                packageId: reconcileResult.packageId ?? active.packageId,
+                storyId: reconcileResult.storyId ?? active.storyId,
+                sessionId: reconcileResult.sessionId ?? active.sessionId,
+                phaseId: reconcileResult.phaseId ?? active.phaseId,
+                instanceId: incomingInstanceId ?? active.instanceId,
+              };
+              api.clearEtags();
+              this._connectionHealth = 'online';
+              this.reconnectAttempt = 0;
+              this.linkFailure = null;
+              this.lastReconcileAttemptKey = null;
+              this.requestTableResync(true);
+              return;
+            }
+            if (reconcileResult.outcome === 'not_found') {
+              this.activeStorySnapshot = null;
+              this.lastReconcileAttemptKey = null;
+            } else {
+              // 瞬时错误时清空 attemptKey 并提前返回，确保下次 poll() 继续重试对齐，
+              // 绝不让 PC 空状态或旧状态反向覆盖平板。
+              this.lastReconcileAttemptKey = null;
+              return;
+            }
+          } else {
+            return;
+          }
+        }
+      }
       const catChanged = catNotModified ? false : !catalogEquals(this.catalog, incoming);
       // 首次获悉远端换局或同席重新认领时就撤旧读，不等清缓存、读本或 React 卸载。
       if (catChanged && this.stage === 'inGame' && (
@@ -2440,6 +2592,12 @@ export class AppState {
           this.requestTableResync();
           return;
         }
+        // 管理员在局中放行下一阅读阶段后，服务端通过 /tablet/catalog 透出最新 readingStages，
+        // 即使处于同局同角色（sameLiveGame === true）也必须实时同步解锁并刷新界面。
+        if (incoming.readingStages && !readingStagePlansEqual(this.readingStages, incoming.readingStages)) {
+          this.readingStages = incoming.readingStages;
+          dirty = true;
+        }
         if (this.applyTable(pubPayload, tablePayload)) {
           dirty = true;
         }
@@ -2448,6 +2606,35 @@ export class AppState {
         await this.flushQueuedCardViews(api);
       } else if (this.talkReads.acceptSnapshot(readTicket)) {
         dirty = true;
+      }
+
+      if (this.catalog.storyState === 'Ready' && (this.catalog.packageId || this.catalog.storyId || this.catalog.storyTitle)) {
+        const prevActive = this.activeStorySnapshot;
+        const sameStory = Boolean(
+          prevActive &&
+            ((this.catalog.packageId && prevActive.packageId === this.catalog.packageId) ||
+              (this.catalog.storyId && prevActive.storyId === this.catalog.storyId) ||
+              (this.catalog.storyTitle && prevActive.storyTitle === this.catalog.storyTitle)),
+        );
+        this.activeStorySnapshot = {
+          packageId: this.catalog.packageId ?? (sameStory ? prevActive?.packageId ?? null : null),
+          storyId: this.catalog.storyId ?? (sameStory ? prevActive?.storyId ?? null : null),
+          storyTitle: this.catalog.storyTitle,
+          sessionId: this.catalog.sessionId || null,
+          phaseId: this.catalog.phaseId || this.ui.phaseId || (sameStory ? prevActive?.phaseId ?? null : null),
+          generation: this.catalog.generation,
+          instanceId: this.catalog.taskIdentity?.instanceId ?? null,
+        };
+        this.lastReconcileAttemptKey = null;
+      } else if (this.catalog.storyState === 'None') {
+        const endedSessionId =
+          typeof catJson.endedSessionId === 'string' && catJson.endedSessionId.length > 0
+            ? catJson.endedSessionId
+            : null;
+        if (endedSessionId && this.activeStorySnapshot?.sessionId === endedSessionId) {
+          this.activeStorySnapshot = null;
+          this.lastReconcileAttemptKey = null;
+        }
       }
       if (token !== this.connectToken || api !== this.api) return;
 
@@ -2570,6 +2757,7 @@ export class AppState {
     if (incoming == null) return false;
     if (incoming.length === 0) {
       if (this._sessionId !== null) {
+        void this.readerNotes.bind(null, null);
         this.resetReaderAuthorization(true);
         this.resetCardViews();
         this._sessionId = null;
@@ -2613,7 +2801,7 @@ export class AppState {
     return false;
   }
 
-  private requestTableResync(): void {
+  private requestTableResync(silent = false): void {
     // 丢弃整轮，不采用任何一个不一致的响应。下次正常轮询重新请求目录、角色本及全部消息。
     this.api?.clearEtags();
     this.messages = [];
@@ -2633,7 +2821,9 @@ export class AppState {
     this.resetReaderAuthorization(true);
     this._readerAuthorizationPending = true;
     this.bookReloadPending = true;
-    this.pendingToast = '对局身份已变化，正在重新同步；若持续出现，请同时升级电脑和平板';
+    if (!silent) {
+      this.pendingToast = '对局身份已变化，正在重新同步；若持续出现，请同时升级电脑和平板';
+    }
     this.notify();
   }
 
@@ -2727,6 +2917,7 @@ export class AppState {
     this._readerAuthorizationPending = false;
     this.resetReaderAuthorization(true);
     this.myRoleId = null;
+    this.readingStages = null;
     this.openedPages = 0;
     this.page = 1;
     this.handbookPage = 1;
@@ -2764,6 +2955,7 @@ export class AppState {
       identity: null, pendingPage: null, busy: false,
     };
     if (progress) this.restoreProgress(this.readingProgress, progress);
+    this.readingStages = parseRoleReadingStagePlan(j.readingStages);
     this.confirmedReaderBook = j;
     return true;
   }
@@ -3234,7 +3426,13 @@ export class AppState {
       });
       const j = JSON.parse(await response.text()) as Record<string, unknown>;
       const ok = j.ok === true;
-      if (ok && api === this.api) await this.refreshAfterTransition();
+      const staleConflict =
+        response.status === 409 ||
+        j.code === 'STALE_CONTEXT' ||
+        j.code === 'STALE_REVISION' ||
+        j.code === 'STALE_SESSION' ||
+        j.code === 'ACTION_UNAVAILABLE';
+      if ((ok || staleConflict) && api === this.api) await this.refreshAfterTransition();
       return { ok, message: typeof j.message === 'string' ? j.message : '操作失败' };
     } catch {
       return { ok: false, message: '没连上电脑，请稍后再试' };
@@ -3322,6 +3520,21 @@ export class AppState {
       const response = await api.post('/tablet/administration', body);
       const data = JSON.parse(await response.text()) as Record<string, unknown>;
       const ok = data.ok === true;
+      if (ok && action === 'open' && packageId) {
+        this.activeStorySnapshot = {
+          packageId,
+          storyId: null,
+          storyTitle: '',
+          sessionId: null,
+          phaseId: null,
+          generation: this.catalog.generation,
+          instanceId: this.catalog.taskIdentity?.instanceId ?? null,
+        };
+        this.lastReconcileAttemptKey = null;
+      } else if (ok && action === 'end') {
+        this.activeStorySnapshot = null;
+        this.lastReconcileAttemptKey = null;
+      }
       if (api === this.api && (ok || data.code === 'STALE_SESSION' || data.code === 'STALE_CONTEXT')) {
         if (changing) await this.refreshAfterTransition();
         else await this.refreshNow();
@@ -3331,6 +3544,58 @@ export class AppState {
       return { ok: false, message: '未收到结果，请刷新后检查当前状态。' };
     } finally {
       if (resumeReads?.() && this.api === api) this.notify();
+    }
+  }
+
+  /**
+   * 断线重连时以平板当前激活剧本与阶段为准向后端发起对齐，
+   * 防止 PC 重启或残留旧状态反向覆盖平板。
+   */
+  private async reconcileActiveStory(
+    api: TabletApi,
+    active: ActiveStorySnapshot,
+  ): Promise<
+    | {
+        outcome: 'aligned';
+        packageId: string | null;
+        storyId: string | null;
+        sessionId: string | null;
+        phaseId: string | null;
+      }
+    | { outcome: 'not_found' }
+    | { outcome: 'transient_error' }
+  > {
+    if (this.reconcilingActiveStory) return { outcome: 'transient_error' };
+    this.reconcilingActiveStory = true;
+    try {
+      const response = await api.post('/tablet/reconcile', {
+        packageId: active.packageId,
+        storyId: active.storyId,
+        sessionId: active.sessionId,
+        phaseId: active.phaseId,
+        storyState: 'Ready',
+        operationId: `reconcile-${newRandomHex32()}`,
+      });
+      const data = JSON.parse(await response.text()) as Record<string, unknown>;
+      if (data.ok === true) {
+        const strOrNull = (value: unknown): string | null =>
+          typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+        return {
+          outcome: 'aligned',
+          packageId: strOrNull(data.packageId),
+          storyId: strOrNull(data.storyId),
+          sessionId: strOrNull(data.sessionId),
+          phaseId: strOrNull(data.phaseId),
+        };
+      }
+      if (response.status === 404 || data.code === 'NOT_FOUND') {
+        return { outcome: 'not_found' };
+      }
+      return { outcome: 'transient_error' };
+    } catch {
+      return { outcome: 'transient_error' };
+    } finally {
+      this.reconcilingActiveStory = false;
     }
   }
 
@@ -3771,6 +4036,117 @@ export class AppState {
     return access ? [...access.ends].filter(([, end]) => end > this.openedPages).map(([id]) => id) : [];
   }
 
+  /** 当前角色本受停读点约束的最大可拆封物理页码。 */
+  get allowedMaxPhysicalPage(): number {
+    const total = this.rolePageCount;
+    const plan = this.readingStages;
+    if (!plan || plan.stages.length <= 1) return total;
+    const bound = Math.max(1, plan.allowedMaxPage);
+    return total > 0 ? Math.min(total, bound) : bound;
+  }
+
+  /** 当前阶段的停读点信息与一键拆封目标（正文页码已扣除封面偏移）。 */
+  get currentStageUnsealInfo(): {
+    stageIndex: number;
+    stageId: string;
+    label: string;
+    startPage: number;
+    endPage: number;
+    displayEndPage: number;
+    allowedMaxPage: number;
+    completed: boolean;
+    hasNextStage: boolean;
+    stopEvidence: string | null;
+  } | null {
+    const plan = this.readingStages;
+    if (!plan || plan.stages.length === 0) return null;
+    const idx = Math.max(1, Math.min(plan.stages.length, plan.allowedStageIndex));
+    const stage = plan.stages[idx - 1];
+    if (!stage) return null;
+    const allowedMaxPage = this.allowedMaxPhysicalPage > 0
+      ? Math.min(stage.endPage, this.allowedMaxPhysicalPage)
+      : stage.endPage;
+    const offset = this.book?.coverPageOffset === 1 && this.rolePageCount > 1 ? 1 : 0;
+    const displayEndPage = Math.max(1, allowedMaxPage - offset);
+    return {
+      stageIndex: stage.stageIndex,
+      stageId: stage.stageId,
+      label: stage.label,
+      startPage: stage.startPage,
+      endPage: stage.endPage,
+      displayEndPage,
+      allowedMaxPage,
+      completed: this.openedPages >= allowedMaxPage,
+      hasNextStage: idx < plan.stages.length,
+      stopEvidence: stage.stopEvidence ?? null,
+    };
+  }
+
+  /**
+   * 一键批量拆封当前阶段（至本阶段停读边界页）。
+   * 严禁越过停读边界：越界请求直接拒绝，绝不污染本地 openedPages。
+   */
+  async openCurrentStage(
+    targetPhysicalPage?: number,
+  ): Promise<{ ok: boolean; boundaryExceeded?: boolean; openedPages: number }> {
+    const info = this.currentStageUnsealInfo;
+    if (!info) return { ok: false, openedPages: this.openedPages };
+    const requested = targetPhysicalPage !== undefined ? Math.trunc(targetPhysicalPage) : info.allowedMaxPage;
+    if (requested > info.allowedMaxPage) {
+      return { ok: false, boundaryExceeded: true, openedPages: this.openedPages };
+    }
+    if (info.completed || requested <= this.openedPages) {
+      return { ok: true, openedPages: this.openedPages };
+    }
+    const client = this.api;
+    if (client && !this.online) {
+      return { ok: false, openedPages: this.openedPages };
+    }
+    const task = captureTaskIdentity(this);
+    if (client && task) {
+      try {
+        const response = await client.post('/tablet/role/open-stage', { targetPage: requested });
+        let body: Record<string, unknown> | null = null;
+        try {
+          const parsed: unknown = JSON.parse(await response.text());
+          if (isRecord(parsed)) body = parsed;
+        } catch {
+          body = null;
+        }
+        if (!isTaskIdentityCurrent(this, task)) {
+          return { ok: false, openedPages: this.openedPages };
+        }
+        if (response.status === 409) {
+          const code = typeof body?.code === 'string' ? body.code : '';
+          return {
+            ok: false,
+            boundaryExceeded: code === 'STOP_POINT_BOUNDARY_EXCEEDED',
+            openedPages: this.openedPages,
+          };
+        }
+        if (
+          response.status !== 200 ||
+          !body ||
+          body.opened !== true ||
+          typeof body.openedPages !== 'number' ||
+          !Number.isSafeInteger(body.openedPages) ||
+          body.openedPages > info.allowedMaxPage
+        ) {
+          return { ok: false, openedPages: this.openedPages };
+        }
+        this.openedPages = Math.max(this.openedPages, body.openedPages);
+        this.notify();
+        void this.refreshBookAfterOpen(task);
+        return { ok: true, openedPages: this.openedPages };
+      } catch {
+        return { ok: false, openedPages: this.openedPages };
+      }
+    }
+    this.openedPages = Math.min(requested, info.allowedMaxPage);
+    this.notify();
+    return { ok: true, openedPages: this.openedPages };
+  }
+
   async openRound(roundId: string): Promise<boolean> {
     const task = captureTaskIdentity(this);
     const access = this.roundAccess();
@@ -3804,6 +4180,10 @@ export class AppState {
     const paging = readerPaging(this);
     if (bodyPage !== paging.opened + 1 || (this.rolePageCount > 0 && bodyPage > paging.count)) return false;
     const p = paging.sourcePage(bodyPage);
+    if (this.allowedMaxPhysicalPage > 0 && p > this.allowedMaxPhysicalPage) {
+      onRejected?.();
+      return false;
+    }
     const identity = captureTaskIdentity(this);
     if (client && identity) {
       const observeOpen = friction.request('unseal', Date.now(), p);
@@ -3863,6 +4243,7 @@ export class AppState {
       if (!j || !isTaskIdentityCurrent(this, identity) || j.roleId !== this.myRoleId ||
           (typeof j.openedPages === 'number' && j.openedPages < this.openedPages)) return;
       this.book = parseRoleBook(j);
+      this.readingStages = parseRoleReadingStagePlan(j.readingStages);
       this.confirmedReaderBook = j;
       await this.syncReaderCache(api, false);
       if (api !== this.api) return;

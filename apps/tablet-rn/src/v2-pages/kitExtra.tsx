@@ -20,6 +20,7 @@ import { APP_MOTION } from '../theme/appMotion';
 import { WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
 import { verticalColumns } from '../v2/fanLayout';
 import { Capsule, HoldDial, type HoldProps, Icon, type KeyDownEventLike, LiveStatusRegion, type LiveStatusMode, Rise, V2Pressable, VerticalText, useHoldGesture, webKeyProps } from '../v2/kit';
+import { V2_LAYERS } from '../v2/layers';
 import { COVER, SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { ExtraIcon, ExtraIconButton, type ExtraIconName, ModelLogo } from './icons';
 
@@ -332,14 +333,9 @@ export function PageDots({
         accessibilityLabel="上一项"
         accessibilityState={{ disabled: !canPrev }}
         disabled={!canPrev}
-        hitSlop={6}
         onPress={() => stepBy(-1)}
-        style={styles.pageStepBtn}
-      >
-        <Capsule radius={17} style={styles.pageStepCap}>
-          <Icon name="prv" size={16} color={c.ink} />
-        </Capsule>
-      </V2Pressable>
+        style={styles.srOnly}
+      />
       <GestureDetector gesture={pan}>
         <V2Pressable
           testID={testID}
@@ -367,14 +363,9 @@ export function PageDots({
         accessibilityLabel="下一项"
         accessibilityState={{ disabled: !canNext }}
         disabled={!canNext}
-        hitSlop={6}
         onPress={() => stepBy(1)}
-        style={styles.pageStepBtn}
-      >
-        <Capsule radius={17} style={styles.pageStepCap}>
-          <Icon name="nxt" size={16} color={c.ink} />
-        </Capsule>
-      </V2Pressable>
+        style={styles.srOnly}
+      />
     </View>
   );
 }
@@ -577,7 +568,7 @@ export function ChatAvatarThumb({
         />
       ) : (
         <Text allowFontScaling={false} style={{ fontFamily: SONG, fontWeight: '600', fontSize: size * 0.4, color: c.ink2 }}>
-          {[...(avatar.kind === 'image' ? avatar.fallbackName : avatar.name)][0] ?? '?'}
+          {[...(avatar.kind === 'image' ? avatar.fallbackName : avatar.name).trim()][0] ?? '角'}
         </Text>
       )}
     </View>
@@ -1085,14 +1076,27 @@ export function ReauthOverlay({ visible, label = '正在重新确认阅读授权
   );
 }
 
-/** 刚成为管理员提示：最外层、不可点击，对应 .anx */
-export function AdminNoticeBanner({ visible }: { visible: boolean }) {
+/** 刚成为管理员提示：不可点击、位于所有弹窗之下，对应 .anx */
+export function AdminNoticeBanner({
+  visible,
+  testID,
+  topOffset = 0,
+}: {
+  visible: boolean;
+  testID?: string;
+  topOffset?: number;
+}) {
   const { c, dt, w } = useV2();
   if (!visible) return null;
   return (
-    <View pointerEvents="none" style={[styles.anxWrap, { top: 76 + dt }]}>
+    <View
+      testID={testID ? `${testID}-wrap` : 'admin-notice-wrap'}
+      pointerEvents="none"
+      style={[styles.anxWrap, { top: 76 + dt + topOffset }]}
+    >
       <Rise from={22} duration={APP_MOTION.ringEnter.duration}>
         <View
+          testID={testID}
           accessibilityLiveRegion="polite"
           style={[styles.anxBox, { maxWidth: Math.round(w * 0.9), backgroundColor: mix(c.pop, 0.92), boxShadow: SHADOW.toast }]}
         >
@@ -1303,7 +1307,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    zIndex: 24,
+    zIndex: V2_LAYERS.floatingPill,
     alignItems: 'center',
   },
   floCap: {
@@ -1314,7 +1318,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    zIndex: 72,
+    zIndex: V2_LAYERS.adminBanner,
     alignItems: 'center',
   },
   anxBox: {
@@ -1355,7 +1359,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   reauthWrap: {
-    zIndex: 15,
+    zIndex: V2_LAYERS.reauth,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 18,
@@ -1369,22 +1373,6 @@ const styles = StyleSheet.create({
   },
   pageDotsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  pageStepBtn: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pageStepCap: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    paddingHorizontal: 0,
-    paddingVertical: 0,
-    gap: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },

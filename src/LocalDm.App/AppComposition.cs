@@ -191,7 +191,7 @@ public sealed class AppComposition : IDisposable
             System.Windows.Application.Current.Dispatcher);
         var tablet = new TabletJoinViewModel(
             feedSource,
-            speech: new TabletSpeechBridge(host, System.Windows.Application.Current.Dispatcher),
+            speech: new TabletSpeechBridge(host, System.Windows.Application.Current.Dispatcher, () => setup.SpeechSpeed),
             ui: new CurrentSessionTabletUiSource(feedSource, host.Session, System.Windows.Application.Current.Dispatcher)
             {
                 Host = host,
@@ -203,7 +203,9 @@ public sealed class AppComposition : IDisposable
             flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher),
             grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"),
             whisper: new TabletWhisperBridge(host, System.Windows.Application.Current.Dispatcher),
-            readingProgressStore: _context.Store as LocalDm.Core.Ports.IReadingProgressStore);
+            readingProgressStore: _context.Store as LocalDm.Core.Ports.IReadingProgressStore,
+            modelGateway: ModelGateway,
+            modelConfig: () => (setup.CurrentSettings.ModelId, setup.CurrentSettings.ModelProvider));
         host.Session.SetSeatStartGuard(() => tablet.CanStartWithSeats);
         host.AdminRoleNames = () => tablet.CurrentSeatState?.ConnectedDevices()
             .Where(d => d.IsAdmin && d.RoleId is not null)
@@ -244,13 +246,24 @@ public sealed class AppComposition : IDisposable
                 or nameof(HostViewModel.CuePlaybackCursor)
                 or nameof(HostViewModel.CountdownSnapshot)
                 or nameof(HostViewModel.HintTopics)
-                or nameof(HostViewModel.HintTopicStates))
+                or nameof(HostViewModel.HintTopicStates)
+                or nameof(HostViewModel.ShowOpeningSpeech)
+                or nameof(HostViewModel.ShowSuggestions)
+                or nameof(HostViewModel.CanReplay)
+                or nameof(HostViewModel.CanReplayPhaseScript))
             {
                 tablet.NotifyTabletEvent("state");
             }
             else if (e.PropertyName is nameof(HostViewModel.CurrentSpeechSentenceIndex))
             {
                 tablet.NotifyTabletEvent("speech");
+            }
+        };
+        setup.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(SetupViewModel.SpeechSpeed))
+            {
+                tablet.NotifyTabletEvent("state");
             }
         };
         setup.Tablet = tablet;
@@ -327,6 +340,7 @@ public sealed class AppComposition : IDisposable
             host.ApplySettingsTabletMentionOnly(saved.TabletMentionOnly);
             _dictation?.Configure(ToDictationOptions(saved));
             ApplyUiSettings?.Invoke(saved);
+            tablet.NotifyTabletEvent("state");
         };
 
         // 启动时先把上次的缩放与对话宽度交给窗口。
@@ -357,12 +371,19 @@ public sealed class AppComposition : IDisposable
             }
         };
 
-        // 导入建好一本：装进主持台，并把剧本库刷新一遍（新剧本要出现在列表里）。
+        // 导入建好一本：刷新剧本库。平板主控模式下切回书架并广播状态供平板选本，不从 PC 抢占切本；离线模式保持原行为。
         shell.ImportCompleted += async (_, package) =>
         {
             try
             {
                 await library.LoadAsync(CancellationToken.None);
+                if (tablet.IsRunning)
+                {
+                    tablet.NotifyTabletEvent("state");
+                    library.SetStatus($"已导入「{package.Title}」，请在平板端选本开局。");
+                    shell.ShowLibraryCommand.Execute(null);
+                    return;
+                }
                 await LoadCurrentPackageAsync(package);
                 shell.ShowHostCommand.Execute(null);
             }
@@ -374,6 +395,11 @@ public sealed class AppComposition : IDisposable
         };
         library.PackageOpened += async (_, package) =>
         {
+            if (tablet.IsRunning)
+            {
+                library.SetStatus("当前处于平板主控模式，请在平板端选本开局。");
+                return;
+            }
             try
             {
                 await LoadCurrentPackageAsync(package);
@@ -403,11 +429,20 @@ public sealed class AppComposition : IDisposable
         if (_tablet is null) { return; }
         await _tablet.StartAsync();
         var rows = _library?.AllPackages.ToArray() ?? [];
-        _ = Task.Run(() =>
+        _ = Task.Run(async () =>
         {
+            var currentSettings = Settings.Load();
             foreach (var row in rows.Where(r => r.Package.Tablet is null && !string.IsNullOrEmpty(r.FilePath)))
             {
-                try { LocalDm.Infrastructure.Import.TabletMaterials.Ensure(row.Package, row.FilePath); }
+                try
+                {
+                    await LocalDm.Infrastructure.Import.TabletMaterials.EnsureAsync(
+                        row.Package,
+                        row.FilePath,
+                        ModelGateway,
+                        currentSettings.ModelId,
+                        currentSettings.ModelProvider);
+                }
                 catch (Exception ex) { LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "后台补材料失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name))); }
             }
         });

@@ -336,6 +336,58 @@ describe('Wave 2A PC UI Remediation', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument()
   })
 
+  it('Round 3: PrivateClueCards 初始打开不预选卡片（保留完整扇形），点击卡片后进入选中态且默认发送仍可用', async () => {
+    const run = vi.fn(async () => true)
+    const snap = makeSnapshot({
+      session: {
+        ...makeSnapshot().session,
+        hasSession: true,
+        state: 'Playing',
+        roleIds: ['r1', 'r2'],
+        privateClueCards: [
+          { cardId: 'c1', groupName: '第一幕人物线索', label: '高木折浩', recipientRoleId: null, ratio: 0.71 },
+          { cardId: 'c2', groupName: '第一幕人物线索', label: '森田木果', recipientRoleId: null, ratio: 0.71 },
+        ],
+      },
+    })
+    const { container } = render(
+      <PrivateClueCards
+        session={snap.session}
+        seats={[
+          { roleId: 'r1', name: '高木折浩', joined: true, image: null, holding: false, device: '', admin: true, online: true },
+          { roleId: 'r2', name: '森田木果', joined: true, image: null, holding: false, device: '', admin: false, online: true },
+        ]}
+        compact={false}
+        run={run}
+        onClose={() => {}}
+      />,
+    )
+    const fan = container.querySelector('.fan')
+    expect(fan).not.toBeNull()
+    expect(fan!.classList.contains('has')).toBe(false)
+    const cards = container.querySelectorAll<HTMLButtonElement>('.fan .cd')
+    expect(cards).toHaveLength(2)
+    expect(cards[0].classList.contains('on')).toBe(false)
+    expect(cards[0].getAttribute('aria-pressed')).toBe('false')
+    expect(cards[1].classList.contains('on')).toBe(false)
+
+    // 未点卡片直接点击私发按钮仍使用第一张卡作为有效默认项
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ctrl-send-private-clue'))
+    })
+    expect(run).toHaveBeenCalledWith({
+      command: 'session.send-private-clue',
+      payload: { cardId: 'c1', roleId: 'r1' },
+    })
+
+    // 点击第二张卡片后才激活 .fan.has 与 .cd.on
+    fireEvent.click(cards[1])
+    expect(fan!.classList.contains('has')).toBe(true)
+    expect(cards[0].classList.contains('on')).toBe(false)
+    expect(cards[1].classList.contains('on')).toBe(true)
+    expect(cards[1].getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('Audit Round 1: V2ModelPicker 不渲染多余的 dialog-close 按钮，且设置诊断收到异步宿主结果后立即刷新且不重复文案', async () => {
     const run = vi.fn(async () => true)
     const initialSnap = makeSnapshot({

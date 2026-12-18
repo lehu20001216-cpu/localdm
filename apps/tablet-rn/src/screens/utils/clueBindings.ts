@@ -1,15 +1,49 @@
 import type { useAppState } from '../../data/AppStateContext';
-import type { ClueCard } from '../../data/models';
+import type { ClueCard, ClueGroupMeta } from '../../data/models';
+import { clueGroupFlowRank } from '../../utils/clueIndex';
 
-export function orderCards(cards: readonly ClueCard[]): ClueCard[] {
+export function orderCards(
+  cards: readonly ClueCard[],
+  clueGroups?: readonly ClueGroupMeta[],
+): ClueCard[] {
   const groups = new Map<string, ClueCard[]>();
-  for (const c of cards) {
+  const firstIndex = new Map<string, number>();
+  for (let i = 0; i < cards.length; i++) {
+    const c = cards[i]!;
+    if (!firstIndex.has(c.groupName)) firstIndex.set(c.groupName, i);
     const list = groups.get(c.groupName) ?? [];
     list.push(c);
     groups.set(c.groupName, list);
   }
+  const metaOrder = new Map<string, number>();
+  if (clueGroups) {
+    for (const g of clueGroups) {
+      if (g.rawKey) metaOrder.set(g.rawKey, g.sortOrder);
+    }
+  }
+  const groupKeys = [...groups.keys()];
+  const hasExplicitOrder = groupKeys.some(k => {
+    if (metaOrder.has(k)) return true;
+    const firstCard = groups.get(k)?.[0];
+    return typeof firstCard?.groupSortOrder === 'number';
+  });
+  const hasDirtyNames = groupKeys.some(k => /[\\/／]|^\d+[.\-_、]/u.test(k));
+  if (hasExplicitOrder || hasDirtyNames) {
+    groupKeys.sort((a, b) => {
+      const aSort = metaOrder.get(a) ?? groups.get(a)?.[0]?.groupSortOrder ?? null;
+      const bSort = metaOrder.get(b) ?? groups.get(b)?.[0]?.groupSortOrder ?? null;
+      if (aSort !== null && bSort !== null && aSort !== bSort) return aSort - bSort;
+      if (aSort !== null && bSort === null) return -1;
+      if (aSort === null && bSort !== null) return 1;
+      const aRank = clueGroupFlowRank(a);
+      const bRank = clueGroupFlowRank(b);
+      if (aRank !== bRank) return aRank - bRank;
+      return (firstIndex.get(a) ?? 0) - (firstIndex.get(b) ?? 0);
+    });
+  }
   const ordered: ClueCard[] = [];
-  for (const list of groups.values()) {
+  for (const key of groupKeys) {
+    const list = groups.get(key)!;
     const normal = list.filter((c) => !c.displayName.includes('秘密'));
     const secret = list.filter((c) => c.displayName.includes('秘密'));
     ordered.push(...normal, ...secret);

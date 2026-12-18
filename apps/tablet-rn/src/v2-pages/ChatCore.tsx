@@ -30,12 +30,13 @@ import {
 import type { ClueCard } from '../data/models';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
-import { clueMentions, extractClueFacets, matchesClue, matchesClueFacets } from '../utils/clueIndex';
+import { clueMentions, extractClueFacets, matchesClue, matchesClueFacets, resolveClueGroupLabel } from '../utils/clueIndex';
 import { ClueFace, ClueThumb, faceRatio, faceSide, type CardNode, type ClueImage, type V2Clue } from '../v2/ClueCard';
 import { ClueZoom, type Box } from '../v2/ClueZoom';
 import { FadeMask } from '../v2/FadeMask';
 import { Frame, type FrameProps, type V2Section } from '../v2/Frame';
 import { Capsule, Icon, IconButton, LiveStatusRegion, Rise, RoundButton, ScreenHeading, TextButton, Toast, V2Pressable, V2TextInput, useLiveAnnouncement } from '../v2/kit';
+import { V2_LAYERS } from '../v2/layers';
 import { SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
 import { ClueFanGallery } from './ClueFanGallery';
@@ -218,7 +219,7 @@ function splitInlineCardLinks(text: string): Array<{ type: 'text'; value: string
 }
 
 export function ChatCore(p: ChatCoreProps) {
-  const { c, w, h, tall, dt, db } = useV2();
+  const { c, w, h, tall, insets, dt, db, dl, dr } = useV2();
   const keyboardInset = useKeyboardInset();
 
   const [plusOpen, setPlusOpen] = useState(false);
@@ -479,9 +480,10 @@ export function ChatCore(p: ChatCoreProps) {
 
   const whisperHeaderShifted = p.section === 'whisper' && p.frame.network !== 'online';
   const adminBannerVisible = Boolean(p.adminNotice);
-  const chatW = Math.min(tall ? 738 : 880, w - 48);
-  const chatLeft = (w - chatW) / 2;
-  const chTop = 66 + dt + (whisperHeaderShifted ? 34 : 0) + (adminBannerVisible ? 54 : 0);
+  const topPillVisible = Boolean(p.downloadBanner || p.topOverlay);
+  const chatW = Math.min(tall ? 738 : 880, Math.max(280, w - 48 - dl - dr));
+  const chatLeft = dl + (w - dl - dr - chatW) / 2;
+  const chTop = 66 + dt + (whisperHeaderShifted ? 34 : 0) + (adminBannerVisible ? 54 : 0) + (topPillVisible ? 56 : 0);
   const chBottom = androidKeyboardVisible ? 148 : 208 + db;
   const chHeight = Math.max(200, h - chTop - chBottom);
   const maxListBottom = Math.max(0, h - chTop - 120);
@@ -493,6 +495,21 @@ export function ChatCore(p: ChatCoreProps) {
   const listLiftStyle = useAnimatedStyle(() => ({
     bottom: Math.min(maxListBottom, v2ChatListBottom(androidKeyboardVisible, keyboardInset.value, db)),
   }), [androidKeyboardVisible, db, keyboardInset, maxListBottom]);
+
+  const sheetBaseHeight = (p.availableCards.length > 0 ? 484 : 430) + db;
+  const sheetTopReserve = Math.max(16, insets.top + 12);
+  const sheetPadX = w < 640 ? 20 : 48;
+  const sheetKeyboardStyle = useAnimatedStyle(() => {
+    const kb = Math.max(0, keyboardInset.value);
+    const availH = Math.max(180, h - sheetTopReserve - kb);
+    const sheetH = Math.min(sheetBaseHeight, availH);
+    return {
+      bottom: kb,
+      height: sheetH,
+      maxHeight: availH,
+      paddingBottom: kb > 0 ? 8 : db,
+    };
+  }, [h, sheetTopReserve, sheetBaseHeight, db, keyboardInset]);
 
   const placeholderText = p.placeholderOverride
     ? p.placeholderOverride
@@ -523,6 +540,8 @@ export function ChatCore(p: ChatCoreProps) {
     !p.messages.some(m => m.kind === 'host' && m.proposal && !m.proposal.handled && (m.revealedCount == null || m.revealedCount >= [...m.text].length));
 
   const statusBarVisible = p.hostBusy || p.playback !== 'idle' || showAdvanceBar;
+  const staggerBackLatest = readingHistory && statusBarVisible && chatW < 620;
+  const backLatestBottom = staggerBackLatest ? 138 : 78;
 
   const { announce: announceChat, LiveRegion: chatLiveRegion } = useLiveAnnouncement({
     mode: 'status',
@@ -589,7 +608,7 @@ export function ChatCore(p: ChatCoreProps) {
       <Animated.View testID="chat-bottom-dock" pointerEvents="box-none" style={[styles.bottomDock, inputLiftStyle]}>
         {/* 回到最新按钮 .cap.jl */}
         {readingHistory && (
-          <View style={[styles.backLatestWrap, { right: chatLeft, bottom: 78 }]}>
+          <View testID="chat-back-latest-wrap" style={[styles.backLatestWrap, { right: chatLeft, bottom: backLatestBottom }]}>
             <V2Pressable
               testID="chat-back-latest"
               feedback="scale"
@@ -608,7 +627,7 @@ export function ChatCore(p: ChatCoreProps) {
 
         {/* 状态与推进控制浮条 .nb */}
         {statusBarVisible && (
-          <View pointerEvents="box-none" style={[styles.nbWrap, { bottom: 78 }]}>
+          <View testID="chat-nb-wrap" pointerEvents="box-none" style={[styles.nbWrap, { bottom: 78 }]}>
             <Rise from={22} duration={APP_MOTION.ringEnter.duration}>
               <Capsule
                 radius={26}
@@ -1037,176 +1056,181 @@ export function ChatCore(p: ChatCoreProps) {
           accessibilityLabel="选择要引用的线索"
           accessibilityViewIsModal
           testID="clue-attach-sheet"
-          style={[StyleSheet.absoluteFill, { zIndex: 61 }]}
+          style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.sheet }]}
         >
           <BackdropBlur opacity={0.6} blurPx={10} onPress={() => setSheetOpen(false)} label="关闭附卡抽屉" />
-          <Rise
-            from={80}
-            duration={APP_MOTION.sheetShift.duration}
+          <Animated.View
+            testID="clue-attach-sheet-panel"
             style={[
               styles.sheet,
               {
-                height: (p.availableCards.length > 0 ? 484 : 430) + db,
-                paddingBottom: db,
                 backgroundColor: mix(c.pop, 0.96),
                 boxShadow: `0 -30px 80px ${mix(c.bg, 0.45)}, 0 0 0 1px ${c.hair}`,
               },
+              sheetKeyboardStyle,
             ]}
           >
-            <View style={styles.sheetHd}>
-              <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>选择要引用的线索</Text>
-              <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 17, color: c.ink2 }}>
-                {p.availableCards.length === 0
-                  ? '暂无可附线索'
-                  : sheetDraftIds.length
-                    ? `已选 ${sheetDraftIds.length} / ${MAX_ATTACHED}`
-                    : `最多选 ${MAX_ATTACHED} 张`}
-              </Text>
-              <View style={{ flex: 1 }} />
-              <RoundButton
-                testID="clue-picker-confirm"
-                text="附上"
-                size={72}
-                fontSize={19}
-                disabled={p.availableCards.length === 0 || sheetDraftIds.length === 0}
-                onPress={commitSheet}
-              />
-            </View>
-            {p.availableCards.length > 0 && (
-              <View style={styles.sheetFilterBar}>
-                <View style={[styles.sheetSearch, { borderColor: sheetSearchFocused ? c.acc : c.ink3 }]}>
-                  <Icon name="find" size={18} color={c.ink2} />
-                  <V2TextInput
-                    testID="clue-picker-search-input"
-                    accessibilityLabel="搜索线索卡"
-                    value={sheetQuery}
-                    onChangeText={setSheetQuery}
-                    onFocusChange={setSheetSearchFocused}
-                    placeholder="搜索线索"
-                    placeholderTextColor={c.ink3}
-                    returnKeyType="search"
-                    autoCorrect={false}
-                    style={[styles.sheetSearchInput, { color: c.ink }]}
-                  />
-                  {!!sheetQuery && (
-                    <IconButton
-                      testID="clue-picker-search-clear"
-                      icon="x"
-                      size={14}
-                      label="清空线索搜索"
-                      style={{ width: 32, height: 32 }}
-                      onPress={() => setSheetQuery('')}
+            <Rise
+              from={80}
+              duration={APP_MOTION.sheetShift.duration}
+              style={styles.sheetInner}
+            >
+              <View style={[styles.sheetHd, { paddingLeft: sheetPadX + dl, paddingRight: Math.max(20, sheetPadX - 14) + dr }]}>
+                <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: w < 640 ? 22 : 26, color: c.ink }}>选择要引用的线索</Text>
+                <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: w < 640 ? 15 : 17, color: c.ink2 }}>
+                  {p.availableCards.length === 0
+                    ? '暂无可附线索'
+                    : sheetDraftIds.length
+                      ? `已选 ${sheetDraftIds.length} / ${MAX_ATTACHED}`
+                      : `最多选 ${MAX_ATTACHED} 张`}
+                </Text>
+                <View style={{ flex: 1 }} />
+                <RoundButton
+                  testID="clue-picker-confirm"
+                  text="附上"
+                  size={w < 640 ? 58 : 72}
+                  fontSize={w < 640 ? 17 : 19}
+                  disabled={p.availableCards.length === 0 || sheetDraftIds.length === 0}
+                  onPress={commitSheet}
+                />
+              </View>
+              {p.availableCards.length > 0 && (
+                <View style={[styles.sheetFilterBar, { paddingLeft: sheetPadX + dl, paddingRight: sheetPadX + dr }]}>
+                  <View style={[styles.sheetSearch, { width: w < 640 ? Math.min(168, Math.max(120, Math.floor(w * 0.36))) : 196, borderColor: sheetSearchFocused ? c.acc : c.ink3 }]}>
+                    <Icon name="find" size={18} color={c.ink2} />
+                    <V2TextInput
+                      testID="clue-picker-search-input"
+                      accessibilityLabel="搜索线索卡"
+                      value={sheetQuery}
+                      onChangeText={setSheetQuery}
+                      onFocusChange={setSheetSearchFocused}
+                      placeholder="搜索线索"
+                      placeholderTextColor={c.ink3}
+                      returnKeyType="search"
+                      autoCorrect={false}
+                      style={[styles.sheetSearchInput, { color: c.ink }]}
                     />
-                  )}
+                    {!!sheetQuery && (
+                      <IconButton
+                        testID="clue-picker-search-clear"
+                        icon="x"
+                        size={14}
+                        label="清空线索搜索"
+                        style={{ width: 32, height: 32 }}
+                        onPress={() => setSheetQuery('')}
+                      />
+                    )}
+                  </View>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.sheetChipsRow}
+                    style={styles.sheetChipsScroll}
+                  >
+                    <V2Pressable
+                      testID="clue-picker-filter-bookmarked"
+                      accessibilityLabel="仅看已收藏线索"
+                      {...toggleButtonA11y(sheetBookmarkedOnly)}
+                      onPress={() => setSheetBookmarkedOnly(v => !v)}
+                      style={[
+                        styles.sheetChip,
+                        {
+                          borderColor: sheetBookmarkedOnly ? c.acc : c.hair,
+                          backgroundColor: sheetBookmarkedOnly ? mix(c.acc, 0.16) : 'transparent',
+                        },
+                      ]}
+                    >
+                      <Icon name={sheetBookmarkedOnly ? 'starFill' : 'star'} size={14} color={sheetBookmarkedOnly ? c.acc : c.ink2} />
+                      <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: sheetBookmarkedOnly ? '700' : '500', color: sheetBookmarkedOnly ? c.acc : c.ink2 }}>已收藏</Text>
+                    </V2Pressable>
+                    {hasSheetFacets && sheetFacets.rounds.map(r => {
+                      const on = activeSheetRound === r;
+                      return (
+                        <V2Pressable
+                          key={`sr-${r}`}
+                          testID={`clue-picker-facet-round-${r}`}
+                          accessibilityLabel={`筛选回合：${r}`}
+                          {...toggleButtonA11y(on)}
+                          onPress={() => setSheetRound(on ? null : r)}
+                          style={[
+                            styles.sheetChip,
+                            { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
+                          ]}
+                        >
+                          <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{r}</Text>
+                        </V2Pressable>
+                      );
+                    })}
+                    {hasSheetFacets && sheetFacets.persons.map(person => {
+                      const on = activeSheetPerson === person;
+                      return (
+                        <V2Pressable
+                          key={`sp-${person}`}
+                          testID={`clue-picker-facet-person-${person}`}
+                          accessibilityLabel={`筛选人物：${person}`}
+                          {...toggleButtonA11y(on)}
+                          onPress={() => setSheetPerson(on ? null : person)}
+                          style={[
+                            styles.sheetChip,
+                            { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
+                          ]}
+                        >
+                          <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{person}</Text>
+                        </V2Pressable>
+                      );
+                    })}
+                  </ScrollView>
                 </View>
+              )}
+              {p.availableCards.length === 0 ? (
+                <View testID="clue-picker-empty" style={[styles.sheetBody, styles.sheetEmpty]}>
+                  <Text style={[styles.emptyTitle, { color: c.ink2 }]}>还没有可附上的线索卡</Text>
+                  <Text style={[styles.emptyHint, { color: c.ink3 }]}>等搜证获得线索后，可在这里选择并引用</Text>
+                </View>
+              ) : filteredSheetCards.length === 0 ? (
+                <View testID="clue-picker-no-match" style={[styles.sheetBody, styles.sheetEmpty]}>
+                  <Text style={[styles.emptyTitle, { color: c.ink2 }]}>没有匹配的线索卡</Text>
+                  <TextButton testID="clue-picker-filter-reset" text="清除筛选" on onPress={clearSheetFilters} />
+                </View>
+              ) : (
                 <ScrollView
+                  testID="clue-picker-card-strip"
                   horizontal
                   showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.sheetChipsRow}
-                  style={styles.sheetChipsScroll}
+                  contentContainerStyle={[styles.sheetRow, { paddingHorizontal: sheetPadX }]}
+                  style={styles.sheetBody}
                 >
-                  <V2Pressable
-                    testID="clue-picker-filter-bookmarked"
-                    accessibilityLabel="仅看已收藏线索"
-                    {...toggleButtonA11y(sheetBookmarkedOnly)}
-                    onPress={() => setSheetBookmarkedOnly(v => !v)}
-                    style={[
-                      styles.sheetChip,
-                      {
-                        borderColor: sheetBookmarkedOnly ? c.acc : c.hair,
-                        backgroundColor: sheetBookmarkedOnly ? mix(c.acc, 0.16) : 'transparent',
-                      },
-                    ]}
-                  >
-                    <Icon name={sheetBookmarkedOnly ? 'starFill' : 'star'} size={14} color={sheetBookmarkedOnly ? c.acc : c.ink2} />
-                    <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: sheetBookmarkedOnly ? '700' : '500', color: sheetBookmarkedOnly ? c.acc : c.ink2 }}>已收藏</Text>
-                  </V2Pressable>
-                  {hasSheetFacets && sheetFacets.rounds.map(r => {
-                    const on = activeSheetRound === r;
+                  {filteredSheetCards.map(card => {
+                    const picked = sheetDraftIds.includes(card.id);
+                    const cardH = card.ratio > 1 ? 164 : 230;
                     return (
-                      <V2Pressable
-                        key={`sr-${r}`}
-                        testID={`clue-picker-facet-round-${r}`}
-                        accessibilityLabel={`筛选回合：${r}`}
-                        {...toggleButtonA11y(on)}
-                        onPress={() => setSheetRound(on ? null : r)}
-                        style={[
-                          styles.sheetChip,
-                          { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
-                        ]}
-                      >
-                        <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{r}</Text>
-                      </V2Pressable>
-                    );
-                  })}
-                  {hasSheetFacets && sheetFacets.persons.map(person => {
-                    const on = activeSheetPerson === person;
-                    return (
-                      <V2Pressable
-                        key={`sp-${person}`}
-                        testID={`clue-picker-facet-person-${person}`}
-                        accessibilityLabel={`筛选人物：${person}`}
-                        {...toggleButtonA11y(on)}
-                        onPress={() => setSheetPerson(on ? null : person)}
-                        style={[
-                          styles.sheetChip,
-                          { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
-                        ]}
-                      >
-                        <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{person}</Text>
-                      </V2Pressable>
+                        <View
+                          key={card.id}
+                          style={[
+                            picked && {
+                              transform: [{ translateY: -20 }],
+                              borderRadius: 10,
+                              boxShadow: `0 0 0 4px ${c.acc}`,
+                            },
+                          ]}
+                        >
+                          <ClueThumb
+                            clue={card}
+                            height={cardH}
+                            radius={10}
+                            ring={false}
+                            shadow={!picked}
+                            image={p.clueImage}
+                            groupName={p.groupName(card.group)}
+                            onOpen={() => toggleSheetCard(card.id)}
+                          />
+                        </View>
                     );
                   })}
                 </ScrollView>
-              </View>
-            )}
-            {p.availableCards.length === 0 ? (
-              <View testID="clue-picker-empty" style={[styles.sheetScroll, styles.sheetEmpty]}>
-                <Text style={[styles.emptyTitle, { color: c.ink2 }]}>还没有可附上的线索卡</Text>
-                <Text style={[styles.emptyHint, { color: c.ink3 }]}>等搜证获得线索后，可在这里选择并引用</Text>
-              </View>
-            ) : filteredSheetCards.length === 0 ? (
-              <View testID="clue-picker-no-match" style={[styles.sheetScrollFiltered, styles.sheetEmpty]}>
-                <Text style={[styles.emptyTitle, { color: c.ink2 }]}>没有匹配的线索卡</Text>
-                <TextButton testID="clue-picker-filter-reset" text="清除筛选" on onPress={clearSheetFilters} />
-              </View>
-            ) : (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.sheetRow}
-                style={styles.sheetScrollFiltered}
-              >
-                {filteredSheetCards.map(card => {
-                  const picked = sheetDraftIds.includes(card.id);
-                  const cardH = card.ratio > 1 ? 164 : 230;
-                  return (
-                      <View
-                        key={card.id}
-                        style={[
-                          picked && {
-                            transform: [{ translateY: -20 }],
-                            borderRadius: 10,
-                            boxShadow: `0 0 0 4px ${c.acc}`,
-                          },
-                        ]}
-                      >
-                        <ClueThumb
-                          clue={card}
-                          height={cardH}
-                          radius={10}
-                          ring={false}
-                          shadow={!picked}
-                          image={p.clueImage}
-                          groupName={p.groupName(card.group)}
-                          onOpen={() => toggleSheetCard(card.id)}
-                        />
-                      </View>
-                  );
-                })}
-              </ScrollView>
-            )}
-          </Rise>
+              )}
+            </Rise>
+          </Animated.View>
         </WebDialogContainer>
       )}
 
@@ -1249,7 +1273,7 @@ export function ChatCore(p: ChatCoreProps) {
 
       {p.extraOverlay}
       {p.avatarPicker && <AvatarPickerModal {...p.avatarPicker} />}
-      <AdminNoticeBanner visible={Boolean(p.adminNotice)} />
+      <AdminNoticeBanner visible={Boolean(p.adminNotice)} topOffset={whisperHeaderShifted ? 36 : 0} />
     </View>
   );
 }
@@ -1356,11 +1380,16 @@ const MessageItem = React.memo(function MessageItem({
             );
           }
           const labelText = inner.slice(hit.from, hit.to);
+          const cleanHitGroup = resolveClueGroupLabel(
+            hit.card.groupName,
+            undefined,
+            groupName ? groupName(hit.card.groupName) : hit.card.groupDisplayName,
+          );
           elems.push(
             <Text
               key={`${keyPrefix}-b-${bi}-c-${hit.from}`}
               accessibilityRole="link"
-              accessibilityLabel={`查看 ${hit.card.groupName} ${hit.card.sourceOrder}`}
+              accessibilityLabel={`查看 ${cleanHitGroup} ${hit.card.sourceOrder}`}
               onPress={() => onOpenSingleClueId(hit.card.cardId)}
               style={{ color: c.acc, textDecorationLine: 'underline' }}
             >
@@ -1875,18 +1904,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   plusBackdrop: {
-    zIndex: 25,
+    zIndex: V2_LAYERS.menuBackdrop,
   },
   bottomDock: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
-    zIndex: 30,
+    zIndex: V2_LAYERS.bottomDock,
   },
   backLatestWrap: {
     position: 'absolute',
-    zIndex: 21,
+    zIndex: V2_LAYERS.floatingControl,
   },
   backLatestCap: {
     height: 52,
@@ -1896,7 +1925,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    zIndex: 21,
+    zIndex: V2_LAYERS.floatingControl,
     alignItems: 'center',
   },
   nbCap: {
@@ -1910,7 +1939,7 @@ const styles = StyleSheet.create({
   },
   ipWrap: {
     position: 'absolute',
-    zIndex: 22,
+    zIndex: V2_LAYERS.composer,
   },
   ipCap: {
     height: 64,
@@ -1945,7 +1974,7 @@ const styles = StyleSheet.create({
   },
   mentionBar: {
     position: 'absolute',
-    zIndex: 30,
+    zIndex: V2_LAYERS.bottomDock,
     flexDirection: 'row',
     paddingVertical: 12,
     paddingHorizontal: 18,
@@ -1960,7 +1989,7 @@ const styles = StyleSheet.create({
   },
   plusMenu: {
     position: 'absolute',
-    zIndex: 30,
+    zIndex: V2_LAYERS.bottomDock,
     borderRadius: 22,
     padding: 8,
   },
@@ -1979,21 +2008,24 @@ const styles = StyleSheet.create({
     bottom: 0,
     borderTopLeftRadius: 30,
     borderTopRightRadius: 30,
+    overflow: 'hidden',
+  },
+  sheetInner: {
+    flex: 1,
+    minHeight: 0,
   },
   sheetHd: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 24,
-    paddingTop: 20,
+    gap: 16,
+    paddingTop: 18,
     paddingLeft: 48,
     paddingRight: 34,
   },
-  sheetScroll: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 96,
-    height: 300,
+  sheetBody: {
+    flex: 1,
+    minHeight: 0,
+    marginTop: 12,
   },
   sheetFilterBar: {
     flexDirection: 'row',
@@ -2034,13 +2066,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-  },
-  sheetScrollFiltered: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 150,
-    height: 300,
   },
   sheetRow: {
     alignItems: 'center',

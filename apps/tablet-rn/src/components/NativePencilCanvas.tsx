@@ -70,6 +70,7 @@ export interface NativePencilCanvasProps {
   onPencilTouch?: (finger?: boolean) => void;
   onDismissDragUpdate?: (dy: number) => void;
   onDismissDragEnd?: (velocityY: number) => void;
+  onImageSize?: (width: number, height: number) => void;
 }
 
 /**
@@ -114,6 +115,7 @@ export function NativePencilCanvas({
   onPencilTouch,
   onDismissDragUpdate,
   onDismissDragEnd,
+  onImageSize,
 }: NativePencilCanvasProps) {
   const draft = useSyncExternalStore(
     NativePencilView ? noSubscription : inkNotes?.subscribeDraft ?? noSubscription,
@@ -180,6 +182,7 @@ export function NativePencilCanvas({
             paperTone={paperTone}
             contentFit={contentFit}
             onError={() => setFailedSourceKey(nativeSourceKey || '__error__')}
+            onImageSize={onImageSize}
             style={StyleSheet.absoluteFill}
           />
         ) : !backgroundStyle && !imageUrl ? (
@@ -273,6 +276,7 @@ export function NativePencilCanvas({
           paperTone={paperTone}
           contentFit={contentFit}
           onError={() => setFailedSourceKey(fallbackSourceKey || '__error__')}
+          onImageSize={onImageSize}
           style={StyleSheet.absoluteFill}
         />
       ) : (

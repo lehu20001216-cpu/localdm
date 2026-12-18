@@ -10,7 +10,7 @@ import { Capsule, Glow, HoldDial, IconButton, LiveStatusRegion, MainRegion, Scre
 import { MOTION, SHADOW, SONG, fade, useV2 } from '../v2/theme';
 import { DevicesModal, type DeviceItem } from './DevicesModal';
 import { ExtraIconButton } from './icons';
-import { PageDots, StoryCoverArt } from './kitExtra';
+import { AdminNoticeBanner, PageDots, StoryCoverArt } from './kitExtra';
 import { ReadingSettingsModal, type ReadingSettingsModalProps } from './ReadingSettingsModal';
 
 export interface LobbyRoleItem {
@@ -246,7 +246,7 @@ export function LobbyView(p: LobbyViewProps) {
 
   const statusText = p.hostAddress ? `已连 ${p.hostAddress}` : '已连主持电脑';
   const topBarBottom = 14 + insets.top + 52;
-  const stageTopPad = topBarBottom + Math.max(12, Math.round((tall ? 18 : 10) * s));
+  const stageTopPad = topBarBottom + Math.max(12, Math.round((tall ? 18 : 10) * s)) + (p.adminNotice ? 56 : 0);
   const stageBottomPad = Math.round(16 * s) + db;
   const stageH = Math.max(240, h - stageTopPad - stageBottomPad);
 
@@ -295,20 +295,10 @@ export function LobbyView(p: LobbyViewProps) {
         <Capsule>
           <IconButton disabled={locked} testID="lobby-change-pc-btn" icon="pc" label="换电脑" onPress={p.onChangePc} />
         </Capsule>
-        {(!p.adminNotice || w >= 800) && (
-          <Text numberOfLines={1} style={[styles.connLabel, { color: c.ink2 }]}>
-            {statusText}
-          </Text>
-        )}
-        <View pointerEvents="none" style={{ flex: 1, alignItems: 'center' }}>
-          {p.adminNotice && (
-            <Text testID="lobby-admin-notice" accessibilityLiveRegion="polite" numberOfLines={1}
-              accessibilityLabel="你是管理员，由你带大家进入下一环节"
-              style={[styles.connLabel, { color: c.ink }]}>
-              {w < 700 ? '你是管理员' : '你是管理员，由你带大家进入下一环节'}
-            </Text>
-          )}
-        </View>
+        <Text numberOfLines={1} style={[styles.connLabel, { color: c.ink2 }]}>
+          {statusText}
+        </Text>
+        <View pointerEvents="none" style={{ flex: 1 }} />
         <Capsule>
           <TextButton
             disabled={locked}
@@ -550,7 +540,7 @@ export function LobbyView(p: LobbyViewProps) {
                 pointerEvents="none"
               >
                 <Text style={[styles.pickLabel, { fontSize: Math.round(17 * s), color: c.ink2 }]}>
-                  {p.hasAdmin === false ? '请在电脑上选剧本' : '等管理员选剧本'}
+                  {p.hasAdmin === false ? '请在电脑端授予平板管理员权限后选本' : '等管理员选剧本'}
                 </Text>
               </View>
             )
@@ -606,7 +596,7 @@ export function LobbyView(p: LobbyViewProps) {
                 pointerEvents="none"
               >
                 <Text style={[styles.pickLabel, { fontSize: Math.round(17 * s), color: c.ink2 }]}>
-                  {p.hasAdmin === false ? '请在电脑上选剧本' : '等管理员选剧本'}
+                  {p.hasAdmin === false ? '请在电脑端授予平板管理员权限后选本' : '等管理员选剧本'}
                 </Text>
               </View>
             )
@@ -625,6 +615,7 @@ export function LobbyView(p: LobbyViewProps) {
       )}
 
       {p.settingsModal && <ReadingSettingsModal {...p.settingsModal} />}
+      <AdminNoticeBanner visible={Boolean(p.adminNotice)} testID="lobby-admin-notice" />
     </View>
   );
 }

@@ -189,6 +189,8 @@ function handleDocumentKeyDown(event: KeyboardEvent) {
   if (event.key === 'Tab') {
     const container = top.getContainer();
     if (!container) return;
+    const activeBefore = asHtmlElement(container.ownerDocument?.activeElement);
+    activeBefore?.removeAttribute('data-localdm-auto-focus');
     const focusables = getFocusableElements(container);
     if (focusables.length === 0) {
       event.preventDefault();
@@ -224,14 +226,24 @@ function syncKeydownListener() {
   }
 }
 
+function applyProgrammaticFocus(el: HTMLElement) {
+  el.setAttribute('data-localdm-auto-focus', '1');
+  const clear = () => {
+    el.removeAttribute('data-localdm-auto-focus');
+    el.removeEventListener('blur', clear);
+  };
+  el.addEventListener('blur', clear);
+  el.focus();
+}
+
 function focusInitialElement(container: HTMLElement, initialFocusEl: HTMLElement | null) {
   if (initialFocusEl && container.contains(initialFocusEl) && !isElementHidden(initialFocusEl)) {
-    initialFocusEl.focus();
+    applyProgrammaticFocus(initialFocusEl);
     return;
   }
   const focusables = getFocusableElements(container);
   if (focusables.length > 0) {
-    focusables[0]!.focus();
+    applyProgrammaticFocus(focusables[0]!);
   } else {
     container.focus?.();
   }

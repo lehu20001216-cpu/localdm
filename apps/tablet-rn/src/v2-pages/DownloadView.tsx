@@ -120,31 +120,38 @@ function MaterialPageThumbnail({ kind, paper, paperInk }: { kind: string; paper:
     return (
       <View testID="download-material-thumb-role" style={[StyleSheet.absoluteFill, styles.thumbFrame]}>
         <Svg width="100%" height="100%" viewBox="0 0 200 284" preserveAspectRatio="none">
-          <Rect x={0} y={0} width={200} height={284} rx={6} fill={paper} />
-          <Rect x={0} y={0} width={200} height={6} fill={mix(paperInk, 0.08)} />
-          {/* 顶部书名排版区 */}
-          <Rect x={54} y={24} width={92} height={6} rx={2} fill={inkSoft} />
-          <Rect x={30} y={38} width={140} height={16} rx={3} fill={inkHi} />
-          <Rect x={66} y={61} width={68} height={6} rx={2} fill={inkMid} />
-          {/* 中央插画框 */}
           <Defs>
-            <RadialGradient id="v2dlRoleArt" cx="50%" cy="45%" r="65%">
-              <Stop offset="0" stopColor={COVER.hi} stopOpacity={0.85} />
-              <Stop offset="0.7" stopColor={COVER.mid} stopOpacity={0.96} />
+            <RadialGradient id="v2dlRoleArt" cx="50%" cy="38%" r="72%">
+              <Stop offset="0" stopColor={COVER.hi} stopOpacity={0.86} />
+              <Stop offset="0.62" stopColor={COVER.mid} stopOpacity={0.96} />
               <Stop offset="1" stopColor={COVER.lo} stopOpacity={1} />
             </RadialGradient>
           </Defs>
-          <Rect x={24} y={84} width={152} height={114} rx={3} fill="url(#v2dlRoleArt)" stroke={inkRule} strokeWidth={1} />
-          <Circle cx={100} cy={138} r={34} fill={mix(COVER.ink, 0.14)} />
-          <Path d="M44 198 C66 164, 134 164, 156 198 Z" fill={mix(COVER.lo, 0.78)} />
-          <Circle cx={88} cy={146} r={11} fill={mix(COVER.ink, 0.52)} />
-          <Circle cx={114} cy={150} r={9} fill={mix(COVER.ink, 0.42)} />
+          {/* 暖纸封底与左侧书脊微影 */}
+          <Rect x={0} y={0} width={200} height={284} rx={6} fill={paper} />
+          <Rect x={0} y={0} width={8} height={284} fill={mix(paperInk, 0.06)} />
+          <Rect x={14} y={14} width={172} height={256} rx={3} fill="none" stroke={inkRule} strokeWidth={1} />
+          {/* 顶部书名排版区 */}
+          <Rect x={66} y={28} width={68} height={4.5} rx={2} fill={inkSoft} />
+          <Rect x={38} y={40} width={124} height={13} rx={2.5} fill={inkHi} />
+          <Line x1={58} y1={62} x2={142} y2={62} stroke={inkRule} strokeWidth={1} />
+          {/* 中央精装书封版画框 */}
+          <Rect x={28} y={76} width={144} height={124} rx={3} fill="url(#v2dlRoleArt)" stroke={inkRule} strokeWidth={1} />
+          <Rect x={35} y={83} width={130} height={110} rx={2} fill="none" stroke={COVER.rule} strokeWidth={0.9} />
+          {/* 古典藏书票菱形徽章与细线纹饰 */}
+          <Line x1={100} y1={95} x2={100} y2={181} stroke={COVER.rule} strokeWidth={0.8} />
+          <Line x1={49} y1={138} x2={151} y2={138} stroke={COVER.rule} strokeWidth={0.8} />
+          <Path d="M100 105 L127 138 L100 171 L73 138 Z" fill={mix(COVER.lo, 0.35)} stroke={mix(COVER.ink, 0.42)} strokeWidth={1} />
+          <Path d="M100 115 L119 138 L100 161 L81 138 Z" fill="none" stroke={COVER.rule} strokeWidth={0.85} />
+          <Circle cx={100} cy={138} r={10} fill={mix(COVER.ink, 0.16)} stroke={mix(COVER.ink, 0.46)} strokeWidth={0.9} />
+          <Circle cx={100} cy={138} r={2.5} fill={mix(COVER.ink, 0.6)} />
           {/* 角色名与底部出版落款 */}
-          <Rect x={76} y={214} width={48} height={8} rx={2} fill={inkMid} />
-          <Line x1={24} y1={246} x2={176} y2={246} stroke={inkRule} strokeWidth={1} />
-          <Rect x={24} y={256} width={34} height={5} rx={2} fill={inkSoft} />
-          <Rect x={72} y={256} width={56} height={5} rx={2} fill={inkSoft} />
-          <Rect x={142} y={256} width={34} height={5} rx={2} fill={inkSoft} />
+          <Rect x={72} y={214} width={56} height={7.5} rx={2} fill={inkMid} />
+          <Rect x={84} y={228} width={32} height={4.5} rx={2} fill={inkSoft} />
+          <Line x1={28} y1={246} x2={172} y2={246} stroke={inkRule} strokeWidth={1} />
+          <Rect x={28} y={255} width={30} height={4} rx={2} fill={inkSoft} />
+          <Rect x={74} y={255} width={52} height={4} rx={2} fill={inkSoft} />
+          <Rect x={142} y={255} width={30} height={4} rx={2} fill={inkSoft} />
         </Svg>
       </View>
     );
@@ -191,6 +198,16 @@ function MaterialPageThumbnail({ kind, paper, paperInk }: { kind: string; paper:
   );
 }
 
+function imageSourceKey(source: ImageSource | null): string | null {
+  if (!source) return null;
+  if (typeof source === 'string') return source;
+  if (typeof source === 'number') return `asset:${source}`;
+  if (typeof source === 'object' && 'uri' in source && typeof source.uri === 'string' && source.uri.length > 0) {
+    return source.uri;
+  }
+  return null;
+}
+
 function StackPreview({
   item,
   width,
@@ -214,11 +231,15 @@ function StackPreview({
   paperInkColor: string;
   gapBottom: number;
 }) {
-  const [failed, setFailed] = useState<ImageSource | null>(null);
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const imageKey = imageSourceKey(item.image);
   const pct = Math.max(0, Math.min(100, item.progress));
   const complete = pct >= 100;
   const activeLine = pct > 0 && pct < 100;
-  const hasImg = Boolean(item.image && failed !== item.image);
+  const hasImg = Boolean(item.image && (imageKey === null || failedUri !== imageKey));
+  const handleImageError = () => {
+    if (imageKey !== null) setFailedUri(imageKey);
+  };
   const clipH = Math.round((height * pct) / 100);
   const dimStyle = Platform.OS === 'web'
     ? isDay
@@ -253,7 +274,7 @@ function StackPreview({
             contentFit="cover"
             transition={0}
             cachePolicy="none"
-            onError={() => setFailed(item.image)}
+            onError={handleImageError}
             style={[
               StyleSheet.absoluteFill,
               { borderRadius: 6 },
@@ -268,7 +289,16 @@ function StackPreview({
 
         {/* 上层自底向上亮起的已存部分 */}
         {pct > 0 && (
-          <View style={[styles.clipMask, { height: clipH }]}>
+          <View
+            style={[
+              styles.clipMask,
+              {
+                height: clipH,
+                borderTopLeftRadius: complete ? 6 : 0,
+                borderTopRightRadius: complete ? 6 : 0,
+              },
+            ]}
+          >
             <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height }}>
               {hasImg && item.image ? (
                 <Image
@@ -276,6 +306,7 @@ function StackPreview({
                   contentFit="cover"
                   transition={0}
                   cachePolicy="none"
+                  onError={handleImageError}
                   style={[StyleSheet.absoluteFill, { borderRadius: 6 }]}
                 />
               ) : (
@@ -563,7 +594,8 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     overflow: 'hidden',
-    borderRadius: 6,
+    borderBottomLeftRadius: 6,
+    borderBottomRightRadius: 6,
   },
   scanLine: {
     position: 'absolute',

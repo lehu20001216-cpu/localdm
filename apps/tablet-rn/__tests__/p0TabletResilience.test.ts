@@ -574,6 +574,11 @@ describe('P0 平板零误报断线、背压调度、SSE 增量直推与本地优
         phaseTitle: '第二幕',
         phaseIndex: 2,
         revision: 2,
+        phases: [
+          { title: '第一幕', status: 'Done' },
+          { title: '第二幕', status: 'Current' },
+        ],
+        controls: [],
       })}\n\n`,
     );
 

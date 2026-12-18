@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Infrastructure.Import;
@@ -21,6 +22,63 @@ public static class TabletMaterials
 
     public static ScriptPackage Ensure(ScriptPackage package, string packagePath) =>
         EnsureCore(package, packagePath, force: false);
+
+    public static async Task<ScriptPackage> EnsureAsync(
+        ScriptPackage package,
+        string packagePath,
+        IMagpieGateway? gateway = null,
+        string? modelId = null,
+        string? modelProvider = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        if (gateway is null || string.IsNullOrWhiteSpace(modelId))
+        {
+            return await Task.Run(() => EnsureCore(package, packagePath, force: false), cancellationToken).ConfigureAwait(false);
+        }
+
+        if (package.Tablet is { ManifestVersion: TabletManifest.CurrentManifestVersion })
+        {
+            return package;
+        }
+
+        var assetsDir = AssetsDirectory(packagePath);
+        var sidecar = TabletPathValidation.ResolveSidecarPath(assetsDir, package.PackageId);
+        var accessControlledSidecar = TabletPathValidation.ResolveSidecarPath(assetsDir, package.PackageId, isPrivate: true);
+        var sheets = CardSheet.LoadAll(assetsDir);
+        var fingerprint = SourceFingerprint(package, sheets);
+        lock (GateFor(package.PackageId))
+        {
+            if (File.Exists(accessControlledSidecar))
+                return package with { Tablet = ReadUserSidecar(accessControlledSidecar, assetsDir, fingerprint, package.PackageId) };
+            if (TryRead(sidecar, assetsDir, fingerprint) is { } saved)
+                return package with { Tablet = saved };
+        }
+
+        var confirmed = package.Materials.Select(m => m.MaterialId).ToHashSet(StringComparer.Ordinal);
+        var manifest = await TabletPackagePreparer.PrepareAsync(
+            package,
+            assetsDir,
+            confirmed,
+            sheets,
+            gateway: gateway,
+            modelId: modelId,
+            modelProvider: modelProvider,
+            cacheBasePath: packagePath,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        lock (GateFor(package.PackageId))
+        {
+            if (SourceFingerprint(package, CardSheet.LoadAll(assetsDir)) != fingerprint)
+                throw new InvalidDataException("准备平板材料期间源内容已变化，请重新准备。");
+            Directory.CreateDirectory(assetsDir);
+            var hasPrivate = manifest.Cards.Values.Any(card => card.RequiresGrant);
+            PublishSidecar(hasPrivate ? accessControlledSidecar : sidecar, manifest with { SidecarSourceFingerprint = fingerprint });
+            File.Delete(hasPrivate ? sidecar : accessControlledSidecar);
+            LogPrepared(package.PackageId, manifest);
+            return package with { Tablet = manifest };
+        }
+    }
 
     private static ScriptPackage EnsureCore(ScriptPackage package, string packagePath, bool force)
     {

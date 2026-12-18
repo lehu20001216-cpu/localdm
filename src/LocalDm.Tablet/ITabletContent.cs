@@ -26,6 +26,12 @@ public interface ITabletContent
     /// <summary>卡目录：按名称列出全部卡，带分组与编号。</summary>
     IReadOnlyList<TabletCatalogItem> Cards { get; }
 
+    /// <summary>清洗并按游戏流程重排后的线索分组元数据；默认为空。</summary>
+    IReadOnlyList<OrganizedClueGroup> ClueGroups => [];
+
+    /// <summary>指定角色的停读点与连续阅读阶段划分；默认为空。</summary>
+    IReadOnlyList<RoleReadingStage> ReadingStagesFor(string roleId) => [];
+
     bool RequiresCardGrant(string cardId) => false;
 
     string? GetCardRecipientRoleId(string cardId) => null;

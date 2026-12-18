@@ -119,3 +119,160 @@ export function setCoverPosition(scopeKey: string, onCover: boolean): void {
 export function clearCoverPositionsForTest(): void {
   coverPositionByScope.clear();
 }
+
+export const READER_PAGE_RATIO = 461 / 652;
+export const READER_DOTS_BOTTOM_OFFSET = 66;
+export const READER_DOTS_HEIGHT = 40;
+export const READER_STAGE_BOTTOM_OFFSET = 118;
+export const READER_STAGE_UNSEAL_BOTTOM_OFFSET = 114;
+export const READER_STAGE_UNSEAL_HEIGHT = 42;
+export const READER_STAGE_UNSEAL_EXTRA_BOTTOM = 52;
+export const READER_PEN_RIGHT_OFFSET = 30;
+export const READER_PEN_WIDTH = 56;
+export const READER_PEN_GAP = 16;
+
+export interface ReaderStageLayoutInput {
+  width: number;
+  height: number;
+  dt?: number;
+  db?: number;
+  dl?: number;
+  dr?: number;
+  layout?: 'orig' | 'one' | 'two' | 'fit';
+  penBarOpen?: boolean;
+  hasTopStatusPill?: boolean;
+  /** 是否显示角色本阶段一键拆封栏（开启时在页码点上方额外预留安全区，避免遮挡剧本页底部） */
+  hasStageUnsealBar?: boolean;
+  /** 额外底部安全预留像素（与 hasStageUnsealBar 叠加或独立传入） */
+  extraBottomReserve?: number;
+  scale?: number;
+  /** 可选页面真实宽高比（width / height），传入后页面容器严格按该比例适配安全舞台，避免留白或裁边 */
+  pageAspectRatio?: number | null;
+}
+
+export interface ReaderStageLayout {
+  stageTop: number;
+  stageBottomReserve: number;
+  availableWidth: number;
+  availableHeight: number;
+  penLeft: number;
+  pageWidth: number;
+  pageHeight: number;
+  pageTop: number;
+  spreadScale: number;
+  fitWidth: number;
+  fitHeight: number;
+  fitViewHeight: number;
+}
+
+/**
+ * 将给定真实宽高比（width / height）的页面严格等比贴合在 (maxWidth, maxHeight) 安全区域内，
+ * 确保容器与图片边缘一一对齐，无多余留白边或裁切错位。
+ */
+export function computeFittedPageDimensions(
+  maxWidth: number,
+  maxHeight: number,
+  aspectRatio: number,
+): { width: number; height: number } {
+  const safeMaxW = Math.max(100, Math.floor(maxWidth));
+  const safeMaxH = Math.max(100, Math.floor(maxHeight));
+  const ratio = aspectRatio > 0 && Number.isFinite(aspectRatio) ? aspectRatio : READER_PAGE_RATIO;
+  if (safeMaxW / safeMaxH > ratio) {
+    const height = safeMaxH;
+    const width = Math.max(100, Math.min(safeMaxW, Math.round(height * ratio)));
+    return { width, height };
+  }
+  const width = safeMaxW;
+  const height = Math.max(100, Math.min(safeMaxH, Math.round(width / ratio)));
+  return { width, height };
+}
+
+/**
+ * 统一计算角色本与手册阅读舞台的安全几何区域：
+ * - 顶部避让 Frame 顶栏（bottom = 64 + dt）及悬浮状态胶囊（bottom = 118 + dt）
+ * - 底部避让 PageDots（top = h - (106 + db)）与 Frame 底部导航栏（top = h - (64 + db)）
+ * - 横向避让左右安全区与开启态悬浮画笔工具栏 PenToolbar（left = w - (86 + dr)）
+ */
+export function computeReaderStageLayout({
+  width,
+  height,
+  dt = 0,
+  db = 0,
+  dl = 0,
+  dr = 0,
+  layout = 'one',
+  penBarOpen = false,
+  hasTopStatusPill = false,
+  hasStageUnsealBar = false,
+  extraBottomReserve = 0,
+  scale,
+  pageAspectRatio,
+}: ReaderStageLayoutInput): ReaderStageLayout {
+  const safeW = Math.max(320, width);
+  const safeH = Math.max(320, height);
+  const tall = safeH > safeW;
+  const s =
+    scale ??
+    Math.max(
+      0.6,
+      Math.min(1.25, tall ? Math.min(safeW / 834, safeH / 1194) : Math.min(safeW / 1194, safeH / 834)),
+    );
+
+  const stageTop = (hasTopStatusPill ? 126 : 74) + dt;
+  const stageUnsealReserve = hasStageUnsealBar ? READER_STAGE_UNSEAL_EXTRA_BOTTOM : 0;
+  const normalizedExtraBottom =
+    typeof extraBottomReserve === 'number' && Number.isFinite(extraBottomReserve)
+      ? Math.max(0, extraBottomReserve)
+      : 0;
+  const stageBottomReserve =
+    READER_STAGE_BOTTOM_OFFSET + stageUnsealReserve + normalizedExtraBottom + db;
+  const availableHeight = Math.max(180, safeH - stageTop - stageBottomReserve);
+
+  const penLeft = safeW - (READER_PEN_RIGHT_OFFSET + READER_PEN_WIDTH + dr);
+  const minSidePadLeft = 24 + dl;
+  const minSidePadRight = penBarOpen
+    ? READER_PEN_RIGHT_OFFSET + READER_PEN_WIDTH + READER_PEN_GAP + dr
+    : 24 + dr;
+  const centeredSidePad = Math.max(minSidePadLeft, minSidePadRight);
+  const availableWidth = Math.max(180, safeW - centeredSidePad * 2);
+
+  const maxLeafWidth = layout === 'two' ? availableWidth / 2 : availableWidth;
+  const hasExplicitAspect =
+    typeof pageAspectRatio === 'number' && Number.isFinite(pageAspectRatio) && pageAspectRatio > 0;
+
+  let pageWidth: number;
+  let pageHeight: number;
+  if (hasExplicitAspect) {
+    const fitted = computeFittedPageDimensions(maxLeafWidth, availableHeight, pageAspectRatio);
+    pageWidth = fitted.width;
+    pageHeight = fitted.height;
+  } else {
+    const baseW = Math.round((tall ? 690 : 461) * s);
+    const baseH = Math.round((tall ? 976 : 652) * s);
+    const fitScale = Math.min(1, availableHeight / baseH, maxLeafWidth / baseW);
+    pageWidth = Math.max(100, Math.floor(baseW * fitScale));
+    pageHeight = Math.max(140, Math.floor(baseH * fitScale));
+  }
+  const pageTop = stageTop + Math.max(0, Math.floor((availableHeight - pageHeight) / 2));
+
+  const effectiveRatio = hasExplicitAspect ? pageAspectRatio : READER_PAGE_RATIO;
+  const fitWidth = Math.max(180, Math.min(940, Math.round(safeW * 0.92), availableWidth));
+  const fitHeight = Math.max(pageHeight, Math.round(fitWidth / effectiveRatio));
+  const fitViewHeight = availableHeight;
+
+  return {
+    stageTop,
+    stageBottomReserve,
+    availableWidth,
+    availableHeight,
+    penLeft,
+    pageWidth,
+    pageHeight,
+    pageTop,
+    spreadScale: 1,
+    fitWidth,
+    fitHeight,
+    fitViewHeight,
+  };
+}
+

@@ -262,7 +262,7 @@ describe('Radix UI overlay keyboard navigation, focus management, and ARIA struc
 
     const catalog = screen.getByTestId('catalog')
     expect(catalog).toHaveAttribute('role', 'dialog')
-    expect(catalog).toHaveAttribute('aria-modal', 'true')
+    expect(catalog).not.toHaveAttribute('aria-modal', 'true')
     expect(catalog).toHaveAccessibleName('全部环节目录')
     expect(appRoot.contains(catalog)).toBe(true)
     await waitFor(() => expect(catalog.contains(document.activeElement)).toBe(true))

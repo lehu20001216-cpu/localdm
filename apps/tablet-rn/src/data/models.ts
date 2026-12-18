@@ -12,10 +12,18 @@ export interface Role {
   seatArtImageKey?: string | null;
 }
 
+export interface ClueGroupMeta {
+  rawKey: string;
+  displayName: string;
+  sortOrder: number;
+}
+
 export interface ClueCard {
   cardId: string;
   displayName: string;
   groupName: string;
+  groupDisplayName?: string | null;
+  groupSortOrder?: number | null;
   sourceOrder: number;
   isAvailable: boolean;
   notReadyReason?: string | null;
@@ -70,10 +78,14 @@ export interface Catalog {
   sessionStarted?: boolean;
   storyTitle: string;
   storyState: string; // 'None' | 'Preparing' | 'Ready'
+  storyId?: string | null;
+  packageId?: string | null;
+  phaseId?: string | null;
   generation: number;
   sessionId: string | null;
   roles: Role[];
   cards: ClueCard[];
+  clueGroups?: ClueGroupMeta[];
   claimedRoles: Set<string>;
   mine: string | null;
   isAdmin: boolean;
@@ -96,6 +108,7 @@ export interface Catalog {
   hasCardViews: boolean;
   cardViews: Record<string, CardViewState>;
   avatars?: Record<string, string>;
+  readingStages?: RoleReadingStagePlan | null;
 }
 
 /** Only a fresh, server-issued offer can unlock the confirmation UI. */
@@ -116,6 +129,21 @@ export interface Block {
 export interface Chapter {
   title: string;
   blocks: Block[];
+}
+
+export interface RoleReadingStage {
+  stageIndex: number;
+  stageId: string;
+  label: string;
+  startPage: number;
+  endPage: number;
+  stopEvidence?: string | null;
+}
+
+export interface RoleReadingStagePlan {
+  allowedStageIndex: number;
+  allowedMaxPage: number;
+  stages: RoleReadingStage[];
 }
 
 export interface RoleBook {
@@ -524,6 +552,12 @@ export function parseClueCard(j: Record<string, unknown>): ClueCard {
     cardId: String(j.cardId ?? ''),
     displayName: String(j.displayName ?? ''),
     groupName: String(j.groupName ?? ''),
+    groupDisplayName: typeof j.groupDisplayName === 'string' && j.groupDisplayName.trim().length > 0
+      ? j.groupDisplayName.trim()
+      : null,
+    groupSortOrder: typeof j.groupSortOrder === 'number' && Number.isFinite(j.groupSortOrder)
+      ? Math.trunc(j.groupSortOrder)
+      : null,
     sourceOrder: typeof j.sourceOrder === 'number' ? Math.trunc(j.sourceOrder) : 0,
     isAvailable: j.isAvailable === true,
     notReadyReason: typeof j.notReadyReason === 'string' ? j.notReadyReason : null,
@@ -543,7 +577,18 @@ export function parseClueCard(j: Record<string, unknown>): ClueCard {
 export function parseCatalog(j: Record<string, unknown>): Catalog {
   const rolesRaw = Array.isArray(j.roles) ? j.roles : [];
   const cardsRaw = Array.isArray(j.cards) ? j.cards : [];
+  const clueGroupsRaw = Array.isArray(j.clueGroups) ? j.clueGroups : [];
+  const clueGroups: ClueGroupMeta[] = [];
+  for (const item of clueGroupsRaw) {
+    if (!isRecord(item) || typeof item.rawKey !== 'string' || !item.rawKey.trim()) continue;
+    const displayName = typeof item.displayName === 'string' ? item.displayName.trim() : '';
+    const sortOrder = typeof item.sortOrder === 'number' && Number.isFinite(item.sortOrder)
+      ? Math.trunc(item.sortOrder)
+      : clueGroups.length;
+    clueGroups.push({ rawKey: item.rawKey, displayName, sortOrder });
+  }
   const claimedRaw = Array.isArray(j.claimedRoles) ? j.claimedRoles : [];
+  const readingStages = parseRoleReadingStagePlan(j.readingStages);
   const avatarsRaw = j.avatars && typeof j.avatars === 'object' && !Array.isArray(j.avatars)
     ? (j.avatars as Record<string, unknown>)
     : {};
@@ -559,10 +604,14 @@ export function parseCatalog(j: Record<string, unknown>): Catalog {
     sessionStarted: typeof j.sessionStarted === 'boolean' ? j.sessionStarted : undefined,
     storyTitle: String(j.storyTitle ?? ''),
     storyState: typeof j.storyState === 'string' ? j.storyState : 'Ready',
+    storyId: typeof j.storyId === 'string' && j.storyId.length > 0 ? j.storyId : null,
+    packageId: typeof j.packageId === 'string' && j.packageId.length > 0 ? j.packageId : null,
+    phaseId: typeof j.phaseId === 'string' && j.phaseId.length > 0 ? j.phaseId : null,
     generation: typeof j.generation === 'number' ? Math.trunc(j.generation) : 0,
     sessionId: typeof j.sessionId === 'string' ? j.sessionId : null,
     roles: rolesRaw.map((r) => parseRole(r as Record<string, unknown>)),
     cards: cardsRaw.map((c) => parseClueCard(c as Record<string, unknown>)),
+    ...(clueGroups.length > 0 ? { clueGroups } : {}),
     claimedRoles: new Set(claimedRaw.map((x) => String(x))),
     mine: typeof j.mine === 'string' ? j.mine : null,
     isAdmin: j.isAdmin === true,
@@ -573,7 +622,35 @@ export function parseCatalog(j: Record<string, unknown>): Catalog {
     devices: Array.isArray(j.devices) ? j.devices as NonNullable<Catalog['devices']> : [],
     hasCardViews: Boolean(j.cardViews && typeof j.cardViews === 'object' && !Array.isArray(j.cardViews)),
     cardViews: parseCardViews(j.cardViews),
+    ...(readingStages ? { readingStages } : {}),
   };
+}
+
+export function parseRoleReadingStagePlan(raw: unknown): RoleReadingStagePlan | null {
+  if (!isRecord(raw) || !Array.isArray(raw.stages) || raw.stages.length === 0) return null;
+  const stages: RoleReadingStage[] = [];
+  for (let i = 0; i < raw.stages.length; i++) {
+    const item = raw.stages[i];
+    if (!isRecord(item)) return null;
+    const startPage = typeof item.startPage === 'number' && Number.isSafeInteger(item.startPage) ? item.startPage : 0;
+    const endPage = typeof item.endPage === 'number' && Number.isSafeInteger(item.endPage) ? item.endPage : 0;
+    if (startPage < 1 || endPage < startPage) return null;
+    const stageIndex = typeof item.stageIndex === 'number' && Number.isSafeInteger(item.stageIndex) && item.stageIndex >= 1
+      ? item.stageIndex
+      : i + 1;
+    const stageId = typeof item.stageId === 'string' && item.stageId.trim() ? item.stageId.trim() : `stage-${stageIndex}`;
+    const label = typeof item.label === 'string' && item.label.trim() ? item.label.trim() : `第 ${stageIndex} 阶段`;
+    const stopEvidence = typeof item.stopEvidence === 'string' && item.stopEvidence.trim() ? item.stopEvidence.trim() : null;
+    stages.push({ stageIndex, stageId, label, startPage, endPage, stopEvidence });
+  }
+  const allowedStageIndex = typeof raw.allowedStageIndex === 'number' && Number.isSafeInteger(raw.allowedStageIndex)
+    ? Math.max(1, Math.min(stages.length, raw.allowedStageIndex))
+    : 1;
+  const stageEnd = stages[allowedStageIndex - 1]!.endPage;
+  const allowedMaxPage = typeof raw.allowedMaxPage === 'number' && Number.isSafeInteger(raw.allowedMaxPage) && raw.allowedMaxPage >= 1
+    ? Math.min(raw.allowedMaxPage, stages[stages.length - 1]!.endPage)
+    : stageEnd;
+  return { allowedStageIndex, allowedMaxPage, stages };
 }
 
 export function parseRoleBook(j: Record<string, unknown>): RoleBook {

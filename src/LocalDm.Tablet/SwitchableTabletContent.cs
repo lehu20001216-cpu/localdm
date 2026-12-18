@@ -48,6 +48,11 @@ public sealed class SwitchableTabletContent : ITabletContent
 
     public IReadOnlyList<TabletCatalogItem> Cards => _snapshot.Inner?.Cards ?? [];
 
+    public IReadOnlyList<OrganizedClueGroup> ClueGroups => _snapshot.Inner?.ClueGroups ?? [];
+
+    public IReadOnlyList<RoleReadingStage> ReadingStagesFor(string roleId) =>
+        _snapshot.Inner?.ReadingStagesFor(roleId) ?? [];
+
     public bool RequiresCardGrant(string cardId) => _snapshot.Inner?.RequiresCardGrant(cardId) ?? false;
 
     public string? GetCardRecipientRoleId(string cardId) => _snapshot.Inner?.GetCardRecipientRoleId(cardId);
@@ -98,6 +103,13 @@ public sealed class SwitchableTabletContent : ITabletContent
     {
         SetKeepingSeats(content);
         return state is null ? Task.CompletedTask : state.ResetForReplayKeepingSeatsAsync();
+    }
+
+    /// <summary>原地替换当前就绪内容（如确认公开简介或角色介绍），保留全部座位、阅读进度与卡片授权并仅同步广播。</summary>
+    public void ReplaceContentInPlace(ITabletContent content, TabletSpikeState? state = null)
+    {
+        Set(content);
+        state?.SyncReadyContent();
     }
 
     public bool TryGetCardImage(

@@ -52,6 +52,7 @@ public sealed class TabletSpikeState
         Ready = 0,
         RoleChanged = 1,
         Rejected = 2,
+        BoundaryExceeded = 3,
     }
 
     public enum RoleBookPageCommitResult
@@ -59,6 +60,7 @@ public sealed class TabletSpikeState
         Committed = 0,
         RoleChanged = 1,
         PersistenceFailed = 2,
+        BoundaryExceeded = 3,
     }
 
     public enum CardInspectStatus
@@ -97,6 +99,38 @@ public sealed class TabletSpikeState
     // 持久化操作各自串行；只能先取持久化锁再短暂取状态锁，不能反向取锁。
     private readonly object _grantPersistenceGate = new();
     private readonly object _adminPersistenceGate = new();
+    private readonly object _reconcileOpsGate = new();
+    private readonly Dictionary<string, TabletReconcileResult> _reconcileOps = new(StringComparer.Ordinal);
+    private readonly Queue<string> _reconcileOpOrder = new();
+    private const int MaxReconcileOpCache = 128;
+
+    public bool TryGetReconcileResult(string operationId, out TabletReconcileResult result)
+    {
+        lock (_reconcileOpsGate)
+        {
+            return _reconcileOps.TryGetValue(operationId, out result!);
+        }
+    }
+
+    public void RecordReconcileResult(string operationId, TabletReconcileResult result)
+    {
+        if (string.IsNullOrWhiteSpace(operationId)) return;
+        lock (_reconcileOpsGate)
+        {
+            if (_reconcileOps.ContainsKey(operationId))
+            {
+                _reconcileOps[operationId] = result;
+                return;
+            }
+            while (_reconcileOpOrder.Count >= MaxReconcileOpCache)
+            {
+                var oldest = _reconcileOpOrder.Dequeue();
+                _reconcileOps.Remove(oldest);
+            }
+            _reconcileOps[operationId] = result;
+            _reconcileOpOrder.Enqueue(operationId);
+        }
+    }
     private readonly Action<string, string> _writeAdminFile;
     private readonly Action<string, string> _logWriter;
     private readonly TimeProvider _timeProvider;
@@ -456,6 +490,8 @@ public sealed class TabletSpikeState
                     Interlocked.Increment(ref _cardViewsVersion);
                     Interlocked.Increment(ref _stateVersion);
                     _cardGrants.Clear();
+                    _allowedReadingStageByRole.Clear();
+                    _globalAllowedReadingStage = 1;
                     _activeSessionId = null;
                     _startedSessionId = null;
                     var (storyState, inner) = ResolveActiveContent();
@@ -482,6 +518,7 @@ public sealed class TabletSpikeState
         int readyGeneration = 0;
         lock (_claimGate)
         {
+            Interlocked.Increment(ref _stateVersion);
             var (storyState, inner) = ResolveActiveContent();
             if (storyState == TabletStoryState.Ready && inner is not null)
             {
@@ -559,6 +596,8 @@ public sealed class TabletSpikeState
                     Interlocked.Increment(ref _cardViewsVersion);
                     Interlocked.Increment(ref _stateVersion);
                     _cardGrants.Clear();
+                    _allowedReadingStageByRole.Clear();
+                    _globalAllowedReadingStage = 1;
                     _activeSessionId = null;
                     _startedSessionId = null;
                     var (storyState, inner) = ResolveActiveContent();
@@ -2055,7 +2094,121 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>翻开第 page 页：只有紧接着的下一页能翻，返回是否翻开。</summary>
+    private readonly Dictionary<string, int> _allowedReadingStageByRole = new(StringComparer.Ordinal);
+    private int _globalAllowedReadingStage = 1;
+
+    /// <summary>获取角色当前允许拆封到的阅读阶段序号（1 起）。</summary>
+    public int GetAllowedReadingStageIndex(string roleId)
+    {
+        lock (_claimGate)
+        {
+            return GetAllowedReadingStageIndexLocked(roleId);
+        }
+    }
+
+    /// <summary>主持人/流程放行指定角色至目标阅读阶段（单调递增，不可回退）。</summary>
+    public void ReleaseReadingStage(string roleId, int stageIndex)
+    {
+        if (string.IsNullOrWhiteSpace(roleId) || stageIndex < 1)
+        {
+            return;
+        }
+
+        lock (_claimGate)
+        {
+            var current = GetAllowedReadingStageIndexLocked(roleId);
+            if (stageIndex > current)
+            {
+                _allowedReadingStageByRole[roleId] = stageIndex;
+                Interlocked.Increment(ref _stateVersion);
+            }
+        }
+    }
+
+    /// <summary>主持人/流程放行全部角色至目标阅读阶段（单调递增）。</summary>
+    public void ReleaseReadingStageForAll(int stageIndex)
+    {
+        if (stageIndex < 1)
+        {
+            return;
+        }
+
+        lock (_claimGate)
+        {
+            if (stageIndex > _globalAllowedReadingStage)
+            {
+                _globalAllowedReadingStage = stageIndex;
+                Interlocked.Increment(ref _stateVersion);
+            }
+        }
+    }
+
+    /// <summary>主持人/流程放行全部角色进入下一阅读阶段（单调递增），返回放行后的全局阶段序号。</summary>
+    public int ReleaseNextReadingStageForAll()
+    {
+        lock (_claimGate)
+        {
+            _globalAllowedReadingStage++;
+            Interlocked.Increment(ref _stateVersion);
+            return _globalAllowedReadingStage;
+        }
+    }
+
+    /// <summary>获取全局已放行的阅读阶段序号（1 起）。</summary>
+    public int GlobalAllowedReadingStage
+    {
+        get
+        {
+            lock (_claimGate)
+            {
+                return _globalAllowedReadingStage;
+            }
+        }
+    }
+
+    /// <summary>获取角色当前的停读区间列表、已放行阶段序号与服务端允许的最大拆封页码。</summary>
+    public (IReadOnlyList<RoleReadingStage> Stages, int AllowedStageIndex, int AllowedMaxPage) GetReadingStageBoundary(string roleId)
+    {
+        lock (_claimGate)
+        {
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready || activeContent is null ||
+                !activeContent.RoleBooks.TryGetValue(roleId, out var book))
+            {
+                return ([], 1, 0);
+            }
+
+            var stages = activeContent.ReadingStagesFor(roleId);
+            if (stages.Count == 0)
+            {
+                return ([], 1, book.SourcePageAssetIds.Count);
+            }
+
+            var allowedIndex = Math.Clamp(GetAllowedReadingStageIndexLocked(roleId), 1, stages.Count);
+            var allowedMaxPage = Math.Min(book.SourcePageAssetIds.Count, stages[allowedIndex - 1].EndPage);
+            return (stages, allowedIndex, allowedMaxPage);
+        }
+    }
+
+    private int GetAllowedReadingStageIndexLocked(string roleId) =>
+        _allowedReadingStageByRole.TryGetValue(roleId, out var roleStage)
+            ? Math.Max(roleStage, _globalAllowedReadingStage)
+            : _globalAllowedReadingStage;
+
+    private int AllowedMaxPageLocked(ITabletContent activeContent, string roleId, RoleBookText book)
+    {
+        var total = book.SourcePageAssetIds.Count;
+        var stages = activeContent.ReadingStagesFor(roleId);
+        if (stages.Count <= 1)
+        {
+            return total;
+        }
+
+        var allowedIndex = Math.Clamp(GetAllowedReadingStageIndexLocked(roleId), 1, stages.Count);
+        return Math.Min(total, stages[allowedIndex - 1].EndPage);
+    }
+
+    /// <summary>翻开第 page 页：只有紧接着的下一页且不超过当前停读边界时能翻，返回是否翻开。</summary>
     public bool OpenPage(string key, int page) => OpenPage(key, page, out _);
 
     public bool OpenPage(string key, int page, out string? roleId) => OpenPage(key, page, out roleId, out _);
@@ -2071,6 +2224,7 @@ public sealed class TabletSpikeState
             if (storyState != TabletStoryState.Ready || activeContent is null ||
                 session.RoleId is null || !activeContent.RoleBooks.TryGetValue(session.RoleId, out var book) ||
                 page < 1 || page > book.SourcePageAssetIds.Count ||
+                page > AllowedMaxPageLocked(activeContent, session.RoleId, book) ||
                 page != session.OpenedPages + 1)
             {
                 return false;
@@ -2083,8 +2237,91 @@ public sealed class TabletSpikeState
         }
     }
 
+    /// <summary>
+    /// 一键批量拆封当前阶段（或拆封至指定页）：原子持久化且幂等；
+    /// 严禁越过当前允许的停读点边界，越界请求必须强制拒绝且不污染已拆封状态。
+    /// </summary>
+    public async Task<(RoleBookPageCommitResult Result, int OpenedPages, int AllowedMaxPage)> CommitStageUnsealAsync(
+        string key,
+        string expectedRoleId,
+        int? requestedTargetPage,
+        Func<int, Task<bool>> persist,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(persist);
+        await _claimMutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            int targetPage;
+            int allowedMaxPage;
+            int currentOpened;
+            long claimEpoch;
+            ITabletContent activeContent;
+
+            lock (_claimGate)
+            {
+                var session = Session(key);
+                if (!string.Equals(session.RoleId, expectedRoleId, StringComparison.Ordinal))
+                {
+                    return (RoleBookPageCommitResult.RoleChanged, session.OpenedPages, 0);
+                }
+
+                var (storyState, resolved) = ResolveActiveContent();
+                if ((Content is SwitchableTabletContent switching && switching.IsTransitioning) ||
+                    storyState != TabletStoryState.Ready ||
+                    resolved is null ||
+                    !resolved.RoleBooks.TryGetValue(expectedRoleId, out var book))
+                {
+                    return (RoleBookPageCommitResult.RoleChanged, session.OpenedPages, 0);
+                }
+
+                activeContent = resolved;
+                claimEpoch = session.ClaimEpoch;
+                currentOpened = session.OpenedPages;
+                allowedMaxPage = AllowedMaxPageLocked(resolved, expectedRoleId, book);
+                targetPage = requestedTargetPage ?? allowedMaxPage;
+
+                if (targetPage < 1 || targetPage > book.SourcePageAssetIds.Count || targetPage > allowedMaxPage)
+                {
+                    return (RoleBookPageCommitResult.BoundaryExceeded, currentOpened, allowedMaxPage);
+                }
+
+                if (targetPage <= currentOpened)
+                {
+                    return (RoleBookPageCommitResult.Committed, currentOpened, allowedMaxPage);
+                }
+            }
+
+            if (!await persist(targetPage).ConfigureAwait(false))
+            {
+                return (RoleBookPageCommitResult.PersistenceFailed, currentOpened, allowedMaxPage);
+            }
+
+            lock (_claimGate)
+            {
+                var (storyState, resolved) = ResolveActiveContent();
+                if ((Content is SwitchableTabletContent switching && switching.IsTransitioning) ||
+                    storyState != TabletStoryState.Ready ||
+                    !ReferenceEquals(resolved, activeContent) ||
+                    !_sessions.TryGetValue(key, out var session) ||
+                    !string.Equals(session.RoleId, expectedRoleId, StringComparison.Ordinal) ||
+                    session.ClaimEpoch != claimEpoch)
+                {
+                    return (RoleBookPageCommitResult.RoleChanged, currentOpened, allowedMaxPage);
+                }
+
+                session.OpenedPages = Math.Max(session.OpenedPages, targetPage);
+                return (RoleBookPageCommitResult.Committed, session.OpenedPages, allowedMaxPage);
+            }
+        }
+        finally
+        {
+            _claimMutationGate.Release();
+        }
+    }
+
     // Called inside the same per-role lock used by single-page opening.
-    internal async Task<(RoleBookPageCommitResult Result, int Opened)> CommitReviewedRoundAsync(
+    internal async Task<(RoleBookPageCommitResult Result, int Opened, int AllowedMaxPage)> CommitReviewedRoundAsync(
         string key, TabletTaskIdentity expected, string liveId, string roundId, string? binding,
         IEpistemicLedgerWriter? writer, CancellationToken cancellationToken)
     {
@@ -2092,6 +2329,7 @@ public sealed class TabletSpikeState
         try
         {
             int target;
+            int allowedMaxPage;
             PackageTabletContent package;
             var roleId = expected.RoleId!;
             lock (_claimGate)
@@ -2100,27 +2338,33 @@ public sealed class TabletSpikeState
                     _sessions[key].RoundBinding != binding ||
                     ResolveActiveContent() is not (TabletStoryState.Ready, PackageTabletContent active) ||
                     active.ReviewedRoundsFor(roleId).FirstOrDefault(r => r.RoundId == roundId) is not { } round)
-                    return (RoleBookPageCommitResult.RoleChanged, 0);
+                    return (RoleBookPageCommitResult.RoleChanged, 0, 0);
 
                 package = active;
                 var opened = _sessions[key].OpenedPages;
+                allowedMaxPage = active.RoleBooks.TryGetValue(roleId, out var book)
+                    ? AllowedMaxPageLocked(active, roleId, book)
+                    : int.MaxValue;
+                if (round.EndPage > allowedMaxPage)
+                    return (RoleBookPageCommitResult.BoundaryExceeded, opened, allowedMaxPage);
+
                 target = Math.Max(opened, round.EndPage);
-                if (target == opened) return (RoleBookPageCommitResult.Committed, opened);
+                if (target == opened) return (RoleBookPageCommitResult.Committed, opened, allowedMaxPage);
             }
 
             // Do not cancel a write halfway if the tablet disconnects. A retry is idempotent.
             if (writer is null || !await writer.SetRoleBookPageProgressAsync(liveId, roleId, target, CancellationToken.None)
                     .ConfigureAwait(false))
-                return (RoleBookPageCommitResult.PersistenceFailed, 0);
+                return (RoleBookPageCommitResult.PersistenceFailed, 0, allowedMaxPage);
 
             lock (_claimGate)
             {
                 if (!IsTaskIdentityCurrentLocked(expected, key, liveId, requireLiveSession: true) ||
                     !ReferenceEquals(package, ResolveActiveContent().Content))
-                    return (RoleBookPageCommitResult.RoleChanged, 0);
+                    return (RoleBookPageCommitResult.RoleChanged, 0, allowedMaxPage);
                 var session = _sessions[key];
                 session.OpenedPages = Math.Max(session.OpenedPages, target);
-                return (RoleBookPageCommitResult.Committed, session.OpenedPages);
+                return (RoleBookPageCommitResult.Committed, session.OpenedPages, allowedMaxPage);
             }
         }
         finally { _claimMutationGate.Release(); }
@@ -2144,8 +2388,22 @@ public sealed class TabletSpikeState
 
             var (storyState, activeContent) = ResolveActiveContent();
             if (storyState != TabletStoryState.Ready || activeContent is null ||
-                session.RoleId is null || !activeContent.RoleBooks.TryGetValue(session.RoleId, out var book) ||
-                !book.CanUnseal(session.OpenedPages, page))
+                session.RoleId is null || !activeContent.RoleBooks.TryGetValue(session.RoleId, out var book))
+            {
+                return RoleBookPagePreparation.Rejected;
+            }
+
+            if (page < 1 || page > book.SourcePageAssetIds.Count)
+            {
+                return RoleBookPagePreparation.Rejected;
+            }
+
+            if (page > AllowedMaxPageLocked(activeContent, session.RoleId, book))
+            {
+                return RoleBookPagePreparation.BoundaryExceeded;
+            }
+
+            if (!book.CanUnseal(session.OpenedPages, page))
             {
                 return RoleBookPagePreparation.Rejected;
             }
@@ -2197,6 +2455,7 @@ public sealed class TabletSpikeState
             && string.Equals(session.RoleId, roleId, StringComparison.Ordinal)
             && session.ClaimEpoch == claimEpoch
             && activeContent.RoleBooks.TryGetValue(roleId, out var book)
+            && page <= AllowedMaxPageLocked(activeContent, roleId, book)
             && book.CanUnseal(session.OpenedPages, page);
     }
 
