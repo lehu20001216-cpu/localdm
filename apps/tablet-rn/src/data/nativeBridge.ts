@@ -23,6 +23,7 @@ export interface PencilKitNativeModule {
   clearSession(keepSessionKey?: string | null): Promise<void>;
   preloadImages(urls: string[], deviceHeader?: string | null, secretHeader?: string | null): Promise<void>;
   preloadDrawings?(sessionKey: string, roleId: string, pageKeys: string[]): Promise<void>;
+  listAnnotatedPages?(sessionKey: string, roleId: string): Promise<string[]>;
   resetZoom?(pageKey?: string | null): Promise<void>;
 }
 
@@ -270,6 +271,16 @@ export const PencilKitBridge = {
       await mod.preloadDrawings(sessionKey, roleId, pageKeys);
     } catch {
       // ignore
+    }
+  },
+  async listAnnotatedPages(sessionKey: string, roleId: string): Promise<string[]> {
+    const mod = getNativePencilKitModule();
+    if (!mod?.listAnnotatedPages) return [];
+    try {
+      const result = await mod.listAnnotatedPages(sessionKey, roleId);
+      return Array.isArray(result) ? result.filter((k): k is string => typeof k === 'string' && k.length > 0) : [];
+    } catch {
+      return [];
     }
   },
   async resetZoom(pageKey?: string | null): Promise<void> {

@@ -631,10 +631,26 @@ export function ReaderScreen({
     return prefetchAdjacentPages(app, pageKind, candidates.map(sourcePage), { scope: `reader:${pageKind}` });
   }, [app, app.online, app.networkImageVersion, app.pencilSessionKey, app.pencilRoleKey, currentPage, isRole, openedPages, pageCount, pageKind, sourcePage]);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const showToast = (msg: string) => {
+    if (!mountedRef.current) return;
     setToastMsg(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToastMsg(null), 2400);
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      if (mountedRef.current) setToastMsg(null);
+    }, 2400);
   };
 
   useEffect(() => {
@@ -1594,7 +1610,21 @@ export function ReaderScreen({
       onNavigate: go,
       onUnseal: n => {
         if (isRole && n === openedPages + 1 && n <= pageCount) {
-          app.openPage(n, () => { setCoverVisible(false); setCurrentPage(n); });
+          const accepted = app.openPage(
+            n,
+            () => {
+              if (!mountedRef.current) return;
+              setCoverVisible(false);
+              setCurrentPage(n);
+            },
+            () => {
+              if (!mountedRef.current) return;
+              showToast('拆封失败，请重新长按');
+            },
+          );
+          if (!accepted) {
+            showToast(app.online ? '这页暂时无法拆封，请重新长按' : '离线状态下无法拆封新页，请连上主机后重试');
+          }
         }
       },
       jumpOpen, onJump: setJumpVisible, penOpen: penBarOpen,

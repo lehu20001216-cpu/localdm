@@ -29,6 +29,11 @@ export function AmbientBackdrop({
         <>
           <Image
             source={{ uri: wallpaperUri }}
+            alt=""
+            accessibilityLabel=""
+            accessible={false}
+            accessibilityElementsHidden
+            importantForAccessibility="no"
             contentFit="cover"
             transition={150}
             cachePolicy="memory-disk"
@@ -61,6 +66,11 @@ export function AmbientBackdrop({
           {ambientSource ? (
             <Image
               source={ambientSource}
+              alt=""
+              accessibilityLabel=""
+              accessible={false}
+              accessibilityElementsHidden
+              importantForAccessibility="no"
               contentFit="cover"
               blurRadius={Platform.OS === 'web' ? 50 : 24}
               // 不设 recyclingKey：换页时旧图留到新图模糊好再淡过去，否则背景会闪一下

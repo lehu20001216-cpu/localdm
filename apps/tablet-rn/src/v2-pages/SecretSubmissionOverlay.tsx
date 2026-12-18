@@ -395,7 +395,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
                     <V2RoundButton
                       testID="secret-submit-btn"
                       text={p.sending ? '提交中' : '提交'}
-                      label="私密提交"
+                      label={p.sending ? '提交中，正在私密提交' : '提交，私密提交'}
                       size={96}
                       fontSize={p.sending ? 18 : 21}
                       disabled={submitDisabled}

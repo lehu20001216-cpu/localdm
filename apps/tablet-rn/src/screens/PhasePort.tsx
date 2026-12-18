@@ -3,6 +3,7 @@ import { useAppState } from '../data/AppStateContext';
 import type { AdminActionContext, PackageSummary, PhaseItem, UiControl } from '../data/models';
 import { HOLD_ACTION_MS } from '../components/usePhaseHold';
 import { playSfx } from '../utils/sfx';
+import { AdminTakeoverModal } from '../v2-pages/AdminTakeoverModal';
 import { PhaseDrawer } from '../v2-pages/PhaseDrawer';
 import { V2Screen } from './V2Screen';
 
@@ -26,6 +27,7 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [packages, setPackages] = useState<PackageSummary[] | null>(null);
   const [packageContext, setPackageContext] = useState<AdminActionContext | null>(null);
+  const [takeoverOpen, setTakeoverOpen] = useState(false);
 
   const mountedRef = useRef(true);
   const submittingRef = useRef(false);
@@ -59,6 +61,7 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
       setFeedback(null);
       setPackages(null);
       setPackageContext(null);
+      setTakeoverOpen(false);
     }
   }, [visible]);
 
@@ -75,6 +78,8 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
     if (!app.isAdmin) {
       setPackages(null);
       setPackageContext(null);
+    } else {
+      setTakeoverOpen(false);
     }
   }, [app.isAdmin]);
 
@@ -411,6 +416,21 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
           return ready;
         }}
         onSelectStory={handleSelectStory}
+        onRequestTakeover={!app.isAdmin ? () => {
+          playSfx('tap');
+          setTakeoverOpen(true);
+        } : undefined}
+      />
+      <AdminTakeoverModal
+        visible={takeoverOpen}
+        onClose={() => setTakeoverOpen(false)}
+        onSubmit={async (pin) => {
+          const result = await app.takeoverAdmin(pin);
+          if (result.ok) {
+            playSfx('done');
+          }
+          return result;
+        }}
       />
     </V2Screen>
   );

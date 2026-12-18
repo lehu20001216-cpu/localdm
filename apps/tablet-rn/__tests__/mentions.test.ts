@@ -82,4 +82,25 @@ describe('mentions pure functions', () => {
     ]);
     expect(splitMentions('纯文本', ['主持人'])).toEqual([{ text: '纯文本', isMention: false }]);
   });
+
+  test('splitMentions 缓存命中时每次重置 lastIndex 且兼容临时单名数组与无 @ 快速路径', () => {
+    const sharedNames = ['主持人', '林晚', '林晚秋'];
+    const a = splitMentions('@林晚秋 问 ＠林晚 和 @主持人', sharedNames);
+    const b = splitMentions('@林晚秋 问 ＠林晚 和 @主持人', sharedNames);
+    expect(b).toEqual(a);
+    expect(a.filter((s) => s.isMention).map((s) => s.name)).toEqual(['林晚秋', '林晚', '主持人']);
+
+    // 临时新建的单名数组走 fallback 缓存同样不串状态
+    expect(splitMentions('请 @林晚 回答', ['林晚']).filter((s) => s.isMention)).toEqual([
+      { text: '@林晚', isMention: true, name: '林晚' },
+    ]);
+    expect(splitMentions('请 ＠林晚 回答', ['林晚']).filter((s) => s.isMention)).toEqual([
+      { text: '＠林晚', isMention: true, name: '林晚' },
+    ]);
+
+    // 无 @ / ＠ 走快速路径
+    expect(splitMentions('普通句子没有任何提及', sharedNames)).toEqual([
+      { text: '普通句子没有任何提及', isMention: false },
+    ]);
+  });
 });

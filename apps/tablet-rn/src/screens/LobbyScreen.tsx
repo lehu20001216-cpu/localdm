@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppState } from '../data/AppStateContext';
 import type { AdminActionContext, PackageSummary } from '../data/models';
 import { playSfx } from '../utils/sfx';
+import { AdminTakeoverModal } from '../v2-pages/AdminTakeoverModal';
 import { LobbyView, circularOffset, type LobbyStoryItem } from '../v2-pages/LobbyView';
 import { publicCoverRoute } from '../data/publicStoryCover';
 import { usePublicStoryCovers } from './usePublicStoryCovers';
@@ -117,8 +118,11 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
         }}
         onHoldCancel={() => { action.current = null; }}
         onSelectStory={story => void open(story)}
-        onOpenSettings={controls.openSettings} settingsModal={controls.settings}
+        onOpenSettings={controls.openSettings}
+        onRequestTakeover={!app.isAdmin ? controls.openTakeover : undefined}
+        settingsModal={controls.settings}
         tip={tip} onDismissTip={() => setTip('')} />
+      <AdminTakeoverModal {...controls.takeoverModal} />
     </V2Screen>
   );
 }

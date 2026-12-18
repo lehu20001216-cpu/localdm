@@ -1,20 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AudioSourceLike } from './audioClipPlayback';
-
-type AudioPlayerLike = {
-  play(): void;
-  pause(): void;
-  seekTo(seconds: number): Promise<void> | void;
-};
-
-type AudioStatusLike = {
-  playing: boolean;
-  currentTime: number;
-  duration: number;
-  didJustFinish: boolean;
-  isLoaded?: boolean;
-  error?: string | null;
-};
+import type { AudioPlayerLike, AudioSourceLike, AudioStatusLike } from './audioClipPlayback';
 
 const emptyStatus: AudioStatusLike = {
   playing: false,
@@ -23,10 +8,15 @@ const emptyStatus: AudioStatusLike = {
   didJustFinish: false,
   isLoaded: false,
   error: null,
+  errorKind: null,
 };
 
 function resolveUri(source: AudioSourceLike): string {
   return typeof source === 'string' ? source : source?.uri ?? '';
+}
+
+function resolveHeaders(source: AudioSourceLike): Record<string, string> | undefined {
+  return typeof source === 'string' ? undefined : source?.headers;
 }
 
 /**
@@ -38,9 +28,15 @@ export function useAudioClipPlayback(source: AudioSourceLike): {
 } {
   const uri = resolveUri(source);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const uriRef = useRef(uri);
+  uriRef.current = uri;
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+  const probeSeqRef = useRef(0);
   const [status, setStatus] = useState<AudioStatusLike>(emptyStatus);
 
   useEffect(() => {
+    probeSeqRef.current += 1;
     if (!uri || typeof Audio === 'undefined') {
       audioRef.current = null;
       setStatus(emptyStatus);
@@ -57,6 +53,7 @@ export function useAudioClipPlayback(source: AudioSourceLike): {
       didJustFinish: false,
       isLoaded: false,
       error: null,
+      errorKind: null,
     });
 
     const sync = (overrides?: Partial<AudioStatusLike>) => {
@@ -71,25 +68,49 @@ export function useAudioClipPlayback(source: AudioSourceLike): {
         didJustFinish: element.ended,
         isLoaded: element.readyState >= 1 || duration > 0 || prev.isLoaded === true,
         error: prev.error,
+        errorKind: prev.errorKind,
         ...overrides,
       }));
     };
 
-    const onLoaded = () => sync({ isLoaded: true, error: null });
+    const onLoaded = () => sync({ isLoaded: true, error: null, errorKind: null });
     const onTime = () => sync();
-    const onPlay = () => sync({ didJustFinish: false, error: null });
+    const onPlay = () => sync({ didJustFinish: false, error: null, errorKind: null });
     const onPause = () => sync();
     const onEnded = () => sync({ playing: false, didJustFinish: true });
     const onError = () => {
       if (audioRef.current !== element) return;
+      const probeSeq = ++probeSeqRef.current;
       setStatus({
         playing: false,
         currentTime: 0,
         duration: 0,
         didJustFinish: false,
         isLoaded: false,
-        error: '音频加载失败 (404/network)',
+        error: '音频加载失败',
+        errorKind: 'network',
       });
+      if (typeof fetch !== 'function') return;
+      const headers = resolveHeaders(sourceRef.current);
+      void fetch(uri, {
+        method: 'HEAD',
+        ...(headers ? { headers } : {}),
+      })
+        .then((res) => {
+          if (audioRef.current !== element || probeSeqRef.current !== probeSeq) return;
+          if (res.status === 404 || res.status === 410) {
+            setStatus((prev) => ({
+              ...prev,
+              playing: false,
+              isLoaded: false,
+              error: `音频已过期 (${res.status})`,
+              errorKind: 'expired',
+            }));
+          }
+        })
+        .catch(() => {
+          // 离线或探测失败时保持 errorKind: 'network'，允许玩家重试。
+        });
     };
 
     element.addEventListener('loadedmetadata', onLoaded);
@@ -102,6 +123,7 @@ export function useAudioClipPlayback(source: AudioSourceLike): {
     element.addEventListener('error', onError);
 
     return () => {
+      probeSeqRef.current += 1;
       try {
         if (!element.paused) element.pause();
       } catch {
@@ -125,9 +147,20 @@ export function useAudioClipPlayback(source: AudioSourceLike): {
       play() {
         const element = audioRef.current;
         if (!element) return;
+        const seq = probeSeqRef.current;
         void Promise.resolve(element.play()).catch(() => {
-          if (audioRef.current !== element) return;
-          setStatus((prev) => ({ ...prev, playing: false, error: '浏览器拒绝或无法播放音频' }));
+          if (audioRef.current !== element || probeSeqRef.current !== seq) return;
+          setStatus((prev) => {
+            if (prev.errorKind === 'expired' || prev.errorKind === 'network') {
+              return prev.playing ? { ...prev, playing: false } : prev;
+            }
+            return {
+              ...prev,
+              playing: false,
+              error: '浏览器拒绝或无法播放音频',
+              errorKind: 'unknown',
+            };
+          });
         });
       },
       pause() {
@@ -149,6 +182,27 @@ export function useAudioClipPlayback(source: AudioSourceLike): {
           setStatus((prev) => ({ ...prev, currentTime: clamped, didJustFinish: false }));
         } catch {
           // ignore before metadata
+        }
+      },
+      reload() {
+        const element = audioRef.current;
+        if (!element) return;
+        probeSeqRef.current += 1;
+        setStatus((prev) => ({
+          ...prev,
+          playing: false,
+          didJustFinish: false,
+          isLoaded: false,
+          error: null,
+          errorKind: null,
+        }));
+        try {
+          if (uriRef.current && element.src !== uriRef.current) {
+            element.src = uriRef.current;
+          }
+          element.load();
+        } catch {
+          // ignore
         }
       },
     }),

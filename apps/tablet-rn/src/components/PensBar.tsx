@@ -15,6 +15,7 @@ import { playSfx } from '../utils/sfx';
 import { useNativePencilHistory } from '../utils/useNativePencilHistory';
 import { type KeyDownEventLike, webKeyProps } from '../utils/webKeyboard';
 import { AppIcon } from './AppIcon';
+import { sliderA11y } from './webAria';
 import { DesignGlowLayer } from './DesignOverlayLayers';
 import { GlassSurface } from './GlassSurface';
 import { StylusInkOverlay } from './StylusInkOverlay';
@@ -289,9 +290,13 @@ export function PensBar({
           <Pressable
             testID={`${testIdPrefix}-width-slider`}
             accessible
-            accessibilityRole="adjustable"
+            {...sliderA11y({
+              min: 10,
+              max: 100,
+              now: Math.round(widthRatio * 100),
+              text: `笔迹粗细 ${Math.round(widthRatio * 100)}%`,
+            })}
             accessibilityLabel="笔迹粗细"
-            accessibilityValue={{ min: 10, max: 100, now: Math.round(widthRatio * 100) }}
             accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
             onAccessibilityAction={(e) => {
               if (e.nativeEvent.actionName === 'increment') stepWidth(1);

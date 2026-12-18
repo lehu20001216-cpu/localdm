@@ -106,3 +106,21 @@ test.each([403, 409])('旧身份被拒绝 %i 后不再投递给新角色', async
   expect(inspect).toHaveBeenCalledTimes(1);
   expect(queue.has('a')).toBe(false);
 });
+
+test('clueMentions 缓存编译后的正则并保持精确匹配、消歧与尾数标签一致性', () => {
+  const digitSuffixCard = card('房间1', 2);
+  const cards = [...list, digitSuffixCard];
+  const sample = '请看深入线索 4、小甲的第2张、第二轮环境线索03、以及房间12和房间1-2。';
+
+  const first = clueMentions(sample, cards);
+  const second = clueMentions(sample, cards);
+  expect(second).toEqual(first);
+  expect(first.map(m => m.card)).toEqual([list[0], list[1], list[2], digitSuffixCard, digitSuffixCard]);
+  // 无数字文本快速返回空数组
+  expect(clueMentions('这里没有任何编号引用', cards)).toEqual([]);
+  // 同一 cards 数组再次调用对不同文本也能重置 lastIndex 正确命中
+  expect(clueMentions('深入线索 4 和 深入线索 04', cards).map(m => [m.from, m.to, m.card.cardId])).toEqual([
+    [0, 6, 'id4'],
+    [9, 16, 'id4'],
+  ]);
+});

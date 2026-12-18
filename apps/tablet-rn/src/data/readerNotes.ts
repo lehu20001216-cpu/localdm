@@ -4,6 +4,8 @@ import { APP_COLORS } from '../theme/appColors';
 
 export const SCRATCH_WRITE_DEBOUNCE_MS = 120;
 
+let nextEntrySeq = 0;
+
 const VALID_INK_TOOLS = new Set<InkTool>(['off', 'pen', 'highlighter', 'eraser']);
 
 function cloneInkStrokes(strokes: readonly InkStroke[]): InkStroke[] {
@@ -103,6 +105,56 @@ export interface NotebookEntry {
   phaseTitle?: string | null;
 }
 
+interface NotesRestoreData {
+  entries: NotebookEntry[];
+  draftText: string;
+  bookmarks: number[];
+}
+
+interface ActiveRestore {
+  done: Promise<void>;
+  ink: { pages: Promise<Map<number, InkStroke[]>>; replaced: Set<number> };
+  scratch: { pages: Promise<Map<number, InkStroke[]>>; replaced: Set<number> };
+  notes: Promise<NotesRestoreData>;
+  addedEntries: NotebookEntry[];
+  removedEntryIds: Set<string>;
+  draftEdited: boolean;
+  latestDraftText: string;
+  bookmarkOverrides: Map<number, boolean>;
+}
+
+function mergeNotebookEntries(
+  saved: readonly NotebookEntry[],
+  added: readonly NotebookEntry[],
+  removed: ReadonlySet<string>,
+): NotebookEntry[] {
+  const seen = new Set<string>();
+  const merged: NotebookEntry[] = [];
+  for (const entry of added) {
+    if (removed.has(entry.id) || seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    merged.push(entry);
+  }
+  for (const entry of saved) {
+    if (removed.has(entry.id) || seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    merged.push(entry);
+  }
+  return merged;
+}
+
+function mergeBookmarks(
+  saved: readonly number[],
+  overrides: ReadonlyMap<number, boolean>,
+): Set<number> {
+  const merged = new Set<number>(saved);
+  for (const [page, active] of overrides) {
+    if (active) merged.add(page);
+    else merged.delete(page);
+  }
+  return merged;
+}
+
 /**
  * 只有本局本人角色的笔记和降级手写笔迹进入内存；异步读取用 epoch 拦截切局迟到数据。
  */
@@ -112,15 +164,16 @@ export class ReaderNotes {
   private deviceId: string | null = null;
   private epoch = 0;
   private disposed = false;
-  private entryIndex = 0;
   private readonly byPage = new Map<number, InkStroke[]>();
   private readonly undoByPage = new Map<number, InkEdit[]>();
   private readonly redoByPage = new Map<number, InkEdit[]>();
   private _entries: NotebookEntry[] = [];
   private _draftText = '';
   private readonly _bookmarks = new Set<number>();
+  private readonly nativeAnnotatedPages = new Set<number>();
   private showcaseInMemory = false;
   private pendingWrites: Promise<void> = Promise.resolve();
+  private activeRestore: ActiveRestore | null = null;
   private restoringInk: { pages: Promise<Map<number, InkStroke[]>>; replaced: Set<number> } | null = null;
   private restoringScratch: { pages: Promise<Map<number, InkStroke[]>>; replaced: Set<number> } | null = null;
   private scratchWriteTimer: ReturnType<typeof setTimeout> | null = null;
@@ -199,14 +252,18 @@ export class ReaderNotes {
 
   toggleBookmark(page: number): boolean {
     if (this.disposed || !this.isBound || !Number.isSafeInteger(page) || page === 0) return false;
-    if (this._bookmarks.has(page)) {
-      this._bookmarks.delete(page);
-    } else {
+    const next = !this._bookmarks.has(page);
+    if (next) {
       this._bookmarks.add(page);
+    } else {
+      this._bookmarks.delete(page);
+    }
+    if (this.activeRestore) {
+      this.activeRestore.bookmarkOverrides.set(page, next);
     }
     this.notify();
     this.saveBookmarks();
-    return this._bookmarks.has(page);
+    return next;
   }
 
   entriesForPage(page: number): readonly NotebookEntry[] {
@@ -220,6 +277,11 @@ export class ReaderNotes {
         pages.add(page);
       }
     }
+    for (const page of this.nativeAnnotatedPages) {
+      if (Number.isSafeInteger(page) && page !== 0) {
+        pages.add(page);
+      }
+    }
     for (const entry of this._entries) {
       if (Number.isSafeInteger(entry.page) && entry.page !== 0) {
         pages.add(entry.page);
@@ -228,13 +290,52 @@ export class ReaderNotes {
     return pages;
   }
 
+  setNativeAnnotatedPages(pages: Iterable<number>): void {
+    if (this.disposed) return;
+    const next = new Set<number>();
+    for (const page of pages) {
+      if (Number.isSafeInteger(page) && page !== 0) {
+        next.add(page);
+      }
+    }
+    if (next.size === this.nativeAnnotatedPages.size) {
+      let unchanged = true;
+      for (const page of next) {
+        if (!this.nativeAnnotatedPages.has(page)) {
+          unchanged = false;
+          break;
+        }
+      }
+      if (unchanged) return;
+    }
+    this.nativeAnnotatedPages.clear();
+    for (const page of next) {
+      this.nativeAnnotatedPages.add(page);
+    }
+    this.notify();
+  }
+
+  setNativePageAnnotated(page: number, annotated: boolean): void {
+    if (this.disposed || !Number.isSafeInteger(page) || page === 0) return;
+    if (annotated) {
+      if (this.nativeAnnotatedPages.has(page)) return;
+      this.nativeAnnotatedPages.add(page);
+      this.notify();
+      return;
+    }
+    if (!this.nativeAnnotatedPages.delete(page)) return;
+    this.notify();
+  }
+
   setDraftText(text: string): void {
     if (this._draftText === text) return;
     this._draftText = text;
-    this.notify();
-    if (this.isBound) {
-      this.scheduleWrite(this.scopeKey('notebook-draft'), text);
+    if (this.activeRestore) {
+      this.activeRestore.draftEdited = true;
+      this.activeRestore.latestDraftText = text;
     }
+    this.notify();
+    this.saveDraft();
   }
 
   setShowcaseInMemory(on: boolean): void {
@@ -365,7 +466,7 @@ export class ReaderNotes {
     const nextRole = roleId && roleId.length > 0 ? roleId : null;
     const nextDevice = deviceId && deviceId.length > 0 ? deviceId : null;
     if (this.sessionId === nextSession && this.roleId === nextRole && this.deviceId === nextDevice) {
-      await Promise.all([this.restoringInk?.pages, this.restoringScratch?.pages]);
+      await this.activeRestore?.done;
       return;
     }
 
@@ -387,61 +488,130 @@ export class ReaderNotes {
     this._entries = [];
     this._draftText = '';
     this._bookmarks.clear();
+    this.nativeAnnotatedPages.clear();
     this.resetDraft();
     this.highlightedBlockId = null;
     this.tool = 'off';
-    const restoring = this.isBound ? {
-      pages: this.loadInkPages(this.scopeKey('ink') + '.page.'),
-      replaced: new Set<number>(),
-    } : null;
-    const restoringScratch = this.isBound ? {
-      pages: this.loadScratchPages(this.scratchScopeKey() + '.page.'),
-      replaced: new Set<number>(),
-    } : null;
-    this.restoringInk = restoring;
-    this.restoringScratch = restoringScratch;
-    this.notify();
-    if (!restoring || !restoringScratch) return;
 
-    const notebookKey = this.scopeKey('notebook');
-    const draftKey = this.scopeKey('notebook-draft');
-    const bookmarksKey = this.scopeKey('bookmarks');
-    const [savedPages, savedScratchPages] = await Promise.all([
-      restoring.pages,
-      restoringScratch.pages,
-    ]);
-    if (epoch !== this.epoch) return;
-    this.restoringInk = null;
-    this.restoringScratch = null;
-    // Ink written during a slow restore belongs above the saved page. Shift
-    // eraser indices by the same prefix so its undo restores the correct order.
-    for (const [page, saved] of savedPages) {
-      if (restoring.replaced.has(page) || !saved.length) continue;
-      this.byPage.set(page, [...saved, ...this.committedStrokesFor(page)]);
-      for (const history of [this.undoByPage, this.redoByPage]) {
-        for (const edit of history.get(page) ?? []) {
-          if (edit.kind === 'erase') for (const item of edit.removed) item.index += saved.length;
+    if (!this.isBound) {
+      this.activeRestore = null;
+      this.restoringInk = null;
+      this.restoringScratch = null;
+      this.notify();
+      return;
+    }
+
+    // Snapshot prior pending writes before starting reads so concurrent edits
+    // chained onto this.pendingWrites during restore cannot deadlock reads.
+    const priorWrites = this.pendingWrites.catch(() => {});
+    const ink = {
+      pages: this.loadInkPages(this.scopeKey('ink') + '.page.', priorWrites),
+      replaced: new Set<number>(),
+    };
+    const scratch = {
+      pages: this.loadScratchPages(this.scratchScopeKey() + '.page.', priorWrites),
+      replaced: new Set<number>(),
+    };
+    const notes = this.loadNotes(
+      this.scopeKey('notebook'),
+      this.scopeKey('notebook-draft'),
+      this.scopeKey('bookmarks'),
+      priorWrites,
+    );
+
+    const restore: ActiveRestore = {
+      done: Promise.resolve(),
+      ink,
+      scratch,
+      notes,
+      addedEntries: [],
+      removedEntryIds: new Set<string>(),
+      draftEdited: false,
+      latestDraftText: '',
+      bookmarkOverrides: new Map<number, boolean>(),
+    };
+    this.activeRestore = restore;
+    this.restoringInk = ink;
+    this.restoringScratch = scratch;
+    this.notify();
+
+    const run = (async () => {
+      const [savedPages, savedScratchPages, savedNotes] = await Promise.all([
+        restore.ink.pages,
+        restore.scratch.pages,
+        restore.notes,
+      ]);
+      if (epoch !== this.epoch) return;
+      if (this.activeRestore === restore) {
+        this.activeRestore = null;
+      }
+      if (this.restoringInk === ink) {
+        this.restoringInk = null;
+      }
+      if (this.restoringScratch === scratch) {
+        this.restoringScratch = null;
+      }
+
+      // Ink written during a slow restore belongs above the saved page. Shift
+      // eraser indices by the same prefix so its undo restores the correct order.
+      for (const [page, saved] of savedPages) {
+        if (ink.replaced.has(page) || !saved.length) continue;
+        this.byPage.set(page, [...saved, ...this.committedStrokesFor(page)]);
+        for (const history of [this.undoByPage, this.redoByPage]) {
+          for (const edit of history.get(page) ?? []) {
+            if (edit.kind === 'erase') for (const item of edit.removed) item.index += saved.length;
+          }
+        }
+        if (this.draftPage === page && this.eraseDraft) {
+          this.eraseDraft.visible = [...saved, ...this.eraseDraft.visible];
+          for (const item of this.eraseDraft.removed) item.index += saved.length;
+          this.notifyDraft();
         }
       }
-      if (this.draftPage === page && this.eraseDraft) {
-        this.eraseDraft.visible = [...saved, ...this.eraseDraft.visible];
-        for (const item of this.eraseDraft.removed) item.index += saved.length;
-        this.notifyDraft();
+
+      for (const [page, saved] of savedScratchPages) {
+        if (scratch.replaced.has(page) || !saved.length) continue;
+        this.scratchStrokes.set(page, [...saved, ...(this.scratchStrokes.get(page) ?? [])]);
       }
-    }
 
-    for (const [page, saved] of savedScratchPages) {
-      if (restoringScratch.replaced.has(page) || !saved.length) continue;
-      this.scratchStrokes.set(page, [...saved, ...(this.scratchStrokes.get(page) ?? [])]);
-    }
+      this._entries = mergeNotebookEntries(
+        savedNotes.entries,
+        restore.addedEntries,
+        restore.removedEntryIds,
+      );
+      this._draftText = restore.draftEdited ? restore.latestDraftText : savedNotes.draftText;
+      const mergedBookmarks = mergeBookmarks(savedNotes.bookmarks, restore.bookmarkOverrides);
+      this._bookmarks.clear();
+      for (const page of mergedBookmarks) {
+        this._bookmarks.add(page);
+      }
 
-    const rawNotebook = await getPref(notebookKey);
-    if (epoch !== this.epoch) return;
+      this.notify();
+    })();
+
+    restore.done = run;
+    await run;
+  }
+
+  private async loadNotes(
+    notebookKey: string,
+    draftKey: string,
+    bookmarksKey: string,
+    priorWrites: Promise<void>,
+  ): Promise<NotesRestoreData> {
+    await priorWrites;
+    const [rawNotebook, rawDraft, rawBookmarks] = await Promise.all([
+      getPref(notebookKey).catch(() => null),
+      getPref(draftKey).catch(() => null),
+      getPref(bookmarksKey).catch(() => null),
+    ]);
+
+    let entries: NotebookEntry[] = [];
     if (rawNotebook) {
       try {
         const parsed = JSON.parse(rawNotebook);
         if (Array.isArray(parsed)) {
-          this._entries = parsed.map((item) => ({
+          entries = parsed.map((item) => ({
             id: String(item.id ?? ''),
             page: Number(item.page ?? 1),
             text: String(item.text ?? ''),
@@ -456,12 +626,9 @@ export class ReaderNotes {
       }
     }
 
-    const rawDraft = await getPref(draftKey);
-    if (epoch !== this.epoch) return;
-    this._draftText = rawDraft ?? '';
+    const draftText = rawDraft ?? '';
 
-    const rawBookmarks = await getPref(bookmarksKey);
-    if (epoch !== this.epoch) return;
+    const bookmarks: number[] = [];
     if (rawBookmarks) {
       try {
         const parsed = JSON.parse(rawBookmarks);
@@ -469,7 +636,7 @@ export class ReaderNotes {
           for (const item of parsed) {
             const page = Number(item);
             if (Number.isSafeInteger(page) && page !== 0) {
-              this._bookmarks.add(page);
+              bookmarks.push(page);
             }
           }
         }
@@ -478,14 +645,12 @@ export class ReaderNotes {
       }
     }
 
-    if (epoch === this.epoch) {
-      this.notify();
-    }
+    return { entries, draftText, bookmarks };
   }
 
-  private async loadInkPages(inkPrefix: string): Promise<Map<number, InkStroke[]>> {
+  private async loadInkPages(inkPrefix: string, priorWrites: Promise<void>): Promise<Map<number, InkStroke[]>> {
     const pages = new Map<number, InkStroke[]>();
-    await this.pendingWrites;
+    await priorWrites;
     for (const key of await getAllPrefKeys()) {
       if (!key.startsWith(inkPrefix)) continue;
       const page = Number.parseInt(key.slice(inkPrefix.length), 10);
@@ -514,9 +679,9 @@ export class ReaderNotes {
     return pages;
   }
 
-  private async loadScratchPages(scratchPrefix: string): Promise<Map<number, InkStroke[]>> {
+  private async loadScratchPages(scratchPrefix: string, priorWrites: Promise<void>): Promise<Map<number, InkStroke[]>> {
     const pages = new Map<number, InkStroke[]>();
-    await this.pendingWrites.catch(() => {});
+    await priorWrites;
     let keys: readonly string[];
     try {
       keys = await getAllPrefKeys();
@@ -890,6 +1055,7 @@ export class ReaderNotes {
     if (this.draftPage === page) this.cancelStroke();
     this.restoringInk?.replaced.add(page);
     this.byPage.delete(page);
+    this.nativeAnnotatedPages.delete(page);
     this.undoByPage.delete(page);
     this.redoByPage.delete(page);
     this.clearRevision += 1;
@@ -931,13 +1097,17 @@ export class ReaderNotes {
     const hh = String(d.getHours()).padStart(2, '0');
     const mm = String(d.getMinutes()).padStart(2, '0');
     const entry: NotebookEntry = {
-      id: `${Date.now()}-${++this.entryIndex}`,
+      id: `${Date.now()}-${++nextEntrySeq}`,
       page,
       text: text.trim(),
       createdAt: `${hh}:${mm}`,
       phaseTitle: phaseTitle ?? undefined,
     };
     this._entries = [entry, ...this._entries];
+    if (this.activeRestore) {
+      this.activeRestore.addedEntries.unshift(entry);
+      this.activeRestore.removedEntryIds.delete(entry.id);
+    }
     this.notify();
     this.saveNotebook();
   }
@@ -946,7 +1116,7 @@ export class ReaderNotes {
     if (!this.isBound || quote.trim().length === 0) return;
     this.highlightedBlockId = blockId;
     const entry: NotebookEntry = {
-      id: `${Date.now()}-${++this.entryIndex}`,
+      id: `${Date.now()}-${++nextEntrySeq}`,
       page,
       text: '',
       blockId,
@@ -954,23 +1124,78 @@ export class ReaderNotes {
       createdAt: new Date().toISOString(),
     };
     this._entries = [entry, ...this._entries];
+    if (this.activeRestore) {
+      this.activeRestore.addedEntries.unshift(entry);
+      this.activeRestore.removedEntryIds.delete(entry.id);
+    }
     this.notify();
     this.saveNotebook();
   }
 
   removeEntry(id: string): void {
     this._entries = this._entries.filter((e) => e.id !== id);
+    if (this.activeRestore) {
+      this.activeRestore.removedEntryIds.add(id);
+      this.activeRestore.addedEntries = this.activeRestore.addedEntries.filter((e) => e.id !== id);
+    }
     this.notify();
     this.saveNotebook();
   }
 
   private saveNotebook(): void {
     if (!this.isBound || this.showcaseInMemory) return;
-    this.scheduleWrite(this.scopeKey('notebook'), JSON.stringify(this._entries));
+    const key = this.scopeKey('notebook');
+    const restoring = this.activeRestore;
+    if (restoring) {
+      const added = restoring.addedEntries.map((e) => ({ ...e }));
+      const removed = new Set(restoring.removedEntryIds);
+      this.pendingWrites = this.pendingWrites
+        .catch(() => {})
+        .then(async () => {
+          const saved = (await restoring.notes).entries;
+          const merged = mergeNotebookEntries(saved, added, removed);
+          await setPref(key, JSON.stringify(merged));
+        })
+        .catch(() => {});
+    } else {
+      this.scheduleWrite(key, JSON.stringify(this._entries));
+    }
+  }
+
+  private saveDraft(): void {
+    if (!this.isBound || this.showcaseInMemory) return;
+    const key = this.scopeKey('notebook-draft');
+    const restoring = this.activeRestore;
+    const text = this._draftText;
+    if (restoring) {
+      this.pendingWrites = this.pendingWrites
+        .catch(() => {})
+        .then(async () => {
+          await restoring.notes;
+          await setPref(key, text);
+        })
+        .catch(() => {});
+    } else {
+      this.scheduleWrite(key, text);
+    }
   }
 
   private saveBookmarks(): void {
     if (!this.isBound || this.showcaseInMemory) return;
-    this.scheduleWrite(this.scopeKey('bookmarks'), JSON.stringify([...this._bookmarks]));
+    const key = this.scopeKey('bookmarks');
+    const restoring = this.activeRestore;
+    if (restoring) {
+      const overrides = new Map(restoring.bookmarkOverrides);
+      this.pendingWrites = this.pendingWrites
+        .catch(() => {})
+        .then(async () => {
+          const saved = (await restoring.notes).bookmarks;
+          const merged = mergeBookmarks(saved, overrides);
+          await setPref(key, JSON.stringify([...merged]));
+        })
+        .catch(() => {});
+    } else {
+      this.scheduleWrite(key, JSON.stringify([...this._bookmarks]));
+    }
   }
 }

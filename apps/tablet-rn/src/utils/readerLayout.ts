@@ -3,6 +3,14 @@ export function readerInkPage(kind: 'role' | 'handbook' | 'truth', page: number)
   return kind === 'role' ? page : kind === 'truth' ? -2 * page : 1 - 2 * page;
 }
 
+export function parseNativeInkPageKey(pageKey: string): number | null {
+  const match = /^(role|handbook|truth)_(\d+)$/.exec(pageKey.trim());
+  if (!match) return null;
+  const page = Number.parseInt(match[2]!, 10);
+  if (!Number.isSafeInteger(page) || page <= 0) return null;
+  return readerInkPage(match[1] as 'role' | 'handbook' | 'truth', page);
+}
+
 export interface JumpGridLayout {
   dialogMaxWidth: number;
   contentWidth: number;
