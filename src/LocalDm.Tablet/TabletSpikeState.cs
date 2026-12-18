@@ -99,6 +99,38 @@ public sealed class TabletSpikeState
     // 持久化操作各自串行；只能先取持久化锁再短暂取状态锁，不能反向取锁。
     private readonly object _grantPersistenceGate = new();
     private readonly object _adminPersistenceGate = new();
+    private readonly object _reconcileOpsGate = new();
+    private readonly Dictionary<string, TabletReconcileResult> _reconcileOps = new(StringComparer.Ordinal);
+    private readonly Queue<string> _reconcileOpOrder = new();
+    private const int MaxReconcileOpCache = 128;
+
+    public bool TryGetReconcileResult(string operationId, out TabletReconcileResult result)
+    {
+        lock (_reconcileOpsGate)
+        {
+            return _reconcileOps.TryGetValue(operationId, out result!);
+        }
+    }
+
+    public void RecordReconcileResult(string operationId, TabletReconcileResult result)
+    {
+        if (string.IsNullOrWhiteSpace(operationId)) return;
+        lock (_reconcileOpsGate)
+        {
+            if (_reconcileOps.ContainsKey(operationId))
+            {
+                _reconcileOps[operationId] = result;
+                return;
+            }
+            while (_reconcileOpOrder.Count >= MaxReconcileOpCache)
+            {
+                var oldest = _reconcileOpOrder.Dequeue();
+                _reconcileOps.Remove(oldest);
+            }
+            _reconcileOps[operationId] = result;
+            _reconcileOpOrder.Enqueue(operationId);
+        }
+    }
     private readonly Action<string, string> _writeAdminFile;
     private readonly Action<string, string> _logWriter;
     private readonly TimeProvider _timeProvider;

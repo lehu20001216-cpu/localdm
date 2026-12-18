@@ -75,7 +75,9 @@ export type PcSeat={roleId:string;name:string;image:string|null;joined:boolean;h
 export type PcTabletTakeoverPin={activePin:string;countdown:string;statusText:string;isActive:boolean;isLockedOut:boolean;remainingAttempts:number}
 export type PcTabletFirewallState='Unknown'|'Checking'|'Ready'|'BlockedOrMissing'|'UnsupportedPlatform'|'Error'
 export type PcTabletFirewall={state:PcTabletFirewallState;statusText:string;hintText:string;commandText:string;isBusy:boolean;canConfigure:boolean}
-export type PcTabletState={seats?:PcSeat[]|null;running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];addressItems?:PcTabletAddress[]|null;selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[];takeoverPin?:PcTabletTakeoverPin|null;firewall?:PcTabletFirewall|null}
+export type PcTabletStoryControlMode='tablet-primary'|'pc-local'
+export type PcTabletSyncState='waiting-tablet'|'waiting-story'|'preparing'|'synced'
+export type PcTabletState={seats?:PcSeat[]|null;running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];addressItems?:PcTabletAddress[]|null;selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[];takeoverPin?:PcTabletTakeoverPin|null;firewall?:PcTabletFirewall|null;storyControlMode?:PcTabletStoryControlMode;syncState?:PcTabletSyncState;syncedStoryTitle?:string|null;syncedPhaseTitle?:string|null}
 export type PcShellSnapshot={page:'library'|'host'|'settings'|'wizard';session:PcSessionState;host:PcHostState;setup:PcSetupState;wizard:PcWizardState|null;tablet:PcTabletState|null}
 export type PcCommandReceipt={accepted:true;command:string}
 export const idempotentRetrySafeCommands=[
@@ -265,7 +267,9 @@ const seat=strictObject({roleId:str,name:str,image:nullable(seatImage),joined:bo
 const tabletTakeoverPin=object({activePin:str,countdown:str,statusText:str,isActive:bool,isLockedOut:bool,remainingAttempts:int})
 const tabletFirewallState:Validator=v=>v==='Unknown'||v==='Checking'||v==='Ready'||v==='BlockedOrMissing'||v==='UnsupportedPlatform'||v==='Error'
 const tabletFirewall=object({state:tabletFirewallState,statusText:str,hintText:str,commandText:str,isBusy:bool,canConfigure:bool})
-const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice),seats:nullable(array(seat)),addressItems:nullable(array(tabletAddress)),takeoverPin:nullable(tabletTakeoverPin),firewall:nullable(tabletFirewall)})(v)
+const tabletStoryControlMode:Validator=v=>v==='tablet-primary'||v==='pc-local'
+const tabletSyncState:Validator=v=>v==='waiting-tablet'||v==='waiting-story'||v==='preparing'||v==='synced'
+const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice),seats:nullable(array(seat)),addressItems:nullable(array(tabletAddress)),takeoverPin:nullable(tabletTakeoverPin),firewall:nullable(tabletFirewall),storyControlMode:tabletStoryControlMode,syncState:tabletSyncState,syncedStoryTitle:nullable(str),syncedPhaseTitle:nullable(str)})(v)
 const snapshot=object({page:v=>v==='library'||v==='host'||v==='settings'||v==='wizard',session,host,setup,wizard:nullable(wizard),tablet:nullable(tablet)})
 const mineruReadinessProbeData:Validator=strictObject(
   {available:bool},
