@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { TooltipProvider } from './components/primitives/tooltip'
+import { ProductionLibrary } from './ProductionLibraryScreen'
 import { ProductionSettings, ProductionShell } from './ProductionShell'
 import type { PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
@@ -399,5 +400,77 @@ describe('PC UI 无障碍修复回归测试', () => {
       expect(sizeBtn).toHaveTextContent('字')
       expect(sizeBtn).toHaveAccessibleName(/^字/)
     }
+  })
+
+  it('剧本库被动锁定主按钮与原件切换按钮满足 WCAG 2.5.3 Label in Name', async () => {
+    const libraryRow = {
+      key: { packageId: 'pkg-a11y', packageVersion: '1.0', identity: 'id-a11y' },
+      title: '合成无障碍剧本',
+      playerCount: 5,
+      canStart: true,
+    }
+    const adapter = {
+      listLibrary: async () => [libraryRow],
+      previewLibrary: async () => ({
+        ...libraryRow,
+        materialCount: 4,
+        synopsis: '一段测试简介',
+        roles: [{ name: '林医生', description: '值班医生' }],
+        phases: [{ title: '开场' }],
+      }),
+      getIntroReview: async () => ({
+        key: libraryRow.key,
+        synopsisText: '一段测试简介',
+        synopsisStatus: 'confirmed' as const,
+        synopsisSources: [{ fileId: 'f1', pageNumber: 1, fileName: '公开.pdf' }],
+        clueSources: [],
+        roles: [{ roleId: 'r1', displayName: '林医生', description: '值班医生', status: 'confirmed' as const, imageUrl: null, sources: [] }],
+      }),
+      previewSourceThumbnail: async () => ({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }),
+      selectLibrary: async () => ({ accepted: true, command: 'library.select' }),
+      command: async (req: { command: string }) => ({ accepted: true, command: req.command }),
+    } as unknown as WebView2Adapter
+
+    const tablet: PcShellSnapshot['tablet'] = {
+      running: true,
+      storyControlMode: 'tablet-primary',
+      summary: '1 / 5',
+      status: '已开',
+      error: null,
+      localUrl: 'http://10.0.12.8:5189/',
+      joinedRoles: [],
+      addresses: ['http://10.0.12.8:5189/'],
+      selectedAddress: 'http://10.0.12.8:5189/',
+      roles: [],
+      grantStatus: '',
+      devices: [],
+      seats: [],
+    }
+
+    render(
+      <ProductionLibrary
+        adapter={adapter}
+        run={async () => true}
+        tablet={tablet}
+      />,
+    )
+
+    // passiveLocked 状态下，#gocta 可见文案为「平板主控」，可访问名称以「平板主控」开头
+    const ctaBtn = await screen.findByTestId('shelf-detail-cta')
+    expect(ctaBtn).toHaveTextContent('平板主控')
+    expect(ctaBtn).toHaveAccessibleName('平板主控，由平板端选本开局')
+
+    // 打开剧本详情抽屉并切换「原件」按钮，两种状态下可访问名称均包含可见文案「原件」
+    fireEvent.click(screen.getByTestId('shelf-detail-source'))
+    const sourceToggle = await screen.findByRole('button', { name: '查看原件源页' })
+    expect(sourceToggle).toHaveTextContent('原件')
+    expect(sourceToggle).toHaveAccessibleName(/原件/)
+
+    fireEvent.click(sourceToggle)
+    await waitFor(() => {
+      expect(sourceToggle).toHaveAttribute('aria-pressed', 'true')
+      expect(sourceToggle).toHaveAccessibleName('原件，返回剧本详情')
+    })
+    expect(sourceToggle).toHaveTextContent('原件')
   })
 })
