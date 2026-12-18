@@ -36,7 +36,7 @@ export const THIRD_PARTY_NOTICES: readonly ThirdPartyNoticeEntry[] = [
     name: 'react-native-svg',
     version: '仓库内置版本',
     license: 'MIT License',
-    scope: '后续棋子与纸牌花色矢量自绘',
+    scope: '消消乐复古徽章棋子与蜘蛛纸牌四花色矢量自绘',
     noticeText:
       'MIT License — Copyright (c) react-native-svg contributors. Provided "as is", without warranty of any kind.',
   },

@@ -78,7 +78,80 @@ public static class PackageStaticLinter
             LintPhaseInvariants(package, phase, issues);
         }
 
+        LintBgmTracklist(package, issues);
+
         return new PackageLintReport(issues);
+    }
+
+    private static void LintBgmTracklist(ScriptPackage package, List<PackageLintIssue> issues)
+    {
+        if (package.ImportInventory?.Bgm is not { Tracks.Count: > 0 } bgm)
+        {
+            return;
+        }
+
+        var indexByPath = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var indexByFileName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var track in bgm.Tracks)
+        {
+            if (string.IsNullOrWhiteSpace(track.MatchedAudioRelativePath))
+            {
+                continue;
+            }
+
+            var norm = track.MatchedAudioRelativePath.Replace('\\', '/').Trim();
+            indexByPath.TryAdd(norm, track.Index);
+            var fileName = Path.GetFileName(norm);
+            if (!string.IsNullOrWhiteSpace(fileName))
+            {
+                indexByFileName.TryAdd(fileName, track.Index);
+            }
+        }
+
+        foreach (var phase in package.Phases)
+        {
+            var bgmCues = (phase.AudioCues ?? [])
+                .Where(c => string.Equals(c.Kind, "bgm", StringComparison.OrdinalIgnoreCase)
+                            && !c.IsSpoilerCue
+                            && !c.IsPrivateCue
+                            && !string.IsNullOrWhiteSpace(c.RelativePath))
+                .ToArray();
+            if (bgmCues.Length == 0)
+            {
+                continue;
+            }
+
+            var prevTrackIndex = -1;
+            foreach (var cue in bgmCues)
+            {
+                var norm = cue.RelativePath.Replace('\\', '/').Trim();
+                var fileName = Path.GetFileName(norm);
+                var found = indexByPath.TryGetValue(norm, out var trackIdx)
+                            || (!string.IsNullOrWhiteSpace(fileName) && indexByFileName.TryGetValue(fileName, out trackIdx));
+                if (!found)
+                {
+                    issues.Add(new PackageLintIssue(
+                        $"BGM_CUE_NOT_IN_TRACKLIST:{phase.PhaseId}:{cue.CueId}",
+                        PackageLintSeverity.Error,
+                        phase.PhaseId,
+                        cue.CueId,
+                        $"环节「{phase.Title}」的 BGM「{cue.RelativePath}」不在官方歌单中。"));
+                    continue;
+                }
+
+                if (trackIdx < prevTrackIndex)
+                {
+                    issues.Add(new PackageLintIssue(
+                        $"BGM_CUE_OUT_OF_ORDER:{phase.PhaseId}:{cue.CueId}",
+                        PackageLintSeverity.Error,
+                        phase.PhaseId,
+                        cue.CueId,
+                        $"环节「{phase.Title}」的 BGM 曲目顺序不符合官方歌单（第 {trackIdx} 首排在第 {prevTrackIndex} 首之后）。"));
+                }
+
+                prevTrackIndex = trackIdx;
+            }
+        }
     }
 
     private static void LintAudioCues(

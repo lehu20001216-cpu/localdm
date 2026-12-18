@@ -74,6 +74,10 @@ public sealed partial class PackageTabletContent : ITabletContent
             if (TryPrepareSeats(thumbnail, startupRoleImages, out var framed)) Roles = framed;
             Roles = PrepareSeatArt(thumbnail, startupRoleImages);
         }
+        else if (TryPrepareRolePosterSeats(out var posterFramed))
+        {
+            Roles = posterFramed;
+        }
         _roleSourcePages = RoleBookSourceIndex.For(package).Pages;
         RoleBooks = BuildRoleBooks(package, _roleSourcePages);
         LoadReviewedRounds(packagePath);
@@ -413,6 +417,36 @@ public sealed partial class PackageTabletContent : ITabletContent
         return true;
     }
 
+    private bool TryPrepareRolePosterSeats(out TabletRole[] framed)
+    {
+        framed = Roles.ToArray();
+        if (_manifest.PublicRoleIntroductions is not { } introductions || framed.Length == 0) return false;
+        var pending = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        for (var i = 0; i < framed.Length; i++)
+        {
+            var role = framed[i];
+            if (role.PublicImageUrl is null
+                || !introductions.TryGetValue(role.RoleId, out var info)
+                || !info.ApprovedForSelection
+                || info.ImageAssetId?.StartsWith("public-role-poster-", StringComparison.Ordinal) != true)
+            {
+                return false;
+            }
+
+            if (!TryGetPublicRoleImage(role.RoleId, out var bytes, out _) || bytes.Length == 0)
+            {
+                return false;
+            }
+
+            var key = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            pending[key] = bytes;
+            framed[i] = role with { SeatImage = key };
+        }
+
+        foreach (var item in pending) _seatImages[item.Key] = item.Value;
+        return true;
+    }
+
     private bool TryGetCachedStartupRoleImage(string roleId, Dictionary<string, byte[]> roleImageCache, out byte[] bytes)
     {
         if (roleImageCache.TryGetValue(roleId, out var cached))
@@ -525,6 +559,8 @@ public sealed partial class PackageTabletContent : ITabletContent
     public int HandbookPageCount => PublicHandbookPageCount;
 
     public int PublicHandbookPageCount => _manifest.PublicHandbookPageAssetIds.Count;
+
+    public IReadOnlyList<ErrataDocument> HandbookErrata => _script.ImportInventory?.ErrataDocuments ?? [];
 
     public int TruthPageCount => _manifest.TruthPageAssetIds.Count;
 

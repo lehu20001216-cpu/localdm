@@ -4,30 +4,17 @@ import { isValidDevDummyState, type DevDummyState } from './games/_devDummy/core
 import { isValidMinesweeperState } from './games/minesweeper/core/minesweeperCore';
 import type { MinesweeperState } from './games/minesweeper/core/types';
 import { MinesweeperGame } from './games/minesweeper/ui/MinesweeperGame';
+import { deserializeSudokuState, type SudokuState } from './games/sudoku/core';
+import { SudokuGame } from './games/sudoku/ui/SudokuGame';
+import { deserializeMatch3State, type Match3PersistedState } from './games/match3/core';
+import { Match3Game } from './games/match3/ui/Match3Game';
+import { deserializeSpiderState, type SerializedSpiderState } from './games/spider/core';
+import { SpiderGame } from './games/spider/ui/SpiderGame';
 
 /**
- * 尚未接入的内置离线小游戏占位（在大厅展示「敬请期待」）。
+ * 尚未接入的内置离线小游戏占位（4 款首批游戏均已正式上架，此处为空）。
  */
-export const COMING_SOON_GAMES: readonly GameMeta[] = [
-  {
-    id: 'sudoku',
-    title: '数独',
-    subtitle: '离线自有唯一解题库，支持草稿联动、撤销与双填法。',
-    available: false,
-  },
-  {
-    id: 'match3',
-    title: '消消乐',
-    subtitle: '8×8 复古徽章棋盘，同步纯函数连锁结算。',
-    available: false,
-  },
-  {
-    id: 'spider',
-    title: '蜘蛛纸牌',
-    subtitle: '1 / 2 / 4 花色自绘牌面，支持智能点选与拖拽。',
-    available: false,
-  },
-];
+export const COMING_SOON_GAMES: readonly GameMeta[] = [];
 
 const MINESWEEPER_REGISTRATION: RegisteredGame<MinesweeperState> = {
   meta: {
@@ -38,6 +25,39 @@ const MINESWEEPER_REGISTRATION: RegisteredGame<MinesweeperState> = {
   },
   Component: MinesweeperGame,
   validateState: isValidMinesweeperState,
+};
+
+const SUDOKU_REGISTRATION: RegisteredGame<SudokuState> = {
+  meta: {
+    id: 'sudoku',
+    title: '数独',
+    subtitle: '1200 题离线唯一解题库，四档难度、草稿联动、百步撤销与双填写模式。',
+    available: true,
+  },
+  Component: SudokuGame,
+  validateState: (raw: unknown): raw is SudokuState => deserializeSudokuState(raw) !== null,
+};
+
+const MATCH3_REGISTRATION: RegisteredGame<Match3PersistedState> = {
+  meta: {
+    id: 'match3',
+    title: '消消乐',
+    subtitle: '8×8 复古徽章棋盘，支持滑动与点选交换、同步连锁结算与本房最高分。',
+    available: true,
+  },
+  Component: Match3Game,
+  validateState: (raw: unknown): raw is Match3PersistedState => deserializeMatch3State(raw) !== null,
+};
+
+const SPIDER_REGISTRATION: RegisteredGame<SerializedSpiderState> = {
+  meta: {
+    id: 'spider',
+    title: '蜘蛛纸牌',
+    subtitle: '1 / 2 / 4 花色自绘牌面，智能点选、提示轮换、长列压缩与 80 步撤销。',
+    available: true,
+  },
+  Component: SpiderGame,
+  validateState: (raw: unknown): raw is SerializedSpiderState => deserializeSpiderState(raw) !== null,
 };
 
 const DEV_DUMMY_REGISTRATION: RegisteredGame<DevDummyState> = {
@@ -58,10 +78,16 @@ function isDevRuntime(): boolean {
 }
 
 export function getRegisteredGames(isDev = isDevRuntime()): readonly RegisteredGame<any>[] {
+  const prodGames: readonly RegisteredGame<any>[] = [
+    MINESWEEPER_REGISTRATION,
+    SUDOKU_REGISTRATION,
+    MATCH3_REGISTRATION,
+    SPIDER_REGISTRATION,
+  ];
   if (isDev) {
-    return [MINESWEEPER_REGISTRATION, DEV_DUMMY_REGISTRATION];
+    return [...prodGames, DEV_DUMMY_REGISTRATION];
   }
-  return [MINESWEEPER_REGISTRATION];
+  return prodGames;
 }
 
 export function getGameById(id: GameId, isDev = isDevRuntime()): RegisteredGame<any> | null {

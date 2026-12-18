@@ -239,6 +239,15 @@ jest.mock('react-native-reanimated', () => {
   };
 });
 
+jest.mock('react-native-safe-area-context', () => {
+  const ReactMod = require('react');
+  const SafeAreaInsetsContext = ReactMod.createContext({ top: 0, right: 0, bottom: 0, left: 0 });
+  return {
+    SafeAreaInsetsContext,
+    useSafeAreaInsets: () => ReactMod.useContext(SafeAreaInsetsContext),
+  };
+});
+
 jest.mock('react-native', () => {
   const ReactMod = require('react');
 

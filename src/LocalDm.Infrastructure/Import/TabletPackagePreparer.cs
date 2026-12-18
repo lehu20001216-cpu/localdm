@@ -203,13 +203,22 @@ public static class TabletPackagePreparer
         }
 
         var roleSourceFingerprint = RoleSourceAssetBuilder.SourceFingerprint(package);
-        var fingerprint = Fingerprint(plans, roleSourceFingerprint);
+        var dataRoot = Path.GetDirectoryName(Path.GetFullPath(assetsBaseDirectory));
+        var posterFingerprintLines = ImportInventoryBuilder.CollectPosterFingerprintLines(package, dataRoot);
+        var fingerprint = Fingerprint(plans, roleSourceFingerprint, posterFingerprintLines);
         var assetRoot = Path.Combine(assetsBaseDirectory, fingerprint);
         Directory.CreateDirectory(assetRoot);
         var roleAssets = RoleSourceAssetBuilder.Materialize(package, assetRoot);
         _ = allowPublicHandbook;
         var handbookAssets = RoleSourceAssetBuilder.MaterializeHandbook(package, assetRoot);
         var truthAssets = RoleSourceAssetBuilder.MaterializeTruth(package, assetRoot);
+        var coverCandidateAssets = !string.IsNullOrWhiteSpace(dataRoot)
+            ? ImportInventoryBuilder.MaterializeCoverCandidates(package, dataRoot, assetRoot)
+            : [];
+        var rolePosters = !string.IsNullOrWhiteSpace(dataRoot)
+            ? ImportInventoryBuilder.MaterializeRolePosters(package, dataRoot, assetRoot)
+            : [];
+        var rolePosterAssets = rolePosters.Select(p => p.Asset).ToArray();
 
         var plannedPaths = new List<string>();
         var plannedAssetIds = new List<string>();
@@ -224,7 +233,7 @@ public static class TabletPackagePreparer
             }
         }
 
-        foreach (var roleAsset in roleAssets.Concat(handbookAssets).Concat(truthAssets))
+        foreach (var roleAsset in roleAssets.Concat(handbookAssets).Concat(truthAssets).Concat(coverCandidateAssets).Concat(rolePosterAssets))
         {
             plannedPaths.Add(roleAsset.RelativePath);
             plannedAssetIds.Add(roleAsset.AssetId);
@@ -236,7 +245,7 @@ public static class TabletPackagePreparer
             throw new InvalidOperationException("多个平板资产使用了同一个资产 ID。");
         }
 
-        foreach (var roleAsset in roleAssets.Concat(handbookAssets).Concat(truthAssets))
+        foreach (var roleAsset in roleAssets.Concat(handbookAssets).Concat(truthAssets).Concat(coverCandidateAssets).Concat(rolePosterAssets))
         {
             assets.Add(roleAsset.AssetId, roleAsset);
         }
@@ -361,6 +370,41 @@ public static class TabletPackagePreparer
             }
         }
 
+        Dictionary<string, TabletPublicRoleIntroduction>? mergedPublicIntros = null;
+        if (package.Tablet?.PublicRoleIntroductions is { Count: > 0 } existingIntros)
+        {
+            mergedPublicIntros = new Dictionary<string, TabletPublicRoleIntroduction>(existingIntros, StringComparer.Ordinal);
+        }
+
+        if (rolePosters.Count > 0)
+        {
+            mergedPublicIntros ??= new Dictionary<string, TabletPublicRoleIntroduction>(StringComparer.Ordinal);
+            foreach (var (roleId, posterAsset, defaultFrame) in rolePosters)
+            {
+                if (mergedPublicIntros.TryGetValue(roleId, out var existing))
+                {
+                    mergedPublicIntros[roleId] = existing with
+                    {
+                        ApprovedForSelection = true,
+                        ImageAssetId = posterAsset.AssetId,
+                        SeatFrame = defaultFrame ?? existing.SeatFrame,
+                        SeatArtFrame = null,
+                    };
+                }
+                else
+                {
+                    mergedPublicIntros[roleId] = new TabletPublicRoleIntroduction
+                    {
+                        ApprovedForSelection = true,
+                        Status = PublicIntroStatus.Confirmed,
+                        Description = string.Empty,
+                        ImageAssetId = posterAsset.AssetId,
+                        SeatFrame = defaultFrame,
+                    };
+                }
+            }
+        }
+
         return new TabletManifest
         {
             ManifestVersion = TabletManifest.CurrentManifestVersion,
@@ -371,6 +415,10 @@ public static class TabletPackagePreparer
             HandbookPageAssetIds = [],
             PublicHandbookPageAssetIds = [.. handbookAssets.Select(asset => asset.AssetId)],
             TruthPageAssetIds = [.. truthAssets.Select(asset => asset.AssetId)],
+            CoverCandidateAssetIds = coverCandidateAssets.Count > 0
+                ? [.. coverCandidateAssets.Select(asset => asset.AssetId)]
+                : null,
+            PublicRoleIntroductions = mergedPublicIntros,
             PreparedAt = DateTimeOffset.UtcNow,
         };
     }
@@ -482,7 +530,10 @@ public static class TabletPackagePreparer
     /// 资产目录的内容指纹：按「相对路径 + 内容 hash」排序后取 SHA-256。
     /// 同样的资产内容永远得到同一个指纹，资产目录因此可以复用而不会串。
     /// </summary>
-    private static string Fingerprint(IReadOnlyList<CardPlan> plans, string roleSourceFingerprint)
+    private static string Fingerprint(
+        IReadOnlyList<CardPlan> plans,
+        string roleSourceFingerprint,
+        IReadOnlyList<string> posterFingerprintLines)
     {
         var lines = new List<string> { $"role-source={roleSourceFingerprint}" };
         foreach (var plan in plans)
@@ -492,6 +543,11 @@ public static class TabletPackagePreparer
             {
                 lines.Add($"{plan.BackRelativePath}={plan.BackHash}");
             }
+        }
+
+        if (posterFingerprintLines.Count > 0)
+        {
+            lines.AddRange(posterFingerprintLines);
         }
 
         lines.Sort(StringComparer.Ordinal);
