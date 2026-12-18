@@ -67,7 +67,9 @@
 .fy-qr-dialog.is-address p5-nic:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .fy-qr-dialog.is-address p5-nic.sel { border-color: color-mix(in srgb, var(--brass) 65%, transparent); background: color-mix(in srgb, var(--brass) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brass) 35%, transparent); }
 .fy-qr-dialog.is-address .p5-nic.dim,
-#p5s1 .nic.dim { opacity: 1; border-style: dashed; background: color-mix(in srgb, var(--ink) 2%, transparent); }
+#p5s1 .nic.dim { opacity: 1; border-style: dashed; }
+.fy-qr-dialog.is-address .p5-nic.dim:not(.sel):not(:hover),
+#p5s1 .nic.dim:not(.sel):not(:hover) { background: color-mix(in srgb, var(--ink) 2%, transparent); }
 .fy-qr-dialog.is-address .p5-nic.dim .name,
 #p5s1 .nic.dim .name { color: var(--ink2); }
 .fy-qr-dialog.is-address .p5-nic.dim .ip,

@@ -4631,7 +4631,7 @@ const HostComposerDock = memo(function HostComposerDock({
                     }
                   }}
                 >
-                  <HostModelMark label={modelLabel} />
+                  <HostModelMark label={modelLabel} decorative />
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <polyline points="6 9 12 15 18 9" />
                   </svg>
@@ -4675,7 +4675,7 @@ const HostComposerDock = memo(function HostComposerDock({
                           }}
                         >
                           <i aria-hidden="true" />
-                          <HostModelMark label={candidate.label || candidate.id} />
+                          <HostModelMark label={candidate.label || candidate.id} decorative />
                           <small>{modelMenuHint(candidate.label, candidate.provider)}</small>
                         </button>
                       ))}
@@ -5316,7 +5316,7 @@ function ProductionHost({
         nextMessage = '阅读时间到'
         announced5m = true
         announced1m = true
-      } else if (!prev.hasCountdown && !countdownEnded) {
+      } else if ((!prev.hasCountdown || prev.ended) && !countdownEnded) {
         if (countdownPaused) {
           nextMessage = '倒计时已暂停'
         } else if (countdownRemaining !== null && countdownRemaining > 0) {

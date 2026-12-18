@@ -233,9 +233,25 @@ describe('PC UI 无障碍修复回归测试', () => {
     }))
     expect(announcer.textContent).toBe('阅读时间到')
 
+    // 从 Expired 直接延长 (+5 分钟) 或重开预设，不经过 Idle，仍应播报新倒计时并可再次触发里程碑与到期
+    push(makeHostSnapshot({
+      countdown: { version: 5, status: 'Running', totalSeconds: 300, remainingSeconds: 300, targetUtc: null },
+    }))
+    expect(announcer.textContent).toBe('倒计时已开始，剩余 5 分钟')
+
+    push(makeHostSnapshot({
+      countdown: { version: 5, status: 'Running', totalSeconds: 300, remainingSeconds: 60, targetUtc: null },
+    }))
+    expect(announcer.textContent).toBe('倒计时剩余 1 分钟')
+
+    push(makeHostSnapshot({
+      countdown: { version: 6, status: 'Expired', totalSeconds: 300, remainingSeconds: 0, targetUtc: null },
+    }))
+    expect(announcer.textContent).toBe('阅读时间到')
+
     // 取消 / 归零
     push(makeHostSnapshot({
-      countdown: { version: 5, status: 'Idle', totalSeconds: 0, remainingSeconds: 0, targetUtc: null },
+      countdown: { version: 7, status: 'Idle', totalSeconds: 0, remainingSeconds: 0, targetUtc: null },
     }))
     expect(announcer.textContent).toBe('倒计时已取消')
   })
@@ -246,9 +262,10 @@ describe('PC UI 无障碍修复回归测试', () => {
     const stylesCss = readFileSync(path.join(srcDir, 'styles.css'), 'utf8')
     const tokens = JSON.parse(readFileSync(path.resolve(srcDir, '../../../design/tokens/paletale.tokens.json'), 'utf8'))
 
-    // 不再对虚拟网卡整行施加低透明度 .44 / .82
+    // 不再对虚拟网卡整行施加低透明度 .44 / .82，且浅底色限定于 :not(.sel):not(:hover) 避免覆盖选中黄铜底与悬停态
     expect(p5Css).not.toMatch(/p5-nic\.dim\s*\{\s*opacity:\s*\.44/)
-    expect(p5Css).toMatch(/#p5s1 \.nic\.dim\s*\{[^}]*opacity:\s*1/)
+    expect(p5Css).toMatch(/#p5s1 \.nic\.dim\s*\{\s*opacity:\s*1;\s*border-style:\s*dashed;\s*\}/)
+    expect(p5Css).toMatch(/\.fy-qr-dialog\.is-address \.p5-nic\.dim:not\(\.sel\):not\(:hover\),\s*#p5s1 \.nic\.dim:not\(\.sel\):not\(:hover\)\s*\{[^}]*background:/)
     expect(p5Css).toMatch(/#p5s1 \.nic\.dim\.sel\s*\{[^}]*opacity:\s*1/)
     expect(p5Css).toMatch(/\.fy-qr-dialog\.is-address \.p5-nic \.rec,\s*#p5s1 \.nic \.rec\s*\{[^}]*background:\s*var\(--panel\)/)
     expect(stylesCss).toMatch(/\.fy-pair-hint\s*\{[^}]*color:\s*var\(--ink2\)/)
@@ -309,10 +326,15 @@ describe('PC UI 无障碍修复回归测试', () => {
     expect(flowCta).toHaveTextContent('推进')
     expect(flowCta).toHaveAccessibleName(/推进/)
 
-    // Host 模型选择器按钮
+    // Host 模型选择器按钮及其选项：图标为装饰性，不以「模型图标」前缀污染可访问名称
     const modelPill = screen.getByTestId('composer-model-pill')
     expect(modelPill).toHaveTextContent('GPT 6.2 Sol')
-    expect(modelPill).toHaveAccessibleName(/GPT 6\.2 Sol/)
+    expect(modelPill).toHaveAccessibleName(/^GPT 6\.2 Sol/)
+    expect(modelPill.querySelector('.host-model-mark svg')).toHaveAttribute('aria-hidden', 'true')
+    fireEvent.click(modelPill)
+    const hostModelOption = screen.getByRole('option', { name: /^GPT 6\.2 Sol/ })
+    expect(hostModelOption.querySelector('.host-model-mark svg')).toHaveAttribute('aria-hidden', 'true')
+    fireEvent.keyDown(hostModelOption, { key: 'Escape' })
 
     // BGM 切歌按钮
     const bgmToggle = screen.getByTestId('bgm-list-toggle')
@@ -355,9 +377,14 @@ describe('PC UI 无障碍修复回归测试', () => {
       </TooltipProvider>,
     )
 
-    // Settings 模型选择按钮
-    const settingsModelTrigger = screen.getByRole('button', { name: /GPT 6\.2 Sol.*模型选择/ })
+    // Settings 模型选择按钮及其选项：图标为装饰性，可访问名称直接以模型名开头
+    const settingsModelTrigger = screen.getByRole('button', { name: /^GPT 6\.2 Sol.*模型选择/ })
     expect(settingsModelTrigger).toHaveTextContent('GPT 6.2 Sol')
+    expect(settingsModelTrigger.querySelector('.host-model-mark svg')).toHaveAttribute('aria-hidden', 'true')
+    fireEvent.click(settingsModelTrigger)
+    const settingsModelOption = screen.getByRole('option', { name: /^GPT 6\.2 Sol$/ })
+    expect(settingsModelOption.querySelector('.host-model-mark svg')).toHaveAttribute('aria-hidden', 'true')
+    fireEvent.keyDown(settingsModelOption, { key: 'Escape' })
 
     // Settings 试音按钮
     fireEvent.click(screen.getByRole('button', { name: '语音听写' }))

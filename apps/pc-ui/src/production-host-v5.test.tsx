@@ -150,7 +150,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     const pill = screen.getByTestId('composer-model-pill')
     expect(pill).toBeVisible()
     expect(pill.textContent?.trim().length).toBeGreaterThan(0)
-    expect(within(pill).getByRole('img', { name: '模型图标' })).toBeVisible()
+    expect(pill.querySelector('.host-model-mark svg[aria-hidden="true"]')).toBeVisible()
     expect(pill).toHaveTextContent('GPT 6.2')
   })
 

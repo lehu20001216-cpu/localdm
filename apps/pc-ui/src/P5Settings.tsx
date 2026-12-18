@@ -112,16 +112,16 @@ function hasBrandLogo(id: string): boolean {
   return lower.includes('claude') || lower.includes('codex') || lower.includes('gpt') || lower.includes('openai')
 }
 
-function ModelItemMark({ id, rawName }: { id: string; rawName: string }) {
+function ModelItemMark({ id, rawName, decorative = false }: { id: string; rawName: string; decorative?: boolean }) {
   if (hasBrandLogo(id)) {
     return (
       <span className="host-model-mark">
-        <BrandLogo id={id} />
+        <BrandLogo id={id} decorative={decorative} />
         <span>{displayHostModel(rawName)}</span>
       </span>
     )
   }
-  return <HostModelMark label={rawName} />
+  return <HostModelMark label={rawName} decorative={decorative} />
 }
 
 function wavBars(seed: number, count: number, amp = 1) {
@@ -377,7 +377,7 @@ function V2ModelPicker({
               <span>未选择</span>
             ) : (
               <>
-                <ModelItemMark id={current.value} rawName={current.rawName} />
+                <ModelItemMark id={current.value} rawName={current.rawName} decorative />
                 {current.disabled ? <em>（当前不可用）</em> : <em>{levels[effort ?? 'default']}</em>}
               </>
             )}
@@ -460,7 +460,7 @@ function V2ModelPicker({
                       <span>未选择</span>
                     ) : (
                       <>
-                        <ModelItemMark id={option.value} rawName={option.rawName} />
+                        <ModelItemMark id={option.value} rawName={option.rawName} decorative />
                         {option.disabled ? <span>（当前不可用）</span> : null}
                       </>
                     )}

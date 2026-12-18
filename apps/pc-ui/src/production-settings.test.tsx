@@ -389,10 +389,10 @@ describe('生产设置页即时生效与二维码展示', () => {
     fireEvent.click(trigger)
     expect((screen.getByRole('option', { name: /当前不可用/ }) as HTMLButtonElement).disabled).toBe(true)
     const option = screen.getByRole('option', { name: 'GPT 6.2 Sol' })
-    expect(within(option).getByRole('img', { name: '模型图标' })).toBeTruthy()
+    expect(option.querySelector('.host-model-mark svg[aria-hidden="true"]')).toBeTruthy()
     fireEvent.click(option)
     expect(trigger.textContent).toContain('GPT 6.2 Sol')
-    expect(within(trigger).getByRole('img', { name: '模型图标' })).toBeTruthy()
+    expect(trigger.querySelector('.host-model-mark svg[aria-hidden="true"]')).toBeTruthy()
     expect(run).toHaveBeenCalledWith(expect.objectContaining({
       command: 'settings.save', payload: expect.objectContaining({ modelId: 'codex/gpt-6.2-sol' }),
     }))
