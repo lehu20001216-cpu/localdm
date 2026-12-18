@@ -48,7 +48,36 @@ export interface CluesViewProps {
 
 export function CluesView(p: CluesViewProps) {
   const { c, w, h, s, tall, dt, db, dl, dr } = useV2();
-  const { clues, groups, groupName, matches, layout, onViewer, openId, onOpened, scope } = p;
+  const { clues: rawClues, groups, groupName, matches, layout, onViewer, openId, onOpened, scope } = p;
+  const clues = useMemo<readonly V2Clue[]>(() => {
+    const byGroup = new Map<string, V2Clue[]>();
+    for (const clue of rawClues) {
+      const list = byGroup.get(clue.group);
+      if (list) list.push(clue);
+      else byGroup.set(clue.group, [clue]);
+    }
+    const assigned = new Map<string, number>();
+    for (const list of byGroup.values()) {
+      const seenOrders = new Set<number>();
+      let needsFallbackIndex = false;
+      for (const item of list) {
+        const num = item.coverNumber ?? item.order;
+        if (!Number.isFinite(num) || num <= 0 || seenOrders.has(num)) {
+          needsFallbackIndex = true;
+          break;
+        }
+        seenOrders.add(num);
+      }
+      if (needsFallbackIndex) {
+        list.forEach((item, idx) => assigned.set(item.id, idx + 1));
+      }
+    }
+    if (assigned.size === 0) return rawClues;
+    return rawClues.map(clue => {
+      const fallback = assigned.get(clue.id);
+      return fallback !== undefined ? { ...clue, coverNumber: fallback } : clue;
+    });
+  }, [rawClues]);
   const [filter, setFilter] = useState<ClueFilter>('all');
   const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
   const [selectedRound, setSelectedRound] = useState<string | null>(null);

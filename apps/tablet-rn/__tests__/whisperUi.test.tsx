@@ -576,3 +576,96 @@ test('WhisperScreen unlocks sending immediately when polling clears pendingWhisp
   await act(async () => { resolveFirst({ ok: false, message: '没连上电脑，请稍后再私聊。' }); });
   expect(container.textContent).not.toContain('没连上电脑，请稍后再私聊。');
 }));
+
+test('WhisperScreen V2 renderInput reflects voiceBusy during cancelVoice cleanup', withDom(async (_container, root) => {
+  const { requestRecordingPermissionsAsync } = jest.requireMock('expo-audio') as {
+    requestRecordingPermissionsAsync: jest.Mock;
+  };
+  const transcribe = jest.requireMock('../src/data/appleSpeechStrategy').defaultAppleSpeechController
+    .transcribeWithFallback as jest.Mock;
+  requestRecordingPermissionsAsync.mockReset().mockResolvedValue({ granted: true });
+  transcribe.mockReset().mockResolvedValue({ text: '私聊转写内容', source: 'device', serverRecordingSaved: false });
+  mockAudioRecorder.uri = 'file:///tmp/whisper-v2-busy.wav';
+
+  let latestBinding: import('../src/screens/ChatPort').WhisperBinding | null = null;
+  const renderChat = (binding: import('../src/screens/ChatPort').WhisperBinding) => {
+    latestBinding = binding;
+    return <div data-voice-state={binding.composer.voiceState} />;
+  };
+
+  mockApp = createBaseApp({ pendingWhisper: null });
+  const flush = async () => {
+    for (let i = 0; i < 12; i += 1) {
+      await Promise.resolve();
+    }
+  };
+
+  try {
+    await act(async () => {
+      root.render(<WhisperScreen isActive={true} renderChat={renderChat} />);
+    });
+    expect(latestBinding).not.toBeNull();
+    expect(latestBinding!.composer.voiceState).toBe('idle');
+    expect(latestBinding!.composer.inputLocked).toBe(false);
+    expect(latestBinding!.composer.canUndoVoice).toBe(false);
+
+    // Complete one voice dictation so voiceInsertion exists and canUndoVoice becomes true.
+    await act(async () => {
+      latestBinding!.composer.onMicPress();
+      await flush();
+    });
+    expect(latestBinding!.composer.voiceState).toBe('recording');
+
+    await act(async () => {
+      latestBinding!.composer.onMicPress();
+      await flush();
+    });
+    expect(latestBinding!.composer.draft).toBe('私聊转写内容');
+    expect(latestBinding!.composer.voiceState).toBe('idle');
+    expect(latestBinding!.composer.inputLocked).toBe(false);
+    expect(latestBinding!.composer.canUndoVoice).toBe(true);
+
+    // Start a second recording, then leave the page while recorder.stop() stays pending.
+    let resolveCancelStop!: () => void;
+    mockAudioRecorder.stop.mockImplementationOnce(
+      () => new Promise<void>((resolve) => {
+        resolveCancelStop = resolve;
+      }),
+    );
+
+    await act(async () => {
+      latestBinding!.composer.onMicPress();
+      await flush();
+    });
+    expect(latestBinding!.composer.voiceState).toBe('recording');
+
+    await act(async () => {
+      root.render(<WhisperScreen isActive={false} renderChat={renderChat} />);
+      await Promise.resolve();
+    });
+
+    // During cancelVoice teardown (voiceMode === 'idle', voiceBusy === true), V2 renderInput must stay locked & transcribing.
+    expect(latestBinding!.composer.voiceState).toBe('transcribing');
+    expect(latestBinding!.composer.inputLocked).toBe(true);
+    expect(latestBinding!.composer.canUndoVoice).toBe(false);
+    expect(latestBinding!.composer.tip).toContain('录音已中断');
+
+    // Once teardown finishes, V2 renderInput returns to idle, unlocked, and undoable.
+    await act(async () => {
+      resolveCancelStop();
+      await flush();
+    });
+    expect(latestBinding!.composer.voiceState).toBe('idle');
+    expect(latestBinding!.composer.inputLocked).toBe(false);
+    expect(latestBinding!.composer.canUndoVoice).toBe(true);
+
+    // Dismissing the tip clears the interruption banner cleanly.
+    await act(async () => {
+      latestBinding!.composer.onDismissTip?.();
+    });
+    expect(latestBinding!.composer.tip).toBeNull();
+  } finally {
+    requestRecordingPermissionsAsync.mockResolvedValue({ granted: false });
+    mockAudioRecorder.uri = null;
+  }
+}));

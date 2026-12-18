@@ -51,6 +51,10 @@ public partial class App : Application
         {
             _composition = await AppComposition.CreateAsync(CancellationToken.None);
             var shell = await _composition.CreateShellAsync(CancellationToken.None);
+            if (shell.Library.QuarantinedCount > 0)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write("App", $"启动时已隔离 {shell.Library.QuarantinedCount} 个损坏或无法读取的剧本包文件");
+            }
             var composition = _composition;
             var settings = composition.Settings.Load();
             Window window;

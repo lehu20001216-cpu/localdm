@@ -114,6 +114,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const notes = app.readerNotes;
   const native = isNativePencilKitAvailable();
   const [fingerWriting, setFingerWriting] = useState(false);
+  const [stageUnsealBusy, setStageUnsealBusy] = useState(false);
   const onToggleFingerWriting = useCallback(() => {
     const next = !fingerWriting;
     setFingerWriting(next);
@@ -225,6 +226,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     points: stroke.points.map(p => [p.x * 100, p.y * 141.4]),
   })) : [];
   const hideChrome = Boolean(b.hideChrome);
+  const stageInfo = isRole ? app.currentStageUnsealInfo : null;
   const stageLayout = computeReaderStageLayout({
     width: w,
     height: h,
@@ -234,6 +236,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     dr,
     layout,
     penBarOpen: !hideChrome && !native && b.penOpen,
+    hasStageUnsealBar: !hideChrome && Boolean(stageInfo),
     scale: s,
     pageAspectRatio: b.pageAspectRatio,
   });
@@ -244,11 +247,32 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
         {b.stage}
       </ScrollView>
     : b.stage;
+  const handleUnsealStage = useCallback(async () => {
+    if (stageUnsealBusy || !stageInfo || stageInfo.completed) return;
+    setStageUnsealBusy(true);
+    try {
+      playSfx('tap');
+      await app.openCurrentStage();
+    } finally {
+      setStageUnsealBusy(false);
+    }
+  }, [app, stageInfo, stageUnsealBusy]);
+  const stageUnseal = stageInfo
+    ? {
+        stageLabel: stageInfo.label,
+        displayEndPage: stageInfo.displayEndPage,
+        completed: stageInfo.completed,
+        hasNextStage: stageInfo.hasNextStage,
+        busy: stageUnsealBusy,
+        onUnsealStage: () => { void handleUnsealStage(); },
+      }
+    : null;
   return (
     <ReaderView section={isRole ? 'book' : 'manual'} frame={frame} stageSlot={stage} statusSlot={status} hideChrome={hideChrome}
       pages={pages} displayTotalPages={b.pageCount} currentIndex={Math.max(0, page - (b.hasCover ? 0 : 1))}
       onChangeIndex={i => { if (pages[i]) b.onNavigate(pages[i].pageNum); }}
       openedPages={opened} unsealHoldMs={dur('sK.holdUnseal')} onUnsealPage={b.onUnseal}
+      stageUnseal={stageUnseal}
       hasTruth={app.truthUnlocked && app.truthPageCount > 0} manualTab={b.pageKind === 'truth' ? 'truth' : 'manual'}
       onChangeManualTab={tab => { playSfx('tap'); app.setViewingTruthInHandbook(tab === 'truth'); }}
       layout={layout} onChangeLayout={onLayout} paperTone={controls.settings.paperTone} flipMode={controls.settings.flipMode}

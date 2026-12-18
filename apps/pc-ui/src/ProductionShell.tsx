@@ -3454,6 +3454,9 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const autoFollowRef = useRef(true)
+  const programmaticScrollTopRef = useRef<number | null>(null)
+  const jumpingToBottomRef = useRef(false)
+  const jumpResetTimerRef = useRef<number | null>(null)
   const prevFirstIdRef = useRef<string | null>(null)
   const prevScrollHeightRef = useRef(0)
   const [echoShown, setEchoShown] = useState(false)
@@ -3496,18 +3499,40 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
     return resolveSentenceRange(speakingMessage.text, currentSpeechSentenceStart, currentSpeechSentenceText)
   }, [speakingMessage, isSpeaking, revealMode, currentSpeechSentenceStart, currentSpeechSentenceText])
 
+  const clearJumpTimer = useCallback(() => {
+    if (jumpResetTimerRef.current !== null) {
+      window.clearTimeout(jumpResetTimerRef.current)
+      jumpResetTimerRef.current = null
+    }
+  }, [])
+
+  const cancelJumpToBottom = useCallback(() => {
+    programmaticScrollTopRef.current = null
+    if (!jumpingToBottomRef.current) return
+    jumpingToBottomRef.current = false
+    clearJumpTimer()
+  }, [clearJumpTimer])
+
   const jumpToBottom = useCallback(() => {
     const el = scrollRef.current
     autoFollowRef.current = true
+    programmaticScrollTopRef.current = null
+    clearJumpTimer()
     if (el) {
       if (typeof el.scrollTo === 'function' && !reducedMotion) {
+        jumpingToBottomRef.current = true
+        jumpResetTimerRef.current = window.setTimeout(() => {
+          jumpingToBottomRef.current = false
+          jumpResetTimerRef.current = null
+        }, 900)
         el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
       } else {
+        jumpingToBottomRef.current = false
         el.scrollTop = el.scrollHeight
       }
     }
     onFloatPillsChange(null)
-  }, [reducedMotion, onFloatPillsChange])
+  }, [reducedMotion, onFloatPillsChange, clearJumpTimer])
 
   const jumpToSpeaking = useCallback(() => {
     const el = scrollRef.current
@@ -3524,6 +3549,25 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight
     // A single wheel notch should hold a reader's place. Tolerate fractional CSS pixels only.
     const nearBottom = distance <= 2
+    if (nearBottom && jumpingToBottomRef.current) {
+      jumpingToBottomRef.current = false
+      clearJumpTimer()
+    }
+    if (jumpingToBottomRef.current && !nearBottom) {
+      autoFollowRef.current = true
+      return
+    }
+    if (
+      programmaticScrollTopRef.current !== null
+      && activeSpeakingId
+      && Math.abs(el.scrollTop - programmaticScrollTopRef.current) <= 2
+    ) {
+      autoFollowRef.current = true
+      prevScrollHeightRef.current = el.scrollHeight
+      onFloatPillsChange(null)
+      return
+    }
+    programmaticScrollTopRef.current = null
     autoFollowRef.current = nearBottom
     prevScrollHeightRef.current = el.scrollHeight
 
@@ -3555,7 +3599,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
       onJumpBottom: jumpToBottom,
       onJumpSpeaking: jumpToSpeaking,
     })
-  }, [activeSpeakingId, latestNarrationId, speakingReplayLabel, jumpToBottom, jumpToSpeaking, onFloatPillsChange])
+  }, [activeSpeakingId, latestNarrationId, speakingReplayLabel, jumpToBottom, jumpToSpeaking, onFloatPillsChange, clearJumpTimer])
 
   useLayoutEffect(() => {
     const el = scrollRef.current
@@ -3566,14 +3610,42 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
       const delta = el.scrollHeight - prevScrollHeightRef.current
       if (delta > 0) el.scrollTop += delta
     } else if (autoFollowRef.current) {
-      el.scrollTop = el.scrollHeight
+      const activeSentence = !isGenerating && activeSpeakingId === latestNarrationId
+        ? el.querySelector<HTMLElement>('[data-testid="current-speech-sentence"]')
+        : null
+      if (activeSentence) {
+        const containerRect = el.getBoundingClientRect()
+        const sentenceRect = activeSentence.getBoundingClientRect()
+        if (containerRect.height > 0 && sentenceRect.height > 0) {
+          const padding = Math.min(24, Math.floor(containerRect.height * 0.15))
+          let nextScrollTop = el.scrollTop
+          if (sentenceRect.top < containerRect.top + padding) {
+            nextScrollTop = Math.max(0, el.scrollTop + (sentenceRect.top - containerRect.top) - padding)
+          } else if (sentenceRect.bottom > containerRect.bottom - padding) {
+            nextScrollTop = Math.min(
+              Math.max(0, el.scrollHeight - el.clientHeight),
+              el.scrollTop + (sentenceRect.bottom - containerRect.bottom) + padding,
+            )
+          }
+          programmaticScrollTopRef.current = nextScrollTop
+          if (nextScrollTop !== el.scrollTop) {
+            el.scrollTop = nextScrollTop
+          }
+        }
+      } else {
+        programmaticScrollTopRef.current = null
+        el.scrollTop = el.scrollHeight
+      }
     }
     prevFirstIdRef.current = firstId
     prevScrollHeightRef.current = el.scrollHeight
     syncScrollPills()
-  }, [visibleMessages, subtitleText, pendingEcho?.text, isSpeaking, isGenerating, currentSpeechSentenceIndex, syncScrollPills])
+  }, [visibleMessages, subtitleText, pendingEcho?.text, isSpeaking, isGenerating, activeSpeakingId, latestNarrationId, currentSpeechSentenceIndex, syncScrollPills])
 
-  useEffect(() => () => { onFloatPillsChange(null) }, [onFloatPillsChange])
+  useEffect(() => () => {
+    clearJumpTimer()
+    onFloatPillsChange(null)
+  }, [onFloatPillsChange, clearJumpTimer])
 
   useEffect(() => {
     if (!pendingEcho?.text) {
@@ -3584,118 +3656,158 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
     const raf = requestAnimationFrame(() => setEchoShown(true))
     return () => cancelAnimationFrame(raf)
   }, [pendingEcho?.text])
-  const sayRef = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const say = sayRef.current
-    if (!say) return
-    const spoken = say.querySelector<HTMLElement>('[data-testid=current-speech-sentence]')
-    if (spoken) {
-      if (spoken.offsetTop < say.scrollTop || spoken.offsetTop + spoken.offsetHeight > say.scrollTop + say.clientHeight) {
-        say.scrollTop = spoken.offsetTop
-      }
-    } else if (isGenerating) say.scrollTop = say.scrollHeight
-    else say.scrollTop = 0
-  }, [latestNarrationId, subtitleText, speakingSentenceCursor, isGenerating])
   if (stage) {
     const faces = seatImages(seats ?? [])
-    const current = visibleMessages.find(m => m.id === latestNarrationId)
-    const text = current?.text ?? subtitleText
-    const thinking = isGenerating && !text
-    const cursor = current && activeSpeakingId === current.id ? speakingSentenceCursor : null
+    const latestNarrationIndex = latestNarrationId
+      ? visibleMessages.findIndex(m => m.id === latestNarrationId)
+      : -1
+    const current = latestNarrationIndex >= 0 ? visibleMessages[latestNarrationIndex] : undefined
+    let latestPlayerIndex = -1
+    for (let i = visibleMessages.length - 1; i >= 0; i--) {
+      if (isPlayerAuthor(visibleMessages[i].author) || visibleMessages[i].id === echoMsgId) {
+        latestPlayerIndex = i
+        break
+      }
+    }
+    const hasPendingEchoAfterLatest = Boolean(pendingEcho && !echoMsgId)
+    const hasStreamedHostAfterPlayer = Boolean(
+      current
+      && !hasPendingEchoAfterLatest
+      && latestNarrationIndex > latestPlayerIndex,
+    )
+    const showTrailingThinking = isGenerating && !hasStreamedHostAfterPlayer
+    const showTrailingEmpty = !current && !showTrailingThinking
+    const showTrailingSay = showTrailingThinking || showTrailingEmpty
     return (
-      <>
-        <div className="hist" ref={scrollRef} onScroll={syncScrollPills} data-testid="chat-scroll" role="log" aria-label="之前的对话">
-          {hasEarlierMessages && (
-            <button
-              type="button"
-              className="fy-text-link fy-history-more"
-              data-testid="transcript-load-earlier"
-              disabled={isLoadingEarlierMessages}
-              onClick={onLoadEarlier}
-            >
-              {isLoadingEarlierMessages ? '正在读取更早记录…' : '读取更早记录'}
-            </button>
-          )}
-          {visibleMessages.map((m,idx) => {
-            if (m.id === latestNarrationId) return null
-            if (m.isError && visibleMessages[idx+1]?.isError && m.text === visibleMessages[idx+1].text) return null
-            if (m.isError || isEventAuthor(m.author) || m.author === '流程已调整')
-              return <p key={m.id} role={m.isError ? 'alert' : undefined} data-testid={m.isError ? 'transcript-error' : undefined}>{m.text}</p>
-            if (isPlayerAuthor(m.author) || m.id === echoMsgId) {
-              const isEcho = m.id === echoMsgId
-              const signedMatch = !isEcho && m.author === '玩家' ? m.text.match(/^【([^】]+)】([\s\S]*)$/) : null
-              const parsedRole = signedMatch && signedMatch[2].trim() ? signedMatch[1].trim() : ''
-              const displayText = parsedRole && signedMatch ? signedMatch[2].trimStart() : m.text
-              const roleLabel = isEcho
-                ? (pendingEcho?.voiceDisplay ? '语音指令' : '你')
-                : parsedRole || (m.author === '主持人' ? '玩家' : m.author)
-              const matches = seats?.filter(seat => seat.name === roleLabel) ?? []
-              const face = matches.length === 1 ? faces[seats!.indexOf(matches[0])] : undefined
-              return <div key={m.id} data-msg-id={m.id}>
-                <p className="q" data-testid={m.id === latestPlayerId ? 'narration-player' : isEcho ? 'dictation-echo' : undefined}>
-                  {face ? <img src={face} alt={roleLabel} title={roleLabel}/> : <b>{roleLabel}</b>}
-                  {displayText}
-                </p>
-                  {m.audio?.kind === 'recording' && (
-                    <AudioProgressPill
-                      testId={`msg-audio-${m.id}`}
-                      ariaLabel="玩家原声"
-                      title={m.audio.label || '玩家原声'}
-                      url={m.audio.url}
-                      durationSeconds={m.audio.durationSeconds}
-                      presentation="capsule"
-                    />
-                  )}
+      <div
+        className="hist"
+        ref={scrollRef}
+        onScroll={syncScrollPills}
+        onWheel={cancelJumpToBottom}
+        onPointerDown={cancelJumpToBottom}
+        onTouchStart={cancelJumpToBottom}
+        data-testid="chat-scroll"
+        role="log"
+        aria-label="对话记录"
+      >
+        {hasEarlierMessages && (
+          <button
+            type="button"
+            className="fy-text-link fy-history-more"
+            data-testid="transcript-load-earlier"
+            disabled={isLoadingEarlierMessages}
+            onClick={onLoadEarlier}
+          >
+            {isLoadingEarlierMessages ? '正在读取更早记录…' : '读取更早记录'}
+          </button>
+        )}
+        {visibleMessages.map((m,idx) => {
+          if (m.isError && visibleMessages[idx+1]?.isError && m.text === visibleMessages[idx+1].text) return null
+          if (m.isError || isEventAuthor(m.author) || m.author === '流程已调整')
+            return <p key={m.id} role={m.isError ? 'alert' : undefined} data-testid={m.isError ? 'transcript-error' : undefined}>{m.text}</p>
+          if (isPlayerAuthor(m.author) || m.id === echoMsgId) {
+            const isEcho = m.id === echoMsgId
+            const signedMatch = !isEcho && m.author === '玩家' ? m.text.match(/^【([^】]+)】([\s\S]*)$/) : null
+            const parsedRole = signedMatch && signedMatch[2].trim() ? signedMatch[1].trim() : ''
+            const displayText = parsedRole && signedMatch ? signedMatch[2].trimStart() : m.text
+            const roleLabel = isEcho
+              ? (pendingEcho?.voiceDisplay ? '语音指令' : '你')
+              : parsedRole || (m.author === '主持人' ? '玩家' : m.author)
+            const matches = seats?.filter(seat => seat.name === roleLabel) ?? []
+            const face = matches.length === 1 ? faces[seats!.indexOf(matches[0])] : undefined
+            return <div key={m.id} data-msg-id={m.id}>
+              <p className="q" data-testid={m.id === latestPlayerId ? 'narration-player' : isEcho ? 'dictation-echo' : undefined}>
+                {face ? <img src={face} alt={roleLabel} title={roleLabel}/> : <b>{roleLabel}</b>}
+                <span className="q-txt">{displayText}</span>
+              </p>
+                {m.audio?.kind === 'recording' && (
+                  <AudioProgressPill
+                    testId={`msg-audio-${m.id}`}
+                    ariaLabel="玩家原声"
+                    title={m.audio.label || '玩家原声'}
+                    url={m.audio.url}
+                    durationSeconds={m.audio.durationSeconds}
+                    presentation="capsule"
+                  />
+                )}
+            </div>
+          }
+          const speaking = m.id === activeSpeakingId
+          if (m.id === latestNarrationId) {
+            const cursor = speaking ? speakingSentenceCursor : null
+            const isEmptyGenerating = isGenerating && !m.text.trim()
+            return (
+              <div
+                key={m.id}
+                className={'say' + (m.speechState === 'Failed' ? ' caption-fallback' : '')}
+                aria-live="polite"
+                data-msg-id={m.id}
+                data-testid="current-subtitle"
+              >
+                {isEmptyGenerating ? (
+                  <em className="bars run" role="status" aria-label="主持人正在想"><Spectrum seed={3} n={5}/></em>
+                ) : cursor ? (
+                  <>
+                    <span className="l">{m.text.slice(0, cursor.start)}</span>
+                    <span className="l is-current" data-testid="current-speech-sentence">{m.text.slice(cursor.start, cursor.end)}</span>
+                    <span>{m.text.slice(cursor.end)}</span>
+                  </>
+                ) : (
+                  <span className="l">{m.text}</span>
+                )}
+                {m.speechState === 'Failed' && (
+                  <>
+                    <small role="status">语音暂不可用，请看字幕</small>
+                    {m.canReplay && (
+                      <button
+                        type="button"
+                        className="ib"
+                        disabled={isBusy}
+                        aria-label="重播这一段"
+                        onClick={() => onReplay(m.id)}
+                      >
+                        <V2Icon name="re" />
+                      </button>
+                    )}
+                  </>
+                )}
               </div>
-            }
-            const speaking = m.id === activeSpeakingId
-            return <p key={m.id} data-msg-id={m.id} data-testid={m.id === prevHostId ? 'narration' : undefined}>
-              {speaking && speakingSentenceCursor ? <>
-                {m.text.slice(0,speakingSentenceCursor.start)}
-                <b className="is-current" data-testid="current-speech-sentence">{m.text.slice(speakingSentenceCursor.start,speakingSentenceCursor.end)}</b>
-                {m.text.slice(speakingSentenceCursor.end)}
-              </> : m.text}
-              {(m.canReplay || speaking) && <button type="button" className="ib" disabled={!speaking && isBusy}
-                aria-label={speaking ? '停止朗读' : '重播这一段'} onClick={() => speaking ? onStopReading() : onReplay(m.id)}>
-                <V2Icon name={speaking ? 'stop' : 're'}/>
-              </button>}
-            </p>
-          })}
-          {pendingEcho && !echoMsgId && <p className="q" data-testid="dictation-echo">{pendingEcho.text}</p>}
-        </div>
-        <div className={'say' + (current?.speechState === 'Failed' ? ' caption-fallback' : '')} ref={sayRef} aria-live="polite" data-msg-id={current?.id} data-testid="current-subtitle">
-          {thinking ? <em className="bars run" role="status" aria-label="主持人正在想"><Spectrum seed={3} n={5}/></em> :
-          !text ? openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人' :
-          cursor ? <>
-            <span className="l">{text.slice(0,cursor.start)}</span>
-            <span className="l is-current" data-testid="current-speech-sentence">{text.slice(cursor.start,cursor.end)}</span>
-            <span>{text.slice(cursor.end)}</span>
-          </> : <span className="l">{text}</span>}
-          {current?.speechState === 'Failed' && (
-            <>
-              <small role="status">语音暂不可用，请看字幕</small>
-              {current.canReplay && (
-                <button
-                  type="button"
-                  className="ib"
-                  disabled={isBusy}
-                  aria-label="重播这一段"
-                  onClick={() => onReplay(current.id)}
-                >
-                  <V2Icon name="re" />
-                </button>
-              )}
-            </>
-          )}
-      {!subtitleText && !revealMode && openingAction && isEmptyCommand(openingAction.command) && (
-        <div style={{ marginTop: 20 }}>
-          <Button disabled={!openingAction.enabled} onClick={() => void run({ command: 'host.opening', payload: {} })}>
-            {openingAction.label}
-          </Button>
-        </div>
-      )}
-        </div>
-      </>
+            )
+          }
+          return <p key={m.id} data-msg-id={m.id} data-testid={m.id === prevHostId ? 'narration' : undefined}>
+            {speaking && speakingSentenceCursor ? <>
+              {m.text.slice(0,speakingSentenceCursor.start)}
+              <b className="is-current" data-testid="current-speech-sentence">{m.text.slice(speakingSentenceCursor.start,speakingSentenceCursor.end)}</b>
+              {m.text.slice(speakingSentenceCursor.end)}
+            </> : m.text}
+            {(m.canReplay || speaking) && <button type="button" className="ib" disabled={!speaking && isBusy}
+              aria-label={speaking ? '停止朗读' : '重播这一段'} onClick={() => speaking ? onStopReading() : onReplay(m.id)}>
+              <V2Icon name={speaking ? 'stop' : 're'}/>
+            </button>}
+          </p>
+        })}
+        {pendingEcho && !echoMsgId && <p className="q" data-testid="dictation-echo">{pendingEcho.text}</p>}
+        {showTrailingSay && (
+          <div
+            className="say"
+            aria-live="polite"
+            data-testid={!current ? 'current-subtitle' : undefined}
+          >
+            {showTrailingThinking ? (
+              <em className="bars run" role="status" aria-label="主持人正在想"><Spectrum seed={3} n={5}/></em>
+            ) : (
+              openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人'
+            )}
+            {!subtitleText && !revealMode && openingAction && isEmptyCommand(openingAction.command) && (
+              <div style={{ marginTop: 20 }}>
+                <Button disabled={!openingAction.enabled} onClick={() => void run({ command: 'host.opening', payload: {} })}>
+                  {openingAction.label}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     )
   }
 
@@ -5962,9 +6074,9 @@ function ProductionHost({
         <HostSubtitleStage stage seats={seats} revealMode={false} {...subtitleStageProps} />
         <CueControlBar host={host} run={run} />
         {renderCorrectionBanner(true)}
-        {!correctionText && (!host.isGenerating || host.isSpeaking) && (
+        {((!correctionText && (!host.isGenerating || host.isSpeaking)) || floatPills) && (
           <div className={floatPills ? 'ctl up' : 'ctl'}>
-            {speechButtons}
+            {!correctionText && (!host.isGenerating || host.isSpeaking) && speechButtons}
             {floatPills?.showReplayPill && <button type="button" className="cap jl" data-testid="scroll-to-speaking" onClick={floatPills.onJumpSpeaking}>{floatPills.replayLabel}</button>}
             {floatPills?.showJumpBottom && <button type="button" className="cap jl" data-testid="scroll-to-bottom" onClick={floatPills.onJumpBottom}>回到最新</button>}
           </div>

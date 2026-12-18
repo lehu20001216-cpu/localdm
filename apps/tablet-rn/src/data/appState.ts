@@ -72,11 +72,13 @@ import {
   parsePrivateMessages,
   parsePublicMessage,
   parseRoleBook,
+  parseRoleReadingStagePlan,
   parseTableUi,
   seatTakeoverToken,
   type PublicMessage,
   type Role,
   type RoleBook,
+  type RoleReadingStagePlan,
   type Section,
   type Stage,
   type TableUi,
@@ -182,6 +184,36 @@ function cardViewsRecordEqual(a: Record<string, CardViewState>, b: Record<string
   return true;
 }
 
+function readingStagePlansEqual(
+  a: RoleReadingStagePlan | null | undefined,
+  b: RoleReadingStagePlan | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return !a && !b;
+  if (
+    a.allowedStageIndex !== b.allowedStageIndex ||
+    a.allowedMaxPage !== b.allowedMaxPage ||
+    a.stages.length !== b.stages.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.stages.length; i++) {
+    const sa = a.stages[i]!;
+    const sb = b.stages[i]!;
+    if (
+      sa.stageIndex !== sb.stageIndex ||
+      sa.stageId !== sb.stageId ||
+      sa.label !== sb.label ||
+      sa.startPage !== sb.startPage ||
+      sa.endPage !== sb.endPage ||
+      (sa.stopEvidence ?? null) !== (sb.stopEvidence ?? null)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function catalogEquals(a: Catalog, b: Catalog): boolean {
   if (a === b) return true;
   if (
@@ -197,7 +229,8 @@ function catalogEquals(a: Catalog, b: Catalog): boolean {
     a.hasCardViews !== b.hasCardViews ||
     a.roles.length !== b.roles.length ||
     a.cards.length !== b.cards.length ||
-    !setsEqual(a.claimedRoles, b.claimedRoles)
+    !setsEqual(a.claimedRoles, b.claimedRoles) ||
+    !readingStagePlansEqual(a.readingStages, b.readingStages)
   ) {
     return false;
   }
@@ -953,6 +986,7 @@ export class AppState {
   private readerTransition: Promise<void> = Promise.resolve();
   private confirmedReaderBook: Record<string, unknown> | null = null;
   private confirmedReaderCatalog: Record<string, unknown> | null = null;
+  readingStages: RoleReadingStagePlan | null = null;
   private readerCacheIdentity: string | null = null;
   private readerCacheRevision: string | null = null;
   private readerCardVersions: string | null = null;
@@ -1444,6 +1478,7 @@ export class AppState {
       this.readerNotes.bind(
         this._sessionId ?? 'prototype-session',
         this.myRoleId ?? this.catalog.mine ?? 'prototype-role',
+        this.api?.device ?? null,
       ),
       this.restoreScratchpad(),
     ]);
@@ -2440,6 +2475,12 @@ export class AppState {
           this.requestTableResync();
           return;
         }
+        // 管理员在局中放行下一阅读阶段后，服务端通过 /tablet/catalog 透出最新 readingStages，
+        // 即使处于同局同角色（sameLiveGame === true）也必须实时同步解锁并刷新界面。
+        if (incoming.readingStages && !readingStagePlansEqual(this.readingStages, incoming.readingStages)) {
+          this.readingStages = incoming.readingStages;
+          dirty = true;
+        }
         if (this.applyTable(pubPayload, tablePayload)) {
           dirty = true;
         }
@@ -2570,6 +2611,7 @@ export class AppState {
     if (incoming == null) return false;
     if (incoming.length === 0) {
       if (this._sessionId !== null) {
+        void this.readerNotes.bind(null, null);
         this.resetReaderAuthorization(true);
         this.resetCardViews();
         this._sessionId = null;
@@ -2727,6 +2769,7 @@ export class AppState {
     this._readerAuthorizationPending = false;
     this.resetReaderAuthorization(true);
     this.myRoleId = null;
+    this.readingStages = null;
     this.openedPages = 0;
     this.page = 1;
     this.handbookPage = 1;
@@ -2764,6 +2807,7 @@ export class AppState {
       identity: null, pendingPage: null, busy: false,
     };
     if (progress) this.restoreProgress(this.readingProgress, progress);
+    this.readingStages = parseRoleReadingStagePlan(j.readingStages);
     this.confirmedReaderBook = j;
     return true;
   }
@@ -3788,6 +3832,117 @@ export class AppState {
     return access ? [...access.ends].filter(([, end]) => end > this.openedPages).map(([id]) => id) : [];
   }
 
+  /** 当前角色本受停读点约束的最大可拆封物理页码。 */
+  get allowedMaxPhysicalPage(): number {
+    const total = this.rolePageCount;
+    const plan = this.readingStages;
+    if (!plan || plan.stages.length <= 1) return total;
+    const bound = Math.max(1, plan.allowedMaxPage);
+    return total > 0 ? Math.min(total, bound) : bound;
+  }
+
+  /** 当前阶段的停读点信息与一键拆封目标（正文页码已扣除封面偏移）。 */
+  get currentStageUnsealInfo(): {
+    stageIndex: number;
+    stageId: string;
+    label: string;
+    startPage: number;
+    endPage: number;
+    displayEndPage: number;
+    allowedMaxPage: number;
+    completed: boolean;
+    hasNextStage: boolean;
+    stopEvidence: string | null;
+  } | null {
+    const plan = this.readingStages;
+    if (!plan || plan.stages.length === 0) return null;
+    const idx = Math.max(1, Math.min(plan.stages.length, plan.allowedStageIndex));
+    const stage = plan.stages[idx - 1];
+    if (!stage) return null;
+    const allowedMaxPage = this.allowedMaxPhysicalPage > 0
+      ? Math.min(stage.endPage, this.allowedMaxPhysicalPage)
+      : stage.endPage;
+    const offset = this.book?.coverPageOffset === 1 && this.rolePageCount > 1 ? 1 : 0;
+    const displayEndPage = Math.max(1, allowedMaxPage - offset);
+    return {
+      stageIndex: stage.stageIndex,
+      stageId: stage.stageId,
+      label: stage.label,
+      startPage: stage.startPage,
+      endPage: stage.endPage,
+      displayEndPage,
+      allowedMaxPage,
+      completed: this.openedPages >= allowedMaxPage,
+      hasNextStage: idx < plan.stages.length,
+      stopEvidence: stage.stopEvidence ?? null,
+    };
+  }
+
+  /**
+   * 一键批量拆封当前阶段（至本阶段停读边界页）。
+   * 严禁越过停读边界：越界请求直接拒绝，绝不污染本地 openedPages。
+   */
+  async openCurrentStage(
+    targetPhysicalPage?: number,
+  ): Promise<{ ok: boolean; boundaryExceeded?: boolean; openedPages: number }> {
+    const info = this.currentStageUnsealInfo;
+    if (!info) return { ok: false, openedPages: this.openedPages };
+    const requested = targetPhysicalPage !== undefined ? Math.trunc(targetPhysicalPage) : info.allowedMaxPage;
+    if (requested > info.allowedMaxPage) {
+      return { ok: false, boundaryExceeded: true, openedPages: this.openedPages };
+    }
+    if (info.completed || requested <= this.openedPages) {
+      return { ok: true, openedPages: this.openedPages };
+    }
+    const client = this.api;
+    if (client && !this.online) {
+      return { ok: false, openedPages: this.openedPages };
+    }
+    const task = captureTaskIdentity(this);
+    if (client && task) {
+      try {
+        const response = await client.post('/tablet/role/open-stage', { targetPage: requested });
+        let body: Record<string, unknown> | null = null;
+        try {
+          const parsed: unknown = JSON.parse(await response.text());
+          if (isRecord(parsed)) body = parsed;
+        } catch {
+          body = null;
+        }
+        if (!isTaskIdentityCurrent(this, task)) {
+          return { ok: false, openedPages: this.openedPages };
+        }
+        if (response.status === 409) {
+          const code = typeof body?.code === 'string' ? body.code : '';
+          return {
+            ok: false,
+            boundaryExceeded: code === 'STOP_POINT_BOUNDARY_EXCEEDED',
+            openedPages: this.openedPages,
+          };
+        }
+        if (
+          response.status !== 200 ||
+          !body ||
+          body.opened !== true ||
+          typeof body.openedPages !== 'number' ||
+          !Number.isSafeInteger(body.openedPages) ||
+          body.openedPages > info.allowedMaxPage
+        ) {
+          return { ok: false, openedPages: this.openedPages };
+        }
+        this.openedPages = Math.max(this.openedPages, body.openedPages);
+        this.notify();
+        void this.refreshBookAfterOpen(task);
+        return { ok: true, openedPages: this.openedPages };
+      } catch {
+        return { ok: false, openedPages: this.openedPages };
+      }
+    }
+    this.openedPages = Math.min(requested, info.allowedMaxPage);
+    this.notify();
+    return { ok: true, openedPages: this.openedPages };
+  }
+
   async openRound(roundId: string): Promise<boolean> {
     const task = captureTaskIdentity(this);
     const access = this.roundAccess();
@@ -3821,6 +3976,10 @@ export class AppState {
     const paging = readerPaging(this);
     if (bodyPage !== paging.opened + 1 || (this.rolePageCount > 0 && bodyPage > paging.count)) return false;
     const p = paging.sourcePage(bodyPage);
+    if (this.allowedMaxPhysicalPage > 0 && p > this.allowedMaxPhysicalPage) {
+      onRejected?.();
+      return false;
+    }
     const identity = captureTaskIdentity(this);
     if (client && identity) {
       const observeOpen = friction.request('unseal', Date.now(), p);
@@ -3880,6 +4039,7 @@ export class AppState {
       if (!j || !isTaskIdentityCurrent(this, identity) || j.roleId !== this.myRoleId ||
           (typeof j.openedPages === 'number' && j.openedPages < this.openedPages)) return;
       this.book = parseRoleBook(j);
+      this.readingStages = parseRoleReadingStagePlan(j.readingStages);
       this.confirmedReaderBook = j;
       await this.syncReaderCache(api, false);
       if (api !== this.api) return;

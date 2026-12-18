@@ -15,7 +15,7 @@ import { buildPublicMessagePresentations, computeWhisperShowHeaders, listBuiltin
 import { findMbtiAvatar, MBTI_AVATARS } from '../data/mbtiAvatars';
 import { splitMentions } from '../data/mentions';
 import { cardFaceAspectRatio, type ChatMessageBlock, type ClueCard, type PublicMessage } from '../data/models';
-import { groupLabel } from '../utils/clueIndex';
+import { resolveClueGroupLabel } from '../utils/clueIndex';
 import { playSfx } from '../utils/sfx';
 import { useTheme } from '../theme/ThemeContext';
 import type { ClueImage, V2Clue } from '../v2/ClueCard';
@@ -116,8 +116,18 @@ function useChatCards(app: Session, available: readonly ClueCard[], source: 'cha
     if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)?.catch(() => {});
     void app.recordCardView(id, { showBack: !app.cardView(id).showBack });
   };
+  const resolveGroupName = useMemo(() => {
+    const metaByKey = new Map((app.catalog.clueGroups ?? []).map(g => [g.rawKey, g]));
+    const cardGroupDisplay = new Map<string, string>();
+    for (const card of available) {
+      if (card.groupDisplayName && !cardGroupDisplay.has(card.groupName)) {
+        cardGroupDisplay.set(card.groupName, card.groupDisplayName);
+      }
+    }
+    return (rawKey: string) => resolveClueGroupLabel(rawKey, metaByKey, cardGroupDisplay.get(rawKey));
+  }, [app.catalog.clueGroups, available]);
   return { byId, props: {
-    availableCards, clueImage, groupName: groupLabel, onViewerChange: app.setCardViewerOpen, onClueShown, onFlipClue,
+    availableCards, clueImage, groupName: resolveGroupName, onViewerChange: app.setCardViewerOpen, onClueShown, onFlipClue,
     clueIndexCards: app.readerAuthorizationPending ? [] : available,
     onToggleClueSeen: (id: string) => { if (current(id)) { playSfx('tap'); void app.toggleCardSeen(id); } },
     onToggleClueBookmark: (id: string) => { if (current(id)) { playSfx('tap'); toggleBookmark(id); } },

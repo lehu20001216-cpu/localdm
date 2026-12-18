@@ -33,6 +33,7 @@ import { useAppReducedMotion } from '../theme/motion';
 import { FONT, MOTION } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeContext';
 import { playSfx } from '../utils/sfx';
+import { resolveClueGroupLabel } from '../utils/clueIndex';
 import { SPACE, alpha as designAlpha } from '../theme/design';
 import { EASE, timing } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
@@ -328,7 +329,7 @@ const CluePickerThumb = React.memo(function CluePickerThumb({
         {card.displayName}
       </Text>
       <Text style={[styles.cat, { color: palette.ink3, fontFamily: FONT.sans }]} numberOfLines={1}>
-        {card.groupName}
+        {resolveClueGroupLabel(card.groupName, app.catalog.clueGroups, card.groupDisplayName)}
       </Text>
 
       <Animated.View
