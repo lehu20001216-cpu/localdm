@@ -477,7 +477,7 @@ describe('生产设置页即时生效与二维码展示', () => {
 
     fireEvent.click(screen.getByRole('switch', { name: '自动朗读' }))
     expect(sent).toContainEqual({
-      command: 'settings.save',
+      command: 'settings.save-preferences',
       payload: expect.objectContaining({ autoRead: true }),
     })
 
@@ -487,14 +487,14 @@ describe('生产设置页即时生效与二维码展示', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '全宽' }))
     expect(sent).toContainEqual({
-      command: 'settings.save',
+      command: 'settings.save-preferences',
       payload: expect.objectContaining({ chatWidth: 'Full' }),
     })
 
     fireEvent.click(screen.getByRole('button', { name: '语音听写' }))
     fireEvent.click(screen.getByRole('button', { name: '按住说话' }))
     expect(sent).toContainEqual({
-      command: 'settings.save',
+      command: 'settings.save-preferences',
       payload: expect.objectContaining({ dictationMode: 'PushToTalk' }),
     })
   })
@@ -540,7 +540,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     fireEvent.click(screen.getByTestId('appearance-zoom-125'))
     expect(sent).toContainEqual({ command: 'window.zoom', payload: { zoom: 1.25 } })
     expect(sent).toContainEqual({
-      command: 'settings.save',
+      command: 'settings.save-preferences',
       payload: expect.objectContaining({ zoom: 1.25 }),
     })
 
@@ -549,7 +549,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     fireEvent.click(motionSwitch)
     expect(motionSwitch.getAttribute('aria-checked')).toBe('false')
     expect(sent).toContainEqual({
-      command: 'settings.save',
+      command: 'settings.save-preferences',
       payload: expect.objectContaining({ motion: false }),
     })
 
@@ -648,7 +648,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     let latestSnapshot = snapshot
     let rerenderRef: ((ui: ReactElement) => void) | null = null
     const run = vi.fn(async (req: PcActionRequest) => {
-      if (req.command === 'settings.check-voices') {
+      if (req.command === 'settings.check-diagnostics') {
         latestSnapshot = {
           ...latestSnapshot,
           setup: { ...latestSnapshot.setup, voices: [{ id: 'v1', label: '新音色' }] },
@@ -779,7 +779,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     const details = screen.getAllByTestId('diagnostics-check-detail').map(el => el.textContent ?? '')
     expect(details[0]).toContain('宿主诊断未完成')
     expect(details[1]).toContain('宿主诊断未完成')
-    expect(screen.getByText('3 项正常 · 2 项需关注')).toBeTruthy()
+    expect(screen.getByText('0 项正常 · 5 项需关注')).toBeTruthy()
   })
 
   it('runDiagnostics 调用 checkMineruReadiness：实时 ready 标绿，unavailable 与 unverified 标为需关注', async () => {

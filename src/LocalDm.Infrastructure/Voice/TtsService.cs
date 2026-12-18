@@ -337,6 +337,19 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
 
     public void SetVolume(int volume) => _mixer.BgmVolume = volume;
 
+    void IBackgroundMusicControl.Stop()
+    {
+        lock (_cueGate)
+        {
+            _bgmLease?.Dispose();
+            _bgmLease = null;
+            _bgmReader?.Dispose();
+            _bgmReader = null;
+            _currentBgmPath = null;
+            _mixer.IsBgmPaused = false;
+        }
+    }
+
     public async Task SpeakAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken)
     {
         item.Validate();

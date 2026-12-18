@@ -11,7 +11,7 @@ public enum PcCommand
     HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostSetCheckpoint, HostSetProactive, HostSetMentionOnly, HostOpening, HostToggleBgm, HostToggleBgmPlay, HostTogglePhaseAudio, HostSelectBgm, HostSetBgmVolume, HostReplayScript, HostSkipScript, HostResumeScript, HostSkipOneScript, HostPauseScript, HostSetAutonomyMode, HostFlowState, HostCompact, HostReplay, HostLoadEarlierMessages,
     SessionStart, SessionAdvance, SessionRevert, SessionPauseResume = 40, SessionReveal, SessionRevealSubmission, SessionComplete,
     SessionRestart = 45, SessionConfirmRestart, SessionCancelRestart, SessionDispatchPrivateAudio, SessionSendPrivateClue, HostConfirmCorrection, HostDismissCorrection,
-    SettingsRefreshModels, SettingsSave, SettingsTheme, SettingsCheckVoices, SettingsCheckUpdates, SettingsCancelUpdateCheck, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
+    SettingsRefreshModels, SettingsSave, SettingsSavePreferences, SettingsTheme, SettingsCheckVoices, SettingsCheckUpdates, SettingsCancelUpdateCheck, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
     WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit,
     TabletToggle = 82, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading, VoicePauseReading, VoiceDiscardClip,
@@ -437,6 +437,40 @@ public sealed class PcIpcGuard
                     }
                     settings = new(modelId, voice, autoRead, lightTheme, settingZoom, tokens, width,
                         dictationMode, dictationVadSilenceMs, dictationDevice, motion);
+                    break;
+                case "settings.save-preferences":
+                    command = PcCommand.SettingsSavePreferences;
+                    if (!HasRequiredAndOptionalKeys(payload,
+                            ["autoRead", "lightTheme", "zoom", "contextTokens"],
+                            ["chatWidth", "dictationMode", "dictationVadSilenceMs", "dictationDevice", "motion"]) ||
+                        !ReadBool(payload.GetProperty("autoRead"), out var prefAutoRead) ||
+                        !ReadBool(payload.GetProperty("lightTheme"), out var prefLightTheme) ||
+                        !ReadZoom(payload.GetProperty("zoom"), out var prefZoom) ||
+                        !payload.GetProperty("contextTokens").TryGetInt32(out var prefTokens) ||
+                        prefTokens is < 8192 or > 2000000) return false;
+                    string? prefWidth = null;
+                    if (payload.TryGetProperty("chatWidth", out var prefWidthProp) &&
+                        (!ReadText(prefWidthProp, 16, out prefWidth) || prefWidth is not ("Standard" or "Wide" or "Full"))) return false;
+                    string? prefDictationMode = null;
+                    if (payload.TryGetProperty("dictationMode", out var prefModeProp) &&
+                        (!ReadText(prefModeProp, 32, out prefDictationMode) || prefDictationMode is not ("Vad" or "PushToTalk"))) return false;
+                    int? prefDictationVadSilenceMs = null;
+                    if (payload.TryGetProperty("dictationVadSilenceMs", out var prefVadProp))
+                    {
+                        if (!prefVadProp.TryGetInt32(out var prefVadMs) || prefVadMs is < 300 or > 3000) return false;
+                        prefDictationVadSilenceMs = prefVadMs;
+                    }
+                    string? prefDictationDevice = null;
+                    if (payload.TryGetProperty("dictationDevice", out var prefDeviceProp) &&
+                        !ReadText(prefDeviceProp, 256, out prefDictationDevice)) return false;
+                    bool? prefMotion = null;
+                    if (payload.TryGetProperty("motion", out var prefMotionProp))
+                    {
+                        if (!ReadBool(prefMotionProp, out var prefMotionValue)) return false;
+                        prefMotion = prefMotionValue;
+                    }
+                    settings = new(string.Empty, string.Empty, prefAutoRead, prefLightTheme, prefZoom, prefTokens, prefWidth,
+                        prefDictationMode, prefDictationVadSilenceMs, prefDictationDevice, prefMotion);
                     break;
                 case "settings.theme":
                     command = PcCommand.SettingsTheme;
