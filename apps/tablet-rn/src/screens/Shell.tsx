@@ -74,6 +74,9 @@ import { DesignGlowLayer } from '../components/DesignOverlayLayers';
 import { MotionView } from '../theme/cssMotion';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
+import { MINIGAMES_INGAME_ENTRY_ENABLED } from '../features/minigames/featureFlags';
+import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
+import { MinigameEntryButton } from '../features/minigames/shared/MinigameEntryButton';
 
 interface NavTab {
   key: Section;
@@ -138,6 +141,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   }, [conversationIdentity]);
   useAndroidBack(60, app.immersive, () => { app.toggleImmersive(false); return true; });
   const palette = useTheme();
+  const miniGames = useOptionalMiniGames();
   const shellControls = useTabletControls();
   const wallpaperUri = shellControls.settings.wallpaperUri ?? null;
   const [devicesOpen, setDevicesOpen] = useState(false);
@@ -1188,6 +1192,27 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         </Animated.View>
       </Animated.View>}
 
+      {MINIGAMES_INGAME_ENTRY_ENABLED && miniGames && !chromeHidden && !backdropDimmed ? (
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.minigameEntryFloat,
+            {
+              top: topPad + 54,
+              right: Math.max(16, insets.right + 16),
+              zIndex: V2_LAYERS.floatingControl,
+            },
+          ]}
+        >
+          <MinigameEntryButton
+            variant="icon"
+            theme={palette.isDark ? 'dark' : 'light'}
+            testID="shell-minigame-entry-btn"
+            onPress={() => miniGames.openMinigames()}
+          />
+        </View>
+      ) : null}
+
       {/* 底部液态玻璃胶囊导航 */}
       {!chatFrame && !cardsFrame && !readingFrame && <Animated.View
         testID="shell-bottom-capsule"
@@ -1799,6 +1824,9 @@ const styles = StyleSheet.create({
     right: 0,
     alignItems: 'center',
     zIndex: V2_LAYERS.toast,
+  },
+  minigameEntryFloat: {
+    position: 'absolute',
   },
   mentionToastPill: {
     paddingHorizontal: 16,
