@@ -9,8 +9,26 @@ export interface PencilKitHistoryEvent extends PencilKitHistoryState {
   pageKey: string;
 }
 
+export interface RolePageCropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface PencilKitNativeModule {
   renderRolePdfPage?(sessionKey: string, roleId: string, page: number, base64: string): Promise<string>;
+  renderRolePdfPageCropped?(
+    sessionKey: string,
+    roleId: string,
+    page: number,
+    base64: string,
+    cropX: number,
+    cropY: number,
+    cropW: number,
+    cropH: number,
+    maxDimension: number,
+  ): Promise<string>;
   setToolPickerVisible(visible: boolean): Promise<void>;
   undo(pageKey?: string | null): Promise<void>;
   redo(pageKey?: string | null): Promise<void>;
@@ -119,4 +137,44 @@ export const PencilKitBridge = {
     _pageKeys: string[],
   ): Promise<void> {},
   async resetZoom(_pageKey?: string | null): Promise<void> {},
+  async renderRolePdfPageCropped(
+    _sessionKey: string,
+    _roleId: string,
+    _page: number,
+    _base64: string,
+    _crop: RolePageCropRect,
+    _maxDimension = 640,
+  ): Promise<string | null> {
+    return null;
+  },
+};
+
+export interface BoardCanvasNativeModule {
+  exportStrokes?(instanceId?: string | null): Promise<{ json: string; strokeCount: number; pointCount: number }>;
+  applyStrokes?(instanceId: string | null, json: string): Promise<{ applied: boolean; strokeCount: number; pointCount: number }>;
+  syncUndoState?(instanceId: string | null, canUndo: boolean, canRedo: boolean): Promise<void>;
+  setToolPickerVisible?(instanceId: string | null, visible: boolean): Promise<void>;
+  clearCanvas?(instanceId?: string | null): Promise<void>;
+  scrollToPoint?(instanceId: string | null, x: number, y: number): Promise<void>;
+}
+
+export function getNativeBoardCanvasModule(): BoardCanvasNativeModule | null {
+  return null;
+}
+
+export function isNativeBoardCanvasAvailable(): boolean {
+  return false;
+}
+
+export const BoardCanvasBridge = {
+  async exportStrokes(_instanceId = 'personal'): Promise<{ json: string; strokeCount: number; pointCount: number } | null> {
+    return null;
+  },
+  async applyStrokes(_instanceId: string, _json: string): Promise<boolean> {
+    return false;
+  },
+  async syncUndoState(_instanceId: string, _canUndo: boolean, _canRedo: boolean): Promise<void> {},
+  async setToolPickerVisible(_instanceId: string, _visible: boolean): Promise<void> {},
+  async clearCanvas(_instanceId = 'personal'): Promise<void> {},
+  async scrollToPoint(_instanceId: string, _x: number, _y: number): Promise<void> {},
 };

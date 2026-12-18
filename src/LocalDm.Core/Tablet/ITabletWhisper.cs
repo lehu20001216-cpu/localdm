@@ -8,6 +8,15 @@ public delegate Task<PrivateMessage?> ConditionalPrivateMessageWrite(
 public delegate bool ConditionalPrivateMessageCommit(Func<bool> isCurrent, Action commit);
 public delegate Task<PrivateMessage?> ConditionalWhisperCommit(ConditionalPrivateMessageWrite write);
 
+public sealed record TabletShareCardMessages(
+    PrivateMessage TargetMessage,
+    PrivateMessage? SenderMessage = null);
+
+public delegate Task<TabletShareCardMessages?> ConditionalShareCardWrite(
+    Func<bool> isCurrent,
+    ConditionalPrivateMessageCommit commitIfCurrent);
+public delegate Task<TabletShareCardMessages?> ConditionalShareCardCommit(ConditionalShareCardWrite write);
+
 /// <summary>平板私聊端口：历史与回复都按本局和已认领角色读取。</summary>
 public interface ITabletWhisper
 {
@@ -43,4 +52,17 @@ public interface ITabletWhisper
         Action<string>? onStreamText,
         CancellationToken cancellationToken) =>
         ReplyAsync(sessionId, roleId, text, attachedCards, commitIfCurrent, cancellationToken);
+
+    /// <summary>玩家向同局另一位角色私聊出示线索卡：落入目标角色私聊并同步发送方记录，绝不触发 AI 主持人回复。</summary>
+    Task<TabletShareCardMessages?> ShareCardAsync(
+        string sessionId,
+        string senderRoleId,
+        string senderRoleName,
+        string targetRoleId,
+        string targetRoleName,
+        ClueCardRef card,
+        ConditionalShareCardCommit commitIfCurrent,
+        CancellationToken cancellationToken) =>
+        Task.FromException<TabletShareCardMessages?>(
+            new DomainRuleException(DomainErrorCode.NOT_READY, "电脑还没有准备好私聊出示线索卡。"));
 }

@@ -333,6 +333,24 @@ public sealed class TabletSpikeState
         finally { _whisperWriteGate.Release(); }
     }
 
+    public async Task<TabletShareCardMessages?> TryCommitShareCardWhisperAsync(
+        TabletTaskIdentity identity,
+        string sessionKey,
+        ConditionalShareCardWrite persist,
+        CancellationToken cancellationToken)
+    {
+        await _whisperWriteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!IsTaskIdentityCurrent(identity, sessionKey)) return null;
+
+            return await persist(
+                () => IsTaskIdentityCurrent(identity, sessionKey),
+                ExecuteTrackedCommit).ConfigureAwait(false);
+        }
+        finally { _whisperWriteGate.Release(); }
+    }
+
     public async Task<bool> TryCommitSecretSubmissionAsync(
         TabletTaskIdentity identity,
         string sessionKey,

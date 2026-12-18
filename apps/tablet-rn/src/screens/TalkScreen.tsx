@@ -46,6 +46,7 @@ import { ChatAvatar } from '../components/ChatAvatar';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
 import { GlassModal } from '../components/GlassModal';
+import { MessageBodyMenu, type MessageBodyMenuTarget } from '../components/MessageBodyMenu';
 import { SecretSubmissionCard } from '../components/SecretSubmissionCard';
 import { renderMarkdownBold } from '../components/markdownText';
 import { useAndroidBack } from '../components/androidSystemUi';
@@ -55,6 +56,7 @@ import { useKeyboardInset } from '../components/useKeyboardInset';
 import { talkInputBottom } from '../components/androidLayout';
 import { HOLD_ACTION_MS, PhaseHoldFill, usePhaseHold } from '../components/usePhaseHold';
 import { useAppState } from '../data/AppStateContext';
+import { formatQuotedComposerDraft } from '../data/readerNotes';
 import { useAppSelector } from '../data/useAppSelector';
 import { nextRecordingSequence, type TabletApi } from '../data/api';
 import {
@@ -188,6 +190,7 @@ export function TalkScreen({
   const [hasPrivateSubmissions, setHasPrivateSubmissions] = useState(false);
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
   const [gallerySide, setGallerySide] = useState<'front' | 'back'>('front');
+  const [messageMenuTarget, setMessageMenuTarget] = useState<MessageBodyMenuTarget | null>(null);
   const [statusTip, setStatusTip] = useState<string | null>(null);
   const [voiceInterruptionTip, setVoiceInterruptionTip] = useState<string | null>(null);
   const clearVoiceInterruptionRef = useRef<(() => void) | null>(null);
@@ -341,6 +344,44 @@ export function TalkScreen({
   const handleMessageAreaTouch = useCallback(() => {
     mentionDismissRef.current?.();
   }, []);
+  const handleFollowUpMessage = useCallback(
+    (target: MessageBodyMenuTarget) => {
+      setMessageMenuTarget(null);
+      app.prefillComposer?.({
+        target: 'talk',
+        mentionHost: true,
+        quote: { speakerName: target.speakerName, text: target.text },
+      });
+    },
+    [app],
+  );
+  const handleReplyMessage = useCallback(
+    (target: MessageBodyMenuTarget) => {
+      setMessageMenuTarget(null);
+      app.prefillComposer?.({
+        target: 'talk',
+        mentionHost: false,
+        quote: { speakerName: target.speakerName, text: target.text },
+      });
+    },
+    [app],
+  );
+  const handleSaveMessageNote = useCallback(
+    (target: MessageBodyMenuTarget) => {
+      setMessageMenuTarget(null);
+      const entry = app.readerNotes?.addMessageNote?.({
+        quote: target.text,
+        speakerName: target.speakerName,
+        phaseTitle: app.ui?.phaseTitle ?? null,
+        sourceMessageId: target.id,
+        sourceChannel: 'talk',
+        roleId: target.roleId ?? null,
+        cardId: target.cardId ?? null,
+      });
+      showTip(entry ? '已记入笔记' : '认领角色后可记入笔记');
+    },
+    [app, showTip],
+  );
   const closeAvatarPicker = useCallback(() => {
     app.clearAvatarError?.();
     setAvatarTarget(null);
@@ -474,6 +515,7 @@ export function TalkScreen({
             onPressMeAvatar={openMeAvatar}
             onPressHostAvatar={openHostAvatar}
             onLongPressAvatar={handleLongPressAvatar}
+            onLongPressMessageText={setMessageMenuTarget}
             onMessageAreaTouch={handleMessageAreaTouch}
           />
 
@@ -579,6 +621,14 @@ export function TalkScreen({
           onClose={closeAvatarPicker}
         />
       ) : null}
+
+      <MessageBodyMenu
+        target={messageMenuTarget}
+        onFollowUp={handleFollowUpMessage}
+        onReply={handleReplyMessage}
+        onSaveNote={handleSaveMessageNote}
+        onClose={() => setMessageMenuTarget(null)}
+      />
     </View>
   );
 }
@@ -604,6 +654,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
   onPressMeAvatar,
   onPressHostAvatar,
   onLongPressAvatar,
+  onLongPressMessageText,
   onMessageAreaTouch,
 }: {
   messages: readonly PublicMessage[];
@@ -626,6 +677,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
   onPressMeAvatar?: () => void;
   onPressHostAvatar?: () => void;
   onLongPressAvatar?: (name: string) => void;
+  onLongPressMessageText?: (target: MessageBodyMenuTarget) => void;
   onMessageAreaTouch?: () => void;
 }) {
   const contentStyle = useMemo(
@@ -694,6 +746,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
           onPressMeAvatar={onPressMeAvatar}
           onPressHostAvatar={onPressHostAvatar}
           onLongPressAvatar={onLongPressAvatar}
+          onLongPressMessageText={onLongPressMessageText}
           mentionNames={mentionNames}
           myRoleName={myRoleName}
           isLatestFlow={latestFlowSequence !== null && item.message.sequence === latestFlowSequence}
@@ -715,6 +768,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
       mentionNames,
       myRoleName,
       onLongPressAvatar,
+      onLongPressMessageText,
       onOpenCards,
       onPressHostAvatar,
       onPressMeAvatar,
@@ -723,6 +777,24 @@ const TalkMessageList = React.memo(function TalkMessageList({
       replayDisabled,
     ],
   );
+
+  const app = useAppState();
+  const pendingFocusSequence = useAppSelector((s) =>
+    s.pendingFocusMessage?.channel === 'talk' ? s.pendingFocusMessage.sequence : null,
+  );
+  useEffect(() => {
+    if (pendingFocusSequence === null) return;
+    const targetSeq = app.consumePendingFocusMessage?.('talk');
+    if (targetSeq === null || targetSeq === undefined) return;
+    const idx = presentations.findIndex((p) => p.message.sequence === targetSeq);
+    if (idx < 0) return;
+    const list = (listProps as { ref?: { current?: { scrollToIndex?: (opts: { index: number; animated?: boolean; viewPosition?: number }) => void } | null } }).ref?.current;
+    try {
+      list?.scrollToIndex?.({ index: idx, animated: true, viewPosition: 0.5 });
+    } catch {
+      // ignore scroll bounds when list is not yet measured
+    }
+  }, [app, listProps, pendingFocusSequence, presentations]);
 
   const hasFlatList =
     typeof FlatList === 'function' || (typeof FlatList === 'object' && FlatList !== null);
@@ -826,6 +898,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
               onPressMeAvatar={onPressMeAvatar}
               onPressHostAvatar={onPressHostAvatar}
               onLongPressAvatar={onLongPressAvatar}
+              onLongPressMessageText={onLongPressMessageText}
               mentionNames={mentionNames}
               myRoleName={myRoleName}
             isLatestFlow={latestFlowSequence !== null && p.message.sequence === latestFlowSequence}
@@ -900,6 +973,7 @@ const TalkComposer = React.memo(function TalkComposer({
   const hostChoice = useAppSelector((s) => s.effectiveHostAvatar);
   const sessionId = useAppSelector((s) => s.sessionId);
   const generation = useAppSelector((s) => s.generation);
+  const pendingComposerPrefill = useAppSelector((s) => s.pendingComposerPrefill);
   useAppSelector((s) => s.taskIdentityEpoch);
   const api = useAppSelector((s) => s.api);
   const hintTopics = useAppSelector(
@@ -1155,6 +1229,9 @@ const TalkComposer = React.memo(function TalkComposer({
     }
   }, [attachedCardIds.length, selectedCards, updateAttachedCardIds]);
 
+  const attachedCardIdsRef = useRef(attachedCardIds);
+  attachedCardIdsRef.current = attachedCardIds;
+
   const textInputRef = useRef<{ focus: () => void } | null>(null);
   const selectionRef = useRef<{ start: number; end: number }>({ start: draft.length, end: draft.length });
   const [cursorPos, setCursorPos] = useState(draft.length);
@@ -1332,6 +1409,30 @@ const TalkComposer = React.memo(function TalkComposer({
     applyProgrammaticText(result.text, result.cursor);
     textInputRef.current?.focus();
   }, [applyProgrammaticText, onShowTip]);
+
+  useEffect(() => {
+    if (!pendingComposerPrefill || pendingComposerPrefill.target !== 'talk') return;
+    const consumed = app.consumeComposerPrefill?.('talk');
+    if (!consumed) return;
+    if (consumed.cardId) {
+      const current = attachedCardIdsRef.current;
+      if (current.includes(consumed.cardId)) {
+        onShowTip('这张线索卡已在附件里');
+      } else if (current.length >= MAX_ATTACHED_CARDS) {
+        onShowTip(`一次最多附带 ${MAX_ATTACHED_CARDS} 张线索卡，已满`);
+      } else {
+        updateAttachedCardIds([...current, consumed.cardId]);
+      }
+    }
+    if (consumed.mentionHost || consumed.quote) {
+      const nextText = formatQuotedComposerDraft(draftRef.current, {
+        mentionHost: consumed.mentionHost,
+        quote: consumed.quote,
+      });
+      applyProgrammaticText(nextText, nextText.length);
+    }
+    textInputRef.current?.focus?.();
+  }, [app, applyProgrammaticText, onShowTip, pendingComposerPrefill, updateAttachedCardIds]);
 
   useEffect(() => {
     if (mentionInsertRef) mentionInsertRef.current = addMention;
@@ -2176,6 +2277,7 @@ const MessageRow = React.memo(function MessageRow({
   onPressMeAvatar,
   onPressHostAvatar,
   onLongPressAvatar,
+  onLongPressMessageText,
   mentionNames = EMPTY_HINT_TOPICS,
   myRoleName = null,
   isLatestFlow = false,
@@ -2199,6 +2301,7 @@ const MessageRow = React.memo(function MessageRow({
   onPressMeAvatar?: () => void;
   onPressHostAvatar?: () => void;
   onLongPressAvatar?: (name: string) => void;
+  onLongPressMessageText?: (target: MessageBodyMenuTarget) => void;
   mentionNames?: readonly string[];
   myRoleName?: string | null;
   isLatestFlow?: boolean;
@@ -2271,6 +2374,32 @@ const MessageRow = React.memo(function MessageRow({
   const displayBlocks = speaker.displayBlocks;
   const displayText = speaker.displayText;
   const hasBlocks = Boolean(displayBlocks && displayBlocks.length > 0);
+  const firstCardId = useMemo(() => {
+    const clueBlock = displayBlocks?.find((b) => b.kind === 'clue_card');
+    return clueBlock && clueBlock.kind === 'clue_card' ? (clueBlock.cards[0]?.cardId ?? null) : null;
+  }, [displayBlocks]);
+  const handleLongPressTextBody = useMemo(() => {
+    if (!onLongPressMessageText || message.pending || message.kind === 'FlowEvent') return undefined;
+    const text = displayText.trim();
+    if (!text) return undefined;
+    const speakerName =
+      speaker.side === 'host'
+        ? '主持人'
+        : speaker.side === 'me'
+          ? (myRoleName ?? '我')
+          : (speaker.speakerName ?? '玩家');
+    const roleId = speaker.side === 'peer' ? (speaker.roleId ?? null) : null;
+    const id = message.messageId ?? `talk:${message.sequence}`;
+    return () =>
+      onLongPressMessageText({
+        id,
+        channel: 'talk',
+        speakerName,
+        text,
+        roleId,
+        cardId: firstCardId,
+      });
+  }, [displayText, firstCardId, message.kind, message.messageId, message.pending, message.sequence, myRoleName, onLongPressMessageText, speaker.roleId, speaker.side, speaker.speakerName]);
   const mentionHighlight = useMemo(
     () => (mentionNames.length > 0 ? { names: mentionNames, color: palette.brass } : undefined),
     [mentionNames, palette.brass],
@@ -2356,6 +2485,7 @@ const MessageRow = React.memo(function MessageRow({
             <ChatMessageBlocks
               blocks={displayBlocks!}
               source="chat"
+              messageKey={message.messageId || String(message.sequence)}
               isHost
               stackGap={isPortrait ? 14 : 12}
               textStyle={hostTextStyle}
@@ -2364,7 +2494,18 @@ const MessageRow = React.memo(function MessageRow({
               audioOverrides={audioOverrides}
               mentionNames={mentionNames}
               onOpenCards={onOpenCards}
+              onLongPressText={handleLongPressTextBody}
             />
+          ) : handleLongPressTextBody ? (
+            <Pressable
+              testID={`talk-msg-text-${message.sequence}`}
+              delayLongPress={380}
+              onLongPress={handleLongPressTextBody}
+            >
+              <Text style={hostTextStyle}>
+                <HostClueText text={displayText} color={palette.ink} names={mentionNames} open={onOpenCards} />
+              </Text>
+            </Pressable>
           ) : (
             <Text style={hostTextStyle}>
               <HostClueText text={displayText} color={palette.ink} names={mentionNames} open={onOpenCards} />
@@ -2409,13 +2550,25 @@ const MessageRow = React.memo(function MessageRow({
             <ChatMessageBlocks
               blocks={displayBlocks!}
               source="chat"
+              messageKey={message.messageId || String(message.sequence)}
               isHost
               textStyle={meTextStyle}
               textColor={palette.ink}
               audioOverrides={audioOverrides}
               mentionNames={mentionNames}
               onOpenCards={onOpenCards}
+              onLongPressText={handleLongPressTextBody}
             />
+          ) : handleLongPressTextBody ? (
+            <Pressable
+              testID={`talk-msg-text-${message.sequence}`}
+              delayLongPress={380}
+              onLongPress={handleLongPressTextBody}
+            >
+              <Text style={meTextStyle}>
+                {renderMarkdownBold(displayText, palette.ink, mentionHighlight)}
+              </Text>
+            </Pressable>
           ) : (
             <Text style={meTextStyle}>
               {renderMarkdownBold(displayText, palette.ink, mentionHighlight)}
@@ -2462,13 +2615,25 @@ const MessageRow = React.memo(function MessageRow({
               <ChatMessageBlocks
                 blocks={displayBlocks!}
                 source="chat"
+                messageKey={message.messageId || String(message.sequence)}
                 isHost
                 textStyle={meTextStyle}
                 textColor={palette.ink}
                 audioOverrides={audioOverrides}
                 mentionNames={mentionNames}
                 onOpenCards={onOpenCards}
+                onLongPressText={handleLongPressTextBody}
               />
+            ) : handleLongPressTextBody ? (
+              <Pressable
+                testID={`talk-msg-text-${message.sequence}`}
+                delayLongPress={380}
+                onLongPress={handleLongPressTextBody}
+              >
+                <Text style={meTextStyle}>
+                  {renderMarkdownBold(displayText, palette.ink, mentionHighlight)}
+                </Text>
+              </Pressable>
             ) : (
               <Text style={meTextStyle}>
                 {renderMarkdownBold(displayText, palette.ink, mentionHighlight)}
@@ -2543,13 +2708,23 @@ const MessageRow = React.memo(function MessageRow({
           <ChatMessageBlocks
             blocks={displayBlocks!}
             source="chat"
+            messageKey={message.messageId || String(message.sequence)}
             isHost={false}
             textStyle={meTextStyle}
             textColor={palette.ink}
             audioOverrides={audioOverrides}
             mentionNames={mentionNames}
             onOpenCards={onOpenCards}
+            onLongPressText={handleLongPressTextBody}
           />
+        ) : handleLongPressTextBody ? (
+          <Pressable
+            testID={`talk-msg-text-${message.sequence}`}
+            delayLongPress={380}
+            onLongPress={handleLongPressTextBody}
+          >
+            <Text style={meTextStyle}>{renderMarkdownBold(displayText, palette.ink, mentionHighlight)}</Text>
+          </Pressable>
         ) : (
           <Text style={meTextStyle}>{renderMarkdownBold(displayText, palette.ink, mentionHighlight)}</Text>
         )}

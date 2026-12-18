@@ -8,7 +8,7 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { toggleButtonA11y } from '../components/webAria';
 import { extractClueFacets, matchesClueFacets, type ClueFilterCriteria } from '../utils/clueIndex';
 import { ClueThumb, faceRatio, type CardNode, type ClueImage, type V2Clue } from './ClueCard';
-import { ClueCompare, ClueZoom, type Box } from './ClueZoom';
+import { ClueCompare, ClueZoom, type Box, type ClueZoomCardActions } from './ClueZoom';
 import { FadeMask } from './FadeMask';
 import { Frame, type FrameProps } from './Frame';
 import { FAN_STATIC_MAX, slidingFan, slidingSlot, staticFan, type FanSlot } from './fanLayout';
@@ -44,6 +44,8 @@ export interface CluesViewProps {
   onOpened: () => void;
   /** 「主持人发来 N 张线索」 */
   toast: string | null;
+  /** 卡片大图操作栏与相关记录绑定 */
+  cardActions?: ClueZoomCardActions;
 }
 
 export function CluesView(p: CluesViewProps) {
@@ -85,7 +87,7 @@ export function CluesView(p: CluesViewProps) {
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [group, setGroup] = useState<string | null>(null);
-  const [zoom, setZoom] = useState<{ ids: string[]; index: number; from: Box | null } | null>(null);
+  const [zoom, setZoom] = useState<{ ids: string[]; snapshots: ReadonlyMap<string, V2Clue>; index: number; from: Box | null } | null>(null);
   const [pair, setPair] = useState<{ first: string; second?: string } | null>(null);
   const [filterHeight, setFilterHeight] = useState(46);
   const byId = useMemo(() => new Map(clues.map((clue, i) => [clue.id, { clue, at: i + 1 }])), [clues]);
@@ -110,9 +112,22 @@ export function CluesView(p: CluesViewProps) {
     setFilter('all'); setBookmarkedOnly(false); setSelectedRound(null); setSelectedPerson(null); setQuery('');
   }, [scope]);
   useEffect(() => { if (pair && (!first || (pair.second && !second))) setPair(null); }, [pair, first, second]);
-  const zoomIds = zoom?.ids.filter(id => byId.has(id)) ?? [];
   const zoomId = zoom?.ids[zoom.index];
-  useEffect(() => { if (zoomId && !byId.has(zoomId)) setZoom(null); }, [zoomId, byId]);
+  const zoomAlbum = useMemo<V2Clue[]>(() => {
+    if (!zoom) return [];
+    if (p.cardActions) {
+      return zoom.ids
+        .map(id => byId.get(id)?.clue ?? zoom.snapshots.get(id))
+        .filter((item): item is V2Clue => Boolean(item));
+    }
+    return zoom.ids
+      .filter(id => byId.has(id))
+      .map(id => byId.get(id)!.clue);
+  }, [zoom, byId, p.cardActions]);
+  const zoomIds = useMemo(() => zoomAlbum.map(item => item.id), [zoomAlbum]);
+  useEffect(() => {
+    if (!p.cardActions && zoomId && !byId.has(zoomId)) setZoom(null);
+  }, [zoomId, byId, p.cardActions]);
   const viewing = zoom !== null || !!(first && second);
   useEffect(() => { onViewer(viewing); }, [viewing, onViewer]);
   useEffect(() => {
@@ -120,7 +135,8 @@ export function CluesView(p: CluesViewProps) {
     const target = byId.get(openId)?.clue;
     if (target) {
       setPair(null); setGroup(target.group);
-      setZoom({ ids: clues.map(clue => clue.id), index: clues.indexOf(target), from: null });
+      const snapshots = new Map(clues.map(clue => [clue.id, clue]));
+      setZoom({ ids: clues.map(clue => clue.id), snapshots, index: clues.indexOf(target), from: null });
     }
     onOpened();
   }, [openId, byId, clues, onOpened]);
@@ -153,8 +169,10 @@ export function CluesView(p: CluesViewProps) {
       if (clue.id !== pair.first) setPair({ first: pair.first, second: clue.id });
       return;
     }
-    const ids = (layout === 'fan' ? inGroup : hits).map(item => item.id);
-    const show = (from: Box | null) => setZoom({ ids, index: ids.indexOf(clue.id), from });
+    const list = layout === 'fan' ? inGroup : hits;
+    const ids = list.map(item => item.id);
+    const snapshots = new Map(list.map(item => [item.id, item]));
+    const show = (from: Box | null) => setZoom({ ids, snapshots, index: ids.indexOf(clue.id), from });
     if (!node) return show(null);
     node.measureInWindow((x, y, bw, bh) => show(bw > 0 ? { x, y, w: bw, h: bh } : null));
   }, [pair, layout, inGroup, hits]);
@@ -165,12 +183,36 @@ export function CluesView(p: CluesViewProps) {
   }, [live, active]);
   const shared = { image: p.image, groupName, onFlip: p.onFlip, onToggleSeen: p.onToggleSeen, onToggleBookmark: p.onToggleBookmark, onShown: p.onShown };
 
+  const hasActiveZoom = Boolean(zoom && zoomId && zoomIds.includes(zoomId));
+
   if (!clues.length) {
+    if (!hasActiveZoom || !zoom || !zoomId) {
+      return (
+        <Frame {...p.frame} section="cards" overlay={p.toast ? <Toast text={p.toast} bottom={200 + db} /> : undefined}>
+          <ScreenHeading level={1} visuallyHidden testID="clues-screen-heading">线索</ScreenHeading>
+          <EmptyCards />
+        </Frame>
+      );
+    }
     return (
-      <Frame {...p.frame} section="cards" overlay={p.toast ? <Toast text={p.toast} bottom={200 + db} /> : undefined}>
-        <ScreenHeading level={1} visuallyHidden testID="clues-screen-heading">线索</ScreenHeading>
-        <EmptyCards />
-      </Frame>
+      <View style={StyleSheet.absoluteFill}>
+        <Frame {...p.frame} section="cards">
+          <ScreenHeading level={1} visuallyHidden testID="clues-screen-heading">线索</ScreenHeading>
+          <EmptyCards />
+        </Frame>
+        <ClueZoom
+          {...shared}
+          cardActions={p.cardActions}
+          album={zoomAlbum}
+          index={zoomIds.indexOf(zoomId)}
+          from={zoom.from}
+          total={Math.max(clues.length, zoomAlbum.length)}
+          positionOf={clue => byId.get(clue.id)?.at ?? (zoomIds.indexOf(clue.id) + 1)}
+          onStep={index => setZoom({ ...zoom, ids: zoomIds, index, from: null })}
+          onClose={() => setZoom(null)}
+        />
+        {p.toast && <Toast text={p.toast} bottom={110 + db} />}
+      </View>
     );
   }
   const extraFilterH = Math.max(0, filterHeight - 46);
@@ -280,11 +322,11 @@ export function CluesView(p: CluesViewProps) {
         )}
       </Frame>
 
-      {zoom && zoomId && byId.has(zoomId) && (
-        <ClueZoom {...shared} album={zoomIds.map(id => byId.get(id)!.clue)} index={zoomIds.indexOf(zoomId)} from={zoom.from}
-          total={clues.length} positionOf={clue => byId.get(clue.id)!.at}
+      {zoom && zoomId && zoomIds.includes(zoomId) && (
+        <ClueZoom {...shared} cardActions={p.cardActions} album={zoomAlbum} index={zoomIds.indexOf(zoomId)} from={zoom.from}
+          total={Math.max(clues.length, zoomAlbum.length)} positionOf={clue => byId.get(clue.id)?.at ?? (zoomIds.indexOf(clue.id) + 1)}
           onStep={index => setZoom({ ...zoom, ids: zoomIds, index, from: null })} onClose={() => setZoom(null)}
-          onCompare={clues.length > 1 ? () => { setZoom(null); setPair({ first: zoomId }); } : undefined} />
+          onCompare={clues.length > 1 && byId.has(zoomId) ? () => { setZoom(null); setPair({ first: zoomId }); } : undefined} />
       )}
       {first && second && (
         <ClueCompare {...shared} first={first} second={second} onSwap={() => setPair({ first: first.id })} onClose={() => setPair(null)} />

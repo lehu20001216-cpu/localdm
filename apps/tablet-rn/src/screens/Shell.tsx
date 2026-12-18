@@ -1192,7 +1192,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         </Animated.View>
       </Animated.View>}
 
-      {MINIGAMES_INGAME_ENTRY_ENABLED && miniGames && !chromeHidden && !backdropDimmed ? (
+      {MINIGAMES_INGAME_ENTRY_ENABLED && miniGames && !chromeHidden && !backdropDimmed && !app.personalBoardOpen ? (
         <View
           pointerEvents="box-none"
           style={[

@@ -1,4 +1,5 @@
 import { getAllPrefKeys, getPref, removePref, setPref } from './storage';
+import { HOST_MENTION } from './mentions';
 import { COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 
@@ -95,6 +96,16 @@ function nearestStroke(strokes: readonly InkStroke[], pt: InkPoint): number {
   return closest;
 }
 
+export type NotebookEntryChannel = 'talk' | 'whisper' | 'card' | 'book';
+export type NotebookEntryKind = 'text' | 'capture' | 'card' | 'message';
+
+export interface NotebookCropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface NotebookEntry {
   id: string;
   page: number;
@@ -103,6 +114,77 @@ export interface NotebookEntry {
   quote?: string | null;
   createdAt?: string;
   phaseTitle?: string | null;
+  speakerName?: string | null;
+  sourceMessageId?: string | null;
+  sourceChannel?: NotebookEntryChannel | null;
+  roleId?: string | null;
+  cardId?: string | null;
+  kind?: NotebookEntryKind | null;
+  imageDataUri?: string | null;
+  cropRect?: NotebookCropRect | null;
+  sourceRoleId?: string | null;
+  sourceLabel?: string | null;
+  boardX?: number | null;
+  boardY?: number | null;
+  boardW?: number | null;
+  boardH?: number | null;
+}
+
+export interface AddCaptureNoteOptions {
+  page: number;
+  imageDataUri: string;
+  cropRect?: NotebookCropRect | null;
+  sourceRoleId?: string | null;
+  sourceLabel?: string | null;
+  text?: string;
+  phaseTitle?: string | null;
+  boardX?: number | null;
+  boardY?: number | null;
+  boardW?: number | null;
+  boardH?: number | null;
+}
+
+export function formatRolePageSourceLabel(page: number): string {
+  return `角色本 第 ${page} 页`;
+}
+
+export function defaultBoardFrameForEntry(
+  entry: NotebookEntry,
+  orderIndex: number,
+): { x: number; y: number; width: number; height: number } {
+  const isCapture = entry.kind === 'capture' || Boolean(entry.imageDataUri);
+  const width =
+    typeof entry.boardW === 'number' && Number.isFinite(entry.boardW) && entry.boardW >= 80
+      ? entry.boardW
+      : isCapture
+        ? 300
+        : 272;
+  const height =
+    typeof entry.boardH === 'number' && Number.isFinite(entry.boardH) && entry.boardH >= 48
+      ? entry.boardH
+      : isCapture
+        ? 148
+        : 108;
+  const x =
+    typeof entry.boardX === 'number' && Number.isFinite(entry.boardX)
+      ? entry.boardX
+      : 42 + (orderIndex % 2) * 28;
+  const y =
+    typeof entry.boardY === 'number' && Number.isFinite(entry.boardY)
+      ? entry.boardY
+      : 96 + orderIndex * 144;
+  return { x, y, width, height };
+}
+
+export interface AddMessageNoteOptions {
+  quote: string;
+  speakerName: string;
+  text?: string;
+  phaseTitle?: string | null;
+  sourceMessageId?: string | null;
+  sourceChannel?: 'talk' | 'whisper';
+  roleId?: string | null;
+  cardId?: string | null;
 }
 
 interface NotesRestoreData {
@@ -160,6 +242,7 @@ function mergeBookmarks(
  */
 export class ReaderNotes {
   private sessionId: string | null = null;
+  private generation: number | null = null;
   private roleId: string | null = null;
   private deviceId: string | null = null;
   private epoch = 0;
@@ -212,6 +295,11 @@ export class ReaderNotes {
   flashRimTick = 0;
   clearRevision = 0;
   lastClearedPage: number | null = null;
+  private _revision = 0;
+
+  get revision(): number {
+    return this._revision;
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -221,6 +309,7 @@ export class ReaderNotes {
   }
 
   private notify(): void {
+    this._revision += 1;
     for (const l of this.listeners) {
       l();
     }
@@ -268,6 +357,18 @@ export class ReaderNotes {
 
   entriesForPage(page: number): readonly NotebookEntry[] {
     return this._entries.filter((e) => e.page === page);
+  }
+
+  entriesForCard(cardId: string): readonly NotebookEntry[] {
+    const trimmed = cardId.trim();
+    if (!trimmed) return [];
+    return this._entries.filter((e) => e.cardId === trimmed);
+  }
+
+  entriesForRole(roleId: string): readonly NotebookEntry[] {
+    const trimmed = roleId.trim();
+    if (!trimmed) return [];
+    return this._entries.filter((e) => e.roleId === trimmed);
   }
 
   annotatedPages(): ReadonlySet<number> {
@@ -342,6 +443,10 @@ export class ReaderNotes {
     this.showcaseInMemory = on;
   }
 
+  get isShowcaseInMemory(): boolean {
+    return this.showcaseInMemory;
+  }
+
   get isBound(): boolean {
     return this.showcaseInMemory || (this.sessionId !== null && this.roleId !== null);
   }
@@ -377,12 +482,59 @@ export class ReaderNotes {
   }
 
   private scopeKey(kind: string): string {
+    const genSegment = this.generation !== null ? `::g${this.generation}` : '';
+    return `localdm.${kind}.v1.${encodeURIComponent(this.sessionId!)}${genSegment}::${encodeURIComponent(this.roleId!)}`;
+  }
+
+  private legacyScopeKey(kind: string): string {
     return `localdm.${kind}.v1.${encodeURIComponent(this.sessionId!)}::${encodeURIComponent(this.roleId!)}`;
   }
 
   private scratchScopeKey(): string {
+    const genSegment = this.generation !== null ? `::g${this.generation}` : '';
+    const base = `localdm.scratch.v1.${encodeURIComponent(this.sessionId!)}${genSegment}::${encodeURIComponent(this.roleId!)}`;
+    return this.deviceId ? `${base}::${encodeURIComponent(this.deviceId)}` : base;
+  }
+
+  private legacyScratchScopeKey(): string {
     const base = `localdm.scratch.v1.${encodeURIComponent(this.sessionId!)}::${encodeURIComponent(this.roleId!)}`;
     return this.deviceId ? `${base}::${encodeURIComponent(this.deviceId)}` : base;
+  }
+
+  private legacyClaimKey(): string {
+    return `localdm.gen-claim.v1.${encodeURIComponent(this.sessionId!)}::${encodeURIComponent(this.roleId!)}`;
+  }
+
+  private scratchLegacyClaimKey(): string {
+    const base = `localdm.scratch-gen-claim.v1.${encodeURIComponent(this.sessionId!)}::${encodeURIComponent(this.roleId!)}`;
+    return this.deviceId ? `${base}::${encodeURIComponent(this.deviceId)}` : base;
+  }
+
+  private async prepareLegacyClaim(
+    notesClaimKey: string,
+    scratchClaimKey: string,
+    generation: number,
+    priorWrites: Promise<void>,
+  ): Promise<{ notesAndInk: boolean; scratch: boolean }> {
+    await priorWrites;
+    const genStr = String(generation);
+    const [notesClaimed, scratchClaimed] = await Promise.all([
+      getPref(notesClaimKey).catch(() => null),
+      getPref(scratchClaimKey).catch(() => null),
+    ]);
+    const notesAndInk = notesClaimed === null || notesClaimed === genStr;
+    const scratch = scratchClaimed === null || scratchClaimed === genStr;
+    const claimWrites: Promise<void>[] = [];
+    if (notesClaimed === null) {
+      claimWrites.push(setPref(notesClaimKey, genStr).catch(() => {}));
+    }
+    if (scratchClaimed === null) {
+      claimWrites.push(setPref(scratchClaimKey, genStr).catch(() => {}));
+    }
+    if (claimWrites.length > 0) {
+      await Promise.all(claimWrites);
+    }
+    return { notesAndInk, scratch };
   }
 
   private pageKey(page: number): string {
@@ -460,12 +612,24 @@ export class ReaderNotes {
     return this.pendingWrites;
   }
 
-  async bind(sessionId: string | null, roleId: string | null, deviceId?: string | null): Promise<void> {
+  async bind(
+    sessionId: string | null,
+    roleId: string | null,
+    deviceId?: string | null,
+    generation?: number | null,
+  ): Promise<void> {
     if (this.disposed || this.showcaseInMemory) return;
     const nextSession = sessionId && sessionId.length > 0 ? sessionId : null;
     const nextRole = roleId && roleId.length > 0 ? roleId : null;
     const nextDevice = deviceId && deviceId.length > 0 ? deviceId : null;
-    if (this.sessionId === nextSession && this.roleId === nextRole && this.deviceId === nextDevice) {
+    const nextGeneration =
+      typeof generation === 'number' && Number.isFinite(generation) ? Math.trunc(generation) : null;
+    if (
+      this.sessionId === nextSession &&
+      this.generation === nextGeneration &&
+      this.roleId === nextRole &&
+      this.deviceId === nextDevice
+    ) {
       await this.activeRestore?.done;
       return;
     }
@@ -476,6 +640,7 @@ export class ReaderNotes {
 
     const epoch = ++this.epoch;
     this.sessionId = nextSession;
+    this.generation = nextGeneration;
     this.roleId = nextRole;
     this.deviceId = nextDevice;
     this.byPage.clear();
@@ -504,20 +669,53 @@ export class ReaderNotes {
     // Snapshot prior pending writes before starting reads so concurrent edits
     // chained onto this.pendingWrites during restore cannot deadlock reads.
     const priorWrites = this.pendingWrites.catch(() => {});
+    const legacyClaim =
+      nextGeneration !== null
+        ? this.prepareLegacyClaim(
+            this.legacyClaimKey(),
+            this.scratchLegacyClaimKey(),
+            nextGeneration,
+            priorWrites,
+          )
+        : null;
     const ink = {
-      pages: this.loadInkPages(this.scopeKey('ink') + '.page.', priorWrites),
+      pages: this.loadInkPages(
+        this.scopeKey('ink') + '.page.',
+        nextGeneration !== null ? this.legacyScopeKey('ink') + '.page.' : null,
+        legacyClaim,
+        priorWrites,
+      ),
       replaced: new Set<number>(),
     };
     const scratch = {
-      pages: this.loadScratchPages(this.scratchScopeKey() + '.page.', priorWrites),
+      pages: this.loadScratchPages(
+        this.scratchScopeKey() + '.page.',
+        nextGeneration !== null ? this.legacyScratchScopeKey() + '.page.' : null,
+        legacyClaim,
+        priorWrites,
+      ),
       replaced: new Set<number>(),
     };
     const notes = this.loadNotes(
       this.scopeKey('notebook'),
       this.scopeKey('notebook-draft'),
       this.scopeKey('bookmarks'),
+      nextGeneration !== null
+        ? {
+            notebookKey: this.legacyScopeKey('notebook'),
+            draftKey: this.legacyScopeKey('notebook-draft'),
+            bookmarksKey: this.legacyScopeKey('bookmarks'),
+          }
+        : null,
+      legacyClaim,
       priorWrites,
     );
+    if (legacyClaim) {
+      this.pendingWrites = this.pendingWrites
+        .catch(() => {})
+        .then(() => Promise.all([legacyClaim, ink.pages, scratch.pages, notes]).then(() => {}))
+        .catch(() => {});
+    }
 
     const restore: ActiveRestore = {
       done: Promise.resolve(),
@@ -597,13 +795,27 @@ export class ReaderNotes {
     notebookKey: string,
     draftKey: string,
     bookmarksKey: string,
+    legacyKeys: { notebookKey: string; draftKey: string; bookmarksKey: string } | null,
+    legacyClaim: Promise<{ notesAndInk: boolean; scratch: boolean }> | null,
     priorWrites: Promise<void>,
   ): Promise<NotesRestoreData> {
     await priorWrites;
+    const allowLegacy = legacyKeys !== null && legacyClaim !== null ? (await legacyClaim).notesAndInk : false;
+    const readWithMigration = async (newKey: string, legacyKey: string | null): Promise<string | null> => {
+      const current = await getPref(newKey).catch(() => null);
+      if (current !== null || !allowLegacy || !legacyKey || legacyKey === newKey) {
+        return current;
+      }
+      const legacy = await getPref(legacyKey).catch(() => null);
+      if (legacy !== null) {
+        await setPref(newKey, legacy).catch(() => {});
+      }
+      return legacy;
+    };
     const [rawNotebook, rawDraft, rawBookmarks] = await Promise.all([
-      getPref(notebookKey).catch(() => null),
-      getPref(draftKey).catch(() => null),
-      getPref(bookmarksKey).catch(() => null),
+      readWithMigration(notebookKey, legacyKeys?.notebookKey ?? null),
+      readWithMigration(draftKey, legacyKeys?.draftKey ?? null),
+      readWithMigration(bookmarksKey, legacyKeys?.bookmarksKey ?? null),
     ]);
 
     let entries: NotebookEntry[] = [];
@@ -611,15 +823,52 @@ export class ReaderNotes {
       try {
         const parsed = JSON.parse(rawNotebook);
         if (Array.isArray(parsed)) {
-          entries = parsed.map((item) => ({
-            id: String(item.id ?? ''),
-            page: Number(item.page ?? 1),
-            text: String(item.text ?? ''),
-            blockId: typeof item.blockId === 'string' ? item.blockId : null,
-            quote: typeof item.quote === 'string' ? item.quote : null,
-            createdAt: typeof item.createdAt === 'string' ? item.createdAt : undefined,
-            phaseTitle: typeof item.phaseTitle === 'string' ? item.phaseTitle : null,
-          }));
+          entries = parsed.map((item) => {
+            const rawPage = Number(item.page);
+            const rawChannel = item.sourceChannel;
+            const sourceChannel: NotebookEntryChannel | null =
+              rawChannel === 'talk' || rawChannel === 'whisper' || rawChannel === 'card' || rawChannel === 'book'
+                ? rawChannel
+                : null;
+            const rawKind = item.kind;
+            const kind: NotebookEntryKind | null =
+              rawKind === 'text' || rawKind === 'capture' || rawKind === 'card' || rawKind === 'message'
+                ? rawKind
+                : null;
+            const rawCrop = item.cropRect;
+            const cropRect: NotebookCropRect | null =
+              rawCrop &&
+              typeof rawCrop === 'object' &&
+              typeof rawCrop.x === 'number' &&
+              typeof rawCrop.y === 'number' &&
+              typeof rawCrop.width === 'number' &&
+              typeof rawCrop.height === 'number'
+                ? { x: rawCrop.x, y: rawCrop.y, width: rawCrop.width, height: rawCrop.height }
+                : null;
+            return {
+              id: String(item.id ?? ''),
+              page: Number.isFinite(rawPage) ? rawPage : 1,
+              text: String(item.text ?? ''),
+              blockId: typeof item.blockId === 'string' ? item.blockId : null,
+              quote: typeof item.quote === 'string' ? item.quote : null,
+              createdAt: typeof item.createdAt === 'string' ? item.createdAt : undefined,
+              phaseTitle: typeof item.phaseTitle === 'string' ? item.phaseTitle : null,
+              speakerName: typeof item.speakerName === 'string' ? item.speakerName : null,
+              sourceMessageId: typeof item.sourceMessageId === 'string' ? item.sourceMessageId : null,
+              sourceChannel,
+              roleId: typeof item.roleId === 'string' ? item.roleId : null,
+              cardId: typeof item.cardId === 'string' ? item.cardId : null,
+              kind,
+              imageDataUri: typeof item.imageDataUri === 'string' ? item.imageDataUri : null,
+              cropRect,
+              sourceRoleId: typeof item.sourceRoleId === 'string' ? item.sourceRoleId : null,
+              sourceLabel: typeof item.sourceLabel === 'string' ? item.sourceLabel : null,
+              boardX: typeof item.boardX === 'number' && Number.isFinite(item.boardX) ? item.boardX : null,
+              boardY: typeof item.boardY === 'number' && Number.isFinite(item.boardY) ? item.boardY : null,
+              boardW: typeof item.boardW === 'number' && Number.isFinite(item.boardW) ? item.boardW : null,
+              boardH: typeof item.boardH === 'number' && Number.isFinite(item.boardH) ? item.boardH : null,
+            };
+          });
         }
       } catch {
         // ignore
@@ -648,67 +897,126 @@ export class ReaderNotes {
     return { entries, draftText, bookmarks };
   }
 
-  private async loadInkPages(inkPrefix: string, priorWrites: Promise<void>): Promise<Map<number, InkStroke[]>> {
+  private async loadInkPages(
+    inkPrefix: string,
+    legacyInkPrefix: string | null,
+    legacyClaim: Promise<{ notesAndInk: boolean; scratch: boolean }> | null,
+    priorWrites: Promise<void>,
+  ): Promise<Map<number, InkStroke[]>> {
     const pages = new Map<number, InkStroke[]>();
     await priorWrites;
-    for (const key of await getAllPrefKeys()) {
+    const allowLegacy =
+      legacyInkPrefix !== null && legacyInkPrefix !== inkPrefix && legacyClaim !== null
+        ? (await legacyClaim).notesAndInk
+        : false;
+    const allKeys = await getAllPrefKeys();
+    const parseInk = (raw: string): InkStroke[] | null => {
+      try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return null;
+        return parsed.map((item) => ({
+          tool: (item.tool as InkTool) || 'pen',
+          color: String(item.color ?? APP_COLORS.tintC0392B),
+          width: Number(item.width ?? 0.004),
+          points: Array.isArray(item.points)
+            ? item.points.map((pt: { x?: unknown; y?: unknown }) => ({
+                x: Number(pt.x ?? 0),
+                y: Number(pt.y ?? 0),
+              }))
+            : [],
+        }));
+      } catch {
+        return null;
+      }
+    };
+
+    for (const key of allKeys) {
       if (!key.startsWith(inkPrefix)) continue;
       const page = Number.parseInt(key.slice(inkPrefix.length), 10);
       if (!Number.isSafeInteger(page) || page === 0) continue;
       const raw = await getPref(key);
       if (!raw) continue;
-      try {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          pages.set(page, parsed.map((item) => ({
-            tool: (item.tool as InkTool) || 'pen',
-            color: String(item.color ?? APP_COLORS.tintC0392B),
-            width: Number(item.width ?? 0.004),
-            points: Array.isArray(item.points)
-              ? item.points.map((pt: { x?: unknown; y?: unknown }) => ({
-                  x: Number(pt.x ?? 0),
-                  y: Number(pt.y ?? 0),
-                }))
-              : [],
-          })));
+      const parsed = parseInk(raw);
+      if (parsed) pages.set(page, parsed);
+    }
+
+    if (allowLegacy && legacyInkPrefix) {
+      for (const key of allKeys) {
+        if (!key.startsWith(legacyInkPrefix)) continue;
+        const page = Number.parseInt(key.slice(legacyInkPrefix.length), 10);
+        if (!Number.isSafeInteger(page) || page === 0 || pages.has(page)) continue;
+        const raw = await getPref(key);
+        if (!raw) continue;
+        const parsed = parseInk(raw);
+        if (parsed) {
+          pages.set(page, parsed);
+          await setPref(`${inkPrefix}${page}`, raw).catch(() => {});
         }
-      } catch {
-        // Skip malformed cache entries.
       }
     }
     return pages;
   }
 
-  private async loadScratchPages(scratchPrefix: string, priorWrites: Promise<void>): Promise<Map<number, InkStroke[]>> {
+  private async loadScratchPages(
+    scratchPrefix: string,
+    legacyScratchPrefix: string | null,
+    legacyClaim: Promise<{ notesAndInk: boolean; scratch: boolean }> | null,
+    priorWrites: Promise<void>,
+  ): Promise<Map<number, InkStroke[]>> {
     const pages = new Map<number, InkStroke[]>();
     await priorWrites;
+    const allowLegacy =
+      legacyScratchPrefix !== null && legacyScratchPrefix !== scratchPrefix && legacyClaim !== null
+        ? (await legacyClaim).scratch
+        : false;
     let keys: readonly string[];
     try {
       keys = await getAllPrefKeys();
     } catch {
       return pages;
     }
+    const readScratchKey = async (key: string): Promise<{ raw: string; strokes: InkStroke[] } | null> => {
+      let raw: string | null;
+      try {
+        raw = await getPref(key);
+      } catch {
+        return null;
+      }
+      if (!raw) return null;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        const sanitized = sanitizeStoredStrokes(parsed, APP_COLORS.nightText, 0.0045);
+        if (sanitized && sanitized.length > 0) {
+          return { raw, strokes: sanitized };
+        }
+      } catch {
+        // Degrade gracefully when persisted scratch data is corrupted.
+      }
+      return null;
+    };
+
     for (const key of keys) {
       if (!key.startsWith(scratchPrefix)) continue;
       const rawPage = key.slice(scratchPrefix.length);
       if (!/^-?\d+$/.test(rawPage)) continue;
       const page = Number(rawPage);
       if (!Number.isSafeInteger(page) || page === 0) continue;
-      let raw: string | null;
-      try {
-        raw = await getPref(key);
-      } catch {
-        continue;
-      }
-      if (!raw) continue;
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        const sanitized = sanitizeStoredStrokes(parsed, APP_COLORS.nightText, 0.0045);
-        if (sanitized && sanitized.length > 0) {
-          pages.set(page, sanitized);
+      const loaded = await readScratchKey(key);
+      if (loaded) pages.set(page, loaded.strokes);
+    }
+
+    if (allowLegacy && legacyScratchPrefix) {
+      for (const key of keys) {
+        if (!key.startsWith(legacyScratchPrefix)) continue;
+        const rawPage = key.slice(legacyScratchPrefix.length);
+        if (!/^-?\d+$/.test(rawPage)) continue;
+        const page = Number(rawPage);
+        if (!Number.isSafeInteger(page) || page === 0 || pages.has(page)) continue;
+        const loaded = await readScratchKey(key);
+        if (loaded) {
+          pages.set(page, loaded.strokes);
+          await setPref(`${scratchPrefix}${page}`, loaded.raw).catch(() => {});
         }
-      } catch {
-        // Degrade gracefully when persisted scratch data is corrupted.
       }
     }
     return pages;
@@ -1091,18 +1399,14 @@ export class ReaderNotes {
     }
   }
 
-  addText(text: string, page: number, phaseTitle?: string | null): void {
-    if (!this.isBound || text.trim().length === 0) return;
+  private formatNoteTimestamp(): string {
     const d = new Date();
     const hh = String(d.getHours()).padStart(2, '0');
     const mm = String(d.getMinutes()).padStart(2, '0');
-    const entry: NotebookEntry = {
-      id: `${Date.now()}-${++nextEntrySeq}`,
-      page,
-      text: text.trim(),
-      createdAt: `${hh}:${mm}`,
-      phaseTitle: phaseTitle ?? undefined,
-    };
+    return `${hh}:${mm}`;
+  }
+
+  private prependEntry(entry: NotebookEntry): NotebookEntry {
     this._entries = [entry, ...this._entries];
     if (this.activeRestore) {
       this.activeRestore.addedEntries.unshift(entry);
@@ -1110,6 +1414,151 @@ export class ReaderNotes {
     }
     this.notify();
     this.saveNotebook();
+    return entry;
+  }
+
+  addText(
+    text: string,
+    page: number,
+    phaseTitle?: string | null,
+    options?: {
+      sourceRoleId?: string | null;
+      sourceLabel?: string | null;
+      boardX?: number | null;
+      boardY?: number | null;
+      boardW?: number | null;
+      boardH?: number | null;
+    },
+  ): NotebookEntry | null {
+    if (!this.isBound || text.trim().length === 0) return null;
+    const entry: NotebookEntry = {
+      id: `${Date.now()}-${++nextEntrySeq}`,
+      page,
+      text: text.trim(),
+      createdAt: this.formatNoteTimestamp(),
+      phaseTitle: phaseTitle ?? undefined,
+      sourceChannel: page > 0 ? 'book' : null,
+      kind: 'text',
+      sourceRoleId: options?.sourceRoleId ?? this.roleId,
+      sourceLabel: options?.sourceLabel ?? (page > 0 ? formatRolePageSourceLabel(page) : null),
+      boardX: options?.boardX ?? null,
+      boardY: options?.boardY ?? null,
+      boardW: options?.boardW ?? null,
+      boardH: options?.boardH ?? null,
+    };
+    return this.prependEntry(entry);
+  }
+
+  addCaptureNote(options: AddCaptureNoteOptions): NotebookEntry | null {
+    if (!this.isBound || !options.imageDataUri.trim()) return null;
+    const page = Number.isSafeInteger(options.page) && options.page > 0 ? options.page : 0;
+    const sourceLabel = options.sourceLabel?.trim() || (page > 0 ? formatRolePageSourceLabel(page) : '截取片段');
+    const entry: NotebookEntry = {
+      id: `${Date.now()}-${++nextEntrySeq}`,
+      page,
+      text: (options.text ?? '').trim(),
+      createdAt: this.formatNoteTimestamp(),
+      phaseTitle: options.phaseTitle ?? null,
+      sourceChannel: page > 0 ? 'book' : null,
+      kind: 'capture',
+      imageDataUri: options.imageDataUri,
+      cropRect: options.cropRect ?? null,
+      sourceRoleId: options.sourceRoleId ?? this.roleId,
+      sourceLabel,
+      boardX: options.boardX ?? null,
+      boardY: options.boardY ?? null,
+      boardW: options.boardW ?? null,
+      boardH: options.boardH ?? null,
+    };
+    return this.prependEntry(entry);
+  }
+
+  updateEntry(
+    id: string,
+    patch: Partial<Pick<NotebookEntry, 'text' | 'boardX' | 'boardY' | 'boardW' | 'boardH' | 'sourceLabel'>>,
+  ): NotebookEntry | null {
+    const idx = this._entries.findIndex((e) => e.id === id);
+    if (idx < 0) return null;
+    const updated: NotebookEntry = { ...this._entries[idx]!, ...patch };
+    const next = this._entries.slice();
+    next[idx] = updated;
+    this._entries = next;
+    if (this.activeRestore) {
+      const addedIdx = this.activeRestore.addedEntries.findIndex((e) => e.id === id);
+      if (addedIdx >= 0) {
+        this.activeRestore.addedEntries[addedIdx] = updated;
+      }
+    }
+    this.notify();
+    this.saveNotebook();
+    return updated;
+  }
+
+  restoreEntry(entry: NotebookEntry, index = 0): void {
+    if (!this.isBound || this.disposed) return;
+    if (this._entries.some((e) => e.id === entry.id)) return;
+    const clamped = Math.max(0, Math.min(this._entries.length, index));
+    const next = this._entries.slice();
+    next.splice(clamped, 0, { ...entry });
+    this._entries = next;
+    if (this.activeRestore) {
+      this.activeRestore.removedEntryIds.delete(entry.id);
+      this.activeRestore.addedEntries.unshift({ ...entry });
+    }
+    this.notify();
+    this.saveNotebook();
+  }
+
+  replaceEntries(entries: readonly NotebookEntry[]): void {
+    if (!this.isBound || this.disposed) return;
+    this._entries = entries.map((e) => ({ ...e }));
+    if (this.activeRestore) {
+      this.activeRestore.addedEntries = entries.map((e) => ({ ...e }));
+      this.activeRestore.removedEntryIds.clear();
+    }
+    this.notify();
+    this.saveNotebook();
+  }
+
+  addCardNote(
+    cardId: string,
+    text: string,
+    options?: { phaseTitle?: string | null; roleId?: string | null },
+  ): NotebookEntry | null {
+    const trimmedCardId = cardId.trim();
+    const trimmedText = text.trim();
+    if (!this.isBound || trimmedCardId.length === 0 || trimmedText.length === 0) return null;
+    const entry: NotebookEntry = {
+      id: `${Date.now()}-${++nextEntrySeq}`,
+      page: 0,
+      text: trimmedText,
+      createdAt: this.formatNoteTimestamp(),
+      phaseTitle: options?.phaseTitle ?? null,
+      sourceChannel: 'card',
+      cardId: trimmedCardId,
+      roleId: options?.roleId ?? null,
+    };
+    return this.prependEntry(entry);
+  }
+
+  addMessageNote(options: AddMessageNoteOptions): NotebookEntry | null {
+    const trimmedQuote = options.quote.trim();
+    const trimmedText = (options.text ?? '').trim();
+    if (!this.isBound || (trimmedQuote.length === 0 && trimmedText.length === 0)) return null;
+    const entry: NotebookEntry = {
+      id: `${Date.now()}-${++nextEntrySeq}`,
+      page: 0,
+      text: trimmedText,
+      quote: trimmedQuote || null,
+      speakerName: options.speakerName.trim() || null,
+      createdAt: this.formatNoteTimestamp(),
+      phaseTitle: options.phaseTitle ?? null,
+      sourceMessageId: options.sourceMessageId ?? null,
+      sourceChannel: options.sourceChannel ?? 'talk',
+      roleId: options.roleId ?? null,
+      cardId: options.cardId ?? null,
+    };
+    return this.prependEntry(entry);
   }
 
   quoteBlock(blockId: string, quote: string, page: number): void {
@@ -1198,4 +1647,38 @@ export class ReaderNotes {
       this.scheduleWrite(key, JSON.stringify([...this._bookmarks]));
     }
   }
+}
+
+const QUOTE_EXCERPT_MAX_CHARS = 48;
+
+export function formatQuotedComposerDraft(
+  existingDraft: string,
+  options: { mentionHost?: boolean; quote?: { speakerName: string; text: string } },
+  maxLength = 300,
+): string {
+  const hostTag = `@${HOST_MENTION}`;
+  let body = existingDraft.trimStart();
+  const hasHostMention = body.includes(hostTag);
+  const keepHostFirst = Boolean(options.mentionHost) || hasHostMention;
+  if (hasHostMention) {
+    body = body.replace(hostTag, '').replace(/\s{2,}/g, ' ').trimStart();
+  }
+  const parts: string[] = [];
+  if (keepHostFirst) {
+    parts.push(hostTag);
+  }
+  if (options.quote) {
+    const cleanText = options.quote.text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+    const excerpt =
+      cleanText.length > QUOTE_EXCERPT_MAX_CHARS
+        ? `${cleanText.slice(0, QUOTE_EXCERPT_MAX_CHARS)}…`
+        : cleanText;
+    const speaker = options.quote.speakerName.trim();
+    if (excerpt.length > 0) {
+      parts.push(speaker ? `「${speaker}：${excerpt}」` : `「${excerpt}」`);
+    }
+  }
+  const prefix = parts.length > 0 ? `${parts.join(' ')} ` : '';
+  const combined = body.length > 0 ? `${prefix}${body}` : prefix;
+  return combined.length > maxLength ? combined.slice(0, maxLength) : combined;
 }

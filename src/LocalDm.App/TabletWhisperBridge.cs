@@ -51,4 +51,23 @@ public sealed class TabletWhisperBridge : ITabletWhisper
         CancellationToken cancellationToken) =>
         _host.ReplyWhisperForTabletAsync(
             sessionId, roleId, text, attachedCards, commitIfCurrent, onStreamText, cancellationToken);
+
+    public Task<TabletShareCardMessages?> ShareCardAsync(
+        string sessionId,
+        string senderRoleId,
+        string senderRoleName,
+        string targetRoleId,
+        string targetRoleName,
+        ClueCardRef card,
+        ConditionalShareCardCommit commitIfCurrent,
+        CancellationToken cancellationToken) =>
+        _host.ShareCardWhisperForTabletAsync(
+            sessionId,
+            senderRoleId,
+            senderRoleName,
+            targetRoleId,
+            targetRoleName,
+            card,
+            commitIfCurrent,
+            cancellationToken);
 }

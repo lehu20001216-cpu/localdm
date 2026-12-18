@@ -87,6 +87,56 @@ public static partial class TabletWebHost
                 reply = result.Reply is null ? null : ToWireMessage(result.Reply),
             }, statusCode: result.HttpStatus, options: UiJson);
         });
+
+        app.MapPost("/tablet/whisper/share-card", async (
+            TabletWhisperService service,
+            TabletSpikeState state,
+            IPublicFeedSource source,
+            HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            var identity = await CaptureAuthoritativeTaskIdentityAsync(
+                source, state, key, invokeWithAuthoritativeSessionAsync, context.RequestAborted);
+            ShareCardWhisperRequest? request = null;
+            try
+            {
+                request = await context.Request.ReadFromJsonAsync<ShareCardWhisperRequest>(UiJson, context.RequestAborted);
+            }
+            catch
+            {
+                // 缺失或无效 JSON 按空字段处理。
+            }
+
+            if (request is not null
+                && TryCreateStaleSessionResult(
+                    request.SessionId,
+                    request.Generation,
+                    request.RoleId,
+                    identity,
+                    "对局或角色已变化，请重新同步后再私聊。",
+                    UiJson) is { } staleShare)
+            {
+                return staleShare;
+            }
+
+            var result = await service.ShareCardAsync(
+                key,
+                identity,
+                request?.TargetRoleId,
+                request?.CardId,
+                context.RequestAborted);
+            return Results.Json(new
+            {
+                ok = result.Ok,
+                code = result.Code,
+                message = result.Message,
+                sessionId = identity.SessionId,
+                generation = identity.Generation,
+                roleId = identity.RoleId,
+                targetRoleId = request?.TargetRoleId?.Trim(),
+                sentMessage = result.SenderMessage is null ? null : ToWireMessage(result.SenderMessage),
+            }, statusCode: result.HttpStatus, options: UiJson);
+        });
     }
 
     private static WireWhisperMessage ToWireMessage(PrivateMessage message) => new(
@@ -112,4 +162,11 @@ public static partial class TabletWebHost
         IReadOnlyList<string>? AttachedCardIds = null,
         string? AttachedCardId = null,
         string? RequestId = null);
+
+    private sealed record ShareCardWhisperRequest(
+        string? TargetRoleId,
+        string? CardId,
+        string? SessionId,
+        int? Generation,
+        string? RoleId);
 }

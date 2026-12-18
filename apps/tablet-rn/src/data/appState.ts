@@ -59,6 +59,7 @@ import {
   type CardViewState,
   type Catalog,
   type ChatMessageBlock,
+  type ClueCard,
   type DraftPaperStyle,
   emptyCatalog,
   emptyRoleBook,
@@ -88,6 +89,9 @@ import {
 import { PencilKitBridge } from './nativeBridge';
 import { friction } from './friction';
 import { ReaderNotes } from './readerNotes';
+import { AppClipboard, type BoardIsolationScope } from './appClipboard';
+import { PersonalBoardStore } from './personalBoardStore';
+import { SharedBoardPendingQueue } from './sharedBoardQueue';
 import { readerPaging } from './readerPaging';
 import { TalkReadScope } from './talkReadScope';
 import { getPref, setPref } from './storage';
@@ -557,6 +561,27 @@ export function isPendingWhisperConfirmed(
   return false;
 }
 
+export interface ComposerPrefill {
+  id: number;
+  target: 'talk' | 'whisper';
+  cardId?: string;
+  mentionHost?: boolean;
+  quote?: {
+    speakerName: string;
+    text: string;
+  };
+}
+
+export interface CardRelatedMessage {
+  id: string;
+  channel: 'talk' | 'whisper';
+  sequence: number;
+  text: string;
+  createdAt: Date;
+}
+
+export { formatQuotedComposerDraft } from './readerNotes';
+
 export class AppState {
   static readonly pollEveryMs = 2000;
   static readonly pollHealthySseMs = 10000;
@@ -601,6 +626,12 @@ export class AppState {
   streamingWhisper: { requestId: string; text: string } | null = null;
   private readonly confirmedWhisperRequests = new Set<string>();
   readonly readerNotes = new ReaderNotes();
+  readonly personalBoard = new PersonalBoardStore(this.readerNotes);
+  readonly appClipboard = new AppClipboard();
+  readonly sharedBoardQueue = new SharedBoardPendingQueue();
+  personalBoardOpen = false;
+  pendingComposerPrefill: ComposerPrefill | null = null;
+  private composerPrefillSeq = 0;
   readonly cardViews = new Map<string, CardViewState>();
   private readonly lastServerCardViews = new Map<string, CardViewState>();
   private readonly cardViewLocalSeq = new Map<string, number>();
@@ -1139,6 +1170,7 @@ export class AppState {
   cardViewerOpen = false;
   fullscreenCardId: string | null = null;
   pendingFocusCardId: string | null = null;
+  pendingFocusMessage: { channel: 'talk' | 'whisper'; sequence: number } | null = null;
   fullscreenReaderPage: { kind: 'role' | 'handbook' | 'truth'; page: number } | null = null;
 
   private liveEvents: LiveEvents | null = null;
@@ -1517,13 +1549,42 @@ export class AppState {
     this.scratchpadStyles.clear();
   }
 
+  get boardIsolationScope(): BoardIsolationScope {
+    return {
+      sessionId: this._sessionId ?? 'prototype-session',
+      generation: this._generation ?? this.catalog.generation ?? null,
+      roleId: this.myRoleId ?? this.catalog.mine ?? 'prototype-role',
+    };
+  }
+
+  setPersonalBoardOpen(open: boolean): void {
+    if (this.personalBoardOpen === open) return;
+    this.personalBoardOpen = open;
+    this.notify();
+  }
+
+  private unbindBoardScopes(): void {
+    void this.personalBoard.bind(null, null, null);
+    this.appClipboard.clear();
+    this.sharedBoardQueue.clear();
+    this.personalBoardOpen = false;
+  }
+
   async bindReaderNotes(): Promise<void> {
+    const sessionId = this._sessionId ?? 'prototype-session';
+    const roleId = this.myRoleId ?? this.catalog.mine ?? 'prototype-role';
+    const generation = this._generation ?? this.catalog.generation;
+    const scope: BoardIsolationScope = { sessionId, generation: generation ?? null, roleId };
+    this.appClipboard.setScope(scope);
+    this.sharedBoardQueue.setScope(scope);
     await Promise.all([
       this.readerNotes.bind(
-        this._sessionId ?? 'prototype-session',
-        this.myRoleId ?? this.catalog.mine ?? 'prototype-role',
+        sessionId,
+        roleId,
         this.api?.device ?? null,
+        generation,
       ),
+      this.personalBoard.bind(sessionId, roleId, generation),
       this.restoreScratchpad(),
     ]);
   }
@@ -2238,6 +2299,7 @@ export class AppState {
     this.reconcilingActiveStory = false;
     this.lastReconcileAttemptKey = null;
     void this.readerNotes.bind(null, null);
+    this.unbindBoardScopes();
     this.catalog = emptyCatalog();
     this.book = emptyRoleBook();
     this.rolePageCount = 0;
@@ -2251,6 +2313,8 @@ export class AppState {
     this.page = 1;
     this.handbookPage = 1;
     this.resetCardViews();
+    this.pendingComposerPrefill = null;
+    this.pendingFocusMessage = null;
     this.bookReloadPending = false;
     this._connectionHealth = 'online';
     this.linkFailure = null;
@@ -2286,6 +2350,7 @@ export class AppState {
     this.api = null;
     void friction.snapshot();
     this.readerNotes.dispose();
+    this.unbindBoardScopes();
     this.listeners.clear();
   }
 
@@ -2529,6 +2594,8 @@ export class AppState {
         this.whisperMessages = [];
         this.pendingWhisper = null;
         this.streamingWhisper = null;
+        this.pendingComposerPrefill = null;
+        this.pendingFocusMessage = null;
         this.ui = waitingTableUi();
         this.hostBusy = false;
         this.hostSpeaking = false;
@@ -2792,6 +2859,7 @@ export class AppState {
     if (incoming.length === 0) {
       if (this._sessionId !== null) {
         void this.readerNotes.bind(null, null);
+        this.unbindBoardScopes();
         this.resetReaderAuthorization(true);
         this.resetCardViews();
         this._sessionId = null;
@@ -2801,6 +2869,8 @@ export class AppState {
         this.whisperMessages = [];
         this.pendingWhisper = null;
         this.streamingWhisper = null;
+        this.pendingComposerPrefill = null;
+        this.pendingFocusMessage = null;
         this.unreadTalk = 0;
         this.unreadWhisper = 0;
         this.nextSequence = 0;
@@ -2810,8 +2880,11 @@ export class AppState {
     }
     if (this._sessionId === incoming) return false;
     void this.readerNotes.bind(null, null);
+    this.unbindBoardScopes();
     const switchedFromKnown = this._sessionId !== null;
     if (switchedFromKnown) {
+      this.pendingComposerPrefill = null;
+      this.pendingFocusMessage = null;
       this.resetReaderAuthorization(true);
       this.resetCardViews();
     }
@@ -2827,6 +2900,8 @@ export class AppState {
       this.whisperMessages = [];
       this.pendingWhisper = null;
       this.streamingWhisper = null;
+      this.pendingComposerPrefill = null;
+      this.pendingFocusMessage = null;
       this.unreadTalk = 0;
       this.unreadWhisper = 0;
       this.nextSequence = 0;
@@ -2844,6 +2919,8 @@ export class AppState {
     this.whisperMessages = [];
     this.pendingWhisper = null;
     this.streamingWhisper = null;
+    this.pendingComposerPrefill = null;
+    this.pendingFocusMessage = null;
     this.nextSequence = 0;
     this.unreadTalk = 0;
     this.unreadWhisper = 0;
@@ -2956,6 +3033,8 @@ export class AppState {
     this.page = 1;
     this.handbookPage = 1;
     this.bookReloadPending = false;
+    this.pendingComposerPrefill = null;
+    this.pendingFocusMessage = null;
     this.resetCardViews();
     this.ui = waitingTableUi();
     this.stage = next;
@@ -3833,6 +3912,7 @@ export class AppState {
     this.rolePageCount = 0;
     this.myRoleId = null;
     void this.readerNotes.bind(null, null);
+    this.unbindBoardScopes();
     this.page = 1;
     this.handbookPage = 1;
     this.openedPages = 0;
@@ -3849,6 +3929,8 @@ export class AppState {
     this.whisperMessages = [];
     this.pendingWhisper = null;
     this.streamingWhisper = null;
+    this.pendingComposerPrefill = null;
+    this.pendingFocusMessage = null;
     this.resetCardViews();
     this.nextSequence = 0;
     this.resetScratchpad();
@@ -3883,6 +3965,194 @@ export class AppState {
     if (this.pendingFocusCardId === null) return;
     this.pendingFocusCardId = null;
     this.notify();
+  }
+
+  jumpToMessage(channel: 'talk' | 'whisper', sequence?: number): void {
+    if (typeof sequence === 'number' && Number.isFinite(sequence)) {
+      this.pendingFocusMessage = { channel, sequence: Math.trunc(sequence) };
+    } else {
+      this.pendingFocusMessage = null;
+    }
+    this.select(channel);
+  }
+
+  consumePendingFocusMessage(channel: 'talk' | 'whisper'): number | null {
+    const current = this.pendingFocusMessage;
+    if (!current || current.channel !== channel) return null;
+    this.pendingFocusMessage = null;
+    this.notify();
+    return current.sequence;
+  }
+
+  askHostWithCard(cardId: string): void {
+    const trimmed = cardId.trim();
+    if (!trimmed) return;
+    this.pendingComposerPrefill = {
+      id: ++this.composerPrefillSeq,
+      target: 'talk',
+      cardId: trimmed,
+      mentionHost: true,
+    };
+    this.select('talk');
+  }
+
+  prefillComposer(prefill: Omit<ComposerPrefill, 'id'>): void {
+    this.pendingComposerPrefill = {
+      ...prefill,
+      id: ++this.composerPrefillSeq,
+    };
+    this.notify();
+  }
+
+  consumeComposerPrefill(target: 'talk' | 'whisper'): ComposerPrefill | null {
+    const current = this.pendingComposerPrefill;
+    if (!current || current.target !== target) return null;
+    this.pendingComposerPrefill = null;
+    this.notify();
+    return current;
+  }
+
+  async shareCardViaWhisper(
+    card: ClueCard,
+    targetRole: Role,
+  ): Promise<{ ok: boolean; message: string }> {
+    if (!card.isAvailable) {
+      return { ok: false, message: '这张线索卡已收回，无法出示' };
+    }
+    const targetRoleId = targetRole.roleId.trim();
+    const myRole = this.myRoleId ?? this.catalog.mine ?? null;
+    if (!targetRoleId) {
+      return { ok: false, message: '请选择要出示线索的目标角色' };
+    }
+    if (myRole && targetRoleId === myRole) {
+      return { ok: false, message: '不能把线索卡私聊出示给自己' };
+    }
+    const roleName = targetRole.displayName.trim() || targetRoleId;
+    const cardLabel = card.displayName.trim() || `线索 ${card.sourceOrder}`;
+
+    if (this.showDemoMode) {
+      const nextSeq = (this.whisperMessages[this.whisperMessages.length - 1]?.sequence ?? 0) + 1;
+      const text = `我给 ${roleName} 看了线索「${cardLabel}」`;
+      const sentMsg: PrivateMessage = {
+        sequence: nextSeq,
+        role: 'user',
+        text,
+        createdAt: new Date(),
+        blocks: [
+          { kind: 'text', text },
+          { kind: 'clue_card', cards: [{ cardId: card.cardId, label: cardLabel, hasBack: card.hasBack }] },
+        ],
+      };
+      this.whisperMessages = mergePrivateMessages(this.whisperMessages, [sentMsg]);
+      this.notify();
+      return { ok: true, message: `已通过私聊发给 ${roleName}` };
+    }
+
+    const identity = captureTaskIdentity(this);
+    if (!identity || !this.online) {
+      return { ok: false, message: '当前未连接到电脑主持台，暂无法出示线索卡' };
+    }
+    if (!identity.roleId) {
+      return { ok: false, message: '请先认领角色后再出示线索卡' };
+    }
+    if (!identity.sessionId || identity.generation === null) {
+      return { ok: false, message: '当前尚未同步对局状态，请稍后重试' };
+    }
+    if (identity.roleId === targetRoleId) {
+      return { ok: false, message: '不能把线索卡私聊出示给自己' };
+    }
+
+    try {
+      const response = await identity.api.shareCardWhisper({
+        targetRoleId,
+        cardId: card.cardId,
+        sessionId: identity.sessionId,
+        generation: identity.generation,
+        roleId: identity.roleId,
+      });
+      if (!isTaskIdentityCurrent(this, identity)) {
+        return { ok: false, message: '对局或角色已变化，请重新同步后再试' };
+      }
+      const rawBody = await response.text();
+      let parsed: unknown = null;
+      if (rawBody.trim().length > 0) {
+        try {
+          parsed = JSON.parse(rawBody);
+        } catch {
+          parsed = null;
+        }
+      }
+      const record = isRecord(parsed) ? parsed : null;
+      const ok = response.status >= 200 && response.status < 300 && record?.ok !== false;
+      if (!ok) {
+        const errMsg =
+          typeof record?.message === 'string' && record.message.trim().length > 0
+            ? record.message.trim()
+            : '私聊出示线索卡失败，请稍后重试';
+        return { ok: false, message: errMsg };
+      }
+      const sentRaw = record?.sentMessage;
+      if (isRecord(sentRaw)) {
+        const sentMsg = parsePrivateMessage(sentRaw);
+        if (sentMsg) {
+          this.whisperMessages = mergePrivateMessages(this.whisperMessages, [sentMsg]);
+          this.notify();
+        }
+      }
+      const okMsg =
+        typeof record?.message === 'string' && record.message.trim().length > 0
+          ? record.message.trim()
+          : `已通过私聊发给 ${roleName}`;
+      return { ok: true, message: okMsg };
+    } catch {
+      return { ok: false, message: '网络异常，线索卡未能发出，请稍后重试' };
+    }
+  }
+
+  relatedMessagesForCard(cardId: string): CardRelatedMessage[] {
+    const trimmed = cardId.trim();
+    if (!trimmed) return [];
+    const mine = this.catalog.mine ?? this.myRoleId;
+    const out: CardRelatedMessage[] = [];
+    const hasCardBlock = (blocks?: readonly ChatMessageBlock[]) =>
+      Boolean(blocks?.some((b) => b.kind === 'clue_card' && b.cards.some((c) => c.cardId === trimmed)));
+
+    if (mine) {
+      for (const msg of this.messages) {
+        const speaker = resolvePublicSpeaker(msg, {
+          roles: this.catalog.roles,
+          mine,
+          online: this.online,
+        });
+        if (speaker.side !== 'me' || !hasCardBlock(msg.blocks)) continue;
+        out.push({
+          id: `talk:${msg.messageId ?? msg.sequence}`,
+          channel: 'talk',
+          sequence: msg.sequence,
+          text: msg.text,
+          createdAt: msg.createdAt,
+        });
+      }
+    }
+
+    for (const msg of this.whisperMessages) {
+      if (msg.role !== 'user' || !hasCardBlock(msg.blocks)) continue;
+      out.push({
+        id: `whisper:${msg.sequence}`,
+        channel: 'whisper',
+        sequence: msg.sequence,
+        text: msg.text,
+        createdAt: msg.createdAt,
+      });
+    }
+
+    out.sort((a, b) => {
+      const ta = a.createdAt instanceof Date ? a.createdAt.getTime() : 0;
+      const tb = b.createdAt instanceof Date ? b.createdAt.getTime() : 0;
+      if (tb !== ta) return tb - ta;
+      return b.sequence - a.sequence;
+    });
+    return out;
   }
 
   jumpToPage(mode: 'role' | 'manual', page: number): void {

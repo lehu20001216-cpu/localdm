@@ -205,6 +205,14 @@ export interface WhisperRequestPayload {
   attachedCardIds?: string[];
 }
 
+export interface ShareCardWhisperPayload {
+  targetRoleId: string;
+  cardId: string;
+  sessionId: string;
+  generation: number;
+  roleId: string;
+}
+
 export interface ReplayRequestPayload {
   sessionId: string;
   generation: number;
@@ -519,6 +527,10 @@ export class TabletApi implements TabletSubmissionClient {
 
   async whisper(payload: WhisperRequestPayload): Promise<HttpResponseLike> {
     return this.post('/tablet/whisper', payload);
+  }
+
+  async shareCardWhisper(payload: ShareCardWhisperPayload): Promise<HttpResponseLike> {
+    return this.post('/tablet/whisper/share-card', payload);
   }
 
   async pauseSpeaking(): Promise<HttpResponseLike> {

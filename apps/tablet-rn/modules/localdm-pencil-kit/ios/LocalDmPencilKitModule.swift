@@ -1534,28 +1534,45 @@ public class LocalDmPencilKitModule: Module {
     }
     AsyncFunction("renderRolePdfPage") { (sessionKey: String, roleId: String, page: Int, source: String, promise: Promise) in
       DispatchQueue.global(qos: .userInitiated).async {
-        do {
-          let drawing = try PencilNoteStore.shared.drawingForPdf(sessionKey: sessionKey, roleId: roleId, page: page)
-          guard !drawing.strokes.isEmpty else { promise.resolve(source); return }
-          guard let data = Data(base64Encoded: source), let image = UIImage(data: data), image.size.width > 0 else {
-            promise.reject("PDF_PAGE_INVALID", "原稿图片无法解析")
-            return
-          }
-          let scale = PencilGeometry.scale(forCanvasWidth: image.size.width)
-          let bounds = CGRect(origin: .zero, size: image.size)
-          let canonical = CGRect(x: 0, y: 0, width: PencilGeometry.canonicalWidth, height: image.size.height / scale)
-          let format = UIGraphicsImageRendererFormat()
-          format.scale = 1
-          format.opaque = true
-          let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
-          let result = renderer.jpegData(withCompressionQuality: 0.96) { context in
-            UIColor.white.setFill()
-            context.fill(bounds)
-            image.draw(in: bounds)
-            drawing.image(from: canonical, scale: scale).draw(in: bounds)
-          }
-          promise.resolve(result.base64EncodedString())
-        } catch { promise.reject("PDF_INK_FAILED", "读取本页批注失败") }
+        Self.renderCompositeRolePdfPage(
+          sessionKey: sessionKey,
+          roleId: roleId,
+          page: page,
+          source: source,
+          cropRect: nil,
+          maxDimension: nil,
+          promise: promise
+        )
+      }
+    }
+    AsyncFunction("renderRolePdfPageCropped") { (
+      sessionKey: String,
+      roleId: String,
+      page: Int,
+      source: String,
+      cropX: Double,
+      cropY: Double,
+      cropW: Double,
+      cropH: Double,
+      maxDimension: Double,
+      promise: Promise
+    ) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        let clampedX = min(max(cropX, 0), 0.98)
+        let clampedY = min(max(cropY, 0), 0.98)
+        let clampedW = min(max(cropW, 0.02), 1 - clampedX)
+        let clampedH = min(max(cropH, 0.02), 1 - clampedY)
+        let normalizedRect = CGRect(x: clampedX, y: clampedY, width: clampedW, height: clampedH)
+        let maxDim = maxDimension > 32 ? CGFloat(maxDimension) : 640
+        Self.renderCompositeRolePdfPage(
+          sessionKey: sessionKey,
+          roleId: roleId,
+          page: page,
+          source: source,
+          cropRect: normalizedRect,
+          maxDimension: maxDim,
+          promise: promise
+        )
       }
     }
     AsyncFunction("preloadImages") { (urls: [String], deviceHeader: String?, secretHeader: String?) in
@@ -1598,6 +1615,76 @@ public class LocalDmPencilKitModule: Module {
       OnViewDidUpdateProps { (view: LocalDmPencilKitCanvasView) in
         view.commitProps()
       }
+    }
+  }
+
+  private static func renderCompositeRolePdfPage(
+    sessionKey: String,
+    roleId: String,
+    page: Int,
+    source: String,
+    cropRect: CGRect?,
+    maxDimension: CGFloat?,
+    promise: Promise
+  ) {
+    do {
+      let drawing = try PencilNoteStore.shared.drawingForPdf(sessionKey: sessionKey, roleId: roleId, page: page)
+      if cropRect == nil && drawing.strokes.isEmpty {
+        promise.resolve(source)
+        return
+      }
+      guard let data = Data(base64Encoded: source), let image = UIImage(data: data), image.size.width > 0 else {
+        promise.reject("PDF_PAGE_INVALID", "原稿图片无法解析")
+        return
+      }
+      let scale = PencilGeometry.scale(forCanvasWidth: image.size.width)
+      let bounds = CGRect(origin: .zero, size: image.size)
+      let canonical = CGRect(x: 0, y: 0, width: PencilGeometry.canonicalWidth, height: image.size.height / scale)
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      format.opaque = true
+      let fullRenderer = UIGraphicsImageRenderer(size: image.size, format: format)
+      let compositeImage = fullRenderer.image { context in
+        UIColor.white.setFill()
+        context.fill(bounds)
+        image.draw(in: bounds)
+        if !drawing.strokes.isEmpty {
+          drawing.image(from: canonical, scale: scale).draw(in: bounds)
+        }
+      }
+      guard let normCrop = cropRect else {
+        guard let jpeg = compositeImage.jpegData(compressionQuality: 0.96) else {
+          promise.reject("PDF_INK_FAILED", "批注编码失败")
+          return
+        }
+        promise.resolve(jpeg.base64EncodedString())
+        return
+      }
+      let pixelCrop = CGRect(
+        x: floor(normCrop.origin.x * image.size.width),
+        y: floor(normCrop.origin.y * image.size.height),
+        width: max(8, ceil(normCrop.size.width * image.size.width)),
+        height: max(8, ceil(normCrop.size.height * image.size.height))
+      ).intersection(bounds)
+      guard let cgCropped = compositeImage.cgImage?.cropping(to: pixelCrop) else {
+        promise.reject("PDF_CROP_FAILED", "截取区域无效")
+        return
+      }
+      let croppedUI = UIImage(cgImage: cgCropped)
+      let limit = maxDimension ?? 640
+      let longest = max(croppedUI.size.width, croppedUI.size.height)
+      let resizeRatio = longest > limit ? (limit / longest) : 1
+      let targetSize = CGSize(
+        width: max(8, round(croppedUI.size.width * resizeRatio)),
+        height: max(8, round(croppedUI.size.height * resizeRatio))
+      )
+      let thumbRenderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+      let result = thumbRenderer.jpegData(withCompressionQuality: 0.8) { _ in
+        croppedUI.draw(in: CGRect(origin: .zero, size: targetSize))
+      }
+      promise.resolve(result.base64EncodedString())
+    } catch {
+      promise.reject("PDF_INK_FAILED", "读取本页批注失败")
     }
   }
 }

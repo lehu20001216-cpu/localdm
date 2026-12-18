@@ -12,8 +12,26 @@ export interface PencilKitHistoryEvent extends PencilKitHistoryState {
   pageKey: string;
 }
 
+export interface RolePageCropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface PencilKitNativeModule {
   renderRolePdfPage?(sessionKey: string, roleId: string, page: number, base64: string): Promise<string>;
+  renderRolePdfPageCropped?(
+    sessionKey: string,
+    roleId: string,
+    page: number,
+    base64: string,
+    cropX: number,
+    cropY: number,
+    cropW: number,
+    cropH: number,
+    maxDimension: number,
+  ): Promise<string>;
   setToolPickerVisible(visible: boolean): Promise<void>;
   undo(pageKey?: string | null): Promise<void>;
   redo(pageKey?: string | null): Promise<void>;
@@ -288,6 +306,112 @@ export const PencilKitBridge = {
     if (!mod?.resetZoom) return;
     try {
       await mod.resetZoom(pageKey ?? null);
+    } catch {
+      // ignore
+    }
+  },
+  async renderRolePdfPageCropped(
+    sessionKey: string,
+    roleId: string,
+    page: number,
+    base64: string,
+    crop: RolePageCropRect,
+    maxDimension = 640,
+  ): Promise<string | null> {
+    const mod = getNativePencilKitModule();
+    if (!mod?.renderRolePdfPageCropped) return null;
+    try {
+      return await mod.renderRolePdfPageCropped(
+        sessionKey,
+        roleId,
+        page,
+        base64,
+        crop.x,
+        crop.y,
+        crop.width,
+        crop.height,
+        maxDimension,
+      );
+    } catch {
+      return null;
+    }
+  },
+};
+
+export interface BoardCanvasNativeModule {
+  exportStrokes?(instanceId?: string | null): Promise<{ json: string; strokeCount: number; pointCount: number }>;
+  applyStrokes?(instanceId: string | null, json: string): Promise<{ applied: boolean; strokeCount: number; pointCount: number }>;
+  syncUndoState?(instanceId: string | null, canUndo: boolean, canRedo: boolean): Promise<void>;
+  setToolPickerVisible?(instanceId: string | null, visible: boolean): Promise<void>;
+  clearCanvas?(instanceId?: string | null): Promise<void>;
+  scrollToPoint?(instanceId: string | null, x: number, y: number): Promise<void>;
+}
+
+let cachedBoardCanvas: BoardCanvasNativeModule | null | undefined;
+
+export function getNativeBoardCanvasModule(): BoardCanvasNativeModule | null {
+  if (Platform.OS !== 'ios') return null;
+  if (cachedBoardCanvas !== undefined) return cachedBoardCanvas;
+  cachedBoardCanvas = loadOptionalNativeModule<BoardCanvasNativeModule>('LocalDmBoardCanvas');
+  return cachedBoardCanvas;
+}
+
+export function isNativeBoardCanvasAvailable(): boolean {
+  return getNativeBoardCanvasModule() != null;
+}
+
+export const BoardCanvasBridge = {
+  async exportStrokes(instanceId = 'personal'): Promise<{ json: string; strokeCount: number; pointCount: number } | null> {
+    const mod = getNativeBoardCanvasModule();
+    if (!mod?.exportStrokes) return null;
+    try {
+      return await mod.exportStrokes(instanceId);
+    } catch {
+      return null;
+    }
+  },
+  async applyStrokes(instanceId: string, json: string): Promise<boolean> {
+    const mod = getNativeBoardCanvasModule();
+    if (!mod?.applyStrokes) return false;
+    try {
+      const res = await mod.applyStrokes(instanceId, json);
+      return Boolean(res?.applied);
+    } catch {
+      return false;
+    }
+  },
+  async syncUndoState(instanceId: string, canUndo: boolean, canRedo: boolean): Promise<void> {
+    const mod = getNativeBoardCanvasModule();
+    if (!mod?.syncUndoState) return;
+    try {
+      await mod.syncUndoState(instanceId, canUndo, canRedo);
+    } catch {
+      // ignore
+    }
+  },
+  async setToolPickerVisible(instanceId: string, visible: boolean): Promise<void> {
+    const mod = getNativeBoardCanvasModule();
+    if (!mod?.setToolPickerVisible) return;
+    try {
+      await mod.setToolPickerVisible(instanceId, visible);
+    } catch {
+      // ignore
+    }
+  },
+  async clearCanvas(instanceId = 'personal'): Promise<void> {
+    const mod = getNativeBoardCanvasModule();
+    if (!mod?.clearCanvas) return;
+    try {
+      await mod.clearCanvas(instanceId);
+    } catch {
+      // ignore
+    }
+  },
+  async scrollToPoint(instanceId: string, x: number, y: number): Promise<void> {
+    const mod = getNativeBoardCanvasModule();
+    if (!mod?.scrollToPoint) return;
+    try {
+      await mod.scrollToPoint(instanceId, x, y);
     } catch {
       // ignore
     }
