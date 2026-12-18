@@ -9,7 +9,7 @@ namespace LocalDm.App.PcUi;
 /// <summary>包内可用图片候选（手册页、角色本页、角色立绘、线索卡等），按封面优先级排序。</summary>
 internal static class ReviewedArtwork
 {
-    private const int MaxImageBytes = 8 * 1024 * 1024;
+    private const int MaxImageBytes = 32 * 1024 * 1024; // 官方海报原图常超 8 MB；读入后统一缩到 1280
 
     internal static bool IsHash(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
 

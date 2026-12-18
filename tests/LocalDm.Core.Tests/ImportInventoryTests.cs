@@ -756,6 +756,35 @@ public sealed class ImportInventoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Posters_in_ignored_or_clue_groups_are_still_used_as_main_poster()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var story = Directory.CreateDirectory(Path.Combine(_root, "grp-story")).FullName;
+        WriteFile(story, "3.开本资料/海报/背景.jpg", CreateMinimalJpeg(0x41));
+        WriteFile(story, "道具/海报.jpg", CreateMinimalJpeg(0x42));
+        WriteFile(story, "道具/人物卡正.jpg", CreateMinimalJpeg(0x43));
+
+        ScriptGroup Group(string dir, ScriptGroupKind kind) => new()
+        {
+            Name = dir,
+            RelativePath = dir,
+            Kind = kind,
+            Files = Directory.GetFiles(Path.Combine(story, dir), "*", SearchOption.AllDirectories),
+        };
+
+        // 不同剧本各取一组：分组标成「不进包」或「线索」都不能挡住按内容判断用途
+        var ignored = await ImportInventoryBuilder.BuildAsync(story, [Group("3.开本资料/海报", ScriptGroupKind.Ignore), Group("道具", ScriptGroupKind.Material)], cancellationToken: ct);
+        var bg = Assert.Single(ignored.Entries, e => e.RelativePath == "3.开本资料/海报/背景.jpg");
+        Assert.Equal(ImportFileDisposition.CoverCandidate, bg.Disposition);
+        Assert.True(bg.IsMainPoster);
+
+        var prop = Assert.Single(ignored.Entries, e => e.RelativePath == "道具/海报.jpg");
+        Assert.Equal(ImportFileDisposition.CoverCandidate, prop.Disposition);
+        Assert.True(prop.IsMainPoster);
+        Assert.Equal(ImportFileDisposition.ClueCard, Assert.Single(ignored.Entries, e => e.RelativePath == "道具/人物卡正.jpg").Disposition);
+    }
+
+    [Fact]
     public void Poster_fingerprint_lines_change_when_role_poster_content_or_assignment_changes()
     {
         var dataRoot = Directory.CreateDirectory(Path.Combine(_root, "fp-data")).FullName;

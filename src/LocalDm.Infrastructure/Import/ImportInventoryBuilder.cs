@@ -1043,9 +1043,13 @@ public static class ImportInventoryBuilder
                 case ScriptGroupKind.Role:
                     return (ImportFileDisposition.Role, "角色本", null);
                 case ScriptGroupKind.Material:
+                    // 线索组里文件名就叫「海报」之类的图（如道具/海报.jpg）也当主海报；线索卡提取另走分组，不受影响
+                    if (ScriptFileTypes.IsImage(relativePath) && IsMainPosterName(relativePath))
+                        return (ImportFileDisposition.CoverCandidate, "主海报，自动用作书架封面（可在看详情里换封面）", null);
                     return (ImportFileDisposition.ClueCard, "线索卡", null);
                 case ScriptGroupKind.Ignore:
-                    return (ImportFileDisposition.Pending, "导入时设为不进包，未进入正文与线索卡", null);
+                    // 不进正文与线索卡，但仍按内容判断用途（用户要求：全部导入，用到啥取啥）
+                    break;
                 case ScriptGroupKind.OpeningMaterial:
                     inOpeningDirectory = true;
                     break;
@@ -1103,7 +1107,7 @@ public static class ImportInventoryBuilder
             if (isPosterContext)
             {
                 // 5b. 文件名明确含「背景」「主海报」「封面」→ 主海报封面候选
-                if (ContainsAny(lowerFileName, MainPosterKeywords))
+                if (IsMainPosterName(relativePath))
                 {
                     return (ImportFileDisposition.CoverCandidate, "主海报，自动用作书架封面（可在看详情里换封面）", null);
                 }
@@ -1145,12 +1149,18 @@ public static class ImportInventoryBuilder
         return false;
     }
 
+    // shortcut: 只按文件名认主海报，认不出的交给 AI 级（已批准的级联方案，待做）
+    private static bool IsMainPosterName(string relativePath)
+    {
+        var stem = Path.GetFileNameWithoutExtension(relativePath).Trim().ToLowerInvariant();
+        return ContainsAny(stem, MainPosterKeywords) || stem is "海报" or "poster";
+    }
+
     private static void RefineMainPosterReasons(List<ImportInventoryEntry> entries)
     {
         for (var i = 0; i < entries.Count; i++)
         {
-            if (entries[i].Disposition == ImportFileDisposition.CoverCandidate
-                && ContainsAny(Path.GetFileName(entries[i].RelativePath).ToLowerInvariant(), MainPosterKeywords))
+            if (entries[i].Disposition == ImportFileDisposition.CoverCandidate && IsMainPosterName(entries[i].RelativePath))
             {
                 entries[i] = entries[i] with { IsMainPoster = true };
             }

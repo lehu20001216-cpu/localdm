@@ -75,6 +75,11 @@ if (args.Length > 0 && args[0] == "--backfill-intros")
     return await BackfillIntrosCommand.RunAsync(args.Skip(1).ToArray());
 }
 
+if (args.Length > 0 && args[0] == "--backfill-inventory")
+{
+    return await BackfillInventoryCommand.RunAsync(args.Skip(1).ToArray());
+}
+
 if (args.Length > 0 && args[0] == "--latency-probe")
 {
     return await LatencyProbe.RunAsync(args.Skip(1).ToArray());

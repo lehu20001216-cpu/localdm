@@ -53,7 +53,8 @@ public static class ImportScriptCommand
         var service = new ScriptImportService(new ScriptImportOptions
         {
             DataRoot = dataRoot,
-            Extractor = new CacheOnlyExtractor(identity),
+            // --ocr-missing：缓存没命中的文件现场识别（其余仍读缓存）
+            Extractor = args.Contains("--ocr-missing") ? identity : new CacheOnlyExtractor(identity),
         });
 
         // 分组类别：先看 GroupKinds，再看 OrganizerGroup；都没写的分组不猜，停下来让准备者写清。

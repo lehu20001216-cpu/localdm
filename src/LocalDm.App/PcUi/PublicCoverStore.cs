@@ -30,7 +30,7 @@ internal sealed class PublicCover(string packageId, string version, string ident
 /// </summary>
 internal static class PublicCoverStore
 {
-    private const int MaxImageBytes = 8 * 1024 * 1024;
+    private const int MaxImageBytes = 32 * 1024 * 1024; // 官方海报原图常超 8 MB；读入后统一缩到 1280
 
     internal static PublicCover? Load(string packagesDir, ScriptPackage package)
     {
