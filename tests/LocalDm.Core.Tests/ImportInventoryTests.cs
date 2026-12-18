@@ -711,6 +711,209 @@ public sealed class ImportInventoryTests : IDisposable
         Assert.True(ScriptLayering.VerifyPackageReviewFingerprint(withInventory));
     }
 
+    [Fact]
+    public void Non_errata_docx_and_truth_directory_docx_are_not_classified_as_errata()
+    {
+        var story = Directory.CreateDirectory(Path.Combine(_root, "errata-guard")).FullName;
+        // 真相目录下的 docx（哪怕带「勘误」字样）绝不归为 Errata
+        WriteFile(story, "真相/真相说明.docx", CreateMinimalDocx("凶手是管家，绝不能公开。"));
+        WriteFile(story, "真相/真相勘误.docx", CreateMinimalDocx("真相勘误：凶器藏在壁炉里。"));
+        // 角色目录下的 docx 也不归为 Errata
+        WriteFile(story, "角色本/角色勘误.docx", CreateMinimalDocx("角色甲秘密补充。"));
+        // 组织者手册下未命中勘误关键词的 docx 归为 Pending
+        WriteFile(story, "组织者手册/补充说明.docx", CreateMinimalDocx("普通说明文档。"));
+        // 开本资料下未命中勘误关键词的 txt 归为 Pending
+        WriteFile(story, "3.开本资料/开本注意事项.txt", Encoding.UTF8.GetBytes("普通开本注意事项。"));
+        // 真正位于非真相/角色目录且文件名命中勘误关键词的 docx 才归为 Errata
+        WriteFile(story, "3.开本资料/官方勘误.docx", CreateMinimalDocx("公开勘误：第 2 页日期改为 1924 年。"));
+
+        var inventory = ImportInventoryBuilder.Build(story);
+
+        var truthDoc = Assert.Single(inventory.Entries, e => e.RelativePath == "真相/真相说明.docx");
+        Assert.Equal(ImportFileDisposition.Pending, truthDoc.Disposition);
+
+        var truthErrataDoc = Assert.Single(inventory.Entries, e => e.RelativePath == "真相/真相勘误.docx");
+        Assert.Equal(ImportFileDisposition.Pending, truthErrataDoc.Disposition);
+
+        var roleErrataDoc = Assert.Single(inventory.Entries, e => e.RelativePath == "角色本/角色勘误.docx");
+        Assert.Equal(ImportFileDisposition.Pending, roleErrataDoc.Disposition);
+
+        var handbookNote = Assert.Single(inventory.Entries, e => e.RelativePath == "组织者手册/补充说明.docx");
+        Assert.Equal(ImportFileDisposition.Pending, handbookNote.Disposition);
+
+        var openingNote = Assert.Single(inventory.Entries, e => e.RelativePath == "3.开本资料/开本注意事项.txt");
+        Assert.Equal(ImportFileDisposition.Pending, openingNote.Disposition);
+
+        var realErrata = Assert.Single(inventory.Entries, e => e.RelativePath == "3.开本资料/官方勘误.docx");
+        Assert.Equal(ImportFileDisposition.Errata, realErrata.Disposition);
+
+        Assert.NotNull(inventory.ErrataDocuments);
+        var onlyDoc = Assert.Single(inventory.ErrataDocuments!);
+        Assert.Equal("3.开本资料/官方勘误.docx", onlyDoc.SourceRelativePath);
+        Assert.DoesNotContain("凶手是管家", onlyDoc.PlainText);
+    }
+
+    [Fact]
+    public void Poster_fingerprint_lines_change_when_role_poster_content_or_assignment_changes()
+    {
+        var dataRoot = Directory.CreateDirectory(Path.Combine(_root, "fp-data")).FullName;
+        var story = Directory.CreateDirectory(Path.Combine(_root, "fp-story")).FullName;
+
+        var posterA = CreateMinimalPng(0xA1, 120, 160);
+        var posterB = CreateMinimalPng(0xB2, 120, 160);
+        WriteFile(story, "3.开本资料/mmexport1001.png", posterA);
+        WriteFile(story, "3.开本资料/背景.png", CreateMinimalPng(0xC3, 200, 120));
+
+        var basePkg = SyntheticPackage.Create();
+        var secondRole = basePkg.Roles[0] with { RoleId = "role-second" };
+        basePkg = basePkg with { Roles = [basePkg.Roles[0], secondRole] };
+        var role0 = basePkg.Roles[0].RoleId;
+        var role1 = basePkg.Roles[1].RoleId;
+        var validRoles = basePkg.Roles.Select(r => r.RoleId).ToHashSet(StringComparer.Ordinal);
+
+        var inv1 = ImportInventoryBuilder.Build(story, dataRoot: dataRoot, roleNames: [role0, role1]);
+        inv1 = ImportInventoryBuilder.ApplyRolePosterAssignments(
+            inv1,
+            validRoles,
+            new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["3.开本资料/mmexport1001.png"] = role0,
+            });
+
+        var lines1 = ImportInventoryBuilder.CollectPosterFingerprintLines(basePkg with { ImportInventory = inv1 }, dataRoot);
+        Assert.Equal(2, lines1.Count);
+
+        // 1. 仅改变角色海报的角色指派（role0 -> role1），指纹条目必须变化
+        var inv2 = ImportInventoryBuilder.ApplyRolePosterAssignments(
+            inv1,
+            validRoles,
+            new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["3.开本资料/mmexport1001.png"] = role1,
+            });
+        var lines2 = ImportInventoryBuilder.CollectPosterFingerprintLines(basePkg with { ImportInventory = inv2 }, dataRoot);
+        Assert.NotEqual(lines1, lines2);
+
+        // 2. 改变角色海报的图片内容（posterA -> posterB），指纹条目必须变化
+        WriteFile(story, "3.开本资料/mmexport1001.png", posterB);
+        var inv3 = ImportInventoryBuilder.Build(story, dataRoot: dataRoot, roleNames: [role0, role1]);
+        inv3 = ImportInventoryBuilder.ApplyRolePosterAssignments(
+            inv3,
+            validRoles,
+            new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["3.开本资料/mmexport1001.png"] = role0,
+            });
+        var lines3 = ImportInventoryBuilder.CollectPosterFingerprintLines(basePkg with { ImportInventory = inv3 }, dataRoot);
+        Assert.NotEqual(lines1, lines3);
+    }
+
+    [Fact]
+    public async Task BuildAsync_parses_bgm_tracklist_and_usage_text_files_nested_inside_zip()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var story = Directory.CreateDirectory(Path.Combine(_root, "zip-bgm-story")).FullName;
+        WriteFile(story, "音频/01 夜曲.mp3", Encoding.UTF8.GetBytes("MP3-NIGHT"));
+        WriteFile(story, "音频/02 晨光.mp3", Encoding.UTF8.GetBytes("MP3-DAWN"));
+
+        var zipPath = Path.Combine(story, "3.开本资料", "BGM资料包.zip");
+        Directory.CreateDirectory(Path.GetDirectoryName(zipPath)!);
+        using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            var tl = archive.CreateEntry("BGM歌单.txt");
+            using (var w = new StreamWriter(tl.Open(), Encoding.UTF8))
+            {
+                w.Write("1. 夜曲 - 作曲A\n2. 晨光 - 作曲B\n");
+            }
+
+            var usage = archive.CreateEntry("BGM用法.txt");
+            using (var w = new StreamWriter(usage.Open(), Encoding.UTF8))
+            {
+                w.Write("开场：循环播放 1\n讨论：循环播放 2\n");
+            }
+        }
+
+        var inventory = await ImportInventoryBuilder.BuildAsync(story, cancellationToken: ct);
+        Assert.NotNull(inventory.Bgm);
+        Assert.NotNull(inventory.Bgm!.TracklistOcr);
+        Assert.Contains("夜曲", inventory.Bgm.TracklistOcr!.EffectiveText);
+        Assert.NotNull(inventory.Bgm.UsageOcr);
+        Assert.Contains("循环播放 1", inventory.Bgm.UsageOcr!.EffectiveText);
+        Assert.Equal(2, inventory.Bgm.Tracks.Count);
+        Assert.Equal("音频/01 夜曲.mp3", inventory.Bgm.Tracks[0].MatchedAudioRelativePath);
+        Assert.Equal("音频/02 晨光.mp3", inventory.Bgm.Tracks[1].MatchedAudioRelativePath);
+    }
+
+    [Fact]
+    public void Zip_dedup_does_not_swallow_valid_member_into_zero_byte_excluded_hidden_file()
+    {
+        var story = Directory.CreateDirectory(Path.Combine(_root, "zip-dedup-excluded")).FullName;
+        // 文件夹中存在 0 字节的隐藏/杂项文件 .DS_Store
+        WriteFile(story, ".DS_Store", []);
+
+        var zipPath = Path.Combine(story, "补充包.zip");
+        using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            // zip 中存在一个 0 字节的有效成员
+            var emptyValid = archive.CreateEntry("空白笔记.txt");
+            using var _ = emptyValid.Open();
+        }
+
+        var inventory = ImportInventoryBuilder.Build(story);
+
+        var dsStore = Assert.Single(inventory.Entries, e => e.RelativePath == ".DS_Store");
+        Assert.Equal(ImportFileDisposition.Excluded, dsStore.Disposition);
+        Assert.Null(dsStore.DuplicateSources);
+
+        var validMember = Assert.Single(inventory.Entries, e => e.RelativePath == "补充包.zip!/空白笔记.txt");
+        Assert.NotEqual(ImportFileDisposition.Excluded, validMember.Disposition);
+        Assert.Equal(1, inventory.UniqueZipMemberCount);
+    }
+
+    [Fact]
+    public void BgmUsageParser_preserves_explicit_non_ascending_order_and_bounds_unmatched_end_phase()
+    {
+        var bgm = new BgmManifest
+        {
+            UsageOcr = new BgmOcrArtifact
+            {
+                SourceRelativePath = "BGM用法.txt",
+                Sha256 = new string('1', 64),
+                RawOcrText = "开场：循环播放 5、4\n第一轮讨论：循环播放 1 直至不存在的错字环节\n",
+            },
+            Tracks =
+            [
+                new BgmTrackEntry { Index = 1, Title = "曲一", MatchedAudioRelativePath = "音频/1.mp3" },
+                new BgmTrackEntry { Index = 4, Title = "曲四", MatchedAudioRelativePath = "音频/4.mp3" },
+                new BgmTrackEntry { Index = 5, Title = "曲五", MatchedAudioRelativePath = "音频/5.mp3" },
+            ],
+        };
+
+        var flow = new ScriptFlow
+        {
+            Steps =
+            [
+                new ScriptFlowStep { StepId = "s1", Title = "开场", Kind = ScriptStepKind.Intro },
+                new ScriptFlowStep { StepId = "s2", Title = "第一轮讨论", Kind = ScriptStepKind.Talk },
+                new ScriptFlowStep { StepId = "s3", Title = "投票", Kind = ScriptStepKind.Vote },
+                new ScriptFlowStep { StepId = "s4", Title = "终章揭秘", Kind = ScriptStepKind.Reveal },
+            ],
+        };
+
+        var applied = BgmUsageParser.ApplyToFlow(flow, bgm);
+
+        // 1. 非升序播单「5、4」保持原始顺序 [5, 4] 而不是被强排成 [4, 5]
+        var introCues = applied.Steps[0].AudioCues;
+        Assert.NotNull(introCues);
+        Assert.Equal(["音频/5.mp3", "音频/4.mp3"], introCues!.Select(c => c.RelativePath).ToArray());
+
+        // 2. EndPhaseHint 无法匹配时只应用到 startIdx（第一轮讨论），不越界覆盖后续投票与终章揭秘
+        Assert.NotNull(applied.Steps[1].AudioCues);
+        Assert.Equal(["音频/1.mp3"], applied.Steps[1].AudioCues!.Select(c => c.RelativePath).ToArray());
+        Assert.Null(applied.Steps[2].AudioCues);
+        Assert.Null(applied.Steps[3].AudioCues);
+    }
+
     private static void WriteFile(string root, string relativePath, byte[] bytes)
     {
         var full = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));

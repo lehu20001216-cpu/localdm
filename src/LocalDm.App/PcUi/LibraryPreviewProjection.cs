@@ -227,13 +227,17 @@ public static class LibraryPreviewProjection
                     var usedPhases = new List<string>();
                     if (!string.IsNullOrWhiteSpace(track.MatchedAudioRelativePath))
                     {
-                        var matchedFile = System.IO.Path.GetFileName(track.MatchedAudioRelativePath);
+                        var normTrackPath = track.MatchedAudioRelativePath.Replace('\\', '/').Trim();
+                        var matchedFile = System.IO.Path.GetFileName(normTrackPath);
                         foreach (var phase in package.Phases)
                         {
                             var usesTrack = (phase.AudioCues ?? []).Any(cue =>
                                 string.Equals(cue.Kind, "bgm", StringComparison.OrdinalIgnoreCase) &&
-                                (string.Equals(cue.RelativePath, track.MatchedAudioRelativePath, StringComparison.OrdinalIgnoreCase) ||
-                                 string.Equals(System.IO.Path.GetFileName(cue.RelativePath), matchedFile, StringComparison.OrdinalIgnoreCase)));
+                                !cue.IsSpoilerCue &&
+                                !cue.IsPrivateCue &&
+                                !string.IsNullOrWhiteSpace(cue.RelativePath) &&
+                                (string.Equals(cue.RelativePath.Replace('\\', '/').Trim(), normTrackPath, StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(System.IO.Path.GetFileName(cue.RelativePath.Replace('\\', '/').Trim()), matchedFile, StringComparison.OrdinalIgnoreCase)));
                             if (usesTrack && !usedPhases.Contains(phase.Title, StringComparer.Ordinal))
                             {
                                 usedPhases.Add(phase.Title);

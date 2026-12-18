@@ -158,4 +158,232 @@ public sealed class ImportInventoryCoverTests : IDisposable
         Assert.Contains(preview.ImportInventory.Entries, e => e.FileName == "背景.png" && e.DispositionLabel == "封面候选");
         Assert.Contains(preview.ImportInventory.Entries, e => e.FileName == "thumbs.db" && e.DispositionLabel == "被排除");
     }
+
+    [Fact]
+    public void Library_preview_projection_excludes_private_and_spoiler_bgm_cues()
+    {
+        var basePkg = SyntheticPackage.Create();
+        var phase0 = basePkg.Phases[0] with
+        {
+            AudioCues =
+            [
+                new PhaseAudioCue("bgm-private", "bgm", "音频/1.mp3", TargetRoleId: basePkg.Roles[0].RoleId),
+                new PhaseAudioCue("bgm-spoiler", "spoiler", "音频/2.mp3"),
+                new PhaseAudioCue("bgm-public", "bgm", "音频/3.mp3"),
+            ],
+        };
+        var pkg = basePkg with
+        {
+            Phases = [phase0, .. basePkg.Phases.Skip(1)],
+            ImportInventory = new ImportInventory
+            {
+                FolderFileCount = 3,
+                UniqueZipMemberCount = 0,
+                Entries =
+                [
+                    new ImportInventoryEntry { RelativePath = "音频/1.mp3", Sha256 = new string('1', 64), Disposition = ImportFileDisposition.Audio, Reason = "音频" },
+                    new ImportInventoryEntry { RelativePath = "音频/2.mp3", Sha256 = new string('2', 64), Disposition = ImportFileDisposition.Audio, Reason = "音频" },
+                    new ImportInventoryEntry { RelativePath = "音频/3.mp3", Sha256 = new string('3', 64), Disposition = ImportFileDisposition.Audio, Reason = "音频" },
+                ],
+                Bgm = new BgmManifest
+                {
+                    Tracks =
+                    [
+                        new BgmTrackEntry { Index = 1, Title = "私有曲", MatchedAudioRelativePath = "音频/1.mp3" },
+                        new BgmTrackEntry { Index = 2, Title = "剧透曲", MatchedAudioRelativePath = "音频/2.mp3" },
+                        new BgmTrackEntry { Index = 3, Title = "公开曲", MatchedAudioRelativePath = "音频/3.mp3" },
+                    ],
+                },
+            },
+        };
+
+        var row = new LibraryPackageRow(pkg.PackageId, pkg.Title, pkg.PlayerCount, pkg.Version, "可开局", true, 1, "bgm.json", pkg);
+        var preview = LibraryPreviewProjection.Create(row);
+
+        Assert.NotNull(preview.BgmSummary);
+        var t1 = Assert.Single(preview.BgmSummary!.Tracks, t => t.Order == 1);
+        var t2 = Assert.Single(preview.BgmSummary.Tracks, t => t.Order == 2);
+        var t3 = Assert.Single(preview.BgmSummary.Tracks, t => t.Order == 3);
+
+        Assert.Empty(t1.UsedInPhases);
+        Assert.True(t1.IsUnused);
+        Assert.Empty(t2.UsedInPhases);
+        Assert.True(t2.IsUnused);
+        Assert.Single(t3.UsedInPhases, phase0.Title);
+        Assert.False(t3.IsUnused);
+    }
+
+    [Fact]
+    public void Import_wizard_bgm_edits_and_audio_assignment_sync_into_built_flow()
+    {
+        var wizard = new ImportWizardViewModel(
+            _root.FullName,
+            Packages,
+            () => new ScriptImportService(new ScriptImportOptions { DataRoot = _root.FullName }),
+            new LocalDm.Core.Import.FlowDrafter(new StubModelGateway()),
+            () => "stub-model");
+
+        var sha1 = new string('a', 64);
+        var sha2 = new string('b', 64);
+        var inventory = new ImportInventory
+        {
+            FolderFileCount = 2,
+            UniqueZipMemberCount = 0,
+            Entries =
+            [
+                new ImportInventoryEntry { RelativePath = "音频/track1.mp3", Sha256 = sha1, Disposition = ImportFileDisposition.Audio, Reason = "音频" },
+                new ImportInventoryEntry { RelativePath = "音频/track2.mp3", Sha256 = sha2, Disposition = ImportFileDisposition.Audio, Reason = "音频" },
+            ],
+            Bgm = new BgmManifest
+            {
+                TracklistOcr = new BgmOcrArtifact
+                {
+                    SourceRelativePath = "歌单.png",
+                    Sha256 = new string('c', 64),
+                    RawOcrText = "1. Track1\n2. Track2\n",
+                },
+                UsageOcr = new BgmOcrArtifact
+                {
+                    SourceRelativePath = "用法.png",
+                    Sha256 = new string('d', 64),
+                    RawOcrText = "开场：循环播放 1\n",
+                },
+                Tracks =
+                [
+                    new BgmTrackEntry { Index = 1, Title = "Track1", MatchedAudioRelativePath = "音频/track1.mp3", MatchedAudioSha256 = sha1 },
+                    new BgmTrackEntry { Index = 2, Title = "Track2", MatchedAudioRelativePath = "音频/track2.mp3", MatchedAudioSha256 = sha2 },
+                ],
+            },
+        };
+
+        var extraction = new ScriptExtraction
+        {
+            StoryRoot = _root.FullName,
+            Sources = [],
+            Pages = [],
+            FailedPages = [],
+            Inventory = inventory,
+        };
+        var setExtraction = typeof(ImportWizardViewModel).GetMethod(
+            "SetExtraction",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(setExtraction);
+        setExtraction!.Invoke(wizard, [extraction]);
+
+        wizard.FlowSteps.Add(new ImportFlowStepRow
+        {
+            Source = new ScriptFlowStep
+            {
+                StepId = "s1",
+                Title = "开场",
+                Kind = ScriptStepKind.Intro,
+                AudioCues = [new PhaseAudioCue("bgm-s1-1", "bgm", "音频/track1.mp3")],
+            },
+            Title = "开场",
+            Kind = ScriptStepKind.Intro,
+        });
+        wizard.FlowSteps.Add(new ImportFlowStepRow
+        {
+            Source = new ScriptFlowStep
+            {
+                StepId = "s2",
+                Title = "揭秘",
+                Kind = ScriptStepKind.Reveal,
+            },
+            Title = "揭秘",
+            Kind = ScriptStepKind.Reveal,
+        });
+
+        var changedProps = new List<string?>();
+        wizard.PropertyChanged += (_, e) => changedProps.Add(e.PropertyName);
+
+        // 1. 修改用法 OCR 文本，将开场改为播放第 2 首，BuildFlow 立即反映最新 AudioCues
+        wizard.UpdateBgmOcrText(isTracklist: false, "开场：循环播放 2\n");
+        var flowAfterOcr = wizard.BuildFlow();
+        Assert.Equal(["音频/track2.mp3"], flowAfterOcr.Steps[0].AudioCues!.Select(c => c.RelativePath).ToArray());
+        Assert.Contains(nameof(ImportWizardViewModel.CurrentBgmManifest), changedProps);
+
+        // 2. 手动重新指派第 2 首为 track1.mp3，BuildFlow 同步反映新音频
+        wizard.AssignBgmTrackAudio(2, "音频/track1.mp3");
+        var flowAfterAssign = wizard.BuildFlow();
+        Assert.Equal(["音频/track1.mp3"], flowAfterAssign.Steps[0].AudioCues!.Select(c => c.RelativePath).ToArray());
+
+        // 3. 清空第 2 首音频指派：MatchedAudioRelativePath/Sha256 为空、IsManualMatch 为 false，且阶段 BGM 被清除
+        wizard.AssignBgmTrackAudio(2, null);
+        var clearedTrack = Assert.Single(wizard.CurrentBgmManifest!.Tracks, t => t.Index == 2);
+        Assert.Null(clearedTrack.MatchedAudioRelativePath);
+        Assert.Null(clearedTrack.MatchedAudioSha256);
+        Assert.False(clearedTrack.IsManualMatch);
+        var flowAfterClear = wizard.BuildFlow();
+        Assert.Null(flowAfterClear.Steps[0].AudioCues);
+    }
+
+    [Fact]
+    public void Tablet_package_preparer_fingerprint_changes_when_role_poster_content_or_assignment_changes()
+    {
+        var dataRoot = Directory.CreateDirectory(Path.Combine(_root.FullName, "fp-data")).FullName;
+        var assetsDir = Path.Combine(dataRoot, "assets");
+        var story = Directory.CreateDirectory(Path.Combine(_root.FullName, "fp-story")).FullName;
+
+        var posterA = PosterPng();
+        var rgbB = new byte[64 * 48 * 3];
+        Array.Fill(rgbB, (byte)180);
+        var posterB = PngCodec.Encode(rgbB, 64, 48);
+
+        var posterPath = Path.Combine(story, "3.开本资料", "mmexport1001.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(posterPath)!);
+        File.WriteAllBytes(posterPath, posterA);
+        File.WriteAllBytes(Path.Combine(story, "3.开本资料", "背景.png"), posterA);
+
+        var basePkg = SyntheticPackage.Create();
+        var secondRole = basePkg.Roles[0] with { RoleId = "role-second" };
+        basePkg = basePkg with { Roles = [basePkg.Roles[0], secondRole] };
+        var role0 = basePkg.Roles[0].RoleId;
+        var role1 = basePkg.Roles[1].RoleId;
+        var validRoles = basePkg.Roles.Select(r => r.RoleId).ToHashSet(StringComparer.Ordinal);
+
+        var inv1 = ImportInventoryBuilder.Build(story, dataRoot: dataRoot, roleNames: [role0, role1]);
+        inv1 = ImportInventoryBuilder.ApplyRolePosterAssignments(
+            inv1,
+            validRoles,
+            new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["3.开本资料/mmexport1001.png"] = role0,
+            });
+
+        var manifest1 = TabletPackagePreparer.Prepare(basePkg with { ImportInventory = inv1 }, assetsDir);
+
+        var inv2 = ImportInventoryBuilder.ApplyRolePosterAssignments(
+            inv1,
+            validRoles,
+            new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["3.开本资料/mmexport1001.png"] = role1,
+            });
+        var manifest2 = TabletPackagePreparer.Prepare(basePkg with { ImportInventory = inv2 }, assetsDir);
+        Assert.NotEqual(manifest1.AssetRootFingerprint, manifest2.AssetRootFingerprint);
+
+        File.WriteAllBytes(posterPath, posterB);
+        var inv3 = ImportInventoryBuilder.Build(story, dataRoot: dataRoot, roleNames: [role0, role1]);
+        inv3 = ImportInventoryBuilder.ApplyRolePosterAssignments(
+            inv3,
+            validRoles,
+            new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["3.开本资料/mmexport1001.png"] = role0,
+            });
+        var manifest3 = TabletPackagePreparer.Prepare(basePkg with { ImportInventory = inv3 }, assetsDir);
+        Assert.NotEqual(manifest1.AssetRootFingerprint, manifest3.AssetRootFingerprint);
+    }
+
+    private sealed class StubModelGateway : LocalDm.Core.Ports.IMagpieGateway
+    {
+        public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(["stub-model"]);
+
+        public Task<string> CompleteAsync(
+            LocalDm.Core.Ports.MagpieCompletionRequest request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(string.Empty);
+    }
 }

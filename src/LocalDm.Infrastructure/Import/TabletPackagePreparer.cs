@@ -203,14 +203,15 @@ public static class TabletPackagePreparer
         }
 
         var roleSourceFingerprint = RoleSourceAssetBuilder.SourceFingerprint(package);
-        var fingerprint = Fingerprint(plans, roleSourceFingerprint);
+        var dataRoot = Path.GetDirectoryName(Path.GetFullPath(assetsBaseDirectory));
+        var posterFingerprintLines = ImportInventoryBuilder.CollectPosterFingerprintLines(package, dataRoot);
+        var fingerprint = Fingerprint(plans, roleSourceFingerprint, posterFingerprintLines);
         var assetRoot = Path.Combine(assetsBaseDirectory, fingerprint);
         Directory.CreateDirectory(assetRoot);
         var roleAssets = RoleSourceAssetBuilder.Materialize(package, assetRoot);
         _ = allowPublicHandbook;
         var handbookAssets = RoleSourceAssetBuilder.MaterializeHandbook(package, assetRoot);
         var truthAssets = RoleSourceAssetBuilder.MaterializeTruth(package, assetRoot);
-        var dataRoot = Path.GetDirectoryName(Path.GetFullPath(assetsBaseDirectory));
         var coverCandidateAssets = !string.IsNullOrWhiteSpace(dataRoot)
             ? ImportInventoryBuilder.MaterializeCoverCandidates(package, dataRoot, assetRoot)
             : [];
@@ -529,7 +530,10 @@ public static class TabletPackagePreparer
     /// 资产目录的内容指纹：按「相对路径 + 内容 hash」排序后取 SHA-256。
     /// 同样的资产内容永远得到同一个指纹，资产目录因此可以复用而不会串。
     /// </summary>
-    private static string Fingerprint(IReadOnlyList<CardPlan> plans, string roleSourceFingerprint)
+    private static string Fingerprint(
+        IReadOnlyList<CardPlan> plans,
+        string roleSourceFingerprint,
+        IReadOnlyList<string> posterFingerprintLines)
     {
         var lines = new List<string> { $"role-source={roleSourceFingerprint}" };
         foreach (var plan in plans)
@@ -539,6 +543,11 @@ public static class TabletPackagePreparer
             {
                 lines.Add($"{plan.BackRelativePath}={plan.BackHash}");
             }
+        }
+
+        if (posterFingerprintLines.Count > 0)
+        {
+            lines.AddRange(posterFingerprintLines);
         }
 
         lines.Sort(StringComparer.Ordinal);

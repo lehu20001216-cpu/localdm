@@ -152,7 +152,6 @@ public static partial class BgmUsageParser
             var resolvedTracks = directive.TrackIndices
                 .Where(trackByIndex.ContainsKey)
                 .Distinct()
-                .OrderBy(i => i)
                 .ToArray();
             if (resolvedTracks.Length == 0)
             {
@@ -178,7 +177,7 @@ public static partial class BgmUsageParser
             else if (!string.IsNullOrWhiteSpace(directive.EndPhaseHint))
             {
                 var matchedEnd = MatchStepIndex(flow.Steps, directive.EndPhaseHint, fromIndex: startIdx);
-                endIdx = matchedEnd >= startIdx ? matchedEnd : flow.Steps.Count - 1;
+                endIdx = matchedEnd >= startIdx ? matchedEnd : startIdx;
             }
             else
             {

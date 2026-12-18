@@ -24,6 +24,7 @@ public static class ImportInventoryBuilder
     private static readonly string[] BgmUsageKeywords = ["bgm用法", "用法", "备忘", "播放说明", "bgm说明", "配乐说明"];
     private static readonly string[] ReferenceLinkKeywords = ["链接", "网址", "url", "link", "网易云", "qq音乐"];
     private static readonly string[] ErrataKeywords = ["勘误", "修订", "更正", "修正", "补丁", "errata"];
+    private static readonly string[] NonErrataDirectoryKeywords = ["真相", "角色", "人物本", "角色本", "truth", "role"];
     private static readonly string[] MainPosterKeywords = ["背景", "主海报", "封面"];
     private static readonly string[] PosterGroupKeywords = ["海报", "宣传", "主视觉", "开本资料", "封套", "立绘", "人设", "角色图", "人物图"];
     private static readonly string[] CoverImageExtensions = [".jpg", ".jpeg", ".png"];
@@ -184,7 +185,10 @@ public static class ImportInventoryBuilder
                 AssignedRoleId = assignedRole,
             });
 
-            firstIndexBySha256.TryAdd(sha256, entryIndex);
+            if (!isJunk && !isHidden && !ScriptFileTypes.IsArchive(fullPath))
+            {
+                firstIndexBySha256.TryAdd(sha256, entryIndex);
+            }
 
             if (!isJunk && !isHidden && ScriptFileTypes.IsArchive(fullPath))
             {
@@ -626,6 +630,78 @@ public static class ImportInventoryBuilder
         return result;
     }
 
+    /// <summary>
+    /// 计算封面候选与角色海报（含角色归属映射）的内容指纹条目，供 <see cref="TabletPackagePreparer"/> 纳入资产目录指纹。
+    /// 若剧本包没有合格的封面候选或角色海报，返回空列表以保持既有资产指纹不变。
+    /// </summary>
+    public static IReadOnlyList<string> CollectPosterFingerprintLines(ScriptPackage package, string? dataRoot)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        if (package.ImportInventory is not { Entries.Count: > 0 } inventory
+            || string.IsNullOrWhiteSpace(dataRoot))
+        {
+            return [];
+        }
+
+        var fullDataRoot = Path.GetFullPath(dataRoot);
+        var validRoleIds = package.Roles.Select(r => r.RoleId).ToHashSet(StringComparer.Ordinal);
+        var seenCoverIds = new HashSet<string>(StringComparer.Ordinal);
+        var seenRoles = new HashSet<string>(StringComparer.Ordinal);
+        var lines = new List<string>();
+
+        foreach (var entry in inventory.Entries)
+        {
+            if (string.IsNullOrWhiteSpace(entry.PreservedRelativePath)
+                || entry.Sha256 is not { Length: 64 })
+            {
+                continue;
+            }
+
+            var ext = Path.GetExtension(entry.RelativePath).ToLowerInvariant();
+            if (!CoverImageExtensions.Contains(ext, StringComparer.Ordinal))
+            {
+                continue;
+            }
+
+            var sourcePath = Path.GetFullPath(Path.Combine(fullDataRoot, entry.PreservedRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+            if (!sourcePath.StartsWith(fullDataRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                || !File.Exists(sourcePath))
+            {
+                continue;
+            }
+
+            if (entry.Disposition == ImportFileDisposition.CoverCandidate)
+            {
+                var actualHash = ComputeFileSha256(sourcePath);
+                if (!string.Equals(actualHash, entry.Sha256, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(entry.RelativePath)));
+                if (seenCoverIds.Add("cover-candidate-" + key))
+                {
+                    lines.Add($"cover-candidate:{entry.RelativePath}={actualHash}");
+                }
+            }
+            else if (entry.Disposition == ImportFileDisposition.RolePoster
+                && !string.IsNullOrWhiteSpace(entry.AssignedRoleId)
+                && validRoleIds.Contains(entry.AssignedRoleId)
+                && seenRoles.Add(entry.AssignedRoleId))
+            {
+                var actualHash = ComputeFileSha256(sourcePath);
+                if (!string.Equals(actualHash, entry.Sha256, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                lines.Add($"role-poster:{entry.AssignedRoleId}:{entry.RelativePath}={actualHash}");
+            }
+        }
+
+        return lines;
+    }
+
     private static (int? Width, int? Height) ReadImageDimensions(byte[] bytes)
     {
         if (bytes.Length >= 24 &&
@@ -682,31 +758,21 @@ public static class ImportInventoryBuilder
         BgmOcrArtifact? tracklistOcr = null;
         if (tracklistEntry is not null)
         {
-            var path = diskPathByRelPath.GetValueOrDefault(tracklistEntry.RelativePath) ?? string.Empty;
-            tracklistOcr = await BgmOcrService.RecognizeAsync(path, tracklistEntry, fallbackOcr, cancellationToken)
-                .ConfigureAwait(false);
+            tracklistOcr = await ResolveBgmArtifactAsync(
+                tracklistEntry,
+                diskPathByRelPath,
+                fallbackOcr,
+                cancellationToken).ConfigureAwait(false);
         }
 
         BgmOcrArtifact? usageOcr = null;
         if (usageEntry is not null)
         {
-            var path = diskPathByRelPath.GetValueOrDefault(usageEntry.RelativePath) ?? string.Empty;
-            if (ScriptFileTypes.IsImage(usageEntry.RelativePath))
-            {
-                usageOcr = await BgmOcrService.RecognizeAsync(path, usageEntry, fallbackOcr, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            else if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
-            {
-                var doc = ErrataDocumentParser.TryParseFromFile(path, usageEntry.RelativePath);
-                usageOcr = new BgmOcrArtifact
-                {
-                    SourceRelativePath = usageEntry.RelativePath,
-                    Sha256 = usageEntry.Sha256,
-                    PreservedRelativePath = usageEntry.PreservedRelativePath,
-                    RawOcrText = doc?.PlainText ?? string.Empty,
-                };
-            }
+            usageOcr = await ResolveBgmArtifactAsync(
+                usageEntry,
+                diskPathByRelPath,
+                fallbackOcr,
+                cancellationToken).ConfigureAwait(false);
         }
 
         var tracks = BgmTracklistParser.ParseAndMatch(
@@ -722,6 +788,106 @@ public static class ImportInventoryBuilder
             SimpleVersionRawText = simpleVersion,
             Tracks = tracks,
         };
+    }
+
+    private static async Task<BgmOcrArtifact?> ResolveBgmArtifactAsync(
+        ImportInventoryEntry entry,
+        Dictionary<string, string> diskPathByRelPath,
+        IFallbackOcr? fallbackOcr,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(entry.ArchiveRelativePath))
+        {
+            var prefix = entry.ArchiveRelativePath + "!/";
+            var innerPath = entry.RelativePath.StartsWith(prefix, StringComparison.Ordinal)
+                ? entry.RelativePath[prefix.Length..]
+                : null;
+            var zipDiskPath = diskPathByRelPath.GetValueOrDefault(entry.ArchiveRelativePath);
+            if (string.IsNullOrWhiteSpace(innerPath) || string.IsNullOrWhiteSpace(zipDiskPath) || !File.Exists(zipDiskPath))
+            {
+                return null;
+            }
+
+            byte[]? memberBytes = null;
+            try
+            {
+                using var archive = ZipFile.OpenRead(zipDiskPath);
+                var zipEntry = archive.Entries.FirstOrDefault(e =>
+                    string.Equals(NormalizeZipEntryPath(e.FullName), innerPath, StringComparison.Ordinal));
+                if (zipEntry is not null)
+                {
+                    using var stream = zipEntry.Open();
+                    using var ms = new MemoryStream();
+                    stream.CopyTo(ms);
+                    memberBytes = ms.ToArray();
+                }
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+
+            if (memberBytes is null)
+            {
+                return null;
+            }
+
+            if (ScriptFileTypes.IsImage(innerPath))
+            {
+                var ext = SanitizeExtension(Path.GetExtension(innerPath));
+                var tempPath = Path.Combine(Path.GetTempPath(), $"localdm-bgm-ocr-{Guid.NewGuid():N}{ext}");
+                try
+                {
+                    await File.WriteAllBytesAsync(tempPath, memberBytes, cancellationToken).ConfigureAwait(false);
+                    return await BgmOcrService.RecognizeAsync(tempPath, entry, fallbackOcr, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                finally
+                {
+                    try
+                    {
+                        if (File.Exists(tempPath))
+                        {
+                            File.Delete(tempPath);
+                        }
+                    }
+                    catch (IOException)
+                    {
+                        // 临时文件清理失败不影响结果
+                    }
+                }
+            }
+
+            var docFromZip = ErrataDocumentParser.TryParseFromBytes(memberBytes, innerPath);
+            return new BgmOcrArtifact
+            {
+                SourceRelativePath = entry.RelativePath,
+                Sha256 = entry.Sha256,
+                PreservedRelativePath = entry.PreservedRelativePath,
+                RawOcrText = docFromZip?.PlainText ?? string.Empty,
+            };
+        }
+
+        var path = diskPathByRelPath.GetValueOrDefault(entry.RelativePath) ?? string.Empty;
+        if (ScriptFileTypes.IsImage(entry.RelativePath))
+        {
+            return await BgmOcrService.RecognizeAsync(path, entry, fallbackOcr, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+        {
+            var doc = ErrataDocumentParser.TryParseFromFile(path, entry.RelativePath);
+            return new BgmOcrArtifact
+            {
+                SourceRelativePath = entry.RelativePath,
+                Sha256 = entry.Sha256,
+                PreservedRelativePath = entry.PreservedRelativePath,
+                RawOcrText = doc?.PlainText ?? string.Empty,
+            };
+        }
+
+        return null;
     }
 
     private static (int Total, int Added, int Dedup, string? Error) ExpandZip(
@@ -748,18 +914,17 @@ public static class ImportInventoryBuilder
             var dedup = 0;
             foreach (var (zipEntry, innerPath) in memberEntries)
             {
-                byte[] bytes;
-                using (var stream = zipEntry.Open())
-                using (var ms = new MemoryStream())
+                string sha256;
+                using (var hashStream = zipEntry.Open())
                 {
-                    stream.CopyTo(ms);
-                    bytes = ms.ToArray();
+                    sha256 = Convert.ToHexStringLower(SHA256.HashData(hashStream));
                 }
 
-                var sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes));
                 var memberRelPath = $"{zipRelPath}!/{innerPath}";
+                var isJunk = ScriptFileTypes.IsJunk(innerPath);
+                var isHidden = IsHiddenRelativePath(innerPath);
 
-                if (firstIndexBySha256.TryGetValue(sha256, out var existingIndex))
+                if (!isJunk && !isHidden && firstIndexBySha256.TryGetValue(sha256, out var existingIndex))
                 {
                     dedup++;
                     var existing = entries[existingIndex];
@@ -778,8 +943,6 @@ public static class ImportInventoryBuilder
                     continue;
                 }
 
-                var isJunk = ScriptFileTypes.IsJunk(innerPath);
-                var isHidden = IsHiddenRelativePath(innerPath);
                 ImportFileDisposition disposition;
                 string reason;
                 string? assignedRole = null;
@@ -795,6 +958,15 @@ public static class ImportInventoryBuilder
                 }
                 else
                 {
+                    byte[]? previewBytes = null;
+                    if (Path.GetExtension(innerPath).Equals(".txt", StringComparison.OrdinalIgnoreCase))
+                    {
+                        using var previewStream = zipEntry.Open();
+                        var buffer = new byte[512];
+                        var read = previewStream.Read(buffer, 0, buffer.Length);
+                        previewBytes = read == buffer.Length ? buffer : buffer[..read];
+                    }
+
                     (disposition, reason, assignedRole) = ClassifyFile(
                         memberRelPath,
                         fullPathOnDisk: null,
@@ -802,12 +974,15 @@ public static class ImportInventoryBuilder
                         inOpeningDirectory: IsInOpeningDirectory(zipRelPath, openingDirectories),
                         roleNames,
                         manualRolePosterAssignments,
-                        bytesForContentCheck: bytes);
+                        bytesForContentCheck: previewBytes);
                 }
 
                 if (disposition == ImportFileDisposition.Errata)
                 {
-                    var doc = ErrataDocumentParser.TryParseFromBytes(bytes, innerPath);
+                    using var errataStream = zipEntry.Open();
+                    using var ms = new MemoryStream();
+                    errataStream.CopyTo(ms);
+                    var doc = ErrataDocumentParser.TryParseFromBytes(ms.ToArray(), innerPath);
                     if (doc is not null)
                     {
                         errataDocs.Add(doc with { SourceRelativePath = memberRelPath });
@@ -817,8 +992,8 @@ public static class ImportInventoryBuilder
                 string? preservedPath = null;
                 if (!string.IsNullOrWhiteSpace(dataRoot) && ShouldPreserve(disposition))
                 {
-                    using var ms = new MemoryStream(bytes, writable: false);
-                    preservedPath = PreserveStream(dataRoot, ms, sha256, Path.GetExtension(innerPath));
+                    using var preserveStream = zipEntry.Open();
+                    preservedPath = PreserveStream(dataRoot, preserveStream, sha256, Path.GetExtension(innerPath));
                 }
 
                 var nextIndex = entries.Count;
@@ -832,7 +1007,11 @@ public static class ImportInventoryBuilder
                     PreservedRelativePath = preservedPath,
                     AssignedRoleId = assignedRole,
                 });
-                firstIndexBySha256[sha256] = nextIndex;
+                if (!isJunk && !isHidden)
+                {
+                    firstIndexBySha256.TryAdd(sha256, nextIndex);
+                }
+
                 added++;
             }
 
@@ -895,14 +1074,16 @@ public static class ImportInventoryBuilder
             return (ImportFileDisposition.BgmUsage, "BGM 用法备忘录，已登记供本机 OCR 识别与流程排曲", null);
         }
 
-        // 3. BGM 歌单截图
-        if (ScriptFileTypes.IsImage(relativePath) && ContainsAny(lowerFileName, BgmTracklistKeywords))
+        // 3. BGM 歌单截图/文档
+        if ((ScriptFileTypes.IsImage(relativePath) || ext is ".txt" or ".docx") && ContainsAny(lowerFileName, BgmTracklistKeywords))
         {
-            return (ImportFileDisposition.BgmTracklist, "BGM 歌单截图，已登记供本机 OCR 识别与曲目匹配", null);
+            return (ImportFileDisposition.BgmTracklist, "BGM 歌单，已登记供本机识别与曲目匹配", null);
         }
 
-        // 4. 勘误 docx / txt
-        if (ext == ".docx" || (ext == ".txt" && (ContainsAny(lowerPath, ErrataKeywords) || inOpeningDirectory)))
+        // 4. 勘误文档：仅当文件名命中勘误关键词且不在真相/角色目录里时才归为勘误
+        if ((ext is ".docx" or ".txt" || ScriptFileTypes.IsDocument(relativePath))
+            && ContainsAny(lowerFileName, ErrataKeywords)
+            && !IsInTruthOrRoleDirectory(relativePath))
         {
             return (ImportFileDisposition.Errata, "勘误文档，已解析为纯文本并接入主持上下文、平板手册与 PC 详情页", null);
         }
@@ -939,12 +1120,29 @@ public static class ImportInventoryBuilder
             }
         }
 
-        if (ScriptFileTypes.IsDocument(relativePath))
+        return (ImportFileDisposition.Pending, "未识别的文件类型或用途，原样保留登记", null);
+    }
+
+    private static bool IsInTruthOrRoleDirectory(string relativePath)
+    {
+        var normalized = relativePath.Replace('\\', '/').Replace("!/", "/", StringComparison.Ordinal);
+        var segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length <= 1)
         {
-            return (ImportFileDisposition.Errata, "勘误/说明文档，已登记", null);
+            return false;
         }
 
-        return (ImportFileDisposition.Pending, "未识别的文件类型或用途，原样保留登记", null);
+        // 仅检查目录段，不检查最后的文件名段
+        for (var i = 0; i < segments.Length - 1; i++)
+        {
+            var dirLower = segments[i].ToLowerInvariant();
+            if (ContainsAny(dirLower, NonErrataDirectoryKeywords))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void RefineMainPosterReasons(List<ImportInventoryEntry> entries)
