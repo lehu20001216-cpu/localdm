@@ -65,8 +65,6 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
 /* 读本 */
 .book{position:absolute;left:0;top:0;bottom:0;background:#0d100f}
 .page{position:absolute;background:#f3f1ec;box-shadow:0 20px 60px rgba(0,0,0,.5)}.page img{display:block;width:100%;filter:brightness(.84) sepia(.22)}
-.split{position:absolute;top:0;bottom:0;width:22px;display:grid;place-items:center;z-index:12;cursor:col-resize}
-.split::before{content:"";width:5px;height:64px;border-radius:3px;background:rgba(236,232,222,.35)}
 .panel{position:absolute;top:0;bottom:0;right:0}
 .sw{position:absolute;z-index:22;display:flex;align-items:center;gap:10px;font:500 18px var(--song);color:var(--ink2)}
 .sw i{width:44px;height:26px;border-radius:13px;background:rgba(255,255,255,.18);position:relative}
@@ -80,9 +78,8 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
 #b .cur{transform:translate(403px,108px);z-index:3}
 #b .pv{transform:translate(-200px,132px) scale(.94);opacity:.45}
 #b .nx{transform:translate(1006px,132px) scale(.94);opacity:.45}
-#b .panel{left:680px;width:686px;z-index:10;transform:translateX(686px);transition:transform var(--d) var(--ease)}
-#b .split{left:669px;opacity:0;transition:opacity var(--d)}
-#b.open .panel{transform:none}#b.open .split{opacity:1}
+#b .panel{left:683px;width:683px;z-index:10;transform:translateX(683px);transition:transform var(--d) var(--ease);box-shadow:-1px 0 0 rgba(236,232,222,.12)}
+#b.open .panel{transform:none}
 #b.open .cur{transform:translate(60px,108px)}
 #b.open .pv{transform:translate(-640px,108px);opacity:0}
 #b.open .nx{transform:translate(760px,108px);opacity:0}
@@ -96,17 +93,27 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
 #b.zoom .cur{transform:translate(43px,-60px) scale(2.36)}
 #b.zoom .pv,#b.zoom .nx{opacity:0}
 #b.zoom.open .cur{transform:translate(0,0) scale(1.2143)}
-#b.zoom.open .zx{right:auto;left:610px}
+#b.zoom.open .zx{right:auto;left:621px}
 #b.zoom.open .rcap{opacity:1;pointer-events:auto}
 #b .top,#b .nav,#b .rcap{transition:opacity .2s}
 .rtop{right:auto!important;width:640px}
 
-#a .world{position:absolute;inset:0;transform-origin:0 0;transition:transform .38s cubic-bezier(.32,.72,0,1)}
-#a.fit .world{transform:translate(150px,140px) scale(.42)}
-#a .vp{position:absolute;display:none;border:3px solid rgba(237,209,154,.55);border-radius:14px}
-#a .vp img{position:absolute;left:-22px;top:-22px;width:56px;height:56px;border-radius:50%;box-shadow:0 0 0 4px #1c2823}
-#a.fit .vp{display:block}#a.fit .fitb{background:rgba(237,209,154,.16)}#a.fit .fitb svg{stroke:var(--acc)}
+#a .world{position:absolute;inset:0}
+#a .g1{position:absolute;inset:0;transition:transform .3s cubic-bezier(.32,.72,0,1)}
+#a.drag .g1{transform:translate(150px,-34px)}
+#a.drag .mine1{box-shadow:0 26px 60px rgba(0,0,0,.6);scale:1.04}
 #a.del .mine1{display:none}
+/* 按页列表 */
+.lt{position:absolute;z-index:22;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:rgba(40,46,43,.55);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18)}
+.lt svg{width:22px;stroke:var(--ink2);fill:none;stroke-width:1.7;stroke-linecap:round}
+.lt.on{background:rgba(237,209,154,.16)}.lt.on svg{stroke:var(--acc)}
+#pl{position:absolute;inset:100px 0 110px;overflow:hidden;padding:0 44px;display:none}
+.list #pl{display:block}.list #pb,.list .pk{display:none}
+.lg{margin-bottom:30px}.lg h4{font:500 15px var(--song);color:var(--ink3);margin-bottom:6px}
+.li{padding:14px 0;border-bottom:1px solid rgba(236,232,222,.1);display:flex;align-items:center;gap:16px}
+.li .hw{position:static}.li .t{font:500 20px/1.5 var(--song)}
+.only .lg.x{display:none}
+.toast{position:absolute;z-index:40;left:683px;translate:-50% 0;top:30px;padding:12px 24px;border-radius:30px;font:500 18px var(--song);background:rgba(40,46,43,.7);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18)}
 .hint{font:12px system-ui;color:#777;padding:8px 24px 0;text-align:center}
 </style>
 </head>
@@ -132,7 +139,6 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
       <s class="on" title="笔"><svg viewBox="0 0 24 24"><path d="M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/></svg></s>
       <s title="文字"><svg viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg></s>
       <s title="整理"><svg viewBox="0 0 24 24"><path d="M5 3a2 2 0 0 0-2 2M19 3a2 2 0 0 1 2 2M21 19a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M9 21h1M14 3h1M14 21h1M3 9v1M21 9v1M3 14v1M21 14v1"/></svg></s>
-      <s class="fitb" title="看全部"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></s>
       <s title="更多"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></s>
     </div>
   </div>
@@ -143,7 +149,14 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
 
   <div class="world">
   <!-- 板上内容：贴的卡、截取、文字框、手写 -->
-  <div class="paste mine1" style="left:118px;top:214px;width:176px;rotate:-1.5deg"><img src="img/c5-0-f.webp"><div class="src"><b>线索</b> · 案发现场</div></div>
+  <div class="g1">
+  <div class="paste mine1" style="left:118px;top:214px;width:176px;rotate:-1.5deg"><img src="img/c5-0-f.webp"><div class="src"><b>线索</b> · 案发现场</div>
+    <!-- 我画在图上的圈：绑在图上 -->
+    <svg class="ink" viewBox="0 0 176 280"><path d="M40 70 C60 40 140 44 146 84 C150 120 70 130 44 108 C30 96 32 80 40 70" stroke="#f4f1e6" stroke-width="2.6"/></svg>
+  </div>
+  <!-- 别人画在图上的线：也绑在图上，挪图一起走；删图时留下 -->
+  <svg class="ink" viewBox="0 0 1366 1024"><path d="M138 452 C190 458 240 456 282 448" stroke="#f5d76e" stroke-width="3"/></svg>
+  </div>
   <div class="paste" style="left:560px;top:196px;width:168px;rotate:1deg"><img src="img/c1-0-f.webp"><div class="src"><b>线索</b> · 警方卷宗</div></div>
   <div class="paste" id="crop1" style="left:946px;top:222px;width:330px;height:150px;overflow:hidden;background:#f3f1ec">
     <img src="img/本0-4.webp" style="width:860px;margin:-652px 0 0 -170px;filter:brightness(.84) sepia(.22)">
@@ -175,9 +188,6 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
   <div class="hw" style="left:1920px;top:1200px;font-size:30px;color:#f4f1e6;rotate:-1deg">第二幕再看</div>
   <div class="tbox" style="left:200px;top:1180px;font-size:26px">时间顺序：18 日下午 · 21:30 · 19 日下午 · 20 日 18:30</div>
   <svg class="ink" style="width:2400px;height:1700px" viewBox="0 0 2400 1700"><path d="M1240 660 C1400 760 1500 900 1560 1010" stroke="#f5d76e" stroke-width="2.4" opacity=".7"/><path d="M190 1240 C500 1250 900 1248 1180 1236" stroke="#f4f1e6" stroke-width="2" opacity=".5"/></svg>
-  <!-- 看全部时：别人正在看哪一块 -->
-  <div class="vp" style="left:0;top:0;width:1366px;height:1024px"><img src="img/脸-4.webp"></div>
-  <div class="vp" style="left:1100px;top:760px;width:1100px;height:820px"><img src="img/脸-1.webp"></div>
   </div>
 
   <!-- 状态：长按看署名 + 选中 -->
@@ -222,7 +232,7 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
     </svg>
     <div class="s-crop" style="display:none">
       <div class="sel" style="left:98px;top:268px;width:372px;height:100px;background:rgba(79,155,255,.08)"><i style="left:-6px;top:-6px"></i><i style="right:-6px;top:-6px"></i><i style="left:-6px;bottom:-6px"></i><i style="right:-6px;bottom:-6px"></i></div>
-      <div class="menu" style="left:250px;top:210px"><span>复制</span></div>
+      <div class="menu" style="left:150px;top:210px"><span>复制</span><span>贴到我的</span><span>贴到共享</span></div>
     </div>
   </div>
   <div class="pno">6</div>
@@ -233,11 +243,11 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
     <div class="nm">小野可可</div>
     <div class="ph"><i>十五</i><span>补充调查</span></div>
   </div>
-  <div class="split"></div>
 
   <div class="panel">
     <div class="slate" style="inset:0"></div>
     <div class="sw" id="sw" style="left:34px;top:36px"><i></i>本页</div>
+    <s class="lt" id="lt" style="left:150px;top:29px" title="按页列表"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></s>
     <div id="pb" style="position:absolute;inset:0">
       <div class="paste s-after" style="display:none;left:40px;top:430px;width:372px;height:100px;overflow:hidden;background:#f3f1ec">
         <img src="img/本0-4.webp" style="width:560px;margin:-268px 0 0 -98px;filter:brightness(.84) sepia(.22)">
@@ -256,6 +266,23 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
         <svg class="ink" viewBox="0 0 686 1024"><path d="M40 740 C120 752 220 748 290 736" stroke="#ff8a7a" stroke-width="2.2"/><path d="M300 664 C340 666 380 660 410 650" stroke="#f4f1e6" stroke-width="2" opacity=".7"/></svg>
       </div>
     </div>
+    <div id="pl">
+      <div class="lg"><h4>角色本 6</h4>
+        <div class="li"><span class="hw" style="font-size:28px;color:#f4f1e6">黑影 = 谁？</span></div>
+        <div class="li"><span class="hw" style="font-size:24px;color:#f5d76e">走廊尽头 · 没看清脸</span></div>
+        <div class="li s-after" style="display:none"><div style="width:300px;height:80px;overflow:hidden;background:#f3f1ec"><img src="img/本0-4.webp" style="width:452px;margin:-216px 0 0 -79px;filter:brightness(.84) sepia(.22)"></div></div>
+      </div>
+      <div class="lg x"><h4>角色本 3</h4>
+        <div class="li"><span class="t">醒来在教学楼，六个人都不认识彼此</span></div>
+      </div>
+      <div class="lg x"><h4>线索</h4>
+        <div class="li"><img src="img/c1-0-f.webp" style="width:64px"><span class="t" style="color:var(--ink2)">警方卷宗</span></div>
+      </div>
+      <div class="lg x"><h4>没有出处</h4>
+        <div class="li"><span class="hw" style="font-size:26px;color:#f4f1e6">高木——钉枪</span></div>
+        <div class="li"><span class="hw" style="font-size:26px;color:#ff8a7a">森田那晚去哪了</span></div>
+      </div>
+    </div>
     <div class="menu" style="left:150px;top:420px;display:none" id="pm"><span>粘贴</span></div>
     <div class="pk" style="left:24px;bottom:104px;transform:scale(.86);transform-origin:left bottom">
       <div class="t" style="height:66px"><i style="background:#f4f1e6"></i></div>
@@ -272,23 +299,24 @@ body{background:#1b1d1c;color:var(--ink);font-family:var(--song);min-height:100v
     <s class="obd" title="个人黑板"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg></s>
   </div>
 
+  <div class="toast s-shared" style="display:none">已贴到共享黑板</div>
   <div class="nav"><u class="on">角色本</u><u>线索</u><u>手册</u><u>对话</u><u>私聊</u><u class="dot">黑板</u><u>时间线</u></div>
 </section>
 </div></div>
 <script>
-const S={a:[['正常','n'],['看全部','fit'],['长按自己贴的','mdel'],['删除后','del'],['长按别人贴的','sel'],['空白处长按','paste'],['收起工具盘','nopen']],b:[['拉出黑板','open'],['放大','zoom'],['① 框选原文','crop'],['② 黑板上长按','pm'],['③ 粘贴后','after'],['「本页」开','only']]};
+const S={a:[['正常','n'],['长按自己贴的','mdel'],['长按后拖动','drag'],['删除后','del'],['长按别人贴的','sel'],['空白处长按','paste'],['收起工具盘','nopen']],b:[['拉出黑板','open'],['放大','zoom'],['① 框选原文','crop'],['② 点「贴到我的」','after'],['点「贴到共享」','shared'],['黑板上长按粘贴','pm'],['「本页」开','only'],['按页列表','list']]};
 let P='a',M={};
 const $=q=>document.querySelectorAll(q),show=(q,v)=>$(q).forEach(e=>e.style.display=v?'':'none');
 function draw(){
   $('.bar [data-p]').forEach(b=>b.classList.toggle('on',b.dataset.p===P));
   $('.pg').forEach(p=>p.classList.toggle('on',p.id===P));
   document.getElementById('st').innerHTML=S[P].map(([t,k])=>`<button data-k="${k}" class="${M[k]?'on':''}">${t}</button>`).join('');
-  show('#a .s-sel',M.sel);show('#a .s-del',M.mdel&&!M.del);const A=document.getElementById('a');A.classList.toggle('fit',!!M.fit);A.classList.toggle('del',!!M.del);show('#a .s-paste',M.paste);show('#a .s-pen',!M.nopen);
-  show('#b .s-crop',M.crop);const B=document.getElementById('b');B.classList.toggle('open',!!M.open);B.classList.toggle('zoom',!!M.zoom);document.getElementById('pm').style.display=M.pm?'':'none';show('#b .s-after',M.after);
-  document.getElementById('sw').classList.toggle('on',!!M.only);document.getElementById('pb').classList.toggle('only',!!M.only);
+  show('#a .s-sel',M.sel);show('#a .s-del',M.mdel&&!M.del);const A=document.getElementById('a');A.classList.toggle('drag',!!M.drag);A.classList.toggle('del',!!M.del);show('#a .s-paste',M.paste);show('#a .s-pen',!M.nopen);
+  show('#b .s-crop',M.crop);const B=document.getElementById('b');B.classList.toggle('open',!!M.open);B.classList.toggle('zoom',!!M.zoom);document.getElementById('pm').style.display=M.pm?'':'none';show('#b .s-after',M.after);show('#b .s-shared',M.shared);const pn=document.querySelector('#b .panel');pn.classList.toggle('list',!!M.list);document.getElementById('lt').classList.toggle('on',!!M.list);
+  document.getElementById('sw').classList.toggle('on',!!M.only);document.getElementById('pb').classList.toggle('only',!!M.only);document.getElementById('pl').classList.toggle('only',!!M.only);
 }
 document.querySelector('.bar').onclick=e=>{const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.p){P=b.dataset.p;M={}}else{const k=b.dataset.k;M[k]=!M[k];if(k==='n')M={};if(M.pm||M.after||M.only)M.open=true}draw()};
+  if(b.dataset.p){P=b.dataset.p;M={}}else{const k=b.dataset.k;M[k]=!M[k];if(k==='n')M={};if(k==='after'&&M.after){M.crop=false;M.shared=false}if(k==='shared'&&M.shared){M.crop=false;M.after=false;M.open=false}if(k==='drag'&&M.drag){M.mdel=false;M.del=false}if(k==='del'&&M.del)M.drag=false;if(M.pm||M.after||M.only||M.list)M.open=true}draw()};
 function fit(){const d=document.getElementById('dev'),s=Math.min(1,(innerWidth-48)/1366);d.style.transform=`scale(${s})`;d.parentElement.style.height=(1024*s+48)+'px'}
 addEventListener('resize',fit);fit();draw();
 </script>
