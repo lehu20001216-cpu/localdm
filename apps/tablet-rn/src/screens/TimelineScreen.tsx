@@ -123,6 +123,7 @@ function TimelineScreenContent({
   const [customRoleName, setCustomRoleName] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
   const [cropActive, setCropActive] = useState(false);
+  const [cropAnchor, setCropAnchor] = useState<{ laneIdx: number; tickIdx: number } | null>(null);
   const [cropRange, setCropRange] = useState<{
     startLaneIdx: number;
     endLaneIdx: number;
@@ -305,6 +306,7 @@ function TimelineScreenContent({
       if (next) {
         setMoreOpen(false);
         setCropActive(false);
+        setCropAnchor(null);
         setCropRange(null);
         setSelectedEventId(null);
         setMountEventId(null);
@@ -324,6 +326,7 @@ function TimelineScreenContent({
       const next = !prev;
       if (next) {
         clearPopovers();
+        setCropAnchor(null);
         setCropRange({
           startLaneIdx: 0,
           endLaneIdx: Math.min(visibleLanes.length - 1, 2),
@@ -331,6 +334,7 @@ function TimelineScreenContent({
           endTickIdx: Math.min(ticks.length - 1, 2),
         });
       } else {
+        setCropAnchor(null);
         setCropRange(null);
       }
       return next;
@@ -367,21 +371,27 @@ function TimelineScreenContent({
       setAddOpen(false);
       setMoreOpen(false);
 
-      if (cropActive && cropRange) {
+      if (cropActive) {
         const lIdx = visibleLanes.findIndex((l) => l.id === laneId);
         const tIdx = ticks.findIndex((t) => t.id === tickId);
         if (lIdx >= 0 && tIdx >= 0) {
-          setCropRange((prev) => {
-            if (!prev) {
-              return { startLaneIdx: lIdx, endLaneIdx: lIdx, startTickIdx: tIdx, endTickIdx: tIdx };
-            }
-            return {
-              startLaneIdx: Math.min(prev.startLaneIdx, lIdx),
-              endLaneIdx: Math.max(prev.endLaneIdx, lIdx),
-              startTickIdx: Math.min(prev.startTickIdx, tIdx),
-              endTickIdx: Math.max(prev.endTickIdx, tIdx),
-            };
-          });
+          if (!cropAnchor) {
+            setCropAnchor({ laneIdx: lIdx, tickIdx: tIdx });
+            setCropRange({
+              startLaneIdx: lIdx,
+              endLaneIdx: lIdx,
+              startTickIdx: tIdx,
+              endTickIdx: tIdx,
+            });
+          } else {
+            setCropRange({
+              startLaneIdx: Math.min(cropAnchor.laneIdx, lIdx),
+              endLaneIdx: Math.max(cropAnchor.laneIdx, lIdx),
+              startTickIdx: Math.min(cropAnchor.tickIdx, tIdx),
+              endTickIdx: Math.max(cropAnchor.tickIdx, tIdx),
+            });
+            setCropAnchor(null);
+          }
         }
         return;
       }
@@ -394,6 +404,8 @@ function TimelineScreenContent({
         });
         setMoveEventState(null);
         setSelectedEventId(null);
+        setSelectedEventLaneId(null);
+        setMountEventId(null);
         return;
       }
 
@@ -401,27 +413,28 @@ function TimelineScreenContent({
         timeline.resizeEventSpan(spanEventId, tickId);
         setSpanEventId(null);
         setSelectedEventId(null);
+        setSelectedEventLaneId(null);
+        setMountEventId(null);
         return;
       }
 
-      let realTickId = tickId;
-      if (isEmpty || tickId.startsWith('__placeholder_')) {
-        const created = timeline.insertTick({ label: '时间 1' });
-        realTickId = created.id;
+      if (editingTickId) {
+        timeline.updateTickLabel(editingTickId, tickDraft);
+        setEditingTickId(null);
       }
 
       setSelectedEventId(null);
+      setSelectedEventLaneId(null);
       setMountEventId(null);
-      setEditingTickId(null);
       setInlineEditor({
         mode: 'create',
         laneId,
-        tickId: realTickId,
+        tickId,
         place: '',
         text: '',
       });
     },
-    [cropActive, cropRange, visibleLanes, ticks, moveEventState, spanEventId, isEmpty, timeline],
+    [cropActive, cropAnchor, visibleLanes, ticks, moveEventState, spanEventId, editingTickId, tickDraft, timeline],
   );
 
   const handleLongPressCell = useCallback(
@@ -463,9 +476,14 @@ function TimelineScreenContent({
       return;
     }
     if (inlineEditor.mode === 'create') {
+      let targetTickId = inlineEditor.tickId;
+      if (isEmpty || targetTickId.startsWith('__placeholder_')) {
+        const created = timeline.insertTick({ label: '时间 1' });
+        targetTickId = created.id;
+      }
       timeline.addEvent({
         laneIds: [inlineEditor.laneId],
-        startTickId: inlineEditor.tickId,
+        startTickId: targetTickId,
         place,
         text,
       });
@@ -473,7 +491,7 @@ function TimelineScreenContent({
       timeline.updateEvent(inlineEditor.eventId, { place, text });
     }
     setInlineEditor(null);
-  }, [inlineEditor, timeline]);
+  }, [inlineEditor, isEmpty, timeline]);
 
   const handleTapTick = useCallback(
     (tick: TimelineTick, idx: number) => {
@@ -504,9 +522,15 @@ function TimelineScreenContent({
     [isEmpty, clearPopovers],
   );
 
-  const handleCommitTickEdit = useCallback(() => {
+  const handleCommitTickDraft = useCallback(() => {
     if (!editingTickId) return;
     timeline.updateTickLabel(editingTickId, tickDraft);
+  }, [editingTickId, tickDraft, timeline]);
+
+  const handleCloseTickEdit = useCallback(() => {
+    if (editingTickId) {
+      timeline.updateTickLabel(editingTickId, tickDraft);
+    }
     setEditingTickId(null);
   }, [editingTickId, tickDraft, timeline]);
 
@@ -589,31 +613,30 @@ function TimelineScreenContent({
 
       if (action === 'copy') {
         clipboard.write(scope, {
-          kind: 'reader-capture',
-          imageDataUri: exported.imageDataUri,
+          kind: 'text',
           text: exported.summaryText,
           sourcePage: 0,
           sourceRoleId: currentRoleId,
-          sourceLabel: exported.title,
-          width: Math.min(380, exported.width),
-          height: Math.min(260, exported.height),
+          sourceLabel: exported.sourceLabel,
+          width: exported.width,
+          height: exported.height,
         });
         showToast('已复制时间线片段', false, 2200);
       } else {
         app.sharedBoardQueue.enqueue(scope, {
-          kind: 'reader-capture',
-          imageDataUri: exported.imageDataUri,
+          kind: 'text',
           text: exported.summaryText,
           sourcePage: 0,
           sourceRoleId: currentRoleId,
-          sourceLabel: exported.title,
-          width: Math.min(380, exported.width),
-          height: Math.min(260, exported.height),
+          sourceLabel: exported.sourceLabel,
+          width: exported.width,
+          height: exported.height,
         });
         showToast('已贴到共享黑板', false, 2500);
       }
 
       setCropActive(false);
+      setCropAnchor(null);
       setCropRange(null);
     },
     [cropRange, visibleLanes, ticks, timeline, findLiveCard, clipboard, scope, currentRoleId, app.sharedBoardQueue, showToast],
@@ -698,6 +721,13 @@ function TimelineScreenContent({
 
   const topTools = (
     <>
+      <IconButton
+        testID="timeline-toolbar-undo-btn"
+        icon="undo"
+        label="撤销"
+        disabled={!timeline.canUndo}
+        onPress={() => timeline.undo()}
+      />
       <IconButton
         testID="timeline-add-btn"
         icon="userPlus"
@@ -967,6 +997,7 @@ function TimelineScreenContent({
           testID="timeline-vertical-scroll"
           style={styles.flex1}
           contentContainerStyle={{ minHeight: axisHeaderH + totalRowsH + 60 }}
+          keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.splitRow}>
@@ -1057,6 +1088,7 @@ function TimelineScreenContent({
               <ScrollView
                 testID="timeline-horizontal-scroll"
                 horizontal
+                keyboardShouldPersistTaps="handled"
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={{
                   width: contentWidth,
@@ -1123,8 +1155,8 @@ function TimelineScreenContent({
                               testID="timeline-tick-input"
                               value={tickDraft}
                               onChangeText={setTickDraft}
-                              onSubmitEditing={handleCommitTickEdit}
-                              onBlur={handleCommitTickEdit}
+                              onSubmitEditing={handleCloseTickEdit}
+                              onBlur={handleCommitTickDraft}
                               placeholder="写时间"
                               placeholderTextColor={c.ink3}
                               autoFocus
@@ -1188,6 +1220,7 @@ function TimelineScreenContent({
                             <V2Pressable
                               testID="timeline-tick-insert-before"
                               onPress={() => {
+                                timeline.updateTickLabel(tick.id, tickDraft);
                                 const t = timeline.insertTickRelative(tick.id, 'before', '');
                                 setEditingTickId(t.id);
                                 setTickDraft('');
@@ -1199,6 +1232,7 @@ function TimelineScreenContent({
                             <V2Pressable
                               testID="timeline-tick-insert-after"
                               onPress={() => {
+                                timeline.updateTickLabel(tick.id, tickDraft);
                                 const t = timeline.insertTickRelative(tick.id, 'after', '');
                                 setEditingTickId(t.id);
                                 setTickDraft('');
@@ -1211,6 +1245,7 @@ function TimelineScreenContent({
                               <V2Pressable
                                 testID="timeline-tick-move-left"
                                 onPress={() => {
+                                  timeline.updateTickLabel(tick.id, tickDraft);
                                   timeline.reorderTick(tick.id, idx - 1);
                                   setEditingTickId(null);
                                 }}
@@ -1223,6 +1258,7 @@ function TimelineScreenContent({
                               <V2Pressable
                                 testID="timeline-tick-move-right"
                                 onPress={() => {
+                                  timeline.updateTickLabel(tick.id, tickDraft);
                                   timeline.reorderTick(tick.id, idx + 1);
                                   setEditingTickId(null);
                                 }}
@@ -1237,6 +1273,13 @@ function TimelineScreenContent({
                               style={[styles.editMenuBtn, styles.editMenuBorder]}
                             >
                               <Text style={[styles.editMenuText, { color: '#ff6b5e' }]}>删掉</Text>
+                            </V2Pressable>
+                            <V2Pressable
+                              testID="timeline-tick-done"
+                              onPress={handleCloseTickEdit}
+                              style={[styles.editMenuBtn, styles.editMenuBorder]}
+                            >
+                              <Text style={[styles.editMenuText, { color: c.acc }]}>完成</Text>
                             </V2Pressable>
                           </View>
                         )}
@@ -1427,18 +1470,53 @@ function TimelineScreenContent({
                                   />
                                 </>
                               ) : (
-                                /* 轨道 >= 1：一格多条叠放用空心点 */
-                                <View
-                                  testID={`timeline-dot-hollow-${row.lane.id}-${ev.id}`}
-                                  style={[
-                                    styles.dotHollow,
-                                    {
-                                      left: x1 - 5.5,
-                                      top: cardTop + Math.round(10 * scale),
-                                      borderColor: isSelected ? c.acc : c.ink2,
-                                    },
-                                  ]}
-                                />
+                                /* 轨道 >= 1：一格多条叠放用空心点，跨多列同样绘制加粗线段 */
+                                (() => {
+                                  const stackedDotY = cardTop + Math.round(10 * scale);
+                                  return (
+                                    <>
+                                      {x2 > x1 && (
+                                        <>
+                                          <View
+                                            testID={`timeline-span-bar-${ev.id}`}
+                                            style={[
+                                              styles.spanBar,
+                                              {
+                                                left: x1 + 5.5,
+                                                width: Math.max(0, x2 - x1 - 11),
+                                                top: stackedDotY + 4,
+                                                backgroundColor: isSelected
+                                                  ? c.acc
+                                                  : 'rgba(236,232,222,0.55)',
+                                              },
+                                            ]}
+                                          />
+                                          <View
+                                            style={[
+                                              styles.dotHollow,
+                                              {
+                                                left: x2 - 5.5,
+                                                top: stackedDotY,
+                                                borderColor: isSelected ? c.acc : c.ink2,
+                                              },
+                                            ]}
+                                          />
+                                        </>
+                                      )}
+                                      <View
+                                        testID={`timeline-dot-hollow-${row.lane.id}-${ev.id}`}
+                                        style={[
+                                          styles.dotHollow,
+                                          {
+                                            left: x1 - 5.5,
+                                            top: stackedDotY,
+                                            borderColor: isSelected ? c.acc : c.ink2,
+                                          },
+                                        ]}
+                                      />
+                                    </>
+                                  );
+                                })()
                               )}
 
                               {/* 拉长手柄 + 虚线预览（状态：拖右边缘） */}
@@ -1476,6 +1554,9 @@ function TimelineScreenContent({
                                           const nextTick = ticks[item.endIndex + 1];
                                           if (nextTick) {
                                             timeline.resizeEventSpan(ev.id, nextTick.id);
+                                            if (item.endIndex + 1 >= ticks.length - 1) {
+                                              setSpanEventId(null);
+                                            }
                                           }
                                         }}
                                         style={[
@@ -1540,6 +1621,9 @@ function TimelineScreenContent({
                                 </View>
                               ) : (
                                 <View
+                                  pointerEvents={
+                                    moveEventState || spanEventId || cropActive ? 'none' : 'auto'
+                                  }
                                   style={[
                                     styles.eventCard,
                                     {
@@ -1556,10 +1640,14 @@ function TimelineScreenContent({
                                         accessibilityRole="button"
                                         accessibilityLabel={ev.sourceLabel || '线索卡'}
                                         onPress={() => {
-                                          if (cropActive) return;
+                                          if (moveEventState || spanEventId || cropActive) {
+                                            handleTapCell(row.lane.id, ev.startTickId);
+                                            return;
+                                          }
                                           if (selectedEventId === ev.id && selectedEventLaneId === row.lane.id) {
                                             setSelectedEventId(null);
                                             setSelectedEventLaneId(null);
+                                            setMountEventId(null);
                                           } else {
                                             clearPopovers();
                                             setSelectedEventId(ev.id);
@@ -1567,7 +1655,7 @@ function TimelineScreenContent({
                                           }
                                         }}
                                         onLongPress={() => {
-                                          if (cropActive) return;
+                                          if (moveEventState || spanEventId || cropActive) return;
                                           clearPopovers();
                                           setSelectedEventId(ev.id);
                                           setSelectedEventLaneId(row.lane.id);
@@ -1667,10 +1755,14 @@ function TimelineScreenContent({
                                         accessibilityRole="button"
                                         accessibilityLabel={`${ev.place} ${ev.text}`.trim()}
                                         onPress={() => {
-                                          if (cropActive) return;
+                                          if (moveEventState || spanEventId || cropActive) {
+                                            handleTapCell(row.lane.id, ev.startTickId);
+                                            return;
+                                          }
                                           if (selectedEventId === ev.id && selectedEventLaneId === row.lane.id) {
                                             setSelectedEventId(null);
                                             setSelectedEventLaneId(null);
+                                            setMountEventId(null);
                                           } else {
                                             clearPopovers();
                                             setSelectedEventId(ev.id);
@@ -1678,7 +1770,7 @@ function TimelineScreenContent({
                                           }
                                         }}
                                         onLongPress={() => {
-                                          if (cropActive) return;
+                                          if (moveEventState || spanEventId || cropActive) return;
                                           clearPopovers();
                                           setSelectedEventId(ev.id);
                                           setSelectedEventLaneId(row.lane.id);
@@ -1861,7 +1953,15 @@ function TimelineScreenContent({
                                         testID={`timeline-mount-toggle-${ml.id}`}
                                         accessibilityRole="button"
                                         accessibilityLabel={`${mounted ? '取消挂到' : '挂到'}${ml.name}`}
-                                        onPress={() => timeline.toggleEventLane(ev.id, ml.id)}
+                                        onPress={() => {
+                                          const wasMounted = ev.laneIds.includes(ml.id);
+                                          const toggled = timeline.toggleEventLane(ev.id, ml.id);
+                                          if (toggled && wasMounted && ml.id === row.lane.id) {
+                                            setMountEventId(null);
+                                            setSelectedEventId(null);
+                                            setSelectedEventLaneId(null);
+                                          }
+                                        }}
                                         style={styles.popRoleItem}
                                       >
                                         <View
@@ -1898,6 +1998,19 @@ function TimelineScreenContent({
                                       </V2Pressable>
                                     );
                                   })}
+                                  <V2Pressable
+                                    testID="timeline-mount-close"
+                                    accessibilityRole="button"
+                                    accessibilityLabel="完成挂载"
+                                    onPress={() => {
+                                      setMountEventId(null);
+                                      setSelectedEventId(null);
+                                      setSelectedEventLaneId(null);
+                                    }}
+                                    style={[styles.mountCloseBtn, { borderColor: c.acc }]}
+                                  >
+                                    <Text style={[styles.mountCloseText, { color: c.acc }]}>完成</Text>
+                                  </V2Pressable>
                                 </View>
                               )}
                             </React.Fragment>
@@ -1907,7 +2020,7 @@ function TimelineScreenContent({
                         {/* 点空格新建行内编辑器 */}
                         {inlineEditor?.mode === 'create' &&
                           inlineEditor.laneId === row.lane.id && (() => {
-                            const tIdx = ticks.findIndex((t) => t.id === inlineEditor.tickId);
+                            const tIdx = displayTicks.findIndex((t) => t.id === inlineEditor.tickId);
                             if (tIdx < 0) return null;
                             const ex = tIdx * tickW + colPad;
                             return (
@@ -2025,6 +2138,23 @@ function TimelineScreenContent({
                       </View>
                     </>
                   )}
+
+                  {/* 舞台空白区点击关闭时间点编辑态与浮层 */}
+                  <Pressable
+                    testID="timeline-stage-blank"
+                    accessibilityRole="none"
+                    onPress={() => {
+                      handleCloseTickEdit();
+                      clearPopovers();
+                    }}
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      top: axisHeaderH + totalRowsH,
+                      width: contentWidth,
+                      height: 60,
+                    }}
+                  />
                 </View>
               </ScrollView>
             </FadeMask>
@@ -2334,6 +2464,19 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderRadius: 25,
     padding: 2,
+  },
+  mountCloseBtn: {
+    alignSelf: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginLeft: 4,
+  },
+  mountCloseText: {
+    fontFamily: SONG,
+    fontSize: 14,
+    fontWeight: '600',
   },
   customInitialBadge: {
     width: 42,

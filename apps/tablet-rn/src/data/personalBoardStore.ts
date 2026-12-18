@@ -571,6 +571,8 @@ export class PersonalBoardStore {
     text: string;
     page: number;
     phaseTitle?: string | null;
+    sourceLabel?: string | null;
+    sourceRoleId?: string | null;
     x?: number;
     y?: number;
     width?: number;
@@ -580,8 +582,8 @@ export class PersonalBoardStore {
     if (!trimmed) return null;
     const count = this.readerNotes.entries.length;
     const entry = this.readerNotes.addText(trimmed, options.page, options.phaseTitle ?? null, {
-      sourceRoleId: this.scope.roleId,
-      sourceLabel: options.page > 0 ? formatRolePageSourceLabel(options.page) : null,
+      sourceRoleId: options.sourceRoleId ?? this.scope.roleId,
+      sourceLabel: options.sourceLabel ?? (options.page > 0 ? formatRolePageSourceLabel(options.page) : null),
       boardX: options.x ?? 40 + (count % 2) * 24,
       boardY: options.y ?? 48 + (count % 6) * 220,
       boardW: options.width ?? 272,

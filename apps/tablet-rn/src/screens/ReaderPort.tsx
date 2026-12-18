@@ -327,9 +327,13 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       app.personalBoard.addTextBox({
         text: item.text,
         page: item.sourcePage,
+        sourceLabel: item.sourceLabel,
+        sourceRoleId: item.sourceRoleId,
         phaseTitle: app.ui?.phaseTitle ?? null,
         x,
         y,
+        width: item.width ? Math.min(380, Math.max(220, item.width)) : undefined,
+        height: item.height ? Math.min(340, Math.max(108, item.height)) : undefined,
       });
     }
   }, [app]);

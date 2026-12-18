@@ -1,7 +1,7 @@
 import type { ImageSource } from 'expo-image';
 import React, { useCallback, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { v2NavGap } from '../components/androidLayout';
+import { v2NavMetrics } from '../components/androidLayout';
 import { Avatar, Capsule, Glow, Icon, IconButton, V2Pressable } from './kit';
 import { chineseNumber } from './fanLayout';
 import { V2_LAYERS } from './layers';
@@ -54,7 +54,7 @@ export function Frame({
   const serif = { fontFamily: SONG, color: c.ink, fontWeight: '600' } as const;
   const notice = p.network === 'offline' ? '离线阅读中' : p.network === 'reconnecting' ? '重连中' : p.network === 'back' ? '已重新连上' : '';
   const tabs = p.availableSections ? TABS.filter(([key]) => p.availableSections!.includes(key)) : TABS;
-  const navGap = v2NavGap(w);
+  const navMetrics = v2NavMetrics(w, tabs.length);
 
   const handleSkipToMain = useCallback(() => {
     const node = mainRef.current as unknown as { focus?: (opts?: { preventScroll?: boolean }) => void } | null;
@@ -150,13 +150,14 @@ export function Frame({
           style={[styles.nav, { height: 64 + db, paddingBottom: db }]}
           {...navProps}
         >
-          <View style={[styles.navList, { gap: navGap }]} accessibilityRole="tablist">
+          <View style={[styles.navList, { gap: navMetrics.gap }]} accessibilityRole="tablist">
             {tabs.map(([key, label]) => (
               <V2Pressable key={key} testID={`nav-${key}`} accessibilityRole="tab" accessibilityLabel={p.fresh.includes(key) ? `${label}，有新内容` : label}
-                accessibilityState={{ selected: key === p.section }} onPress={() => p.onSection(key)} style={styles.navItem}>
-                <Text style={{ fontFamily: SONG, fontSize: 20, fontWeight: key === p.section ? '700' : '500',
+                accessibilityState={{ selected: key === p.section }} onPress={() => p.onSection(key)}
+                style={[styles.navItem, { paddingHorizontal: navMetrics.itemPaddingHorizontal }]}>
+                <Text numberOfLines={1} style={{ fontFamily: SONG, fontSize: navMetrics.fontSize, fontWeight: key === p.section ? '700' : '500',
                   color: key === p.section ? c.acc : c.ink2 }}>{label}</Text>
-                {p.fresh.includes(key) && key !== p.section && <View style={[styles.dot, { backgroundColor: c.acc }]} />}
+                {p.fresh.includes(key) && key !== p.section && <View style={[styles.dot, { backgroundColor: c.acc, right: navMetrics.dotRight }]} />}
               </V2Pressable>
             ))}
           </View>
@@ -175,7 +176,7 @@ const styles = StyleSheet.create({
   top: { position: 'absolute', zIndex: V2_LAYERS.frameChrome, left: 26, right: 26, height: 50, flexDirection: 'row', alignItems: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   admin: { height: 46, justifyContent: 'center' },
-  nav: { position: 'absolute', zIndex: V2_LAYERS.frameChrome, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+  nav: { position: 'absolute', zIndex: V2_LAYERS.frameChrome, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
   navList: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   navItem: { height: 56, paddingHorizontal: 6, justifyContent: 'center' },
   dot: { position: 'absolute', right: -6, top: 13, width: 7, height: 7, borderRadius: 4 },

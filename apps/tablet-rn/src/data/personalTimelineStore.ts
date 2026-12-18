@@ -63,8 +63,8 @@ export interface TimelineRangeSelection {
 
 export interface TimelineRangeExport {
   title: string;
+  sourceLabel: string;
   summaryText: string;
-  imageDataUri: string;
   width: number;
   height: number;
 }
@@ -123,21 +123,6 @@ function createSelfLane(roleId: string | null): TimelineLane {
   };
 }
 
-function escapeXml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function truncateText(value: string, maxChars: number): string {
-  const trimmed = value.trim();
-  if (trimmed.length <= maxChars) return trimmed;
-  return `${trimmed.slice(0, Math.max(1, maxChars - 1))}…`;
-}
-
 /**
  * 计算单条泳道上所有可见事件的起止列索引与纵向叠放槽位（track）。
  * - 事件按固定时间点编号解析，时间点重排后自动取较小索引为左端、较大索引为右端，绝不悬空。
@@ -188,16 +173,28 @@ export function computeLaneEventRows(
 }
 
 /**
- * 将框选的「几条泳道 × 几列」合成为清晰的摘要文案与 SVG 贴图（支持 Web 与原生端），
- * 供放进 AppClipboard 或经 SharedBoardPendingQueue 贴到共享黑板。
+ * 将框选的「几条泳道 × 几列」合成为清晰排版的结构化文本卡片（不使用 SVG Data URI），
+ * 供写入 AppClipboard 或经 SharedBoardPendingQueue 贴到共享黑板，在 Web 与 iPad 原生端均可清晰展示。
+ * - 按完整 snapshot.ticks 索引计算事件区间 [startIdx, endIdx] 与选区 [colStart, colEnd] 的相交，
+ *   确保跨过整个选区的长事件不会被漏掉，并裁剪展示到选区边界。
+ * - 按 computeLaneEventRows 的 track 顺序分行排版同格叠放事件。
  */
 export function buildTimelineRangeExport(
   snapshot: TimelineSnapshot,
   selection: TimelineRangeSelection,
   resolveCardLabel?: (cardId: string) => string,
 ): TimelineRangeExport {
-  const selectedTickSet = new Set(selection.tickIds);
-  const selectedTicks = snapshot.ticks.filter((t) => selectedTickSet.has(t.id));
+  const fullTickIndexMap = new Map<string, number>();
+  snapshot.ticks.forEach((t, idx) => fullTickIndexMap.set(t.id, idx));
+
+  const selectedIndices = selection.tickIds
+    .map((id) => fullTickIndexMap.get(id))
+    .filter((idx): idx is number => idx !== undefined);
+  const colStart = selectedIndices.length > 0 ? Math.min(...selectedIndices) : 0;
+  const colEnd = selectedIndices.length > 0 ? Math.max(...selectedIndices) : -1;
+  const selectedTicks =
+    colEnd >= colStart ? snapshot.ticks.slice(colStart, colEnd + 1) : [];
+
   const selectedLaneSet = new Set(selection.laneIds);
   const selectedLanes = snapshot.lanes.filter((l) => !l.hidden && selectedLaneSet.has(l.id));
 
@@ -207,93 +204,65 @@ export function buildTimelineRangeExport(
     selectedTicks.length > 1
       ? `时间线 · ${firstTick} 至 ${lastTick}`
       : `时间线 · ${firstTick}`;
-
-  const tickIndexMap = new Map<string, number>();
-  selectedTicks.forEach((t, idx) => tickIndexMap.set(t.id, idx));
+  const sourceLabel = '时间线 · 框选';
 
   const lines: string[] = [title];
-  const colW = 196;
-  const nameColW = 112;
-  const headerH = 54;
-  const rowH = 92;
-  const padX = 20;
-  const width = Math.max(360, padX * 2 + nameColW + Math.max(1, selectedTicks.length) * colW);
-  const height = Math.max(160, headerH + Math.max(1, selectedLanes.length) * rowH + 24);
 
-  const svgParts: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
-    `<defs><radialGradient id="bg" cx="62%" cy="32%" r="78%"><stop offset="0%" stop-color="#2b3832"/><stop offset="100%" stop-color="#111715"/></radialGradient></defs>`,
-    `<rect width="${width}" height="${height}" rx="14" fill="url(#bg)" stroke="rgba(236,232,222,0.2)" stroke-width="1"/>`,
-    `<line x1="${padX + nameColW}" y1="${headerH}" x2="${width - padX}" y2="${headerH}" stroke="rgba(236,232,222,0.18)" stroke-width="1"/>`,
-  ];
-
-  selectedTicks.forEach((tick, idx) => {
-    const cx = padX + nameColW + idx * colW + 18;
-    svgParts.push(
-      `<text x="${cx}" y="${headerH - 14}" fill="#ece8de" font-size="14" font-weight="600" font-family="Songti SC, Noto Serif SC, serif">${escapeXml(truncateText(tick.label || '未命名时间', 14))}</text>`,
-      `<circle cx="${cx + 4}" cy="${headerH}" r="3.5" fill="rgba(236,232,222,0.5)"/>`,
-    );
-  });
-
-  selectedLanes.forEach((lane, rowIdx) => {
-    const lineY = headerH + 28 + rowIdx * rowH;
-    const laneColor = lane.isSelf ? '#edd19a' : '#ece8de';
-    svgParts.push(
-      `<text x="${padX}" y="${lineY + 5}" fill="${laneColor}" font-size="15" font-weight="600" font-family="Songti SC, Noto Serif SC, serif">${escapeXml(truncateText(lane.name, 6))}</text>`,
-      `<line x1="${padX + nameColW}" y1="${lineY}" x2="${width - padX}" y2="${lineY}" stroke="rgba(236,232,222,0.22)" stroke-width="1"/>`,
-    );
-
-    const laneEvents = snapshot.events.filter((ev) => {
-      if (!ev.laneIds.includes(lane.id)) return false;
-      const s = tickIndexMap.get(ev.startTickId);
-      const e = tickIndexMap.get(ev.endTickId);
-      return s !== undefined || e !== undefined;
-    });
-
-    const laneSummaryParts: string[] = [];
-    for (const ev of laneEvents) {
-      const s = tickIndexMap.get(ev.startTickId);
-      const e = tickIndexMap.get(ev.endTickId);
-      const a = Math.min(s ?? e ?? 0, e ?? s ?? 0);
-      const b = Math.max(s ?? e ?? 0, e ?? s ?? 0);
-      const x1 = padX + nameColW + a * colW + 22;
-      const x2 = padX + nameColW + b * colW + 22;
-      if (x2 > x1) {
-        svgParts.push(
-          `<line x1="${x1}" y1="${lineY}" x2="${x2}" y2="${lineY}" stroke="rgba(236,232,222,0.6)" stroke-width="3" stroke-linecap="round"/>`,
-          `<circle cx="${x2}" cy="${lineY}" r="5" fill="#ece8de"/>`,
-        );
-      }
-      svgParts.push(`<circle cx="${x1}" cy="${lineY}" r="5" fill="#ece8de"/>`);
-
-      const heading =
-        ev.kind === 'card'
-          ? ev.sourceLabel || (ev.cardId && resolveCardLabel ? resolveCardLabel(ev.cardId) : '线索卡')
-          : ev.place || '事件';
-      const detail = ev.kind === 'card' ? (ev.text || '线索卡引用') : ev.text;
-      svgParts.push(
-        `<text x="${x1 - 4}" y="${lineY + 24}" fill="#ece8de" font-size="15" font-weight="600" font-family="Songti SC, Noto Serif SC, serif">${escapeXml(truncateText(heading, 12))}</text>`,
-        `<text x="${x1 - 4}" y="${lineY + 44}" fill="rgba(236,232,222,0.75)" font-size="12" font-family="Songti SC, Noto Serif SC, serif">${escapeXml(truncateText(detail, 18))}</text>`,
+  if (colEnd >= colStart) {
+    for (const lane of selectedLanes) {
+      const { items } = computeLaneEventRows(snapshot.ticks, lane.id, snapshot.events);
+      const intersecting = items.filter(
+        (item) => item.startIndex <= colEnd && item.endIndex >= colStart,
       );
+      if (intersecting.length === 0) continue;
 
-      const tickLabel = selectedTicks[a]?.label || '';
-      const entryText = [tickLabel, heading, detail].filter(Boolean).join(' ');
-      if (entryText) laneSummaryParts.push(entryText);
+      const byTrack = new Map<number, PositionedLaneEvent[]>();
+      for (const item of intersecting) {
+        const list = byTrack.get(item.track) ?? [];
+        list.push(item);
+        byTrack.set(item.track, list);
+      }
+      const sortedTracks = Array.from(byTrack.keys()).sort((a, b) => a - b);
+
+      sortedTracks.forEach((track, trackIdx) => {
+        const trackItems = (byTrack.get(track) ?? []).sort(
+          (a, b) => a.startIndex - b.startIndex,
+        );
+        const parts: string[] = [];
+        for (const item of trackItems) {
+          const ev = item.event;
+          const clippedStart = Math.max(item.startIndex, colStart);
+          const clippedEnd = Math.min(item.endIndex, colEnd);
+          const startLabel = snapshot.ticks[clippedStart]?.label || '未命名时间';
+          const endLabel = snapshot.ticks[clippedEnd]?.label || '未命名时间';
+          const spanLabel =
+            clippedEnd > clippedStart ? `${startLabel}～${endLabel}` : startLabel;
+
+          const heading =
+            ev.kind === 'card'
+              ? ev.sourceLabel ||
+                (ev.cardId && resolveCardLabel ? resolveCardLabel(ev.cardId) : '线索卡')
+              : ev.place || '事件';
+          const detail = ev.kind === 'card' ? ev.text || '线索卡引用' : ev.text;
+          const entryText = [spanLabel, heading, detail].filter(Boolean).join(' ');
+          if (entryText) parts.push(entryText);
+        }
+
+        if (parts.length > 0) {
+          const prefix = trackIdx === 0 ? `${lane.name}：` : '  · ';
+          lines.push(`${prefix}${parts.join('；')}`);
+        }
+      });
     }
+  }
 
-    if (laneSummaryParts.length > 0) {
-      lines.push(`${lane.name}：${laneSummaryParts.join('；')}`);
-    }
-  });
-
-  svgParts.push('</svg>');
-  const svgMarkup = svgParts.join('');
-  const imageDataUri = `data:image/svg+xml;utf8,${encodeURIComponent(svgMarkup)}`;
+  const width = 320;
+  const height = Math.min(340, Math.max(120, 44 + lines.length * 24));
 
   return {
     title,
+    sourceLabel,
     summaryText: lines.join('\n'),
-    imageDataUri,
     width,
     height,
   };
