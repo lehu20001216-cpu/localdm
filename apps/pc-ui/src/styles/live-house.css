@@ -295,28 +295,31 @@
 }
 
 /* 停靠在旁白上方的紧凑阅读倒计时横幅：保持旁白与播控条持续可见且零遮挡。 */
-#dm-v2 .cdn.cdn-docked {
-  position: absolute;
-  left: 96px;
-  top: 82px;
-  width: 860px;
+#dm-v2 .cdn.cdn-docked,
+#dm-v2 .sc[data-live-scene="host"] > .cdn.cdn-docked,
+#dm-v2.nw .sc[data-live-scene="host"] > .cdn.cdn-docked {
+  position: relative;
+  left: auto;
+  right: auto;
+  top: auto;
+  bottom: auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   min-height: 50px;
   padding: 8px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   border-radius: 14px;
   border: 1px solid var(--hair);
   background: color-mix(in srgb, var(--pop) 86%, transparent);
   backdrop-filter: blur(12px);
   z-index: 6;
 }
-#dm-v2 .sc.is-width-wide .cdn.cdn-docked { width: 900px; }
-#dm-v2 .sc.is-width-full .cdn.cdn-docked { width: calc(100% - 96px - 490px - 64px - 24px); }
-#dm-v2.nw .cdn.cdn-docked { left: 56px; width: calc(100% - 112px); max-width: 860px; }
-#dm-v2.nw .sc.is-width-wide .cdn.cdn-docked { width: min(920px, calc(100% - 112px)); max-width: none; }
-#dm-v2.nw .sc.is-width-full .cdn.cdn-docked { width: calc(100% - 112px); max-width: none; }
 #dm-v2 .cdn.cdn-docked.is-warn,
 #dm-v2 .cdn.cdn-docked.is-ended {
   border-color: color-mix(in srgb, var(--acc) 55%, transparent);
@@ -366,13 +369,7 @@
 #dm-v2 .cdn.cdn-docked.is-warn b,
 #dm-v2.nw .cdn.cdn-docked.is-warn b { color: var(--acc); }
 
-/* 倒计时停靠时，给历史与当前旁白预留垂直间距，确保不与 .ctl (top:500px) 重叠。 */
-#dm-v2 .sc[data-countdown="true"] .hist { top: 144px; height: 120px; }
-#dm-v2 .sc[data-countdown="true"] .say { top: 278px; max-height: 204px; }
-#dm-v2 .sc[data-countdown="true"][data-size="comfort"] .hist { top: 144px; height: 92px; }
-#dm-v2 .sc[data-countdown="true"][data-size="comfort"] .say { top: 248px; max-height: 234px; }
-#dm-v2 .sc[data-countdown="true"][data-size="theater"] .hist { top: 144px; height: 80px; }
-#dm-v2 .sc[data-countdown="true"][data-size="theater"] .say { top: 236px; max-height: 246px; }
+/* 倒计时停靠时由网格自动分配行高，不再使用固定绝对坐标覆盖 .hist / .say。 */
 
 /* 右侧实时席位条：在线席位可点击/键盘触发管理员浮层，离线席位禁用并标明状态。 */
 #dm-v2 .ans .seats .seat-btn {
@@ -492,26 +489,233 @@
   width: 100%;
 }
 
-/* 主持台输入栏默认贴近下方操作带；唤起虚拟键盘时收紧上方旁白并抬升输入栏至键盘上方可见区。 */
-#dm-v2 .sc[data-live-scene="host"] {
-  min-height: calc(100dvh - var(--v2-top-h));
-  grid-template-rows: auto 1fr auto auto auto auto auto auto;
-  align-content: stretch;
+/* 主持台视口自适应布局与统一滚动对话流（> 1100px 桌面端 100dvh 严格分配，禁止外层双滚动与底部裁切）。 */
+@media (min-width: 1101px) {
+  .v2-viewport-frame:has(#dm-v2 > .sc.on[data-live-scene="host"]),
+  #dm-v2:has(> .sc.on[data-live-scene="host"]) {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow-y: hidden;
+  }
+
+  #dm-v2:has(> .sc.on[data-live-scene="host"]) {
+    --v2-top-h: clamp(3.25rem, 7.5vh, 4.5rem);
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] {
+    flex: 1 1 0;
+    height: calc(100dvh - var(--v2-top-h));
+    min-height: 0;
+    max-height: calc(100dvh - var(--v2-top-h));
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(19rem, 30.625rem);
+    grid-template-rows: auto minmax(0, 1fr) auto auto auto auto auto auto;
+    align-content: stretch;
+    row-gap: 0;
+    column-gap: clamp(1.25rem, 3vw, 3.5rem);
+    padding: clamp(0.5rem, 1.2vh, 1rem) var(--v2-pad-x) clamp(0.625rem, 1.6vh, 1.25rem);
+  }
+
+  #dm-v2.nw .sc.on[data-live-scene="host"] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto auto auto auto auto auto;
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] > .cdn {
+    grid-row: 1;
+    margin-bottom: clamp(0.375rem, 1vh, 0.75rem);
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] > .hist {
+    grid-row: 2;
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+    align-self: stretch;
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] > :is(.cue-bar, .prop) {
+    grid-row: 3;
+    margin-top: clamp(0.375rem, 0.8vh, 0.625rem);
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] > .ctl {
+    grid-row: 4;
+    align-self: end;
+    margin-top: clamp(0.375rem, 1vh, 0.75rem);
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] > .ask {
+    grid-row: 5;
+    min-height: clamp(3rem, 6.2vh, 4rem);
+    margin-top: clamp(0.375rem, 1vh, 0.75rem);
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] > .voice-note {
+    grid-row: 6;
+    margin-top: var(--v2-space-1);
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] > .tools {
+    grid-row: 7;
+    margin-top: clamp(0.375rem, 1vh, 0.75rem);
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] > aside.ans {
+    grid-column: 2;
+    grid-row: 1 / 8;
+    min-height: 0;
+    max-height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    align-self: stretch;
+    padding-right: var(--v2-space-1);
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] > .now {
+    grid-column: 1;
+    grid-row: 8;
+    align-self: end;
+    padding-bottom: clamp(0.125rem, 0.6vh, 0.5rem);
+    margin-top: clamp(0.25rem, 0.8vh, 0.625rem);
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] > .adv {
+    grid-column: 2;
+    grid-row: 8;
+    justify-self: end;
+    align-self: end;
+    margin-top: clamp(0.25rem, 0.8vh, 0.625rem);
+  }
+
+  #dm-v2.nw .sc.on[data-live-scene="host"] > .now {
+    grid-column: 1;
+    grid-row: 8;
+  }
+
+  #dm-v2.nw .sc.on[data-live-scene="host"] > .adv {
+    grid-column: 2;
+    grid-row: 8;
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] .dial {
+    width: clamp(6.25rem, 14vh, 9.25rem);
+    height: clamp(6.25rem, 14vh, 9.25rem);
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] .dial .cta {
+    width: clamp(4.25rem, 9.5vh, 5.875rem);
+    height: clamp(4.25rem, 9.5vh, 5.875rem);
+    font-size: clamp(1.0625rem, 2.2vh, 1.4375rem);
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] .clk b {
+    font-size: clamp(2.25rem, 5.2vh, 5.25rem);
+  }
+
+  #dm-v2 .sc.on[data-live-scene="host"] .seats .f,
+  #dm-v2 .sc.on[data-live-scene="host"] .seats .f > img {
+    width: clamp(3rem, 7.2vh, 4.875rem);
+    height: clamp(3rem, 7.2vh, 4.875rem);
+  }
 }
-#dm-v2 .sc[data-live-scene="host"] > .ctl {
-  align-self: end;
+
+/* 统一垂直滚动消息流（历史消息 + 最新主持人播报共存于同一滚动容器，禁止横向/纵向截断）。 */
+#dm-v2 .sc[data-live-scene="host"] > .hist {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: var(--v2-space-4);
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  -webkit-mask: none;
+  mask: none;
+  padding: var(--v2-space-2) var(--v2-space-2) var(--v2-space-3) 0;
+  font-size: var(--v2-fs-md);
 }
+
+#dm-v2 .sc[data-live-scene="host"] > .hist > * {
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 0;
+}
+
+#dm-v2 .sc[data-live-scene="host"] > .hist > p + p,
+#dm-v2 .sc[data-live-scene="host"] > .hist > * + div,
+#dm-v2 .sc[data-live-scene="host"] > .hist > div + p {
+  margin-top: 0;
+}
+
+#dm-v2 .sc[data-live-scene="host"] > .hist p,
+#dm-v2 .sc[data-live-scene="host"] > .hist .q-txt {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+#dm-v2 .sc[data-live-scene="host"] > .hist .q {
+  align-items: flex-start;
+}
+
+#dm-v2 .sc[data-live-scene="host"] > .hist .q img,
+#dm-v2 .sc[data-live-scene="host"] > .hist .q b {
+  flex: none;
+}
+
+#dm-v2 .sc[data-live-scene="host"] > .hist .say {
+  position: relative;
+  left: auto;
+  right: auto;
+  top: auto;
+  bottom: auto;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
+  font-size: clamp(1.375rem, min(2.4vw, 3.2vh), 2.5rem);
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+#dm-v2 .sc[data-live-scene="host"][data-size="compact"] > .hist .say {
+  font-size: clamp(1.375rem, 2.2vw, 2.25rem);
+  max-height: none;
+}
+
+#dm-v2 .sc[data-live-scene="host"][data-size="comfort"] > .hist .say {
+  font-size: clamp(1.75rem, 3.2vw, 3.375rem);
+  max-height: none;
+}
+
+#dm-v2 .sc[data-live-scene="host"][data-size="theater"] > .hist .say {
+  font-size: clamp(2rem, 3.6vw, 3.75rem);
+  max-height: none;
+}
+
 #dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] {
   padding-top: var(--v2-space-2);
   padding-bottom: calc(var(--kb-inset, 0px) + var(--v2-space-3));
   gap: var(--v2-space-2) clamp(1.25rem, 3vw, 3.5rem);
 }
-#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .hist {
-  min-height: 2rem;
-  max-height: 4rem;
-}
-#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .say {
-  max-height: 6rem;
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .hist .say {
   font-size: var(--v2-fs-xl);
 }
 #dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .ctl {
