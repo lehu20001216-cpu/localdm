@@ -1,6 +1,7 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { createRoot, type Root } from 'react-dom/client';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { V2Provider } from '../src/v2/theme';
 import { AdminTakeoverModal } from '../src/v2-pages/AdminTakeoverModal';
 import { MinesweeperGame } from '../src/features/minigames/games/minesweeper/ui/MinesweeperGame';
@@ -9,7 +10,6 @@ import { LobbyScreen } from '../src/screens/LobbyScreen';
 import { WaitingScreen } from '../src/screens/WaitingScreen';
 
 let mockWindow = { width: 1280, height: 800 };
-let mockInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 let mockApp: Record<string, unknown> = {};
 let mockControls: Record<string, unknown> = {};
 const mockOpenMinigames = jest.fn();
@@ -104,9 +104,10 @@ jest.mock('expo-haptics', () => ({
 
 jest.mock('react-native-safe-area-context', () => {
   const ReactMod = require('react');
+  const SafeAreaInsetsContext = ReactMod.createContext({ top: 0, right: 0, bottom: 0, left: 0 });
   return {
-    SafeAreaInsetsContext: ReactMod.createContext({ top: 0, right: 0, bottom: 0, left: 0 }),
-    useSafeAreaInsets: () => ({ ...mockInsets }),
+    SafeAreaInsetsContext,
+    useSafeAreaInsets: () => ReactMod.useContext(SafeAreaInsetsContext),
   };
 });
 
@@ -473,7 +474,6 @@ function makeLobbyAndWaitingMocks() {
 describe('Android tablet compatibility fixes', () => {
   beforeEach(() => {
     mockWindow = { width: 1280, height: 800 };
-    mockInsets = { top: 0, right: 0, bottom: 0, left: 0 };
     mockOpenMinigames.mockClear();
     makeLobbyAndWaitingMocks();
   });
@@ -540,8 +540,15 @@ describe('Android tablet compatibility fixes', () => {
       expect(errorBanner).not.toBeNull();
       expect(errorBanner?.textContent).toContain('接管码错误');
       expect(scrollView?.contains(errorBanner)).toBe(true);
-      expect(container.querySelector('[data-testid="admin-takeover-cancel-btn"]')).not.toBeNull();
+      const cancelBtnAfterError = container.querySelector('[data-testid="admin-takeover-cancel-btn"]') as HTMLButtonElement | null;
+      expect(cancelBtnAfterError).not.toBeNull();
       expect(container.querySelector('[data-testid="admin-takeover-submit-btn"]')).not.toBeNull();
+
+      // Clicking Cancel at 1280x440 remains interactive and invokes onClose
+      act(() => {
+        cancelBtnAfterError!.click();
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
 
       // At standard iPad/desktop height (h >= 520), existing non-compact padding is preserved
       mockWindow = { width: 1194, height: 834 };
@@ -604,42 +611,65 @@ describe('Android tablet compatibility fixes', () => {
 
     try {
       // Default zero insets keep the 24dp floor
-      mockInsets = { top: 0, right: 0, bottom: 0, left: 0 };
       await act(async () => {
-        root.render(<LobbyScreen />);
+        root.render(
+          <SafeAreaInsetsContext.Provider value={{ top: 0, right: 0, bottom: 0, left: 0 }}>
+            <LobbyScreen />
+          </SafeAreaInsetsContext.Provider>,
+        );
       });
       const lobbyDefaultStyle = JSON.parse(
         container.querySelector('[data-testid="lobby-minigame-entry-wrap"]')?.getAttribute('data-style') ?? '{}',
       );
+      expect(lobbyDefaultStyle.position).toBe('absolute');
+      expect(lobbyDefaultStyle.zIndex).toBeDefined();
       expect(lobbyDefaultStyle.left).toBe(24);
       expect(lobbyDefaultStyle.bottom).toBe(24);
 
       await act(async () => {
-        root.render(<WaitingScreen />);
+        root.render(
+          <SafeAreaInsetsContext.Provider value={{ top: 0, right: 0, bottom: 0, left: 0 }}>
+            <WaitingScreen />
+          </SafeAreaInsetsContext.Provider>,
+        );
       });
       const waitingDefaultStyle = JSON.parse(
         container.querySelector('[data-testid="waiting-minigame-entry-wrap"]')?.getAttribute('data-style') ?? '{}',
       );
+      expect(waitingDefaultStyle.position).toBe('absolute');
+      expect(waitingDefaultStyle.zIndex).toBeDefined();
       expect(waitingDefaultStyle.left).toBe(24);
       expect(waitingDefaultStyle.bottom).toBe(24);
 
       // Non-zero Android gesture bar + landscape cutout insets offset left and bottom
-      mockInsets = { top: 24, right: 24, bottom: 28, left: 36 };
+      const androidInsets = { top: 24, right: 24, bottom: 28, left: 36 };
       await act(async () => {
-        root.render(<LobbyScreen />);
+        root.render(
+          <SafeAreaInsetsContext.Provider value={androidInsets}>
+            <LobbyScreen />
+          </SafeAreaInsetsContext.Provider>,
+        );
       });
       const lobbyInsetStyle = JSON.parse(
         container.querySelector('[data-testid="lobby-minigame-entry-wrap"]')?.getAttribute('data-style') ?? '{}',
       );
+      expect(lobbyInsetStyle.position).toBe('absolute');
+      expect(lobbyInsetStyle.zIndex).toBeDefined();
       expect(lobbyInsetStyle.left).toBe(52);
       expect(lobbyInsetStyle.bottom).toBe(44);
 
       await act(async () => {
-        root.render(<WaitingScreen />);
+        root.render(
+          <SafeAreaInsetsContext.Provider value={androidInsets}>
+            <WaitingScreen />
+          </SafeAreaInsetsContext.Provider>,
+        );
       });
       const waitingInsetStyle = JSON.parse(
         container.querySelector('[data-testid="waiting-minigame-entry-wrap"]')?.getAttribute('data-style') ?? '{}',
       );
+      expect(waitingInsetStyle.position).toBe('absolute');
+      expect(waitingInsetStyle.zIndex).toBeDefined();
       expect(waitingInsetStyle.left).toBe(52);
       expect(waitingInsetStyle.bottom).toBe(44);
     } finally {
