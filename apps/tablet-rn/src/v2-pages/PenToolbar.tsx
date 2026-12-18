@@ -382,6 +382,7 @@ export function InkCanvasOverlay({
   const holdRef = useRef<StraightenHoldState | null>(null);
   const activeWebPointer = useRef<number | null>(null);
   const stylusDownSV = useSharedValue(0);
+  const activeStylusIdsSV = useSharedValue<number[]>([]);
   const latest = useRef({
     tool,
     color,
@@ -418,9 +419,10 @@ export function InkCanvasOverlay({
 
   useEffect(() => {
     if (!enabled) {
+      activeStylusIdsSV.value = [];
       stylusDownSV.value = 0;
     }
-  }, [enabled, stylusDownSV]);
+  }, [enabled, activeStylusIdsSV, stylusDownSV]);
 
   useEffect(() => {
     return () => {
@@ -531,45 +533,94 @@ export function InkCanvasOverlay({
   };
 
   const composedGesture = useMemo(() => {
-    const hasRemainingStylus = (e: {
+    type StylusTrackTouchEvent = {
+      pointerType?: number;
       numberOfTouches?: number;
-      allTouches?: ReadonlyArray<{ id?: number; pointerType?: number }>;
-      changedTouches?: ReadonlyArray<{ id?: number; pointerType?: number }>;
-    }) => {
+      allTouches?: ReadonlyArray<{ id?: number }>;
+      changedTouches?: ReadonlyArray<{ id?: number }>;
+    };
+
+    const recordStylusTouchesDown = (e: StylusTrackTouchEvent) => {
       'worklet';
-      const count = e.numberOfTouches ?? e.allTouches?.length ?? 0;
-      if (count <= 0) return false;
-      const touches = e.allTouches;
-      if (!touches || touches.length === 0) return false;
+      if (e.pointerType !== STYLUS_POINTER_TYPE) return;
+      const source = e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches : e.allTouches;
+      const next = activeStylusIdsSV.value.slice();
+      if (source && source.length > 0) {
+        for (let i = 0; i < source.length; i += 1) {
+          const id = source[i]?.id;
+          if (typeof id === 'number' && !next.includes(id)) {
+            next.push(id);
+          }
+        }
+      }
+      activeStylusIdsSV.value = next;
+      stylusDownSV.value = 1;
+    };
+
+    const clearStylusTouchesUp = (e: StylusTrackTouchEvent) => {
+      'worklet';
+      const remainingCount = e.numberOfTouches ?? e.allTouches?.length ?? 0;
+      if (remainingCount <= 0) {
+        activeStylusIdsSV.value = [];
+        stylusDownSV.value = 0;
+        return;
+      }
       const changed = e.changedTouches;
-      for (let i = 0; i < touches.length; i += 1) {
-        const t = touches[i];
-        if (!t || t.pointerType !== STYLUS_POINTER_TYPE) continue;
-        let lifted = false;
-        if (changed && t.id !== undefined) {
+      if (changed && changed.length > 0 && activeStylusIdsSV.value.length > 0) {
+        const next: number[] = [];
+        for (let i = 0; i < activeStylusIdsSV.value.length; i += 1) {
+          const id = activeStylusIdsSV.value[i]!;
+          let lifted = false;
           for (let j = 0; j < changed.length; j += 1) {
-            if (changed[j]?.id === t.id) {
+            if (changed[j]?.id === id) {
               lifted = true;
               break;
             }
           }
+          if (!lifted) next.push(id);
         }
-        if (!lifted) return true;
+        activeStylusIdsSV.value = next;
       }
-      return false;
+      if (activeStylusIdsSV.value.length === 0) {
+        stylusDownSV.value = 0;
+      }
     };
+
+    const hasManualTracker =
+      typeof Gesture.Manual === 'function' && typeof Gesture.Simultaneous === 'function';
+    let stylusTracker: ReturnType<typeof Gesture.Manual> | null = null;
+    if (hasManualTracker) {
+      let tracker = Gesture.Manual().enabled(enabled);
+      if (typeof tracker.onTouchesDown === 'function') {
+        tracker = tracker.onTouchesDown(e => {
+          'worklet';
+          recordStylusTouchesDown(e);
+        });
+      }
+      if (typeof tracker.onTouchesUp === 'function') {
+        tracker = tracker.onTouchesUp(e => {
+          'worklet';
+          clearStylusTouchesUp(e);
+        });
+      }
+      if (typeof tracker.onTouchesCancelled === 'function') {
+        tracker = tracker.onTouchesCancelled(e => {
+          'worklet';
+          clearStylusTouchesUp(e);
+        });
+      }
+      stylusTracker = tracker;
+    }
 
     const pan = Gesture.Pan()
       .enabled(enabled)
       .minDistance(0)
       .onTouchesDown((e, manager) => {
         'worklet';
-        const first = e.allTouches?.[0] as { pointerType?: number } | undefined;
-        const type = e.pointerType ?? first?.pointerType;
-        const hasStylus =
-          type === STYLUS_POINTER_TYPE ||
-          Boolean(e.allTouches?.some(t => (t as { pointerType?: number }).pointerType === STYLUS_POINTER_TYPE));
-        if (hasStylus) stylusDownSV.value = 1;
+        if (!stylusTracker) {
+          recordStylusTouchesDown(e);
+        }
+        const type = e.pointerType;
         const multiple = (e.numberOfTouches ?? e.allTouches?.length ?? 0) > 1;
         const typeStr = type === STYLUS_POINTER_TYPE ? 'pen' : type === TOUCH_POINTER_TYPE ? 'touch' : undefined;
         if (multiple || !shouldCaptureInk(typeStr, fingerWriting, penBarOpen, false)) {
@@ -593,24 +644,25 @@ export function InkCanvasOverlay({
       })
       .onFinalize((e, ok) => {
         'worklet';
-        const remainingPointers = (e as { numberOfPointers?: number } | undefined)?.numberOfPointers ?? 0;
-        if (remainingPointers === 0) {
-          stylusDownSV.value = 0;
+        if (!stylusTracker) {
+          const remainingPointers = (e as { numberOfPointers?: number } | undefined)?.numberOfPointers ?? 0;
+          if (remainingPointers === 0) {
+            activeStylusIdsSV.value = [];
+            stylusDownSV.value = 0;
+          }
         }
         runOnJS(finishStroke)(ok === false);
       });
-    pan.onTouchesUp?.(e => {
-      'worklet';
-      if (!hasRemainingStylus(e as { numberOfTouches?: number; allTouches?: ReadonlyArray<{ id?: number; pointerType?: number }>; changedTouches?: ReadonlyArray<{ id?: number; pointerType?: number }> })) {
-        stylusDownSV.value = 0;
-      }
-    });
-    pan.onTouchesCancelled?.(e => {
-      'worklet';
-      if (!hasRemainingStylus(e as { numberOfTouches?: number; allTouches?: ReadonlyArray<{ id?: number; pointerType?: number }>; changedTouches?: ReadonlyArray<{ id?: number; pointerType?: number }> })) {
-        stylusDownSV.value = 0;
-      }
-    });
+    if (!stylusTracker) {
+      pan.onTouchesUp?.(e => {
+        'worklet';
+        clearStylusTouchesUp(e);
+      });
+      pan.onTouchesCancelled?.(e => {
+        'worklet';
+        clearStylusTouchesUp(e);
+      });
+    }
     pan.maxPointers?.(1);
 
     const makeHistoryTap = (count: 2 | 3, hasHandler: boolean, apply: () => void) => {
@@ -621,12 +673,7 @@ export function InkCanvasOverlay({
       if (typeof tap.onTouchesDown === 'function') {
         tap = tap.onTouchesDown((e, manager) => {
           'worklet';
-          const first = e.allTouches?.[0] as { pointerType?: number } | undefined;
-          const type = e.pointerType ?? first?.pointerType;
-          const hasStylus =
-            stylusDownSV.value === 1 ||
-            type === STYLUS_POINTER_TYPE ||
-            Boolean(e.allTouches?.some(t => (t as { pointerType?: number }).pointerType === STYLUS_POINTER_TYPE));
+          const hasStylus = stylusDownSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE;
           const touchCount = e.numberOfTouches ?? e.allTouches?.length ?? 0;
           if (hasStylus || touchCount > count) {
             manager.fail();
@@ -651,11 +698,17 @@ export function InkCanvasOverlay({
       typeof Gesture.Exclusive === 'function' &&
       typeof Gesture.Simultaneous === 'function'
     ) {
-      return Gesture.Simultaneous(pan, Gesture.Exclusive(redoTap, undoTap));
+      const historyTaps = Gesture.Exclusive(redoTap, undoTap);
+      return stylusTracker
+        ? Gesture.Simultaneous(stylusTracker, pan, historyTaps)
+        : Gesture.Simultaneous(pan, historyTaps);
+    }
+    if (stylusTracker && typeof Gesture.Simultaneous === 'function') {
+      return Gesture.Simultaneous(stylusTracker, pan);
     }
     return pan;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, fingerWriting, penBarOpen, canvasW, canvasH, Boolean(onUndo), Boolean(onRedo), stylusDownSV]);
+  }, [enabled, fingerWriting, penBarOpen, canvasW, canvasH, Boolean(onUndo), Boolean(onRedo), stylusDownSV, activeStylusIdsSV]);
 
   const allStrokes = draft ? [...strokes, draft] : strokes;
 

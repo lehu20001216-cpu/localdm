@@ -160,6 +160,7 @@ jest.mock('react-native-gesture-handler', () => {
       Tap: () => chain('Tap'),
       Pinch: () => chain('Pinch'),
       LongPress: () => chain('LongPress'),
+      Manual: () => chain('Manual'),
       Simultaneous: (...args: any[]) => ({ __simultaneous: args }),
       Exclusive: (...args: any[]) => ({ __exclusive: args }),
     },
@@ -395,21 +396,29 @@ describe('Batch A: Reader ink, gestures, PencilKit undo/redo & width slider', ()
     // Dragging less than 30% without fast flick does NOT close
     act(() => {
       pan.onUpdate?.({ translationX: 60 });
-      pan.onEnd?.({ translationX: 60, velocityX: 100 });
+      pan.onEnd?.({ translationX: 60, velocityX: 100 }, true);
+    });
+    expect(onChangeNotesOpen).not.toHaveBeenCalled();
+
+    // Cancelled/interrupted swipe (success === false) must NOT close drawer even in reduced motion mode
+    act(() => {
+      pan.onUpdate?.({ translationX: 200 });
+      pan.onEnd?.({ translationX: 200, velocityX: 700 }, false);
+      pan.onFinalize?.({}, false);
     });
     expect(onChangeNotesOpen).not.toHaveBeenCalled();
 
     // Dragging more than 30% of drawer width (drawerW = 400 -> 30% = 120) closes
     act(() => {
       pan.onUpdate?.({ translationX: 140 });
-      pan.onEnd?.({ translationX: 140, velocityX: 80 });
+      pan.onEnd?.({ translationX: 140, velocityX: 80 }, true);
     });
     expect(onChangeNotesOpen).toHaveBeenCalledWith(false);
 
     // Fast flick right (velocityX > 500) also closes
     onChangeNotesOpen.mockClear();
     act(() => {
-      pan.onEnd?.({ translationX: 40, velocityX: 650 });
+      pan.onEnd?.({ translationX: 40, velocityX: 650 }, true);
     });
     expect(onChangeNotesOpen).toHaveBeenCalledWith(false);
   }));
@@ -436,11 +445,12 @@ describe('Batch A: Reader ink, gestures, PencilKit undo/redo & width slider', ()
 
     const overlayGesture = mockGesturesByTestId.get('ink-canvas-overlay');
     const gestures = collectGestures(overlayGesture);
-    const pan = gestures.find(g => g.__kind === 'Pan');
+    const tracker = gestures.find(g => g.__kind === 'Manual');
     const taps = gestures.filter(g => g.__kind === 'Tap');
     const undoTap = taps.find(g => g.minPointers === 2);
     const redoTap = taps.find(g => g.minPointers === 3);
 
+    expect(tracker).toBeDefined();
     expect(undoTap).toBeDefined();
     expect(redoTap).toBeDefined();
     expect(undoTap.maxDistance).toBe(8);
@@ -457,16 +467,16 @@ describe('Batch A: Reader ink, gestures, PencilKit undo/redo & width slider', ()
     // When Apple Pencil is down, finger tap must fail and NOT fire undo/redo
     const failSpy = jest.fn();
     act(() => {
-      pan.onTouchesDown?.({ pointerType: 1, numberOfTouches: 1, allTouches: [{ pointerType: 1 }] }, { activate: jest.fn(), fail: jest.fn() });
-      undoTap.onTouchesDown?.({ pointerType: 0, numberOfTouches: 2, allTouches: [{ pointerType: 0 }, { pointerType: 0 }] }, { fail: failSpy });
+      tracker.onTouchesDown?.({ pointerType: 1, numberOfTouches: 1, changedTouches: [{ id: 10 }], allTouches: [{ id: 10 }] });
+      undoTap.onTouchesDown?.({ pointerType: 0, numberOfTouches: 2, allTouches: [{ id: 11 }, { id: 12 }] }, { fail: failSpy });
     });
     expect(failSpy).toHaveBeenCalled();
 
-    // Direct stylus touch on tap gesture also fails
+    // Direct stylus touch on tap gesture also fails after stylus lifts
     const stylusFail = jest.fn();
     act(() => {
-      pan.onFinalize?.({}, true);
-      undoTap.onTouchesDown?.({ pointerType: 1, numberOfTouches: 2, allTouches: [{ pointerType: 1 }, { pointerType: 0 }] }, { fail: stylusFail });
+      tracker.onTouchesUp?.({ pointerType: 1, numberOfTouches: 0, changedTouches: [{ id: 10 }], allTouches: [] });
+      undoTap.onTouchesDown?.({ pointerType: 1, numberOfTouches: 2, allTouches: [{ id: 13 }, { id: 14 }] }, { fail: stylusFail });
     });
     expect(stylusFail).toHaveBeenCalled();
   }));
@@ -800,46 +810,65 @@ describe('Batch A: Reader ink, gestures, PencilKit undo/redo & width slider', ()
     });
 
     const gestures = collectGestures(mockGesturesByTestId.get('ink-canvas-overlay'));
+    const tracker = gestures.find(g => g.__kind === 'Manual');
     const pan = gestures.find(g => g.__kind === 'Pan');
     const undoTap = gestures.find(g => g.__kind === 'Tap' && g.minPointers === 2);
+    expect(tracker).toBeDefined();
     expect(pan).toBeDefined();
     expect(undoTap).toBeDefined();
 
-    // 1. Apple Pencil + palm/finger touch down simultaneously -> pan calls manager.fail() and may NOT call onFinalize
+    // 1. Apple Pencil + palm/finger touch down simultaneously -> pan calls manager.fail() and stops receiving touches
+    // Passive Manual tracker never activates or fails, so it continues receiving touch lifecycle events (without TouchData.pointerType)
     const panFail = jest.fn();
+    const trackerActivate = jest.fn();
+    const trackerFail = jest.fn();
     act(() => {
+      tracker.onTouchesDown?.(
+        { pointerType: 1, numberOfTouches: 1, changedTouches: [{ id: 1 }], allTouches: [{ id: 1 }] },
+        { activate: trackerActivate, fail: trackerFail },
+      );
+      tracker.onTouchesDown?.(
+        { pointerType: 0, numberOfTouches: 2, changedTouches: [{ id: 2 }], allTouches: [{ id: 1 }, { id: 2 }] },
+        { activate: trackerActivate, fail: trackerFail },
+      );
       pan.onTouchesDown?.(
-        { pointerType: 1, numberOfTouches: 2, allTouches: [{ id: 1, pointerType: 1 }, { id: 2, pointerType: 0 }] },
+        { pointerType: 1, numberOfTouches: 2, changedTouches: [{ id: 1 }], allTouches: [{ id: 1 }, { id: 2 }] },
         { activate: jest.fn(), fail: panFail },
       );
     });
     expect(panFail).toHaveBeenCalledTimes(1);
+    expect(trackerActivate).not.toHaveBeenCalled();
+    expect(trackerFail).not.toHaveBeenCalled();
 
-    // While stylus is still down (only finger lifted), stylus protection remains active
+    // While stylus (id: 1) is still down and finger (id: 2, pointerType: TOUCH) lifts,
+    // TouchData has no pointerType; stylusDownSV must stay 1 (NOT prematurely cleared)
     const blockedFail = jest.fn();
     act(() => {
-      pan.onTouchesUp?.({
+      tracker.onTouchesUp?.({
+        pointerType: 0,
         numberOfTouches: 1,
-        allTouches: [{ id: 1, pointerType: 1 }],
-        changedTouches: [{ id: 2, pointerType: 0 }],
+        allTouches: [{ id: 1 }],
+        changedTouches: [{ id: 2 }],
       });
       undoTap.onTouchesDown?.(
-        { pointerType: 0, numberOfTouches: 2, allTouches: [{ pointerType: 0 }, { pointerType: 0 }] },
+        { pointerType: 0, numberOfTouches: 2, allTouches: [{ id: 3 }, { id: 4 }] },
         { fail: blockedFail },
       );
     });
     expect(blockedFail).toHaveBeenCalledTimes(1);
 
-    // Once stylus lifts (onTouchesUp with no remaining stylus), stylusDownSV resets and 2-finger undo recovers
+    // Once stylus (id: 1) lifts via tracker.onTouchesUp (pan is already FAILED so pan.onTouchesUp is never called),
+    // stylusDownSV resets and 2-finger undo recovers
     const recoverFail = jest.fn();
     act(() => {
-      pan.onTouchesUp?.({
+      tracker.onTouchesUp?.({
+        pointerType: 1,
         numberOfTouches: 0,
         allTouches: [],
-        changedTouches: [{ id: 1, pointerType: 1 }],
+        changedTouches: [{ id: 1 }],
       });
       undoTap.onTouchesDown?.(
-        { pointerType: 0, numberOfTouches: 2, allTouches: [{ pointerType: 0 }, { pointerType: 0 }] },
+        { pointerType: 0, numberOfTouches: 2, allTouches: [{ id: 5 }, { id: 6 }] },
         { fail: recoverFail },
       );
       undoTap.onEnd?.({}, true);
@@ -847,11 +876,17 @@ describe('Batch A: Reader ink, gestures, PencilKit undo/redo & width slider', ()
     expect(recoverFail).not.toHaveBeenCalled();
     expect(onUndo).toHaveBeenCalledTimes(1);
 
-    // 2. If Apple Pencil is interrupted by a second finger during stroke (onFinalize with numberOfPointers > 0),
-    // stylusDownSV must NOT clear until stylus actually lifts/cancels
+    // 2. If Apple Pencil is interrupted by a second finger during stroke (pan fails / finalizes with numberOfPointers > 0),
+    // stylusDownSV stays 1 until passive tracker receives onTouchesCancelled
     act(() => {
+      tracker.onTouchesDown?.({
+        pointerType: 1,
+        numberOfTouches: 1,
+        changedTouches: [{ id: 7 }],
+        allTouches: [{ id: 7 }],
+      });
       pan.onTouchesDown?.(
-        { pointerType: 1, numberOfTouches: 1, allTouches: [{ id: 3, pointerType: 1 }] },
+        { pointerType: 1, numberOfTouches: 1, changedTouches: [{ id: 7 }], allTouches: [{ id: 7 }] },
         { activate: jest.fn(), fail: jest.fn() },
       );
       pan.onFinalize?.({ numberOfPointers: 2 }, false);
@@ -859,14 +894,19 @@ describe('Batch A: Reader ink, gestures, PencilKit undo/redo & width slider', ()
     const stillBlockedFail = jest.fn();
     act(() => {
       undoTap.onTouchesDown?.(
-        { pointerType: 0, numberOfTouches: 2, allTouches: [{ pointerType: 0 }, { pointerType: 0 }] },
+        { pointerType: 0, numberOfTouches: 2, allTouches: [{ id: 8 }, { id: 9 }] },
         { fail: stillBlockedFail },
       );
     });
     expect(stillBlockedFail).toHaveBeenCalledTimes(1);
 
     act(() => {
-      pan.onTouchesCancelled?.({ numberOfTouches: 0, allTouches: [] });
+      tracker.onTouchesCancelled?.({
+        pointerType: 1,
+        numberOfTouches: 0,
+        changedTouches: [{ id: 7 }],
+        allTouches: [],
+      });
       undoTap.onEnd?.({}, true);
     });
     expect(onUndo).toHaveBeenCalledTimes(2);

@@ -748,7 +748,8 @@ export function ReaderView(p: ReaderViewProps) {
       .onUpdate(e => {
         notesSwipeX.value = Math.max(0, e.translationX);
       })
-      .onEnd(e => {
+      .onEnd((e, success) => {
+        if (!success) return;
         if (e.translationX > notesDrawerWidth * 0.3 || e.velocityX > 500) {
           if (reduced) {
             notesSwipeX.value = 0;
