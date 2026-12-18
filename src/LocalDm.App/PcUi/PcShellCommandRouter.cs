@@ -33,7 +33,7 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     string PrivateAudio = "",
     IReadOnlyList<PhaseSubmissionProgress>? SubmissionProgress = null,
     [property: JsonIgnore] IReadOnlyList<string>? BackfillableMaterialIds = null,
-    [property: JsonIgnore] bool CheckpointGateBlocked = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CheckpointGateBlocked = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? RoleIds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueOption>? PrivateClueCards = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueReceipt>? PrivateClueReceipts = null,

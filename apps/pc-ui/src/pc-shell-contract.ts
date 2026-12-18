@@ -26,6 +26,7 @@ export type PcActionRequest=
   |{command:'host.countdown-start';payload:{minutes:number}}
   |{command:'host.countdown-extend';payload:{minutes:number}}
   |{command:'host.set-speech-speed';payload:{speed:number}}
+  |{command:'session.advance';payload:{overrideCheckpointGate?:boolean}}
   |{command:'session.reveal-submission';payload:{submissionId:string;allowPartial?:boolean}}
   |{command:'session.confirm-restart';payload:{keepSeats?:boolean}}
   |{command:'session.send-private-clue';payload:{roleId:string;cardId:string}}
@@ -45,7 +46,7 @@ export type PcReleasedMaterialImage={materialId:string;imageUrl?:string}
 export type PcPrivateClueReceipt={roleId:string;cardId:string;label:string;phaseId:string}
 export type PcSubmissionSeatStatus={roleIndex:number;roleId:string;submitted:boolean}
 export type PcSubmissionProgress={submissionId:string;title:string;submittedCount:number;requiredCount:number;allCollected:boolean;revealed:boolean;unlockMaterialIds:string[];choiceResults?:{label:string;count:number}[];passcodes?:{roleIndex:number;code:string}[];textAnswers?:{roleIndex:number;answer:string}[];seatStatuses?:PcSubmissionSeatStatus[]}
-export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[];phaseElapsedSeconds?:number;publicCoverHash?:string;paletteOverrides?:PalettePair;releasedMaterialImages?:PcReleasedMaterialImage[];seatedCount?:number;unsealedPagesCount?:number;messageCount?:number;sessionElapsedBaseSeconds?:number;sessionClockRunning?:boolean;sessionActiveSinceUtc?:string|null;phaseClockBaseElapsedSeconds?:number}
+export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];checkpointGateBlocked?:boolean;roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[];phaseElapsedSeconds?:number;publicCoverHash?:string;paletteOverrides?:PalettePair;releasedMaterialImages?:PcReleasedMaterialImage[];seatedCount?:number;unsealedPagesCount?:number;messageCount?:number;sessionElapsedBaseSeconds?:number;sessionClockRunning?:boolean;sessionActiveSinceUtc?:string|null;phaseClockBaseElapsedSeconds?:number}
 export type PcMessageAudio={kind:'recording'|'replay';label:string;url:string;durationSeconds:number}
 export type PcDictationClip={id:string;url:string;durationSeconds:number}
 export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio;isError?:boolean}
@@ -140,7 +141,7 @@ const privateClueOption=strictObject({cardId:str,label:str,groupName:str},{recip
 const privateClueReceipt=object({roleId:str,cardId:str,label:str,phaseId:str})
 const releasedMaterialImage=strictObject({materialId:str},{imageUrl:v=>typeof v==='string'&&/^\/public-card-image\/[a-f0-9]{64}$/.test(v)})
 const isoUtcTimestamp:Validator=v=>typeof v==='string'&&v.length>0&&Number.isFinite(Date.parse(v))
-const session:Validator=strictObject(sessionFields,{privateAudio:str,submissionProgress:array(submissionProgress),roleIds:array(str),privateClueCards:array(privateClueOption),privateClueReceipts:array(privateClueReceipt),phaseElapsedSeconds:int,
+const session:Validator=strictObject(sessionFields,{privateAudio:str,submissionProgress:array(submissionProgress),checkpointGateBlocked:bool,roleIds:array(str),privateClueCards:array(privateClueOption),privateClueReceipts:array(privateClueReceipt),phaseElapsedSeconds:int,
   releasedMaterialImages:array(releasedMaterialImage),
   publicCoverHash:v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v),
   paletteOverrides:v=>readPalette(v)!==undefined,

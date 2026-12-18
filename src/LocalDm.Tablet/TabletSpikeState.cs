@@ -94,6 +94,8 @@ public sealed class TabletSpikeState
     private readonly SemaphoreSlim _whisperWriteGate = new(1, 1);
     // 私密提交写入与私聊独立串行；最终身份核验不在认领状态锁内做 SQLite commit。
     private readonly SemaphoreSlim _submissionWriteGate = new(1, 1);
+    // 阅读进度持久化独立串行；最终身份核验与提交边界通过 ExecuteTrackedCommit 登记。
+    private readonly SemaphoreSlim _readingProgressWriteGate = new(1, 1);
     // 串行化认领写操作与私聊事务提交（先取此锁再短暂取 _claimGate），绝不阻塞公屏只读快照。
     private readonly SemaphoreSlim _claimMutationGate = new(1, 1);
     // 持久化操作各自串行；只能先取持久化锁再短暂取状态锁，不能反向取锁。
@@ -350,6 +352,25 @@ public sealed class TabletSpikeState
         finally { _submissionWriteGate.Release(); }
     }
 
+    public async Task<bool> TryCommitReadingProgressAsync(
+        TabletTaskIdentity identity,
+        string sessionKey,
+        Func<Func<bool>, ConditionalReadingProgressCommit, CancellationToken, Task<bool>> persist,
+        CancellationToken cancellationToken)
+    {
+        await _readingProgressWriteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!IsTaskIdentityCurrent(identity, sessionKey)) return false;
+
+            return await persist(
+                () => IsTaskIdentityCurrent(identity, sessionKey),
+                ExecuteTrackedCommit,
+                cancellationToken).ConfigureAwait(false);
+        }
+        finally { _readingProgressWriteGate.Release(); }
+    }
+
     private bool ExecuteTrackedCommit(Func<bool> isCurrent, Action commit)
     {
         lock (_claimGate)
@@ -490,6 +511,7 @@ public sealed class TabletSpikeState
                     Interlocked.Increment(ref _cardViewsVersion);
                     Interlocked.Increment(ref _stateVersion);
                     _cardGrants.Clear();
+                    _restoredReadingProgress.Clear();
                     _allowedReadingStageByRole.Clear();
                     _globalAllowedReadingStage = 1;
                     _activeSessionId = null;
@@ -596,6 +618,7 @@ public sealed class TabletSpikeState
                     Interlocked.Increment(ref _cardViewsVersion);
                     Interlocked.Increment(ref _stateVersion);
                     _cardGrants.Clear();
+                    _restoredReadingProgress.Clear();
                     _allowedReadingStageByRole.Clear();
                     _globalAllowedReadingStage = 1;
                     _activeSessionId = null;
@@ -1061,9 +1084,26 @@ public sealed class TabletSpikeState
             return;
         }
 
+        int generation;
+        lock (_claimGate)
+        {
+            if (_resetPendingCount > 0 || Content is SwitchableTabletContent switching && switching.IsTransitioning)
+            {
+                return;
+            }
+            generation = ContentGeneration;
+        }
+
         var persisted = await _readingProgressStore.LoadSessionReadingProgressAsync(sessionId, cancellationToken).ConfigureAwait(false);
         lock (_claimGate)
         {
+            if (_resetPendingCount > 0
+                || Content is SwitchableTabletContent activeSwitch && activeSwitch.IsTransitioning
+                || ContentGeneration != generation)
+            {
+                return;
+            }
+
             var (_, activeContent) = ResolveActiveContent();
             foreach (var (roleId, record) in persisted)
             {
@@ -1098,14 +1138,13 @@ public sealed class TabletSpikeState
     {
         lock (_claimGate)
         {
-            if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(roleId))
+            if (string.IsNullOrWhiteSpace(sessionId)
+                || string.IsNullOrWhiteSpace(roleId)
+                || _resetPendingCount > 0
+                || Content is SwitchableTabletContent activeSwitch && activeSwitch.IsTransitioning)
             {
                 return;
             }
-
-            var safeOffset = Math.Max(0, characterOffset);
-            var clamped = ReadingSettings.Clamp(settings);
-            _restoredReadingProgress[(sessionId, roleId)] = (safeOffset, clamped);
 
             if (!_sessions.TryGetValue(key, out var session)
                 || !string.Equals(session.RoleId, roleId, StringComparison.Ordinal)
@@ -1113,6 +1152,10 @@ public sealed class TabletSpikeState
             {
                 return;
             }
+
+            var safeOffset = Math.Max(0, characterOffset);
+            var clamped = ReadingSettings.Clamp(settings);
+            _restoredReadingProgress[(sessionId, roleId)] = (safeOffset, clamped);
 
             var (_, activeContent) = ResolveActiveContent();
             var maxPage = activeContent is not null && activeContent.RoleBooks.TryGetValue(roleId, out var book)
@@ -2506,6 +2549,7 @@ public sealed class TabletSpikeState
                 // 空会话也可能是断开或重载，绝不能推断为管理员结束。
                 _cardViews.Clear();
                 _cardGrants.Clear();
+                _restoredReadingProgress.Clear();
                 _activeSessionId = null;
                 _startedSessionId = null;
                 Interlocked.Increment(ref _cardViewsVersion);
@@ -2520,6 +2564,7 @@ public sealed class TabletSpikeState
         {
             _cardViews.Clear();
             _cardGrants.Clear();
+            _restoredReadingProgress.Clear();
             _startedSessionId = null;
             Interlocked.Increment(ref _cardViewsVersion);
             Interlocked.Increment(ref _stateVersion);

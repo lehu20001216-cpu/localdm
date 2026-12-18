@@ -731,13 +731,14 @@ function HoldActionButton({ action, run, variant = 'outline', size = 'default', 
   )
 }
 
-const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance, phases, advanceAction, revertAction, completeAction, run, revealMode = false, revealActive = false, revealRecapVisible = false, revealNodeCount = 0, launchDraw = false }: {
+const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance, phases, advanceAction, revertAction, completeAction, checkpointGateBlocked = false, run, revealMode = false, revealActive = false, revealRecapVisible = false, revealNodeCount = 0, launchDraw = false }: {
   stage?: boolean
   phases: PcShellSnapshot['session']['phases']
   stageGuidance?: string
   advanceAction?: PcAction
   revertAction?: PcAction
   completeAction?: PcAction
+  checkpointGateBlocked?: boolean
   run: Run
   revealMode?: boolean
   revealActive?: boolean
@@ -747,6 +748,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
 }) {
   const [indexOpen, setIndexOpen] = useState(false)
   const [confirmRevertOpen, setConfirmRevertOpen] = useState(false)
+  const [confirmOverrideOpen, setConfirmOverrideOpen] = useState(false)
   const [advancePending, setAdvancePending] = useState(false)
   const [revertComplete, setRevertComplete] = useState(false)
   const [revertClosing, setRevertClosing] = useState(false)
@@ -969,7 +971,41 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
     }
   }, [launchDraw, phaseCount])
 
+  useEffect(() => {
+    if (!checkpointGateBlocked) {
+      setConfirmOverrideOpen(false)
+    }
+  }, [checkpointGateBlocked, currentIndex])
+
   if (!phases.length) return null
+
+  const isCheckpointGateBlocked = checkpointGateBlocked && advanceCommand === 'session.advance' && !advanceAction?.enabled
+
+  const handleConfirmOverride = () => {
+    if (advancePending) return
+    setConfirmOverrideOpen(false)
+    setAdvancePending(true)
+    void run({ command: 'session.advance', payload: { overrideCheckpointGate: true } }).finally(() => setAdvancePending(false))
+  }
+
+  const overrideDialog = confirmOverrideOpen && isCheckpointGateBlocked ? (
+    <Dialog open onOpenChange={open => { if (!open) setConfirmOverrideOpen(false) }}>
+      <DialogContent className="fy-revert-dialog fy-override-dialog" data-testid="checkpoint-override-dialog" showCloseButton={false}>
+        <DialogTitle data-testid="checkpoint-override-title">强制推进到下一环</DialogTitle>
+        <DialogDescription className="fy-revert-description" data-testid="checkpoint-override-desc">
+          当前环节仍有必要推理节点未达标。确认后将跳过节点门禁并直接进入{next ? `「${phaseDisplayTitle(next.title)}」` : '下一环'}。
+        </DialogDescription>
+        <div className="fy-revert-acts">
+          <DialogClose asChild>
+            <Button variant="outline" size="sm" data-testid="checkpoint-override-cancel" onClick={() => setConfirmOverrideOpen(false)}>取消</Button>
+          </DialogClose>
+          <Button variant="default" size="sm" data-testid="checkpoint-override-confirm" disabled={advancePending} onClick={handleConfirmOverride}>
+            确认强行推进
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  ) : null
 
   const handleConfirmRevert = () => {
     setRevertComplete(true)
@@ -1056,20 +1092,33 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
               <V2Icon name="back" />
             </button>
           )}
-        <p>{next ? phaseDisplayTitle(next.title) : nextLabel}</p>
+        <p>
+          {next ? phaseDisplayTitle(next.title) : nextLabel}
+          {isCheckpointGateBlocked && (
+            <span className="adv-gate-note" data-testid="checkpoint-gate-blocked-note" role="status">
+              必要节点未达标 · 点击确认强行推进
+            </span>
+          )}
+        </p>
         <HostDial key={currentIndex} phases={phases} advanceAction={advanceAction}
-          blocked={advancePending || confirmRevertOpen || !advanceCommand || !isEmptyCommand(advanceCommand)}
+          checkpointGateBlocked={isCheckpointGateBlocked}
+          blocked={advancePending || confirmRevertOpen || confirmOverrideOpen || !advanceCommand || !isEmptyCommand(advanceCommand)}
           onAdvance={() => {
             if (advancePending || !advanceCommand || !isEmptyCommand(advanceCommand)) return
             skipIndexFocusReturnRef.current = true
             setIndexOpen(false)
             setJumpTarget(null)
             setHoveredTip(null)
+            if (isCheckpointGateBlocked) {
+              setConfirmOverrideOpen(true)
+              return
+            }
             setAdvancePending(true)
             void run({ command: advanceCommand, payload: {} }).finally(() => setAdvancePending(false))
           }} />
       </div>
       </>}
+      {overrideDialog}
       <Dialog
         modal={false}
         open={indexOpen}
@@ -1312,15 +1361,20 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
               退回上一环
             </button>
           )}
-          <button type="button" className="fy-step-next"
+          <button type="button" className={'fy-step-next' + (isCheckpointGateBlocked ? ' is-gate-blocked' : '')}
             data-testid="flow-cta"
-            aria-label={advanceAction?.label || nextLabel}
-            disabled={!advanceAction?.enabled || !advanceCommand || !isEmptyCommand(advanceCommand)}
-            title={next?.title ?? advanceAction?.label}
+            data-checkpoint-blocked={isCheckpointGateBlocked ? 'true' : undefined}
+            aria-label={isCheckpointGateBlocked ? '必要推理节点未达标，点击确认强行推进' : (advanceAction?.label || nextLabel)}
+            disabled={(!isCheckpointGateBlocked && !advanceAction?.enabled) || advancePending || !advanceCommand || !isEmptyCommand(advanceCommand)}
+            title={isCheckpointGateBlocked ? '必要推理节点未达标，点击确认强行推进' : (next?.title ?? advanceAction?.label)}
             onClick={() => {
               setIndexOpen(false)
               setJumpTarget(null)
               setHoveredTip(null)
+              if (isCheckpointGateBlocked) {
+                setConfirmOverrideOpen(true)
+                return
+              }
               if (advanceCommand && isEmptyCommand(advanceCommand)) void run({ command: advanceCommand, payload: {} })
             }}>
             <svg className="house-dial" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
@@ -1328,8 +1382,9 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
               <circle cx="12" cy="12" r="10" pathLength={phases.length} strokeWidth="2" strokeDasharray={`${completed} ${phases.length}`} transform="rotate(-90 12 12)" />
               <circle cx="12" cy="12" r="2" fill="currentColor" />
             </svg>
-            <span className="fy-step-title">{nextLabel}</span>
+            <span className="fy-step-title">{isCheckpointGateBlocked ? '必要节点未达标 · 强行推进' : nextLabel}</span>
           </button>
+          {overrideDialog}
         </div>
       )}
       <div
@@ -2783,23 +2838,40 @@ function nextSpeechSpeed(speed: number | undefined): number {
 
 const RoundCountdownPresetBar = memo(function RoundCountdownPresetBar({
   disabled,
+  activeCountdown = false,
+  countdownEnded = false,
   run,
 }: {
   disabled: boolean
+  activeCountdown?: boolean
+  countdownEnded?: boolean
   run: Run
 }) {
   const { isPending, fireLocked } = usePendingActions()
   return (
-    <div className="cdn-presets" data-testid="countdown-presets" role="group" aria-label="快速设定倒计时">
-      <span className="cdn-presets-label">快速设定</span>
+    <div
+      className={'cdn-presets' + (activeCountdown ? ' is-active' : '')}
+      data-testid="countdown-presets"
+      data-active={activeCountdown ? 'true' : undefined}
+      role="group"
+      aria-label="快速设定倒计时"
+    >
+      {activeCountdown ? (
+        <span className="cdn-presets-status" data-testid="countdown-presets-active" role="status">
+          {countdownEnded ? '倒计时已到期' : '倒计时进行中'}
+        </span>
+      ) : (
+        <span className="cdn-presets-label">快速设定</span>
+      )}
       {COUNTDOWN_PRESET_MINUTES.map(minutes => (
         <button
           key={minutes}
           type="button"
           className="cdn-preset-btn press"
           data-testid={`countdown-preset-${minutes}`}
-          disabled={disabled || isPending(`host.countdown-start:${minutes}`)}
+          disabled={disabled || activeCountdown || isPending(`host.countdown-start:${minutes}`)}
           aria-busy={isPending(`host.countdown-start:${minutes}`) || undefined}
+          title={activeCountdown ? (countdownEnded ? '当前倒计时已到期，请先结束或延长当前计时再重新设定' : '已有倒计时正在进行，请先取消当前计时再重新设定') : `设定 ${minutes} 分钟倒计时`}
           onClick={() => fireLocked(`host.countdown-start:${minutes}`, () => run({ command: 'host.countdown-start', payload: { minutes } }))}
         >
           {minutes}分钟
@@ -5731,7 +5803,8 @@ function ProductionHost({
       </button>
     )
     const canGrant = tablet?.running && hasExclusiveCardsToGrant(tablet) && ((tablet.devices?.length ?? 0)>0 || (tablet.adminCount ?? 0)>0)
-    const showCountdown = hasCountdown && !host.isSpeaking && !host.isGenerating
+    const showCountdown = hasCountdown
+    const countdownSubdued = host.isSpeaking || host.isGenerating
     const speechButtons = (
     <div className="cap">
       <span className={host.isSpeaking && !host.speechPaused ? 'bars run' : 'bars'} role="status" aria-label={host.isSpeaking ? '正在朗读' : '未在朗读'}>
@@ -5937,7 +6010,7 @@ function ProductionHost({
         </> : <>
           <div className="clk"><b className="num" title="仅当前环节计时"><PhaseClockText session={session} compact /></b></div>
           {session.hasSession && (session.state === 'Playing' || session.state === 'Paused') && (
-            <RoundCountdownPresetBar disabled={false} run={run} />
+            <RoundCountdownPresetBar disabled={false} activeCountdown={hasCountdown} countdownEnded={countdownEnded} run={run} />
           )}
           <div className="seats">
             {liveSeatEntries.map(({ key, name, seat, portrait }, k) => {
@@ -6047,8 +6120,9 @@ function ProductionHost({
         <HostBackdrop state={state} stage/>
         {showCountdown && (
           <div
-            className={'cdn cdn-docked' + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-ended' : '') + (countdownPaused ? ' is-paused' : '')}
+            className={'cdn cdn-docked' + (countdownSubdued ? ' is-subdued' : '') + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-ended' : '') + (countdownPaused ? ' is-paused' : '')}
             data-testid="countdown-ring"
+            data-subdued={countdownSubdued ? 'true' : undefined}
             role="status"
             aria-live="polite"
           >
@@ -6133,7 +6207,8 @@ function ProductionHost({
             completeAction && <HoldActionButton action={completeAction} run={run} variant="default" testId="end-cta"/>}
         </div></div>
         <PhaseTimeline stage stageGuidance={session.guidance} phases={session.phases}
-          advanceAction={advanceAction} revertAction={revertAction} run={run}/>
+          advanceAction={advanceAction} revertAction={revertAction}
+          checkpointGateBlocked={Boolean(session.checkpointGateBlocked)} run={run}/>
         </>}
               {hostToast && (
                 <div
@@ -6402,6 +6477,7 @@ function ProductionHost({
         advanceAction={advanceAction}
         revertAction={revertAction}
         completeAction={revealMode ? completeAction : undefined}
+        checkpointGateBlocked={Boolean(session.checkpointGateBlocked)}
         revealMode={revealMode}
         revealActive={revealActive}
         revealRecapVisible={revealRecapVisible}

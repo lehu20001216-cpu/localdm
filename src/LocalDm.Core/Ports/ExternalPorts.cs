@@ -540,6 +540,8 @@ public sealed record RoleReadingProgressRecord(
     LocalDm.Core.Tablet.ReadingSettings Settings,
     DateTimeOffset UpdatedAt);
 
+public delegate bool ConditionalReadingProgressCommit(Func<bool> isCurrent, Action commit);
+
 /// <summary>角色本阅读进度与阅读设置存储契约。</summary>
 public interface IReadingProgressStore
 {
@@ -548,6 +550,15 @@ public interface IReadingProgressStore
         string roleId,
         long characterOffset,
         LocalDm.Core.Tablet.ReadingSettings settings,
+        CancellationToken cancellationToken);
+
+    Task<bool> SaveReadingProgressAsync(
+        string sessionId,
+        string roleId,
+        long characterOffset,
+        LocalDm.Core.Tablet.ReadingSettings settings,
+        Func<bool> isCurrent,
+        ConditionalReadingProgressCommit commitIfCurrent,
         CancellationToken cancellationToken);
 
     Task<RoleReadingProgressRecord?> LoadReadingProgressAsync(
