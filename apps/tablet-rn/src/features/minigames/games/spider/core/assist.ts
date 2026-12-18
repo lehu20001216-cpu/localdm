@@ -166,14 +166,16 @@ export function getHints(state: SpiderState): SpiderHint[] {
           : getCard(state.cards, target[target.length - 1]);
         const matchesSameSuit =
           !targetIsEmpty && targetTopCard !== undefined && targetTopCard.suit === headCard.suit;
+        const completesRun = matchesSameSuit && wouldCompleteRun(state, fromCol, cardIndex, toCol);
 
         // Moving an entire column starting at index 0 into an empty column does nothing.
         if (targetIsEmpty && cardIndex === 0) {
           continue;
         }
 
-        // Splitting an already-connected same-suit run is counterproductive unless needed to fill an empty column to deal.
-        if (splitsSameSuitRun) {
+        // Splitting an already-connected same-suit run is counterproductive unless it completes a K-to-A run
+        // or is needed to fill an empty column to deal.
+        if (splitsSameSuitRun && !completesRun) {
           if (targetIsEmpty && cardIndex > 0) {
             fillEmptyFallbacks.push({
               kind: 'move',
@@ -193,8 +195,6 @@ export function getHints(state: SpiderState): SpiderHint[] {
         if (alreadyOnSameRankDifferentSuit && !targetIsEmpty && !matchesSameSuit) {
           continue;
         }
-
-        const completesRun = matchesSameSuit && wouldCompleteRun(state, fromCol, cardIndex, toCol);
 
         let priority = 100;
         if (completesRun) {

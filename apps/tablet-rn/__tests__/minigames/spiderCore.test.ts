@@ -65,11 +65,27 @@ function assertBoardInvariants(state: SpiderState): void {
 
   for (const col of state.columns) {
     if (col.length > 0) {
+      let seenFaceUp = false;
+      for (const cardId of col) {
+        if (state.faceUp[cardId] === true) {
+          seenFaceUp = true;
+        } else {
+          expect(seenFaceUp).toBe(false);
+        }
+      }
       const topId = col[col.length - 1];
       expect(topId).toBeDefined();
       if (topId !== undefined) {
         expect(state.faceUp[topId]).toBe(true);
       }
+    }
+  }
+  for (const stockId of state.stock) {
+    expect(state.faceUp[stockId]).toBe(false);
+  }
+  for (const run of state.completed) {
+    for (const cardId of run.cardIds) {
+      expect(state.faceUp[cardId]).toBe(true);
     }
   }
 }
@@ -302,6 +318,27 @@ describe('Spider Solitaire pure logic core', () => {
           expect(state.faceUp).toHaveLength(TOTAL_CARDS);
           expect(state.undoStack.length).toBeLessThanOrEqual(MAX_UNDO_STEPS);
 
+          for (let colIdx = 0; colIdx < state.columns.length; colIdx += 1) {
+            const col = state.columns[colIdx];
+            if (!col || col.length === 0) continue;
+            let seenFaceUp = false;
+            for (let cardIdx = 0; cardIdx < col.length; cardIdx += 1) {
+              const id = col[cardIdx];
+              if (id === undefined || (seenFaceUp && state.faceUp[id] !== true)) {
+                throw new Error(
+                  `Face-down card above face-up card in col ${colIdx} at index ${cardIdx}`,
+                );
+              }
+              if (state.faceUp[id] === true) {
+                seenFaceUp = true;
+              }
+            }
+            const topId = col[col.length - 1];
+            if (topId === undefined || state.faceUp[topId] !== true) {
+              throw new Error(`Top card of non-empty col ${colIdx} is not face up`);
+            }
+          }
+
           executedSteps += 1;
         }
       }
@@ -385,7 +422,13 @@ describe('Spider Solitaire pure logic core', () => {
       });
 
       // Step 1: Move Ace onto K..2 -> triggers auto-complete + flips hiddenUnderAce AND hiddenUnderRun
-      let state = moveCards(initialState, 1, 1, 0).state;
+      const firstMove = moveCards(initialState, 1, 1, 0);
+      expect(firstMove.ok).toBe(true);
+      if (firstMove.ok) {
+        expect(firstMove.flippedCardId).toBe(hiddenUnderAce);
+        expect(firstMove.flippedCardIds).toEqual([hiddenUnderAce, hiddenUnderRun]);
+      }
+      let state = firstMove.state;
       expect(state.completed).toHaveLength(1);
       expect(state.faceUp[hiddenUnderAce]).toBe(true);
       expect(state.faceUp[hiddenUnderRun]).toBe(true);
@@ -686,6 +729,60 @@ describe('Spider Solitaire pure logic core', () => {
       expect(hints).toHaveLength(1);
       expect(hints[0]?.kind).toBe('deal');
     });
+
+    it('keeps run-completing move at highest priority even when splitting a same-suit run', () => {
+      const cards = createDeckCards(1);
+      // Col 0: spades K..9 (all face up)
+      const col0: { cardId: number; faceUp: boolean }[] = [];
+      for (let rank = 13; rank >= 9; rank -= 1) {
+        col0.push({ cardId: findCardId(cards, 'spades', rank, 0), faceUp: true });
+      }
+      // Col 1: spades 9 (occurrence 1) + spades 8..A (occurrence 0), all face up
+      // Moving spades 8..A onto col 0 splits the same-suit run 9..A on col 1,
+      // but directly completes a full K..A run on col 0.
+      const col1: { cardId: number; faceUp: boolean }[] = [
+        { cardId: findCardId(cards, 'spades', 9, 1), faceUp: true },
+      ];
+      for (let rank = 8; rank >= 1; rank -= 1) {
+        col1.push({ cardId: findCardId(cards, 'spades', rank, 0), faceUp: true });
+      }
+      // Col 2..9: non-interacting Aces/Kings so no other productive move exists and dealing is allowed
+      const fillers: { cardId: number; faceUp: boolean }[][] = [
+        [{ cardId: findCardId(cards, 'spades', 1, 1), faceUp: true }],
+        [{ cardId: findCardId(cards, 'spades', 1, 2), faceUp: true }],
+        [{ cardId: findCardId(cards, 'spades', 1, 3), faceUp: true }],
+        [{ cardId: findCardId(cards, 'spades', 1, 4), faceUp: true }],
+        [{ cardId: findCardId(cards, 'spades', 13, 1), faceUp: true }],
+        [{ cardId: findCardId(cards, 'spades', 13, 2), faceUp: true }],
+        [{ cardId: findCardId(cards, 'spades', 13, 3), faceUp: true }],
+        [{ cardId: findCardId(cards, 'spades', 13, 4), faceUp: true }],
+      ];
+
+      const state = buildCustomState({
+        suitMode: 1,
+        columns: [col0, col1, ...fillers],
+        stockCount: 50,
+      });
+
+      const hints = getHints(state);
+      expect(hints.length).toBeGreaterThan(0);
+      const top = hints[0];
+      expect(top?.kind).toBe('move');
+      if (top && top.kind === 'move') {
+        expect(top.fromCol).toBe(1);
+        expect(top.cardIndex).toBe(1);
+        expect(top.toCol).toBe(0);
+        expect(top.completesRun).toBe(true);
+        expect(top.matchesSameSuit).toBe(true);
+
+        const moveRes = moveCards(state, top.fromCol, top.cardIndex, top.toCol);
+        expect(moveRes.ok).toBe(true);
+        if (moveRes.ok) {
+          expect(moveRes.completedRuns).toHaveLength(1);
+          expect(moveRes.state.completed).toHaveLength(1);
+        }
+      }
+    });
   });
 
   describe('Serialization round-trip and corrupted save rejection', () => {
@@ -746,6 +843,79 @@ describe('Spider Solitaire pure logic core', () => {
       const withMove = serializeSpiderState(dealFromStock(createSpiderState(1, createSeededRng(7))).state);
       const badUndoEntry = { ...withMove.undoStack[0], stock: [] };
       expect(deserializeSpiderState({ ...withMove, undoStack: [badUndoEntry] })).toBeNull();
+
+      // 9. All faceUp flags set to false (deadlocked board)
+      expect(
+        deserializeSpiderState({
+          ...valid,
+          faceUp: new Array<boolean>(TOTAL_CARDS).fill(false),
+        }),
+      ).toBeNull();
+
+      // 10. Top card of a non-empty column is face down
+      const topFaceDown = [...valid.faceUp];
+      const col0 = valid.columns[0] ?? [];
+      const col0TopId = col0[col0.length - 1];
+      if (col0TopId !== undefined) {
+        topFaceDown[col0TopId] = false;
+      }
+      expect(deserializeSpiderState({ ...valid, faceUp: topFaceDown })).toBeNull();
+
+      // 11. Face-down card placed above a face-up card inside a column
+      // (col0 has 6 cards: indices 0..4 are face down, index 5 is face up;
+      //  flipping index 3 to true leaves index 4 face down above index 3)
+      const sandwichFaceUp = [...valid.faceUp];
+      const col0Idx3 = col0[3];
+      if (col0Idx3 !== undefined) {
+        sandwichFaceUp[col0Idx3] = true;
+      }
+      expect(deserializeSpiderState({ ...valid, faceUp: sandwichFaceUp })).toBeNull();
+
+      // 12. Stock contains a face-up card
+      const stockFaceUp = [...valid.faceUp];
+      const firstStockId = valid.stock[0];
+      if (firstStockId !== undefined) {
+        stockFaceUp[firstStockId] = true;
+      }
+      expect(deserializeSpiderState({ ...valid, faceUp: stockFaceUp })).toBeNull();
+
+      // 13. Completed run contains a face-down card
+      const cards1 = createDeckCards(1);
+      const completedRunIds: number[] = [];
+      for (let rank = 13; rank >= 1; rank -= 1) {
+        completedRunIds.push(findCardId(cards1, 'spades', rank, 0));
+      }
+      const colsWithCompleted: { cardId: number; faceUp: boolean }[][] = Array.from(
+        { length: COLUMN_COUNT },
+        () => [],
+      );
+      colsWithCompleted[COLUMN_COUNT - 1] = [
+        { cardId: findCardId(cards1, 'spades', 13, 1), faceUp: true },
+      ];
+      const stateWithCompleted = buildCustomState({
+        suitMode: 1,
+        columns: colsWithCompleted,
+        completed: [{ suit: 'spades', cardIds: completedRunIds }],
+        stockCount: 50,
+      });
+      const validWithCompleted = serializeSpiderState(stateWithCompleted);
+      expect(deserializeSpiderState(validWithCompleted)).not.toBeNull();
+
+      const completedFaceDown = [...validWithCompleted.faceUp];
+      const firstCompletedCardId = completedRunIds[0];
+      if (firstCompletedCardId !== undefined) {
+        completedFaceDown[firstCompletedCardId] = false;
+      }
+      expect(
+        deserializeSpiderState({ ...validWithCompleted, faceUp: completedFaceDown }),
+      ).toBeNull();
+
+      // 14. Corrupted faceUp topology inside undoStack snapshot
+      const badUndoFaceUp = {
+        ...withMove.undoStack[0],
+        faceUp: new Array<boolean>(TOTAL_CARDS).fill(false),
+      };
+      expect(deserializeSpiderState({ ...withMove, undoStack: [badUndoFaceUp] })).toBeNull();
     });
   });
 

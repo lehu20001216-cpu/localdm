@@ -86,6 +86,7 @@ export type MoveResult =
       readonly state: SpiderState;
       readonly completedRuns: readonly CompletedRun[];
       readonly flippedCardId: number | null;
+      readonly flippedCardIds: readonly number[];
     }
   | {
       readonly ok: false;

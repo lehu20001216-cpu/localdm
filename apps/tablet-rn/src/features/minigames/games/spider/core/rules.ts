@@ -316,6 +316,11 @@ export function moveCards(
     nextFaceUp,
     nextCompleted,
   );
+  const flippedCardIds: number[] = [];
+  if (sourceFlipped !== null) {
+    flippedCardIds.push(sourceFlipped);
+  }
+  flippedCardIds.push(...collected.flippedCardIds);
 
   const nextStatus = nextCompleted.length >= COMPLETED_RUNS_TO_WIN ? 'won' : 'playing';
   const nextUndoStack = pushUndoEntry(state.undoStack, createUndoEntry(state));
@@ -335,7 +340,8 @@ export function moveCards(
     ok: true,
     state: nextState,
     completedRuns: collected.completedRuns,
-    flippedCardId: sourceFlipped ?? collected.flippedCardIds[0] ?? null,
+    flippedCardId: flippedCardIds[0] ?? null,
+    flippedCardIds,
   };
 }
 

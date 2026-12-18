@@ -131,6 +131,49 @@ function validateBoardSnapshot(
     return null;
   }
 
+  for (let i = 0; i < columns.length; i += 1) {
+    const col = columns[i];
+    if (!col || col.length === 0) {
+      continue;
+    }
+    let seenFaceUp = false;
+    for (let j = 0; j < col.length; j += 1) {
+      const id = col[j];
+      if (id === undefined) {
+        return null;
+      }
+      if (raw.faceUp[id] === true) {
+        seenFaceUp = true;
+      } else if (seenFaceUp) {
+        return null;
+      }
+    }
+    const topId = col[col.length - 1];
+    if (topId === undefined || raw.faceUp[topId] !== true) {
+      return null;
+    }
+  }
+
+  for (let i = 0; i < raw.stock.length; i += 1) {
+    const id = raw.stock[i];
+    if (id === undefined || raw.faceUp[id] !== false) {
+      return null;
+    }
+  }
+
+  for (let i = 0; i < completed.length; i += 1) {
+    const run = completed[i];
+    if (!run) {
+      return null;
+    }
+    for (let j = 0; j < run.cardIds.length; j += 1) {
+      const id = run.cardIds[j];
+      if (id === undefined || raw.faceUp[id] !== true) {
+        return null;
+      }
+    }
+  }
+
   return {
     columns,
     stock: [...raw.stock],
