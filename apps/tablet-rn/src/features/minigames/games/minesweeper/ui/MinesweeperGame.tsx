@@ -211,6 +211,7 @@ export function MinesweeperGame({
   initialState,
   onSaveState,
   onResetSavedState,
+  onResetTimer,
   onSetTimerPaused,
   onExitToLobby,
   onReturnToMain,
@@ -351,6 +352,8 @@ export function MinesweeperGame({
       setState(freshState);
       setManualPaused(false);
       setPendingDifficulty(null);
+      onSetTimerPaused?.(true);
+      onResetTimer();
       void onResetSavedState()
         .then(() => {
           if (stateRef.current === freshState) {
@@ -360,7 +363,7 @@ export function MinesweeperGame({
         .catch(() => {});
       safeHaptics('selection');
     },
-    [onReportFatalError, onResetSavedState, onSaveState],
+    [onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused],
   );
 
   const handleResetGame = useCallback(() => {

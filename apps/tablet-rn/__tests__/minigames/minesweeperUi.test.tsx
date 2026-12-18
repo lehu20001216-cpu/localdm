@@ -289,11 +289,13 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     click(container.querySelector('[data-testid="minesweeper-help-close-btn"]'));
     expect(container.querySelector('[data-testid="minesweeper-help-modal"]')).toBeNull();
 
-    // Confirm reset -> delegates save deletion & single timer reset to onResetSavedState (no duplicate onResetTimer)
+    // Confirm reset -> synchronously pauses & resets timer, then deletes saved state asynchronously
+    onSetTimerPaused.mockClear();
     click(container.querySelector('[data-testid="minigame-header-reset-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-reset-confirm-btn"]'));
+    expect(onSetTimerPaused).toHaveBeenCalledWith(true);
+    expect(onResetTimer).toHaveBeenCalledTimes(1);
     expect(onResetSavedState).toHaveBeenCalledTimes(1);
-    expect(onResetTimer).not.toHaveBeenCalled();
 
     act(() => {
       root.unmount();

@@ -63,9 +63,22 @@ export function MiniGameHost() {
   const timerRef = useRef<MinigameTimer>(new MinigameTimer(0));
   const activeGameIdRef = useRef<GameId | null>(activeGameId);
   activeGameIdRef.current = activeGameId;
+  const appPausedRef = useRef(appPaused);
+  appPausedRef.current = appPaused;
   const effectivePaused = appPaused || gamePaused;
   const effectivePausedRef = useRef(effectivePaused);
   effectivePausedRef.current = effectivePaused;
+
+  const handleSetTimerPaused = useCallback((paused: boolean) => {
+    const nextPaused = paused || appPausedRef.current;
+    effectivePausedRef.current = nextPaused;
+    setGamePaused(paused);
+  }, []);
+
+  const handleResetTimer = useCallback(() => {
+    timerRef.current.reset(0, !effectivePausedRef.current);
+    setDisplayElapsedMs(0);
+  }, []);
 
   const flushAndPause = useCallback(() => {
     timerRef.current.pause();
@@ -261,8 +274,6 @@ export function MiniGameHost() {
   const handleResetGameSave = async () => {
     if (!activeGameId) return;
     await minigameStorage.deleteGameSave(bridge.roomId, activeGameId);
-    timerRef.current.reset(0, false);
-    setDisplayElapsedMs(0);
   };
 
   const handleBoundaryResetGame = async () => {
@@ -497,11 +508,8 @@ export function MiniGameHost() {
                   initialState={loadedSave.state}
                   onSaveState={handleSaveGameState}
                   onResetSavedState={handleResetGameSave}
-                  onResetTimer={() => {
-                    timerRef.current.reset(0, !effectivePausedRef.current);
-                    setDisplayElapsedMs(0);
-                  }}
-                  onSetTimerPaused={setGamePaused}
+                  onResetTimer={handleResetTimer}
+                  onSetTimerPaused={handleSetTimerPaused}
                   onExitToLobby={handleBackToLobby}
                   onReturnToMain={handleClose}
                   onReportFatalError={(err) => setExternalGameError(err)}

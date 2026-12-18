@@ -776,4 +776,184 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
       await minigameStorage.deleteGameSave(roomId, 'minesweeper');
     }
   });
+
+  it('keeps devDummy timer running after reset and async deleteGameSave resolution', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-18T12:20:00Z'));
+
+    const roomId = mockAppState.sessionId;
+    await minigameStorage.deleteGameSave(roomId, 'devDummy');
+
+    let api!: ReturnType<typeof useMiniGames>;
+    function Harness() {
+      api = useMiniGames();
+      return <MiniGameHost />;
+    }
+
+    await act(async () => {
+      root.render(
+        <MiniGameProvider>
+          <Harness />
+        </MiniGameProvider>,
+      );
+    });
+
+    await act(async () => {
+      api.openMinigames('devDummy');
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const readTimer = () =>
+      container.querySelector('[data-testid="minigame-header-timer"]')?.textContent ?? '';
+    expect(container.querySelector('[data-testid="dev-dummy-game"]')).not.toBeNull();
+
+    await act(async () => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(readTimer()).toBe('00:03');
+
+    let resolveDelete!: () => void;
+    const deleteSpy = jest.spyOn(minigameStorage, 'deleteGameSave').mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveDelete = resolve;
+        }),
+    );
+
+    const resetBtn = container.querySelector('[data-testid="minigame-header-reset-btn"]') as HTMLButtonElement | null;
+    expect(resetBtn).not.toBeNull();
+    await act(async () => {
+      resetBtn!.click();
+    });
+    const confirmBtn = container.querySelector(
+      '[data-testid="minigame-header-reset-confirm-btn"]',
+    ) as HTMLButtonElement | null;
+    expect(confirmBtn).not.toBeNull();
+    await act(async () => {
+      confirmBtn!.click();
+    });
+
+    expect(deleteSpy).toHaveBeenCalledWith(roomId, 'devDummy');
+    expect(readTimer()).toBe('00:00');
+
+    // deleteGameSave 异步 resolve 后，推进时钟，计时器必须继续正常递增而非卡死在 00:00
+    await act(async () => {
+      resolveDelete();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(readTimer()).toBe('00:03');
+
+    deleteSpy.mockRestore();
+    await minigameStorage.deleteGameSave(roomId, 'devDummy');
+  });
+
+  it('keeps minesweeper timer paused at 00:00 before first click on reset, and does not reset/stop running timer when delayed deleteGameSave resolves after fast first click', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-18T12:30:00Z'));
+
+    const roomId = mockAppState.sessionId;
+    await minigameStorage.deleteGameSave(roomId, 'minesweeper');
+
+    let api!: ReturnType<typeof useMiniGames>;
+    function Harness() {
+      api = useMiniGames();
+      return <MiniGameHost />;
+    }
+
+    await act(async () => {
+      root.render(
+        <MiniGameProvider>
+          <Harness />
+        </MiniGameProvider>,
+      );
+    });
+
+    await act(async () => {
+      api.openMinigames('minesweeper');
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const readElapsed = () =>
+      container.querySelector('[data-testid="minesweeper-elapsed-time"]')?.textContent ?? '';
+
+    // 首击开局并推进 4 秒
+    const initialCell = container.querySelector('[data-testid="minesweeper-cell-4-4"]') as HTMLButtonElement | null;
+    expect(initialCell).not.toBeNull();
+    await act(async () => {
+      initialCell!.click();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(4000);
+    });
+    expect(readElapsed()).toBe('00:04');
+
+    // Mock 延迟 resolve 的 deleteGameSave
+    let resolveDelete!: () => void;
+    const deleteSpy = jest.spyOn(minigameStorage, 'deleteGameSave').mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveDelete = resolve;
+        }),
+    );
+
+    // 点击重开并确认
+    const resetBtn = container.querySelector('[data-testid="minigame-header-reset-btn"]') as HTMLButtonElement | null;
+    expect(resetBtn).not.toBeNull();
+    await act(async () => {
+      resetBtn!.click();
+    });
+    const confirmBtn = container.querySelector(
+      '[data-testid="minigame-header-reset-confirm-btn"]',
+    ) as HTMLButtonElement | null;
+    expect(confirmBtn).not.toBeNull();
+    await act(async () => {
+      confirmBtn!.click();
+    });
+
+    expect(deleteSpy).toHaveBeenCalledWith(roomId, 'minesweeper');
+    expect(readElapsed()).toBe('00:00');
+
+    // 1) 未首击时推进时钟，计时器必须归零且暂停在 00:00
+    await act(async () => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(readElapsed()).toBe('00:00');
+
+    // 2) 在 deleteGameSave resolve 之前快速首击新盘面，计时器立即开始递增
+    const newFirstCell = container.querySelector('[data-testid="minesweeper-cell-4-4"]') as HTMLButtonElement | null;
+    expect(newFirstCell).not.toBeNull();
+    await act(async () => {
+      newFirstCell!.click();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(readElapsed()).toBe('00:02');
+
+    // 3) 后到的 deleteGameSave resolve 后，不得清零或停死计时器，继续推进应持续递增
+    await act(async () => {
+      resolveDelete();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(readElapsed()).toBe('00:02');
+
+    await act(async () => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(readElapsed()).toBe('00:05');
+
+    deleteSpy.mockRestore();
+    await minigameStorage.deleteGameSave(roomId, 'minesweeper');
+  });
 });
