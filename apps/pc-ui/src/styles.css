@@ -1271,7 +1271,7 @@ p { overflow-wrap: anywhere; }
 .fy-pair-count { font: 300 64px/1 "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif; letter-spacing: .02em; }
 .fy-pair-count small { font-size: var(--fs-24); color: var(--ink3); }
 .fy-pair-count-value { display: inline-block; }
-.fy-pair-hint { color: var(--ink3); font-size: var(--fs-13); margin: 8px 0 var(--space-6); }
+.fy-pair-hint { color: var(--ink2); font-size: var(--fs-13); margin: 8px 0 var(--space-6); }
 .fy-pair-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
 .fy-pair-slot { position: relative; height: 64px; min-width: 0; border: 1px dashed color-mix(in srgb, var(--ink) 16%, transparent); border-radius: var(--shape-chip); padding: 0 16px; display: flex; align-items: center; gap: 12px; color: var(--ink3); transition: all var(--dur-500) var(--ease-0d25-1d3-0d4-1); }
 .fy-pair-av { position: relative; width: 36px; height: 36px; flex: none; border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-13); }
@@ -1296,9 +1296,9 @@ p { overflow-wrap: anywhere; }
 .fy-qr-dialog.is-seats .fy-pair-qr .fy-qr-frame { width: 100%; height: 100%; padding: 0; border-radius: 0; }
 .fy-qr-dialog.is-seats .fy-pair-start { margin-top: auto; align-self: flex-end; height: 40px; padding: 0 var(--space-6); border-radius: var(--shape-cap); font-size: var(--fs-15); font-weight: var(--weight-600); opacity: .35; pointer-events: none; box-shadow: 0 6px 20px -6px color-mix(in srgb, var(--brass) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .35); }
 .fy-qr-dialog.is-seats .fy-pair-start.is-ready { opacity: 1; pointer-events: auto; animation: breathe 2.4s ease-in-out infinite; }
-.fy-pair-address-link { margin-top: 0; padding: 2px 8px; border: 0; border-radius: var(--shape-cap); background: none; color: var(--ink3); font: 12px "Noto Sans SC", sans-serif; cursor: pointer; transition: color var(--dur-200), background var(--dur-200); }
+.fy-pair-address-link { margin-top: 0; padding: 2px 8px; border: 0; border-radius: var(--shape-cap); background: none; color: var(--ink2); font: 12px "Noto Sans SC", sans-serif; cursor: pointer; transition: color var(--dur-200), background var(--dur-200); }
 .fy-pair-address-link:hover { color: var(--brass); background: color-mix(in srgb, var(--brass) 10%, transparent); }
-.fy-pair-qrhint { font-size: var(--fs-12); color: var(--ink3); text-align: center; }
+.fy-pair-qrhint { font-size: var(--fs-12); color: var(--ink2); text-align: center; }
 .fy-pair-done { height: 40px; padding: 0 var(--space-4); border-radius: var(--shape-cap); border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); background: transparent; color: var(--ink2); font: 13px "Noto Sans SC", sans-serif; }
 .fy-pair-close {
   position: absolute;

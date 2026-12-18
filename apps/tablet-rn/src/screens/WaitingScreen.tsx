@@ -1,7 +1,10 @@
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { DesignSweepLayer } from '../components/DesignOverlayLayers';
 import { useAppState } from '../data/AppStateContext';
+import { MINIGAMES_WAITING_ENTRY_ENABLED } from '../features/minigames/featureFlags';
+import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
+import { MinigameEntryButton } from '../features/minigames/shared/MinigameEntryButton';
 import { useTheme } from '../theme/ThemeContext';
 import { MotionView } from '../theme/cssMotion';
 import { alpha } from '../theme/design';
@@ -12,6 +15,7 @@ import { useAppReducedMotion } from '../theme/motion';
 import { playSfx } from '../utils/sfx';
 import { AdminTakeoverModal } from '../v2-pages/AdminTakeoverModal';
 import { WaitingView, type WaitingReadiness, type WaitingViewMode } from '../v2-pages/WaitingView';
+import { V2_LAYERS } from '../v2/layers';
 import { publicCoverRoute } from '../data/publicStoryCover';
 import { usePublicStoryCovers } from './usePublicStoryCovers';
 import { useTabletControls } from './useTabletControls';
@@ -21,6 +25,7 @@ export function WaitingScreen() {
   const app = useAppState();
   const controls = useTabletControls();
   const palette = useTheme();
+  const miniGames = useOptionalMiniGames();
   const reducedMotion = useAppReducedMotion();
   const { storyTitle, storyState, generation, sessionId, roles, cards, publicCoverUrl } = app.catalog;
   const opened = app.online && storyState === 'Ready' && !!storyTitle.trim() && roles.length > 0;
@@ -64,6 +69,12 @@ export function WaitingScreen() {
     app.enterRolePick();
   };
 
+  const showMinigameEntry =
+    MINIGAMES_WAITING_ENTRY_ENABLED &&
+    Boolean(miniGames) &&
+    !controls.settings.visible &&
+    !controls.takeoverModal.visible;
+
   return (
     <V2Screen>
       <WaitingView mode={mode} useAppBackground hostAddress={controls.address}
@@ -89,8 +100,33 @@ export function WaitingScreen() {
             }, transition]}>
             {content}
           </MotionView>
-        )} />
+        )}
+        floatingOverlay={
+          showMinigameEntry && miniGames ? (
+            <View
+              pointerEvents="box-none"
+              testID="waiting-minigame-entry-wrap"
+              style={waitingStyles.entryWrap}
+            >
+              <MinigameEntryButton
+                variant="capsule"
+                theme={palette.isDark ? 'dark' : 'light'}
+                testID="waiting-minigame-entry-btn"
+                onPress={() => miniGames.openMinigames()}
+              />
+            </View>
+          ) : null
+        } />
       <AdminTakeoverModal {...controls.takeoverModal} />
     </V2Screen>
   );
 }
+
+const waitingStyles = StyleSheet.create({
+  entryWrap: {
+    position: 'absolute',
+    left: 24,
+    bottom: 24,
+    zIndex: V2_LAYERS.floatingControl,
+  },
+});
