@@ -135,7 +135,10 @@ export function AudioProgressPill({
 
   const inferredExpired = Boolean(
     isExpiredProp ||
-      (status.error && /(?:\b404\b|\b410\b|expired|not found|gone)/i.test(status.error)),
+      status.errorKind === 'expired' ||
+      (status.errorKind == null &&
+        status.error &&
+        /(?:\b404\b|\b410\b|expired|not found|gone)/i.test(status.error)),
   );
   const isPrivate = Boolean(isPrivateProp || badge === '仅你可听');
   const duration = status.duration > 0 ? status.duration : (durationSeconds ?? 0);
@@ -201,6 +204,9 @@ export function AudioProgressPill({
     }
     playSfx('tap');
     try {
+      if (status.error) {
+        player.reload();
+      }
       player.play();
       playbackStartedRef.current = true;
     } catch {
@@ -214,7 +220,7 @@ export function AudioProgressPill({
       stopRef.current();
       return;
     }
-    if (finished) {
+    if (finished && !status.error) {
       try {
         void player.seekTo(0);
       } catch {
@@ -366,12 +372,35 @@ export function AudioProgressPill({
       ) : null}
 
       {statusMessage ? (
-        <Text
-          accessibilityRole="status"
-          style={[styles.status, { color: status.error ? palette.warn : palette.ink2, fontFamily: FONT.sans }]}
-        >
-          {statusMessage}
-        </Text>
+        status.error ? (
+          <View style={styles.statusErrorRow}>
+            <Text
+              accessibilityRole="status"
+              style={[styles.status, styles.statusErrorText, { color: palette.warn, fontFamily: FONT.sans }]}
+            >
+              {statusMessage}
+            </Text>
+            <ActionPressable
+              hitSlop={hitArea(32)}
+              accessibilityRole="button"
+              accessibilityLabel="重试加载音频"
+              testID={testId ? `${testId}-retry` : undefined}
+              style={styles.retryHit}
+              onPress={toggle}
+            >
+              <Text style={[styles.retryText, { color: palette.brass, fontFamily: FONT.sans }]}>
+                重试
+              </Text>
+            </ActionPressable>
+          </View>
+        ) : (
+          <Text
+            accessibilityRole="status"
+            style={[styles.status, { color: palette.ink2, fontFamily: FONT.sans }]}
+          >
+            {statusMessage}
+          </Text>
+        )
       ) : null}
     </View>
   );
@@ -454,5 +483,25 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontSize: 11,
     paddingHorizontal: SPACE[2],
+  },
+  statusErrorRow: {
+    marginTop: 2,
+    paddingHorizontal: SPACE[2],
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flexWrap: 'wrap',
+  },
+  statusErrorText: {
+    marginTop: 0,
+    paddingHorizontal: 0,
+  },
+  retryHit: {
+    paddingVertical: 2,
+    paddingHorizontal: 4,
+  },
+  retryText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
 });
