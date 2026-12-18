@@ -2,8 +2,8 @@ import { Image, type ImageSource } from 'expo-image';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, Ellipse, RadialGradient, Stop } from 'react-native-svg';
-import { gridCoverTitle, verticalColumns } from './fanLayout';
-import { Icon, VerticalText } from './kit';
+import { formatClueCoverNumber, resolveClueGroupLabel } from '../utils/clueIndex';
+import { Icon } from './kit';
 import { COVER, SHADOW, SONG, useV2 } from './theme';
 
 /** 一张线索卡。字段和 ClueCard、cardView() 一一对应，见 src/v2/README.md。 */
@@ -12,6 +12,8 @@ export interface V2Clue {
   group: string;
   /** sourceOrder，从 1 数 */
   order: number;
+  /** 组内唯一展示序号（缺省时使用 order）；当同组 sourceOrder 冲突或无效时由视图层分配 1..N */
+  coverNumber?: number;
   /** 正面宽高比 */
   ratio: number;
   /** 背面宽高比，没有背面时同正面 */
@@ -36,7 +38,7 @@ export const faceSide = (clue: V2Clue, turned: boolean): 'front' | 'back' | 'cov
   clue.hasBack ? (turned ? 'back' : 'front') : turned ? 'front' : 'cover';
 export const faceRatio = (clue: V2Clue) => clue.hasBack && clue.showBack ? clue.backRatio : clue.ratio;
 
-/** 卡的一面：真图，或者写着组名的卡背。 */
+/** 卡的一面：真图，或者展示唯一序号与清洗后分组名的兜底卡背（严禁输出原始路径或正文剧透）。 */
 export function ClueFace({ clue, side, image, size, height, radius, groupName, grid, allowRetry, onRetryInteract }: {
   clue: V2Clue; side: 'front' | 'back' | 'cover'; image: ClueImage; size: 'thumb' | 'full';
   height: number; radius: number; groupName: string; grid?: boolean; allowRetry?: boolean; onRetryInteract?: () => void;
@@ -59,10 +61,29 @@ export function ClueFace({ clue, side, image, size, height, radius, groupName, g
       </View>
     );
   }
-  // 稿子里小卡、扇形、放大各有一档字号
-  const normalFont = size === 'full' ? Math.min(height * 0.0933, 56 * s) : height * (height < 240 ? 0.126 : 0.1);
-  const landscape = clue.ratio > 1;
-  const font = grid ? Math.min(normalFont, height * clue.ratio * 0.5) : normalFont;
+  const cardWidth = height * faceRatio(clue);
+  const minDim = Math.max(24, Math.min(height, cardWidth));
+  const coverLabel = resolveClueGroupLabel(groupName || clue.group, undefined, groupName);
+  const coverSeq = formatClueCoverNumber(clue.coverNumber ?? clue.order);
+  const showCoverLabel = height >= 56;
+  const showDivider = !grid && height >= 140;
+  const numberFont = size === 'full'
+    ? Math.round(Math.min(minDim * 0.24, 92 * s))
+    : grid
+      ? Math.round(Math.max(18, Math.min(minDim * 0.28, 34 * s)))
+      : height < 70
+        ? Math.round(Math.max(12, minDim * 0.36))
+        : Math.round(Math.max(20, Math.min(minDim * 0.26, 66 * s)));
+  const numberLineHeight = Math.round(numberFont * 1.12);
+  const labelFont = size === 'full'
+    ? Math.round(Math.max(14, Math.min(minDim * 0.065, 24 * s)))
+    : grid
+      ? Math.round(Math.max(11, Math.min(minDim * 0.11, 14 * s)))
+      : Math.round(Math.max(11, Math.min(minDim * 0.085, 20 * s)));
+  const labelLineHeight = Math.round(labelFont * 1.3);
+  const padX = Math.max(6, Math.round(cardWidth * 0.11));
+  const padY = Math.max(4, Math.round(height * 0.09));
+  const coverGap = size === 'full' ? Math.round(14 * s) : grid ? 4 : Math.max(4, Math.round(minDim * 0.04));
   const ink = COVER.ink;
   const canRetry = !cover && Boolean(source) && (allowRetry ?? size === 'full');
   return (
@@ -75,9 +96,42 @@ export function ClueFace({ clue, side, image, size, height, radius, groupName, g
       </Svg>
       <View style={[styles.rule, { borderColor: COVER.rule }]} />
       {cover
-        ? landscape
-          ? <Text numberOfLines={grid ? 1 : 2} ellipsizeMode="tail" style={{ fontFamily: SONG, fontWeight: '600', fontSize: font, color: ink, letterSpacing: font * 0.14, maxWidth: grid ? '74%' : '84%', textAlign: 'center' }}>{groupName}</Text>
-          : <VerticalText columns={grid ? [gridCoverTitle(groupName, height, font * 1.14)] : verticalColumns(groupName, 7).slice(0, 3)} size={font} pitch={font * 1.14} columnWidth={font * 1.3} style={{ fontFamily: SONG, fontWeight: '600', color: ink }} />
+        ? (
+          <View
+            testID={`clue-cover-${clue.id}`}
+            style={[styles.coverBody, { paddingHorizontal: padX, paddingVertical: padY, gap: coverGap }]}
+          >
+            <Text
+              testID={`clue-cover-number-${clue.id}`}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.5}
+              ellipsizeMode="clip"
+              style={[
+                styles.coverNumber,
+                { fontSize: numberFont, lineHeight: numberLineHeight, color: ink },
+              ]}
+            >
+              {coverSeq}
+            </Text>
+            {showDivider && <View style={[styles.coverDivider, { backgroundColor: COVER.rule }]} />}
+            {showCoverLabel && (
+              <Text
+                testID={`clue-cover-group-${clue.id}`}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.65}
+                ellipsizeMode="tail"
+                style={[
+                  styles.coverGroup,
+                  { fontSize: labelFont, lineHeight: labelLineHeight, color: ink },
+                ]}
+              >
+                {coverLabel}
+              </Text>
+            )}
+          </View>
+        )
         : (
           <View style={styles.errorWrap}>
             <Text testID={`clue-image-error-${clue.id}`} style={{ fontFamily: SONG, fontSize: Math.max(13, height * 0.035), color: ink, textAlign: 'center' }}>
@@ -120,15 +174,16 @@ export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, i
   const dot = clue.fresh || (side !== 'cover' && !clue.seen);
   const showSeen = clue.seen && !clue.fresh;
   const width = height * faceRatio(clue);
+  const safeGroupName = resolveClueGroupLabel(groupName || clue.group, undefined, groupName);
   return (
     <Pressable testID={`grid-card-${clue.id}`} accessibilityRole="button"
-      accessibilityLabel={`${groupName} 编号 ${clue.order}${clue.fresh || !clue.seen ? '，未读' : '，已看过'}${clue.hasBack && clue.showBack ? '，背面' : ''}${clue.bookmarked ? '，已收藏' : ''}`}
+      accessibilityLabel={`${safeGroupName} 编号 ${clue.order}${clue.fresh || !clue.seen ? '，未读' : '，已看过'}${clue.hasBack && clue.showBack ? '，背面' : ''}${clue.bookmarked ? '，已收藏' : ''}`}
       onPress={() => onOpen(clue, node.current)}
       style={({ pressed }) => [styles.thumbWrap, { width },
         pressed && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.97 }] })]}>
       <View ref={node} style={[{ height, width, borderRadius: radius },
         ring ? { boxShadow: `0 0 0 3px ${c.acc}` } : shadow && { boxShadow: SHADOW.card }]}>
-        <ClueFace clue={clue} side={side} image={image} size="thumb" height={height} radius={radius} groupName={groupName} grid={grid} />
+        <ClueFace clue={clue} side={side} image={image} size="thumb" height={height} radius={radius} groupName={safeGroupName} grid={grid} />
         {clue.bookmarked && <View pointerEvents="none" testID={`bookmark-mark-${clue.id}`} style={styles.starBadge}><Icon name="starFill" size={12} color={c.acc} /></View>}
         {dot && <View testID={`fresh-${clue.id}`} style={[styles.dot, { backgroundColor: c.acc }]} />}
       </View>
@@ -158,6 +213,10 @@ const styles = StyleSheet.create({
   captionText: { fontFamily: SONG, fontWeight: '500', fontSize: 12, lineHeight: 16, fontVariant: ['tabular-nums'] },
   captionSeen: { fontFamily: SONG, fontWeight: '500', fontSize: 11, lineHeight: 16, opacity: 0.82 },
   center: { alignItems: 'center', justifyContent: 'center' },
+  coverBody: { width: '100%', alignItems: 'center', justifyContent: 'center' },
+  coverNumber: { fontFamily: SONG, fontWeight: '700', textAlign: 'center', letterSpacing: 1, fontVariant: ['tabular-nums'], maxWidth: '100%' },
+  coverDivider: { width: '28%', height: 1, opacity: 0.9 },
+  coverGroup: { fontFamily: SONG, fontWeight: '500', textAlign: 'center', letterSpacing: 1, opacity: 0.88, maxWidth: '100%' },
   errorWrap: { alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 16 },
   retryBtn: { minWidth: 72, minHeight: 36, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   retryText: { fontFamily: SONG, fontWeight: '600', fontSize: 15, lineHeight: 20 },

@@ -47,8 +47,37 @@ export interface CluesViewProps {
 }
 
 export function CluesView(p: CluesViewProps) {
-  const { c, w, h, s, tall, dt, db } = useV2();
-  const { clues, groups, groupName, matches, layout, onViewer, openId, onOpened, scope } = p;
+  const { c, w, h, s, tall, dt, db, dl, dr } = useV2();
+  const { clues: rawClues, groups, groupName, matches, layout, onViewer, openId, onOpened, scope } = p;
+  const clues = useMemo<readonly V2Clue[]>(() => {
+    const byGroup = new Map<string, V2Clue[]>();
+    for (const clue of rawClues) {
+      const list = byGroup.get(clue.group);
+      if (list) list.push(clue);
+      else byGroup.set(clue.group, [clue]);
+    }
+    const assigned = new Map<string, number>();
+    for (const list of byGroup.values()) {
+      const seenOrders = new Set<number>();
+      let needsFallbackIndex = false;
+      for (const item of list) {
+        const num = item.coverNumber ?? item.order;
+        if (!Number.isFinite(num) || num <= 0 || seenOrders.has(num)) {
+          needsFallbackIndex = true;
+          break;
+        }
+        seenOrders.add(num);
+      }
+      if (needsFallbackIndex) {
+        list.forEach((item, idx) => assigned.set(item.id, idx + 1));
+      }
+    }
+    if (assigned.size === 0) return rawClues;
+    return rawClues.map(clue => {
+      const fallback = assigned.get(clue.id);
+      return fallback !== undefined ? { ...clue, coverNumber: fallback } : clue;
+    });
+  }, [rawClues]);
   const [filter, setFilter] = useState<ClueFilter>('all');
   const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
   const [selectedRound, setSelectedRound] = useState<string | null>(null);
@@ -159,7 +188,7 @@ export function CluesView(p: CluesViewProps) {
           const next = Math.ceil(e.nativeEvent.layout.height);
           if (next > 0 && next !== filterHeight) setFilterHeight(next);
         }}
-        style={[styles.filters, { top: 78 + dt }]}
+        style={[styles.filters, { top: 78 + dt, left: 48 + dl, right: 48 + dr }]}
       >
         <View style={styles.filterLeft}>
           <Tabs testID="cards-read" items={FILTERS} value={filter} onChange={value => narrow({ read: value })} />
@@ -183,7 +212,7 @@ export function CluesView(p: CluesViewProps) {
         </View>
       </View>
       {hasFacets && (
-        <View pointerEvents="box-none" testID="cards-facet-bar" style={[styles.facetBar, { top: 130 + dt + extraFilterH }]}>
+        <View pointerEvents="box-none" testID="cards-facet-bar" style={[styles.facetBar, { top: 130 + dt + extraFilterH, left: 48 + dl, right: 48 + dr }]}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.facetRow}>
             {facets.rounds.map(r => {
               const on = activeRound === r;
@@ -409,16 +438,17 @@ function GroupRail({ groups, active, groupName, fresh, opened, count, dim, onSel
 function Grid({ groups, clues, active, image, groupName, onOpen, onGroup, topOffset = 0 }: Pick<CluesViewProps, 'groups' | 'clues' | 'image' | 'groupName'> & {
   active: string; onOpen: (clue: V2Clue, node: CardNode | null) => void; onGroup: (key: string) => void; topOffset?: number;
 }) {
-  const { c, w, h, tall, dt, db } = useV2();
+  const { c, w, h, tall, dt, db, dl, dr } = useV2();
   const [zoom, setZoom] = useState(1);
   const height = (tall ? 178 : 151) * zoom;
   const list = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const tops = useRef(new Map<string, number>());
   const target = useRef<string | null>(active);
   const pinch = Gesture.Pinch().onEnd(e => { runOnJS(setZoom)(Math.max(0.75, Math.min(1.8, zoom * e.scale))); });
+  const maxSectionWidth = Math.max(200, w - 96 - dl - dr);
   return (
     <FadeMask style={StyleSheet.absoluteFill} fades={[{ axis: 'y', stops: [
-      [0, 0], [(130 + dt + topOffset) / h, 0], [(150 + dt + topOffset) / h, 1], [1 - (100 + db) / h, 1], [1 - (50 + db) / h, 0], [1, 0],
+      [0, 0], [(130 + dt + topOffset) / h, 0], [(150 + dt + topOffset) / h, 1], [1 - (104 + db) / h, 1], [1 - (68 + db) / h, 0], [1, 0],
     ] }]}>
       <GestureDetector gesture={pinch}>
         <ScrollView ref={list} testID="cards-grid" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={64}
@@ -428,18 +458,18 @@ function Grid({ groups, clues, active, image, groupName, onOpen, onGroup, topOff
             const at = [...tops.current].filter(([, top]) => top <= y).sort((a, b) => a[1] - b[1]).pop();
             if (at) onGroup(at[0]);
           }}
-          contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 36, rowGap: 34, paddingTop: 150 + dt + topOffset, paddingHorizontal: 48, paddingBottom: 90 + db }}>
+          contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 36, rowGap: 34, paddingTop: 150 + dt + topOffset, paddingLeft: 48 + dl, paddingRight: 48 + dr, paddingBottom: 96 + db }}>
           {groups.map(({ key }) => {
             const inside = clues.filter(clue => clue.group === key);
             if (!inside.length) return null;
             return (
-              <View key={key} testID={`cards-grid-section-${key}`} style={{ maxWidth: w - 96 }}
+              <View key={key} testID={`cards-grid-section-${key}`} style={{ maxWidth: maxSectionWidth }}
                 onLayout={e => {
                   const y = e.nativeEvent.layout.y;
                   tops.current.set(key, y);
                   if (target.current === key) list.current?.scrollTo({ y: y - 150 - dt - topOffset, animated: false });
                 }}>
-                <ScreenHeading level={2} numberOfLines={1} ellipsizeMode="tail" style={{ maxWidth: w - 96, fontFamily: SONG, fontWeight: '600', fontSize: 22, lineHeight: 22, color: c.ink, marginBottom: 14 }}>{groupName(key)}</ScreenHeading>
+                <ScreenHeading level={2} numberOfLines={1} ellipsizeMode="tail" style={{ maxWidth: maxSectionWidth, fontFamily: SONG, fontWeight: '600', fontSize: 22, lineHeight: 22, color: c.ink, marginBottom: 14 }}>{groupName(key)}</ScreenHeading>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   {inside.map(clue => <ClueThumb key={clue.id} grid clue={clue} height={height} radius={7} image={image} groupName={groupName(key)} onOpen={onOpen} />)}
                 </View>

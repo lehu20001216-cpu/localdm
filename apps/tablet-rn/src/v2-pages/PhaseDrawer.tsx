@@ -10,6 +10,7 @@ import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
 import { chineseNumber } from '../v2/fanLayout';
 import { Dialog, Icon, IconButton, LiveStatusRegion, TextButton, V2Pressable } from '../v2/kit';
+import { V2_LAYERS } from '../v2/layers';
 import { MOTION, SONG, fade, mix, useV2 } from '../v2/theme';
 import { type DeviceItem } from './DevicesModal';
 import { ExtraIcon } from './icons';
@@ -282,7 +283,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
       testID="phase-drawer-overlay"
       accessibilityViewIsModal
       onTouchStart={event => { if (event.nativeEvent.touches.length > 1) cancel(); }}
-      style={[StyleSheet.absoluteFill, { zIndex: 60 }]}
+      style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.drawer }]}
     >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={handleCloseTop} label={p.isAdmin ? '关闭控场' : '关闭环节进度'} />
 
@@ -647,7 +648,7 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
       </GestureDetector>
 
       {confirmSpec && (
-        <View testID="phase-confirm-layer" pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 65 }]}>
+        <View testID="phase-confirm-layer" pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.topModal }]}>
           <BackdropBlur opacity={0.14} blurPx={10} />
           <Dialog title={confirmSpec.title} body={confirmSpec.body} onClose={() => setConfirmKind(null)}>
             <TextButton testID="phase-confirm-cancel" text="取消" onPress={() => setConfirmKind(null)} />

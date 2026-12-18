@@ -10,6 +10,7 @@ using LocalDm.App.Themes;
 using LocalDm.App.ViewModels;
 using LocalDm.App.Views;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Windowing;
 using LocalDm.Infrastructure.Storage;
 
 namespace LocalDm.App;
@@ -37,8 +38,28 @@ public partial class MainWindow
     public MainWindow()
     {
         InitializeComponent();
+        ApplyWorkAreaBounds(SystemParameters.WorkArea);
         PreviewKeyDown += OnPreviewKeyDown;
         PreviewMouseWheel += OnPreviewMouseWheel;
+    }
+
+    internal void ApplyWorkAreaBounds(Rect workArea)
+    {
+        var clamped = WindowBoundsClamp.ClampToWorkArea(
+            Width,
+            Height,
+            MinWidth,
+            MinHeight,
+            Left,
+            Top,
+            new WorkAreaRect(workArea.Left, workArea.Top, workArea.Width, workArea.Height));
+        MinWidth = clamped.MinWidth;
+        MinHeight = clamped.MinHeight;
+        Width = clamped.Width;
+        Height = clamped.Height;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = clamped.Left;
+        Top = clamped.Top;
     }
 
     /// <summary>环节面板当前是否展开（窄窗口自动收起，点表盘切换）。</summary>

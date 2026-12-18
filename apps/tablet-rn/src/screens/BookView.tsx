@@ -194,7 +194,7 @@ export function BookPageFace({
               source={src}
               nightMode={app.night}
               paperTone={paperTone}
-              contentFit="cover"
+              contentFit={isRole ? 'cover' : 'contain'}
               blurRadius={Platform.OS === 'ios' ? 12 : 7}
               style={StyleSheet.absoluteFill}
             />
@@ -228,7 +228,7 @@ export function BookPageFace({
               source={src}
               nightMode={app.night}
               paperTone={paperTone}
-              contentFit="cover"
+              contentFit="contain"
               style={StyleSheet.absoluteFill}
             />
           )
@@ -691,7 +691,16 @@ export function BookView({
   const effectivePage = effectiveHasCover && showingCover ? 0 : page;
   const minDotPage = effectiveHasCover ? 0 : 1;
 
-  const metrics = computeBookStage(width, height, insets.top);
+  const hasStageUnsealBar = Boolean(isRole && app.currentStageUnsealInfo);
+  const metrics = computeBookStage(
+    width,
+    height,
+    insets.top,
+    insets.bottom,
+    insets.left,
+    insets.right,
+    { hasStageUnsealBar },
+  );
   const s = metrics.scale;
   const r = Math.max(2, Math.round(4 * s));
 
@@ -1326,7 +1335,7 @@ export function BookView({
       </GestureDetector>
 
       {/* 右上角控制区：角色本含手写笔、全屏放大与退出书页 */}
-      <View style={[styles.topRightBar, { top: closeTop }]}>
+      <View testID="book-top-right-bar" style={[styles.topRightBar, { top: closeTop, right: 36 + insets.right }]}>
         {isRole ? (
           <>
             {effectivePage >= 1 && (Platform.OS !== 'ios' || nativePencilAvailable) ? <ActionPressable
@@ -1390,7 +1399,7 @@ export function BookView({
       {/* 书本模式手写辅助栏（原生端提供撤销/重做/长按清空；非原生端提供完整 PensBar） */}
       {isRole && effectivePage >= 1 && penBarOpen && Platform.OS !== 'ios' ? (
         nativePencilAvailable ? (
-          <View style={[styles.bookNativeBarWrap, { top: closeTop, left: 36 }]}>
+          <View style={[styles.bookNativeBarWrap, { top: closeTop, left: 36 + insets.left }]}>
             <GlassSurface borderRadius={20} style={styles.bookNativeBarGlass}>
               <View style={styles.bookNativeBarInner}>
                 {leftOpened && rightOpened && displayLeft !== null && displayRight !== null ? (
@@ -1460,7 +1469,7 @@ export function BookView({
             </GlassSurface>
           </View>
         ) : (
-          <View style={[styles.bookPensWrap, { top: closeTop + 12, left: 24 }]}>
+          <View style={[styles.bookPensWrap, { top: closeTop + 12, left: 24 + insets.left }]}>
             <PensBar
               pageNum={resolvedInkPage}
               inkPage={physicalInkPage}
@@ -1492,9 +1501,68 @@ export function BookView({
         )
       ) : null}
 
+      {/* 角色本阶段一键批量拆封入口（位于书页底部与页点条之间的预留带内，不越过停读边界） */}
+      {hasStageUnsealBar && app.currentStageUnsealInfo ? (
+        <View
+          testID="book-stage-unseal-row"
+          pointerEvents="box-none"
+          style={{
+            position: 'absolute',
+            left: metrics.barX,
+            top: metrics.stageUnsealTop,
+            width: metrics.barWidth,
+            height: metrics.stageUnsealHeight,
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 46,
+          }}
+        >
+          {!app.currentStageUnsealInfo.completed ? (
+            <ActionPressable
+              testID="book-stage-unseal-btn"
+              accessibilityRole="button"
+              accessibilityLabel={`一键拆封本阶段（至第 ${app.currentStageUnsealInfo.displayEndPage} 页）`}
+              onPress={() => {
+                playSfx('tap');
+                void app.openCurrentStage();
+              }}
+              style={{
+                paddingVertical: 9,
+                paddingHorizontal: 20,
+                borderRadius: 999,
+                backgroundColor: palette.brass,
+              }}
+            >
+              <Text style={{ fontFamily: FONT.serif, fontWeight: '600', fontSize: 15, color: palette.deep }}>
+                {`一键拆封本阶段（至第 ${app.currentStageUnsealInfo.displayEndPage} 页）`}
+              </Text>
+            </ActionPressable>
+          ) : (
+            <View
+              testID="book-stage-completed-badge"
+              style={{
+                paddingVertical: 6,
+                paddingHorizontal: 14,
+                borderRadius: 999,
+                backgroundColor: designAlpha(palette.deep, 0.82),
+                borderWidth: 1,
+                borderColor: designAlpha(palette.brass, 0.35),
+              }}
+            >
+              <Text style={{ fontFamily: FONT.serif, fontSize: 13, color: palette.ink2 }}>
+                {app.currentStageUnsealInfo.hasNextStage
+                  ? `本阶段已全部拆封（至第 ${app.currentStageUnsealInfo.displayEndPage} 页） · 等待主持人放行下一阶段`
+                  : `本阶段已全部拆封（至第 ${app.currentStageUnsealInfo.displayEndPage} 页）`}
+              </Text>
+            </View>
+          )}
+        </View>
+      ) : null}
+
       {/* 底部 600x52 液态玻璃页点拖拽条 + 悬浮页码 #tip */}
       <GestureDetector gesture={dotsGesture}>
         <View
+          testID="book-dot-bar"
           style={{
             position: 'absolute',
             left: metrics.barX,
@@ -1515,11 +1583,12 @@ export function BookView({
             shakeX={shakeX}
           />
           <Animated.View
+            testID="book-scrub-tip"
             pointerEvents="none"
             style={[
               styles.tipWrap,
               {
-                top: -58 * s,
+                top: metrics.tipTopOffset,
                 left: metrics.dotCenterX(effectivePage, pageCount, minDotPage) - 36,
               },
               tipStyle,
