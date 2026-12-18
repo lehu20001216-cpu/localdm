@@ -114,7 +114,7 @@
 | --- | --- | --- | --- | --- | --- |
 | #72 | `12-04 19:21` (`claudeAgent:f5966065`) | 流程手册无法按阶段分页 | 已实现 | `ReaderView.tsx` | 无 |
 | #73 | `12-07 09:56` (`antigravity_hanwang:66addb42`) | PC 开场流程点不掉、中间进度条遮挡文字、右半屏死黑空洞 | 已实现 | PR #106（视口与滚动容器修复） | 无 |
-| #74 | `12-07 10:47` (`antigravity_hanwang:66addb42`) | PC 端聊天字体太大，希望能自己调节字号 | 未实现 | `apps/pc-ui/src/` 无 `fontSize` / `fontScale` 调节入口 | **已单列为批次 C 待修** |
+| #74 | `12-07 10:47` (`antigravity_hanwang:66addb42`) | PC 端聊天字体太大，希望能自己调节字号 | 已实现（代码层） | `apps/pc-ui/src/narration-size.ts`、`apps/pc-ui/src/ProductionShell.tsx`、`apps/pc-ui/src/styles/live-house.css`、`apps/pc-ui/src/P5Settings.tsx`（4 档聊天字号统一覆盖历史消息、玩家气泡、系统事件、最新主持台词、本局记录及非 stage 视图） | PC 桌面实机按 4 档字号核验宽/窄窗与长消息滚动观感 |
 | #75 | `12-07 10:47` (`antigravity_hanwang:66addb42`) | PC 语音框点取消没反应、点文字框无法输入 | 已实现 | `widescreen-invariants.spec.ts` 听写测试覆盖 | 无 |
 | #76 | `12-09 17:18` (`antigravity:40fb1e4b`) | PC 聊天文字无法上滑看历史；朗读时该句消失再重现，应改为颜色逐渐变黄 | 已实现 | PR #106 + `ProductionShell.tsx` | 无 |
 | #77 | `12-09 17:18` (`antigravity:40fb1e4b`) | PC 缺少 BGM 音乐控制台（选歌、音量、播放/暂停、点击弹出式列表） | 已实现 | `apps/pc-ui/src/mock-adapter.ts`、`ProductionShell.tsx`（`BgmState`） | 桌面宿主音效外放复核 |
