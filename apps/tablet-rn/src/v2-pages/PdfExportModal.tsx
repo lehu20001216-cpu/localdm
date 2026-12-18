@@ -1,11 +1,12 @@
 import { Image, type ImageSource } from 'expo-image';
-import React, { useId } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { Platform, StyleSheet, Text, View, type ImageStyle } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import type { RolePdfExportErrorCode } from '../data/rolePdfExport';
 import { Rise, TextButton } from '../v2/kit';
+import { V2_LAYERS } from '../v2/layers';
 import { COVER, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { BackdropBlur, V2RoundButton } from './kitExtra';
 
@@ -37,6 +38,27 @@ const DIM_WEB_FILTER = { filter: 'grayscale(1) brightness(0.35)' } as ImageStyle
 export function PdfExportModal(p: PdfExportModalProps) {
   const { c, w } = useV2();
   const titleId = useId();
+  const [coverFailed, setCoverFailed] = useState(false);
+
+  const coverKey = (() => {
+    const src = p.coverSource;
+    if (typeof src === 'string') return src;
+    if (typeof src === 'number') return `asset:${src}`;
+    if (src && typeof src === 'object' && 'uri' in src && typeof src.uri === 'string') {
+      const headers = 'headers' in src && src.headers && typeof src.headers === 'object'
+        ? Object.entries(src.headers as Record<string, string>)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => `${k}:${v}`)
+            .join('|')
+        : '';
+      return headers ? `${src.uri}#${headers}` : src.uri;
+    }
+    return null;
+  })();
+
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [coverKey]);
 
   const isGenerating = p.stage === 'generating';
   const isBusy = isGenerating || Boolean(p.busy);
@@ -82,7 +104,7 @@ export function PdfExportModal(p: PdfExportModalProps) {
       accessibilityLabel={title}
       testID="pdf-export-modal"
       accessibilityViewIsModal
-      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: V2_LAYERS.modal }]}
     >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={isGenerating ? undefined : p.onClose} label="关闭导出" />
       <Rise
@@ -99,13 +121,14 @@ export function PdfExportModal(p: PdfExportModalProps) {
       >
         <View style={styles.grid}>
           <View style={[styles.coverBox, { backgroundColor: COVER.mid }]}>
-            {p.coverSource ? (
+            {p.coverSource && !coverFailed ? (
               <>
                 <Image
                   source={p.coverSource}
                   contentFit="cover"
                   transition={0}
                   cachePolicy="memory-disk"
+                  onError={() => setCoverFailed(true)}
                   style={[StyleSheet.absoluteFill, Platform.OS === 'web' ? DIM_WEB_FILTER : null]}
                 />
                 {Platform.OS !== 'web' && (
@@ -117,12 +140,13 @@ export function PdfExportModal(p: PdfExportModalProps) {
                     contentFit="cover"
                     transition={0}
                     cachePolicy="memory-disk"
+                    onError={() => setCoverFailed(true)}
                     style={styles.coverFull}
                   />
                 </View>
               </>
             ) : (
-              <View style={styles.coverFallback}>
+              <View testID="pdf-cover-fallback" style={styles.coverFallback}>
                 <Text style={{ fontFamily: SONG, fontSize: 22, fontWeight: '600', color: COVER.ink }}>
                   {p.roleName}
                 </Text>

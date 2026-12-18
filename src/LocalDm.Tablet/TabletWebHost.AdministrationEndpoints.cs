@@ -13,6 +13,8 @@ public static partial class TabletWebHost
         string? RoleId, long? ClaimEpoch, long? TransitionEpoch, string? InstanceId,
         string? TargetDeviceId, string? CorrectionId, string? AutonomyMode = null);
 
+    private sealed record AdminTakeoverRequest(string? Pin);
+
     private const int PublicCoverMaxBytes = 4 * 1024 * 1024;
 
     private static bool IsCoverLobby(ITabletContent content) =>
@@ -23,6 +25,74 @@ public static partial class TabletWebHost
         SwitchableTabletContent.ContentSnapshot? snapshot) =>
         snapshot is { State: TabletStoryState.Preparing } preparing ? preparing.WaitingCoverKey
             : (snapshot?.Inner ?? content) is PackageTabletContent current ? current.CoverKey : null;
+
+    private static void MapAdminTakeoverEndpoints(WebApplication app)
+    {
+        app.MapPost("/tablet/admin/takeover", async (TabletSpikeState state, TabletEventStream events, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
+            {
+                return Results.Json(new { ok = false, code = "NO_SESSION_KEY", message = "请先加入本局。" }, UiJson, statusCode: 401);
+            }
+
+            if (key.StartsWith("app-", StringComparison.Ordinal)
+                && string.IsNullOrWhiteSpace(context.Request.Headers[TabletSessions.SecretHeader].ToString()))
+            {
+                return Results.Json(new { ok = false, code = "INVALID_DEVICE", message = "设备凭据无效。" }, UiJson, statusCode: 403);
+            }
+
+            AdminTakeoverRequest? request;
+            try
+            {
+                request = await context.Request.ReadFromJsonAsync<AdminTakeoverRequest>(UiJson, context.RequestAborted);
+            }
+            catch
+            {
+                request = null;
+            }
+
+            if (request is null || string.IsNullOrWhiteSpace(request.Pin))
+            {
+                return Results.Json(new { ok = false, code = "INVALID_PIN", message = "请输入 6 位管理员接管码。" }, UiJson, statusCode: 400);
+            }
+
+            var result = state.TryTakeoverAdminWithPin(key, request.Pin);
+            if (result.Status == TabletSpikeState.AdminTakeoverStatus.Succeeded)
+            {
+                events.PublishEvent("state");
+                return Results.Json(new { ok = true, isAdmin = true, code = "OK", message = "已接管管理员权限。" }, UiJson);
+            }
+
+            return result.Status switch
+            {
+                TabletSpikeState.AdminTakeoverStatus.InvalidPin => Results.Json(
+                    new { ok = false, code = "INVALID_PIN", remainingAttempts = result.RemainingAttempts, message = "接管码错误。" },
+                    UiJson,
+                    statusCode: 403),
+                TabletSpikeState.AdminTakeoverStatus.LockedOut => Results.Json(
+                    new { ok = false, code = "LOCKED_OUT", remainingAttempts = 0, message = "错误次数过多，接管码已锁定，请在电脑端重新生成。" },
+                    UiJson,
+                    statusCode: 429),
+                TabletSpikeState.AdminTakeoverStatus.Expired => Results.Json(
+                    new { ok = false, code = "PIN_EXPIRED", message = "接管码已过期，请在电脑端重新生成。" },
+                    UiJson,
+                    statusCode: 410),
+                TabletSpikeState.AdminTakeoverStatus.NotActive => Results.Json(
+                    new { ok = false, code = "NO_ACTIVE_PIN", message = "电脑端未开启管理员接管码。" },
+                    UiJson,
+                    statusCode: 404),
+                TabletSpikeState.AdminTakeoverStatus.NotPersisted => Results.Json(
+                    new { ok = false, code = "STORAGE_FAILED", message = "管理员权限保存失败，请重试。" },
+                    UiJson,
+                    statusCode: 503),
+                _ => Results.Json(
+                    new { ok = false, code = "INVALID_DEVICE", message = "设备凭据无效。" },
+                    UiJson,
+                    statusCode: 403),
+            };
+        });
+    }
 
     private static void MapAdministrationEndpoints(WebApplication app)
     {

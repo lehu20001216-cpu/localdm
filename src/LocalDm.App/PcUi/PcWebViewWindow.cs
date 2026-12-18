@@ -13,6 +13,7 @@ using System.Windows.Media;
 using System.Windows.Shell;
 using System.Windows.Threading;
 using LocalDm.App.ViewModels;
+using LocalDm.Core.Windowing;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -35,9 +36,26 @@ public sealed class PcWebViewWindow : Window
     private TextBlock? _failureStatus;
     private const double FailureWidePadding = 96;
     private const double FailureNarrowPadding = 40;
-    private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource _ready = CreateReadySource();
+    private long _readyGeneration;
+    private long _activeNavigationGeneration;
+    private ulong? _activeNavigationId;
     private Task? _initialization;
     private Func<Task>? _beforeFirstSnapshot;
+    internal Func<Func<Task>?, Task>? InitializeCoreOverrideForTest { get; set; }
+    internal long CurrentReadyGenerationForTest => _readyGeneration;
+    internal Visibility FailureViewVisibilityForTest => _failureView.Visibility;
+
+    private static TaskCompletionSource CreateReadySource()
+    {
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = tcs.Task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return tcs;
+    }
     private bool _retrying;
     private bool _coreEventsWired;
     private string? _contextScriptId;
@@ -91,6 +109,7 @@ public sealed class PcWebViewWindow : Window
 #endif
         Title = "绘合 Paletale";
         Width = 1200; Height = 800; MinWidth = 320; MinHeight = 220;
+        ApplyWorkAreaBounds(SystemParameters.WorkArea);
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
         Background = Brushes.White;
@@ -165,8 +184,27 @@ public sealed class PcWebViewWindow : Window
         };
     }
 
-    // 无边框窗口最大化默认铺满整块屏幕并盖到任务栏下面；改成所在显示器的工作区。
-    private static IntPtr ClampMaximizeToWorkArea(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    internal void ApplyWorkAreaBounds(Rect workArea)
+    {
+        var clamped = WindowBoundsClamp.ClampToWorkArea(
+            Width,
+            Height,
+            MinWidth,
+            MinHeight,
+            Left,
+            Top,
+            new WorkAreaRect(workArea.Left, workArea.Top, workArea.Width, workArea.Height));
+        MinWidth = clamped.MinWidth;
+        MinHeight = clamped.MinHeight;
+        Width = clamped.Width;
+        Height = clamped.Height;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = clamped.Left;
+        Top = clamped.Top;
+    }
+
+    // 无边框窗口最大化默认铺满整块屏幕并盖到任务栏下面；改成所在显示器的工作区，并按 DPI 同步最小跟踪尺寸。
+    private IntPtr ClampMaximizeToWorkArea(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         const int WM_GETMINMAXINFO = 0x0024;
         if (msg != WM_GETMINMAXINFO || hwnd == IntPtr.Zero || lParam == IntPtr.Zero)
@@ -190,9 +228,26 @@ public sealed class PcWebViewWindow : Window
                 return IntPtr.Zero;
             }
 
+            var dpi = VisualTreeHelper.GetDpi(this);
+            var minTrack = WindowBoundsClamp.ComputeMinTrackSize(
+                MinWidth,
+                MinHeight,
+                dpi.DpiScaleX,
+                dpi.DpiScaleY,
+                workWidth,
+                workHeight);
+
             var mmi = Marshal.PtrToStructure<NativeMonitor.MinMaxInfo>(lParam);
             mmi.MaxPosition = new NativeMonitor.Pt { X = info.Work.Left - info.Monitor.Left, Y = info.Work.Top - info.Monitor.Top };
             mmi.MaxSize = new NativeMonitor.Pt { X = workWidth, Y = workHeight };
+            if (minTrack.WidthPx > 0 || minTrack.HeightPx > 0)
+            {
+                mmi.MinTrackSize = new NativeMonitor.Pt
+                {
+                    X = minTrack.WidthPx > 0 ? minTrack.WidthPx : mmi.MinTrackSize.X,
+                    Y = minTrack.HeightPx > 0 ? minTrack.HeightPx : mmi.MinTrackSize.Y,
+                };
+            }
             Marshal.StructureToPtr(mmi, lParam, false);
             handled = true;
         }
@@ -406,7 +461,34 @@ public sealed class PcWebViewWindow : Window
     public Task InitializeBrowserAsync(Func<Task>? beforeFirstSnapshot = null)
     {
         if (beforeFirstSnapshot is not null) _beforeFirstSnapshot = beforeFirstSnapshot;
-        return _initialization ??= InitializeCoreAsync(_beforeFirstSnapshot);
+        var initializer = InitializeCoreOverrideForTest ?? InitializeCoreAsync;
+        return _initialization ??= initializer(_beforeFirstSnapshot);
+    }
+
+    internal void SimulateNavigationFailedForTest(long? expectedGeneration = null)
+    {
+        if (expectedGeneration is { } gen && gen != _readyGeneration) return;
+        ShowFailure();
+        _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。"));
+    }
+
+    internal void SimulateProcessFailedForTest(long? expectedGeneration = null)
+    {
+        if (expectedGeneration is { } gen && gen != _readyGeneration) return;
+        _documentLoaded = false;
+        _coreReady = false;
+        _coreEventsWired = false;
+        _contextScriptId = null;
+        ShowFailure();
+        _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。"));
+    }
+
+    internal void SimulateNavigationSucceededForTest(long? expectedGeneration = null)
+    {
+        if (expectedGeneration is { } gen && gen != _readyGeneration) return;
+        _documentLoaded = true;
+        HideFailure();
+        _ready.TrySetResult();
     }
 
     /// <summary>从 WPF 原生启动失败页重试初始化 WebView2；已关闭或正在重试时忽略重入。</summary>
@@ -415,6 +497,10 @@ public sealed class PcWebViewWindow : Window
         if (_closed || _retrying) return false;
         _retrying = true;
         SetRetryUiState(busy: true, statusText: "正在重新初始化 PC 界面…");
+        var readyTcs = CreateReadySource();
+        var attemptGeneration = ++_readyGeneration;
+        _ready = readyTcs;
+        _activeNavigationId = null;
         try
         {
             _initialization = null;
@@ -422,15 +508,30 @@ public sealed class PcWebViewWindow : Window
             _documentLoaded = false;
             HasInitializationError = false;
             await InitializeBrowserAsync(_beforeFirstSnapshot);
-            if (_closed) return false;
+            if (_closed)
+            {
+                readyTcs.TrySetCanceled();
+                return false;
+            }
+            if (HasInitializationError || readyTcs.Task.IsFaulted || _readyGeneration != attemptGeneration)
+            {
+                ShowFailure();
+                SetRetryUiState(busy: false, statusText: "重试未成功，请确认 WebView2 与前端资源后重试。");
+                return false;
+            }
             HideFailure();
             SetRetryUiState(busy: false, statusText: null);
             return true;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            if (!_closed)
+            if (_closed)
             {
+                readyTcs.TrySetCanceled();
+            }
+            else
+            {
+                readyTcs.TrySetException(ex);
                 ShowFailure();
                 SetRetryUiState(busy: false, statusText: "重试未成功，请确认 WebView2 与前端资源后重试。");
             }
@@ -444,6 +545,7 @@ public sealed class PcWebViewWindow : Window
 
     private async Task InitializeCoreAsync(Func<Task>? beforeFirstSnapshot)
     {
+        var startReady = _ready;
         try
         {
 #if DEBUG
@@ -480,12 +582,16 @@ public sealed class PcWebViewWindow : Window
                     {
                         if (!IsAllowedDocumentSource(e.Uri)) { e.Cancel = true; return; }
                         _navigationStarted = true;
+                        _activeNavigationId = e.NavigationId;
+                        _activeNavigationGeneration = _readyGeneration;
                         return;
                     }
 #endif
                     // Only one top-level load for this endpoint lifetime; reload requires a fresh window/epoch.
                     if (_navigationStarted || !string.Equals(e.Uri, PcIpcGuard.DocumentUri, StringComparison.Ordinal)) { e.Cancel = true; return; }
                     _navigationStarted = true;
+                    _activeNavigationId = e.NavigationId;
+                    _activeNavigationGeneration = _readyGeneration;
                 };
                 core.FrameNavigationStarting += (_, e) => e.Cancel = true;
                 core.NewWindowRequested += (_, e) => e.Handled = true;
@@ -494,57 +600,78 @@ public sealed class PcWebViewWindow : Window
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
                 core.WebResourceRequested += (_, e) =>
                 {
-                    if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
+                    try
                     {
-                        Forbid(e, environment);
-                        return;
-                    }
-
-#if DEBUG
-                    if (_devUri is not null)
-                    {
-                        if (!IsAllowedDevResource(uri))
+                        if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
                         {
                             Forbid(e, environment);
                             return;
                         }
-                        if (uri.Scheme == Uri.UriSchemeHttp && ServeBackdrop(e, environment, uri)) return;
-                        if (uri.Scheme == Uri.UriSchemeHttp && ServeSeat(e, environment, uri.AbsolutePath)) return;
-                        if (uri.Scheme == Uri.UriSchemeHttp && ServeCard(e, environment, uri.AbsolutePath)) return;
-                        if (uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
+
+#if DEBUG
+                        if (_devUri is not null)
                         {
-                            ServeAudio(e, environment, uri.AbsolutePath);
+                            if (!IsAllowedDevResource(uri))
+                            {
+                                Forbid(e, environment);
+                                return;
+                            }
+                            if (uri.Scheme == Uri.UriSchemeHttp && ServeBackdrop(e, environment, uri)) return;
+                            if (uri.Scheme == Uri.UriSchemeHttp && ServeSeat(e, environment, uri.AbsolutePath)) return;
+                            if (uri.Scheme == Uri.UriSchemeHttp && ServeCard(e, environment, uri.AbsolutePath)) return;
+                            if (uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
+                            {
+                                ServeAudio(e, environment, uri.AbsolutePath);
+                            }
+                            return;
                         }
-                        return;
-                    }
 #endif
 
-                    if (uri.Scheme != "https" || uri.Host != "paletale.local" || !uri.IsDefaultPort ||
-                        uri.UserInfo.Length != 0 || uri.Query.Length != 0)
-                    {
+                        if (uri.Scheme != "https" || uri.Host != "paletale.local" || !uri.IsDefaultPort ||
+                            uri.UserInfo.Length != 0 || uri.Query.Length != 0)
+                        {
+                            Forbid(e, environment);
+                            return;
+                        }
+
+                        if (ServeBackdrop(e, environment, uri)) return;
+                        if (ServeSeat(e, environment, uri.AbsolutePath)) return;
+                        if (ServeCard(e, environment, uri.AbsolutePath)) return;
+                        if (PcStaticAsset.Resolve(_assets, uri.AbsolutePath) is { } asset)
+                        {
+                            var readResult = PcStaticAsset.ReadAsset(asset);
+                            e.Response = environment.CreateWebResourceResponse(
+                                readResult.Body is null ? null : new MemoryStream(readResult.Body, writable: false),
+                                readResult.StatusCode,
+                                readResult.ReasonPhrase,
+                                readResult.Headers);
+                            return;
+                        }
+
+                        // 本局玩家原声 / 刚录好的听写片段：同源、按需切片，不经过快照 JSON。
+                        if (uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
+                        {
+                            ServeAudio(e, environment, uri.AbsolutePath);
+                            return;
+                        }
+
                         Forbid(e, environment);
-                        return;
                     }
-
-                    if (ServeBackdrop(e, environment, uri)) return;
-                    if (ServeSeat(e, environment, uri.AbsolutePath)) return;
-                    if (ServeCard(e, environment, uri.AbsolutePath)) return;
-                    if (PcStaticAsset.Resolve(_assets, uri.AbsolutePath) is { } asset)
+                    catch (Exception)
                     {
-                        e.Response = environment.CreateWebResourceResponse(
-                            new MemoryStream(File.ReadAllBytes(asset.FilePath), writable: false), 200, "OK",
-                            "Content-Type: " + asset.ContentType);
-                        return;
+                        try
+                        {
+                            e.Response = environment.CreateWebResourceResponse(
+                                null,
+                                503,
+                                "Service Unavailable",
+                                "Content-Type: text/plain\r\nCache-Control: no-store");
+                        }
+                        catch (Exception)
+                        {
+                            // 窗口或 WebView2 内核释放期间忽略次生异常，防止未捕获异常逃出 COM 回调。
+                        }
                     }
-
-                    // 本局玩家原声 / 刚录好的听写片段：同源、按需切片，不经过快照 JSON。
-                    if (uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
-                    {
-                        ServeAudio(e, environment, uri.AbsolutePath);
-                        return;
-                    }
-
-                    Forbid(e, environment);
                 };
             }
             _epoch = Guid.NewGuid();
@@ -598,17 +725,33 @@ public sealed class PcWebViewWindow : Window
                 core.NavigationCompleted += (_, e) =>
                 {
                     if (_closed) return;
+                    if (_activeNavigationGeneration != _readyGeneration
+                        || (_activeNavigationId is { } activeNavId && e.NavigationId != activeNavId))
+                    {
+                        return;
+                    }
+                    var currentReady = _ready;
                     if (e.IsSuccess && IsAllowedDocumentSource(core.Source))
-                    { _documentLoaded = true; _ready.TrySetResult(); PublishSnapshot(force: true); }
+                    {
+                        _documentLoaded = true;
+                        HideFailure();
+                        currentReady.TrySetResult();
+                        PublishSnapshot(force: true);
+                    }
                     else
-                    { ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。")); }
+                    {
+                        ShowFailure();
+                        currentReady.TrySetException(new InvalidOperationException("PC 页面加载失败。"));
+                    }
                 };
                 core.ProcessFailed += (_, _) =>
                 {
+                    if (_closed) return;
                     _documentLoaded = false;
                     _coreReady = false;
                     _coreEventsWired = false;
                     _contextScriptId = null;
+                    _activeNavigationId = null;
                     ShowFailure();
                     _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。"));
                 };
@@ -617,9 +760,17 @@ public sealed class PcWebViewWindow : Window
             await ApplyEmulatedMotionAsync(core, _motion);
             core.Navigate(ActiveDocumentUri);
         }
-        catch
+        catch (Exception ex)
         {
-            if (!_closed) ShowFailure();
+            if (_closed)
+            {
+                startReady.TrySetCanceled();
+            }
+            else
+            {
+                startReady.TrySetException(ex);
+                ShowFailure();
+            }
             throw;
         }
     }

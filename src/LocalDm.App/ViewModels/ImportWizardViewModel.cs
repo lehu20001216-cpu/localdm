@@ -50,6 +50,7 @@ public sealed class ImportGroupRow : ObservableObject
         Name = group.Name;
         RelativePath = group.RelativePath;
         PageCount = group.PageCount;
+        IsPasswordProtected = group.IsPasswordProtected;
         FileTypeLabel = group.FileTypeLabel;
         GuessReason = group.GuessReason;
         _kind = group.Kind;
@@ -60,6 +61,8 @@ public sealed class ImportGroupRow : ObservableObject
     public string RelativePath { get; }
 
     public int PageCount { get; }
+
+    public bool IsPasswordProtected { get; }
 
     public string FileTypeLabel { get; }
 
@@ -88,7 +91,9 @@ public sealed class ImportGroupRow : ObservableObject
         }
     }
 
-    public string Summary => $"{RelativePath} · {PageCount} 页 · {FileTypeLabel}";
+    public string Summary => IsPasswordProtected
+        ? $"{RelativePath} · 受密码保护 · {FileTypeLabel}"
+        : $"{RelativePath} · {PageCount} 页 · {FileTypeLabel}";
 }
 
 /// <summary>
@@ -862,6 +867,10 @@ public sealed class ImportWizardViewModel : ObservableObject
                 "Import",
                 $"分组：{scan.Groups.Count} 组，" + string.Join("，", scan.Groups.GroupBy(g => g.Kind).Select(g => $"{g.Key}×{g.Count()}")));
         }
+        catch (DomainRuleException ex)
+        {
+            Status = ex.Message;
+        }
         catch (Exception ex) when (ex is IOException or DirectoryNotFoundException or ArgumentException)
         {
             Status = "读不了这个文件夹：" + ex.Message;
@@ -872,10 +881,19 @@ public sealed class ImportWizardViewModel : ObservableObject
         }
     }
 
-    /// <summary>② 页的提醒：角色本数与人数不一致。只提分组名。</summary>
+    /// <summary>② 页的提醒：角色本数与人数不一致、受密码保护的 PDF。只提分组名。</summary>
     private string BuildGroupWarnings(ScriptScanResult scan)
     {
         var warnings = new List<string>();
+        var passwordProtected = Groups
+            .Where(group => group.IsPasswordProtected && group.Kind != ScriptGroupKind.Ignore)
+            .Select(group => group.Name)
+            .ToArray();
+        if (passwordProtected.Length > 0)
+        {
+            warnings.Add($"检测到受密码保护的 PDF，无法导入（请先解除密码或改为“不进包”）：{string.Join("、", passwordProtected)}。");
+        }
+
         var roleCount = Groups.Count(group => group.Kind == ScriptGroupKind.Role);
         var unconfirmed = Groups.Where(group => group.Kind == ScriptGroupKind.Unconfirmed).Select(group => group.Name).ToArray();
         if (unconfirmed.Length > 0)
@@ -1829,22 +1847,35 @@ public sealed class ImportWizardViewModel : ObservableObject
         }
 
         FolderPath = storyRoot;
-        var scan = _serviceFactory().Scan(storyRoot);
-        _scan = scan;
-        ClearGroups();
-        foreach (var group in scan.Groups)
+        try
         {
-            var row = new ImportGroupRow(group);
-            if (flow.Layering.GroupKinds.TryGetValue(group.Name, out var saved) && Enum.TryParse<ScriptGroupKind>(saved, out var savedKind))
+            var scan = _serviceFactory().Scan(storyRoot);
+            _scan = scan;
+            ClearGroups();
+            foreach (var group in scan.Groups)
             {
-                row.Kind = savedKind;
-            }
-            else if (string.Equals(group.Name, flow.Layering.OrganizerGroup, StringComparison.Ordinal))
-            {
-                row.Kind = ScriptGroupKind.Organizer;
-            }
+                var row = new ImportGroupRow(group);
+                if (flow.Layering.GroupKinds.TryGetValue(group.Name, out var saved) && Enum.TryParse<ScriptGroupKind>(saved, out var savedKind))
+                {
+                    row.Kind = savedKind;
+                }
+                else if (string.Equals(group.Name, flow.Layering.OrganizerGroup, StringComparison.Ordinal))
+                {
+                    row.Kind = ScriptGroupKind.Organizer;
+                }
 
-            AddGroup(row);
+                AddGroup(row);
+            }
+        }
+        catch (DomainRuleException ex)
+        {
+            Status = ex.Message;
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or DirectoryNotFoundException or ArgumentException)
+        {
+            Status = "读不了这个文件夹：" + ex.Message;
+            return;
         }
 
         await ExtractAndDraftFromExistingAsync(flow);

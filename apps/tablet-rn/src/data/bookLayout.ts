@@ -72,6 +72,17 @@ export function stepBookSpreadWithCover(
   return Math.max(1, pair.left - 1);
 }
 
+export const BOOK_STAGE_UNSEAL_HEIGHT = 40;
+export const BOOK_STAGE_UNSEAL_EXTRA_GAP = 48;
+export const BOOK_STAGE_UNSEAL_MIN_BAND = 56;
+
+export interface BookStageOptions {
+  /** 是否在书页底部与页点条之间展示角色本阶段一键拆封栏 */
+  hasStageUnsealBar?: boolean;
+  /** 额外增加的书页底部到页点条之间的安全间距（像素） */
+  extraBarGap?: number;
+}
+
 export interface BookStageMetrics {
   scale: number;
   originX: number;
@@ -87,31 +98,77 @@ export interface BookStageMetrics {
   barTop: number;
   barWidth: number;
   barHeight: number;
+  barGap: number;
+  /** 阶段一键拆封栏在舞台中的顶部 Y 坐标（位于书页底部与页点条之间的预留带内） */
+  stageUnsealTop: number;
+  /** 阶段一键拆封栏的预留容器高度 */
+  stageUnsealHeight: number;
+  /** 拖拽页码浮标 #tip 相对 barTop 的纵向偏移（有阶段拆封栏时上移到拆封栏上方） */
+  tipTopOffset: number;
   dotCenterX: (pageNum: number, pageCount: number, minPage?: number) => number;
 }
 
 /**
- * 严格按 t3xs1 1180x820 基准几何比例缩放：
+ * 严格按 t3xs1 1180x820 基准几何比例缩放，并在顶部按钮条与底部安全区之间约束：
  * PW=460, PH=640, TOP=64, LX=130, RX=590, SPINE=550/80, BAR=290/742/600x48。
  */
-export function computeBookStage(width: number, height: number, topInset = 0): BookStageMetrics {
-  const safeW = Math.max(320, width);
+export function computeBookStage(
+  width: number,
+  height: number,
+  topInset = 0,
+  bottomInset = 0,
+  leftInset = 0,
+  rightInset = 0,
+  options?: BookStageOptions,
+): BookStageMetrics {
+  const safeW = Math.max(320, width - leftInset - rightInset);
   const safeH = Math.max(240, height);
-  const s = Math.min(safeW / 1180, safeH / 820);
-  const originX = (safeW - 1180 * s) / 2;
+  const closeTop = Math.max(36, topInset > 0 ? topInset : 36);
+  const minTop = closeTop + 40 + 12;
+  const minBottom = Math.max(12, bottomInset);
+  const availH = Math.max(160, safeH - minTop - minBottom);
+  const hasStageUnsealBar = Boolean(options?.hasStageUnsealBar);
+  const extraBarGap =
+    typeof options?.extraBarGap === 'number' && Number.isFinite(options.extraBarGap)
+      ? Math.max(0, options.extraBarGap)
+      : 0;
+  // 基准纵向堆叠：pageHeight(640) + barGap(22 或 22+48) + barHeight(48)；横向双页宽 920
+  const scaledGapBase = 22 + (hasStageUnsealBar ? BOOK_STAGE_UNSEAL_EXTRA_GAP : 0);
+  const minUnsealBand = hasStageUnsealBar ? BOOK_STAGE_UNSEAL_MIN_BAND : 0;
+  const scaledStackBase = 640 + scaledGapBase + 48;
+  const fixedBandAvail = Math.max(120, availH - minUnsealBand - extraBarGap);
+  const scaleByAvailH =
+    hasStageUnsealBar || extraBarGap > 0
+      ? Math.min(Math.max(120, availH - extraBarGap) / scaledStackBase, fixedBandAvail / (640 + 48))
+      : availH / 710;
+  const s = Math.max(
+    0.25,
+    Math.min(safeW / 1180, safeH / 820, scaleByAvailH, Math.max(280, safeW - 40) / 920),
+  );
+  const originX = leftInset + (safeW - 1180 * s) / 2;
   const originY = (safeH - 820 * s) / 2;
   const pageWidth = 460 * s;
   const pageHeight = 640 * s;
-  const minTop = topInset > 0 ? topInset + 40 : 0;
-  const top = Math.max(originY + 64 * s, minTop);
+  const barWidth = 600 * s;
+  const barHeight = 48 * s;
+  const barGap = Math.max(minUnsealBand, scaledGapBase * s) + extraBarGap;
+  const stackHeight = pageHeight + barGap + barHeight;
+  const centeredTop = minTop + Math.max(0, (availH - stackHeight) / 2);
+  const preferredTop = Math.max(originY + 64 * s, minTop);
+  const maxAllowedTop = Math.max(minTop, safeH - minBottom - stackHeight);
+  const top = Math.min(maxAllowedTop, Math.max(minTop, Math.min(preferredTop, centeredTop)));
   const leftX = originX + 130 * s;
   const rightX = originX + 590 * s;
   const spineX = originX + 550 * s;
   const spineWidth = 80 * s;
   const barX = originX + 290 * s;
-  const barTop = Math.min(safeH - 58 * s, Math.max(originY + 742 * s, top + pageHeight + 22 * s));
-  const barWidth = 600 * s;
-  const barHeight = 48 * s;
+  const barTop = top + pageHeight + barGap;
+  const stageUnsealHeight = BOOK_STAGE_UNSEAL_HEIGHT;
+  const stageUnsealTop = top + pageHeight + Math.max(0, (barGap - stageUnsealHeight) / 2);
+  const tipHeight = Math.max(28, Math.ceil(34 * s));
+  const tipTopOffset = hasStageUnsealBar
+    ? (stageUnsealTop - barTop) - tipHeight - 8
+    : -58 * s;
   return {
     scale: s,
     originX,
@@ -127,6 +184,10 @@ export function computeBookStage(width: number, height: number, topInset = 0): B
     barTop,
     barWidth,
     barHeight,
+    barGap,
+    stageUnsealTop,
+    stageUnsealHeight,
+    tipTopOffset,
     dotCenterX: (pageNum: number, pageCount: number, minPage = 1) => {
       const span = pageCount - minPage;
       if (span <= 0) return barWidth / 2;

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState as RNAppState, Platform, StyleSheet, Text, View } from 'react-native';
+import { AppState as RNAppState, Platform, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AmbientBackdrop } from './src/components/AmbientBackdrop';
@@ -20,8 +20,8 @@ import { WaitingScreen } from './src/screens/WaitingScreen';
 import { LobbyScreen } from './src/screens/LobbyScreen';
 import { V2Screen } from './src/screens/V2Screen';
 import { DisconnectConfirmModal } from './src/v2-pages/DisconnectConfirmModal';
+import { AdminNoticeBanner } from './src/v2-pages/kitExtra';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
-import { FONT } from './src/theme/fonts';
 import { ensureLocalFonts } from './src/theme/loadFonts';
 import { ensureWebFonts } from './src/theme/webFonts';
 import { AndroidSystemUi, useAndroidBack } from './src/components/androidSystemUi';
@@ -202,6 +202,7 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
   const prevStageRef = useRef<Stage>(app.stage);
   const [cacheWaitTimedOut, setCacheWaitTimedOut] = useState(false);
   const [adminNotice, setAdminNotice] = useState(false);
+  const prevIsAdminRef = useRef<boolean>(Boolean(app.isAdmin));
   const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const isSetupStage =
     app.stage === 'waitingStory' ||
@@ -214,13 +215,17 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
   }, [isSetupStage]);
 
   useEffect(() => {
+    const wasAdmin = prevIsAdminRef.current;
+    prevIsAdminRef.current = Boolean(app.isAdmin);
     if (!app.isAdmin) {
       setAdminNotice(false);
       return;
     }
-    setAdminNotice(true);
-    const timer = setTimeout(() => setAdminNotice(false), 3500);
-    return () => clearTimeout(timer);
+    if (!wasAdmin) {
+      setAdminNotice(true);
+      const timer = setTimeout(() => setAdminNotice(false), 3500);
+      return () => clearTimeout(timer);
+    }
   }, [app.isAdmin]);
 
   useAndroidBack(0, true, () => {
@@ -258,6 +263,7 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
     app.readerCacheAvailable &&
     !app.downloadSkipped &&
     !app.downloadDisabled;
+  const inShell = app.stage === 'inGame' && !waitingForCache && !showDownload;
   useEffect(() => {
     // 下载期间仍保留原选角过渡；真正进入书本后，退场清缓存不再重新挂出旧座位图。
     if (app.stage !== 'inGame' || (!waitingForCache && !showDownload)) {
@@ -283,14 +289,13 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
       ) : showDownload ? (
         <DownloadScreen />
       ) : (
-        <Shell />
+        <Shell adminNotice={adminNotice && app.isAdmin} />
       )}
-      {adminNotice && app.isAdmin && !showLobby && (
-        <View pointerEvents="none" style={{position:'absolute',top:68,alignSelf:'center',maxWidth:'90%',
-          borderRadius:18,paddingVertical:10,paddingHorizontal:18,backgroundColor:COLORS.night.bg}}>
-          <Text accessibilityLiveRegion="polite" style={{color:COLORS.night.ink,fontSize:17,fontFamily:FONT.sans}}>
-            你是管理员，由你带大家进入下一环节
-          </Text>
+      {adminNotice && app.isAdmin && !showLobby && !inShell && !disconnectConfirmOpen && !app.readingSheetOpen && !app.phaseSheetOpen && !app.roleSheetOpen && (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 45 }]}>
+          <V2Screen>
+            <AdminNoticeBanner visible />
+          </V2Screen>
         </View>
       )}
       {disconnectConfirmOpen && isSetupStage && (

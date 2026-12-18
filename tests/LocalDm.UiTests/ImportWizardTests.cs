@@ -1067,6 +1067,34 @@ public sealed class ImportWizardTests
         });
     }
 
+    [Fact]
+    public async Task Scan_with_encrypted_pdf_does_not_crash_and_reports_password_warning()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var story = Path.Combine(root.Path, "加密扫描剧本");
+            Directory.CreateDirectory(Path.Combine(story, "组织"));
+            File.WriteAllText(
+                Path.Combine(story, "组织", "加密手册.pdf"),
+                "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+                + "trailer << /Size 3 /Root 1 0 R /Encrypt 5 0 R >>\n%%EOF\n",
+                System.Text.Encoding.Latin1);
+
+            var wizard = NewWizard(root.Path);
+            wizard.FolderPath = story;
+
+            await wizard.ScanAsync();
+
+            Assert.True(wizard.IsGroupsStep);
+            var row = Assert.Single(wizard.Groups);
+            Assert.True(row.IsPasswordProtected);
+            Assert.Equal(0, row.PageCount);
+            Assert.Contains("受密码保护", row.Summary, StringComparison.Ordinal);
+            Assert.Contains("受密码保护", wizard.Status, StringComparison.Ordinal);
+        });
+    }
+
     // ===== 辅助 =====
 
     /// <summary>合成真相页里的一句话：起草结果照抄它就是剧透。</summary>

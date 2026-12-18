@@ -78,7 +78,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             return;
         }
 
-        await _initLock.WaitAsync(cancellationToken);
+        await _initLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (_initialized)
@@ -92,63 +92,63 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 Directory.CreateDirectory(directory);
             }
 
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText = LoadSchema();
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
             await EnsureColumnAsync(
                 connection,
                 "sessions",
                 "vote_round_sequence",
                 "ALTER TABLE sessions ADD COLUMN vote_round_sequence INTEGER NOT NULL DEFAULT 0;",
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
             await EnsureColumnAsync(
                 connection,
                 "sessions",
                 "backfillable_materials",
                 "ALTER TABLE sessions ADD COLUMN backfillable_materials TEXT NOT NULL DEFAULT '[]';",
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
             await EnsureColumnAsync(
                 connection,
                 "sessions",
                 "fired_storylets",
                 "ALTER TABLE sessions ADD COLUMN fired_storylets TEXT NOT NULL DEFAULT '[]';",
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
             await EnsureColumnAsync(
                 connection,
                 "sessions",
                 "elapsed_active_seconds",
                 "ALTER TABLE sessions ADD COLUMN elapsed_active_seconds INTEGER NOT NULL DEFAULT 0;",
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
             await EnsureColumnAsync(
                 connection,
                 "sessions",
                 "active_since_utc",
                 "ALTER TABLE sessions ADD COLUMN active_since_utc TEXT NULL;",
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
             await EnsureColumnAsync(
                 connection,
                 "sessions",
                 "updated_at",
                 "ALTER TABLE sessions ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;",
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
             await using (var indexCommand = connection.CreateCommand())
             {
                 indexCommand.CommandText = "CREATE INDEX IF NOT EXISTS ix_sessions_package_updated ON sessions (package_id, updated_at);";
-                await indexCommand.ExecuteNonQueryAsync(cancellationToken);
+                await indexCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
-            await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken);
+            await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken).ConfigureAwait(false);
             await EnsureColumnAsync(
                 connection,
                 "private_messages",
                 "blocks_json",
                 "ALTER TABLE private_messages ADD COLUMN blocks_json TEXT NULL;",
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
 
             await using var wal = connection.CreateCommand();
-            wal.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;";
-            await wal.ExecuteNonQueryAsync(cancellationToken);
+            wal.CommandText = "PRAGMA journal_mode=WAL;";
+            await wal.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
             _initialized = true;
         }
@@ -160,15 +160,15 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
 
     public async Task<Session?> LoadSessionAsync(string sessionId, CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         Session? session;
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = SelectSessionSql + " WHERE session_id = $id";
             command.Parameters.AddWithValue("$id", sessionId);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            session = await reader.ReadAsync(cancellationToken) ? ReadSession(reader) : null;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            session = await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? ReadSession(reader) : null;
         }
 
         if (session is null)
@@ -179,7 +179,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         await using var ledgerCommand = connection.CreateCommand();
         ledgerCommand.CommandText = "SELECT ledger_json FROM epistemic_ledger WHERE session_id = $id";
         ledgerCommand.Parameters.AddWithValue("$id", sessionId);
-        var ledgerJson = await ledgerCommand.ExecuteScalarAsync(cancellationToken) as string;
+        var ledgerJson = await ledgerCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
         return string.IsNullOrWhiteSpace(ledgerJson)
             ? session
             : session with
@@ -193,9 +193,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         string operationId,
         CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
-        return await FindReceiptAsync(connection, transaction: null, sessionId, operationId, cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        return await FindReceiptAsync(connection, transaction: null, sessionId, operationId, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<OperationReceipt?> FindReceiptAsync(
@@ -212,8 +212,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             "FROM operation_receipts WHERE session_id = $s AND operation_id = $o";
         command.Parameters.AddWithValue("$s", sessionId);
         command.Parameters.AddWithValue("$o", operationId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
@@ -237,19 +237,19 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         OperationReceipt receipt,
         CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
-            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
             try
             {
                 FaultInjector?.Invoke(TransactionFaultPoint.BeforeEventWrite);
 
                 // 1. 先按 operationId 去重：同 ID 同内容返回原结果，同 ID 不同内容返回冲突。
                 //    必须先于 revision 校验，否则重放会先撞上 STALE_REVISION 而无法返回原结果。
-                var existing = await FindReceiptAsync(connection, transaction, command.SessionId, command.OperationId, cancellationToken);
+                var existing = await FindReceiptAsync(connection, transaction, command.SessionId, command.OperationId, cancellationToken).ConfigureAwait(false);
                 if (existing is not null)
                 {
                     if (!string.Equals(existing.PayloadFingerprint, command.PayloadFingerprint(), StringComparison.Ordinal))
@@ -261,7 +261,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 }
 
                 // 2. 事务内重新确认当前 revision，避免并发/过期命令被写入
-                var actualRevision = await ReadRevisionAsync(connection, transaction, current.SessionId, cancellationToken);
+                var actualRevision = await ReadRevisionAsync(connection, transaction, current.SessionId, cancellationToken).ConfigureAwait(false);
                 if (actualRevision != command.ExpectedRevision || actualRevision != current.Revision)
                 {
                     throw new DomainRuleException(DomainErrorCode.STALE_REVISION, "当前 revision 已变化，请重新读取阶段。");
@@ -272,7 +272,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                     throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "提交后 revision 必须恰好加 1。");
                 }
 
-                await UpsertSessionAsync(connection, transaction, next, cancellationToken);
+                await UpsertSessionAsync(connection, transaction, next, cancellationToken).ConfigureAwait(false);
 
                 FaultInjector?.Invoke(TransactionFaultPoint.AfterEventWrite);
 
@@ -290,7 +290,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                     insertReceipt.Parameters.AddWithValue("$r", receipt.Revision);
                     insertReceipt.Parameters.AddWithValue("$t", (int)receipt.Type);
                     insertReceipt.Parameters.AddWithValue("$at", receipt.CommittedAtUnixMs);
-                    await insertReceipt.ExecuteNonQueryAsync(cancellationToken);
+                    await insertReceipt.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
 
                 // 3. event（安全载荷）
@@ -308,12 +308,12 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                     insertEvent.Parameters.AddWithValue("$t", (int)gameEvent.Type);
                     insertEvent.Parameters.AddWithValue("$p", gameEvent.SafePayload);
                     insertEvent.Parameters.AddWithValue("$at", gameEvent.CommittedAtUnixMs);
-                    await insertEvent.ExecuteNonQueryAsync(cancellationToken);
+                    await insertEvent.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
 
                 FaultInjector?.Invoke(TransactionFaultPoint.BeforeCommit);
 
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             catch
             {
@@ -321,11 +321,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 {
                     if (RollbackTransactionAsync is { } rollback)
                     {
-                        await rollback(transaction, CancellationToken.None);
+                        await rollback(transaction, CancellationToken.None).ConfigureAwait(false);
                     }
                     else
                     {
-                        await transaction.RollbackAsync(CancellationToken.None);
+                        await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
                     }
                 }
                 catch
@@ -344,16 +344,16 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
 
     public async Task<IReadOnlyList<GameEvent>> ReadEventsAsync(string sessionId, CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText =
             "SELECT event_id, session_id, operation_id, revision, type, safe_payload, committed_at " +
             "FROM events WHERE session_id = $s ORDER BY revision";
         command.Parameters.AddWithValue("$s", sessionId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var events = new List<GameEvent>();
-        while (await reader.ReadAsync(cancellationToken))
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             events.Add(new GameEvent
             {
@@ -373,14 +373,14 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     /// <summary>初始化或恢复时直接写入会话投影（不经过命令事务）。</summary>
     public async Task SaveSessionAsync(Session session, CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
-            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-            await UpsertSessionAsync(connection, transaction, session, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
+            await UpsertSessionAsync(connection, transaction, session, cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -395,19 +395,19 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(ledger);
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
-            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
 
             await using (var exists = connection.CreateCommand())
             {
                 exists.Transaction = transaction;
                 exists.CommandText = "SELECT 1 FROM sessions WHERE session_id = $id";
                 exists.Parameters.AddWithValue("$id", sessionId);
-                if (await exists.ExecuteScalarAsync(cancellationToken) is null)
+                if (await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null)
                 {
                     return null;
                 }
@@ -420,7 +420,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 current.Transaction = transaction;
                 current.CommandText = "SELECT ledger_json FROM epistemic_ledger WHERE session_id = $id";
                 current.Parameters.AddWithValue("$id", sessionId);
-                if (await current.ExecuteScalarAsync(cancellationToken) is string existingJson)
+                if (await current.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is string existingJson)
                 {
                     currentJson = existingJson;
                     var currentLedger = NormalizeLedger(JsonSerializer.Deserialize<EpistemicLedger>(existingJson));
@@ -472,8 +472,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 "ON CONFLICT (session_id) DO UPDATE SET ledger_json = excluded.ledger_json";
             command.Parameters.AddWithValue("$id", sessionId);
             command.Parameters.AddWithValue("$json", nextJson);
-            await command.ExecuteNonQueryAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             return ledgerToPersist;
         }
         finally
@@ -488,16 +488,16 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     /// </summary>
     public async Task DeleteSessionAsync(string sessionId, CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
-            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-            // 逐票记录也引用 sessions；同本重开会复用 session_id，必须在同一事务先清掉旧票。
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
+            // 逐票记录与阅读进度也按 session_id 隔离；同本重开会复用 session_id，必须在同一事务全部清空。
             foreach (var table in new[]
             {
-                "private_asset_dispatches", "phase_cue_playback", "secret_submissions", "tablet_vote_ballots",
+                "role_reading_progress", "private_asset_dispatches", "phase_cue_playback", "secret_submissions", "tablet_vote_ballots",
                 "checkpoint_progress", "public_messages", "private_messages", "dm_conversations",
                 "events", "operation_receipts", "epistemic_ledger", "sessions",
             })
@@ -506,10 +506,10 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 command.Transaction = transaction;
                 command.CommandText = $"DELETE FROM {table} WHERE session_id = $id";
                 command.Parameters.AddWithValue("$id", sessionId);
-                await command.ExecuteNonQueryAsync(cancellationToken);
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             lock (_publicMessagesCacheGate)
             {
                 _publicMessagesWriteEpoch++;
@@ -525,25 +525,33 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     /// <summary>把整个存档库拷成一份一致的快照（含 WAL 里还没落盘的部分），删记录前用来留底。</summary>
     public async Task BackupToAsync(string destinationPath, CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "VACUUM INTO $path";
-        command.Parameters.AddWithValue("$path", Path.GetFullPath(destinationPath));
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "VACUUM INTO $path";
+            command.Parameters.AddWithValue("$path", Path.GetFullPath(destinationPath));
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     /// <summary>登记过这个标题的全部包号（包文件可能早已不在）。</summary>
     public async Task<IReadOnlyList<string>> ListPackageIdsByTitleAsync(string title, CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT DISTINCT package_id FROM packages WHERE title = $t";
         command.Parameters.AddWithValue("$t", title);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var ids = new List<string>();
-        while (await reader.ReadAsync(cancellationToken))
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             ids.Add(reader.GetString(0));
         }
@@ -556,11 +564,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         ScriptPackage package,
         CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText =
                 "INSERT OR REPLACE INTO packages " +
@@ -573,7 +581,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             command.Parameters.AddWithValue("$c", package.PlayerCount);
             command.Parameters.AddWithValue("$val", (int)package.Validation);
             command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -593,10 +601,15 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         try
         {
             await using var connection = new SqliteConnection(_readOnlyConnectionString);
-            await connection.OpenAsync(cancellationToken);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using (var pragma = connection.CreateCommand())
+            {
+                pragma.CommandText = "PRAGMA busy_timeout=5000;";
+                await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
             await using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA quick_check";
-            var result = (string?)await command.ExecuteScalarAsync(cancellationToken);
+            var result = (string?)await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
             return string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase);
         }
         catch (SqliteException)
@@ -615,11 +628,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         DmConversationSnapshot snapshot,
         CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText =
                 "INSERT INTO dm_conversations (session_id, snapshot_json, updated_at) " +
@@ -631,7 +644,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             command.Parameters.AddWithValue(
                 "$at",
                 DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -644,13 +657,13 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         string sessionId,
         CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT snapshot_json FROM dm_conversations WHERE session_id = $s";
         command.Parameters.AddWithValue("$s", sessionId);
 
-        var json = await command.ExecuteScalarAsync(cancellationToken) as string;
+        var json = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
         if (string.IsNullOrWhiteSpace(json))
         {
             return null;
@@ -680,8 +693,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             return [];
         }
 
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText =
             "SELECT phase_id, checkpoint_id, status, hint_level_given, updated_at FROM checkpoint_progress " +
@@ -689,8 +702,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         command.Parameters.AddWithValue("$s", sessionId);
 
         var progress = new List<CheckpointProgress>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             progress.Add(new CheckpointProgress(
                 PhaseId: reader.GetString(0),
@@ -719,11 +732,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "暗表进度缺少对局、环节或节点编号。");
         }
 
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText =
                 "INSERT INTO checkpoint_progress (session_id, phase_id, checkpoint_id, status, hint_level_given, updated_at) " +
@@ -738,7 +751,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             command.Parameters.AddWithValue(
                 "$at",
                 progress.UpdatedAt.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture));
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -756,16 +769,16 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             return null;
         }
 
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText =
             "SELECT current_index, playhead_status, committed_speech_indices, last_error " +
             "FROM phase_cue_playback WHERE session_id = $s AND phase_id = $p";
         command.Parameters.AddWithValue("$s", sessionId);
         command.Parameters.AddWithValue("$p", phaseId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
@@ -796,11 +809,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "演出游标缺少对局或环节编号。");
         }
 
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText =
                 "INSERT INTO phase_cue_playback " +
@@ -819,7 +832,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             command.Parameters.AddWithValue("$ci", JsonSerializer.Serialize(cursor.CommittedSpeechIndices));
             command.Parameters.AddWithValue("$err", (object?)cursor.LastError ?? DBNull.Value);
             command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture));
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -848,17 +861,17 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(phaseId);
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText =
             "SELECT submission_id, role_id, values_json, submitted_at, revealed FROM secret_submissions " +
             "WHERE session_id = $session AND phase_id = $phase ORDER BY submission_id, role_id";
         command.Parameters.AddWithValue("$session", sessionId);
         command.Parameters.AddWithValue("$phase", phaseId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var records = new List<SecretSubmissionRecord>();
-        while (await reader.ReadAsync(cancellationToken))
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             records.Add(new SecretSubmissionRecord
             {
@@ -897,15 +910,15 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "私密提交不能为空。");
         }
 
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         var committed = false;
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
-            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
             if (!isCurrent() || !await IsSubmissionContextCurrentAsync(
-                    connection, transaction, submission.SessionId, submission.PhaseId, expectedRevision, cancellationToken))
+                    connection, transaction, submission.SessionId, submission.PhaseId, expectedRevision, cancellationToken).ConfigureAwait(false))
             {
                 return false;
             }
@@ -919,7 +932,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 revealed.Parameters.AddWithValue("$session", submission.SessionId);
                 revealed.Parameters.AddWithValue("$phase", submission.PhaseId);
                 revealed.Parameters.AddWithValue("$submission", submission.SubmissionId);
-                if (Convert.ToInt32(await revealed.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture) != 0)
+                if (Convert.ToInt32(await revealed.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) != 0)
                 {
                     return false;
                 }
@@ -940,11 +953,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 command.Parameters.AddWithValue("$role", submission.RoleId);
                 command.Parameters.AddWithValue("$values", JsonSerializer.Serialize(submission.Values));
                 command.Parameters.AddWithValue("$at", submission.SubmittedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
-                await command.ExecuteNonQueryAsync(cancellationToken);
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
             if (!await IsSubmissionContextCurrentAsync(
-                    connection, transaction, submission.SessionId, submission.PhaseId, expectedRevision, cancellationToken))
+                    connection, transaction, submission.SessionId, submission.PhaseId, expectedRevision, cancellationToken).ConfigureAwait(false))
             {
                 return false;
             }
@@ -982,15 +995,15 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         ArgumentException.ThrowIfNullOrWhiteSpace(submissionId);
         ArgumentNullException.ThrowIfNull(isCurrent);
         ArgumentNullException.ThrowIfNull(commitIfCurrent);
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         var committed = false;
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
-            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
             if (!isCurrent() || !await IsSubmissionContextCurrentAsync(
-                    connection, transaction, sessionId, phaseId, expectedRevision, cancellationToken))
+                    connection, transaction, sessionId, phaseId, expectedRevision, cancellationToken).ConfigureAwait(false))
             {
                 return false;
             }
@@ -1004,11 +1017,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 command.Parameters.AddWithValue("$session", sessionId);
                 command.Parameters.AddWithValue("$phase", phaseId);
                 command.Parameters.AddWithValue("$submission", submissionId);
-                if (await command.ExecuteNonQueryAsync(cancellationToken) == 0) return false;
+                if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0) return false;
             }
 
             if (!await IsSubmissionContextCurrentAsync(
-                    connection, transaction, sessionId, phaseId, expectedRevision, cancellationToken))
+                    connection, transaction, sessionId, phaseId, expectedRevision, cancellationToken).ConfigureAwait(false))
             {
                 return false;
             }
@@ -1050,7 +1063,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         command.Parameters.AddWithValue("$revision", expectedRevision);
         command.Parameters.AddWithValue("$playing", (int)SessionState.Playing);
         command.Parameters.AddWithValue("$paused", (int)SessionState.Paused);
-        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture) == 1;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) == 1;
     }
 
     public Task<PrivateMessage> AppendPrivateTurnAsync(
@@ -1070,7 +1083,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         IReadOnlyList<ChatMessageBlock>? assistantBlocks,
         CancellationToken cancellationToken)
     {
-        return await AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, userBlocks, assistantBlocks, null, null, cancellationToken)
+        return await AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, userBlocks, assistantBlocks, null, null, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("无条件私聊写入没有返回记录。");
     }
 
@@ -1113,12 +1126,12 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "私聊消息缺少对局、角色或文本。");
         }
 
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
-            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
             if (isCurrent is not null && !isCurrent()) return null;
 
             await using var latest = connection.CreateCommand();
@@ -1126,20 +1139,20 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             latest.CommandText = "SELECT COALESCE(MAX(sequence), 0) FROM private_messages WHERE session_id = $session AND role_id = $role";
             latest.Parameters.AddWithValue("$session", sessionId);
             latest.Parameters.AddWithValue("$role", roleId);
-            var firstSequence = Convert.ToInt64(await latest.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture) + 1;
+            var firstSequence = Convert.ToInt64(await latest.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) + 1;
             var createdAt = DateTimeOffset.UtcNow;
             var createdAtText = createdAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
 
             var serializedUserBlocks = ChatMessageBlockJson.Serialize(userBlocks);
             var serializedAssistantBlocks = ChatMessageBlockJson.Serialize(assistantBlocks);
-            await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence, "user", userText.Trim(), serializedUserBlocks, createdAtText, cancellationToken);
-            await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence + 1, "assistant", assistantText.Trim(), serializedAssistantBlocks, createdAtText, cancellationToken);
+            await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence, "user", userText.Trim(), serializedUserBlocks, createdAtText, cancellationToken).ConfigureAwait(false);
+            await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence + 1, "assistant", assistantText.Trim(), serializedAssistantBlocks, createdAtText, cancellationToken).ConfigureAwait(false);
             if (isCurrent is not null && !isCurrent()) return null;
             FaultInjector?.Invoke(TransactionFaultPoint.BeforeCommit);
             if (commitIfCurrent is null)
             {
                 FaultInjector?.Invoke(TransactionFaultPoint.BeforePrivateMessageCommit);
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             else if (!commitIfCurrent(isCurrent!, () =>
             {
@@ -1183,23 +1196,23 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "私发消息缺少对局、角色或文本。");
         }
 
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
-            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
 
             await using var latest = connection.CreateCommand();
             latest.Transaction = transaction;
             latest.CommandText = "SELECT COALESCE(MAX(sequence), 0) FROM private_messages WHERE session_id = $session AND role_id = $role";
             latest.Parameters.AddWithValue("$session", sessionId);
             latest.Parameters.AddWithValue("$role", roleId);
-            var sequence = Convert.ToInt64(await latest.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture) + 1;
+            var sequence = Convert.ToInt64(await latest.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) + 1;
             var createdAt = DateTimeOffset.UtcNow;
             await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, sequence, "assistant", text.Trim(),
-                ChatMessageBlockJson.Serialize(blocks), createdAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture), cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+                ChatMessageBlockJson.Serialize(blocks), createdAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture), cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
             return new PrivateMessage
             {
@@ -1221,17 +1234,17 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         string roleId,
         CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText =
             "SELECT sequence, role, content, created_at, blocks_json FROM private_messages " +
             "WHERE session_id = $session AND role_id = $role ORDER BY sequence";
         command.Parameters.AddWithValue("$session", sessionId);
         command.Parameters.AddWithValue("$role", roleId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var messages = new List<PrivateMessage>();
-        while (await reader.ReadAsync(cancellationToken))
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             messages.Add(new PrivateMessage
             {
@@ -1280,7 +1293,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         command.Parameters.AddWithValue("$content", content);
         command.Parameters.AddWithValue("$blocksJson", (object?)blocksJson ?? DBNull.Value);
         command.Parameters.AddWithValue("$createdAt", createdAt);
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>公开消息每页默认条数。</summary>
@@ -1311,12 +1324,12 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             throw new PublicMessageSyncException("公开消息缺少消息 ID，没有存下来。");
         }
 
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
-            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
             try
             {
                 // 1. 同一消息 ID 只存一次：重复写入返回原来那条，序号不动。
@@ -1325,10 +1338,10 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                     transaction,
                     message.SessionId,
                     message.MessageId,
-                    cancellationToken);
+                    cancellationToken).ConfigureAwait(false);
                 if (existing is not null)
                 {
-                    await transaction.CommitAsync(cancellationToken);
+                    await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
                     return existing;
                 }
 
@@ -1337,7 +1350,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                     connection,
                     transaction,
                     message.SessionId,
-                    cancellationToken);
+                    cancellationToken).ConfigureAwait(false);
                 var stored = message with { Sequence = sequence };
 
                 await using (var insert = connection.CreateCommand())
@@ -1360,16 +1373,16 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                         stored.CreatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
                     try
                     {
-                        await insert.ExecuteNonQueryAsync(cancellationToken);
+                        await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                     }
                     catch (SqliteException ex) when (IsMissingPublicMessageColumn(ex))
                     {
-                        await EnsurePublicMessageColumnsAsync(connection, transaction, cancellationToken);
-                        await insert.ExecuteNonQueryAsync(cancellationToken);
+                        await EnsurePublicMessageColumnsAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+                        await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                     }
                 }
 
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
                 lock (_publicMessagesCacheGate)
                 {
                     _publicMessagesWriteEpoch++;
@@ -1397,18 +1410,18 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             }
             catch (OperationCanceledException)
             {
-                await TryRollbackAsync(transaction);
+                await TryRollbackAsync(transaction).ConfigureAwait(false);
                 throw;
             }
             catch (PublicMessageSyncException)
             {
-                await TryRollbackAsync(transaction);
+                await TryRollbackAsync(transaction).ConfigureAwait(false);
                 throw;
             }
             catch (Exception ex)
             {
                 // 存不进去必须说清楚：界面据此显示「同步异常」，不能当成已经同步。
-                await TryRollbackAsync(transaction);
+                await TryRollbackAsync(transaction).ConfigureAwait(false);
                 throw new PublicMessageSyncException(
                     "公开消息没有存下来：同步已停住，不能继续累加。",
                     ex);
@@ -1487,11 +1500,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             startEpoch = _publicMessagesWriteEpoch;
         }
 
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var messages = await ReadPublicMessagesCoreAsync(connection, sessionId, after, limit, cancellationToken);
+            var messages = await ReadPublicMessagesCoreAsync(connection, sessionId, after, limit, cancellationToken).ConfigureAwait(false);
             if (messages.Count < limit)
             {
                 lock (_publicMessagesCacheGate)
@@ -1530,8 +1543,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         {
             try
             {
-                await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken);
-                return await ReadPublicMessagesCoreAsync(connection, sessionId, after, limit, cancellationToken);
+                await EnsurePublicMessageColumnsUnderWriteLockAsync(cancellationToken).ConfigureAwait(false);
+                return await ReadPublicMessagesCoreAsync(connection, sessionId, after, limit, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -1581,18 +1594,18 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             limit = DefaultPublicMessagePageSize;
         }
 
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await ReadPublicMessageHistoryPageCoreAsync(connection, sessionId, beforeSequence, limit, cancellationToken);
+            return await ReadPublicMessageHistoryPageCoreAsync(connection, sessionId, beforeSequence, limit, cancellationToken).ConfigureAwait(false);
         }
         catch (SqliteException ex) when (IsMissingPublicMessageColumn(ex))
         {
             try
             {
-                await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken);
-                return await ReadPublicMessageHistoryPageCoreAsync(connection, sessionId, beforeSequence, limit, cancellationToken);
+                await EnsurePublicMessageColumnsUnderWriteLockAsync(cancellationToken).ConfigureAwait(false);
+                return await ReadPublicMessageHistoryPageCoreAsync(connection, sessionId, beforeSequence, limit, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -1634,9 +1647,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             command.Parameters.AddWithValue("$before", before);
         }
         command.Parameters.AddWithValue("$limit", limit + 1);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var messages = new List<PublicMessage>();
-        while (await reader.ReadAsync(cancellationToken))
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             messages.Add(ReadPublicMessage(sessionId, reader));
         }
@@ -1665,9 +1678,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         command.Parameters.AddWithValue("$s", sessionId);
         command.Parameters.AddWithValue("$after", after);
         command.Parameters.AddWithValue("$limit", limit);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var messages = new List<PublicMessage>();
-        while (await reader.ReadAsync(cancellationToken))
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             messages.Add(ReadPublicMessage(sessionId, reader));
         }
@@ -1683,7 +1696,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     {
         try
         {
-            await transaction.RollbackAsync(CancellationToken.None);
+            await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -1706,16 +1719,16 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         command.Parameters.AddWithValue("$m", messageId);
         try
         {
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            return await reader.ReadAsync(cancellationToken)
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
                 ? ReadPublicMessage(sessionId, reader)
                 : null;
         }
         catch (SqliteException ex) when (IsMissingPublicMessageColumn(ex))
         {
-            await EnsurePublicMessageColumnsAsync(connection, transaction, cancellationToken);
-            await using var retryReader = await command.ExecuteReaderAsync(cancellationToken);
-            return await retryReader.ReadAsync(cancellationToken)
+            await EnsurePublicMessageColumnsAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+            await using var retryReader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            return await retryReader.ReadAsync(cancellationToken).ConfigureAwait(false)
                 ? ReadPublicMessage(sessionId, retryReader)
                 : null;
         }
@@ -1732,7 +1745,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         command.CommandText =
             "SELECT COALESCE(MAX(sequence), 0) + 1 FROM public_messages WHERE session_id = $s";
         command.Parameters.AddWithValue("$s", sessionId);
-        var value = await command.ExecuteScalarAsync(cancellationToken);
+        var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture);
     }
 
@@ -1786,7 +1799,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         command.Transaction = transaction;
         command.CommandText = "SELECT revision FROM sessions WHERE session_id = $s";
         command.Parameters.AddWithValue("$s", sessionId);
-        var value = await command.ExecuteScalarAsync(cancellationToken);
+        var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         if (value is null or DBNull)
         {
             throw new DomainRuleException(DomainErrorCode.STORAGE_FAILED, "会话不存在，无法提交。");
@@ -1837,14 +1850,14 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 ? activeSince.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
                 : DBNull.Value);
         command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
         await using var ledger = connection.CreateCommand();
         ledger.Transaction = transaction;
         ledger.CommandText = "INSERT OR IGNORE INTO epistemic_ledger (session_id, ledger_json) VALUES ($id, $json)";
         ledger.Parameters.AddWithValue("$id", session.SessionId);
         ledger.Parameters.AddWithValue("$json", JsonSerializer.Serialize(session.EpistemicLedger));
-        await ledger.ExecuteNonQueryAsync(cancellationToken);
+        await ledger.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private const string SelectSessionSql =
@@ -1857,13 +1870,27 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         && (ex.Message.Contains("no such column: blocks_json", StringComparison.OrdinalIgnoreCase)
             || ex.Message.Contains("no such column: host_model_label", StringComparison.OrdinalIgnoreCase));
 
+    private async Task EnsurePublicMessageColumnsUnderWriteLockAsync(CancellationToken cancellationToken)
+    {
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await EnsurePublicMessageColumnsAsync(connection, transaction: null, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
     private static async Task EnsurePublicMessageColumnsAsync(
         SqliteConnection connection, SqliteTransaction? transaction, CancellationToken cancellationToken)
     {
         await EnsureColumnAsync(connection, transaction, "public_messages", "blocks_json",
-            "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;", cancellationToken);
+            "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;", cancellationToken).ConfigureAwait(false);
         await EnsureColumnAsync(connection, transaction, "public_messages", "host_model_label",
-            "ALTER TABLE public_messages ADD COLUMN host_model_label TEXT NULL;", cancellationToken);
+            "ALTER TABLE public_messages ADD COLUMN host_model_label TEXT NULL;", cancellationToken).ConfigureAwait(false);
     }
 
     private static Task EnsureColumnAsync(
@@ -1886,9 +1913,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         info.Transaction = transaction;
         info.CommandText = $"PRAGMA table_info({tableName});";
         var hasColumn = false;
-        await using (var reader = await info.ExecuteReaderAsync(cancellationToken))
+        await using (var reader = await info.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
                 {
@@ -1903,7 +1930,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             await using var alter = connection.CreateCommand();
             alter.Transaction = transaction;
             alter.CommandText = alterSql;
-            await alter.ExecuteNonQueryAsync(cancellationToken);
+            await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -1994,15 +2021,15 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
     /// </summary>
     public async Task<IReadOnlyList<StoredSessionRef>> ListSessionsAsync(CancellationToken cancellationToken)
     {
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText =
             "SELECT session_id, package_id, package_version, manifest_hash, state, current_phase_id, revision " +
             "FROM sessions ORDER BY updated_at DESC";
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var list = new List<StoredSessionRef>();
-        while (await reader.ReadAsync(cancellationToken))
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             list.Add(new StoredSessionRef(
                 reader.GetString(0),
@@ -2032,6 +2059,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         {
             using var connection = new SqliteConnection(_readOnlyConnectionString);
             connection.Open();
+            using (var pragma = connection.CreateCommand())
+            {
+                pragma.CommandText = "PRAGMA busy_timeout=5000;";
+                pragma.ExecuteNonQuery();
+            }
             using var command = connection.CreateCommand();
             command.CommandText =
                 "SELECT package_id, MAX(updated_at) FROM sessions GROUP BY package_id";
@@ -2052,12 +2084,26 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         }
     }
 
-    private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
+    internal async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {
         var connection = new SqliteConnection(_readWriteConnectionString);
-        await connection.OpenAsync(cancellationToken);
-        return connection;
+        try
+        {
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var pragma = connection.CreateCommand();
+            pragma.CommandText = "PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;";
+            await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
+
+    private static SqliteTransaction BeginImmediateTransaction(SqliteConnection connection) =>
+        connection.BeginTransaction(deferred: false);
 
     private static EpistemicLedger NormalizeLedger(EpistemicLedger? raw)
     {
@@ -2235,17 +2281,17 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText =
             "SELECT phase_id, asset_kind, asset_id, role_id, delivery_seq, dispatched_at, played_at " +
             "FROM private_asset_dispatches WHERE session_id = $session " +
             "ORDER BY dispatched_at, phase_id, asset_kind, asset_id, role_id";
         command.Parameters.AddWithValue("$session", sessionId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var list = new List<PrivateAssetDispatchRecord>();
-        while (await reader.ReadAsync(cancellationToken))
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             list.Add(new PrivateAssetDispatchRecord(
                 sessionId,
@@ -2275,11 +2321,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "私发记录缺少对局、环节、资源或角色标识。");
         }
 
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText =
                 "INSERT OR IGNORE INTO private_asset_dispatches " +
@@ -2295,7 +2341,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             command.Parameters.AddWithValue("$playedAt", record.PlayedAt is { } played
                 ? played.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)
                 : DBNull.Value);
-            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
         }
         finally
         {
@@ -2318,11 +2364,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             return;
         }
 
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             var playedAtText = playedAt.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
             if (!string.IsNullOrWhiteSpace(phaseId))
@@ -2338,7 +2384,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 command.Parameters.AddWithValue("$asset", cueId);
                 command.Parameters.AddWithValue("$role", roleId);
                 command.Parameters.AddWithValue("$playedAt", playedAtText);
-                await command.ExecuteNonQueryAsync(cancellationToken);
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -2349,7 +2395,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 command.Parameters.AddWithValue("$asset", cueId);
                 command.Parameters.AddWithValue("$role", roleId);
                 command.Parameters.AddWithValue("$playedAt", playedAtText);
-                await command.ExecuteNonQueryAsync(cancellationToken);
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         finally
@@ -2374,11 +2420,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         var clamped = ReadingSettings.Clamp(settings);
         var safeOffset = Math.Max(0, characterOffset);
 
-        await InitializeAsync(cancellationToken);
-        await _writeLock.WaitAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText =
                 "INSERT INTO role_reading_progress " +
@@ -2403,7 +2449,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             command.Parameters.AddWithValue("$sourcePage", clamped.SourcePageNumber);
             command.Parameters.AddWithValue("$columns", clamped.Columns);
             command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -2421,16 +2467,16 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             return null;
         }
 
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText =
             "SELECT session_id, role_id, character_offset, font_size, line_spacing, focus_mode, prefer_text, source_page_number, columns, updated_at " +
             "FROM role_reading_progress WHERE session_id = $session AND role_id = $role";
         command.Parameters.AddWithValue("$session", sessionId);
         command.Parameters.AddWithValue("$role", roleId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
@@ -2447,16 +2493,16 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             return new Dictionary<string, RoleReadingProgressRecord>(StringComparer.Ordinal);
         }
 
-        await InitializeAsync(cancellationToken);
-        await using var connection = await OpenAsync(cancellationToken);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText =
             "SELECT session_id, role_id, character_offset, font_size, line_spacing, focus_mode, prefer_text, source_page_number, columns, updated_at " +
             "FROM role_reading_progress WHERE session_id = $session";
         command.Parameters.AddWithValue("$session", sessionId);
         var result = new Dictionary<string, RoleReadingProgressRecord>(StringComparer.Ordinal);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             var record = ReadRoleReadingProgress(reader);
             result[record.RoleId] = record;

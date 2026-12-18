@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
@@ -32,6 +33,18 @@ public sealed partial class PackageTabletContent : ITabletContent
 
     public PackageTabletContent(ScriptPackage package, string assetRoot, string? gameId = null,
         Func<byte[], ISeatCrop, byte[]?>? thumbnail = null, string? packagePath = null)
+        : this(package, assetRoot, gameId, thumbnail, packagePath, precomputedClueGroups: null, precomputedReadingStages: null)
+    {
+    }
+
+    private PackageTabletContent(
+        ScriptPackage package,
+        string assetRoot,
+        string? gameId,
+        Func<byte[], ISeatCrop, byte[]?>? thumbnail,
+        string? packagePath,
+        ClueGroupOrganizationPlan? precomputedClueGroups,
+        IReadOnlyDictionary<string, IReadOnlyList<RoleReadingStage>>? precomputedReadingStages)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentException.ThrowIfNullOrWhiteSpace(assetRoot);
@@ -51,6 +64,7 @@ public sealed partial class PackageTabletContent : ITabletContent
             throw new InvalidOperationException("这个剧本包的平板清单版本已过期，要重新准备后才能上平板。");
         }
 
+        (_manifest, ClueGroups) = ResolveOrganizedClueGroups(_manifest, packagePath, _assetRoot, precomputedClueGroups);
         Cards = TabletQueries.BuildCatalog(_manifest);
 
         Roles = package.Roles.Select(role => PublicRole(role.RoleId)).ToArray();
@@ -63,6 +77,271 @@ public sealed partial class PackageTabletContent : ITabletContent
         _roleSourcePages = RoleBookSourceIndex.For(package).Pages;
         RoleBooks = BuildRoleBooks(package, _roleSourcePages);
         LoadReviewedRounds(packagePath);
+        LoadOrAnalyzeReadingStages(package, packagePath, precomputedReadingStages);
+    }
+
+    /// <summary>
+    /// 异步构造平板内容：当注入可用 <see cref="IMagpieGateway"/> 且未命中本地指纹缓存时，
+    /// 真实调用 <see cref="ClueGroupOrganizer.OrganizeAsync"/> 与 <see cref="RoleStopPointAnalyzer.AnalyzeAsync"/> 并落盘缓存；
+    /// 无可用模型或离线时自动降级至确定性规则兜底。
+    /// </summary>
+    public static async Task<PackageTabletContent> CreateAsync(
+        ScriptPackage package,
+        string assetRoot,
+        string? gameId = null,
+        Func<byte[], ISeatCrop, byte[]?>? thumbnail = null,
+        string? packagePath = null,
+        IMagpieGateway? gateway = null,
+        string? modelId = null,
+        string? modelProvider = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        ArgumentException.ThrowIfNullOrWhiteSpace(assetRoot);
+
+        var fullAssetRoot = Path.GetFullPath(assetRoot);
+        var manifest = package.Tablet
+            ?? throw new InvalidOperationException("这个剧本包没有平板清单，要重新准备后才能上平板。");
+
+        ClueGroupOrganizationPlan? precomputedGroups = null;
+        Dictionary<string, IReadOnlyList<RoleReadingStage>>? precomputedStages = null;
+
+        if (gateway is not null && !string.IsNullOrWhiteSpace(modelId))
+        {
+            var groupKeys = manifest.Groups.Keys
+                .Concat(manifest.Cards.Values.Select(c => c.GroupName))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            var allAiOrganized = groupKeys.Length > 0 && groupKeys.All(key =>
+                manifest.Groups.TryGetValue(key, out var st) &&
+                st.SortOrder.HasValue &&
+                ClueGroupOrganizer.IsCleanDisplayName(st.DisplayName) &&
+                string.Equals(st.OrganizationSource, "ai", StringComparison.OrdinalIgnoreCase));
+            if (groupKeys.Length > 0 && !allAiOrganized)
+            {
+                var inputs = BuildClueGroupInputs(manifest, groupKeys);
+                var groupsCachePath = ResolveCachePath(packagePath, fullAssetRoot, ".clue-groups.json", "clue-groups.json");
+                var organizer = new ClueGroupOrganizer(gateway);
+                precomputedGroups = await organizer.OrganizeAsync(
+                    inputs,
+                    modelId: modelId,
+                    modelProvider: modelProvider,
+                    cachePath: groupsCachePath,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            var rolePages = RoleBookSourceIndex.For(package).Pages;
+            if (rolePages.Count > 0)
+            {
+                var spanById = package.Spans.ToDictionary(s => s.SpanId, StringComparer.Ordinal);
+                var stopPointsCachePath = ResolveCachePath(packagePath, fullAssetRoot, ".stop-points.json", "stop-points.json");
+                var analyzer = new RoleStopPointAnalyzer(gateway);
+                precomputedStages = new Dictionary<string, IReadOnlyList<RoleReadingStage>>(StringComparer.Ordinal);
+                foreach (var (roleId, pages) in rolePages)
+                {
+                    if (pages.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var pageInputs = BuildStopPointPageInputs(pages, spanById);
+                    var plan = await analyzer.AnalyzeAsync(
+                        roleId,
+                        pageInputs,
+                        package.Identity,
+                        modelId: modelId,
+                        modelProvider: modelProvider,
+                        cachePath: stopPointsCachePath,
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                    if (plan.Stages.Count > 0)
+                    {
+                        precomputedStages[roleId] = plan.Stages;
+                    }
+                }
+            }
+        }
+
+        return new PackageTabletContent(
+            package,
+            fullAssetRoot,
+            gameId,
+            thumbnail,
+            packagePath,
+            precomputedGroups,
+            precomputedStages);
+    }
+
+    public IReadOnlyList<OrganizedClueGroup> ClueGroups { get; }
+
+    private readonly Dictionary<string, IReadOnlyList<RoleReadingStage>> _readingStages = new(StringComparer.Ordinal);
+
+    public IReadOnlyList<RoleReadingStage> ReadingStagesFor(string roleId) =>
+        _readingStages.GetValueOrDefault(roleId) ?? [];
+
+    private static string ResolveCachePath(string? packagePath, string assetRoot, string sidecarSuffix, string assetFileName) =>
+        !string.IsNullOrWhiteSpace(packagePath)
+            ? packagePath + sidecarSuffix
+            : Path.Combine(assetRoot, assetFileName);
+
+    private static ClueGroupInput[] BuildClueGroupInputs(TabletManifest manifest, IReadOnlyList<string> groupKeys) =>
+        groupKeys
+            .Select(key =>
+            {
+                var groupCards = manifest.Cards.Values.Where(c => c.GroupName == key).ToArray();
+                var firstOrder = groupCards.Length > 0 ? groupCards.Min(c => c.SourceOrder) : int.MaxValue;
+                var samples = groupCards.OrderBy(c => c.SourceOrder).Take(4).Select(c => c.DisplayName).ToArray();
+                return new ClueGroupInput(key, firstOrder, samples);
+            })
+            .ToArray();
+
+    private static List<RoleStopPointPageInput> BuildStopPointPageInputs(
+        IReadOnlyList<RoleSourcePage> pages,
+        IReadOnlyDictionary<string, SourceSpan> spanById)
+    {
+        var pageInputs = new List<RoleStopPointPageInput>(pages.Count);
+        for (var i = 0; i < pages.Count; i++)
+        {
+            var pageText = string.Join(
+                "\n",
+                pages[i].SpanIds
+                    .Select(id => spanById.TryGetValue(id, out var span) ? span.OriginalText : string.Empty)
+                    .Where(t => !string.IsNullOrWhiteSpace(t)));
+            pageInputs.Add(new RoleStopPointPageInput(i + 1, pageText));
+        }
+
+        return pageInputs;
+    }
+
+    private static (TabletManifest Manifest, IReadOnlyList<OrganizedClueGroup> Groups) ResolveOrganizedClueGroups(
+        TabletManifest manifest,
+        string? packagePath,
+        string assetRoot,
+        ClueGroupOrganizationPlan? precomputedPlan)
+    {
+        if (manifest.Groups.Count == 0 && manifest.Cards.Count == 0)
+        {
+            return (manifest, []);
+        }
+
+        var groupKeys = manifest.Groups.Keys
+            .Concat(manifest.Cards.Values.Select(c => c.GroupName))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        var allPreOrganized = groupKeys.Length > 0 && groupKeys.All(key =>
+            manifest.Groups.TryGetValue(key, out var st) &&
+            st.SortOrder.HasValue &&
+            ClueGroupOrganizer.IsCleanDisplayName(st.DisplayName));
+        var allAiOrganized = allPreOrganized && groupKeys.All(key =>
+            string.Equals(manifest.Groups[key].OrganizationSource, "ai", StringComparison.OrdinalIgnoreCase));
+
+        // 仅在没有外部预计算方案且所有组已由 AI 整理时直接沿用清单；
+        // 离线 heuristic 兜底结果允许被新传入的 AI 预计算方案或本地 AI 缓存升级。
+        if (precomputedPlan is null && allAiOrganized)
+        {
+            var pre = groupKeys
+                .Select(key =>
+                {
+                    var st = manifest.Groups[key];
+                    return new OrganizedClueGroup
+                    {
+                        RawKey = key,
+                        DisplayName = st.DisplayName!.Trim(),
+                        SortOrder = st.SortOrder!.Value,
+                    };
+                })
+                .OrderBy(g => g.SortOrder)
+                .ThenBy(g => g.RawKey, StringComparer.Ordinal)
+                .ToArray();
+            return (manifest, pre);
+        }
+
+        var inputs = BuildClueGroupInputs(manifest, groupKeys);
+        var fingerprint = ClueGroupOrganizer.ComputeGroupsFingerprint(inputs);
+        var cachePath = ResolveCachePath(packagePath, assetRoot, ".clue-groups.json", "clue-groups.json");
+
+        ClueGroupOrganizationPlan? plan = precomputedPlan;
+        if (plan is null)
+        {
+            var cached = ClueGroupOrganizer.TryLoadFromCache(cachePath, fingerprint);
+            if (cached is not null && string.Equals(cached.Source, "ai", StringComparison.OrdinalIgnoreCase))
+            {
+                plan = cached;
+            }
+            else if (allPreOrganized)
+            {
+                var pre = groupKeys
+                    .Select(key =>
+                    {
+                        var st = manifest.Groups[key];
+                        return new OrganizedClueGroup
+                        {
+                            RawKey = key,
+                            DisplayName = st.DisplayName!.Trim(),
+                            SortOrder = st.SortOrder!.Value,
+                        };
+                    })
+                    .OrderBy(g => g.SortOrder)
+                    .ThenBy(g => g.RawKey, StringComparer.Ordinal)
+                    .ToArray();
+                return (manifest, pre);
+            }
+            else
+            {
+                plan = cached ?? ClueGroupOrganizer.OrganizeFallback(inputs);
+            }
+        }
+
+        var updatedGroups = new Dictionary<string, TabletGroupPreparationState>(manifest.Groups, StringComparer.Ordinal);
+        foreach (var item in plan.Groups)
+        {
+            if (updatedGroups.TryGetValue(item.RawKey, out var state))
+            {
+                updatedGroups[item.RawKey] = state with
+                {
+                    DisplayName = item.DisplayName,
+                    SortOrder = item.SortOrder,
+                    OrganizationSource = plan.Source,
+                };
+            }
+        }
+
+        return (manifest with { Groups = updatedGroups }, plan.Groups);
+    }
+
+    private void LoadOrAnalyzeReadingStages(
+        ScriptPackage package,
+        string? packagePath,
+        IReadOnlyDictionary<string, IReadOnlyList<RoleReadingStage>>? precomputedStages)
+    {
+        var spanById = package.Spans.ToDictionary(s => s.SpanId, StringComparer.Ordinal);
+        var cachePath = ResolveCachePath(packagePath, _assetRoot, ".stop-points.json", "stop-points.json");
+
+        foreach (var (roleId, pages) in _roleSourcePages)
+        {
+            if (pages.Count == 0)
+            {
+                continue;
+            }
+
+            if (precomputedStages is not null &&
+                precomputedStages.TryGetValue(roleId, out var precomputed) &&
+                precomputed.Count > 0)
+            {
+                _readingStages[roleId] = precomputed;
+                continue;
+            }
+
+            var pageInputs = BuildStopPointPageInputs(pages, spanById);
+            var fingerprint = RoleStopPointAnalyzer.ComputeContentFingerprint(package.Identity, roleId, pageInputs);
+            var plan = RoleStopPointAnalyzer.TryLoadFromCache(cachePath, roleId, fingerprint)
+                ?? RoleStopPointAnalyzer.AnalyzeFallback(roleId, pageInputs, package.Identity);
+
+            if (plan.Stages.Count > 0)
+            {
+                _readingStages[roleId] = plan.Stages;
+            }
+        }
     }
 
     private readonly Dictionary<string, byte[]> _seatImages = new(StringComparer.Ordinal);
@@ -406,16 +685,32 @@ public sealed partial class PackageTabletContent : ITabletContent
         return true;
     }
 
-    public IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(string roleId)
+    public IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(
+        string roleId,
+        int? maxRoleSourcePage = null,
+        bool includeRoleTruthPages = false)
     {
         var items = new List<TabletReaderManifestItem>();
 
         if (_roleSourcePages.TryGetValue(roleId, out var pages))
         {
-            for (var index = 0; index < pages.Count; index++)
+            HashSet<int>? hiddenTruthPages = null;
+            if (!includeRoleTruthPages
+                && RoleBooks.TryGetValue(roleId, out var book)
+                && book.TruthSourcePages.Count > 0)
             {
+                hiddenTruthPages = book.TruthSourcePages.ToHashSet();
+            }
+
+            var limit = maxRoleSourcePage.HasValue
+                ? Math.Min(pages.Count, Math.Max(0, maxRoleSourcePage.Value))
+                : pages.Count;
+            for (var index = 0; index < limit; index++)
+            {
+                var pageNumber = index + 1;
+                if (hiddenTruthPages is not null && hiddenTruthPages.Contains(pageNumber)) continue;
                 if (pages[index].Asset is not { } asset) continue;
-                items.Add(Item($"/tablet/role/source/{index + 1}", asset));
+                items.Add(Item($"/tablet/role/source/{pageNumber}", asset));
             }
         }
 

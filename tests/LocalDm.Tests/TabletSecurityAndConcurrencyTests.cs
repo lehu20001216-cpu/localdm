@@ -66,9 +66,9 @@ public sealed class TabletSecurityAndConcurrencyTests
 
         Assert.Equal(HttpStatusCode.OK, (await app.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
 
-        // 原图接口不按翻开进度拦：导出 PDF 要全部页，盖页只在平板上做（2026-11-21 用户决定）。
-        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+        // 未翻页（openedPages == 0）时，原图接口必须拒绝未拆封页（403）。
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
         // 未翻页（openedPages == 0）时：role/book 不给任何带页码的章节/块。
         using (var book0 = JsonDocument.Parse(await app.GetStringAsync("/tablet/role/book", ct)))
@@ -429,7 +429,7 @@ public sealed class TabletSecurityAndConcurrencyTests
                 $"&claimEpoch={meta.RootElement.GetProperty("claimEpoch").GetInt64()}" +
                 $"&transitionEpoch={meta.RootElement.GetProperty("transitionEpoch").GetInt64()}" +
                 $"&instanceId={meta.RootElement.GetProperty("instanceId").GetString()}";
-            // 未拆封也能导出，正常第一页不受影响。
+            // R2：未拆封也能导出全部页，正常第一页不受影响。
             using var first = await client.GetAsync("/tablet/role/export/1?" + query, ct);
             Assert.Equal(HttpStatusCode.OK, first.StatusCode);
             Assert.Equal(new byte[] { 1, 1 }, await first.Content.ReadAsByteArrayAsync(ct));
@@ -1136,6 +1136,59 @@ public sealed class TabletSecurityAndConcurrencyTests
 
     private static string Sha256Hex(ReadOnlySpan<byte> bytes) =>
         Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+
+    [Fact]
+    public async Task CurrentSessionPublicFeedSource_epistemic_ledger_update_does_not_block_on_busy_dispatcher()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var sta = StaDispatcherHost.Start(ct);
+        var dispatcher = sta.Dispatcher;
+        using var uiBlocked = new ManualResetEventSlim();
+        using var releaseUi = new ManualResetEventSlim();
+
+        var root = Path.Combine(Path.GetTempPath(), $"localdm-ledger-dispatcher-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var store = new LocalDm.Infrastructure.Storage.SessionStore(Path.Combine(root, "sessions.db"));
+            await store.InitializeAsync(ct);
+            var pkg = SyntheticPackage.Create();
+            var session = SyntheticPackage.NewSession("session-ledger-ui");
+            await store.SaveSessionAsync(session, ct);
+
+            var sessionView = await dispatcher.InvokeAsync(() =>
+            {
+                var vm = new SessionViewModel(new CommandDispatcher(store));
+                vm.Attach(pkg, session);
+                return vm;
+            });
+            var feedSource = new CurrentSessionPublicFeedSource(store, sessionView, dispatcher);
+
+            _ = dispatcher.BeginInvoke(() =>
+            {
+                uiBlocked.Set();
+                releaseUi.Wait(TimeSpan.FromSeconds(10));
+            });
+            Assert.True(uiBlocked.Wait(TimeSpan.FromSeconds(5), ct));
+
+            var updateTask = Task.Run(
+                () => feedSource.SetRoleBookPageProgressAsync(session.SessionId, "role-1", 4, ct),
+                ct);
+            var completed = await Task.WhenAny(updateTask, Task.Delay(TimeSpan.FromSeconds(5), ct));
+            Assert.Same(updateTask, completed);
+            Assert.True(await updateTask);
+
+            releaseUi.Set();
+            await dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background, ct);
+            Assert.Equal(4, sessionView.ReadSnapshot().Session!.EpistemicLedger.RoleBookProgressByRole["role-1"]);
+        }
+        finally
+        {
+            releaseUi.Set();
+            sta.Dispose();
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
 
     private static string Project(string projectFileName)
     {

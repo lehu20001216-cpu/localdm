@@ -13,7 +13,7 @@ public static partial class TabletWebHost
             CancellationToken, Task<(TabletTaskIdentity Identity, ITabletContent? Content)>> invoke,
         ITabletImageScaler? imageScaler = null)
     {
-        // 已通过设备认证并加入当前局即可读取，不要求认领角色。
+        // V1：已通过设备认证并加入当前局即可读取独立手册与独立真相页，不要求认领角色或揭秘。
         async Task<IResult> ReadPage(int page, bool truth, TabletSpikeState state, IPublicFeedSource source, TabletImagePipeline pipeline, HttpContext context)
         {
             var key = TabletSessions.KeyFor(context);

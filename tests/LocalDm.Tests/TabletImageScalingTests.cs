@@ -253,6 +253,7 @@ public sealed class TabletImageScalingTests : IDisposable
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "scaledevice0000000001");
             Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
 
             var cases = new (string Path, byte[] Original, int ExpectedW, int ExpectedH)[]
             {

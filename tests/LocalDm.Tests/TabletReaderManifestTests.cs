@@ -75,6 +75,11 @@ public sealed class TabletReaderManifestTests
                 await client.GetAsync("/", ct);
                 Assert.False((await client.GetAsync("/tablet/reader/manifest", ct)).IsSuccessStatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=a", null, ct)).StatusCode);
+                using (var sealedDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct)))
+                {
+                    Assert.Empty(sealedDoc.RootElement.GetProperty("items").EnumerateArray());
+                }
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
                 using var doc = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct));
                 var item = Assert.Single(doc.RootElement.GetProperty("items").EnumerateArray());
                 Assert.Equal("/tablet/role/source/1", item.GetProperty("path").GetString());

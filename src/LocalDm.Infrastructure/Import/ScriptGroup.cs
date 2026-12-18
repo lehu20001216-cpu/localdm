@@ -40,11 +40,47 @@ public sealed record ScriptGroup
     /// <summary>
     /// 页数：PDF 按文件内页数算，图片一张一页。
     /// 这是 ② 页显示的数字，也是识别进度的分母，不能按文件个数算。
+    /// 受密码保护的 PDF 不会在此处抛异常，页数记为 0 并由 <see cref="IsPasswordProtected"/> 标记。
     /// </summary>
-    public int PageCount => _pageCount ??= Files.Sum(
-        path => ScriptFileTypes.IsPdf(path) ? ScriptImportService.CountPdfPages(path) : 1);
+    public int PageCount => EnsurePdfStats().PageCount;
 
-    private int? _pageCount;
+    /// <summary>分组中是否包含受密码保护的 PDF 文件。</summary>
+    public bool IsPasswordProtected => EnsurePdfStats().IsPasswordProtected;
+
+    private (int PageCount, bool IsPasswordProtected)? _pdfStats;
+
+    private (int PageCount, bool IsPasswordProtected) EnsurePdfStats()
+    {
+        if (_pdfStats is { } cached)
+        {
+            return cached;
+        }
+
+        var totalPages = 0;
+        var passwordProtected = false;
+        foreach (var path in Files)
+        {
+            if (ScriptFileTypes.IsPdf(path))
+            {
+                var inspection = ScriptImportService.InspectPdf(path);
+                if (inspection.IsEncrypted)
+                {
+                    passwordProtected = true;
+                }
+                else
+                {
+                    totalPages += inspection.PageCount;
+                }
+            }
+            else
+            {
+                totalPages += 1;
+            }
+        }
+
+        _pdfStats = (totalPages, passwordProtected);
+        return _pdfStats.Value;
+    }
 
     /// <summary>类别：扫描时猜的，导入的人可改。</summary>
     public ScriptGroupKind Kind { get; init; } = ScriptGroupKind.Unconfirmed;

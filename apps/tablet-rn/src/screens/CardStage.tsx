@@ -7,7 +7,7 @@ import { BlurView } from 'expo-blur';
 import { useAndroidBack } from '../components/androidSystemUi';
 import * as Haptics from 'expo-haptics';
 import { usePresentedCard } from '../components/usePresentedCard';
-import { groupLabel, groupPath, matchesClue, type ReadFilter } from '../utils/clueIndex';
+import { groupPath, matchesClue, resolveClueGroupLabel, type ReadFilter } from '../utils/clueIndex';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
@@ -568,7 +568,7 @@ export function CardStage() {
                     backgroundColor: palette.bg, flexDirection: 'row', alignItems: 'center', gap: SPACE[3] }}>
                   <Text numberOfLines={2} adjustsFontSizeToFit
                     style={{ flex: 1, color: palette.ink, fontFamily: FONT.serif, fontSize: TYPE_SCALE.section, fontWeight: '600' }}>
-                    {groupLabel(section)}
+                    {resolveClueGroupLabel(section, app.catalog.clueGroups, rows[0]?.[0]?.card.groupDisplayName)}
                   </Text>
                   <Text style={[{ color: palette.ink2, fontSize: TYPE_SCALE.tabular }, FONT.tabularNums]}>{count} 张</Text>
                 </View>,
@@ -822,7 +822,7 @@ export function CardStage() {
           borderRadius: SHAPE.card, backgroundColor: palette.panel, paddingLeft: SPACE[3], gap: SPACE[2] }]}>
           <Text style={{ color: palette.ink, fontSize: TYPE_SCALE.body }}>再点一张并排</Text>
           <Text numberOfLines={1} style={{ flex: 1, color: palette.ink2, fontSize: TYPE_SCALE.meta }}>
-            {groupLabel(pin.groupName)}　编号 {pin.sourceOrder}
+            {resolveClueGroupLabel(pin.groupName, app.catalog.clueGroups, pin.groupDisplayName)}　编号 {pin.sourceOrder}
           </Text>
           <ActionPressable style={styles.tool} accessibilityRole="button" accessibilityLabel="取消并排"
             onPress={() => setPair(null)}>
@@ -959,7 +959,7 @@ const GridCardCell = React.memo(function GridCardCell({
       testID={(grid ? 'grid-card-' : 'scene-card-') + card.cardId}
       {...toggleButtonA11y(grid ? selected : active)}
       accessibilityLabel={
-        formatCardDisplayTitle(card) + (!seen || fresh ? '，未读' : '，已看过') + (showBack ? '，背面' : '')
+        formatCardDisplayTitle(card, app.catalog.clueGroups) + (!seen || fresh ? '，未读' : '，已看过') + (showBack ? '，背面' : '')
       }
       onPress={onPress}
       onPressIn={onPressIn}
@@ -1472,7 +1472,7 @@ function FocusLayer({
     position.value = reduced ? target : withSpring(target, swipeSpring());
     callStepTo(target);
   };
-  const title = groupLabel(card.groupName) + '　编号 ' + card.sourceOrder;
+  const title = resolveClueGroupLabel(card.groupName, app.catalog.clueGroups, card.groupDisplayName) + '　编号 ' + card.sourceOrder;
   const label = view.showBack ? (card.hasBack ? '看正面' : '合上卡背') : '翻面';
   return (
     <Modal supportedOrientations={MODAL_ORIENTATIONS} transparent statusBarTranslucent visible onRequestClose={callClose}>
@@ -1766,7 +1766,7 @@ function ComparisonPane({ card, width, height, scope, name, onFlip }: {
     <View pointerEvents="box-none" style={{ width, height, alignItems: 'center', gap: SPACE[2] }}>
       <Text pointerEvents="none" numberOfLines={1} style={{ maxWidth: '100%', height: LEADING.body,
         color: palette.ink2, fontFamily: FONT.serif, fontSize: TYPE_SCALE.prose, lineHeight: LEADING.body }}>
-        {groupLabel(card.groupName)}　编号 {card.sourceOrder}
+        {resolveClueGroupLabel(card.groupName, app.catalog.clueGroups, card.groupDisplayName)}　编号 {card.sourceOrder}
       </Text>
       <View pointerEvents="box-none" style={{ height: boxHeight, justifyContent: 'center' }}>
         <GestureDetector gesture={gesture}>

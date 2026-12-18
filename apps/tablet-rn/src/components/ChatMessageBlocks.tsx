@@ -27,7 +27,7 @@ import { renderMarkdownBold } from './markdownText';
 import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
 import { useAppStateRef, useAppSelector } from '../data/useAppSelector';
 import { resolveImageSource } from '../data/fakeAssets';
-import { clueMentions } from '../utils/clueIndex';
+import { clueMentions, resolveClueGroupLabel } from '../utils/clueIndex';
 import {
   type ActionCardChatBlock,
   type AudioClipChatBlock,
@@ -94,6 +94,7 @@ export function HostClueText({ text, color, names, open }: {
   open?: ChatMessageBlocksProps['onOpenCards'];
 }) {
   const cards = useAppSelector(s => s.catalog.cards);
+  const clueGroups = useAppSelector(s => s.catalog.clueGroups);
   const app = useAppStateRef();
   const palette = useTheme();
   const highlight = names?.length ? { names, color: palette.brass } : undefined;
@@ -110,7 +111,7 @@ export function HostClueText({ text, color, names, open }: {
         start = to;
         return <React.Fragment key={from}>
           {renderMarkdownBold(before, color, highlight)}
-          <Text accessibilityRole="link" accessibilityLabel={'查看 ' + card.groupName + ' ' + card.sourceOrder}
+          <Text accessibilityRole="link" accessibilityLabel={'查看 ' + resolveClueGroupLabel(card.groupName, clueGroups, card.groupDisplayName) + ' ' + card.sourceOrder}
             style={{ color: palette.brass, textDecorationLine: 'underline' }}
             onPress={() => open
               ? open({ cards: [card], initialSides: new Map([[card.cardId, 'front']]) })
@@ -701,7 +702,10 @@ const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
 
     const clueTitle = first.badge ?? `${first.label}${first.side === 'back' ? ' · 背面' : ''}`;
     const seen = app.cardView(first.card.cardId).seen;
-    const clueMeta = first.meta ?? `${first.card.groupName || '线索'} · ${seen ? '仅你已读' : '点击查看'}`;
+    const cleanGroup = first.card.groupName
+      ? resolveClueGroupLabel(first.card.groupName, app.catalog.clueGroups, first.card.groupDisplayName)
+      : '线索';
+    const clueMeta = first.meta ?? `${cleanGroup} · ${seen ? '仅你已读' : '点击查看'}`;
     const thumbSrc = resolveImageSource(cardThumbImageSource(app, first.card.cardId, first.side));
 
     return (

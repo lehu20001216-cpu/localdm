@@ -184,7 +184,7 @@ public sealed class TabletPackagesOffloadAndPortraitCacheTests : IDisposable
         Assert.StartsWith("data:image/jpeg;base64,", role.ImageUrl!, StringComparison.Ordinal);
         Assert.Equal(role.ImageUrl, Assert.Single(second[0].Roles!).ImageUrl);
 
-        Assert.Equal(2, projectionThreadIds.Count);
+        Assert.Single(projectionThreadIds);
         Assert.All(projectionThreadIds, tid => Assert.NotEqual(sta.ThreadId, tid));
     }
 

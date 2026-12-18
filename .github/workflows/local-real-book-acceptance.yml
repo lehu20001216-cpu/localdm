@@ -70,7 +70,7 @@ jobs:
           python scripts/invariants/mutate.py --check
           if ($LASTEXITCODE -ne 0) { throw "行为不变量探针失败" }
 
-          dotnet build LocalDm.slnx -p:SkipPcUiBuild=true
+          dotnet build LocalDm.slnx -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true
           if ($LASTEXITCODE -ne 0) { throw "dotnet build 失败" }
 
           dotnet test tests/LocalDm.Core.Tests --no-build

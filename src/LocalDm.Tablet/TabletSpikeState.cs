@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -51,6 +52,7 @@ public sealed class TabletSpikeState
         Ready = 0,
         RoleChanged = 1,
         Rejected = 2,
+        BoundaryExceeded = 3,
     }
 
     public enum RoleBookPageCommitResult
@@ -58,6 +60,7 @@ public sealed class TabletSpikeState
         Committed = 0,
         RoleChanged = 1,
         PersistenceFailed = 2,
+        BoundaryExceeded = 3,
     }
 
     public enum CardInspectStatus
@@ -83,6 +86,10 @@ public sealed class TabletSpikeState
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
     private readonly HashSet<(string CardId, string RoleId)> _cardGrants = [];
     private readonly object _claimGate = new();
+    // 活跃的 SQLite 提交边界计数与排空等待器（由 _claimGate 保护，绝不在 SQLite _writeLock 内反向等待 _claimMutationGate）。
+    private int _activeCommitCount;
+    private int _resetPendingCount;
+    private TaskCompletionSource? _commitsDrained;
     // 仅串行化私聊写入；公屏快照、认领与会话切换不等待此通道。
     private readonly SemaphoreSlim _whisperWriteGate = new(1, 1);
     // 私密提交写入与私聊独立串行；最终身份核验不在认领状态锁内做 SQLite commit。
@@ -106,6 +113,39 @@ public sealed class TabletSpikeState
     private readonly string? _grantStorePath;
     private readonly string? _adminStorePath;
     private readonly Dictionary<string, string> _adminCredentials = new(StringComparer.Ordinal);
+    private string? _adminTakeoverPinHash;
+    private DateTimeOffset _adminTakeoverPinExpiresAt;
+    private int _adminTakeoverPinFailures;
+    private bool _adminTakeoverPinLockedOut;
+
+    public static readonly TimeSpan DefaultAdminTakeoverPinLifetime = TimeSpan.FromMinutes(3);
+    public const int MaxAdminTakeoverPinFailures = 5;
+
+    public sealed record AdminTakeoverPinInfo(
+        string Pin,
+        DateTimeOffset CreatedAtUtc,
+        DateTimeOffset ExpiresAtUtc,
+        int MaxAttempts);
+
+    public sealed record AdminTakeoverPinStatus(
+        bool Active,
+        DateTimeOffset? ExpiresAtUtc,
+        int FailedAttempts,
+        int RemainingAttempts,
+        bool LockedOut);
+
+    public enum AdminTakeoverStatus
+    {
+        Succeeded = 0,
+        InvalidDevice = 1,
+        NotActive = 2,
+        Expired = 3,
+        LockedOut = 4,
+        InvalidPin = 5,
+        NotPersisted = 6,
+    }
+
+    public sealed record AdminTakeoverResult(AdminTakeoverStatus Status, int RemainingAttempts = 0);
 
     /// <param name="grantStorePath">专属卡授权的保存位置；为空时只存在内存里，软件重启后要重新授权。</param>
     public TabletSpikeState(
@@ -240,35 +280,21 @@ public sealed class TabletSpikeState
         return !requiresAdmin || IsAdmin(sessionKey);
     }
 
-    /// <summary>私聊事务写入期间不占认领锁；最终校验与 SQLite commit 在同一锁边界内完成。</summary>
+    /// <summary>私聊事务写入期间不占认领锁；提交边界只短暂取叶锁 _claimGate 校验并登记活跃提交，绝不在 _writeLock 内反向等待 _claimMutationGate。</summary>
     public async Task<PrivateMessage?> TryCommitWhisperAsync(
         TabletTaskIdentity identity,
         string sessionKey,
         ConditionalPrivateMessageWrite persist,
         CancellationToken cancellationToken)
     {
-        await _whisperWriteGate.WaitAsync(cancellationToken);
+        await _whisperWriteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (!IsTaskIdentityCurrent(identity, sessionKey)) return null;
 
             return await persist(
                 () => IsTaskIdentityCurrent(identity, sessionKey),
-                (isCurrent, commit) =>
-                {
-                    _claimMutationGate.Wait(cancellationToken);
-                    try
-                    {
-                        lock (_claimGate)
-                        {
-                            if (!isCurrent()) return false;
-                        }
-
-                        commit();
-                        return true;
-                    }
-                    finally { _claimMutationGate.Release(); }
-                });
+                ExecuteTrackedCommit).ConfigureAwait(false);
         }
         finally { _whisperWriteGate.Release(); }
     }
@@ -279,31 +305,67 @@ public sealed class TabletSpikeState
         Func<Func<bool>, ConditionalSecretSubmissionCommit, CancellationToken, Task<bool>> persist,
         CancellationToken cancellationToken)
     {
-        await _submissionWriteGate.WaitAsync(cancellationToken);
+        await _submissionWriteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (!IsTaskIdentityCurrent(identity, sessionKey)) return false;
 
             return await persist(
                 () => IsTaskIdentityCurrent(identity, sessionKey),
-                (isCurrent, commit) =>
-                {
-                    _claimMutationGate.Wait(cancellationToken);
-                    try
-                    {
-                        lock (_claimGate)
-                        {
-                            if (!isCurrent()) return false;
-                        }
-
-                        commit();
-                        return true;
-                    }
-                    finally { _claimMutationGate.Release(); }
-                },
-                cancellationToken);
+                ExecuteTrackedCommit,
+                cancellationToken).ConfigureAwait(false);
         }
         finally { _submissionWriteGate.Release(); }
+    }
+
+    private bool ExecuteTrackedCommit(Func<bool> isCurrent, Action commit)
+    {
+        lock (_claimGate)
+        {
+            if (_resetPendingCount > 0 || !isCurrent()) return false;
+            _activeCommitCount++;
+        }
+
+        try
+        {
+            commit();
+            return true;
+        }
+        finally
+        {
+            TaskCompletionSource? toComplete = null;
+            lock (_claimGate)
+            {
+                _activeCommitCount--;
+                if (_activeCommitCount == 0 && _commitsDrained is not null)
+                {
+                    toComplete = _commitsDrained;
+                    _commitsDrained = null;
+                }
+            }
+
+            toComplete?.TrySetResult();
+        }
+    }
+
+    private async Task WaitForActiveCommitsAsync()
+    {
+        while (true)
+        {
+            Task? waitTask;
+            lock (_claimGate)
+            {
+                if (_activeCommitCount == 0)
+                {
+                    return;
+                }
+
+                _commitsDrained ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                waitTask = _commitsDrained.Task;
+            }
+
+            await waitTask.ConfigureAwait(false);
+        }
     }
 
     /// <summary>Administrator tasks may originate in the lobby without a claimed role.</summary>
@@ -373,32 +435,43 @@ public sealed class TabletSpikeState
         await _claimMutationGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            lock (_claimGate)
+            lock (_claimGate) { _resetPendingCount++; }
+            try
             {
-                readyGeneration = Interlocked.Increment(ref _contentGeneration);
-                foreach (var session in _sessions.Values)
+                await WaitForActiveCommitsAsync().ConfigureAwait(false);
+                lock (_claimGate)
                 {
-                    session.SeatHold = null;
-                    session.TakenOverRoleId = null;
-                    session.RoleId = null;
-                    session.SelectedCardId = null;
-                    session.ReadingOffset = 0;
-                    session.OpenedPages = 0;
-                    session.Settings = session.Settings with { SourcePageNumber = 1 };
-                    ClearRoleBoundAvatar(session);
-                }
+                    readyGeneration = Interlocked.Increment(ref _contentGeneration);
+                    foreach (var session in _sessions.Values)
+                    {
+                        session.SeatHold = null;
+                        session.TakenOverRoleId = null;
+                        session.RoleId = null;
+                        session.SelectedCardId = null;
+                        session.ReadingOffset = 0;
+                        session.OpenedPages = 0;
+                        session.Settings = session.Settings with { SourcePageNumber = 1 };
+                        ClearRoleBoundAvatar(session);
+                    }
 
-                _cardViews.Clear();
-                Interlocked.Increment(ref _cardViewsVersion);
-                Interlocked.Increment(ref _stateVersion);
-                _cardGrants.Clear();
-                _activeSessionId = null;
-                _startedSessionId = null;
-                var (storyState, inner) = ResolveActiveContent();
-                if (storyState == TabletStoryState.Ready && inner is not null)
-                {
-                    readyInner = inner;
+                    _cardViews.Clear();
+                    Interlocked.Increment(ref _cardViewsVersion);
+                    Interlocked.Increment(ref _stateVersion);
+                    _cardGrants.Clear();
+                    _allowedReadingStageByRole.Clear();
+                    _globalAllowedReadingStage = 1;
+                    _activeSessionId = null;
+                    _startedSessionId = null;
+                    var (storyState, inner) = ResolveActiveContent();
+                    if (storyState == TabletStoryState.Ready && inner is not null)
+                    {
+                        readyInner = inner;
+                    }
                 }
+            }
+            finally
+            {
+                lock (_claimGate) { _resetPendingCount--; }
             }
         }
         finally { _claimMutationGate.Release(); }
@@ -471,28 +544,39 @@ public sealed class TabletSpikeState
         await _claimMutationGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            lock (_claimGate)
+            lock (_claimGate) { _resetPendingCount++; }
+            try
             {
-                readyGeneration = Interlocked.Increment(ref _contentGeneration);
-                foreach (var session in _sessions.Values)
+                await WaitForActiveCommitsAsync().ConfigureAwait(false);
+                lock (_claimGate)
                 {
-                    session.SelectedCardId = null;
-                    session.ReadingOffset = 0;
-                    session.OpenedPages = 0;
-                    session.Settings = session.Settings with { SourcePageNumber = 1 };
-                }
+                    readyGeneration = Interlocked.Increment(ref _contentGeneration);
+                    foreach (var session in _sessions.Values)
+                    {
+                        session.SelectedCardId = null;
+                        session.ReadingOffset = 0;
+                        session.OpenedPages = 0;
+                        session.Settings = session.Settings with { SourcePageNumber = 1 };
+                    }
 
-                _cardViews.Clear();
-                Interlocked.Increment(ref _cardViewsVersion);
-                Interlocked.Increment(ref _stateVersion);
-                _cardGrants.Clear();
-                _activeSessionId = null;
-                _startedSessionId = null;
-                var (storyState, inner) = ResolveActiveContent();
-                if (storyState == TabletStoryState.Ready && inner is not null)
-                {
-                    readyInner = inner;
+                    _cardViews.Clear();
+                    Interlocked.Increment(ref _cardViewsVersion);
+                    Interlocked.Increment(ref _stateVersion);
+                    _cardGrants.Clear();
+                    _allowedReadingStageByRole.Clear();
+                    _globalAllowedReadingStage = 1;
+                    _activeSessionId = null;
+                    _startedSessionId = null;
+                    var (storyState, inner) = ResolveActiveContent();
+                    if (storyState == TabletStoryState.Ready && inner is not null)
+                    {
+                        readyInner = inner;
+                    }
                 }
+            }
+            finally
+            {
+                lock (_claimGate) { _resetPendingCount--; }
             }
         }
         finally { _claimMutationGate.Release(); }
@@ -1548,7 +1632,7 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>设置或撤销指定在线设备的管理员权限；支持多管理员并允许撤销至 0 人，离线设备拒绝授权切换。</summary>
+    /// <summary>设置或撤销指定设备的管理员权限；授予时要求目标设备在线，撤销离线管理员随时允许且不影响其他管理员。</summary>
     public bool SetDeviceAdmin(string targetId, bool isAdmin, string? callerKey = null, TabletTaskIdentity? identity = null) =>
         SetDeviceAdmin(targetId, isAdmin, callerKey, identity, out _);
 
@@ -1567,10 +1651,21 @@ public sealed class TabletSpikeState
             {
                 if (identity is not null && (callerKey is null || !IsAdministrativeIdentityCurrent(identity, callerKey))) return false;
                 var target = _sessions.FirstOrDefault(pair => HashCredential(pair.Key) == targetId);
-                if (target.Key is null || target.Value.CredentialHash is null ||
-                    _timeProvider.GetUtcNow() - target.Value.LastSeen > PresenceTimeout) return false;
+                if (isAdmin)
+                {
+                    if (target.Key is null || target.Value.CredentialHash is null ||
+                        _timeProvider.GetUtcNow() - target.Value.LastSeen > PresenceTimeout) return false;
+                }
+                else
+                {
+                    if ((target.Key is null || target.Value.CredentialHash is null)
+                        && !_adminCredentials.ContainsKey(targetId))
+                    {
+                        return false;
+                    }
+                }
                 previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
-                if (isAdmin) _adminCredentials[targetId] = target.Value.CredentialHash;
+                if (isAdmin) _adminCredentials[targetId] = target.Value.CredentialHash!;
                 else _adminCredentials.Remove(targetId);
                 snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
             }
@@ -1586,6 +1681,151 @@ public sealed class TabletSpikeState
         RunLog.Write("Tablet", isAdmin ? $"授权平板管理员：{targetId}" : $"撤销平板管理员：{targetId}");
         RaiseChanged();
         return true;
+    }
+
+    /// <summary>由 PC 宿主生成一个短时有效的 6 位数字管理员接管码，供备用平板在原管理员断电离线时原子接管权限。</summary>
+    public AdminTakeoverPinInfo GenerateAdminTakeoverPin(TimeSpan? lifetime = null)
+    {
+        var pin = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
+        var ttl = lifetime is { Ticks: > 0 } ? lifetime.Value : DefaultAdminTakeoverPinLifetime;
+        var now = _timeProvider.GetUtcNow();
+        var expiresAt = now + ttl;
+        lock (_claimGate)
+        {
+            _adminTakeoverPinHash = HashCredential("admin-takeover-pin:" + pin);
+            _adminTakeoverPinExpiresAt = expiresAt;
+            _adminTakeoverPinFailures = 0;
+            _adminTakeoverPinLockedOut = false;
+        }
+        RunLog.Write("Tablet", "生成动态管理员接管码");
+        RaiseChanged();
+        return new AdminTakeoverPinInfo(pin, now, expiresAt, MaxAdminTakeoverPinFailures);
+    }
+
+    /// <summary>撤销当前管理员接管码并清除锁定状态。</summary>
+    public void RevokeAdminTakeoverPin()
+    {
+        lock (_claimGate)
+        {
+            _adminTakeoverPinHash = null;
+            _adminTakeoverPinExpiresAt = default;
+            _adminTakeoverPinFailures = 0;
+            _adminTakeoverPinLockedOut = false;
+        }
+        RaiseChanged();
+    }
+
+    /// <summary>查询当前动态管理员接管码的状态（不包含明文接管码）。</summary>
+    public AdminTakeoverPinStatus GetAdminTakeoverPinStatus()
+    {
+        lock (_claimGate)
+        {
+            var now = _timeProvider.GetUtcNow();
+            var active = _adminTakeoverPinHash is not null && !_adminTakeoverPinLockedOut && now <= _adminTakeoverPinExpiresAt;
+            var remaining = _adminTakeoverPinLockedOut
+                ? 0
+                : Math.Max(0, MaxAdminTakeoverPinFailures - _adminTakeoverPinFailures);
+            return new AdminTakeoverPinStatus(
+                active,
+                active ? _adminTakeoverPinExpiresAt : null,
+                _adminTakeoverPinFailures,
+                remaining,
+                _adminTakeoverPinLockedOut);
+        }
+    }
+
+    /// <summary>
+    /// 备用平板提交 6 位动态接管码：校验有效期与连续失败锁定（5 次锁定），
+    /// 校验通过后原子授予当前设备管理员权限并撤销原有管理员凭据（不改动 PC 倒计时与口播游标）。
+    /// </summary>
+    public AdminTakeoverResult TryTakeoverAdminWithPin(string? deviceKey, string? pin)
+    {
+        if (string.IsNullOrWhiteSpace(deviceKey))
+        {
+            return new AdminTakeoverResult(AdminTakeoverStatus.InvalidDevice);
+        }
+
+        string? newAdminId = null;
+        bool persisted;
+        lock (_adminPersistenceGate)
+        {
+            Dictionary<string, string> snapshot;
+            Dictionary<string, string> previous;
+            lock (_claimGate)
+            {
+                if (!_sessions.TryGetValue(deviceKey, out var session) || session.CredentialHash is null)
+                {
+                    return new AdminTakeoverResult(AdminTakeoverStatus.InvalidDevice);
+                }
+
+                if (_adminTakeoverPinLockedOut)
+                {
+                    return new AdminTakeoverResult(AdminTakeoverStatus.LockedOut, 0);
+                }
+
+                if (_adminTakeoverPinHash is null)
+                {
+                    return new AdminTakeoverResult(AdminTakeoverStatus.NotActive, 0);
+                }
+
+                var now = _timeProvider.GetUtcNow();
+                if (now > _adminTakeoverPinExpiresAt)
+                {
+                    _adminTakeoverPinHash = null;
+                    return new AdminTakeoverResult(AdminTakeoverStatus.Expired, 0);
+                }
+
+                var normalizedPin = pin?.Trim() ?? string.Empty;
+                var validFormat = normalizedPin.Length == 6 && normalizedPin.All(char.IsAsciiDigit);
+                var matched = validFormat
+                    && FixedTimeHexEquals(_adminTakeoverPinHash, HashCredential("admin-takeover-pin:" + normalizedPin));
+                if (!matched)
+                {
+                    _adminTakeoverPinFailures++;
+                    if (_adminTakeoverPinFailures >= MaxAdminTakeoverPinFailures)
+                    {
+                        _adminTakeoverPinLockedOut = true;
+                        _adminTakeoverPinHash = null;
+                        RunLog.Write("Tablet", "动态管理员接管码连续错误达上限，已锁定");
+                        return new AdminTakeoverResult(AdminTakeoverStatus.LockedOut, 0);
+                    }
+
+                    return new AdminTakeoverResult(
+                        AdminTakeoverStatus.InvalidPin,
+                        MaxAdminTakeoverPinFailures - _adminTakeoverPinFailures);
+                }
+
+                previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
+                newAdminId = HashCredential(deviceKey);
+                _adminCredentials.Clear();
+                _adminCredentials[newAdminId] = session.CredentialHash;
+                session.LastSeen = now;
+                session.OfflineNonce = null;
+                snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
+            }
+
+            persisted = CommitAdmins(snapshot, previous);
+            if (persisted)
+            {
+                lock (_claimGate)
+                {
+                    _adminTakeoverPinHash = null;
+                    _adminTakeoverPinExpiresAt = default;
+                    _adminTakeoverPinFailures = 0;
+                    _adminTakeoverPinLockedOut = false;
+                }
+            }
+        }
+
+        if (!persisted)
+        {
+            RaiseChanged();
+            return new AdminTakeoverResult(AdminTakeoverStatus.NotPersisted);
+        }
+
+        RunLog.Write("Tablet", $"通过动态接管码移交管理员：{newAdminId}");
+        RaiseChanged();
+        return new AdminTakeoverResult(AdminTakeoverStatus.Succeeded);
     }
 
     public bool SetRoleAdmin(string roleId, bool isAdmin)
@@ -1821,7 +2061,121 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>翻开第 page 页：只有紧接着的下一页能翻，返回是否翻开。</summary>
+    private readonly Dictionary<string, int> _allowedReadingStageByRole = new(StringComparer.Ordinal);
+    private int _globalAllowedReadingStage = 1;
+
+    /// <summary>获取角色当前允许拆封到的阅读阶段序号（1 起）。</summary>
+    public int GetAllowedReadingStageIndex(string roleId)
+    {
+        lock (_claimGate)
+        {
+            return GetAllowedReadingStageIndexLocked(roleId);
+        }
+    }
+
+    /// <summary>主持人/流程放行指定角色至目标阅读阶段（单调递增，不可回退）。</summary>
+    public void ReleaseReadingStage(string roleId, int stageIndex)
+    {
+        if (string.IsNullOrWhiteSpace(roleId) || stageIndex < 1)
+        {
+            return;
+        }
+
+        lock (_claimGate)
+        {
+            var current = GetAllowedReadingStageIndexLocked(roleId);
+            if (stageIndex > current)
+            {
+                _allowedReadingStageByRole[roleId] = stageIndex;
+                Interlocked.Increment(ref _stateVersion);
+            }
+        }
+    }
+
+    /// <summary>主持人/流程放行全部角色至目标阅读阶段（单调递增）。</summary>
+    public void ReleaseReadingStageForAll(int stageIndex)
+    {
+        if (stageIndex < 1)
+        {
+            return;
+        }
+
+        lock (_claimGate)
+        {
+            if (stageIndex > _globalAllowedReadingStage)
+            {
+                _globalAllowedReadingStage = stageIndex;
+                Interlocked.Increment(ref _stateVersion);
+            }
+        }
+    }
+
+    /// <summary>主持人/流程放行全部角色进入下一阅读阶段（单调递增），返回放行后的全局阶段序号。</summary>
+    public int ReleaseNextReadingStageForAll()
+    {
+        lock (_claimGate)
+        {
+            _globalAllowedReadingStage++;
+            Interlocked.Increment(ref _stateVersion);
+            return _globalAllowedReadingStage;
+        }
+    }
+
+    /// <summary>获取全局已放行的阅读阶段序号（1 起）。</summary>
+    public int GlobalAllowedReadingStage
+    {
+        get
+        {
+            lock (_claimGate)
+            {
+                return _globalAllowedReadingStage;
+            }
+        }
+    }
+
+    /// <summary>获取角色当前的停读区间列表、已放行阶段序号与服务端允许的最大拆封页码。</summary>
+    public (IReadOnlyList<RoleReadingStage> Stages, int AllowedStageIndex, int AllowedMaxPage) GetReadingStageBoundary(string roleId)
+    {
+        lock (_claimGate)
+        {
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready || activeContent is null ||
+                !activeContent.RoleBooks.TryGetValue(roleId, out var book))
+            {
+                return ([], 1, 0);
+            }
+
+            var stages = activeContent.ReadingStagesFor(roleId);
+            if (stages.Count == 0)
+            {
+                return ([], 1, book.SourcePageAssetIds.Count);
+            }
+
+            var allowedIndex = Math.Clamp(GetAllowedReadingStageIndexLocked(roleId), 1, stages.Count);
+            var allowedMaxPage = Math.Min(book.SourcePageAssetIds.Count, stages[allowedIndex - 1].EndPage);
+            return (stages, allowedIndex, allowedMaxPage);
+        }
+    }
+
+    private int GetAllowedReadingStageIndexLocked(string roleId) =>
+        _allowedReadingStageByRole.TryGetValue(roleId, out var roleStage)
+            ? Math.Max(roleStage, _globalAllowedReadingStage)
+            : _globalAllowedReadingStage;
+
+    private int AllowedMaxPageLocked(ITabletContent activeContent, string roleId, RoleBookText book)
+    {
+        var total = book.SourcePageAssetIds.Count;
+        var stages = activeContent.ReadingStagesFor(roleId);
+        if (stages.Count <= 1)
+        {
+            return total;
+        }
+
+        var allowedIndex = Math.Clamp(GetAllowedReadingStageIndexLocked(roleId), 1, stages.Count);
+        return Math.Min(total, stages[allowedIndex - 1].EndPage);
+    }
+
+    /// <summary>翻开第 page 页：只有紧接着的下一页且不超过当前停读边界时能翻，返回是否翻开。</summary>
     public bool OpenPage(string key, int page) => OpenPage(key, page, out _);
 
     public bool OpenPage(string key, int page, out string? roleId) => OpenPage(key, page, out roleId, out _);
@@ -1837,6 +2191,7 @@ public sealed class TabletSpikeState
             if (storyState != TabletStoryState.Ready || activeContent is null ||
                 session.RoleId is null || !activeContent.RoleBooks.TryGetValue(session.RoleId, out var book) ||
                 page < 1 || page > book.SourcePageAssetIds.Count ||
+                page > AllowedMaxPageLocked(activeContent, session.RoleId, book) ||
                 page != session.OpenedPages + 1)
             {
                 return false;
@@ -1849,8 +2204,91 @@ public sealed class TabletSpikeState
         }
     }
 
+    /// <summary>
+    /// 一键批量拆封当前阶段（或拆封至指定页）：原子持久化且幂等；
+    /// 严禁越过当前允许的停读点边界，越界请求必须强制拒绝且不污染已拆封状态。
+    /// </summary>
+    public async Task<(RoleBookPageCommitResult Result, int OpenedPages, int AllowedMaxPage)> CommitStageUnsealAsync(
+        string key,
+        string expectedRoleId,
+        int? requestedTargetPage,
+        Func<int, Task<bool>> persist,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(persist);
+        await _claimMutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            int targetPage;
+            int allowedMaxPage;
+            int currentOpened;
+            long claimEpoch;
+            ITabletContent activeContent;
+
+            lock (_claimGate)
+            {
+                var session = Session(key);
+                if (!string.Equals(session.RoleId, expectedRoleId, StringComparison.Ordinal))
+                {
+                    return (RoleBookPageCommitResult.RoleChanged, session.OpenedPages, 0);
+                }
+
+                var (storyState, resolved) = ResolveActiveContent();
+                if ((Content is SwitchableTabletContent switching && switching.IsTransitioning) ||
+                    storyState != TabletStoryState.Ready ||
+                    resolved is null ||
+                    !resolved.RoleBooks.TryGetValue(expectedRoleId, out var book))
+                {
+                    return (RoleBookPageCommitResult.RoleChanged, session.OpenedPages, 0);
+                }
+
+                activeContent = resolved;
+                claimEpoch = session.ClaimEpoch;
+                currentOpened = session.OpenedPages;
+                allowedMaxPage = AllowedMaxPageLocked(resolved, expectedRoleId, book);
+                targetPage = requestedTargetPage ?? allowedMaxPage;
+
+                if (targetPage < 1 || targetPage > book.SourcePageAssetIds.Count || targetPage > allowedMaxPage)
+                {
+                    return (RoleBookPageCommitResult.BoundaryExceeded, currentOpened, allowedMaxPage);
+                }
+
+                if (targetPage <= currentOpened)
+                {
+                    return (RoleBookPageCommitResult.Committed, currentOpened, allowedMaxPage);
+                }
+            }
+
+            if (!await persist(targetPage).ConfigureAwait(false))
+            {
+                return (RoleBookPageCommitResult.PersistenceFailed, currentOpened, allowedMaxPage);
+            }
+
+            lock (_claimGate)
+            {
+                var (storyState, resolved) = ResolveActiveContent();
+                if ((Content is SwitchableTabletContent switching && switching.IsTransitioning) ||
+                    storyState != TabletStoryState.Ready ||
+                    !ReferenceEquals(resolved, activeContent) ||
+                    !_sessions.TryGetValue(key, out var session) ||
+                    !string.Equals(session.RoleId, expectedRoleId, StringComparison.Ordinal) ||
+                    session.ClaimEpoch != claimEpoch)
+                {
+                    return (RoleBookPageCommitResult.RoleChanged, currentOpened, allowedMaxPage);
+                }
+
+                session.OpenedPages = Math.Max(session.OpenedPages, targetPage);
+                return (RoleBookPageCommitResult.Committed, session.OpenedPages, allowedMaxPage);
+            }
+        }
+        finally
+        {
+            _claimMutationGate.Release();
+        }
+    }
+
     // Called inside the same per-role lock used by single-page opening.
-    internal async Task<(RoleBookPageCommitResult Result, int Opened)> CommitReviewedRoundAsync(
+    internal async Task<(RoleBookPageCommitResult Result, int Opened, int AllowedMaxPage)> CommitReviewedRoundAsync(
         string key, TabletTaskIdentity expected, string liveId, string roundId, string? binding,
         IEpistemicLedgerWriter? writer, CancellationToken cancellationToken)
     {
@@ -1858,6 +2296,7 @@ public sealed class TabletSpikeState
         try
         {
             int target;
+            int allowedMaxPage;
             PackageTabletContent package;
             var roleId = expected.RoleId!;
             lock (_claimGate)
@@ -1866,27 +2305,33 @@ public sealed class TabletSpikeState
                     _sessions[key].RoundBinding != binding ||
                     ResolveActiveContent() is not (TabletStoryState.Ready, PackageTabletContent active) ||
                     active.ReviewedRoundsFor(roleId).FirstOrDefault(r => r.RoundId == roundId) is not { } round)
-                    return (RoleBookPageCommitResult.RoleChanged, 0);
+                    return (RoleBookPageCommitResult.RoleChanged, 0, 0);
 
                 package = active;
                 var opened = _sessions[key].OpenedPages;
+                allowedMaxPage = active.RoleBooks.TryGetValue(roleId, out var book)
+                    ? AllowedMaxPageLocked(active, roleId, book)
+                    : int.MaxValue;
+                if (round.EndPage > allowedMaxPage)
+                    return (RoleBookPageCommitResult.BoundaryExceeded, opened, allowedMaxPage);
+
                 target = Math.Max(opened, round.EndPage);
-                if (target == opened) return (RoleBookPageCommitResult.Committed, opened);
+                if (target == opened) return (RoleBookPageCommitResult.Committed, opened, allowedMaxPage);
             }
 
             // Do not cancel a write halfway if the tablet disconnects. A retry is idempotent.
             if (writer is null || !await writer.SetRoleBookPageProgressAsync(liveId, roleId, target, CancellationToken.None)
                     .ConfigureAwait(false))
-                return (RoleBookPageCommitResult.PersistenceFailed, 0);
+                return (RoleBookPageCommitResult.PersistenceFailed, 0, allowedMaxPage);
 
             lock (_claimGate)
             {
                 if (!IsTaskIdentityCurrentLocked(expected, key, liveId, requireLiveSession: true) ||
                     !ReferenceEquals(package, ResolveActiveContent().Content))
-                    return (RoleBookPageCommitResult.RoleChanged, 0);
+                    return (RoleBookPageCommitResult.RoleChanged, 0, allowedMaxPage);
                 var session = _sessions[key];
                 session.OpenedPages = Math.Max(session.OpenedPages, target);
-                return (RoleBookPageCommitResult.Committed, session.OpenedPages);
+                return (RoleBookPageCommitResult.Committed, session.OpenedPages, allowedMaxPage);
             }
         }
         finally { _claimMutationGate.Release(); }
@@ -1910,8 +2355,22 @@ public sealed class TabletSpikeState
 
             var (storyState, activeContent) = ResolveActiveContent();
             if (storyState != TabletStoryState.Ready || activeContent is null ||
-                session.RoleId is null || !activeContent.RoleBooks.TryGetValue(session.RoleId, out var book) ||
-                !book.CanUnseal(session.OpenedPages, page))
+                session.RoleId is null || !activeContent.RoleBooks.TryGetValue(session.RoleId, out var book))
+            {
+                return RoleBookPagePreparation.Rejected;
+            }
+
+            if (page < 1 || page > book.SourcePageAssetIds.Count)
+            {
+                return RoleBookPagePreparation.Rejected;
+            }
+
+            if (page > AllowedMaxPageLocked(activeContent, session.RoleId, book))
+            {
+                return RoleBookPagePreparation.BoundaryExceeded;
+            }
+
+            if (!book.CanUnseal(session.OpenedPages, page))
             {
                 return RoleBookPagePreparation.Rejected;
             }
@@ -1963,6 +2422,7 @@ public sealed class TabletSpikeState
             && string.Equals(session.RoleId, roleId, StringComparison.Ordinal)
             && session.ClaimEpoch == claimEpoch
             && activeContent.RoleBooks.TryGetValue(roleId, out var book)
+            && page <= AllowedMaxPageLocked(activeContent, roleId, book)
             && book.CanUnseal(session.OpenedPages, page);
     }
 

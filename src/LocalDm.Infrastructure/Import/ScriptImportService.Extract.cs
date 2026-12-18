@@ -46,13 +46,27 @@ public sealed partial class ScriptImportService
         };
 
         // 页数先算清：一份 N 页的 PDF 算 N 页，一张图片算 1 页。进度分母与「共几页」都用它。
-        var jobs = files
-            .Select(file => new ImportJob(
-                file.Group,
-                file.Path,
-                ScriptFileTypes.IsPdf(file.Path) ? DocumentKind.ScanPdf : DocumentKind.Image,
-                ScriptFileTypes.IsPdf(file.Path) ? CountPdfPages(file.Path) : 1))
-            .ToArray();
+        // 加密/受密码保护的 PDF 在此处直接拦截，避免误数成 1 页或把原始解码异常抛给界面。
+        var jobs = new List<ImportJob>(files.Length);
+        foreach (var file in files)
+        {
+            if (ScriptFileTypes.IsPdf(file.Path))
+            {
+                var inspection = PdfInspector.Inspect(file.Path);
+                if (inspection.IsEncrypted)
+                {
+                    return ScriptExtraction.Blocked(
+                        inspection.ErrorCode ?? PdfInspector.PasswordProtectedErrorCode,
+                        inspection.ErrorMessage ?? PdfInspector.PasswordProtectedDefaultMessage);
+                }
+
+                jobs.Add(new ImportJob(file.Group, file.Path, DocumentKind.ScanPdf, inspection.PageCount));
+            }
+            else
+            {
+                jobs.Add(new ImportJob(file.Group, file.Path, DocumentKind.Image, 1));
+            }
+        }
         var totalPages = jobs.Sum(job => job.PageCount);
 
         var pages = new List<RealScriptPackageBuilder.ExtractedPage>();
@@ -185,7 +199,10 @@ public sealed partial class ScriptImportService
         ArgumentNullException.ThrowIfNull(flow);
         if (extraction.IsBlocked)
         {
-            throw new DomainRuleException(DomainErrorCode.CONSENT_REQUIRED, extraction.BlockedReason!);
+            var code = string.Equals(extraction.BlockedCode, PdfInspector.PasswordProtectedErrorCode, StringComparison.Ordinal)
+                ? DomainErrorCode.PDF_PASSWORD_PROTECTED
+                : DomainErrorCode.CONSENT_REQUIRED;
+            throw new DomainRuleException(code, extraction.BlockedReason!);
         }
 
         // 向导已挡住，这里再挡一次：命令行建包不经过向导。
@@ -387,47 +404,27 @@ public sealed partial class ScriptImportService
     }
 
     /// <summary>
-    /// PDF 的页数：数页对象。<c>SourceSpan</c> 的页号要落在页数以内，
-    /// 所以建来源时必须先知道这本 PDF 有几页。扫描（② 页显示页数）、识别与命令行探针共用这一个实现。
-    ///
-    /// 只认未压缩的对象头（<c>/Type /Page</c>）；交叉引用流压缩过的 PDF 可能数不准，
-    /// 数少了的页在识别时会被判成源失配并记入失败页数，不会静默当成读完。
+    /// 流式检测 PDF 页数与加密状态：不把整份 PDF 读入内存，支持压缩对象流（<c>/ObjStm</c>），
+    /// 并前置识别加密/受密码保护的 PDF。
+    /// </summary>
+    public static PdfInspectionResult InspectPdf(string path) => PdfInspector.Inspect(path);
+
+    /// <summary>
+    /// PDF 的页数：通过流式解析统计页对象（含 <c>/ObjStm</c> 压缩对象流与 <c>/Pages /Count</c>）。
+    /// <c>SourceSpan</c> 的页号要落在页数以内，所以建来源时必须先知道这本 PDF 有几页。
+    /// 若检测到受密码保护的 PDF，直接抛出带 <see cref="DomainErrorCode.PDF_PASSWORD_PROTECTED"/> 的领域异常。
     /// </summary>
     public static int CountPdfPages(string path)
     {
-        string text;
-        try
+        var inspection = PdfInspector.Inspect(path);
+        if (inspection.IsEncrypted)
         {
-            // 用 Latin-1 读：PDF 的对象头是 ASCII，正文编码无关紧要。
-            var bytes = File.ReadAllBytes(path);
-            text = System.Text.Encoding.Latin1.GetString(bytes);
-        }
-        catch (IOException)
-        {
-            return 1;
+            throw new DomainRuleException(
+                DomainErrorCode.PDF_PASSWORD_PROTECTED,
+                inspection.ErrorMessage ?? PdfInspector.PasswordProtectedDefaultMessage);
         }
 
-        var count = 0;
-        var index = 0;
-        while ((index = text.IndexOf("/Type", index, StringComparison.Ordinal)) >= 0)
-        {
-            var cursor = index + "/Type".Length;
-            while (cursor < text.Length && char.IsWhiteSpace(text[cursor]))
-            {
-                cursor++;
-            }
-
-            if (text.AsSpan(cursor).StartsWith("/Page", StringComparison.Ordinal)
-                && (cursor + 5 >= text.Length || !char.IsLetter(text[cursor + 5])))
-            {
-                count++;
-                cursor += 5;
-            }
-
-            index = cursor > index ? cursor : index + 1;
-        }
-
-        return Math.Max(1, count);
+        return inspection.PageCount;
     }
 
     /// <summary>一个待识别的文件：分组、路径、文档类型与页数。</summary>

@@ -189,8 +189,9 @@
 #dm-v2 .import-screen .wz .pn:has(.wz-drop-col){grid-template-columns:minmax(0,1fr) minmax(14rem,24rem);align-items:center}
 #dm-v2 .import-screen .wz .pn:has(.sht){grid-template-columns:minmax(0,1.25fr) minmax(16rem,1fr);align-items:start}
 #dm-v2 .import-screen .wz-drop-col{position:relative;left:auto;top:auto;width:100%;height:auto;min-width:0}
-#dm-v2 .import-screen .drop{min-height:clamp(16rem,36dvh,26rem);display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding-top:var(--v2-space-6)}
-#dm-v2 .import-screen .drop .fdr{position:relative;left:auto;bottom:auto;margin-left:0;width:min(35rem,100%);height:auto;min-height:10rem;padding:var(--v2-space-6) var(--v2-space-4);font-size:clamp(1.25rem,2vw,1.875rem)}
+#dm-v2 .import-screen .drop{min-height:clamp(23rem,50dvh,28rem);display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding-top:var(--v2-space-6)}
+#dm-v2 .import-screen .drop .pg0{top:1.5rem;z-index:1}
+#dm-v2 .import-screen .drop .fdr{position:relative;left:auto;bottom:auto;margin-left:0;width:min(35rem,100%);height:auto;min-height:11rem;padding:var(--v2-space-6) var(--v2-space-4);font-size:clamp(1.25rem,2vw,1.875rem);z-index:2}
 #dm-v2 .import-screen .drop .fdr::before{width:min(10.625rem,45%)}
 #dm-v2 .import-screen .cnt{position:relative;right:auto;top:auto;width:100%;max-width:24rem;justify-self:center}
 #dm-v2 .import-screen .cnt b{font-size:clamp(4rem,12vw,13rem)}
