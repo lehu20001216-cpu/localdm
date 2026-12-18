@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { waitForLayoutSettle } from './helpers/geometry'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import pixelmatch from 'pixelmatch'
@@ -134,7 +135,7 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     await page.evaluate(() => document.fonts.ready)
     await expect(page.getByTestId('production-app')).toBeVisible()
     const capture = async (name: string) => {
-      await page.waitForTimeout(280)
+      await waitForLayoutSettle(page)
       await expect(page.locator('.production-error')).toHaveCount(0)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       const file = name + '.png'
@@ -241,11 +242,14 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     expect(fixture?.scene).toBe(scene)
     if (scene === 'p1s2' || scene === 'p1s3' || scene === 'p1s4' || scene === 'p1s5') expect(fixture?.libraryCount).toBe(3)
   }
+  let clockInstalled = false
+  let clockPaused = false
   const captureResponsive = async (scene: string) => {
     const outputs: string[] = []
     for (const [width, height, label] of [[1366, 768, '1366x768'], [1920, 1080, '1920x1080']] as const) {
       await page.setViewportSize({ width, height })
-      await page.waitForTimeout(150)
+      await expect.poll(async () => page.evaluate(() => window.innerWidth)).toBe(width)
+      await waitForLayoutSettle(page)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       const path = join(responsiveDir, `${scene}-${label}.png`)
       writeFileSync(path, await page.screenshot({ animations: 'disabled' }))
@@ -253,7 +257,7 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     }
     await page.setViewportSize({ width: 1152, height: 720 })
     await page.evaluate(() => { document.documentElement.style.zoom = '125%' })
-    await page.waitForTimeout(150)
+    await waitForLayoutSettle(page)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     const zoomPath = join(responsiveDir, `${scene}-125pct.png`)
     writeFileSync(zoomPath, await page.screenshot({ animations: 'disabled' }))
@@ -282,17 +286,24 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     await advance.click()
     await expect(page.getByRole('button', { name: '公开真相' })).toBeEnabled()
   }
-  const holdButton = async (locator: ReturnType<typeof page.getByRole>) => {
+  const holdButtonUntil = async (locator: ReturnType<typeof page.getByRole>, waitUntilComplete: () => Promise<void>) => {
     const box = await locator.boundingBox()
     if (!box) throw new Error('长按按钮没有可见盒')
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await page.mouse.down()
-    await page.waitForTimeout(1050)
-    await page.mouse.up()
+    try {
+      if (clockPaused) {
+        await page.clock.runFor(1050)
+      }
+      await waitUntilComplete()
+    } finally {
+      await page.mouse.up()
+    }
   }
   const revealOffline = async () => {
-    await holdButton(page.getByRole('button', { name: '公开真相' }))
-    await expect(page.getByTestId('truth-reveal')).toBeVisible()
+    await holdButtonUntil(page.getByRole('button', { name: '公开真相' }), async () => {
+      await expect(page.getByTestId('truth-reveal')).toBeVisible({ timeout: 5000 })
+    })
     const commands = await page.evaluate(() =>
       (window as unknown as { __visualFixture: { sessionCommands: string[] } }).__visualFixture.sessionCommands)
     expect(commands).toEqual(['session.advance', 'session.reveal'])
@@ -301,7 +312,7 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     if (scene === 'sA') {
       await expect(page.locator('#dm-v2 .ttl')).toContainText('示例剧目一')
     } else if (scene === 'sB') {
-      await page.waitForTimeout(5000)
+      await waitForLayoutSettle(page)
     } else if (scene === 'sC') {
       await page.getByRole('button', { name: /^退回上一环/ }).click()
       await expect(page.locator('.fy-revert-dialog')).toBeVisible()
@@ -310,16 +321,18 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
       if (!holdBox) throw new Error('退回确认按钮没有可见盒')
       await page.mouse.move(holdBox.x + holdBox.width / 2, holdBox.y + holdBox.height / 2)
       await page.mouse.down()
-      await page.waitForTimeout(1300)
-      await page.mouse.up()
-      await expect(page.locator('.fy-revert-dialog')).toHaveCount(0, { timeout: 3000 })
-      await page.waitForTimeout(400)
+      try {
+        await expect(page.locator('.fy-revert-dialog')).toHaveCount(0, { timeout: 5000 })
+      } finally {
+        await page.mouse.up()
+      }
+      await waitForLayoutSettle(page)
     } else if (scene === 'sD') {
       await page.getByRole('button', { name: /连接平板|平板扫码/ }).first().click()
       await expect(page.getByRole('dialog', { name: '平板扫码连接' })).toBeVisible()
-      await page.waitForTimeout(800)
+      await waitForLayoutSettle(page)
     } else if (scene === 'sE') {
-      await page.waitForTimeout(7500)
+      await waitForLayoutSettle(page)
     } else if (scene === 'sI') {
       await expect(page.getByTestId('extract-pages')).toContainText('100%')
     } else if (scene === 'sJ') {
@@ -330,10 +343,10 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
       await expect(page.getByRole('heading', { name: /分清材料/ })).toBeVisible()
       await page.evaluate(() => (window as unknown as { __completeImport: () => void }).__completeImport())
       await expect(page.getByTestId('shelf-empty')).toContainText('示例剧目一')
-      await page.waitForTimeout(4500)
+      await waitForLayoutSettle(page)
     } else if (scene === 'p1s2') {
       await openPreview()
-      await page.waitForTimeout(800)
+      await waitForLayoutSettle(page)
     } else if (scene === 'p1s3') {
       await openPreview()
       await page.getByRole('button', { name: '改写' }).click()
@@ -341,7 +354,7 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
       await expect(save).toBeEnabled({ timeout: 5000 })
       await save.click()
       await expect(page.getByTestId('preview-intro-status-synopsis')).toHaveText('已公开')
-      await page.waitForTimeout(950)
+      await waitForLayoutSettle(page)
     } else if (scene === 'p1s4') {
       await openPreview()
       const sheet = page.getByTestId('shelf-detail')
@@ -353,12 +366,12 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
       await expect(save).toBeEnabled({ timeout: 5000 })
       await save.click()
       await expect(page.getByTestId('preview-intro-status-role')).toHaveText('已公开')
-      await page.waitForTimeout(950)
+      await waitForLayoutSettle(page)
     } else if (scene === 'p1s5') {
       await openPreview()
       await page.getByRole('button', { name: '查看原件源页' }).click()
       await expect(page.getByRole('button', { name: '公开资料 · 第 1 页' })).toBeEnabled()
-      await page.waitForTimeout(300)
+      await waitForLayoutSettle(page)
     }
   }
 
@@ -374,6 +387,10 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
       if (theme === 'night') responsive = await captureResponsive(scene)
     }
 
+    if (!clockInstalled) {
+      await page.clock.install()
+      clockInstalled = true
+    }
     await openScene(scene, 'night', true)
     const actions: Array<{ at: number; run: () => Promise<void> }> = []
     const schedule = (at: number, run: () => Promise<void>) => actions.push({ at, run })
@@ -407,7 +424,9 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
       schedule(5000, async () => { await setSceneHook('__setPairReady') })
       schedule(6000, async () => { await page.getByRole('button', { name: '复制' }).click() })
     } else if (scene === 'sE') {
-      await holdButton(page.getByRole('button', { name: '揭示真相' }))
+      await holdButtonUntil(page.getByRole('button', { name: '揭示真相' }), async () => {
+        await expect(page.getByTestId('truth-reveal')).toBeVisible({ timeout: 5000 })
+      })
     } else if (scene === 'sI') {
       await setSceneHook('__startExtraction')
     } else if (scene === 'sJ') {
@@ -427,7 +446,7 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     } else if (scene === 'p1s3') {
       // 与设计稿同一起点：进入画面时侧板已打开，悬停出处胶囊浮出原页，再原地改写
       await openPreview()
-      await page.waitForTimeout(600)
+      await waitForLayoutSettle(page)
       schedule(600, async () => { await page.getByTestId('shelf-detail').getByRole('button', { name: /\.pdf 第 \d+ 页/ }).first().hover() })
       schedule(1600, async () => { await page.mouse.move(200, 660) })
       schedule(2000, async () => { await page.getByRole('button', { name: '改写' }).click() })
@@ -438,7 +457,7 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
       await sheet.getByRole('tablist', { name: '剧本详情分区' }).getByRole('tab', { name: '角色' }).click()
       await sheet.getByRole('button', { name: /一号位/ }).first().click()
       await expect(sheet).toContainText('一号位')
-      await page.waitForTimeout(600)
+      await waitForLayoutSettle(page)
       schedule(600, async () => { await sheet.getByRole('button', { name: /\.pdf 第 \d+ 页/ }).first().hover() })
       schedule(1600, async () => { await page.mouse.move(200, 660) })
       schedule(2400, async () => { await sheet.getByRole('button', { name: '改写' }).click() })
@@ -455,18 +474,33 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     }
 
     actions.sort((a, b) => a.at - b.at)
-    const startedAt = Date.now()
+    await page.clock.pauseAt(Date.now())
+    clockPaused = true
     const appFrames: Buffer[] = []
+    let currentMs = 0
     let actionIndex = 0
-    for (let frameIndex = 0; frameIndex <= 20; frameIndex++) {
-      const at = frameIndex * 400
-      while (actionIndex < actions.length && actions[actionIndex].at <= at) {
-        await page.waitForTimeout(Math.max(0, startedAt + actions[actionIndex].at - Date.now()))
-        await actions[actionIndex].run()
-        actionIndex++
+    try {
+      for (let frameIndex = 0; frameIndex <= 20; frameIndex++) {
+        const at = frameIndex * 400
+        while (actionIndex < actions.length && actions[actionIndex].at <= at) {
+          const delta = actions[actionIndex].at - currentMs
+          if (delta > 0) {
+            await page.clock.runFor(delta)
+            currentMs = actions[actionIndex].at
+          }
+          await actions[actionIndex].run()
+          actionIndex++
+        }
+        const delta = at - currentMs
+        if (delta > 0) {
+          await page.clock.runFor(delta)
+          currentMs = at
+        }
+        appFrames.push(await page.screenshot({ animations: 'allow' }))
       }
-      await page.waitForTimeout(Math.max(0, startedAt + at - Date.now()))
-      appFrames.push(await page.screenshot({ animations: 'allow' }))
+    } finally {
+      clockPaused = false
+      await page.clock.resume()
     }
     const motion = saveMotionStrip(scene, appFrames, parityDir)
     sceneEvidence.push({ scene, static: statics, motion, responsive })
