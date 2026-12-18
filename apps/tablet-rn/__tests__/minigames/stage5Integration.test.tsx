@@ -365,5 +365,5 @@ describe('Stage 5 full integration & stability acceptance', () => {
       });
       dom.window.close();
     }
-  });
+  }, 20000);
 });

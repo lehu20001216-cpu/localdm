@@ -263,7 +263,9 @@ export function SudokuGame({
   pausedRef.current = paused || manualPaused;
 
   // 同房间跨大厅记忆已做过的题目，优先出新题
-  recordUsedPuzzleId(roomId, state.puzzleId);
+  useEffect(() => {
+    recordUsedPuzzleId(roomId, state.puzzleId);
+  }, [roomId, state.puzzleId]);
 
   const noticeTimerRef = useRef<(() => void) | null>(null);
   const clearNoticeTimer = useCallback(() => {

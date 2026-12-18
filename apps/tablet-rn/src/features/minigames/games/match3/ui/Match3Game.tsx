@@ -120,12 +120,12 @@ export function Match3Game({
   }, [manualPaused, onSetTimerPaused]);
 
   useEffect(() => {
-    if (isEffectivePaused) {
+    if (isEffectivePaused || animating) {
       panActiveRef.current = false;
       swipeOriginRef.current = null;
       setSwipingActive(false);
     }
-  }, [isEffectivePaused, setSwipingActive]);
+  }, [animating, isEffectivePaused, setSwipingActive]);
 
   useAndroidBack(V2_LAYERS.minigameBanner, helpOpen, () => {
     setHelpOpen(false);
@@ -350,6 +350,11 @@ export function Match3Game({
           swipeOriginRef.current = null;
           setSwipingActive(false);
         },
+        onPanResponderReject: () => {
+          panActiveRef.current = false;
+          swipeOriginRef.current = null;
+          setSwipingActive(false);
+        },
       }),
     [dispatchAction, setSwipingActive],
   );
@@ -492,6 +497,7 @@ export function Match3Game({
                         }}
                         onPressOut={() => {
                           if (!panActiveRef.current) {
+                            swipeOriginRef.current = null;
                             setSwipingActive(false);
                           }
                         }}

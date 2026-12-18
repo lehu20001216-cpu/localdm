@@ -156,6 +156,13 @@ function mouseDown(el: Element | null) {
   });
 }
 
+function mouseUp(el: Element | null) {
+  if (!el) throw new Error('Expected element to exist for mouseUp');
+  act(() => {
+    el.dispatchEvent(new (global as any).window.MouseEvent('mouseup', { bubbles: true }));
+  });
+}
+
 describe('Match3Game UI', () => {
   beforeEach(() => {
     jest.useRealTimers();
@@ -314,6 +321,7 @@ describe('Match3Game UI', () => {
   });
 
   it('disables outer ScrollView scrolling when board fits or during board swipe gestures to prevent Android vertical scroll conflict', () => {
+    jest.useFakeTimers();
     const { container, root, dom } = setupDom();
 
     // 1. Standard tablet viewport: board fits without scrolling -> scrollEnabled is false
@@ -387,6 +395,36 @@ describe('Match3Game UI', () => {
       capturedPanConfig.onPanResponderRelease({}, { dx: 0, dy: 30 });
     });
     expect(scrollEl?.getAttribute('data-scroll-enabled')).toBe('true');
+
+    // Finish the valid-swap cascade animation so cells re-enable for subsequent gesture assertions
+    act(() => {
+      jest.runAllTimers();
+    });
+
+    // 3. onPanResponderTerminate resets swiping state and restores scrollEnabled
+    mouseDown(container.querySelector('[data-testid="match3-cell-0-2"]'));
+    expect(scrollEl?.getAttribute('data-scroll-enabled')).toBe('false');
+    act(() => {
+      expect(capturedPanConfig.onMoveShouldSetPanResponder({}, { dx: 0, dy: 30 })).toBe(true);
+      capturedPanConfig.onPanResponderGrant?.();
+      capturedPanConfig.onPanResponderTerminate?.();
+    });
+    expect(scrollEl?.getAttribute('data-scroll-enabled')).toBe('true');
+
+    // 4. onPanResponderReject resets swiping state and restores scrollEnabled
+    mouseDown(container.querySelector('[data-testid="match3-cell-0-2"]'));
+    expect(scrollEl?.getAttribute('data-scroll-enabled')).toBe('false');
+    act(() => {
+      capturedPanConfig.onPanResponderReject?.();
+    });
+    expect(scrollEl?.getAttribute('data-scroll-enabled')).toBe('true');
+
+    // 5. Plain tap pressIn -> pressOut restores scrollEnabled and clears swipe origin
+    mouseDown(container.querySelector('[data-testid="match3-cell-0-2"]'));
+    expect(scrollEl?.getAttribute('data-scroll-enabled')).toBe('false');
+    mouseUp(container.querySelector('[data-testid="match3-cell-0-2"]'));
+    expect(scrollEl?.getAttribute('data-scroll-enabled')).toBe('true');
+    expect(capturedPanConfig.onMoveShouldSetPanResponder({}, { dx: 0, dy: 30 })).toBe(false);
 
     act(() => {
       root.unmount();

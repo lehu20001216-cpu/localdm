@@ -360,6 +360,15 @@ describe('SudokuGame UI & layout', () => {
       'sudoku-tool-hint',
       'sudoku-mode-cellFirst',
       'sudoku-mode-digitLock',
+      'sudoku-digit-1',
+      'sudoku-digit-2',
+      'sudoku-digit-3',
+      'sudoku-digit-4',
+      'sudoku-digit-5',
+      'sudoku-digit-6',
+      'sudoku-digit-7',
+      'sudoku-digit-8',
+      'sudoku-digit-9',
     ];
 
     for (const id of toolbarTestIds) {
