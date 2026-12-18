@@ -103,25 +103,40 @@ export function SegmentedControl<Value extends string>({label,value,options,onCh
 }
 type HoldButtonProps=Omit<ButtonHTMLAttributes<HTMLButtonElement>,'onClick'|'onPointerDown'|'onPointerUp'|'onPointerLeave'|'onPointerCancel'|'onKeyDown'|'onKeyUp'> & {
   durationMs:number
-  onHoldComplete:()=>void
+  onHoldComplete:()=>void|boolean|Promise<void|boolean>
   tone?:'brass'|'warning'
   srSuffix?:string
   armedLabel?:string
 } & VariantProps<typeof buttonVariants>
-export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='default',size='default',className,disabled,style,srSuffix,armedLabel,children,'aria-describedby':ariaDescribedBy,'aria-label':ariaLabel,...props}:HoldButtonProps){
+export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='default',size='default',className,disabled,style,srSuffix,armedLabel,children,'aria-busy':ariaBusy,'aria-describedby':ariaDescribedBy,'aria-label':ariaLabel,...props}:HoldButtonProps){
   const [progress,setProgress]=useState(0)
   const [holding,setHolding]=useState(false)
   const [armed,setArmed]=useState(false)
   const [done,setDone]=useState(false)
+  const [pending,setPending]=useState(false)
   const timer=useRef<number|null>(null)
   const raf=useRef<number|null>(null)
   const holdCompletedRef=useRef(false)
+  const pendingRef=useRef(false)
+  const mountedRef=useRef(true)
   const hintId=useId()
-  useEffect(()=>()=>{
-    if(timer.current!==null)window.clearTimeout(timer.current)
-    if(raf.current!==null)window.cancelAnimationFrame(raf.current)
+  useEffect(()=>{
+    mountedRef.current=true
+    return ()=>{
+      mountedRef.current=false
+      if(timer.current!==null)window.clearTimeout(timer.current)
+      if(raf.current!==null)window.cancelAnimationFrame(raf.current)
+    }
+  },[])
+  const resetAfterSettlement=useCallback(()=>{
+    if(!mountedRef.current)return
+    setPending(false)
+    setDone(false)
+    setProgress(0)
+    setArmed(false)
   },[])
   const complete=useCallback(()=>{
+    if(pendingRef.current)return
     if(timer.current!==null){window.clearTimeout(timer.current);timer.current=null}
     if(raf.current!==null){window.cancelAnimationFrame(raf.current);raf.current=null}
     setProgress(1)
@@ -129,10 +144,36 @@ export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='defa
     setArmed(false)
     setDone(true)
     playUiSound('done')
-    onHoldComplete()
-  },[onHoldComplete])
+    let result:void|boolean|Promise<void|boolean>
+    try{
+      result=onHoldComplete()
+    }catch{
+      resetAfterSettlement()
+      return
+    }
+    if(result&&typeof (result as Promise<void|boolean>).then==='function'){
+      pendingRef.current=true
+      setPending(true)
+      void (result as Promise<void|boolean>).then(
+        ()=>{
+          pendingRef.current=false
+          resetAfterSettlement()
+        },
+        ()=>{
+          pendingRef.current=false
+          resetAfterSettlement()
+        },
+      )
+      return
+    }
+    if(result===false){
+      resetAfterSettlement()
+      return
+    }
+    resetAfterSettlement()
+  },[onHoldComplete,resetAfterSettlement])
   function start(){
-    if(disabled||done||timer.current!==null)return
+    if(disabled||done||pending||pendingRef.current||timer.current!==null)return
     setHolding(true)
     const startedAt=performance.now()
     const tick=()=>{
@@ -159,6 +200,7 @@ export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='defa
   useEffect(()=>{ if(disabled){stop();setArmed(false)} },[disabled,stop])
   function onPointerDown(event:PointerEvent<HTMLButtonElement>){
     if(event.button!==0)return
+    if(disabled||done||pending||pendingRef.current)return
     holdCompletedRef.current=false
     event.currentTarget.setPointerCapture?.(event.pointerId)
     start()
@@ -168,7 +210,7 @@ export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='defa
       holdCompletedRef.current=false
       return
     }
-    if(disabled||done)return
+    if(disabled||done||pending||pendingRef.current)return
     if(!armed){
       setArmed(true)
       playUiSound('down')
@@ -190,7 +232,7 @@ export function HoldButton({durationMs,onHoldComplete,tone='brass',variant='defa
   const normalizedLabel=normalizeAriaLabel(ariaLabel)
   const effectiveAriaLabel=normalizedLabel?(armed?`${normalizedLabel}，再次确认`:normalizedLabel):undefined
   return <>
-    <button {...props} type="button" disabled={disabled} aria-label={effectiveAriaLabel} aria-describedby={describedBy} data-hold-tone={tone} data-armed={armed?'true':undefined} className={cn(buttonVariants({variant,size}),'fy-hold',holding&&'is-holding',armed&&'is-armed',done&&'is-done',className)} style={holdStyle}
+    <button {...props} type="button" disabled={disabled} aria-busy={pending||ariaBusy||undefined} aria-label={effectiveAriaLabel} aria-describedby={describedBy} data-hold-tone={tone} data-armed={armed?'true':undefined} className={cn(buttonVariants({variant,size}),'fy-hold',holding&&'is-holding',armed&&'is-armed',done&&'is-done',className)} style={holdStyle}
       onPointerDown={onPointerDown} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop}
       onLostPointerCapture={event=>{stop();props.onLostPointerCapture?.(event)}}
       onBlur={event=>{stop();setArmed(false);props.onBlur?.(event)}}

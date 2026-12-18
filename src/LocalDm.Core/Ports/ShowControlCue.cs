@@ -48,4 +48,6 @@ public interface IBackgroundMusicControl
     int Volume => 100;
 
     void SetVolume(int volume) { }
+
+    void Stop() { }
 }

@@ -665,7 +665,7 @@ public sealed partial class SetupViewModel : ObservableObject
         finally { Busy = false; }
     }
 
-    private void RefreshVoices()
+    internal void RefreshVoices()
     {
         AvailableVoices.Clear();
         foreach (var voice in _tts.GetChineseVoices())

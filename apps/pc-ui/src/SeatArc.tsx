@@ -15,7 +15,7 @@ export function SeatArc({ seats, reducedMotion, active, onAdmin, stage, compact 
   active: boolean
   stage?: boolean
   compact?: boolean
-  onAdmin?: (seat: PcSeat, desired: boolean) => void
+  onAdmin?: (seat: PcSeat, desired: boolean) => void | boolean | Promise<void | boolean>
 }) {
   const signature = JSON.stringify(seats.map(s => [s.roleId, s.image]))
   const occupied = seats.filter(s => s.joined).length
@@ -57,9 +57,9 @@ export function SeatArc({ seats, reducedMotion, active, onAdmin, stage, compact 
           <span className="seat-name" title={s.name}>{s.name}</span>
           {!s.joined ? <small>{s.holding?'正在按住':'空位'}</small>
             : s.admin ? <HoldButton key={s.deviceId??s.roleId} className="tx on"
-              srSuffix={s.name} disabled={!s.online || !active}
+              srSuffix={s.name} disabled={!active || !onAdmin}
               durationMs={900} size="sm" variant="outline" onHoldComplete={()=>onAdmin?.(s,false)}>
-              {s.online?'管理员，按住撤销':'管理员 · 离线'}</HoldButton>
+              {s.online?'管理员，按住撤销':'管理员 · 离线，按住撤销'}</HoldButton>
             : s.online && onAdmin ? <button type="button" className="tx" disabled={!active}
                 onClick={()=>onAdmin(s,true)}>设为管理员<span className="sr-only">（{s.name}）</span></button>
             : <small>离线</small>}
@@ -99,9 +99,9 @@ export function SeatArc({ seats, reducedMotion, active, onAdmin, stage, compact 
           <div className="arrival-name" title={s.name}>{s.name}</div>
           {s.joined && onAdmin && (
             s.admin ? <HoldButton key={s.deviceId ?? s.roleId} className="arrival-admin is-admin"
-              srSuffix={s.name} disabled={!s.online}
+              srSuffix={s.name} disabled={!active}
               durationMs={900} size="sm" variant="outline" onHoldComplete={() => onAdmin(s, false)}>
-              {s.online ? '管理员 · 按住撤销' : '管理员 · 离线'}
+              {s.online ? '管理员 · 按住撤销' : '管理员 · 离线，按住撤销'}
             </HoldButton> : s.online ? (
               <button type="button" className="arrival-admin"
                 onClick={() => onAdmin(s, true)}>设为管理员<span className="sr-only">（{s.name}）</span></button>

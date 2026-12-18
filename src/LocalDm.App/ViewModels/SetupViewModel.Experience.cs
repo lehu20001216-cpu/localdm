@@ -13,6 +13,7 @@ public sealed partial class SetupViewModel
     {
         if (!float.IsFinite(speed) || speed < ToolSettings.MinSpeechSpeed || speed > ToolSettings.MaxSpeechSpeed) return false;
         var rounded = MathF.Round(speed, 2);
+        if (MathF.Abs(SpeechSpeed - rounded) < 0.001f) return true;
         var persisted = _settingsStore.Load();
         var updatedPack = persisted.Experience is { } existingPack
             ? existingPack with { Personas = existingPack.Personas with { Speed = rounded } }
