@@ -336,6 +336,11 @@ test('resolve-ci-scope.mjs: shared apps/ modules, workspace/app manifests, scrip
   assert.equal(mainPush.jobs.tla, true)
   assert.equal(mainPush.jobs.tla_broken, true)
 
+  // PR edits to pure tablet UI should not trigger TLA+, while protocol/sync stores still do
+  assert.equal(resolveScope(['apps/tablet-rn/src/screens/ReaderScreen.tsx']).jobs.tla, false)
+  assert.equal(resolveScope(['apps/tablet-rn/src/data/sharedBoardStore.ts']).jobs.tla, true)
+  assert.equal(resolveScope(['src/LocalDm.Tablet/TabletSharedBoardService.cs']).jobs.tla, true)
+
   // 7. CLI mode writes GITHUB_OUTPUT and outputs JSON
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdm-scope-cli-'))
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
