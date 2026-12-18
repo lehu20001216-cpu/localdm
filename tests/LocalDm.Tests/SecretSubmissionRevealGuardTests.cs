@@ -52,7 +52,7 @@ public sealed class SecretSubmissionRevealGuardTests : IDisposable
         var gateway = new CountingGateway();
         var tts = new StubTts();
         var bus = new NoopBus();
-        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
+        var settings = ToolSettings.Default with { ModelId = "claude/sonnet-5.5", AutoRead = false };
         var director = new HostDirector(gateway, tts, bus);
         using var host = new HostViewModel(
             director,
@@ -176,7 +176,7 @@ public sealed class SecretSubmissionRevealGuardTests : IDisposable
         public int StreamCallCount => Volatile.Read(ref _streamCalls);
 
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<string>>(["test-model"]);
+            Task.FromResult<IReadOnlyList<string>>(["claude/sonnet-5.5"]);
 
         public async IAsyncEnumerable<MagpieStreamChunk> StreamAsync(
             MagpieCompletionRequest request,
