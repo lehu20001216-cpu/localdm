@@ -28,7 +28,33 @@ import { usePendingActions } from './usePendingActions'
 import './generated/v2-pc.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
-type DrawerView = 'ov' | 'roles' | 'flow' | 'source'
+type DrawerView = 'ov' | 'roles' | 'flow' | 'inventory' | 'source'
+
+const INVENTORY_GROUP_ORDER = [
+  'Pending',
+  'Excluded',
+  'CoverCandidate',
+  'RolePoster',
+  'HostReference',
+  'BgmOrder',
+  'Audio',
+  'Handbook',
+  'Role',
+  'ClueCard',
+] as const
+
+const INVENTORY_GROUP_LABELS: Record<string, string> = {
+  Pending: '待定用途',
+  Excluded: '被排除',
+  CoverCandidate: '封面候选',
+  RolePoster: '角色海报',
+  HostReference: '主持参考',
+  BgmOrder: 'BGM 顺序',
+  Audio: '音频',
+  Handbook: '手册',
+  Role: '角色本',
+  ClueCard: '线索卡',
+}
 
 const cnDigits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
 function cnNumber(value: number): string {
@@ -1102,6 +1128,7 @@ export function ProductionLibrary({
                       <TabsTrigger unstyled value="ov" className={view === 'ov' ? 'on' : ''} onClick={() => changeView('ov')}>概览</TabsTrigger>
                       <TabsTrigger unstyled value="roles" className={view === 'roles' ? 'on' : ''} onClick={() => changeView('roles')}>角色</TabsTrigger>
                       <TabsTrigger unstyled value="flow" className={view === 'flow' ? 'on' : ''} onClick={() => changeView('flow')}>流程</TabsTrigger>
+                      <TabsTrigger unstyled value="inventory" className={view === 'inventory' ? 'on' : ''} onClick={() => changeView('inventory')}>导入清单</TabsTrigger>
                     </TabsList>
                     <button
                       type="button"
@@ -1274,6 +1301,76 @@ export function ProductionLibrary({
                       </div>
                     ) : (
                       <p className="gd-empty">暂无已确认的流程资料</p>
+                    )}
+                  </TabsContent>
+
+                  <TabsContent
+                    unstyled
+                    forceMount
+                    value="inventory"
+                    className="dt-pane"
+                    data-pane="inventory"
+                    data-testid="inventory-panel"
+                    aria-hidden={view !== 'inventory'}
+                    inert={view !== 'inventory'}
+                  >
+                    {!preview?.importInventory ? (
+                      <p className="gd-empty v2-inventory-empty" data-testid="inventory-legacy-empty">旧版导入，无清单</p>
+                    ) : (
+                      <div className="v2-inventory-list">
+                        {(() => {
+                          const byDisposition = new Map<string, (typeof preview.importInventory.entries)[number][]>()
+                          for (const entry of preview.importInventory.entries) {
+                            const bucket = byDisposition.get(entry.disposition)
+                            if (bucket) bucket.push(entry)
+                            else byDisposition.set(entry.disposition, [entry])
+                          }
+                          const orderedKeys = [
+                            ...INVENTORY_GROUP_ORDER.filter(k => byDisposition.has(k)),
+                            ...[...byDisposition.keys()].filter(k => !(INVENTORY_GROUP_ORDER as readonly string[]).includes(k)),
+                          ]
+                          return orderedKeys.map(disposition => {
+                            const items = byDisposition.get(disposition) ?? []
+                            const toneClass = disposition === 'Pending'
+                              ? 'is-pending'
+                              : disposition === 'Excluded'
+                                ? 'is-excluded'
+                                : 'is-normal'
+                            const groupLabel = INVENTORY_GROUP_LABELS[disposition] ?? items[0]?.dispositionLabel ?? disposition
+                            return (
+                              <section
+                                key={disposition}
+                                className={`v2-inventory-group ${toneClass}`}
+                                data-testid={`inventory-group-${disposition}`}
+                              >
+                                <header className="v2-inventory-group-head">
+                                  <span className="v2-inventory-dot" aria-hidden="true" />
+                                  <h3 data-testid="inventory-group-title">{groupLabel}</h3>
+                                </header>
+                                <ul className="v2-inventory-rows">
+                                  {items.map(entry => (
+                                    <li key={entry.relativePath} className="v2-inventory-row">
+                                      <div className="v2-inventory-row-main">
+                                        <span className="v2-inventory-name" title={entry.relativePath}>{entry.fileName}</span>
+                                        <span className="v2-inventory-tag">{entry.dispositionLabel}</span>
+                                      </div>
+                                      {entry.relativePath !== entry.fileName && (
+                                        <div className="v2-inventory-path">{entry.relativePath}</div>
+                                      )}
+                                      {entry.reason && (
+                                        <div className="v2-inventory-reason">{entry.reason}</div>
+                                      )}
+                                      {entry.duplicateSources && entry.duplicateSources.length > 0 && (
+                                        <div className="v2-inventory-dup">重复来源：{entry.duplicateSources.join('、')}</div>
+                                      )}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </section>
+                            )
+                          })
+                        })()}
+                      </div>
                     )}
                   </TabsContent>
 

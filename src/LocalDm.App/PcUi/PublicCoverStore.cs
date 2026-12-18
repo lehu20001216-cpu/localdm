@@ -88,6 +88,8 @@ internal static class PublicCoverStore
     {
         foreach (var candidate in ReviewedArtwork.Eligible(package))
         {
+            // 开本资料海报只作封面候选，须经 LibraryCoverPicker 预览票据确认后才可公开，不得自动公开。
+            if (candidate.Kind == TabletAssetKind.CoverCandidate) continue;
             try
             {
                 var path = ReviewedArtwork.Resolve(root, package, candidate);

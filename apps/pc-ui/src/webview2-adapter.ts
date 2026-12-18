@@ -16,7 +16,9 @@ import type {
 export type PcContext=Readonly<{epoch:string;revision:number}>
 export type PcPackageKey=Readonly<{packageId:string;packageVersion:string;identity:string}>
 export type PcLibraryRow=Readonly<{key:PcPackageKey;title:string;playerCount:number;canStart:boolean;lastPlayedAt?:number|null;coverUrl?:string|null;accentColor?:string|null;readinessSummary?:string|null}>
-export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsis:string|null;roles:readonly {name:string;description:string|null}[];phases:readonly {title:string}[];readinessBlockers?:readonly string[]|null}>
+export type PcInventoryEntry=Readonly<{fileName:string;relativePath:string;disposition:string;dispositionLabel:string;reason:string;duplicateSources?:readonly string[]|null}>
+export type PcImportInventory=Readonly<{folderFileCount:number;uniqueZipMemberCount:number;entries:readonly PcInventoryEntry[]}>
+export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsis:string|null;roles:readonly {name:string;description:string|null}[];phases:readonly {title:string}[];readinessBlockers?:readonly string[]|null;importInventory?:PcImportInventory|null}>
 export type PcIntroSource=Readonly<{fileId:string;fileName:string;pageNumber:number}>
 export type PcIntroStatus='confirmed'|'pending'|'missing'
 export type PcIntroRoleReview=Readonly<{roleId:string;displayName:string;description:string|null;status:PcIntroStatus;imageUrl:string|null;sources:readonly PcIntroSource[]}>
@@ -74,13 +76,26 @@ function isCoverResult(o:unknown):o is PcCoverResult{
     (o.preview===null?o.ticket===null:text(o.ticket)&&/^[a-f0-9]{32}$/.test(o.ticket))&&
     integer(o.index)&&integer(o.count)&&o.index<Math.max(1,o.count)
 }
+function isInventoryEntry(o:unknown):o is PcInventoryEntry{
+  if(typeof o!=='object'||o===null||Array.isArray(o))return false
+  const r=o as Record<string,unknown>
+  const required=['fileName','relativePath','disposition','dispositionLabel','reason']
+  const optional=['duplicateSources']
+  if(!required.every(k=>Object.hasOwn(r,k))||!Object.keys(r).every(k=>required.includes(k)||optional.includes(k)))return false
+  if(Object.hasOwn(r,'duplicateSources')&&r.duplicateSources!==null&&(!Array.isArray(r.duplicateSources)||!r.duplicateSources.every(text)))return false
+  return text(r.fileName)&&text(r.relativePath)&&text(r.disposition)&&text(r.dispositionLabel)&&text(r.reason)
+}
+function isImportInventory(o:unknown):o is PcImportInventory{
+  return own(o,['folderFileCount','uniqueZipMemberCount','entries'])&&integer(o.folderFileCount)&&integer(o.uniqueZipMemberCount)&&Array.isArray(o.entries)&&o.entries.every(isInventoryEntry)
+}
 function isPreview(o:unknown):o is PcLibraryPreview{
   if(typeof o!=='object'||o===null||Array.isArray(o))return false
   const r=o as Record<string,unknown>
   const required=['key','title','playerCount','canStart','materialCount','synopsis','roles','phases']
-  const optional=['readinessBlockers']
+  const optional=['readinessBlockers','importInventory']
   if(!required.every(k=>Object.hasOwn(r,k))||!Object.keys(r).every(k=>required.includes(k)||optional.includes(k)))return false
   if(Object.hasOwn(r,'readinessBlockers')&&r.readinessBlockers!==null&&(!Array.isArray(r.readinessBlockers)||!r.readinessBlockers.every(text)))return false
+  if(Object.hasOwn(r,'importInventory')&&r.importInventory!==null&&!isImportInventory(r.importInventory))return false
   return isKey(r.key)&&text(r.title)&&integer(r.playerCount)&&typeof r.canStart==='boolean'&&integer(r.materialCount)&&nullableText(r.synopsis)&&
     Array.isArray(r.roles)&&r.roles.every(role=>own(role,['name','description'])&&text(role.name)&&nullableText(role.description))&&
     Array.isArray(r.phases)&&r.phases.every(p=>own(p,['title'])&&text(p.title))

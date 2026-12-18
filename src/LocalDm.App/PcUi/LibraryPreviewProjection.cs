@@ -14,9 +14,21 @@ namespace LocalDm.App.PcUi;
 
 public sealed record PcPreviewRole(string Name, string? Description);
 public sealed record PcPreviewPhase(string Title);
+public sealed record PcInventoryEntry(
+    string FileName,
+    string RelativePath,
+    string Disposition,
+    string DispositionLabel,
+    string Reason,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? DuplicateSources = null);
+public sealed record PcImportInventory(
+    int FolderFileCount,
+    int UniqueZipMemberCount,
+    IReadOnlyList<PcInventoryEntry> Entries);
 public sealed record PcLibraryPreview(PcPackageKey Key, string Title, int PlayerCount, int MaterialCount,
     bool CanStart, string? Synopsis, IReadOnlyList<PcPreviewRole> Roles, IReadOnlyList<PcPreviewPhase> Phases,
-    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? ReadinessBlockers = null);
+    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? ReadinessBlockers = null,
+    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcImportInventory? ImportInventory = null);
 
 public sealed record PcIntroSource(string FileId, string FileName, int PageNumber);
 public sealed record PcIntroRoleReview(string RoleId, string DisplayName, string? Description,
@@ -168,8 +180,24 @@ public static class LibraryPreviewProjection
         }).ToArray();
         var phases = package.Phases.Select((phase, index) =>
             new PcPreviewPhase(string.IsNullOrWhiteSpace(phase.Title) ? $"流程环节 {index + 1}" : phase.Title)).ToArray();
+        var inventory = package.ImportInventory is { } inv
+            ? new PcImportInventory(
+                inv.FolderFileCount,
+                inv.UniqueZipMemberCount,
+                inv.Entries.Select(entry =>
+                {
+                    var leaf = entry.RelativePath.Split('/').LastOrDefault(s => s.Length > 0) ?? entry.RelativePath;
+                    return new PcInventoryEntry(
+                        leaf,
+                        entry.RelativePath,
+                        entry.Disposition.ToString(),
+                        ImportInventoryLabels.LabelFor(entry.Disposition),
+                        entry.Reason,
+                        entry.DuplicateSources);
+                }).ToArray())
+            : null;
         return new PcLibraryPreview(new PcPackageKey(package.PackageId, package.Version, package.Identity),
-            package.Title, package.PlayerCount, package.Materials.Count, ready, synopsis, roles, phases, blockers);
+            package.Title, package.PlayerCount, package.Materials.Count, ready, synopsis, roles, phases, blockers, inventory);
     }
 
     /// <summary>Tablet lobby whitelist. Reuse the desktop preview's approval checks;

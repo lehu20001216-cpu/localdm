@@ -25,7 +25,9 @@ public sealed partial class ScriptImportService
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(confirmedGroups);
-        var usable = confirmedGroups.Where(group => group.Kind != ScriptGroupKind.Ignore).ToArray();
+        var usable = confirmedGroups
+            .Where(group => group.Kind is not ScriptGroupKind.Ignore and not ScriptGroupKind.OpeningMaterial)
+            .ToArray();
         if (usable.Length == 0)
         {
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "没有任何要识别的材料分组。");
@@ -126,6 +128,10 @@ public sealed partial class ScriptImportService
             });
         }
 
+        var inventory = !string.IsNullOrWhiteSpace(storyRoot) && Directory.Exists(storyRoot)
+            ? ImportInventoryBuilder.Build(storyRoot, confirmedGroups)
+            : null;
+
         return new ScriptExtraction
         {
             Pages = pages,
@@ -134,6 +140,8 @@ public sealed partial class ScriptImportService
             BlankFiles = blank,
             FailedLocations = failedLocations,
             BlankLocations = blankLocations,
+            Inventory = inventory,
+            StoryRoot = !string.IsNullOrWhiteSpace(storyRoot) ? Path.GetFullPath(storyRoot) : null,
         };
     }
 
@@ -227,6 +235,17 @@ public sealed partial class ScriptImportService
             extraction.Sources,
             ScriptLayeringRule.FromFlow(flow),
             flow);
+
+        if (extraction.Inventory is { } rawInventory)
+        {
+            var preservedInventory = !string.IsNullOrWhiteSpace(extraction.StoryRoot) && Directory.Exists(extraction.StoryRoot)
+                ? ImportInventoryBuilder.PreserveEntries(rawInventory, extraction.StoryRoot, _options.DataRoot)
+                : rawInventory;
+            built = built with
+            {
+                Package = built.Package with { ImportInventory = preservedInventory },
+            };
+        }
 
         using var store = new SessionStore(Path.Combine(_options.DataRoot, "sessions.db"));
         await store.InitializeAsync(cancellationToken);

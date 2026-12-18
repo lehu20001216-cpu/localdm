@@ -50,6 +50,39 @@ internal static class ReviewedArtwork
                 && (ext == ".png" || asset.ContentHash == asset.SourceContentHash))
                 result.Add(asset);
         }
+
+        // 来自「开本资料」海报的封面候选：必须与入库清单中的 CoverCandidate 哈希和固定路径完全吻合；
+        // 仅用于 LibraryCoverPicker 预览票据确认，PublicCoverStore.LoadAutomatic 不自动公开此类资产。
+        if (package.ImportInventory is { Entries.Count: > 0 } inventory && tablet.CoverCandidateAssetIds is { Count: > 0 } coverIds)
+        {
+            var coverEntriesById = new Dictionary<string, ImportInventoryEntry>(StringComparer.Ordinal);
+            foreach (var entry in inventory.Entries)
+            {
+                if (entry.Disposition != ImportFileDisposition.CoverCandidate || !IsHash(entry.Sha256)) continue;
+                var key = Digest(Encoding.UTF8.GetBytes(entry.RelativePath));
+                coverEntriesById.TryAdd("cover-candidate-" + key, entry);
+            }
+
+            foreach (var id in coverIds.Distinct(StringComparer.Ordinal))
+            {
+                if (excludedIds.Contains(id)
+                    || !coverEntriesById.TryGetValue(id, out var entry)
+                    || !tablet.Assets.TryGetValue(id, out var asset)
+                    || asset.AssetId != id || asset.Kind != TabletAssetKind.CoverCandidate
+                    || !IsHash(asset.ContentHash) || !IsHash(asset.SourceContentHash)
+                    || asset.ContentHash != entry.Sha256 || asset.SourceContentHash != entry.Sha256)
+                    continue;
+
+                var key = Digest(Encoding.UTF8.GetBytes(entry.RelativePath));
+                var ext = Path.GetExtension(asset.RelativePath).ToLowerInvariant();
+                if (ext is ".png" or ".jpg" or ".jpeg"
+                    && asset.RelativePath == "cover-candidates/" + key + ext)
+                {
+                    result.Add(asset);
+                }
+            }
+        }
+
         return result;
     }
 

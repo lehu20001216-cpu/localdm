@@ -47,6 +47,10 @@ public sealed record TabletManifest
     /// <summary>真相复盘页资产 ID，按页序排列；仅服务端确认本局已揭秘后才允许读取。</summary>
     public IReadOnlyList<string> TruthPageAssetIds { get; init; } = [];
 
+    /// <summary>来自开本资料海报的封面候选资产 ID；旧包为空且不写进 JSON，须经预览票据确认后才可公开。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? CoverCandidateAssetIds { get; init; }
+
     /// <summary>准备完成的时间；人工重做准备会换一个新包版本。</summary>
     public DateTimeOffset? PreparedAt { get; init; }
 
@@ -330,6 +334,9 @@ public enum TabletAssetKind
 
     /// <summary>经审核可用于选角的公开人物图片。</summary>
     PublicRoleIntroduction = 5,
+
+    /// <summary>来自开本资料海报的书架封面候选（须经预览票据确认后才可公开，不自动公开）。</summary>
+    CoverCandidate = 6,
 }
 
 /// <summary>整版图上的一格：行、列都从 0 开始，与有效区域左上角对齐。</summary>

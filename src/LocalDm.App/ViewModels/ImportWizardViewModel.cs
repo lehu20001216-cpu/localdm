@@ -75,6 +75,7 @@ public sealed class ImportGroupRow : ObservableObject
         new("真相手册", ScriptGroupKind.Truth),
         new("角色本", ScriptGroupKind.Role),
         new("线索卡", ScriptGroupKind.Material),
+        new("开本资料", ScriptGroupKind.OpeningMaterial),
         new("不进包", ScriptGroupKind.Ignore),
         new("待确认", ScriptGroupKind.Unconfirmed),
     ];
@@ -680,7 +681,7 @@ public sealed class ImportWizardViewModel : ObservableObject
     {
         ImportWizardStep.Folder => Directory.Exists(FolderPath) && PlayerCount is >= 4 and <= 6,
         // 有组还没选类别、或角色本比人数多，都不让往下走：多一份角色本会变成多一个角色。
-        ImportWizardStep.Groups => Groups.Count(group => group.Kind != ScriptGroupKind.Ignore) > 0
+        ImportWizardStep.Groups => Groups.Count(group => group.Kind is not ScriptGroupKind.Ignore and not ScriptGroupKind.OpeningMaterial) > 0
             && Groups.All(group => group.Kind != ScriptGroupKind.Unconfirmed)
             && Groups.Count(group => group.Kind == ScriptGroupKind.Role) <= PlayerCount,
         ImportWizardStep.Flow => CanBuild,
