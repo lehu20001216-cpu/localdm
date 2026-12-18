@@ -1,6 +1,50 @@
-import { getAllPrefKeys, getPref, setPref } from './storage';
+import { getAllPrefKeys, getPref, removePref, setPref } from './storage';
 import { COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
+
+export const SCRATCH_WRITE_DEBOUNCE_MS = 120;
+
+const VALID_INK_TOOLS = new Set<InkTool>(['off', 'pen', 'highlighter', 'eraser']);
+
+function cloneInkStrokes(strokes: readonly InkStroke[]): InkStroke[] {
+  return strokes.map((s) => ({
+    ...s,
+    points: s.points.map((pt) => ({ x: pt.x, y: pt.y })),
+  }));
+}
+
+function sanitizeStoredStrokes(raw: unknown, defaultColor: string, defaultWidth: number): InkStroke[] | null {
+  if (!Array.isArray(raw)) return null;
+  const result: InkStroke[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (!Array.isArray(rec.points)) continue;
+    const points: InkPoint[] = [];
+    for (const pt of rec.points) {
+      if (!pt || typeof pt !== 'object') continue;
+      const p = pt as Record<string, unknown>;
+      if (typeof p.x !== 'number' || typeof p.y !== 'number') continue;
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+      points.push({
+        x: Math.min(1, Math.max(0, p.x)),
+        y: Math.min(1, Math.max(0, p.y)),
+      });
+    }
+    if (points.length === 0) continue;
+    const rawTool = typeof rec.tool === 'string' && VALID_INK_TOOLS.has(rec.tool as InkTool)
+      ? (rec.tool as InkTool)
+      : 'pen';
+    const rawColor = typeof rec.color === 'string' && rec.color.trim().length > 0
+      ? rec.color
+      : defaultColor;
+    const width = typeof rec.width === 'number' && Number.isFinite(rec.width) && rec.width > 0
+      ? rec.width
+      : defaultWidth;
+    result.push({ tool: rawTool, color: rawColor, width, points });
+  }
+  return result;
+}
 
 export type InkTool = 'off' | 'pen' | 'highlighter' | 'eraser';
 export type PenWidthPreset = 'thin' | 'medium' | 'thick';
@@ -60,6 +104,7 @@ export interface NotebookEntry {
 export class ReaderNotes {
   private sessionId: string | null = null;
   private roleId: string | null = null;
+  private deviceId: string | null = null;
   private epoch = 0;
   private disposed = false;
   private entryIndex = 0;
@@ -72,6 +117,16 @@ export class ReaderNotes {
   private showcaseInMemory = false;
   private pendingWrites: Promise<void> = Promise.resolve();
   private restoringInk: { pages: Promise<Map<number, InkStroke[]>>; replaced: Set<number> } | null = null;
+  private restoringScratch: { pages: Promise<Map<number, InkStroke[]>>; replaced: Set<number> } | null = null;
+  private scratchWriteTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly dirtyScratchPages = new Map<
+    number,
+    {
+      key: string;
+      strokes: InkStroke[];
+      restoring: { pages: Promise<Map<number, InkStroke[]>>; replaced: Set<number> } | null;
+    }
+  >();
   private readonly listeners = new Set<() => void>();
 
   // During a stroke only the active canvas needs new points. A completed
@@ -87,6 +142,7 @@ export class ReaderNotes {
   private straight = false;
   private eraseDraft: { visible: InkStroke[]; removed: RemovedStroke[] } | null = null;
   private readonly scratchStrokes = new Map<number, InkStroke[]>();
+  private readonly scratchRedoByPage = new Map<number, InkStroke[]>();
   private scratchDraft: InkStroke | null = null;
   private scratchDraftPage: number | null = null;
   tool: InkTool = 'off';
@@ -113,6 +169,7 @@ export class ReaderNotes {
   }
 
   dispose(): void {
+    this.flushPendingScratchWrites();
     this.disposed = true;
     this.epoch++;
     this.listeners.clear();
@@ -217,33 +274,111 @@ export class ReaderNotes {
     return `localdm.${kind}.v1.${encodeURIComponent(this.sessionId!)}::${encodeURIComponent(this.roleId!)}`;
   }
 
+  private scratchScopeKey(): string {
+    const base = `localdm.scratch.v1.${encodeURIComponent(this.sessionId!)}::${encodeURIComponent(this.roleId!)}`;
+    return this.deviceId ? `${base}::${encodeURIComponent(this.deviceId)}` : base;
+  }
+
   private pageKey(page: number): string {
     return `${this.scopeKey('ink')}.page.${page}`;
   }
 
+  private scratchPageKey(page: number): string {
+    return `${this.scratchScopeKey()}.page.${page}`;
+  }
+
   private scheduleWrite(key: string, value: string): void {
-    this.pendingWrites = this.pendingWrites.then(() => setPref(key, value));
+    this.pendingWrites = this.pendingWrites
+      .catch(() => {})
+      .then(() => setPref(key, value))
+      .catch(() => {});
+  }
+
+  private scheduleRemove(key: string): void {
+    this.pendingWrites = this.pendingWrites
+      .catch(() => {})
+      .then(() => removePref(key))
+      .catch(() => {});
+  }
+
+  private scheduleScratchSave(page: number): void {
+    if (this.disposed || !this.isBound || this.showcaseInMemory) return;
+    if (!Number.isSafeInteger(page) || page === 0) return;
+    this.dirtyScratchPages.set(page, {
+      key: this.scratchPageKey(page),
+      strokes: cloneInkStrokes(this.scratchStrokes.get(page) ?? []),
+      restoring: this.restoringScratch,
+    });
+    if (this.scratchWriteTimer !== null) {
+      clearTimeout(this.scratchWriteTimer);
+    }
+    this.scratchWriteTimer = setTimeout(() => {
+      this.scratchWriteTimer = null;
+      this.flushPendingScratchWrites();
+    }, SCRATCH_WRITE_DEBOUNCE_MS);
+  }
+
+  private flushPendingScratchWrites(): void {
+    if (this.scratchWriteTimer !== null) {
+      clearTimeout(this.scratchWriteTimer);
+      this.scratchWriteTimer = null;
+    }
+    if (this.dirtyScratchPages.size === 0) return;
+    const entries = Array.from(this.dirtyScratchPages.entries());
+    this.dirtyScratchPages.clear();
+    for (const [page, entry] of entries) {
+      if (entry.restoring && !entry.restoring.replaced.has(page)) {
+        const restoring = entry.restoring;
+        this.pendingWrites = this.pendingWrites
+          .catch(() => {})
+          .then(async () => {
+            const saved = (await restoring.pages).get(page) ?? [];
+            const merged = [...saved, ...entry.strokes];
+            if (merged.length === 0) {
+              await removePref(entry.key);
+            } else {
+              await setPref(entry.key, JSON.stringify(merged));
+            }
+          })
+          .catch(() => {});
+      } else if (entry.strokes.length === 0) {
+        this.scheduleRemove(entry.key);
+      } else {
+        this.scheduleWrite(entry.key, JSON.stringify(entry.strokes));
+      }
+    }
   }
 
   flush(): Promise<void> {
+    this.flushPendingScratchWrites();
     return this.pendingWrites;
   }
 
-  async bind(sessionId: string | null, roleId: string | null): Promise<void> {
+  async bind(sessionId: string | null, roleId: string | null, deviceId?: string | null): Promise<void> {
     if (this.disposed || this.showcaseInMemory) return;
     const nextSession = sessionId && sessionId.length > 0 ? sessionId : null;
     const nextRole = roleId && roleId.length > 0 ? roleId : null;
-    if (this.sessionId === nextSession && this.roleId === nextRole) {
-      await this.restoringInk?.pages;
+    const nextDevice = deviceId && deviceId.length > 0 ? deviceId : null;
+    if (this.sessionId === nextSession && this.roleId === nextRole && this.deviceId === nextDevice) {
+      await Promise.all([this.restoringInk?.pages, this.restoringScratch?.pages]);
       return;
     }
+
+    // Flush any debounced scratch writes for the previous scope BEFORE mutating
+    // scope identifiers or clearing in-memory scratch state.
+    this.flushPendingScratchWrites();
 
     const epoch = ++this.epoch;
     this.sessionId = nextSession;
     this.roleId = nextRole;
+    this.deviceId = nextDevice;
     this.byPage.clear();
     this.undoByPage.clear();
     this.redoByPage.clear();
+    this.scratchStrokes.clear();
+    this.scratchRedoByPage.clear();
+    this.scratchDraft = null;
+    this.scratchDraftPage = null;
     this._entries = [];
     this._draftText = '';
     this._bookmarks.clear();
@@ -254,16 +389,25 @@ export class ReaderNotes {
       pages: this.loadInkPages(this.scopeKey('ink') + '.page.'),
       replaced: new Set<number>(),
     } : null;
+    const restoringScratch = this.isBound ? {
+      pages: this.loadScratchPages(this.scratchScopeKey() + '.page.'),
+      replaced: new Set<number>(),
+    } : null;
     this.restoringInk = restoring;
+    this.restoringScratch = restoringScratch;
     this.notify();
-    if (!restoring) return;
+    if (!restoring || !restoringScratch) return;
 
     const notebookKey = this.scopeKey('notebook');
     const draftKey = this.scopeKey('notebook-draft');
     const bookmarksKey = this.scopeKey('bookmarks');
-    const savedPages = await restoring.pages;
+    const [savedPages, savedScratchPages] = await Promise.all([
+      restoring.pages,
+      restoringScratch.pages,
+    ]);
     if (epoch !== this.epoch) return;
     this.restoringInk = null;
+    this.restoringScratch = null;
     // Ink written during a slow restore belongs above the saved page. Shift
     // eraser indices by the same prefix so its undo restores the correct order.
     for (const [page, saved] of savedPages) {
@@ -279,6 +423,11 @@ export class ReaderNotes {
         for (const item of this.eraseDraft.removed) item.index += saved.length;
         this.notifyDraft();
       }
+    }
+
+    for (const [page, saved] of savedScratchPages) {
+      if (restoringScratch.replaced.has(page) || !saved.length) continue;
+      this.scratchStrokes.set(page, [...saved, ...(this.scratchStrokes.get(page) ?? [])]);
     }
 
     const rawNotebook = await getPref(notebookKey);
@@ -360,6 +509,41 @@ export class ReaderNotes {
     return pages;
   }
 
+  private async loadScratchPages(scratchPrefix: string): Promise<Map<number, InkStroke[]>> {
+    const pages = new Map<number, InkStroke[]>();
+    await this.pendingWrites.catch(() => {});
+    let keys: readonly string[];
+    try {
+      keys = await getAllPrefKeys();
+    } catch {
+      return pages;
+    }
+    for (const key of keys) {
+      if (!key.startsWith(scratchPrefix)) continue;
+      const rawPage = key.slice(scratchPrefix.length);
+      if (!/^-?\d+$/.test(rawPage)) continue;
+      const page = Number(rawPage);
+      if (!Number.isSafeInteger(page) || page === 0) continue;
+      let raw: string | null;
+      try {
+        raw = await getPref(key);
+      } catch {
+        continue;
+      }
+      if (!raw) continue;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        const sanitized = sanitizeStoredStrokes(parsed, APP_COLORS.nightText, 0.0045);
+        if (sanitized && sanitized.length > 0) {
+          pages.set(page, sanitized);
+        }
+      } catch {
+        // Degrade gracefully when persisted scratch data is corrupted.
+      }
+    }
+    return pages;
+  }
+
   selectTool(next: InkTool): void {
     this.tool = this.tool === next ? 'off' : next;
     this.cancelStroke();
@@ -412,12 +596,33 @@ export class ReaderNotes {
     return this.scratchDraftPage === page ? this.scratchDraft : null;
   }
 
+  canUndoScratch(page: number): boolean {
+    return (this.scratchStrokes.get(page)?.length ?? 0) > 0;
+  }
+
+  canRedoScratch(page: number): boolean {
+    return (this.scratchRedoByPage.get(page)?.length ?? 0) > 0;
+  }
+
   setScratchStrokes(page: number, strokes: InkStroke[]): void {
-    this.scratchStrokes.set(page, strokes.map((s) => ({ ...s, points: [...s.points] })));
+    if (this.disposed || !this.isBound || !Number.isSafeInteger(page) || page === 0) return;
+    if (this.scratchDraftPage === page) {
+      this.scratchDraft = null;
+      this.scratchDraftPage = null;
+    }
+    this.restoringScratch?.replaced.add(page);
+    this.scratchRedoByPage.delete(page);
+    if (strokes.length === 0) {
+      this.scratchStrokes.delete(page);
+    } else {
+      this.scratchStrokes.set(page, cloneInkStrokes(strokes));
+    }
     this.notify();
+    this.scheduleScratchSave(page);
   }
 
   beginScratchStroke(page: number, x: number, y: number, width: number, height: number, color: string): void {
+    if (this.disposed || !this.isBound || !Number.isSafeInteger(page) || page === 0) return;
     const pt = this.normalize(x, y, width, height);
     this.scratchDraftPage = page;
     this.scratchDraft = {
@@ -430,7 +635,7 @@ export class ReaderNotes {
   }
 
   extendScratchStroke(x: number, y: number, width: number, height: number): void {
-    if (!this.scratchDraft) return;
+    if (this.disposed || !this.isBound || !this.scratchDraft) return;
     const pt = this.normalize(x, y, width, height);
     const last = this.scratchDraft.points[this.scratchDraft.points.length - 1]!;
     if (Math.abs(pt.x - last.x) + Math.abs(pt.y - last.y) < 0.001) return;
@@ -441,14 +646,81 @@ export class ReaderNotes {
     this.notify();
   }
 
-  endScratchStroke(): void {
-    if (!this.scratchDraft || this.scratchDraftPage == null) return;
-    const list = this.scratchStrokes.get(this.scratchDraftPage) ?? [];
-    list.push(this.scratchDraft);
-    this.scratchStrokes.set(this.scratchDraftPage, list);
+  cancelScratchStroke(): void {
+    if (this.scratchDraft === null && this.scratchDraftPage === null) return;
     this.scratchDraft = null;
     this.scratchDraftPage = null;
     this.notify();
+  }
+
+  endScratchStroke(): void {
+    if (!this.scratchDraft || this.scratchDraftPage == null) return;
+    if (this.disposed || !this.isBound) {
+      this.scratchDraft = null;
+      this.scratchDraftPage = null;
+      return;
+    }
+    const page = this.scratchDraftPage;
+    const list = [...(this.scratchStrokes.get(page) ?? []), this.scratchDraft];
+    this.scratchStrokes.set(page, list);
+    this.scratchRedoByPage.delete(page);
+    this.scratchDraft = null;
+    this.scratchDraftPage = null;
+    this.notify();
+    this.scheduleScratchSave(page);
+  }
+
+  undoScratchStroke(page: number): void {
+    if (this.disposed || !this.isBound || !Number.isSafeInteger(page) || page === 0) return;
+    if (this.scratchDraftPage === page) {
+      this.scratchDraft = null;
+      this.scratchDraftPage = null;
+    }
+    const existing = this.scratchStrokes.get(page);
+    if (!existing || existing.length === 0) return;
+    const list = existing.slice();
+    const removed = list.pop()!;
+    const redo = this.scratchRedoByPage.get(page) ?? [];
+    redo.push(removed);
+    this.scratchRedoByPage.set(page, redo);
+    if (list.length === 0) {
+      this.scratchStrokes.delete(page);
+    } else {
+      this.scratchStrokes.set(page, list);
+    }
+    this.notify();
+    this.scheduleScratchSave(page);
+  }
+
+  redoScratchStroke(page: number): void {
+    if (this.disposed || !this.isBound || !Number.isSafeInteger(page) || page === 0) return;
+    if (this.scratchDraftPage === page) {
+      this.scratchDraft = null;
+      this.scratchDraftPage = null;
+    }
+    const redo = this.scratchRedoByPage.get(page);
+    const stroke = redo?.pop();
+    if (!stroke) return;
+    if (redo && redo.length === 0) {
+      this.scratchRedoByPage.delete(page);
+    }
+    const list = [...(this.scratchStrokes.get(page) ?? []), stroke];
+    this.scratchStrokes.set(page, list);
+    this.notify();
+    this.scheduleScratchSave(page);
+  }
+
+  clearScratchStrokes(page: number): void {
+    if (this.disposed || !this.isBound || !Number.isSafeInteger(page) || page === 0) return;
+    if (this.scratchDraftPage === page) {
+      this.scratchDraft = null;
+      this.scratchDraftPage = null;
+    }
+    this.restoringScratch?.replaced.add(page);
+    this.scratchStrokes.delete(page);
+    this.scratchRedoByPage.delete(page);
+    this.notify();
+    this.scheduleScratchSave(page);
   }
 
   seedEntries(entries: NotebookEntry[]): void {

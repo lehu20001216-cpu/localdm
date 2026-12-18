@@ -100,12 +100,14 @@ const whisperKeyExtractor = (item: PrivateMessage) => String(item.sequence);
  */
 export function WhisperScreen({
   renderChat,
+  isActive = true,
   draftState: sharedDraftState,
   onDraftStateChange: onSharedDraftStateChange,
   initialDraftState,
   onDraftPersist,
 }: {
   renderChat?: (binding: import('./ChatPort').WhisperBinding) => React.ReactElement;
+  isActive?: boolean;
   draftState?: WhisperDraftState;
   onDraftStateChange?: React.Dispatch<React.SetStateAction<WhisperDraftState>>;
   initialDraftState?: WhisperDraftState;
@@ -228,6 +230,7 @@ export function WhisperScreen({
           retry: () => { void handleRetryFailed(); },
         }) : undefined}
         app={app}
+        isActive={isActive}
         availableCards={availableCards}
         privacyInset={horizontalPad}
         keyboardInset={keyboardInset}
@@ -613,6 +616,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
 const WhisperComposer = React.memo(function WhisperComposer({
   renderInput,
   app,
+  isActive = true,
   availableCards,
   privacyInset,
   keyboardInset,
@@ -630,6 +634,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
   onWhisperFailed,
 }: {
   app: ReturnType<typeof useAppState>;
+  isActive?: boolean;
   availableCards: readonly ClueCard[];
   privacyInset: number;
   keyboardInset: SharedValue<number>;
@@ -751,10 +756,11 @@ const WhisperComposer = React.memo(function WhisperComposer({
     [setDraftState],
   );
 
-  const { voiceMode, secs, toggleVoice } = useVoiceRecorderController({
+  const { voiceMode, voiceBusy, secs, toggleVoice, clearInterruption } = useVoiceRecorderController({
     app,
     hostBusy,
     hostSpeaking,
+    isActive,
     getDraft: () => draftRef.current,
     messages: {
       webUnsupported: '浏览器暂不支持私聊录音，请直接输入文字',
@@ -869,17 +875,17 @@ const WhisperComposer = React.memo(function WhisperComposer({
   const availableWidth = useWindowDimensions().width - 2 * privacyInset;
   if (renderInput) {
     const insertion = draftState.voiceInsertion;
-    const canUndoVoice = voiceMode === 'idle' && !!insertion && draft === insertion.after;
+    const canUndoVoice = voiceMode === 'idle' && !voiceBusy && !!insertion && draft === insertion.after;
     return renderInput({
       draft, attachedCardIds: selectedCards.map(card => card.cardId),
-      onDraftChange: text => { updateDraft(text); if (error) setError(null); },
+      onDraftChange: text => { updateDraft(text); if (error) { setError(null); clearInterruption(); } },
       onAttachCardsChange: handleConfirmCards,
       pendingReply: isPendingReply,
-      inputLocked: !myRoleId || voiceMode !== 'idle' || app.readerAuthorizationPending,
+      inputLocked: !myRoleId || voiceMode !== 'idle' || voiceBusy || app.readerAuthorizationPending,
       onSend: () => { if (!app.pendingWhisper && !app.readerAuthorizationPending) void handleSend(); },
       onOfflineSend: () => setError('离线，草稿已保留，联网后请手动发送'),
-      tip: error, onDismissTip: () => setError(null),
-      voiceState: voiceMode === 'preparing' ? 'recording' : voiceMode, voiceSeconds: secs,
+      tip: error, onDismissTip: () => { setError(null); clearInterruption(); },
+      voiceState: voiceBusy ? 'transcribing' : voiceMode === 'preparing' ? 'recording' : voiceMode, voiceSeconds: secs,
       onMicPress: toggleVoice,
       canUndoVoice,
       onUndoVoice: () => {
@@ -942,7 +948,10 @@ const WhisperComposer = React.memo(function WhisperComposer({
               value={draft}
               onChangeText={(text) => {
                 updateDraft(text);
-                if (error) setError(null);
+                if (error) {
+                  setError(null);
+                  clearInterruption();
+                }
               }}
               editable={voiceMode === 'idle'}
               maxLength={300}
@@ -981,11 +990,11 @@ const WhisperComposer = React.memo(function WhisperComposer({
             <ActionPressable
               testID="whisper-mic-btn"
               {...toggleButtonA11y(voiceMode === 'preparing' || voiceMode === 'recording', {
-                disabled: voiceMode === 'transcribing' || (voiceMode === 'idle' && hostBusy && !hostSpeaking),
-                busy: voiceMode === 'transcribing',
+                disabled: voiceBusy || (voiceMode === 'idle' && hostBusy && !hostSpeaking),
+                busy: voiceBusy,
               })}
               accessibilityLabel={voiceMode === 'preparing' || voiceMode === 'recording' ? '结束录音' : '开始私聊语音输入'}
-              disabled={voiceMode === 'transcribing'}
+              disabled={voiceBusy}
               hitSlop={6}
               onPress={toggleVoice}
               style={[
@@ -993,7 +1002,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
                 {
                   backgroundColor:
                     voiceMode === 'preparing' || voiceMode === 'recording' ? palette.warn : alpha(palette.ink, 0.1),
-                  opacity: voiceMode === 'transcribing' || (voiceMode === 'idle' && hostBusy && !hostSpeaking) ? 0.45 : 1,
+                  opacity: voiceBusy || (voiceMode === 'idle' && hostBusy && !hostSpeaking) ? 0.45 : 1,
                 },
               ]}
             >
