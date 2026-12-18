@@ -46,10 +46,11 @@ public sealed class ImportWizardFinishAtomicityTests : IDisposable
         public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken) =>
             Task.FromResult("""
             {
+              "layering": { "truthPages": [] },
               "steps": [
-                { "id": "read", "title": "读本", "kind": "Read", "hint": "把自己的角色本读完。" },
-                { "id": "search", "title": "第一轮搜证", "kind": "Search", "hint": "查看线索卡。" },
-                { "id": "reveal", "title": "复盘", "kind": "Reveal", "hint": "公布案件经过。" }
+                { "stepId": "read", "title": "读本", "kind": "Read", "hint": "把自己的角色本读完。", "conditions": [], "sourceRef": "组织者手册第 1 页" },
+                { "stepId": "search", "title": "第一轮搜证", "kind": "Search", "hint": "查看线索卡。", "conditions": [], "sourceRef": "组织者手册第 1 页" },
+                { "stepId": "reveal", "title": "复盘", "kind": "Reveal", "hint": "公布案件经过。", "conditions": [], "sourceRef": "组织者手册第 1 页" }
               ]
             }
             """);
@@ -133,14 +134,22 @@ public sealed class ImportWizardFinishAtomicityTests : IDisposable
         await wizard.ScanAsync();
         Assert.Equal(ImportWizardStep.Groups, wizard.Step);
         wizard.Title = "合成测试剧本";
-        wizard.PlayerCount = 1;
+        wizard.PlayerCount = 4;
         await wizard.ExtractAndDraftAsync();
         Assert.Equal(ImportWizardStep.Flow, wizard.Step);
+        foreach (var row in wizard.FlowSteps)
+        {
+            foreach (var choice in row.MaterialChoices)
+            {
+                choice.IsChecked = row.Kind == ScriptStepKind.Search;
+            }
+        }
+
         await wizard.BuildAsync();
         Assert.Equal(ImportWizardStep.Done, wizard.Step);
         Assert.True(wizard.HasCardGroups);
-        Assert.True(wizard.OpenBuiltCommand.CanExecute(null));
-        Assert.True(wizard.SaveCardsAndOpenBuiltCommand.CanExecute(null));
+        Assert.True(wizard.OpenBuiltCommand.CanExecute(null), wizard.ReadinessText);
+        Assert.True(wizard.SaveCardsAndOpenBuiltCommand.CanExecute(null), wizard.ReadinessText);
         Assert.True(wizard.SaveCardsCommand.CanExecute(null));
 
         return (shell, wizard, router, dataRoot);

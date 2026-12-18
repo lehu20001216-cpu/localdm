@@ -203,7 +203,7 @@ async function mountProductionWizard(page: Page, origin = 'http://127.0.0.1:4173
               if (operation === 'card-mirror') state.wizard.cards[row].sheets[column].mirrored = value === 'true'
               if (operation === 'card-recipient') state.wizard.cards[row].sheets[column].cells[cell].recipient = value
             }
-            if (req.command === 'wizard.save-cards') {
+            if (req.command === 'wizard.save-cards' || req.command === 'wizard.finish') {
               state.wizard.status = '线索卡已确认'
             }
             syncActions()
@@ -284,7 +284,7 @@ test('生产壳导入向导 p2s1-p2s5 全流程交互、双主题、无原生控
   await page.getByTestId('wizard-next').click()
   await expect.poll(async () => {
     const cmds = await page.evaluate(() => (window as unknown as { __p2Commands: () => Array<{ command: string }> }).__p2Commands().map(item => item.command))
-    return cmds.includes('wizard.save-cards') && cmds.includes('wizard.finish')
+    return cmds.includes('wizard.finish') && !cmds.includes('wizard.save-cards')
   }).toBe(true)
 
   expect(external).toEqual([])
