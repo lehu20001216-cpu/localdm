@@ -42,6 +42,32 @@ const DIFFICULTY_META: Readonly<Record<SudokuDifficulty, { label: string; clues:
 
 const DIGITS: readonly SudokuDigit[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const GRID_INDICES = [0, 1, 2, 3, 4, 5, 6, 7, 8] as const;
+const MAX_CACHED_SUDOKU_ROOMS = 8;
+const usedPuzzleIdsByRoom = new Map<string, Set<string>>();
+
+function getRoomUsedPuzzleSet(roomId: string): Set<string> {
+  const existing = usedPuzzleIdsByRoom.get(roomId);
+  if (existing) {
+    usedPuzzleIdsByRoom.delete(roomId);
+    usedPuzzleIdsByRoom.set(roomId, existing);
+    return existing;
+  }
+  const created = new Set<string>();
+  usedPuzzleIdsByRoom.set(roomId, created);
+  while (usedPuzzleIdsByRoom.size > MAX_CACHED_SUDOKU_ROOMS) {
+    const oldestKey = usedPuzzleIdsByRoom.keys().next().value;
+    if (oldestKey !== undefined) {
+      usedPuzzleIdsByRoom.delete(oldestKey);
+    } else {
+      break;
+    }
+  }
+  return created;
+}
+
+function recordUsedPuzzleId(roomId: string, puzzleId: string): void {
+  getRoomUsedPuzzleSet(roomId).add(puzzleId);
+}
 
 interface SudokuCellProps {
   index: number;
@@ -215,7 +241,14 @@ export function SudokuGame({
 
   const [state, setState] = useState<SudokuState>(() => {
     const restored = initialState ? deserializeSudokuState(initialState) : null;
-    return restored ?? createSudokuGame('easy', Math.random);
+    if (restored) {
+      recordUsedPuzzleId(roomId, restored.puzzleId);
+      return restored;
+    }
+    const playedIds = Array.from(getRoomUsedPuzzleSet(roomId));
+    const fresh = createSudokuGame('easy', Math.random, { playedIds });
+    recordUsedPuzzleId(roomId, fresh.puzzleId);
+    return fresh;
   });
   const [manualPaused, setManualPaused] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -224,17 +257,13 @@ export function SudokuGame({
 
   const stateRef = useRef(state);
   stateRef.current = state;
+  const roomIdRef = useRef(roomId);
+  roomIdRef.current = roomId;
+  const pausedRef = useRef(paused || manualPaused);
+  pausedRef.current = paused || manualPaused;
 
-  // 同房间优先出未做过的题目
-  const usedPuzzleIdsRef = useRef<string[]>([]);
-  const lastRoomIdRef = useRef<string>(roomId);
-  if (lastRoomIdRef.current !== roomId) {
-    lastRoomIdRef.current = roomId;
-    usedPuzzleIdsRef.current = [];
-  }
-  if (!usedPuzzleIdsRef.current.includes(state.puzzleId)) {
-    usedPuzzleIdsRef.current = [...usedPuzzleIdsRef.current, state.puzzleId];
-  }
+  // 同房间跨大厅记忆已做过的题目，优先出新题
+  recordUsedPuzzleId(roomId, state.puzzleId);
 
   const noticeTimerRef = useRef<(() => void) | null>(null);
   const clearNoticeTimer = useCallback(() => {
@@ -285,6 +314,7 @@ export function SudokuGame({
 
   const dispatchAction = useCallback(
     (action: SudokuAction, noticeText?: string) => {
+      if (pausedRef.current) return;
       const prev = stateRef.current;
       const res = safeDispatch(
         () => sudokuReducer(prev, action, Math.random),
@@ -317,7 +347,8 @@ export function SudokuGame({
 
   const startFreshGame = useCallback(
     (difficulty: SudokuDifficulty) => {
-      const playedIds = usedPuzzleIdsRef.current;
+      const currentRoomId = roomIdRef.current;
+      const playedIds = Array.from(getRoomUsedPuzzleSet(currentRoomId));
       const res = safeDispatch(
         () => createSudokuGame(difficulty, Math.random, { playedIds }),
         onReportFatalError,
@@ -325,9 +356,7 @@ export function SudokuGame({
       if (!res.ok) return;
 
       const fresh = res.value;
-      if (!usedPuzzleIdsRef.current.includes(fresh.puzzleId)) {
-        usedPuzzleIdsRef.current = [...usedPuzzleIdsRef.current, fresh.puzzleId];
-      }
+      recordUsedPuzzleId(currentRoomId, fresh.puzzleId);
       stateRef.current = fresh;
       setState(fresh);
       setManualPaused(false);
@@ -384,7 +413,7 @@ export function SudokuGame({
 
   const handleDigitPress = useCallback(
     (digit: SudokuDigit) => {
-      if (stateRef.current.status !== 'playing') return;
+      if (pausedRef.current || stateRef.current.status !== 'playing') return;
       if (stateRef.current.inputMode === 'digitLock') {
         const nextLocked = stateRef.current.lockedDigit === digit ? null : digit;
         dispatchAction({ type: 'setLockedDigit', digit: nextLocked });
@@ -395,18 +424,31 @@ export function SudokuGame({
     [dispatchAction],
   );
 
+  const handleSetInputMode = useCallback(
+    (mode: 'cellFirst' | 'digitLock') => {
+      if (pausedRef.current || stateRef.current.status !== 'playing') return;
+      dispatchAction({ type: 'setInputMode', mode });
+    },
+    [dispatchAction],
+  );
+
+  const handleToggleNotes = useCallback(() => {
+    if (pausedRef.current || stateRef.current.status !== 'playing') return;
+    dispatchAction({ type: 'toggleNotesMode' });
+  }, [dispatchAction]);
+
   const handleUndo = useCallback(() => {
-    if (stateRef.current.undoStack.length === 0 || stateRef.current.status !== 'playing') return;
+    if (pausedRef.current || stateRef.current.undoStack.length === 0 || stateRef.current.status !== 'playing') return;
     dispatchAction({ type: 'undo' }, `已撤销上一步（剩余可撤 ${stateRef.current.undoStack.length - 1} 步）`);
   }, [dispatchAction]);
 
   const handleErase = useCallback(() => {
-    if (stateRef.current.status !== 'playing') return;
+    if (pausedRef.current || stateRef.current.status !== 'playing') return;
     dispatchAction({ type: 'erase' });
   }, [dispatchAction]);
 
   const handleHint = useCallback(() => {
-    if (stateRef.current.status !== 'playing') return;
+    if (pausedRef.current || stateRef.current.status !== 'playing') return;
     dispatchAction({ type: 'hint' }, `已填入 1 个正确提示（累计 ${stateRef.current.hintsUsed + 1} 次）`);
   }, [dispatchAction]);
 
@@ -419,6 +461,9 @@ export function SudokuGame({
           touchAction: 'manipulation',
         } as unknown as ViewStyle)
       : null;
+
+  const controlsDisabled = isEffectivePaused || !isPlaying;
+  const undoDisabled = controlsDisabled || state.undoStack.length === 0;
 
   const controlsPanel = (
     <View
@@ -436,13 +481,15 @@ export function SudokuGame({
           <Pressable
             testID="sudoku-mode-cellFirst"
             accessibilityRole="tab"
-            accessibilityState={{ selected: state.inputMode === 'cellFirst' }}
-            onPress={() => dispatchAction({ type: 'setInputMode', mode: 'cellFirst' })}
+            accessibilityState={{ selected: state.inputMode === 'cellFirst', disabled: controlsDisabled }}
+            disabled={controlsDisabled}
+            onPress={() => handleSetInputMode('cellFirst')}
             style={[
               styles.segBtn,
               {
                 backgroundColor: state.inputMode === 'cellFirst' ? palette.accent : palette.surfaceElevated,
                 borderColor: state.inputMode === 'cellFirst' ? palette.accent : palette.cardBorder,
+                opacity: controlsDisabled ? 0.45 : 1,
               },
             ]}
           >
@@ -458,13 +505,15 @@ export function SudokuGame({
           <Pressable
             testID="sudoku-mode-digitLock"
             accessibilityRole="tab"
-            accessibilityState={{ selected: state.inputMode === 'digitLock' }}
-            onPress={() => dispatchAction({ type: 'setInputMode', mode: 'digitLock' })}
+            accessibilityState={{ selected: state.inputMode === 'digitLock', disabled: controlsDisabled }}
+            disabled={controlsDisabled}
+            onPress={() => handleSetInputMode('digitLock')}
             style={[
               styles.segBtn,
               {
                 backgroundColor: state.inputMode === 'digitLock' ? palette.accent : palette.surfaceElevated,
                 borderColor: state.inputMode === 'digitLock' ? palette.accent : palette.cardBorder,
+                opacity: controlsDisabled ? 0.45 : 1,
               },
             ]}
           >
@@ -486,12 +535,15 @@ export function SudokuGame({
           testID="sudoku-tool-notes"
           accessibilityRole="button"
           accessibilityLabel={state.notesMode ? '草稿模式已开启' : '草稿模式已关闭'}
-          onPress={() => dispatchAction({ type: 'toggleNotesMode' })}
+          accessibilityState={{ disabled: controlsDisabled }}
+          disabled={controlsDisabled}
+          onPress={handleToggleNotes}
           style={[
             styles.toolBtn,
             {
               backgroundColor: state.notesMode ? palette.accentSoft : palette.surfaceElevated,
               borderColor: state.notesMode ? palette.accent : palette.cardBorder,
+              opacity: controlsDisabled ? 0.45 : 1,
             },
           ]}
         >
@@ -503,15 +555,15 @@ export function SudokuGame({
         <Pressable
           testID="sudoku-tool-undo"
           accessibilityRole="button"
-          accessibilityState={{ disabled: state.undoStack.length === 0 || !isPlaying }}
-          disabled={state.undoStack.length === 0 || !isPlaying}
+          accessibilityState={{ disabled: undoDisabled }}
+          disabled={undoDisabled}
           onPress={handleUndo}
           style={[
             styles.toolBtn,
             {
               backgroundColor: palette.surfaceElevated,
               borderColor: palette.cardBorder,
-              opacity: state.undoStack.length > 0 && isPlaying ? 1 : 0.45,
+              opacity: undoDisabled ? 0.45 : 1,
             },
           ]}
         >
@@ -523,14 +575,15 @@ export function SudokuGame({
         <Pressable
           testID="sudoku-tool-erase"
           accessibilityRole="button"
-          disabled={!isPlaying}
+          accessibilityState={{ disabled: controlsDisabled }}
+          disabled={controlsDisabled}
           onPress={handleErase}
           style={[
             styles.toolBtn,
             {
               backgroundColor: palette.surfaceElevated,
               borderColor: palette.cardBorder,
-              opacity: isPlaying ? 1 : 0.45,
+              opacity: controlsDisabled ? 0.45 : 1,
             },
           ]}
         >
@@ -540,14 +593,15 @@ export function SudokuGame({
         <Pressable
           testID="sudoku-tool-hint"
           accessibilityRole="button"
-          disabled={!isPlaying}
+          accessibilityState={{ disabled: controlsDisabled }}
+          disabled={controlsDisabled}
           onPress={handleHint}
           style={[
             styles.toolBtn,
             {
               backgroundColor: palette.surfaceElevated,
               borderColor: palette.cardBorder,
-              opacity: isPlaying ? 1 : 0.45,
+              opacity: controlsDisabled ? 0.45 : 1,
             },
           ]}
         >
@@ -568,14 +622,15 @@ export function SudokuGame({
               testID={`sudoku-digit-${digit}`}
               accessibilityRole="button"
               accessibilityLabel={`数字 ${digit}，剩余 ${remaining} 格${isLocked ? '，已锁定' : ''}`}
-              disabled={!isPlaying || isEffectivePaused}
+              accessibilityState={{ disabled: controlsDisabled }}
+              disabled={controlsDisabled}
               onPress={() => handleDigitPress(digit)}
               style={[
                 styles.numBtn,
                 {
                   backgroundColor: isLocked ? palette.accent : palette.surfaceElevated,
                   borderColor: isLocked ? palette.accent : palette.cardBorder,
-                  opacity: remaining === 0 && !isLocked ? 0.55 : 1,
+                  opacity: controlsDisabled ? 0.45 : remaining === 0 && !isLocked ? 0.55 : 1,
                 },
               ]}
             >

@@ -46,7 +46,7 @@ jest.mock('react-native', () => {
           accessibilityRole: _ar,
           accessibilityLabel,
           accessibilityHint,
-          accessibilityState: _as,
+          accessibilityState,
           contentContainerStyle: _ccs,
           showsHorizontalScrollIndicator: _sh,
           showsVerticalScrollIndicator: _sv,
@@ -64,9 +64,11 @@ jest.mock('react-native', () => {
             ref,
             'data-testid': testID,
             'aria-label': accessibilityLabel,
+            'aria-disabled': accessibilityState?.disabled !== undefined ? String(Boolean(accessibilityState.disabled)) : undefined,
             'data-hint': accessibilityHint,
             'data-font-weight': flat.fontWeight ? String(flat.fontWeight) : undefined,
             'data-text-decoration': flat.textDecorationLine ? String(flat.textDecorationLine) : undefined,
+            'data-opacity': flat.opacity !== undefined ? String(flat.opacity) : undefined,
             disabled: tag === 'button' ? Boolean(disabled) : undefined,
             onClick: disabled ? undefined : onPress,
             ...rest,
@@ -322,5 +324,101 @@ describe('SudokuGame UI & layout', () => {
       root.unmount();
     });
     dom.window.close();
+  });
+
+  it('blocks toolbar actions (hint, erase, undo, notes, mode switch) while paused without mutating board or saving', () => {
+    const { container, root, dom } = setupDom();
+    const initial = createSudokuGame('easy', deterministicRng());
+    const emptyIdx = initial.values.findIndex((v) => v === 0);
+    expect(emptyIdx).toBeGreaterThanOrEqual(0);
+    const correctDigit = initial.solution[emptyIdx]!;
+    const onSaveState = jest.fn();
+    const props = makeBaseProps({ initialState: initial, onSaveState });
+
+    act(() => {
+      root.render(<SudokuGame {...props} />);
+    });
+
+    // Make one move so undoStack has 1 entry and emptyIdx is selected with a value
+    click(container.querySelector(`[data-testid="sudoku-cell-${emptyIdx}"]`));
+    click(container.querySelector(`[data-testid="sudoku-digit-${correctDigit}"]`));
+    expect(container.querySelector(`[data-testid="sudoku-cell-val-${emptyIdx}"]`)?.textContent).toBe(
+      String(correctDigit),
+    );
+    expect(container.querySelector('[data-testid="sudoku-tool-undo"]')?.textContent).toContain('1');
+    expect(container.querySelector('[data-testid="sudoku-hint-count"]')?.textContent).toContain('0');
+
+    // Pause manually
+    click(container.querySelector('[data-testid="minigame-header-pause-btn"]'));
+    expect(container.querySelector('[data-testid="sudoku-pause-overlay"]')).not.toBeNull();
+    onSaveState.mockClear();
+
+    const toolbarTestIds = [
+      'sudoku-tool-notes',
+      'sudoku-tool-undo',
+      'sudoku-tool-erase',
+      'sudoku-tool-hint',
+      'sudoku-mode-cellFirst',
+      'sudoku-mode-digitLock',
+    ];
+
+    for (const id of toolbarTestIds) {
+      const btn = container.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement | null;
+      expect(btn).not.toBeNull();
+      expect(btn?.disabled).toBe(true);
+      expect(btn?.getAttribute('aria-disabled')).toBe('true');
+      expect(Number(btn?.getAttribute('data-opacity'))).toBeLessThan(1);
+      click(btn);
+    }
+
+    // Board, hint count, undo count, notes mode, and save state must all remain untouched
+    expect(container.querySelector(`[data-testid="sudoku-cell-val-${emptyIdx}"]`)?.textContent).toBe(
+      String(correctDigit),
+    );
+    expect(container.querySelector('[data-testid="sudoku-hint-count"]')?.textContent).toContain('0');
+    expect(container.querySelector('[data-testid="sudoku-tool-undo"]')?.textContent).toContain('1');
+    expect(container.querySelector('[data-testid="sudoku-tool-notes"]')?.textContent).toContain('草稿: 关');
+    expect(onSaveState).not.toHaveBeenCalled();
+
+    act(() => {
+      root.unmount();
+    });
+    dom.window.close();
+  });
+
+  it('remembers played puzzle IDs per room across lobby exit and re-entry', () => {
+    const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0);
+    const { container, root, dom } = setupDom();
+    const roomId = 'room-sudoku-dedup-cross-lobby';
+
+    const readBoardSnapshot = () =>
+      Array.from({ length: 81 }, (_, idx) => container.querySelector(`[data-testid="sudoku-cell-val-${idx}"]`)?.textContent ?? '0').join('');
+
+    try {
+      act(() => {
+        root.render(<SudokuGame {...makeBaseProps({ roomId, initialState: null })} />);
+      });
+      const firstBoard = readBoardSnapshot();
+
+      // Simulate exiting to lobby (unmount) and re-entering Sudoku with a fresh puzzle in the same room
+      act(() => {
+        root.unmount();
+      });
+      const { createRoot } = require('react-dom/client');
+      const root2 = createRoot(container);
+      act(() => {
+        root2.render(<SudokuGame {...makeBaseProps({ roomId, initialState: null })} />);
+      });
+      const secondBoard = readBoardSnapshot();
+
+      expect(secondBoard).not.toBe(firstBoard);
+
+      act(() => {
+        root2.unmount();
+      });
+    } finally {
+      randomSpy.mockRestore();
+      dom.window.close();
+    }
   });
 });

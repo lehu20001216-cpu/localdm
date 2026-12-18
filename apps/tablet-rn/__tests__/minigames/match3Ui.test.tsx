@@ -51,6 +51,7 @@ jest.mock('react-native', () => {
           testID,
           onPress,
           onPressIn,
+          onPressOut,
           disabled,
           accessibilityRole: _ar,
           accessibilityLabel,
@@ -58,6 +59,7 @@ jest.mock('react-native', () => {
           contentContainerStyle: _ccs,
           showsHorizontalScrollIndicator: _sh,
           showsVerticalScrollIndicator: _sv,
+          scrollEnabled,
           numberOfLines: _nol,
           selectable: _sel,
           style: _st,
@@ -71,9 +73,11 @@ jest.mock('react-native', () => {
             ref,
             'data-testid': testID,
             'aria-label': accessibilityLabel,
+            'data-scroll-enabled': scrollEnabled !== undefined ? String(Boolean(scrollEnabled)) : undefined,
             disabled: tag === 'button' ? Boolean(disabled) : undefined,
             onClick: disabled ? undefined : onPress,
             onMouseDown: disabled ? undefined : onPressIn,
+            onMouseUp: disabled ? undefined : onPressOut,
             ...rest,
           },
           children,
@@ -302,6 +306,87 @@ describe('Match3Game UI', () => {
     click(container.querySelector('[data-testid="minigame-header-help-btn"]'));
     expect(container.querySelector('[data-testid="match3-help-modal"]')).not.toBeNull();
     expect(mockUseAndroidBack).toHaveBeenCalledWith(59, true, expect.any(Function));
+
+    act(() => {
+      root.unmount();
+    });
+    dom.window.close();
+  });
+
+  it('disables outer ScrollView scrolling when board fits or during board swipe gestures to prevent Android vertical scroll conflict', () => {
+    const { container, root, dom } = setupDom();
+
+    // 1. Standard tablet viewport: board fits without scrolling -> scrollEnabled is false
+    const tabletLayout = computeMatch3Layout({ viewportWidth: 1194, viewportHeight: 834 });
+    expect(tabletLayout.needsVerticalScroll).toBe(false);
+
+    act(() => {
+      root.render(
+        <Match3Game
+          theme="light"
+          roomId="room-m3-scroll"
+          paused={false}
+          elapsedMs={0}
+          initialState={makeSaved()}
+          onSaveState={jest.fn()}
+          onResetSavedState={jest.fn().mockResolvedValue(undefined)}
+          onResetTimer={jest.fn()}
+          onSetTimerPaused={jest.fn()}
+          onExitToLobby={jest.fn()}
+          onReturnToMain={jest.fn()}
+          onReportFatalError={jest.fn()}
+        />,
+      );
+    });
+
+    expect(
+      container.querySelector('[data-testid="match3-board-scroll"]')?.getAttribute('data-scroll-enabled'),
+    ).toBe('false');
+    expect(capturedPanConfig.onPanResponderTerminationRequest()).toBe(false);
+
+    // 2. Cramped viewport where vertical scroll is needed: scrollEnabled is true at rest,
+    //    flips to false as soon as a board cell touch/swipe begins, and restores on release.
+    mockWindowDimensions.width = 600;
+    mockWindowDimensions.height = 480;
+    const crampedLayout = computeMatch3Layout({ viewportWidth: 600, viewportHeight: 480 });
+    expect(crampedLayout.needsVerticalScroll).toBe(true);
+
+    act(() => {
+      root.render(
+        <Match3Game
+          theme="light"
+          roomId="room-m3-scroll"
+          paused={false}
+          elapsedMs={1000}
+          initialState={makeSaved()}
+          onSaveState={jest.fn()}
+          onResetSavedState={jest.fn().mockResolvedValue(undefined)}
+          onResetTimer={jest.fn()}
+          onSetTimerPaused={jest.fn()}
+          onExitToLobby={jest.fn()}
+          onReturnToMain={jest.fn()}
+          onReportFatalError={jest.fn()}
+        />,
+      );
+    });
+
+    const scrollEl = container.querySelector('[data-testid="match3-board-scroll"]');
+    expect(scrollEl?.getAttribute('data-scroll-enabled')).toBe('true');
+
+    // Touch down on cell (0,2) and swipe vertically downward
+    mouseDown(container.querySelector('[data-testid="match3-cell-0-2"]'));
+    expect(scrollEl?.getAttribute('data-scroll-enabled')).toBe('false');
+
+    act(() => {
+      expect(capturedPanConfig.onMoveShouldSetPanResponder({}, { dx: 0, dy: 30 })).toBe(true);
+      capturedPanConfig.onPanResponderGrant?.();
+    });
+    expect(scrollEl?.getAttribute('data-scroll-enabled')).toBe('false');
+
+    act(() => {
+      capturedPanConfig.onPanResponderRelease({}, { dx: 0, dy: 30 });
+    });
+    expect(scrollEl?.getAttribute('data-scroll-enabled')).toBe('true');
 
     act(() => {
       root.unmount();

@@ -556,7 +556,8 @@ export function SpiderGame({
             testID="spider-deal-btn"
             accessibilityRole="button"
             accessibilityLabel={`发牌，剩余 ${remainingDeals} 次`}
-            accessibilityState={{ disabled: remainingDeals === 0 || isWon }}
+            accessibilityState={{ disabled: isEffectivePaused || remainingDeals === 0 || isWon }}
+            disabled={isEffectivePaused || remainingDeals === 0 || isWon}
             onPress={handleDeal}
             style={[
               styles.actionBtn,
@@ -574,7 +575,7 @@ export function SpiderGame({
                       ? palette.accent
                       : palette.cardBorder,
                 borderWidth: activeHint?.kind === 'deal' ? 2 : 1,
-                opacity: remainingDeals === 0 || isWon ? 0.5 : 1,
+                opacity: isEffectivePaused || remainingDeals === 0 || isWon ? 0.5 : 1,
               },
             ]}
           >
@@ -598,15 +599,15 @@ export function SpiderGame({
           <Pressable
             testID="spider-undo-btn"
             accessibilityRole="button"
-            accessibilityState={{ disabled: !canUndo(state) }}
-            disabled={!canUndo(state)}
+            accessibilityState={{ disabled: isEffectivePaused || !canUndo(state) }}
+            disabled={isEffectivePaused || !canUndo(state)}
             onPress={handleUndo}
             style={[
               styles.actionBtn,
               {
                 backgroundColor: palette.surfaceElevated,
                 borderColor: palette.cardBorder,
-                opacity: canUndo(state) ? 1 : 0.45,
+                opacity: !isEffectivePaused && canUndo(state) ? 1 : 0.45,
               },
             ]}
           >
@@ -618,14 +619,15 @@ export function SpiderGame({
           <Pressable
             testID="spider-hint-btn"
             accessibilityRole="button"
-            disabled={!isPlaying}
+            accessibilityState={{ disabled: isEffectivePaused || !isPlaying }}
+            disabled={isEffectivePaused || !isPlaying}
             onPress={handleHint}
             style={[
               styles.actionBtn,
               {
                 backgroundColor: palette.surfaceElevated,
                 borderColor: palette.cardBorder,
-                opacity: isPlaying ? 1 : 0.45,
+                opacity: !isEffectivePaused && isPlaying ? 1 : 0.45,
               },
             ]}
           >

@@ -74,6 +74,7 @@ export function Match3Game({
   const [cascadeBanner, setCascadeBanner] = useState<string | null>(null);
   const [manualPaused, setManualPaused] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [isSwiping, setIsSwiping] = useState(false);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -84,6 +85,14 @@ export function Match3Game({
 
   const activeTimersRef = useRef<Array<() => void>>([]);
   const swipeOriginRef = useRef<CellPos | null>(null);
+  const swipingRef = useRef(false);
+  const panActiveRef = useRef(false);
+
+  const setSwipingActive = useCallback((active: boolean) => {
+    if (swipingRef.current === active) return;
+    swipingRef.current = active;
+    setIsSwiping(active);
+  }, []);
 
   const clearAllAnimationTimers = useCallback(() => {
     const timers = activeTimersRef.current;
@@ -109,6 +118,14 @@ export function Match3Game({
   useEffect(() => {
     onSetTimerPaused?.(manualPaused);
   }, [manualPaused, onSetTimerPaused]);
+
+  useEffect(() => {
+    if (isEffectivePaused) {
+      panActiveRef.current = false;
+      swipeOriginRef.current = null;
+      setSwipingActive(false);
+    }
+  }, [isEffectivePaused, setSwipingActive]);
 
   useAndroidBack(V2_LAYERS.minigameBanner, helpOpen, () => {
     setHelpOpen(false);
@@ -251,6 +268,9 @@ export function Match3Game({
   const handleRestart = useCallback(() => {
     clearAllAnimationTimers();
     animatingRef.current = false;
+    panActiveRef.current = false;
+    swipeOriginRef.current = null;
+    setSwipingActive(false);
     setAnimating(false);
     setClearingKeys(new Set());
     setInvalidKeys(new Set());
@@ -279,7 +299,7 @@ export function Match3Game({
       })
       .catch(() => {});
     safeHaptics('selection');
-  }, [clearAllAnimationTimers, onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused]);
+  }, [clearAllAnimationTimers, onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused, setSwipingActive]);
 
   const handleTogglePause = useCallback(() => {
     setManualPaused((prev) => !prev);
@@ -293,11 +313,23 @@ export function Match3Game({
         onMoveShouldSetPanResponder: (_evt, gestureState) => {
           if (animatingRef.current || pausedRef.current) return false;
           if (!swipeOriginRef.current) return false;
-          return Math.hypot(gestureState.dx, gestureState.dy) >= SWIPE_THRESHOLD_PX;
+          const shouldClaim = Math.hypot(gestureState.dx, gestureState.dy) >= SWIPE_THRESHOLD_PX;
+          if (shouldClaim) {
+            panActiveRef.current = true;
+            setSwipingActive(true);
+          }
+          return shouldClaim;
         },
+        onPanResponderGrant: () => {
+          panActiveRef.current = true;
+          setSwipingActive(true);
+        },
+        onPanResponderTerminationRequest: () => false,
         onPanResponderRelease: (_evt, gestureState) => {
           const origin = swipeOriginRef.current;
+          panActiveRef.current = false;
           swipeOriginRef.current = null;
+          setSwipingActive(false);
           if (!origin || animatingRef.current || pausedRef.current) return;
 
           const absX = Math.abs(gestureState.dx);
@@ -314,10 +346,12 @@ export function Match3Game({
           }
         },
         onPanResponderTerminate: () => {
+          panActiveRef.current = false;
           swipeOriginRef.current = null;
+          setSwipingActive(false);
         },
       }),
-    [dispatchAction],
+    [dispatchAction, setSwipingActive],
   );
 
   const webBoardStyle =
@@ -400,7 +434,12 @@ export function Match3Game({
         ]}
       >
         <View style={styles.boardArea}>
-          <ScrollView contentContainerStyle={styles.scrollCenter}>
+          <ScrollView
+            testID="match3-board-scroll"
+            scrollEnabled={layout.needsVerticalScroll && !isSwiping}
+            showsVerticalScrollIndicator={layout.needsVerticalScroll}
+            contentContainerStyle={styles.scrollCenter}
+          >
             <View
               testID="match3-board"
               {...panResponder.panHandlers}
@@ -448,6 +487,12 @@ export function Match3Game({
                         onPressIn={() => {
                           if (!animatingRef.current && !pausedRef.current) {
                             swipeOriginRef.current = { row, col };
+                            setSwipingActive(true);
+                          }
+                        }}
+                        onPressOut={() => {
+                          if (!panActiveRef.current) {
+                            setSwipingActive(false);
                           }
                         }}
                         onPress={() => handleCellPress(row, col)}

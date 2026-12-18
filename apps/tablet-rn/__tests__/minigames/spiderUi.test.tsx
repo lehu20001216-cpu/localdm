@@ -67,7 +67,7 @@ jest.mock('react-native', () => {
           disabled,
           accessibilityRole: _ar,
           accessibilityLabel,
-          accessibilityState: _as,
+          accessibilityState,
           contentContainerStyle: _ccs,
           showsVerticalScrollIndicator: _sv,
           scrollEnabled: _se,
@@ -85,7 +85,9 @@ jest.mock('react-native', () => {
             ref,
             'data-testid': testID,
             'aria-label': accessibilityLabel,
+            'aria-disabled': accessibilityState?.disabled !== undefined ? String(Boolean(accessibilityState.disabled)) : undefined,
             'data-bg': flat.backgroundColor ? String(flat.backgroundColor) : undefined,
+            'data-opacity': flat.opacity !== undefined ? String(flat.opacity) : undefined,
             disabled: tag === 'button' ? Boolean(disabled) : undefined,
             onClick: disabled ? undefined : onPress,
             onMouseDown: disabled ? undefined : onPressIn,
@@ -276,6 +278,12 @@ describe('SpiderGame UI & long-column layout', () => {
     // Pause & Help modal (useAndroidBack layer 59)
     click(container.querySelector('[data-testid="minigame-header-pause-btn"]'));
     expect(container.querySelector('[data-testid="spider-pause-overlay"]')).not.toBeNull();
+    for (const id of ['spider-deal-btn', 'spider-undo-btn', 'spider-hint-btn']) {
+      const btn = container.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement | null;
+      expect(btn?.disabled).toBe(true);
+      expect(btn?.getAttribute('aria-disabled')).toBe('true');
+      expect(Number(btn?.getAttribute('data-opacity'))).toBeLessThan(1);
+    }
     click(container.querySelector('[data-testid="spider-resume-btn"]'));
 
     click(container.querySelector('[data-testid="minigame-header-help-btn"]'));
