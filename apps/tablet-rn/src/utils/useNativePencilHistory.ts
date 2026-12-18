@@ -15,6 +15,8 @@ export function useNativePencilHistory(
   const [history, setHistory] = useState<PencilKitHistoryState>(EMPTY_HISTORY);
   const mountedRef = useRef(true);
   const reqSeqRef = useRef(0);
+  const paramsRef = useRef({ enabled, sessionKey, roleId, pageKey });
+  paramsRef.current = { enabled, sessionKey, roleId, pageKey };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -25,12 +27,19 @@ export function useNativePencilHistory(
   }, []);
 
   const refresh = useCallback(() => {
+    if (!mountedRef.current) return;
     const seq = ++reqSeqRef.current;
-    if (!enabled || !pageKey || typeof PencilKitBridge?.getHistoryState !== 'function') {
+    const {
+      enabled: curEnabled,
+      sessionKey: curSessionKey,
+      roleId: curRoleId,
+      pageKey: curPageKey,
+    } = paramsRef.current;
+    if (!curEnabled || !curPageKey || typeof PencilKitBridge?.getHistoryState !== 'function') {
       setHistory(EMPTY_HISTORY);
       return;
     }
-    void PencilKitBridge.getHistoryState(sessionKey, roleId, pageKey).then(next => {
+    void PencilKitBridge.getHistoryState(curSessionKey, curRoleId, curPageKey).then(next => {
       if (!mountedRef.current || seq !== reqSeqRef.current || !next) return;
       const canUndo = Boolean(next.canUndo);
       const canRedo = Boolean(next.canRedo);
@@ -40,7 +49,7 @@ export function useNativePencilHistory(
           : { canUndo, canRedo },
       );
     });
-  }, [enabled, sessionKey, roleId, pageKey]);
+  }, []);
 
   useEffect(() => {
     const seq = ++reqSeqRef.current;

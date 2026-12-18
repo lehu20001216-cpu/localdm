@@ -3271,12 +3271,8 @@ function FullscreenReaderOverlay({
     app.pencilRoleKey,
     pageKey,
   );
-  const canFsUndo = useNativeRoleCanvas
-    ? nativeFsHistory.canUndo
-    : Boolean(app.readerNotes?.canUndo?.(inkPage));
-  const canFsRedo = useNativeRoleCanvas
-    ? nativeFsHistory.canRedo
-    : Boolean(app.readerNotes?.canRedo?.(inkPage));
+  const canFsUndo = !sealed && (useNativeRoleCanvas ? nativeFsHistory.canUndo : Boolean(app.readerNotes?.canUndo?.(inkPage)));
+  const canFsRedo = !sealed && (useNativeRoleCanvas ? nativeFsHistory.canRedo : Boolean(app.readerNotes?.canRedo?.(inkPage)));
   const historyTap = (count: number, apply: () => void) => attachStylusGuard(
     Gesture.Tap().enabled(supportsInk && decision.twoTap === 'undo').minPointers(count).maxDistance(8).maxDuration(250)
       .onEnd((_e, ok) => {

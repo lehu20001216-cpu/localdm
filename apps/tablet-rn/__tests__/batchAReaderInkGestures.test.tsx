@@ -972,6 +972,66 @@ describe('Batch A: Reader ink, gestures, PencilKit undo/redo & width slider', ()
     mockPencilKitGetHistoryState.mockImplementation(async () => ({ ...mockNativeHistory }));
   }));
 
+  test('#93 旧页保存的 refresh 闭包在翻页后调用时始终查询新页，不会用旧页状态覆盖新页', withDom(async (container, root) => {
+    const { useNativePencilHistory } = require('../src/utils/useNativePencilHistory');
+    const stateByPage: Record<string, { canUndo: boolean; canRedo: boolean }> = {
+      role_1: { canUndo: true, canRedo: false },
+      role_2: { canUndo: false, canRedo: true },
+    };
+    const queriedPages: string[] = [];
+    mockPencilKitGetHistoryState.mockImplementation(async (_s?: string, _r?: string, pageKey?: string) => {
+      const key = pageKey ?? '';
+      queriedPages.push(key);
+      return stateByPage[key] ?? { canUndo: false, canRedo: false };
+    });
+
+    let latestRefresh: (() => void) | null = null;
+    function Probe({ pageKey }: { pageKey: string }) {
+      const { history, refresh } = useNativePencilHistory(true, 'sess-1', 'role-a', pageKey);
+      latestRefresh = refresh;
+      return React.createElement('div', {
+        'data-testid': 'history-refresh-probe',
+        'data-undo': String(history.canUndo),
+        'data-redo': String(history.canRedo),
+      });
+    }
+
+    // Mount page A (role_1) and capture refresh reference as an undo/redo/clear .then() callback would
+    await act(async () => {
+      root.render(<Probe pageKey="role_1" />);
+      await Promise.resolve();
+    });
+    const refreshFromPageA = latestRefresh!;
+    expect(refreshFromPageA).toBeInstanceOf(Function);
+    const probe = container.querySelector('[data-testid="history-refresh-probe"]')!;
+    expect(probe.getAttribute('data-undo')).toBe('true');
+    expect(probe.getAttribute('data-redo')).toBe('false');
+
+    // Flip to page B (role_2)
+    await act(async () => {
+      root.render(<Probe pageKey="role_2" />);
+      await Promise.resolve();
+    });
+    expect(latestRefresh).toBe(refreshFromPageA);
+    expect(probe.getAttribute('data-undo')).toBe('false');
+    expect(probe.getAttribute('data-redo')).toBe('true');
+
+    // Invoke the previously captured refresh reference from page A
+    queriedPages.length = 0;
+    await act(async () => {
+      refreshFromPageA();
+      await Promise.resolve();
+    });
+
+    // Must query role_2 (never role_1) and preserve role_2's history state
+    expect(queriedPages).toEqual(['role_2']);
+    expect(probe.getAttribute('data-undo')).toBe('false');
+    expect(probe.getAttribute('data-redo')).toBe('true');
+
+    // Restore default mock implementation
+    mockPencilKitGetHistoryState.mockImplementation(async () => ({ ...mockNativeHistory }));
+  }));
+
   test('#100 ReaderPort -> ReaderNotes 拉直笔画落盘闭环', withDom(async (_container, root) => {
     mockPencilKitAvailable = false;
     const notes = new ReaderNotes();
