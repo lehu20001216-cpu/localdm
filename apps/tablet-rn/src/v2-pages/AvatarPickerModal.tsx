@@ -81,7 +81,18 @@ export function AvatarPickerModal(p: AvatarPickerModalProps) {
           {opt.kind === 'model' ? (
             <ModelLogo vendor={vendor} size={Math.round(size * 0.44)} />
           ) : opt.kind === 'image' && opt.source ? (
-            <Image source={opt.source} contentFit="cover" transition={0} cachePolicy="memory-disk" style={StyleSheet.absoluteFill} />
+            <Image
+              source={opt.source}
+              alt=""
+              accessibilityLabel=""
+              accessible={false}
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+              contentFit="cover"
+              transition={0}
+              cachePolicy="memory-disk"
+              style={StyleSheet.absoluteFill}
+            />
           ) : (
             <Text allowFontScaling={false} style={{ fontFamily: SONG, fontWeight: '600', fontSize: size * 0.38, color: c.ink2 }}>
               {[...opt.label.trim()][0] ?? '角'}

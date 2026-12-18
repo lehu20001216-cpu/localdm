@@ -33,7 +33,7 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     string PrivateAudio = "",
     IReadOnlyList<PhaseSubmissionProgress>? SubmissionProgress = null,
     [property: JsonIgnore] IReadOnlyList<string>? BackfillableMaterialIds = null,
-    [property: JsonIgnore] bool CheckpointGateBlocked = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CheckpointGateBlocked = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? RoleIds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueOption>? PrivateClueCards = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueReceipt>? PrivateClueReceipts = null,
@@ -153,12 +153,16 @@ public static class PcSeats
         }).ToArray();
 }
 public sealed record PcTabletAddress(string Url, string Kind, string AdapterName, bool HasGateway, int Rank, bool Recommended);
+public sealed record PcTabletTakeoverPin(string ActivePin, string Countdown, string StatusText, bool IsActive, bool IsLockedOut, int RemainingAttempts);
+public sealed record PcTabletFirewall(string State, string StatusText, string HintText, string CommandText, bool IsBusy, bool CanConfigure);
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
     string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
     string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "",
     int AdminCount = 0, string? QrCodeDataUrl = null,
     IReadOnlyList<PcTabletDevice>? Devices = null, IReadOnlyList<PcSeat>? Seats = null,
     IReadOnlyList<PcTabletAddress>? AddressItems = null,
+    PcTabletTakeoverPin? TakeoverPin = null,
+    PcTabletFirewall? Firewall = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StoryControlMode = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncState = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncedStoryTitle = null,
@@ -534,6 +538,20 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcSeats.Project(tablet.TabletContent.Roles, seats?.ClaimedRoles.ToArray() ?? [],
                 seats?.HeldSeats ?? [], seats?.ConnectedDevices() ?? []),
             tablet.AddressItems.Select(a => new PcTabletAddress(a.Url, a.Kind, a.AdapterName, a.HasGateway, a.Rank, a.Recommended)).ToArray(),
+            new PcTabletTakeoverPin(
+                tablet.ActiveTakeoverPin,
+                tablet.TakeoverPinCountdown,
+                tablet.TakeoverPinStatusText,
+                tablet.IsTakeoverPinActive,
+                tablet.IsTakeoverPinLockedOut,
+                tablet.TakeoverPinRemainingAttempts),
+            new PcTabletFirewall(
+                tablet.FirewallState.ToString(),
+                tablet.FirewallStatusText,
+                tablet.FirewallHintText,
+                tablet.FirewallCommandText,
+                tablet.IsFirewallBusy,
+                tablet.CanConfigureFirewall),
             storyControlMode,
             syncState,
             string.IsNullOrWhiteSpace(syncedStoryTitle) ? null : syncedStoryTitle,
@@ -672,7 +690,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.WizardBack => wizard is not null && Run(wizard.BackCommand, wizard.CanGoBack),
             PcCommand.WizardCancel => CancelWizard(),
             PcCommand.WizardBuild => wizard is not null && Run(wizard.BuildCommand, wizard.CanBuild),
-            PcCommand.WizardFinish => wizard is not null && Run(wizard.OpenBuiltCommand, wizard.IsDoneStep),
+            PcCommand.WizardFinish => wizard is not null && Run(
+                wizard.HasCardGroups ? wizard.SaveCardsAndOpenBuiltCommand : wizard.OpenBuiltCommand,
+                wizard.IsDoneStep && !wizard.Busy),
             PcCommand.WizardConfirmPublic => wizard is not null && Run(wizard.ConfirmPublicLayerReviewCommand, wizard.IsFlowStep && !wizard.Busy),
             PcCommand.WizardSaveCards => wizard is not null && Run(wizard.SaveCardsCommand, wizard.IsDoneStep),
             PcCommand.WizardEdit => EditWizard(request.Edit),
@@ -1218,6 +1238,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             if (row < 0 || row >= tablet.Addresses.Count) return false;
             tablet.SelectedAddress = tablet.Addresses[row]; return true;
         }
+        if (op == "generate-takeover-pin") return Run(tablet.GenerateTakeoverPinCommand);
+        if (op == "revoke-takeover-pin") return Run(tablet.RevokeTakeoverPinCommand);
+        if (op == "check-firewall") return Run(tablet.CheckFirewallCommand);
+        if (op == "configure-firewall") return Run(tablet.ConfigureFirewallCommand);
+        if (op == "copy-firewall-command") return Run(tablet.CopyFirewallCommand);
+        if (op == "open-firewall-settings") return Run(tablet.OpenFirewallSettingsCommand);
         if (!shell.IsSetupActive && !shell.IsHostActive) return false;
         if (op == "clear-admins") return Run(tablet.ClearAdminsCommand, tablet.AdminCount > 0);
         if (op == "device-admin")
@@ -1315,18 +1341,18 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         }
         if (!wizard.IsDoneStep || !IsIndex(row, wizard.CardGroups.Count)) return false;
         var cards = wizard.CardGroups[row];
-        if (op == "card-grant" && Flag(value)) { cards.RequiresGrant = value == "true"; return true; }
-        if (op == "card-flip" && Flag(value)) { cards.Flipped = value == "true"; return true; }
+        if (op == "card-grant" && Flag(value)) { cards.RequiresGrant = value == "true"; wizard.ClearStatus(); return true; }
+        if (op == "card-flip" && Flag(value)) { cards.Flipped = value == "true"; wizard.ClearStatus(); return true; }
         if (!IsIndex(column, cards.Sheets.Count)) return false;
         var sheet = cards.Sheets[column];
-        if (op == "card-rows" && Number(value, 1, 8, out var rows)) { sheet.Rows = rows; return true; }
-        if (op == "card-columns" && Number(value, 1, 8, out var columns)) { sheet.Columns = columns; return true; }
-        if (op == "card-mirror" && sheet.HasFace && Flag(value)) { sheet.Mirrored = value == "true"; return true; }
+        if (op == "card-rows" && Number(value, 1, 8, out var rows)) { sheet.Rows = rows; wizard.ClearStatus(); return true; }
+        if (op == "card-columns" && Number(value, 1, 8, out var columns)) { sheet.Columns = columns; wizard.ClearStatus(); return true; }
+        if (op == "card-mirror" && sheet.HasFace && Flag(value)) { sheet.Mirrored = value == "true"; wizard.ClearStatus(); return true; }
         if (!IsIndex(cell, sheet.Cells.Count)) return false;
         var target = sheet.Cells[cell];
-        if (op == "card-present" && Flag(value)) { target.HasCard = value == "true"; return true; }
+        if (op == "card-present" && Flag(value)) { target.HasCard = value == "true"; wizard.ClearStatus(); return true; }
         if (op == "card-recipient" && target.ShowRecipient && target.RoleOptions.Contains(value, StringComparer.Ordinal))
-        { target.SelectedRole = value; return true; }
+        { target.SelectedRole = value; wizard.ClearStatus(); return true; }
         return false;
     }
 

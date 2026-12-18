@@ -110,6 +110,11 @@ export function ChatAvatar({
   );
   const nameplateFontSize = Math.max(9, Math.round((size * 0.72) / charCount));
 
+  const isInteractive = Boolean(onPress || onLongPress || onMentionAction);
+  const avatarAlt = isInteractive
+    ? ''
+    : (accessibilityLabel ?? (isCodex ? '主持人头像' : fallbackLabel ? `${fallbackLabel}的头像` : '头像'));
+
   const circle = (
     <View
       style={[
@@ -128,6 +133,11 @@ export function ChatAvatar({
         AvatarImage ? (
           <AvatarImage
             source={CODEX_MARK}
+            alt={avatarAlt}
+            accessibilityLabel={avatarAlt}
+            accessible={!isInteractive}
+            accessibilityElementsHidden={isInteractive}
+            importantForAccessibility={isInteractive ? 'no' : 'auto'}
             contentFit="contain"
             resizeMode="contain"
             transition={0}
@@ -140,6 +150,11 @@ export function ChatAvatar({
       ) : imageSource && AvatarImage ? (
         <AvatarImage
           source={imageSource}
+          alt={avatarAlt}
+          accessibilityLabel={avatarAlt}
+          accessible={!isInteractive}
+          accessibilityElementsHidden={isInteractive}
+          importantForAccessibility={isInteractive ? 'no' : 'auto'}
           contentFit="cover"
           resizeMode="cover"
           transition={0}

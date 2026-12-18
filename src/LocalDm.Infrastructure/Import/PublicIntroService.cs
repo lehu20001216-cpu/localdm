@@ -229,6 +229,43 @@ public static class PublicIntroService
     }
 
     /// <summary>
+    /// 直接从来源图片或 PDF 提取指定页的图像字节，用于本机书架默认封面展示。
+    /// </summary>
+    public static byte[]? TryRenderSourcePageBytes(SourceFile file, int pageNumber = 1)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        if (pageNumber < 1 || pageNumber > file.PageCount || string.IsNullOrWhiteSpace(file.PrivatePath) || !File.Exists(file.PrivatePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (ScriptFileTypes.IsPdf(file.PrivatePath))
+            {
+                if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763))
+                {
+                    return null;
+                }
+
+                var rendered = RoleSourceAssetBuilder.RenderPdfPages(file, [pageNumber]);
+                return rendered.Count > 0 ? rendered[0].Png : null;
+            }
+
+            if (ScriptFileTypes.IsImage(file.PrivatePath) && pageNumber == 1)
+            {
+                return File.ReadAllBytes(file.PrivatePath);
+            }
+
+            return null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// 按已记录的公开简介/角色介绍出处白名单渲染原件缩略图（data URL）。
     /// 不允许请求未在 PublicSynopsis.Sources 或 PublicRoleIntroductions[*].Sources 中登记的任意页。
     /// </summary>

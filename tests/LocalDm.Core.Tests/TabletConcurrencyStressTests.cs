@@ -926,10 +926,38 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
 
     private sealed class StressUiSource(IPublicFeedSource feed, Func<ScriptPackage> pkg, Func<Session> session) : ITabletUiSource
     {
-        public async Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
+        public Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken) =>
+            ReadAsync(after, hostBusy, hostSpeaking, includeMessages: true, cancellationToken);
+
+        public async Task<TabletUiProjection?> ReadAsync(
+            long after,
+            bool hostBusy,
+            bool hostSpeaking,
+            bool includeMessages,
+            CancellationToken cancellationToken)
         {
-            var snap = await feed.ReadAsync(after, cancellationToken);
-            return TabletUiProjector.Project(pkg(), session(), snap, hostBusy, hostSpeaking);
+            var currentPackage = pkg();
+            var currentSession = session();
+            PublicFeedSnapshot snap;
+            if (includeMessages)
+            {
+                snap = await feed.ReadAsync(after, cancellationToken);
+            }
+            else
+            {
+                var phase = currentPackage.Phases.FirstOrDefault(p =>
+                    string.Equals(p.PhaseId, currentSession.CurrentPhaseId, StringComparison.Ordinal));
+                snap = new PublicFeedSnapshot
+                {
+                    SessionId = currentSession.SessionId,
+                    PhaseId = currentSession.CurrentPhaseId ?? string.Empty,
+                    PhaseTitle = phase?.Title ?? string.Empty,
+                    Messages = [],
+                    NextSequence = 0,
+                };
+            }
+
+            return TabletUiProjector.Project(currentPackage, currentSession, snap, hostBusy, hostSpeaking);
         }
     }
 

@@ -1,6 +1,9 @@
 node_modules/
 .expo/
 dist/
+dist-web/
+playwright-report/
+test-results/
 *.hbc
 
 android/

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { installMatrixBridge } from './visual-matrix-bridge'
+import { wheelScrollToTarget } from './helpers/geometry'
 
 // 仅保留视口零溢出、可访问入口与 28 环复盘横滚行为守卫。
 // 严禁用当前分支自截图建自指快照基线；视觉与构件还原度统一走外部真值门禁 scripts/verify-design-oracle.mjs。
@@ -67,7 +68,7 @@ for (const viewport of sizes) {
         await expect(directory.getByTestId('phase-directory-item')).toHaveCount(28)
         for (const index of [0, 13, 27, 0]) {
           const item = directory.getByRole('button', { name: new RegExp('^第 ' + (index + 1) + ' 环，') })
-          await item.scrollIntoViewIfNeeded()
+          await wheelScrollToTarget(page, directory, item)
           await expect(item).toBeInViewport({ ratio: 0.98 })
         }
         await page.keyboard.press('Escape')

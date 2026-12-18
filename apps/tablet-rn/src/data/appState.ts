@@ -915,7 +915,7 @@ export class AppState {
     this.passedSeatKey = key;
     await setPref('localdm.admittedSeat', key);
     if (this.waitingSeatKey !== key) return;
-    if (this.pollingForToken === this.connectToken) this.liveRefreshPending = true;
+    if (this.pollingForTransport === this.transportToken) this.liveRefreshPending = true;
     else await this.poll();
   }
 
@@ -949,9 +949,9 @@ export class AppState {
     }
   }
 
-  // 即使释放后重新认领同一角色，先前启动的任务也不得恢复有效。
+  // 即使释放后重新认领同一角色，或传输层轮换关闭旧客户端，先前启动的任务也不得恢复有效。
   get taskIdentityEpoch(): number {
-    return this.connectToken + this.taskRoleEpoch;
+    return this.connectToken + this.transportToken + this.taskRoleEpoch;
   }
 
   section: Section = 'book';
@@ -1149,7 +1149,8 @@ export class AppState {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private pollIntervalMs = AppState.pollEveryMs;
   private connectToken = 0;
-  private pollingForToken: number | null = null;
+  private transportToken = 0;
+  private pollingForTransport: number | null = null;
   private whisperRefreshPending = false;
   private bookReloadPending = false;
   private readonly listeners = new Set<() => void>();
@@ -1228,9 +1229,15 @@ export class AppState {
     const delayMs = this.computeReconnectDelayMs(this.reconnectAttempt, this._connectionHealth);
     this.lastRetryDelayMs = delayMs;
     const expectedToken = this.connectToken;
+    const expectedTransport = this.transportToken;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
-      if (this.api === api && this.connectToken === expectedToken && this.stage !== 'connect') {
+      if (
+        this.api === api &&
+        this.connectToken === expectedToken &&
+        this.transportToken === expectedTransport &&
+        this.stage !== 'connect'
+      ) {
         void this.poll();
       }
     }, delayMs);
@@ -1270,7 +1277,7 @@ export class AppState {
       );
       this.api = rotated;
       api.close();
-      ++this.connectToken;
+      ++this.transportToken;
       activeApi = rotated;
     }
     if (wasOnline || this.poller !== null || this.stage !== 'connect') {
@@ -1281,10 +1288,11 @@ export class AppState {
   async ping(): Promise<boolean> {
     const api = this.api;
     const token = this.connectToken;
+    const transport = this.transportToken;
     if (!api) return false;
     try {
       const response = await api.ping(3000);
-      if (token !== this.connectToken || api !== this.api) return false;
+      if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return false;
       if (response.status === 404) {
         return this.online;
       }
@@ -1303,7 +1311,7 @@ export class AppState {
       }
       return true;
     } catch (error) {
-      if (token !== this.connectToken || api !== this.api) return false;
+      if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return false;
       this.recordControlFailure(error, api);
       return false;
     }
@@ -1590,7 +1598,7 @@ export class AppState {
   }
 
   private scheduleLiveRefresh(): void {
-    if (this.pollingForToken === this.connectToken) {
+    if (this.pollingForTransport === this.transportToken) {
       this.liveRefreshPending = true;
     } else {
       void this.poll();
@@ -2102,6 +2110,7 @@ export class AppState {
     this.activeAutoConnectAbort = null;
     this.pendingHostId = knownHostId ?? null;
     const token = ++this.connectToken;
+    ++this.transportToken;
     this.discoveryStatus = 'idle';
     this._readerAuthorizationPending = false;
     this.resetReaderAuthorization(false);
@@ -2177,18 +2186,23 @@ export class AppState {
     await this.poll();
     if (token !== this.connectToken) return;
     if (!this.online && !this.catalogConfirmedSinceConnect && this.linkFailure !== 'notLocalDm') {
-      await this.restoreReaderSnapshot(api, token);
+      const snapshotApi = this.api;
+      if (snapshotApi) {
+        await this.restoreReaderSnapshot(snapshotApi, token);
+      }
     }
     if (token !== this.connectToken) return;
+    const activeApi = this.api;
+    if (!activeApi) return;
     this.stopPolling();
     this.startPolling();
     const live = new LiveEvents(
-      api.base,
-      api.device,
+      activeApi.base,
+      activeApi.device,
       this.onSseConnected,
       this.onSseDisconnected,
       this.onLiveEvent,
-      api.secret,
+      activeApi.secret,
       this.liveConnector,
       { rng: this.rng },
     );
@@ -2211,6 +2225,7 @@ export class AppState {
     this._readerAuthorizationPending = false;
     this.resetReaderAuthorization(!preserveAddress);
     ++this.connectToken;
+    ++this.transportToken;
     this.discoveryStatus = 'idle';
     this.stopPolling();
     this.talkReads.awaitSnapshot();
@@ -2263,6 +2278,7 @@ export class AppState {
     this.readerCache?.cancel();
     this.resetReaderAuthorization(false);
     ++this.connectToken;
+    ++this.transportToken;
     this.stopPolling();
     this.talkReads.awaitSnapshot();
     this.talkReads = new TalkReadScope();
@@ -2277,9 +2293,10 @@ export class AppState {
     const api = this.api;
     const previousProgress = this.readingProgress;
     const token = this.connectToken;
-    if (!api || this.pollingForToken === token) return;
+    const transport = this.transportToken;
+    if (!api || this.pollingForTransport === transport) return;
     this.clearRetryTimer();
-    this.pollingForToken = token;
+    this.pollingForTransport = transport;
     let readTicket = this.talkReads.snapshotTicket;
     const identity = captureTaskIdentity(this)!;
     let catalogApplied = false;
@@ -2453,7 +2470,7 @@ export class AppState {
         try {
           await this.readerCache.forgetSnapshot(api.base, api.device);
         } finally {
-          if (token === this.connectToken && api === this.api) {
+          if (token === this.connectToken && transport === this.transportToken && api === this.api) {
             this.checkingReaderCache = false;
           }
         }
@@ -2581,7 +2598,7 @@ export class AppState {
       ) {
         this.bookReloadPending = true;
         const loaded = await this.loadBook(api);
-        if (token !== this.connectToken || api !== this.api) return;
+        if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
         this.bookReloadPending = false;
         if (loaded) {
           this.clearWaitingSeats();
@@ -2599,7 +2616,7 @@ export class AppState {
         this.leaveRole('pickRole');
       }
 
-      if (token !== this.connectToken || api !== this.api) return;
+      if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
       this.isAdmin = this.catalog.isAdmin;
 
       if (this.stage === 'inGame') {
@@ -2624,6 +2641,7 @@ export class AppState {
       } else if (this.talkReads.acceptSnapshot(readTicket)) {
         dirty = true;
       }
+      if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
 
       if (this.catalog.storyState === 'Ready' && (this.catalog.packageId || this.catalog.storyId || this.catalog.storyTitle)) {
         const prevActive = this.activeStorySnapshot;
@@ -2653,7 +2671,6 @@ export class AppState {
           this.lastReconcileAttemptKey = null;
         }
       }
-      if (token !== this.connectToken || api !== this.api) return;
 
       this.linkFailure = null;
       this.reconnectAttempt = 0;
@@ -2686,7 +2703,7 @@ export class AppState {
         await this.syncReaderCache(api, !sameLiveGame && (wasOffline || this.readerSnapshotRestored));
         if (previousCacheEpoch !== this.readerCacheEpoch) dirty = true;
       }
-      if (token !== this.connectToken || api !== this.api) return;
+      if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
       this.readerSnapshotRestored = false;
       this._readerAuthorizationPending = false;
       if (wasOffline && !this.readerCache.complete) {
@@ -2720,15 +2737,15 @@ export class AppState {
       this.maybeHealMyAvatar();
       void this.inspectionQueue()?.flush();
     } catch (error) {
-      if (token !== this.connectToken || api !== this.api) return;
+      if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
       this.recordControlFailure(error, api);
     } finally {
-      if (this.pollingForToken === token) {
-        this.pollingForToken = null;
+      if (this.pollingForTransport === transport) {
+        this.pollingForTransport = null;
       }
       // 这一轮作废但 ETag 已经前进：不清掉的话主机以后只回 304，本地会一直拿认领前的旧目录当最新。
       if (!catalogApplied && api === this.api) api.clearEtags();
-      if (this.liveRefreshPending && token === this.connectToken) {
+      if (this.liveRefreshPending && token === this.connectToken && transport === this.transportToken) {
         this.liveRefreshPending = false;
         void this.poll();
       }
@@ -3415,7 +3432,7 @@ export class AppState {
   private async refreshAfterTransition(): Promise<void> {
     this.talkReads.awaitSnapshot();
     // An older poll may complete after this action. Queue a truly fresh one in that case.
-    if (this.pollingForToken === this.connectToken) this.liveRefreshPending = true;
+    if (this.pollingForTransport === this.transportToken) this.liveRefreshPending = true;
     await this.refreshNow();
   }
 
@@ -3564,6 +3581,23 @@ export class AppState {
     } finally {
       if (resumeReads?.() && this.api === api) this.notify();
     }
+  }
+
+  async takeoverAdmin(pin: string): Promise<import('./api').AdminTakeoverResult> {
+    const api = this.api;
+    if (!api) {
+      return {
+        ok: false,
+        isAdmin: false,
+        code: 'NETWORK_ERROR',
+        message: '未连上电脑，请先检查局域网连接。',
+      };
+    }
+    const result = await api.takeoverAdmin(pin);
+    if (result.ok && api === this.api) {
+      await this.refreshNow();
+    }
+    return result;
   }
 
   /**
@@ -5027,12 +5061,18 @@ export class AppState {
   }
 
   private async restoreReaderSnapshot(client: TabletApi, token: number): Promise<void> {
+    const expectedServerAddress = this.serverAddress;
+    const isSessionCurrent = () =>
+      token === this.connectToken &&
+      this.serverAddress === expectedServerAddress &&
+      this.api !== null &&
+      this.api.base === client.base &&
+      this.api.device === client.device;
     try {
       const saved = await this.readerCache.readSnapshot(client.base, client.device);
       if (
         !saved ||
-        token !== this.connectToken ||
-        this.api !== client ||
+        !isSessionCurrent() ||
         this.catalogConfirmedSinceConnect
       ) {
         return;
@@ -5043,7 +5083,7 @@ export class AppState {
       // A stale local book must not provide a second route around the admission gate.
       if (cat.sessionStarted === false && (!cat.mine ||
           await getPref('localdm.admittedSeat') !== this.seatKey(cat, cat.mine))) return;
-      if (token !== this.connectToken || this.api !== client || this.catalogConfirmedSinceConnect) return;
+      if (!isSessionCurrent() || this.catalogConfirmedSinceConnect) return;
       const authority = this.readerScope(client, cat, roleBook);
       const revision = typeof saved.revision === 'string' ? saved.revision : null;
       if (!authority || !revision) return;
@@ -5058,7 +5098,7 @@ export class AppState {
       const versions = manifest ? manifestVersions(manifest) : new Map([...paths].map(path => [path, authority.identity]));
       const epoch = ++this.readerCacheEpoch;
       await this.readerCache.activate(scope, paths, { versions });
-      if (token !== this.connectToken || epoch !== this.readerCacheEpoch || this.api !== client) return;
+      if (!isSessionCurrent() || epoch !== this.readerCacheEpoch || this.catalogConfirmedSinceConnect) return;
 
       this.catalog = cat;
       this.book = parseRoleBook(roleBook);
@@ -5091,7 +5131,7 @@ export class AppState {
       void this.bindReaderNotes();
       this.notify();
     } catch {
-      if (token === this.connectToken && this.api === client) {
+      if (isSessionCurrent()) {
         this.resetReaderAuthorization(false);
       }
     }

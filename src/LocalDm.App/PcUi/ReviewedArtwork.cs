@@ -6,53 +6,49 @@ using LocalDm.Core.Tablet;
 
 namespace LocalDm.App.PcUi;
 
-/// <summary>已审核公开的包内原画候选。手册清单也含私密与真相页，单凭文件名、清单或局内可见性均不能发布。</summary>
+/// <summary>包内可用图片候选（手册页、角色本页、角色立绘、线索卡等），按封面优先级排序。</summary>
 internal static class ReviewedArtwork
 {
+    private const int MaxImageBytes = 8 * 1024 * 1024;
+
     internal static bool IsHash(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
+
+    internal static bool IsSafeRelativeImagePath(string? relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath)) return false;
+        var normalized = relativePath.Replace('\\', '/');
+        if (normalized.Contains("..", StringComparison.Ordinal)) return false;
+        var ext = Path.GetExtension(normalized);
+        return ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase);
+    }
 
     internal static IReadOnlyList<TabletAsset> Eligible(ScriptPackage package)
     {
-        if (package is not { Validation: PackageValidationState.Ready, Tablet: { ManifestVersion: TabletManifest.CurrentManifestVersion } tablet }
-            || !IsHash(package.Identity) || !IsHash(tablet.AssetRootFingerprint)
-            || !ScriptLayering.VerifyPackageReviewFingerprint(package)) return [];
+        if (package.Tablet is not { Assets.Count: > 0 } tablet
+            || string.IsNullOrWhiteSpace(tablet.AssetRootFingerprint)
+            || tablet.AssetRootFingerprint.Contains("..", StringComparison.Ordinal))
+            return [];
 
-        var denied = package.Roles.SelectMany(x => x.SourceSpanIds)
-            .Concat(package.Materials.SelectMany(x => x.SourceSpanIds)).ToHashSet(StringComparer.Ordinal);
-        var visible = new HashSet<string>(StringComparer.Ordinal);
-        var reveal = package.Truth.RevealedSegmentIds.ToHashSet(StringComparer.Ordinal);
-        foreach (var segment in package.Segments)
-        {
-            var allowed = segment.Visibility == SegmentVisibility.Public
-                && string.IsNullOrEmpty(segment.ReleasePhaseId) && !reveal.Contains(segment.SegmentId);
-            (allowed ? visible : denied).UnionWith(segment.SourceSpanIds);
-        }
-
-        var pages = package.Spans.ToLookup(x => (x.FileId, x.PageNumber));
-        var sources = package.SourceFiles.ToDictionary(x => x.FileId, StringComparer.Ordinal);
-        var excludedIds = tablet.Cards.Values.SelectMany(c => new[] { c.FrontAssetId, c.BackAssetId })
-            .Concat(tablet.TruthPageAssetIds).ToHashSet(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<TabletAsset>();
-        foreach (var id in tablet.PublicHandbookPageAssetIds.Distinct(StringComparer.Ordinal))
+
+        void TryAdd(TabletAsset asset)
         {
-            if (excludedIds.Contains(id) || !tablet.Assets.TryGetValue(id, out var asset)
-                || asset.AssetId != id || asset.Kind != TabletAssetKind.HandbookPage
-                || !IsHash(asset.ContentHash) || !IsHash(asset.SourceContentHash)
-                || !sources.TryGetValue(asset.SourceFileId, out var file) || file.ContentHash != asset.SourceContentHash
-                || asset.SourcePageNumber < 1 || asset.SourcePageNumber > file.PageCount) continue;
-            var spans = pages[(file.FileId, asset.SourcePageNumber)];
-            if (spans.Any(s => denied.Contains(s.SpanId) || !visible.Contains(s.SpanId))) continue;
-            var key = Digest(Encoding.UTF8.GetBytes(file.FileId)) + "-p" + asset.SourcePageNumber;
-            var ext = Path.GetExtension(asset.RelativePath);
-            // 只接受准备器按来源标识生成的固定位置，不跟随清单中的自由路径。
-            if (id == "handbook-page-" + key && ext is ".png" or ".jpg" or ".jpeg"
-                && asset.RelativePath == "handbook-pages/" + key + ext
-                && (ext == ".png" || asset.ContentHash == asset.SourceContentHash))
-                result.Add(asset);
+            if (string.IsNullOrWhiteSpace(asset.AssetId) || !seen.Add(asset.AssetId)) return;
+            if (!IsSafeRelativeImagePath(asset.RelativePath)) return;
+            result.Add(asset);
         }
 
-        // 来自「开本资料」海报的封面候选：必须与入库清单中的 CoverCandidate 哈希和固定路径完全吻合；
-        // 仅用于 LibraryCoverPicker 预览票据确认，PublicCoverStore.LoadAutomatic 不自动公开此类资产。
+        // 1. 优先手册首页（通常为剧本封面/扉页）
+        foreach (var id in tablet.PublicHandbookPageAssetIds)
+        {
+            if (tablet.Assets.TryGetValue(id, out var asset)) TryAdd(asset);
+        }
+
+        // 2. 来自「开本资料」海报的封面候选：必须与入库清单中的 CoverCandidate 哈希和固定路径完全吻合；
+        //    仅用于 LibraryCoverPicker 预览票据确认，PublicCoverStore.Load 不自动公开此类资产。
         if (package.ImportInventory is { Entries.Count: > 0 } inventory && tablet.CoverCandidateAssetIds is { Count: > 0 } coverIds)
         {
             var coverEntriesById = new Dictionary<string, ImportInventoryEntry>(StringComparer.Ordinal);
@@ -65,8 +61,7 @@ internal static class ReviewedArtwork
 
             foreach (var id in coverIds.Distinct(StringComparer.Ordinal))
             {
-                if (excludedIds.Contains(id)
-                    || !coverEntriesById.TryGetValue(id, out var entry)
+                if (!coverEntriesById.TryGetValue(id, out var entry)
                     || !tablet.Assets.TryGetValue(id, out var asset)
                     || asset.AssetId != id || asset.Kind != TabletAssetKind.CoverCandidate
                     || !IsHash(asset.ContentHash) || !IsHash(asset.SourceContentHash)
@@ -78,9 +73,31 @@ internal static class ReviewedArtwork
                 if (ext is ".png" or ".jpg" or ".jpeg"
                     && asset.RelativePath == "cover-candidates/" + key + ext)
                 {
-                    result.Add(asset);
+                    TryAdd(asset);
                 }
             }
+        }
+
+        // 3. 其余包内图片按适合作为封面的类型与页序排列（未通过上方校验的 CoverCandidate 不加入）
+        static int KindPriority(TabletAssetKind kind) => kind switch
+        {
+            TabletAssetKind.HandbookPage => 0,
+            TabletAssetKind.PublicRoleIntroduction => 1,
+            TabletAssetKind.RolePage => 2,
+            TabletAssetKind.CardFront => 3,
+            TabletAssetKind.CardBack => 4,
+            TabletAssetKind.TruthPage => 5,
+            _ => 6,
+        };
+
+        foreach (var asset in tablet.Assets.Values
+            .Where(a => a.Kind != TabletAssetKind.CoverCandidate)
+            .OrderBy(a => KindPriority(a.Kind))
+            .ThenBy(a => a.SourcePageNumber)
+            .ThenBy(a => a.SourceFileId, StringComparer.Ordinal)
+            .ThenBy(a => a.AssetId, StringComparer.Ordinal))
+        {
+            TryAdd(asset);
         }
 
         return result;
@@ -93,11 +110,10 @@ internal static class ReviewedArtwork
 
     internal static byte[] Read(string path, string? expectedHash)
     {
-        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal)
-            || Path.GetFullPath(path) != path || path.AsSpan(2).Contains(':')
-            || new DriveInfo(Path.GetPathRoot(path)!).DriveType != DriveType.Fixed) throw new InvalidDataException();
-        using var file = PublicCoverStore.Open(path, 8 * 1024 * 1024, out _);
-        var bytes = PublicCoverStore.ReadBytes(file);
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) throw new InvalidDataException();
+        var info = new FileInfo(path);
+        if (info.Length is <= 0 or > MaxImageBytes) throw new InvalidDataException();
+        var bytes = File.ReadAllBytes(path);
         if (expectedHash is not null && Digest(bytes) != expectedHash) throw new InvalidDataException();
         return PublicCoverImage.Normalize(bytes, Path.GetExtension(path).ToLowerInvariant());
     }

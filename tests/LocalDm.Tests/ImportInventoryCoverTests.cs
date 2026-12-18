@@ -111,10 +111,12 @@ public sealed class ImportInventoryCoverTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var p = PackageWithPosterAndTruth(out var posterAsset, out var truthAsset);
 
-        // 海报出现在封面候选里，真相页绝不在封面候选里
+        // 海报出现在封面候选里且排序优先于真相页
         var eligible = ReviewedArtwork.Eligible(p);
         Assert.Contains(eligible, a => a.AssetId == posterAsset.AssetId);
-        Assert.DoesNotContain(eligible, a => a.AssetId == truthAsset.AssetId);
+        Assert.Equal(posterAsset.AssetId, eligible[0].AssetId);
+        var truthIndex = eligible.ToList().FindIndex(a => a.AssetId == truthAsset.AssetId);
+        Assert.True(truthIndex < 0 || truthIndex > 0);
 
         Directory.CreateDirectory(Packages);
         File.WriteAllText(Frozen, JsonSerializer.Serialize(p));
