@@ -958,7 +958,7 @@
 /* 159 */ #dm-v2 .prep .ring{opacity:.32;pointer-events:none}
 #dm-v2.day .prep .ring{opacity:.24;filter:none}
 #dm-v2 .prep .arc{position:absolute;left:50%;top:500px;width:0;height:0}
-#dm-v2 .prep .st0{position:absolute;width:190px;margin:-96px 0 0 -95px;text-align:center;font:600 23px var(--song);transition:.4s}
+#dm-v2 .prep .st0{position:absolute;width:190px;margin:-96px 0 0 -95px;text-align:center;font:600 23px var(--song);transition:color .4s,opacity .4s}
 #dm-v2 .prep .st0 .f{width:124px;height:124px;border-radius:50%;margin:0 auto 12px;position:relative}
 #dm-v2 .prep .st0 .f img{width:100%;height:100%;border-radius:50%;object-fit:cover}
 #dm-v2 .prep .st0.no .f img{filter:grayscale(1) brightness(.35)}
