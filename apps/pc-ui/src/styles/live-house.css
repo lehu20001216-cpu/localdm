@@ -684,6 +684,12 @@
   font-size: var(--v2-fs-md);
 }
 
+@media (max-width: 1100px) {
+  #dm-v2 .sc[data-live-scene="host"] > .hist {
+    max-height: clamp(8rem, 42dvh, 26rem);
+  }
+}
+
 #dm-v2 .sc[data-live-scene="host"] > .hist > * {
   flex: none;
   min-width: 0;
