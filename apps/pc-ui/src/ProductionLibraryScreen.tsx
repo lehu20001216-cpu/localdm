@@ -28,7 +28,7 @@ import { usePendingActions } from './usePendingActions'
 import './generated/v2-pc.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
-type DrawerView = 'ov' | 'roles' | 'flow' | 'bgm' | 'inventory' | 'source'
+type DrawerView = 'ov' | 'roles' | 'flow' | 'source' | 'bgm' | 'inventory'
 
 const INVENTORY_GROUP_ORDER = [
   'Pending',
