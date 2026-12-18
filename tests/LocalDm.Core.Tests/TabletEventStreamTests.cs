@@ -211,6 +211,188 @@ public sealed class TabletEventStreamTests
         Assert.Contains("\"resyncRequired\":true", sseOutput, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task SecretSubmissionsChanged_emits_state_sse_on_submit_and_reveal_without_leaking_values()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ui = new CountingUiSource();
+        var feed = new EmptyPublicFeedSource();
+        var secretStore = new FakeSecretSubmissionStore();
+        var state = new TabletSpikeState(NewContent());
+        var speech = new TabletSpeechService(state, new NoopTabletSpeech(), TimeProvider.System, feed);
+        using var stream = new TabletEventStream(
+            ui,
+            feed,
+            speech,
+            state,
+            fallbackPollInterval: TimeSpan.FromSeconds(10),
+            secretSubmissions: secretStore);
+
+        await stream.StartAsync(ct);
+        try
+        {
+            using var subCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var body = new MemoryStream();
+            var httpContext = new DefaultHttpContext { RequestAborted = subCts.Token };
+            httpContext.Items[TabletSessions.CookieName] = "dev-1";
+            httpContext.Response.Body = body;
+            var streamTask = stream.StreamAsync(httpContext);
+
+            await Task.Delay(60, ct);
+            secretStore.AddAndNotify(new LocalDm.Core.Domain.SecretSubmissionRecord
+            {
+                SessionId = "s-test",
+                PhaseId = "p1",
+                SubmissionId = "vote-1",
+                RoleId = "role-a",
+                Values = ["top-secret-vote-value"],
+                SubmittedAt = DateTimeOffset.UtcNow,
+            });
+            await Task.Delay(60, ct);
+            secretStore.RevealAndNotify("vote-1");
+            await Task.Delay(60, ct);
+
+            subCts.Cancel();
+            try { await streamTask; } catch (OperationCanceledException) { }
+
+            var sseOutput = Encoding.UTF8.GetString(body.ToArray());
+            var stateEventCount = sseOutput.Split("event: state", StringSplitOptions.None).Length - 1;
+            Assert.True(stateEventCount >= 2, $"Expected at least 2 state SSE events, got {stateEventCount}");
+            Assert.DoesNotContain("top-secret-vote-value", sseOutput, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await stream.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Fallback_poll_detects_secret_submission_count_and_reveal_changes_when_event_is_missed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ui = new CountingUiSource();
+        var feed = new EmptyPublicFeedSource();
+        var secretStore = new FakeSecretSubmissionStore();
+        var state = new TabletSpikeState(NewContent());
+        var speech = new TabletSpeechService(state, new NoopTabletSpeech(), TimeProvider.System, feed);
+        using var stream = new TabletEventStream(
+            ui,
+            feed,
+            speech,
+            state,
+            fallbackPollInterval: TimeSpan.FromMilliseconds(35),
+            secretSubmissions: secretStore);
+
+        await stream.StartAsync(ct);
+        try
+        {
+            using var subCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var body = new MemoryStream();
+            var httpContext = new DefaultHttpContext { RequestAborted = subCts.Token };
+            httpContext.Items[TabletSessions.CookieName] = "dev-1";
+            httpContext.Response.Body = body;
+            var streamTask = stream.StreamAsync(httpContext);
+
+            await Task.Delay(80, ct);
+            var countBeforeSubmit = Encoding.UTF8.GetString(body.ToArray()).Split("event: state", StringSplitOptions.None).Length - 1;
+
+            // Mutate store silently (simulating missed event)
+            secretStore.AddSilently(new LocalDm.Core.Domain.SecretSubmissionRecord
+            {
+                SessionId = "s-test",
+                PhaseId = "p1",
+                SubmissionId = "vote-1",
+                RoleId = "role-a",
+                Values = ["secret-choice-alpha"],
+                SubmittedAt = DateTimeOffset.UtcNow,
+            });
+            await Task.Delay(110, ct);
+            var countAfterSubmit = Encoding.UTF8.GetString(body.ToArray()).Split("event: state", StringSplitOptions.None).Length - 1;
+            Assert.True(countAfterSubmit > countBeforeSubmit);
+
+            secretStore.RevealSilently("vote-1");
+            await Task.Delay(110, ct);
+            var sseOutput = Encoding.UTF8.GetString(body.ToArray());
+            var countAfterReveal = sseOutput.Split("event: state", StringSplitOptions.None).Length - 1;
+            Assert.True(countAfterReveal > countAfterSubmit);
+            Assert.DoesNotContain("secret-choice-alpha", sseOutput, StringComparison.Ordinal);
+
+            subCts.Cancel();
+            try { await streamTask; } catch (OperationCanceledException) { }
+        }
+        finally
+        {
+            await stream.StopAsync(CancellationToken.None);
+        }
+    }
+
+    private sealed class FakeSecretSubmissionStore : LocalDm.Core.Ports.ISecretSubmissionStore
+    {
+        private readonly object _gate = new();
+        private readonly List<LocalDm.Core.Domain.SecretSubmissionRecord> _records = [];
+
+        public event Action<LocalDm.Core.Domain.SecretSubmissionsChanged>? SecretSubmissionsChanged;
+
+        public void AddSilently(LocalDm.Core.Domain.SecretSubmissionRecord record)
+        {
+            lock (_gate) _records.Add(record);
+        }
+
+        public void AddAndNotify(LocalDm.Core.Domain.SecretSubmissionRecord record)
+        {
+            AddSilently(record);
+            SecretSubmissionsChanged?.Invoke(new LocalDm.Core.Domain.SecretSubmissionsChanged(record.SessionId, record.PhaseId));
+        }
+
+        public void RevealSilently(string submissionId)
+        {
+            lock (_gate)
+            {
+                for (var i = 0; i < _records.Count; i++)
+                {
+                    if (_records[i].SubmissionId == submissionId)
+                    {
+                        _records[i] = _records[i] with { Revealed = true };
+                    }
+                }
+            }
+        }
+
+        public void RevealAndNotify(string submissionId)
+        {
+            RevealSilently(submissionId);
+            SecretSubmissionsChanged?.Invoke(new LocalDm.Core.Domain.SecretSubmissionsChanged("s-test", "p1"));
+        }
+
+        public Task<IReadOnlyList<LocalDm.Core.Domain.SecretSubmissionRecord>> ReadSecretSubmissionsAsync(
+            string sessionId, string phaseId, CancellationToken cancellationToken)
+        {
+            lock (_gate)
+            {
+                IReadOnlyList<LocalDm.Core.Domain.SecretSubmissionRecord> snapshot = _records
+                    .Where(r => r.SessionId == sessionId && r.PhaseId == phaseId)
+                    .ToArray();
+                return Task.FromResult(snapshot);
+            }
+        }
+
+        public Task<bool> TryUpsertSecretSubmissionAsync(
+            LocalDm.Core.Domain.SecretSubmissionRecord submission,
+            int expectedRevision,
+            Func<bool> isCurrent,
+            LocalDm.Core.Ports.ConditionalSecretSubmissionCommit commitIfCurrent,
+            CancellationToken cancellationToken) => Task.FromResult(false);
+
+        public Task<bool> TryRevealSecretSubmissionsAsync(
+            string sessionId,
+            string phaseId,
+            string submissionId,
+            int expectedRevision,
+            Func<bool> isCurrent,
+            LocalDm.Core.Ports.ConditionalSecretSubmissionCommit commitIfCurrent,
+            CancellationToken cancellationToken) => Task.FromResult(false);
+    }
+
     private static SpikeTabletContent NewContent() => new(new TabletSpikeData
     {
         Roles = [],

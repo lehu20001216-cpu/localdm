@@ -79,6 +79,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private Func<bool>? _tabletRecordingSource;
     private Func<Action, bool>? _tabletRecordingPublicationGate;
     private bool _proactiveSpeaking;
+    private int _revealSubmissionInFlight;
 
     /// <summary>
     /// 音色变更回调：把选择落盘。返回 null 表示成功，返回文案表示失败原因。
@@ -2104,100 +2105,107 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     public async Task RevealSecretSubmissionAsync(string submissionId, bool allowPartial = false)
     {
-        if (IsBusy || _session.Busy)
+        if (IsBusy || _session.Busy || Interlocked.CompareExchange(ref _revealSubmissionInFlight, 1, 0) != 0)
         {
             Status = "主持正在忙，请稍后再揭晓。";
             return;
         }
 
-        if (_store is not ISecretSubmissionStore store
-            || _session.ReadSnapshot() is not { Package: { } package, Session: { } session }
-            || session.CurrentPhaseId is not { Length: > 0 } phaseId)
-        {
-            Status = "当前没有可揭晓的私密提交。";
-            return;
-        }
-
-        var phase = package.Phases.FirstOrDefault(item => item.PhaseId == phaseId);
-        var prompt = phase?.Submissions?.FirstOrDefault(item => item.SubmissionId == submissionId);
-        if (phase is null || prompt is null)
-        {
-            Status = "当前环节没有这个提交项。";
-            return;
-        }
-
-        var requiredCount = prompt.RequiredCount ?? package.PlayerCount;
-        IReadOnlyList<SecretSubmissionRecord> records;
         try
         {
-            records = await store.ReadSecretSubmissionsAsync(session.SessionId, phaseId, CancellationToken.None);
-        }
-        catch (Exception ex)
-        {
-            LocalDm.Core.Diagnostics.RunLog.Write(
-                "Host",
-                "私密提交进度读取失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.GetType().Name));
-            return;
-        }
-        var submissionRecords = records.Where(record => record.SubmissionId == submissionId).ToArray();
-        var submittedCount = submissionRecords.Select(record => record.RoleId).Distinct(StringComparer.Ordinal).Count();
-        if (requiredCount < 1 || requiredCount > package.PlayerCount || submittedCount < 1)
-        {
-            Status = $"「{prompt.Title}」还没有人提交，暂时不能揭晓。";
-            return;
-        }
-        var isPartial = submittedCount < requiredCount;
-        if (isPartial && !allowPartial)
-        {
-            Status = $"「{prompt.Title}」还没收齐：已提交 {submittedCount}/{requiredCount} 人。";
-            return;
-        }
-
-        var settings = _settingsProvider();
-        if (string.IsNullOrWhiteSpace(settings.ModelId))
-        {
-            Status = isPartial
-                ? $"还没有选择主持模型；已收集 {submittedCount}/{requiredCount} 份提交，请先到设置页选择模型。"
-                : "还没有选择主持模型；提交结果已收齐，请先到设置页选择模型。";
-            return;
-        }
-
-        bool IsCurrent()
-        {
-            var current = _session.ReadSnapshot();
-            return ReferenceEquals(current.Package, package)
-                && current.Session is { } currentSession
-                && currentSession.SessionId == session.SessionId
-                && currentSession.Revision == session.Revision
-                && currentSession.CurrentPhaseId == phaseId;
-        }
-
-        var revealed = await store.TryRevealSecretSubmissionsAsync(
-            session.SessionId,
-            phaseId,
-            submissionId,
-            session.Revision,
-            IsCurrent,
-            (isCurrent, commit) =>
+            if (_store is not ISecretSubmissionStore store
+                || _session.ReadSnapshot() is not { Package: { } package, Session: { } session }
+                || session.CurrentPhaseId is not { Length: > 0 } phaseId)
             {
-                if (!isCurrent()) return false;
-                commit();
-                return true;
-            },
-            CancellationToken.None);
-        if (!revealed)
-        {
-            Status = "对局状态已变化，请同步后重试揭晓。";
-            return;
-        }
+                Status = "当前没有可揭晓的私密提交。";
+                return;
+            }
 
-        var narrationPrompt = isPartial
-            ? $"请向全桌自然播报当前环节已收集到的部分私密提交结果（已提交 {submittedCount}/{requiredCount} 人，未提交的角色请如实说明未作答，不要声称全员已收齐），按主持上下文里的角色提交逐项概括。不要提及服务端的密码标准答案；不要披露任何角色的专属材料。"
-            : "请向全桌自然播报当前环节已收齐的私密提交结果，按主持上下文里的角色提交逐项概括。不要提及服务端的密码标准答案；不要披露任何角色的专属材料。";
-        await SendWithModelAsync(
-            narrationPrompt,
-            settings.ModelId,
-            null);
+            var phase = package.Phases.FirstOrDefault(item => item.PhaseId == phaseId);
+            var prompt = phase?.Submissions?.FirstOrDefault(item => item.SubmissionId == submissionId);
+            if (phase is null || prompt is null)
+            {
+                Status = "当前环节没有这个提交项。";
+                return;
+            }
+
+            var requiredCount = prompt.RequiredCount ?? package.PlayerCount;
+            IReadOnlyList<SecretSubmissionRecord> records;
+            try
+            {
+                records = await store.ReadSecretSubmissionsAsync(session.SessionId, phaseId, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write(
+                    "Host",
+                    "私密提交进度读取失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.GetType().Name));
+                return;
+            }
+            var submissionRecords = records.Where(record => record.SubmissionId == submissionId).ToArray();
+            var submittedCount = submissionRecords.Select(record => record.RoleId).Distinct(StringComparer.Ordinal).Count();
+            if (requiredCount < 1 || requiredCount > package.PlayerCount || submittedCount < 1)
+            {
+                Status = $"「{prompt.Title}」还没有人提交，暂时不能揭晓。";
+                return;
+            }
+            var isPartial = submittedCount < requiredCount;
+            if (isPartial && !allowPartial)
+            {
+                Status = $"「{prompt.Title}」还没收齐：已提交 {submittedCount}/{requiredCount} 人。";
+                return;
+            }
+
+            var settings = _settingsProvider();
+            if (string.IsNullOrWhiteSpace(settings.ModelId))
+            {
+                Status = isPartial
+                    ? $"还没有选择主持模型；已收集 {submittedCount}/{requiredCount} 份提交，请先到设置页选择模型。"
+                    : "还没有选择主持模型；提交结果已收齐，请先到设置页选择模型。";
+                return;
+            }
+
+            bool IsCurrent()
+            {
+                var current = _session.ReadSnapshot();
+                return ReferenceEquals(current.Package, package)
+                    && current.Session is { } currentSession
+                    && currentSession.SessionId == session.SessionId
+                    && currentSession.Revision == session.Revision
+                    && currentSession.CurrentPhaseId == phaseId;
+            }
+
+            var revealed = await store.TryRevealSecretSubmissionsAsync(
+                session.SessionId,
+                phaseId,
+                submissionId,
+                session.Revision,
+                IsCurrent,
+                (isCurrent, commit) =>
+                {
+                    if (!isCurrent()) return false;
+                    commit();
+                    return true;
+                },
+                CancellationToken.None);
+            if (!revealed)
+            {
+                Status = "对局状态已变化，请同步后重试揭晓。";
+                return;
+            }
+
+            var narrationPrompt = isPartial
+                ? $"请向全桌自然播报当前环节已收集到的部分私密提交结果（已提交 {submittedCount}/{requiredCount} 人，未提交的角色请如实说明未作答，不要声称全员已收齐），按主持上下文里的角色提交逐项概括。不要提及服务端的密码标准答案；不要披露任何角色的专属材料。"
+                : "请向全桌自然播报当前环节已收齐的私密提交结果，按主持上下文里的角色提交逐项概括。不要提及服务端的密码标准答案；不要披露任何角色的专属材料。";
+            await SendWithModelAsync(
+                narrationPrompt,
+                settings.ModelId,
+                null);
+        }
+        finally
+        {
+            Volatile.Write(ref _revealSubmissionInFlight, 0);
+        }
     }
 
     private async Task AskCoreAsync(
@@ -5490,9 +5498,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     {
         var sessionPaused = _session.Session?.State == SessionState.Paused;
         var now = CountdownClock();
+        var wasExpired = _roundCountdown.GetSnapshot(now)?.Status == RoundCountdownStatus.Expired;
         if (!_roundCountdown.Extend(minutes, now, keepPausedIfSessionPaused: sessionPaused))
         {
             return false;
+        }
+
+        if (sessionPaused && wasExpired)
+        {
+            _countdownPausedBySession = true;
         }
 
         var snap = _roundCountdown.GetSnapshot(now);
@@ -5634,7 +5648,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 SyncCountdownProperties(notifyExpiredStatus: true);
             }
         }
-        else if (nextState == SessionState.Playing && prevState == SessionState.Paused && _countdownPausedBySession)
+        else if (nextState is SessionState.Playing or SessionState.Revealed && prevState == SessionState.Paused && _countdownPausedBySession)
         {
             _countdownPausedBySession = false;
             if (_roundCountdown.Resume(CountdownClock()))

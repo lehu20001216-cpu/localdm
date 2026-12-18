@@ -112,6 +112,8 @@ public sealed partial class SecretSubmissionBoundaryTests
                 Assert.Equal(["replacement answer"], rows[0].Values);
                 Assert.True(await secretStore.TryRevealSecretSubmissionsAsync(session.SessionId, "phase-read",
                     "door-code", session.Revision, () => true, Commit, ct));
+                Assert.False(await secretStore.TryRevealSecretSubmissionsAsync(session.SessionId, "phase-read",
+                    "door-code", session.Revision, () => true, Commit, ct));
             }
 
             using var reopened = new SessionStore(dbPath);
