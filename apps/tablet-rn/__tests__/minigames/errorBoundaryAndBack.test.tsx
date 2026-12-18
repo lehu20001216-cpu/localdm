@@ -1,0 +1,358 @@
+import React, { act } from 'react';
+import { JSDOM } from 'jsdom';
+import { BackHandler, Platform, Text, View } from 'react-native';
+import { AndroidSystemUi, useAndroidBack } from '../../src/components/androidSystemUi';
+import { MiniGameProvider, useMiniGames } from '../../src/features/minigames/host/MiniGameContext';
+import {
+  CrashCircuitBreaker,
+  MiniGameErrorBoundary,
+} from '../../src/features/minigames/host/MiniGameErrorBoundary';
+import { MiniGameHost } from '../../src/features/minigames/host/MiniGameHost';
+import { safeDispatch, safeTimeout } from '../../src/features/minigames/host/safeDispatch';
+
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+
+jest.mock('../../src/theme/ThemeContext', () => ({
+  useTheme: () => ({ isDark: true, bg: '#141716' }),
+}));
+
+const mockSelect = jest.fn();
+const mockAppState = {
+  stage: 'inGame' as const,
+  section: 'book',
+  online: true,
+  api: null,
+  sessionId: 'sess-test-1',
+  serverAddress: '192.168.1.20:5188',
+  myRoleId: 'role-1',
+  unreadTalk: 3,
+  unreadWhisper: 0,
+  hasNewCards: false,
+  whisperMessages: [],
+  catalog: {
+    sessionId: 'sess-test-1',
+    storyState: 'Ready',
+    cards: [],
+    devices: [],
+  },
+  ui: {
+    phaseId: 'p1',
+    phaseIndex: 1,
+    revision: 1,
+    countdown: null,
+  },
+  select: mockSelect,
+};
+
+jest.mock('../../src/data/AppStateContext', () => ({
+  useAppState: () => mockAppState,
+}));
+
+jest.mock('react-native', () => {
+  const ReactMod = require('react');
+  const listeners = new Set();
+  const appStateListeners = new Set();
+
+  const makeHost = (tag: string) =>
+    ReactMod.forwardRef(
+      (
+        {
+          children,
+          testID,
+          onPress,
+          accessibilityRole: _ar,
+          accessibilityLabel: _al,
+          accessibilityState: _as,
+          accessibilityViewIsModal: _av,
+          importantForAccessibility: _ifa,
+          pointerEvents: _pe,
+          contentContainerStyle: _ccs,
+          numberOfLines: _nol,
+          hitSlop: _hs,
+          style: _st,
+          ...rest
+        }: any,
+        ref: any,
+      ) =>
+        ReactMod.createElement(
+          tag,
+          {
+            ref,
+            'data-testid': testID,
+            onClick: onPress,
+            ...rest,
+          },
+          children,
+        ),
+    );
+
+  return {
+    Platform: { OS: 'android', select: (obj: Record<string, unknown>) => obj.android ?? obj.default },
+    StyleSheet: {
+      create: (s: any) => s,
+      absoluteFill: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+    },
+    View: makeHost('div'),
+    Text: makeHost('span'),
+    ScrollView: makeHost('div'),
+    Pressable: makeHost('button'),
+    PanResponder: {
+      create: () => ({ panHandlers: {} }),
+    },
+    AppState: {
+      addEventListener: (_type: string, cb: (state: string) => void) => {
+        appStateListeners.add(cb);
+        return {
+          remove: () => {
+            appStateListeners.delete(cb);
+          },
+        };
+      },
+      __listenerCount: () => appStateListeners.size,
+    },
+    BackHandler: {
+      addEventListener: (_event: string, cb: () => boolean) => {
+        listeners.add(cb);
+        return {
+          remove: () => {
+            listeners.delete(cb);
+          },
+        };
+      },
+      __triggerBack: () => {
+        for (const fn of listeners) {
+          if ((fn as () => boolean)()) return true;
+        }
+        return false;
+      },
+      __listenerCount: () => listeners.size,
+    },
+  };
+});
+
+jest.mock('../../src/components/AndroidBars', () => ({
+  AndroidBars: () => null,
+}));
+
+jest.mock('expo-keep-awake', () => ({
+  useKeepAwake: () => {},
+}));
+
+describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50x open/close', () => {
+  let dom: JSDOM;
+  let container: HTMLDivElement;
+  let root: any;
+  let createRoot: any;
+
+  beforeAll(() => {
+    dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
+    (globalThis as any).window = dom.window;
+    (globalThis as any).document = dom.window.document;
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    createRoot = require('react-dom/client').createRoot;
+  });
+
+  beforeEach(() => {
+    container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    root = createRoot(container);
+    mockSelect.mockClear();
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  it('isolates render crash in inner boundary without unmounting main app sibling, and trips after 2 crashes in 60s', async () => {
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const breaker = new CrashCircuitBreaker(60_000, 2);
+    let mainMountCount = 0;
+
+    function MainAppSibling() {
+      React.useEffect(() => {
+        mainMountCount += 1;
+      }, []);
+      return (
+        <View testID="main-app-sibling">
+          <Text>Main App Alive</Text>
+        </View>
+      );
+    }
+
+    function AlwaysCrashGame(): React.ReactElement {
+      throw new Error('render boom');
+    }
+
+    const onReset = jest.fn();
+    const onLobby = jest.fn();
+    const onMain = jest.fn();
+
+    act(() => {
+      root.render(
+        <View>
+          <MainAppSibling />
+          <MiniGameErrorBoundary
+            level="game"
+            theme="dark"
+            gameId="devDummy"
+            breaker={breaker}
+            onResetGame={onReset}
+            onReturnToLobby={onLobby}
+            onReturnToMain={onMain}
+          >
+            <AlwaysCrashGame />
+          </MiniGameErrorBoundary>
+        </View>,
+      );
+    });
+
+    // 主局组件保持挂载，未受小游戏崩溃影响
+    expect(mainMountCount).toBe(1);
+    expect(container.querySelector('[data-testid="main-app-sibling"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="minigame-game-error-fallback"]')).not.toBeNull();
+    // 第 1 次崩溃允许重开本局
+    const restartBtn = container.querySelector('[data-testid="minigame-error-restart-btn"]') as HTMLButtonElement | null;
+    expect(restartBtn).not.toBeNull();
+
+    // 60 秒内第 2 次崩溃触发熔断，禁止重开本局，仅允许返回大厅/主局
+    await act(async () => {
+      restartBtn!.click();
+    });
+    expect(onReset).toHaveBeenCalledTimes(1);
+    expect(breaker.isTripped('devDummy')).toBe(true);
+    expect(container.querySelector('[data-testid="minigame-error-restart-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="minigame-error-lobby-btn"]')).not.toBeNull();
+    expect(mainMountCount).toBe(1);
+
+    consoleSpy.mockRestore();
+  });
+
+  it('catches timer and dispatch exceptions cleanly without crashing host', () => {
+    jest.useFakeTimers();
+    const reported: Error[] = [];
+
+    const dispatchRes = safeDispatch(() => {
+      throw new Error('click boom');
+    }, (err) => reported.push(err));
+    expect(dispatchRes.ok).toBe(false);
+
+    const cancel = safeTimeout(() => {
+      throw new Error('timer boom');
+    }, 50, (err) => reported.push(err));
+
+    jest.advanceTimersByTime(60);
+    cancel();
+
+    expect(reported.map((e) => e.message)).toEqual(['click boom', 'timer boom']);
+  });
+
+  it('handles Android back button step-by-step (game -> lobby -> close) without triggering root disconnect modal', async () => {
+    expect(Platform.OS).toBe('android');
+    const rootDisconnectTriggered = jest.fn();
+    let api!: ReturnType<typeof useMiniGames>;
+
+    function Harness() {
+      api = useMiniGames();
+      useAndroidBack(0, true, () => {
+        rootDisconnectTriggered();
+        return true;
+      });
+      return (
+        <View>
+          <AndroidSystemUi />
+          <View testID="main-stage-alive" />
+          <MiniGameHost />
+        </View>
+      );
+    }
+
+    await act(async () => {
+      root.render(
+        <MiniGameProvider>
+          <Harness />
+        </MiniGameProvider>,
+      );
+    });
+
+    // 打开小游戏并进入 devDummy
+    await act(async () => {
+      api.openMinigames('devDummy');
+    });
+    expect(api.isOpen).toBe(true);
+    expect(api.activeGameId).toBe('devDummy');
+
+    // 第 1 次返回键：局内 -> 大厅
+    await act(async () => {
+      (BackHandler as any).__triggerBack();
+    });
+    expect(api.isOpen).toBe(true);
+    expect(api.activeGameId).toBeNull();
+    expect(rootDisconnectTriggered).not.toHaveBeenCalled();
+
+    // 第 2 次返回键：大厅 -> 关闭小游戏
+    await act(async () => {
+      (BackHandler as any).__triggerBack();
+    });
+    expect(api.isOpen).toBe(false);
+    expect(rootDisconnectTriggered).not.toHaveBeenCalled();
+
+    // 第 3 次返回键（已关闭覆层）：才会交给根层处理
+    await act(async () => {
+      (BackHandler as any).__triggerBack();
+    });
+    expect(rootDisconnectTriggered).toHaveBeenCalledTimes(1);
+  });
+
+  it('survives 50 consecutive open/close cycles without leaking timers or AppState listeners', async () => {
+    const activeIntervals = new Set<ReturnType<typeof setInterval>>();
+    const origSetInterval = globalThis.setInterval;
+    const origClearInterval = globalThis.clearInterval;
+    jest.spyOn(globalThis, 'setInterval').mockImplementation(((fn: any, ms: any, ...args: any[]) => {
+      const id = origSetInterval(fn, ms, ...args);
+      activeIntervals.add(id);
+      return id;
+    }) as typeof setInterval);
+    jest.spyOn(globalThis, 'clearInterval').mockImplementation(((id: any) => {
+      activeIntervals.delete(id);
+      return origClearInterval(id);
+    }) as typeof clearInterval);
+
+    let api!: ReturnType<typeof useMiniGames>;
+
+    function Harness() {
+      api = useMiniGames();
+      return <MiniGameHost />;
+    }
+
+    await act(async () => {
+      root.render(
+        <MiniGameProvider>
+          <Harness />
+        </MiniGameProvider>,
+      );
+    });
+
+    const baseAppListeners = (require('react-native').AppState as any).__listenerCount();
+
+    for (let i = 0; i < 50; i++) {
+      await act(async () => {
+        api.openMinigames();
+      });
+      await act(async () => {
+        api.closeMinigames();
+      });
+    }
+
+    expect(api.isOpen).toBe(false);
+    expect(container.querySelector('[data-testid="minigame-host-overlay"]')).toBeNull();
+    expect(activeIntervals.size).toBe(0);
+    expect((require('react-native').AppState as any).__listenerCount()).toBe(baseAppListeners);
+  });
+});

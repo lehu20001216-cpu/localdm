@@ -59,6 +59,57 @@ export default tseslint.config(
     },
   },
   {
+    files: [
+      'src/features/minigames/games/**/*.{ts,tsx}',
+      'src/features/minigames/lobby/**/*.{ts,tsx}',
+      'src/features/minigames/shared/**/*.{ts,tsx}',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '**/data/appState',
+                '**/data/AppStateContext',
+                '**/data/api',
+                '**/data/liveEvents',
+                '**/screens/*',
+                '@/data/appState',
+                '@/data/api',
+                '@/data/liveEvents',
+                '@/screens/*',
+              ],
+              message: 'games/lobby/shared 禁止直接导入主应用状态、API、SSE 或屏幕模块，必须通过 host/ 桥接',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/features/minigames/games/*/core/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'react', message: 'minigames core/ 必须为纯 TypeScript，禁止导入 react' },
+            { name: 'react-native', message: 'minigames core/ 必须为纯 TypeScript，禁止导入 react-native' },
+            { name: 'react-native-gesture-handler', message: 'minigames core/ 禁止导入手势库' },
+            { name: 'react-native-reanimated', message: 'minigames core/ 禁止导入动画库' },
+            { name: 'react-native-svg', message: 'minigames core/ 禁止导入 SVG 库' },
+          ],
+          patterns: [
+            { group: ['expo', 'expo-*', '@expo/*'], message: 'minigames core/ 禁止导入 expo* 模块' },
+            { group: ['@/data', '@/data/*', '**/data/*', '**/screens/*', '../../../../*', '../../../../../*'], message: 'minigames core/ 禁止导入主应用模块' },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['__tests__/**/*.{ts,tsx}'],
     languageOptions: {
       globals: {

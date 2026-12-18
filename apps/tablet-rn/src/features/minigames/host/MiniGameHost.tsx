@@ -1,0 +1,642 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AppState as RNAppState,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAndroidBack } from '../../../components/androidSystemUi';
+import { WebDialogContainer } from '../../../components/WebDialogContainer';
+import { V2_LAYERS } from '../../../v2/layers';
+import { MiniGameLobby } from '../lobby/MiniGameLobby';
+import { getGameById } from '../registry';
+import { getMinigamePalette } from '../shared/palette';
+import type { GameId, HostEvent, NavTarget } from '../types';
+import {
+  createAlertQueueState,
+  dismissBanner,
+  dismissPersistentAlert,
+  enqueueHostEvent,
+  formatBannerCountdown,
+  getActivePersistentAlert,
+  getCountdownRemainingSeconds,
+  isBallotUrgent,
+  tickAlertQueue,
+  type AlertQueueState,
+} from './alertQueue';
+import { useMinigameBridge } from './bridge';
+import { useMiniGames } from './MiniGameContext';
+import { MiniGameErrorBoundary } from './MiniGameErrorBoundary';
+import { minigameStorage } from './storage';
+import { MinigameTimer } from './timer';
+
+export function MiniGameHost() {
+  const {
+    isOpen,
+    activeGameId,
+    breaker,
+    closeMinigames,
+    selectGame,
+    backToLobby,
+    isGameTripped,
+    notifyBreakerUpdated,
+  } = useMiniGames();
+
+  const insets = useSafeAreaInsets();
+  const [alertState, setAlertState] = useState<AlertQueueState>(() => createAlertQueueState());
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [loadedSave, setLoadedSave] = useState<{
+    gameId: GameId;
+    roomId: string;
+    state: unknown;
+    ready: boolean;
+  }>({ gameId: 'devDummy', roomId: '', state: null, ready: false });
+  const [gameInstanceKey, setGameInstanceKey] = useState(0);
+  const [externalGameError, setExternalGameError] = useState<Error | null>(null);
+  const [appPaused, setAppPaused] = useState(false);
+  const [displayElapsedMs, setDisplayElapsedMs] = useState(0);
+
+  const timerRef = useRef<MinigameTimer>(new MinigameTimer(0));
+  const activeGameIdRef = useRef<GameId | null>(activeGameId);
+  activeGameIdRef.current = activeGameId;
+
+  const flushAndPause = useCallback(() => {
+    timerRef.current.pause();
+    setDisplayElapsedMs(timerRef.current.getElapsedMs());
+    void minigameStorage.flush();
+  }, []);
+
+  const handleClose = useCallback(() => {
+    flushAndPause();
+    setExternalGameError(null);
+    closeMinigames();
+  }, [closeMinigames, flushAndPause]);
+
+  const handleBackToLobby = useCallback(() => {
+    flushAndPause();
+    setExternalGameError(null);
+    backToLobby();
+  }, [backToLobby, flushAndPause]);
+
+  const handleIncomingEvent = useCallback((event: HostEvent) => {
+    setAlertState((prev) => enqueueHostEvent(prev, event, Date.now()));
+  }, []);
+
+  const bridge = useMinigameBridge(isOpen, handleClose, handleIncomingEvent);
+
+  // 打开/关闭覆层时重置提醒队列基线，避免重放关闭期间旧事件
+  useEffect(() => {
+    if (isOpen) {
+      setAlertState(createAlertQueueState(Date.now()));
+    } else {
+      flushAndPause();
+      setExternalGameError(null);
+    }
+  }, [isOpen, flushAndPause]);
+
+  // 收到正式开局 / 房间关闭 / 被踢事件时自动落盘并关闭覆层
+  useEffect(() => {
+    if (isOpen && alertState.shouldCloseHost) {
+      handleClose();
+    }
+  }, [isOpen, alertState.shouldCloseHost, handleClose]);
+
+  // Android 返回键：局内 → 大厅 → 关闭覆层，优先级 58，绝不落到根层断连弹窗(0)
+  useAndroidBack(V2_LAYERS.minigameHost, isOpen, () => {
+    if (activeGameIdRef.current !== null) {
+      handleBackToLobby();
+      return true;
+    }
+    handleClose();
+    return true;
+  });
+
+  // 切后台 / 页面隐藏时立即暂停计时并落盘
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const sub = RNAppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        setAppPaused(false);
+        if (activeGameIdRef.current) {
+          timerRef.current.resume();
+        }
+      } else {
+        setAppPaused(true);
+        flushAndPause();
+      }
+    });
+
+    let cleanupWeb: (() => void) | null = null;
+    if (Platform.OS === 'web' && typeof document !== 'undefined' && typeof window !== 'undefined') {
+      const onVis = () => {
+        if (document.visibilityState === 'hidden') {
+          setAppPaused(true);
+          flushAndPause();
+        } else {
+          setAppPaused(false);
+          if (activeGameIdRef.current) {
+            timerRef.current.resume();
+          }
+        }
+      };
+      const onPageHide = () => {
+        setAppPaused(true);
+        flushAndPause();
+      };
+      document.addEventListener('visibilitychange', onVis);
+      window.addEventListener('pagehide', onPageHide);
+      cleanupWeb = () => {
+        document.removeEventListener('visibilitychange', onVis);
+        window.removeEventListener('pagehide', onPageHide);
+      };
+    }
+
+    return () => {
+      sub.remove();
+      cleanupWeb?.();
+    };
+  }, [isOpen, flushAndPause]);
+
+  // 加载当前游戏存档并初始化计时器
+  useEffect(() => {
+    if (!isOpen || !activeGameId) {
+      timerRef.current.pause();
+      return;
+    }
+    const reg = getGameById(activeGameId);
+    if (!reg) return;
+
+    let cancelled = false;
+    setExternalGameError(null);
+    setLoadedSave({ gameId: activeGameId, roomId: bridge.roomId, state: null, ready: false });
+    timerRef.current.reset(0, false);
+    setDisplayElapsedMs(0);
+
+    void minigameStorage
+      .loadGameSave(bridge.roomId, activeGameId, reg.validateState)
+      .then((envelope) => {
+        if (cancelled) return;
+        const initialMs = envelope?.elapsedMs ?? 0;
+        timerRef.current.reset(initialMs, !appPaused);
+        setDisplayElapsedMs(initialMs);
+        setLoadedSave({
+          gameId: activeGameId,
+          roomId: bridge.roomId,
+          state: envelope?.state ?? null,
+          ready: true,
+        });
+      });
+
+    return () => {
+      cancelled = true;
+      timerRef.current.pause();
+      void minigameStorage.flush(activeGameId);
+    };
+  }, [isOpen, activeGameId, bridge.roomId, gameInstanceKey, appPaused]);
+
+  // 仅在覆层打开时以 1 秒节拍刷新计时显示与横幅超时（关闭后零定时器残留）
+  useEffect(() => {
+    if (!isOpen) return;
+    const id = setInterval(() => {
+      const now = Date.now();
+      setNowTick(now);
+      setAlertState((prev) => tickAlertQueue(prev, now));
+      if (activeGameIdRef.current) {
+        setDisplayElapsedMs(timerRef.current.getElapsedMs(now));
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isOpen]);
+
+  // 覆层关闭时不渲染任何游戏组件或常驻视图
+  if (!isOpen) return null;
+
+  const p = getMinigamePalette(bridge.theme);
+  const activeReg = activeGameId ? getGameById(activeGameId) : null;
+  const persistentAlert = getActivePersistentAlert(alertState);
+  const banner = alertState.banner;
+  const serverNowMs = bridge.serverNow();
+  // 引用 nowTick 保证倒计时每秒更新
+  void nowTick;
+  const ballotRemainingSec =
+    persistentAlert?.type === 'ballotOpened'
+      ? getCountdownRemainingSeconds(persistentAlert.deadlineAt, serverNowMs)
+      : null;
+  const ballotUrgent =
+    persistentAlert?.type === 'ballotOpened'
+      ? isBallotUrgent(persistentAlert.deadlineAt, serverNowMs)
+      : false;
+
+  const handleNavigateTarget = (target: NavTarget) => {
+    flushAndPause();
+    bridge.onNavigate(target);
+  };
+
+  const handleSaveGameState = (nextState: unknown) => {
+    if (!activeGameId) return;
+    minigameStorage.scheduleSave(
+      bridge.roomId,
+      activeGameId,
+      nextState,
+      timerRef.current.getElapsedMs(),
+    );
+  };
+
+  const handleResetGameSave = async () => {
+    if (!activeGameId) return;
+    await minigameStorage.deleteGameSave(bridge.roomId, activeGameId);
+    timerRef.current.reset(0, !appPaused);
+    setDisplayElapsedMs(0);
+  };
+
+  const handleBoundaryResetGame = async () => {
+    await handleResetGameSave();
+    setExternalGameError(null);
+    setGameInstanceKey((k) => k + 1);
+  };
+
+  const handleWriteCorruptedSave = async () => {
+    if (!activeGameId) return;
+    await minigameStorage.writeRawForTest(bridge.roomId, activeGameId, '{corrupted-json');
+  };
+
+  const topPad = Math.max(insets.top, 12);
+
+  return (
+    <WebDialogContainer
+      visible={isOpen}
+      onClose={handleClose}
+      accessibilityLabel="小游戏角"
+      testID="minigame-host-overlay"
+      accessibilityViewIsModal
+      pointerEvents="auto"
+      style={[
+        StyleSheet.absoluteFill,
+        styles.overlay,
+        { backgroundColor: p.bg, zIndex: V2_LAYERS.minigameHost },
+      ]}
+    >
+      {/* 顶部常驻返回主游戏条 */}
+      <View
+        testID="minigame-return-bar"
+        style={[
+          styles.returnBar,
+          {
+            paddingTop: topPad,
+            backgroundColor: p.surface,
+            borderBottomColor: p.cardBorder,
+          },
+        ]}
+      >
+        <View style={styles.returnLeft}>
+          <Text style={[styles.brandText, { color: p.ink }]}>小游戏角</Text>
+          <Text style={[styles.brandMeta, { color: p.inkSubtle }]}>
+            {bridge.online ? '主局在线保活中' : '主局重连中 · 可继续离线玩'}
+          </Text>
+        </View>
+
+        <Pressable
+          testID="minigame-return-main-btn"
+          accessibilityRole="button"
+          accessibilityLabel={
+            bridge.unreadTalk > 0
+              ? `返回主游戏，有 ${bridge.unreadTalk} 条未读公聊`
+              : '返回主游戏'
+          }
+          onPress={handleClose}
+          style={[styles.returnBtn, { backgroundColor: p.accent }]}
+        >
+          <Text style={[styles.returnBtnText, { color: p.onAccent }]}>返回主游戏</Text>
+          {bridge.unreadTalk > 0 ? (
+            <View
+              testID="minigame-unread-talk-badge"
+              style={[styles.unreadBadge, { backgroundColor: p.danger }]}
+            >
+              <Text style={styles.unreadBadgeText}>
+                {bridge.unreadTalk > 99 ? '99+' : String(bridge.unreadTalk)}
+              </Text>
+            </View>
+          ) : null}
+        </Pressable>
+      </View>
+
+      {/* 顶部提醒横幅层（zIndex = 59，高于宿主内容，低于主局弹窗 62/64） */}
+      {persistentAlert || banner ? (
+        <View
+          testID="minigame-banner-layer"
+          pointerEvents="box-none"
+          style={[styles.bannerStack, { zIndex: V2_LAYERS.minigameBanner }]}
+        >
+          {persistentAlert ? (
+            <View
+              testID={`minigame-persistent-${persistentAlert.type}`}
+              style={[
+                styles.alertBar,
+                persistentAlert.tone === 'urgent'
+                  ? {
+                      backgroundColor: ballotUrgent ? p.danger : p.dangerBg,
+                      borderColor: p.danger,
+                    }
+                  : {
+                      backgroundColor: p.warningBg,
+                      borderColor: p.warning,
+                    },
+              ]}
+            >
+              <View style={styles.alertTextWrap}>
+                <Text
+                  style={[
+                    styles.alertTitle,
+                    {
+                      color:
+                        persistentAlert.tone === 'urgent'
+                          ? ballotUrgent
+                            ? '#FFFFFF'
+                            : p.dangerInk
+                          : p.warningInk,
+                    },
+                  ]}
+                >
+                  {persistentAlert.title}
+                  {ballotRemainingSec !== null
+                    ? ` · 剩余 ${formatBannerCountdown(ballotRemainingSec)}`
+                    : ''}
+                </Text>
+              </View>
+              <View style={styles.alertActions}>
+                {persistentAlert.target && persistentAlert.actionLabel ? (
+                  <Pressable
+                    testID="minigame-persistent-go-btn"
+                    accessibilityRole="button"
+                    onPress={() => handleNavigateTarget(persistentAlert.target!)}
+                    style={[
+                      styles.alertActionBtn,
+                      {
+                        backgroundColor: ballotUrgent ? '#FFFFFF' : p.danger,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.alertActionText,
+                        { color: ballotUrgent ? p.danger : '#FFFFFF' },
+                      ]}
+                    >
+                      {persistentAlert.actionLabel}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {persistentAlert.type !== 'disconnected' ? (
+                  <Pressable
+                    testID="minigame-persistent-dismiss-btn"
+                    accessibilityRole="button"
+                    onPress={() =>
+                      setAlertState((prev) => dismissPersistentAlert(prev, persistentAlert.id))
+                    }
+                    style={[
+                      styles.alertDismissBtn,
+                      { borderColor: ballotUrgent ? '#FFFFFF' : p.danger },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.alertDismissText,
+                        { color: ballotUrgent ? '#FFFFFF' : p.dangerInk },
+                      ]}
+                    >
+                      稍后
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
+
+          {banner ? (
+            <View
+              testID={`minigame-transient-${banner.type}`}
+              style={[
+                styles.alertBar,
+                { backgroundColor: p.infoBg, borderColor: p.infoBorder },
+              ]}
+            >
+              <Text style={[styles.alertTitle, { color: p.ink }]}>{banner.title}</Text>
+              <View style={styles.alertActions}>
+                <Pressable
+                  testID="minigame-banner-go-btn"
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setAlertState((prev) => dismissBanner(prev));
+                    handleNavigateTarget(banner.target);
+                  }}
+                  style={[styles.alertActionBtn, { backgroundColor: p.accent }]}
+                >
+                  <Text style={[styles.alertActionText, { color: p.onAccent }]}>立即前往</Text>
+                </Pressable>
+                <Pressable
+                  testID="minigame-banner-dismiss-btn"
+                  accessibilityRole="button"
+                  onPress={() => setAlertState((prev) => dismissBanner(prev))}
+                  style={[styles.alertDismissBtn, { borderColor: p.cardBorder }]}
+                >
+                  <Text style={[styles.alertDismissText, { color: p.inkMuted }]}>忽略</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      {/* 外层 ErrorBoundary 保护整个 MiniGameHost 内容 */}
+      <View style={styles.body}>
+        <MiniGameErrorBoundary
+          level="host"
+          theme={bridge.theme}
+          onReturnToMain={handleClose}
+        >
+          {activeReg && activeGameId ? (
+            <MiniGameErrorBoundary
+              key={`${activeGameId}:${gameInstanceKey}`}
+              level="game"
+              theme={bridge.theme}
+              gameId={activeGameId}
+              breaker={breaker}
+              externalError={externalGameError}
+              onCrashRecorded={() => {
+                timerRef.current.pause();
+                notifyBreakerUpdated();
+              }}
+              onResetGame={handleBoundaryResetGame}
+              onReturnToLobby={handleBackToLobby}
+              onReturnToMain={handleClose}
+            >
+              {loadedSave.ready &&
+              loadedSave.gameId === activeGameId &&
+              loadedSave.roomId === bridge.roomId ? (
+                <activeReg.Component
+                  theme={bridge.theme}
+                  roomId={bridge.roomId}
+                  paused={appPaused}
+                  elapsedMs={displayElapsedMs}
+                  initialState={loadedSave.state}
+                  onSaveState={handleSaveGameState}
+                  onResetSavedState={handleResetGameSave}
+                  onResetTimer={() => {
+                    timerRef.current.reset(0, !appPaused);
+                    setDisplayElapsedMs(0);
+                  }}
+                  onExitToLobby={handleBackToLobby}
+                  onReturnToMain={handleClose}
+                  onReportFatalError={(err) => setExternalGameError(err)}
+                  onSimulateHostEvent={
+                    activeGameId === 'devDummy' ? handleIncomingEvent : undefined
+                  }
+                  onWriteRawCorruptedSave={
+                    activeGameId === 'devDummy' ? handleWriteCorruptedSave : undefined
+                  }
+                />
+              ) : (
+                <View style={styles.loadingWrap}>
+                  <Text style={[styles.loadingText, { color: p.inkMuted }]}>正在恢复残局…</Text>
+                </View>
+              )}
+            </MiniGameErrorBoundary>
+          ) : (
+            <MiniGameLobby
+              theme={bridge.theme}
+              isGameTripped={isGameTripped}
+              onSelectGame={(id) => {
+                setExternalGameError(null);
+                selectGame(id);
+              }}
+              onClose={handleClose}
+            />
+          )}
+        </MiniGameErrorBoundary>
+      </View>
+    </WebDialogContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+  },
+  returnBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    gap: 12,
+  },
+  returnLeft: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 10,
+    flexShrink: 1,
+  },
+  brandText: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  brandMeta: {
+    fontSize: 12,
+  },
+  returnBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 38,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  returnBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  unreadBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  unreadBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  bannerStack: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    gap: 8,
+  },
+  alertBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 12,
+    flexWrap: 'wrap',
+  },
+  alertTextWrap: {
+    flex: 1,
+    minWidth: 180,
+  },
+  alertTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  alertActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  alertActionBtn: {
+    minHeight: 32,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alertActionText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  alertDismissBtn: {
+    minHeight: 32,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alertDismissText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  body: {
+    flex: 1,
+  },
+  loadingWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadingText: {
+    fontSize: 14,
+  },
+});

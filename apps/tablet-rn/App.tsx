@@ -21,6 +21,8 @@ import { LobbyScreen } from './src/screens/LobbyScreen';
 import { V2Screen } from './src/screens/V2Screen';
 import { DisconnectConfirmModal } from './src/v2-pages/DisconnectConfirmModal';
 import { AdminNoticeBanner } from './src/v2-pages/kitExtra';
+import { MiniGameProvider } from './src/features/minigames/host/MiniGameContext';
+import { MiniGameHost } from './src/features/minigames/host/MiniGameHost';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { ensureLocalFonts } from './src/theme/loadFonts';
 import { ensureWebFonts } from './src/theme/webFonts';
@@ -273,46 +275,49 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
 
   const palette = useTheme();
   return (
-    <View style={[styles.root, { backgroundColor: palette.bg }]}>
-      {Platform.OS === 'android' ? <AndroidSystemUi /> : null}
-      {Platform.OS !== 'web' && app.stage === 'inGame' && !app.showDemoMode && friction.epoch > 0
-        ? <ExperienceSampler epoch={friction.epoch} /> : null}
-      {app.stage !== 'inGame' || showDownload || waitingForCache ? <AmbientBackdrop /> : null}
-      {app.stage === 'connect' ? (
-        <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
-      ) : app.stage === 'waitingStory' || app.stage === 'preparing' ? (
-        showLobby ? <LobbyScreen adminNotice={adminNotice && app.isAdmin} /> : <WaitingScreen />
-      ) : app.stage === 'pickRole' || app.stage === 'waitingSeats' ? (
-        <RolePickScreen />
-      ) : waitingForCache ? (
-        prevStageRef.current === 'pickRole' || prevStageRef.current === 'waitingSeats' ? <RolePickScreen /> : <View style={styles.root} />
-      ) : showDownload ? (
-        <DownloadScreen />
-      ) : (
-        <Shell adminNotice={adminNotice && app.isAdmin} />
-      )}
-      {adminNotice && app.isAdmin && !showLobby && !inShell && !disconnectConfirmOpen && !app.readingSheetOpen && !app.phaseSheetOpen && !app.roleSheetOpen && (
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 45 }]}>
-          <V2Screen>
-            <AdminNoticeBanner visible />
-          </V2Screen>
-        </View>
-      )}
-      {disconnectConfirmOpen && isSetupStage && (
-        <View style={[StyleSheet.absoluteFill, { zIndex: 64 }]} pointerEvents="box-none">
-          <V2Screen>
-            <DisconnectConfirmModal
-              visible
-              onCancel={() => setDisconnectConfirmOpen(false)}
-              onConfirm={() => {
-                setDisconnectConfirmOpen(false);
-                void app.disconnect();
-              }}
-            />
-          </V2Screen>
-        </View>
-      )}
-    </View>
+    <MiniGameProvider>
+      <View style={[styles.root, { backgroundColor: palette.bg }]}>
+        {Platform.OS === 'android' ? <AndroidSystemUi /> : null}
+        {Platform.OS !== 'web' && app.stage === 'inGame' && !app.showDemoMode && friction.epoch > 0
+          ? <ExperienceSampler epoch={friction.epoch} /> : null}
+        {app.stage !== 'inGame' || showDownload || waitingForCache ? <AmbientBackdrop /> : null}
+        {app.stage === 'connect' ? (
+          <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
+        ) : app.stage === 'waitingStory' || app.stage === 'preparing' ? (
+          showLobby ? <LobbyScreen adminNotice={adminNotice && app.isAdmin} /> : <WaitingScreen />
+        ) : app.stage === 'pickRole' || app.stage === 'waitingSeats' ? (
+          <RolePickScreen />
+        ) : waitingForCache ? (
+          prevStageRef.current === 'pickRole' || prevStageRef.current === 'waitingSeats' ? <RolePickScreen /> : <View style={styles.root} />
+        ) : showDownload ? (
+          <DownloadScreen />
+        ) : (
+          <Shell adminNotice={adminNotice && app.isAdmin} />
+        )}
+        {adminNotice && app.isAdmin && !showLobby && !inShell && !disconnectConfirmOpen && !app.readingSheetOpen && !app.phaseSheetOpen && !app.roleSheetOpen && (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 45 }]}>
+            <V2Screen>
+              <AdminNoticeBanner visible />
+            </V2Screen>
+          </View>
+        )}
+        <MiniGameHost />
+        {disconnectConfirmOpen && isSetupStage && (
+          <View style={[StyleSheet.absoluteFill, { zIndex: 64 }]} pointerEvents="box-none">
+            <V2Screen>
+              <DisconnectConfirmModal
+                visible
+                onCancel={() => setDisconnectConfirmOpen(false)}
+                onConfirm={() => {
+                  setDisconnectConfirmOpen(false);
+                  void app.disconnect();
+                }}
+              />
+            </V2Screen>
+          </View>
+        )}
+      </View>
+    </MiniGameProvider>
   );
 }
 

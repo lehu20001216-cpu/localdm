@@ -1,5 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
+import { MINIGAMES_WAITING_ENTRY_ENABLED } from '../features/minigames/featureFlags';
+import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
+import { MinigameEntryButton } from '../features/minigames/shared/MinigameEntryButton';
+import { useTheme } from '../theme/ThemeContext';
 import type { AdminActionContext, PackageSummary } from '../data/models';
 import { playSfx } from '../utils/sfx';
 import { LobbyView, circularOffset, type LobbyStoryItem } from '../v2-pages/LobbyView';
@@ -21,6 +26,8 @@ export function publicStories(list: PackageSummary[]): LobbyStoryItem[] {
 export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   const app = useAppState();
   const controls = useTabletControls();
+  const palette = useTheme();
+  const miniGames = useOptionalMiniGames();
   const [view, setView] = useState<{ api: typeof app.api; generation: number; instance?: string; packages: PackageSummary[] } | null>(null);
   const api = app.api;
   const { generation, sessionId } = app.catalog;
@@ -103,22 +110,46 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
   };
 
   return (
-    <V2Screen>
-      <LobbyView adminNotice={adminNotice} stories={stories} activeIndex={index}
-        onChangeIndex={i => { if (!busy && i !== index) { action.current = null; playSfx('tap'); setIndex(i); } }}
-        selected={selected} peers={controls.peers} isAdmin={app.isAdmin === true} hasAdmin={app.catalog.hasAdmin === true}
-        loading={loading} unavailable={unavailable} busy={busy} holdMs={900}
-        hostAddress={controls.address} deviceCount={controls.peers.length} modalDevices={controls.devices}
-        onChangePc={controls.changePc} onRefresh={() => void refresh()}
-        onHoldStart={story => {
-          if (!app.isAdmin || busy || opening.current || selected) return;
-          action.current = { id: story.id, ctx: app.adminActionContext() };
-          playSfx('down');
-        }}
-        onHoldCancel={() => { action.current = null; }}
-        onSelectStory={story => void open(story)}
-        onOpenSettings={controls.openSettings} settingsModal={controls.settings}
-        tip={tip} onDismissTip={() => setTip('')} />
-    </V2Screen>
+    <View style={lobbyStyles.root}>
+      <V2Screen>
+        <LobbyView adminNotice={adminNotice} stories={stories} activeIndex={index}
+          onChangeIndex={i => { if (!busy && i !== index) { action.current = null; playSfx('tap'); setIndex(i); } }}
+          selected={selected} peers={controls.peers} isAdmin={app.isAdmin === true} hasAdmin={app.catalog.hasAdmin === true}
+          loading={loading} unavailable={unavailable} busy={busy} holdMs={900}
+          hostAddress={controls.address} deviceCount={controls.peers.length} modalDevices={controls.devices}
+          onChangePc={controls.changePc} onRefresh={() => void refresh()}
+          onHoldStart={story => {
+            if (!app.isAdmin || busy || opening.current || selected) return;
+            action.current = { id: story.id, ctx: app.adminActionContext() };
+            playSfx('down');
+          }}
+          onHoldCancel={() => { action.current = null; }}
+          onSelectStory={story => void open(story)}
+          onOpenSettings={controls.openSettings} settingsModal={controls.settings}
+          tip={tip} onDismissTip={() => setTip('')} />
+      </V2Screen>
+      {MINIGAMES_WAITING_ENTRY_ENABLED && miniGames ? (
+        <View pointerEvents="box-none" style={lobbyStyles.entryWrap}>
+          <MinigameEntryButton
+            variant="capsule"
+            theme={palette.isDark ? 'dark' : 'light'}
+            testID="lobby-minigame-entry-btn"
+            onPress={() => miniGames.openMinigames()}
+          />
+        </View>
+      ) : null}
+    </View>
   );
 }
+
+const lobbyStyles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  entryWrap: {
+    position: 'absolute',
+    left: 24,
+    bottom: 24,
+    zIndex: 25,
+  },
+});
