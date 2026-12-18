@@ -5,10 +5,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { resolveScope } from './resolve-ci-scope.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, '..')
 const checkPs1Path = path.join(repoRoot, 'scripts', 'check.ps1')
+const resolveScopePath = path.join(repoRoot, 'scripts', 'resolve-ci-scope.mjs')
+const fullCheckYmlPath = path.join(repoRoot, '.github', 'workflows', 'full-check.yml')
 const runJestCiPath = path.join(repoRoot, 'apps', 'tablet-rn', 'scripts', 'run-jest-ci.cjs')
 
 function hasPwsh() {
@@ -108,12 +111,19 @@ test('pwsh live -Plan verification: zero-match and CSS changes trigger full-suit
     fs.writeFileSync(full, content, 'utf8')
   }
 
-  // Copy check.ps1 and minimal workspace-env.ps1 stub
+  // Copy check.ps1, resolve-ci-scope.mjs, and minimal workspace-env.ps1 stub
   fs.mkdirSync(path.join(root, 'scripts'), { recursive: true })
   fs.copyFileSync(checkPs1Path, path.join(root, 'scripts', 'check.ps1'))
+  fs.copyFileSync(resolveScopePath, path.join(root, 'scripts', 'resolve-ci-scope.mjs'))
   write('scripts/workspace-env.ps1', '# stub for isolated selector test\n')
 
-  // Minimal fixture tree mirroring pc-ui, tablet-rn, src/LocalDm.Core, and tests
+  // Minimal fixture tree mirroring pc-ui, tablet-rn, shared apps/ files, manifests, src/LocalDm.Core, and tests
+  write('package.json', '{"name":"fixture-root","private":true}\n')
+  write('pnpm-lock.yaml', 'lockfileVersion: 9.0\n')
+  write('pnpm-workspace.yaml', 'packages:\n  - apps/*\n')
+  write('apps/hostModelName.ts', 'export const hostModelName = "fixture"\n')
+  write('apps/pc-ui/package.json', '{"name":"pc-ui","scripts":{"test":"vitest"}}\n')
+  write('apps/tablet-rn/package.json', '{"name":"tablet-rn","scripts":{"test":"jest"}}\n')
   write('apps/pc-ui/src/orphan.ts', 'export const orphan = 1\n')
   write('apps/pc-ui/src/covered.ts', 'export const covered = 1\n')
   write('apps/pc-ui/src/covered.test.ts', "import { covered } from './covered'\nconsole.log(covered)\n")
@@ -143,13 +153,13 @@ test('pwsh live -Plan verification: zero-match and CSS changes trigger full-suit
   git('add', '.')
   git('commit', '-qm', 'base')
 
-  const plan = () => {
-    const res = spawnSync('pwsh', ['-NoProfile', '-File', 'scripts/check.ps1', '-Plan'], {
+  const plan = (...extraArgs) => {
+    const res = spawnSync('pwsh', ['-NoProfile', '-File', 'scripts/check.ps1', '-Plan', ...extraArgs], {
       cwd: root,
       encoding: 'utf8',
       env,
     })
-    assert.equal(res.status, 0, `check.ps1 -Plan failed: ${res.stderr}\n${res.stdout}`)
+    assert.equal(res.status, 0, `check.ps1 -Plan ${extraArgs.join(' ')} failed: ${res.stderr}\n${res.stdout}`)
     return JSON.parse(res.stdout)
   }
 
@@ -194,4 +204,153 @@ test('pwsh live -Plan verification: zero-match and CSS changes trigger full-suit
   p = plan()
   assert.equal(p.dotnetCoreFull, true)
   git('checkout', '--', '.')
+
+  // Case 7: Shared top-level frontend module (apps/hostModelName.ts) -> pc & rn FullSuite + Typecheck, even with -Frontend
+  write('apps/hostModelName.ts', 'export const hostModelName = "updated"\n')
+  p = plan()
+  assert.equal(p.pc.FullSuite, true)
+  assert.equal(p.pc.Typecheck, true)
+  assert.equal(p.rn.FullSuite, true)
+  assert.equal(p.rn.Typecheck, true)
+  p = plan('-Frontend', 'pc-ui')
+  assert.equal(p.pc.FullSuite, true)
+  assert.equal(p.pc.Typecheck, true)
+  assert.equal(p.rn.FullSuite, false)
+  p = plan('-Frontend', 'tablet-rn')
+  assert.equal(p.rn.FullSuite, true)
+  assert.equal(p.rn.Typecheck, true)
+  assert.equal(p.pc.FullSuite, false)
+  git('checkout', '--', '.')
+
+  // Case 8: Root workspace manifests (pnpm-lock.yaml, pnpm-workspace.yaml, root package.json) -> not stripped by -Frontend
+  for (const [rel, next] of [
+    ['pnpm-lock.yaml', 'lockfileVersion: 9.1\n'],
+    ['pnpm-workspace.yaml', 'packages:\n  - apps/*\n  # updated\n'],
+    ['package.json', '{"name":"fixture-root","private":true,"scripts":{"noop":"true"}}\n'],
+  ]) {
+    write(rel, next)
+    p = plan('-Frontend', 'pc-ui')
+    assert.equal(p.pc.FullSuite, true, `${rel} must trigger pc-ui FullSuite under -Frontend pc-ui`)
+    assert.equal(p.pc.Typecheck, true, `${rel} must trigger pc-ui Typecheck under -Frontend pc-ui`)
+    p = plan('-Frontend', 'tablet-rn')
+    assert.equal(p.rn.FullSuite, true, `${rel} must trigger tablet-rn FullSuite under -Frontend tablet-rn`)
+    assert.equal(p.rn.Typecheck, true, `${rel} must trigger tablet-rn Typecheck under -Frontend tablet-rn`)
+    git('checkout', '--', '.')
+  }
+
+  // Case 9: App-level manifests (apps/pc-ui/package.json and apps/tablet-rn/package.json) -> FullSuite + Typecheck
+  write('apps/pc-ui/package.json', '{"name":"pc-ui","scripts":{"test":"vitest","lint":"eslint ."}}\n')
+  p = plan()
+  assert.equal(p.pc.FullSuite, true)
+  assert.equal(p.pc.Typecheck, true)
+  assert.equal(p.rn.FullSuite, false)
+  git('checkout', '--', '.')
+
+  write('apps/tablet-rn/package.json', '{"name":"tablet-rn","scripts":{"test":"jest","lint":"eslint ."}}\n')
+  p = plan()
+  assert.equal(p.rn.FullSuite, true)
+  assert.equal(p.rn.Typecheck, true)
+  assert.equal(p.pc.FullSuite, false)
+  git('checkout', '--', '.')
+})
+
+test('resolve-ci-scope.mjs: shared apps/ modules, workspace/app manifests, script tests, and event full-runs', t => {
+  // 1. Shared top-level apps/*.ts(x) triggers pc, rn, dotnet_ui and full-suite fan-out for both frontends
+  for (const sharedPath of ['apps/hostModelName.ts', 'apps/sharedFormat.tsx']) {
+    const res = resolveScope([sharedPath])
+    assert.equal(res.jobs.pc, true, `${sharedPath} must trigger pc`)
+    assert.equal(res.jobs.rn, true, `${sharedPath} must trigger rn`)
+    assert.equal(res.jobs.dotnet_ui, true, `${sharedPath} must trigger dotnet_ui`)
+    assert.equal(res.frontend['pc-ui'].forceFullSuite, true)
+    assert.equal(res.frontend['pc-ui'].forceTypecheck, true)
+    assert.equal(res.frontend['tablet-rn'].forceFullSuite, true)
+    assert.equal(res.frontend['tablet-rn'].forceTypecheck, true)
+  }
+
+  // 2. Root workspace manifests trigger pc and rn + full-suite fan-out for both frontends
+  for (const manifest of ['pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json']) {
+    const res = resolveScope([manifest])
+    assert.equal(res.jobs.pc, true, `${manifest} must trigger pc`)
+    assert.equal(res.jobs.rn, true, `${manifest} must trigger rn`)
+    assert.equal(res.frontend['pc-ui'].forceFullSuite, true)
+    assert.equal(res.frontend['pc-ui'].forceTypecheck, true)
+    assert.equal(res.frontend['tablet-rn'].forceFullSuite, true)
+    assert.equal(res.frontend['tablet-rn'].forceTypecheck, true)
+  }
+
+  // 3. App-level package.json sets FullSuite + Typecheck for that app only
+  const pcPkg = resolveScope(['apps/pc-ui/package.json'])
+  assert.equal(pcPkg.jobs.pc, true)
+  assert.equal(pcPkg.jobs.rn, false)
+  assert.equal(pcPkg.frontend['pc-ui'].forceFullSuite, true)
+  assert.equal(pcPkg.frontend['pc-ui'].forceTypecheck, true)
+  assert.equal(pcPkg.frontend['tablet-rn'].forceFullSuite, false)
+
+  const rnPkg = resolveScope(['apps/tablet-rn/package.json'])
+  assert.equal(rnPkg.jobs.rn, true)
+  assert.equal(rnPkg.jobs.pc, false)
+  assert.equal(rnPkg.frontend['tablet-rn'].forceFullSuite, true)
+  assert.equal(rnPkg.frontend['tablet-rn'].forceTypecheck, true)
+  assert.equal(rnPkg.frontend['pc-ui'].forceFullSuite, false)
+
+  // 4. Isolated app source edit preserves targeted selection (forceFullSuite stays false)
+  const isolatedPc = resolveScope(['apps/pc-ui/src/covered.ts'])
+  assert.equal(isolatedPc.jobs.pc, true)
+  assert.equal(isolatedPc.jobs.rn, false)
+  assert.equal(isolatedPc.frontend['pc-ui'].forceFullSuite, false)
+  assert.equal(isolatedPc.frontend['pc-ui'].forceTypecheck, false)
+
+  // 5. Script test targets trigger pc job
+  for (const scriptPath of [
+    'scripts/validate-tablet-ipa.py',
+    'scripts/test_validate_tablet_ipa.py',
+    'scripts/build-blind-review-bundle.mjs',
+    'scripts/build-blind-review-bundle.test.mjs',
+    'scripts/resolve-ci-scope.mjs',
+  ]) {
+    const res = resolveScope([scriptPath])
+    assert.equal(res.jobs.pc, true, `${scriptPath} must trigger pc`)
+  }
+
+  // 6. workflow_dispatch, schedule, and push to main preserve full-run behavior
+  for (const eventName of ['workflow_dispatch', 'schedule']) {
+    const res = resolveScope([], { eventName })
+    for (const [k, v] of Object.entries(res.jobs)) {
+      assert.equal(v, true, `${eventName} must enable ${k}`)
+    }
+  }
+  const mainPush = resolveScope(['README.md'], { eventName: 'push', ref: 'refs/heads/main' })
+  assert.equal(mainPush.jobs.tla, true)
+  assert.equal(mainPush.jobs.tla_broken, true)
+
+  // 7. CLI mode writes GITHUB_OUTPUT and outputs JSON
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdm-scope-cli-'))
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+  const changedFile = path.join(tmpDir, 'changed.txt')
+  const ghOut = path.join(tmpDir, 'github_output.txt')
+  fs.writeFileSync(changedFile, 'apps/hostModelName.ts\n', 'utf8')
+  const cli = spawnSync(
+    process.execPath,
+    [resolveScopePath, '--from-file', changedFile, '--github-output', ghOut],
+    { encoding: 'utf8' },
+  )
+  assert.equal(cli.status, 0, cli.stderr)
+  const out = fs.readFileSync(ghOut, 'utf8')
+  assert.match(out, /^pc=true$/m)
+  assert.match(out, /^rn=true$/m)
+  assert.match(out, /^dotnet_ui=true$/m)
+})
+
+test('CI workflow and scripts/check.ps1 wire shared scope resolver and both script test suites', () => {
+  const workflow = fs.readFileSync(fullCheckYmlPath, 'utf8')
+  const checkPs1 = fs.readFileSync(checkPs1Path, 'utf8')
+
+  assert.match(workflow, /node scripts\/resolve-ci-scope\.mjs/)
+  assert.match(workflow, /python3 -m unittest scripts\/test_validate_tablet_ipa\.py -v/)
+  assert.match(workflow, /scripts\/build-blind-review-bundle\.test\.mjs/)
+
+  assert.match(checkPs1, /scripts\/resolve-ci-scope\.mjs/)
+  assert.match(checkPs1, /Resolve-PythonCommand/)
+  assert.match(checkPs1, /scripts\/build-blind-review-bundle\.test\.mjs/)
+  assert.match(checkPs1, /scripts\/test_validate_tablet_ipa\.py/)
 })
