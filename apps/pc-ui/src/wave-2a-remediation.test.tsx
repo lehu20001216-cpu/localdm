@@ -404,7 +404,7 @@ describe('Wave 2A PC UI Remediation', () => {
     )
 
     // 打开 V2ModelPicker，确认无多余 dialog-close 按钮
-    fireEvent.click(screen.getByRole('button', { name: '模型选择' }))
+    fireEvent.click(screen.getByRole('button', { name: /模型选择/ }))
     const mp = screen.getByRole('dialog')
     expect(mp).toBeInTheDocument()
     expect(mp.querySelector('[data-slot="dialog-close"]')).toBeNull()
@@ -508,7 +508,7 @@ describe('Wave 2A PC UI Remediation', () => {
         <ProductionSettings state={settingsSnap} run={run} />
       </div>,
     )
-    fireEvent.click(screen.getByRole('button', { name: '模型选择' }))
+    fireEvent.click(screen.getByRole('button', { name: /模型选择/ }))
     const codexBtn = screen.getByRole('button', { name: 'Codex CLI' })
     expect(codexBtn.querySelector('svg.lg.codex')).not.toBeNull()
     expect(codexBtn.textContent?.trim()).toBe('')
