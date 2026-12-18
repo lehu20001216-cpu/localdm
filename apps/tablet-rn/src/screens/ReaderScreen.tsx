@@ -2725,7 +2725,7 @@ function TrioPageSlot({
               pointerEvents={sealed ? 'auto' : 'none'}
               style={[StyleSheet.absoluteFill, styles.sealedWrap, { backgroundColor: paperBgResolved }, sealedCoverStyle]}
             >
-              <NumeralFill page={pageNum} width={width} height={height} source={source} progress={holdProgress} reveal={reveal} />
+              <NumeralFill page={pageNum} width={width} height={height} source={source} progress={holdProgress} reveal={reveal} nightMode={nightMode} paperTone={paperTone} />
             </Animated.View>
           ) : !isCover && (sealed || revealing) ? (
             <WebFrostedSeal

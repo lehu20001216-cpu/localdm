@@ -4,14 +4,20 @@ import React, { useEffect, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { type SharedValue, useAnimatedStyle, useDerivedValue, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import type { ExpoImageSource } from '../../data/fakeAssets';
+import type { NightMode } from '../../data/models';
 import { APP_MOTION } from '../../theme/appMotion';
 import { APP_COLORS } from '../../theme/appColors';
 import { COLORS } from '../../theme/design';
+import { useTheme } from '../../theme/ThemeContext';
+import { resolveNightTintColor } from '../NightFilterImage';
 
-export function NumeralFill({ page, width, height, source, progress, reveal }: {
+export function NumeralFill({ page, width, height, source, progress, reveal, nightMode = 'off', paperTone = 'orig' }: {
   page: number; width: number; height: number; source: ExpoImageSource | null;
   progress: SharedValue<number>; reveal: SharedValue<number>;
+  nightMode?: NightMode; paperTone?: 'orig' | 'eye' | 'dark';
 }) {
+  const palette = useTheme();
+  const nightTintColor = resolveNightTintColor(nightMode, paperTone, palette.isDark);
   const breath = useSharedValue(0);
   useEffect(() => { breath.value = withRepeat(withTiming(1, APP_MOTION.numeralBreath), -1, true); }, [breath]);
   const font = useMemo(() => Skia.Font(Skia.FontMgr.System().matchFamilyStyle('Didot', { weight: 300, width: 5, slant: 0 }), height * 0.37), [height]);
@@ -40,6 +46,9 @@ export function NumeralFill({ page, width, height, source, progress, reveal }: {
   return <View style={StyleSheet.absoluteFill} pointerEvents="none">
     {source ? <Animated.View style={[StyleSheet.absoluteFill, imageStyle]}>{blurred}</Animated.View> : null}
     {source ? <Animated.View style={[StyleSheet.absoluteFill, clearStyle]}>{clear}</Animated.View> : null}
+    {source && nightTintColor ? (
+      <View testID="numeral-night-tint" pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: nightTintColor }]} />
+    ) : null}
     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: APP_COLORS.nightDeep }, veilStyle]} />
     <Animated.View style={[StyleSheet.absoluteFill, numberStyle]}>
       <Canvas style={StyleSheet.absoluteFill}>
